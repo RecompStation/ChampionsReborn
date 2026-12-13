@@ -6,7 +6,7 @@ Use one stable GitHub release per version, with a Windows ZIP and a Linux tarbal
 
 Review the entire repository and its history, including branches and tags, for private data, credentials, generated code, disc content, builds, saves and logs. A .gitignore only affects untracked files. Review redistribution permissions and notices for bundled components. GitHub also provides automatic source archives for the tagged commit.
 
-The Linux packager includes the public room address from rooms.url.txt when present. Review that address before publishing. Windows installations keep their own rooms.url.txt beside the original launcher. The room server and player setup have separate release cycles.
+Both packagers include rooms.url.txt when present. Before an official release, place the verified public room address in that file at the repository root and check both archives. Keep the local file out of Git. Windows installations keep their own rooms.url.txt beside the original launcher. The room server and player setup have separate release cycles.
 
 ## Prepare both downloads
 

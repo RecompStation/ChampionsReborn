@@ -72,10 +72,9 @@ still works. Online, use matching builds on all PCs.
 
 Internet Game (experimental, 2-4 players)
 Each PC needs the same build, its own disc and the updated launcher.
-For room codes, put the operator's rooms.url.txt beside Champions.exe
-and restart the launcher. The file contains one URL, for example
-wss://rooms.example.org/rooms. Use an actual server you trust. No
-public service is bundled. See Champions-Rooms.zip for hosting.
+The official setup includes rooms.url.txt beside Champions.exe. Leave
+it in place for room codes. To use a different trusted service, replace
+the file with your operator's copy and restart the launcher.
 
 1. Start New Game > Internet Game > Host New Game.
 2. Share the eight-digit code privately. Rooms have four slots on the updated service.

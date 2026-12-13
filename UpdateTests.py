@@ -36,6 +36,14 @@ class Updates(unittest.TestCase):
                 self.assertEqual(windows.read(name), expected)
                 self.assertEqual(linux.extractfile("Champions-Reborn/"+name).read(), expected)
 
+    def test_room_config(self):
+        config = ROOT/"rooms.url.txt"
+        with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as windows, tarfile.open(ROOT/updates.ASSET,"r:gz") as linux:
+            self.assertEqual(config.exists(), config.name in windows.namelist())
+            if config.exists():
+                self.assertEqual(windows.read(config.name), config.read_bytes())
+                self.assertEqual(windows.read(config.name), linux.extractfile("Champions-Reborn/"+config.name).read())
+
     def test_windows(self):
         with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as z:
             for path in ["VERSION","Launcher/Updates.cs","Champions.exe","Build-RTA.ps1"]:

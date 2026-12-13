@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import zipfile
 
 root = Path(__file__).resolve().parent
@@ -6,6 +7,12 @@ files = (root / 'release-files.txt').read_text(encoding='utf-8').splitlines()
 if len(files) != len(set(files)):
     raise ValueError('Duplicate release entry')
 files.append('Champions.exe')
+# Match the Linux package. Never bundle credentials or query tokens.
+config = root / 'rooms.url.txt'
+if config.exists():
+    if config.is_symlink() or not re.fullmatch(r'wss://[A-Za-z0-9.-]+(?::[0-9]+)?/rooms', config.read_text(encoding='utf-8-sig').strip()):
+        raise ValueError('Expected one public wss://hostname/rooms URL')
+    files.append(config.name)
 for name in files:
     path = (root / name).resolve()
     if not path.is_file() or path.relative_to(root).as_posix() != name:

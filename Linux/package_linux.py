@@ -1,0 +1,47 @@
+"""Build a source-only setup with Unix permissions and LF scripts."""
+import tarfile
+import re
+import io
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+sources = (root / "release-files.txt").read_text(encoding="utf-8").splitlines()
+names = ["VERSION", "Linux/updates.py", "LICENSE", "Launcher/OnlineRoom.cs", "Linux/Bridge.csproj",
+         "Linux/Bridge.cs", "Linux/launcher.py", "Linux/README.md", "Linux/Champions.sh"]
+names.extend(n for n in sources if n.startswith("engine/") and not n.endswith((".cmd",".ps1",".bat")))
+# Bundle only a plain public service address, never credentials or query tokens.
+config = root / "rooms.url.txt"
+if config.exists():
+    if config.is_symlink() or not re.fullmatch(r"wss://[A-Za-z0-9.-]+(?::[0-9]+)?/rooms",config.read_text(encoding="utf-8-sig").strip()):
+        raise ValueError("Expected one public wss://hostname/rooms URL")
+    names.append(config.name)
+archive = root/"Champions-Setup-Linux.tar.gz"
+expected = []
+with tarfile.open(archive,"w:gz") as out:
+    for name in names:
+        path = (root/name).resolve()
+        if not path.is_file() or path.relative_to(root).as_posix()!=name or path.suffix.lower() in {
+            ".iso",".bin",".elf",".state",".sav",".ps2",".inputs",".exe",".dll",".key",".log",".path"} or name.startswith(
+            ("engine/games/","engine/build/","engine/generated/","engine/tools/portable/")):
+            raise ValueError(name)
+        destination = "Champions-Reborn/"+("Champions.sh" if name=="Linux/Champions.sh" else name)
+        if destination in expected:
+            raise ValueError(destination)
+        expected.append(destination)
+        data=path.read_bytes()
+        if path.suffix in {".py",".sh",".cs",".csproj",".md"}:
+            data=data.replace(b"\r\n",b"\n")
+        if name=="Linux/Champions.sh":
+            data=data.replace(b'cd "$(dirname "$0")/.."',b'cd "$(dirname "$0")"')
+        entry=tarfile.TarInfo(destination)
+        entry.size=len(data)
+        entry.mode=0o755 if path.suffix in {".sh",".py"} else 0o644
+        out.addfile(entry,io.BytesIO(data))
+with tarfile.open(archive) as check:
+    if check.getnames()!=expected:
+        raise ValueError("Archive contents mismatch")
+    for member in check:
+        data=check.extractfile(member).read()
+        if member.name.endswith(".py"):
+            compile(data,member.name,"exec")
+print(archive.name,len(expected),"files verified")

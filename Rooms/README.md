@@ -1,0 +1,78 @@
+# Champions Reborn rooms
+
+One operator runs the service. Everyone playing uses the same service URL.
+The service handles private codes, UDP endpoint discovery and fallback
+relay traffic. No game files, save files, ISO or game build belong on the server.
+
+## Host on a public Linux server
+
+1. Use a public server with Docker Engine and Docker Compose v2. Point a
+   DNS A record such as rooms.example.org directly at its public IPv4 address.
+   Use a server near the players. The server needs inbound TCP 80 and 443
+   for Caddy and UDP 20974 for direct path discovery. Players do not need
+   to forward ports. If UDP is unavailable the WebSocket relay still works.
+2. Extract Champions-Rooms.zip and enter the directory containing compose.yaml.
+   The same files are in the repository under Rooms. Replace the sample
+   domain in the following commands with the real hostname.
+
+```sh
+printf '%s\n' 'ROOM_DOMAIN=rooms.example.org' > .env
+docker compose up -d --build
+docker compose logs --tail 40
+curl -fsS https://rooms.example.org/health
+```
+
+3. Wait for the health check to return `Champions rooms v1`. If certificate
+   issuance fails, check DNS, firewall and Caddy logs. The service and
+   gateway use Docker's private network. Only the gateway publishes HTTP.
+4. Give each player a text file named **rooms.url.txt** containing just
+   `wss://rooms.example.org/rooms`. Put it beside Champions.exe and restart
+   the launcher. Use the same current game build everywhere. See below.
+5. Stop with `docker compose down`. To update, replace the server source
+   files, preserve .env and the certificate volume, and run the build
+   command again. Restarting the service ends active rooms.
+
+## Play
+
+Choose Start New Game > Internet Game > Host New Game. Share the
+eight-digit code privately. The lobby has four slots including the host.
+Guests choose Join Existing Game, paste the code with Ctrl+V or adjust
+digit pairs with the D-pad, then select Join. The host chooses Start Game
+as soon as at least one guest has joined. Starting locks the roster.
+Each computer supplies one player. Updated hosts fall back to two slots on
+older services. Update the server and all clients for flexible lobbies.
+Direct LAN is the separate two-player IP mode and needs no service.
+
+## Local service test
+
+With the .NET 10 SDK, run this from the extracted service directory.
+
+```sh
+dotnet run --project Rooms.csproj -c Release -- --urls http://127.0.0.1:20975
+```
+
+For this PC only use `ws://127.0.0.1:20975/rooms` in rooms.url.txt.
+Other PCs need the public WSS endpoint. The launcher also accepts
+RTA_ROOM_URL as an override. Set RTA_RELAY_ONLY=1 before launching to
+test a client with direct UDP disabled. A health check tests the web
+endpoint only. To verify play, join with multiple clients and review the
+[room] entries in each game log. Counts at startup can change as paths settle.
+
+## Limitations and trust
+
+This is an experimental input synchronization service for trusted players.
+Everyone in a room sees the other players' network endpoints. The server
+distributes keys over WSS and must be trusted. Pairwise inputs use AES-GCM.
+The service has no player accounts, identity verification or moderation.
+Anyone with the room code can take an open seat. Do not publish codes.
+Limit access and monitor bandwidth if hosting beyond a group of friends.
+The service limits room count and message rates. An unused lobby expires
+after ten minutes. Any participant disconnect ends the room.
+
+The launcher tries direct UDP between peers, with WebSocket relay for
+unreachable pairs. It uses a three-frame input delay and redundant samples.
+A slow peer can stall everyone. The clients do not exchange game memory
+or recover divergent world states. Use fresh characters, keep separate
+test saves, avoid quick loads, and restart if the screens diverge.
+No mid-session join, online character transfer or reconnection yet.
+

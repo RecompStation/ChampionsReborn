@@ -1,0 +1,472 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.IO.Pipes;
+
+sealed class OnlineRoom : IDisposable
+{
+    // Each encrypted packet carries the most recent eight controller samples.
+    const int History = 8, Delay = 3, Payload = 4 + 8 * History, Size = 30 + Payload;
+    readonly ClientWebSocket ws = new();
+    readonly SemaphoreSlim writer = new(1);
+    readonly CancellationTokenSource stop = new();
+    readonly object gate = new();
+    readonly byte[][][] frames = Enumerable.Range(0, 4).Select(_ => new byte[32][]).ToArray();
+    readonly Link?[] links = new Link?[4];
+    volatile byte[]? latest;
+    readonly byte[] history = new byte[Payload];
+    readonly bool relayOnly;
+    UdpClient? udp;
+    volatile int code, seat, players, joined;
+    volatile bool live;
+    int tick;
+    public int Direct => links.Count(p => p?.Direct == true);
+    public int Seat => seat;
+    public int Joined => joined;
+    public bool Live => live;
+    public int Code => code;
+    public bool Failed => stop.IsCancellationRequested;
+    public OnlineRoom(bool forceRelay = false) { relayOnly = forceRelay; }
+    sealed class Link(byte[] key, IPEndPoint? endpoint)
+    {
+        public readonly byte[] Key = key;
+        public readonly IPEndPoint? Endpoint = endpoint;
+        public volatile bool Direct;
+        public volatile bool RelayRequired;
+        public void FallBack() { RelayRequired = true; Direct = false; }
+    }
+    async Task Send(byte[] bytes)
+    {
+        await writer.WaitAsync(stop.Token);
+        try { await ws.SendAsync(bytes.AsMemory(), WebSocketMessageType.Binary, true, stop.Token); }
+        finally { writer.Release(); }
+    }
+    public async Task Start()
+    {
+        try { await Send([1]); } catch { Dispose(); }
+    }
+    public async Task Run(Uri uri, int room, int capacity)
+    {
+        try
+        {
+            if (uri.Scheme != "wss" && !(uri.IsLoopback && uri.Scheme == "ws")) throw new InvalidDataException();
+            stop.CancelAfter(10000);
+            ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(10);
+            ws.Options.KeepAliveTimeout = TimeSpan.FromSeconds(15);
+            // Older servers require every seat to be filled. They ignore the
+            // extension and see a two-seat request, so a pair can still start.
+            bool flexible = room == 0 && capacity == 4;
+            if (flexible) ws.Options.SetRequestHeader("X-Champions-Lobby", "flex4");
+            await ws.ConnectAsync(uri, stop.Token);
+            byte[] hello = "CR03....."u8.ToArray();
+            BitConverter.TryWriteBytes(hello.AsSpan(4), room);
+            hello[8] = (byte)(flexible ? 2 : capacity);
+            await Send(hello);
+            stop.CancelAfter(Timeout.Infinite);
+            byte[] buffer = new byte[256];
+            while (!Failed)
+            {
+                int n = 0;
+                ValueWebSocketReceiveResult r;
+                do
+                {
+                    if (n >= buffer.Length) throw new InvalidDataException();
+                    r = await ws.ReceiveAsync(buffer.AsMemory(n), stop.Token);
+                    if (r.MessageType != WebSocketMessageType.Binary) return;
+                    n += r.Count;
+                } while (!r.EndOfMessage);
+                if (n == 2 && buffer[0] == 255 && buffer[1] < players && links[buffer[1]] is Link retry)
+                {
+                    retry.FallBack();
+                    if (latest is byte[] copy) await Send(Encode(buffer[1], copy));
+                    continue;
+                }
+                if (n == Size && buffer[0] < 4) { Receive(buffer[..n], null); continue; }
+                var fields = Encoding.ASCII.GetString(buffer, 0, n).Split(' ');
+                switch (fields[0])
+                {
+                    case "HELLO":
+                        seat = int.Parse(fields[2]); players = int.Parse(fields[3]);
+                        if (players is < 2 or > 4 || seat < 0 || seat >= players) throw new InvalidDataException();
+                        code = int.Parse(fields[1]);
+                        if (!relayOnly) _ = Discover(uri.Host, int.Parse(fields[5]), Convert.FromHexString(fields[4]));
+                        break;
+                    case "COUNT": joined = int.Parse(fields[1]); break;
+                    case "LINK":
+                        IPEndPoint.TryParse(fields[2], out var endpoint);
+                        links[int.Parse(fields[1])] = new Link(Convert.FromHexString(fields[3]), endpoint);
+                        break;
+                    case "GO":
+                        if (joined < 2 || joined > players || seat >= joined) throw new InvalidDataException();
+                        players = joined;
+                        for (int i = 0; i < links.Length; i++)
+                            if ((links[i] != null) != (i < players && i != seat)) throw new InvalidDataException();
+                        _ = Punch(); live = true; break;
+                    default: throw new InvalidDataException();
+                }
+            }
+        }
+        catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex.Message); }
+        finally { Dispose(); }
+    }
+    async Task Discover(string host, int port, byte[] token)
+    {
+        try
+        {
+            var ip = (await Dns.GetHostAddressesAsync(host, AddressFamily.InterNetwork, stop.Token)).First();
+            var server = new IPEndPoint(ip, port);
+            using var socket = new UdpClient(0);
+            udp = socket;
+            async Task Register()
+            {
+                while (!Failed && !live)
+                {
+                    await socket.SendAsync(token, server, stop.Token);
+                    await Task.Delay(3000, stop.Token);
+                }
+            }
+            var registering = Register();
+            while (!Failed)
+            {
+                var msg = await socket.ReceiveAsync(stop.Token);
+                #if ROOM_TESTS
+                if (dropIncoming) continue;
+#endif
+                if (msg.Buffer.Length == Size) Receive(msg.Buffer, msg.RemoteEndPoint);
+                if (registering.IsFaulted) break;
+            }
+        }
+        catch (Exception ex) when (ex is SocketException or InvalidOperationException or OperationCanceledException) { }
+        finally
+        {
+            udp = null;
+            foreach (var link in links) link?.FallBack();
+        }
+    }
+    byte[] Encode(int target, byte[] payload)
+    {
+        var data = new byte[Size];
+        data[0] = (byte)seat; data[1] = (byte)target;
+        RandomNumberGenerator.Fill(data.AsSpan(2, 12));
+        using var aes = new AesGcm(links[target]!.Key, 16);
+        aes.Encrypt(data.AsSpan(2, 12), payload, data.AsSpan(30), data.AsSpan(14, 16), data.AsSpan(0, 2));
+        return data;
+    }
+    bool Datagram(Link link, byte[] bytes)
+    {
+        if (link.Endpoint == null || udp == null) return false;
+        try { return udp?.Send(bytes, bytes.Length, link.Endpoint) == bytes.Length; }
+        catch (Exception ex) when (ex is SocketException or ObjectDisposedException) { return false; }
+    }
+    void Probe(int target, int kind)
+    {
+        byte[] payload = new byte[Payload];
+        BitConverter.TryWriteBytes(payload, kind);
+        Datagram(links[target]!, Encode(target, payload));
+    }
+#if ROOM_TESTS
+    // Simulate a NAT silently dropping inbound UDP without a local socket error.
+    volatile bool dropIncoming;
+    internal void LoseUdp() => dropIncoming = true;
+#endif
+    async Task Punch()
+    {
+        for (int pass = 0; pass < 10 && !Failed; pass++)
+        {
+            for (int i = 0; i < players; i++) if (links[i] is { Direct: false, RelayRequired: false }) Probe(i, -1);
+            await Task.Delay(100);
+        }
+    }
+    void Receive(byte[] data, IPEndPoint? from)
+    {
+        int sender = data[0];
+        if (sender >= players || data[1] != seat || links[sender] is not Link link) return;
+        if (from != null && !from.Equals(link.Endpoint)) return;
+        Span<byte> payload = stackalloc byte[Payload];
+        try
+        {
+            using var aes = new AesGcm(link.Key, 16);
+            aes.Decrypt(data.AsSpan(2, 12), data.AsSpan(30), data.AsSpan(14, 16), payload, data.AsSpan(0, 2));
+        }
+        catch (CryptographicException) { return; }
+        int index = BitConverter.ToInt32(payload);
+        if (index == -1 && from != null) { Probe(sender, -2); return; }
+        if (index == -2 && from != null) { if (!link.RelayRequired) link.Direct = true; return; }
+        lock (gate)
+        {
+            if (index == EndInput && from == null)
+            {
+                int next = BitConverter.ToInt32(payload[4..]);
+                int cutoff = BitConverter.ToInt32(payload[12..]);
+                if (next == generation + 1 && cutoff >= inputBase && cutoff >= tick - Delay &&
+                    cutoff <= tick + History && stoppedAt[sender] < 0)
+                {
+                    stoppedAt[sender] = cutoff;
+                    Monitor.PulseAll(gate);
+                }
+                return;
+            }
+            if (index is >= Resume and <= Travel && from == null)
+            {
+                ReceiveTravel(index, sender, payload);
+                return;
+            }
+            if (index < inputBase || index < tick - Delay || index > tick + History) return;
+            for (int j = 0; j < History && index - j >= Math.Max(inputBase, tick - Delay); j++)
+                frames[sender][(index - j) % 32] ??= payload.Slice(4 + 8 * j, 8).ToArray();
+            Monitor.PulseAll(gate);
+        }
+    }
+    // Reliable, encrypted room messages share the relay envelope with controller
+    // packets. Only seat zero can issue a destination, load grant or release.
+    // A loader stops polling. Flush its final history over the reliable path
+    // and mark the first absent tick, so lagging peers can reach their loader.
+    const int EndInput = -8, CatchUp = 120, Gap = 512;
+    static readonly byte[] Neutral = [0, 0, 128, 128, 128, 128, 255, 255];
+    readonly int[] stoppedAt = [-1, -1, -1, -1];
+    const int Travel = -3, Accepted = -4, Load = -5, Ready = -6, Resume = -7;
+    int generation, inputBase;
+    readonly Dictionary<(int kind, int sender), (int id, uint area, int start)> travel = new();
+
+    void ReceiveTravel(int kind, int sender, ReadOnlySpan<byte> packet)
+    {
+        bool fromHost = kind is Travel or Load or Resume;
+        if (fromHost ? sender != 0 || seat == 0 : seat != 0 || sender == 0) return;
+        int id = BitConverter.ToInt32(packet[4..]);
+        if (id != generation && !(kind == Travel && id == generation + 1)) return;
+        travel[(kind, sender)] = (id, BitConverter.ToUInt32(packet[8..]), BitConverter.ToInt32(packet[12..]));
+        Monitor.PulseAll(gate);
+    }
+
+    async Task SendTravel(int kind, uint area, int start)
+    {
+        var packet = new byte[Payload];
+        BitConverter.TryWriteBytes(packet, kind);
+        BitConverter.TryWriteBytes(packet.AsSpan(4), generation);
+        BitConverter.TryWriteBytes(packet.AsSpan(8), area);
+        BitConverter.TryWriteBytes(packet.AsSpan(12), start);
+        for (int i = 0; i < players; i++)
+            if (i != seat && (kind == EndInput || seat == 0 || i == 0))
+            {
+                if (kind == EndInput && latest is byte[] tail) await Send(Encode(i, tail));
+                await Send(Encode(i, packet));
+            }
+    }
+
+    int AwaitTravel(int kind, uint area, int start)
+    {
+        long until = Environment.TickCount64 + 29000;
+        lock (gate)
+        {
+            for (int i = 0; i < players; i++)
+            {
+                if (i == seat || (seat != 0 && i != 0)) continue;
+                while (true)
+                {
+                    if (Failed || Environment.TickCount64 >= until) throw new IOException("Area transition timed out");
+                    if (travel.TryGetValue((kind, i), out var m) && m.id == generation)
+                    {
+                        travel.Remove((kind, i));
+                        if (m.area != area || (kind == Travel ? Math.Abs((long)m.start - tick - Gap) > CatchUp + Delay : m.start != start))
+                            throw new IOException("Area transition mismatch");
+                        start = m.start;
+                        break;
+                    }
+                    Monitor.Wait(gate, 100);
+                }
+            }
+            return start;
+        }
+    }
+
+    public async Task BeginArea(uint area)
+    {
+        lock (gate) generation++;
+        await SendTravel(EndInput, area, tick);
+        int start = checked(tick + Gap);
+        if (seat == 0)
+        {
+            await SendTravel(Travel, area, start);
+            AwaitTravel(Accepted, area, start);
+            await SendTravel(Load, area, start);
+        }
+        else
+        {
+            start = AwaitTravel(Travel, area, start);
+            await SendTravel(Accepted, area, start);
+            AwaitTravel(Load, area, start);
+        }
+        // Skip beyond the old receive window so delayed UDP cannot become
+        // input for the new map. Prime the input delay with neutral frames.
+        lock (gate)
+        {
+            inputBase = tick = start;
+            latest = null;
+            Array.Fill(stoppedAt, -1);
+            Array.Clear(history);
+            foreach (var ring in frames) Array.Clear(ring);
+        }
+    }
+
+    public async Task FinishArea(uint area)
+    {
+        if (seat == 0)
+        {
+            AwaitTravel(Ready, area, inputBase);
+            await SendTravel(Resume, area, inputBase);
+        }
+        else
+        {
+            await SendTravel(Ready, area, inputBase);
+            AwaitTravel(Resume, area, inputBase);
+        }
+    }
+
+    public async Task Sample(byte[] input, byte[] result)
+    {
+        if (!live || Failed) throw new IOException();
+        Array.Copy(history, 4, history, 12, Payload - 12);
+        BitConverter.TryWriteBytes(history, tick);
+        input.CopyTo(history, 4); latest = history.ToArray();
+        frames[seat][tick % 32] = input;
+        for (int i = 0; i < players; i++)
+        {
+            if (links[i] is not Link link) continue;
+            var packet = Encode(i, history);
+            if (link.Direct)
+            {
+                if (Datagram(link, packet)) continue;
+                link.FallBack();
+            }
+            await Send(packet);
+        }
+        int required = tick - Delay;
+        if (required < inputBase)
+        {
+            for (int i = 0; i < players; i++) Neutral.CopyTo(result, i * 8);
+        }
+        else
+        {
+            // One peer can stop polling during synchronous disc loads. Keep
+            // waiting for the same frame. The native bridge allows 32 seconds.
+            long until = Environment.TickCount64 + 30000;
+            for (int i = 0; i < players; i++)
+            {
+                while (true)
+                {
+                    lock (gate)
+                    {
+                        if (stoppedAt[i] >= 0 && required >= stoppedAt[i])
+                        {
+                            if (required - stoppedAt[i] >= CatchUp)
+                                throw new IOException("Local game did not reach the area loader");
+                            Neutral.CopyTo(result, i * 8);
+                            break;
+                        }
+                        if (frames[i][required % 32] is byte[] sample)
+                        {
+                            sample.CopyTo(result, i * 8);
+
+                            break;
+                        }
+                        if (Failed || Environment.TickCount64 > until) throw new IOException();
+                        if (Monitor.Wait(gate, 80)) continue;
+                    }
+                    // Re-send history on the reliable path if UDP stops working.
+                    if (links[i] is Link stalled)
+                    {
+                        stalled.FallBack();
+                        await Send([255, (byte)i]);
+                    }
+                }
+            }
+        }
+        lock (gate)
+        {
+            if (required >= inputBase) for (int i = 0; i < players; i++) frames[i][required % 32] = null!;
+            tick++;
+        }
+    }
+    public void Status(byte[] reply)
+    {
+        reply[0] = (byte)(Failed ? 4 : live ? 3 : code != 0 ? 2 : 1);
+        reply[1] = (byte)players; reply[2] = (byte)seat; reply[3] = (byte)joined;
+        BitConverter.TryWriteBytes(reply.AsSpan(4), code); reply[8] = (byte)Direct;
+    }
+    public void Dispose()
+    {
+        stop.Cancel(); ws.Dispose(); udp?.Dispose();
+        lock (gate) Monitor.PulseAll(gate);
+    }
+}
+
+// The child process receives a random, same-user pipe name. No local TCP service.
+sealed class GameLink : IDisposable
+{
+    readonly NamedPipeServerStream pipe;
+    readonly string service;
+    public GameLink(System.Diagnostics.ProcessStartInfo start, string home)
+    {
+        var path = Path.Combine(home, "rooms.url.txt");
+        service = Environment.GetEnvironmentVariable("RTA_ROOM_URL") ?? (File.Exists(path) ? File.ReadAllText(path).Trim() : "");
+        var name = "champions-" + Guid.NewGuid().ToString("N");
+        if (OperatingSystem.IsLinux()) name = Path.Combine(home, name);
+        pipe = new(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        start.Environment["RTA_ROOM_PIPE"] = name;
+        start.Environment.Remove("RTA_ROOM_CONFIGURED");
+        if (service.Length > 0) start.Environment["RTA_ROOM_CONFIGURED"] = "1";
+        _ = Task.Run(Serve);
+    }
+    public volatile int CurrentCode;
+    async Task Serve()
+    {
+        OnlineRoom? room = null;
+        try
+        {
+            await pipe.WaitForConnectionAsync();
+            byte[] command = new byte[16], reply = new byte[33];
+            while (pipe.IsConnected)
+            {
+                await pipe.ReadExactlyAsync(command);
+                Array.Clear(reply);
+                try
+                {
+                    switch (command[0])
+                    {
+                        case 1:
+                            room?.Dispose();
+                            room = new OnlineRoom(Environment.GetEnvironmentVariable("RTA_RELAY_ONLY") == "1");
+                            _ = room.Run(new Uri(service), BitConverter.ToInt32(command, 4), command[1]);
+                            break;
+                        case 2: break;
+                        case 3: _ = room!.Start(); break;
+                        case 4:
+                            await room!.Sample(command[8..16], reply);
+                            break;
+                        case 6: await room!.BeginArea(BitConverter.ToUInt32(command, 4)); break;
+                        case 7: await room!.FinishArea(BitConverter.ToUInt32(command, 4)); break;
+                        case 5: room?.Dispose(); room = null; break;
+                        default: return;
+                    }
+                    if (command[0] is not (4 or 6 or 7))
+                    {
+                        room?.Status(reply);
+                        CurrentCode = room?.Code ?? 0;
+                    }
+                }
+                catch
+                {
+                    room?.Dispose();
+                    Array.Fill(reply, (byte)255);
+                }
+                await pipe.WriteAsync(reply);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or OperationCanceledException) { }
+        finally { room?.Dispose(); }
+    }
+    public void Dispose() => pipe.Dispose();
+}
+

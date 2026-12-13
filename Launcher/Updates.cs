@@ -1,0 +1,103 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+partial class Champions {
+    const string Repo="RecompStation/ChampionsReborn", Asset="Champions-Setup.zip";
+    static readonly DirectoryInfo here=new(AppContext.BaseDirectory);
+    static readonly string install=here.Parent?.Name==".updates" ? here.Parent.Parent!.FullName : here.FullName;
+    static readonly string updates=Path.Combine(install,".updates"), current=Path.Combine(updates,"current"),
+        automatic=Path.Combine(install,".auto-update");
+    static readonly Regex tagFormat=new(@"^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$",RegexOptions.CultureInvariant);
+    static string LocalTag(string dir)=>"v"+File.ReadAllText(Path.Combine(dir,"VERSION")).Trim();
+    static bool Redirect(string[] args){
+        if(here.Parent?.Name==".updates" || !File.Exists(current))return false;
+        string id=File.ReadAllText(current).Trim();
+        if(!Guid.TryParseExact(id,"N",out _))return false;
+        string path=Path.Combine(updates,id,"Champions.exe");
+        if(!File.Exists(path))return false;
+        var p=new ProcessStartInfo(path){UseShellExecute=false};
+        foreach(string arg in args)p.ArgumentList.Add(arg);
+        Process.Start(p);
+        return true;
+    }
+    void UpdateControls(){
+        Btn(page,394,145,185,"Check for updates",async ()=>await CheckUpdate(false));
+        TextAt(page,580,12,160,LocalTag(home),11,true);
+        var auto=Add(page,new CheckBox{Checked=File.Exists(automatic)},590,145,155,38,"Auto-update");
+        auto.Click+=(_,_)=>{
+            try{
+                if(auto.Checked)File.WriteAllText(automatic,"on");
+                else File.Delete(automatic);
+            }catch(Exception e){auto.Checked=File.Exists(automatic);Error(e);}
+        };
+    }
+    internal static (string Tag, string Hash)? SelectRelease(JsonElement release,string local){
+        string tag=release.GetProperty("tag_name").GetString()??"";
+        if(release.GetProperty("draft").GetBoolean() || release.GetProperty("prerelease").GetBoolean() ||
+            !tagFormat.IsMatch(tag) || Version.Parse(tag[1..])<=Version.Parse(local[1..]))return null;
+        foreach(var item in release.GetProperty("assets").EnumerateArray()){
+            if(item.GetProperty("name").GetString()!=Asset)continue;
+            var digest=item.TryGetProperty("digest",out var d)?d.GetString():null;
+            if(digest==null || !Regex.IsMatch(digest,"^sha256:[0-9a-fA-F]{64}$"))
+                throw new Exception("The release has no valid SHA-256 digest.");
+            return (tag,digest[7..]);
+        }
+        throw new Exception("The latest release has no Windows setup package.");
+    }
+    Task CheckUpdate(bool auto)=>Work(async ()=>{
+        try{
+            status.Text="Checking GitHub for updates...";
+            using var http=new HttpClient{Timeout=TimeSpan.FromSeconds(12),MaxResponseContentBufferSize=64*1024*1024};
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("ChampionsReborn-Launcher/1");
+            using var response=await http.GetAsync($"https://api.github.com/repos/{Repo}/releases/latest");
+            if((int)response.StatusCode==404){status.Text="No public release found. You can still play offline.";return;}
+            response.EnsureSuccessStatusCode();
+            using var doc=JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());
+            var release=SelectRelease(doc.RootElement,LocalTag(home));
+            if(release==null){status.Text="No newer stable version available.";return;}
+            var (tag,digest)=release.Value;
+            status.Text=$"{tag} available.";
+            if(Directory.Exists(Path.Combine(install,".git"))){
+                status.Text+=" Update this development checkout with Git.";
+                return;
+            }
+            if(!File.Exists(iso)){status.Text+=" Choose your ISO first.";return;}
+            if(!auto && MessageBox.Show(this,$"Download {tag} from {Repo}, rebuild from your ISO and restart? The previous build will remain on disk.",
+                "Champions update",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+            status.Text=$"Downloading {tag}...";
+            var bytes=await http.GetByteArrayAsync($"https://github.com/{Repo}/releases/download/{tag}/{Asset}");
+            if(!Convert.ToHexString(SHA256.HashData(bytes)).Equals(digest,StringComparison.OrdinalIgnoreCase))
+                throw new Exception("Update checksum mismatch.");
+            var id=Guid.NewGuid().ToString("N");
+            var stage=Path.Combine(updates,id);
+            Directory.CreateDirectory(stage);
+            await Task.Run(()=>{
+                using var zip=new ZipArchive(new MemoryStream(bytes));
+                if(zip.Entries.Sum(e=>e.Length)>512L*1024*1024)throw new InvalidDataException("Setup too large.");
+                zip.ExtractToDirectory(stage);
+                if(LocalTag(stage)!=tag || !File.Exists(Path.Combine(stage,"Champions.exe")))
+                    throw new InvalidDataException("Setup does not match release.");
+            });
+            await BuildAt(stage);
+            if(!File.Exists(Path.Combine(stage,@"engine\build\native-rta\ps2run.exe")) ||
+               !File.Exists(Path.Combine(stage,"disc.path")))throw new Exception("Incomplete build.");
+            var next=current+"."+id;
+            File.WriteAllText(next,id);
+            var start=new ProcessStartInfo(Path.Combine(stage,"Champions.exe")){UseShellExecute=false};
+            start.ArgumentList.Add("--updated");
+            start.ArgumentList.Add(Environment.ProcessId.ToString());
+            File.Move(next,current,true);
+            try{Process.Start(start);}
+            catch{
+                if(here.Parent?.Name==".updates")File.WriteAllText(current,here.Name);
+                else File.Delete(current);
+                throw;
+            }
+            busy=false;
+            Close();
+        }catch(Exception e) when(auto){status.Text="Update skipped. "+e.Message;}
+    });
+}

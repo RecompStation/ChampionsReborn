@@ -1,0 +1,439 @@
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <cerrno>
+#include <chrono>
+#include <fcntl.h>
+#include <netdb.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+using SOCKET=int;
+constexpr int INVALID_SOCKET=-1;
+static auto GetTickCount64(){
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+#endif
+#include "ps2/rta_room.hpp"
+#include "ps2/memory.hpp"
+#include <cstdio>
+#include <cstring>
+#include <cstdint>
+
+#include <cstdlib>
+// LAN uses TCP. Internet rooms use a same-user pipe to the launcher.
+namespace ps2::room {
+namespace {
+constexpr unsigned port = 20973;
+#ifdef _WIN32
+constexpr int sendFlags=0;
+#else
+constexpr int sendFlags=MSG_NOSIGNAL;
+#endif
+SOCKET listener = INVALID_SOCKET, peer = INVALID_SOCKET;
+Phase state = idle;
+bool hosting = false;
+std::string endpoint;
+unsigned long long deadline = 0;
+unsigned sequence = 0;
+#ifdef _WIN32
+HANDLE bridge=INVALID_HANDLE_VALUE;
+#else
+int bridge=-1;
+constexpr int INVALID_HANDLE_VALUE=-1;
+#endif
+bool managed=false, loadingArea=false;
+unsigned areaKey=0;
+unsigned seats=2, occupied=0, localSeat=0, invitation=0;
+bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=nullptr) {
+    if(bridge==INVALID_HANDLE_VALUE){
+        const char *name=std::getenv("RTA_ROOM_PIPE");
+#ifdef _WIN32
+        if(!name || std::strncmp(name,"champions-",10)!=0 || std::strlen(name)!=42)return false;
+        std::string path="\\\\.\\pipe\\";
+        bridge=CreateFileA((path+name).c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,
+                           FILE_FLAG_OVERLAPPED|SECURITY_SQOS_PRESENT|SECURITY_IDENTIFICATION,nullptr);
+#else
+        sockaddr_un addr{};
+        addr.sun_family=AF_UNIX;
+        if(!name || *name!='/' || std::strlen(name)>=sizeof(addr.sun_path))return false;
+        std::strcpy(addr.sun_path,name);
+        bridge=socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0);
+        if(bridge<0)return false;
+        timeval timeout{32,0};
+        if(connect(bridge,(sockaddr*)&addr,sizeof(addr)) ||
+           setsockopt(bridge,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout)) ||
+           setsockopt(bridge,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout))){
+            ::close(bridge);bridge=-1;return false;
+        }
+#endif
+        if(bridge==INVALID_HANDLE_VALUE)return false;
+    }
+    unsigned char request[16]{},reply[33]{};
+    request[0]=op;request[1]=n;
+    std::memcpy(request+4,&code,4);
+    if(pads)std::memcpy(request+8,pads,8);
+#ifdef _WIN32
+    auto transfer=[](bool write,unsigned char *bytes,DWORD size){
+        OVERLAPPED io{};
+        DWORD done=0;
+        BOOL ok=write?WriteFile(bridge,bytes,size,&done,&io):ReadFile(bridge,bytes,size,&done,&io);
+        if(!ok && GetLastError()==ERROR_IO_PENDING){
+            if(WaitForSingleObject(bridge,32000)!=WAIT_OBJECT_0){
+                CancelIoEx(bridge,&io);
+                GetOverlappedResult(bridge,&io,&done,TRUE);
+                return false;
+            }
+            ok=GetOverlappedResult(bridge,&io,&done,FALSE);
+        }
+        return ok && done==size;
+    };
+#else
+    auto transfer=[](bool write,unsigned char *bytes,size_t size){
+        while(size){
+            auto n=write?send(bridge,bytes,size,MSG_NOSIGNAL):recv(bridge,bytes,size,0);
+            if(n<0 && errno==EINTR)continue;
+            if(n<=0)return false;
+            bytes+=n;size-=n;
+        }
+        return true;
+    };
+#endif
+    if(!transfer(true,request,sizeof(request))||!transfer(false,reply,sizeof(reply))){
+#ifdef _WIN32
+        CloseHandle(bridge);
+#else
+        ::close(bridge);
+#endif
+        bridge=INVALID_HANDLE_VALUE;
+        return false;
+    }
+    if(reply[32])return false;
+    if(op==5 || op==6 || op==7)return true;
+    if(pads){std::memcpy(pads,reply,32);return true;}
+    if(reply[0]==1){state=connecting;return true;}
+    if(reply[0]!=2 && reply[0]!=3)return false;
+    seats=reply[1];localSeat=reply[2];occupied=reply[3];
+    std::memcpy(&invitation,reply+4,4);
+    if(seats<2||seats>4||localSeat>=seats||occupied>seats)return false;
+    if(reply[0]==3){
+        state=aligning;sequence=0;
+        std::fprintf(stderr,"[room] P%u of %u, %u direct connections at start\n",localSeat+1,seats,reply[8]);
+    }else state=hosting && occupied>=2?approve:waiting;
+    return true;
+}
+
+bool privateAddress(in_addr ip) {
+    unsigned v = ntohl(ip.s_addr);
+    return (v >> 24) == 127 || (v >> 24) == 10 || (v >> 16) == 0xc0a8 || (v >> 20) == 0xac1 ||
+           (v >> 22) == 0x191;
+}
+#ifdef _WIN32
+bool startup() {
+    static bool ok = []() {
+        WSADATA w;
+        return WSAStartup(MAKEWORD(2, 2), &w) == 0;
+    }();
+    return ok;
+}
+bool nonblocking(SOCKET s, bool flag) {
+    u_long mode = flag;
+    return ioctlsocket(s, FIONBIO, &mode) == 0;
+}
+void release(SOCKET &s) {
+    if (s != INVALID_SOCKET)
+        closesocket(s);
+    s = INVALID_SOCKET;
+}
+#else
+bool startup(){return true;}
+bool nonblocking(int s,bool flag){
+    int flags=fcntl(s,F_GETFL);
+    return flags>=0 && fcntl(s,F_SETFL,flag?flags|O_NONBLOCK:flags&~O_NONBLOCK)==0;
+}
+void release(int &s){if(s>=0)::close(s);s=-1;}
+int WSAGetLastError(){return errno;}
+constexpr int WSAEWOULDBLOCK=EWOULDBLOCK;
+#endif
+void fail() {
+    if (state == playing)
+        disconnected = true;
+    std::fprintf(stderr, "[room] connection ended at input %u (socket %d)\n", sequence, WSAGetLastError());
+    close();
+    state = failed;
+}
+void start() {
+    release(listener);
+#ifdef _WIN32
+    DWORD ms = 3000;
+#else
+    timeval ms{3,0};
+#endif
+    int yes = 1;
+    if (!nonblocking(peer, false) || setsockopt(peer, SOL_SOCKET, SO_RCVTIMEO, (char *)&ms, sizeof(ms)) ||
+        setsockopt(peer, SOL_SOCKET, SO_SNDTIMEO, (char *)&ms, sizeof(ms)) ||
+        setsockopt(peer, IPPROTO_TCP, TCP_NODELAY, (char *)&yes, sizeof(yes)))
+        return fail();
+    state = aligning;
+    sequence = 0;
+    std::fprintf(stderr, "[room] connected as P%d\n", hosting ? 1 : 2);
+}
+} // namespace
+Phase phase() { return state; }
+unsigned size(){return seats;}
+unsigned seat(){return localSeat+1;}
+unsigned joined(){return occupied;}
+unsigned code(){return invitation;}
+void openRoom(unsigned players,unsigned code){
+    close();
+    hosting=code==0;managed=true;
+    if(!callLauncher(1,players,code))fail();
+}
+std::string address() { return endpoint; }
+void close() {
+    if(managed && bridge!=INVALID_HANDLE_VALUE)callLauncher(5);
+    loadingArea=false;
+    managed=false;seats=2;occupied=invitation=localSeat=0;
+    enteringCode=false;codeKeys.clear();
+    enteringAddress = false;
+    pastedIP = 0;
+    release(peer);
+    release(listener);
+    state = idle;
+    endpoint.clear();
+}
+void host() {
+    close();
+    hosting = true;
+    if (!startup())
+        return fail();
+    listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+#ifdef _WIN32
+    BOOL exclusive = TRUE;
+    if (listener == INVALID_SOCKET ||
+        setsockopt(listener, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (char *)&exclusive, sizeof(exclusive)) ||
+#else
+    if (listener == INVALID_SOCKET ||
+#endif
+        !nonblocking(listener, true) || bind(listener, (sockaddr *)&a, sizeof(a)) || listen(listener, 1))
+        return fail();
+    state = waiting;
+    char name[256]{};
+    addrinfo hints{}, *list = nullptr;
+    hints.ai_family = AF_INET;
+    if (!gethostname(name, sizeof(name)) && !getaddrinfo(name, nullptr, &hints, &list)) {
+        for (auto *i = list; i; i = i->ai_next) {
+            auto ip = ((sockaddr_in *)i->ai_addr)->sin_addr;
+            unsigned v = ntohl(ip.s_addr);
+            if ((v >> 24) == 10 || (v >> 16) == 0xc0a8 || (v >> 20) == 0xac1) {
+                endpoint = inet_ntoa(ip);
+                break;
+            }
+        }
+        freeaddrinfo(list);
+    }
+    std::fprintf(stderr, "[room] waiting on TCP %u\n", port);
+}
+// Start exchanging neutral pad samples at the same vblank phase on each PC.
+void align(unsigned long long frame) {
+    if (state == aligning && frame % 16 == 0) {
+        state = playing;
+        std::fprintf(stderr,"[room] barrier at frame %llu\n",frame);
+    }
+}
+void join(const std::string &ip) {
+    close();
+    hosting = false;
+    localSeat = 1;
+    if (!startup())
+        return fail();
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    if (inet_pton(AF_INET, ip.c_str(), &a.sin_addr) != 1 || !privateAddress(a.sin_addr))
+        return fail();
+    peer = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (peer == INVALID_SOCKET || !nonblocking(peer, true))
+        return fail();
+    if (connect(peer, (sockaddr *)&a, sizeof(a)) &&
+#ifdef _WIN32
+        WSAGetLastError() != WSAEWOULDBLOCK)
+#else
+        errno != EINPROGRESS)
+#endif
+        return fail();
+    state = connecting;
+    deadline = GetTickCount64() + 30000;
+}
+void poll() {
+    if(managed){
+        if(state!=aligning && state!=playing && !callLauncher(2))fail();
+        return;
+    }
+    if (state == waiting) {
+        sockaddr_in a{};
+#ifdef _WIN32
+        int len = sizeof(a);
+#else
+        socklen_t len = sizeof(a);
+#endif
+        peer = accept(listener, (sockaddr *)&a, &len);
+        if (peer == INVALID_SOCKET) {
+            if (WSAGetLastError() != WSAEWOULDBLOCK)
+                fail();
+            return;
+        }
+        if (!privateAddress(a.sin_addr)) {
+            release(peer);
+            return;
+        }
+        endpoint = inet_ntoa(a.sin_addr);
+        state = approve;
+        deadline = GetTickCount64() + 30000;
+        std::fprintf(stderr, "[room] approval requested\n");
+    }
+    if (state != connecting && state != approve)
+        return;
+    if (GetTickCount64() > deadline)
+        return fail();
+#ifdef _WIN32
+    WSAPOLLFD p{peer, POLLRDNORM, 0};
+    int ready=WSAPoll(&p,1,0);
+#else
+    pollfd p{peer,POLLRDNORM,0};
+    int ready=::poll(&p,1,0);
+#endif
+    if (ready < 0 || (p.revents & (POLLERR | POLLHUP | POLLNVAL)))
+        return fail();
+    if (!(p.revents & POLLRDNORM))
+        return;
+    char greeting[4];
+    int n = recv(peer, greeting, 4, MSG_PEEK);
+    if (n <= 0 || state == approve)
+        return fail();
+    if (n < 4)
+        return;
+    if (std::memcmp(greeting, "CR02", 4) || recv(peer, greeting, 4, 0) != 4)
+        return fail();
+    start();
+}
+void acceptGuest() {
+    if (state != approve)
+        return;
+    if(managed){
+        if(!callLauncher(3))fail();
+        return;
+    }
+    if (send(peer, "CR02", 4, sendFlags) != 4)
+        return fail();
+    start();
+}
+bool exchange(unsigned char *local, unsigned char *remote) {
+    unsigned char tx[12], rx[12];
+    std::memcpy(tx, &sequence, 4);
+    std::memcpy(tx + 4, local, 8);
+    auto until = GetTickCount64() + 3000;
+    for (int i = 0; i < 12;) {
+        int n = send(peer, (char *)tx + i, 12 - i, sendFlags);
+        if (n <= 0 || GetTickCount64() > until)
+            return false;
+        i += n;
+    }
+    for (int i = 0; i < 12;) {
+        int n = recv(peer, (char *)rx + i, 12 - i, 0);
+        if (n <= 0 || GetTickCount64() > until)
+            return false;
+        i += n;
+    }
+    if (std::memcmp(rx, tx, 4))
+        return false;
+    std::memcpy(remote, rx + 4, 8);
+    if (++sequence % 300 == 0)
+        std::fprintf(stderr, "[room] exchanged %u inputs\n", sequence);
+    return true;
+}
+void beginArea() {
+    if(!managed || state!=playing || loadingArea || !ld8(0x41b6d0))return;
+    // Only compare the locally selected US v2.00 destination. Network data
+    // must never be used as a path or written into the game's level buffer.
+    areaKey=2166136261u;
+    for(unsigned i=0;i<64;++i){
+        unsigned b=ld8(0x41b6d0+i);
+        if(!b)break;
+        areaKey=(areaKey^b)*16777619u;
+    }
+    std::fprintf(stderr,"[room] input %u requesting area %08x\n",sequence,areaKey);
+    if(!callLauncher(6,0,areaKey)){areaFailed=true;fail();return;}
+    loadingArea=true;
+}
+void finishArea() {
+    if(!loadingArea)return;
+    loadingArea=false;
+    std::fprintf(stderr,"[room] input %u ready for area %08x\n",sequence,areaKey);
+    if(!callLauncher(7,0,areaKey)){areaFailed=true;fail();return;}
+    std::fprintf(stderr,"[room] input %u resumed area %08x\n",sequence,areaKey);
+}
+bool sync(unsigned char (&pads)[4][8]) {
+    auto one=pads[0],two=pads[1];
+    if (state != playing)
+        return false;
+    if(loadingArea){
+        // Load duration and the number of loading-screen vblanks are local.
+        const unsigned char neutral[]={0,0,128,128,128,128,255,255};
+        for(auto &pad:pads)std::memcpy(pad,neutral,8);
+        return true;
+    }
+    if (sequence < 30) {
+        const unsigned char neutral[] = {0,0,128,128,128,128,255,255};
+        std::memcpy(one,neutral,8);
+    }
+    if(managed){
+        if(!callLauncher(4,0,0,&pads[0][0])){fail();return false;}
+        // Trace at the common input index, independent of local boot time.
+        static unsigned digest, lastPause;
+        static bool paused, pending;
+        if(!sequence){digest=2166136261u;lastPause=0;paused=pending=false;}
+        for(unsigned i=0;i<seats;++i)
+            for(auto b:pads[i])digest=(digest^b)*16777619u;
+        ++sequence;
+        if(drewPause)lastPause=sequence;
+        drewPause=false;
+        bool menu=lastPause && sequence-lastPause<5;
+        if(menu!=paused){
+            paused=menu;
+            std::fprintf(stderr,"[room] input %u pause %s pads=%08x\n",sequence,menu?"visible":"inactive",digest);
+        }
+        // US v2.00 pending destination, consumed by the game at 0x322cd8.
+        char target[32]{};
+        for(unsigned i=0;i<sizeof(target)-1;++i){
+            auto c=ld8(0x41b6d0+i);
+            if(c<33 || c>126)break;
+            target[i]=char(c);
+        }
+        if(pending!=bool(target[0])){
+            pending=target[0]!=0;
+            std::fprintf(stderr,"[room] input %u destination %s pads=%08x\n",sequence,pending?target:"cleared",digest);
+        }
+        if(sequence%300==0)std::fprintf(stderr,"[room] synchronized %u inputs, %u players pads=%08x pause=%d\n",sequence,seats,digest,int(paused));
+        return true;
+    }
+    if (!exchange(one, two)) {
+        fail();
+        return false;
+    }
+    if (!hosting)
+        for (int i = 0; i < 8; i++)
+            std::swap(one[i], two[i]);
+    return true;
+}
+} // namespace ps2::room

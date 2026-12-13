@@ -1,0 +1,76 @@
+"""Offline update tests against the actual release archives."""
+import hashlib
+import importlib.util
+from pathlib import Path
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+ROOT = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("updates", ROOT/"Linux/updates.py")
+updates = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(updates)
+tag = "v"+(ROOT/"VERSION").read_text().strip()
+data = (ROOT/updates.ASSET).read_bytes()
+info = dict(tag_name=tag, draft=False, prerelease=False, assets=[
+    dict(name="Champions-Setup.zip"), dict(name=updates.ASSET, digest="sha256:"+hashlib.sha256(data).hexdigest())])
+
+
+class Updates(unittest.TestCase):
+    def test_selection(self):
+        self.assertEqual(updates.select_release(info,"v0.0.0")[0],tag)
+        for local in (tag,"v99999.0.0"):
+            self.assertIsNone(updates.select_release(info,local))
+        self.assertGreater(updates.version("v1.10.0"),updates.version("v1.9.0"))
+        for props in (dict(draft=True), dict(prerelease=True), dict(tag_name="v1.2.3-beta")):
+            self.assertIsNone(updates.select_release(dict(info,**props),"v0.0.0"))
+        with self.assertRaises(ValueError):
+            updates.select_release(dict(info,assets=[]),"v0.0.0")
+
+    def test_windows(self):
+        with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as z:
+            for path in ["VERSION","Launcher/Updates.cs","Champions.exe","Build-RTA.ps1"]:
+                self.assertEqual(z.read(path),(ROOT/path).read_bytes())
+
+    def test_unsafe_tar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp)/"bad.tar.gz"
+            with tarfile.open(archive,"w:gz") as out:
+                out.addfile(tarfile.TarInfo("Champions-Reborn/../escape"))
+            with self.assertRaises(ValueError):
+                updates.unpack(archive,Path(tmp)/"stage")
+
+    def test_install(self):
+        import json
+        def build(args,check):
+            folder=Path(args[0]).parent
+            self.assertIn('--build-only',args)
+            self.assertEqual((folder/'Linux/updates.py').read_bytes(),(ROOT/'Linux/updates.py').read_bytes().replace(b'\r\n',b'\n'))
+            exe=folder/"engine/build/native-rta/ps2run"
+            exe.parent.mkdir(parents=True, exist_ok=True)
+            exe.touch()
+            exe.chmod(0o700)
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/"VERSION").write_text("0.0.0")
+            marker=root/".updates/current"
+            marker.parent.mkdir()
+            marker.write_text("previous")
+            iso=root/"test.iso"
+            iso.touch()
+            for package,action in [(b"damaged",build),(data,OSError("failed build")),(data,build)]:
+                with patch.object(updates,"fetch",side_effect=[json.dumps(info),package]),patch.object(updates.subprocess,"run",side_effect=action):
+                    if package!=data or action!=build:
+                        with self.assertRaises((ValueError,OSError)):
+                            updates.install_release(root,root,iso)
+                        self.assertEqual(marker.read_text(),"previous")
+                    else:
+                        folder=updates.install_release(root,root,iso)
+                        self.assertEqual(marker.read_text(),folder.name)
+                        self.assertTrue(iso.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

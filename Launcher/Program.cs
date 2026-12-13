@@ -1,0 +1,372 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0);
+partial class Champions : Form, IMessageFilter {
+    static readonly string home=AppContext.BaseDirectory, engine=Path.Combine(home,"engine"),
+        exe=Path.Combine(engine,@"build\native-rta\ps2run.exe"), disc=Path.Combine(home,"disc.path"),
+        saves=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Saved Games","Champions - Return to Arms"),
+        prefs=Path.Combine(saves,"settings.json"), keys=Path.Combine(saves,"keys.ini");
+    const string hash="9303D09AD9DFC9943E74ED67EAEFDE54AEC9E9366F63F39B0F7EF7C0E509EA86";
+    static readonly Color ink=Color.FromArgb(18,29,36), gold=Color.FromArgb(242,207,147), slate=Color.FromArgb(40,62,72);
+    readonly Panel page=new();
+    readonly Label status=new();
+    readonly ComboBox height=new(),scale=new(),aspect=new();
+    static readonly (int W,int H)[][] sizes=[
+        [(640,480),(960,720),(1280,960),(1440,1080),(1920,1440),(2880,2160)],
+        [(960,540),(1280,720),(1600,900),(1920,1080),(2560,1440),(3840,2160)],
+        [(1024,640),(1280,800),(1440,900),(1680,1050),(1920,1200),(2560,1600)],
+        [(1280,540),(1680,720),(2100,900),(2560,1080),(3440,1440),(3840,1600),(5120,2160)]
+    ];
+    static readonly (int W,int H)[] resolutions=sizes.SelectMany(row=>row)
+        .Concat([(3840,1080),(5120,1440),(7680,2160)]).OrderBy(p=>p.Item1).ThenBy(p=>p.Item2).ToArray();
+    static readonly string[] ratios=["4:3","16:9","16:10","21:9","32:9"];
+    readonly CheckBox full=new();
+    readonly ComboBox[] pads=Enumerable.Range(0,8).Select(_=>new ComboBox()).ToArray();
+    readonly Dictionary<string,Button> bindings=new();
+    Button? recording;
+    string previous="";
+    bool append;
+    readonly ListBox states=new();
+    string iso="";
+    bool busy;
+    static readonly string[] actions={"Cross","Circle","Square","Triangle","L1","R1","L3","R3"};
+    static readonly Dictionary<string,string> defaults=new(){
+        ["left_up"]="W",["left_down"]="S",["left_left"]="A",["left_right"]="D",
+        ["cross"]="Space, Enter, Keypad Enter",["circle"]="E, Middle Mouse",["square"]="Left Mouse",["triangle"]="Right Mouse",
+        ["l1"]="Left Shift, Mouse X2",["r1"]="F",["l2"]="Q",["r2"]="R",
+        ["start"]="Esc",["select"]="Tab, Backspace",["l3"]="X",["r3"]="C"};
+    [STAThread] static int Main(string[] args){
+        ApplicationConfiguration.Initialize();
+        try{
+            Directory.SetCurrentDirectory(home);
+            if(args.Length==2 && args[0]=="--updated" && int.TryParse(args[1],out var pid)){
+                try{using var parent=Process.GetProcessById(pid);parent.WaitForExit(10000);}catch(ArgumentException){}
+            }
+            if(!args.Contains("--check") && Redirect(args))return 0;
+            if(!args.Contains("--check"))Directory.CreateDirectory(saves);
+            using var mutex=new Mutex(true,@"Local\RTAChampionsLauncher",out bool first);
+            if(!first) throw new Exception("Champions is already open.");
+            using var form=new Champions();
+            if(args.Contains("--check")){
+                using var fixture=JsonDocument.Parse("""{"tag_name":"v1.10.0","draft":false,"prerelease":false,"assets":[{"name":"Champions-Setup-Linux.tar.gz"},{"name":"Champions-Setup.zip","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}""");
+                if(SelectRelease(fixture.RootElement,"v1.9.0")?.Tag!="v1.10.0" ||
+                    SelectRelease(fixture.RootElement,"v1.10.0")!=null)return 9;
+                var sample=DisplayUpdate($"[rta-display] {Array.IndexOf(resolutions,(3840,2160))} 1 4 1",form.settings);
+                if(sample is not {WidthPx:3840,HeightPx:2160,Aspect:1,Scale:3,Full:true} ||
+                    sample.Pad!=form.settings.Pad || DisplayUpdate("[rta-display] -1 0 4 0",sample)!=null)return 8;
+                form.Opacity=0;form.ShowInTaskbar=false;form.Show();
+                for(int i=0;i<4;i++){
+                    form.ShowPage(i);
+                    if(i==2){
+                        var b=form.bindings["cross"];
+                        string original=b.Text;
+                        bool SendScan(int scan){
+                            var msg=Message.Create(b.Handle,0x100,IntPtr.Zero,(IntPtr)(scan<<16));
+                            return form.PreFilterMessage(ref msg);
+                        }
+                        b.PerformClick();
+                        if(!SendScan(63)||form.recording!=b||!SendScan(16)||b.Text!="Q")return 5;
+                        form.BeginCapture(b,true);
+                        if(!SendScan(0x11c)||b.Text!="Q, Keypad Enter")return 6;
+                        b.PerformClick();form.EndCapture();
+                        if(b.Text!="Q, Keypad Enter")return 7;
+                        b.Text=original;
+                    }
+                    if(i==1){
+                        form.height.SelectedIndex=Array.IndexOf(resolutions,(3840,2160));
+                        for(int a=0;a<ratios.Length;a++){
+                            form.aspect.SelectedIndex=a;
+                            if(form.height.Text!="3840 \u00D7 2160")return 4;
+                        }
+                        form.aspect.SelectedIndex=1;
+                    }
+                    Application.DoEvents();
+                    using var shot=new Bitmap(form.Width,form.Height);
+                    form.DrawToBitmap(shot,form.Bounds with { X=0,Y=0 });
+                    shot.Save($"screen-{i}.png");
+                }
+                return form.Ready() && Valid(form.iso) ? 0:1;
+            }
+            if(args.Contains("--resume")) form.Shown+=async (_,_)=>await form.Run("newest");
+            else if(args.Length==0 && File.Exists(automatic))form.Shown+=async (_,_)=>await form.CheckUpdate(true);
+            Application.Run(form);
+            return 0;
+        }catch(Exception e){if(args.Contains("--check")) File.WriteAllText("check-error.log",e.ToString());else MessageBox.Show(e.Message,"Champions");return 1;}
+    }
+    T Add<T>(Control parent,T c,int x,int y,int w,int h,string text="") where T:Control{
+        int D(int v)=>(int)Math.Round(v*DeviceDpi/96d);
+        c.SetBounds(D(x),D(y),D(w),D(h)); c.Text=text;parent.Controls.Add(c);return c;
+    }
+    Label TextAt(Control parent,int x,int y,int w,string text,int size=10,bool accent=false)=>
+        Add(parent,new Label{UseMnemonic=false,Font=new Font("Segoe UI",size,accent?FontStyle.Bold:FontStyle.Regular),ForeColor=accent?gold:ForeColor,AutoEllipsis=true},x,y,w,30,text);
+    Button Btn(Control parent,int x,int y,int w,string name,Action fn,bool accent=false){
+        var b=Add(parent,new Button{FlatStyle=FlatStyle.Flat,BackColor=accent?gold:slate,ForeColor=accent?ink:Color.White,Cursor=Cursors.Hand},x,y,w,38,name);
+        b.FlatAppearance.BorderSize=0;
+        b.Click+=(_,_)=>{try{fn();}catch(Exception e){Error(e);}};return b;
+    }
+    void Error(Exception e)=>MessageBox.Show(this,e.Message,"Champions",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+    void Choice(ComboBox c,int x,int y,int w,string[] options,int index){
+        Add(page,c,x,y,w,32);c.DropDownStyle=ComboBoxStyle.DropDownList;
+        c.Items.Clear(); c.Items.AddRange(options); c.SelectedIndex=Math.Clamp(index,0,options.Length-1);
+    }
+    bool Ready()=>File.Exists(exe)&&File.Exists(iso)&&File.Exists(Path.Combine(engine,@"tools\portable\python\python.exe"));
+    static bool Valid(string file){
+        using var s=File.OpenRead(file);
+        return s.Length==4293984256 && Convert.ToHexString(SHA256.HashData(s))==hash;
+    }
+    Settings settings=new();
+    Champions(){
+        Text="Champions \u00B7 Return to Arms"; Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        Font=new Font("Segoe UI",10);BackColor=ink;ForeColor=Color.WhiteSmoke;StartPosition=FormStartPosition.CenterScreen;
+        FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;ClientSize=new Size(810*DeviceDpi/96,610*DeviceDpi/96);
+        AutoScaleMode=AutoScaleMode.None;
+        if(File.Exists(prefs)) settings=JsonSerializer.Deserialize<Settings>(File.ReadAllText(prefs))??new();
+        if(File.Exists(disc)) iso=File.ReadAllText(disc).Trim();
+        TextAt(this,28,18,700,"CHAMPIONS    /    RETURN TO ARMS",17,true);
+        string[] tabs={"Play","Display","Controls","Saves"};
+        for(int i=0;i<4;i++){int t=i;Btn(this,30+i*190,68,183,tabs[i],()=>ShowPage(t)).Tag=i;}
+        Add(this,page,30,122,752,425);
+        Add(this,status,30,558,750,44);status.ForeColor=gold;
+        FormClosing+=(_,e)=>{if(busy){e.Cancel=true;status.Text="Wait for the build or close the game first.";}};
+        if(!resolutions.Contains((settings.WidthPx,settings.HeightPx))){
+            var row=sizes[Math.Clamp(settings.Aspect,0,sizes.Length-1)];
+            var old=row[Math.Clamp(settings.Height,0,row.Length-1)];
+            settings=settings with{WidthPx=old.W,HeightPx=old.H};
+        }
+        ShowPage(0);
+    }
+    void ShowPage(int n){
+        EndCapture();
+        foreach(var tab in Controls.OfType<Button>())tab.ForeColor=Equals(tab.Tag,n)?gold:Color.White;
+        foreach(Control child in page.Controls.Cast<Control>().ToArray()){
+            page.Controls.Remove(child);
+            if(child!=height&&child!=aspect&&child!=scale&&child!=full&&child!=states&&!pads.Contains(child))child.Dispose();
+        }
+        status.Text="";
+        if(n==0){
+            TextAt(page,0,10,740,Ready()?"Ready to play":"Set up your game",15,true);
+            TextAt(page,0,60,740,"ISO: USA v2.00",11,true);
+            Add(page,new TextBox{ReadOnly=true,BackColor=slate,ForeColor=Color.White,BorderStyle=BorderStyle.FixedSingle},0,96,744,32,iso);
+            UpdateControls();
+            Btn(page,0,145,185,"Choose ISO",async ()=>await SelectIso());
+            Btn(page,197,145,185,File.Exists(exe)?"Rebuild":"Build game",async ()=>await Build()).Enabled=File.Exists(iso);
+            TextAt(page,0,210,750,"First build downloads compiler tools and uses your own disc locally.");
+            TextAt(page,0,240,750,"Keep the ISO available. This build supports the US v2.00 disc only.");
+            TextAt(page,0,294,746,"F1   Controls      F5   Quick save      F8   Quick load      F11   Fullscreen",10,true);
+            Btn(page,0,354,218,"Play",async ()=>await Run(null),true).Enabled=Ready();
+            Btn(page,230,354,218,"Resume latest",async ()=>await Run("newest")).Enabled=Ready()&&Snapshots().Any();
+            status.Text=Ready()?"":"Choose your ISO, then select Build game.";
+        }else if(n==1){
+            TextAt(page,0,8,700,"Display",15,true);
+            TextAt(page,0,69,230,"Aspect ratio",11,true);
+            TextAt(page,250,69,230,"Window resolution",11,true);
+            TextAt(page,500,69,245,"Internal resolution",11,true);
+            Choice(height,250,103,225,resolutions.Select(p=>$"{p.W} \u00D7 {p.H}").ToArray(),Array.IndexOf(resolutions,(settings.WidthPx,settings.HeightPx)));
+            Choice(aspect,0,103,225,ratios,settings.Aspect);
+            Choice(scale,500,103,225,["1\u00D7   Original","2\u00D7","3\u00D7","4\u00D7"],settings.Scale);
+            Add(page,full,0,166,650,34,"Borderless fullscreen at desktop resolution");full.Checked=settings.Full;
+            TextAt(page,0,230,738,"Aspect ratio shapes the picture inside the window. Black bars fill unused space.");
+            Btn(page,0,290,192,"Apply display",()=>Save(settings with{Aspect=aspect.SelectedIndex,Full=full.Checked,WidthPx=resolutions[height.SelectedIndex].W,HeightPx=resolutions[height.SelectedIndex].H,Scale=scale.SelectedIndex}),true);
+        }else if(n==2) ControlsPage();
+        else{
+            TextAt(page,0,8,730,"Quick saves",15,true);
+            Add(page,states,0,55,745,214);states.BackColor=slate;states.ForeColor=Color.White;states.BorderStyle=BorderStyle.None;
+            states.Items.Clear();foreach(var p in Snapshots())states.Items.Add(Path.GetFileName(p));
+            if(states.Items.Count>0)states.SelectedIndex=0;
+            TextAt(page,0,278,746,"F5 keeps the latest 20 snapshots. Game saves are stored separately in Progress.");
+            Btn(page,0,350,200,"Load selected",async ()=>{if(states.SelectedItem is string name)await Run(Path.Combine(saves,"states",name));},true).Enabled=Ready()&&states.Items.Count>0;
+            Btn(page,214,350,210,"Open save folder",()=>Process.Start(new ProcessStartInfo(saves){UseShellExecute=true}));
+        }
+    }
+    IEnumerable<string> Snapshots(){
+        string folder=Path.Combine(saves,"states");
+        return Directory.Exists(folder)?Directory.GetFiles(folder,"quick_*.state").OrderByDescending(File.GetLastWriteTimeUtc):[];
+    }
+    static Settings? DisplayUpdate(string message,Settings current){
+        var fields=message.Split(' ');
+        if(fields.Length!=5 || fields[0]!="[rta-display]" ||
+           !int.TryParse(fields[1],out int mode) || (uint)mode>=resolutions.Length ||
+           !int.TryParse(fields[2],out int aspectId) || (uint)aspectId>=ratios.Length ||
+           !int.TryParse(fields[3],out int factor) || factor<1 || factor>4 || fields[4] is not ("0" or "1"))return null;
+        return current with{WidthPx=resolutions[mode].W,HeightPx=resolutions[mode].H,
+            Aspect=aspectId,Scale=factor-1,Full=fields[4]=="1"};
+    }
+    void Save(Settings s){
+        File.WriteAllText(prefs+".tmp",JsonSerializer.Serialize(s));File.Move(prefs+".tmp",prefs,true);
+        settings=s;status.Text="Settings saved for the next launch.";
+    }
+    // Physical Windows scan codes match the game's US-layout key names.
+    static string? KeyName(int sc) => sc switch {
+        >=2 and <=11 => "1234567890"[sc-2].ToString(),
+        >=16 and <=25 => "QWERTYUIOP"[sc-16].ToString(),
+        >=30 and <=38 => "ASDFGHJKL"[sc-30].ToString(),
+        >=44 and <=50 => "ZXCVBNM"[sc-44].ToString(),
+        >=59 and <=68 => "F"+(sc-58), 87=>"F11",88=>"F12",
+        1=>"Esc",12=>"Minus",13=>"Plus",14=>"Backspace",15=>"Tab",28=>"Enter",
+        29=>"Left Ctrl",39=>"Semicolon",42=>"Left Shift",51=>"Comma",52=>"Period",
+        54=>"Right Shift",56=>"Left Alt",57=>"Space",58=>"CapsLock",
+        0x11c=>"Keypad Enter",0x11d=>"Right Ctrl",0x138=>"Right Alt",
+        0x147=>"Home",0x148=>"Up",0x149=>"PageUp",0x14b=>"Left",0x14d=>"Right",
+        0x14f=>"End",0x150=>"Down",0x151=>"PageDown",0x152=>"Insert",0x153=>"Delete",
+        >=71 and <=82 when sc!=74 && sc!=78 => "Keypad "+"789 456 1230"[sc-71],
+        _=>null
+    };
+    void BeginCapture(Button b,bool add){
+        EndCapture();
+        b.Focus();
+        previous=b.Text;append=add;recording=b;
+        b.BackColor=gold;b.ForeColor=ink;b.Text="Press a key\u2026";
+        status.Text="Press a key or use a mouse button or wheel over the highlighted button. Click elsewhere to cancel.";
+        Application.AddMessageFilter(this);
+    }
+    void EndCapture(string? value=null){
+        if(recording is not Button b)return;
+        Application.RemoveMessageFilter(this);
+        recording=null;
+        if(value!=null && append && previous!="" && previous!="none")
+            value=string.Join(", ",previous.Split(',',StringSplitOptions.TrimEntries).Append(value).Distinct(StringComparer.OrdinalIgnoreCase));
+        b.Text=value??previous;b.BackColor=slate;b.ForeColor=Color.White;
+        status.Text=value==null?"":"Choose Apply controls to save your changes.";
+    }
+    protected override void OnDeactivate(EventArgs e){EndCapture();base.OnDeactivate(e);}
+    protected override bool ProcessCmdKey(ref Message msg,Keys keyData){
+        if(ActiveControl is Button b && bindings.ContainsValue(b) &&
+           (keyData is Keys.Enter or Keys.Space or Keys.Tab) && (msg.LParam.ToInt64() & (1L<<30))!=0)return true;
+        return base.ProcessCmdKey(ref msg,keyData);
+    }
+    public bool PreFilterMessage(ref Message m){
+        if(recording is not Button b)return false;
+        if(m.Msg is 0x100 or 0x104){ // WM_KEYDOWN / WM_SYSKEYDOWN, before Tab and Enter navigation
+            if((m.LParam.ToInt64() & (1L<<30))!=0)return true;
+            var key=KeyName((int)(m.LParam.ToInt64()>>16)&511);
+            if(key is null or "F1" or "F2" or "F5" or "F8" or "F9" or "F11")
+                status.Text="That key is reserved or unsupported. Try another key or click away to cancel.";
+            else EndCapture(key);
+            return true;
+        }
+        string? mouse=m.Msg switch {
+            0x201 or 0x203=>"Left Mouse",0x204 or 0x206=>"Right Mouse",0x207 or 0x209=>"Middle Mouse",
+            0x20b or 0x20d=>(m.WParam.ToInt64()>>16)==1?"Mouse X1":"Mouse X2",
+            0x20a=>(short)(m.WParam.ToInt64()>>16)>0?"Wheel Up":"Wheel Down",_=>null
+        };
+        if(mouse==null)return false;
+        if(!b.ClientRectangle.Contains(b.PointToClient(Cursor.Position))){EndCapture();return false;}
+        EndCapture(mouse);
+        return true;
+    }
+    void ControlsPage(){
+        TextAt(page,0,4,460,"Keyboard & mouse",12,true);
+        TextAt(page,508,4,230,"Controller",12,true);
+        bindings.Clear();
+        var map=new Dictionary<string,string>(defaults);
+        if(File.Exists(keys))foreach(var l in File.ReadLines(keys)){
+            var f=l.Split('=',2);if(f.Length==2&&map.ContainsKey(f[0].Trim()))map[f[0].Trim()]=f[1].Trim();
+        }
+        int i=0;
+        foreach(var (name,value) in map){
+            int x=i/8*246,y=42+i%8*34;
+            TextAt(page,x,y,88,name.Replace('_',' '),9);
+            var b=bindings[name]=Add(page,new Button{Font=new Font("Segoe UI",9),FlatStyle=FlatStyle.Flat,
+                AutoEllipsis=true,UseMnemonic=false,Cursor=Cursors.Hand,BackColor=slate,ForeColor=Color.White},x+79,y,159,29,value);
+            b.FlatAppearance.BorderSize=0;
+            b.Click+=(_,_)=>BeginCapture(b,false);
+            b.MouseDown+=(_,e)=>{
+                if(e.Button==MouseButtons.Right)BeginCapture(b,true);
+                if(e.Button==MouseButtons.Middle){b.Text="none";status.Text="Choose Apply controls to save your changes.";}
+            };
+            i++;
+        }
+        string[] labels={"A / Cross","B / Circle","X / Square","Y / Triangle","LB / L1","RB / R1","LS / L3","RS / R3"};
+        for(i=0;i<8;i++){
+            TextAt(page,508,42+i*34,101,labels[i],9);
+            Choice(pads[i],610,42+i*34,132,actions,settings.Pad[i]-'0');
+        }
+        TextAt(page,0,316,748,"Click to replace, right-click to add, middle-click to clear. Assign each controller action once.",9);
+        Btn(page,0,356,190,"Apply controls",()=>{
+            string pad=string.Concat(pads.Select(p=>p.SelectedIndex));
+            if(pad.Distinct().Count()!=8)throw new Exception("Assign each controller action once.");
+            var lines=File.Exists(keys)?File.ReadAllLines(keys).ToList():new List<string>();
+            foreach(var (k,t) in bindings){
+                lines.RemoveAll(l=>l.Split('=')[0].Trim()==k);
+                lines.Add(k+" = "+(t.Text.Trim()==""?"none":t.Text.Trim()));
+            }
+            File.WriteAllLines(keys+".tmp",lines);File.Move(keys+".tmp",keys,true);Save(settings with{Pad=pad});
+        },true);
+        Btn(page,200,356,190,"Reset defaults",()=>{foreach(var (k,t) in bindings)t.Text=defaults[k];for(int j=0;j<8;j++)pads[j].SelectedIndex=j;});
+    }
+    async Task Work(Func<Task> task){
+        if(busy)return;
+        busy=true;foreach(Control c in Controls)c.Enabled=c==status;
+        try{await task();}catch(Exception e){status.Text="Operation failed.";Error(e);}
+        finally{busy=false;foreach(Control c in Controls)c.Enabled=true;}
+    }
+    async Task SelectIso(){
+        using var pick=new OpenFileDialog{Filter="PlayStation 2 image (*.iso)|*.iso",RestoreDirectory=true};
+        if(pick.ShowDialog(this)!=DialogResult.OK)return;
+        await Work(async ()=>{
+            status.Text="Checking disc SHA-256\u2026";
+            if(!await Task.Run(()=>Valid(pick.FileName)))throw new Exception("Disc mismatch. Select a matching USA v2.00 ISO.");
+            File.WriteAllText(disc,pick.FileName);iso=pick.FileName;ShowPage(0);
+        });
+    }
+    Task Build()=>Work(async ()=>{
+        await BuildAt(home);
+        if(!Ready())throw new Exception("Build incomplete. See launcher-build.log.");
+        ShowPage(0);status.Text="Build finished. Ready to play.";
+    });
+    async Task BuildAt(string folder){
+        status.Text="Preparing build\u2026";
+        var p=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe")){
+            CreateNoWindow=true,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=folder};
+        foreach(var arg in new[]{"-NoProfile","-ExecutionPolicy","Bypass","-File",Path.Combine(folder,"Build-RTA.ps1"),"-Iso",iso})p.ArgumentList.Add(arg);
+        using var proc=new Process{StartInfo=p};
+        using var log=new StreamWriter(Path.Combine(home,"launcher-build.log")){AutoFlush=true};
+        void Record(object sender,DataReceivedEventArgs e){
+            if(string.IsNullOrWhiteSpace(e.Data))return;
+            lock(log)log.WriteLine(e.Data);
+            BeginInvoke(()=>status.Text=e.Data);
+        }
+        proc.OutputDataReceived+=Record;proc.ErrorDataReceived+=Record;
+        proc.Start();proc.BeginOutputReadLine();proc.BeginErrorReadLine();await proc.WaitForExitAsync();
+        if(proc.ExitCode!=0)throw new Exception("Build failed. See launcher-build.log in the launcher folder.");
+    }
+    Task Run(string? state)=>Work(async ()=>{
+        if(!Ready())throw new Exception("Choose a disc and build the game first.");
+        if(state=="newest"&&!Snapshots().Any())state=null;
+        var p=new ProcessStartInfo(exe){WorkingDirectory=engine,UseShellExecute=false,CreateNoWindow=true};
+        var progress=Directory.CreateDirectory(Path.Combine(saves,"Progress")).FullName;
+        foreach(var arg in new[]{"--disc",iso,settings.Full?"--fullscreen":"--window","--game-dir",Path.Combine(engine,"games","rta"),"--quick-dir",saves,"--no-record","--memcard",Path.Combine(progress,"session")})p.ArgumentList.Add(arg);
+        if(state!=null){p.ArgumentList.Add("--load-state");p.ArgumentList.Add(state);}
+        p.Environment["RTA_SAVES"]=progress;p.Environment["PS2_KEYS"]=keys;
+        p.Environment["RTA_ASPECT"]=ratios[settings.Aspect];
+        p.Environment["RTA_MODES"]=string.Join(",",resolutions.Select(r=>$"{r.W}x{r.H}"));
+        p.Environment["RTA_FULL"]=settings.Full?"1":"0";
+        if(settings.Aspect!=0)p.ArgumentList.Add("--widescreen");
+        p.Environment["RTA_WIDTH"]=settings.WidthPx.ToString();
+        p.Environment["RTA_HEIGHT"]=settings.HeightPx.ToString();
+        p.Environment["RTA_PAD"]=settings.Pad;p.Environment["PS2_SCALE"]=(settings.Scale+1).ToString();
+        p.Environment["RTA_TEXT"]="1";
+        p.Environment["PS2_WINDOW_TITLE"]="Champions - Return to Arms";
+        status.Text="Game running\u2026";
+        p.RedirectStandardError=true;
+        bool saveError=false;
+        using var link=new GameLink(p,File.Exists(Path.Combine(install,"rooms.url.txt"))?install:home);
+        using var proc=Process.Start(p)!;WindowState=FormWindowState.Minimized;
+        proc.ErrorDataReceived+=(_,e)=>{
+            if(e.Data is string msg && msg.StartsWith("[rta-display] ")){
+                BeginInvoke(()=>{try{
+                    if(DisplayUpdate(msg,settings) is Settings update)Save(update);
+                }catch(Exception ex){Error(ex);}});
+            }
+            if(e.Data is string line && (line.Contains("[rta] Save folder")||line.Contains("[mc] cannot write"))&&!saveError){
+                saveError=true;
+                BeginInvoke(()=>MessageBox.Show("Game saves are unavailable. Press F5 for a snapshot before quitting. Check folder permissions and available space.","Champions",MessageBoxButtons.OK,MessageBoxIcon.Warning));
+            }
+        };
+        proc.BeginErrorReadLine();
+        await proc.WaitForExitAsync();WindowState=FormWindowState.Normal;ShowPage(0);
+        if(proc.ExitCode!=0)throw new Exception("The game stopped unexpectedly. Check the logs in the game folder.");
+    });
+}

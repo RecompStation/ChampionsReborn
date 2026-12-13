@@ -1,0 +1,4 @@
+{$ROOM_DOMAIN} {
+    reverse_proxy rooms:8080
+}
+

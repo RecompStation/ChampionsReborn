@@ -1,0 +1,21 @@
+# Run from a reviewed checkout after editing VERSION.
+$ErrorActionPreference = 'Stop'
+Push-Location $PSScriptRoot
+try {
+    $version = (Get-Content -LiteralPath VERSION -Raw).Trim()
+    if ($version -cnotmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') {
+        throw 'Use a numeric VERSION such as 0.1.0'
+    }
+    $python = if (Test-Path engine/tools/portable/python/python.exe) {
+        (Resolve-Path engine/tools/portable/python/python.exe).Path
+    } else { 'python' }
+    dotnet publish Launcher/Champions.csproj -c Release -o Launcher/out "-p:Version=$version"
+    if ($LASTEXITCODE) { throw 'Launcher publish failed' }
+    Copy-Item Launcher/out/Champions.exe Champions.exe -Force
+    foreach ($script in 'package.py','Linux/package_linux.py','UpdateTests.py') {
+        & $python $script
+        if ($LASTEXITCODE) { throw "$script failed" }
+    }
+    Write-Host "For GitHub release v$version upload only these two assets"
+    Get-FileHash Champions-Setup.zip,Champions-Setup-Linux.tar.gz | Format-List Path,Hash
+} finally { Pop-Location }

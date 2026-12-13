@@ -1,0 +1,164 @@
+Champions - Return to Arms | Windows x64 | Experimental build
+=============================================================
+
+Getting started
+1. Extract the entire Champions-Setup.zip to a short, writable folder.
+   Keep that folder in place after building. Use a separate copy per player.
+2. Run Champions.exe. It requires the .NET 10 Desktop Runtime for Windows x64.
+   https://dotnet.microsoft.com/en-us/download/dotnet/10.0
+3. Choose ISO and select your own unmodified US v2.00 image (SLUS-209.73).
+   The launcher accepts only this verified SHA-256
+   9303D09AD9DFC9943E74ED67EAEFDE54AEC9E9366F63F39B0F7EF7C0E509EA86
+4. Click Build game. Allow several minutes. Internet access is needed for
+   build tools and libraries. The game is compiled locally. Your disc stays
+   on your computer. Keep it in place or use Choose ISO again if moved.
+   If the build fails, check launcher-build.log. Do not move the build
+   folder or run two builds at once. For a new location, extract afresh.
+5. Click Play to start normally. For saved progress choose Load Saved Game
+   from the title screen. Resume latest uses the latest F5 snapshot instead.
+
+Display and controls
+Open Options from the title or pause menu to choose Audio, Display,
+Controls or Gameplay. Use Left and Right to adjust values. Back returns
+to the categories. The original controller setup is under Controls.
+Reset to Default affects only the open category. Controls resets all
+four in-game layouts and leaves launcher bindings alone. Display resets
+brightness immediately. Select Apply Display to save the window defaults
+(960 x 720, 4:3, windowed, 1x internal resolution).
+In Display, select Apply Display to update the window and launcher.
+Internal resolution takes effect on the next game launch. Brightness
+uses the original game slider and is saved with the game's options.
+Display offers 4:3 (default), 16:9, 16:10, 21:9 and 32:9 presets.
+Window resolution stays fixed when changing aspect ratio. The picture
+fits inside that rectangle with black bars where needed. Select Apply display.
+Borderless fullscreen fits the selected picture shape inside the desktop.
+Window sizes are physical pixels independent of Windows display scaling.
+Windows matching the desktop height or width use a borderless frame to fit.
+Ultrawide uses the chosen resolution's exact ratio, including 3440x1440,
+3840x1600 and 5120x2160. For a 2160-pixel-high desktop, select 3840x2160
+for 16:9 or 5120x2160 for ultrawide. F11 toggles desktop fullscreen.
+Wider views expand the gameplay camera. HUD, movies and menus may stretch.
+Use Play rather than an old snapshot if the camera retains its previous size.
+Projection and inventory adjustments are based on No.47 and Switz0018's
+work at https://github.com/PCSX2/pcsx2_patches/blob/main/patches/SLUS-20973_4028A55F.pnach
+The 1x to 4x setting changes internal resolution. Try 1x first.
+The launcher sets this scale at startup. F11 toggles fullscreen.
+On Windows, RX 7900 cards prefer Vulkan at 3x and 4x with Direct3D 12
+as a fallback. Try 3x for smoother gameplay. To force Direct3D 12,
+set PS2_GPU_BACKEND=dx12 before starting Champions.exe.
+Text and supported HUD and menu graphics scale automatically with the
+internal resolution. Try 2x or higher for sharper edges. The layout
+stays the same. Detail is limited by the original artwork.
+Apply changes on each tab before switching tabs. Controls maps keyboard
+and mouse actions and eight physical controller buttons. Swap two entries
+to keep each action assigned once. All controllers use the same layout.
+Click a binding and press a key, or use a mouse button or wheel over
+the highlighted button. Click elsewhere to cancel. Right-click a binding
+to add another input or middle-click to clear it. Select Apply controls
+to save. F1 opens more bindings in game. Esc is Start by default.
+The original PS2 prompts remain. Controller menu navigation uses default buttons.
+
+Local co-op
+Connect one Windows gamepad per player before clicking Play. Select
+Start New Game > Normal Game > Four Players for a four-player party.
+The third controller activates the virtual multitap automatically.
+Keyboard and mouse share Player 1 with the first gamepad. Reconnect
+disconnected pads in player order to fill empty slots.
+
+Character names
+Type letters, numbers, spaces, hyphens and apostrophes directly on the
+name screen. Backspace erases and Enter confirms. The on-screen keyboard
+still works. Online, use matching builds on all PCs.
+
+Internet Game (experimental, 2-4 players)
+Each PC needs the same build, its own disc and the updated launcher.
+For room codes, put the operator's rooms.url.txt beside Champions.exe
+and restart the launcher. The file contains one URL, for example
+wss://rooms.example.org/rooms. Use an actual server you trust. No
+public service is bundled. See Champions-Rooms.zip for hosting.
+
+1. Start New Game > Internet Game > Host New Game.
+2. Share the eight-digit code privately. Rooms have four slots on the updated service.
+3. Guests choose Join Existing Game. Type eight digits or paste with Ctrl+V.
+   Use Backspace to correct a digit and Enter to join. On a controller,
+   select pairs with Up/Down, change them with Left/Right and select Join.
+4. The host can select Start Game with two to four players. This locks the roster.
+5. Use the first controller or keyboard on each PC. Return to the title
+   or close the game to end the room. Leaving ends the session for all.
+
+Direct UDP is attempted per pair. The service relays inputs when needed.
+Use trusted peers. Players can see one another's network addresses.
+Use fresh characters and separate test saves. Avoid loading saves,
+imports or snapshots. Only inputs are exchanged. If games diverge
+or a player leaves, restart. Online drop-in and reconnect are unavailable.
+
+Direct LAN remains available for two PCs without a room service. Choose
+Host LAN Game or Join LAN Game. Guests paste a private IP with Ctrl+V.
+Only use this unencrypted mode on a trusted LAN or private VPN. Do not
+forward TCP 20973 on a router.
+
+Assigning controllers
+During local play, pause and open Options > Controls > Assign controllers.
+For each active player in order, press A (Cross) on their gamepad or
+Enter for keyboard and mouse. Release between prompts. Each device can
+be claimed once. B (Circle) or Backspace cancels without changing seats.
+The new order applies after the last choice and lasts until the game
+closes. If nobody claims the keyboard, it still shares Player 1.
+Run assignment again after importing a character to choose a new order.
+
+Changing a local party during play (experimental)
+Save at a checkpoint before changing the party. Connect the joining pad.
+Player 1 can pause and choose Import character below Options. Choose a
+character from a local Return to Arms save. The new player uses the next
+seat. The import option disappears at four players.
+Players 2-4 can pause on their own controller and choose Drop out, then
+confirm or go Back. Remaining controllers move with their characters.
+Each change reloads the area from an in-memory snapshot. Temporary events
+can reset. Neither action updates the original save. Save the party in a
+separate slot before leaving to keep an updated copy of a guest character.
+Unplugging a controller alone does not remove its character.
+
+Saves
+Open Saves > Open save folder, or paste this path into Explorer
+%USERPROFILE%\Saved Games\Champions - Return to Arms
+At a save point use Square (default left mouse button). Choose Yes with
+Cross (Space) to open the slot list or No with Circle (E) to return.
+Use Up and Down to select an existing save or Create New Save Game
+when space is available. Press Cross to select. Replacing an existing
+save requires confirmation. Circle backs out without saving.
+Wait for saving to finish before quitting. The game sees a formatted card in memory.
+Progress contains individual game files, grouped by write, and the current
+version pointer. The latest ten generations are retained. Back up the entire
+Progress folder with the game closed. Do not rename individual files.
+The compatibility interface still has the original card capacity.
+F5 creates a snapshot in states. F8 loads the latest. Up to 20 are kept.
+Snapshots can have an outdated slot list and may not work across versions.
+For normal progress use Play and Load Saved Game after a fresh start.
+An older snapshot may overwrite newer progress if you save over a slot.
+Use the same Windows account for each session.
+
+Sharing
+Share only the original Champions-Setup.zip. Do not distribute a built
+folder, ISO, extracted files, generated code, private logs or saves.
+The launcher is unsigned. The package includes launcher source and the
+modified MIT-licensed PS2 Native Recomp source. See engine/LICENSE.
+Upstream https://github.com/exoteric33/ps2-native-recomp
+Base commit b33a00b495a58476b037090f9ff30070fd18a61c
+The runtime implements PS2 hardware services and dynamic translation.
+This is not a complete rewrite. Game compatibility beyond the opening
+area and use on other computers remain unverified. Four virtual pads
+were tested through character setup. Physical four-player play is unverified.
+
+Developers
+Publish Launcher/Champions.csproj in Release with dotnet publish and
+place Champions.exe next to Build-RTA.ps1. For a manual game build,
+run .\Build-RTA.ps1 -Iso 'D:\Games\YourDisc.iso' from PowerShell.
+Use Champions.exe for play so the folder-save bridge is enabled.
+
+Updates
+On Play, select Check for updates or enable Auto-update for automatic
+installation on startup. Keep launching the original Champions.exe.
+Updates rebuild using your ISO and need space for another full build.
+Older builds stay in .updates. If you need to return to the original
+installation, close the game and launcher, rename .auto-update if present,
+and rename .updates/current to current.disabled.

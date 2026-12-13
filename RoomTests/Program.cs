@@ -1,0 +1,200 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+static async Task Wait(Func<bool> done)
+{
+    for (int i = 0; i < 1500; i++) { if (done()) return; await Task.Delay(20); }
+    throw new TimeoutException();
+}
+var url = new Uri("ws://127.0.0.1:22074/rooms");
+var config = new ProcessStartInfo("dotnet")
+{
+    UseShellExecute = false,
+    CreateNoWindow = true,
+    Arguments = "Rooms/bin/Release/net10.0/Rooms.dll --urls http://127.0.0.1:22074"
+};
+config.Environment["ROOM_UDP_PORT"] = "22074";
+config.Environment["Logging__LogLevel__Default"] = "Warning";
+using var server = Process.Start(config)!;
+try
+{
+    using var http = new HttpClient();
+    for (int i = 0; i < 100; i++)
+    {
+        try { if ((await http.GetStringAsync("http://127.0.0.1:22074/health")).Contains("Champions")) break; } catch (HttpRequestException) { }
+        await Task.Delay(50);
+    }
+    if (args.Contains("--game"))
+    {
+        var root = Directory.GetCurrentDirectory();
+        var engine = Path.Combine(root, "engine");
+        // Recreate a clean pre-lobby test state from the user's local build.
+        var state = "lobby-" + Guid.NewGuid().ToString("N") + ".state";
+        var saves = Directory.CreateDirectory(Path.Combine(engine, "games/rta/room-tests")).FullName;
+        var start = new ProcessStartInfo(Path.Combine(engine, "build/native-rta/ps2run.exe"))
+        {
+            WorkingDirectory = engine,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            Arguments = $"--disc games/rta/disc.iso --game-dir games/rta --no-record --press 300:start --press 600:cross --press 700:down --save-state 750:{state} --frames 760 --memcard games/rta/room-tests/start"
+        };
+        start.Environment["RTA_SAVES"] = saves;
+        start.Environment["PS2_SCALE"] = "1";
+        // The initial save-folder setup consumes the scripted title inputs.
+        // Warm up only the isolated test directory, then capture on a normal boot.
+        if (!File.Exists(Path.Combine(saves, "current")))
+        {
+            var argsWithSnapshot = start.Arguments;
+            start.Arguments = start.Arguments.Replace($"--save-state 750:{state}", "");
+            using var warmup = Process.Start(start)!;
+            await warmup.WaitForExitAsync();
+            if (warmup.ExitCode != 0 || !File.Exists(Path.Combine(saves, "current")))
+                throw new Exception("Could not initialize the isolated saves");
+            start.Arguments = argsWithSnapshot;
+        }
+        using (var setup = Process.Start(start)!)
+        {
+            await setup.WaitForExitAsync();
+            if (setup.ExitCode != 0 || !File.Exists(Path.Combine(engine, state))) throw new Exception("Missing local lobby state");
+        }
+        var games = new List<(Process proc, GameLink link, Task<string> log)>();
+        Environment.SetEnvironmentVariable("RTA_ROOM_URL", url.ToString());
+        try
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                string keys = i == 0 ? "--press 850:down --press 900:cross " +
+                    string.Join(" ", Enumerable.Range(0, 32).Select(k => $"--press {1200 + 100 * k}:cross")) : "--press 850:cross --press 910:cross";
+                var p = new ProcessStartInfo(Path.Combine(engine, "build/native-rta/ps2run.exe"))
+                {
+                    WorkingDirectory = engine,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardError = true,
+                    Arguments = $"--disc games/rta/disc.iso --game-dir games/rta --no-record --load-state {state} --press 800:cross {keys} --memcard games/rta/room-tests/seat{i} --frames 4500"
+                };
+                p.Environment["RTA_SAVES"] = saves;
+                p.Environment["PS2_SCALE"] = "1";
+                if (i != 0) p.Environment["RTA_ROOM_CODE"] = games[0].link.CurrentCode.ToString();
+                var link = new GameLink(p, root);
+                var proc = Process.Start(p)!;
+                games.Add((proc, link, proc.StandardError.ReadToEndAsync()));
+                if (i == 0) await Wait(() => link.CurrentCode > 0);
+            }
+            var completed = 0;
+            foreach (var game in games)
+            {
+                await game.proc.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(3));
+                var log = await game.log;
+                Console.WriteLine(string.Join("\n", log.Split('\n').Where(l => l.StartsWith("[room]"))));
+                if (log.Contains("synchronized 300 inputs, 4 players")) completed++;
+            }
+            if (completed != 4) throw new Exception("Not all games reached 300 input frames");
+        }
+        finally
+        {
+            foreach (var g in games) { g.link.Dispose(); if (!g.proc.HasExited) g.proc.Kill(); g.proc.Dispose(); }
+            File.Delete(Path.Combine(engine, state));
+        }
+    }
+    else foreach (var (n, relay) in new[] { (2, 0), (3, 0), (4, 0), (4, 1), (4, 4) })
+    {
+        OnlineRoom[] peers = Enumerable.Range(0, n).Select(i => new OnlineRoom(i < relay)).ToArray();
+        try
+        {
+            for (int i = 0; i < n; i++)
+            {
+                _ = peers[i].Run(url, i == 0 ? 0 : peers[0].Code, 4);
+                await Wait(() => peers[i].Code != 0);
+            }
+            await Wait(() => peers[0].Joined == n);
+            if (peers[0].Joined != n) throw new Exception("Wrong membership");
+            await Task.Delay(300);
+            await peers[0].Start();
+            await Wait(() => peers.All(p => p.Live));
+            using var extra = new OnlineRoom();
+            _ = extra.Run(url, peers[0].Code, 4);
+            await Wait(() => extra.Failed);
+            foreach (var peer in peers)
+            {
+                var status = new byte[33];
+                peer.Status(status);
+                if (status[1] != n) throw new Exception("Open slots entered game");
+            }
+            await Task.Delay(600);
+            var paths = peers.Sum(p => p.Direct);
+            if (paths != (n - relay) * (n - relay - 1)) throw new Exception("Bad route count " + paths);
+            // Independently advance through a load so P1 exhausts the three buffered inputs.
+            if (n == 2)
+            {
+                await Task.WhenAll(peers.Select((peer, i) => Task.Run(async () =>
+                {
+                    var output = new byte[32];
+                    for (int frame = 0; frame < 300; frame++)
+                    {
+                        if (frame == 96 && i == 1) await Task.Delay(6000);
+                        await peer.Sample(BitConverter.GetBytes((long)(1000 * i + frame)), output);
+                        if (frame >= 3) for (int j = 0; j < n; j++)
+                            if (BitConverter.ToInt64(output, 8 * j) != 1000 * j + frame - 3)
+                                throw new Exception("Wrong input across load stall");
+                    }
+                })));
+            }
+            else
+            for (int tick = 0; tick < 300; tick++)
+            {
+                if (n == 4 && relay == 0 && tick == 150) peers[0].LoseUdp();
+                if (relay > 0 || (n == 4 && tick >= 150)) await Task.Delay(10);
+                var outputs = peers.Select(_ => new byte[32]).ToArray();
+                await Task.WhenAll(peers.Select((p, i) => p.Sample(BitConverter.GetBytes((long)(1000 * i + tick)), outputs[i])));
+                if (tick >= 3) foreach (var output in outputs)
+                    for (int j = 0; j < n; j++) if (BitConverter.ToInt64(output, 8 * j) != 1000 * j + tick - 3) throw new Exception("Wrong seat or frame");
+            }
+            if (n == 4 && relay == 0 && (peers[0].Direct != 0 || peers.Skip(1).Any(p => p.Direct > 2))) throw new Exception("Missing failover");
+            Console.WriteLine($"{n} seats, {paths / 2} direct pairs, {relay} relay-only clients: 300 matching frames");
+            for (uint area = 1; area <= 2; area++)
+            {
+                // On consecutive loads alternate which player stops producing frames first.
+                int first = area == 1 ? 0 : n-1;
+                await Task.WhenAll(peers.Select((p,i) => Task.Run(async () =>
+                {
+                    if (i != first)
+                        for (int j=0; j<18; j++)
+                        {
+                            var output = new byte[32];
+                            await p.Sample(BitConverter.GetBytes(700L+j), output);
+                            if (j >= 3 && BitConverter.ToUInt16(output,8*first)!=0)
+                                throw new Exception("Repeated a stopped peer's input");
+                        }
+                    await p.BeginArea(area);
+                }))).WaitAsync(TimeSpan.FromSeconds(12));
+                var waiting = peers.SkipLast(1).Select(p => Task.Run(() => p.FinishArea(area))).ToArray();
+                await Task.Delay(250);
+                if (waiting.Any(t => t.IsCompleted)) throw new Exception("Resumed without last guest");
+                await Task.WhenAll(waiting.Append(Task.Run(() => peers[^1].FinishArea(area))));
+                for (int frame = 0; frame < 10; frame++)
+                {
+                    var output = peers.Select(_ => new byte[32]).ToArray();
+                    await Task.WhenAll(peers.Select((p,i) => Task.Run(() => p.Sample(BitConverter.GetBytes(500L+i+frame),output[i]))));
+                    foreach (var data in output) for (int i=0;i<n;i++)
+                        if (frame < 3 ? BitConverter.ToUInt16(data,8*i)!=0 :
+                            BitConverter.ToInt64(data,8*i)!=500L+i+frame-3) throw new Exception("Stale area input");
+                }
+            }
+            Console.WriteLine("Two area barriers and post-load input passed");
+            if (n == 2)
+            {
+                var host = Task.Run(() => peers[0].BeginArea(42));
+                try { await peers[1].BeginArea(43); throw new Exception("Accepted wrong destination"); }
+                catch (IOException) { peers[1].Dispose(); }
+                try { await host; throw new Exception("Host continued on mismatch"); }
+                catch (IOException) { }
+            }
+            else peers[^1].Dispose();
+            await Wait(() => peers.All(p => p.Failed));
+        }
+        finally { foreach (var p in peers) p.Dispose(); }
+    }
+}
+finally { if (!server.HasExited) server.Kill(); }
+

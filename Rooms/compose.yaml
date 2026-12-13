@@ -1,0 +1,24 @@
+services:
+  rooms:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "20974:20974/udp"
+  gateway:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      ROOM_DOMAIN: ${ROOM_DOMAIN:?Set ROOM_DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - config:/config
+    depends_on:
+      - rooms
+volumes:
+  certificates:
+  config:
+

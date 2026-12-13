@@ -1,0 +1,421 @@
+#pragma once
+#include "ps2/rta_party.hpp"
+#include "ps2/rta_room.hpp"
+#include "ps2/rta_aspect.hpp"
+#include "ps2/generated.hpp"
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace ps2 {
+struct RtaOptions {
+    static constexpr unsigned title=0x4f6b88;
+    unsigned table=0, pad=0, cursor=0, page=0, count=0;
+    unsigned backup[32]{};
+    int ids[7]{};
+    std::string labels[7];
+    unsigned long long last=0;
+    unsigned owner=0;
+    struct Mode { int w,h; };
+    std::vector<Mode> modes;
+    int mode=0, aspect=0, scale=1, full=0;
+    int savedMode=0, savedAspect=0, savedScale=1, savedFull=0, runningScale=1;
+    bool applied=false, resetDone=false;
+    static constexpr int resetRow=-2, assignRow=-3;
+    const char *ratios[5]={"4:3","16:9","16:10","21:9","32:9"};
+    static const char *env(const char *key) {
+        const char *v=std::getenv(key); return v?v:"";
+    }
+    RtaOptions(){
+        int w=std::atoi(env("RTA_WIDTH")), h=std::atoi(env("RTA_HEIGHT"));
+        for(const char *p=env("RTA_MODES"); *p;){
+            Mode m{}; int n=0;
+            if(std::sscanf(p,"%dx%d%n",&m.w,&m.h,&n)!=2 || n<=0)break;
+            if(m.w==w && m.h==h)mode=int(modes.size());
+            modes.push_back(m);
+            p+=n;
+            if(*p!=',')break;
+            ++p;
+        }
+        if(modes.empty())modes={{640,480},{960,720},{1280,720},{1920,1080},{3840,2160}};
+        for(int i=0;i<5;i++)if(std::string_view(env("RTA_ASPECT"))==ratios[i])aspect=i;
+        int s=std::atoi(env("PS2_SCALE")); if(s>=1 && s<=4)scale=s;
+        full=std::atoi(env("RTA_FULL"))==1;
+        runningScale=scale;
+        remember();
+    }
+    void remember(){
+        savedMode=mode;savedAspect=aspect;savedScale=scale;savedFull=full;
+    }
+    void apply(){
+        remember();applied=true;
+        auto [w,h]=modes[mode];
+        float values[]={4.f/3.f,16.f/9.f,1.6f,21.f/9.f,32.f/9.f};
+        float native=float(w)/h;
+        rta_ratio=aspect==3 && native>=2.3f && native<=2.41f ? native : values[aspect];
+        rta_resize=unsigned(w)|(unsigned(h)<<16)|(unsigned(full)<<31);
+        std::fprintf(stderr,"[rta-display] %d %d %d %d\n",mode,aspect,scale,full);
+    }
+    void row(int id,std::string label={}){
+        ids[count]=id; labels[count++]=label;
+    }
+    void resetCategory(){
+        // US v2.00 initial values from 0x1E6238. Only touch settings in
+        // the active panel, using the restored menu's own value pointers.
+        constexpr unsigned half=0x3f000000;
+        constexpr unsigned defaults[]={half,half,half,0,1,0,1,1,0,1,1,1,1};
+        for(unsigned i=0;i<count;++i){
+            int id=ids[i];
+            if(id<0 || id==3)continue;
+            unsigned dest=ld32(owner+16*id+8);
+            if(dest)st32(dest,defaults[id]);
+        }
+        if(page==2){
+            mode=0;
+            for(unsigned i=0;i<modes.size();++i)
+                if(modes[i].w==960 && modes[i].h==720)mode=int(i);
+            scale=1;aspect=full=0;applied=false;
+        }
+        if(page==3){
+            // The game's four player layouts are separate from Windows bindings.
+            unsigned layout=ld8(0x420000-18788);
+            if(layout<=1){
+                const unsigned buttons[]={layout?64u:32u,layout?32u:16u,layout?16u:64u,128,8,2,1,1024,4};
+                for(unsigned player=0;player<4;++player)
+                    for(unsigned i=0;i<9;++i)
+                        st32(0x500000-28872+52+36*player+4*i,buttons[i]);
+            }
+        }
+        resetDone=true;
+    }
+    static constexpr unsigned gameType=0x4f6bf8;
+    enum Screen {normal,lobby,codeEntry,waitingRoom,configure,lan,addressEntry,session};
+    unsigned invite=0;
+    std::string typed;
+    bool editing=false, submitCode=false;
+    void readCode(){
+        while(auto key=room::codeKeys.take()){
+            selection=0;
+            if(key==13){submitCode=invite>=10000000 && (!editing || typed.size()==8);break;}
+            if(key>=10000000){invite=key;editing=false;continue;}
+            if(key==8){
+                if(!editing)typed=invite?digits():"";
+                if(!typed.empty())typed.pop_back();
+            }else{
+                if(!editing)typed.clear();
+                if(typed.size()<8 && (!typed.empty() || key!='0'))typed+=char(key);
+            }
+            editing=true;
+            invite=0;
+            for(char c:typed)invite=invite*10+c-'0';
+            for(size_t j=typed.size();j<8;++j)invite*=10;
+        }
+    }
+    std::string digits(){
+        if(editing)return typed+std::string(8-typed.size(),'_');
+        return std::to_string(100000000+invite).substr(1);
+    }
+    Screen screen=normal;
+    unsigned selection=0;
+    int ip[4]={127,0,0,1};
+    std::string addressText(){
+        return std::to_string(ip[0])+"."+std::to_string(ip[1])+"."+std::to_string(ip[2])+"."+std::to_string(ip[3]);
+    }
+    void roomMenu(unsigned input){
+        table=gameType;pad=input;count=0;
+        if(screen==lobby){
+            // Keep the original US Internet Game records, order and localized labels.
+            row(-1);row(-1);
+            row(-1,"Direct LAN");row(-1,"Back");
+        }else if(screen==lan){
+            row(-1,"Host LAN Game");row(-1,"Join LAN Game");row(-1,"Back");
+        }else if(screen==configure){
+            row(-1,"Room service not set");
+            row(-1,"Set rooms.url.txt and restart");
+            row(-1,"Back");
+        }else if(screen==codeEntry){
+            readCode();
+            row(-1,"Join "+digits());
+            for(unsigned i=0;i<4;++i)row(-1,"Digits "+std::to_string(i*2+1)+"-"+std::to_string(i*2+2)+"   < "+digits().substr(i*2,2)+" >");
+            row(-1,"Type code or Ctrl V");
+            row(-1,"Back");
+        }else if(screen==waitingRoom){
+            auto phase=room::phase();
+            if(phase==room::failed)row(-1,"Room unavailable");
+            else if(phase==room::connecting)row(-1,"Connecting...");
+            else{
+                row(-1,phase==room::approve?"Start Game":"Waiting for players");
+                row(-1,"Room "+std::to_string(room::code()));
+                for(unsigned i=1;i<=room::size();++i)
+                    row(-1,"Player "+std::to_string(i)+(i==room::seat()?" - You":i>room::joined()?" - Open":" - Ready"));
+            }
+            row(-1,"Cancel");
+        }else if(screen==addressEntry){
+            if(unsigned value=room::pastedIP.exchange(0)){
+                for(int j=0;j<4;++j)ip[j]=(value>>(24-8*j))&255;
+                selection=0;
+            }
+            row(-1,"Connect to "+addressText());
+            for(int i=0;i<4;++i)row(-1,"Address part "+std::to_string(i+1)+"   < "+std::to_string(ip[i])+" >");
+            row(-1,"Ctrl V to paste IP");
+            row(-1,"Back");
+        }else{
+            switch(room::phase()){
+            case room::waiting:
+                row(-1,"Waiting for Player 2");
+                row(-1,room::address().empty()?"Share your LAN IP":room::address());break;
+            case room::approve:row(-1,"Accept "+room::address()+"?");break;
+            case room::failed:row(-1,"Connection failed");break;
+            default:row(-1,"Connecting to host");break;
+            }
+            row(-1,"Cancel");
+        }
+        if(selection>=count)selection=0;
+        for(unsigned i=0;i<4*(count+1);++i)backup[i]=ld32(table+4*i);
+        for(unsigned i=0;i<count;++i)
+            for(unsigned j=0;j<4;++j)st32(table+16*i+4*j,backup[j]);
+        if(screen==lobby){
+            for(unsigned i=0;i<8;++i)st32(table+4*i,ld32(0x4f6db8+4*i));
+        }
+        st32(table+16*count,0);
+        st32(table+16*count+4,selection*257);
+    }
+    unsigned roomInput(unsigned i){
+        const unsigned buttons=ld32(pad+12), repeat=ld32(pad+16);
+        const bool yes=buttons&ld32(0x41bfbc), back=buttons&ld32(0x41bfb8);
+        if(screen==normal && (i!=1 || !yes))return i;
+        st32(pad+12,0);st32(pad+16,0);
+        selection=i<count?i:0;
+        auto show=[&](Screen next){
+            if(editing && typed.size()<8)invite=0;
+            screen=next;selection=0;
+            room::enteringAddress=next==addressEntry;
+            room::codeKeys.clear();
+            editing=submitCode=false;
+            room::enteringCode=next==codeEntry;
+        };
+        if(screen==normal){
+            room::close();show(lobby);
+            std::fprintf(stderr,"[room] Internet Game lobby\n");
+        }else if(room::phase()!=room::playing && room::phase()!=room::aligning && (back || (yes && i+1==count))){
+            room::close();show(screen==lobby?normal:lobby);
+        }else if(screen==lobby && yes){
+            if(i==2)show(lan);
+            else if(!std::getenv("RTA_ROOM_CONFIGURED"))show(configure);
+            else {
+                if(!i && !invite){
+                    if(const char* initial=std::getenv("RTA_ROOM_CODE")){
+                        unsigned num=0;char extra;
+                        if(std::sscanf(initial,"%8u %c",&num,&extra)==1 && num>=10000000 && num<=99999999)invite=num;
+                    }
+                }
+                if(i==0)show(codeEntry);
+                else{room::openRoom(4,0);show(waitingRoom);}
+            }
+        }else if(screen==codeEntry){
+            const bool enter=submitCode;submitCode=false;
+            if((enter || (i==0 && yes)) && invite>=10000000 && (!editing || typed.size()==8)){room::openRoom(0,invite);show(waitingRoom);}
+            else if(i>=1 && i<=4){
+                unsigned factor[]={1000000,10000,100,1};
+                unsigned f=factor[i-1],old=(invite/f)%100;
+                unsigned step=(repeat&0x802000)?1:(repeat&0x408000)?99:0;
+                if(step)editing=false;
+                invite=invite-old*f+((old+step)%100)*f;
+                if(yes)selection=i%4;
+            }
+        }else if(screen==lan && yes){
+            if(i==0){room::host();show(session);}
+            else show(addressEntry);
+        }else if(screen==addressEntry){
+            if(i==0 && yes){room::join(addressText());show(session);}
+            else if(i>=1 && i<=4){
+                int step=(repeat&0x802000)?1:(repeat&0x408000)?-1:0;
+                ip[i-1]=(ip[i-1]+step+256)%256;
+                if(yes)selection=i%4;
+            }
+        }else if(screen==session || screen==waitingRoom){
+            auto before=room::phase();
+            room::poll();
+            if(before==room::approve && yes && i==0)room::acceptGuest();
+            if(room::phase()==room::playing){
+                // Continue at the campaign selector with one seat per peer.
+                st32(0x4d8ae0,room::size());st32(0x4f6b78,4);
+                st32(0x4f6b7c,0x4f6c28);st32(0x4f6c5c,0);
+                show(normal);
+            }
+        }
+        return 0;
+    }
+    void begin(unsigned addr,unsigned input){
+        if(addr==gameType){
+            if(screen==normal && room::phase()==room::playing)room::close();
+            if(screen!=normal)roomMenu(input);
+            else {table=addr;pad=input;count=2;}
+            return;
+        }
+        if(addr==title && (screen!=normal || room::phase()!=room::idle)){
+            room::close();screen=normal;
+        }
+        if(addr==RtaParty::pause){
+            if(room::phase()==room::playing)room::drewPause=true;
+            else rta_party.begin(input);
+            return;
+        }
+        if(addr==title){
+            // Borrow one record during drawing/input. The original terminator
+            // contains the cursor, and the next record belongs to another menu.
+            table=addr;pad=input;count=5;
+            for(unsigned i=0;i<24;++i)backup[i]=ld32(table+4*i);
+            for(unsigned i=0;i<4;++i){
+                st32(table+80+4*i,backup[16+i]);
+                st32(table+64+4*i,backup[12+i]);
+            }
+            return;
+        }
+        if(addr!=0x4f6e88 && addr!=0x44f218)return;
+        auto now=frames_run();
+        if(owner!=addr || now<last || now-last>5){page=cursor=0;resetDone=false;rtaAssignment=0;}
+        last=now;owner=table=addr;pad=input;count=0;
+        switch(page){
+        case 0: for(auto name:{"Audio","Display","Controls","Gameplay"})row(-1,name);break;
+        case 1: row(1);row(2);row(7);break;
+        case 2:{
+            auto [w,h]=modes[mode];
+            row(0);
+            row(-1,std::string("Aspect Ratio: ")+ratios[aspect]);
+            row(-1,"Resolution: "+std::to_string(w)+" x "+std::to_string(h));
+            row(-1,"Internal Resolution: "+std::to_string(scale)+"x"+(runningScale!=scale?" (next launch)":""));
+            row(-1,full?"Borderless Fullscreen: On":"Borderless Fullscreen: Off");
+            row(-1,applied?"Display Applied":"Apply Display");
+            break;
+        }
+        case 3:
+            row(3);
+            if(addr==0x44f218 && room::phase()!=room::playing && !ld8(0x402791) && ld32(RtaParty::count)>=1 && ld32(RtaParty::count)<=4){
+                unsigned status=rtaAssignment.load();
+                row(assignRow,status==assignmentDone?"Controllers assigned":status==assignmentCancelled?"Assignment cancelled":"Assign controllers");
+            }
+            row(5);row(6);break;
+        case 5:{
+            assignmentFrame=now;
+            unsigned status=rtaAssignment.load();
+            if(!status || status==assignmentDone || status==assignmentCancelled){
+                page=3;cursor=1;begin(addr,input);return;
+            }
+            cursor=0;
+            row(-1,"Player "+std::to_string(1+((status>>4)&7))+" of "+std::to_string(status&7));
+            row(-1,status&assignmentDuplicate?"Device already assigned":"Choose your device");
+            row(-1,"A / Cross - Gamepad");
+            row(-1,"Enter - Keyboard and mouse");
+            row(-1,"B / Circle or Backspace - Cancel");
+            break;
+        }
+        case 4: for(int i:{4,8,9,10,11,12})row(i);break;
+        }
+        if(page && page!=5)row(resetRow,resetDone?"Defaults Restored":"Reset to Default");
+        // Temporarily project the selected rows into the game's own menu.
+        // Restore before the caller processes the original menu index.
+        for(unsigned i=0;i<4*(count+1);++i)backup[i]=ld32(table+4*i);
+        for(unsigned i=0;i<count;i++){
+            unsigned src=ids[i]<0?3:ids[i];
+            for(unsigned j=0;j<4;j++){
+                unsigned k=4*src+j;
+                st32(table+16*i+4*j,k<4*(count+1)?backup[k]:ld32(table+4*k));
+            }
+        }
+        st32(table+16*count,0);
+        st32(table+16*count+4,cursor*257);
+    }
+    void label(unsigned entry,unsigned dest){
+        if(table==gameType && screen==normal)return;
+        if(rta_party.active){rta_party.label(entry,dest);return;}
+        if(table==title){
+            if(entry==title+64){
+                unsigned offset=0;
+                for(char16_t ch:u"Quit"){st16(dest+offset,ch);offset+=2;}
+            }
+            return;
+        }
+        unsigned i=(entry-table)/16;
+        if(!table || i>=count || labels[i].empty())return;
+        unsigned j=0;
+        for(char ch:labels[i])st16(dest+2*j++,ch);
+        st16(dest+2*j,0);
+    }
+    void restore(){
+        if(rta_party.active){rta_party.restore();return;}
+        if(!table)return;
+        if(table==gameType && screen==normal){table=0;return;}
+        if(table==title)backup[17]=ld32(title+84);
+        for(unsigned i=0;i<4*(count+1);++i)st32(table+4*i,backup[i]);
+        table=0;
+    }
+    unsigned finish(unsigned index){
+        if(rta_party.active)return rta_party.finish(index);
+        if(!table)return index;
+        if(table==gameType){restore();return roomInput(index);}
+        if(table==title){
+            restore();
+            if(index!=4)return index;
+            if(pad && (ld32(pad+12)&ld32(0x41bfbc))){
+                st32(pad+12,ld32(pad+12)&~ld32(0x41bfbc));
+                flush_memory_card();
+                halt("window closed");
+            }
+            return 0;
+        }
+        restore();
+        if(index>=count)index=0;
+        cursor=index;
+        int id=ids[index];
+        if(id!=resetRow)resetDone=false;
+        if(!pad)return id<0?0:id;
+        unsigned press=ld32(pad+12), repeat=ld32(pad+16);
+        unsigned yes=ld32(0x41bfbc), back=ld32(0x41bfb8);
+        unsigned consume=0;
+        if(std::getenv("RTA_MENU_LOG") && (press||repeat))
+            std::fprintf(stderr,"[options] %x page %u row %u press %x repeat %x yes %x back %x\n",owner,page,index,press,repeat,yes,back);
+        if(page==5){
+            cursor=0;
+            st32(pad+12,0);st32(pad+16,0);
+            return 0;
+        } else if(id==assignRow && (press&yes)){
+            unsigned players=ld32(RtaParty::count);
+            if(players>=1 && players<=4){
+                assignmentFrame=frames_run();
+                rtaAssignment=players;
+                page=5;cursor=0;
+            }
+            consume=yes;
+        } else if(page && (press&back)){
+            rtaAssignment=0;
+            cursor=page-1;page=0;consume=back;
+        } else if(!page && (press&yes)){
+            page=index+1;cursor=0;consume=yes;
+            if(page==2){
+                mode=savedMode;aspect=savedAspect;scale=savedScale;full=savedFull;
+                applied=false;
+            }
+        } else if(id==resetRow){
+            if(press&yes){resetCategory();consume=yes;}
+        } else if(page==2 && id<0){
+            int delta=(repeat&0x802000)?1:(repeat&0x408000)?-1:0;
+            if(press&yes){consume=yes;delta=1;}
+            if(delta){
+                applied=false;
+                int n=int(modes.size());
+                if(index==1)aspect=(aspect+delta+5)%5;
+                if(index==2)mode=(mode+delta+n)%n;
+                if(index==3)scale=1+(scale-1+delta+4)%4;
+                if(index==4)full=!full;
+                if(index==5 && consume)apply();
+            }
+        }
+        if(consume){
+            st32(pad+12,press&~consume);st32(pad+16,repeat&~consume);
+        }
+        return id<0?0:id;
+    }
+};
+inline thread_local RtaOptions rta_options;
+}

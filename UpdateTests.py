@@ -29,6 +29,13 @@ class Updates(unittest.TestCase):
         with self.assertRaises(ValueError):
             updates.select_release(dict(info,assets=[]),"v0.0.0")
 
+    def test_licenses(self):
+        with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as windows, tarfile.open(ROOT/updates.ASSET,"r:gz") as linux:
+            for name in ("LICENSE", "engine/LICENSE", "engine/runtime/src/ipu/NOTICE"):
+                expected = (ROOT/name).read_bytes()
+                self.assertEqual(windows.read(name), expected)
+                self.assertEqual(linux.extractfile("Champions-Reborn/"+name).read(), expected)
+
     def test_windows(self):
         with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as z:
             for path in ["VERSION","Launcher/Updates.cs","Champions.exe","Build-RTA.ps1"]:

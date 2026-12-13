@@ -1,3 +1,4 @@
+LICENSE
 Build-RTA.ps1
 README.txt
 Launcher/Champions.csproj

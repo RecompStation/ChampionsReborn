@@ -196,7 +196,8 @@ partial class Champions : Form, IMessageFilter {
             if(instance==1)UpdateControls();
             Btn(page,0,145,185,"Choose ISO",async ()=>await SelectIso());
             Btn(page,197,145,185,File.Exists(exe)?"Rebuild":"Build game",async ()=>await Build()).Enabled=instance==1 && profile!=null && File.Exists(iso);
-            TextAt(page,0,210,750,instance>1 ? "Shared progress (read only). Save permanently in the first window." : "First build downloads compiler tools and uses your own disc locally.");
+            Btn(page,556,354,188,"Clean rebuild",async ()=>await Build(true)).Enabled=instance==1 && profile!=null && File.Exists(iso) && File.Exists(exe);
+            TextAt(page,0,210,750,instance>1 ? "Shared progress (read only). Save permanently in the first window." : "Rebuild reuses unchanged files. Clean rebuild starts a fresh build from your ISO.");
             TextAt(page,0,240,750,profile is { Enhanced:false }
                 ?"Experimental: original menus and local play only. Saves are separate."
                 :"Keep the ISO available. Choose ISO to switch editions.");
@@ -357,18 +358,21 @@ partial class Champions : Form, IMessageFilter {
             Remember(await Task.Run(()=>InspectDisc(pick.FileName)));
         });
     }
-    Task Build()=>Work(async ()=>{
+    Task Build(bool clean=false)=>Work(async ()=>{
+        if(clean && MessageBox.Show(this,"Build from scratch using your ISO? This takes longer and keeps your saves.",
+            "Clean rebuild",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
         using var guard=UseBuild(true);
-        await BuildAt(home);
+        await BuildAt(home,clean);
         if(!Ready())throw new Exception("Build incomplete. See launcher-build.log.");
         ShowPage(0);status.Text="Build finished. Ready to play.";
     });
-    async Task BuildAt(string folder){
+    async Task BuildAt(string folder,bool clean=false){
         status.Text="Preparing build\u2026";
         var p=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe")){
             CreateNoWindow=true,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=folder};
         foreach(var arg in new[]{"-NoProfile","-ExecutionPolicy","Bypass","-File",Path.Combine(folder,"Build-RTA.ps1"),"-Iso",iso})p.ArgumentList.Add(arg);
         using var proc=new Process{StartInfo=p};
+        if(clean)p.ArgumentList.Add("-Clean");
         using var log=new StreamWriter(Path.Combine(home,"launcher-build.log")){AutoFlush=true};
         void Record(object sender,DataReceivedEventArgs e){
             if(string.IsNullOrWhiteSpace(e.Data))return;

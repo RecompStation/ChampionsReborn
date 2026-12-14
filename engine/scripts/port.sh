@@ -80,7 +80,12 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) windows=1 ;; esac
 # The launchers request rta; the verified disc chooses its isolated build.
 rta_profile=
 if [[ "$name" = rta || "$name" = rta-* ]] && [ "${RTA_DIRECT:-}" = 1 ]; then
-  rta_profile=$("${py[@]}" -I "$here/rta_profile.py" identify "$source_path")
+  if [ "${RTA_REUSE:-}" = 1 ]; then
+    # rta_build checked the ISO stamp and previously verified profile.
+    rta_profile="$name"
+  else
+    rta_profile=$("${py[@]}" -I "$here/rta_profile.py" identify "$source_path")
+  fi
   if [[ "$name" != rta && "$name" != "$rta_profile" ]]; then
     echo "Disc does not match requested profile $name" >&2; exit 1
   fi
@@ -101,6 +106,32 @@ if [ -f "$tools/build.ninja" ]; then
   ninja -C "$tools" eerecomp vurecomp > "$tools/ninja-port.log" 2>&1 || { tail -n 30 "$tools/ninja-port.log" >&2; echo "building the translator tools failed" >&2; exit 1; }
 fi
 mkdir -p "$game/disc" "$game/vu1" "$game/vu0" "$game/shots" "$generated"
+
+ninja_jobs=
+if [ -n "${PS2_JOBS:-}" ]; then
+  case "$PS2_JOBS" in ''|*[!0-9]*|0*) echo "PS2_JOBS=$PS2_JOBS: expected a positive number" >&2; exit 2 ;; esac
+  ninja_jobs="-j$PS2_JOBS"
+fi
+. "$here/runtime.sh"
+. "$here/build_units.sh"
+
+build_native() {
+  . "$here/cxx.sh"
+  shared_runtime
+  config="${cxx_flags[*]} ${runtime_lib:-own runtime}"
+  if [ ! -f "$native/build.ninja" ] || [ "$(cat "$native/.port-config" 2> /dev/null)" != "$config" ]; then
+    cmake -S "$ROOT" -B "$native" -G Ninja -DCMAKE_BUILD_TYPE=$build_type "${cxx_flags[@]}" -DPS2_GENERATED="$generated" -DPS2_RUNTIME_LIB="$runtime_lib" > /dev/null
+    echo "$config" > "$native/.port-config"
+  fi
+  # a unit that crashes the compiler is built again a step lower (scripts/build_units.sh); a real error stops here as before
+  ps2_ninja "$native" ps2run || exit 1
+}
+
+if [ "${RTA_REUSE:-}" = 1 ] && [ -n "$rta_profile" ]; then
+  build_native
+  echo "Native build checked."
+  exit 0
+fi
 
 echo "== [1/6] disc"
 iso="$game/disc.iso"
@@ -235,26 +266,6 @@ translate() {
 echo "== [3/6] machine code to C++"
 touch "$game/entries.txt"
 translate
-
-ninja_jobs=
-if [ -n "${PS2_JOBS:-}" ]; then
-  case "$PS2_JOBS" in ''|*[!0-9]*|0*) echo "PS2_JOBS=$PS2_JOBS: expected a positive number" >&2; exit 2 ;; esac
-  ninja_jobs="-j$PS2_JOBS"
-fi
-. "$here/runtime.sh"
-. "$here/build_units.sh"
-
-build_native() {
-  . "$here/cxx.sh"
-  shared_runtime
-  config="${cxx_flags[*]} ${runtime_lib:-own runtime}"
-  if [ ! -f "$native/build.ninja" ] || [ "$(cat "$native/.port-config" 2> /dev/null)" != "$config" ]; then
-    cmake -S "$ROOT" -B "$native" -G Ninja -DCMAKE_BUILD_TYPE=$build_type "${cxx_flags[@]}" -DPS2_GENERATED="$generated" -DPS2_RUNTIME_LIB="$runtime_lib" > /dev/null
-    echo "$config" > "$native/.port-config"
-  fi
-  # a unit that crashes the compiler is built again a step lower (scripts/build_units.sh); a real error stops here as before
-  ps2_ninja "$native" ps2run || exit 1
-}
 
 echo "== [4/6] exploring"
 if [ "$explore" = 1 ]; then

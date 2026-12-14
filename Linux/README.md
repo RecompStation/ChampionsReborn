@@ -53,4 +53,9 @@ Run ./Champions.sh --update to install a newer stable version. To enable
 automatic installation on startup, run ./Champions.sh --auto-update on.
 Use --auto-update off to disable it. Offline mode skips automatic checks.
 Keep launching the original script and keep your ISO available. Updates
-retain older builds in .updates and need space for another full build.
+retain older builds in .updates. The first build with 0.1.6 creates a local
+cache per ISO edition in .rta-build. Updates and --rebuild reuse unchanged
+files. A new compiler or missing cache can require a full build.
+Use ./Champions.sh --clean-rebuild to start fresh. To reclaim cache space,
+close games and launchers and remove .rta-build. Installed games and saves
+stay in place. The next build takes longer.

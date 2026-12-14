@@ -182,7 +182,12 @@ Use Champions.exe for play so the folder-save bridge is enabled.
 Updates
 On Play, select Check for updates or enable Auto-update for automatic
 installation on startup. Keep launching the original Champions.exe.
-Updates rebuild using your ISO and need space for another full build.
+The first build with 0.1.6 creates a local cache for each ISO edition.
+Rebuild and automatic updates reuse unchanged files in .rta-build. Keep
+the ISO available. A new compiler or missing cache can require a full build.
+Use Clean rebuild to start fresh if you suspect a damaged build.
+To free cache space, close all games and launchers and remove .rta-build.
+This leaves installed games and saves intact. The next build takes longer.
 Older builds stay in .updates. If you need to return to the original
 installation, close the game and launcher, rename .auto-update if present,
 and rename .updates/current to current.disabled.

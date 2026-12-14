@@ -351,6 +351,7 @@ engine/tools/ps2_disc_toolkit/iso9660.py
 engine/tools/ps2_disc_toolkit/profiles.py
 engine/web/shell.html
 engine/profiles.json
+engine/scripts/rta_build.py
 engine/scripts/rta_profile.py
 engine/scripts/rta_prompt.py
 engine/runtime/include/ps2/rta_aspect.hpp

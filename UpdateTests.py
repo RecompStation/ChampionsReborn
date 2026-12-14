@@ -49,6 +49,31 @@ class Updates(unittest.TestCase):
             for path in ["VERSION","Launcher/Updates.cs","Champions.exe","Build-RTA.ps1"]:
                 self.assertEqual(z.read(path),(ROOT/path).read_bytes())
 
+    def test_linux_rebuild_commands(self):
+        import os
+        import sys
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sys, "path", sys.path.copy()), \
+                patch.dict(sys.modules, {"updates": updates}), patch.dict(os.environ, {"XDG_DATA_HOME":tmp}):
+            root = Path(tmp)/"stage"
+            updates.unpack(ROOT/updates.ASSET, root)
+            spec = importlib.util.spec_from_file_location("launcher", root/"Linux/launcher.py")
+            launcher = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(launcher)
+            iso = root/"test.iso"
+            iso.touch()
+            exe = root/"engine/build/native-rta/ps2run"
+            exe.parent.mkdir(parents=True)
+            exe.touch()
+            exe.chmod(0o755)
+            self.assertTrue((root/"engine/scripts/rta_build.py").is_file())
+            for flag, extra in [("--rebuild", []), ("--clean-rebuild", ["--clean"])]:
+                with patch.object(launcher,"detect",return_value=launcher.rta_profile.catalog()[0]), \
+                        patch.object(sys,"argv",["launcher.py",str(iso),"--build-only",flag]), \
+                        patch.object(os,"umask"), patch.object(launcher.subprocess,"run") as command:
+                    self.assertEqual(launcher.main(),0)
+                    command.assert_called_once_with([sys.executable,"-I","scripts/rta_build.py",
+                                                    str(iso.resolve()),*extra], cwd=root/"engine",check=True)
+
     def test_unsafe_tar(self):
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp)/"bad.tar.gz"

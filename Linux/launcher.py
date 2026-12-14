@@ -51,7 +51,8 @@ def reserve_instance():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("iso", nargs="?", type=Path)
-    parser.add_argument("--rebuild", action="store_true")
+    parser.add_argument("--rebuild", action="store_true", help="Rebuild changed game files")
+    parser.add_argument("--clean-rebuild", action="store_true", help="Start a fresh game build without cached objects")
     parser.add_argument("--build-only", action="store_true")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--choose", action="store_true")
@@ -59,6 +60,7 @@ def main():
     parser.add_argument("--update",action="store_true",help="Install the latest stable release and rebuild")
     parser.add_argument("--auto-update",choices=["on","off"],help="Set automatic updates for this installation")
     options = parser.parse_args()
+    options.rebuild |= options.clean_rebuild
     os.umask(0o077)
     DATA.mkdir(parents=True, exist_ok=True)
     # The updater builds into a fresh stage while its parent holds a slot.
@@ -109,8 +111,10 @@ def run(options, number):
     if options.rebuild or options.build_only or not binary.exists():
         if number != 1:
             raise ValueError("Build this ISO in the first instance before opening another.")
-        subprocess.run(["bash","scripts/port.sh",game,str(path),"--native-only"],
-                       cwd=ENGINE, env=dict(os.environ,RTA_DIRECT="1"), check=True)
+        args = [sys.executable, "-I", "scripts/rta_build.py", str(path)]
+        if options.clean_rebuild:
+            args.append("--clean")
+        subprocess.run(args, cwd=ENGINE, check=True)
     if not os.access(binary,os.X_OK):
         raise ValueError("No executable game build found. Try --rebuild.")
     if number == 1:

@@ -1,4 +1,4 @@
-param([string]$Iso)
+param([string]$Iso, [switch]$Clean)
 $ErrorActionPreference = 'Stop'
 if (!$Iso) { $Iso = Get-Content -LiteralPath "$PSScriptRoot\disc.path" -Encoding UTF8 -Raw }
 $Iso = (Resolve-Path -LiteralPath $Iso.Trim()).Path
@@ -9,9 +9,16 @@ if ((Get-Item -LiteralPath $Iso).Length -notin $profiles.size) {
     throw "Unknown ISO size. Known editions: $($profiles.label -join ', ')"
 }
 Set-Location "$PSScriptRoot\engine"
-if (!(Test-Path tools\portable\env.ps1)) { & .\scripts\portable.ps1 }
-. .\tools\portable\env.ps1 -Quiet
-$env:RTA_DIRECT='1'
-& bash scripts/port.sh rta ($Iso.Replace('\','/')) --native-only
+$base = $PSScriptRoot
+if ((Split-Path (Split-Path $base) -Leaf) -eq '.updates' -and (Split-Path $base -Leaf) -match '^[a-f0-9]{32}$') {
+    $base = Split-Path (Split-Path $base)
+}
+$tools = Join-Path $base 'engine\tools\portable'
+# Check the pinned tool markers before sharing the installation toolchain.
+& .\scripts\portable.ps1 -Dir $tools
+. "$tools\env.ps1" -Quiet
+$flags = @()
+if ($Clean) { $flags += '--clean' }
+& "$tools\python\python.exe" -I scripts/rta_build.py $Iso @flags
 if (!$LASTEXITCODE) { [IO.File]::WriteAllText("$PSScriptRoot\disc.path",$Iso) }
 exit $LASTEXITCODE

@@ -79,7 +79,6 @@ struct Cleanup {
     ~Cleanup(){ for(auto& p:siblings)p.clear(); }
 } cleanup;
 unsigned localTick=0;
-std::uint64_t checkpointHash=0;
 bool checkpointDue=false;
 void setupLocal(const unsigned char* tags){
     localTick=0;
@@ -106,7 +105,9 @@ void localSample(){
         }
         if(localTick==22 && localSeat)p.active=fs::exists(p.file(".host"),ec);
         if(!p.active)continue;
-        if(localTick==32 || (localTick>=120 && (localTick%120==0 || localTick%120==12)))
+        // finishArea resets localTick. A full restore also replaces the guest's
+        // display and private browser, so only align at startup and area entry.
+        if(localTick==32 && importSignal.owner==4)
             checkpointDue=true;
     }
 }
@@ -137,21 +138,26 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
     unsigned char request[16]{},reply[33]{};
     request[0]=op;request[1]=n;
     std::memcpy(request+4,&code,4);
-    if(pads)std::memcpy(request+8,pads,8);
+    if(op==4 && pads)std::memcpy(request+8,pads,8);
 #ifdef _WIN32
     auto transfer=[](bool write,unsigned char *bytes,DWORD size){
-        OVERLAPPED io{};
-        DWORD done=0;
-        BOOL ok=write?WriteFile(bridge,bytes,size,&done,&io):ReadFile(bridge,bytes,size,&done,&io);
-        if(!ok && GetLastError()==ERROR_IO_PENDING){
-            if(WaitForSingleObject(bridge,32000)!=WAIT_OBJECT_0){
-                CancelIoEx(bridge,&io);
-                GetOverlappedResult(bridge,&io,&done,TRUE);
-                return false;
+        while(size){
+            OVERLAPPED io{};
+            DWORD done=0;
+            BOOL ok=write?WriteFile(bridge,bytes,size,&done,&io):ReadFile(bridge,bytes,size,&done,&io);
+            if(!ok && GetLastError()==ERROR_IO_PENDING){
+                if(WaitForSingleObject(bridge,32000)!=WAIT_OBJECT_0){
+                    CancelIoEx(bridge,&io);
+                    GetOverlappedResult(bridge,&io,&done,TRUE);
+                    return false;
+                }
+                ok=GetOverlappedResult(bridge,&io,&done,FALSE);
             }
-            ok=GetOverlappedResult(bridge,&io,&done,FALSE);
+            if(!ok || !done)return false;
+            bytes+=done;
+            size-=done;
         }
-        return ok && done==size;
+        return true;
     };
 #else
     auto transfer=[](bool write,unsigned char *bytes,size_t size){
@@ -164,7 +170,10 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
         return true;
     };
 #endif
-    if(!transfer(true,request,sizeof(request))||!transfer(false,reply,sizeof(reply))){
+    if(!transfer(true,request,sizeof(request)) ||
+       (op==8 && !transfer(true,pads,0x4c30)) ||
+       !transfer(false,reply,sizeof(reply)) ||
+       (op==8 && !reply[32] && !transfer(false,pads,0x4c30))){
 #ifdef _WIN32
         CloseHandle(bridge);
 #else
@@ -174,7 +183,7 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
         return false;
     }
     if(reply[32])return false;
-    if(op==5 || op==6 || op==7)return true;
+    if(op==5 || op==6 || op==7 || op==8)return true;
     if(pads){std::memcpy(pads,reply,32);return true;}
     if(reply[0]==1){state=connecting;return true;}
     if(reply[0]!=2 && reply[0]!=3)return false;
@@ -249,26 +258,11 @@ bool needsCheckpoint(){return checkpointDue;}
 void checkpoint(){
     checkpointDue=false;
     if(!managed || state!=playing || loadingArea)return;
-    if(localTick%120==0){
-        // Include the game globals and heap, independent of GPU scale.
-        checkpointHash=14695981039346656037ull;
-        for(unsigned addr=0x400000;addr<0x1000000;addr+=8)
-            checkpointHash=(checkpointHash^ld64(addr))*1099511628211ull;
-        if(localSeat)std::ofstream(siblings[localSeat].file(".hash"))<<localTick<<" "<<checkpointHash;
-        return;
-    }
     for(auto& p:siblings){
         if(!p.active)continue;
         const auto path=p.file(".state"), skip=p.file(".skip");
         std::error_code ec;
         if(!localSeat){
-            unsigned sample=0;
-            std::uint64_t remote=0;
-            if(localTick!=32 && (std::ifstream(p.file(".hash"))>>sample>>remote) &&
-               sample==localTick-12 && remote==checkpointHash){
-                std::ofstream(skip)<<"1";
-                continue;
-            }
             if(!save_state(os::utf8(path))){
                 std::ofstream(skip)<<"1";
                 std::fprintf(stderr,"[room] checkpoint unavailable at %u\n",localTick);
@@ -300,6 +294,12 @@ void checkpoint(){
 Phase phase() { return state; }
 unsigned size(){return seats;}
 unsigned seat(){return localSeat+1;}
+bool exchangeCharacter(unsigned owner,std::string& record){
+    if(state!=playing || !managed || owner>=seats || record.size()!=0x4c30)return false;
+    if(callLauncher(8,owner,0,reinterpret_cast<unsigned char*>(record.data())))return true;
+    fail();
+    return false;
+}
 unsigned joined(){return occupied;}
 unsigned code(){return invitation;}
 void openRoom(unsigned players,unsigned code){
@@ -309,6 +309,7 @@ void openRoom(unsigned players,unsigned code){
 }
 std::string address() { return endpoint; }
 void close() {
+    saveAccess.resetBrowser();
     if(managed && bridge!=INVALID_HANDLE_VALUE)callLauncher(5);
     loadingArea=false;
     checkpointDue=false;
@@ -360,6 +361,8 @@ void host() {
 // Start exchanging neutral pad samples at the same vblank phase on each PC.
 void align(unsigned long long frame) {
     if (state == aligning && frame % 16 == 0) {
+        importSignal={};
+        saveAccess.enter(localSeat,seats);
         state = playing;
         std::fprintf(stderr,"[room] barrier at frame %llu\n",frame);
     }
@@ -501,6 +504,8 @@ bool sync(unsigned char (&pads)[4][8]) {
     auto one=pads[0],two=pads[1];
     if (state != playing)
         return false;
+    if(saveAccess.browser && ld32(saveAccess.browser)==0xffffffffu)
+        saveAccess.resetBrowser();
     if(loadingArea){
         // Load duration and the number of loading-screen vblanks are local.
         const unsigned char neutral[]={0,0,128,128,128,128,255,255};
@@ -512,7 +517,9 @@ bool sync(unsigned char (&pads)[4][8]) {
         std::memcpy(one,neutral,8);
     }
     if(managed){
+        importSignal.send(one,localSeat);
         if(!callLauncher(4,0,0,&pads[0][0])){fail();return false;}
+        for(unsigned i=0;i<seats;++i)importSignal.receive(pads[i],i);
         // Trace at the common input index, independent of local boot time.
         static unsigned digest, lastPause;
         static bool paused, pending;

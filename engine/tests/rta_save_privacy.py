@@ -1,0 +1,72 @@
+"""Exercise the SIO2 write path with synthetic data."""
+import pathlib, subprocess, tempfile
+root=pathlib.Path(__file__).resolve().parents[1]
+src=(root/"runtime/src/iop/sio2.cpp").read_text()
+def extract(start,end):
+    a=src.index(start)
+    return src[a:src.index(end,a)]
+test="""
+#include "ps2/rta_room.hpp"
+#include <algorithm>
+#include <cassert>
+#include <vector>
+#include <cstdio>
+#include <cstdlib>
+namespace ps2 { unsigned long long frames_run(){return 0;} }
+namespace room=ps2::room;
+unsigned g_index;
+std::deque<uint8_t> g_in,g_out;
+void no_device(){assert(false);}
+constexpr unsigned kPages=16384,kPageBytes=528,kBlockPages=16,kCardBytes=kPages*kPageBytes;
+struct Card{
+    std::vector<uint8_t> data;
+    std::mutex lock;
+    bool present=true,dirty=false;
+    unsigned writes=0,reads=0,erases=0,quiet=0;
+    size_t address=0;
+    uint8_t term=0x55;
+} g_card;
+""" + extract('std::uint8_t xor_of(', '\n}\n') + '\n}\n' + extract('struct SessionImage {','Dma g_dma') + extract('void memory_card(std::size_t','\n}\n') + """
+}
+void send(unsigned cmd,unsigned value=0){
+    g_card.address=0;
+    g_in={0x81,uint8_t(cmd),1,uint8_t(value)};
+    g_out.assign(12,0);
+    memory_card(0,12);
+}
+int main(){
+    auto &s=ps2::room::saveAccess;
+    auto &c=g_card;
+    for(unsigned local=0;local<4;++local){
+        s.enter(local,4);
+        c.data.assign(kCardBytes,10+local);
+        c.dirty=false;
+        for(unsigned peer=0;peer<5;++peer){
+            if(peer==local)continue;
+            s.open(peer);s.confirm(peer);
+            assert(s.watching());
+            send(0x82);send(0x42,93);send(0x43);
+            assert(g_out[4]==93 && !c.dirty && c.data[0]==10+local && c.data[1]==10+local);
+        }
+        s.open(local);send(0x43);
+        assert(!s.watching() && g_out[4]==10+local);
+        s.confirm((local+1)%4);send(0x42,99);
+        assert(!c.dirty && c.data[0]==10+local);
+        s.open(local);s.confirm(local);send(0x42,42);
+        assert(c.dirty && c.data[0]==42 && c.data[1]==10+local);
+        auto pending=c.data;
+        s.open((local+1)%4);send(0x82);send(0x42,12);
+        assert(c.dirty && pending==c.data);
+        s.resetBrowser();send(0x42,90);assert(pending==c.data);
+        s.leave();send(0x42,11);assert(c.data[0]==11);
+    }
+}
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    p=pathlib.Path(tmp)/"privacy.cpp"
+    p.write_text(test)
+    exe=p.with_suffix(".exe")
+    compiler=root/"tools/portable/llvm-mingw/bin/clang++.exe"
+    subprocess.run([compiler if compiler.exists() else "c++",*(["-static"] if compiler.exists() else []),"-std=c++20","-I",root/"runtime/include",p,"-o",exe],check=True)
+    subprocess.run([exe],check=True)
+    print("Four ownership positions, mirrored erase/write, delayed flush isolation and offline writes passed")

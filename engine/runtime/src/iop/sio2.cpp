@@ -3,6 +3,7 @@
 #include "hw.hpp"
 #include "iop.hpp"
 #include "ps2/os.hpp"
+#include "ps2/rta_room.hpp"
 #include "ps2/system.hpp"
 
 #include "ps2/state.hpp"
@@ -92,6 +93,21 @@ std::uint8_t g_slot = 0, g_card_slot = 0;
 bool g_plugged[4] = {true, false};
 Feel g_feel[4];
 Card g_card;
+// A mirrored write must never modify the image that a later local save,
+// shutdown flush or crash recovery can publish. Access under the card lock.
+struct SessionImage {
+    unsigned revision=0;
+    std::vector<std::uint8_t> scratch;
+    std::vector<std::uint8_t>& select(Card& card, bool writing){
+        const auto& access=room::saveAccess;
+        if(revision!=access.revision || !access.temporary()){
+            scratch.clear();
+            revision=access.revision;
+        }
+        if(writing && access.temporary() && scratch.empty())scratch=card.data;
+        return scratch.empty()?card.data:scratch;
+    }
+} sessionImage;
 Dma g_dma[2];
 
 void no_device() { g_stat |= 0xC000u | (0x10000u << (g_index & 15u)); }
@@ -626,6 +642,7 @@ void memory_card(std::size_t at, std::uint32_t out_size) {
         if (n >= 1) put(n - 1, c.term);
     };
     const std::uint8_t cmd = in[1];
+    auto& image=sessionImage.select(c,cmd==0x42 || cmd==0x82);
     static const bool trace = std::getenv("PS2_TRACE_MC") != nullptr;
     if (trace) std::fprintf(stderr, "[mc] cmd %02X in %zu out %zu page %zu packet %u\n", cmd, in.size(), n, c.address / kPageBytes, g_index);
     switch (cmd) {
@@ -662,9 +679,8 @@ void memory_card(std::size_t at, std::uint32_t out_size) {
         break;
     case 0x42: {
         const std::size_t len = in.size() > 2 ? in[2] : 0;
-        for (std::size_t i = 0; i < len && 3 + i < in.size() && c.address < kCardBytes; ++i) c.data[c.address++] = in[3 + i];
-        c.dirty = true;
-        c.quiet = 0;
+        for (std::size_t i = 0; i < len && 3 + i < in.size() && c.address < kCardBytes; ++i) image[c.address++] = in[3 + i];
+        if (&image == &c.data) { c.dirty = true; c.quiet = 0; }
         // the answer is 2B, the terminator, the filler, and the terminator again as the last byte (ps2tek; mcman only looks at the last)
         ack(2);
         put(n - 2, 0x00);
@@ -678,7 +694,7 @@ void memory_card(std::size_t at, std::uint32_t out_size) {
         put(2, 0x2B);
         put(3, c.term);
         for (std::size_t i = 0; i < len; ++i) {
-            const std::uint8_t v = c.address < kCardBytes ? c.data[c.address++] : 0xFF;
+            const std::uint8_t v = c.address < kCardBytes ? image[c.address++] : 0xFF;
             sum ^= v;
             put(4 + i, v);
         }
@@ -689,9 +705,8 @@ void memory_card(std::size_t at, std::uint32_t out_size) {
     case 0x82: {
         ++c.erases;
         const std::size_t block = c.address / (static_cast<std::size_t>(kPageBytes) * kBlockPages) * kPageBytes * kBlockPages;
-        std::fill_n(c.data.begin() + static_cast<std::ptrdiff_t>(block), std::min<std::size_t>(kPageBytes * kBlockPages, kCardBytes - block), 0xFF);
-        c.dirty = true;
-        c.quiet = 0;
+        std::fill_n(image.begin() + static_cast<std::ptrdiff_t>(block), std::min<std::size_t>(kPageBytes * kBlockPages, kCardBytes - block), 0xFF);
+        if (&image == &c.data) { c.dirty = true; c.quiet = 0; }
         ack(2);
         break;
     }

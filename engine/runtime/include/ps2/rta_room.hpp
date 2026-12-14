@@ -61,6 +61,56 @@ void openRoom(unsigned players,unsigned code);
 unsigned size();
 unsigned joined();
 unsigned seat();
+
+// Only the local pad's explicit Yes in the save-point browser can enable
+// persistent writes. A failed room remains protected until the title menu.
+struct SaveAccess {
+    bool network=false, permitted=false;
+    unsigned local=0, players=0, owner=~0u;
+    unsigned revision=0, browser=0;
+    void resetBrowser(){
+        owner=~0u; browser=0;
+        permitted=false;
+        ++revision;
+    }
+    void enter(unsigned slot,unsigned count){
+        network=true; local=slot; players=count; resetBrowser();
+    }
+    void leave(){
+        network=false; resetBrowser();
+    }
+    void open(unsigned slot,unsigned address=0){
+        resetBrowser();
+        browser=address;
+        if(network && slot<players)owner=slot;
+    }
+    bool watching() const { return network && (owner>=players || owner!=local); }
+    void confirm(unsigned slot){
+        permitted=network && !watching() && slot==owner;
+    }
+    bool temporary() const {return network && !permitted;}
+};
+inline SaveAccess saveAccess;
+// Mark the exact synchronized input at which all peers leave the private
+// browser. The selected character travels separately over the encrypted pipe.
+struct ImportSignal {
+    unsigned owner=4, pending=0, result=0;
+    void send(unsigned char* sample,unsigned local){
+        if(owner>=4 || owner!=local || !pending)return;
+        std::memcpy(sample,"RTAIMP",6);
+        sample[6]=owner;
+        sample[7]=pending;
+        pending=0;
+    }
+    void receive(unsigned char* sample,unsigned sender){
+        if(std::memcmp(sample,"RTAIMP",6))return;
+        if(sender==owner && owner<4 && sample[6]==owner && !result &&
+           (sample[7]==1 || sample[7]==2))result=sample[7];
+        const unsigned char neutral[]={0,0,128,128,128,128,255,255};
+        std::memcpy(sample,neutral,8);
+    }
+};
+inline ImportSignal importSignal;
 inline unsigned nextName(unsigned player,unsigned long long frame){
     if(player>=4)return 0;
     if(naming!=int(player)){
@@ -79,6 +129,7 @@ void align(unsigned long long frame);
 inline unsigned destinationAddress=0;
 bool needsCheckpoint();
 void checkpoint();
+bool exchangeCharacter(unsigned owner, std::string& record);
 void beginArea();
 void finishArea();
 inline std::atomic<bool> areaFailed{false};

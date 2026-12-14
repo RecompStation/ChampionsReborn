@@ -1,5 +1,6 @@
 #pragma once
 #include "ps2/system.hpp"
+#include "ps2/rta_room.hpp"
 #include <algorithm>
 #include "ps2/rta_seats.hpp"
 #include <utility>
@@ -216,4 +217,48 @@ struct RtaParty {
     }
 };
 inline thread_local RtaParty rta_party;
+
+// Keep the disc's complete mode-9 browser on the owner. The other games
+// remain in its initial state until the owner finishes the native card read.
+struct PartyImport {
+    enum Action { closed, browsing, show, accept, cancel };
+    Action action=closed;
+    void open(unsigned slot){
+        room::saveAccess.resetBrowser();
+        room::importSignal={slot};
+        action=slot>=room::size() ? cancel : slot+1==room::seat() ? browsing : show;
+    }
+    void queue(bool selected){
+        room::importSignal.pending=selected ? 1 : 2;
+        action=show;
+        st32(rta_layout::command,1);
+    }
+    void update(unsigned slot){
+        auto& signal=room::importSignal;
+        if(slot!=signal.owner || slot>=room::size() || room::phase()!=room::playing || signal.result==2){
+            action=cancel;
+            return;
+        }
+        if(signal.result!=1)return;
+        std::string data(0x4c30,0);
+        if(slot+1==room::seat())
+            for(unsigned k=0;k<data.size();++k)data[k]=ld8(rta_layout::image+k);
+        action=cancel;
+        if(!room::exchangeCharacter(slot,data))return;
+        auto end=data.find(char(0));
+        if(!end || end>=32 || data.find('%')<end)return;
+        for(unsigned k=0;k<data.size();++k)st8(rta_layout::image+k,(unsigned char)data[k]);
+        action=accept;
+    }
+    void draw(unsigned address){
+        const char* message=room::importSignal.owner+1==room::seat()
+            ? "Synchronizing..." : "Waiting for player to import";
+        for(unsigned i=0;i<=std::strlen(message);++i)st16(address+2*i,message[i]);
+    }
+    void finish(){
+        action=closed;
+        room::importSignal={};
+    }
+};
+inline thread_local PartyImport partyImport;
 } // namespace ps2

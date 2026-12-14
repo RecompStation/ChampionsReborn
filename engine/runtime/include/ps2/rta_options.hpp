@@ -250,6 +250,8 @@ struct RtaOptions {
     }
     void begin(unsigned addr,unsigned input){
         room::destinationAddress=rta_layout::destination;
+        if((addr==title || (addr==gameType && screen==normal)) && room::saveAccess.network)
+            room::saveAccess.leave();
         if(addr==gameType){
             if(screen==normal && room::phase()==room::playing)room::close();
             if(screen!=normal)roomMenu(input);

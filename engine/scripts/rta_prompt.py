@@ -50,7 +50,14 @@ def inject(name, snippet, include="system"):
     key = label(name)+"\n"
     marker = "// RTA hook "+name+"\n"
     if marker in src:
-        return
+        if name not in ("importInit","importTick") or marker+render(snippet)+"\n" in src:
+            return
+        # Upgrade previously patched translations without regenerating the disc.
+        start=src.index(marker)
+        end=src.index("\n    }\n",start)+7
+        if "partyImport." not in src[start:end]:
+            raise SystemExit("Unexpected import hook "+name)
+        src=src[:start]+src[end:]
     if src.count(key)!=1:
         raise SystemExit("Missing or ambiguous hook "+key)
     prefix = f'#include "ps2/{include}.hpp"\n'
@@ -62,6 +69,47 @@ def inject(name, snippet, include="system"):
         prefix = ''
     path.write_text(prefix+src.replace(key,key+marker+render(snippet)+"\n"))
 
+
+# Keep the disc's mode-9 allocation, success bookkeeping and cleanup. Only
+# spectators skip local card reads and the list renderer.
+route = label("importRoute")[:-1]
+if unit_for("importTick")==unit_for("importRoute"):
+    jump = "goto "+route+";"
+else:
+    case = re.search(r"case (\d+u): goto "+route+";",source("importRoute").read_text())
+    if not case:
+        raise SystemExit("Missing import dispatch")
+    jump = "[[clang::musttail]] return "+unit_for("importRoute")+"(c, "+case[1]+", depth);"
+inject("importInit", """    partyImport.finish();
+    if(room::phase()==room::playing){
+        partyImport.open(ld8(0x@browserPad));
+        if(partyImport.action==PartyImport::show)st32(0x@command,1);
+    }""","rta_party")
+inject("importTick", """    if(partyImport.action==PartyImport::show){
+        partyImport.update(ld8(0x@browserPad));
+        """+jump+"""
+    }""","rta_party")
+inject("importSelected", """    if(partyImport.action==PartyImport::browsing){
+        partyImport.queue(true);
+        goto L_@importRoute;
+    }""","rta_party")
+inject("importCancel", """    if(partyImport.action==PartyImport::browsing){
+        partyImport.queue(false);
+        goto L_@importRoute;
+    }""","rta_party")
+inject("importRoute", """    if(partyImport.action==PartyImport::cancel){
+        partyImport.finish();
+        goto L_@importCancel;
+    }
+    if(partyImport.action==PartyImport::accept){
+        partyImport.finish();
+        set32(c.r[5],(0x@image+0x8000u)&0xffff0000u);
+        goto L_@importCopy;
+    }
+    if(partyImport.action==PartyImport::show)set32(c.r[23],2);""","rta_party")
+inject("importText", """    if(partyImport.action==PartyImport::show)
+        partyImport.draw(c.r[17].w[0]);""","rta_party")
+inject("importEnd", """    if(partyImport.action==PartyImport::show)goto L_@importReturn;""","rta_party")
 
 for action in ("beginArea","finishArea"):
     inject(action, "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n"
@@ -167,6 +215,64 @@ inject('highlight', '''    if (ld32(0x@browser) == 3u && !rtaChoosingSlot)
 # that caption and resume the original row loop, preserving empty slots.
 inject('caption', '''    if (ld32(0x@browser) == 3u && rtaChoosingSlot)
         goto L_@rows;''')
+def string_at(offset, message):
+    return f'''        constexpr char16_t prompt[] = u"{message}";
+        const auto dest = c.r[29].w[0] + {offset}u;
+        for (unsigned i=0; i<sizeof(prompt)/2; ++i) st16(dest+2*i,prompt[i]);
+        set32(c.r[2],dest);'''
+
+# MemcardNoLevels2 has just been formatted into the browser's UTF-16
+# scratch buffer. Keep the original centered drawing call and Back action.
+inject("emptyLoad", """    {
+        constexpr char16_t message[] = u"No Champions: Return to Arms save data found";
+        const auto dest = c.r[16].w[0];
+        for (unsigned i=0; i<sizeof(message)/2; ++i) st16(dest+2*i,message[i]);
+    }""")
+
+def save_browser(text):
+    # The browser reads its pad index separately from the pause menu owner.
+    # Apply this to incremental builds too, without moving any original labels.
+    marker = "// RTA private browser"
+    old_skip = render('if (ld32(0x@browser) == 3u && rtaChoosingSlot)')
+    new_skip = old_skip[:-1]+' && !room::saveAccess.watching())'
+    text=text.replace(old_skip,new_skip)
+    if marker in text:
+        return text.replace(render('room::saveAccess.open(ld8(0x@browserPad));'),
+                            render('room::saveAccess.open(ld8(0x@browserPad),0x@browser);'))
+    text = '#include "ps2/rta_room.hpp"\n' + text
+    def insert(name, code):
+        nonlocal text
+        key = label(name)+"\n"
+        if text.count(key)!=1:
+            raise SystemExit("Missing browser label "+name)
+        text = text.replace(key,key+render(code)+"\n")
+    insert("init", """    // RTA private browser
+    if (room::saveAccess.network)
+        room::saveAccess.open(ld8(0x@browserPad),0x@browser);""")
+    key = "            rtaChoosingSlot = true;"
+    if text.count(key)!=1:
+        raise SystemExit("Unexpected save consent hook")
+    text=text.replace(key,render("""            if (room::phase()==room::playing)
+                room::saveAccess.confirm(ld8(0x@browserPad));
+""")+key)
+    # Keep the original input and timing paths on spectators, but hide their
+    # private slot rows and the buttons that only the owner can operate.
+    watch = 'room::saveAccess.watching()'
+    for name in ('rowStart','rows','highlight','layout','footer','footerText','caption'):
+        pos = text.index(label(name)+"\n")
+        guard=render('ld32(0x@browser) == 3u && !rtaChoosingSlot')
+        i=text.index(guard,pos)
+        if i-pos>120:
+            raise SystemExit("Unexpected browser guard "+name)
+        text=text[:i]+'('+guard+') || '+watch+text[i+len(guard):]
+    for message,waiting in [('Save your progress?', 'Waiting for player...'),('%c Yes     %c No','')]:
+        src = string_at(16,message)
+        if text.count(src)!=1:
+            raise SystemExit("Unexpected prompt "+message)
+        text=text.replace(src, '        if ('+watch+') {\n'+string_at(16,waiting)+
+                          '\n        } else {\n'+src+'\n        }')
+    return text
+
 text = unit.read_text()
 # During fade-out the original branch loads a second animation value into
 # register 2 in its delay slot. Jumping straight to wait leaves a stale value
@@ -182,7 +288,10 @@ if '// RTA two-step save' in text:
         if block.count(guard) != 1 or text.count(old) != 1:
             raise SystemExit('Unexpected two-step save guard')
         block = block.replace(guard, guard+' && '+active_prompt).removesuffix('\n'+old)
-        unit.write_text(text[:start]+block+text[end:])
+        text=text[:start]+block+text[end:]
+    updated=save_browser(text)
+    if updated!=unit.read_text():
+        unit.write_text(updated)
     sys.exit(0)
 if '// RTA save prompt' in text:
     raise SystemExit('Regenerate the EE units before updating the old save prompt')
@@ -197,12 +306,6 @@ def hook(name, code):
         raise SystemExit('Missing save menu label '+name)
     guard = condition + (' && '+active_prompt if name == 'confirm' else '')
     text = text.replace(key,key+'    if ('+guard+') {\n'+render(code)+'\n    }\n')
-
-def string_at(offset, message):
-    return f'''        constexpr char16_t prompt[] = u"{message}";
-        const auto dest = c.r[29].w[0] + {offset}u;
-        for (unsigned i=0; i<sizeof(prompt)/2; ++i) st16(dest+2*i,prompt[i]);
-        set32(c.r[2],dest);'''
 
 if text.count(label('init')+'\n') != 1:
     raise SystemExit('Missing browser initialization')
@@ -235,4 +338,4 @@ start=text.index(label('caption'))
 end=text.index(label('rows'),start)
 block=text[start:end].replace('0u + 100u','0u + 210u').replace('c.r[5].w[0] + 128u','c.r[5].w[0] + 158u')
 text=text[:start]+block+text[end:]
-unit.write_text(text)
+unit.write_text(save_browser(text))

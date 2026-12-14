@@ -196,6 +196,11 @@ sealed class OnlineRoom : IDisposable
         if (index == -2 && from != null) { if (!link.RelayRequired) link.Direct = true; return; }
         lock (gate)
         {
+            if (index is ImportReady or ImportData or ImportDone && from == null)
+            {
+                ReceiveImport(index, sender, payload);
+                return;
+            }
             if (index is PartyOffer or PartyAck or PartyCommit && from == null)
             {
                 ReceiveParty(index, sender, payload);
@@ -226,6 +231,98 @@ sealed class OnlineRoom : IDisposable
     }
     // Host-owned party state. Each reliable snapshot describes a
     // complete roster, independent of input history and local save contents.
+    // One fixed-size character, never a save slot or a card. Use the ordered,
+    // authenticated relay even when the gameplay link is direct.
+    internal const int CharacterBytes = 0x4c30;
+    const int ImportReady = -12, ImportData = -13, ImportDone = -14, Chunk = Payload - 16;
+    readonly int[] importOwners = [-1,-1,-1,-1];
+    readonly byte[]?[] importHashes = new byte[4][];
+    int importId = 1, importing = -1, received;
+    byte[]? incoming;
+
+    void ReceiveImport(int kind, int sender, ReadOnlySpan<byte> packet)
+    {
+        if (sender == seat || BitConverter.ToInt32(packet[4..]) != importId ||
+            BitConverter.ToInt32(packet[8..]) != generation) return;
+        int field = BitConverter.ToInt32(packet[12..]);
+        if (kind == ImportReady && field >= 0 && field < players)
+            importOwners[sender] = field;
+        if (kind == ImportData && incoming != null && sender == importing &&
+            field == received && received < CharacterBytes)
+        {
+            int length = Math.Min(Chunk, CharacterBytes - received);
+            packet.Slice(16, length).CopyTo(incoming.AsSpan(received));
+            received += length;
+        }
+        if (kind == ImportDone && field == importing && importing >= 0)
+            importHashes[sender] = packet.Slice(16, 32).ToArray();
+    }
+
+    internal async Task<byte[]> Import(int owner, byte[] local)
+    {
+        if (!live || owner < 0 || owner >= players || local.Length != CharacterBytes)
+            throw new IOException("Invalid character import");
+        long deadline = Environment.TickCount64 + 20000;
+        async Task Until(Func<bool> ready)
+        {
+            for (;;)
+            {
+                lock (gate) if (ready()) return;
+                if (Environment.TickCount64 >= deadline) throw new IOException("Character import timed out");
+                await Task.Delay(5, stop.Token);
+            }
+        }
+        async Task Broadcast(int kind, int field, ReadOnlyMemory<byte> body)
+        {
+            var packet = new byte[Payload];
+            BitConverter.TryWriteBytes(packet.AsSpan(), kind);
+            BitConverter.TryWriteBytes(packet.AsSpan(4), importId);
+            BitConverter.TryWriteBytes(packet.AsSpan(8), generation);
+            BitConverter.TryWriteBytes(packet.AsSpan(12), field);
+            body.CopyTo(packet.AsMemory(16));
+            for (int i=0; i<players; ++i)
+                if (i != seat) await Send(Encode(i, packet));
+        }
+        var result = seat == owner ? local : new byte[CharacterBytes];
+        lock (gate)
+        {
+            importing = owner;
+            importOwners[seat] = owner;
+            incoming = seat == owner ? null : result;
+        }
+        await Broadcast(ImportReady, owner, ReadOnlyMemory<byte>.Empty);
+        await Until(() => importOwners.Take(players).All(x => x >= 0));
+        lock (gate)
+            if (importOwners.Take(players).Any(x => x != owner))
+                throw new IOException("Character owner mismatch");
+        if (seat == owner)
+        {
+            for (int offset=0; offset<CharacterBytes; offset+=Chunk)
+            {
+                await Broadcast(ImportData, offset, local.AsMemory(offset, Math.Min(Chunk, CharacterBytes-offset)));
+                // Leave headroom under the room service's 600 packets/second.
+                if (offset / Chunk % 10 == 9) await Task.Delay(28 * (players-1), stop.Token);
+            }
+        }
+        else await Until(() => received == CharacterBytes);
+        var digest = SHA256.HashData(result);
+        lock (gate) importHashes[seat] = digest;
+        await Broadcast(ImportDone, owner, digest);
+        await Until(() => importHashes.Take(players).All(x => x != null));
+        lock (gate)
+        {
+            if (importHashes.Take(players).Any(x => !digest.SequenceEqual(x!)))
+                throw new IOException("Character digest mismatch");
+            Array.Fill(importOwners, -1);
+            Array.Clear(importHashes);
+            incoming = null;
+            importing = -1;
+            received = 0;
+            importId++;
+        }
+        return result;
+    }
+
     const int PartyOffer = -9, PartyAck = -10, PartyCommit = -11;
     readonly bool authority = Environment.GetEnvironmentVariable("RTA_PARTY_V1") != "0";
     sealed record Party(Guid Session, int Revision, uint Area, int[] Slots);
@@ -555,6 +652,13 @@ sealed class GameLink : IDisposable
                             if (!reply.AsSpan(0,8).SequenceEqual(reply.AsSpan(8,8))) TestDistinctFrames++;
 #endif
                             break;
+                        case 8:
+                            var character = new byte[OnlineRoom.CharacterBytes];
+                            await pipe.ReadExactlyAsync(character);
+                            var selected = await room!.Import(command[1], character);
+                            await pipe.WriteAsync(reply);
+                            await pipe.WriteAsync(selected);
+                            continue;
                         case 6: await room!.BeginArea(BitConverter.ToUInt32(command, 4)); break;
                         case 7: await room!.FinishArea(BitConverter.ToUInt32(command, 4)); break;
                         case 5: room?.Dispose(); room = null; break;

@@ -41,6 +41,15 @@
       ]
     ],
     "hooks": {
+      "importInit": "21FB98",
+      "importSelected": "22055C",
+      "importTick": "21FBA0",
+      "importRoute": "2209F4",
+      "importCancel": "220998",
+      "importCopy": "220598",
+      "importText": "220A9C",
+      "importEnd": "220ACC",
+      "importReturn": "2209E0",
       "beginArea": "322CD4",
       "finishArea": "3231D8",
       "serializer": "221914",
@@ -71,6 +80,7 @@
       "cancel": "21CCA4",
       "layout": "21DC70",
       "panel": "21E2CC",
+      "emptyLoad": "21D8F0",
       "rowStart": "21D91C",
       "rowEnd": "21DC6C"
     },
@@ -97,6 +107,7 @@
       "owner": "7D8A10",
       "image": "895580",
       "browser": "88D3A0",
+      "browserPad": "4F923C",
       "busy": "88D3C8",
       "saving": "88D3C0",
       "loaded": "88D3E4",
@@ -157,6 +168,15 @@
       ]
     ],
     "hooks": {
+      "importInit": "220D14",
+      "importSelected": "2216D8",
+      "importTick": "220D1C",
+      "importRoute": "221B70",
+      "importCancel": "221B14",
+      "importCopy": "221714",
+      "importText": "221C18",
+      "importEnd": "221C48",
+      "importReturn": "221B5C",
       "beginArea": "323F70",
       "finishArea": "324470",
       "serializer": "222A90",
@@ -187,6 +207,7 @@
       "cancel": "21DB2C",
       "layout": "21EC4C",
       "panel": "21F2AC",
+      "emptyLoad": "21E8D0",
       "rowStart": "21E8FC",
       "rowEnd": "21EC48"
     },
@@ -213,6 +234,7 @@
       "owner": "7DB410",
       "image": "897F80",
       "browser": "88FDA0",
+      "browserPad": "4FAB3C",
       "busy": "88FDC8",
       "saving": "88FDC0",
       "loaded": "88FDE4",

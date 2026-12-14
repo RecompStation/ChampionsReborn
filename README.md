@@ -34,7 +34,11 @@ See [Linux instructions](Linux/README.md) for prerequisites and online play.
 [Self-host the room service](Rooms/README.md) for private two-to-four-player
 games with direct UDP and automatic relay fallback. Give everyone the same
 rooms.url.txt beside Champions.exe. The separate Direct LAN option supports
-two players. Use new characters and test saves.
+two players. Use test saves. For online character creation, rebuild with the same updated
+launcher and disc edition on every machine. Select Import and use the original
+character browser to choose a character or go Back. Other players
+see a waiting message. Confirming sends the chosen character record to
+the room. Only import with trusted players. Older launchers cannot exchange characters.
 
 Use the same build and disc edition on every machine. Internet rooms now
 confirm party slots at startup and after loading each area. Older launchers

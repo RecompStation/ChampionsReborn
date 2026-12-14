@@ -144,6 +144,14 @@ try
             await Task.Delay(600);
             var paths = peers.Sum(p => p.Direct);
             if (paths != (n - relay) * (n - relay - 1)) throw new Exception("Bad route count " + paths);
+            foreach (int owner in new[] {n-1, 0})
+            {
+                var libraries = peers.Select((_, i) => Enumerable.Range(0,OnlineRoom.CharacterBytes)
+                    .Select(k => (byte)(k + 13*i)).ToArray()).ToArray();
+                var imported = await Task.WhenAll(peers.Select((peer,i) => peer.Import(owner,libraries[i])));
+                if (imported.Any(r => !r.SequenceEqual(libraries[owner])) ||
+                    libraries.Where((r,i) => r[0] != 13*i).Any()) throw new Exception("Import ownership");
+            }
             // Independently advance through a load so P1 exhausts the three buffered inputs.
             if (n == 2)
             {

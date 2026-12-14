@@ -12,6 +12,14 @@ def load(root):
         if not version.isdigit():
             raise ValueError('Bad generation')
         directory = root / version
+        # A manual reset can leave only the pointer behind. Never silently
+        # replace a damaged generation or ignore surviving backups.
+        try:
+            directory.lstat()
+        except FileNotFoundError:
+            if any(p.name.isdigit() for p in root.iterdir()):
+                raise
+            return mc.make_card(time.localtime(), items=[])
         for i, (kind, name, size) in enumerate(json.loads((directory / 'index.json').read_text())):
             if kind == 'folder':
                 items.append((kind, name))

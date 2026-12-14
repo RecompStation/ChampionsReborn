@@ -23,6 +23,8 @@ static auto GetTickCount64(){
 #endif
 #include "ps2/rta_room.hpp"
 #include "ps2/system.hpp"
+#include "ps2/generated.hpp"
+namespace ps2 { bool interpretRoomSlice(Cpu&, unsigned, unsigned, unsigned, unsigned); }
 #include "ps2/os.hpp"
 #include <chrono>
 #include <thread>
@@ -80,6 +82,158 @@ struct Cleanup {
 } cleanup;
 unsigned localTick=0;
 bool checkpointDue=false;
+// Opt-in diagnostic only. Execute the verified game's queue writer and one
+// registered player command on the emulation thread, never a peer-supplied
+// address. Restore every touched region before returning to the game or IPC.
+namespace nativeProbe {
+struct Layout {
+    unsigned producer, online, count, records, table, selector, handler, cases, record;
+};
+constexpr Layout usa{0x1de06c,0x402791,0x4027c4,0x5bf838,0x5d1498,
+                     0x86ac40,0x1d8ca0,0x53c350,0x4d8af0};
+constexpr Layout eu{0x1dee14,0x404091,0x4040c4,0x5c2238,0x5d3e98,
+                    0x86d640,0x1d99b0,0x53e640,0x4da3f0};
+const Layout* profile(){
+    if(destinationAddress==0x41b6d0)return &usa;
+    if(destinationAddress==0x41cfd0)return &eu;
+    return nullptr;
+}
+bool enabled(){
+    static const auto mode=os::env("RTA_NATIVE_PROBE");
+    return (mode=="1" || mode=="save") && profile() && !ld8(profile()->online);
+}
+template<unsigned N> struct Preserve {
+    unsigned at;
+    unsigned char bytes[N];
+    explicit Preserve(unsigned address):at(address){std::memcpy(bytes,g_ram+at,N);}
+    ~Preserve(){std::memcpy(g_ram+at,bytes,N);}
+};
+bool live=false;
+struct ExitResult { unsigned flags, delay; };
+bool run(unsigned char* wire,bool receive,unsigned player=0,bool session=false,ExitResult* result=nullptr){
+    const auto& p=*profile();
+    const bool saveExit=session || os::env("RTA_NATIVE_PROBE")=="save";
+    if(saveExit && ld32(p.cases+8)!=p.handler+0xb0)return false;
+    const auto id=ld32(p.selector);
+    if((session && id!=3) || id>=16 || ld32(p.table+4*id)!=p.handler || ld32(p.cases)!=p.handler+0x50){
+        std::fprintf(stderr,"[room] native probe skipped: player handler not registered (id=%u)\n",id);
+        return false;
+    }
+    // Fixed channel, length, subtype, player and field. The test value is
+    // derived locally from the room size; no untrusted payload is executed.
+    const unsigned char expected[]={static_cast<unsigned char>(id),4,
+        static_cast<unsigned char>(saveExit?2:0),static_cast<unsigned char>(player),0,static_cast<unsigned char>(saveExit?0:seats)};
+    if(receive && std::memcmp(wire,expected,sizeof expected))return false;
+    constexpr unsigned stack=0x01fff000, data=stack+16, ret=0x100000;
+    Preserve<704> scratch(stack-640);
+    Preserve<4> count(p.count);
+    Preserve<1> online(p.online);
+    if(seats<2 || seats>4 || localSeat>=seats)return false;
+    const bool pal=&p==&eu;
+    const unsigned delta=pal?16:0, config=pal?0x404330:0x402a30;
+    Preserve<0x13c> configuration(config);
+    Preserve<4*0x44e0> roster(p.records);
+    st8(config+7,seats);
+    st8(config+9,localSeat);
+    for(unsigned i=0;i<seats;++i){
+        // Synthetic endpoint identities only. No original sockets are opened.
+        for(unsigned j=0;j<4;++j)st8(config+0x10b+4*i+j,j==3?i+1:0);
+        st32(config+0x12c+4*i,0x100+i);
+    }
+    Cpu init{};
+    set32(init.r[3],0x400000);
+    if(!interpretRoomSlice(init,0x1375e0+delta,0x13767c+delta,
+                           pal?0xe9d85e13:0x6478e913,0) || ld32(p.count)!=seats)return false;
+    for(unsigned i=0;i<seats;++i){
+        const unsigned row=p.records+0x44e0*i;
+        if(ld32(row)!=i+1 || ld32(row+4)!=0x100+i || ld8(row+0x44d4)!=(i==localSeat))return false;
+    }
+    std::fprintf(stderr,"[room] native roster %u local P%u verified\n",seats,localSeat+1);
+    st8(p.online,1);
+    Cpu cpu{};
+    cpu.budget=100000;
+    set32(cpu.r[29],stack);
+    set32(cpu.r[31],ret);
+    if(!receive){
+        // Local player 0, cursor near the end to exercise ring wraparound.
+        if(localSeat!=player)return false;
+        const auto row=p.records+player*0x44e0, cursor=row+0x44ac, ring=row+0x24ac;
+        st32(cursor,8192-3);
+        // Both save completion and cancellation pass (player,0,0) to
+        // the subtype 2 producer. Neither path includes slot or file data.
+        set32(cpu.r[4],player);set32(cpu.r[5],0);set32(cpu.r[6],saveExit?0:seats);
+        call(cpu,saveExit?(pal?0x1dee84:0x1de0dc):p.producer,0);
+        if(cpu.pc!=ret || ld32(cursor)!=3)return false;
+        for(unsigned i=0;i<6;++i)wire[i]=ld8(ring+((8189+i)&8191));
+        return !std::memcmp(wire,expected,6);
+    }
+    const unsigned record=p.record+player*0x4c30;
+    // Model the sender as remote to avoid the local notification/audio path.
+    st8(p.records+player*0x44e0+0x44d4,0);
+    const auto field=record+0x4a84;
+    Preserve<2> savedField(field);
+    st8(field,0);st8(field+1,0);
+    // Use a private actor and timer for the save-exit handler. It clears
+    // one actor flag and resets the player's delay and network timers.
+    const unsigned actor=stack+32, timer=(pal?0x5d35c8:0x5d0bc8)+player*12;
+    Preserve<4> pointer(record+0x43d8);
+    Preserve<1> delay(record+0x4bc8);
+    Preserve<12> timers(timer);
+    if(saveExit){
+        st32(record+0x43d8,actor);
+        st32(actor+12,result?result->flags:0x00c00001);
+        st8(record+0x4bc8,0);
+        st32(timer,0);st32(timer+4,0);st32(timer+8,1);
+    }
+    // Enter the original ring reader with the registers normally prepared
+    // by the packet loop. Its indirect call must resolve to the checked handler.
+    for(unsigned i=0;i<6;++i)st8(p.records+0x24ac+((8189+i)&8191),wire[i]);
+    set32(cpu.r[17],8189);
+    set32(cpu.r[18],p.records+12);
+    set32(cpu.r[19],6);
+    set32(cpu.r[20],data);
+    set32(cpu.r[21],p.table);
+    if(!interpretRoomSlice(cpu,0x13acc0+delta,0x13ad44+delta,0x2d17eb26,p.handler)
+       || cpu.r[17].w[0]!=3 || cpu.r[19].w[0])return false;
+    if(!saveExit)return ld8(field)==seats && !ld8(field+1);
+    const unsigned flags=ld32(actor+12);
+    const bool cleared=flags==((result?result->flags:0x00c00001u)&~0x00800000u) && ld8(record+0x4bc8)==10 &&
+        ld32(timer)==60 && ld32(timer+4)==240 && ld32(timer+8)==0;
+    if(cleared && result)*result={flags,ld8(record+0x4bc8)};
+    if(cleared)std::fprintf(stderr,"[room] native save exit verified\n");
+    return cleared;
+}
+bool ready(){
+    if(os::env("RTA_NATIVE_LIVE")!="1" || profile()!=&usa || ld8(usa.online))return false;
+    unsigned char test[6]{};
+    return run(test,false,localSeat,true) && run(test,true,localSeat,true);
+}
+
+// The outcome is private-save control data. The other six bytes are the
+// game's complete subtype 2 record. Keep the normal envelope on failure.
+void encode(unsigned char* sample){
+    if(!live || std::memcmp(sample,"RTASAV",6) || sample[6]!=localSeat)return;
+    unsigned char record[6]{};
+    if(!ld8(usa.online) && run(record,false,localSeat,true)){
+        std::memcpy(sample,record,6);
+        sample[6]=0xd4;
+    }
+}
+void decode(unsigned char* sample,unsigned sender){
+    if(!live || sample[6]!=0xd4 || sample[0]!=3 || sample[1]!=4 ||
+       sample[2]!=2 || sample[3]!=sender || sample[4] || sample[5] ||
+       (sample[7]!=1 && sample[7]!=2))return;
+    if(privateSave.stage==PrivateSave::active && privateSave.owner==sender && !privateSave.outcome){
+        std::memcpy(privateSave.command,sample,6);
+        std::memcpy(sample,"RTASAV",6);
+        sample[6]=sender;
+    }else{
+        const unsigned char neutral[]={0,0,128,128,128,128,255,255};
+        std::memcpy(sample,neutral,8);
+    }
+}
+}
+
 void setupLocal(const unsigned char* tags){
     localTick=0;
     const auto root=os::env("RTA_SAVES");
@@ -139,6 +293,17 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
     request[0]=op;request[1]=n;
     std::memcpy(request+4,&code,4);
     if(op==4 && pads)std::memcpy(request+8,pads,8);
+    const bool first=op==4 && !sequence;
+    const bool candidate=first && nativeProbe::ready();
+    if(candidate)request[1]=0xd4;
+    const bool probe=first && !candidate && nativeProbe::enabled();
+    if(probe){
+        request[1]=0xd3;
+        if(!localSeat && !nativeProbe::run(request+2,false)){
+            std::memset(request+2,0,6);
+            std::fprintf(stderr,"[room] native queue probe unavailable\n");
+        }
+    }
 #ifdef _WIN32
     auto transfer=[](bool write,unsigned char *bytes,DWORD size){
         while(size){
@@ -183,6 +348,25 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
         return false;
     }
     if(reply[32])return false;
+    if(first){
+        nativeProbe::live=candidate && reply[0]==0xd4;
+        if(nativeProbe::live)reply[0]=0;
+        if(os::env("RTA_NATIVE_LIVE")=="1")
+            nativeStatus=nativeProbe::live?NativeStatus::ready:NativeStatus::fallback;
+        if(candidate)std::fprintf(stderr,"[room] native save commands %s\n",
+                                  nativeProbe::live?"enabled":"unavailable, using fallback");
+    }
+    if(probe){
+        // Only the initial, guaranteed-neutral local pipe reply can carry
+        // a probe. The encrypted controller stream is never modified.
+        if(reply[0]==0xd3 && reply[1]==1){
+            const bool ok=nativeProbe::run(reply+2,true);
+            std::fprintf(stderr,"[room] native channel %u P%u %s\n",reply[2],localSeat+1,
+                         ok?"handler verified":"probe rejected");
+            const unsigned char neutral[]={0,0,128,128,128,128,255,255};
+            std::memcpy(reply,neutral,8);
+        }else std::fprintf(stderr,"[room] native probe unavailable, using pad sync\n");
+    }
     if(op==5 || op==6 || op==7 || op==8)return true;
     if(pads){std::memcpy(pads,reply,32);return true;}
     if(reply[0]==1){state=connecting;return true;}
@@ -308,7 +492,31 @@ void openRoom(unsigned players,unsigned code){
     if(!callLauncher(1,players,code))fail();
 }
 std::string address() { return endpoint; }
+// Apply the validated handler result only after restoring the pre-browser
+// checkpoint. All pointers come from this machine, never from the sender.
+void finishNativeSave(){
+    using namespace nativeProbe;
+    const unsigned player=privateSave.owner;
+    if(!nativeProbe::live)return;
+    nativeStatus=NativeStatus::skipped;
+    if(player>=seats || !privateSave.command[0] || ld8(usa.online))return;
+    const unsigned record=usa.record+player*0x4c30;
+    const unsigned actor=ld32(record+0x43d8);
+    if(actor<0x100000 || actor>0x01fffff0 || (actor&3))return;
+    ExitResult result{ld32(actor+12),0};
+    if(!run(privateSave.command,true,player,true,&result)){
+        std::fprintf(stderr,"[room] native save exit skipped, using fallback\n");
+        return;
+    }
+    st32(actor+12,result.flags);
+    st8(record+0x4bc8,result.delay);
+    nativeStatus=NativeStatus::applied;
+    std::fprintf(stderr,"[room] native save exit applied P%u\n",player+1);
+}
+
 void close() {
+    nativeProbe::live=false;
+    nativeStatus=NativeStatus::off;
     privateSave.clear();
     saveAccess.resetBrowser();
     if(managed && bridge!=INVALID_HANDLE_VALUE)callLauncher(5);
@@ -520,9 +728,11 @@ bool sync(unsigned char (&pads)[4][8]) {
     if(managed){
         importSignal.send(one,localSeat);
         privateSave.send(one,localSeat);
+        nativeProbe::encode(one);
         if(!callLauncher(4,0,0,&pads[0][0])){fail();return false;}
         for(unsigned i=0;i<seats;++i){
             importSignal.receive(pads[i],i);
+            nativeProbe::decode(pads[i],i);
             privateSave.receive(pads[i],i);
         }
         // Trace at the common input index, independent of local boot time.

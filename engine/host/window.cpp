@@ -188,6 +188,14 @@ std::uint64_t g_script_extra = 0;  // the pad script's clock goes on while the m
 
 void refresh_title() {
     std::string title = g_speed_title;
+    using ps2::room::NativeStatus;
+    switch(ps2::room::nativeStatus.load()){
+        case NativeStatus::fallback: title = "[Custom saves] " + title; break;
+        case NativeStatus::ready: title = "[Native save exit] " + title; break;
+        case NativeStatus::applied: title = "[Native save exit applied] " + title; break;
+        case NativeStatus::skipped: title = "[Save exit fallback] " + title; break;
+        default: break;
+    }
     if (!g_notice_text.empty()) title = g_notice_text + "   |   " + title;
     if (!g_game_title.empty()) title = g_game_title + "   |   " + title;
     SDL_SetWindowTitle(g_window, title.c_str());

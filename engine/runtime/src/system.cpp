@@ -236,6 +236,8 @@ void latch_pads() {
     room::align(g_frames);
     static bool online=false;
     static unsigned remoteSeats=0, ownedSlot=0;
+    static unsigned saveDrain=0;
+    if(room::phase()!=room::playing)saveDrain=0;
     static bool ownershipReported=false;
     static const bool partyV1=[] {
         const char* flag=std::getenv("RTA_PARTY_V1");
@@ -258,6 +260,14 @@ void latch_pads() {
         if(room::naming+1==int(room::seat()))room::sendName(data[0]);
         else if(room::naming>=0)room::nameKeys.clear();
         if(room::sync(data)){
+            // Capture a neutral input snapshot. Discard the three delayed
+            // lobby samples following the save marker before gameplay resumes.
+            if(room::privateSave.stage==room::PrivateSave::restore)saveDrain=4;
+            if(room::privateSave.needsService() || saveDrain){
+                const unsigned char neutral[]={0,0,128,128,128,128,255,255};
+                for(auto& pad:data)std::memcpy(pad,neutral,8);
+                if(saveDrain)--saveDrain;
+            }
             for(unsigned i=0;i<room::size();++i){
                 room::receiveName(data[i],i);
                 std::memcpy(&pads[i].buttons,data[i],2);
@@ -518,7 +528,7 @@ void vblank() {
     if (g_options.max_frames && g_frames >= g_options.max_frames) halt("frame limit reached");
     if (g_options.save_state_frame && g_frames == g_options.save_state_frame) g_state_request = g_file_state_request = true;
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
-    if(room::needsCheckpoint())g_state_request=true;
+    if(room::needsCheckpoint() || room::privateSave.needsService())g_state_request=true;
 #endif
     if (quick::vblank_tick()) g_state_request = true;  // F5, F8 or F9 was pressed: served at the same safe point
     schedule(hw::kEventVblank, now() + frame_cycles(g_frames), vblank);
@@ -738,6 +748,40 @@ void machine_state(state::Stream &s) {
 }
 
 }
+
+#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+// Run only after the CPU has unwound, just like quick saves. This snapshot
+// stays local and lives only for the duration of the private menu.
+static void servicePrivateSave(){
+    auto& menu=room::privateSave;
+    if(menu.stage==room::PrivateSave::capture){
+        try{
+            state::Writer writer;
+            machine_state(writer);
+            menu.checkpoint=std::move(writer.out);
+            menu.stage=room::PrivateSave::active;
+            std::fprintf(stderr,"[room] private save P%u suspended frame %llu\n",
+                         menu.owner+1,static_cast<unsigned long long>(g_frames));
+        }catch(const std::exception& e){
+            std::fprintf(stderr,"[room] save checkpoint failed: %s\n",e.what());
+            room::close();
+            halt("Cannot suspend gameplay for private save");
+        }
+    }else if(menu.stage==room::PrivateSave::restore){
+        room::saveAccess.resetBrowser();
+        auto snapshot=std::move(menu.checkpoint);
+        if(snapshot.empty() || !load_state(snapshot.data(),snapshot.size())){
+            room::close();
+            halt("Cannot resume gameplay after private save");
+            return;
+        }
+        room::finishNativeSave();
+        menu.stage=room::PrivateSave::exiting;
+        std::fprintf(stderr,"[room] private save P%u %s, resumed frame %llu\n",
+                     menu.owner+1,menu.outcome==1?"saved":"cancelled",static_cast<unsigned long long>(g_frames));
+    }
+}
+#endif
 
 bool save_state(const std::string &path) {
     try {
@@ -1316,6 +1360,7 @@ int run() {
             quick::service();
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
             if(room::needsCheckpoint())room::checkpoint();
+            if(!g_halted && room::privateSave.needsService())servicePrivateSave();
             if(g_halted)break;
 #endif
         }

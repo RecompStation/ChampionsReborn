@@ -5,6 +5,8 @@ src=(root/"runtime/src/iop/sio2.cpp").read_text()
 def extract(start,end):
     a=src.index(start)
     return src[a:src.index(end,a)]
+room_src=(root/"runtime/src/rta_room.cpp").read_text()
+codec=room_src[room_src.index("void encode(unsigned char* sample)"):room_src.index("\n}\n\nvoid setupLocal")]
 test="""
 #include "ps2/rta_room.hpp"
 #include <algorithm>
@@ -35,22 +37,46 @@ void send(unsigned cmd,unsigned value=0){
     g_out.assign(12,0);
     memory_card(0,12);
 }
+// Exercise the runtime framing with a deterministic stand-in for the EE
+// producer. The game pair test runs the actual producer on each seat.
+namespace framing {
+using room::PrivateSave;
+PrivateSave privateSave;
+bool live=true;
+unsigned localSeat;
+struct { unsigned online; } usa;
+unsigned ld8(unsigned){return 0;}
+bool run(unsigned char* bytes,bool,unsigned player,bool){
+    unsigned char command[]={3,4,2,(unsigned char)player,0,0};
+    std::memcpy(bytes,command,6);
+    return true;
+}
+""" + codec + """
+}
 int main(){
     auto &s=ps2::room::saveAccess;
     auto &c=g_card;
     // Slot 2 is free for the writer but occupied for the observer.
     // The observer must never evaluate its own overwrite decision.
-    for(unsigned owner=0;owner<4;owner++)for(unsigned result : {1u,2u}){
+    for(bool native : {false,true})for(unsigned owner=0;owner<4;owner++)for(unsigned result : {1u,2u}){
         room::PrivateSave sessions[4];
         unsigned char marker[8]{};
         for(unsigned i=0;i<4;i++){
             s.enter(i,4);
             auto& menu=sessions[i];
+            assert(menu.step(owner)==room::PrivateSave::wait);
+            assert(menu.stage==room::PrivateSave::capture && !menu.defer(result));
+            menu.stage=room::PrivateSave::active;
             auto step=menu.step(owner);
             if(i==owner){
                 assert(step==room::PrivateSave::browse);
                 assert(menu.defer(result));
                 menu.send(marker,i);
+                if(native){
+                    framing::localSeat=i;
+                    framing::encode(marker);
+                    assert(marker[6]==0xd4 && marker[7]==result && marker[3]==i);
+                }
             }else{
                 assert(step==room::PrivateSave::wait && room::waitingForSave);
                 assert(!menu.defer(result));
@@ -61,10 +87,23 @@ int main(){
             auto& menu=sessions[i];
             unsigned char copy[8];
             std::memcpy(copy,marker,8);
+            if(native){
+                framing::privateSave=menu;
+                framing::decode(copy,(owner+1)%4);
+                assert(!framing::privateSave.command[0]);
+            }
             menu.receive(copy,(owner+1)%4);
             assert(menu.step(owner)==room::PrivateSave::wait);
             std::memcpy(copy,marker,8);
+            if(native){
+                framing::decode(copy,owner);
+                assert(framing::privateSave.command[0]==3 && framing::privateSave.command[3]==owner);
+                menu=framing::privateSave;
+            }
             menu.receive(copy,owner);
+            assert(menu.stage==room::PrivateSave::restore);
+            assert(menu.step(owner)==room::PrivateSave::wait);
+            menu.stage=room::PrivateSave::exiting;
             assert(menu.step(owner)==(result==1?room::PrivateSave::saved:room::PrivateSave::cancelled));
             assert(!menu.defer(result) && !copy[0] && !copy[1]);
             menu.clear();

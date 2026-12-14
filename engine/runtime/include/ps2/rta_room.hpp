@@ -3,6 +3,8 @@
 #include <atomic>
 #include <mutex>
 #include <deque>
+#include <cstdint>
+#include <vector>
 #include <cstring>
 namespace ps2 {
 
@@ -97,9 +99,18 @@ inline SaveAccess saveAccess;
 // Mode 3 runs only on its owner's machine. Broadcast the outcome on the
 // synchronized pad timeline, never a slot number or a card image.
 inline std::atomic<bool> waitingForSave{false};
+enum class NativeStatus { off, fallback, ready, applied, skipped };
+inline std::atomic<NativeStatus> nativeStatus{NativeStatus::off};
+void finishNativeSave();
 struct PrivateSave {
+    unsigned char command[6]{};
     unsigned owner=4, outcome=0, outcomeToSend=0;
     bool queued=false, sent=false;
+    // Both peers resume their own pre-browser machine. Card bytes and room
+    // transport are outside machine_state and must never be rolled back.
+    enum Stage { idleSave, capture, active, restore, exiting } stage=idleSave;
+    std::vector<std::uint8_t> checkpoint;
+    bool needsService() const {return stage==capture || stage==restore;}
     enum Step { browse, wait, saved, cancelled };
     void clear(){
         *this={};
@@ -108,15 +119,16 @@ struct PrivateSave {
     Step step(unsigned pad){
         if(owner==4 && pad<saveAccess.players && pad<4){
             owner=pad;
+            stage=capture;
             saveAccess.resetBrowser();
         }
         if(owner>=4 || pad!=owner || phase()!=playing)return cancelled;
-        if(outcome)return outcome==1 ? saved : cancelled;
+        if(stage==exiting)return outcome==1 ? saved : cancelled;
         waitingForSave=owner!=saveAccess.local;
-        return waitingForSave || queued ? wait : browse;
+        return stage!=active || waitingForSave || queued ? wait : browse;
     }
     bool defer(unsigned result){
-        if(owner>=4 || outcome || phase()!=playing || owner!=saveAccess.local)return false;
+        if(stage!=active || owner>=4 || outcome || phase()!=playing || owner!=saveAccess.local)return false;
         queued=true;
         outcomeToSend=result;
         return true;
@@ -130,9 +142,12 @@ struct PrivateSave {
     }
     void receive(unsigned char* sample,unsigned sender){
         if(std::memcmp(sample,"RTASAV",6))return;
-        if(owner<4 && sender==owner && sample[6]==owner && !outcome &&
+        if(stage==active && owner<4 && sender==owner && sample[6]==owner && !outcome &&
            (sender!=saveAccess.local || (sent && outcomeToSend==sample[7])) &&
-           (sample[7]==1 || sample[7]==2))outcome=sample[7];
+           (sample[7]==1 || sample[7]==2)){
+            outcome=sample[7];
+            stage=restore;
+        }
         const unsigned char neutral[]={0,0,128,128,128,128,255,255};
         std::memcpy(sample,neutral,8);
     }

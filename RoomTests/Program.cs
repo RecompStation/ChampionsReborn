@@ -99,7 +99,15 @@ try
                 {
                     var link = game.link;
                     Console.WriteLine($"Game slot {link.TestSlot}, distinct pad frames {link.TestDistinctFrames}");
-                    if (game.proc.ExitCode == 0 && link.TestSession != Guid.Empty &&
+                    var mode = Environment.GetEnvironmentVariable("RTA_NATIVE_PROBE");
+                    bool live = Environment.GetEnvironmentVariable("RTA_NATIVE_LIVE") == "1";
+                    bool probe = !live && mode is ("1" or "save");
+                    bool saveExit = log.Contains("[room] native save exit verified");
+                    bool roster = log.Contains($"[room] native roster 2 local P{link.TestSlot + 1} verified");
+                    bool verified = log.Contains($"[room] native channel 3 P{link.TestSlot + 1} handler verified");
+                    if (roster == (probe || live) && verified == probe && saveExit == (live || mode == "save") &&
+                        log.Contains("native save commands enabled") == live &&
+                        game.proc.ExitCode == 0 && link.TestSession != Guid.Empty &&
                         link.TestSession == games[0].link.TestSession && link.TestSlot == games.IndexOf(game) &&
                         link.TestDistinctFrames > 0 && log.Contains("synchronized 1200 inputs, 2 players") &&
                         (link.TestSlot == 0 || log.Contains("disconnected local pad retained on slot 1")) &&
@@ -174,7 +182,17 @@ try
                 if (n == 4 && relay == 0 && tick == 150) peers[0].LoseUdp();
                 if (relay > 0 || (n == 4 && tick >= 150)) await Task.Delay(10);
                 var outputs = peers.Select(_ => new byte[32]).ToArray();
-                await Task.WhenAll(peers.Select((p, i) => p.Sample(BitConverter.GetBytes((long)(1000 * i + tick)), outputs[i])));
+                // In three-player rooms everyone opts in. Four-player rooms
+                // include one legacy peer, so the whole room must fall back.
+                await Task.WhenAll(peers.Select((p, i) => {
+                    var sample = BitConverter.GetBytes((long)(1000 * i + tick));
+                    if (tick != 0 || (n == 4 && i == 2)) return p.Sample(sample, outputs[i]);
+                    var command = new byte[16];
+                    sample.CopyTo(command,8);
+                    return p.FirstLiveSample(command,outputs[i]);
+                }));
+                if (tick == 0 && outputs.Any(o => (o[0] == 0xd4) != (n == 3)))
+                    throw new Exception("Native mode negotiation mismatch");
                 if (tick >= 3) foreach (var output in outputs)
                     for (int j = 0; j < n; j++) if (BitConverter.ToInt64(output, 8 * j) != 1000 * j + tick - 3) throw new Exception("Wrong seat or frame");
             }

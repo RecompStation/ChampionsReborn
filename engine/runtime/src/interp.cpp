@@ -653,6 +653,39 @@ std::uint32_t g_reported = 0;
 
 // ---------------------------------------------------------------------------------------------------------------- the interpreter
 
+// Execute only a fingerprinted straight-line/branch region, ending before
+// the surrounding function resumes service I/O. Permit one known callback.
+bool interpretRoomSlice(Cpu &c, unsigned start, unsigned end, unsigned fingerprint, unsigned handler) {
+    using enum recomp::Op;
+    unsigned hash = 2166136261u;
+    for (unsigned pc = start; pc < end; pc += 4) hash = (hash ^ ld32(pc)) * 16777619u;
+    if (hash != fingerprint) return false;
+    unsigned pc = start;
+    bool called = false;
+    for (unsigned n = 0; n < 256; ++n) {
+        if (pc == end) return called == (handler != 0);
+        if (pc < start || pc >= end) return false;
+        const auto i = fetch(pc);
+        if (i.op == Jalr) {
+            if (!handler || called || w(c, i.rs()) != handler) return false;
+            called = true;
+            link(c, i.rd(), pc + 8);
+            if (!slot(c, fetch(pc + 4))) return false;
+            call(c, handler, 0);
+            pc += 8;
+            if (c.pc != pc) return false;
+        } else if (i.op == Beq || i.op == Bne || i.op == Blez) {
+            const auto next = condition(c, i) ? i.branch_target_of() : pc + 8;
+            if (!slot(c, fetch(pc + 4))) return false;
+            pc = next;
+        } else {
+            if (!simple(c, i)) return false;
+            pc += 4;
+        }
+    }
+    return false;
+}
+
 void interpret(Cpu &c, std::uint32_t, std::uint32_t depth) { [[clang::musttail]] return interpret_from(c, c.pc, depth); }
 
 void interpret_from(Cpu &c, std::uint32_t pc, std::uint32_t depth) {

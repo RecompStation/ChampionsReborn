@@ -355,6 +355,30 @@ sealed class OnlineRoom : IDisposable
         }
     }
 
+    // Optional native record in reserved bytes of the initial encrypted
+    // party offer. Older peers already echo the whole offer unchanged.
+    byte[]? nativeOffer;
+    bool liveRequested, liveCommitted;
+    internal async Task FirstLiveSample(byte[] command, byte[] reply)
+    {
+        liveRequested = true;
+        await Sample(command[8..16], reply);
+        if (liveCommitted && tick == 1 && reply.AsSpan(0,8).SequenceEqual(Neutral))
+            reply[0] = 0xd4;
+    }
+    internal async Task FirstSampleProbe(byte[] command, byte[] reply)
+    {
+        if (authority && party == null && seat == 0 && command[3] == 4)
+            nativeOffer = command[2..8];
+        await Sample(command[8..16], reply);
+        if (nativeOffer != null && tick == 1 && reply.AsSpan(0,8).SequenceEqual(Neutral))
+        {
+            reply[0] = 0xd3;
+            reply[1] = 1;
+            nativeOffer.CopyTo(reply,2);
+        }
+    }
+
     async Task CommitParty(uint area)
     {
         long deadline = Environment.TickCount64 + 8000;
@@ -371,12 +395,23 @@ sealed class OnlineRoom : IDisposable
             (party?.Session ?? Guid.NewGuid()).TryWriteBytes(packet.AsSpan(12));
             packet[28] = (byte)players;
             packet[29] = 1; // schema
+            if (generation == 0 && nativeOffer != null) nativeOffer.CopyTo(packet,34);
+            // Old peers echo the offer unchanged. Require a positive vote
+            // from every guest before committing the native save extension.
+            if (generation == 0 && liveRequested) packet[40] = 1;
             // Keep the host in slot zero. The initial assignment follows join order.
             for (int i = 0; i < players; i++) packet[30+i] = (byte)(party?.Slots[i] ?? i);
+            bool unanimous = packet[40] == 1;
             for (int i = 1; i < players; i++) await Emit(PartyOffer, i);
             for (int i = 1; i < players; i++)
-                if (!WaitParty(PartyAck, i, deadline).AsSpan().SequenceEqual(packet.AsSpan(4)))
+            {
+                var ack = WaitParty(PartyAck, i, deadline);
+                if (packet[40] == 1 && ack[36] == 2) ack[36] = 1;
+                else unanimous = false;
+                if (!ack.AsSpan().SequenceEqual(packet.AsSpan(4)))
                     throw new IOException("Party acknowledgement mismatch");
+            }
+            if (unanimous) packet[40] = 3;
         }
         else WaitParty(PartyOffer, 0, deadline).CopyTo(packet, 4);
 
@@ -393,13 +428,19 @@ sealed class OnlineRoom : IDisposable
         }
         else
         {
+            bool vote = generation == 0 && liveRequested && packet[40] == 1;
+            if (vote) packet[40] = 2;
             await Emit(PartyAck, 0);
-            if (!WaitParty(PartyCommit, 0, deadline).AsSpan().SequenceEqual(packet.AsSpan(4)))
+            var commit = WaitParty(PartyCommit, 0, deadline);
+            if (vote) packet[40] = commit[36] == 3 ? (byte)3 : (byte)1;
+            if (!commit.AsSpan().SequenceEqual(packet.AsSpan(4)))
                 throw new IOException("Party commit mismatch");
         }
         lock (gate)
         {
             party = new Party(id, generation, area, slots);
+            if (generation == 0) liveCommitted = liveRequested && packet[40] == 3;
+            if (generation == 0 && packet[35] == 4) nativeOffer = packet[34..40];
             pendingParty.Clear();
         }
         Console.Error.WriteLine($"[party] revision {generation} area {area:X8} seat {seat} slot {PartySlot}");
@@ -645,11 +686,13 @@ sealed class GameLink : IDisposable
                         case 2: break;
                         case 3: _ = room!.Start(); break;
                         case 4:
-                            await room!.Sample(command[8..16], reply);
+                            if (command[1] == 0xd4) await room!.FirstLiveSample(command, reply);
+                            else if (command[1] == 0xd3) await room!.FirstSampleProbe(command, reply);
+                            else await room!.Sample(command[8..16], reply);
 #if ROOM_TESTS
                             TestSession = room.SessionId;
                             TestSlot = room.PartySlot;
-                            if (!reply.AsSpan(0,8).SequenceEqual(reply.AsSpan(8,8))) TestDistinctFrames++;
+                            if (command[1] != 0xd3 && command[1] != 0xd4 && !reply.AsSpan(0,8).SequenceEqual(reply.AsSpan(8,8))) TestDistinctFrames++;
 #endif
                             break;
                         case 8:

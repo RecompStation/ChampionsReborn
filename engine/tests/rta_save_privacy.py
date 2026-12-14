@@ -14,6 +14,7 @@ test="""
 #include <cstdlib>
 namespace ps2 { unsigned long long frames_run(){return 0;} }
 namespace room=ps2::room;
+ps2::room::Phase ps2::room::phase(){return playing;}
 unsigned g_index;
 std::deque<uint8_t> g_in,g_out;
 void no_device(){assert(false);}
@@ -37,6 +38,39 @@ void send(unsigned cmd,unsigned value=0){
 int main(){
     auto &s=ps2::room::saveAccess;
     auto &c=g_card;
+    // Slot 2 is free for the writer but occupied for the observer.
+    // The observer must never evaluate its own overwrite decision.
+    for(unsigned owner=0;owner<4;owner++)for(unsigned result : {1u,2u}){
+        room::PrivateSave sessions[4];
+        unsigned char marker[8]{};
+        for(unsigned i=0;i<4;i++){
+            s.enter(i,4);
+            auto& menu=sessions[i];
+            auto step=menu.step(owner);
+            if(i==owner){
+                assert(step==room::PrivateSave::browse);
+                assert(menu.defer(result));
+                menu.send(marker,i);
+            }else{
+                assert(step==room::PrivateSave::wait && room::waitingForSave);
+                assert(!menu.defer(result));
+            }
+        }
+        for(unsigned i=0;i<4;i++){
+            s.enter(i,4);
+            auto& menu=sessions[i];
+            unsigned char copy[8];
+            std::memcpy(copy,marker,8);
+            menu.receive(copy,(owner+1)%4);
+            assert(menu.step(owner)==room::PrivateSave::wait);
+            std::memcpy(copy,marker,8);
+            menu.receive(copy,owner);
+            assert(menu.step(owner)==(result==1?room::PrivateSave::saved:room::PrivateSave::cancelled));
+            assert(!menu.defer(result) && !copy[0] && !copy[1]);
+            menu.clear();
+            assert(!room::waitingForSave);
+        }
+    }
     for(unsigned local=0;local<4;++local){
         s.enter(local,4);
         c.data.assign(kCardBytes,10+local);

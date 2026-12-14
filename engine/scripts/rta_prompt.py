@@ -111,6 +111,25 @@ inject("importText", """    if(partyImport.action==PartyImport::show)
         partyImport.draw(c.r[17].w[0]);""","rta_party")
 inject("importEnd", """    if(partyImport.action==PartyImport::show)goto L_@importReturn;""","rta_party")
 
+# Intercept the outer save-point routine after its prologue, before even
+# the card check. Spectators must never run their own slot/overwrite logic.
+inject("saveTick", """    if (ld32(0x@browser)==3u && room::saveAccess.network) {
+        switch(room::privateSave.step(ld8(0x@browserPad))){
+        case room::PrivateSave::wait: goto L_@saveReturn;
+        case room::PrivateSave::saved:
+            set32(c.r[2],ld8(0x@online));
+            goto L_@saveSuccess;
+        case room::PrivateSave::cancelled: goto L_@saveBack;
+        case room::PrivateSave::browse: break;
+        }
+    }""","rta_room")
+for name,result in (("saveSuccess",1),("saveCancel",2)):
+    inject(name, """    if (ld32(0x@browser)==3u && room::saveAccess.network) {
+        if(room::privateSave.defer("""+str(result)+"""))goto L_@saveReturn;
+        room::privateSave.clear();
+        room::saveAccess.resetBrowser();
+    }""","rta_room")
+
 for action in ("beginArea","finishArea"):
     inject(action, "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n"
            f"    ps2::room::{action}();\n#endif", "rta_room")

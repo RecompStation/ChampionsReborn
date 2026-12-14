@@ -93,6 +93,51 @@ struct SaveAccess {
     bool temporary() const {return network && !permitted;}
 };
 inline SaveAccess saveAccess;
+
+// Mode 3 runs only on its owner's machine. Broadcast the outcome on the
+// synchronized pad timeline, never a slot number or a card image.
+inline std::atomic<bool> waitingForSave{false};
+struct PrivateSave {
+    unsigned owner=4, outcome=0, outcomeToSend=0;
+    bool queued=false, sent=false;
+    enum Step { browse, wait, saved, cancelled };
+    void clear(){
+        *this={};
+        waitingForSave=false;
+    }
+    Step step(unsigned pad){
+        if(owner==4 && pad<saveAccess.players && pad<4){
+            owner=pad;
+            saveAccess.resetBrowser();
+        }
+        if(owner>=4 || pad!=owner || phase()!=playing)return cancelled;
+        if(outcome)return outcome==1 ? saved : cancelled;
+        waitingForSave=owner!=saveAccess.local;
+        return waitingForSave || queued ? wait : browse;
+    }
+    bool defer(unsigned result){
+        if(owner>=4 || outcome || phase()!=playing || owner!=saveAccess.local)return false;
+        queued=true;
+        outcomeToSend=result;
+        return true;
+    }
+    void send(unsigned char* sample,unsigned local){
+        if(!queued || sent || local!=owner)return;
+        std::memcpy(sample,"RTASAV",6);
+        sample[6]=owner;
+        sample[7]=outcomeToSend;
+        sent=true;
+    }
+    void receive(unsigned char* sample,unsigned sender){
+        if(std::memcmp(sample,"RTASAV",6))return;
+        if(owner<4 && sender==owner && sample[6]==owner && !outcome &&
+           (sender!=saveAccess.local || (sent && outcomeToSend==sample[7])) &&
+           (sample[7]==1 || sample[7]==2))outcome=sample[7];
+        const unsigned char neutral[]={0,0,128,128,128,128,255,255};
+        std::memcpy(sample,neutral,8);
+    }
+};
+inline PrivateSave privateSave;
 // Mark the exact synchronized input at which all peers leave the private
 // browser. The selected character travels separately over the encrypted pipe.
 struct ImportSignal {

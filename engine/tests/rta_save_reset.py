@@ -24,6 +24,13 @@ class ProgressReset(unittest.TestCase):
         self.assertTrue((self.root / self.pointer.read_text() / "index.json").is_file())
         self.assertEqual(len(rta_saves.load(self.root)), len(raw))
 
+    def test_erased_slot_is_not_published(self):
+        name = "/BASLUS-20973/BASLUS-20973_slot0"
+        damaged = bytes([255]) * 310392
+        with self.assertRaises(ValueError):
+            rta_saves.check_slots(self.root, [("file", name, damaged)])
+        self.assertEqual(self.pointer.read_text(), "1797269993555145300")
+
     def test_partial_deletion_stays_protected(self):
         backup = self.root / "1797269993555145299"
         backup.mkdir()

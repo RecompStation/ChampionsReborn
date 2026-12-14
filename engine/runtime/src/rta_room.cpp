@@ -107,7 +107,7 @@ void localSample(){
         if(!p.active)continue;
         // finishArea resets localTick. A full restore also replaces the guest's
         // display and private browser, so only align at startup and area entry.
-        if(localTick==32 && importSignal.owner==4)
+        if(localTick==32 && importSignal.owner==4 && privateSave.owner==4)
             checkpointDue=true;
     }
 }
@@ -309,6 +309,7 @@ void openRoom(unsigned players,unsigned code){
 }
 std::string address() { return endpoint; }
 void close() {
+    privateSave.clear();
     saveAccess.resetBrowser();
     if(managed && bridge!=INVALID_HANDLE_VALUE)callLauncher(5);
     loadingArea=false;
@@ -518,8 +519,12 @@ bool sync(unsigned char (&pads)[4][8]) {
     }
     if(managed){
         importSignal.send(one,localSeat);
+        privateSave.send(one,localSeat);
         if(!callLauncher(4,0,0,&pads[0][0])){fail();return false;}
-        for(unsigned i=0;i<seats;++i)importSignal.receive(pads[i],i);
+        for(unsigned i=0;i<seats;++i){
+            importSignal.receive(pads[i],i);
+            privateSave.receive(pads[i],i);
+        }
         // Trace at the common input index, independent of local boot time.
         static unsigned digest, lastPause;
         static bool paused, pending;
@@ -549,6 +554,7 @@ bool sync(unsigned char (&pads)[4][8]) {
         if(sequence%300==0)std::fprintf(stderr,"[room] synchronized %u inputs, %u players pads=%08x pause=%d\n",sequence,seats,digest,int(paused));
         return true;
     }
+    privateSave.send(one,localSeat);
     if (!exchange(one, two)) {
         fail();
         return false;
@@ -556,6 +562,7 @@ bool sync(unsigned char (&pads)[4][8]) {
     if (!hosting)
         for (int i = 0; i < 8; i++)
             std::swap(one[i], two[i]);
+    for(unsigned i=0;i<2;++i)privateSave.receive(pads[i],i);
     return true;
 }
 } // namespace ps2::room

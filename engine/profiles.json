@@ -41,6 +41,11 @@
       ]
     ],
     "hooks": {
+      "saveTick": "218B1C",
+      "saveSuccess": "219088",
+      "saveBack": "219304",
+      "saveCancel": "219308",
+      "saveReturn": "21933C",
       "importInit": "21FB98",
       "importSelected": "22055C",
       "importTick": "21FBA0",
@@ -168,6 +173,11 @@
       ]
     ],
     "hooks": {
+      "saveTick": "219758",
+      "saveSuccess": "219CC4",
+      "saveBack": "219F44",
+      "saveCancel": "219F48",
+      "saveReturn": "219F7C",
       "importInit": "220D14",
       "importSelected": "2216D8",
       "importTick": "220D1C",

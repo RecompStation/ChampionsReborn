@@ -1,6 +1,7 @@
 #include "ps2/rta_aspect.hpp"
 #include "ps2/rta_seats.hpp"
 #include "ps2/rta_room.hpp"
+#include <fstream>
 #include "window.hpp"
 #include "big_stack_thread.hpp"
 #include "stick_map.hpp"
@@ -180,6 +181,7 @@ bool g_sharp_locked = false;
 bool g_note_wanted = false;  // a save or load was asked by the menu: the next message about it is shown over the picture
 std::string g_note_text;  // not empty while the note is up
 Uint32 g_note_until = 0;
+std::string g_title_version;
 bool g_overlay_on = false;  // g_menu_picture is laid over the game's picture (the menu, or the note)
 std::uint64_t g_script_extra = 0;  // the pad script's clock goes on while the menu is open (the game's frames stand still)
 
@@ -1004,7 +1006,7 @@ void window_pixels(int &w, int &h) {
 // Makes the panel (the menu, or the note after it) for the window's size and hands it to the one who draws (or takes it away).
 void menu_paint(bool show_again = true) {
     if (show_again) g_menu_redraw = true;
-    g_overlay_on = g_menu.is_open() || !g_note_text.empty();
+    g_overlay_on = g_menu.is_open() || !g_note_text.empty() || !g_title_version.empty();
     if (!g_overlay_on) {
 #ifdef PS2_GPU
         if (g_gpu_present) ps2::gs::gpu::set_overlay(nullptr, 0, 0, 0, 0);
@@ -1030,8 +1032,10 @@ void menu_paint(bool show_again = true) {
             v.key_note = g_key_note;
         }
         g_menu.draw(w, h, v, g_menu_picture);
-    } else {
+    } else if (!g_note_text.empty()) {
         quickmenu::Menu::draw_note(w, h, g_note_text, g_menu_picture);
+    } else {
+        quickmenu::Menu::draw_version(w, h, g_title_version, g_menu_picture);
     }
     const quickmenu::Picture &p = g_menu_picture;
 #ifdef PS2_GPU
@@ -1380,6 +1384,21 @@ bool menu_event(const SDL_Event &e) {
 }
 
 void show_notice() {
+    // Both launchers run from engine/. Cache the release number per process.
+    static const std::string version = [] {
+        std::string number;
+        std::ifstream file("../VERSION");
+        if (!(file >> number) || number.size() > 24 || number.find_first_not_of("0123456789.") != std::string::npos)
+            return std::string{};
+        return "v" + number;
+    }();
+    const auto last = ps2::room::titleFrame.load();
+    const auto now = ps2::frames_run() + 1;
+    const bool visible = last && now >= last && now - last <= 4 && !version.empty();
+    if (visible != !g_title_version.empty()) {
+        g_title_version = visible ? version : std::string{};
+        if (!g_menu.is_open() && g_note_text.empty()) menu_paint(false);
+    }
     ps2::QuickNotice n;
     if (ps2::quick_notice(n)) {
         g_notice_text = n.text;

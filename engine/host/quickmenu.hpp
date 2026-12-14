@@ -62,6 +62,7 @@ public:
     bool back();                                         // from the keys page to the main page; false when already there              // the mouse: highlight the entry under the pointer (window pixels); false when none is
     void draw(int window_width, int window_height, const Values &values, Picture &out);
     // A small panel with one line of text at the top of the window (for a few seconds after the menu is closed: "Saved", "Loaded")
+    static void draw_version(int width, int height, const std::string &text, Picture &out);
     static void draw_note(int window_width, int window_height, const std::string &text, Picture &out);
 
 private:

@@ -28,6 +28,8 @@ struct TextKeys {
     }
     void clear(){std::lock_guard guard(lock);pending.clear();}
 };
+// Last main-menu draw, plus one so zero means never drawn.
+inline std::atomic<unsigned long long> titleFrame{0};
 inline bool drewPause=false;
 inline TextKeys codeKeys, nameKeys;
 inline std::atomic<int> naming{-1};

@@ -267,6 +267,7 @@ struct RtaOptions {
             return;
         }
         if(addr==title){
+            room::titleFrame.store(frames_run()+1);
             // Borrow one record during drawing/input. The original terminator
             // contains the cursor, and the next record belongs to another menu.
             table=addr;pad=input;count=5;

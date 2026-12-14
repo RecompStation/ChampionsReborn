@@ -381,6 +381,19 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
     c.text((pad + bar_pad) * s, y, s, kHint, kDim);
 }
 
+void Menu::draw_version(int width, int height, const std::string &text, Picture &out) {
+    const int units = 6 * static_cast<int>(text.size()) + 1;
+    const int s = std::clamp(std::min((height + 240) / 480, width / (units + 12)), 1, 12);
+    out.width = units * s;
+    out.height = 9 * s;
+    out.x = std::clamp(6 * s, 0, std::max(0, width - out.width));
+    out.y = std::max(0, height - out.height - 6 * s);
+    out.rgba.assign(out.width * out.height, 0);
+    Canvas c{out};
+    c.text(s, s, s, text, rgba(12, 10, 6, 175));
+    c.text(0, 0, s, text, rgba(255, 238, 187, 205));
+}
+
 void Menu::draw_note(int window_width, int window_height, const std::string &text, Picture &out) {
     const int pad = 5;
     const int units_w = 2 * pad + static_cast<int>(text.size()) * 6, units_h = 2 * pad + 8;

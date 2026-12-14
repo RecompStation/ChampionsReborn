@@ -1,6 +1,6 @@
 """Linux front end. Only the player's PC reads the disc or builds the game."""
 import argparse
-import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -10,25 +10,42 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE = ROOT / "engine"
-GAME = ENGINE / "build/native-rta/ps2run"
+sys.path.insert(0, str(ENGINE/"scripts"))
+import rta_profile
 DATA = Path(os.getenv("XDG_DATA_HOME") or Path.home()/".local/share").absolute() / "ChampionsReborn"
 SAVES = DATA / "Saves"
 DISC = DATA / "disc.path"
-DIGEST = "9303D09AD9DFC9943E74ED67EAEFDE54AEC9E9366F63F39B0F7EF7C0E509EA86"
 MODES = "640x480,960x720,1280x720,1280x960,1920x1080,1920x1200,2560x1080,2560x1440,3440x1440,3840x1080,3840x2160,5120x1440,7680x2160".split(",")
 RATIOS = ["4:3","16:9","16:10","21:9","32:9"]
 
 
-def validate(path):
-    if not path.is_file():
-        raise ValueError("Select the original US v2.00 ISO.")
-    print("Checking ISO: USA v2.00", flush=True)
-    sha = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(4*1024*1024), b""):
-            sha.update(chunk)
-    if sha.hexdigest().upper() != DIGEST:
-        raise ValueError("ISO checksum mismatch. This build supports the US v2.00 disc only.")
+def detect(path, cache):
+    stat = path.stat()
+    stamp = [str(path), stat.st_size, stat.st_mtime_ns]
+    try:
+        saved = json.loads(cache.read_text())
+        for p in rta_profile.catalog():
+            if saved == stamp+[p["sha256"]] and p["size"] == stat.st_size:
+                return p
+    except (OSError, ValueError):
+        pass
+    print("Identifying ISO...", flush=True)
+    profile = rta_profile.identify(path)
+    cache.write_text(json.dumps(stamp+[profile["sha256"]]))
+    return profile
+
+
+def reserve_instance():
+    import fcntl
+    for number in range(1, 5):
+        handle = (DATA/f".instance-{number}.lock").open("a+b")
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            handle.close()
+            continue
+        return number, handle
+    raise ValueError("Four Champions instances are already open.")
 
 
 def main():
@@ -43,11 +60,25 @@ def main():
     parser.add_argument("--auto-update",choices=["on","off"],help="Set automatic updates for this installation")
     options = parser.parse_args()
     os.umask(0o077)
-    progress = SAVES / "Progress"
-    progress.mkdir(parents=True, exist_ok=True)
+    DATA.mkdir(parents=True, exist_ok=True)
+    # The updater builds into a fresh stage while its parent holds a slot.
+    if options.build_only:
+        return run(options, 1)
+    number, handle = reserve_instance()
+    with handle:
+        return run(options, number)
+
+
+def run(options, number):
     from updates import manage
-    if manage(ROOT, options, DISC):
+    if number != 1 and (options.update or options.auto_update or options.rebuild):
+        raise ValueError("Close other instances before updating or rebuilding.")
+    if number == 1 and manage(ROOT, options, DISC):
         return 0
+    data = DATA if number == 1 else DATA/"Instances"/str(number)
+    data.mkdir(parents=True, exist_ok=True)
+    save_root = SAVES if number == 1 else data/"Saves"
+    suffix = "" if number == 1 else f" - Instance {number}"
     path = options.iso
     if not path and not options.choose and DISC.exists():
         saved = Path(DISC.read_text())
@@ -58,7 +89,7 @@ def main():
             from tkinter import Tk, filedialog
             root = Tk()
             root.withdraw()
-            selected = filedialog.askopenfilename(title="Champions Reborn | ISO: USA v2.00",
+            selected = filedialog.askopenfilename(title="Champions Reborn | Choose ISO", initialdir=str(ROOT/"isos") if (ROOT/"isos").is_dir() else None,
                 filetypes=[("Disc image", "*.iso *.ISO"), ("All files","*")])
             root.destroy()
         except (ImportError, RuntimeError) as exc:
@@ -67,17 +98,33 @@ def main():
             return 0
         path = Path(selected)
     path = path.expanduser().resolve()
-    if options.rebuild or options.build_only or not GAME.exists() or not DISC.exists() or DISC.read_text()!=str(path):
-        validate(path)
-        if options.rebuild or options.build_only or not GAME.exists():
-            subprocess.run(["bash","scripts/port.sh","rta",str(path),"--native-only"],
-                           cwd=ENGINE, env=dict(os.environ,RTA_DIRECT="1"), check=True)
-        if not os.access(GAME,os.X_OK):
-            raise ValueError("No executable game build found. Try --rebuild.")
+    profile = detect(path, data/"disc.profile.json")
+    game = profile["game"]
+    binary = ENGINE/"build"/("native-"+game)/"ps2run"
+    saves = save_root if game == "rta" else save_root/"Profiles"/profile["id"]
+    print("ISO:", profile["label"], profile["video"], profile["boot"], flush=True)
+    if profile["patchSet"] == "original":
+        options.offline = True
+        print("Experimental profile: original menus and local play only.", flush=True)
+    if options.rebuild or options.build_only or not binary.exists():
+        if number != 1:
+            raise ValueError("Build this ISO in the first instance before opening another.")
+        subprocess.run(["bash","scripts/port.sh",game,str(path),"--native-only"],
+                       cwd=ENGINE, env=dict(os.environ,RTA_DIRECT="1"), check=True)
+    if not os.access(binary,os.X_OK):
+        raise ValueError("No executable game build found. Try --rebuild.")
+    if number == 1:
         DISC.write_text(str(path))
+    shared = SAVES if game == "rta" else SAVES/"Profiles"/profile["id"]
+    progress = shared/"Progress"
+    saves.mkdir(parents=True,exist_ok=True)
+    session = progress if number==1 else saves
+    if number!=1:
+        print("Shared progress is read-only here. Save permanently in the first window.")
+    progress.mkdir(parents=True, exist_ok=True)
     if options.build_only:
         return 0
-    settings = DATA / "display.txt"
+    settings = data / "display.txt"
     mode, aspect, scale, full = 2,1,2,0
     if settings.exists():
         values = settings.read_text().split()
@@ -86,13 +133,13 @@ def main():
             if m<len(MODES) and a<len(RATIOS) and 1<=s<=4 and f<=1:
                 mode,aspect,scale,full=m,a,s,f
     w,h=MODES[mode].split("x")
-    env=dict(os.environ,RTA_SAVES=str(progress),PS2_KEYS=str(DATA/"keys.ini"),
+    env=dict(os.environ,RTA_SAVES=str(progress),RTA_READONLY=str(int(number!=1)),PS2_KEYS=str(data/"keys.ini"),
              RTA_MODES=",".join(MODES),RTA_WIDTH=w,RTA_HEIGHT=h,RTA_ASPECT=RATIOS[aspect],
-             RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",PS2_WINDOW_TITLE="Champions - Return to Arms")
+             RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",RTA_INSTANCE=str(number),PS2_WINDOW_TITLE="Champions - Return to Arms"+suffix+(" (temporary saves)" if number>1 else ""))
     env.pop("RTA_ROOM_CONFIGURED",None)
     env.pop("RTA_ROOM_PIPE",None)
-    cmd=[str(GAME),"--disc",str(path),"--fullscreen" if full else "--window",
-         "--game-dir","games/rta","--quick-dir",str(SAVES),"--no-record","--memcard",str(progress/"session")]
+    cmd=[str(binary),"--disc",str(path),"--fullscreen" if full else "--window",
+         "--game-dir","games/"+game,"--quick-dir",str(saves),"--no-record","--memcard",str(session/"session")]
     if aspect:
         cmd.append("--widescreen")
     if options.resume:
@@ -115,7 +162,7 @@ def main():
             sys.stderr.write(line)
             if line.startswith("[room]"):
                 try:
-                    with (DATA/"room.log").open("w" if line.startswith("[room] P") else "a", encoding="utf-8") as log:
+                    with (data/"room.log").open("w" if line.startswith("[room] P") else "a", encoding="utf-8") as log:
                         log.write(line)
                 except OSError:
                     pass

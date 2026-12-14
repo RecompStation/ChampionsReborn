@@ -2617,11 +2617,18 @@ unsigned rta_font(std::uint32_t *w) {
         const bool small=red(2)>230 && red(3)>220 && red(4)<40 && red(8)>230 && red(9)<70 && red(11)>230 && red(12)<50 &&
             red(7)>135 && red(7)<185 && red(10)==red(7);
         const bool large=red(2)==255 && red(3)==223 && red(6)==215 && red(8)==239 && red(10)==215 && red(11)==255 && red(13)==35;
-        if (small || large) {
-            const std::uint32_t offset=kCachedWords+kDecodedWords+(rta_only?0:kDecodedOverrideWords)+(large?1024*1024:0);
-            if (!rta_uploaded[large]) {
+        // PAL's multilingual fonts have different punctuation and field offsets.
+        // Check texture content because these pages also hold unrelated sprites.
+        const bool palSmall=red(1)==65 && red(2)==255 && red(3)==106 && red(7)==90 &&
+            red(8)==232 && red(9)==58 && red(10)==212 && red(11)==124;
+        const bool palLarge=red(1)==77 && red(2)==255 && red(3)==236 && red(6)==201 &&
+            red(7)==255 && red(8)==185 && red(9)==159 && red(10)==255 && red(11)==236;
+        if (small || large || palSmall || palLarge) {
+            const bool big=large || palLarge;
+            const unsigned stride=palLarge ? 86 : palSmall ? 66 : large ? 89 : 65;
+            const std::uint32_t offset=kCachedWords+kDecodedWords+(rta_only?0:kDecodedOverrideWords)+(big?1024*1024:0);
+            if (!rta_uploaded[big]) {
                 std::vector<std::uint32_t> atlas(1024*1024);
-                const unsigned stride=large?89:65;
                 auto weights=[](float t){
                     const float u=1-t;
                     return std::array<float,4>{-0.5f*t*u*u, 1-t*t*(2.5f-1.5f*t),
@@ -2647,11 +2654,11 @@ unsigned rta_font(std::uint32_t *w) {
                     atlas[y*1024+x]=color;
                 }
                 wgpuQueueWriteBuffer(g_queue,g_decoded,std::uint64_t(offset)*4,atlas.data(),atlas.size()*4);
-                rta_uploaded[large]=true;
-                std::fprintf(stderr,"[rta] High-resolution text active (%s)\n",large?"large":"small");
+                rta_uploaded[big]=true;
+                std::fprintf(stderr,"[rta] High-resolution text active (%s)\n",big?"large":"small");
             }
             w[24]=offset | (2u<<28);
-            return large?89:65;
+            return stride;
         }
     }
     return 0;

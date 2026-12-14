@@ -510,6 +510,9 @@ bool restore_backup(const std::string &named, bool empty, std::vector<std::uint8
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
 // Only the in-memory SIO interface sees pages. The helper commits validated game files.
 bool rta_transfer(Card &c, bool save) {
+    // Secondary instances have an in-memory card initialized from the common
+    // generation. Never let an older copy publish over the primary writer.
+    if (save && os::env("RTA_READONLY")=="1") return true;
 #ifdef _WIN32
     FILE *pipe = _popen(save ? "tools\\portable\\python\\python.exe -I scripts\\rta_saves.py store"
                              : "tools\\portable\\python\\python.exe -I scripts\\rta_saves.py load", save ? "wb" : "rb");

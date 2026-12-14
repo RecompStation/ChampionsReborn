@@ -26,17 +26,22 @@ try
     }
     if (args.Contains("--game"))
     {
+        bool pair = args.Contains("--party-pair");
+        if (pair && Environment.GetEnvironmentVariable("RTA_PARTY_V1") == "0") throw new InvalidOperationException("Pair ownership test requires party mode");
+        int count = pair ? 2 : 4;
         var root = Directory.GetCurrentDirectory();
+        var runner = Environment.GetEnvironmentVariable("RTA_TEST_RUNNER") ?? "build/native-rta/ps2run.exe";
         var engine = Path.Combine(root, "engine");
         // Recreate a clean pre-lobby test state from the user's local build.
         var state = "lobby-" + Guid.NewGuid().ToString("N") + ".state";
-        var saves = Directory.CreateDirectory(Path.Combine(engine, "games/rta/room-tests")).FullName;
-        var start = new ProcessStartInfo(Path.Combine(engine, "build/native-rta/ps2run.exe"))
+        var testRoot = pair ? "games/rta/room-tests/" + Path.GetFileNameWithoutExtension(state) : "games/rta/room-tests";
+        var saves = Directory.CreateDirectory(Path.Combine(engine, testRoot)).FullName;
+        var start = new ProcessStartInfo(Path.Combine(engine, runner))
         {
             WorkingDirectory = engine,
             UseShellExecute = false,
             CreateNoWindow = true,
-            Arguments = $"--disc games/rta/disc.iso --game-dir games/rta --no-record --press 300:start --press 600:cross --press 700:down --save-state 750:{state} --frames 760 --memcard games/rta/room-tests/start"
+            Arguments = $"--disc games/rta/disc.iso --game-dir games/rta --no-record --press 300:start --press 600:cross --press 700:down --save-state 750:{state} --frames 760 --memcard {testRoot}/start"
         };
         start.Environment["RTA_SAVES"] = saves;
         start.Environment["PS2_SCALE"] = "1";
@@ -61,19 +66,22 @@ try
         Environment.SetEnvironmentVariable("RTA_ROOM_URL", url.ToString());
         try
         {
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < count; i++)
             {
+                // Wait for all three clients to boot before pressing Start in the flexible lobby.
                 string keys = i == 0 ? "--press 850:down --press 900:cross " +
-                    string.Join(" ", Enumerable.Range(0, 32).Select(k => $"--press {1200 + 100 * k}:cross")) : "--press 850:cross --press 910:cross";
-                var p = new ProcessStartInfo(Path.Combine(engine, "build/native-rta/ps2run.exe"))
+                    string.Join(" ", Enumerable.Range(0, 10).Select(k => $"--press {3200 + 100 * k}:cross")) : "--press 850:cross --press 910:cross";
+                var p = new ProcessStartInfo(Path.Combine(engine, runner))
                 {
                     WorkingDirectory = engine,
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     RedirectStandardError = true,
-                    Arguments = $"--disc games/rta/disc.iso --game-dir games/rta --no-record --load-state {state} --press 800:cross {keys} --memcard games/rta/room-tests/seat{i} --frames 4500"
+                    Arguments = $"--disc games/rta/disc.iso --game-dir games/rta --no-record --load-state {state} --press 800:cross {keys} --memcard {testRoot}/seat{i} --frames 4500"
                 };
-                p.Environment["RTA_SAVES"] = saves;
+                p.Environment["RTA_SAVES"] = pair ? Directory.CreateDirectory(Path.Combine(saves, $"peer{i}")).FullName : saves;
+                p.Environment["RTA_READONLY"] = i==0?"0":"1";
+                p.Environment["RTA_INSTANCE"] = (i+1).ToString();
                 p.Environment["PS2_SCALE"] = "1";
                 if (i != 0) p.Environment["RTA_ROOM_CODE"] = games[0].link.CurrentCode.ToString();
                 var link = new GameLink(p, root);
@@ -87,9 +95,21 @@ try
                 await game.proc.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(3));
                 var log = await game.log;
                 Console.WriteLine(string.Join("\n", log.Split('\n').Where(l => l.StartsWith("[room]"))));
-                if (log.Contains("synchronized 300 inputs, 4 players")) completed++;
+                if (pair)
+                {
+                    var link = game.link;
+                    Console.WriteLine($"Game slot {link.TestSlot}, distinct pad frames {link.TestDistinctFrames}");
+                    if (game.proc.ExitCode == 0 && link.TestSession != Guid.Empty &&
+                        link.TestSession == games[0].link.TestSession && link.TestSlot == games.IndexOf(game) &&
+                        link.TestDistinctFrames > 0 && log.Contains("synchronized 1200 inputs, 2 players") &&
+                        (link.TestSlot == 0 || log.Contains("disconnected local pad retained on slot 1")) &&
+                        !log.Contains("restored host checkpoint")) completed++;
+                    continue;
+                }
+                var expected = game.proc == games[0].proc ? "published local checkpoint at 32" : "restored host checkpoint at 32";
+                if (log.Contains("synchronized 300 inputs, 4 players") && log.Contains(expected)) completed++;
             }
-            if (completed != 4) throw new Exception("Not all games reached 300 input frames");
+            if (completed != count) throw new Exception(pair ? "Pair ownership test failed" : "Not all games reached 300 input frames");
         }
         finally
         {
@@ -151,6 +171,15 @@ try
                     for (int j = 0; j < n; j++) if (BitConverter.ToInt64(output, 8 * j) != 1000 * j + tick - 3) throw new Exception("Wrong seat or frame");
             }
             if (n == 4 && relay == 0 && (peers[0].Direct != 0 || peers.Skip(1).Any(p => p.Direct > 2))) throw new Exception("Missing failover");
+            var session = peers[0].SessionId;
+            void VerifyParty(int revision, uint area)
+            {
+                if (Environment.GetEnvironmentVariable("RTA_PARTY_V1") == "0") return;
+                if (session == Guid.Empty || peers.Where((p,i) => p.SessionId != session ||
+                    p.Revision != revision || p.CommittedArea != area || p.PartySlot != i).Any())
+                    throw new Exception("Party state or ownership diverged");
+            }
+            VerifyParty(0, 0);
             Console.WriteLine($"{n} seats, {paths / 2} direct pairs, {relay} relay-only clients: 300 matching frames");
             for (uint area = 1; area <= 2; area++)
             {
@@ -172,6 +201,7 @@ try
                 await Task.Delay(250);
                 if (waiting.Any(t => t.IsCompleted)) throw new Exception("Resumed without last guest");
                 await Task.WhenAll(waiting.Append(Task.Run(() => peers[^1].FinishArea(area))));
+                VerifyParty((int)area, area);
                 for (int frame = 0; frame < 10; frame++)
                 {
                     var output = peers.Select(_ => new byte[32]).ToArray();

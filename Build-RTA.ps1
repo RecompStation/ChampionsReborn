@@ -2,8 +2,11 @@ param([string]$Iso)
 $ErrorActionPreference = 'Stop'
 if (!$Iso) { $Iso = Get-Content -LiteralPath "$PSScriptRoot\disc.path" -Encoding UTF8 -Raw }
 $Iso = (Resolve-Path -LiteralPath $Iso.Trim()).Path
-if ((Get-FileHash -LiteralPath $Iso -Algorithm SHA256).Hash -ne '9303D09AD9DFC9943E74ED67EAEFDE54AEC9E9366F63F39B0F7EF7C0E509EA86') {
-    throw 'Unsupported ISO. Use the US v2.00 release of Champions Return to Arms.'
+# Reject unsupported sizes before installing tools. port.sh verifies the
+# complete SHA-256 and boot executable before translation on both platforms.
+$profiles = Get-Content -LiteralPath "$PSScriptRoot\engine\profiles.json" -Raw | ConvertFrom-Json
+if ((Get-Item -LiteralPath $Iso).Length -notin $profiles.size) {
+    throw "Unknown ISO size. Known editions: $($profiles.label -join ', ')"
 }
 Set-Location "$PSScriptRoot\engine"
 if (!(Test-Path tools\portable\env.ps1)) { & .\scripts\portable.ps1 }

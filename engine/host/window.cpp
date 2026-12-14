@@ -881,8 +881,12 @@ void poll_port(int port) {
     std::uint16_t pressed = 0;
     std::uint8_t l2 = 0xFF, r2 = 0xFF;
     std::uint8_t lx = 0x80, ly = 0x80, rx = 0x80, ry = 0x80;
-    if (keyboard) read_keyboard(pressed, lx, ly, rx, ry);
-    if (pad) {
+    // Continue network polling in the background, with neutral local input.
+    static const bool launched = !ps2::os::env("RTA_INSTANCE").empty();
+    const bool active = !launched || !g_window || !g_script.empty() ||
+                        (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS);
+    if (active && keyboard) read_keyboard(pressed, lx, ly, rx, ry);
+    if (active && pad) {
         for (const PadBinding &b : kPadButtons)
             if (b.button != SDL_CONTROLLER_BUTTON_BACK && SDL_GameControllerGetButton(pad, b.button)) pressed |= b.mask;
         // Select, then Start opens the quick menu, and the game must get neither. So the game gets this Select late: once it has been

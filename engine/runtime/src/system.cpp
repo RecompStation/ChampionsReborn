@@ -235,7 +235,21 @@ void latch_pads() {
     room::expireName(g_frames);
     room::align(g_frames);
     static bool online=false;
+    static unsigned remoteSeats=0, ownedSlot=0;
+    static bool ownershipReported=false;
+    static const bool partyV1=[] {
+        const char* flag=std::getenv("RTA_PARTY_V1");
+        return !flag || std::strcmp(flag,"0")!=0;
+    }();
     if(room::phase()==room::playing){
+        // fail() clears room::seat(). Capture the committed join-order mapping
+        // before calling the bridge so a guest never inherits slot zero.
+        if(partyV1 && room::seat()>=1 && room::seat()<=room::size() && room::size()<=4){
+            ownershipReported=false;
+            ownedSlot=room::seat()-1;
+            remoteSeats=room::size();
+            online=true;
+        }
         unsigned char data[4][8]{};
         std::memcpy(data[0], &pads[0].buttons,2);
         std::memcpy(data[0]+2,pads[0].axes,4);
@@ -254,10 +268,28 @@ void latch_pads() {
             }
             for(unsigned i=room::size();i<4;++i)pads[i]=PadSample{};
             apply=15;
+            remoteSeats=room::size();
             online=true;
         }
     }
-    if(online && room::phase()!=room::playing){online=false;apply=15;}
+    // A failed room still has a multiplayer party in the running game.
+    // Leave neutral virtual pads plugged in until the title menu closes it.
+    if(online && room::phase()==room::failed){
+        if(partyV1){
+            const auto local=pads[0];
+            for(auto& pad:pads) pad=PadSample{};
+            pads[ownedSlot]=local;
+            if(!ownershipReported){
+                std::fprintf(stderr,"[room] disconnected local pad retained on slot %u\n",ownedSlot);
+                ownershipReported=true;
+            }
+            for(unsigned i=0;i<remoteSeats;++i)pads[i].connected=true;
+        }else for(unsigned i=1;i<remoteSeats;++i){
+            pads[i]=PadSample{};
+            pads[i].connected=true;
+        }
+        apply=15;
+    }else if(online && room::phase()!=room::playing){online=false;apply=15;}
 #endif
     quick::pads_hook(pads, apply);
     for (int p = 0; p < 4; ++p) {
@@ -485,6 +517,9 @@ void vblank() {
     kernel::on_vblank_start();
     if (g_options.max_frames && g_frames >= g_options.max_frames) halt("frame limit reached");
     if (g_options.save_state_frame && g_frames == g_options.save_state_frame) g_state_request = g_file_state_request = true;
+#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    if(room::needsCheckpoint())g_state_request=true;
+#endif
     if (quick::vblank_tick()) g_state_request = true;  // F5, F8 or F9 was pressed: served at the same safe point
     schedule(hw::kEventVblank, now() + frame_cycles(g_frames), vblank);
 }
@@ -1279,6 +1314,10 @@ int run() {
                 save_state(g_options.save_state_path);
             }
             quick::service();
+#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+            if(room::needsCheckpoint())room::checkpoint();
+            if(g_halted)break;
+#endif
         }
         c.pc &= ~kUnwind;
         run_due_events();

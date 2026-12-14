@@ -12,11 +12,11 @@
 #include <cstdlib>
 
 namespace ps2 {
-// US v2.00. Work on a transient serialized level, never on live actor pointers.
+// Work on a transient serialized level, never on live actor pointers.
 
 struct RtaParty {
-    static constexpr unsigned pause = 0x44f3b8, count = 0x4d8ae0, owner = 0x7d8a10;
-    static constexpr unsigned image = 0x895580, first = 0x320, stride = 0x4c3e, size = 0x4bc78;
+    static constexpr unsigned pause = rta_layout::pause, count = rta_layout::count, owner = rta_layout::owner;
+    static constexpr unsigned image = rta_layout::image, first = 0x320, stride = 0x4c3e, size = 0x4bc78;
     struct Choice {
         std::string label, record;
     };
@@ -48,7 +48,7 @@ struct RtaParty {
             if (line.find("\"folder\"") != std::string::npos || line.find("\"file\"") != std::string::npos)
                 ++index;
             unsigned slot;
-            if (!index || std::sscanf(line.c_str(), " \"/BASLUS-20973/BASLUS-20973_slot%u", &slot) != 1 ||
+            if (!index || std::sscanf(line.c_str(), rta_layout::slotPattern, &slot) != 1 ||
                 slot >= 5)
                 continue;
             char file[16];
@@ -76,9 +76,9 @@ struct RtaParty {
         }
     }
     bool allowed() {
-        return !ld8(0x402791) && members >= 1 && members <= 4 && player < members &&
+        return !ld8(rta_layout::online) && members >= 1 && members <= 4 && player < members &&
                (player || members < 4) && ld32(count) == members && ld32(owner) == player &&
-               ld32(0x88d3a0) == 0xffffffff && !ld32(0x88d3c8) && !ld32(0x88d3c0);
+               ld32(rta_layout::browser) == 0xffffffff && !ld32(rta_layout::busy) && !ld32(rta_layout::saving);
     }
     unsigned rows() { return unsigned(std::min<size_t>(6, choices.size() - start)); }
     void begin(unsigned input) {
@@ -142,7 +142,7 @@ struct RtaParty {
     }
     unsigned finish(unsigned i) {
         restore();
-        unsigned press = ld32(pad + 12), yes = ld32(0x41bfbc), back = ld32(0x41bfb8);
+        unsigned press = ld32(pad + 12), yes = ld32(rta_layout::yes), back = ld32(rta_layout::back);
         if (!picker && (i != 6 || !(press & yes)))
             return i;
         if (picker && i > rows() + (choices.size() > 6))
@@ -175,18 +175,18 @@ struct RtaParty {
     void prepareLoad() {
         if (!pending)
             return;
-        if (ld32(0x88d3a0) != 4) {
+        if (ld32(rta_layout::browser) != 4) {
             pending = false;
             return;
         }
         // Skip the slot browser and disk read, keeping the normal reload fade.
-        st32(0x88d3e4, 1);
-        st32(0x88d3d8, 1);
-        st32(0x8e11fc, 16);
+        st32(rta_layout::loaded, 1);
+        st32(rta_layout::reload, 1);
+        st32(rta_layout::loadState, 16);
     }
     bool change() {
         pending = serializing = false;
-        if (ld8(0x402791) || !members || members > 4 || ld32(image + first - 4) != members ||
+        if (ld8(rta_layout::online) || !members || members > 4 || ld32(image + first - 4) != members ||
             ld16(image + 0x68) != stride - 14 || ld16(image + 0x6a) != members || members != ld32(count) ||
             player >= members || (!player && (members >= 4 || record.size() != stride - 14)))
             return false;

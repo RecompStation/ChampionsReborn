@@ -22,6 +22,13 @@ static auto GetTickCount64(){
 }
 #endif
 #include "ps2/rta_room.hpp"
+#include "ps2/system.hpp"
+#include "ps2/os.hpp"
+#include <chrono>
+#include <thread>
+#include <fstream>
+#include <filesystem>
+#include <vector>
 #include "ps2/memory.hpp"
 #include <cstdio>
 #include <cstring>
@@ -52,6 +59,57 @@ constexpr int INVALID_HANDLE_VALUE=-1;
 bool managed=false, loadingArea=false;
 unsigned areaKey=0;
 unsigned seats=2, occupied=0, localSeat=0, invitation=0;
+// Same-machine peers can start hundreds of emulated frames apart. Match only
+// siblings using the same edition's user save directory and per-room link.
+// A remote participant supplies neither a path nor serialized machine bytes.
+namespace fs = std::filesystem;
+struct LocalPeer {
+    fs::path base;
+    bool active=false;
+    fs::path file(const char* suffix) const { auto p=base; p+=suffix; return p; }
+    void clear(){
+        std::error_code ec;
+        if(!base.empty()) for(auto ext:{".join",".host",".state",".skip",".hash"})
+            fs::remove(file(ext),ec);
+        *this={};
+    }
+};
+LocalPeer siblings[4];
+struct Cleanup {
+    ~Cleanup(){ for(auto& p:siblings)p.clear(); }
+} cleanup;
+unsigned localTick=0;
+std::uint64_t checkpointHash=0;
+bool checkpointDue=false;
+void setupLocal(const unsigned char* tags){
+    localTick=0;
+    const auto root=os::env("RTA_SAVES");
+    if(root.empty() || os::env("RTA_INSTANCE").empty())return;
+    for(unsigned i=1;i<seats;i++){
+        if(localSeat && localSeat!=i)continue;
+        unsigned long long tag=0;
+        std::memcpy(&tag,tags+7*(i-1),7);
+        if(!tag)continue;
+        auto& p=siblings[i];
+        p.base=os::path(root)/(".room-"+std::to_string(tag));
+        if(localSeat)std::ofstream(p.file(".join"))<<"1";
+    }
+}
+void localSample(){
+    ++localTick;
+    std::error_code ec;
+    for(auto& p:siblings){
+        if(p.base.empty())continue;
+        if(localTick==12 && !localSeat && fs::exists(p.file(".join"),ec)){
+            std::ofstream ack(p.file(".host"));
+            p.active=bool(ack);
+        }
+        if(localTick==22 && localSeat)p.active=fs::exists(p.file(".host"),ec);
+        if(!p.active)continue;
+        if(localTick==32 || (localTick>=120 && (localTick%120==0 || localTick%120==12)))
+            checkpointDue=true;
+    }
+}
 bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=nullptr) {
     if(bridge==INVALID_HANDLE_VALUE){
         const char *name=std::getenv("RTA_ROOM_PIPE");
@@ -125,6 +183,7 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
     if(seats<2||seats>4||localSeat>=seats||occupied>seats)return false;
     if(reply[0]==3){
         state=aligning;sequence=0;
+        setupLocal(reply+9);
         std::fprintf(stderr,"[room] P%u of %u, %u direct connections at start\n",localSeat+1,seats,reply[8]);
     }else state=hosting && occupied>=2?approve:waiting;
     return true;
@@ -186,6 +245,58 @@ void start() {
     std::fprintf(stderr, "[room] connected as P%d\n", hosting ? 1 : 2);
 }
 } // namespace
+bool needsCheckpoint(){return checkpointDue;}
+void checkpoint(){
+    checkpointDue=false;
+    if(!managed || state!=playing || loadingArea)return;
+    if(localTick%120==0){
+        // Include the game globals and heap, independent of GPU scale.
+        checkpointHash=14695981039346656037ull;
+        for(unsigned addr=0x400000;addr<0x1000000;addr+=8)
+            checkpointHash=(checkpointHash^ld64(addr))*1099511628211ull;
+        if(localSeat)std::ofstream(siblings[localSeat].file(".hash"))<<localTick<<" "<<checkpointHash;
+        return;
+    }
+    for(auto& p:siblings){
+        if(!p.active)continue;
+        const auto path=p.file(".state"), skip=p.file(".skip");
+        std::error_code ec;
+        if(!localSeat){
+            unsigned sample=0;
+            std::uint64_t remote=0;
+            if(localTick!=32 && (std::ifstream(p.file(".hash"))>>sample>>remote) &&
+               sample==localTick-12 && remote==checkpointHash){
+                std::ofstream(skip)<<"1";
+                continue;
+            }
+            if(!save_state(os::utf8(path))){
+                std::ofstream(skip)<<"1";
+                std::fprintf(stderr,"[room] checkpoint unavailable at %u\n",localTick);
+            }else std::fprintf(stderr,"[room] published local checkpoint at %u\n",localTick);
+        }else{
+            const auto until=GetTickCount64()+5000;
+            while(!fs::exists(path,ec) && !fs::exists(skip,ec) && GetTickCount64()<until)
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            if(fs::remove(skip,ec))continue;
+            if(!fs::exists(path,ec)){
+                std::fprintf(stderr,"[room] local checkpoint timed out\n");
+                fail();return;
+            }
+            // Only consume complete, atomically published local snapshots.
+            std::ifstream file(path,std::ios::binary|std::ios::ate);
+            const auto length=file.tellg();
+            if(length<=0 || length>128*1024*1024){fail();return;}
+            std::vector<std::uint8_t> bytes(static_cast<std::size_t>(length));
+            file.seekg(0);
+            if(!file.read(reinterpret_cast<char*>(bytes.data()),length)){fail();return;}
+            file.close();
+            const bool ok=load_state(bytes.data(),bytes.size());
+            fs::remove(path,ec);
+            if(!ok){fail();halt("Local checkpoint failed to load");return;}
+            std::fprintf(stderr,"[room] restored host checkpoint at %u\n",localTick);
+        }
+    }
+}
 Phase phase() { return state; }
 unsigned size(){return seats;}
 unsigned seat(){return localSeat+1;}
@@ -200,6 +311,8 @@ std::string address() { return endpoint; }
 void close() {
     if(managed && bridge!=INVALID_HANDLE_VALUE)callLauncher(5);
     loadingArea=false;
+    checkpointDue=false;
+    for(auto& peerData:siblings)peerData.clear();
     managed=false;seats=2;occupied=invitation=localSeat=0;
     enteringCode=false;codeKeys.clear();
     enteringAddress = false;
@@ -363,12 +476,12 @@ bool exchange(unsigned char *local, unsigned char *remote) {
     return true;
 }
 void beginArea() {
-    if(!managed || state!=playing || loadingArea || !ld8(0x41b6d0))return;
-    // Only compare the locally selected US v2.00 destination. Network data
+    if(!managed || state!=playing || loadingArea || !destinationAddress || !ld8(destinationAddress))return;
+    // Only compare the locally selected destination. Network data
     // must never be used as a path or written into the game's level buffer.
     areaKey=2166136261u;
     for(unsigned i=0;i<64;++i){
-        unsigned b=ld8(0x41b6d0+i);
+        unsigned b=ld8(destinationAddress+i);
         if(!b)break;
         areaKey=(areaKey^b)*16777619u;
     }
@@ -381,6 +494,7 @@ void finishArea() {
     loadingArea=false;
     std::fprintf(stderr,"[room] input %u ready for area %08x\n",sequence,areaKey);
     if(!callLauncher(7,0,areaKey)){areaFailed=true;fail();return;}
+    localTick=0;
     std::fprintf(stderr,"[room] input %u resumed area %08x\n",sequence,areaKey);
 }
 bool sync(unsigned char (&pads)[4][8]) {
@@ -406,6 +520,7 @@ bool sync(unsigned char (&pads)[4][8]) {
         for(unsigned i=0;i<seats;++i)
             for(auto b:pads[i])digest=(digest^b)*16777619u;
         ++sequence;
+        localSample();
         if(drewPause)lastPause=sequence;
         drewPause=false;
         bool menu=lastPause && sequence-lastPause<5;
@@ -413,10 +528,10 @@ bool sync(unsigned char (&pads)[4][8]) {
             paused=menu;
             std::fprintf(stderr,"[room] input %u pause %s pads=%08x\n",sequence,menu?"visible":"inactive",digest);
         }
-        // US v2.00 pending destination, consumed by the game at 0x322cd8.
+        // Profile-specific pending destination.
         char target[32]{};
         for(unsigned i=0;i<sizeof(target)-1;++i){
-            auto c=ld8(0x41b6d0+i);
+            auto c=ld8(destinationAddress+i);
             if(c<33 || c>126)break;
             target[i]=char(c);
         }

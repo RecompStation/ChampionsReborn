@@ -1,14 +1,34 @@
 Champions - Return to Arms | Windows x64 | Experimental build
 =============================================================
 
+Testing multiplayer on one PC
+After building once, open Champions.exe up to four times and click Play
+in each launcher. Use windowed mode and a low internal resolution to start.
+Host an Internet Game in one window and join its room code in the others.
+Wait for everyone to join before starting. Switch windows to control each
+player. Instance numbers identify local folders, independent of room seats.
+Use the first window as host and save there. Each additional window loads
+the same edition's progress at startup. In-game saves made in extra windows
+are temporary even when the game reports success. Restart them to see newer
+saves. Snapshots, settings and bindings stay in Instances/2 through Instances/4.
+Older per-instance progress stays on disk and is not automatically merged.
+Close games before rebuilding from the first launcher.
+
 Getting started
 1. Extract the entire Champions-Setup.zip to a short, writable folder.
-   Keep that folder in place after building. Use a separate copy per player.
+   Keep that folder in place after building.
 2. Run Champions.exe. It requires the .NET 10 Desktop Runtime for Windows x64.
    https://dotnet.microsoft.com/en-us/download/dotnet/10.0
-3. Choose ISO and select your own unmodified US v2.00 image (SLUS-209.73).
-   The launcher accepts only this verified SHA-256
+3. Choose ISO and select your own unmodified image. Accepted SHA-256 hashes
+   USA v2.00 (SLUS-209.73)
    9303D09AD9DFC9943E74ED67EAEFDE54AEC9E9366F63F39B0F7EF7C0E509EA86
+   Europe v1.01 (SLES-530.39)
+   1DC12152039BA72B32CF43C2D8CDABE726F727F022061B8F389045FFA41689C8
+   Both editions use the enhanced menus. Europe is experimental. Custom
+   labels are in English. Use matching editions for online testing.
+   Click Rebuild if you previously built the original European menus.
+   Choose ISO again to switch. European saves and snapshots use the
+   Profiles/eu-1.01 subfolder inside the usual save directory.
 4. Click Build game. Allow several minutes. Internet access is needed for
    build tools and libraries. The game is compiled locally. Your disc stays
    on your computer. Keep it in place or use Choose ISO again if moved.
@@ -26,7 +46,8 @@ four in-game layouts and leaves launcher bindings alone. Display resets
 brightness immediately. Select Apply Display to save the window defaults
 (960 x 720, 4:3, windowed, 1x internal resolution).
 In Display, select Apply Display to update the window and launcher.
-Internal resolution takes effect on the next game launch. Brightness
+Internal resolution changes live. A brief pause while the renderer rebuilds
+its shaders is normal. If marked next launch, restart the game. Brightness
 uses the original game slider and is saved with the game's options.
 Display offers 4:3 (default), 16:9, 16:10, 21:9 and 32:9 presets.
 Window resolution stays fixed when changing aspect ratio. The picture
@@ -87,9 +108,13 @@ the file with your operator's copy and restart the launcher.
 
 Direct UDP is attempted per pair. The service relays inputs when needed.
 Use trusted peers. Players can see one another's network addresses.
-Use fresh characters and separate test saves. Avoid loading saves,
-imports or snapshots. Only inputs are exchanged. If games diverge
-or a player leaves, restart. Online drop-in and reconnect are unavailable.
+Use fresh characters for testing. Avoid loading saves, imports or snapshots
+during a session. On one PC, use matching builds and the same disc edition.
+The host publishes temporary local state checkpoints at startup, after area
+changes and when periodic RAM checks differ. Allow space for one temporary
+state per guest. No state files are sent over the network. Separate PCs
+still use input sync and area barriers. If a player leaves or the room
+disconnects, return to the title screen and reconnect.
 
 Direct LAN remains available for two PCs without a room service. Choose
 Host LAN Game or Join LAN Game. Guests paste a private IP with Ctrl+V.

@@ -3,6 +3,7 @@ Build-RTA.ps1
 README.txt
 Launcher/Champions.csproj
 Launcher/Program.cs
+Launcher/DiscProfiles.cs
 Launcher/Updates.cs
 VERSION
 Launcher/OnlineRoom.cs
@@ -349,6 +350,8 @@ engine/tools/ps2_disc_toolkit/containers.py
 engine/tools/ps2_disc_toolkit/iso9660.py
 engine/tools/ps2_disc_toolkit/profiles.py
 engine/web/shell.html
+engine/profiles.json
+engine/scripts/rta_profile.py
 engine/scripts/rta_prompt.py
 engine/runtime/include/ps2/rta_aspect.hpp
 engine/runtime/include/ps2/rta_options.hpp

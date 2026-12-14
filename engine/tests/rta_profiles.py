@@ -1,0 +1,119 @@
+"""Run with python engine/tests/rta_profiles.py. No disc required."""
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT/"Linux"))
+import launcher
+import rta_profile as rp
+
+
+class Profiles(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.iso = self.root/"any.iso"
+        self.profiles = {p["game"]:p for p in rp.catalog()}
+        for game, data in [("rta", b"US"), ("rta-eu-101", b"EU")]:
+            self.iso.write_bytes(data)
+            self.profiles[game].update(size=2, sha256=rp.digest(self.iso))
+        mock = patch.object(rp, "catalog", return_value=list(self.profiles.values()))
+        mock.start()
+        self.addCleanup(mock.stop)
+
+    def test_content_not_filename(self):
+        self.assertEqual(rp.identify(self.iso)["game"], "rta-eu-101")
+        self.iso.write_bytes(b"US")
+        self.assertEqual(rp.identify(self.iso)["game"], "rta")
+        for data in (b"XX", b""):
+            self.iso.write_bytes(data)
+            with self.assertRaises(ValueError):
+                rp.identify(self.iso)
+
+    def test_patch_dispatch(self):
+        for game in ("rta", "rta-eu-101"):
+            p = self.profiles[game]
+            elf = self.root/p["boot"]
+            elf.write_bytes(b"test")
+            p["elfSha256"] = rp.digest(elf)
+            cnf = self.root/"SYSTEM.CNF"
+            cnf.write_text(f"BOOT2 = cdrom0:\\{elf.name};1\nVER = {p['revision']}\nVMODE = {p['video']}\n")
+            args = ["patch", game, str(elf), str(self.root)]
+            with patch("runpy.run_path") as hooks:
+                rp.main(args)
+                hooks.assert_called_once()
+                self.assertEqual(hooks.call_args.kwargs["init_globals"]["profile"], p)
+                self.assertEqual(p["patchSet"], "enhanced")
+                hooks.reset_mock()
+                elf.write_bytes(b"corrupt")
+                with self.assertRaises(ValueError):
+                    rp.main(args)
+                elf.write_bytes(b"test")
+                cnf.write_text(cnf.read_text().replace(p["revision"], "0.00"))
+                with self.assertRaises(ValueError):
+                    rp.main(args)
+                hooks.assert_not_called()
+
+    def test_profile_layouts(self):
+        us, eu = self.profiles["rta"], self.profiles["rta-eu-101"]
+        for table in ("hooks", "addresses"):
+            self.assertEqual(us[table].keys(), eu[table].keys())
+            self.assertNotEqual(us[table], eu[table])
+        for p, save, inverse in [(us, "BASLUS-20973", "3F7FFFFF"),
+                                 (eu, "BESLES-53039", "3F4CCCCC")]:
+            self.assertEqual(p["saveId"], save)
+            self.assertEqual(p["inverse"], inverse)
+            self.assertTrue(all(int(pc,16)%4==0 for pc in p["hooks"].values()))
+
+    def test_linux_switch(self):
+        old = os.umask(0o077)
+        self.addCleanup(os.umask, old)
+        saves = self.root/"Saves"
+        (self.root/"rooms.url.txt").write_text("wss://example.invalid/rooms")
+        from contextlib import nullcontext
+        with patch.object(launcher, "reserve_instance", return_value=(1, nullcontext())) as reserve, \
+             patch.multiple(launcher, ROOT=self.root, DATA=self.root, ENGINE=self.root,
+                            SAVES=saves, DISC=self.root/"disc.path"), \
+             patch("updates.manage", return_value=False), \
+             patch("shutil.which", return_value="dotnet"), \
+             patch("subprocess.run") as build, \
+             patch("subprocess.Popen") as launch:
+            launch.return_value.__enter__.return_value.wait.return_value = 0
+            for number,game in [(1,"rta"), (2,"rta-eu-101"), (3,"rta"), (1,"rta")]:
+                reserve.return_value = (number, nullcontext())
+                iso = self.root/(game+".iso")
+                iso.write_bytes(b"US" if game=="rta" else b"EU")
+                binary = self.root/"build"/("native-"+game)/"ps2run"
+                binary.parent.mkdir(parents=True, exist_ok=True)
+                binary.touch(mode=0o755)
+                folder = saves if number==1 else self.root/"Instances"/str(number)/"Saves"
+                if game!="rta":
+                    folder = folder/"Profiles"/"eu-1.01"
+                argv = ["launcher", str(iso)] + (["--offline"] if game=="rta" else [])
+                with patch.object(sys,"argv",argv):
+                    self.assertEqual(launcher.main(), 0)
+                self.assertEqual((self.root/"disc.path").read_text(), str(self.root/"rta.iso"))
+                self.assertEqual(launch.call_args.kwargs["env"]["RTA_INSTANCE"],str(number))
+                cmd = launch.call_args.args[0]
+                if game == "rta":
+                    self.assertEqual(cmd[0], str(binary))
+                else:
+                    build.assert_called_once()
+                    self.assertEqual(cmd[:3], ["dotnet",str(self.root/"Linux/bin/Release/net10.0/Bridge.dll"),str(binary)])
+                self.assertEqual(cmd[cmd.index("--game-dir")+1], "games/"+game)
+                self.assertEqual(cmd[cmd.index("--quick-dir")+1], str(folder))
+                shared = saves if game=="rta" else saves/"Profiles"/"eu-1.01"
+                env = launch.call_args.kwargs["env"]
+                self.assertEqual(env["RTA_SAVES"], str(shared/"Progress"))
+                self.assertEqual(env["RTA_READONLY"], str(int(number!=1)))
+                session = shared/"Progress" if number==1 else folder
+                self.assertEqual(cmd[cmd.index("--memcard")+1], str(session/"session"))
+
+
+if __name__ == "__main__":
+    unittest.main()

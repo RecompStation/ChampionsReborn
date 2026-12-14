@@ -77,6 +77,15 @@ py+=(-X utf8)  # print paths with non-ASCII letters (the scripts run with -I, wh
 
 windows=0
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) windows=1 ;; esac
+# The launchers request rta; the verified disc chooses its isolated build.
+rta_profile=
+if [[ "$name" = rta || "$name" = rta-* ]] && [ "${RTA_DIRECT:-}" = 1 ]; then
+  rta_profile=$("${py[@]}" -I "$here/rta_profile.py" identify "$source_path")
+  if [[ "$name" != rta && "$name" != "$rta_profile" ]]; then
+    echo "Disc does not match requested profile $name" >&2; exit 1
+  fi
+  name="$rta_profile"
+fi
 game="$ROOT/games/$name"
 generated="$ROOT/generated/$name"
 native="$ROOT/build/native-$name"
@@ -95,7 +104,7 @@ mkdir -p "$game/disc" "$game/vu1" "$game/vu0" "$game/shots" "$generated"
 
 echo "== [1/6] disc"
 iso="$game/disc.iso"
-if [ "$name" = rta ] && [ "${RTA_DIRECT:-}" = 1 ]; then
+if [[ "$name" = rta || "$name" = rta-* ]] && [ "${RTA_DIRECT:-}" = 1 ]; then
   iso="$source_path"
 elif [ -e "$iso" ]; then
   echo "already in place"
@@ -147,6 +156,10 @@ else
       if [ "$windows" = 0 ]; then ln -s "$image" "$iso"; else ln "$image" "$iso" 2> /dev/null || iso=$image; fi ;;
   esac
 fi
+if [[ "$name" = rta || "$name" = rta-* ]] && [ -z "$rta_profile" ]; then
+  rta_profile=$("${py[@]}" -I "$here/rta_profile.py" identify "$iso")
+  [ "$rta_profile" = "$name" ] || { echo "Use profile $rta_profile for this disc" >&2; exit 1; }
+fi
 "${py[@]}" -I "$here/disc.py" extract "$iso" "$game/disc" SYSTEM.CNF > /dev/null
 boot=$(tr '\r' '\n' < "$game/disc/SYSTEM.CNF" | awk -f "$here/boot2.awk")  # the same reading as pnach.py (tabs, any case, BOM)
 program=${boot#*:}      # without "cdrom0:"
@@ -187,6 +200,9 @@ if [ ${#pnach[@]} -gt 0 ]; then
   elf="$game/patched/$(basename "$elf")"
   patches=(--patches "$game/patches.txt")
 fi
+if [ -n "$rta_profile" ]; then
+  "${py[@]}" -I "$here/rta_profile.py" verify "$rta_profile" "$elf"
+fi
 echo "${elf#$ROOT/}"
 toggles=()
 [ ! -f "$game/toggles.txt" ] || toggles=(--toggles "$game/toggles.txt")  # instructions a patch switches at run time (pnach.py)
@@ -211,8 +227,8 @@ translate() {
   local programs=()
   [ ! -d "$game/programs" ] || programs=(--programs "$game/programs")
   "$tools/eerecomp" "$elf" --entries "$game/entries.txt" "${modules[@]}" "${overlays[@]}" "${programs[@]}" "${toggles[@]}" --out "$generated" | tail -1
-  if [ "$name" = rta ] && [ "$program" = SLUS_209.73 ]; then
-    "${py[@]}" -I "$here/rta_prompt.py" "$generated"
+  if [ -n "$rta_profile" ]; then
+    "${py[@]}" -I "$here/rta_profile.py" patch "$rta_profile" "$elf" "$generated"
   fi
 }
 

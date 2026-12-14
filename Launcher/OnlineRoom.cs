@@ -196,6 +196,11 @@ sealed class OnlineRoom : IDisposable
         if (index == -2 && from != null) { if (!link.RelayRequired) link.Direct = true; return; }
         lock (gate)
         {
+            if (index is PartyOffer or PartyAck or PartyCommit && from == null)
+            {
+                ReceiveParty(index, sender, payload);
+                return;
+            }
             if (index == EndInput && from == null)
             {
                 int next = BitConverter.ToInt32(payload[4..]);
@@ -219,6 +224,90 @@ sealed class OnlineRoom : IDisposable
             Monitor.PulseAll(gate);
         }
     }
+    // Host-owned party state. Each reliable snapshot describes a
+    // complete roster, independent of input history and local save contents.
+    const int PartyOffer = -9, PartyAck = -10, PartyCommit = -11;
+    readonly bool authority = Environment.GetEnvironmentVariable("RTA_PARTY_V1") != "0";
+    sealed record Party(Guid Session, int Revision, uint Area, int[] Slots);
+    Party? party;
+    readonly Dictionary<(int kind, int sender), byte[]> pendingParty = new();
+    internal int PartySlot => party?.Slots[seat] ?? -1;
+    internal Guid SessionId => party?.Session ?? Guid.Empty;
+    internal uint CommittedArea => party?.Area ?? 0;
+    internal int Revision => party?.Revision ?? -1;
+
+    void ReceiveParty(int kind, int sender, ReadOnlySpan<byte> packet)
+    {
+        if (!authority || (kind == PartyAck ? seat != 0 || sender == 0 : seat == 0 || sender != 0)) return;
+        if (BitConverter.ToInt32(packet[4..]) != generation || generation <= Revision) return;
+        if (pendingParty.TryAdd((kind, sender), packet[4..].ToArray()))
+            Monitor.PulseAll(gate);
+    }
+
+    byte[] WaitParty(int kind, int sender, long deadline)
+    {
+        lock (gate)
+        {
+            while (true)
+            {
+                if (Failed || Environment.TickCount64 >= deadline)
+                    throw new IOException("Party handshake failed. Use matching multiplayer builds on every peer.");
+                if (pendingParty.Remove((kind, sender), out var body)) return body;
+                Monitor.Wait(gate, 50);
+            }
+        }
+    }
+
+    async Task CommitParty(uint area)
+    {
+        long deadline = Environment.TickCount64 + 8000;
+        var packet = new byte[Payload];
+        async Task Emit(int kind, int peer)
+        {
+            BitConverter.TryWriteBytes(packet, kind);
+            await Send(Encode(peer, packet));
+        }
+        if (seat == 0)
+        {
+            BitConverter.TryWriteBytes(packet.AsSpan(4), generation);
+            BitConverter.TryWriteBytes(packet.AsSpan(8), area);
+            (party?.Session ?? Guid.NewGuid()).TryWriteBytes(packet.AsSpan(12));
+            packet[28] = (byte)players;
+            packet[29] = 1; // schema
+            // Keep the host in slot zero. The initial assignment follows join order.
+            for (int i = 0; i < players; i++) packet[30+i] = (byte)(party?.Slots[i] ?? i);
+            for (int i = 1; i < players; i++) await Emit(PartyOffer, i);
+            for (int i = 1; i < players; i++)
+                if (!WaitParty(PartyAck, i, deadline).AsSpan().SequenceEqual(packet.AsSpan(4)))
+                    throw new IOException("Party acknowledgement mismatch");
+        }
+        else WaitParty(PartyOffer, 0, deadline).CopyTo(packet, 4);
+
+        var id = new Guid(packet.AsSpan(12, 16));
+        int[] slots = packet.Skip(30).Take(players).Select(x => (int)x).ToArray();
+        if (packet[29] != 1 || packet[28] != players || id == Guid.Empty ||
+            BitConverter.ToUInt32(packet, 8) != area || generation != Revision + 1 ||
+            slots[0] != 0 || !slots.SequenceEqual(Enumerable.Range(0, players)) ||
+            (party != null && (party.Session != id || !slots.SequenceEqual(party.Slots))))
+            throw new IOException("Invalid party or ownership change");
+        if (seat == 0)
+        {
+            for (int i = 1; i < players; i++) await Emit(PartyCommit, i);
+        }
+        else
+        {
+            await Emit(PartyAck, 0);
+            if (!WaitParty(PartyCommit, 0, deadline).AsSpan().SequenceEqual(packet.AsSpan(4)))
+                throw new IOException("Party commit mismatch");
+        }
+        lock (gate)
+        {
+            party = new Party(id, generation, area, slots);
+            pendingParty.Clear();
+        }
+        Console.Error.WriteLine($"[party] revision {generation} area {area:X8} seat {seat} slot {PartySlot}");
+    }
+
     // Reliable, encrypted room messages share the relay envelope with controller
     // packets. Only seat zero can issue a destination, load grant or release.
     // A loader stops polling. Flush its final history over the reliable path
@@ -322,11 +411,15 @@ sealed class OnlineRoom : IDisposable
             await SendTravel(Ready, area, inputBase);
             AwaitTravel(Resume, area, inputBase);
         }
+        if (authority) await CommitParty(area);
     }
 
     public async Task Sample(byte[] input, byte[] result)
     {
         if (!live || Failed) throw new IOException();
+        if (authority && party == null) await Task.Run(() => CommitParty(0));
+        if (authority && Revision != generation) throw new IOException("Party not committed");
+        int Slot(int sender) => party?.Slots[sender] ?? sender;
         Array.Copy(history, 4, history, 12, Payload - 12);
         BitConverter.TryWriteBytes(history, tick);
         input.CopyTo(history, 4); latest = history.ToArray();
@@ -362,12 +455,12 @@ sealed class OnlineRoom : IDisposable
                         {
                             if (required - stoppedAt[i] >= CatchUp)
                                 throw new IOException("Local game did not reach the area loader");
-                            Neutral.CopyTo(result, i * 8);
+                            Neutral.CopyTo(result, Slot(i) * 8);
                             break;
                         }
                         if (frames[i][required % 32] is byte[] sample)
                         {
-                            sample.CopyTo(result, i * 8);
+                            sample.CopyTo(result, Slot(i) * 8);
 
                             break;
                         }
@@ -391,6 +484,13 @@ sealed class OnlineRoom : IDisposable
     }
     public void Status(byte[] reply)
     {
+        // Only local processes get this per-link rendezvous tag. Never send
+        // state files or paths over the network or accept them from peers.
+        if(live) for(int i=1;i<players;i++){
+            if(seat!=0 && seat!=i)continue;
+            if(links[seat==0?i:0] is Link link)
+                HMACSHA256.HashData(link.Key,"champions-local-v1"u8).AsSpan(0,7).CopyTo(reply.AsSpan(9+7*(i-1)));
+        }
         reply[0] = (byte)(Failed ? 4 : live ? 3 : code != 0 ? 2 : 1);
         reply[1] = (byte)players; reply[2] = (byte)seat; reply[3] = (byte)joined;
         BitConverter.TryWriteBytes(reply.AsSpan(4), code); reply[8] = (byte)Direct;
@@ -420,6 +520,11 @@ sealed class GameLink : IDisposable
         _ = Task.Run(Serve);
     }
     public volatile int CurrentCode;
+#if ROOM_TESTS
+    internal volatile int TestSlot = -1;
+    internal Guid TestSession;
+    internal int TestDistinctFrames;
+#endif
     async Task Serve()
     {
         OnlineRoom? room = null;
@@ -444,6 +549,11 @@ sealed class GameLink : IDisposable
                         case 3: _ = room!.Start(); break;
                         case 4:
                             await room!.Sample(command[8..16], reply);
+#if ROOM_TESTS
+                            TestSession = room.SessionId;
+                            TestSlot = room.PartySlot;
+                            if (!reply.AsSpan(0,8).SequenceEqual(reply.AsSpan(8,8))) TestDistinctFrames++;
+#endif
                             break;
                         case 6: await room!.BeginArea(BitConverter.ToUInt32(command, 4)); break;
                         case 7: await room!.FinishArea(BitConverter.ToUInt32(command, 4)); break;
@@ -456,8 +566,9 @@ sealed class GameLink : IDisposable
                         CurrentCode = room?.Code ?? 0;
                     }
                 }
-                catch
+                catch(Exception ex)
                 {
+                    Console.Error.WriteLine($"[room] operation {command[0]} failed ({ex.Message})");
                     room?.Dispose();
                     Array.Fill(reply, (byte)255);
                 }

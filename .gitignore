@@ -50,6 +50,7 @@
 !/engine/recomp/
 !/engine/runtime/
 !/engine/scripts/
+!/engine/profiles.json
 !/engine/tests/
 !/engine/tools/
 !/engine/web/
@@ -131,3 +132,18 @@ SCES*
 *.pfx
 keys.ini
 settings.json
+
+# Local reverse-engineering notes and diagnostics
+/engine/scripts/probe_online.py
+ONLINE-RESEARCH.md
+# Per-installation data, multiplayer checkpoints and private credentials
+rooms.url.txt
+disc.path.json
+.room-*
+*.ppk
+*.p12
+id_rsa
+id_ed25519
+.idea/
+*.user
+*.pyc

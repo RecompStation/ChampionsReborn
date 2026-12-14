@@ -2,6 +2,7 @@
 #include "ps2/rta_party.hpp"
 #include "ps2/rta_room.hpp"
 #include "ps2/rta_aspect.hpp"
+#include "ps2/video.hpp"
 #include "ps2/generated.hpp"
 #include <cstdio>
 #include <string>
@@ -9,7 +10,7 @@
 
 namespace ps2 {
 struct RtaOptions {
-    static constexpr unsigned title=0x4f6b88;
+    static constexpr unsigned title=rta_layout::title;
     unsigned table=0, pad=0, cursor=0, page=0, count=0;
     unsigned backup[32]{};
     int ids[7]{};
@@ -19,7 +20,7 @@ struct RtaOptions {
     struct Mode { int w,h; };
     std::vector<Mode> modes;
     int mode=0, aspect=0, scale=1, full=0;
-    int savedMode=0, savedAspect=0, savedScale=1, savedFull=0, runningScale=1;
+    int savedMode=0, savedAspect=0, savedScale=1, savedFull=0;
     bool applied=false, resetDone=false;
     static constexpr int resetRow=-2, assignRow=-3;
     const char *ratios[5]={"4:3","16:9","16:10","21:9","32:9"};
@@ -41,7 +42,6 @@ struct RtaOptions {
         for(int i=0;i<5;i++)if(std::string_view(env("RTA_ASPECT"))==ratios[i])aspect=i;
         int s=std::atoi(env("PS2_SCALE")); if(s>=1 && s<=4)scale=s;
         full=std::atoi(env("RTA_FULL"))==1;
-        runningScale=scale;
         remember();
     }
     void remember(){
@@ -49,6 +49,8 @@ struct RtaOptions {
     }
     void apply(){
         remember();applied=true;
+        // The renderer reallocates its buffers at the next presentation boundary.
+        ps2::set_video_scale(static_cast<unsigned>(scale));
         auto [w,h]=modes[mode];
         float values[]={4.f/3.f,16.f/9.f,1.6f,21.f/9.f,32.f/9.f};
         float native=float(w)/h;
@@ -60,7 +62,7 @@ struct RtaOptions {
         ids[count]=id; labels[count++]=label;
     }
     void resetCategory(){
-        // US v2.00 initial values from 0x1E6238. Only touch settings in
+        // Shared initial values. Only touch settings in
         // the active panel, using the restored menu's own value pointers.
         constexpr unsigned half=0x3f000000;
         constexpr unsigned defaults[]={half,half,half,0,1,0,1,1,0,1,1,1,1};
@@ -78,17 +80,17 @@ struct RtaOptions {
         }
         if(page==3){
             // The game's four player layouts are separate from Windows bindings.
-            unsigned layout=ld8(0x420000-18788);
+            unsigned layout=ld8(rta_layout::layout);
             if(layout<=1){
                 const unsigned buttons[]={layout?64u:32u,layout?32u:16u,layout?16u:64u,128,8,2,1,1024,4};
                 for(unsigned player=0;player<4;++player)
                     for(unsigned i=0;i<9;++i)
-                        st32(0x500000-28872+52+36*player+4*i,buttons[i]);
+                        st32(rta_layout::bindings+52+36*player+4*i,buttons[i]);
             }
         }
         resetDone=true;
     }
-    static constexpr unsigned gameType=0x4f6bf8;
+    static constexpr unsigned gameType=rta_layout::gameType;
     enum Screen {normal,lobby,codeEntry,waitingRoom,configure,lan,addressEntry,session};
     unsigned invite=0;
     std::string typed;
@@ -175,14 +177,14 @@ struct RtaOptions {
         for(unsigned i=0;i<count;++i)
             for(unsigned j=0;j<4;++j)st32(table+16*i+4*j,backup[j]);
         if(screen==lobby){
-            for(unsigned i=0;i<8;++i)st32(table+4*i,ld32(0x4f6db8+4*i));
+            for(unsigned i=0;i<8;++i)st32(table+4*i,ld32(rta_layout::difficulty+4*i));
         }
         st32(table+16*count,0);
         st32(table+16*count+4,selection*257);
     }
     unsigned roomInput(unsigned i){
         const unsigned buttons=ld32(pad+12), repeat=ld32(pad+16);
-        const bool yes=buttons&ld32(0x41bfbc), back=buttons&ld32(0x41bfb8);
+        const bool yes=buttons&ld32(rta_layout::yes), back=buttons&ld32(rta_layout::back);
         if(screen==normal && (i!=1 || !yes))return i;
         st32(pad+12,0);st32(pad+16,0);
         selection=i<count?i:0;
@@ -239,14 +241,15 @@ struct RtaOptions {
             if(before==room::approve && yes && i==0)room::acceptGuest();
             if(room::phase()==room::playing){
                 // Continue at the campaign selector with one seat per peer.
-                st32(0x4d8ae0,room::size());st32(0x4f6b78,4);
-                st32(0x4f6b7c,0x4f6c28);st32(0x4f6c5c,0);
+                st32(rta_layout::count,room::size());st32(rta_layout::state,4);
+                st32(rta_layout::menu,rta_layout::nextMenu);st32(rta_layout::cursor,0);
                 show(normal);
             }
         }
         return 0;
     }
     void begin(unsigned addr,unsigned input){
+        room::destinationAddress=rta_layout::destination;
         if(addr==gameType){
             if(screen==normal && room::phase()==room::playing)room::close();
             if(screen!=normal)roomMenu(input);
@@ -272,7 +275,7 @@ struct RtaOptions {
             }
             return;
         }
-        if(addr!=0x4f6e88 && addr!=0x44f218)return;
+        if(addr!=rta_layout::options && addr!=rta_layout::pauseOptions)return;
         auto now=frames_run();
         if(owner!=addr || now<last || now-last>5){page=cursor=0;resetDone=false;rtaAssignment=0;}
         last=now;owner=table=addr;pad=input;count=0;
@@ -284,14 +287,14 @@ struct RtaOptions {
             row(0);
             row(-1,std::string("Aspect Ratio: ")+ratios[aspect]);
             row(-1,"Resolution: "+std::to_string(w)+" x "+std::to_string(h));
-            row(-1,"Internal Resolution: "+std::to_string(scale)+"x"+(runningScale!=scale?" (next launch)":""));
+            row(-1,"Internal Resolution: "+std::to_string(scale)+"x"+(int(ps2::video_scale())!=scale?(applied?" (next launch)":" (pending)"):""));
             row(-1,full?"Borderless Fullscreen: On":"Borderless Fullscreen: Off");
             row(-1,applied?"Display Applied":"Apply Display");
             break;
         }
         case 3:
             row(3);
-            if(addr==0x44f218 && room::phase()!=room::playing && !ld8(0x402791) && ld32(RtaParty::count)>=1 && ld32(RtaParty::count)<=4){
+            if(addr==rta_layout::pauseOptions && room::phase()!=room::playing && !ld8(rta_layout::online) && ld32(RtaParty::count)>=1 && ld32(RtaParty::count)<=4){
                 unsigned status=rtaAssignment.load();
                 row(assignRow,status==assignmentDone?"Controllers assigned":status==assignmentCancelled?"Assignment cancelled":"Assign controllers");
             }
@@ -357,8 +360,8 @@ struct RtaOptions {
         if(table==title){
             restore();
             if(index!=4)return index;
-            if(pad && (ld32(pad+12)&ld32(0x41bfbc))){
-                st32(pad+12,ld32(pad+12)&~ld32(0x41bfbc));
+            if(pad && (ld32(pad+12)&ld32(rta_layout::yes))){
+                st32(pad+12,ld32(pad+12)&~ld32(rta_layout::yes));
                 flush_memory_card();
                 halt("window closed");
             }
@@ -371,7 +374,7 @@ struct RtaOptions {
         if(id!=resetRow)resetDone=false;
         if(!pad)return id<0?0:id;
         unsigned press=ld32(pad+12), repeat=ld32(pad+16);
-        unsigned yes=ld32(0x41bfbc), back=ld32(0x41bfb8);
+        unsigned yes=ld32(rta_layout::yes), back=ld32(rta_layout::back);
         unsigned consume=0;
         if(std::getenv("RTA_MENU_LOG") && (press||repeat))
             std::fprintf(stderr,"[options] %x page %u row %u press %x repeat %x yes %x back %x\n",owner,page,index,press,repeat,yes,back);

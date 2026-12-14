@@ -41,7 +41,7 @@ inline float display_aspect() {
 inline std::uint32_t rta_projection(std::uint32_t original) {
     if (display_aspect()==4.f/3.f) return original;
     const float factor=display_aspect()*.75f;
-    return std::bit_cast<std::uint32_t>(original==0x3f7fffffu ? std::bit_cast<float>(original)/factor : std::bit_cast<float>(original)*factor);
+    return std::bit_cast<std::uint32_t>((original==0x3f7fffffu || original==0x3f4cccccu) ? std::bit_cast<float>(original)/factor : std::bit_cast<float>(original)*factor);
 }
 inline std::uint32_t rta_inventory(std::uint32_t original,std::uint32_t wide) {
     if (display_aspect()==4.f/3.f) return original;

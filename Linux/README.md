@@ -2,7 +2,12 @@
 
 Target system: Ubuntu 24.04 on x86-64 with a Vulkan-capable driver. Use a
 fresh writable folder on a Linux filesystem. The build downloads pinned
-graphics libraries and recompiles from your own US v2.00 disc locally.
+graphics libraries and recompiles from your own USA v2.00 or Europe v1.01 disc locally.
+Use ./Champions.sh --choose to switch discs. USA keeps its existing saves.
+Europe uses Saves/Profiles/eu-1.01 for separate progress and snapshots.
+Both editions include the enhanced menus, camera patches and Internet Game
+rooms. Run ./Champions.sh --rebuild after replacing an older setup. European
+support is experimental. Use matching disc editions for multiplayer tests.
 Keep the ISO in place after building. No Wine or Windows installation is needed.
 
 Install the prerequisites on Ubuntu:
@@ -13,6 +18,16 @@ Install the prerequisites on Ubuntu:
 From the extracted Champions-Reborn folder:
 
     ./Champions.sh
+
+For multiplayer tests, build once and run ./Champions.sh in up to four
+terminals. Host an Internet Game in one window and join its room code in
+the others before starting. Focus a window to control it. Additional
+instances use Instances/2 through Instances/4 inside the data directory
+for their own settings, logs and snapshots. Each window reads the same
+edition's progress on startup. Only the first window saves permanently.
+Use the first window as host. Matching local instances share temporary
+host checkpoints. Remote PCs still use input sync and area barriers.
+Close games before rebuilding.
 
 Choose the ISO on first launch. You can also supply it explicitly:
 

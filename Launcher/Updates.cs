@@ -64,7 +64,7 @@ partial class Champions {
                 status.Text+=" Update this development checkout with Git.";
                 return;
             }
-            if(!File.Exists(iso)){status.Text+=" Choose your ISO first.";return;}
+            if(profile==null || !Unchanged(verified,iso)){status.Text+=" Choose your ISO first.";return;}
             if(!auto && MessageBox.Show(this,$"Download {tag} from {Repo}, rebuild from your ISO and restart? The previous build will remain on disk.",
                 "Champions update",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
             status.Text=$"Downloading {tag}...";
@@ -82,7 +82,7 @@ partial class Champions {
                     throw new InvalidDataException("Setup does not match release.");
             });
             await BuildAt(stage);
-            if(!File.Exists(Path.Combine(stage,@"engine\build\native-rta\ps2run.exe")) ||
+            if(!File.Exists(profile.Exe(stage)) ||
                !File.Exists(Path.Combine(stage,"disc.path")))throw new Exception("Incomplete build.");
             var next=current+"."+id;
             File.WriteAllText(next,id);

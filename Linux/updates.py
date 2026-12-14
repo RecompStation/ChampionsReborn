@@ -90,7 +90,9 @@ def install_release(root, base, iso):
     if "v"+(folder/"VERSION").read_text().strip() != tag:
         raise ValueError("Package version does not match tag")
     subprocess.run([str(folder/"Champions.sh"), str(iso.resolve()), "--build-only"], check=True)
-    if not os.access(folder/"engine/build/native-rta/ps2run", os.X_OK):
+    # A fresh staged build contains exactly one executable for the selected disc.
+    binaries = list((folder/"engine/build").glob("native-rta*/ps2run"))
+    if len(binaries)!=1 or not os.access(binaries[0], os.X_OK):
         raise ValueError("Incomplete build")
     marker = folder/"activate"
     marker.write_text(folder.name)

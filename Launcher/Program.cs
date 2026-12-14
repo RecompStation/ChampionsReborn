@@ -1,14 +1,56 @@
 using System.Diagnostics;
-using System.Security.Cryptography;
 using System.Text.Json;
 
 record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0);
 partial class Champions : Form, IMessageFilter {
     static readonly string home=AppContext.BaseDirectory, engine=Path.Combine(home,"engine"),
-        exe=Path.Combine(engine,@"build\native-rta\ps2run.exe"), disc=Path.Combine(home,"disc.path"),
-        saves=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Saved Games","Champions - Return to Arms"),
-        prefs=Path.Combine(saves,"settings.json"), keys=Path.Combine(saves,"keys.ini");
-    const string hash="9303D09AD9DFC9943E74ED67EAEFDE54AEC9E9366F63F39B0F7EF7C0E509EA86";
+        disc=Path.Combine(home,"disc.path"),
+        primaryRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Saved Games","Champions - Return to Arms");
+    static int instance=1;
+    static string saveRoot=>instance==1 ? primaryRoot : Path.Combine(primaryRoot,"Instances",instance.ToString());
+    string progressRoot=>profile==null || profile.game=="rta" ? primaryRoot : Path.Combine(primaryRoot,"Profiles",profile.id);
+    static string prefs=>Path.Combine(saveRoot,"settings.json");
+    static string keys=>Path.Combine(saveRoot,"keys.ini");
+    static string suffix=>instance==1 ? "" : $" - Instance {instance}";
+
+    // Keep the handle open until the launcher and its game have both closed.
+    static Mutex ReserveInstance(bool check){
+        string name=check ? @"Local\RTAChampionsLauncherCheck" : @"Local\RTAChampionsLauncher";
+        for(int n=1;n<=4;n++){
+            var slot=new Mutex(false,n==1 ? name : name+n,out bool created);
+            if(created){instance=n;return slot;}
+            slot.Dispose();
+
+        }
+        throw new InvalidOperationException("Four Champions instances are already open.");
+    }
+    static void CheckSlots(){
+        // The caller already holds diagnostic slot 1.
+        var roots=new HashSet<string>{saveRoot};
+        using var second=ReserveInstance(true);
+        roots.Add(saveRoot);
+        using var third=ReserveInstance(true);
+        roots.Add(saveRoot);
+        using var fourth=ReserveInstance(true);
+        roots.Add(saveRoot);
+        if(roots.Count!=4)throw new Exception("Duplicate instance folders");
+        try{
+            using var extra=ReserveInstance(true);
+            throw new Exception("Expected four slots");
+        }catch(InvalidOperationException){ }
+        second.Dispose();
+        using var reused=ReserveInstance(true);
+        if(instance!=2)throw new Exception("Slot was not reused");
+        instance=1;
+    }
+    static FileStream UseBuild(bool writing){
+        try{
+            return File.Open(Path.Combine(home,".build.lock"),FileMode.OpenOrCreate,
+                FileAccess.ReadWrite,writing ? FileShare.None : FileShare.ReadWrite);
+        }catch(IOException ex){
+            throw new IOException("The build is in use. Wait for the build to finish or close running games before rebuilding.",ex);
+        }
+    }
     static readonly Color ink=Color.FromArgb(18,29,36), gold=Color.FromArgb(242,207,147), slate=Color.FromArgb(40,62,72);
     readonly Panel page=new();
     readonly Label status=new();
@@ -45,11 +87,18 @@ partial class Champions : Form, IMessageFilter {
                 try{using var parent=Process.GetProcessById(pid);parent.WaitForExit(10000);}catch(ArgumentException){}
             }
             if(!args.Contains("--check") && Redirect(args))return 0;
-            if(!args.Contains("--check"))Directory.CreateDirectory(saves);
-            using var mutex=new Mutex(true,@"Local\RTAChampionsLauncher",out bool first);
-            if(!first) throw new Exception("Champions is already open.");
+            bool check=args.Contains("--check");
+            using var slot=ReserveInstance(check);
+            if(check){
+                if(instance!=1)throw new Exception("Launcher check already running.");
+                CheckSlots();
+            }
+            if(!args.Contains("--check"))Directory.CreateDirectory(saveRoot);
             using var form=new Champions();
             if(args.Contains("--check")){
+                var target=args.SkipWhile(a=>a!="--check").Skip(1).FirstOrDefault()??form.iso;
+                form.Activate(form.InspectDisc(target));
+                form.ShowPage(0);
                 using var fixture=JsonDocument.Parse("""{"tag_name":"v1.10.0","draft":false,"prerelease":false,"assets":[{"name":"Champions-Setup-Linux.tar.gz"},{"name":"Champions-Setup.zip","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}""");
                 if(SelectRelease(fixture.RootElement,"v1.9.0")?.Tag!="v1.10.0" ||
                     SelectRelease(fixture.RootElement,"v1.10.0")!=null)return 9;
@@ -87,10 +136,9 @@ partial class Champions : Form, IMessageFilter {
                     form.DrawToBitmap(shot,form.Bounds with { X=0,Y=0 });
                     shot.Save($"screen-{i}.png");
                 }
-                return form.Ready() && Valid(form.iso) ? 0:1;
+                return form.Ready() ? 0:1;
             }
-            if(args.Contains("--resume")) form.Shown+=async (_,_)=>await form.Run("newest");
-            else if(args.Length==0 && File.Exists(automatic))form.Shown+=async (_,_)=>await form.CheckUpdate(true);
+            form.Shown+=async (_,_)=>await form.StartLauncher(args);
             Application.Run(form);
             return 0;
         }catch(Exception e){if(args.Contains("--check")) File.WriteAllText("check-error.log",e.ToString());else MessageBox.Show(e.Message,"Champions");return 1;}
@@ -111,19 +159,15 @@ partial class Champions : Form, IMessageFilter {
         Add(page,c,x,y,w,32);c.DropDownStyle=ComboBoxStyle.DropDownList;
         c.Items.Clear(); c.Items.AddRange(options); c.SelectedIndex=Math.Clamp(index,0,options.Length-1);
     }
-    bool Ready()=>File.Exists(exe)&&File.Exists(iso)&&File.Exists(Path.Combine(engine,@"tools\portable\python\python.exe"));
-    static bool Valid(string file){
-        using var s=File.OpenRead(file);
-        return s.Length==4293984256 && Convert.ToHexString(SHA256.HashData(s))==hash;
-    }
+    bool Ready()=>profile!=null&&Unchanged(verified,iso)&&File.Exists(exe)&&File.Exists(Path.Combine(engine,@"tools\portable\python\python.exe"));
     Settings settings=new();
     Champions(){
-        Text="Champions \u00B7 Return to Arms"; Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        Text="Champions \u00B7 Return to Arms"+suffix; Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Font=new Font("Segoe UI",10);BackColor=ink;ForeColor=Color.WhiteSmoke;StartPosition=FormStartPosition.CenterScreen;
         FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;ClientSize=new Size(810*DeviceDpi/96,610*DeviceDpi/96);
         AutoScaleMode=AutoScaleMode.None;
         if(File.Exists(prefs)) settings=JsonSerializer.Deserialize<Settings>(File.ReadAllText(prefs))??new();
-        if(File.Exists(disc)) iso=File.ReadAllText(disc).Trim();
+        RestoreProfile();
         TextAt(this,28,18,700,"CHAMPIONS    /    RETURN TO ARMS",17,true);
         string[] tabs={"Play","Display","Controls","Saves"};
         for(int i=0;i<4;i++){int t=i;Btn(this,30+i*190,68,183,tabs[i],()=>ShowPage(t)).Tag=i;}
@@ -146,18 +190,20 @@ partial class Champions : Form, IMessageFilter {
         }
         status.Text="";
         if(n==0){
-            TextAt(page,0,10,740,Ready()?"Ready to play":"Set up your game",15,true);
-            TextAt(page,0,60,740,"ISO: USA v2.00",11,true);
+            TextAt(page,0,10,740,(Ready()?"Ready to play":"Set up your game")+suffix,15,true);
+            TextAt(page,0,60,740,profile==null?"ISO: "+Supported:$"ISO: {profile.label}  /  {profile.video}",11,true);
             Add(page,new TextBox{ReadOnly=true,BackColor=slate,ForeColor=Color.White,BorderStyle=BorderStyle.FixedSingle},0,96,744,32,iso);
-            UpdateControls();
+            if(instance==1)UpdateControls();
             Btn(page,0,145,185,"Choose ISO",async ()=>await SelectIso());
-            Btn(page,197,145,185,File.Exists(exe)?"Rebuild":"Build game",async ()=>await Build()).Enabled=File.Exists(iso);
-            TextAt(page,0,210,750,"First build downloads compiler tools and uses your own disc locally.");
-            TextAt(page,0,240,750,"Keep the ISO available. This build supports the US v2.00 disc only.");
+            Btn(page,197,145,185,File.Exists(exe)?"Rebuild":"Build game",async ()=>await Build()).Enabled=instance==1 && profile!=null && File.Exists(iso);
+            TextAt(page,0,210,750,instance>1 ? "Shared progress (read only). Save permanently in the first window." : "First build downloads compiler tools and uses your own disc locally.");
+            TextAt(page,0,240,750,profile is { Enhanced:false }
+                ?"Experimental: original menus and local play only. Saves are separate."
+                :"Keep the ISO available. Choose ISO to switch editions.");
             TextAt(page,0,294,746,"F1   Controls      F5   Quick save      F8   Quick load      F11   Fullscreen",10,true);
             Btn(page,0,354,218,"Play",async ()=>await Run(null),true).Enabled=Ready();
             Btn(page,230,354,218,"Resume latest",async ()=>await Run("newest")).Enabled=Ready()&&Snapshots().Any();
-            status.Text=Ready()?"":"Choose your ISO, then select Build game.";
+            status.Text=Ready()?"":instance==1?"Choose your ISO, then select Build game.":"Build this ISO in the first launcher, then reopen this window.";
         }else if(n==1){
             TextAt(page,0,8,700,"Display",15,true);
             TextAt(page,0,69,230,"Aspect ratio",11,true);
@@ -175,9 +221,9 @@ partial class Champions : Form, IMessageFilter {
             Add(page,states,0,55,745,214);states.BackColor=slate;states.ForeColor=Color.White;states.BorderStyle=BorderStyle.None;
             states.Items.Clear();foreach(var p in Snapshots())states.Items.Add(Path.GetFileName(p));
             if(states.Items.Count>0)states.SelectedIndex=0;
-            TextAt(page,0,278,746,"F5 keeps the latest 20 snapshots. Game saves are stored separately in Progress.");
+            TextAt(page,0,278,746,instance>1?"In-game saves here are temporary. Use the first window for permanent saves.":"F5 keeps the latest 20 snapshots. Game saves are stored separately in Progress.");
             Btn(page,0,350,200,"Load selected",async ()=>{if(states.SelectedItem is string name)await Run(Path.Combine(saves,"states",name));},true).Enabled=Ready()&&states.Items.Count>0;
-            Btn(page,214,350,210,"Open save folder",()=>Process.Start(new ProcessStartInfo(saves){UseShellExecute=true}));
+            Btn(page,214,350,210,"Open save folder",()=>Process.Start(new ProcessStartInfo(Directory.CreateDirectory(progressRoot).FullName){UseShellExecute=true}));
         }
     }
     IEnumerable<string> Snapshots(){
@@ -304,14 +350,15 @@ partial class Champions : Form, IMessageFilter {
     }
     async Task SelectIso(){
         using var pick=new OpenFileDialog{Filter="PlayStation 2 image (*.iso)|*.iso",RestoreDirectory=true};
+        if(Directory.Exists(Path.Combine(home,"isos")))pick.InitialDirectory=Path.Combine(home,"isos");
         if(pick.ShowDialog(this)!=DialogResult.OK)return;
         await Work(async ()=>{
             status.Text="Checking disc SHA-256\u2026";
-            if(!await Task.Run(()=>Valid(pick.FileName)))throw new Exception("Disc mismatch. Select a matching USA v2.00 ISO.");
-            File.WriteAllText(disc,pick.FileName);iso=pick.FileName;ShowPage(0);
+            Remember(await Task.Run(()=>InspectDisc(pick.FileName)));
         });
     }
     Task Build()=>Work(async ()=>{
+        using var guard=UseBuild(true);
         await BuildAt(home);
         if(!Ready())throw new Exception("Build incomplete. See launcher-build.log.");
         ShowPage(0);status.Text="Build finished. Ready to play.";
@@ -333,11 +380,14 @@ partial class Champions : Form, IMessageFilter {
         if(proc.ExitCode!=0)throw new Exception("Build failed. See launcher-build.log in the launcher folder.");
     }
     Task Run(string? state)=>Work(async ()=>{
+        using var guard=UseBuild(false);
         if(!Ready())throw new Exception("Choose a disc and build the game first.");
         if(state=="newest"&&!Snapshots().Any())state=null;
         var p=new ProcessStartInfo(exe){WorkingDirectory=engine,UseShellExecute=false,CreateNoWindow=true};
-        var progress=Directory.CreateDirectory(Path.Combine(saves,"Progress")).FullName;
-        foreach(var arg in new[]{"--disc",iso,settings.Full?"--fullscreen":"--window","--game-dir",Path.Combine(engine,"games","rta"),"--quick-dir",saves,"--no-record","--memcard",Path.Combine(progress,"session")})p.ArgumentList.Add(arg);
+        var progress=Directory.CreateDirectory(Path.Combine(progressRoot,"Progress")).FullName;
+        var session=instance==1 ? progress : Directory.CreateDirectory(saves).FullName;
+        p.Environment["RTA_READONLY"]=instance==1?"0":"1";
+        foreach(var arg in new[]{"--disc",iso,settings.Full?"--fullscreen":"--window","--game-dir",Path.Combine(engine,"games",profile!.game),"--quick-dir",saves,"--no-record","--memcard",Path.Combine(session,"session")})p.ArgumentList.Add(arg);
         if(state!=null){p.ArgumentList.Add("--load-state");p.ArgumentList.Add(state);}
         p.Environment["RTA_SAVES"]=progress;p.Environment["PS2_KEYS"]=keys;
         p.Environment["RTA_ASPECT"]=ratios[settings.Aspect];
@@ -348,13 +398,20 @@ partial class Champions : Form, IMessageFilter {
         p.Environment["RTA_HEIGHT"]=settings.HeightPx.ToString();
         p.Environment["RTA_PAD"]=settings.Pad;p.Environment["PS2_SCALE"]=(settings.Scale+1).ToString();
         p.Environment["RTA_TEXT"]="1";
-        p.Environment["PS2_WINDOW_TITLE"]="Champions - Return to Arms";
+        p.Environment["RTA_INSTANCE"]=instance.ToString();
+        p.Environment["PS2_WINDOW_TITLE"]="Champions - Return to Arms"+suffix+(instance>1?" (temporary saves)":"");
         status.Text="Game running\u2026";
         p.RedirectStandardError=true;
         bool saveError=false;
-        using var link=new GameLink(p,File.Exists(Path.Combine(install,"rooms.url.txt"))?install:home);
+        p.Environment.Remove("RTA_ROOM_PIPE");
+        p.Environment.Remove("RTA_ROOM_CONFIGURED");
+        using var link=profile.Enhanced ? new GameLink(p,File.Exists(Path.Combine(install,"rooms.url.txt"))?install:home) : null;
+        using var networkLog=new StreamWriter(Path.Combine(saveRoot,"room.log"),append:true){AutoFlush=true};
         using var proc=Process.Start(p)!;WindowState=FormWindowState.Minimized;
         proc.ErrorDataReceived+=(_,e)=>{
+            if(e.Data is string detail && detail.StartsWith("[room]")){
+                try{networkLog.WriteLine(detail);}catch(IOException){}
+            }
             if(e.Data is string msg && msg.StartsWith("[rta-display] ")){
                 BeginInvoke(()=>{try{
                     if(DisplayUpdate(msg,settings) is Settings update)Save(update);

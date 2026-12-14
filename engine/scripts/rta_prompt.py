@@ -1,91 +1,117 @@
-"""Apply the US v2.00 menu and party changes after EE translation."""
-from pathlib import Path
+"""Apply shared enhancements to the verified disc translation."""
+import re
 import sys
 
-base = Path(sys.argv[1])
+if globals().get("profile", {}).get("patchSet") != "enhanced":
+    raise SystemExit("Use rta_profile.py with a verified build profile")
 
-# Bracket the US v2.00 level loader, including resumed translated calls.
-loader = base / 'unit_0088.cpp'
-src = loader.read_text()
-if 'room::beginArea();' not in src:
-    for pc, action in [('00322CD4','beginArea'),('003231D8','finishArea')]:
-        label = 'L_'+pc+':\n'
-        if src.count(label)!=1: raise SystemExit('Unexpected level loader '+pc)
-        src=src.replace(label,label+'#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n    ps2::room::'+action+'();\n#endif\n')
-    loader.write_text('#include "ps2/rta_room.hpp"\n'+src)
+hooks = profile["hooks"]
+addresses = profile["addresses"]
 
-# Reuse the pause Load Game transition with an in-memory party snapshot.
-# The native serializer and return label must match this translation.
-if 'case 161u: goto L_00221914;' not in (base / 'unit_0048.cpp').read_text():
-    raise SystemExit('Unexpected party serializer entry')
-for number, hooks in {
-    '0023': {'0018D9AC': 'rta_party.prepareLoad();'},
-    '0046': {
-        '002195C4': """if (rta_party.pending) {
+
+def unit_for(name):
+    # The translator groups guest code into 16 KiB units from the EE base.
+    return f"unit_{(int(hooks[name],16)-0x100000)//0x4000:04X}"
+
+
+def source(name):
+    return base / (unit_for(name)+".cpp")
+
+
+def render(code):
+    def resolve(match):
+        name = match[1]
+        if name == "serializerCase":
+            return str(profile[name])+"u"
+        if name == "serializerUnit":
+            return unit_for("serializer")
+        return "00"+hooks[name] if name in hooks else addresses[name]
+    return re.sub(r"@([A-Za-z]+)", resolve, code)
+
+
+def label(name):
+    return "L_00"+hooks[name]+":"
+
+# Keep addresses local to this game's generated code. The runtime library
+# can be shared by several discs and must not embed a single game's layout.
+save = profile["saveId"]
+header = "#pragma once\nnamespace ps2::rta_layout {\n"
+for name, value in addresses.items():
+    header += f"inline constexpr unsigned {name}=0x{value}u;\n"
+header += f'inline constexpr char slotPattern[] = R"( "/{save}/{save}_slot%u)";\n}}\n'
+target = base/"rta_layout.hpp"
+if not target.exists() or target.read_text()!=header:
+    target.write_text(header)
+
+
+def inject(name, snippet, include="system"):
+    path = source(name)
+    src = path.read_text()
+    key = label(name)+"\n"
+    marker = "// RTA hook "+name+"\n"
+    if marker in src:
+        return
+    if src.count(key)!=1:
+        raise SystemExit("Missing or ambiguous hook "+key)
+    prefix = f'#include "ps2/{include}.hpp"\n'
+    if include in ("rta_party","rta_options"):
+        prefix = '#include "rta_layout.hpp"\n'+prefix
+    if include=="rta_room":
+        prefix += '#include "ps2/system.hpp"\n'
+    if src.startswith(prefix):
+        prefix = ''
+    path.write_text(prefix+src.replace(key,key+marker+render(snippet)+"\n"))
+
+
+for action in ("beginArea","finishArea"):
+    inject(action, "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n"
+           f"    ps2::room::{action}();\n#endif", "rta_room")
+
+if f"case {profile['serializerCase']}u: goto {label('serializer')[:-1]};" not in source("serializer").read_text():
+    raise SystemExit("Unexpected party serializer entry")
+inject("prepareLoad","    rta_party.prepareLoad();","rta_party")
+inject("serialize", """    if (rta_party.pending) {
         rta_party.serializing=true;
-        set32(c.r[4],0); set32(c.r[5],0); set32(c.r[31],0x2195cc);
-        if(depth < kMaxDepth) unit_0048(c,161u,depth+1u);
-        else { c.pc=0x221914; return; }
-        if(c.pc!=0x2195cc)return;
-        goto L_002195CC;
-    }""",
-        '002195CC': """if (rta_party.serializing) {
+        set32(c.r[4],0); set32(c.r[5],0); set32(c.r[31],0x@resume);
+        if(depth < kMaxDepth) @serializerUnit(c,@serializerCase,depth+1u);
+        else { c.pc=0x@serializer; return; }
+        if(c.pc!=0x@resume)return;
+        goto L_@resume;
+    }""","rta_party")
+inject("resume", """    if (rta_party.serializing) {
         if (rta_party.change()) {
-            st32(0x88d3a8,4);
-            st32(0x879e08,ld32(0x506044));
-            goto L_002197BC;
+            st32(0x@command,4);
+            st32(0x@loadSlot,ld32(0x@currentSlot));
+            goto L_@changed;
         }
-        st32(0x88d3a0,0xffffffff);
-        st8(0x4f8f28,0);
-        goto L_00219A60;
-    }"""
-    }
+        st32(0x@browser,0xffffffff);
+        st8(0x@menuFlag,0);
+        goto L_@cancelled;
+    }""","rta_party")
+
+if label("editEnd") not in source("editName").read_text():
+    raise SystemExit("Unexpected name editor")
+inject("editName","    if(auto key=room::nextName(ld8(0x@naming),frames_run())) st32(0x@nameKey,key);","rta_room")
+
+for name, statement in {
+    "draw":"rta_options.begin(c.r[6].w[0],0);",
+    "label":"rta_options.label(c.r[17].w[0],c.r[29].w[0]+16);",
+    "restore":"rta_options.restore();",
+    "input":"rta_options.begin(c.r[4].w[0],c.r[5].w[0]);",
+    "finish":"set32(c.r[16],rta_options.finish(c.r[16].w[0]));",
 }.items():
-    f=base / ('unit_'+number+'.cpp')
-    src=f.read_text()
-    if 'ps2/rta_party.hpp' in src: continue
-    for pc,stmt in hooks.items():
-        label='L_'+pc+':\n'
-        if src.count(label)!=1: raise SystemExit('Unexpected party translation '+pc)
-        src=src.replace(label,label+'    '+stmt+'\n')
-    f.write_text('#include "ps2/rta_party.hpp"\n'+src)
-
-# Feed the original US name editor's keyboard register before its Backspace,
-# Done and printable-character checks. The guest owns the length limit and validation.
-editor = base / 'unit_004B.cpp'
-src = editor.read_text()
-if 'room::nextName(' not in src:
-    label = 'L_0022C358:\n'
-    if src.count(label)!=1 or 'L_0022C6DC:' not in src:
-        raise SystemExit('Unexpected name editor translation')
-    src=src.replace(label,label+'    if(auto key=room::nextName(ld8(0x8e2c01),frames_run())) st32(0x8e2c5c,key);\n')
-    editor.write_text('#include "ps2/rta_room.hpp"\n#include "ps2/system.hpp"\n'+src)
-
-menu = base / 'unit_0028.cpp'
-
-code = menu.read_text()
-if 'ps2/rta_options.hpp' not in code:
-    for pc, statement in {
-        '07C4':'rta_options.begin(c.r[6].w[0],0);',
-        '0B44':'rta_options.label(c.r[17].w[0],c.r[29].w[0]+16);',
-        '11F4':'rta_options.restore();',
-        '01D0':'rta_options.begin(c.r[4].w[0],c.r[5].w[0]);',
-        '0738':'set32(c.r[16],rta_options.finish(c.r[16].w[0]));',
-    }.items():
-        label='L_001A'+pc+':\n'
-        if code.count(label)!=1:
-            raise SystemExit('Unexpected menu translation '+pc)
-        code=code.replace(label,label+'    '+statement+'\n')
-    menu.write_text('#include "ps2/rta_options.hpp"\n'+code)
+    inject(name,"    "+statement,"rta_options")
 
 # Change the compiled constants, since writing the original instructions
 # after static translation does not update the native projection routines.
-for number, aspect_count, inverse_count in [(0x22,1,1),(0x25,0,1),(0x26,5,0),(0x6a,2,0),(0x30,0,0)]:
+for number, aspect_count, inverse_count in profile['projectionUnits']:
     unit = base / f'unit_{number:04X}.cpp'
     src = unit.read_text()
     if 'ps2/rta_aspect.hpp' in src:
         continue
-    for hi,lo,count in [('3FAA',15728,aspect_count),('3F7F',65535,inverse_count)]:
+    for hi,lo,count in [('3FAA',15728,aspect_count),(profile['inverse'][:4],int(profile['inverse'][4:],16),inverse_count)]:
+        if not count:  # PAL also uses 0.8 outside the camera routines.
+            continue
         original = f'0x{hi}0000u);\n    c.r[1].d[0] = c.r[1].d[0] | {lo}ull;'
         if src.count(original)!=count:
             raise SystemExit(f'Unexpected projection constants in {unit}')
@@ -98,21 +124,8 @@ for number, aspect_count, inverse_count in [(0x22,1,1),(0x25,0,1),(0x26,5,0),(0x
             src=src.replace(value,f'ps2::rta_inventory({value},0x{new}0000u)')
     unit.write_text('#include "ps2/rta_aspect.hpp"\n'+src)
 
-def inject(label, snippet):
-    key = 'L_00'+label+':\n'
-    files = [p for p in base.glob('unit_*.cpp') if key.encode().rstrip() in p.read_bytes()]
-    if len(files) != 1:
-        raise SystemExit('Missing RTA hook '+label)
-    path = files[0]
-    src = path.read_text()
-    marker = '// RTA '+label
-    if marker not in src:
-        if src.count(key) != 1:
-            raise SystemExit('Ambiguous RTA hook '+label)
-        path.write_text('#include "ps2/system.hpp"\n'+src.replace(key,key+marker+'\n'+snippet+'\n'))
-
 # Replace only successful lookups of the English status messages. Leave failures actionable.
-inject('173DA8', '''
+inject('message', '''
     if (c.r[2].d[0] == 0) {
         const auto key = c.r[29].w[0];
         const auto addr = (ld32(c.r[17].w[0]) + c.r[18].w[0] + 2u) & ~1u;
@@ -136,7 +149,7 @@ inject('173DA8', '''
     }''')
 
 # Close only the successful new-save notification, using the menu's own fade-out.
-inject('218FD8', '''
+inject('notice', '''
     {
         static std::uint64_t previous=0, start=0;
         const auto now=ps2::frames_run();
@@ -145,33 +158,45 @@ inject('218FD8', '''
         previous=now;
         if (now-start>=60 && ld32(timer)==8u) st32(timer,0xfffffff0u);
     }''')
-matches = [p for p in base.glob('unit_*.cpp') if b'L_0021C700:' in p.read_bytes()]
-if len(matches) != 1:
-    raise SystemExit('Unsupported save menu translation')
-unit = matches[0]
+unit = source("footer")
 # Also update previously generated two-step menus on incremental builds.
 # Skip the highlight only during Yes/No. E510 resumes the panel background.
-inject('21E4A8', '''    if (ld32(0x88d3a0u) == 3u && !rtaChoosingSlot)
-        goto L_0021E510;''')
+inject('highlight', '''    if (ld32(0x@browser) == 3u && !rtaChoosingSlot)
+        goto L_@background;''')
 # The prompt reuses the new-save caption draw. In the slot list skip only
 # that caption and resume the original row loop, preserving empty slots.
-inject('21D9DC', '''    if (ld32(0x88d3a0u) == 3u && rtaChoosingSlot)
-        goto L_0021D9FC;''')
+inject('caption', '''    if (ld32(0x@browser) == 3u && rtaChoosingSlot)
+        goto L_@rows;''')
 text = unit.read_text()
+# During fade-out the original branch loads a second animation value into
+# register 2 in its delay slot. Jumping straight to wait leaves a stale value
+# there and can keep the browser from advancing to the Cancel result.
+active_prompt = 'static_cast<std::int32_t>(ld32(c.r[17].w[0])) > 0'
 if '// RTA two-step save' in text:
+    old = render('        if (static_cast<std::int32_t>(ld32(c.r[17].w[0])) <= 0) goto L_@wait;')
+    if old in text:
+        start = text.index(label('confirm'))
+        end = text.index(old, start) + len(old)
+        block = text[start:end]
+        guard = render('ld32(0x@browser) == 3u && !rtaChoosingSlot')
+        if block.count(guard) != 1 or text.count(old) != 1:
+            raise SystemExit('Unexpected two-step save guard')
+        block = block.replace(guard, guard+' && '+active_prompt).removesuffix('\n'+old)
+        unit.write_text(text[:start]+block+text[end:])
     sys.exit(0)
 if '// RTA save prompt' in text:
     raise SystemExit('Regenerate the EE units before updating the old save prompt')
 
 # Reset at browser initialization, not when returning from overwrite confirmation.
 text = 'namespace { thread_local bool rtaChoosingSlot = false; }\n' + text
-condition = 'ld32(0x88d3a0u) == 3u && !rtaChoosingSlot'
-def hook(label, code):
+condition = render('ld32(0x@browser) == 3u && !rtaChoosingSlot')
+def hook(name, code):
     global text
-    key = 'L_0021' + label + ':\n'
+    key = label(name)+'\n'
     if text.count(key) != 1:
-        raise SystemExit('Missing save menu label '+label)
-    text = text.replace(key,key+'    if ('+condition+') {\n'+code+'\n    }\n')
+        raise SystemExit('Missing save menu label '+name)
+    guard = condition + (' && '+active_prompt if name == 'confirm' else '')
+    text = text.replace(key,key+'    if ('+guard+') {\n'+render(code)+'\n    }\n')
 
 def string_at(offset, message):
     return f'''        constexpr char16_t prompt[] = u"{message}";
@@ -179,35 +204,35 @@ def string_at(offset, message):
         for (unsigned i=0; i<sizeof(prompt)/2; ++i) st16(dest+2*i,prompt[i]);
         set32(c.r[2],dest);'''
 
-if text.count('L_0021C5D0:\n') != 1:
+if text.count(label('init')+'\n') != 1:
     raise SystemExit('Missing browser initialization')
-text = text.replace('L_0021C5D0:\n','L_0021C5D0:\n    rtaChoosingSlot = false; // RTA two-step save\n')
+text = text.replace(label('init')+'\n',label('init')+'\n    rtaChoosingSlot = false; // RTA two-step save\n')
 # Use the two-button footer without changing any game slot indices.
-hook('C700','''        c.r[16].sd[0] = 0x00420000;
+hook('footer','''        c.r[16].sd[0] = 0x00420000;
         c.r[4].sd[0] = 0x00540000;
         goto RTA_footer;''')
-line = next(line for line in text.splitlines() if 'static_cast<std::int32_t>(0x0021C740u)' in line)
+footer_return = f"static_cast<std::int32_t>(0x00{hooks['footerText']}u)"
+line = next(line for line in text.splitlines() if footer_return in line)
 text = text.replace(line,'RTA_footer:\n'+line)
-hook('C740',string_at(16,'%c Yes     %c No'))
-hook('C8B8','''        // Consume Yes here so the same input cannot also select or overwrite a slot.
-        if (static_cast<std::int32_t>(ld32(c.r[17].w[0])) <= 0) goto L_0021CCCC;
-        if ((c.r[21].w[0] & ld32(0x41bfbcu)) != 0) {
+hook('footerText',string_at(16,'%c Yes     %c No'))
+hook('confirm','''        // Consume Yes here so the same input cannot also select or overwrite a slot.
+        if ((c.r[21].w[0] & ld32(0x@yes)) != 0) {
             rtaChoosingSlot = true;
-            goto L_0021D5B4;
+            goto L_@accepted;
         }
         c.r[2].sd[0] = 0x00420000;
-        goto L_0021CCA4;''')
-hook('DC70','''        c.r[30].sd[0] = 0x00500000;
-        set32(c.r[18],0x88d3b0u);
+        goto L_@cancel;''')
+hook('layout','''        c.r[30].sd[0] = 0x00500000;
+        set32(c.r[18],0x@slots);
         c.r[2].sd[0] = 0x00890000;
-        goto L_0021E2CC;''')
-hook('D91C','''        set32(c.r[19],0u);
+        goto L_@panel;''')
+hook('rowStart','''        set32(c.r[19],0u);
         set32(c.r[21],5u);
-        goto L_0021D9DC;''')
-hook('D9DC',string_at(16,'Save your progress?'))
-hook('D9FC','''        goto L_0021DC6C;''')
-start=text.index('L_0021D9DC:')
-end=text.index('L_0021D9FC:',start)
+        goto L_@caption;''')
+hook('caption',string_at(16,'Save your progress?'))
+hook('rows','''        goto L_@rowEnd;''')
+start=text.index(label('caption'))
+end=text.index(label('rows'),start)
 block=text[start:end].replace('0u + 100u','0u + 210u').replace('c.r[5].w[0] + 128u','c.r[5].w[0] + 158u')
 text=text[:start]+block+text[end:]
 unit.write_text(text)

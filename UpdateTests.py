@@ -29,6 +29,20 @@ class Updates(unittest.TestCase):
         with self.assertRaises(ValueError):
             updates.select_release(dict(info,assets=[]),"v0.0.0")
 
+    def test_linux_portable(self):
+        with tarfile.open(ROOT/updates.ASSET,"r:gz") as archive:
+            prefix = "Champions-Reborn/Linux/"
+            bridge = archive.getmember(prefix+"Bridge")
+            self.assertTrue(bridge.mode & 0o100)
+            self.assertEqual(archive.extractfile(bridge).read(4), b"\x7fELF")
+            lines = archive.extractfile(prefix+"tools.lock").read().decode().splitlines()
+            self.assertEqual(lines[0], "@EXPLICIT")
+            self.assertGreater(len(lines), 1)
+            for line in lines[1:]:
+                self.assertRegex(line, r"^https://conda\.anaconda\.org/conda-forge/(linux-64|noarch)/[^/]+#[0-9a-f]{64}$")
+            for notice in ("LICENSE.TXT", "THIRD-PARTY-NOTICES.TXT"):
+                self.assertGreater(archive.getmember(prefix+"dotnet/"+notice).size, 0)
+
     def test_licenses(self):
         with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as windows, tarfile.open(ROOT/updates.ASSET,"r:gz") as linux:
             for name in ("LICENSE", "engine/LICENSE", "engine/runtime/src/ipu/NOTICE"):

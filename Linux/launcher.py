@@ -151,16 +151,20 @@ def run(options, number):
     url = ROOT / "rooms.url.txt"
     if ROOT.parent.name == ".updates" and (ROOT.parent.parent / "rooms.url.txt").is_file():
         url = ROOT.parent.parent / "rooms.url.txt"
-    if not options.offline and url.is_file() and not shutil.which("dotnet"):
+    bridge = ROOT/"Linux/Bridge"
+    if not options.offline and url.is_file() and not bridge.is_file() and not shutil.which("dotnet"):
         print("Starting offline. Install the .NET 10 SDK for Internet Game.",file=sys.stderr)
         options.offline=True
     if not options.offline and url.is_file():
         env["RTA_ROOM_URL"]=url.read_text(encoding="utf-8-sig").strip()
         if not env["RTA_ROOM_URL"].startswith("wss://"):
             raise ValueError("Expected a secure wss:// room URL. Use --offline to skip it.")
-        project=ROOT/"Linux/Bridge.csproj"
-        subprocess.run(["dotnet","build",str(project),"-c","Release"],check=True)
-        cmd=["dotnet",str(ROOT/"Linux/bin/Release/net10.0/Bridge.dll")]+cmd
+        if bridge.is_file():
+            cmd=[str(bridge)]+cmd
+        else:
+            project=ROOT/"Linux/Bridge.csproj"
+            subprocess.run(["dotnet","build",str(project),"-c","Release"],check=True)
+            cmd=["dotnet",str(ROOT/"Linux/bin/Release/net10.0/Bridge.dll")]+cmd
     with subprocess.Popen(cmd,cwd=ENGINE,env=env,stderr=subprocess.PIPE,text=True,errors="replace") as child:
         for line in child.stderr:
             sys.stderr.write(line)

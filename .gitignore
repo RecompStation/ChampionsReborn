@@ -17,6 +17,12 @@
 !/Linux/*.csproj
 !/Linux/*.cs
 !/Linux/*.sh
+!/Linux/tools.lock
+!/.github/
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/linux-setup.yml
 !/Linux/*.md
 !/release-files.txt
 !/Rooms/

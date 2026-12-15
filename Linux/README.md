@@ -10,10 +10,20 @@ rooms. Run ./Champions.sh --rebuild after replacing an older setup. European
 support is experimental. Use matching disc editions for multiplayer tests.
 Keep the ISO in place after building. No Wine or Windows installation is needed.
 
-Install the prerequisites on Ubuntu:
+The release sets up a private Linux compiler, Python, Tk, SDL and build tools
+on first launch. Allow about 420 MB of tool downloads and several GB of free
+space for the tools and game build. Use a normal user account. Bash, curl,
+sha256sum, flock, standard Linux utilities, glibc 2.35 or newer and working
+graphics drivers must be available. No sudo or changes to system packages
+are required on a desktop with these prerequisites.
 
-    sudo apt update
-    sudo apt install build-essential clang cmake ninja-build libsdl2-dev python3 python3-tk pkg-config curl unzip git libvulkan1
+Tools live under `$XDG_DATA_HOME/ChampionsReborn/Tools` (default
+`~/.local/share/ChampionsReborn/Tools`). The launcher verifies micromamba
+and uses the conda-forge URLs and SHA-256 hashes in Linux/tools.lock.
+Updates reuse the same tools while that list stays unchanged. Run
+`./Champions.sh --check-tools` to install and test them without an ISO.
+For an existing complete development environment use
+`RTA_SYSTEM_TOOLS=1 ./Champions.sh` to skip the download.
 
 From the extracted Champions-Reborn folder:
 
@@ -41,8 +51,8 @@ This launcher uses a file picker and terminal instead of Windows Forms.
 Saves, snapshots and preferences live in ~/.local/share/ChampionsReborn
 (or under XDG_DATA_HOME). Keep the Linux and Windows build trees separate.
 
-For Internet Game install the .NET 10 SDK and start ./Champions.sh without
---offline. The optional bridge builds locally. Running ps2run directly skips it.
+For Internet Game start ./Champions.sh without --offline. The release includes
+a self-contained .NET bridge. Source checkouts can build it with the .NET 10 SDK. Running ps2run directly skips it.
 If rooms.url.txt is missing, place the operator's copy next to Champions.sh.
 The Linux packager includes the file when present in the project root. Match game builds and use separate test saves.
 Linux gameplay and synchronization with Windows still need playtesting.

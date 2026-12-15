@@ -55,6 +55,8 @@
       "importText": "220A9C",
       "importEnd": "220ACC",
       "importReturn": "2209E0",
+      "nativeCommand": "13DB38",
+      "hostEvents": "174410",
       "beginArea": "322CD4",
       "finishArea": "3231D8",
       "serializer": "221914",

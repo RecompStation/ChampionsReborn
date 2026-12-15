@@ -188,6 +188,22 @@ std::uint64_t g_script_extra = 0;  // the pad script's clock goes on while the m
 
 void refresh_title() {
     std::string title = g_speed_title;
+    const auto events=ps2::room::nativeEvents.load();
+    if(events){
+        std::string mode="[Phase 3";
+        if(events&1024)mode+=" Host events";
+        if(events&2048)mode+=" Received";
+        if(events&512)mode+=" Character mismatch";
+        if(events&32)mode+=" Pads";
+        if(events&64)mode+=" Inventory";
+        if(events&128)mode+=" Shop";
+        if(events&256)mode+=" Player";
+        if(events&2)mode+=" NPC";
+        if(events&4)mode+=" Dialogue";
+        if(events&8)mode+=" Travel";
+        if(events&16)mode+=" Fallback";
+        title=mode+"] "+title;
+    }
     using ps2::room::NativeStatus;
     switch(ps2::room::nativeStatus.load()){
         case NativeStatus::fallback: title = "[Custom saves] " + title; break;

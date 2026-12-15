@@ -9,6 +9,7 @@
 #include "gs/gpu/hwdraw.hpp"
 #include "interp.hpp"
 #include "iop/iop.hpp"
+#include "iop/kernel.hpp"
 #include "iop/sif.hpp"
 #include "iop/sio2.hpp"
 #include "iop/spu2.hpp"
@@ -798,10 +799,37 @@ bool save_state(const std::string &path) {
     }
 }
 
+// A private save restores the pre-browser IOP, while the local card keeps
+// its new contents. MCMAN otherwise reuses stale FAT and directory clusters
+// even after returning to the title screen. Invalidate clean cache tags only.
+// Identify the driver and verify its complete buffer layout before writing.
+static void refreshFolderSaveCache() {
+    if (os::env("RTA_SAVES").empty()) return;
+    for (const auto &[id, mod] : iop::kernel::modules()) {
+        if (mod.name != "MCMAN" || mod.size != 0x27364 ||
+            mod.base > iop::kRamSize - mod.size || iop::ram32(mod.base + 8) != 0x207) continue;
+        constexpr unsigned count = 36, stride = 16;
+        const unsigned buffers = mod.base + 0x13f20;
+        const unsigned tags = buffers + count * 1024;
+        for (unsigned i = 0; i < count; ++i)
+            if (iop::ram32(tags + i * stride + 4) != buffers + i * 1024) return;
+        unsigned cleared = 0;
+        for (unsigned i = 0; i < count; ++i) {
+            const unsigned entry = tags + i * stride;
+            if (iop::ram32(entry + 8) || iop::ram32(entry) >= 8192) continue;
+            iop::set_ram32(entry, 0xffffffffu);
+            ++cleared;
+        }
+        std::fprintf(stderr, "[rta] Invalidated %u cached card clusters after restore.\n", cleared);
+        return;
+    }
+}
+
 bool load_state(const std::uint8_t *data, std::size_t size) {
     try {
         state::Reader r(data, size);
         machine_state(r);
+        refreshFolderSaveCache();
         program_after_load();
         // The state's memory may come from a build with other patches (a cave's data words, a table): put the patches that hold
         // every frame back now, before the first frame runs, not at its end.

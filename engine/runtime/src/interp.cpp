@@ -662,7 +662,7 @@ bool interpretRoomSlice(Cpu &c, unsigned start, unsigned end, unsigned fingerpri
     if (hash != fingerprint) return false;
     unsigned pc = start;
     bool called = false;
-    for (unsigned n = 0; n < 256; ++n) {
+    for (unsigned n = 0; n < 640; ++n) {
         if (pc == end) return called == (handler != 0);
         if (pc < start || pc >= end) return false;
         const auto i = fetch(pc);

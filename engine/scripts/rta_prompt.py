@@ -49,6 +49,12 @@ def inject(name, snippet, include="system"):
     src = path.read_text()
     key = label(name)+"\n"
     marker = "// RTA hook "+name+"\n"
+    if name in ("nativeCommand","hostEvents") and marker in src and marker+render(snippet)+"\n" not in src:
+        start=src.index(marker)
+        end=src.index("#endif\n",start)+7
+        if "ps2::room::" not in src[start:end]:
+            raise SystemExit("Unexpected native command hook")
+        src=src[:start]+src[end:]
     if marker in src:
         if name not in ("importInit","importTick") or marker+render(snippet)+"\n" in src:
             return
@@ -129,6 +135,19 @@ for name,result in (("saveSuccess",1),("saveCancel",2)):
         room::privateSave.clear();
         room::saveAccess.resetBrowser();
     }""","rta_room")
+
+if "nativeCommand" in hooks:
+    inject("nativeCommand", """#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    if (ps2::room::nativeCommand(c.r[4].w[0],c.r[5].w[0],c.r[6].w[0],c.r[31].w[0])) {
+        c.pc=c.r[31].w[0];
+        return;
+    }
+#endif""","rta_room")
+
+if "hostEvents" in hooks:
+    inject("hostEvents", """#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    if (ps2::room::dispatchHostEvents(c)) return;
+#endif""","rta_room")
 
 for action in ("beginArea","finishArea"):
     inject(action, "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n"

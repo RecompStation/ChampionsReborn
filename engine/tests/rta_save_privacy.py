@@ -7,6 +7,8 @@ def extract(start,end):
     return src[a:src.index(end,a)]
 room_src=(root/"runtime/src/rta_room.cpp").read_text()
 codec=room_src[room_src.index("void encode(unsigned char* sample)"):room_src.index("\n}\n\nvoid setupLocal")]
+system=(root/"runtime/src/system.cpp").read_text()
+refresh=system[system.index("static void refreshFolderSaveCache()"):system.index("bool load_state(const std::uint8_t *data")]
 test="""
 #include "ps2/rta_room.hpp"
 #include <algorithm>
@@ -53,7 +55,40 @@ bool run(unsigned char* bytes,bool,unsigned player,bool){
 }
 """ + codec + """
 }
+namespace iop {
+constexpr unsigned kRamSize=2<<20;
+unsigned ram[kRamSize/4];
+unsigned ram32(unsigned a){return ram[a/4];}
+void set_ram32(unsigned a,unsigned v){ram[a/4]=v;}
+namespace kernel {
+struct Module {std::string name; unsigned base,size;};
+const auto& modules(){
+    static const std::vector<std::pair<int,Module>> mods={{3,{"MCMAN",0x23100,0x27364}}};
+    return mods;
+}
+}
+}
+namespace cache_test {
+namespace os { std::string env(const char*){return "isolated";} }
+""" + refresh + """
+void verify(){
+    using namespace iop;
+    set_ram32(0x23108,0x207);
+    for(unsigned i=0;i<36;++i){
+        set_ram32(0x40020+i*16,40+i);
+        set_ram32(0x40024+i*16,0x37020+i*1024);
+    }
+    set_ram32(0x40038,1);
+    set_ram32(0x40254,0);
+    refreshFolderSaveCache();
+    assert(ram32(0x40020)==40);
+    set_ram32(0x40254,0x3fc20);
+    refreshFolderSaveCache();
+    assert(ram32(0x40020)==~0u && ram32(0x40030)==41 && ram32(0x40250)==~0u);
+}
+}
 int main(){
+    cache_test::verify();
     auto &s=ps2::room::saveAccess;
     auto &c=g_card;
     // Slot 2 is free for the writer but occupied for the observer.

@@ -79,6 +79,8 @@ try
                     RedirectStandardError = true,
                     Arguments = $"--disc games/rta/disc.iso --game-dir games/rta --no-record --load-state {state} --press 800:cross {keys} --memcard {testRoot}/seat{i} --frames 4500"
                 };
+                if(pair && Environment.GetEnvironmentVariable("RTA_NATIVE_GAMEPLAY")=="1")
+                    p.Environment["RTA_EVENT_FIXTURE"]="1";
                 p.Environment["RTA_SAVES"] = pair ? Directory.CreateDirectory(Path.Combine(saves, $"peer{i}")).FullName : saves;
                 p.Environment["RTA_READONLY"] = i==0?"0":"1";
                 p.Environment["RTA_INSTANCE"] = (i+1).ToString();
@@ -101,12 +103,24 @@ try
                     Console.WriteLine($"Game slot {link.TestSlot}, distinct pad frames {link.TestDistinctFrames}");
                     var mode = Environment.GetEnvironmentVariable("RTA_NATIVE_PROBE");
                     bool live = Environment.GetEnvironmentVariable("RTA_NATIVE_LIVE") == "1";
+                    bool extended = live && Environment.GetEnvironmentVariable("RTA_NATIVE_GAMEPLAY")=="1" &&
+                        Environment.GetEnvironmentVariable("RTA_NATIVE_EXTENDED")=="1";
+                    bool hostMode = extended && Environment.GetEnvironmentVariable("RTA_HOST_EVENTS")=="1";
                     bool probe = !live && mode is ("1" or "save");
                     bool saveExit = log.Contains("[room] native save exit verified");
                     bool roster = log.Contains($"[room] native roster 2 local P{link.TestSlot + 1} verified");
                     bool verified = log.Contains($"[room] native channel 3 P{link.TestSlot + 1} handler verified");
                     if (roster == (probe || live) && verified == probe && saveExit == (live || mode == "save") &&
+                        (!extended || log.Contains("character check mismatch mask")) &&
+                        log.Contains("host events enabled") == hostMode &&
+                        (!hostMode || (log.Contains("merchant bounds and identity 1") &&
+                            (link.TestSlot==0 || (log.Contains("unsolicited choice result 2") &&
+                             log.Contains("channel 5 command 9"))))) &&
+                        log.Contains("original controller codec enabled") == extended &&
+                        log.Contains($"extended fixture mask {(hostMode?1487:463)} local reference 1") == extended &&
                         log.Contains("native save commands enabled") == live &&
+                        log.Contains($"event fixture mask {(hostMode?1039:15)} direction 1") == (live && Environment.GetEnvironmentVariable("RTA_NATIVE_GAMEPLAY")=="1") &&
+                        log.Contains("native gameplay enabled") == (live && Environment.GetEnvironmentVariable("RTA_NATIVE_GAMEPLAY")=="1") &&
                         game.proc.ExitCode == 0 && link.TestSession != Guid.Empty &&
                         link.TestSession == games[0].link.TestSession && link.TestSlot == games.IndexOf(game) &&
                         link.TestDistinctFrames > 0 && log.Contains("synchronized 1200 inputs, 2 players") &&
@@ -186,15 +200,59 @@ try
                 // include one legacy peer, so the whole room must fall back.
                 await Task.WhenAll(peers.Select((p, i) => {
                     var sample = BitConverter.GetBytes((long)(1000 * i + tick));
-                    if (tick != 0 || (n == 4 && i == 2)) return p.Sample(sample, outputs[i]);
+                    if (tick != 0 || (n == 4 && relay != 4 && i == 2)) return p.Sample(sample, outputs[i]);
                     var command = new byte[16];
+                    command[2]=1;
+                    command[3]=(byte)(n==3 && i==1?0:1);
+                    command[4]=(byte)(relay==4 || i==0 ? 1 : 0);
                     sample.CopyTo(command,8);
                     return p.FirstLiveSample(command,outputs[i]);
                 }));
-                if (tick == 0 && outputs.Any(o => (o[0] == 0xd4) != (n == 3)))
+                bool native = (n == 3 || relay == 4) && Environment.GetEnvironmentVariable("RTA_PARTY_V1") != "0";
+                if (tick == 0 && outputs.Any(o => o[0] != (native ? (relay==4 ? 0xd7 : 0xd5) : 0)))
                     throw new Exception("Native mode negotiation mismatch");
+                if(native && relay==4 && tick==25) {
+                    foreach(byte type in new byte[]{1,2,3,4}){
+                        byte[] record=new byte[55];
+                        record[0]=2; record[1]=1; record[2]=type;
+                        await peers[0].HostCommand(1,record);
+                        if((await peers[1].HostCommand(1,record))[1]!=0)
+                            throw new Exception("Guest published a host event");
+                    }
+                }
+                if(native && relay==4 && tick==50) {
+                    foreach(var guest in peers.Skip(1))
+                        foreach(byte expected in new byte[]{1,2,3,4,0}){
+                            var item=await guest.HostCommand(2,new byte[55]);
+                            if(item[2]!=expected)throw new Exception("Delayed host event order or duplicate");
+                        }
+                    Console.WriteLine("Host-only delivery after 25 ticks, in order, exactly once");
+                }
+                if(tick==20 || tick==21){
+                    foreach(byte type in new byte[]{0,2,7,5,1}){
+                        byte[] record=new byte[55];
+                        record[0]=3; record[1]=type==7?(byte)9:(byte)2;
+                        record[2]=type; record[3]=1;
+                        if(type==7)"gateway"u8.CopyTo(record.AsSpan(3));
+                        var results=await Task.WhenAll(peers.Select((peer,i)=>Task.Run(async ()=>{
+                            var local=record.ToArray();
+                            if(i!=0 && type==2)local[3]=255;
+                            return await peer.Gameplay(local);
+                        })));
+                        if(results.Any(r=>!r.SequenceEqual(native?record:new byte[55])))
+                            throw new Exception("Original event route or fallback failed");
+                    }
+                }
                 if (tick >= 3) foreach (var output in outputs)
                     for (int j = 0; j < n; j++) if (BitConverter.ToInt64(output, 8 * j) != 1000 * j + tick - 3) throw new Exception("Wrong seat or frame");
+            }
+            if(relay==4 && Environment.GetEnvironmentVariable("RTA_PARTY_V1")!="0"){
+                // Only the fourth observer has a different view of slot two.
+                await Task.WhenAll(peers.Select((peer,i)=>{
+                    var hashes=new byte[16]; if(i==3)hashes[4]=1;
+                    return peer.CheckCharacters(hashes);
+                }));
+                await Wait(()=>peers.All(peer=>peer.TestCheckResult==5));
             }
             if (n == 4 && relay == 0 && (peers[0].Direct != 0 || peers.Skip(1).Any(p => p.Direct > 2))) throw new Exception("Missing failover");
             var session = peers[0].SessionId;

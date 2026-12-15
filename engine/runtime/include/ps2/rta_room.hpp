@@ -7,6 +7,7 @@
 #include <vector>
 #include <cstring>
 namespace ps2 {
+struct Cpu;
 
 namespace room {
 inline std::atomic<bool> enteringAddress{false}, disconnected{false};
@@ -101,6 +102,9 @@ inline SaveAccess saveAccess;
 inline std::atomic<bool> waitingForSave{false};
 enum class NativeStatus { off, fallback, ready, applied, skipped };
 inline std::atomic<NativeStatus> nativeStatus{NativeStatus::off};
+inline std::atomic<unsigned> nativeEvents{0};
+bool dispatchHostEvents(Cpu &cpu);
+bool nativeCommand(unsigned channel,unsigned address,unsigned length,unsigned caller);
 void finishNativeSave();
 struct PrivateSave {
     unsigned char command[6]{};

@@ -51,7 +51,7 @@ Phase state = idle;
 bool hosting = false;
 std::string endpoint;
 unsigned long long deadline = 0;
-unsigned sequence = 0;
+unsigned sequence = 0, areaSamples = 0;
 #ifdef _WIN32
 HANDLE bridge=INVALID_HANDLE_VALUE;
 #else
@@ -108,7 +108,42 @@ template<unsigned N> struct Preserve {
     explicit Preserve(unsigned address):at(address){std::memcpy(bytes,g_ram+at,N);}
     ~Preserve(){std::memcpy(g_ram+at,bytes,N);}
 };
-bool live=false;
+bool live=false, gameplay=false, extended=false, hostEvents=false;
+unsigned drained=0;
+unsigned observedProducers[64]{}, observedCount=0;
+static void traceLocalProducer(unsigned caller,unsigned handler,unsigned type,unsigned length){
+    if(!hostEvents || observedCount==64)return;
+    for(unsigned i=0;i<observedCount;++i)if(observedProducers[i]==caller)return;
+    observedProducers[observedCount++]=caller;
+    // Only record code locations and shapes. Never log save or packet contents.
+    std::fprintf(stderr,"[room] local event pc=%x handler=%x type=%u bytes=%u\n",caller,handler,type,length);
+}
+// Both the original session loop (133420) and local loop (174B5C)
+// call 17421C. Run its packet writer on a temporary controller report.
+// The inverse is also the lossless wire fallback for a changed code image.
+void swapPadOrder(unsigned char* pad){
+    std::swap(pad[0],pad[1]);
+    std::swap(pad[2],pad[4]);
+    std::swap(pad[3],pad[5]);
+}
+bool packPad(unsigned char* pad){
+    constexpr unsigned raw=0x7cbc00, output=0x1ffdf00;
+    Preserve<18> report(raw);
+    Preserve<8> encoded(output);
+    st8(raw+2,~pad[0]);st8(raw+3,~pad[1]);
+    std::memcpy(g_ram+raw+4,pad+2,4);
+    std::memcpy(g_ram+raw+16,pad+6,2);
+    Cpu cpu{};
+    set32(cpu.r[17],output);
+    if(!interpretRoomSlice(cpu,0x174374,0x1743ec,0x10c493aa,0))return false;
+    std::memcpy(pad,g_ram+output,8);
+    return true;
+}
+bool padReady(){
+    unsigned char test[]={0x27,0xb1,1,77,129,255,13,219};
+    constexpr unsigned char expected[]={0xb1,0x27,129,255,1,77,13,219};
+    return packPad(test) && !std::memcmp(test,expected,8);
+}
 struct ExitResult { unsigned flags, delay; };
 bool run(unsigned char* wire,bool receive,unsigned player=0,bool session=false,ExitResult* result=nullptr){
     const auto& p=*profile();
@@ -295,7 +330,12 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
     if(op==4 && pads)std::memcpy(request+8,pads,8);
     const bool first=op==4 && !sequence;
     const bool candidate=first && nativeProbe::ready();
-    if(candidate)request[1]=0xd4;
+    if(candidate){
+        request[1]=0xd4;
+        request[2]=os::env("RTA_NATIVE_GAMEPLAY")=="1";
+        request[3]=request[2] && os::env("RTA_NATIVE_EXTENDED")=="1" && nativeProbe::padReady();
+        request[4]=request[3] && os::env("RTA_HOST_EVENTS")=="1";
+    }
     const bool probe=first && !candidate && nativeProbe::enabled();
     if(probe){
         request[1]=0xd3;
@@ -336,8 +376,11 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
     };
 #endif
     if(!transfer(true,request,sizeof(request)) ||
+       (op==10 && !transfer(true,pads,16)) ||
+       (op==9 && !transfer(true,pads,55)) ||
        (op==8 && !transfer(true,pads,0x4c30)) ||
        !transfer(false,reply,sizeof(reply)) ||
+       (op==9 && !reply[32] && !transfer(false,pads,55)) ||
        (op==8 && !reply[32] && !transfer(false,pads,0x4c30))){
 #ifdef _WIN32
         CloseHandle(bridge);
@@ -348,8 +391,22 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
         return false;
     }
     if(reply[32])return false;
+    if(op==10){pads[0]=reply[0];return true;}
     if(first){
-        nativeProbe::live=candidate && reply[0]==0xd4;
+        nativeProbe::observedCount=0;
+        nativeProbe::hostEvents=candidate && request[4] && reply[0]==0xd7;
+        nativeProbe::drained=0;
+        nativeProbe::extended=nativeProbe::hostEvents || (candidate && request[3]==1 && reply[0]==0xd6);
+        nativeProbe::gameplay=nativeProbe::extended || (candidate && request[2]==1 && reply[0]==0xd5);
+        if(nativeProbe::extended)std::fprintf(stderr,"[room] original controller codec enabled\n");
+        nativeProbe::live=nativeProbe::gameplay || (candidate && reply[0]==0xd4);
+        areaSamples=0;
+        nativeEvents=nativeProbe::gameplay?1u:0u;
+        if(nativeProbe::hostEvents){
+            nativeEvents.fetch_or(1024);
+            std::fprintf(stderr,"[room] host events enabled\n");
+        }
+        if(nativeProbe::gameplay)std::fprintf(stderr,"[room] native gameplay enabled\n");
         if(nativeProbe::live)reply[0]=0;
         if(os::env("RTA_NATIVE_LIVE")=="1")
             nativeStatus=nativeProbe::live?NativeStatus::ready:NativeStatus::fallback;
@@ -367,7 +424,7 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
             std::memcpy(reply,neutral,8);
         }else std::fprintf(stderr,"[room] native probe unavailable, using pad sync\n");
     }
-    if(op==5 || op==6 || op==7 || op==8)return true;
+    if(op==5 || op==6 || op==7 || op==8 || op==9)return true;
     if(pads){std::memcpy(pads,reply,32);return true;}
     if(reply[0]==1){state=connecting;return true;}
     if(reply[0]!=2 && reply[0]!=3)return false;
@@ -492,6 +549,272 @@ void openRoom(unsigned players,unsigned code){
     if(!callLauncher(1,players,code))fail();
 }
 std::string address() { return endpoint; }
+// Called at the original command boundary before its local handler dispatch.
+// Never take a target address, object reference or level name from the wire.
+// Only the USA v2.00 catalog supplies a travel string to the handler.
+// Reject paths, prefixes and unknown destinations even from the host.
+static unsigned catalogLevel(const unsigned char *name,unsigned size){
+    if(size<2 || size>9 || name[size-1] || std::memchr(name,0,size-1))return 0;
+    for(unsigned at=0x53d6b8;at<0x53da70;at+=8)
+        if(!std::memcmp(g_ram+at,name,size))return at;
+    return 0;
+}
+
+// 1C5F78 searches three 64-entry merchant lists. Send only list and
+// item indices plus an identity check. Never dispatch a remote pointer.
+static unsigned merchantItem(unsigned group,unsigned index){
+    if(group>=3 || index>=64)return 0;
+    unsigned list=0x866e78+group*4616;
+    unsigned count=ld32(list+4608);
+    if(count>64 || index>=count)return 0;
+    unsigned address=list+72*index, definition=ld32(address);
+    return definition>=0x100000 && definition<=0x1ffff80 ? address : 0;
+}
+static unsigned itemDigest(unsigned address){
+    unsigned hash=2166136261u;
+    for(unsigned i=0;i<72;++i)hash=(hash^ld8(address+i))*16777619u;
+    return hash;
+}
+static bool encodeMerchant(unsigned char *packet,unsigned local){
+    if(local<0x866e78)return false;
+    const auto offset=local-0x866e78;
+    unsigned group=offset/4616, index=(offset%4616)/72;
+    if(merchantItem(group,index)!=local)return false;
+    packet[4]=static_cast<unsigned char>(group);
+    packet[5]=static_cast<unsigned char>(index);
+    unsigned hash=itemDigest(local);
+    std::memcpy(packet+6,&hash,4);
+    return true;
+}
+static unsigned resolveMerchant(const unsigned char *packet){
+    unsigned local=merchantItem(packet[4],packet[5]), hash=0;
+    std::memcpy(&hash,packet+6,4);
+    return local && itemDigest(local)==hash?local:0;
+}
+
+// Record layout at 22FA50: counted identifier, alignment, actor and flags,
+// three coordinates and two 16-bit values. No guest memory addresses.
+static unsigned hostCategory(const unsigned char *packet){
+    const unsigned channel=packet[0], length=packet[1], type=packet[2];
+    if(channel>=16 || !length || length>50)return 0;
+    const unsigned handler=ld32(nativeProbe::usa.table+4*channel);
+    if(channel==ld32(0x866d18) && handler==0x1bfdb0 && packet[3]<seats){
+        if(length==3 && (type==5 || type==9))return 64;
+        if(length==4 && type==6 && packet[4]<8 && !packet[5])return 64;
+    }
+    if(channel==ld32(0x86a6a0) && handler==0x1c5d28 && type==0 && length==8 &&
+       packet[3]<seats && resolveMerchant(packet))return 128;
+    if(channel==ld32(0x8e2e94) && handler==0x22ee2c){
+        if(!type && length>=24){
+            const unsigned n=packet[3], tail=(n+5)&~3u;
+            if(!n || tail+20!=length || packet[2+tail]>=seats || packet[2+tail+3])return 0;
+            for(unsigned i=0;i<n;++i){
+                unsigned b=packet[4+i];
+                if(!((b>='a' && b<='z') || (b>='A' && b<='Z') ||
+                     (b>='0' && b<='9') || b=='_' || b=='-'))return 0;
+            }
+            for(unsigned i=0;i<3;++i){
+                unsigned bits;
+                std::memcpy(&bits,packet+2+tail+4+i*4,4);
+                if((bits&0x7fffffff)>0x4b800000)return 0;
+            }
+            return 2;
+        }
+        if((length==1 && (type==1 || type==3 || type==4)) ||
+           (length==2 && type==2 && (packet[3]==1 || packet[3]==255)))return 4;
+    }
+    if(channel==ld32(nativeProbe::usa.selector) && handler==nativeProbe::usa.handler &&
+       type==7 && ld32(nativeProbe::usa.cases+28)==0x1d9004 &&
+       catalogLevel(packet+3,length-1))return 8;
+    return 0;
+}
+
+// Some original handlers call synchronous IOP services. They can yield
+// across a scheduler boundary. Keep the continuation on this EE thread's
+// own stack so the scheduler can resume the actual handler and its caller.
+constexpr unsigned padEntry=0x174410, eventFrame=288, frameTag=0x52544145;
+static bool finishHostEvent(Cpu &cpu){
+    unsigned sp=cpu.r[29].w[0];
+    if(cpu.r[31].w[0]!=padEntry || sp<0x100000 || sp>0x2000000-eventFrame ||
+       ld32(sp+64)!=frameTag || ld32(sp+68)!=sp+eventFrame)return false;
+    nativeEvents.fetch_or(ld32(sp+72)|2048);
+    std::fprintf(stderr,"[room] applied host event input %u channel %u command %u\n",
+                 sequence,ld8(sp+76),ld8(sp+77));
+    st32(sp+64,0);
+    std::memcpy(cpu.r+4,g_ram+sp+80,8*sizeof(Reg128));
+    std::memcpy(cpu.r+31,g_ram+sp+208,sizeof(Reg128));
+    set32(cpu.r[29],sp+eventFrame);
+    return true;
+}
+
+static bool applyHostEvent(Cpu &cpu,const unsigned char *packet){
+    unsigned kind=hostCategory(packet);
+    if(!kind)return false;
+    const unsigned stack=cpu.r[29].w[0];
+    if(stack<0x110000 || stack>0x2000000 || (stack&15))return false;
+    const unsigned sp=stack-eventFrame, data=stack-64;
+    st32(sp+64,frameTag);st32(sp+68,stack);st32(sp+72,kind);
+    st8(sp+76,packet[0]);st8(sp+77,packet[2]);
+    std::memcpy(g_ram+sp+80,cpu.r+4,8*sizeof(Reg128));
+    std::memcpy(g_ram+sp+208,cpu.r+31,sizeof(Reg128));
+    std::memcpy(g_ram+data,packet+2,packet[1]);
+    if(kind==128){
+        st16(data+2,0);
+        st32(data+4,resolveMerchant(packet));
+    }
+    // Inventory subtype 9 reads a halfword but consumes its low byte only.
+    if(kind==64 && packet[2]==9)st8(data+3,0);
+    if(kind==8){
+        const auto level=catalogLevel(packet+3,packet[1]-1);
+        std::memcpy(g_ram+data+1,g_ram+level,packet[1]-1);
+        st8(0x44f208,0);
+    }
+    set32(cpu.r[29],sp);
+    set32(cpu.r[4],data);
+    set32(cpu.r[5],packet[1]);
+    set32(cpu.r[31],padEntry);
+    call(cpu,ld32(nativeProbe::usa.table+4*packet[0]),0);
+    return true;
+}
+
+bool dispatchHostEvents(Cpu &cpu){
+    if(finishHostEvent(cpu))return false;
+    using namespace nativeProbe;
+    if(!hostEvents || !localSeat || !sequence || drained==sequence || !managed ||
+       state!=playing || loadingArea || privateSave.owner!=4 || importSignal.owner!=4 ||
+       ld8(usa.online))return false;
+    drained=sequence;
+    for(unsigned i=0;i<16;++i){
+        unsigned char packet[55]{};
+        if(!callLauncher(9,2,0,packet)){fail();return false;}
+        if(!packet[1])break;
+        if(!applyHostEvent(cpu,packet)){
+            nativeEvents.fetch_or(16);
+            std::fprintf(stderr,"[room] rejected host event channel %u command %u\n",packet[0],packet[2]);
+        }
+        else if(cpu.pc!=padEntry || !finishHostEvent(cpu))return true;
+        if(loadingArea || state!=playing)break;
+    }
+    return false;
+}
+
+bool nativeCommand(unsigned channel,unsigned address,unsigned length,unsigned caller){
+    using namespace nativeProbe;
+    if(!gameplay || !managed || state!=playing || loadingArea || ld8(usa.online) ||
+       channel>=16 || !length || length>53 || address<0x100000 || address>0x02000000-64 ||
+       privateSave.owner!=4 || importSignal.owner!=4)return false;
+    const unsigned handler=ld32(usa.table+4*channel);
+    const unsigned type=ld8(address);
+    unsigned category=0;
+    bool localReference=false;
+    if(extended && handler==0x1bfdb0 && channel==ld32(0x866d18)){
+        // Each entry is a verified return PC, subtype and record length.
+        struct Inventory {unsigned pc,type,size;};
+        constexpr Inventory producers[]={
+            {0x1c0480,9,3},{0x1c181c,9,3},{0x1c33b8,1,8},
+            {0x1c559c,5,3},{0x1c55d4,9,3},{0x1c5618,10,10},
+            {0x1c5658,4,4},{0x1c5770,8,16},{0x1c57ac,6,4},
+            {0x1c57f4,7,8},{0x1c5830,1,8},{0x1c5870,2,8},{0x1c5a0c,0,13}
+        };
+        for(auto entry:producers)
+            if(caller==entry.pc && type==entry.type && length==entry.size)category=64;
+        if(caller==0x1c5294 && type==9 && length==3)category=64;
+        localReference=type==0 || type==1 || type==2 || type==7;
+    }else if(extended && handler==0x1c5d28 && channel==ld32(0x86a6a0)){
+        if((type==0 && length==8 && caller==0x1c603c) ||
+           (type==1 && length==13 && (caller==0x1ce528 || caller==0x1d1370))){
+            category=128;
+            localReference=type==0;
+        }
+    }else if(extended && handler==usa.handler && channel==ld32(usa.selector) &&
+             ((caller==0x1de098 && type==0 && length==4) ||
+              (caller==0x1de0d0 && type==13 && length==3) ||
+              (caller==0x1de160 && type==3 && length==2) ||
+              (caller==0x1de194 && type==4 && length==2) ||
+              (caller==0x1de248 && type==6 && length==2) ||
+              (caller==0x1de280 && type==8 && length==1) ||
+              (caller==0x1de460 && type==9 && length==1) ||
+              (caller==0x1de610 && type==12 && length==1))){
+        category=256;
+    }else if(handler==0x22ee2c && channel==ld32(0x8e2e94)){
+        if(caller==0x22fb9c && type==0)category=2;
+        else if((caller==0x2303f8 && type==1 && length==1) ||
+                ((caller==0x230398 || caller==0x2303cc) && type==2 && length==2 &&
+                 (ld8(address+1)==1 || ld8(address+1)==255)) ||
+                ((caller==0x230090 || caller==0x230304) && (type==3 || type==4) && length==1))
+            category=4;
+    }else if(handler==usa.handler && channel==ld32(usa.selector) &&
+             caller==0x1de5dc && type==11 && length==4){
+        // The local producer counts only its four-byte header. Include the
+        // trailing destination through its terminator for comparison.
+        while(length<53 && ld8(address+length))++length;
+        if(length==53 || length==4)return false;
+        // The online producer at 1D9250 uses subtype 7 and one header
+        // byte instead of four. Only a local destination can authorize it.
+        if(ld32(usa.cases+7*4)!=0x1d9004)return false;
+        length-=2;
+        category=8;
+    }
+    if(!category){
+        traceLocalProducer(caller,handler,type,length);
+        return false;
+    }
+    unsigned char packet[55]={static_cast<unsigned char>(channel),static_cast<unsigned char>(length)};
+    const unsigned wireType=category==8?7:type;
+    packet[2]=static_cast<unsigned char>(wireType);
+    const unsigned tail=address+(category==8?4:1);
+    std::memcpy(packet+3,g_ram+tail,length-1);
+    // Never transmit the local object word. Restore it before comparison
+    // so the guest can only dispatch the object its game already selected.
+    if(localReference)std::memset(packet+6,0,4);
+    // The first (neutral) exchange is reserved for negotiation and fixtures.
+    // Suppress the matching guest producer even if its timing differs from
+    // the host. The ordered receiver is the only dispatch site on the guest.
+    if(sequence && hostEvents && category==128 && type==0 && ld16(address+2)==0 &&
+       encodeMerchant(packet,ld32(address+4)) && hostCategory(packet)==128){
+        if(localSeat)return true;
+        if(!callLauncher(9,1,0,packet))nativeEvents.fetch_or(16);
+        else nativeEvents.fetch_or(128);
+        // The original local record already contains the correct reference.
+        return false;
+    }
+    bool publish=sequence && hostEvents && category!=128 && hostCategory(packet)==category;
+    if(publish && localSeat)return true;
+    if(sequence && !publish)traceLocalProducer(caller,handler,type,length);
+    if(!callLauncher(9,publish?1:0,0,packet) || packet[0]!=channel || packet[1]!=length || packet[2]!=wireType){
+        nativeEvents.fetch_or(16);return false;
+    }
+    if(localReference)std::memcpy(packet+6,g_ram+address+4,4);
+    // Only a dialogue direction can be corrected. The other records must
+    // match the local producer exactly, including the local destination.
+    const bool direction=category==4 && type==2;
+    if(direction ? (packet[3]!=1 && packet[3]!=255) : std::memcmp(packet+3,g_ram+tail,length-1)!=0){
+        nativeEvents.fetch_or(16);return false;
+    }
+    // Unpack using the original online ring reader, stopping just before
+    // jalr. The original call site below the hook dispatches exactly once.
+    constexpr unsigned ring=0x01ffe000, data=ring+64;
+    Preserve<128> scratch(ring);
+    std::memcpy(g_ram+ring,packet,length+2);
+    Cpu cpu{};
+    set32(cpu.r[18],ring-0x24a0);
+    set32(cpu.r[19],length+2);
+    set32(cpu.r[20],data);
+    set32(cpu.r[21],usa.table);
+    if(!interpretRoomSlice(cpu,0x13acc0,0x13ad24,0x20bf3a9d,0) ||
+       cpu.r[3].w[0]!=handler || cpu.r[16].w[0]!=length ||
+       std::memcmp(g_ram+data,packet+2,length)){
+        nativeEvents.fetch_or(16);return false;
+    }
+    std::memcpy(g_ram+address,g_ram+data,length);
+    // Local 18CB80 also clears this byte. The online handler at 1D9004
+    // shares the other transition writes and reads a terminated string.
+    if(category==8)st8(0x44f208,0);
+    nativeEvents.fetch_or(category);
+    std::fprintf(stderr,"[room] native gameplay input %u channel %u command %u\n",sequence,channel,wireType);
+    return false;
+}
+
 // Apply the validated handler result only after restoring the pre-browser
 // checkpoint. All pointers come from this machine, never from the sender.
 void finishNativeSave(){
@@ -515,7 +838,8 @@ void finishNativeSave(){
 }
 
 void close() {
-    nativeProbe::live=false;
+    nativeProbe::hostEvents=nativeProbe::live=nativeProbe::gameplay=nativeProbe::extended=false;
+    nativeEvents=0;
     nativeStatus=NativeStatus::off;
     privateSave.clear();
     saveAccess.resetBrowser();
@@ -689,8 +1013,7 @@ bool exchange(unsigned char *local, unsigned char *remote) {
 }
 void beginArea() {
     if(!managed || state!=playing || loadingArea || !destinationAddress || !ld8(destinationAddress))return;
-    // Only compare the locally selected destination. Network data
-    // must never be used as a path or written into the game's level buffer.
+    // Compare the locally resolved destination before committing travel.
     areaKey=2166136261u;
     for(unsigned i=0;i<64;++i){
         unsigned b=ld8(destinationAddress+i);
@@ -705,9 +1028,30 @@ void finishArea() {
     if(!loadingArea)return;
     loadingArea=false;
     std::fprintf(stderr,"[room] input %u ready for area %08x\n",sequence,areaKey);
+    areaSamples=0;
     if(!callLauncher(7,0,areaKey)){areaFailed=true;fail();return;}
     localTick=0;
     std::fprintf(stderr,"[room] input %u resumed area %08x\n",sequence,areaKey);
+}
+// 1DE46C uses 1BDC98 on the active and saved player records. Only the
+// active party is shared. Never compute or send a digest of local saves.
+void checkCharacters(){
+    unsigned char hashes[16]{};
+    for(unsigned i=0;i<seats;++i){
+        Cpu cpu{};
+        cpu.budget=100000;
+        set32(cpu.r[4],i);
+        set32(cpu.r[5],nativeProbe::usa.record+0x4c30*i);
+        set32(cpu.r[31],0x100000);
+        call(cpu,0x1bdc98,0);
+        if(cpu.pc!=0x100000)return;
+        std::memcpy(hashes+4*i,&cpu.r[2].w[0],4);
+    }
+    if(callLauncher(10,0,0,hashes) && hashes[0]){
+        if(hashes[0]>1)nativeEvents.fetch_or(512);
+        else nativeEvents.fetch_and(~512u);
+        std::fprintf(stderr,"[room] character check mismatch mask %u\n",hashes[0]>>1);
+    }
 }
 bool sync(unsigned char (&pads)[4][8]) {
     auto one=pads[0],two=pads[1];
@@ -729,8 +1073,108 @@ bool sync(unsigned char (&pads)[4][8]) {
         importSignal.send(one,localSeat);
         privateSave.send(one,localSeat);
         nativeProbe::encode(one);
+        // The first input is always neutral and negotiates the codec.
+        // Keep control markers reversible, including private save and import.
+        if(nativeProbe::extended){
+            if(nativeProbe::packPad(one))nativeEvents.fetch_or(32);
+            else {nativeProbe::swapPadOrder(one);nativeEvents.fetch_or(16);}
+        }
         if(!callLauncher(4,0,0,&pads[0][0])){fail();return false;}
+        // Exercise delivery through the actual pad hook after negotiation,
+        // without a guest producer. Send the current byte so this is idempotent.
+        if(sequence==32 && nativeProbe::hostEvents && !localSeat &&
+           os::env("RTA_EVENT_FIXTURE")=="1"){
+            constexpr unsigned temp=0x1ffdf00;
+            nativeProbe::Preserve<4> keep(temp);
+            st8(temp,9);st8(temp+1,0);st8(temp+2,ld8(0x4d8b48));
+            nativeCommand(ld32(0x866d18),temp,3,0x1c55d4);
+        }
+        // Isolated RoomTests fixture. Exercise the pipe and original ring
+        // decoder without dispatching a fictitious interaction into gameplay.
+        if(!sequence && nativeProbe::gameplay && os::env("RTA_EVENT_FIXTURE")=="1"){
+            constexpr unsigned at=0x01ffdf00;
+            nativeProbe::Preserve<64> saved(at);
+            auto previous=nativeEvents.load();
+            const unsigned dialog=ld32(0x8e2e94);
+            std::memset(g_ram+at,0,64);
+            nativeCommand(dialog,at,32,0x22fb9c);
+            st8(at,2);st8(at+1,localSeat?255:1);
+            // Exercise the actual generated send hook and registered choice
+            // handler with a disposable three-option dialogue.
+            constexpr unsigned stack=0x01fff000, menu=0x8e2ca8;
+            nativeProbe::Preserve<2048> stackCopy(stack-2048);
+            nativeProbe::Preserve<176> dialogCopy(menu);
+            st32(menu,1);st32(menu+4,0);st32(menu+16,1);st32(menu+20,1);
+            st32(0x8e2d18,3);
+            Cpu fixture{};
+            fixture.budget=100000;
+            const unsigned ret=localSeat?0x230398:0x2303cc;
+            set32(fixture.r[29],stack);set32(fixture.r[31],ret);
+            set32(fixture.r[4],dialog);set32(fixture.r[5],at);set32(fixture.r[6],2);
+            if(dialog<16 && ld32(nativeProbe::usa.table+4*dialog)==0x22ee2c)
+                call(fixture,0x13db38,0);
+            const bool direction=fixture.pc==ret && ld8(at+1)==1 && ld32(menu+20)==2;
+            std::memset(g_ram+at,0,64);
+            st8(at,11);
+            std::memcpy(g_ram+at+4,"gateway",8);
+            nativeProbe::Preserve<1> transitionFlag(0x44f208);
+            nativeCommand(ld32(nativeProbe::usa.selector),at,4,0x1de5dc);
+            const bool travel=ld8(at)==7 && !std::memcmp(g_ram+at+1,"gateway",8);
+            std::fprintf(stderr,"[room] event fixture mask %u direction %u dialog %u\n",
+                         nativeEvents.load(),unsigned(direction && travel),dialog);
+            if(nativeProbe::extended){
+                std::memset(g_ram+at,0,64);
+                st8(at,5);
+                nativeCommand(ld32(0x866d18),at,3,0x1c559c);
+                st8(at,0);
+                st32(at+4,0x100000+localSeat);
+                nativeCommand(ld32(0x86a6a0),at,8,0x1c603c);
+                const bool own=ld32(at+4)==0x100000+localSeat;
+                st8(at,3);
+                nativeCommand(ld32(nativeProbe::usa.selector),at,2,0x1de160);
+                std::fprintf(stderr,"[room] extended fixture mask %u local reference %u\n",
+                             nativeEvents.load(),unsigned(own));
+            }
+            if(nativeProbe::hostEvents){
+                {
+                    constexpr unsigned list=0x866e78;
+                    nativeProbe::Preserve<72> entry(list);
+                    nativeProbe::Preserve<4> count(list+4608);
+                    st32(list+4608,1);st32(list,0x110000);
+                    unsigned char item[55]={static_cast<unsigned char>(ld32(0x86a6a0)),8,0};
+                    bool ok=encodeMerchant(item,list) && resolveMerchant(item)==list && hostCategory(item)==128;
+                    st8(list+8,ld8(list+8)^1);
+                    ok=ok && !resolveMerchant(item) && !hostCategory(item);
+                    item[4]=3;
+                    ok=ok && !resolveMerchant(item);
+                    std::fprintf(stderr,"[room] merchant bounds and identity %u\n",unsigned(ok));
+                }
+                unsigned char choice[55]={static_cast<unsigned char>(dialog),2,2,1};
+                st32(menu,1);st32(menu+4,0);st32(menu+16,1);st32(menu+20,1);
+                st32(0x8e2d18,3);
+                set32(fixture.r[29],stack);
+                if(!localSeat)callLauncher(9,1,0,choice);
+                else {
+                    // No matching guest producer. Exercise the actual receiver.
+                    sequence=1;
+                    fixture.budget=100000;
+                    // The host can still be completing its own fixture.
+                    for(unsigned attempt=0;attempt<200;++attempt){
+                        nativeProbe::drained=0;
+                        if(dispatchHostEvents(fixture) || ld32(menu+20)!=1)break;
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    }
+                    sequence=0;
+                    nativeProbe::drained=0;
+                    std::fprintf(stderr,"[room] unsolicited choice result %u\n",ld32(menu+20));
+                }
+            }
+            nativeEvents=previous;
+        }
         for(unsigned i=0;i<seats;++i){
+            // Feed the virtual pad path, retaining its polling cadence.
+            // The game runs 174410 on the resulting record for each seat.
+            if(nativeProbe::extended)nativeProbe::swapPadOrder(pads[i]);
             importSignal.receive(pads[i],i);
             nativeProbe::decode(pads[i],i);
             privateSave.receive(pads[i],i);
@@ -742,6 +1186,8 @@ bool sync(unsigned char (&pads)[4][8]) {
         for(unsigned i=0;i<seats;++i)
             for(auto b:pads[i])digest=(digest^b)*16777619u;
         ++sequence;
+        if(nativeProbe::extended && ++areaSamples%300==0 && privateSave.owner==4 && importSignal.owner==4)
+            checkCharacters();
         localSample();
         if(drewPause)lastPause=sequence;
         drewPause=false;

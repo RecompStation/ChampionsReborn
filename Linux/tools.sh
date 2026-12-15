@@ -1,7 +1,7 @@
 # Sourced by Champions.sh after selecting the active installation.
 check_tools() {
     local tool
-    for tool in python3 clang++ cmake ninja curl unzip pkg-config git; do
+    for tool in ar ranlib python3 clang++ cmake ninja curl unzip pkg-config git; do
         command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; return 1; }
     done
     python3 -c 'import tkinter, ssl, sys; assert sys.version_info >= (3,10)' || return 1
@@ -40,6 +40,12 @@ prepare_tools() {
             mv -f "$manager.part" "$manager"
         fi
         "$manager" create --no-rc -y -p "$prefix" -f "$PWD/Linux/tools.lock"
+        # Conda ships target-prefixed binutils. CMake also looks up the short names.
+        for tool in ar ranlib nm strip objcopy objdump; do
+            if [[ ! -e "$prefix/bin/$tool" && -x "$prefix/bin/x86_64-conda-linux-gnu-$tool" ]]; then
+                ln -s "x86_64-conda-linux-gnu-$tool" "$prefix/bin/$tool"
+            fi
+        done
         # Use the packaged sysroot even on hosts without C++ headers or a linker.
         cat > "$prefix/bin/champions-cxx" <<'EOF'
 #!/usr/bin/env bash

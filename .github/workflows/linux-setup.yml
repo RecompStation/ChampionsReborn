@@ -11,10 +11,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
       - run: python3 Linux/package_linux.py
@@ -36,8 +36,10 @@ jobs:
           prepare_tools
           cd engine
           scripts/setup.sh --native-only
-          cmake -S . -B build/check -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$CXX"
-          ninja -C build/check -j3 ps2runtime
+          mkdir -p build/fixture
+          echo 'void fixture() {}' > build/fixture/test.cpp
+          cmake -S . -B build/check -DPS2_GENERATED="$PWD/build/fixture" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$CXX"
+          ninja -C build/check -j3 ps2padtest
           echo '#include <SDL.h>' > build/probe.cpp
           echo 'int main(){ return SDL_Init(0); }' >> build/probe.cpp
           "$CXX" build/probe.cpp $(pkg-config --cflags --libs sdl2) -o build/probe

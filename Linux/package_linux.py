@@ -2,11 +2,25 @@
 import tarfile
 import re
 import io
+import json
+import subprocess
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 sources = (root / "release-files.txt").read_text(encoding="utf-8").splitlines()
-names = ["VERSION", "Linux/updates.py", "LICENSE", "Launcher/OnlineRoom.cs", "Linux/Bridge.csproj",
+subprocess.run(["dotnet","publish",str(root/"Linux/Bridge.csproj"),"-c","Release","-r","linux-x64",
+                "--self-contained","true","-p:PublishSingleFile=true","-p:EnableCompressionInSingleFile=true",
+                "-p:DebugType=None","-o",str(root/"Linux/bin/portable")],check=True)
+assets=json.loads((root/"Linux/obj/project.assets.json").read_text(encoding="utf-8-sig"))
+runtime="Microsoft.NETCore.App.Runtime.linux-x64"
+version=next(dep["version"].strip("[]").split(",")[0] for dep in
+             assets["project"]["frameworks"]["net10.0"]["downloadDependencies"] if dep["name"]==runtime)
+package=next(Path(folder)/runtime.lower()/version for folder in assets["packageFolders"]
+             if (Path(folder)/runtime.lower()/version).is_dir())
+extra={"Linux/Bridge":root/"Linux/bin/portable/Bridge",
+       "Linux/dotnet/LICENSE.TXT":package/"LICENSE.TXT",
+       "Linux/dotnet/THIRD-PARTY-NOTICES.TXT":package/"THIRD-PARTY-NOTICES.TXT"}
+names = ["VERSION","Linux/tools.sh","Linux/tools.lock", "Linux/updates.py", "LICENSE", "Launcher/OnlineRoom.cs", "Linux/Bridge.csproj",
          "Linux/Bridge.cs", "Linux/launcher.py", "Linux/README.md", "Linux/Champions.sh"]
 names.extend(n for n in sources if n.startswith("engine/") and not n.endswith((".cmd",".ps1",".bat")))
 # Bundle only a plain public service address, never credentials or query tokens.
@@ -18,6 +32,15 @@ if config.exists():
 archive = root/"Champions-Setup-Linux.tar.gz"
 expected = []
 with tarfile.open(archive,"w:gz") as out:
+    for name,path in extra.items():
+        data=path.read_bytes()
+        if name=="Linux/Bridge" and not data.startswith(b"\x7fELF"):
+            raise ValueError("Expected a Linux bridge")
+        entry=tarfile.TarInfo("Champions-Reborn/"+name)
+        expected.append(entry.name)
+        entry.size=len(data)
+        entry.mode=0o755 if name=="Linux/Bridge" else 0o644
+        out.addfile(entry,io.BytesIO(data))
     for name in names:
         path = (root/name).resolve()
         if not path.is_file() or path.relative_to(root).as_posix()!=name or path.suffix.lower() in {
@@ -29,7 +52,7 @@ with tarfile.open(archive,"w:gz") as out:
             raise ValueError(destination)
         expected.append(destination)
         data=path.read_bytes()
-        if path.suffix in {".py",".sh",".cs",".csproj",".md"}:
+        if path.suffix in {".py",".sh",".cs",".csproj",".md",".lock"}:
             data=data.replace(b"\r\n",b"\n")
         if name=="Linux/Champions.sh":
             data=data.replace(b'cd "$(dirname "$0")/.."',b'cd "$(dirname "$0")"')

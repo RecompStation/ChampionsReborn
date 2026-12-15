@@ -1,0 +1,48 @@
+name: Linux setup smoke test
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['Linux/**', '.github/workflows/linux-setup.yml']
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - run: python3 Linux/package_linux.py
+      - name: Install and compile without a host toolchain
+        run: |
+          docker run --rm -i -v "$PWD/Champions-Setup-Linux.tar.gz:/setup.tar.gz:ro" ubuntu:24.04 bash -e <<'SCRIPT'
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends curl ca-certificates libicu74 libstdc++6 util-linux
+          useradd -m player
+          su -s /bin/bash player <<'PLAYER'
+          set -eu
+          cd "$HOME"
+          tar xzf /setup.tar.gz
+          cd Champions-Reborn
+          ./Champions.sh --check-tools
+          ./Champions.sh --help
+          Linux/Bridge /bin/true
+          source Linux/tools.sh
+          prepare_tools
+          cd engine
+          scripts/setup.sh --native-only
+          mkdir -p build/fixture
+          echo 'void fixture() {}' > build/fixture/test.cpp
+          cmake -S . -B build/check -DPS2_GENERATED="$PWD/build/fixture" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$CXX"
+          ninja -C build/check -j3 ps2padtest
+          echo '#include <SDL.h>' > build/probe.cpp
+          echo 'int main(){ return SDL_Init(0); }' >> build/probe.cpp
+          "$CXX" build/probe.cpp $(pkg-config --cflags --libs sdl2) -o build/probe
+          build/probe
+          PLAYER
+          SCRIPT

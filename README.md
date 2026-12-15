@@ -25,7 +25,8 @@ Run ` .\Release.ps1 ` in PowerShell with the .NET 10 SDK and Python 3. See the [
 
 ## Linux setup (experimental)
 
-Run `python3 Linux/package_linux.py` to create `Champions-Setup-Linux.tar.gz`.
+Maintainers need Python 3 and the .NET 10 SDK to run `python3 Linux/package_linux.py`.
+Players get a self-contained online bridge and automatic local tool setup on first launch.
 Extract into a fresh folder on x86-64 Linux and run `./Champions.sh`.
 See [Linux instructions](Linux/README.md) for prerequisites and online play.
 

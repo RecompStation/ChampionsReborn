@@ -56,7 +56,7 @@ def unpack(archive, folder):
             target.parent.mkdir(parents=True, exist_ok=True)
             with tar.extractfile(entry) as src, target.open("xb") as out:
                 shutil.copyfileobj(src, out)
-            if target.suffix == ".sh":
+            if target.suffix == ".sh" or target == folder/"Linux/Bridge":
                 target.chmod(0o700)
 
 

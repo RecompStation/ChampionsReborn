@@ -15,9 +15,15 @@ if [[ -f .updates/current ]]; then
         exec ".updates/$active/Champions.sh" "$@"
     fi
 fi
-for tool in python3 clang++ cmake ninja curl unzip pkg-config; do
-    command -v "$tool" >/dev/null || { echo "Missing $tool. See Linux/README.md"; exit 1; }
-done
-pkg-config --exists sdl2 || { echo "Install SDL2 development files. See Linux/README.md"; exit 1; }
+# Keep toolchains outside update stages. Only bootstrapping needs network access.
+source Linux/tools.sh
+prepare_tools
 chmod u+x engine/scripts/*.sh
+if [[ -f Linux/Bridge && ! -x Linux/Bridge ]]; then chmod u+x Linux/Bridge; fi
+if [[ ${1:-} == --check-tools ]]; then
+    probe=$(mktemp -d)
+    trap 'rm -f "$probe/probe"; rmdir "$probe"' EXIT
+    check_tools "$probe"
+    exit
+fi
 exec python3 Linux/launcher.py "$@"

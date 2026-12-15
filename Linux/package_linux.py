@@ -21,7 +21,7 @@ extra={"Linux/Bridge":root/"Linux/bin/portable/Bridge",
        "Linux/dotnet/LICENSE.TXT":package/"LICENSE.TXT",
        "Linux/dotnet/THIRD-PARTY-NOTICES.TXT":package/"THIRD-PARTY-NOTICES.TXT"}
 names = ["VERSION","Linux/tools.sh","Linux/tools.lock", "Linux/updates.py", "LICENSE", "Launcher/OnlineRoom.cs", "Linux/Bridge.csproj",
-         "Linux/Bridge.cs", "Linux/launcher.py", "Linux/README.md", "Linux/Champions.sh"]
+         "Linux/Bridge.cs", "Linux/launcher.py", "Linux/desktop.py", "Linux/README.md", "Linux/Champions.sh"]
 names.extend(n for n in sources if n.startswith("engine/") and not n.endswith((".cmd",".ps1",".bat")))
 # Bundle only a plain public service address, never credentials or query tokens.
 config = root / "rooms.url.txt"

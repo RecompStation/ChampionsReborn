@@ -24,9 +24,125 @@ try
         try { if ((await http.GetStringAsync("http://127.0.0.1:22074/health")).Contains("Champions")) break; } catch (HttpRequestException) { }
         await Task.Delay(50);
     }
-    if (args.Contains("--game"))
+    if(args.Contains("--controllers"))
+    {
+        // Test the actual room protocol. The --game pair separately exercises
+        // the native codec. No game parser receives these synthetic samples.
+        foreach(int capability in new[]{6,7,8,9,10,11,12,13}){
+            bool mixed=capability==6;
+            var peers=Enumerable.Range(0,4).Select(_=>new OnlineRoom(true)).ToArray();
+            try{
+                foreach(var p in peers){
+                    _=p.Run(url,peers[0].Code,4);
+                    await Wait(()=>p.Code!=0);
+                }
+                await Wait(()=>peers[0].Joined==4);
+                await peers[0].Start();
+                await Wait(()=>peers.All(p=>p.Live));
+                await Task.WhenAll(peers.Select(async (p,i)=>{
+                    byte[] offer=new byte[16],reply=new byte[32];
+                    offer.AsSpan(2,6).Fill(1);
+                    offer[7]=(byte)(i==2 && capability==8?1:i==2 && capability==9?2:i==2 && capability==10?3:i==2 && capability==11?4:i==2 && capability==12?5:6);
+                    if(i==2 && capability<8)offer[capability]=0;
+                    await p.FirstLiveSample(offer,reply);
+                    if(reply[0]!=(mixed?0xd8:capability==7?0xd9:capability==8?0xda:capability<=10?0xdb:capability==11?0xdc:capability==12?0xdd:0xde))throw new Exception("Controller vote");
+                }));
+                if(mixed){
+                    for(int j=0;j<12;j++)
+                        await Task.WhenAll(peers.Select(p=>p.Sample(new byte[8],new byte[32])));
+                    Console.WriteLine("One event-only peer kept all seats on legacy input");
+                    continue;
+                }
+                if(capability>=9){
+                    static byte[] Roll(float x,int seed){
+                        byte[] bytes=new byte[55];
+                        BitConverter.TryWriteBytes(bytes,0x10f408);
+                        BitConverter.TryWriteBytes(bytes.AsSpan(4),x);
+                        BitConverter.TryWriteBytes(bytes.AsSpan(16),seed);
+                        return bytes;
+                    }
+                    await peers[0].HostCommand(6,Roll(10,123));
+                    await peers[0].HostCommand(6,Roll(30,456));
+                    foreach(var guest in peers.Skip(1)){
+                        var second=await guest.HostCommand(6,Roll(30,0));
+                        var first=await guest.HostCommand(6,Roll(10,0));
+                        if(BitConverter.ToInt32(first,16)!=123 || BitConverter.ToInt32(second,16)!=456)
+                            throw new Exception("Host roll ordering");
+                    }
+                    Console.WriteLine("Four seats matched reversed item rolls");
+                }
+                var session=peers[0].SessionId;
+                static byte[] Frame(int seat,int number){
+                    var f=new byte[36];
+                    BitConverter.TryWriteBytes(f,0xbd3f);
+                    BitConverter.TryWriteBytes(f.AsSpan(4),number);
+                    f[8]=(byte)(0xf0|seat); f[9]=f[10]=1; f[11]=255;
+                    f[12]=(byte)(number+seat); f[34]=(byte)seat;
+                    f.AsSpan(24,4).Fill(255);
+                    return f;
+                }
+                async Task Play(int ticks){
+                    for(int j=1;j<=ticks;++j){
+                        await Task.WhenAll(peers.Select((p,i)=>Task.Run(async ()=>{
+                            byte[] reply=new byte[144];
+                            await p.Sample(Frame(i,j),reply);
+                            for(int k=0;k<4;k++){
+                                if(!reply.AsSpan(k*36,36).SequenceEqual(j<=3?new byte[36]:Frame(k,j-3)))
+                                    throw new Exception($"Wrong frame {j} on seat {i} for {k}");
+                            }
+                        })));
+                        await Task.Delay(10);
+                    }
+                }
+                await Play(270);
+                await Task.WhenAll(peers.Select(p=>Task.Run(()=>p.BeginArea(1))));
+                await Task.WhenAll(peers.Select(p=>Task.Run(()=>p.FinishArea(1))));
+                await Play(12);
+                const uint blood=0xc4baac02;
+                await Task.WhenAll(peers.Select((p,i)=>Task.Run(async ()=>{
+                    if(i!=1){
+                        for(int j=13;j<94;j++){
+                            var result=new byte[144];
+                            await p.Sample(Frame(i,j),result);
+                            if(j>=16 && result[71]!=1)throw new Exception("Stopped guest input");
+                            var area=BitConverter.ToUInt32(await p.HostCommand(3,new byte[55]));
+                            if(area==blood)break;
+                            if(j==93 || area!=0)throw new Exception("Travel recovery");
+                        }
+                    }
+                    await p.BeginArea(blood);
+                }))).WaitAsync(TimeSpan.FromSeconds(15));
+                await Task.WhenAll(peers.Select(p=>Task.Run(()=>p.FinishArea(blood))));
+                await Play(12);
+                if(session==Guid.Empty || peers.Where((p,i)=>p.SessionId!=session || p.PartySlot!=i ||
+                    p.Revision!=2 || p.CommittedArea!=blood).Any())throw new Exception("Lost roster");
+                Console.WriteLine("Four native streams passed wraparound, guest-first blood1 and resume");
+            }finally{foreach(var p in peers)p.Dispose();}
+        }
+    }
+    else if (args.Contains("--native-datagrams"))
+    {
+        using var host = new OnlineRoom(true);
+        using var guest = new OnlineRoom(true);
+        _ = host.Run(url, 0, 4);
+        await Wait(() => host.Code != 0);
+        _ = guest.Run(url, host.Code, 4);
+        await Wait(() => host.Joined == 2);
+        await host.Start();
+        await Wait(() => host.Live && guest.Live);
+        int sequence = 0;
+        while (Console.ReadLine() is string line)
+        {
+            var bytes = Convert.FromHexString(line);
+            var (source, target) = sequence % 2 == 0 ? (host,guest) : (guest,host);
+            var received = await source.TestRelay(target, ++sequence, bytes);
+            Console.WriteLine("DATAGRAM " + Convert.ToHexString(received));
+        }
+    }
+    else if (args.Contains("--game"))
     {
         bool pair = args.Contains("--party-pair");
+        bool frameTest = Environment.GetEnvironmentVariable("RTA_FRAME_SYNC")=="1";
         if (pair && Environment.GetEnvironmentVariable("RTA_PARTY_V1") == "0") throw new InvalidOperationException("Pair ownership test requires party mode");
         int count = pair ? 2 : 4;
         var root = Directory.GetCurrentDirectory();
@@ -34,7 +150,7 @@ try
         var engine = Path.Combine(root, "engine");
         // Recreate a clean pre-lobby test state from the user's local build.
         var state = "lobby-" + Guid.NewGuid().ToString("N") + ".state";
-        var testRoot = pair ? "games/rta/room-tests/" + Path.GetFileNameWithoutExtension(state) : "games/rta/room-tests";
+        var testRoot = pair || frameTest ? "games/rta/room-tests/" + Path.GetFileNameWithoutExtension(state) : "games/rta/room-tests";
         var saves = Directory.CreateDirectory(Path.Combine(engine, testRoot)).FullName;
         var start = new ProcessStartInfo(Path.Combine(engine, runner))
         {
@@ -81,7 +197,8 @@ try
                 };
                 if(pair && Environment.GetEnvironmentVariable("RTA_NATIVE_GAMEPLAY")=="1")
                     p.Environment["RTA_EVENT_FIXTURE"]="1";
-                p.Environment["RTA_SAVES"] = pair ? Directory.CreateDirectory(Path.Combine(saves, $"peer{i}")).FullName : saves;
+                if(frameTest) p.Environment["RTA_FRAME_TEST"]="1";
+                p.Environment["RTA_SAVES"] = pair || frameTest ? Directory.CreateDirectory(Path.Combine(saves, $"peer{i}")).FullName : saves;
                 p.Environment["RTA_READONLY"] = i==0?"0":"1";
                 p.Environment["RTA_INSTANCE"] = (i+1).ToString();
                 p.Environment["PS2_SCALE"] = "1";
@@ -92,11 +209,29 @@ try
                 if (i == 0) await Wait(() => link.CurrentCode > 0);
             }
             var completed = 0;
+            var verifiedSlots = new HashSet<int>();
+            string? controllerDigest = null;
             foreach (var game in games)
             {
                 await game.proc.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(3));
                 var log = await game.log;
                 Console.WriteLine(string.Join("\n", log.Split('\n').Where(l => l.StartsWith("[room]"))));
+                if(frameTest){
+                    // Concurrent guest processes can join in a different order.
+                    // Compare the native seat to the room assignment, never the PID order.
+                    int slot = game.link.TestSlot;
+                    if(slot<0 || slot>=count || !verifiedSlots.Add(slot) ||
+                       (slot==0)!=(game.proc==games[0].proc) ||
+                       !log.Contains($"P{slot+1} of {count}, 0 direct") ||
+                       !log.Contains($"native roster {count} local P{slot+1} verified"))
+                        throw new Exception($"Incorrect or duplicate room assignment {slot}");
+                    string prefix=$"[room] synchronized 1200 inputs, {count} players pads=";
+                    var line=log.Split('\n').Single(l=>l.StartsWith(prefix));
+                    var digest=line.Substring(prefix.Length,8);
+                    controllerDigest??=digest;
+                    if(controllerDigest!=digest || log.Contains("native controller error"))
+                        throw new Exception("Controller divergence");
+                }
                 if (pair)
                 {
                     var link = game.link;
@@ -110,10 +245,25 @@ try
                     bool saveExit = log.Contains("[room] native save exit verified");
                     bool roster = log.Contains($"[room] native roster 2 local P{link.TestSlot + 1} verified");
                     bool verified = log.Contains($"[room] native channel 3 P{link.TestSlot + 1} handler verified");
-                    if (roster == (probe || live) && verified == probe && saveExit == (live || mode == "save") &&
+                    bool packets=hostMode && Environment.GetEnvironmentVariable("RTA_DATAGRAMS")=="1";
+                    bool controllers=packets && Environment.GetEnvironmentVariable("RTA_FRAME_SYNC")=="1";
+                    if (log.Contains("lethal host hit verified 1")==controllers &&
+                        log.Contains("combat XP 122 235")==controllers &&
+                        log.Contains("combat fixture hp 42960000 player 42480000 verified 1")==controllers &&
+                        log.Contains("world rolls and named item verified")==controllers &&
+                        log.Contains("item roll and pickup verified")==controllers &&
+                        log.Contains("pickup wallets 512 777")==controllers &&
+                        log.Contains("queued P2 gold 12")==controllers &&
+                        log.Contains("pickup wallets 500 789")==controllers &&
+                        log.Contains("native frame 1200 ready for 2 seats")==controllers &&
+                        log.Contains("BD3F relay enabled")==packets &&
+                        (!packets || (log.Contains(link.TestSlot==0?"BD3F sent channel 2":"BD3F parsed channel 2") &&
+                         log.Contains(link.TestSlot==0?"BD3F sent channel 5":"BD3F parsed channel 5") &&
+                         !log.Contains("BD3F build failed"))) &&
+                        roster == (probe || live) && verified == probe && saveExit == (live || mode == "save") &&
                         (!extended || log.Contains("character check mismatch mask")) &&
                         log.Contains("host events enabled") == hostMode &&
-                        (!hostMode || (log.Contains("merchant bounds and identity 1") &&
+                        (!hostMode || (log.Contains("merchant bounds and identity 1") && log.Contains("travel recovery catalog 1") &&
                             (link.TestSlot==0 || (log.Contains("unsolicited choice result 2") &&
                              log.Contains("channel 5 command 9"))))) &&
                         log.Contains("original controller codec enabled") == extended &&
@@ -128,10 +278,24 @@ try
                         !log.Contains("restored host checkpoint")) completed++;
                     continue;
                 }
+                if(frameTest){
+                    if(log.Contains("native frame 1200 ready for 4 seats") &&
+                       log.Contains("world rolls and named item verified") &&
+                       log.Contains("combat XP 122 235") &&
+                       log.Contains("combat fixture hp 42960000 player 42480000 verified 1") &&
+                       log.Contains("lethal host hit verified 1") &&
+                       log.Contains("character check mismatch mask 0") &&
+                       !log.Contains("native controller error") &&
+                       game.proc.ExitCode==0 &&
+                       game.link.TestSession!=Guid.Empty && game.link.TestSession==games[0].link.TestSession)
+                        completed++;
+                    continue;
+                }
                 var expected = game.proc == games[0].proc ? "published local checkpoint at 32" : "restored host checkpoint at 32";
                 if (log.Contains("synchronized 300 inputs, 4 players") && log.Contains(expected)) completed++;
             }
-            if (completed != count) throw new Exception(pair ? "Pair ownership test failed" : "Not all games reached 300 input frames");
+            if(frameTest && completed==count) Console.WriteLine($"Verified {count} relay seats with matching controller digest {controllerDigest}");
+            if (completed != count) throw new Exception(frameTest ? $"Native controller test passed for {completed}/{count} players" : pair ? "Pair ownership test failed" : "Not all games reached 300 input frames");
         }
         finally
         {
@@ -205,17 +369,24 @@ try
                     command[2]=1;
                     command[3]=(byte)(n==3 && i==1?0:1);
                     command[4]=(byte)(relay==4 || i==0 ? 1 : 0);
+                    command[5]=(byte)(args.Contains("--datagrams") || i==0 ? 1 : 0);
                     sample.CopyTo(command,8);
                     return p.FirstLiveSample(command,outputs[i]);
                 }));
+                bool packets = args.Contains("--datagrams");
                 bool native = (n == 3 || relay == 4) && Environment.GetEnvironmentVariable("RTA_PARTY_V1") != "0";
-                if (tick == 0 && outputs.Any(o => o[0] != (native ? (relay==4 ? 0xd7 : 0xd5) : 0)))
+                if (tick == 0 && outputs.Any(o => o[0] != (native ? (relay==4 ? (packets?0xd8:0xd7) : 0xd5) : 0)))
                     throw new Exception("Native mode negotiation mismatch");
                 if(native && relay==4 && tick==25) {
                     foreach(byte type in new byte[]{1,2,3,4}){
                         byte[] record=new byte[55];
                         record[0]=2; record[1]=1; record[2]=type;
-                        await peers[0].HostCommand(1,record);
+                        if(packets && type!=3){
+                            var wire=new byte[82];
+                            wire[0]=0x3f;wire[1]=0xbd;wire[29]=52;wire[31]=50;
+                            wire[32]=wire[81]=type;
+                            await peers[0].HostCommand(4,wire);
+                        }else await peers[0].HostCommand(1,record);
                         if((await peers[1].HostCommand(1,record))[1]!=0)
                             throw new Exception("Guest published a host event");
                     }
@@ -223,7 +394,12 @@ try
                 if(native && relay==4 && tick==50) {
                     foreach(var guest in peers.Skip(1))
                         foreach(byte expected in new byte[]{1,2,3,4,0}){
-                            var item=await guest.HostCommand(2,new byte[55]);
+                            var item=packets ? await guest.HostCommand(5,new byte[82]) : await guest.HostCommand(2,new byte[55]);
+                            if(packets){
+                                if(expected==3 ? item[0]!=0 || item[3]!=3 : item[32]!=expected || item[81]!=expected)
+                                    throw new Exception("Fragmented event or fallback record mismatch");
+                                continue;
+                            }
                             if(item[2]!=expected)throw new Exception("Delayed host event order or duplicate");
                         }
                     Console.WriteLine("Host-only delivery after 25 ticks, in order, exactly once");
@@ -296,6 +472,33 @@ try
                 }
             }
             Console.WriteLine("Two area barriers and post-load input passed");
+            if(relay==4 && Environment.GetEnvironmentVariable("RTA_PARTY_V1")!="0")
+            {
+                // Reproduce guest P2 reaching blood1 while the host is still polling.
+                const uint blood = 0xc4baac02;
+                var arrivals = peers.Select((p,i)=>Task.Run(async ()=>{
+                    if(i!=1){
+                        for(int j=0;j<80;j++){
+                            await p.Sample(new byte[8],new byte[32]);
+                            uint area=BitConverter.ToUInt32(await p.HostCommand(3,new byte[55]));
+                            if(area==0) continue;
+                            if(area!=blood || j<11 || (i!=0 && j<22))
+                                throw new Exception("Premature or wrong area recovery");
+                            if(BitConverter.ToUInt32(await p.HostCommand(3,new byte[55]))!=0)
+                                throw new Exception("Replayed recovery");
+                            await p.BeginArea(area);
+                            return;
+                        }
+                        throw new Exception("No area recovery");
+                    }
+                    await p.BeginArea(blood);
+                })).ToArray();
+                await Task.WhenAll(arrivals).WaitAsync(TimeSpan.FromSeconds(12));
+                await Task.WhenAll(peers.Select(p=>Task.Run(()=>p.FinishArea(blood))));
+                VerifyParty(3,blood);
+                await Task.WhenAll(peers.Select(p=>p.Sample(new byte[8],new byte[32])));
+                Console.WriteLine("Guest-first blood1 travel, host approval and four-seat resume passed");
+            }
             if (n == 2)
             {
                 var host = Task.Run(() => peers[0].BeginArea(42));
@@ -311,4 +514,40 @@ try
     }
 }
 finally { if (!server.HasExited) server.Kill(); }
+
+// Loopback only. No native packet decoder is exposed in either player build.
+sealed partial class OnlineRoom
+{
+    const int TestDatagram = -18;
+    System.Threading.Channels.Channel<(int Sender, byte[] Data)>? testInbox;
+    internal async Task<byte[]> TestRelay(OnlineRoom peer, int sequence, byte[] original)
+    {
+        const int header = 12, chunk = Payload-header;
+        if (original.Length is < 1 or > 1984 || !relayOnly || !peer.relayOnly)
+            throw new InvalidDataException();
+        var inbox = peer.testInbox ??= System.Threading.Channels.Channel.CreateBounded<(int,byte[])>(36);
+        for (int at=0; at<original.Length; at+=chunk)
+        {
+            byte[] frame = new byte[Payload];
+            BitConverter.TryWriteBytes(frame, TestDatagram);
+            BitConverter.TryWriteBytes(frame.AsSpan(4),sequence);
+            BitConverter.TryWriteBytes(frame.AsSpan(8),(ushort)original.Length);
+            BitConverter.TryWriteBytes(frame.AsSpan(10),(ushort)at);
+            original.AsSpan(at,Math.Min(chunk,original.Length-at)).CopyTo(frame.AsSpan(header));
+            await Send(Encode(peer.Seat,frame));
+        }
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        byte[] output = new byte[original.Length];
+        for (int at=0; at<output.Length; at+=chunk)
+        {
+            var (sender,frame) = await inbox.Reader.ReadAsync(deadline.Token);
+            if (sender!=Seat || BitConverter.ToInt32(frame,4)!=sequence ||
+                BitConverter.ToUInt16(frame,8)!=output.Length || BitConverter.ToUInt16(frame,10)!=at)
+                throw new InvalidDataException("Invalid packet fragment");
+            frame.AsSpan(header, Math.Min(chunk,output.Length-at)).CopyTo(output.AsSpan(at));
+        }
+        if (!output.SequenceEqual(original)) throw new IOException("Datagram changed in transit");
+        return output;
+    }
+}
 

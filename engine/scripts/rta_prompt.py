@@ -49,7 +49,7 @@ def inject(name, snippet, include="system"):
     src = path.read_text()
     key = label(name)+"\n"
     marker = "// RTA hook "+name+"\n"
-    if name in ("nativeCommand","hostEvents") and marker in src and marker+render(snippet)+"\n" not in src:
+    if name in ("nativeCommand","hostEvents","goldPickup","lootRoll","enemyUpdate","enemyTarget","enemyDamage","enemyCredit","playerDamage","playerHealth","combatExperience") and marker in src and marker+render(snippet)+"\n" not in src:
         start=src.index(marker)
         end=src.index("#endif\n",start)+7
         if "ps2::room::" not in src[start:end]:
@@ -142,6 +142,34 @@ if "nativeCommand" in hooks:
         c.pc=c.r[31].w[0];
         return;
     }
+#endif""","rta_room")
+
+if "combatExperience" in hooks:
+    inject("combatExperience", """#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    if (ps2::room::combatExperience(c)) { c.pc=c.r[31].w[0]; return; }
+#endif""","rta_room")
+
+if "enemyUpdate" in hooks:
+    for name in ("enemyUpdate", "enemyTarget", "enemyDamage", "enemyCredit", "playerDamage", "playerHealth"):
+        inject(name, "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n"
+                     f"    ps2::room::{name}(c);\n#endif", "rta_room")
+
+if "lootRoll" in hooks:
+    for name, body in (
+        ("directLoot", "if (ps2::room::directLoot(c)) { c.pc=c.r[31].w[0]; return; }"),
+        ("namedDrop", "if (ps2::room::namedDrop(c)) { c.pc=c.r[31].w[0]; return; }"),
+        ("lootRoll", "if (ps2::room::lootRoll(c)) { c.pc=c.r[31].w[0]; return; }"),
+        ("pickupGranted", "ps2::room::pickupGranted(c);"),
+        ("groundItem", "ps2::room::trackItem(c.r[4].w[0]);"),
+        ("placedItem", "ps2::room::trackItem(c.r[4].w[0]);"),
+        ("itemPickup", "if (ps2::room::itemPickup(c)) { c.pc=c.r[31].w[0]; return; }"),
+        ("placedPickup", "if (ps2::room::itemPickup(c)) { c.pc=c.r[31].w[0]; return; }"),
+    ):
+        inject(name, "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n    "+body+"\n#endif", "rta_room")
+
+if "goldPickup" in hooks:
+    inject("goldPickup", """#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    if (ps2::room::goldPickup(c)) { c.pc=c.r[31].w[0]; return; }
 #endif""","rta_room")
 
 if "hostEvents" in hooks:

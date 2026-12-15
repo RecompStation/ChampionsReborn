@@ -46,7 +46,12 @@ Choose the ISO on first launch. You can also supply it explicitly:
 Run the same launcher for future sessions. Options include --choose,
 --build-only, --rebuild, --resume and --offline. Use --rebuild after an
 update. F1 opens the runtime menu. Use Options > Display in game.
-This launcher uses a file picker and terminal instead of Windows Forms.
+Opening Champions.sh without arguments shows Play, Display, Controls and
+Saves. The first setup uses Zenity or a terminal such as Konsole while the
+private Python and Tk download. Choose an ISO and press Play to build it.
+The launcher shows build progress and returns when you quit the game.
+Use --play to launch directly. Existing command-line options still run directly.
+If setup fails, check setup.log or launcher.log in the data folder.
 
 Saves, snapshots and preferences live in ~/.local/share/ChampionsReborn
 (or under XDG_DATA_HOME). Keep the Linux and Windows build trees separate.

@@ -653,6 +653,52 @@ std::uint32_t g_reported = 0;
 
 // ---------------------------------------------------------------------------------------------------------------- the interpreter
 
+// One offline BD3F record. Only the verified builder, parser and axis helpers
+// may run. Stop at the network boundary without entering the PS2 services.
+bool roomDatagram(Cpu &c, bool build) {
+    using enum recomp::Op;
+    auto hash=[](unsigned first,unsigned end){
+        unsigned h=2166136261u;
+        for(unsigned i=first;i<end;i+=4)h=(h^ld32(i))*16777619u;
+        return h;
+    };
+    if(hash(0x137d60,0x1393c0)!=0x82b3c201 || hash(0x13b5d0,0x13c078)!=0x1b30d9c6 ||
+       hash(0x13c450,0x13ce68)!=0x8ad9ef7d)return false;
+    unsigned pc=build?0x137d60:0x13b5d0;
+    for(unsigned steps=0;steps<20000;++steps){
+        if(pc==(build?0x365830u:0x100000u))return true;
+        if(pc==0x3b60c0 && build){
+            unsigned a=w(c,4);
+            if(a<0x1ffd000 || a>0x1ffeff0 || w(c,5) || w(c,6)!=16)return false;
+            std::memset(g_ram+a,0,16);
+            set32(c.r[2],a);
+            pc=w(c,31);
+            continue;
+        }
+        if(!((pc>=0x137d60 && pc<0x1393c0) || (pc>=0x13b5d0 && pc<0x13c078) ||
+             (pc>=0x13c450 && pc<0x13ce68)))return false;
+        const auto i=fetch(pc);
+        const auto flow=decoded(i.word).flow;
+        if(flow==Flow::None){
+            if(!simple(c,i))return false;
+            pc+=4;
+            continue;
+        }
+        unsigned next=pc+8;
+        if(i.op==Jal){
+            link(c,31,next);
+            next=i.branch_target_of();
+        }else if(i.op==Jr && i.rs()==31)next=w(c,31);
+        else if(flow==Flow::Branch || flow==Flow::BranchLikely){
+            if(condition(c,i))next=i.branch_target_of();
+            else if(flow==Flow::BranchLikely){pc+=8;continue;}
+        }else return false;
+        if(!slot(c,fetch(pc+4)))return false;
+        pc=next;
+    }
+    return false;
+}
+
 // Execute only a fingerprinted straight-line/branch region, ending before
 // the surrounding function resumes service I/O. Permit one known callback.
 bool interpretRoomSlice(Cpu &c, unsigned start, unsigned end, unsigned fingerprint, unsigned handler) {
@@ -674,6 +720,11 @@ bool interpretRoomSlice(Cpu &c, unsigned start, unsigned end, unsigned fingerpri
             call(c, handler, 0);
             pc += 8;
             if (c.pc != pc) return false;
+        } else if (i.op == Bnel) {
+            if(condition(c,i)){
+                if(!slot(c,fetch(pc+4)))return false;
+                pc=i.branch_target_of();
+            }else pc+=8;
         } else if (i.op == Beq || i.op == Bne || i.op == Blez) {
             const auto next = condition(c, i) ? i.branch_target_of() : pc + 8;
             if (!slot(c, fetch(pc + 4))) return false;

@@ -110,6 +110,13 @@ the file with your operator's copy and restart the launcher.
 5. Use the first controller or keyboard on each PC. Return to the title
    or close the game to end the room. Leaving ends the session for all.
 
+In Controls, set Chat for keyboard and controller, then apply changes.
+During online gameplay, press F6 or hold Select (Back/View) and promptly
+press Y to start chat by default. Use the keyboard to type. Enter sends it,
+Backspace edits and Esc cancels. While typing, keyboard shortcuts and
+gameplay keys are suspended. The original chat accepts up to 121 printable
+ASCII characters. The port filters out the percent sign.
+
 Use trusted peers. At character selection, choose Import to use a local
 character or start a new one. Import shares the selected character with
 the room. Each player saves their character separately at a checkpoint.
@@ -186,6 +193,7 @@ installation on startup. Keep launching the original Champions.exe.
 The first build with 0.1.6 creates a local cache for each ISO edition.
 Rebuild and automatic updates reuse unchanged files in .rta-build. Keep
 the ISO available. A new compiler or missing cache can require a full build.
+Builds automatically remove superseded and failed temporary cache folders.
 Use Clean rebuild to start fresh if you suspect a damaged build.
 To free cache space, close all games and launchers and remove .rta-build.
 This leaves installed games and saves intact. The next build takes longer.

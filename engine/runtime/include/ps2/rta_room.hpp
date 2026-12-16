@@ -31,6 +31,35 @@ struct TextKeys {
     }
     void clear(){std::lock_guard guard(lock);pending.clear();}
 };
+// One draft crosses from SDL to the game thread. Only the original
+// online frame loop may open this mailbox and run the disc's chat writer.
+struct OnlineChat {
+    static constexpr unsigned limit=121;
+    static bool allowed(unsigned c){return c>=32 && c<=126 && c!='%';}
+    std::atomic<bool> available{false};
+    std::mutex lock;
+    std::string pending;
+    void disable(){
+        std::lock_guard guard(lock);
+        available=false;
+        pending.clear();
+    }
+    bool submit(const std::string &text){
+        if(text.size()>limit || text.find_first_not_of(' ')==std::string::npos)return false;
+        for(unsigned char c:text)if(!allowed(c))return false;
+        std::lock_guard guard(lock);
+        if(!available || !pending.empty())return false;
+        pending=text;
+        return true;
+    }
+    std::string take(){
+        std::lock_guard guard(lock);
+        std::string text;
+        text.swap(pending);
+        return text;
+    }
+};
+inline OnlineChat onlineChat;
 // Last main-menu draw, plus one so zero means never drawn.
 inline std::atomic<unsigned long long> titleFrame{0};
 inline bool drewPause=false;

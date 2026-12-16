@@ -27,6 +27,25 @@ class Incremental(unittest.TestCase):
                 cache.select_profile(iso,root,False)
                 self.assertEqual(identify.call_count,3)
 
+    def test_prune(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            live, stale, other, source = [root/("b-"+c*8) for c in "abcd"]
+            for tree in (live, stale, other, source):
+                tree.mkdir()
+                if tree != other:
+                    cache.write_json(tree/cache.OWNER, {"dir": tree.name})
+            iso = source/"game.iso"
+            iso.write_bytes(b"iso")
+            pointer = root/"rta-eu-101.json"
+            pointer.write_text("{")
+            cache.prune_cache(root, iso)
+            self.assertTrue(stale.exists())
+            cache.write_json(pointer, {"dir": live.name})
+            cache.prune_cache(root, iso)
+            self.assertFalse(stale.exists())
+            self.assertTrue(live.exists() and other.exists() and iso.exists())
+
     def test_upgrade(self):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
@@ -73,12 +92,19 @@ class Incremental(unittest.TestCase):
                 (stage/"engine/profiles.json").write_bytes(b"changed")
                 cache.build(iso)
                 self.assertEqual(calls[-1], (work,None))
+                (work/cache.OWNER).unlink()  # existing installation
+                with patch.object(subprocess, "run", side_effect=subprocess.CalledProcessError(1,"build")):
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        cache.build(iso,clean=True)
+                self.assertEqual(list(work.parent.glob("b-*")), [work])
                 cache.build(iso,clean=True)
+                self.assertFalse(work.exists())
                 self.assertNotEqual(calls[-1][0],work)
                 fresh = calls[-1][0]
                 (fresh/"generated/rta/units.hpp").write_bytes(b"corrupt")
                 cache.build(iso)
                 self.assertNotEqual(calls[-1][0],fresh)
+                self.assertFalse(fresh.exists())
                 run.side_effect = subprocess.CalledProcessError(1,"build")
                 with self.assertRaises(subprocess.CalledProcessError):
                     cache.build(iso)

@@ -25,6 +25,26 @@ Updates reuse the same tools while that list stays unchanged. Run
 For an existing complete development environment use
 `RTA_SYSTEM_TOOLS=1 ./Champions.sh` to skip the download.
 
+### Steam Deck and Steam Controller
+
+For Steam Input, add Champions.sh as a non-Steam game and use a Gamepad
+layout. Bind movement to the left joystick and keep the D-pad separate.
+With default controls Y sends Triangle (Import), A sends Cross (confirm).
+Desktop layouts can also send arrow keys, mouse clicks and Enter.
+
+When a controller is detected, the Linux launcher keeps keyboard and mouse
+gameplay actions off that controller by default. Keyboard-only play, separate
+local keyboard seats, typing and shortcuts are still available. To share
+player one again, enable "Mix keyboard and mouse with gamepad" in Controls
+and apply. If no gamepad is detected, Steam may be sending only desktop keys.
+
+For troubleshooting, enable "Log controller input" in Controls and apply.
+Reproduce the issue just after starting the game, then close it and disable
+logging. The first 4,000 controller log lines are kept in controller.log in
+the ChampionsReborn data folder, replaced on the next logged run. Check for
+a device in port 1, left stick movement without buttons, and Triangle alone
+on Y. The log records game actions, not typed text.
+
 From the extracted Champions-Reborn folder:
 
     ./Champions.sh
@@ -56,6 +76,13 @@ If setup fails, check setup.log or launcher.log in the data folder.
 Saves, snapshots and preferences live in ~/.local/share/ChampionsReborn
 (or under XDG_DATA_HOME). Keep the Linux and Windows build trees separate.
 
+In Controls, set Chat for keyboard and controller, then apply changes.
+During online gameplay, press F6 or hold Select (Back/View) and promptly
+press Y to start chat by default. Use the keyboard to type. Enter sends it,
+Backspace edits and Esc cancels. While typing, keyboard shortcuts and
+gameplay keys are suspended. The original chat accepts up to 121 printable
+ASCII characters. The port filters out the percent sign.
+
 For Internet Game start ./Champions.sh without --offline. The release includes
 a self-contained .NET bridge. Source checkouts can build it with the .NET 10 SDK. Running ps2run directly skips it.
 If rooms.url.txt is missing, place the operator's copy next to Champions.sh.
@@ -76,6 +103,7 @@ Keep launching the original script and keep your ISO available. Updates
 retain older builds in .updates. The first build with 0.1.6 creates a local
 cache per ISO edition in .rta-build. Updates and --rebuild reuse unchanged
 files. A new compiler or missing cache can require a full build.
+Builds automatically remove superseded and failed temporary cache folders.
 Use ./Champions.sh --clean-rebuild to start fresh. To reclaim cache space,
 close games and launchers and remove .rta-build. Installed games and saves
 stay in place. The next build takes longer.

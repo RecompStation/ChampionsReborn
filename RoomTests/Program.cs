@@ -189,8 +189,9 @@ try
         int importMarkers=0;
         int saver=Environment.GetEnvironmentVariable("RTA_DISC_HOST_SAVE")=="1"?0:1;
         var state = "lobby-" + Guid.NewGuid().ToString("N") + ".state";
-        var testRoot = pair || frameTest ? "games/rta/room-tests/" + Path.GetFileNameWithoutExtension(state) : "games/rta/room-tests";
+        var testRoot = "games/rta/room-tests/" + Path.GetFileNameWithoutExtension(state);
         var saves = Directory.CreateDirectory(Path.Combine(engine, testRoot)).FullName;
+        using var artifacts = new GameTestArtifacts(saves, Path.Combine(engine, state), args.Contains("--keep-artifacts"));
         var start = new ProcessStartInfo(Path.Combine(engine, runner))
         {
             WorkingDirectory = engine,
@@ -244,6 +245,7 @@ try
                 int frameLimit=(travel?10500:8400)+1450*(count-2)+(i==0?0:300);
                 if (discLoop && i==(importRun!=null?1:Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1"?saver:0) && Environment.GetEnvironmentVariable("RTA_DISC_SHOTS")=="1")
                 {
+                    artifacts.KeepShots = true;
                     var shots = $"{testRoot}/frames{i}";
                     Directory.CreateDirectory(Path.Combine(engine, shots));
                     p.Arguments = p.Arguments.Replace("--frames 4500", $"--frames {frameLimit} --frames-dir {shots} --frame-every 300");
@@ -510,7 +512,10 @@ try
                                 throw new Exception($"Unexpected save count {files} for P{slot+1}");
                             Console.WriteLine($"Verified isolated browser P{slot+1} slots {files}");
                             if(slot==1 && files==1)
+                            {
+                                artifacts.KeepFixture = true;
                                 Console.WriteLine($"Guest import fixture {Path.GetFileNameWithoutExtension(state)[6..]}");
+                            }
                         }
                         if(Environment.GetEnvironmentVariable("RTA_DISC_TRAVEL")=="1"){
                             // Party death can reload blood1. Compare the first visit.
@@ -688,8 +693,7 @@ try
         }
         finally
         {
-            foreach (var g in games) { g.link.Dispose(); if (!g.proc.HasExited) g.proc.Kill(); g.proc.Dispose(); }
-            File.Delete(Path.Combine(engine, state));
+            foreach (var g in games) { g.link.Dispose(); if (!g.proc.HasExited) g.proc.Kill(); g.proc.WaitForExit(); g.proc.Dispose(); }
         }
     }
     else foreach (var (n, relay) in new[] { (2, 0), (3, 0), (4, 0), (4, 1), (4, 4) })
@@ -940,3 +944,36 @@ sealed partial class OnlineRoom
     }
 }
 
+
+sealed class GameTestArtifacts(string root, string state, bool keep) : IDisposable
+{
+    public bool KeepFixture { get; set; }
+    public bool KeepShots { get; set; }
+
+    public void Dispose()
+    {
+        try
+        {
+            File.Delete(state);
+            if (keep || KeepShots) Console.WriteLine($"Test artifacts in {root}");
+            if (keep || !Directory.Exists(root) || File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint)) return;
+            // Only this run's GUID directory belongs to us. Imports read older runs.
+            if (!KeepFixture && !KeepShots)
+            {
+                Directory.Delete(root, true);
+                return;
+            }
+            foreach (var entry in new DirectoryInfo(root).GetFileSystemInfos())
+            {
+                if (KeepFixture && entry.Name == "peer1") continue;
+                if (KeepShots && entry.Name.StartsWith("frames", StringComparison.Ordinal)) continue;
+                if (entry is DirectoryInfo dir) dir.Delete(true);
+                else entry.Delete();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"Could not clean test files for {root}: {ex.Message}");
+        }
+    }
+}

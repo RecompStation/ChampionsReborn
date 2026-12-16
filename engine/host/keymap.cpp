@@ -49,6 +49,7 @@ constexpr Info kInfo[ActionCount] = {
     {"rage", "one key that presses L3 and R3 together (God of War's rage)"},
     {"help", "a key that shows the key card at once (none by default: F1 opens the quick menu, whose Keys entry shows the card)"},
     {"menu", "another key for the quick menu (none by default: F1 opens it; on a controller: hold Select, then press Start, or press the Guide button)"},
+    {"chat", "open online chat (Enter sends, Esc cancels)"},
 };
 
 constexpr int kScancodes = SDL_NUM_SCANCODES;
@@ -194,6 +195,7 @@ Config defaults() {
     set(Rage, {SDL_SCANCODE_V});
     set(Help, {});  // H used to be the key card; it was easy to hit by mistake, F1 opens the quick menu now
     set(Menu, {});
+    set(Chat, {SDL_SCANCODE_F6});
     return c;
 }
 

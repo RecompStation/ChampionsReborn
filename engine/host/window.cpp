@@ -744,11 +744,73 @@ void mouse_stick_value(std::uint8_t &x, std::uint8_t &y) {
 // A key held when the editor closes must not become a gameplay button.
 void set_notice(const std::string &text);
 static bool textHeld[SDL_NUM_SCANCODES]{};
+static bool chatting=false;
+static std::string chatDraft;
+int mouse_input(Uint8 button);
+static SDL_Scancode openingKey=SDL_SCANCODE_UNKNOWN;
+static void begin_chat(){
+    chatting=true;
+    openingKey=SDL_SCANCODE_UNKNOWN;
+    const auto *keys=SDL_GetKeyboardState(nullptr);
+    for(int i=0;i<SDL_NUM_SCANCODES;++i)if(keys[i])textHeld[i]=true;
+    SDL_StartTextInput();
+}
+static void cancel_chat(){
+    chatting=false;
+    chatDraft.clear();
+}
+static bool can_chat(){
+    using namespace ps2::room;
+    return onlineChat.available && !enteringAddress && !enteringCode && naming<0 && !waitingForSave;
+}
 static bool text_event(const SDL_Event &e){
     using namespace ps2::room;
     if(e.type==SDL_KEYUP)textHeld[e.key.keysym.scancode]=false;
-    if(e.type==SDL_WINDOWEVENT && e.window.event==SDL_WINDOWEVENT_FOCUS_LOST)
+    if(e.type==SDL_WINDOWEVENT && e.window.event==SDL_WINDOWEVENT_FOCUS_LOST){
+        cancel_chat();
         std::memset(textHeld,0,sizeof(textHeld));
+    }
+    if(!chatting && can_chat()){
+        int input=0;
+        if(e.type==SDL_KEYDOWN && !e.key.repeat)input=e.key.keysym.scancode;
+        else if(e.type==SDL_MOUSEBUTTONDOWN)input=mouse_input(e.button.button);
+        else if(e.type==SDL_MOUSEWHEEL)input=e.wheel.y>0?keymap::kWheelUp:e.wheel.y<0?keymap::kWheelDown:0;
+        const auto &bindings=g_keys.inputs[keymap::Chat];
+        if(input && std::find(bindings.begin(),bindings.end(),input)!=bindings.end()){
+            begin_chat();
+            if(e.type==SDL_KEYDOWN){
+                textHeld[input]=true;
+                openingKey=e.key.keysym.scancode;
+            }
+            return true;
+        }
+    }
+    if(chatting){
+        // A printable shortcut generates a text event as well as a key press.
+        if(openingKey!=SDL_SCANCODE_UNKNOWN){
+            if(e.type==SDL_TEXTINPUT)return true;
+            if((e.type==SDL_KEYUP && e.key.keysym.scancode==openingKey) ||
+               (e.type==SDL_KEYDOWN && e.key.keysym.scancode!=openingKey))openingKey=SDL_SCANCODE_UNKNOWN;
+        }
+        if(e.type==SDL_TEXTINPUT){
+            for(unsigned char c:std::string(e.text.text))
+                if(OnlineChat::allowed(c) && chatDraft.size()<OnlineChat::limit)chatDraft+=char(c);
+            return true;
+        }
+        if(e.type==SDL_KEYDOWN){
+            auto sc=e.key.keysym.scancode;
+            textHeld[sc]=true;
+            if(sc==SDL_SCANCODE_BACKSPACE && !chatDraft.empty())chatDraft.pop_back();
+            if(!e.key.repeat && sc==SDL_SCANCODE_ESCAPE)cancel_chat();
+            if(!e.key.repeat && (sc==SDL_SCANCODE_RETURN || sc==SDL_SCANCODE_KP_ENTER)){
+                if(chatDraft.find_first_not_of(' ')==std::string::npos || onlineChat.submit(chatDraft))
+                    cancel_chat();
+            }
+            return true;
+        }
+        if(e.type==SDL_KEYUP || e.type==SDL_TEXTEDITING)return true;
+    }
+    if(e.type==SDL_KEYDOWN && e.key.repeat && textHeld[e.key.keysym.scancode])return true;
     const bool code=enteringCode;
     if(!code && naming<0)return false;
     auto &queue=code?codeKeys:nameKeys;
@@ -912,7 +974,10 @@ void poll_port(int port) {
     static const bool launched = !ps2::os::env("RTA_INSTANCE").empty();
     const bool active = !launched || !g_window || !g_script.empty() ||
                         (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS);
-    if (active && keyboard) read_keyboard(pressed, lx, ly, rx, ry);
+    // Steam desktop layouts can emit keyboard/mouse actions alongside a pad.
+    // An explicitly assigned keyboard has a seat of its own and no pad.
+    static const bool exclusive = ps2::os::env("RTA_PAD_EXCLUSIVE") == "1";
+    if (active && keyboard && !chatting && (!exclusive || !pad)) read_keyboard(pressed, lx, ly, rx, ry);
     if (active && pad) {
         for (const PadBinding &b : kPadButtons)
             if (b.button != SDL_CONTROLLER_BUTTON_BACK && SDL_GameControllerGetButton(pad, b.button)) pressed |= b.mask;
@@ -923,6 +988,23 @@ void poll_port(int port) {
         static bool select_combo[4] = {};
         const bool sel = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_BACK), st = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_START);
         const Uint32 now = SDL_GetTicks();
+        // The launcher stores a physical button index, independent of PS2 remaps.
+        static const int chatPad=std::atoi(ps2::os::env("RTA_CHAT_PAD").c_str());
+        static bool chatCombo=false;
+        if(port==0 && chatPad>=1 && chatPad<=8){
+            const auto &binding=kPadButtons[chatPad-1];
+            const bool down=SDL_GameControllerGetButton(pad,binding.button);
+            if(sel && down && !st && !chatCombo && !g_menu.is_open() && can_chat()){
+                chatCombo=true;
+                select_combo[port]=true;
+                select_tap_until[port]=0;
+                if(!chatting)begin_chat();
+            }
+            if(chatCombo){
+                pressed &= ~binding.mask;
+                if(!sel && !down)chatCombo=false;
+            }
+        }
         bool select_to_game = false;
         if (sel) {
             if (!select_since[port]) select_since[port] = now ? now : 1;
@@ -1031,7 +1113,7 @@ void window_pixels(int &w, int &h) {
 // Makes the panel (the menu, or the note after it) for the window's size and hands it to the one who draws (or takes it away).
 void menu_paint(bool show_again = true) {
     if (show_again) g_menu_redraw = true;
-    g_overlay_on = g_waiting_save || g_menu.is_open() || !g_note_text.empty() || !g_title_version.empty();
+    g_overlay_on = chatting || g_waiting_save || g_menu.is_open() || !g_note_text.empty() || !g_title_version.empty();
     if (!g_overlay_on) {
 #ifdef PS2_GPU
         if (g_gpu_present) ps2::gs::gpu::set_overlay(nullptr, 0, 0, 0, 0);
@@ -1057,6 +1139,11 @@ void menu_paint(bool show_again = true) {
             v.key_note = g_key_note;
         }
         g_menu.draw(w, h, v, g_menu_picture);
+    } else if (chatting) {
+        std::string label="Chat: ";
+        const auto fit=std::size_t(std::max(1,(w*9/10-10)/6-7));
+        if(chatDraft.size()>fit)label="...   ";
+        quickmenu::Menu::draw_note(w,h,label+chatDraft.substr(chatDraft.size()>fit?chatDraft.size()-fit:0)+"_",g_menu_picture);
     } else if (g_waiting_save) {
         quickmenu::Menu::draw_note(w, h, "Waiting for player to save...", g_menu_picture);
     } else if (!g_note_text.empty()) {
@@ -1500,7 +1587,10 @@ void poll() {
     if (!g_script.empty()) play_pad_script();
     ps2::quick_watchdog();
     take_key_card_answer();
-    const bool typing=ps2::room::enteringCode || ps2::room::naming>=0;
+    const bool wasChatting=chatting;
+    const auto previousDraft=chatDraft;
+    if(chatting && (!can_chat() || g_menu.is_open()))cancel_chat();
+    const bool typing=chatting || ps2::room::enteringCode || ps2::room::naming>=0;
     if(typing && !SDL_IsTextInputActive())SDL_StartTextInput();
     SDL_Event e;
     while (timed_poll_event(e)) {
@@ -1580,6 +1670,7 @@ void poll() {
             "Peer disconnected - return to the title screen");
     pollAssignment();
     for (int port = 0; port < 4; ++port) poll_port(port);
+    if(wasChatting!=chatting || previousDraft!=chatDraft)menu_paint(false);
     show_notice();
     if (g_menu_redraw) menu_show_again();
     if (ps2::hitch::on() && ps2::hitch::ms_since(after_events) > ps2::hitch::threshold_ms() / 3)

@@ -58,6 +58,16 @@ def display_settings(data):
     return 2,1,2,0
 
 
+def chat_pad(data):
+    try:
+        value=int((data/"chat-pad.txt").read_text())
+        if 0<=value<=8:
+            return value
+    except (ValueError,OSError):
+        pass
+    return 4
+
+
 def pad_settings(data):
     try:
         value=(data/"buttons.txt").read_text().strip()
@@ -167,7 +177,11 @@ def run(options, number):
              RTA_MODES=",".join(MODES),RTA_WIDTH=w,RTA_HEIGHT=h,RTA_ASPECT=RATIOS[aspect],
              RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",RTA_INSTANCE=str(number),PS2_WINDOW_TITLE="Champions - Return to Arms"+suffix+(" (temporary saves)" if number>1 else ""))
     env.pop("RTA_LAUNCH_SLOT",None)
+    env["RTA_CHAT_PAD"]=str(chat_pad(data))
     env["RTA_PAD"]=pad_settings(data)
+    env["RTA_PAD_EXCLUSIVE"]="0" if (data/"mixed-input").is_file() else "1"
+    if (data/"trace-controller").is_file():
+        env["PS2_PAD_LOG"]="1"
     env.pop("RTA_ROOM_CONFIGURED",None)
     env.pop("RTA_ROOM_PIPE",None)
     cmd=[str(binary),"--disc",str(path),"--fullscreen" if full else "--window",
@@ -199,7 +213,24 @@ def run(options, number):
             cmd=["dotnet",str(ROOT/"Linux/bin/Release/net10.0/Bridge.dll")]+cmd
     print("Starting game...",flush=True)
     with subprocess.Popen(cmd,cwd=ENGINE,env=env,stderr=subprocess.PIPE,text=True,errors="replace") as child:
+        trace = None
+        if env.get("PS2_PAD_LOG") == "1":
+            try:
+                trace = (data/("controller"+suffix+".log")).open("w", encoding="utf8", buffering=1)
+                trace.write(f"Buttons {env['RTA_PAD']}, exclusive {env['RTA_PAD_EXCLUSIVE']}\n")
+            except OSError as exc:
+                print(f"Controller log unavailable: {exc}", file=sys.stderr)
+        remaining = 4000
         for line in child.stderr:
+            if trace and line.startswith("[pad]"):
+                try:
+                    trace.write(line)
+                    remaining -= 1
+                    if not remaining:
+                        trace.close()
+                        trace = None
+                except OSError:
+                    trace = None
             sys.stderr.write(line)
             if line.startswith("[room]"):
                 try:
@@ -210,6 +241,8 @@ def run(options, number):
             match=re.fullmatch(r"\[rta-display\] (\d+ \d+ \d+ \d+)\s*",line)
             if match:
                 settings.write_text(match[1])
+        if trace:
+            trace.close()
         return child.wait()
 
 

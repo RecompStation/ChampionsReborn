@@ -136,9 +136,55 @@ def publish(work, engine, profile):
     copy_changed(work/native/RUNNER, engine/native/RUNNER)
 
 
+TREE = re.compile(r"b-[a-z0-9_]{8}")
+OWNER = ".rta-cache-owner"
+
+
+def real_directory(path):
+    return (path.is_dir() and not path.is_symlink()
+            and not getattr(path.lstat(), "st_file_attributes", 0) & 0x400)
+
+
+def prune_cache(cache, iso):
+    # Called under the platform build lock, after any pointer replacement.
+    # Unreadable pointers mean we cannot safely determine which trees are live.
+    entries = list(cache.iterdir())
+    live = set()
+    for pointer in entries:
+        if pointer.suffix == ".json" and pointer.name != "disc.json":
+            name = read_json(pointer).get("dir")
+            if not isinstance(name, str) or not TREE.fullmatch(name):
+                return
+            live.add(name)
+    for tree in entries:
+        if tree.name in live or not TREE.fullmatch(tree.name):
+            continue
+        try:
+            if not real_directory(tree) or tree.resolve() in iso.resolve().parents:
+                continue
+            if read_json(tree/OWNER) != {"dir": tree.name}:
+                continue
+            shutil.rmtree(tree)
+        except OSError as exc:
+            print(f"Could not remove old cache {tree}: {exc}", file=sys.stderr)
+
+
+@contextmanager
+def cache_session(cache, iso):
+    with lock(cache):
+        try:
+            yield
+        finally:
+            try:
+                if real_directory(cache) and real_directory(cache.parent):
+                    prune_cache(cache, iso)
+            except OSError as exc:
+                print(f"Cache cleanup skipped: {exc}", file=sys.stderr)
+
+
 def build(iso, clean=False):
     cache = installation(ENGINE.parent)/".rta-build"/sys.platform
-    with lock(cache):
+    with cache_session(cache, iso):
         profile = select_profile(iso, cache, clean)
         game = profile["game"]
         files = inputs(ENGINE)
@@ -146,8 +192,14 @@ def build(iso, clean=False):
         pointer = cache/(game+".json")
         previous = read_json(pointer)
         name = previous.get("dir", "")
-        work = cache/name if isinstance(name, str) and re.fullmatch(r"b-[a-z0-9_]{8}", name) else cache
+        work = cache/name if isinstance(name, str) and TREE.fullmatch(name) else cache
+        if work != cache and not real_directory(work):
+            work = cache
         state = read_json(work/"complete.json")
+        # Adopt the currently referenced pre-cleanup build, never arbitrary folders.
+        if (work != cache and state.get("profile") == profile["sha256"]
+                and isinstance(state.get("files"), dict) and not (work/OWNER).exists()):
+            write_json(work/OWNER, {"dir": work.name})
         # Missing commit marker, moved installation, removed sources or tool
         # changes require a fresh CMake tree. Never clean the playable release.
         if (clean or work == cache or state.get("profile") != profile["sha256"]
@@ -157,6 +209,7 @@ def build(iso, clean=False):
                 or not (work/"generated"/game/"units.hpp").is_file()
                 or state.get("generated") != generated_files(work, game)):
             work = Path(tempfile.mkdtemp(prefix="b-", dir=cache))
+            write_json(work/OWNER, {"dir": work.name})
             state = {}
         marker = work/"complete.json"
         if marker.exists():

@@ -57,6 +57,10 @@ dotnet run --project RoomTests -c Release
 The network tests start a loopback server, exercise two through four seats,
 verify per-frame input order, simulate UDP loss and check relay-only rooms.
 Run `dotnet run --project RoomTests -c Release -- --launcher-modes` to check launcher defaults. For a two-player test with the same defaults, use `dotnet run --project RoomTests -c Release -- --game --party-pair --launcher-defaults` after building the Windows game with a local `engine/games/rta/disc.iso`. The four-process `--game` regression test remains available. These tests use isolated saves under `engine/games/rta/room-tests`.
+
+Game tests remove their own temporary files on exit, including on failure. Guest import fixtures and screenshots requested with `RTA_DISC_SHOTS=1` remain available. Pass `--keep-artifacts` to retain the full run folder for debugging.
+
+Windows and Linux builds keep the current compiler cache per ISO edition. Under the build lock, the builder removes superseded caches and abandoned temporary builds it can identify as its own. Unrecognized folders and installed versions in `.updates` are left alone.
 Running package.py also creates Champions-Rooms.zip when Rooms is present.
 
 ## Attribution

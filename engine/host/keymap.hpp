@@ -20,6 +20,7 @@ enum Action {
     Rage,  // L3 and R3 pressed together, which one key can do and two keys can hardly
     Help,  // a key for the key card (none by default; the quick menu's Keys entry shows it)
     Menu,  // another key for the quick menu (none by default; F1 always opens it), host/quickmenu.cpp
+    Chat,  // online text entry
     ActionCount
 };
 
@@ -55,7 +56,7 @@ const char *sharp_2d_word(int sharp);  // "soft", "sharp", "sharpest"
 const char *action_name(int action);  // the word used in keys.ini
 
 // The quick menu's "Change keys" page (docs/keys.md): one line for every button of the controller and for roll and rage, in the order of
-// keys.ini (the actions 0 to kChangeableCount - 1; help and menu are left to the file).
+// keys.ini (the actions 0 to kChangeableCount - 1; help, menu and chat are left to the file).
 constexpr int kChangeableCount = Rage + 1;
 const char *action_label(int action);                      // "Square", "Left stick Up", "Rage (L3 + R3)"
 std::string keys_text(const Config &config, int action);   // "Left Mouse", "Space, Enter, Keypad Enter", "none"

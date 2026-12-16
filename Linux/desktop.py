@@ -15,7 +15,7 @@ KEYS = {
     "cross":"Space, Enter, Keypad Enter", "circle":"E, Middle Mouse",
     "square":"Left Mouse", "triangle":"Right Mouse", "l1":"Left Shift, Mouse X2",
     "r1":"F", "l2":"Q", "r2":"R", "start":"Esc", "select":"Tab, Backspace",
-    "l3":"X", "r3":"C",
+    "l3":"X", "r3":"C", "chat":"F6",
 }
 ACTIONS = ("Cross","Circle","Square","Triangle","L1","R1","L3","R3")
 
@@ -182,9 +182,9 @@ class Desktop:
         fields={k:tk.StringVar(value=v) for k,v in key_map(path).items()}
         grid=self.row(p)
         for i,(k,v) in enumerate(fields.items()):
-            col=2*(i//8)
-            ttk.Label(grid,text=k.replace("_"," ").title()).grid(row=i%8,column=col,sticky="w",padx=(0,6))
-            ttk.Entry(grid,width=17,textvariable=v).grid(row=i%8,column=col+1,padx=(0,14),pady=1)
+            col=2*(i//9)
+            ttk.Label(grid,text=k.replace("_"," ").title()).grid(row=i%9,column=col,sticky="w",padx=(0,6))
+            ttk.Entry(grid,width=17,textvariable=v).grid(row=i%9,column=col+1,padx=(0,14),pady=1)
         buttons=[]
         for i,(label,index) in enumerate(zip(("A","B","X","Y","LB","RB","LS","RS"),self.app.pad_settings(self.data))):
             ttk.Label(grid,text=label).grid(row=i,column=4,padx=6)
@@ -192,17 +192,37 @@ class Desktop:
             b.current(int(index))
             b.grid(row=i,column=5)
             buttons.append(b)
+        ttk.Label(grid,text="Chat").grid(row=8,column=4,padx=6)
+        chat=ttk.Combobox(grid,values=("Off",)+tuple("Select + "+k for k in ("A","B","X","Y","LB","RB","LS","RS")),
+                          state="readonly",width=12)
+        chat.current(self.app.chat_pad(self.data))
+        chat.grid(row=8,column=5)
         ttk.Label(p,text="Separate key names with commas. Use each controller action once.").pack(anchor="w",pady=5)
+        options=self.row(p)
+        mixed=tk.BooleanVar(value=(self.data/"mixed-input").is_file())
+        trace=tk.BooleanVar(value=(self.data/"trace-controller").is_file())
+        ttk.Checkbutton(options,text="Mix keyboard and mouse with gamepad",variable=mixed).pack(side="left")
+        ttk.Checkbutton(options,text="Log controller input",variable=trace).pack(side="left",padx=12)
         def apply():
             pad="".join(str(b.current()) for b in buttons)
             if len(set(pad))!=8:
                 raise ValueError("Assign each controller action once.")
             write_keys(path,{k:v.get() for k,v in fields.items()})
             (self.data/"buttons.txt").write_text(pad)
+            (self.data/"chat-pad.txt").write_text(str(chat.current()))
+            for name,option in (("mixed-input",mixed),("trace-controller",trace)):
+                flag=self.data/name
+                if option.get():
+                    flag.touch()
+                else:
+                    flag.unlink(missing_ok=True)
             self.status.set("Controls saved")
         def reset():
             for k,v in fields.items():
                 v.set(KEYS[k])
+            chat.current(4)
+            mixed.set(False)
+            trace.set(False)
             for i,b in enumerate(buttons):
                 b.current(i)
             apply()

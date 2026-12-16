@@ -812,6 +812,7 @@ constexpr int WSAEWOULDBLOCK=EWOULDBLOCK;
 unsigned disconnectDiscRoster();
 unsigned survivor=4;
 void fail() {
+    onlineChat.disable();
     if (state == playing)
         disconnected = true;
     std::fprintf(stderr, "[room] connection ended at input %u (socket %d)\n", sequence, WSAGetLastError());
@@ -2561,6 +2562,7 @@ unsigned disconnectDiscRoster(){
     return localSeat;
 }
 void resetDiscLoop(){
+    onlineChat.disable();
     endDiscBrowser();
     endDiscCallbacks();
     if(loop.running){loop.reset=true;return;}
@@ -2704,7 +2706,7 @@ static bool validDiscCommand(unsigned sender,const unsigned char *tail,unsigned 
         if(!n || n>121 || record[1]!=n+5 || record[3]!=255 ||
            record[4]!=sender || record[5+n])return false;
         for(unsigned k=0;k<n;++k)
-            if(record[5+k]<32 || record[5+k]>126 || record[5+k]=='%')return false;
+            if(!OnlineChat::allowed(record[5+k]))return false;
         return true;
     }
     if(tail[1]>52)return false;
@@ -3400,25 +3402,35 @@ void finishDiscFrame(){
             if(inventory.pc!=0x100000){loop.reset=true;break;}
         }
     }
-    if(!loop.reset && areaKey==0xe48d64ec && (loop.tick==94 || loop.tick==100) &&
-       os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_CHAT")=="1"){
+    const bool testChat=areaKey==0xe48d64ec && (loop.tick==94 || loop.tick==100) &&
+                        os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_CHAT")=="1";
+    if(!loop.reset && !loop.ending && !discBrowserActive && !(loop.departing & (1u<<localSeat)) &&
+       seats>=2 && localSeat<seats && ld32(0x8e8ed8)<16 && ld32(usa.table+4*ld32(0x8e8ed8))==0x31d82c){
+        onlineChat.available=true;
         constexpr unsigned top=0x1fff000, draft=0x8e8a40, line=0x8e8ac8;
-        if(loop.tick==94 && localSeat==1){
+        if(testChat && loop.tick==94 && localSeat==1){
+            std::string sample;
+            for(unsigned j=0;j<121;++j)sample+=char('A'+j%26);
+            onlineChat.submit(sample);
+        }
+        if(auto message=onlineChat.take(); !message.empty()){
+            // 31DA74 removes the cursor space and queues the normal disc command.
+            const unsigned n=unsigned(message.size());
             Preserve<4096> scratch(top-4096);
             Cpu c{};c.budget=100000;
             set32(c.r[29],top);set32(c.r[31],0x100000);
-            st8(draft,122);st8(draft+1,121);st8(draft+2,localSeat);
-            for(unsigned j=0;j<121;++j)st8(draft+3+j,'A'+j%26);
-            st8(draft+124,32);st8(draft+125,0);
+            st8(draft,n+1);st8(draft+1,n);st8(draft+2,localSeat);
+            for(unsigned j=0;j<n;++j)st8(draft+3+j,message[j]);
+            st8(draft+3+n,32);st8(draft+4+n,0);
             call(c,0x31da74,0);
             if(c.pc!=0x100000)loop.reset=true;
         }
-        if(loop.tick==100 && ld8(line)==121 && ld8(line+2)==1){
+        if(testChat && loop.tick==100 && ld8(line)==121 && ld8(line+2)==1){
             bool intact=!ld8(line+124);
             for(unsigned j=0;j<121;++j)intact&=ld8(line+3+j)=='A'+j%26;
             if(intact)std::fprintf(stderr,"[room] disc chat delivered 121 P2\n");
         }
-    }
+    }else onlineChat.disable();
     if(!loop.reset && loop.tick==120 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1" &&
        os::env("RTA_DISC_POTION")=="1"){
         constexpr unsigned top=0x1fff000;
@@ -4212,6 +4224,7 @@ static bool startDiscCampaign(){
     return true;
 }
 void beginArea() {
+    onlineChat.disable();
     if(!managed || state!=playing || loadingArea || !destinationAddress || !ld8(destinationAddress))return;
     // Exit Multiplayer counts down in 1DBE14, then 1DBE80 returns
     // only this console to the title. Never hold it at a party barrier.

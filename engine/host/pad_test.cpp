@@ -9,7 +9,10 @@
 #define SDL_MAIN_HANDLED
 #include "iop/sio2.hpp"
 #include "ps2/system.hpp"
+#include "ps2/rta_room.hpp"
 #include "window.hpp"
+#include "keymap.hpp"
+#include "ps2/os.hpp"
 
 #include <SDL.h>
 
@@ -198,6 +201,78 @@ int main() {
         check(a[1] == 0x79, "the pad driver switched port 1 to analog with pressure: mode %02X", a[1]);
         check(buttons(a) == 0 && a[5] == 0x80 && a[6] == 0x80 && a[7] == 0x80 && a[8] == 0x80, "at rest: buttons %04X, sticks %02X %02X %02X %02X",
               buttons(a), a[5], a[6], a[7], a[8]);
+    }
+
+    axis(0, SDL_CONTROLLER_AXIS_LEFTX, 32000);
+    check(buttons(poll_state(0)) == 0 && poll_state(0)[7] > 240, "walking produces no digital buttons");
+    button(0, SDL_CONTROLLER_BUTTON_Y, true);
+    check(buttons(poll_state(0)) == (1u << 12), "Import while walking sends Triangle alone");
+    button(0, SDL_CONTROLLER_BUTTON_Y, false);
+    axis(0, SDL_CONTROLLER_AXIS_LEFTX, 0);
+
+    {
+        auto config=keymap::defaults();
+        std::vector<std::string> problems;
+        keymap::parse("chat = T, F7\n",config,problems);
+        check(problems.empty() && config.inputs[keymap::Chat]==std::vector<int>{SDL_SCANCODE_T,SDL_SCANCODE_F7},
+              "chat key remap");
+        auto &chat=ps2::room::onlineChat;
+        auto key=[](SDL_Scancode sc){
+            SDL_Event e{};
+            e.type=SDL_KEYDOWN;
+            e.key.keysym.scancode=sc;
+            SDL_PushEvent(&e);
+            e.type=SDL_KEYUP;
+            SDL_PushEvent(&e);
+            pump();
+        };
+        auto type=[](const char *text){
+            SDL_Event e{};
+            e.type=SDL_TEXTINPUT;
+            SDL_strlcpy(e.text.text,text,sizeof(e.text.text));
+            SDL_PushEvent(&e);
+            pump();
+        };
+        key(SDL_SCANCODE_F6);
+        type("offline");
+        key(SDL_SCANCODE_RETURN);
+        check(chat.take().empty(),"chat disabled offline");
+        chat.available=true;
+        key(SDL_SCANCODE_F6);
+        type("Meet at hub?");
+        key(SDL_SCANCODE_BACKSPACE);
+        key(SDL_SCANCODE_F1);
+        type("!%");
+        key(SDL_SCANCODE_RETURN);
+        check(chat.take()=="Meet at hub!" && chat.take().empty(),"chat edits, absorbs F1 and sends once");
+        key(SDL_SCANCODE_F6);
+        type("cancel");
+        key(SDL_SCANCODE_ESCAPE);
+        key(SDL_SCANCODE_RETURN);
+        check(chat.take().empty(),"Escape discards draft");
+        key(SDL_SCANCODE_F6);
+        for(int i=0;i<5;++i)type("abcdefghijklmnopqrstuvwxyz");
+        key(SDL_SCANCODE_KP_ENTER);
+        check(chat.take().size()==121,"chat caps native message length");
+        key(SDL_SCANCODE_F6);
+        type("old session");
+        chat.disable();
+        pump();
+        chat.available=true;
+        key(SDL_SCANCODE_RETURN);
+        check(chat.take().empty(),"disconnect discards draft");
+        if(ps2::os::env("RTA_CHAT_PAD")=="4"){
+            button(0,SDL_CONTROLLER_BUTTON_BACK,true);
+            button(0,SDL_CONTROLLER_BUTTON_Y,true);
+            check(!buttons(poll_state(0)),"chat chord consumes Select and Triangle");
+            button(0,SDL_CONTROLLER_BUTTON_BACK,false);
+            check(!buttons(poll_state(0)),"chat chord suppresses held Triangle");
+            button(0,SDL_CONTROLLER_BUTTON_Y,false);
+            type("hello");
+            key(SDL_SCANCODE_RETURN);
+            check(chat.take()=="hello" && !buttons(poll_state(0)),"controller opens chat without Select tap");
+        }
+        chat.disable();
     }
 
     std::printf("each button\n");

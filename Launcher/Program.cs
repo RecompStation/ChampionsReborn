@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0);
+record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4);
 partial class Champions : Form, IMessageFilter {
     static readonly string home=AppContext.BaseDirectory, engine=Path.Combine(home,"engine"),
         disc=Path.Combine(home,"disc.path"),
@@ -78,7 +78,7 @@ partial class Champions : Form, IMessageFilter {
         ["left_up"]="W",["left_down"]="S",["left_left"]="A",["left_right"]="D",
         ["cross"]="Space, Enter, Keypad Enter",["circle"]="E, Middle Mouse",["square"]="Left Mouse",["triangle"]="Right Mouse",
         ["l1"]="Left Shift, Mouse X2",["r1"]="F",["l2"]="Q",["r2"]="R",
-        ["start"]="Esc",["select"]="Tab, Backspace",["l3"]="X",["r3"]="C"};
+        ["start"]="Esc",["select"]="Tab, Backspace",["l3"]="X",["r3"]="C",["chat"]="F6"};
     [STAThread] static int Main(string[] args){
         ApplicationConfiguration.Initialize();
         try{
@@ -313,7 +313,7 @@ partial class Champions : Form, IMessageFilter {
         }
         int i=0;
         foreach(var (name,value) in map){
-            int x=i/8*246,y=42+i%8*34;
+            int x=i/9*246,y=38+i%9*32;
             TextAt(page,x,y,88,name.Replace('_',' '),9);
             var b=bindings[name]=Add(page,new Button{Font=new Font("Segoe UI",9),FlatStyle=FlatStyle.Flat,
                 AutoEllipsis=true,UseMnemonic=false,Cursor=Cursors.Hand,BackColor=slate,ForeColor=Color.White},x+79,y,159,29,value);
@@ -327,10 +327,14 @@ partial class Champions : Form, IMessageFilter {
         }
         string[] labels={"A / Cross","B / Circle","X / Square","Y / Triangle","LB / L1","RB / R1","LS / L3","RS / R3"};
         for(i=0;i<8;i++){
-            TextAt(page,508,42+i*34,101,labels[i],9);
-            Choice(pads[i],610,42+i*34,132,actions,settings.Pad[i]-'0');
+            TextAt(page,508,38+i*32,101,labels[i],9);
+            Choice(pads[i],610,38+i*32,132,actions,settings.Pad[i]-'0');
         }
-        TextAt(page,0,316,748,"Click to replace, right-click to add, middle-click to clear. Assign each controller action once.",9);
+        TextAt(page,508,294,101,"Chat",9);
+        var chatPad=new ComboBox();
+        Choice(chatPad,610,294,132,new[]{"Off","Select + A","Select + B","Select + X","Select + Y",
+            "Select + LB","Select + RB","Select + LS","Select + RS"},settings.ChatPad);
+        TextAt(page,0,328,748,"Click to replace, right-click to add, middle-click to clear. Assign each controller action once.",9);
         Btn(page,0,356,190,"Apply controls",()=>{
             string pad=string.Concat(pads.Select(p=>p.SelectedIndex));
             if(pad.Distinct().Count()!=8)throw new Exception("Assign each controller action once.");
@@ -339,9 +343,9 @@ partial class Champions : Form, IMessageFilter {
                 lines.RemoveAll(l=>l.Split('=')[0].Trim()==k);
                 lines.Add(k+" = "+(t.Text.Trim()==""?"none":t.Text.Trim()));
             }
-            File.WriteAllLines(keys+".tmp",lines);File.Move(keys+".tmp",keys,true);Save(settings with{Pad=pad});
+            File.WriteAllLines(keys+".tmp",lines);File.Move(keys+".tmp",keys,true);Save(settings with{Pad=pad,ChatPad=chatPad.SelectedIndex});
         },true);
-        Btn(page,200,356,190,"Reset defaults",()=>{foreach(var (k,t) in bindings)t.Text=defaults[k];for(int j=0;j<8;j++)pads[j].SelectedIndex=j;});
+        Btn(page,200,356,190,"Reset defaults",()=>{foreach(var (k,t) in bindings)t.Text=defaults[k];for(int j=0;j<8;j++)pads[j].SelectedIndex=j;chatPad.SelectedIndex=4;});
     }
     async Task Work(Func<Task> task){
         if(busy)return;
@@ -400,6 +404,7 @@ partial class Champions : Form, IMessageFilter {
         if(settings.Aspect!=0)p.ArgumentList.Add("--widescreen");
         p.Environment["RTA_WIDTH"]=settings.WidthPx.ToString();
         p.Environment["RTA_HEIGHT"]=settings.HeightPx.ToString();
+        p.Environment["RTA_CHAT_PAD"]=settings.ChatPad.ToString();
         p.Environment["RTA_PAD"]=settings.Pad;p.Environment["PS2_SCALE"]=(settings.Scale+1).ToString();
         p.Environment["RTA_TEXT"]="1";
         p.Environment["RTA_INSTANCE"]=instance.ToString();

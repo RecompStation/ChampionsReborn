@@ -6,6 +6,27 @@ static async Task Wait(Func<bool> done)
     for (int i = 0; i < 1500; i++) { if (done()) return; await Task.Delay(20); }
     throw new TimeoutException();
 }
+if(args.Contains("--launcher-modes")){
+    var env = new Dictionary<string,string?>();
+    GameLink.ConfigureRoom(env,false);
+    if(env.Count!=0)throw new Exception("Changed non-US defaults");
+    foreach(string flag in new[]{"RTA_NATIVE_LIVE","RTA_NATIVE_PROBE","RTA_PARTY_V1"}){
+        env.Clear();
+        env[flag]=flag=="RTA_NATIVE_PROBE"?"save":flag=="RTA_PARTY_V1"?"0":"1";
+        GameLink.ConfigureRoom(env,true);
+        if(env.Count!=1)throw new Exception($"Overrode {flag}");
+    }
+    foreach(string mode in new[]{"0","1"}){
+        env.Clear();
+        if(mode=="0")env["RTA_ORIGINAL_LOOP"]="0";
+        GameLink.ConfigureRoom(env,true);
+        if(env["RTA_ORIGINAL_LOOP"]!=mode || env["RTA_RELAY_ONLY"]!="1" ||
+           env["RTA_NO_LOCAL_CHECKPOINT"]!="1" || env["RTA_FRAME_SYNC"]!="1")
+            throw new Exception($"Incorrect room defaults for mode {mode}");
+    }
+    Console.WriteLine("US default, Definitive, legacy, probe and non-US settings verified");
+    return;
+}
 int testPort = Random.Shared.Next(22074, 32000);
 var url = new Uri($"ws://127.0.0.1:{testPort}/rooms");
 var config = new ProcessStartInfo("dotnet")
@@ -152,7 +173,9 @@ try
     else if (args.Contains("--game"))
     {
         bool pair = args.Contains("--party-pair");
-        bool frameTest = Environment.GetEnvironmentVariable("RTA_FRAME_SYNC")=="1";
+        bool launcherDefaults = args.Contains("--launcher-defaults");
+        bool frameTest = launcherDefaults || Environment.GetEnvironmentVariable("RTA_FRAME_SYNC")=="1";
+        bool originalLoop = launcherDefaults || Environment.GetEnvironmentVariable("RTA_ORIGINAL_LOOP")=="1";
         if (pair && Environment.GetEnvironmentVariable("RTA_PARTY_V1") == "0") throw new InvalidOperationException("Pair ownership test requires party mode");
         int count = pair ? 2 : frameTest && args.Contains("--party-trio") ? 3 : 4;
         var root = Directory.GetCurrentDirectory();
@@ -211,7 +234,7 @@ try
                     RedirectStandardError = true,
                     Arguments = $"--disc games/rta/disc.iso --game-dir games/rta --no-record --load-state {state} --press 800:cross {keys} --memcard {testRoot}/seat{i} --frames 4500"
                 };
-                bool discLoop=frameTest && Environment.GetEnvironmentVariable("RTA_ORIGINAL_LOOP")=="1";
+                bool discLoop=frameTest && originalLoop;
                 // Shift the approach relative to the enemy attack cycle.
                 int approach=int.TryParse(Environment.GetEnvironmentVariable("RTA_DISC_LOOT"),out var shift)?shift:0;
                 int speaker=Environment.GetEnvironmentVariable("RTA_DISC_GUEST")=="1"?1:0;
@@ -253,7 +276,7 @@ try
                 p.Environment["RTA_INSTANCE"] = (i+1).ToString();
                 p.Environment["PS2_SCALE"] = "1";
                 if (i != 0) p.Environment["RTA_ROOM_CODE"] = games[0].link.CurrentCode.ToString();
-                var link = new GameLink(p, root);
+                var link = new GameLink(p, root, usa:launcherDefaults);
                 int lastTick=0,area=0;
                 if(discLoop) link.TestButtons = (seat, wire) => {
                     int frame=BitConverter.ToInt32(wire,4);
@@ -386,7 +409,7 @@ try
                        !log.Contains($"P{slot+1} of {count}, 0 direct") ||
                        !log.Contains($"native roster {count} local P{slot+1} verified"))
                         throw new Exception($"Incorrect or duplicate room assignment {slot}");
-                    if(Environment.GetEnvironmentVariable("RTA_ORIGINAL_LOOP")=="1"){
+                    if(originalLoop){
                         if(Environment.GetEnvironmentVariable("RTA_DISC_VIEW")=="1" &&
                            (log.Split("predicted sticks ").Length!=4 ||
                             log.Split("predicted sticks neutral=1 ").Length!=4))
@@ -397,6 +420,7 @@ try
                             if(confirmedControls!=controls)throw new Exception($"Confirmed sticks or camera differ on P{slot+1}");
                         }
                         if(!log.Contains($"disc session roster initialized {count} P{slot+1}") ||
+                           !log.Contains("disc arena co-op and 10 versus launches verified") ||
                            !log.Contains("disc campaign hub and hub2 verified") || !log.Contains("disc campaign launch hub"))
                             throw new Exception($"Incomplete original launch on P{slot+1}");
                         if(Environment.GetEnvironmentVariable("RTA_DISC_CHAT")=="1" && !log.Contains("disc chat delivered 121 P2"))
@@ -404,11 +428,18 @@ try
                         if(Environment.GetEnvironmentVariable("RTA_DISC_POTION")=="1" &&
                            Enumerable.Range(1,count).Any(p=>!log.Contains($"P{p} channel 5 type 10")))
                             throw new Exception($"Missing potion command on P{slot+1}");
-                        if(Environment.GetEnvironmentVariable("RTA_DISC_EXIT")=="1" &&
-                           (!log.Contains("P2 channel 3 type 6") || !log.Contains("P1 channel 3 type 4") ||
-                            log.Contains("requesting area 2e3d90b1") ||
-                            (slot==1 && !log.Contains("disc exit P2 returning to intro"))))
-                            throw new Exception($"Incomplete native exit on P{slot+1}");
+                        if(Environment.GetEnvironmentVariable("RTA_DISC_EXIT")=="1"){
+                            int initiator=Environment.GetEnvironmentVariable("RTA_DISC_HOST_EXIT")=="1"?1:2;
+                            var firstExit=log.Split('\n').FirstOrDefault(line=>line.Contains(" channel 3 type 6"));
+                            if(count!=2 || firstExit?.Contains($" P{initiator} channel 3 type 6")!=true ||
+                               Enumerable.Range(1,2).Any(p=>!log.Contains($"P{p} channel 3 type 6") ||
+                                                             !log.Contains($"P{p} channel 3 type 4")) ||
+                               log.Contains("requesting area 2e3d90b1") || log.Contains("connection ended") ||
+                               log.Contains("operation 11 failed") || log.Contains("disconnected local pad") ||
+                               !log.Contains($"disc last peer retired P{slot+1} countdown ") ||
+                               !log.Contains($"disc exit P{slot+1} returning to intro"))
+                                throw new Exception($"Incomplete native exit on P{slot+1}");
+                        }
                         if(Environment.GetEnvironmentVariable("RTA_DISC_SUMS")=="1" &&
                            (!log.Contains("P1 channel 3 type 9") ||
                             Enumerable.Range(1,count).Any(player=>!log.Contains($"P{player} channel 3 type 10")) ||
@@ -567,7 +598,7 @@ try
                     bool live = Environment.GetEnvironmentVariable("RTA_NATIVE_LIVE") == "1";
                     bool extended = live && Environment.GetEnvironmentVariable("RTA_NATIVE_GAMEPLAY")=="1" &&
                         Environment.GetEnvironmentVariable("RTA_NATIVE_EXTENDED")=="1";
-                    if(frameTest && Environment.GetEnvironmentVariable("RTA_ORIGINAL_LOOP")=="1"){
+                    if(frameTest && originalLoop){
                         if(log.Contains("host events enabled") || log.Contains("host combat enabled") ||
                            log.Contains("host item sync enabled") || log.Contains("restored host checkpoint") ||
                            !log.Contains("native save exit verified") || !log.Contains("original controller codec enabled") ||
@@ -626,7 +657,7 @@ try
                     continue;
                 }
                 if(frameTest){
-                    if(Environment.GetEnvironmentVariable("RTA_ORIGINAL_LOOP")=="1"){
+                    if(originalLoop){
                         if(game.proc.ExitCode==0 && game.link.TestSession!=Guid.Empty &&
                            game.link.TestSession==games[0].link.TestSession &&
                            Enumerable.Range(1,count).All(n=>log.Contains($"tick 44 P{n} channel 5 type 7")))

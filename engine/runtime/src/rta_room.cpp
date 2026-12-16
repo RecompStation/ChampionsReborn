@@ -2524,9 +2524,9 @@ struct DiscLoop {
     unsigned char tails[4][nativeProbe::tailBytes]{}, input[4][8]{}, oldPads[352]{}, rows[4*0x44e0]{}, saved[0x50]{};
     unsigned char table[4*0x44e0]{};
     unsigned seen=0, comparisons=0, controlHash=0;
-    bool reset=false, seeded=false, campaignStarted=false, presenting=false;
+    bool reset=false, seeded=false, campaignStarted=false, presenting=false, ending=false;
     unsigned simulationSeed=0, speaker=4;
-    unsigned checkReplies=0, departing=0, active=0;
+    unsigned checkReplies=0, departing=0, announced=0, active=0;
     unsigned short view[4]{}, futureView[4]{};
     struct Checkpoint { unsigned object,key,tick; };
     std::vector<Checkpoint> checkpoints;
@@ -2566,8 +2566,8 @@ void resetDiscLoop(){
     if(loop.running){loop.reset=true;return;}
     loop.actor=loop.cursor=loop.pending=loop.predictions=0;
     loop.tick=loop.commands=loop.completed=loop.comparisons=0;
-    loop.checkReplies=loop.departing=0;
-    loop.reset=loop.collecting=false;
+    loop.checkReplies=loop.departing=loop.announced=0;
+    loop.ending=loop.reset=loop.collecting=false;
     loop.speaker=4;
     loop.checkpoints.clear();
     loop.latched=false;
@@ -3275,7 +3275,7 @@ bool startDiscFrame(Cpu &cpu){
     // 13B330 releases the previous actor before 13B540 clones its
     // replacement. 131D88 advances only the pending local input window.
     static const bool predict=os::env("RTA_DISC_PREDICT")!="0";
-    loop.pending=predict && session.sent-session.played==3 ? 3 : 0;
+    loop.pending=predict && !loop.ending && session.sent-session.played==3 ? 3 : 0;
     st32(0x4027bc,loop.actor);
     if(loop.actor)st32(0x44fdcc,loop.cursor);
     st32(0x4027a4,loop.tick+1+loop.pending);
@@ -3302,6 +3302,7 @@ bool startDiscFrame(Cpu &cpu){
                 const auto record=tail+2+offset;
                 unsigned type=record[1]?record[2]:256;
                 if(record[0]==3 && type==6)loop.departing|=1u<<i;
+                if(record[0]==3 && type==4)loop.announced|=1u<<record[3];
                 if(record[0]==ld32(0x8e2e94)){
                     if(type==0)loop.speaker=i;
                     if(type==3)loop.speaker=4;
@@ -3533,7 +3534,9 @@ void finishDiscFrame(){
     const bool reply=(loop.checkReplies & (1u<<localSeat)) && ld32(0x4f7138);
     const bool service=!loop.departing && !loop.checkReplies && !ld32(0x4f7134) && !ld32(0x4f7138);
     bool checkFailed=false;
-    if(loop.tick==1900 && areaKey==0xe48d64ec && localSeat==1 && os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_EXIT")=="1")
+    if(((loop.tick==1900 && areaKey==0xe48d64ec) || (loop.tick==3010 && areaKey==0xc4baac02)) &&
+       os::env("RTA_FRAME_TEST")=="1" &&
+       os::env("RTA_DISC_EXIT")=="1" && localSeat==(os::env("RTA_DISC_HOST_EXIT")=="1"?0u:1u))
         st16(0x4f6948,30); // 18D110 after confirming Exit Multiplayer
     if(!loop.reset && (reply || service)){
         constexpr unsigned top=0x1fff000;
@@ -3715,6 +3718,15 @@ void finishDiscFrame(){
     std::memcpy(g_ram+usa.records,loop.rows,sizeof loop.rows);
     std::memcpy(g_ram+0x402790,loop.saved,sizeof loop.saved);
     loop.running=false;
+    // 13DE68 retires the remote rows before the last player's longer
+    // 1DBE14 countdown expires. Both 1DE16C announcements must have
+    // passed the disc dispatcher before the pair stops waiting on BD3F.
+    if(!invalid && !loop.reset && !loop.ending && seats==2 && loop.departing==3 &&
+       loop.announced==3 && loop.active==(1u<<localSeat) && ld16(0x4f6948)){
+        loop.ending=true;
+        std::fprintf(stderr,"[room] disc last peer retired P%u countdown %u tick %u\n",
+                     localSeat+1,ld16(0x4f6948),after);
+    }
     if(loop.reset)resetDiscLoop();
     else if(invalid)fail(); // Restore the borrowed game globals before disconnecting.
 }
@@ -4127,34 +4139,60 @@ bool exchange(unsigned char *local, unsigned char *remote) {
         std::fprintf(stderr, "[room] exchanged %u inputs\n", sequence);
     return true;
 }
-// The normal campaign starts from the selected party, not a shared card
-// image. NetLaunch packs the host settings at 135408, then 137464 decodes
-// them and 1EC300 chooses hub or hub2 from the leader's progress.
-// The original mission/arena branches have their own launch records.
+// 1E18EC selects Play Missions, Arena Co-op or Arena Versus. The
+// scramble menu forces one player at 1E1990. It is not a room launch.
 static bool startDiscCampaign(){
     using namespace nativeProbe;
     if(!loopExperiment() || loop.campaignStarted || !loop.seeded)return true;
     loop.campaignStarted=true;
-    if(ld32(0x4d8ae0)!=seats || ld32(0x4f711c) || ld32(0x4f7120) || ld32(0x4f7124) ||
-       (std::memcmp(g_ram+destinationAddress,"hub",4) && std::memcmp(g_ram+destinationAddress,"hub2",5)))
-        return true;
+    const unsigned versus=ld32(0x4f711c), arena=ld32(0x4f7120);
+    if(ld32(0x4d8ae0)!=seats || ld32(0x4f7124) || versus>arena || arena>1)return true;
+    auto hub=[](){return !std::memcmp(g_ram+destinationAddress,"hub",4) ||
+                         !std::memcmp(g_ram+destinationAddress,"hub2",5);};
+    if(!arena && !hub())return true;
     const unsigned difficulty=ld32(0x4f719c);
     if(difficulty>3)return false;
     constexpr unsigned top=0x1fff000, config=0x402a30, launch=0x402b90;
     Preserve<4096> stack(top-4096);
     Preserve<8> settings(config);
-    Preserve<4> header(launch+0xa0);
+    Preserve<4> header(launch+0xa0), selection(launch+0xf4);
     Preserve<1> online(usa.online);
     st8(usa.online,1);
-    st8(config+2,difficulty);st8(config+3,0);st8(config+5,ld8(0x4f8408));st8(config+7,seats);
-    Cpu c{};c.budget=100000;
-    set32(c.r[29],top);set32(c.r[5],config);set32(c.r[16],launch);
-    if(!interpretRoomSlice(c,0x135408,0x135424,0x8fad4b72,0) ||
-       !interpretRoomSlice(c,0x137464,0x137574,0x4b779013,0) ||
-       ld32(0x4f719c)!=difficulty ||
-       (std::memcmp(g_ram+destinationAddress,"hub",4) && std::memcmp(g_ram+destinationAddress,"hub2",5)))
+    st8(config+2,difficulty);st8(config+5,ld8(0x4f8408));st8(config+7,seats);
+    auto run=[&](unsigned mode){
+        // The menu has already selected the progress index via 1E204C.
+        // Reuse it instead of querying the local card a second time.
+        unsigned index=ld32(0x4f7110);
+        if((mode==2 && index>=10) || (mode==1 && !ld16(0x503886)))return false;
+        st32(launch+0xf4,index);
+        st8(config+3,mode);
+        Cpu c{};c.budget=100000;
+        set32(c.r[29],top);set32(c.r[5],config);set32(c.r[16],launch);
+        if(!interpretRoomSlice(c,0x135408,0x135424,0x8fad4b72,0) ||
+           !interpretRoomSlice(c,0x137464,0x1375a4,0xe678207b,0) ||
+           ld32(0x4f719c)!=difficulty || ld32(0x4f711c)!=(mode==2) ||
+           ld32(0x4f7120)!=(mode!=0) || ld32(0x4f7124))return false;
+        if(!mode)return hub();
+        // 304BC8 uses seven co-op maps or ten progress-selected maps.
+        for(unsigned i=0;i<(mode==1?7u:10u);++i){
+            unsigned name=ld32((mode==1?0x503798:0x5037b8)+4*i);
+            if(name>=0x551c60 && name<=0x551cd0 &&
+               !std::strncmp(reinterpret_cast<const char*>(g_ram+destinationAddress),
+                             reinterpret_cast<const char*>(g_ram+name),16))return true;
+        }
         return false;
-    if(os::env("RTA_FRAME_TEST")=="1"){
+    };
+    if(!run(arena+versus))return false;
+    if(os::env("RTA_FRAME_TEST")=="1" && !arena){
+        Preserve<0x51> destination(destinationAddress);
+        Preserve<0x18> modes(0x4f7110);
+        if(!run(1))return false;
+        for(unsigned i=0;i<10;++i){
+            st32(0x4f7110,i);
+            if(!run(2) || std::strcmp(reinterpret_cast<const char*>(g_ram+destinationAddress),
+                                      reinterpret_cast<const char*>(g_ram+ld32(0x5037b8+4*i))))return false;
+        }
+        std::fprintf(stderr,"[room] disc arena co-op and 10 versus launches verified\n");
         // Exercise both routes with temporary leader progress. No save
         // game is required and the actual load destination is unchanged.
         Preserve<2> flags(0x4dd70a);
@@ -4333,6 +4371,18 @@ bool sync(unsigned char (&pads)[4][8]) {
         // consumes it. A display refresh must not advance the relay.
         if(loopExperiment() && loop.tick && (loop.latched || loop.running)){
             std::memcpy(pads,loop.held,sizeof loop.held);
+            return true;
+        }
+        if(loop.ending && loopExperiment()){
+            // No remote row remains. Keep the original local online
+            // scheduler and exit callbacks alive through 1DBE80. Never
+            // replay the last incoming command or enter offline co-op.
+            std::memset(loop.tails,0,sizeof loop.tails);
+            if(localSeat)std::memcpy(pads[localSeat],one,8);
+            const unsigned char neutral[]={0,0,128,128,128,128,255,255};
+            for(unsigned i=0;i<4;++i)if(i!=localSeat)std::memcpy(pads[i],neutral,8);
+            std::memcpy(loop.held,pads,sizeof loop.held);
+            loop.latched=true;
             return true;
         }
         if(nativeProbe::discMode && loopExperiment()){

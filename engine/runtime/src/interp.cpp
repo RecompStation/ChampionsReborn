@@ -731,9 +731,11 @@ static bool runRoomSlice(Cpu &c, unsigned start, unsigned end, unsigned fingerpr
             pc+=8;
             if(c.pc!=pc)return false;
         } else if (i.op==Jal && ((start==0x1397a0 && end==0x139d9c && i.branch_target_of()==0x3b60c0) ||
-                   (start==0x137464 && end==0x137574 &&
-                    ((pc==0x137554 && i.branch_target_of()==0x1ec300) ||
-                     (pc==0x137568 && i.branch_target_of()==0x3b868c))))) {
+                   (start==0x137464 && end==0x1375a4 &&
+                    ((pc==0x137504 && i.branch_target_of()==0x1ec830) ||
+                     (pc==0x137554 && i.branch_target_of()==0x1ec300) ||
+                     (pc==0x13757c && i.branch_target_of()==0x304bc8) ||
+                     ((pc==0x137568 || pc==0x137588) && i.branch_target_of()==0x3b868c))))) {
             // Session reset and campaign launch stop before platform service I/O.
             link(c,31,pc+8);
             if (!slot(c,fetch(pc+4))) return false;

@@ -68,7 +68,7 @@ def inspect(profile):
         (0x1397a0, 0x139d9c, 0x3897aa86),
         (0x1375e0, 0x1376a4, 0x3c2bd268),
         (0x135408, 0x135424, 0x8fad4b72),
-        (0x137464, 0x137574, 0x4b779013),
+        (0x137464, 0x1375a4, 0xe678207b),
         (0x1ec300, 0x1ec35c, 0x85d283ec),
         (0x1be0fc, 0x1be19c, 0x8ac20641),
         (0x1bfa74, 0x1bfabc, 0x0e16bf31),
@@ -113,6 +113,14 @@ def inspect(profile):
     assert word(0x31d650) == 0x2403003e and word(0x31d510) == 0x2404007c
     assert word(0x18d108) == 0x2402001e and word(0x18d110) == 0xa4626948
     assert 0x1d8ff4 in calls[0x13de68] and word(0x1dbe80) == 0xac62b508
+    # NetLaunch uses the hub selector for Play Missions, then overrides
+    # that destination for Arena. Scramble forces a single player.
+    assert 0x137554 in calls[0x1ec300] and 0x13757c in calls[0x304bc8]
+    assert 0x137504 in calls[0x1ec830] and 0x1e204c in calls[0x1ec830]
+    assert word(0x1e198c) == 0x24020001 and word(0x1e1990) == 0xac628ae0
+    assert [word(0x4f6c28 + 16 * i) for i in range(3)] == [0x53cac0, 0x53cad8, 0x53cae8]
+    assert word(0x503798) == 0x551c60 and word(0x5037dc) == 0x551c60
+    assert 0x1dbe6c in calls[0x1378e0] and word(0x1dbe74) == 0xa2200000
     # Both menus test the online byte. Pause Load branches to row flag 5.
     assert word(0x18dd4c) == 0x80422791 and word(0x18dd50) == 0x10400006
     assert word(0x18d33c) == 0x80422791 and word(0x18d340) == 0x14400042

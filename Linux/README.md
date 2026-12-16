@@ -60,7 +60,11 @@ For Internet Game start ./Champions.sh without --offline. The release includes
 a self-contained .NET bridge. Source checkouts can build it with the .NET 10 SDK. Running ps2run directly skips it.
 If rooms.url.txt is missing, place the operator's copy next to Champions.sh.
 The Linux packager includes the file when present in the project root. Match game builds and use separate test saves.
-Linux gameplay and synchronization with Windows still need playtesting.
+USA v2.00 Internet Game now uses Original Loop over the room relay by
+default. Start a fresh game with matching builds on every device. To use
+the Definitive fallback, set RTA_ORIGINAL_LOOP=0 on every device before
+starting the launcher. European builds keep their existing room settings.
+On Linux, run `RTA_ORIGINAL_LOOP=0 ./Champions.sh` for the fallback.
 
 ## Updates
 

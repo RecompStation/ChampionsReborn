@@ -33,7 +33,7 @@ See [Linux instructions](Linux/README.md) for prerequisites and online play.
 ## Internet Game (experimental)
 
 [Self-host the room service](Rooms/README.md) for private two-to-four-player
-games with direct UDP and automatic relay fallback. Give everyone the same
+games. Give everyone the same
 rooms.url.txt beside Champions.exe. The separate Direct LAN option supports
 two players. Use test saves. For online character creation, rebuild with the same updated
 launcher and disc edition on every machine. Select Import and use the original
@@ -45,7 +45,12 @@ Use the same build and disc edition on every machine. Internet rooms now
 confirm party slots at startup and after loading each area. Older launchers
 cannot complete this handshake. For legacy compatibility, set
 `RTA_PARTY_V1=0` on every peer before opening the launcher.
-The game still synchronizes inputs during play.
+USA v2.00 Internet Game now uses Original Loop over the room relay by
+default. Start a fresh game with matching builds on every device. To use
+the Definitive fallback, set RTA_ORIGINAL_LOOP=0 on every device before
+starting the launcher. European builds keep their existing room settings.
+The launcher negotiates controller and command support with all peers.
+Look for `disc loop negotiated` in `room.log` to verify Original Loop.
 
 From the repository root, build and test the service with the .NET 10 SDK.
 

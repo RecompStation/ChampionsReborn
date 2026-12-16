@@ -17,7 +17,7 @@ sealed partial class OnlineRoom : IDisposable
     readonly Link?[] links = new Link?[4];
     volatile byte[]? latest;
     readonly byte[] history = new byte[Payload];
-    readonly bool relayOnly;
+    readonly bool relayOnly, localCheckpoints;
     UdpClient? udp;
     volatile int code, seat, players, joined;
     volatile bool live;
@@ -28,7 +28,11 @@ sealed partial class OnlineRoom : IDisposable
     public bool Live => live;
     public int Code => code;
     public bool Failed => stop.IsCancellationRequested;
-    public OnlineRoom(bool forceRelay = false) { relayOnly = forceRelay; }
+    public OnlineRoom(bool forceRelay = false, bool localCheckpoints = true)
+    {
+        relayOnly = forceRelay;
+        this.localCheckpoints = localCheckpoints;
+    }
     sealed class Link(byte[] key, IPEndPoint? endpoint)
     {
         public readonly byte[] Key = key;
@@ -1113,7 +1117,7 @@ sealed partial class OnlineRoom : IDisposable
     {
         // Only local processes get this per-link rendezvous tag. Never send
         // state files or paths over the network or accept them from peers.
-        if(live && Environment.GetEnvironmentVariable("RTA_NO_LOCAL_CHECKPOINT")!="1")
+        if(live && localCheckpoints)
         for(int i=1;i<players;i++){
             if(seat!=0 && seat!=i)continue;
             if(links[seat==0?i:0] is Link link)
@@ -1135,8 +1139,27 @@ sealed class GameLink : IDisposable
 {
     readonly NamedPipeServerStream pipe;
     readonly string service;
-    public GameLink(System.Diagnostics.ProcessStartInfo start, string home)
+    readonly bool relayOnly, localCheckpoints;
+
+    // Configure only this game process. Explicit probe and development
+    // launchers select their own capabilities, including Definitive v10.
+    internal static void ConfigureRoom(IDictionary<string,string?> env, bool usa)
     {
+        if(!usa || env.ContainsKey("RTA_NATIVE_LIVE") || env.ContainsKey("RTA_NATIVE_PROBE") ||
+           env.TryGetValue("RTA_PARTY_V1", out var party) && party=="0")return;
+        // Each earlier capability is a prerequisite for v12 negotiation.
+        // Compatible peers dispatch game commands without host-event patches.
+        foreach(var key in new[]{"RTA_NATIVE_LIVE","RTA_NATIVE_GAMEPLAY","RTA_NATIVE_EXTENDED",
+                                 "RTA_HOST_EVENTS","RTA_DATAGRAMS","RTA_FRAME_SYNC","RTA_ORIGINAL_LOOP",
+                                 "RTA_RELAY_ONLY","RTA_NO_LOCAL_CHECKPOINT"})
+            env.TryAdd(key,"1");
+    }
+
+    public GameLink(System.Diagnostics.ProcessStartInfo start, string home, bool usa = false)
+    {
+        ConfigureRoom(start.Environment,usa);
+        relayOnly=start.Environment.TryGetValue("RTA_RELAY_ONLY",out var relay) && relay=="1";
+        localCheckpoints=!start.Environment.TryGetValue("RTA_NO_LOCAL_CHECKPOINT",out var skip) || skip!="1";
         var path = Path.Combine(home, "rooms.url.txt");
         service = Environment.GetEnvironmentVariable("RTA_ROOM_URL") ?? (File.Exists(path) ? File.ReadAllText(path).Trim() : "");
         var name = "champions-" + Guid.NewGuid().ToString("N");
@@ -1173,7 +1196,7 @@ sealed class GameLink : IDisposable
                     {
                         case 1:
                             room?.Dispose();
-                            room = new OnlineRoom(Environment.GetEnvironmentVariable("RTA_RELAY_ONLY") == "1");
+                            room = new OnlineRoom(relayOnly,localCheckpoints);
                             _ = room.Run(new Uri(service), BitConverter.ToInt32(command, 4), command[1]);
                             break;
                         case 2: break;

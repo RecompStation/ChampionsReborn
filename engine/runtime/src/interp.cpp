@@ -653,6 +653,141 @@ std::uint32_t g_reported = 0;
 
 // ---------------------------------------------------------------------------------------------------------------- the interpreter
 
+// One offline BD3F record. Only the verified builder, parser and axis helpers
+// may run. Stop at the network boundary without entering the PS2 services.
+bool roomDatagram(Cpu &c, bool build) {
+    using enum recomp::Op;
+    auto hash=[](unsigned first,unsigned end){
+        unsigned h=2166136261u;
+        for(unsigned i=first;i<end;i+=4)h=(h^ld32(i))*16777619u;
+        return h;
+    };
+    if(hash(0x137d60,0x1393c0)!=0x82b3c201 || hash(0x13b5d0,0x13c078)!=0x1b30d9c6 ||
+       hash(0x13c450,0x13ce68)!=0x8ad9ef7d)return false;
+    unsigned pc=build?0x137d60:0x13b5d0;
+    for(unsigned steps=0;steps<20000;++steps){
+        if(pc==(build?0x365830u:0x100000u))return true;
+        if(pc==0x3b60c0 && build){
+            unsigned a=w(c,4);
+            if(a<0x1ffd000 || a>0x1ffeff0 || w(c,5) || w(c,6)!=16)return false;
+            std::memset(g_ram+a,0,16);
+            set32(c.r[2],a);
+            pc=w(c,31);
+            continue;
+        }
+        if(!((pc>=0x137d60 && pc<0x1393c0) || (pc>=0x13b5d0 && pc<0x13c078) ||
+             (pc>=0x13c450 && pc<0x13ce68)))return false;
+        const auto i=fetch(pc);
+        const auto flow=decoded(i.word).flow;
+        if(flow==Flow::None){
+            if(!simple(c,i))return false;
+            pc+=4;
+            continue;
+        }
+        unsigned next=pc+8;
+        if(i.op==Jal){
+            link(c,31,next);
+            next=i.branch_target_of();
+        }else if(i.op==Jr && i.rs()==31)next=w(c,31);
+        else if(flow==Flow::Branch || flow==Flow::BranchLikely){
+            if(condition(c,i))next=i.branch_target_of();
+            else if(flow==Flow::BranchLikely){pc+=8;continue;}
+        }else return false;
+        if(!slot(c,fetch(pc+4)))return false;
+        pc=next;
+    }
+    return false;
+}
+
+// Execute only a fingerprinted straight-line/branch region, ending before
+// the surrounding function resumes service I/O. Permit one known callback.
+static bool runRoomSlice(Cpu &c, unsigned start, unsigned end, unsigned fingerprint, unsigned handler, unsigned stop, bool characterChecks=false) {
+    using enum recomp::Op;
+    unsigned hash = 2166136261u;
+    for (unsigned pc = start; pc < end; pc += 4) hash = (hash ^ ld32(pc)) * 16777619u;
+    if (hash != fingerprint) return false;
+    unsigned pc = start;
+    bool called = false;
+    const bool encoding=start==0x1be0fc && end==0x1be19c;
+    const bool decoding=start==0x1bfa74 && end==0x1bfabc;
+    for (unsigned n = 0; n < (encoding || decoding ? 600000u : 640u); ++n) {
+        if (pc == end || (stop && pc == stop) || (characterChecks && pc==0x1e3f18)) return called == (handler != 0);
+        if (pc < start || pc >= end) return false;
+        const auto i = fetch(pc);
+        if (i.op == Jalr) {
+            if (!handler || called || w(c, i.rs()) != handler) return false;
+            called = true;
+            link(c, i.rd(), pc + 8);
+            if (!slot(c, fetch(pc + 4))) return false;
+            call(c, handler, 0);
+            pc += 8;
+            if (c.pc != pc) return false;
+        } else if (decoding && pc==0x1bfaa8 && i.op==Jal && i.branch_target_of()==0x3b60c0) {
+            // The source stream has been checked. Bound each zero run too.
+            link(c,31,pc+8);
+            if(!slot(c,fetch(pc+4)) || w(c,5) || w(c,6)>255 ||
+               w(c,4)<0x1fe0000 || w(c,4)>0x1fe4c30-w(c,6))return false;
+            call(c,0x3b60c0,0);
+            pc+=8;
+            if(c.pc!=pc)return false;
+        } else if (i.op==Jal && ((start==0x1397a0 && end==0x139d9c && i.branch_target_of()==0x3b60c0) ||
+                   (start==0x137464 && end==0x1375a4 &&
+                    ((pc==0x137504 && i.branch_target_of()==0x1ec830) ||
+                     (pc==0x137554 && i.branch_target_of()==0x1ec300) ||
+                     (pc==0x13757c && i.branch_target_of()==0x304bc8) ||
+                     ((pc==0x137568 || pc==0x137588) && i.branch_target_of()==0x3b868c))))) {
+            // Session reset and campaign launch stop before platform service I/O.
+            link(c,31,pc+8);
+            if (!slot(c,fetch(pc+4))) return false;
+            call(c,i.branch_target_of(),0);
+            pc+=8;
+            if(c.pc!=pc)return false;
+        } else if (characterChecks && i.op == Jal) {
+            // Only gameMiscSync's eligibility, reply, owner test and request.
+            unsigned target = i.branch_target_of();
+            if (!((pc==0x1e3e58 && target==0x1ec5d8) ||
+                  (pc==0x1e3e78 && target==0x1de46c) ||
+                  (pc==0x1e3ea4 && target==0x13d668) ||
+                  (pc==0x1e3eb4 && target==0x1de430))) return false;
+            link(c,31,pc+8);
+            if (!slot(c,fetch(pc+4))) return false;
+            call(c,target,0);
+            pc+=8;
+            if(c.pc!=pc)return false;
+        } else if (i.op == Bnel || i.op == Beql) {
+            if(condition(c,i)){
+                if(!slot(c,fetch(pc+4)))return false;
+                pc=i.branch_target_of();
+            }else pc+=8;
+        } else if (i.op == Beq || i.op == Bne || i.op == Blez || i.op == Bgez) {
+            const auto next = condition(c, i) ? i.branch_target_of() : pc + 8;
+            if (!slot(c, fetch(pc + 4))) return false;
+            pc = next;
+        } else {
+            if (!simple(c, i)) return false;
+            pc += 4;
+        }
+    }
+    return false;
+}
+
+bool interpretRoomSlice(Cpu &c, unsigned start, unsigned end, unsigned fingerprint, unsigned handler) {
+    // Network-service selection branches to 13E3F8 on platforms
+    // without an existing session. The room owns that service boundary.
+    unsigned stop=start==0x1e2244 && end==0x1e2260 ? 0x1e2268 : 0;
+    return runRoomSlice(c, start, end, fingerprint, handler, stop);
+}
+
+bool interpretRoomCharacterChecks(Cpu &c) {
+    set32(c.r[17],0x420000);
+    return runRoomSlice(c,0x1e3e4c,0x1e3ec0,0x0216d6f3,0,0x1e3f14,true);
+}
+
+// Stop after the game's mismatch flag store, before its service report.
+bool interpretRoomChecksum(Cpu &c) {
+    return runRoomSlice(c, 0x13b060, 0x13b11c, 0xc74af7ce, 0, 0x13b0b0);
+}
+
 void interpret(Cpu &c, std::uint32_t, std::uint32_t depth) { [[clang::musttail]] return interpret_from(c, c.pc, depth); }
 
 void interpret_from(Cpu &c, std::uint32_t pc, std::uint32_t depth) {

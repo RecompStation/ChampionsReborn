@@ -48,6 +48,26 @@ def reserve_instance():
     raise ValueError("Four Champions instances are already open.")
 
 
+def display_settings(data):
+    try:
+        m,a,s,f = map(int,(data/"display.txt").read_text().split())
+        if 0<=m<len(MODES) and 0<=a<len(RATIOS) and 1<=s<=4 and f in (0,1):
+            return m,a,s,f
+    except (ValueError,OSError):
+        pass
+    return 2,1,2,0
+
+
+def pad_settings(data):
+    try:
+        value=(data/"buttons.txt").read_text().strip()
+        if sorted(value)==list("01234567"):
+            return value
+    except OSError:
+        pass
+    return "01234567"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("iso", nargs="?", type=Path)
@@ -55,6 +75,8 @@ def main():
     parser.add_argument("--clean-rebuild", action="store_true", help="Start a fresh game build without cached objects")
     parser.add_argument("--build-only", action="store_true")
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--snapshot", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--play", action="store_true", help="Skip the graphical launcher")
     parser.add_argument("--choose", action="store_true")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--update",action="store_true",help="Install the latest stable release and rebuild")
@@ -66,8 +88,18 @@ def main():
     # The updater builds into a fresh stage while its parent holds a slot.
     if options.build_only:
         return run(options, 1)
+    # The GUI keeps its instance lock across builds, Play and game exit.
+    # Its child inherits the same locked file description on stdin.
+    slot = os.environ.get("RTA_LAUNCH_SLOT")
+    if slot in ("1","2","3","4") and os.path.samestat(os.fstat(0),(DATA/f".instance-{slot}.lock").stat()):
+        import fcntl
+        fcntl.flock(0, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return run(options,int(slot))
     number, handle = reserve_instance()
     with handle:
+        if len(sys.argv)==1 and (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
+            from desktop import show
+            return show(sys.modules[__name__], number, handle)
         return run(options, number)
 
 
@@ -129,24 +161,24 @@ def run(options, number):
     if options.build_only:
         return 0
     settings = data / "display.txt"
-    mode, aspect, scale, full = 2,1,2,0
-    if settings.exists():
-        values = settings.read_text().split()
-        if len(values)==4 and all(v.isdigit() for v in values):
-            m,a,s,f=map(int,values)
-            if m<len(MODES) and a<len(RATIOS) and 1<=s<=4 and f<=1:
-                mode,aspect,scale,full=m,a,s,f
+    mode,aspect,scale,full = display_settings(data)
     w,h=MODES[mode].split("x")
     env=dict(os.environ,RTA_SAVES=str(progress),RTA_READONLY=str(int(number!=1)),PS2_KEYS=str(data/"keys.ini"),
              RTA_MODES=",".join(MODES),RTA_WIDTH=w,RTA_HEIGHT=h,RTA_ASPECT=RATIOS[aspect],
              RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",RTA_INSTANCE=str(number),PS2_WINDOW_TITLE="Champions - Return to Arms"+suffix+(" (temporary saves)" if number>1 else ""))
+    env.pop("RTA_LAUNCH_SLOT",None)
+    env["RTA_PAD"]=pad_settings(data)
     env.pop("RTA_ROOM_CONFIGURED",None)
     env.pop("RTA_ROOM_PIPE",None)
     cmd=[str(binary),"--disc",str(path),"--fullscreen" if full else "--window",
          "--game-dir","games/"+game,"--quick-dir",str(saves),"--no-record","--memcard",str(session/"session")]
     if aspect:
         cmd.append("--widescreen")
-    if options.resume:
+    if options.snapshot:
+        if options.snapshot.parent != saves/"states" or not options.snapshot.is_file():
+            raise ValueError("Quick save unavailable for this edition.")
+        cmd.extend(["--load-state",str(options.snapshot)])
+    elif options.resume:
         cmd.extend(["--load-state","newest"])
     url = ROOT / "rooms.url.txt"
     if ROOT.parent.name == ".updates" and (ROOT.parent.parent / "rooms.url.txt").is_file():
@@ -165,6 +197,7 @@ def run(options, number):
             project=ROOT/"Linux/Bridge.csproj"
             subprocess.run(["dotnet","build",str(project),"-c","Release"],check=True)
             cmd=["dotnet",str(ROOT/"Linux/bin/Release/net10.0/Bridge.dll")]+cmd
+    print("Starting game...",flush=True)
     with subprocess.Popen(cmd,cwd=ENGINE,env=env,stderr=subprocess.PIPE,text=True,errors="replace") as child:
         for line in child.stderr:
             sys.stderr.write(line)

@@ -6,14 +6,36 @@ static async Task Wait(Func<bool> done)
     for (int i = 0; i < 1500; i++) { if (done()) return; await Task.Delay(20); }
     throw new TimeoutException();
 }
-var url = new Uri("ws://127.0.0.1:22074/rooms");
+if(args.Contains("--launcher-modes")){
+    var env = new Dictionary<string,string?>();
+    GameLink.ConfigureRoom(env,false);
+    if(env.Count!=0)throw new Exception("Changed non-US defaults");
+    foreach(string flag in new[]{"RTA_NATIVE_LIVE","RTA_NATIVE_PROBE","RTA_PARTY_V1"}){
+        env.Clear();
+        env[flag]=flag=="RTA_NATIVE_PROBE"?"save":flag=="RTA_PARTY_V1"?"0":"1";
+        GameLink.ConfigureRoom(env,true);
+        if(env.Count!=1)throw new Exception($"Overrode {flag}");
+    }
+    foreach(string mode in new[]{"0","1"}){
+        env.Clear();
+        if(mode=="0")env["RTA_ORIGINAL_LOOP"]="0";
+        GameLink.ConfigureRoom(env,true);
+        if(env["RTA_ORIGINAL_LOOP"]!=mode || env["RTA_RELAY_ONLY"]!="1" ||
+           env["RTA_NO_LOCAL_CHECKPOINT"]!="1" || env["RTA_FRAME_SYNC"]!="1")
+            throw new Exception($"Incorrect room defaults for mode {mode}");
+    }
+    Console.WriteLine("US default, Definitive, legacy, probe and non-US settings verified");
+    return;
+}
+int testPort = Random.Shared.Next(22074, 32000);
+var url = new Uri($"ws://127.0.0.1:{testPort}/rooms");
 var config = new ProcessStartInfo("dotnet")
 {
     UseShellExecute = false,
     CreateNoWindow = true,
-    Arguments = "Rooms/bin/Release/net10.0/Rooms.dll --urls http://127.0.0.1:22074"
+    Arguments = $"Rooms/bin/Release/net10.0/Rooms.dll --urls http://127.0.0.1:{testPort}"
 };
-config.Environment["ROOM_UDP_PORT"] = "22074";
+config.Environment["ROOM_UDP_PORT"] = testPort.ToString();
 config.Environment["Logging__LogLevel__Default"] = "Warning";
 using var server = Process.Start(config)!;
 try
@@ -21,20 +43,153 @@ try
     using var http = new HttpClient();
     for (int i = 0; i < 100; i++)
     {
-        try { if ((await http.GetStringAsync("http://127.0.0.1:22074/health")).Contains("Champions")) break; } catch (HttpRequestException) { }
+        try { if ((await http.GetStringAsync($"http://127.0.0.1:{testPort}/health")).Contains("Champions")) break; } catch (HttpRequestException) { }
         await Task.Delay(50);
     }
-    if (args.Contains("--game"))
+    if(args.Contains("--controllers"))
+    {
+        // Test the actual room protocol. The --game pair separately exercises
+        // the native codec. No game parser receives these synthetic samples.
+        foreach(int capability in new[]{6,7,8,9,10,11,12,13,14,15,16,17}){
+            int stride=capability==17?178:36;
+            bool mixed=capability==6;
+            var peers=Enumerable.Range(0,4).Select(_=>new OnlineRoom(true)).ToArray();
+            try{
+                foreach(var p in peers){
+                    _=p.Run(url,peers[0].Code,4);
+                    await Wait(()=>p.Code!=0);
+                }
+                await Wait(()=>peers[0].Joined==4);
+                await peers[0].Start();
+                await Wait(()=>peers.All(p=>p.Live));
+                await Task.WhenAll(peers.Select(async (p,i)=>{
+                    byte[] offer=new byte[16],reply=new byte[32];
+                    offer.AsSpan(2,6).Fill(1);
+                    offer[7]=(byte)(i==2 && capability==8?1:i==2 && capability==9?2:i==2 && capability==10?3:i==2 && capability==11?4:i==2 && capability==12?5:i==2 && capability==13?6:i==2 && capability==14?7:capability==17 || capability==16 && i!=2?12:10);
+                    if(i==2 && capability<8)offer[capability]=0;
+                    await p.FirstLiveSample(offer,reply);
+                    if(reply[0]!=(mixed?0xd8:capability==7?0xd9:capability==8?0xda:capability<=10?0xdb:capability==11?0xdc:capability==12?0xdd:capability==13?0xde:capability==14?0xdf:capability==17?0xe3:0xe2))throw new Exception("Controller vote");
+                }));
+                if(mixed){
+                    for(int j=0;j<12;j++)
+                        await Task.WhenAll(peers.Select(p=>p.Sample(new byte[8],new byte[32])));
+                    Console.WriteLine("One event-only peer kept all seats on legacy input");
+                    continue;
+                }
+                if(capability>=9){
+                    static byte[] Roll(float x,int seed){
+                        byte[] bytes=new byte[55];
+                        BitConverter.TryWriteBytes(bytes,0x10f408);
+                        BitConverter.TryWriteBytes(bytes.AsSpan(4),x);
+                        BitConverter.TryWriteBytes(bytes.AsSpan(16),seed);
+                        return bytes;
+                    }
+                    await peers[0].HostCommand(6,Roll(10,123));
+                    await peers[0].HostCommand(6,Roll(30,456));
+                    foreach(var guest in peers.Skip(1)){
+                        var second=await guest.HostCommand(6,Roll(30,0));
+                        var first=await guest.HostCommand(6,Roll(10,0));
+                        if(BitConverter.ToInt32(first,16)!=123 || BitConverter.ToInt32(second,16)!=456)
+                            throw new Exception("Host roll ordering");
+                    }
+                    Console.WriteLine("Four seats matched reversed item rolls");
+                }
+                var session=peers[0].SessionId;
+                byte[] Frame(int seat,int number){
+                    var f=new byte[stride];
+                    BitConverter.TryWriteBytes(f,0xbd3f);
+                    BitConverter.TryWriteBytes(f.AsSpan(4),number);
+                    f[8]=(byte)(0xf0|seat); f[9]=f[10]=1; f[11]=255;
+                    f[12]=(byte)(number+seat); f[34]=(byte)seat;
+                    if(capability==15 && seat==1 && number%7==0)f[35]=checked((byte)(3+number%253));
+                    f.AsSpan(24,4).Fill(255);
+                    if(stride==178){
+                        BitConverter.TryWriteBytes(f.AsSpan(36),number);
+                        if((number+seat)%5==0){
+                            f[49]=new byte[]{2,52,54,55,108,109,128}[number%7];
+                            for(int k=0;k<f[49];++k)f[50+k]=(byte)(k+seat+number);
+                        }
+                    }
+                    return f;
+                }
+                async Task Play(int ticks){
+                    for(int j=1;j<=ticks;++j){
+                        await Task.WhenAll(peers.Select((p,i)=>Task.Run(async ()=>{
+                            byte[] reply=new byte[stride*4];
+                            await p.Sample(Frame(i,j),reply);
+                            for(int k=0;k<4;k++){
+                                if(!reply.AsSpan(k*stride,stride).SequenceEqual(j<=3?new byte[stride]:Frame(k,j-3)))
+                                    throw new Exception($"Wrong frame {j} on seat {i} for {k}");
+                            }
+                        })));
+                        await Task.Delay(10);
+                    }
+                }
+                await Play(270);
+                await Task.WhenAll(peers.Select(p=>Task.Run(()=>p.BeginArea(1))));
+                await Task.WhenAll(peers.Select(p=>Task.Run(()=>p.FinishArea(1))));
+                await Play(12);
+                const uint blood=0xc4baac02;
+                await Task.WhenAll(peers.Select((p,i)=>Task.Run(async ()=>{
+                    if(i!=1){
+                        for(int j=13;j<94;j++){
+                            var result=new byte[stride*4];
+                            await p.Sample(Frame(i,j),result);
+                            if(j>=16 && result[stride+35]!=1)throw new Exception("Stopped guest input");
+                            var area=BitConverter.ToUInt32(await p.HostCommand(3,new byte[55]));
+                            if(area==blood)break;
+                            if(j==93 || area!=0)throw new Exception("Travel recovery");
+                        }
+                    }
+                    await p.BeginArea(blood);
+                }))).WaitAsync(TimeSpan.FromSeconds(15));
+                await Task.WhenAll(peers.Select(p=>Task.Run(()=>p.FinishArea(blood))));
+                await Play(12);
+                if(session==Guid.Empty || peers.Where((p,i)=>p.SessionId!=session || p.PartySlot!=i ||
+                    p.Revision!=2 || p.CommittedArea!=blood).Any())throw new Exception("Lost roster");
+                Console.WriteLine("Four native streams passed wraparound, guest-first blood1 and resume");
+            }finally{foreach(var p in peers)p.Dispose();}
+        }
+    }
+    else if (args.Contains("--native-datagrams"))
+    {
+        using var host = new OnlineRoom(true);
+        using var guest = new OnlineRoom(true);
+        _ = host.Run(url, 0, 4);
+        await Wait(() => host.Code != 0);
+        _ = guest.Run(url, host.Code, 4);
+        await Wait(() => host.Joined == 2);
+        await host.Start();
+        await Wait(() => host.Live && guest.Live);
+        int sequence = 0;
+        while (Console.ReadLine() is string line)
+        {
+            var bytes = Convert.FromHexString(line);
+            var (source, target) = sequence % 2 == 0 ? (host,guest) : (guest,host);
+            var received = await source.TestRelay(target, ++sequence, bytes);
+            Console.WriteLine("DATAGRAM " + Convert.ToHexString(received));
+        }
+    }
+    else if (args.Contains("--game"))
     {
         bool pair = args.Contains("--party-pair");
+        bool launcherDefaults = args.Contains("--launcher-defaults");
+        bool frameTest = launcherDefaults || Environment.GetEnvironmentVariable("RTA_FRAME_SYNC")=="1";
+        bool originalLoop = launcherDefaults || Environment.GetEnvironmentVariable("RTA_ORIGINAL_LOOP")=="1";
         if (pair && Environment.GetEnvironmentVariable("RTA_PARTY_V1") == "0") throw new InvalidOperationException("Pair ownership test requires party mode");
-        int count = pair ? 2 : 4;
+        int count = pair ? 2 : frameTest && args.Contains("--party-trio") ? 3 : 4;
         var root = Directory.GetCurrentDirectory();
         var runner = Environment.GetEnvironmentVariable("RTA_TEST_RUNNER") ?? "build/native-rta/ps2run.exe";
         var engine = Path.Combine(root, "engine");
         // Recreate a clean pre-lobby test state from the user's local build.
+        string? importRun=Environment.GetEnvironmentVariable("RTA_DISC_IMPORT");
+        bool cancelImport=importRun!=null && Environment.GetEnvironmentVariable("RTA_DISC_IMPORT_CANCEL")=="1";
+        if(importRun!=null && (!pair || !Guid.TryParseExact(importRun,"N",out _)))
+            throw new Exception("Expected an isolated paired run ID for import");
+        int importMarkers=0;
+        int saver=Environment.GetEnvironmentVariable("RTA_DISC_HOST_SAVE")=="1"?0:1;
         var state = "lobby-" + Guid.NewGuid().ToString("N") + ".state";
-        var testRoot = pair ? "games/rta/room-tests/" + Path.GetFileNameWithoutExtension(state) : "games/rta/room-tests";
+        var testRoot = pair || frameTest ? "games/rta/room-tests/" + Path.GetFileNameWithoutExtension(state) : "games/rta/room-tests";
         var saves = Directory.CreateDirectory(Path.Combine(engine, testRoot)).FullName;
         var start = new ProcessStartInfo(Path.Combine(engine, runner))
         {
@@ -79,37 +234,457 @@ try
                     RedirectStandardError = true,
                     Arguments = $"--disc games/rta/disc.iso --game-dir games/rta --no-record --load-state {state} --press 800:cross {keys} --memcard {testRoot}/seat{i} --frames 4500"
                 };
-                p.Environment["RTA_SAVES"] = pair ? Directory.CreateDirectory(Path.Combine(saves, $"peer{i}")).FullName : saves;
-                p.Environment["RTA_READONLY"] = i==0?"0":"1";
+                bool discLoop=frameTest && originalLoop;
+                // Shift the approach relative to the enemy attack cycle.
+                int approach=int.TryParse(Environment.GetEnvironmentVariable("RTA_DISC_LOOT"),out var shift)?shift:0;
+                int speaker=Environment.GetEnvironmentVariable("RTA_DISC_GUEST")=="1"?1:0;
+                bool travel=discLoop && Environment.GetEnvironmentVariable("RTA_DISC_TRAVEL")=="1";
+                // Capturing screenshots must not change which peer exits first.
+                // Keep guests alive to observe the original disconnect handler.
+                int frameLimit=(travel?10500:8400)+1450*(count-2)+(i==0?0:300);
+                if (discLoop && i==(importRun!=null?1:Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1"?saver:0) && Environment.GetEnvironmentVariable("RTA_DISC_SHOTS")=="1")
+                {
+                    var shots = $"{testRoot}/frames{i}";
+                    Directory.CreateDirectory(Path.Combine(engine, shots));
+                    p.Arguments = p.Arguments.Replace("--frames 4500", $"--frames {frameLimit} --frames-dir {shots} --frame-every 300");
+                }
+                else if(discLoop)
+                    p.Arguments=p.Arguments.Replace("--frames 4500", $"--frames {frameLimit}");
+                if(pair && !discLoop && Environment.GetEnvironmentVariable("RTA_NATIVE_GAMEPLAY")=="1")
+                    p.Environment["RTA_EVENT_FIXTURE"]="1";
+                if(frameTest) p.Environment["RTA_FRAME_TEST"]="1";
+                p.Environment["RTA_SAVES"] = pair || frameTest ? Directory.CreateDirectory(Path.Combine(saves, $"peer{i}")).FullName : saves;
+                // Each peer has a unique temporary root in the browser test.
+                bool browserTest=discLoop && Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1";
+                if(browserTest || importRun!=null){
+                    // The captured lobby has already initialized the card. Give each
+                    // isolated peer its own copy of that empty, formatted generation.
+                    bool importing=importRun!=null && i==1;
+                    string source=importing?Path.Combine(engine,"games/rta/room-tests","lobby-"+importRun,"peer1"):saves;
+                    string version=File.ReadAllText(Path.Combine(source,"current")).Trim();
+                    if(!ulong.TryParse(version,out _))throw new Exception("Bad test generation");
+                    string peer=Path.Combine(saves,$"peer{i}");
+                    string generationPath=Path.Combine(source,version);
+                    if(File.ReadAllText(Path.Combine(generationPath,"index.json")).Contains("_slot")!=importing)
+                        throw new Exception("Unexpected test generation contents");
+                    Directory.CreateDirectory(Path.Combine(peer,version));
+                    foreach(string file in Directory.GetFiles(generationPath))
+                        File.Copy(file,Path.Combine(peer,version,Path.GetFileName(file)));
+                    File.WriteAllText(Path.Combine(peer,"current"),version);
+                }
+                p.Environment["RTA_READONLY"] = i==0 || browserTest?"0":"1";
                 p.Environment["RTA_INSTANCE"] = (i+1).ToString();
                 p.Environment["PS2_SCALE"] = "1";
                 if (i != 0) p.Environment["RTA_ROOM_CODE"] = games[0].link.CurrentCode.ToString();
-                var link = new GameLink(p, root);
+                var link = new GameLink(p, root, usa:launcherDefaults);
+                int lastTick=0,area=0;
+                if(discLoop) link.TestButtons = (seat, wire) => {
+                    int frame=BitConverter.ToInt32(wire,4);
+                    if(frame<lastTick)area++;
+                    lastTick=frame;
+                    if(area>0){
+                        if(travel){
+                            if(area==2 && frame>=120 && frame<126)wire[13]=8;
+                            if(area==2 && frame>=240+approach && frame<390+approach)wire[29]=145;
+                            if(area==2 && approach!=0){
+                                // Approach the chest to the right of the checkpoint.
+                                if(frame>=310+approach && frame<395+approach)wire[28]=96;
+                                if(frame>=230 && frame%25<6 && (seat==0 || frame<365))wire[12]=64;
+                                if(frame>=875 && frame<1100 && seat==0)wire[12]=frame%20<8?(byte)128:(byte)0;
+                                if(frame>=380 && seat==1){
+                                    if(frame%16<6)wire[12]=128;
+                                    if(frame>=475 && frame<515)wire[28]=148;
+                                    if(frame>=515 && frame<595)wire[28]=108;
+                                    if(frame>=595 && frame<635)wire[28]=148;
+                                }
+                                return;
+                            }
+                            if(area==2 && frame>=400 && frame%100>=45 && frame%100<51)wire[12]=128;
+                            if(area==2 && frame>=230 && frame%25<6)wire[12]=64;
+                            return;
+                        }
+                        if(Environment.GetEnvironmentVariable("RTA_DISC_DROP")=="1"){
+                            if(seat==1)return;
+                            // Walk back from Firiona to the guest's side of the platform.
+                            if(frame>=1120 && frame<1190){wire[28]=152;wire[29]=83;}
+                            if(frame>=1400 && frame<1450)wire[28]=112;
+                            if(frame>=1450 && frame<1540)wire[28]=144;
+                            if(frame>=1370 && frame<1670 && frame%25<6)wire[12]=128;
+                            if(frame>=1050)return;
+                        }
+                        if(frame>=1050 && Environment.GetEnvironmentVariable("RTA_DISC_MENU")=="1"){
+                            if(seat==1 && frame>=1200 && frame<1206)wire[13]=1;
+                            if(seat==1 && frame>=1510 && frame<1516)wire[12]=32;
+                            return;
+                        }
+                        if(frame>=1050 && Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1"){
+                            // Leave the one-slot import fixture intact and save to slot two.
+                            if(importRun!=null && seat==1 && saver==1 && frame>=1360 && frame<1375 &&
+                               Environment.GetEnvironmentVariable("RTA_DISC_WRITE")=="1")wire[13]=64;
+                            if(seat==saver && frame>=1200 && frame<1700 && frame%60<6 &&
+                               (importRun==null || saver!=1 || frame>=1260 && frame<1320 || frame>=1440))
+                                wire[12]=Environment.GetEnvironmentVariable("RTA_DISC_WRITE")=="1"?(byte)64:(byte)32;
+                            return;
+                        }
+                        // Left stick residual, after the neutral predictor.
+                        if(frame>=60 && frame<(seat==speaker?108:96)){
+                            if(seat==speaker){
+                                // Firiona is up and right in the starting camera.
+                                wire[29]=148;
+                                wire[28]=90;
+                            }
+                            else wire[28]=161;
+                        }
+                        if(seat==speaker && frame>=135 && frame<580 && frame%45<6)wire[12]=128;
+                        if(seat==speaker && frame>=600 && frame<1450 && frame%34<6)wire[12]=64;
+                        if(seat==speaker && frame>=1510 && frame<1580)wire[29]=108;
+                        return;
+                    }
+                    int t=frame-seat*1450;
+                    // Keep the native packed import marker intact. Buttons occupy
+                    // the first two bytes of the controller record in reverse order.
+                    if(importRun!=null && seat==1 && wire[12]=='T' && wire[13]=='R'){
+                        Interlocked.Increment(ref importMarkers);
+                        return;
+                    }
+                    wire[12]=wire[13]=0;
+                    if(t<0)return;
+                    if(importRun!=null && seat==1){
+                        if(t>=160 && t<166)wire[12]=16;
+                        if(!cancelImport){
+                            if(t>=450 && t<1400 && (t-450)%150<6)wire[12]=64;
+                            return;
+                        }
+                        if(t>=450 && t<456)wire[12]=32;
+                        if(t<550)return;
+                        t-=300;
+                    }
+                    if(t>=(seat==0?88:288) && t<=393 && (t-88)%100<6 ||
+                       t>=920 && t<926 || t>=1000 && t<1006 || t>=1300 && t<1306 || t>=1400 && t<1406 ||
+                       seat==0 && t>=count*1450 && t<count*1450+900 && t%100<6)
+                        wire[12]=64;
+                    if(t>=600 && t<850 && t%10<4)wire[13]=32;
+                    if(t>=1040 && t<1100 && t%10<4)wire[13]=64;
+                    if(t>=1140 && t<(seat==0?1190:1180) && t%10<4)wire[13]=32;
+                    if(seat>0 && t>=950 && t<956)wire[13]=32;
+                };
                 var proc = Process.Start(p)!;
-                games.Add((proc, link, proc.StandardError.ReadToEndAsync()));
+                async Task<string> ReadGameLog()
+                {
+                    var output = new System.Text.StringBuilder();
+                    while(await proc.StandardError.ReadLineAsync() is string line)
+                    {
+                        output.AppendLine(line);
+                        if(discLoop && (line.Contains("disc browser") || line.Contains("private save") || line.Contains("disc shop") || line.Contains("unsupported disc") || line.Contains("disc checksum mismatch") ||
+                           line.Contains("controller error") || line.Contains("disc scheduler invalid")))
+                            Console.WriteLine($"[P{link.TestSlot+1}] {line}");
+                    }
+                    return output.ToString();
+                }
+                games.Add((proc, link, ReadGameLog()));
                 if (i == 0) await Wait(() => link.CurrentCode > 0);
             }
             var completed = 0;
+            var verifiedSlots = new HashSet<int>();
+            byte[]? importedCharacter = null;
+            string? controllerDigest = null;
+            var discChecks = new Dictionary<int,string>();
             foreach (var game in games)
             {
-                await game.proc.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(3));
+                await game.proc.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(6));
                 var log = await game.log;
                 Console.WriteLine(string.Join("\n", log.Split('\n').Where(l => l.StartsWith("[room]"))));
+            }
+            string talker=Environment.GetEnvironmentVariable("RTA_DISC_GUEST")=="1"?"P2":"P1";
+            string? worldTrace=null, confirmedControls=null;
+            foreach (var game in games)
+            {
+                var log=await game.log;
+                if(frameTest){
+                    // Concurrent guest processes can join in a different order.
+                    // Compare the native seat to the room assignment, never the PID order.
+                    int slot = game.link.TestSlot;
+                    if(slot<0 || slot>=count || !verifiedSlots.Add(slot) ||
+                       (slot==0)!=(game.proc==games[0].proc) ||
+                       !log.Contains($"P{slot+1} of {count}, 0 direct") ||
+                       !log.Contains($"native roster {count} local P{slot+1} verified"))
+                        throw new Exception($"Incorrect or duplicate room assignment {slot}");
+                    if(originalLoop){
+                        if(Environment.GetEnvironmentVariable("RTA_DISC_VIEW")=="1" &&
+                           (log.Split("predicted sticks ").Length!=4 ||
+                            log.Split("predicted sticks neutral=1 ").Length!=4))
+                            throw new Exception($"Prediction moved centred sticks on P{slot+1}");
+                        if(Environment.GetEnvironmentVariable("RTA_DISC_VIEW")=="1"){
+                            var controls=log.Split('\n').Single(l=>l.StartsWith("[room] confirmed controls "));
+                            confirmedControls??=controls;
+                            if(confirmedControls!=controls)throw new Exception($"Confirmed sticks or camera differ on P{slot+1}");
+                        }
+                        if(!log.Contains($"disc session roster initialized {count} P{slot+1}") ||
+                           !log.Contains("disc arena co-op and 10 versus launches verified") ||
+                           !log.Contains("disc campaign hub and hub2 verified") || !log.Contains("disc campaign launch hub"))
+                            throw new Exception($"Incomplete original launch on P{slot+1}");
+                        if(Environment.GetEnvironmentVariable("RTA_DISC_CHAT")=="1" && !log.Contains("disc chat delivered 121 P2"))
+                            throw new Exception($"Incomplete original chat delivery on P{slot+1}");
+                        if(Environment.GetEnvironmentVariable("RTA_DISC_POTION")=="1" &&
+                           Enumerable.Range(1,count).Any(p=>!log.Contains($"P{p} channel 5 type 10")))
+                            throw new Exception($"Missing potion command on P{slot+1}");
+                        if(Environment.GetEnvironmentVariable("RTA_DISC_EXIT")=="1"){
+                            int initiator=Environment.GetEnvironmentVariable("RTA_DISC_HOST_EXIT")=="1"?1:2;
+                            var firstExit=log.Split('\n').FirstOrDefault(line=>line.Contains(" channel 3 type 6"));
+                            if(count!=2 || firstExit?.Contains($" P{initiator} channel 3 type 6")!=true ||
+                               Enumerable.Range(1,2).Any(p=>!log.Contains($"P{p} channel 3 type 6") ||
+                                                             !log.Contains($"P{p} channel 3 type 4")) ||
+                               log.Contains("requesting area 2e3d90b1") || log.Contains("connection ended") ||
+                               log.Contains("operation 11 failed") || log.Contains("disconnected local pad") ||
+                               !log.Contains($"disc last peer retired P{slot+1} countdown ") ||
+                               !log.Contains($"disc exit P{slot+1} returning to intro"))
+                                throw new Exception($"Incomplete native exit on P{slot+1}");
+                        }
+                        if(Environment.GetEnvironmentVariable("RTA_DISC_SUMS")=="1" &&
+                           (!log.Contains("P1 channel 3 type 9") ||
+                            Enumerable.Range(1,count).Any(player=>!log.Contains($"P{player} channel 3 type 10")) ||
+                            !log.Contains($"disc sums 1050 received {count} error 0") || log.Contains($"received {count} error 1")))
+                            throw new Exception($"Incomplete native character checks on P{slot+1}");
+                        if(Environment.GetEnvironmentVariable("RTA_DISC_DROP")=="1" &&
+                           (!log.Contains("disc drop 1310 P2 count 4 last 3fd050 pickups 0") ||
+                            !log.Contains("tick 1324 P2 channel 5 type 0") ||
+                            !log.Contains("disc drop 1330 P2 count 3 ") ||
+                            !log.Contains("disc drop 1700 P1 count 4 last 3fd050 pickups 1") ||
+                            !log.Contains("disc drop 1700 P2 count 3 ")))
+                            throw new Exception($"Incomplete native drop and pickup on P{slot+1}");
+                        if(Environment.GetEnvironmentVariable("RTA_DISC_MENU")=="1"){
+                            var pane=slot==1?"1":"-1";
+                            if(!log.Contains($"disc menu 1250 owners {pane} -1 ") ||
+                               !log.Contains("disc menu 1550 owners -1 -1 active 0 pause 0") ||
+                               !log.Contains("tick 1205 P2 channel 3 type 2") ||
+                               !log.Contains("tick 1516 P2 channel 3 type 2") ||
+                               !log.Contains("tick 1516 P2 channel 5 type 5") ||
+                               !log.Contains("disc checks verified 2100 "))
+                                throw new Exception($"Incomplete inventory cycle on P{slot+1}");
+                        }
+                        if(importRun!=null && importMarkers!=1)
+                            throw new Exception($"Expected one guest import decision, saw {importMarkers}");
+                        if(cancelImport && game.link.TestImportedCharacter!=null)
+                            throw new Exception("Unexpected character after cancel");
+                        if(importRun!=null && !cancelImport){
+                            var selected=game.link.TestImportedCharacter;
+                            if(game.link.TestImportOwner!=1 || selected==null || selected.Length!=0x4c30 ||
+                               !log.Contains("disc character unpacked ") ||
+                               selected[0]!=0 || selected[4]!='b' || selected[5]!=0 ||
+                               (importedCharacter!=null && !selected.AsSpan().SequenceEqual(importedCharacter)))
+                                throw new Exception($"Unexpected guest import on P{slot+1}");
+                            importedCharacter=selected;
+                            Console.WriteLine($"Verified guest character on P{slot+1}");
+                        }
+                        if(Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1"){
+                            bool writing=Environment.GetEnvironmentVariable("RTA_DISC_WRITE")=="1";
+                            var opened=log.Split("disc browser tick 1100 mode ").Last();
+                            if(!opened.StartsWith(slot==saver?$"3 owner {saver}":"-1 owner ") ||
+                               log.Contains("private save P") || opened.Contains("channel 3 type 9") ||
+                               !opened.Contains($"tick 1104 P{saver+1} channel 3 type 2") ||
+                               opened.Split($"P{saver+1} channel 3 type 2").Length<3 ||
+                               !opened.Contains("disc browser tick 1700 mode -1 ") ||
+                               !opened.Contains("disc checks verified 1800 "))
+                                throw new Exception($"Private browser did not resume on P{slot+1}");
+                            string peer=game.proc.StartInfo.Environment["RTA_SAVES"]!;
+                            var generation=File.ReadAllText(Path.Combine(peer,"current")).Trim();
+                            if(!ulong.TryParse(generation,out _))throw new Exception("Invalid generation");
+                            string directory=Path.Combine(peer,generation);
+                            using var manifest=System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(directory,"index.json")));
+                            int files=0,index=0;
+                            foreach(var entry in manifest.RootElement.EnumerateArray()){
+                                if(entry[1].GetString()!.Contains("_slot")){
+                                    byte[] data=File.ReadAllBytes(Path.Combine(directory,$"{index:000}.sav"));
+                                    // Online serializes just the saving character. Check the
+                                    // same two counts and stride that the importer reads.
+                                    if(data.Length!=0x4bc78 || BitConverter.ToUInt16(data,0x68)!=0x4c30 ||
+                                       BitConverter.ToUInt16(data,0x6a)!=1 || BitConverter.ToUInt32(data,0x31c)!=1 ||
+                                       data[0x32e]!='a'+saver || data[0x32f]!=0)
+                                        throw new Exception($"Invalid saved party P{slot+1}");
+                                    files++;
+                                }
+                                index++;
+                            }
+                            int existing=slot==1 && importRun!=null?1:0;
+                            if(files!=existing+(slot==saver && writing?1:0))
+                                throw new Exception($"Unexpected save count {files} for P{slot+1}");
+                            Console.WriteLine($"Verified isolated browser P{slot+1} slots {files}");
+                            if(slot==1 && files==1)
+                                Console.WriteLine($"Guest import fixture {Path.GetFileNameWithoutExtension(state)[6..]}");
+                        }
+                        if(Environment.GetEnvironmentVariable("RTA_DISC_TRAVEL")=="1"){
+                            // Party death can reload blood1. Compare the first visit.
+                            var battle=log.Split("resumed area c4baac02").ElementAtOrDefault(1)??"";
+                            var samples=battle.Split('\n').Where(l=>l.StartsWith("[room] disc world ")).Take(10).ToArray();
+                            string? world=samples.Length==10?samples[9]:null;
+                            bool loot=int.TryParse(Environment.GetEnvironmentVariable("RTA_DISC_LOOT"),out int offset) && offset!=0;
+                            // The chest route opens a container without killing the
+                            // enemy. The combat route must also exercise XP awards.
+                            if(world==null || world.Contains(" hits 0 ") || world.Contains(" gold 0 ") ||
+                               (loot ? world.Contains(" items 0 ") || world.Contains(" pickups 0 ") : world.Contains(" awards 0 ")) ||
+                               !battle.Contains("disc checks verified 3000 "))
+                                throw new Exception($"Missing gameplay evidence on seat {slot+1}");
+                            world=string.Join("\n",samples);
+                            worldTrace??=world;
+                            if(worldTrace!=world)throw new Exception("Combat and loot traces differ");
+                        }
+                        if(!log.Contains("disc loop negotiated") || !log.Contains($"disc scheduler started P{slot+1} ") ||
+                           log.Contains("disc scheduler invalid") || log.Contains("disc checksum mismatch") ||
+                           !log.Contains($"disc save handler verified P{slot+1}") ||
+                           !log.Contains("disc clock initialized epoch ") ||
+                           !log.Contains("disc mismatch flag verified") ||
+                           (Environment.GetEnvironmentVariable("RTA_DISC_UPGRADE")=="1" &&
+                               (!log.Contains("tick 59 P2 channel 7 type 0") ||
+                                !log.Contains("tick 69 P2 channel 5 type 8") ||
+                                !log.Contains("tick 69 P2 channel 5 type 0") ||
+                                !log.Contains("tick 89 P2 channel 7 type 1") ||
+                                !log.Contains("disc shop P2 tick 65 gold 1201 count 4 effects 23 e ffff ffff") ||
+                                !log.Contains("disc shop P2 tick 75 gold 1201 count 3 effects 23 e 5 ffff") ||
+                                !log.Contains("disc shop P2 tick 95 gold 926 count 3 effects 23 e 5 ffff"))) ||
+                           (Environment.GetEnvironmentVariable("RTA_DISC_PANE")=="1" &&
+                               (!log.Contains("disc pane bounds verified") ||
+                                !log.Contains("tick 1604 P2 channel 5 type 4") ||
+                                !log.Contains("disc pane 1601 owner -1 state 2") ||
+                                !log.Contains("disc pane 1610 owner 1 state 0"))) ||
+                           !log.Contains($"disc inventory reference verified P{slot+1}") ||
+                           !log.Contains($"disc checkpoint activation verified P{slot+1}") ||
+                           (Environment.GetEnvironmentVariable("RTA_DISC_CHECKPOINT")=="1" &&
+                               (!log.Contains("tick 84 P2 channel 3 type 5") ||
+                                !log.Contains("disc checkpoint state eb3c53cd 1\n") &&
+                                !log.Contains("disc checkpoint state eb3c53cd 1\r\n"))) ||
+                           !log.Contains($"disc upgrade references verified P{slot+1}") ||
+                           !log.Contains($"disc skill producer verified P{slot+1}") ||
+                           !log.Contains("tick 44 P1 channel 5 type 7") ||
+                           !log.Contains("tick 44 P2 channel 5 type 7") ||
+                           (Environment.GetEnvironmentVariable("RTA_DISC_SKILLS")=="1" &&
+                               (!log.Contains("disc skill P1 remaining 0 rank 1") ||
+                                !log.Contains("disc skill P2 remaining 0 rank 1") ||
+                                !log.Contains("tick 58 P1 channel 3 type 1") ||
+                                !log.Contains("tick 58 P2 channel 3 type 1"))) ||
+                           log.Split("disc dispatch tick 34 P1 channel 5 type 9").Length!=3 ||
+                           log.Split("disc dispatch tick 34 P2 channel 5 type 9").Length!=3 ||
+                           !log.Contains("disc checks verified 1200 ") ||
+                           !log.Contains("resumed area e48d64ec") ||
+                           !(Environment.GetEnvironmentVariable("RTA_DISC_TRAVEL")=="1" ?
+                               log.Contains("P1 channel 3 type 7") &&
+                               log.Contains("resumed area c4baac02") :
+                               log.Contains($"{talker} channel 2 type 0") && log.Contains($"{talker} channel 2 type 1") &&
+                               log.Contains("P2 channel 3 type 2") &&
+                               log.Contains("P1 channel 2 type 4") && log.Contains("P2 channel 2 type 4") &&
+                               log.Contains("P1 channel 2 type 3") && log.Contains("P2 channel 2 type 3") &&
+                               !log.Contains("unsupported disc command") &&
+                               log.Split("resumed area e48d64ec").Last().Contains("disc checks verified 1800 ")))
+                            throw new Exception($"Incomplete online frame on seat {slot+1}");
+                        foreach(int t in new[]{1,2,3,4,300,600,900,1200}){
+                            string schedulerPrefix=$"[room] disc scheduler return {t} tick {t} -> {t+1} pads {count} ";
+                            string row=log.Split('\n').First(l=>l.StartsWith(schedulerPrefix));
+                            string check=row.Substring(row.IndexOf("seed "));
+                            if(!discChecks.TryAdd(t,check) && discChecks[t]!=check)
+                                throw new Exception($"Online frame {t} diverged on seat {slot+1}");
+                        }
+                    }
+                    string prefix=$"[room] synchronized 1200 inputs, {count} players pads=";
+                    var line=log.Split('\n').Single(l=>l.StartsWith(prefix));
+                    var digest=line.Substring(prefix.Length,8);
+                    controllerDigest??=digest;
+                    if(controllerDigest!=digest || log.Contains("native controller error"))
+                        throw new Exception("Controller divergence");
+                }
                 if (pair)
                 {
                     var link = game.link;
                     Console.WriteLine($"Game slot {link.TestSlot}, distinct pad frames {link.TestDistinctFrames}");
-                    if (game.proc.ExitCode == 0 && link.TestSession != Guid.Empty &&
+                    var mode = Environment.GetEnvironmentVariable("RTA_NATIVE_PROBE");
+                    bool live = Environment.GetEnvironmentVariable("RTA_NATIVE_LIVE") == "1";
+                    bool extended = live && Environment.GetEnvironmentVariable("RTA_NATIVE_GAMEPLAY")=="1" &&
+                        Environment.GetEnvironmentVariable("RTA_NATIVE_EXTENDED")=="1";
+                    if(frameTest && originalLoop){
+                        if(log.Contains("host events enabled") || log.Contains("host combat enabled") ||
+                           log.Contains("host item sync enabled") || log.Contains("restored host checkpoint") ||
+                           !log.Contains("native save exit verified") || !log.Contains("original controller codec enabled") ||
+                           !log.Contains("native frame 1200 ready for 2 seats") ||
+                           (Environment.GetEnvironmentVariable("RTA_DISC_PREDICT")!="0" &&
+                            !log.Contains($"disc prediction P{link.TestSlot+1} ")) ||
+                           game.proc.ExitCode!=0 || link.TestSession==Guid.Empty ||
+                           link.TestSession!=games[0].link.TestSession || link.TestDistinctFrames==0 ||
+                           (link.TestSlot!=0 && Environment.GetEnvironmentVariable("RTA_DISC_EXIT")!="1" &&
+                            (!log.Contains("disc disconnect retained P2") ||
+                                                !log.Contains("disconnected local pad retained on slot 1"))))
+                            throw new Exception($"Incomplete original gameplay session P{link.TestSlot+1}");
+                        completed++;
+                        continue;
+                    }
+                    bool hostMode = extended && Environment.GetEnvironmentVariable("RTA_HOST_EVENTS")=="1";
+                    bool probe = !live && mode is ("1" or "save");
+                    bool saveExit = log.Contains("[room] native save exit verified");
+                    bool roster = log.Contains($"[room] native roster 2 local P{link.TestSlot + 1} verified");
+                    bool verified = log.Contains($"[room] native channel 3 P{link.TestSlot + 1} handler verified");
+                    bool packets=hostMode && Environment.GetEnvironmentVariable("RTA_DATAGRAMS")=="1";
+                    bool controllers=packets && Environment.GetEnvironmentVariable("RTA_FRAME_SYNC")=="1";
+                    if (log.Contains("lethal host hit verified 1")==controllers &&
+                        log.Contains("combat XP 122 235")==controllers &&
+                        log.Contains("container gold 124 verified 1")==controllers &&
+                        log.Contains("combat fixture hp 42960000 player 42480000 verified 1")==controllers &&
+                        log.Contains("world rolls and named item verified")==controllers &&
+                        log.Contains("native loot and prompt ownership verified")==controllers &&
+                        log.Contains("resting item and pickup intent verified")==controllers &&
+                        log.Contains("descriptor and pickup ID verified")==controllers &&
+                        log.Contains("item roll and pickup verified")==controllers &&
+                        log.Contains("pickup wallets 512 777")==controllers &&
+                        log.Contains("queued P2 gold 12")==controllers &&
+                        log.Contains("pickup wallets 500 789")==controllers &&
+                        log.Contains("native frame 1200 ready for 2 seats")==controllers &&
+                        log.Contains("BD3F relay enabled")==packets &&
+                        (!packets || (log.Contains(link.TestSlot==0?"BD3F sent channel 2":"BD3F parsed channel 2") &&
+                         log.Contains(link.TestSlot==0?"BD3F sent channel 5":"BD3F parsed channel 5") &&
+                         !log.Contains("BD3F build failed"))) &&
+                        roster == (probe || live) && verified == probe && saveExit == (live || mode == "save") &&
+                        (!extended || log.Contains("character check mismatch mask")) &&
+                        log.Contains("host events enabled") == hostMode &&
+                        (!hostMode || (log.Contains("merchant bounds and identity 1") && log.Contains("travel recovery catalog 1") &&
+                            (link.TestSlot==0 || (log.Contains("unsolicited choice result 2") &&
+                             log.Contains("channel 5 command 9"))))) &&
+                        log.Contains("original controller codec enabled") == extended &&
+                        log.Contains($"extended fixture mask {(hostMode?1487:463)} local reference 1") == extended &&
+                        log.Contains("native save commands enabled") == live &&
+                        log.Contains($"event fixture mask {(hostMode?1039:15)} direction 1") == (live && Environment.GetEnvironmentVariable("RTA_NATIVE_GAMEPLAY")=="1") &&
+                        log.Contains("native gameplay enabled") == (live && Environment.GetEnvironmentVariable("RTA_NATIVE_GAMEPLAY")=="1") &&
+                        game.proc.ExitCode == 0 && link.TestSession != Guid.Empty &&
                         link.TestSession == games[0].link.TestSession && link.TestSlot == games.IndexOf(game) &&
                         link.TestDistinctFrames > 0 && log.Contains("synchronized 1200 inputs, 2 players") &&
                         (link.TestSlot == 0 || log.Contains("disconnected local pad retained on slot 1")) &&
                         !log.Contains("restored host checkpoint")) completed++;
                     continue;
                 }
+                if(frameTest){
+                    if(originalLoop){
+                        if(game.proc.ExitCode==0 && game.link.TestSession!=Guid.Empty &&
+                           game.link.TestSession==games[0].link.TestSession &&
+                           Enumerable.Range(1,count).All(n=>log.Contains($"tick 44 P{n} channel 5 type 7")))
+                            completed++;
+                        continue;
+                    }
+                    if(log.Contains("native frame 1200 ready for 4 seats") &&
+                       log.Contains("world rolls and named item verified") &&
+                       log.Contains("native loot and prompt ownership verified") &&
+                       log.Contains("resting item and pickup intent verified") &&
+                       log.Contains("descriptor and pickup ID verified") &&
+                       log.Contains("combat XP 122 235") &&
+                       log.Contains("container gold 124 verified 1") &&
+                       log.Contains("combat fixture hp 42960000 player 42480000 verified 1") &&
+                       log.Contains("lethal host hit verified 1") &&
+                       log.Contains("character check mismatch mask 0") &&
+                       !log.Contains("native controller error") &&
+                       game.proc.ExitCode==0 &&
+                       game.link.TestSession!=Guid.Empty && game.link.TestSession==games[0].link.TestSession)
+                        completed++;
+                    continue;
+                }
                 var expected = game.proc == games[0].proc ? "published local checkpoint at 32" : "restored host checkpoint at 32";
                 if (log.Contains("synchronized 300 inputs, 4 players") && log.Contains(expected)) completed++;
             }
-            if (completed != count) throw new Exception(pair ? "Pair ownership test failed" : "Not all games reached 300 input frames");
+            if(frameTest && completed==count) Console.WriteLine($"Verified {count} relay seats with matching controller digest {controllerDigest}");
+            if (completed != count) throw new Exception(frameTest ? $"Native controller test passed for {completed}/{count} players" : pair ? "Pair ownership test failed" : "Not all games reached 300 input frames");
         }
         finally
         {
@@ -174,9 +749,75 @@ try
                 if (n == 4 && relay == 0 && tick == 150) peers[0].LoseUdp();
                 if (relay > 0 || (n == 4 && tick >= 150)) await Task.Delay(10);
                 var outputs = peers.Select(_ => new byte[32]).ToArray();
-                await Task.WhenAll(peers.Select((p, i) => p.Sample(BitConverter.GetBytes((long)(1000 * i + tick)), outputs[i])));
+                // In three-player rooms everyone opts in. Four-player rooms
+                // include one legacy peer, so the whole room must fall back.
+                await Task.WhenAll(peers.Select((p, i) => {
+                    var sample = BitConverter.GetBytes((long)(1000 * i + tick));
+                    if (tick != 0 || (n == 4 && relay != 4 && i == 2)) return p.Sample(sample, outputs[i]);
+                    var command = new byte[16];
+                    command[2]=1;
+                    command[3]=(byte)(n==3 && i==1?0:1);
+                    command[4]=(byte)(relay==4 || i==0 ? 1 : 0);
+                    command[5]=(byte)(args.Contains("--datagrams") || i==0 ? 1 : 0);
+                    sample.CopyTo(command,8);
+                    return p.FirstLiveSample(command,outputs[i]);
+                }));
+                bool packets = args.Contains("--datagrams");
+                bool native = (n == 3 || relay == 4) && Environment.GetEnvironmentVariable("RTA_PARTY_V1") != "0";
+                if (tick == 0 && outputs.Any(o => o[0] != (native ? (relay==4 ? (packets?0xd8:0xd7) : 0xd5) : 0)))
+                    throw new Exception("Native mode negotiation mismatch");
+                if(native && relay==4 && tick==25) {
+                    foreach(byte type in new byte[]{1,2,3,4}){
+                        byte[] record=new byte[55];
+                        record[0]=2; record[1]=1; record[2]=type;
+                        if(packets && type!=3){
+                            var wire=new byte[82];
+                            wire[0]=0x3f;wire[1]=0xbd;wire[29]=52;wire[31]=50;
+                            wire[32]=wire[81]=type;
+                            await peers[0].HostCommand(4,wire);
+                        }else await peers[0].HostCommand(1,record);
+                        if((await peers[1].HostCommand(1,record))[1]!=0)
+                            throw new Exception("Guest published a host event");
+                    }
+                }
+                if(native && relay==4 && tick==50) {
+                    foreach(var guest in peers.Skip(1))
+                        foreach(byte expected in new byte[]{1,2,3,4,0}){
+                            var item=packets ? await guest.HostCommand(5,new byte[82]) : await guest.HostCommand(2,new byte[55]);
+                            if(packets){
+                                if(expected==3 ? item[0]!=0 || item[3]!=3 : item[32]!=expected || item[81]!=expected)
+                                    throw new Exception("Fragmented event or fallback record mismatch");
+                                continue;
+                            }
+                            if(item[2]!=expected)throw new Exception("Delayed host event order or duplicate");
+                        }
+                    Console.WriteLine("Host-only delivery after 25 ticks, in order, exactly once");
+                }
+                if(tick==20 || tick==21){
+                    foreach(byte type in new byte[]{0,2,7,5,1}){
+                        byte[] record=new byte[55];
+                        record[0]=3; record[1]=type==7?(byte)9:(byte)2;
+                        record[2]=type; record[3]=1;
+                        if(type==7)"gateway"u8.CopyTo(record.AsSpan(3));
+                        var results=await Task.WhenAll(peers.Select((peer,i)=>Task.Run(async ()=>{
+                            var local=record.ToArray();
+                            if(i!=0 && type==2)local[3]=255;
+                            return await peer.Gameplay(local);
+                        })));
+                        if(results.Any(r=>!r.SequenceEqual(native?record:new byte[55])))
+                            throw new Exception("Original event route or fallback failed");
+                    }
+                }
                 if (tick >= 3) foreach (var output in outputs)
                     for (int j = 0; j < n; j++) if (BitConverter.ToInt64(output, 8 * j) != 1000 * j + tick - 3) throw new Exception("Wrong seat or frame");
+            }
+            if(relay==4 && Environment.GetEnvironmentVariable("RTA_PARTY_V1")!="0"){
+                // Only the fourth observer has a different view of slot two.
+                await Task.WhenAll(peers.Select((peer,i)=>{
+                    var hashes=new byte[16]; if(i==3)hashes[4]=1;
+                    return peer.CheckCharacters(hashes);
+                }));
+                await Wait(()=>peers.All(peer=>peer.TestCheckResult==5));
             }
             if (n == 4 && relay == 0 && (peers[0].Direct != 0 || peers.Skip(1).Any(p => p.Direct > 2))) throw new Exception("Missing failover");
             var session = peers[0].SessionId;
@@ -220,6 +861,33 @@ try
                 }
             }
             Console.WriteLine("Two area barriers and post-load input passed");
+            if(relay==4 && Environment.GetEnvironmentVariable("RTA_PARTY_V1")!="0")
+            {
+                // Reproduce guest P2 reaching blood1 while the host is still polling.
+                const uint blood = 0xc4baac02;
+                var arrivals = peers.Select((p,i)=>Task.Run(async ()=>{
+                    if(i!=1){
+                        for(int j=0;j<80;j++){
+                            await p.Sample(new byte[8],new byte[32]);
+                            uint area=BitConverter.ToUInt32(await p.HostCommand(3,new byte[55]));
+                            if(area==0) continue;
+                            if(area!=blood || j<11 || (i!=0 && j<22))
+                                throw new Exception("Premature or wrong area recovery");
+                            if(BitConverter.ToUInt32(await p.HostCommand(3,new byte[55]))!=0)
+                                throw new Exception("Replayed recovery");
+                            await p.BeginArea(area);
+                            return;
+                        }
+                        throw new Exception("No area recovery");
+                    }
+                    await p.BeginArea(blood);
+                })).ToArray();
+                await Task.WhenAll(arrivals).WaitAsync(TimeSpan.FromSeconds(12));
+                await Task.WhenAll(peers.Select(p=>Task.Run(()=>p.FinishArea(blood))));
+                VerifyParty(3,blood);
+                await Task.WhenAll(peers.Select(p=>p.Sample(new byte[8],new byte[32])));
+                Console.WriteLine("Guest-first blood1 travel, host approval and four-seat resume passed");
+            }
             if (n == 2)
             {
                 var host = Task.Run(() => peers[0].BeginArea(42));
@@ -235,4 +903,40 @@ try
     }
 }
 finally { if (!server.HasExited) server.Kill(); }
+
+// Loopback only. No native packet decoder is exposed in either player build.
+sealed partial class OnlineRoom
+{
+    const int TestDatagram = -18;
+    System.Threading.Channels.Channel<(int Sender, byte[] Data)>? testInbox;
+    internal async Task<byte[]> TestRelay(OnlineRoom peer, int sequence, byte[] original)
+    {
+        const int header = 12, chunk = Payload-header;
+        if (original.Length is < 1 or > 1984 || !relayOnly || !peer.relayOnly)
+            throw new InvalidDataException();
+        var inbox = peer.testInbox ??= System.Threading.Channels.Channel.CreateBounded<(int,byte[])>(36);
+        for (int at=0; at<original.Length; at+=chunk)
+        {
+            byte[] frame = new byte[Payload];
+            BitConverter.TryWriteBytes(frame, TestDatagram);
+            BitConverter.TryWriteBytes(frame.AsSpan(4),sequence);
+            BitConverter.TryWriteBytes(frame.AsSpan(8),(ushort)original.Length);
+            BitConverter.TryWriteBytes(frame.AsSpan(10),(ushort)at);
+            original.AsSpan(at,Math.Min(chunk,original.Length-at)).CopyTo(frame.AsSpan(header));
+            await Send(Encode(peer.Seat,frame));
+        }
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        byte[] output = new byte[original.Length];
+        for (int at=0; at<output.Length; at+=chunk)
+        {
+            var (sender,frame) = await inbox.Reader.ReadAsync(deadline.Token);
+            if (sender!=Seat || BitConverter.ToInt32(frame,4)!=sequence ||
+                BitConverter.ToUInt16(frame,8)!=output.Length || BitConverter.ToUInt16(frame,10)!=at)
+                throw new InvalidDataException("Invalid packet fragment");
+            frame.AsSpan(header, Math.Min(chunk,output.Length-at)).CopyTo(output.AsSpan(at));
+        }
+        if (!output.SequenceEqual(original)) throw new IOException("Datagram changed in transit");
+        return output;
+    }
+}
 

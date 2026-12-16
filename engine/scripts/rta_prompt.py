@@ -49,6 +49,12 @@ def inject(name, snippet, include="system"):
     src = path.read_text()
     key = label(name)+"\n"
     marker = "// RTA hook "+name+"\n"
+    if name in ("discClone","discEnd","discBrowser","nativeCommand","hostEvents","goldPickup","lootRoll","enemyUpdate","enemyTarget","enemyDamage","enemyCredit","playerDamage","playerHealth","combatExperience") and marker in src and marker+render(snippet)+"\n" not in src:
+        start=src.index(marker)
+        end=src.index("#endif\n",start)+7
+        if "ps2::room::" not in src[start:end]:
+            raise SystemExit("Unexpected native command hook")
+        src=src[:start]+src[end:]
     if marker in src:
         if name not in ("importInit","importTick") or marker+render(snippet)+"\n" in src:
             return
@@ -113,8 +119,17 @@ inject("importEnd", """    if(partyImport.action==PartyImport::show)goto L_@impo
 
 # Intercept the outer save-point routine after its prologue, before even
 # the card check. Spectators must never run their own slot/overwrite logic.
+# Upgrade the hook in cached translations as well.
+save_source=source("saveTick")
+old_step=render("room::privateSave.step(ld8(0x@browserPad))")
+new_step=render("room::privateSave.step(ld8(0x@browserPad),room::discBrowserActive)")
+cached=save_source.read_text()
+for previous in (old_step,render("room::privateSave.step(ld8(0x@browserPad),ld8(0x@online)!=0)")):
+    if previous in cached:
+        save_source.write_text(cached.replace(previous,new_step))
+        break
 inject("saveTick", """    if (ld32(0x@browser)==3u && room::saveAccess.network) {
-        switch(room::privateSave.step(ld8(0x@browserPad))){
+        switch(room::privateSave.step(ld8(0x@browserPad),room::discBrowserActive)){
         case room::PrivateSave::wait: goto L_@saveReturn;
         case room::PrivateSave::saved:
             set32(c.r[2],ld8(0x@online));
@@ -129,6 +144,86 @@ for name,result in (("saveSuccess",1),("saveCancel",2)):
         room::privateSave.clear();
         room::saveAccess.resetBrowser();
     }""","rta_room")
+
+if "nativeCommand" in hooks:
+    inject("nativeCommand", """#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    if (ps2::room::nativeCommand(c.r[4].w[0],c.r[5].w[0],c.r[6].w[0],c.r[31].w[0])) {
+        c.pc=c.r[31].w[0];
+        return;
+    }
+#endif""","rta_room")
+
+if "combatExperience" in hooks:
+    inject("combatExperience", """#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    if (ps2::room::combatExperience(c)) { c.pc=c.r[31].w[0]; return; }
+#endif""","rta_room")
+
+if "enemyUpdate" in hooks:
+    for name in ("enemyUpdate", "enemyTarget", "enemyDamage", "enemyCredit", "playerDamage", "playerHealth"):
+        inject(name, "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n"
+                     f"    ps2::room::{name}(c);\n#endif", "rta_room")
+
+if "lootRoll" in hooks:
+    for name, body in (
+        ("directLoot", "if (ps2::room::directLoot(c)) { c.pc=c.r[31].w[0]; return; }"),
+        ("placedReplay", "if (ps2::room::placedReplay(c)) { if (c.pc!=0x100d34) return; goto L_00100D34; }"),
+        ("placedConstruct", "ps2::room::placedConstruct(c);"),
+        ("groundDestroy", "ps2::room::forgetItem(c.r[4].w[0]);"),
+        ("placedDestroy", "ps2::room::forgetItem(c.r[4].w[0]);"),
+        ("localPrompt", "ps2::room::localPrompt(c);"),
+        ("interactionTarget", "ps2::room::interactionTarget(c);"),
+        ("interactionPrompt", "ps2::room::interactionPrompt(c);"),
+        ("interactionUse", "if (ps2::room::blockInteraction(c)) goto L_001B2B8C;"),
+        ("itemLanded", "ps2::room::itemLanded(c);"),
+        ("mapLoot", "ps2::room::mapLoot(c);"),
+        ("embeddedLoot", "ps2::room::embeddedLoot(c);"),
+        ("itemReplay", "if (ps2::room::itemReplay(c)) goto L_00100C88;"),
+        ("itemAllocate", "if (ps2::room::itemAllocate(c)) { c.pc=c.r[31].w[0]; return; }"),
+        ("itemConstruct", "ps2::room::itemConstruct(c);"),
+        ("itemResult", "ps2::room::itemResult(c);"),
+        ("namedDrop", "if (ps2::room::namedDrop(c)) { c.pc=c.r[31].w[0]; return; }"),
+        ("lootRoll", "if (ps2::room::lootRoll(c)) { c.pc=c.r[31].w[0]; return; }"),
+        ("pickupGranted", "ps2::room::pickupGranted(c);"),
+        ("groundItem", "ps2::room::trackItem(c.r[4].w[0]);"),
+        ("placedItem", "ps2::room::trackItem(c.r[4].w[0]);"),
+        ("itemPickup", "if (ps2::room::itemPickup(c)) { c.pc=c.r[31].w[0]; return; }"),
+        ("placedPickup", "if (ps2::room::itemPickup(c)) { c.pc=c.r[31].w[0]; return; }"),
+    ):
+        inject(name, "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n    "+body+"\n#endif", "rta_room")
+
+if "goldPickup" in hooks:
+    inject("goldPickup", """#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    if (ps2::room::goldPickup(c)) { c.pc=c.r[31].w[0]; return; }
+#endif""","rta_room")
+
+if "discStart" in hooks:
+    # Retire the local codec bypass in previously generated builds too.
+    path = source("discPredict")
+    old = "// RTA hook discPredict\n#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n    if (ps2::room::inDiscLoop()) goto L_0013AC64;\n#endif\n"
+    src = path.read_text()
+    if old in src:
+        path.write_text(src.replace(old, ""))
+    elif "// RTA hook discPredict" in src:
+        raise SystemExit("Unknown local controller bypass")
+    for name, body in (
+        ("discBrowser", "ps2::room::beginDiscBrowser();"),
+        ("discBrowserEnd", "ps2::room::endDiscBrowser();"),
+        ("discCheckpoint", "ps2::room::discCheckpoint(c.r[4].w[0]);"),
+        ("discCollect", "ps2::room::collectDiscFrame();"),
+        ("discStart", "if (ps2::room::startDiscFrame(c)) { call(c,0x139e88,depth+1); if(c.pc!=0x32326c) return; goto L_0032326C; }"),
+        ("discEnd", "if (ps2::room::presentDiscFrame(c)) { call(c,0x131d88,depth+1); if(c.pc!=0x32326c) return; } ps2::room::finishDiscFrame(); ps2::room::beginDiscCallbacks();"),
+        ("discCallbacksEnd", "ps2::room::endDiscCallbacks();"),
+        # The confirmed scheduler restores its pad history before this
+        # optional speculative actor allocation. Require a pending local sample.
+        ("discClone", "if (ps2::room::skipDiscPrediction()) goto L_0013B59C;"),
+        ("discComm", "if (ps2::room::inDiscLoop()) { c.pc=c.r[31].w[0]; return; }"),
+    ):
+        inject(name, "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n    "+body+"\n#endif", "rta_room")
+
+if "hostEvents" in hooks:
+    inject("hostEvents", """#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    if (ps2::room::dispatchHostEvents(c)) return;
+#endif""","rta_room")
 
 for action in ("beginArea","finishArea"):
     inject(action, "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n"

@@ -46,7 +46,12 @@ Choose the ISO on first launch. You can also supply it explicitly:
 Run the same launcher for future sessions. Options include --choose,
 --build-only, --rebuild, --resume and --offline. Use --rebuild after an
 update. F1 opens the runtime menu. Use Options > Display in game.
-This launcher uses a file picker and terminal instead of Windows Forms.
+Opening Champions.sh without arguments shows Play, Display, Controls and
+Saves. The first setup uses Zenity or a terminal such as Konsole while the
+private Python and Tk download. Choose an ISO and press Play to build it.
+The launcher shows build progress and returns when you quit the game.
+Use --play to launch directly. Existing command-line options still run directly.
+If setup fails, check setup.log or launcher.log in the data folder.
 
 Saves, snapshots and preferences live in ~/.local/share/ChampionsReborn
 (or under XDG_DATA_HOME). Keep the Linux and Windows build trees separate.
@@ -55,7 +60,11 @@ For Internet Game start ./Champions.sh without --offline. The release includes
 a self-contained .NET bridge. Source checkouts can build it with the .NET 10 SDK. Running ps2run directly skips it.
 If rooms.url.txt is missing, place the operator's copy next to Champions.sh.
 The Linux packager includes the file when present in the project root. Match game builds and use separate test saves.
-Linux gameplay and synchronization with Windows still need playtesting.
+USA v2.00 Internet Game now uses Original Loop over the room relay by
+default. Start a fresh game with matching builds on every device. To use
+the Definitive fallback, set RTA_ORIGINAL_LOOP=0 on every device before
+starting the launcher. European builds keep their existing room settings.
+On Linux, run `RTA_ORIGINAL_LOOP=0 ./Champions.sh` for the fallback.
 
 ## Updates
 

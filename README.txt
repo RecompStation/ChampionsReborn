@@ -1,6 +1,11 @@
 Champions - Return to Arms | Windows x64 | Experimental build
 =============================================================
 
+USA v2.00 Internet Game now uses Original Loop over the room relay by
+default. Start a fresh game with matching builds on every device. To use
+the Definitive fallback, set RTA_ORIGINAL_LOOP=0 on every device before
+starting the launcher. European builds keep their existing room settings.
+
 Testing multiplayer on one PC
 After building once, open Champions.exe up to four times and click Play
 in each launcher. Use windowed mode and a low internal resolution to start.

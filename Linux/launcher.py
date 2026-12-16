@@ -58,6 +58,16 @@ def display_settings(data):
     return 2,1,2,0
 
 
+def configure_controllers(env):
+    # A Steam shortcut may already expose a virtual pad. Leave Steam's
+    # routing alone there. Direct launches should also probe Valve hardware.
+    if any(env.get(key) for key in ("SteamAppId","SteamGameId","SteamOverlayGameId")):
+        return "Steam"
+    for suffix in ("STEAM","STEAMDECK"):
+        env.setdefault("SDL_JOYSTICK_HIDAPI_"+suffix,"1")
+    return "desktop"
+
+
 def chat_pad(data):
     try:
         value=int((data/"chat-pad.txt").read_text())
@@ -177,6 +187,7 @@ def run(options, number):
              RTA_MODES=",".join(MODES),RTA_WIDTH=w,RTA_HEIGHT=h,RTA_ASPECT=RATIOS[aspect],
              RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",RTA_INSTANCE=str(number),PS2_WINDOW_TITLE="Champions - Return to Arms"+suffix+(" (temporary saves)" if number>1 else ""))
     env.pop("RTA_LAUNCH_SLOT",None)
+    launch_source=configure_controllers(env)
     env["RTA_CHAT_PAD"]=str(chat_pad(data))
     env["RTA_PAD"]=pad_settings(data)
     env["RTA_PAD_EXCLUSIVE"]="0" if (data/"mixed-input").is_file() else "1"
@@ -217,6 +228,8 @@ def run(options, number):
         if env.get("PS2_PAD_LOG") == "1":
             try:
                 trace = (data/("controller"+suffix+".log")).open("w", encoding="utf8", buffering=1)
+                trace.write(f"Launch {launch_source}, Steam Controller driver {env.get('SDL_JOYSTICK_HIDAPI_STEAM','default')}, "
+                            f"Deck driver {env.get('SDL_JOYSTICK_HIDAPI_STEAMDECK','default')}\n")
                 trace.write(f"Buttons {env['RTA_PAD']}, exclusive {env['RTA_PAD_EXCLUSIVE']}\n")
             except OSError as exc:
                 print(f"Controller log unavailable: {exc}", file=sys.stderr)

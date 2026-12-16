@@ -338,6 +338,14 @@ void open_pad(int device) {
             g_pads[port] = SDL_GameControllerOpen(device);
             if (g_pads[port]) std::fprintf(stderr, "[pad] %s (%s) in port %d\n", or_unknown(SDL_GameControllerName(g_pads[port])), pad_kind(g_pads[port]), port + 1);
             else std::fprintf(stderr, "[pad] cannot open controller %d: %s\n", device, SDL_GetError());
+            if (g_pad_log && g_pads[port]) {
+                auto *pad = g_pads[port];
+                char *mapping = SDL_GameControllerMapping(pad);
+                std::fprintf(stderr, "[pad] port %d id %d vendor %04x product %04x mapping %s\n", port + 1,
+                             int(id), SDL_GameControllerGetVendor(pad), SDL_GameControllerGetProduct(pad),
+                             mapping ? mapping : "unavailable");
+                SDL_free(mapping);
+            }
             return;
         }
     std::fprintf(stderr, "[pad] %s is not used: all four controller slots are occupied\n", or_unknown(SDL_GameControllerNameForIndex(device)));
@@ -977,7 +985,17 @@ void poll_port(int port) {
     // Steam desktop layouts can emit keyboard/mouse actions alongside a pad.
     // An explicitly assigned keyboard has a seat of its own and no pad.
     static const bool exclusive = ps2::os::env("RTA_PAD_EXCLUSIVE") == "1";
-    if (active && keyboard && !chatting && (!exclusive || !pad)) read_keyboard(pressed, lx, ly, rx, ry);
+    const bool useKeyboard = keyboard && (!exclusive || !pad);
+    if (g_pad_log) {
+        static int lastSource[4] = {-1,-1,-1,-1};
+        const int source = int(useKeyboard) + 2 * int(pad != nullptr);
+        if (lastSource[port] != source) {
+            static const char *sources[] = {"none", "keyboard/mouse only", "controller only", "mixed"};
+            std::fprintf(stderr, "[pad] port %d input source: %s\n", port + 1, sources[source]);
+            lastSource[port] = source;
+        }
+    }
+    if (active && useKeyboard && !chatting) read_keyboard(pressed, lx, ly, rx, ry);
     if (active && pad) {
         for (const PadBinding &b : kPadButtons)
             if (b.button != SDL_CONTROLLER_BUTTON_BACK && SDL_GameControllerGetButton(pad, b.button)) pressed |= b.mask;
@@ -1600,6 +1618,12 @@ void poll() {
             ps2::flush_memory_card();  // right away: a save made a moment ago must not wait for the emulation to wind down
             ps2::halt("window closed");
             close_menu("the window was closed");  // a game that waits for the menu must go on to see the halt
+        }
+        if (g_pad_log && (e.type == SDL_CONTROLLERBUTTONDOWN || e.type == SDL_CONTROLLERBUTTONUP)) {
+            const auto button = static_cast<SDL_GameControllerButton>(e.cbutton.button);
+            const char *name = SDL_GameControllerGetStringForButton(button);
+            std::fprintf(stderr, "[pad] SDL id %d button %s %s\n", int(e.cbutton.which),
+                         name ? name : "unknown", e.type == SDL_CONTROLLERBUTTONDOWN ? "down" : "up");
         }
         if (!g_menu.is_open() && text_event(e)) continue;
         if (menu_event(e)) continue;

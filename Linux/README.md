@@ -27,6 +27,12 @@ For an existing complete development environment use
 
 ### Steam Deck and Steam Controller
 
+Opening Champions.sh directly requests SDL's Steam Controller and Steam Deck
+drivers unless you have set your own SDL overrides. On a Deck using Steam's
+default Desktop Mode controls, hold the Menu button (three lines) until
+Steam shows Gamepad mode. Hold it again to return to desktop controls.
+If Steam already manages the device, you can launch through Steam instead.
+
 For Steam Input, add Champions.sh as a non-Steam game and use a Gamepad
 layout. Bind movement to the left joystick and keep the D-pad separate.
 With default controls Y sends Triangle (Import), A sends Cross (confirm).
@@ -42,8 +48,9 @@ For troubleshooting, enable "Log controller input" in Controls and apply.
 Reproduce the issue just after starting the game, then close it and disable
 logging. The first 4,000 controller log lines are kept in controller.log in
 the ChampionsReborn data folder, replaced on the next logged run. Check for
-a device in port 1, left stick movement without buttons, and Triangle alone
-on Y. The log records game actions, not typed text.
+"port 1 input source: controller only", left stick movement without
+buttons, and Triangle alone on Y. "keyboard/mouse only" means the game
+has no controller in that seat. Switch layouts and check the log again. The log records game actions, not typed text.
 
 From the extracted Champions-Reborn folder:
 

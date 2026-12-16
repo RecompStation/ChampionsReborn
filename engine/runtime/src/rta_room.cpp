@@ -24,7 +24,7 @@ static auto GetTickCount64(){
 #include "ps2/rta_room.hpp"
 #include "ps2/system.hpp"
 #include "ps2/generated.hpp"
-namespace ps2 { bool roomDatagram(Cpu&,bool); bool interpretRoomSlice(Cpu&, unsigned, unsigned, unsigned, unsigned); }
+namespace ps2 { bool roomDatagram(Cpu&,bool); bool interpretRoomChecksum(Cpu&); bool interpretRoomCharacterChecks(Cpu&); bool interpretRoomSlice(Cpu&, unsigned, unsigned, unsigned, unsigned); }
 #include "ps2/os.hpp"
 #include <chrono>
 #include <thread>
@@ -113,25 +113,41 @@ unsigned drained=0;
 bool datagrams=false;
 // Reliable relay carries one BD3F sample per seat. Keep independent codec
 // history for outgoing input and the delayed, ordered playback of each seat.
+// Max 121 text bytes (31DE70), five bytes of chat metadata and
+// the two-byte 13DB38 header. The BD3F tail adds two more bytes.
+constexpr unsigned commandBytes=128, tailBytes=commandBytes+2, discStride=48+tailBytes;
 struct Predictor {
     unsigned char bytes[76]{};
     unsigned axis(unsigned k) const {return bytes[16*((k+2)%4)+4];}
-    void center(){
-        *this={};
-        for(unsigned k=0;k<4;++k){
-            bytes[16*k+4]=128;
-            bytes[16*k+11]=0x43; // 128.0f
-        }
-    }
 };
 struct Session {
+    unsigned short camera=0, rawView[4]{};
+    bool captureCamera(){
+        unsigned object=ld32(0x4f8450);
+        camera=0;
+        if(object<0x100000 || object>0x1ffff96 || (object&3))return true;
+        constexpr unsigned fp=0x1ffb000;
+        Preserve<4> saved(fp+0x13e8);
+        Cpu c{};
+        c.budget=1000;
+        set32(c.r[30],fp);set32(c.r[29],fp);
+        set32(c.r[4],object);set32(c.r[16],0x4f8450);
+        set32(c.r[31],0x13346c);
+        call(c,0x207450,0);
+        if(c.pc!=0x13346c || !interpretRoomSlice(c,0x13346c,0x1334a0,0x4428ee72,0))return false;
+        camera=ld16(fp+0x13e8);
+        return true;
+    }
     Predictor outgoing, incoming[4];
     unsigned sent=0,played=0;
+    unsigned localMask=0;
     unsigned char roster[4][8]{};
     bool begin(){
         *this={};
         if(seats<2 || seats>4 || localSeat>=seats)return false;
-        outgoing.center();
+        // 13E6B0 initializes both the global codec and the per-peer
+        // histories. Only borrow these rows during room negotiation.
+        Preserve<320> globalHistory(0x5bf6f8);
         constexpr unsigned config=0x402a30;
         Preserve<0x13c> cfg(config);
         Preserve<4> count(usa.count);
@@ -139,7 +155,6 @@ struct Session {
         std::memset(g_ram+usa.records,0,sizeof rows.bytes);
         st8(config+7,seats);st8(config+9,localSeat);
         for(unsigned i=0;i<seats;++i){
-            incoming[i].center();
             for(unsigned j=0;j<4;++j)st8(config+0x10b+i*4+j,j==3?i+1:0);
             st32(config+0x12c+i*4,0x100+i);
         }
@@ -151,7 +166,35 @@ struct Session {
             if(ld32(row)!=i+1 || ld32(row+4)!=0x100+i || ld8(row+0x44d4)!=(i==localSeat))return false;
             std::memcpy(roster[i],g_ram+row,8);
         }
+        if(!initHistory())return false;
+        for(unsigned i=0;i<seats;++i){
+            unsigned base=usa.records+i*0x44e0+16;
+            for(unsigned k=0;k<4;++k)
+                if(ld32(base+16*k+8)!=0x43000000)return false;
+            std::memcpy(incoming[i].bytes,g_ram+base,76);
+        }
+        outgoing=incoming[localSeat];
+        // Query the actual disc roster while its temporary rows are installed.
+        // 13E150 returns true for out-of-range seats, so only query active ones.
+        for(unsigned i=0;i<seats;++i){
+            Cpu query{};query.budget=256;
+            set32(query.r[4],i);set32(query.r[31],0x100000);
+            call(query,0x13e150,0);
+            if(query.pc!=0x100000 || query.r[2].w[0]>1){localMask=0;break;}
+            localMask|=query.r[2].w[0]<<i;
+        }
+        if(localMask!=(1u<<localSeat))localMask=0;
         return true;
+    }
+    // Initialize the game's local repack and prediction histories before
+    // the first confirmed tick, never in the middle of an input window.
+    bool initHistory(){
+        constexpr unsigned sp=0x1fff000;
+        Preserve<512> stack(sp-512);
+        Cpu init{};init.budget=10000;
+        set32(init.r[29],sp);set32(init.r[31],0x100000);
+        call(init,0x13e6b0,0);
+        return init.pc==0x100000;
     }
     // Called only with temporary rows installed. The original update loop
     // scans the 256-frame ring and advances the window only for a full party.
@@ -164,7 +207,7 @@ struct Session {
         set32(c.r[13],seats);set32(c.r[14],1);set32(c.r[18],usa.records);
         return interpretRoomSlice(c,0x1342e0,0x134380,0xfad68d4c,0) && ld32(sp+5072)==1;
     }
-    bool sample(unsigned id,unsigned frame,Predictor& history,unsigned char *wire,unsigned char *pad,bool send){
+    bool sample(unsigned id,unsigned frame,Predictor& history,unsigned char *wire,unsigned char *pad,bool send,unsigned char *tail=nullptr,const unsigned short *heading=nullptr,unsigned char *encoder=nullptr){
         constexpr unsigned stack=0x1fff000,data=stack+32;
         Preserve<0x2100> scratch(stack-8192);
         std::memset(g_ram+stack-8192,0,0x2100);
@@ -177,13 +220,14 @@ struct Session {
                 st8(base+0x44d4,i==(build?id:peer));
                 st32(base+92,frame);st32(base+0x44bc,frame-1);
             }
-            std::memcpy(g_ram+row+16,history.bytes,76);
+            std::memcpy(g_ram+row+16,build && encoder?encoder:history.bytes,76);
         };
         prepare(true);
         // A two-bit direction per axis lets us rebuild a canonical packet
         // before decoding. Never run the parser on arbitrary network bytes.
-        if(send)wire[34]=0;
-        for(unsigned k=0;k<4;++k){
+        if(send && wire)wire[34]=0;
+        if(!wire)std::memcpy(g_ram+slot+6,pad+2,4);
+        else for(unsigned k=0;k<4;++k){
             unsigned prior=history.axis(k);
             unsigned index=history.bytes[16*((k+2)%4)];
             if(index>8)return false;
@@ -194,26 +238,48 @@ struct Session {
             if(dir==3)return false;
             st8(slot+6+k,send?pad[k+2]:dir==1?0:dir==2?255:prior);
         }
+        unsigned n=tail?tail[1]:0;
+        if(n){
+            if(n<2 || n>commandBytes || tail[0])return false;
+            st32(slot+16,0);st32(slot+20,n);st32(row+0x44ac,n);
+            std::memcpy(g_ram+row+0x24ac,tail+2,n);
+        }
+        if(heading)st32(slot+12,int(short(*heading)));
         std::memcpy(g_ram+slot+4,send?pad:wire+12,2);
         Cpu cpu{};
         set32(cpu.r[29],stack);set32(cpu.r[31],0x100000);
         set32(cpu.r[4],peer);set32(cpu.r[5],frame);set32(cpu.r[6],frame);
         set32(cpu.r[7],0xbd3f);set32(cpu.r[8],id);set32(cpu.r[9],row+16);
-        if(!roomDatagram(cpu,true) || cpu.r[8].w[0]!=28)return false;
+        if(!roomDatagram(cpu,true))return false;
+        unsigned size=cpu.r[8].w[0], header=size-(n?n+2:0);
+        if(header!=28 && !(heading && header==32))return false;
         unsigned out=cpu.r[7].w[0];
-        if(out<stack-8192 || out>stack-28 || ld32(out)!=0xbd3f || ld32(out+4)!=frame ||
-           ld8(out+8)!=(((1u<<seats)-1)<<4|id) || ld32(out+24)!=0xffffffffu)return false;
-        if(send)std::memcpy(wire,g_ram+out,28);
-        else if(std::memcmp(wire,g_ram+out,28))return false;
-        std::memcpy(g_ram+data,g_ram+out,28);
+        if(out<stack-8192 || out>stack-size || ld32(out)!=0xbd3f || ld32(out+4)!=frame ||
+           ld8(out+8)!=(((1u<<seats)-1)<<4|id) || ld32(out+header-4)!=0xffffffffu)return false;
+        // The fixed relay envelope keeps the terminator at 24. As with
+        // the axes, rebuild the variable bits locally before parsing.
+        if(send && wire){
+            std::memcpy(wire,g_ram+out,24);
+            std::memset(wire+24,255,4);
+        }else if(!send && (std::memcmp(wire,g_ram+out,24) || std::memcmp(wire+24,g_ram+out+header-4,4)))return false;
+        if(n && std::memcmp(g_ram+out+header,tail,n+2))return false;
+        std::memcpy(g_ram+data,g_ram+out,size);
+        st32(row+0x44ac,0);
+        if(n)std::memset(g_ram+row+0x24ac,0,n);
+        // 137ED8 operates on a private copy at FP+13A0. Keep this
+        // before the reader reuses the stack. The encoder tracks both
+        // the raw previous angle and the last transmitted angle.
+        if(encoder)std::memcpy(encoder,g_ram+stack-0x14c0+0x13a0,76);
         prepare(false);
         std::memset(g_ram+slot,0,24);
         Cpu parser{};
         set32(parser.r[29],stack);set32(parser.r[31],0x100000);
-        set32(parser.r[4],data);set32(parser.r[5],28);
+        set32(parser.r[4],data);set32(parser.r[5],size);
         if(!roomDatagram(parser,false) || ld32(slot)!=frame || ld32(row+0x44bc)!=frame ||
-           ld32(row+0x44ac)!=0 || ld16(slot+4)!=ld16(data+12))return false;
+           ld32(row+0x44ac)!=n || ld16(slot+4)!=ld16(data+12))return false;
+        if(n && (ld32(slot+20)!=n || std::memcmp(g_ram+row+0x24ac,tail+2,n)))return false;
         std::memcpy(history.bytes,g_ram+row+16,76);
+        if(!wire)return true;
         // Use the decoder's integer predictor for the residual. Floating-point
         // smoothing and rounding may differ between Linux and Windows.
         if(send){
@@ -226,7 +292,7 @@ struct Session {
         }
         return true;
     }
-    bool process(unsigned char *wire,unsigned char *pads,bool send){
+    bool process(unsigned char *wire,unsigned char *pads,bool send,unsigned char (*tails)[tailBytes]=nullptr){
         Preserve<4*0x44e0> rows(usa.records);
         Preserve<4> endpoint(usa.table-4);
         Preserve<1> online(usa.online);
@@ -234,7 +300,7 @@ struct Session {
         std::memset(g_ram+usa.records,0,sizeof rows.bytes);
         st8(usa.online,1);st32(usa.count,seats);
         for(unsigned i=0;i<seats;++i)std::memcpy(g_ram+usa.records+i*0x44e0,roster[i],8);
-        if(send)return sample(localSeat,++sent,outgoing,wire,pads,true);
+        if(send)return sample(localSeat,++sent,outgoing,wire,pads,true,tails?tails[localSeat]:nullptr,tails?&camera:nullptr);
         const unsigned char neutral[]={0,0,128,128,128,128,255,255};
         if(sent<=3){
             for(unsigned i=0;i<seats;++i)std::memcpy(pads+8*i,neutral,8);
@@ -248,13 +314,16 @@ struct Session {
                 // until the next committed area, just like its pad stream.
                 st32(usa.records+i*0x44e0+0xac+(played&255)*24,played);
                 std::memcpy(pads+8*i,neutral,8);
-            }else if(packet[35] || !sample(i,played,incoming[i],packet,pads+8*i,false))return false;
+            }else if(packet[35] || !sample(i,played,incoming[i],packet,pads+8*i,false,tails?tails[i]:nullptr,tails?&rawView[i]:nullptr))return false;
         }
         for(unsigned i=0;i<seats;++i)st8(usa.records+i*0x44e0+0x44d4,i==localSeat);
         return ready(played);
     }
 } session;
-bool controllers=false, gold=false, loot=false, combat=false, drops=false, worldLoot=false;
+bool discMode=false, controllers=false, gold=false, loot=false, combat=false, drops=false, worldLoot=false, items=false;
+bool intent=false;
+unsigned itemPromptTick=0, promptId=0, requestedId[4]{};
+bool pickupPressed[4]{};
 
 bool controllerReady(){
     if(!session.begin())return false;
@@ -275,8 +344,14 @@ bool controllerReady(){
                 seed=1664525*seed+1013904223;
                 sample[k]=frame<=12?(frame*73+id*101+k*37)&255:seed>>24;
             }
-            if(!session.sample(id,frame,enc,packet,sample,true) ||
-               !session.sample(id,frame,dec,packet,decoded,false) ||
+            // 1993B8 emits just the channel and zero length. Exercise
+            // the native packet builder/parser across a ring wrap too.
+            unsigned char empty[54]={0,2,1,0};
+            auto tail=samples>256 && frame==256 && os::env("RTA_ORIGINAL_LOOP")=="1" ? empty : nullptr;
+            const unsigned short angle=seed>>16;
+            bool original=os::env("RTA_ORIGINAL_LOOP")=="1";
+            if(!session.sample(id,frame,enc,packet,sample,true,tail,original?&angle:nullptr) ||
+               !session.sample(id,frame,dec,packet,decoded,false,tail,original?&angle:nullptr) ||
                std::memcmp(sample,decoded,8)){
                 std::fprintf(stderr,"[room] controller self-test failed seat %u frame %u\n",id,frame);
                 return false;
@@ -425,7 +500,7 @@ bool run(unsigned char* wire,bool receive,unsigned player=0,bool session=false,E
     set32(cpu.r[29],stack);
     set32(cpu.r[31],ret);
     if(!receive){
-        // Local player 0, cursor near the end to exercise ring wraparound.
+        // Local player 0, cursor nearby the end to exercise ring wraparound.
         if(localSeat!=player)return false;
         const auto row=p.records+player*0x44e0, cursor=row+0x44ac, ring=row+0x24ac;
         st32(cursor,8192-3);
@@ -572,7 +647,7 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
         request[4]=request[3] && os::env("RTA_HOST_EVENTS")=="1";
         request[5]=request[4] && os::env("RTA_DATAGRAMS")=="1" && nativeProbe::datagramReady();
         request[6]=request[5] && os::env("RTA_FRAME_SYNC")=="1" && nativeProbe::controllerReady();
-        request[7]=request[6]?6:0; // v6 adds general and named world drops
+        request[7]=request[6]?(os::env("RTA_ORIGINAL_LOOP")=="1"?12:10):0; // v10 also sends container gold before pickup
         if(request[5] && !request[6])std::fprintf(stderr,"[room] native controller sync unavailable or disabled\n");
     }
     const bool probe=first && !candidate && nativeProbe::enabled();
@@ -614,13 +689,14 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
         return true;
     };
 #endif
+    const unsigned frameSize=n==nativeProbe::discStride?nativeProbe::discStride:36;
     if(!transfer(true,request,sizeof(request)) ||
-       (op==11 && !transfer(true,pads,36)) ||
+       (op==11 && !transfer(true,pads,frameSize)) ||
        (op==10 && !transfer(true,pads,16)) ||
        (op==9 && !transfer(true,pads,n==4 || n==5?82:55)) ||
        (op==8 && !transfer(true,pads,0x4c30)) ||
        !transfer(false,reply,sizeof(reply)) ||
-       (op==11 && !reply[32] && !transfer(false,pads,144)) ||
+       (op==11 && !reply[32] && !transfer(false,pads,4*frameSize)) ||
        (op==9 && !reply[32] && !transfer(false,pads,n==4 || n==5?82:55)) ||
        (op==8 && !reply[32] && !transfer(false,pads,0x4c30))){
 #ifdef _WIN32
@@ -636,7 +712,13 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
     if(op==10){pads[0]=reply[0];return true;}
     if(first){
         nativeProbe::observedCount=0;
-        nativeProbe::worldLoot=candidate && request[7]==6 && reply[0]==0xde;
+        nativeProbe::discMode=candidate && request[7]==12 && reply[0]==0xe3;
+        if(request[7]==12)std::fprintf(stderr,"[room] disc loop %s\n",nativeProbe::discMode?"negotiated":"unavailable, using fallback");
+        nativeProbe::intent=(candidate && request[7]>=10 && reply[0]==0xe2);
+        nativeProbe::items=nativeProbe::intent || (candidate && request[7]>=7 && reply[0]==0xdf);
+        if(nativeProbe::intent)std::fprintf(stderr,"[room] pickup target and gold prompts v10 enabled\n");
+        nativeProbe::worldLoot=nativeProbe::items || (candidate && request[7]>=6 && reply[0]==0xde);
+        if(nativeProbe::items)std::fprintf(stderr,"[room] host item descriptors v7 enabled\n");
         nativeProbe::drops=nativeProbe::worldLoot || (candidate && request[7]>=5 && reply[0]==0xdd);
         if(nativeProbe::worldLoot)std::fprintf(stderr,"[room] host world loot v6 enabled\n");
         else if(nativeProbe::drops)std::fprintf(stderr,"[room] host loot rolls v5 enabled\n");
@@ -646,13 +728,13 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
         if(nativeProbe::loot)std::fprintf(stderr,"[room] host item sync enabled\n");
         nativeProbe::gold=nativeProbe::loot || (candidate && request[7] && reply[0]==0xda);
         if(nativeProbe::gold)std::fprintf(stderr,"[room] host gold pickups enabled\n");
-        nativeProbe::controllers=nativeProbe::gold || (candidate && request[6] && reply[0]==0xd9);
+        nativeProbe::controllers=nativeProbe::discMode || nativeProbe::gold || (candidate && request[6] && reply[0]==0xd9);
         if(nativeProbe::controllers)std::fprintf(stderr,"[room] native controller sync and roster enabled\n");
         nativeProbe::datagrams=nativeProbe::controllers || (candidate && request[5] && reply[0]==0xd8);
         if(nativeProbe::datagrams)std::fprintf(stderr,"[room] BD3F relay enabled\n");
-        nativeProbe::hostEvents=nativeProbe::datagrams || (candidate && request[4] && reply[0]==0xd7);
+        nativeProbe::hostEvents=(!nativeProbe::discMode && nativeProbe::datagrams) || (candidate && request[4] && reply[0]==0xd7);
         nativeProbe::drained=0;
-        nativeProbe::extended=nativeProbe::hostEvents || (candidate && request[3]==1 && reply[0]==0xd6);
+        nativeProbe::extended=nativeProbe::discMode || nativeProbe::hostEvents || (candidate && request[3]==1 && reply[0]==0xd6);
         nativeProbe::gameplay=nativeProbe::extended || (candidate && request[2]==1 && reply[0]==0xd5);
         if(nativeProbe::extended)std::fprintf(stderr,"[room] original controller codec enabled\n");
         nativeProbe::live=nativeProbe::gameplay || (candidate && reply[0]==0xd4);
@@ -727,11 +809,15 @@ void release(int &s){if(s>=0)::close(s);s=-1;}
 int WSAGetLastError(){return errno;}
 constexpr int WSAEWOULDBLOCK=EWOULDBLOCK;
 #endif
+unsigned disconnectDiscRoster();
+unsigned survivor=4;
 void fail() {
     if (state == playing)
         disconnected = true;
     std::fprintf(stderr, "[room] connection ended at input %u (socket %d)\n", sequence, WSAGetLastError());
+    const unsigned remaining=state==playing && nativeProbe::discMode ? disconnectDiscRoster() : 4;
     close();
+    survivor=remaining;
     state = failed;
 }
 void start() {
@@ -791,9 +877,57 @@ void checkpoint(){
 Phase phase() { return state; }
 unsigned size(){return seats;}
 unsigned seat(){return localSeat+1;}
+unsigned retainedSlot(unsigned fallback){return survivor<4 ? survivor : fallback;}
+// NetLaunch uses 1BE0D0 and 1BFA38. The import browser has already
+// serialized the character and 220598 will install it, so run just the
+// original zero-run writer/reader between those two operations.
+static bool discCharacter(std::string& record,bool encode){
+    constexpr unsigned bytes=0x4c30, image=0x1fe0000, stream=image+bytes+16;
+    if(record.size()!=bytes)return false;
+    nativeProbe::Preserve<3*bytes+32> scratch(image);
+    Cpu c{};c.budget=2000000;
+    set32(c.r[29],stream);
+    unsigned length=4;
+    if(encode){
+        std::memcpy(g_ram+image,record.data(),bytes);
+        st8(image+bytes,0);
+        set32(c.r[2],image);
+        if(!interpretRoomSlice(c,0x1be0fc,0x1be19c,0x8ac20641,0))return false;
+        length=c.r[8].w[0]-stream;
+        if(length<=4 || length>bytes)return false;
+        std::memcpy(record.data(),g_ram+stream,length);
+        std::memset(record.data()+length,0,bytes-length);
+    }else{
+        // Reject truncation, expansion past the row, or nonzero padding
+        // before the original decoder can read an untrusted length.
+        if(record.find_first_not_of(char(0))!=4)return false;
+        for(unsigned out=0;out<bytes;){
+            if(length==bytes)return false;
+            ++out;
+            if(!record[length++]){
+                if(length==bytes)return false;
+                out+=static_cast<unsigned char>(record[length++]);
+                if(out>bytes)return false;
+            }
+        }
+        if(record.find_first_not_of(char(0),length)!=std::string::npos)return false;
+        std::memcpy(g_ram+stream,record.data(),bytes);
+        set32(c.r[16],image);set32(c.r[17],stream+4);
+        if(!interpretRoomSlice(c,0x1bfa74,0x1bfabc,0x0e16bf31,0) ||
+           c.r[16].w[0]!=image+bytes || c.r[17].w[0]!=stream+length)return false;
+        std::memcpy(record.data(),g_ram+image,bytes);
+    }
+    std::fprintf(stderr,"[room] disc character %s %u bytes\n",encode?"packed":"unpacked",length);
+    return true;
+}
 bool exchangeCharacter(unsigned owner,std::string& record){
     if(state!=playing || !managed || owner>=seats || record.size()!=0x4c30)return false;
-    if(callLauncher(8,owner,0,reinterpret_cast<unsigned char*>(record.data())))return true;
+    if(nativeProbe::discMode){
+        const auto original=record;
+        if((owner!=localSeat || discCharacter(record,true)) &&
+           callLauncher(8,owner,0,reinterpret_cast<unsigned char*>(record.data())) &&
+           discCharacter(record,false) && (owner!=localSeat || original==record))return true;
+    }else if(callLauncher(8,owner,0,reinterpret_cast<unsigned char*>(record.data())))return true;
     fail();
     return false;
 }
@@ -882,18 +1016,43 @@ static unsigned resolveMerchant(const unsigned char *packet){
 // pass this payload to the original channel handler table.
 constexpr unsigned goldEvent=4096, goldChannel=15, goldCommand=0x47;
 constexpr unsigned itemEvent=8192, itemCommand=0x49, dropSeed=0x404464;
-struct GroundItem { unsigned object, seen; };
+struct GroundItem { unsigned object, seen, id=0, key=0; };
+constexpr unsigned spawnEvent=65536, spawnCommand=0x53, placedCommand=0x54;
+struct Spawn {
+    unsigned char descriptor[72], xyz[12];
+    unsigned id;
+};
+static_assert(sizeof(Spawn)==88);
+static Spawn incoming{};
+static unsigned serial, partial, partialCommand;
 static std::vector<GroundItem> ground;
 struct Award { unsigned since; unsigned char bytes[55]; };
 static std::vector<Award> awards;
-static unsigned attemptedObject;
+// At most one pending pair. A failed preview must leave both records
+// available to the normal event dispatcher in their original order.
+struct BufferedEvent { unsigned char bytes[55]; };
+static std::deque<BufferedEvent> preview;
+static bool readEvent(unsigned char *packet);
+static unsigned attemptedObject, replayObject;
+static bool replayGranted;
 static unsigned char attempt[55]{};
 constexpr unsigned rollEvent=32768, rollCommand=0x52;
 constexpr unsigned rollSites[]={0x23c168,0x23c1bc,0x23c210};
 static bool hostRecord(bool send,unsigned char *packet);
+constexpr unsigned containerCmd=0x51;
+struct ContainerGold { unsigned area, kind, amount, xyz[3]; };
+static std::deque<ContainerGold> containers;
 static void resetLoot(){
+    containers.clear();
     ground.clear();
+    replayObject=0;
+    serial=partial=0;
+    nativeProbe::itemPromptTick=nativeProbe::promptId=0;
+    for(auto &id:nativeProbe::requestedId)id=0;
+    for(auto &flag:nativeProbe::pickupPressed)flag=false;
+    incoming={};
     awards.clear();
+    preview.clear();
     attemptedObject=0;
 }
 
@@ -948,7 +1107,20 @@ static void dropHeader(unsigned char *p,unsigned pos){
 // replayed as asynchronous drops. Keep the output buffer local and match
 // a host roll by source, position and input window. The ordinary 1017FC
 // call is already inside a host replay. Never intercept shops or imports.
+// Observe the disc's world without substituting guest damage or drops.
+// The game's built-in checksum omits enemies and inventory.
+namespace {
+struct DiscTrace {
+    unsigned actors=0,hits=0,awards=0,items=0,pickups=0,gold=0,hash=2166136261u;
+    void add(unsigned word){hash=(hash^word)*16777619u;}
+    void print(unsigned tick){
+        std::fprintf(stderr,"[room] disc world %u actors %u hits %u awards %u items %u pickups %u gold %u hash %08x\n",
+                     tick,actors,hits,awards,items,pickups,gold,hash);
+    }
+} trace;
+}
 bool directLoot(Cpu &cpu){
+    if(nativeProbe::items)return false;
     if(!nativeProbe::worldLoot || !itemSync())return false;
     unsigned site=cpu.r[31].w[0];
     unsigned reg=site==0x23bf88?20:site==0x292f74?19:site==0x28ea0c?16:0;
@@ -982,6 +1154,7 @@ bool directLoot(Cpu &cpu){
 
 bool namedDrop(Cpu &cpu){
     if(!nativeProbe::worldLoot || !itemSync() || cpu.r[31].w[0]==0x174410)return false;
+    if(nativeProbe::items)return localSeat!=0;
     unsigned pos=cpu.r[4].w[0], name=cpu.r[5].w[0];
     if(pos<0x100000 || pos>0x2000000-12 || name<0x100000 || name>0x2000000-128)return false;
     // Preserve scripted names with extra modifiers until their grammar is verified.
@@ -1052,37 +1225,175 @@ bool lootRoll(Cpu &cpu){
 
 // Use only objects observed in local update routines. The disc stores a
 // catalog pointer at +328. Convert it to the same index as its serializer.
+static unsigned hashItem(unsigned index,const unsigned char *p){
+    unsigned hash=(2166136261u^index)*16777619u;
+    for(unsigned i=4;i<34;++i){
+        if(i==6 || i==7)continue;
+        hash=(hash^p[i])*16777619u;
+    }
+    return hash?hash:1;
+}
+static unsigned descriptorKey(unsigned desc){
+    unsigned offset=ld32(desc)-0x3f7650;
+    if(offset>=607*64 || (offset&63))return 0;
+    return hashItem(offset/64,g_ram+desc);
+}
 static unsigned itemKey(unsigned obj){
     if(obj<0x100000 || obj>0x2000000-580 || (obj&3))return 0;
     unsigned table=ld32(obj+72);
     if(table!=0x511ba8 && table!=0x511c38)return 0;
-    unsigned offset=ld32(obj+328)-0x3f7650;
-    if(offset>=607*64 || (offset&63))return 0;
-    unsigned hash=(2166136261u^(offset/64))*16777619u;
-    // Quantity, item flags and modifiers. Ignore padding and unused slots.
-    for(unsigned i=4;i<34;++i){
-        if(i==6 || i==7)continue;
-        hash=(hash^ld8(obj+328+i))*16777619u;
-    }
-    return hash?hash:1;
+    return descriptorKey(obj+328);
 }
 
+// Placed items can sleep indefinitely. Keep their identity until the
+// native destructor, pickup, landing transfer or area reset. Only
+// observations without an authoritative ID need the old age limit.
+static bool expired(const GroundItem &entry){
+    return !entry.id && sequence-entry.seen>120;
+}
+void forgetItem(unsigned obj){
+    if(!nativeProbe::items || !obj)return;
+    for(auto &entry:ground)if(entry.object==obj)entry={};
+    if(attemptedObject==obj)attemptedObject=0;
+}
+
+// The disc's 13E150 result is only meaningful with the online roster
+// installed. Reuse its verified answer from Session::begin for this pass.
+// Leave the original return register alone when there is no verified mask.
+void localPrompt(Cpu &cpu){
+    if(!nativeProbe::intent || !itemSync())return;
+    unsigned actor=cpu.r[21].w[0];
+    const unsigned mask=nativeProbe::session.localMask;
+    if(!mask || actor<0x100000 || actor>0x2000000-972)return;
+    unsigned seat=ld32(actor+968);
+    if(seat<seats)set32(cpu.r[2],(mask>>seat)&1u);
+}
+
+static unsigned groundId(unsigned obj){
+    unsigned key=itemKey(obj);
+    if(key)for(const auto &entry:ground)
+        if(entry.object==obj && entry.key==key)return entry.id;
+    return 0;
+}
+
+// 23B7D8 and 2929BC read the remaining gold directly from the
+// container. The subsequent 1DC268 award is a separate operation.
+static bool cacheContainer(const ContainerGold &g){
+    if(g.area!=areaKey || g.kind>2 || !g.kind || g.amount>32767)return false;
+    for(unsigned v:g.xyz)if((v&0x7fffffff)>0x4b800000)return false;
+    for(auto &c:containers)if(c.kind==g.kind && !std::memcmp(c.xyz,g.xyz,12)){
+        if(g.amount==c.amount)return false;
+        c.amount=g.amount;
+        return true;
+    }
+    if(containers.size()>=256)containers.pop_front();
+    containers.push_back(g);
+    return true;
+}
+static void containerPrompt(unsigned obj){
+    if(obj<0x100000 || obj>0x2000000-224 || (obj&3))return;
+    unsigned table=ld32(obj+72);
+    unsigned kind=table==0x513168 || table==0x513468?1:table==0x5118d8?2:0;
+    if(!kind)return;
+    unsigned field=obj+(kind==1?220:76);
+    ContainerGold g{areaKey,kind,ld16(field),{}};
+    std::memcpy(g.xyz,g_ram+obj+16,12);
+    if(!localSeat){
+        if(!cacheContainer(g))return;
+        unsigned char p[55]{goldChannel,sizeof g+2,containerCmd,0};
+        std::memcpy(p+4,&g,sizeof g);
+        if(!hostRecord(true,p))fail();
+        std::fprintf(stderr,"[room] host container input %u type %u gold %u\n",sequence,kind,g.amount);
+        return;
+    }
+    // Once the disc has cleared an opened container, never refill it
+    // from a late preview. The host sends the actual credit separately.
+    if(!g.amount && ld32(obj+(kind==1?216:132)))return;
+    for(const auto &c:containers)if(c.kind==kind && !std::memcmp(c.xyz,g.xyz,12)){
+        if(g.amount!=c.amount){
+            std::fprintf(stderr,"[room] guest container input %u gold %u -> %u\n",sequence,g.amount,c.amount);
+            st16(field,c.amount);
+        }
+        return;
+    }
+}
+
+// 1B27E0 has the complete native nearby list and its nearest index.
+// Keep the native selection for every local action and every selected
+// item. Only recover a remote pickup that would trigger a non-item
+// action on this host. blockInteraction still rejects conflicting IDs.
+void interactionTarget(Cpu &cpu){
+    if(!nativeProbe::intent || !itemSync())return;
+    unsigned actor=cpu.r[17].w[0], list=cpu.r[16].w[0];
+    if(actor<0x100000 || actor>0x2000000-972 || list<0x100000 ||
+       list>0x2000000-1024 || list!=cpu.r[29].w[0]+64)return;
+    unsigned index=cpu.r[9].w[0];
+    if(index>=256)return;
+    unsigned selected=ld32(list+index*4);
+    containerPrompt(selected);
+    if(localSeat || cpu.r[23].w[0])return;
+    unsigned seat=ld32(actor+968);
+    if(!seat || seat>=seats || !nativeProbe::requestedId[seat] || itemKey(selected))return;
+    for(unsigned i=0;i<256;++i){
+        unsigned obj=ld32(list+i*4);
+        if(!obj)break;
+        if(groundId(obj)==nativeProbe::requestedId[seat] && (ld32(obj+12)&0x100000)){
+            set32(cpu.r[9],i);
+            return;
+        }
+    }
+}
+
+void interactionPrompt(Cpu &cpu){
+    if(!nativeProbe::intent || !itemSync())return;
+    unsigned actor=cpu.r[17].w[0];
+    if(actor<0x100000 || actor>0x2000000-972 || ld32(actor+968)!=localSeat)return;
+    if(!cpu.r[23].w[0] || (nativeProbe::session.localMask && !(nativeProbe::session.localMask&(1u<<localSeat))))return;
+    nativeProbe::itemPromptTick=(cpu.r[2].w[0] && itemKey(cpu.r[18].w[0]))?sequence:0;
+    nativeProbe::promptId=nativeProbe::itemPromptTick?groundId(cpu.r[18].w[0]):0;
+}
+bool blockInteraction(Cpu &cpu){
+    unsigned player=cpu.r[8].w[0];
+    if(!nativeProbe::intent || player>=seats || !nativeProbe::pickupPressed[player] ||
+       !itemSync())return false;
+    unsigned id=nativeProbe::requestedId[player],obj=cpu.r[18].w[0];
+    if(id?groundId(obj)==id:itemKey(obj)!=0)return false;
+    std::fprintf(stderr,"[room] blocked conflicting pickup input %u P%u id %u\n",sequence,player+1,id);
+    return true;
+}
+
+static void remember(GroundItem item){
+    for(auto &entry:ground)if(entry.object==item.object){entry=item;return;}
+    for(auto &entry:ground)if(!entry.object || expired(entry)){entry=item;return;}
+    if(ground.size()<1024)ground.push_back(item);
+}
 void trackItem(unsigned obj){
-    if(!nativeProbe::loot || !localSeat || !itemSync() || !itemKey(obj))return;
-    for(auto &entry:ground)if(entry.object==obj){entry.seen=sequence;return;}
-    for(auto &entry:ground)if(!entry.object || sequence-entry.seen>120){entry={obj,sequence};return;}
-    if(ground.size()<1024)ground.push_back({obj,sequence});
+    if(!nativeProbe::loot || (!localSeat && !nativeProbe::items) || !itemSync())return;
+    unsigned key=itemKey(obj);
+    if(!key)return;
+    for(auto &entry:ground)if(entry.object==obj && (!entry.id || entry.key==key)){
+        entry.seen=sequence;
+        return;
+    }
+    remember({obj,sequence});
 }
 
 static unsigned resolvePickup(const unsigned char *packet){
     unsigned key;
     std::memcpy(&key,packet+4,4);
     if(!key)return 0;
+    unsigned id=0;
+    if(packet[1]==22)std::memcpy(&id,packet+20,4);
+    if(packet[1]==22 && !id)return 0;
     unsigned found=0;
     bool ambiguous=false;
     float nearest=17;
     for(auto entry:ground){
-        if(sequence-entry.seen>120 || itemKey(entry.object)!=key)continue;
+        if(expired(entry) || itemKey(entry.object)!=key)continue;
+        if(id){
+            if(entry.id==id && entry.key==key)return entry.object;
+            continue;
+        }
         float d=dropDistance(packet+8,g_ram+entry.object+16);
         if(!(d<=16.f))continue;
         if(d==nearest)ambiguous=true;
@@ -1124,7 +1435,7 @@ static unsigned hostCategory(const unsigned char *packet){
         return validExperience(packet[3],amount)?xpEvent:0;
     }
     if(channel==goldChannel && type==itemCommand)
-        return nativeProbe::loot && length==18 && packet[3]<seats ? itemEvent : 0;
+        return nativeProbe::loot && (length==18 || (nativeProbe::items && length==22)) && packet[3]<seats ? itemEvent : 0;
     if(channel==goldChannel && type==goldCommand){
         if(!nativeProbe::gold || length!=18 || packet[3]>=seats)return 0;
         unsigned amount;
@@ -1172,15 +1483,324 @@ static unsigned hostCategory(const unsigned char *packet){
 // Some original handlers call synchronous IOP services. They can yield
 // across a scheduler boundary. Keep the continuation on this EE thread's
 // own stack so the scheduler can resume the actual handler and its caller.
-constexpr unsigned padEntry=0x174410, eventFrame=320, frameTag=0x52544145;
+constexpr unsigned padEntry=0x174410, eventFrame=352, frameTag=0x52544145;
+// Match the disc's 107EA4 serializer. Only the catalog index and
+// initialized fields cross the wire. Never copy stack padding or pointers.
+static unsigned catalogWord(unsigned word,bool restore){
+    // Both leaf routines operate on just the first descriptor word.
+    unsigned fallback=restore?0x3f7650+word*64:(word-0x3f7650)/64;
+    if(!nativeProbe::intent)return fallback;
+    constexpr unsigned scratch=0x1ffdf00;
+    nativeProbe::Preserve<4> saved(scratch);
+    st32(scratch,word);
+    Cpu codec{};codec.budget=128;
+    set32(codec.r[4],scratch);set32(codec.r[31],0x100000);
+    call(codec,restore?0x107ec0:0x107ea4,0);
+    return codec.pc==0x100000 && ld32(scratch)==fallback?ld32(scratch):fallback;
+}
+static bool encodeItem(unsigned desc,unsigned char *out){
+    if(desc<0x100000 || desc>0x2000000-72 || (desc&3) || !descriptorKey(desc))return false;
+    unsigned index=catalogWord(ld32(desc),false);
+    std::memset(out,0,72);
+    std::memcpy(out,&index,4);
+    std::memcpy(out+4,g_ram+desc+4,2);
+    std::memcpy(out+8,g_ram+desc+8,26);
+    for(unsigned i=36;i<68;i+=8)
+        std::memcpy(out+i,g_ram+desc+i,ld16(desc+i)==65535?2:8);
+    return true;
+}
+
+static bool decodeItem(unsigned char *in){
+    unsigned index;
+    std::memcpy(&index,in,4);
+    if(!catalogName(index))return false;
+    unsigned def=catalogWord(index,true);
+    if(ld8(def+29)>2 || in[6] || in[7] || in[34] || in[35])return false;
+    // 1083F8 indexes the 134 models by base plus optional variant.
+    unsigned model=ld16(def+52);
+    if(in[12]&16)model+=(in[9]>>3)&31;
+    if(model>=134 || !ld32(0x3e9ce0+16*model))return false;
+    for(unsigned i=36;i<68;i+=8){
+        unsigned slot=in[i]+256u*in[i+1];
+        if(slot!=65535 && slot>=607)return false;
+    }
+    std::memcpy(in,&def,4);
+    return true;
+}
+
+static void syncInline(unsigned desc,unsigned pos,unsigned site);
+// This script keeps a descriptor inline at actor+80. Its caller uses
+// the result immediately, including the fallback quantity set at 28EA30.
+void embeddedLoot(Cpu &cpu){
+    if(!nativeProbe::items || !itemSync())return;
+    unsigned desc=cpu.r[17].w[0];
+    if(desc<0x100050 || desc>0x2000000-72 || ld32(desc-8)!=0x50d6d8)return;
+    syncInline(desc,desc-64,0x28ea38);
+}
+void mapLoot(Cpu &cpu){
+    if(!nativeProbe::items || !itemSync())return;
+    unsigned obj=cpu.r[21].w[0];
+    if(obj>=0x100000 && obj<=0x2000000-400 && ld32(obj+72)==0x511c38)
+        syncInline(obj+328,obj+16,0x159568);
+}
+
+static void syncInline(unsigned desc,unsigned pos,unsigned site){
+    unsigned char data[72]{};
+    if(!localSeat && !encodeItem(desc,data))return;
+    for(unsigned i=0;i<2;++i){
+        unsigned char p[55]{};
+        // Tie the second half to the selected first half even when two
+        // scripts run at the same coordinates in reverse order.
+        unsigned tag=i?(0x80000000u | (hashItem(site,data)>>1)):site;
+        std::memcpy(p,&tag,4);
+        std::memcpy(p+4,g_ram+pos,12);
+        std::memcpy(p+16,data+36*i,36);
+        if(!callLauncher(9,6,0,p)){fail();return;}
+        if(std::memcmp(p,&tag,4) || !(dropDistance(p+4,g_ram+pos)<=16.f)){
+            std::fprintf(stderr,"[room] unmatched embedded item input %u\n",sequence);
+            return;
+        }
+        std::memcpy(data+36*i,p+16,36);
+    }
+    if(localSeat){
+        if(decodeItem(data))std::memcpy(g_ram+desc,data,72);
+        else std::fprintf(stderr,"[room] invalid inline item input %u\n",sequence);
+    }
+}
+
+// Only the verified 584-byte descriptor callers branch safely on null.
+// Leave effects and other uses of the shared allocator alone.
+static constexpr unsigned dropReturns[]={
+    0x100c90,0x101198,0x10135c,0x1014cc,0x10180c,
+    0x23bb5c,0x23bd18,0x23bf98,0x23c2e4,0x23f254,0x23f690,0x23f8f8,
+    0x291828,0x291a94,0x292b58,0x292d08,0x292f84
+};
+static constexpr unsigned placedReturns[]={0x145c48,0x145c90,0x145eb4,0x1460fc,0x146200,0x1c2490,0x1c47e0};
+static unsigned replayFrame(const Cpu &cpu){
+    unsigned sp=cpu.r[29].w[0], outer=sp+240;
+    if(!localSeat || sp<0x100000 || sp>0x2000000-eventFrame-240 ||
+       ld32(sp+232)!=padEntry || ld32(outer+64)!=frameTag ||
+       ld32(outer+68)!=outer+eventFrame || ld32(outer+72)!=spawnEvent)return 0;
+    return outer+256;
+}
+// The four ordinary generator branches finish their own descriptor
+// before allocating. Let the disc finish the spawn only when the next
+// complete host pair agrees. Never wait for a future controller frame.
+static unsigned rollDescriptor(const Cpu &cpu,unsigned site){
+    unsigned sp=cpu.r[29].w[0];
+    unsigned offset=site==0x101198?16:site==0x10135c?160:site==0x1014cc?304:site==0x10180c?448:0;
+    if(!offset || sp<0x100000 || sp>0x2000000-752-eventFrame)return 0;
+    unsigned parent=sp+752;
+    if(ld32(sp+696)!=padEntry || ld32(parent+64)!=frameTag ||
+       ld32(parent+68)!=parent+eventFrame || ld32(parent+72)!=rollEvent ||
+       ld8(parent+77)!=worldCommand)return 0;
+    return sp+offset;
+}
+
+static unsigned matchingRoll(unsigned desc){
+    if(partial || !desc)return 0;
+    unsigned id=0;
+    for(unsigned part=0;part<2;++part){
+        if(preview.size()<=part){
+            BufferedEvent record{};
+            if(!hostRecord(false,record.bytes)){fail();return 0;}
+            if(!record.bytes[1])return 0;
+            preview.push_back(record);
+        }
+        auto p=preview[part].bytes;
+        if(p[0]!=goldChannel || p[1]!=50 || p[2]!=spawnCommand || p[3]!=part)return 0;
+        unsigned tag;
+        std::memcpy(&tag,p+4,4);
+        if(!tag || tag<=serial || (part && tag!=id))return 0;
+        id=tag;
+    }
+    auto tail=preview[1].bytes;
+    unsigned char local[72];
+    if(std::memcmp(tail+48,&id,4) || !dropPosition(tail+36) || !encodeItem(desc,local) ||
+       std::memcmp(local,preview[0].bytes+8,44) || std::memcmp(local+44,tail+8,28))return 0;
+    return id;
+}
+
+bool itemAllocate(Cpu &cpu){
+    if(!nativeProbe::items || !localSeat)return false;
+    unsigned size=cpu.r[4].w[0];
+    if((size!=400 && size!=584) || !itemSync())return false;
+    unsigned ra=cpu.r[31].w[0];
+    if(size==400){
+        for(unsigned site:placedReturns)if(ra==site){
+            set32(cpu.r[2],0);
+            return true;
+        }
+        return false;
+    }
+    if(ra==0x100c90){
+        if(unsigned record=replayFrame(cpu)){
+            if(ld8(record-256+77)==placedCommand)set32(cpu.r[4],400);
+            return false;
+        }
+    }
+    if(nativeProbe::intent && matchingRoll(rollDescriptor(cpu,ra)))return false;
+    for(unsigned site:dropReturns)if(ra==site){
+        set32(cpu.r[2],0);
+        return true;
+    }
+    return false;
+}
+
+// Enter after the original named-drop prologue. Skip its randomization
+// and use the disc's model selection, allocator, registration and cleanup.
+bool itemReplay(Cpu &cpu){
+    if(!nativeProbe::items)return false;
+    unsigned record=replayFrame(cpu);
+    if(!record)return false;
+    unsigned sp=cpu.r[29].w[0];
+    std::memcpy(g_ram+sp+16,g_ram+record,72);
+    std::memcpy(g_ram+sp+112,g_ram+record+72,12);
+    set32(cpu.r[16],sp+112);
+    return true;
+}
+// Reuse the same saved frame for direct placement. Its constructor
+// returns to the named routine's epilogue, including after an IOP yield.
+bool placedReplay(Cpu &cpu){
+    if(!nativeProbe::items)return false;
+    unsigned record=replayFrame(cpu);
+    if(!record || ld8(record-256+77)!=placedCommand)return false;
+    unsigned obj=cpu.r[2].w[0];
+    set32(cpu.r[20],obj);
+    if(!obj){cpu.pc=0x100d34;return true;}
+    set32(cpu.r[4],obj);set32(cpu.r[5],record+72);
+    set32(cpu.r[6],record);set32(cpu.r[7],0);
+    set32(cpu.r[31],0x100d34);
+    call(cpu,0x1590ec,0);
+    return true;
+}
+
+// A thrown drop becomes a different, smaller object when it lands.
+// Transfer its identity before the old object goes back to the pool.
+void itemLanded(Cpu &cpu){
+    if(!nativeProbe::items || !itemSync() || cpu.r[31].w[0]!=0x156c54)return;
+    unsigned desc=cpu.r[6].w[0], obj=cpu.r[4].w[0];
+    for(auto &entry:ground)if(entry.id && entry.object+328==desc && entry.key==itemKey(entry.object)){
+        GroundItem landed{obj,sequence,entry.id,entry.key};
+        entry={};
+        remember(landed);
+        return;
+    }
+}
+void itemResult(Cpu &cpu){
+    if(!nativeProbe::items)return;
+    unsigned record=replayFrame(cpu);
+    if(!record)return;
+    unsigned obj=cpu.r[20].w[0], key=itemKey(obj), id=ld32(record+84);
+    if(!key || key!=descriptorKey(record)){
+        std::fprintf(stderr,"[room] item construction failed input %u id %u\n",sequence,id);
+        nativeEvents.fetch_or(16);
+        return;
+    }
+    remember({obj,sequence,id,key});
+    std::fprintf(stderr,"[room] guest item input %u id %u key %08x\n",sequence,id,key);
+}
+
+static void sendItem(unsigned obj,unsigned desc,unsigned pos,unsigned char command,unsigned quantity);
+void placedConstruct(Cpu &cpu){
+    if(!nativeProbe::items || localSeat || !itemSync())return;
+    // Two inventory split paths overwrite the count immediately after construction.
+    unsigned ra=cpu.r[31].w[0];
+    unsigned count=ra==0x1c24ac?cpu.r[17].w[0]&65535:ra==0x1c47fc?cpu.r[20].w[0]&65535:65536;
+    sendItem(cpu.r[4].w[0],cpu.r[6].w[0],cpu.r[5].w[0],placedCommand,count);
+}
+void itemConstruct(Cpu &cpu){
+    if(inDiscLoop()){
+        if(cpu.r[10].w[0]==1089 && cpu.r[11].w[0]>=0x100000 && cpu.r[11].w[0]<=0x2000000-72){
+            ++trace.items;
+            trace.add(descriptorKey(cpu.r[11].w[0]));
+        }
+        return;
+    }
+    if(!nativeProbe::items || cpu.r[10].w[0]!=1089 || !cpu.r[11].w[0])return;
+    unsigned pos=cpu.r[5].w[0];
+    if(pos<0x100000 || pos>0x2000000-12)return;
+    if(localSeat){
+        // The allocator may have returned null. Commit only on actual
+        // constructor entry, with the original local descriptor intact.
+        if(nativeProbe::intent && preview.size()==2){
+            unsigned ra=cpu.r[31].w[0];
+            unsigned site=ra==0x101238?0x101198:ra==0x1013fc?0x10135c:
+                          ra==0x101568?0x1014cc:ra==0x1018b0?0x10180c:0;
+            unsigned desc=rollDescriptor(cpu,site);
+            if(desc && desc==cpu.r[11].w[0]){
+                if(unsigned id=matchingRoll(desc)){
+                    std::memcpy(g_ram+pos,preview[1].bytes+36,12);
+                    serial=id;
+                    preview.clear();
+                    unsigned key=descriptorKey(desc);
+                    remember({cpu.r[4].w[0],sequence,id,key});
+                    std::fprintf(stderr,"[room] native roll matched input %u id %u key %08x\n",sequence,id,key);
+                    return;
+                }
+            }
+        }
+        // Replace the named routine's +36 offset with the exact final XYZ.
+        if(cpu.r[31].w[0]==0x100d34)
+            if(unsigned record=replayFrame(cpu))std::memcpy(g_ram+pos,g_ram+record+72,12);
+        return;
+    }
+    if(!itemSync())return;
+    sendItem(cpu.r[4].w[0],cpu.r[11].w[0],pos,spawnCommand,65536);
+}
+static void sendItem(unsigned obj,unsigned desc,unsigned pos,unsigned char command,unsigned quantity){
+    if(pos<0x100000 || pos>0x2000000-12)return;
+    Spawn drop{};
+    if(!encodeItem(desc,drop.descriptor) || !dropPosition(g_ram+pos))return;
+    std::memcpy(drop.xyz,g_ram+pos,12);
+    drop.id=++serial;
+    unsigned key=descriptorKey(desc);
+    if(quantity<=65535){
+        std::memcpy(drop.descriptor+4,&quantity,2);
+        key=hashItem((ld32(desc)-0x3f7650)/64,drop.descriptor);
+    }
+    remember({obj,sequence,drop.id,key});
+    for(unsigned char part=0;part<2;++part){
+        unsigned char p[55]{goldChannel,50,command,part};
+        std::memcpy(p+4,&drop.id,4);
+        std::memcpy(p+8,reinterpret_cast<const unsigned char*>(&drop)+44*part,44);
+        if(!hostRecord(true,p)){fail();return;}
+    }
+    std::fprintf(stderr,"[room] host item input %u id %u key %08x\n",sequence,drop.id,key);
+}
+
+// Reliable host stream, scoped to one area. Only a complete pair can
+// schedule a native call. The second fragment repeats the serial at tail.
+static bool spawnFragment(const unsigned char *p){
+    unsigned id;
+    std::memcpy(&id,p+4,4);
+    if(!nativeProbe::items || !localSeat || p[1]!=50 || p[3]>1 || !id || id<=serial)return false;
+    if(!p[3]){
+        partial=id;partialCommand=p[2];
+        std::memcpy(&incoming,p+8,44);
+        return true;
+    }
+    if(partial!=id || partialCommand!=p[2])return false;
+    partial=0;
+    std::memcpy(reinterpret_cast<unsigned char*>(&incoming)+44,p+8,44);
+    if(incoming.id!=id || !dropPosition(incoming.xyz) || !decodeItem(incoming.descriptor))return false;
+    serial=id;
+    return true;
+}
+
 static bool finishHostEvent(Cpu &cpu){
     unsigned sp=cpu.r[29].w[0];
     if(cpu.r[31].w[0]!=padEntry || sp<0x100000 || sp>0x2000000-eventFrame ||
        ld32(sp+64)!=frameTag || ld32(sp+68)!=sp+eventFrame)return false;
+    if(ld32(sp+72)==itemEvent && replayObject){
+        std::fprintf(stderr,"[room] guest inventory %s input %u P%u id %u\n",
+                     replayGranted?"credited":"declined",sequence,ld32(sp+248)+1,ld32(sp+252));
+        replayObject=0;
+    }
     nativeEvents.fetch_or(ld32(sp+72)|2048);
     std::fprintf(stderr,"[room] applied host event input %u channel %u command %u\n",
                  sequence,ld8(sp+76),ld8(sp+77));
-    if(ld32(sp+72)==rollEvent)std::memcpy(cpu.f+12,g_ram+sp+224,24);
+    if(ld32(sp+72)==rollEvent || ld32(sp+72)==spawnEvent)std::memcpy(cpu.f+12,g_ram+sp+224,24);
     st32(sp+64,0);
     std::memcpy(cpu.r+4,g_ram+sp+80,8*sizeof(Reg128));
     std::memcpy(cpu.r+31,g_ram+sp+208,sizeof(Reg128));
@@ -1216,6 +1836,10 @@ static void prepareRoll(Cpu &cpu,const unsigned char *packet,unsigned data){
 
 static bool applyHostEvent(Cpu &cpu,const unsigned char *packet){
     unsigned kind=hostCategory(packet);
+    if(packet[0]==goldChannel && (packet[2]==spawnCommand || packet[2]==placedCommand)){
+        if(packet[3]!=1 || !spawnFragment(packet))return false;
+        kind=spawnEvent;
+    }
     if(!kind)return false;
     const unsigned item=kind==itemEvent?resolvePickup(packet):0;
     if(kind==itemEvent && !item)return false;
@@ -1242,7 +1866,12 @@ static bool applyHostEvent(Cpu &cpu,const unsigned char *packet){
     set32(cpu.r[4],data);
     set32(cpu.r[5],packet[1]);
     set32(cpu.r[31],padEntry);
-    if(kind==rollEvent){
+    if(kind==spawnEvent){
+        std::memcpy(g_ram+sp+224,cpu.f+12,24);
+        std::memcpy(g_ram+sp+256,&incoming,sizeof incoming);
+        set32(cpu.r[4],sp+328);
+        call(cpu,0x100ba0,0);
+    }else if(kind==rollEvent){
         std::memcpy(g_ram+sp+224,cpu.f+12,24);
         prepareRoll(cpu,packet,data);
         call(cpu,packet[2]==namedCommand?0x100ba0:0x100d54,0);
@@ -1252,7 +1881,15 @@ static bool applyHostEvent(Cpu &cpu,const unsigned char *packet){
         set32(cpu.r[4],packet[3]);set32(cpu.r[5],amount);
         call(cpu,0x1d3150,0);
     }else if(kind==itemEvent){
-        for(auto &entry:ground)if(entry.object==item)entry.object=0;
+        replayObject=item;
+        replayGranted=false;
+        st32(sp+248,packet[3]);
+        st32(sp+252,0);
+        for(auto &entry:ground)if(entry.object==item){
+            st32(sp+252,entry.id);
+            // The native destructor releases tracked IDs on success.
+            if(!entry.id)entry={};
+        }
         set32(cpu.r[4],item);
         set32(cpu.r[5],packet[3]);
         call(cpu,ld32(item+72)==0x511ba8?0x155020:0x159b38,0);
@@ -1263,8 +1900,16 @@ static bool applyHostEvent(Cpu &cpu,const unsigned char *packet){
         std::memcpy(&amount,packet+4,4);
         set32(cpu.r[6],amount);
         std::memcpy(g_ram+data,packet+8,12);
+        std::fprintf(stderr,"[room] guest award input %u P%u gold %u\n",sequence,packet[3]+1,amount);
         call(cpu,0x1dc268,0);
     }else call(cpu,ld32(nativeProbe::usa.table+4*packet[0]),0);
+    return true;
+}
+
+static bool readEvent(unsigned char *packet){
+    if(preview.empty())return hostRecord(false,packet);
+    std::memcpy(packet,preview.front().bytes,55);
+    preview.pop_front();
     return true;
 }
 
@@ -1305,6 +1950,9 @@ struct Observed {
     unsigned object, seen, sent, credit;
     Enemy state;
     unsigned target=255, targetTick=0, bound=256;
+    float adjustment[3]{};
+    unsigned remaining=0, adjustedAt=0, held=0;
+    float lastHost[3]{};
 };
 struct Pending {
     unsigned id, received;
@@ -1447,6 +2095,7 @@ static void motion(unsigned id,unsigned obj){
     std::memcpy(now.xyz,g_ram+obj+16,12);
     if(!validPosition(now.xyz))return;
     if(!localSeat){
+        t.frames[sequence%32]=now;
         if(!t.sent || (sequence!=t.sent && sequence%8==id*2)){
             send(motionCmd,id,&now,sizeof now);
             t.sent=sequence;
@@ -1511,15 +2160,51 @@ static void refresh(){
         }
         return;
     }
-    if(sequence%4)return;
+    // The allocation counter spans the entire map. Give nearby combat
+    // its own budget so a crowd of idle actors cannot delay it by a
+    // full rotation. Keep the background scan fair for distant actors.
+    if(nativeProbe::intent && sequence%2){
+        unsigned best=256, age=0;
+        for(unsigned i=0;i<256;++i){
+            const auto &a=actors[i];
+            if(!a.object || sequence-a.seen>3 || a.state.hp<=0 || a.state.damage)continue;
+            unsigned elapsed=sequence-a.sent;
+            if(elapsed<5 || elapsed<=age)continue;
+            bool nearby=a.state.target<seats;
+            for(unsigned seat=0;seat<seats && !nearby;++seat){
+                const auto &trail=trails[seat];
+                const auto &pos=trail.frames[trail.sent%32];
+                nearby=trail.sent && sequence-trail.sent<=10 && pos.tick==trail.sent &&
+                     distance2(pos.xyz,a.state.position)<=192*192;
+            }
+            if(nearby){best=i;age=elapsed;}
+        }
+        if(best<256){
+            auto &a=actors[best];
+            send(enemyCmd,best,&a.state,sizeof a.state);
+            a.sent=sequence;
+        }
+        return;
+    }
+    if(sequence%(nativeProbe::intent?2:4))return;
     for(unsigned i=0;i<256;++i){
         unsigned id=cursor++ & 255;
         auto &a=actors[id];
-        if(!a.object || sequence-a.seen>3 || sequence-a.sent<30 || a.state.hp<=0 || a.state.damage)continue;
+        if(!a.object || sequence-a.seen>3 || sequence-a.sent<(nativeProbe::intent && a.state.target<seats?10u:30u) || a.state.hp<=0 || a.state.damage)continue;
         send(enemyCmd,id,&a.state,sizeof a.state);
         a.sent=sequence;
         break;
     }
+}
+// Spread a bounded displacement over updates, preserving AI movement
+// since the snapshot. Never keep pulling towards an old absolute point.
+static void adjust(Observed &a){
+    if(!a.remaining || a.adjustedAt==sequence)return;
+    if(sequence-a.targetTick>14 || a.state.hp<=0){a.remaining=0;return;}
+    a.adjustedAt=sequence;
+    --a.remaining;
+    for(unsigned i=0;i<3;++i)a.state.position[i]+=a.adjustment[i];
+    std::memcpy(g_ram+a.object+16,a.state.position,12);
 }
 static unsigned playerRecord(unsigned i){return nativeProbe::usa.record+i*0x4c30;}
 // Intrusive references stay local. Encode only a room seat, none (254),
@@ -1556,6 +2241,7 @@ static bool read(unsigned obj,Enemy &e){
 } // namespace battle
 
 bool combatExperience(Cpu &cpu){
+    if(inDiscLoop()){++trace.awards;trace.add(cpu.r[4].w[0]);trace.add(cpu.r[5].w[0]);return false;}
     // Keep scripted grants, quest rewards and the replay itself local.
     unsigned ret=cpu.r[31].w[0];
     if((ret!=0x1120ec && ret!=0x1121f0) || !battle::active())return false;
@@ -1567,6 +2253,14 @@ bool combatExperience(Cpu &cpu){
 }
 
 void enemyUpdate(Cpu &cpu){
+    if(inDiscLoop()){
+        unsigned obj=cpu.r[4].w[0];
+        if(obj>=0x100000 && obj<=0x2000000-968){
+            ++trace.actors;
+            for(unsigned offset:{16u,20u,24u,200u,552u,556u})trace.add(ld32(obj+offset));
+        }
+        return;
+    }
     using namespace battle;
     if(!active())return;
     unsigned obj=cpu.r[4].w[0];
@@ -1579,7 +2273,13 @@ void enemyUpdate(Cpu &cpu){
     a.seen=sequence;
     a.state=e;
     if(!localSeat){
-        if(e.damage>0)++hits;
+        // Only the disc's hit accumulator establishes a damage event.
+        // A scripted health change alone is not a hit.
+        if(e.damage>0){
+            ++hits;
+            if(nativeProbe::intent)std::fprintf(stderr,"[room] host enemy input %u id %u hp %.2f damage %.2f xyz %.1f %.1f %.1f\n",
+                sequence,id,e.hp,e.damage,e.position[0],e.position[1],e.position[2]);
+        }
         if(e.damage>0 || (changedTarget && sequence-a.sent>=8)){
             send(enemyCmd,id,&e,sizeof e);
             a.sent=sequence;
@@ -1596,13 +2296,23 @@ void enemyUpdate(Cpu &cpu){
         a.bound=it->id;
         const auto host=it->state;
         pending.erase(it);
+        std::memcpy(a.lastHost,host.position,12);
+        if(host.damage>0){
+            a.held=0;
+            if(nativeProbe::intent)std::fprintf(stderr,"[room] guest enemy input %u host %u local %u hp %.2f damage %.2f\n",
+                sequence,a.bound,id,host.hp,host.damage);
+        }
         a.target=host.target;
         a.targetTick=sequence;
         // Reconcile drift only for a nearby, unambiguously matched actor.
         float d=distance2(host.position,e.position);
-        if(d>16 && d<=256*256){
+        a.remaining=0;
+        if(d>16 && (d<=256*256 || (nativeProbe::intent && d<=512*512 && host.hp>0 && a.bound==id && distance2(host.spawn,e.spawn)<0.01f))){
             ++corrections;
-            std::memcpy(g_ram+obj+16,host.position,12);
+            if(nativeProbe::intent && !host.damage && host.hp>0 && e.hp>0){
+                a.remaining=d>256*256?12:5;
+                for(unsigned i=0;i<3;++i)a.adjustment[i]=(host.position[i]-e.position[i])/float(a.remaining);
+            }else std::memcpy(g_ram+obj+16,host.position,12);
         }
         if(host.damage>0 || (host.hp>0 && e.hp>0)){
             std::memcpy(g_ram+obj+556,&host.maximum,4);
@@ -1619,6 +2329,7 @@ void enemyUpdate(Cpu &cpu){
         }
         break;
     }
+    adjust(a);
 }
 
 // 10E23C compares the selected target before unlinking the previous
@@ -1639,15 +2350,20 @@ void enemyTarget(Cpu &cpu){
 }
 
 void enemyDamage(Cpu &cpu){
+    if(inDiscLoop()){++trace.hits;return;}
     using namespace battle;
     if(!localSeat || !active())return;
     unsigned obj=cpu.r[16].w[0];
     if(obj<0x100000 || obj>0x2000000-968)return;
-    const auto &a=actors[ld8(obj+560)];
+    auto &a=actors[ld8(obj+560)];
     // Keep the native hit reaction. The host supplies the HP and damage
     // accumulator at the next update, including when the guest missed.
     if(a.object==obj && sequence-a.seen<=30 && ld32(obj+72)==0x500000+4*(a.state.kind-1)){
         ++denied;
+        if(nativeProbe::intent && (++a.held==1 || a.held%8==0))
+            std::fprintf(stderr,"[room] held hit input %u local %u host %u age %u hp %.2f drift2 %.1f count %u\n",
+                sequence,ld8(obj+560),a.bound,a.targetTick?sequence-a.targetTick:0,a.state.hp,
+                a.bound==256?-1.f:distance2(a.state.position,a.lastHost),a.held);
         cpu.f[20]=0;
     }
 }
@@ -1679,6 +2395,12 @@ void playerDamage(Cpu &cpu){
         if(!(h.damage>0 && h.damage<=10000000))return;
         h.effects=ld32(obj+732);
         h.direction=ld16(obj+736);
+        if(nativeProbe::intent){
+            float xyz[3];
+            std::memcpy(xyz,g_ram+obj+16,12);
+            std::fprintf(stderr,"[room] host damage input %u P%u hp %.2f hit %.2f effects %08x direction %u xyz %.1f %.1f %.1f\n",
+                         sequence,id+1,h.before.current,h.damage,h.effects,h.direction,xyz[0],xyz[1],xyz[2]);
+        }
         send(hurtCmd,id,&h,sizeof h);
         ++playerHits;
         return;
@@ -1721,6 +2443,9 @@ void playerHealth(Cpu &cpu){
     if(!localSeat){
         if(!healthTick[id] || sequence-healthTick[id]>=60 ||
            (h.current!=health[id].current && (sequence-healthTick[id]>=4 || !h.current))){
+            if(nativeProbe::intent && healthTick[id] && h.current<health[id].current)
+                std::fprintf(stderr,"[room] host health input %u P%u %.2f -> %.2f\n",
+                             sequence,id+1,health[id].current,h.current);
             send(healthCmd,id,&h,sizeof h);
             health[id]=h;healthTick[id]=sequence;
         }
@@ -1732,6 +2457,7 @@ void playerHealth(Cpu &cpu){
 }
 
 bool itemPickup(Cpu &cpu){
+    if(inDiscLoop()){++trace.pickups;trace.add(cpu.r[5].w[0]);trace.add(itemKey(cpu.r[4].w[0]));return false;}
     if(!itemSync() || cpu.r[31].w[0]==padEntry)return false;
     const unsigned obj=cpu.r[4].w[0], player=cpu.r[5].w[0], key=itemKey(obj);
     if(!key || player>=seats)return false;
@@ -1739,6 +2465,13 @@ bool itemPickup(Cpu &cpu){
     unsigned char packet[55]{goldChannel,18,itemCommand,static_cast<unsigned char>(player)};
     std::memcpy(packet+4,&key,4);
     std::memcpy(packet+8,g_ram+obj+16,12);
+    if(nativeProbe::items)for(auto entry:ground){
+        if(entry.object==obj && entry.id && entry.key==key){
+            packet[1]=22;
+            std::memcpy(packet+20,&entry.id,4);
+            break;
+        }
+    }
     // Capture the pre-grant key. Stacking can change the quantity.
     attemptedObject=obj;
     std::memcpy(attempt,packet,sizeof attempt);
@@ -1748,16 +2481,23 @@ bool itemPickup(Cpu &cpu){
 // The common inventory helper reaches 154FF4 only after adding the
 // item. A shared item may grant to several seats but despawns once.
 void pickupGranted(Cpu &cpu){
+    if(localSeat && replayObject && cpu.r[17].w[0]==replayObject+328)replayGranted=true;
     if(!attemptedObject || localSeat || !itemSync() ||
        cpu.r[17].w[0]!=attemptedObject+328)return;
+    for(auto &entry:ground)if(entry.object==attemptedObject)entry={};
     attemptedObject=0;
     unsigned key;
     std::memcpy(&key,attempt+4,4);
     if(!hostRecord(true,attempt))fail();
-    else std::fprintf(stderr,"[room] host item pickup input %u P%u key %08x\n",sequence,attempt[3]+1,key);
+    else{
+        unsigned id=0;
+        if(attempt[1]==22)std::memcpy(&id,attempt+20,4);
+        std::fprintf(stderr,"[room] host item pickup input %u P%u key %08x id %u\n",sequence,attempt[3]+1,key,id);
+    }
 }
 
 bool goldPickup(Cpu &cpu){
+    if(inDiscLoop()){trace.gold+=cpu.r[6].w[0];trace.add(cpu.r[4].w[0]);trace.add(cpu.r[6].w[0]);return false;}
     using namespace nativeProbe;
     if(!gold || !managed || !sequence || state!=playing || loadingArea || ld8(usa.online))return false;
     // Only intercept the three disc pickup sites. In particular the replay
@@ -1775,7 +2515,1212 @@ bool goldPickup(Cpu &cpu){
     return false;
 }
 
+// The scheduler can yield to another EE thread. Keep the frame context
+// until the original return label, never on the host's C++ call stack.
+namespace {
+struct DiscLoop {
+    bool collecting=false, running=false, callbacks=false;
+    unsigned mask=0, tick=0, completed=0, consumed=0, commands=0;
+    unsigned char tails[4][nativeProbe::tailBytes]{}, input[4][8]{}, oldPads[352]{}, rows[4*0x44e0]{}, saved[0x50]{};
+    unsigned char table[4*0x44e0]{};
+    unsigned seen=0, comparisons=0, controlHash=0;
+    bool reset=false, seeded=false, campaignStarted=false, presenting=false;
+    unsigned simulationSeed=0, speaker=4;
+    unsigned checkReplies=0, departing=0, active=0;
+    unsigned short view[4]{}, futureView[4]{};
+    struct Checkpoint { unsigned object,key,tick; };
+    std::vector<Checkpoint> checkpoints;
+    unsigned actor=0, cursor=0, pending=0, predictions=0, epoch=0, predictionStart=0;
+    unsigned char future[4][8]{};
+    bool latched=false;
+    unsigned char held[4][8]{};
+} loop;
+// 146CC4 calls 13DEF8 on loss of the online session. The routine
+// identifies remote players via 13E150 and marks only those rows gone.
+// Export the surviving seat before returning the borrowed table.
+unsigned disconnectDiscRoster(){
+    using namespace nativeProbe;
+    if(loop.running || !loop.tick || seats<2 || seats>4 || localSeat>=seats)return 4;
+    constexpr unsigned top=0x1fff000;
+    Preserve<4096> stack(top-4096);
+    Preserve<4*0x44e0> rows(usa.records);
+    Preserve<0x50> globals(0x402790);
+    std::memcpy(g_ram+usa.records,loop.table,sizeof loop.table);
+    st32(usa.count,seats);
+    st8(usa.online,1);
+    st8(0x4027d8,0);
+    Cpu c{};c.budget=100000;
+    set32(c.r[29],top);set32(c.r[31],0x100000);
+    call(c,0x13def8,0);
+    if(c.pc!=0x100000 || !ld8(0x4027d8))return 4;
+    unsigned remaining=0;
+    for(unsigned i=0;i<seats;++i)
+        if(!ld8(usa.records+i*0x44e0+0x44d5))remaining|=1u<<i;
+    if(remaining!=session.localMask || remaining!=(1u<<localSeat))return 4;
+    std::fprintf(stderr,"[room] disc disconnect retained P%u\n",localSeat+1);
+    return localSeat;
+}
+void resetDiscLoop(){
+    endDiscBrowser();
+    endDiscCallbacks();
+    if(loop.running){loop.reset=true;return;}
+    loop.actor=loop.cursor=loop.pending=loop.predictions=0;
+    loop.tick=loop.commands=loop.completed=loop.comparisons=0;
+    loop.checkReplies=loop.departing=0;
+    loop.reset=loop.collecting=false;
+    loop.speaker=4;
+    loop.checkpoints.clear();
+    loop.latched=false;
+    std::memset(loop.tails,0,sizeof loop.tails);
+}
+bool loopExperiment(){
+    return nativeProbe::discMode && nativeProbe::controllers && managed && state==playing && !loadingArea &&
+           seats>=2 && seats<=4 && localSeat<seats && privateSave.owner==4 && importSignal.owner==4;
+}
+}
+// 28CB90 constructs the checkpoint. Observe its actual 28CDD0 update
+// rather than accepting an address from another player's memory.
+static unsigned checkpointKey(unsigned obj){
+    if(obj<0x100000 || obj>0x2000000-0x200 || (obj&3) || ld32(obj+72)!=0x50dc78)return 0;
+    unsigned hash=areaKey;
+    for(unsigned i=16;i<28;++i)hash=(hash^ld8(obj+i))*16777619u;
+    return hash;
+}
+void discCheckpoint(unsigned object){
+    if(!loop.running || loop.presenting || loop.reset)return;
+    unsigned key=checkpointKey(object);
+    if(!key)return;
+    for(auto &entry:loop.checkpoints)if(entry.object==object){
+        entry={object,key,loop.tick};
+        return;
+    }
+    loop.checkpoints.push_back({object,key,loop.tick});
+    if(os::env("RTA_FRAME_TEST")=="1")
+        std::fprintf(stderr,"[room] disc checkpoint observed %08x tick %u\n",key,loop.tick);
+}
+static unsigned resolveCheckpoint(unsigned value,bool sending){
+    unsigned result=0;
+    for(const auto &entry:loop.checkpoints){
+        if((sending?entry.object:entry.key)!=value || loop.tick-entry.tick>2 ||
+           checkpointKey(entry.object)!=entry.key)continue;
+        if(result)return 0;
+        result=sending?entry.key:entry.object;
+    }
+    return result;
+}
+// 1C1868 and 1C1CB0 index each player's bags by the definition byte
+// at +1D. Each bag is 64 72-byte items, count, then four bytes of padding.
+// 1C4310 trusts the bag and item indices, so validate before dispatch.
+static unsigned discItem(unsigned owner,unsigned bag,unsigned slot){
+    if(owner>=seats || owner>=4 || bag>=3 || slot>=64)return 0;
+    const unsigned base=nativeProbe::usa.record+owner*0x4c30+0x130+bag*0x1208;
+    const unsigned count=ld32(base+0x1200);
+    if(count>64 || slot>=count)return 0;
+    const unsigned item=base+slot*72, def=ld32(item);
+    if(def<0x100000 || def>0x1ffff80 || (def&3) || ld8(def+0x1d)!=bag ||
+       ld16(item+0x22)!=slot)return 0;
+    return item;
+}
+// 1C5800 / 1C5840 use an EE reference. On the relay identify the
+// verified slot and item, then rebuild the reference on the receiving EE.
+static unsigned discEquipment(unsigned owner,const unsigned char *record,bool sending){
+    if(owner>=seats || record[1]!=8 || (record[2]!=1 && record[2]!=2) ||
+       record[4]!=owner || record[5] || record[3]>(record[2]==1?1u:0u))return 0;
+    unsigned value;
+    std::memcpy(&value,record+6,4);
+    if(sending){
+        const unsigned base=nativeProbe::usa.record+owner*0x4c30+0x130;
+        if(value<base)return 0;
+        unsigned offset=value-base, bag=offset/0x1208, slot=offset%0x1208/72;
+        if(discItem(owner,bag,slot)!=value)return 0;
+        return (itemDigest(value)&0xffffff00u)|(bag<<6)|slot;
+    }
+    unsigned item=discItem(owner,(value>>6)&3,value&63);
+    return item && !((itemDigest(item)^value)&0xffffff00u) ? item : 0;
+}
+// 1C5D70 (sell) forwards the same payload as 1BFDE8 to 1C4310.
+// 1BFC80 initializes four UI lists, three bags, nine pages and 75 cells.
+// The consumer uses those coordinates directly when clearing a local cell.
+static bool discInventoryCell(unsigned sender,const unsigned char *record){
+    if(record[1]!=13 || record[3]!=sender || record[13]>=4 || record[14]>2)return false;
+    unsigned slot;
+    std::memcpy(&slot,record+6,4);
+    const unsigned actor=ld32(nativeProbe::usa.record+sender*0x4c30+0x43d8);
+    return actor>=0x100000 && actor<=0x1fffb80 && !(actor&3) &&
+           (record[4] | record[5]<<8)<9 && (record[10] | record[11]<<8)<75 &&
+           discItem(sender,record[12],slot);
+}
+// 1BED48 searches the class-specific 48-entry list. 16A924 walks
+// the separate one-based spell registry up to the first null (102).
+// Never let a wire ID index the spell table before checking it.
+static bool discAbility(unsigned seat,unsigned kind,unsigned low,unsigned high){
+    if(kind==1){
+        if(high || !low || low>=102)return false;
+        const unsigned object=ld32(0x41b170+4*low);
+        return object==(low<=98?0x6e1470+104*low:
+                        low==99?0x6e3dc8u:low==100?0x6e3f50u:0x6e3fb8u);
+    }
+    const unsigned cls=ld32(nativeProbe::usa.record+seat*0x4c30+0x50);
+    if(kind || cls>=8 || !(low|high))return false;
+    for(unsigned i=0;i<48;++i){
+        const unsigned entry=0x4ef538+cls*0xa88+i*56;
+        if(ld32(entry)==low && ld32(entry+4)==high)return true;
+    }
+    return false;
+}
+// Evaluate the same host election as 13DECC and 1DE438. Only the
+// local flags change for this query. The wire sender supplies no rows.
+static bool discAuthority(unsigned sender,unsigned leaving=4){
+    using namespace nativeProbe;
+    Preserve<4*0x44e0> rows(usa.records);
+    Preserve<4> count(usa.count),party(0x4d8ae0);
+    Preserve<1> online(usa.online);
+    st8(usa.online,1);st32(usa.count,seats);
+    // 13DECC elects immediately after retiring the target. In a pair
+    // both ends can be winding down by the time the acknowledgement
+    // arrives. Query the sender's roster at emission, before its own exit.
+    const bool closingPair=seats==2 && leaving<2 && loop.departing==3;
+    if(closingPair)st32(0x4d8ae0,seats);
+    for(unsigned i=0;i<seats;++i){
+        unsigned flags=usa.records+i*0x44e0+0x44d4;
+        st8(flags,i==sender);
+        st8(flags+1,i==leaving || (!closingPair && loop.table[i*0x44e0+0x44d5]));
+    }
+    Cpu c{};c.budget=256;
+    set32(c.r[31],0x100000);
+    call(c,0x13d668,0);
+    return c.pc==0x100000 && c.r[2].w[0]==1;
+}
+static bool validDiscCommand(unsigned sender,const unsigned char *tail,unsigned speaker=loop.speaker){
+    const auto *record=tail+2;
+    if(sender>=seats || tail[0] || tail[1]<2 || tail[1]>nativeProbe::commandBytes || record[1]+2!=tail[1] ||
+       record[0]>=16)return false;
+    const unsigned handler=ld32(nativeProbe::usa.table+4*record[0]);
+    if(!record[1])return record[0]==ld32(0x83d1c8) && handler==0x198f64;
+    // 31DA74 writes the length, submitted cursor, 13E268 seat and
+    // terminated keyboard text. Never interpret remote formatting codes.
+    if(record[0]==ld32(0x8e8ed8) && handler==0x31d82c){
+        const unsigned n=record[2];
+        if(!n || n>121 || record[1]!=n+5 || record[3]!=255 ||
+           record[4]!=sender || record[5+n])return false;
+        for(unsigned k=0;k<n;++k)
+            if(record[5+k]<32 || record[5+k]>126 || record[5+k]=='%')return false;
+        return true;
+    }
+    if(tail[1]>52)return false;
+    // 31F1C8 / 31F204 change only the originating participant's bit.
+    if(record[0]==ld32(0x505b14) && handler==0x31f354)
+        return record[1]==1 && (record[2]&0x7f)==sender;
+    if(record[0]==ld32(0x86aa60) && handler==0x1e01b0)
+        return (record[1]==1 && !record[2]) ||
+               (record[1]==2 && record[2]==1 && record[3]==sender);
+    // Only the seat that owns the row can issue its inventory changes.
+    if(record[0]==ld32(0x866d18) && handler==0x1bfdb0){
+        // 1C00B8 -> 1C5628 writes the menu pane first, then the
+        // living local player chosen by 1C5B48 and the level-up flag.
+        if(record[2]==4)
+            return record[1]==4 && record[3]<2 && record[4]==sender && record[5]<=1 &&
+                   ld32(0x537cc0+16)==0x1bfe80;
+        if(record[2]==1 || record[2]==2)
+            return ld32(0x537cc0+record[2]*4)==(record[2]==1?0x1bfe38u:0x1bfe60u) &&
+                   discEquipment(sender,record,false);
+        if(record[1]<3 || record[3]!=sender)return false;
+        if(record[2]==0 && ld32(0x537cc0)==0x1bfde8)
+            return discInventoryCell(sender,record);
+        if(record[2]==7 && record[1]==8 && !record[5] && ld32(0x537cc0+28)==0x1bfef8){
+            unsigned id;
+            std::memcpy(&id,record+6,4);
+            return discAbility(sender,record[4],id,id>>31?~0u:0u);
+        }
+        // 1C55E0 -> 1BFF78 forwards four signed shorts to 1B9CB8.
+        // Only accept the two potion forms observed at 1A5998/1A59F0.
+        if(record[2]==10){
+            const auto actor=ld32(nativeProbe::usa.record+sender*0x4c30+0x43d8);
+            return record[1]==10 && record[4]<=1 && !record[5] && !record[6] && !record[7] &&
+                   !record[8] && !record[9] && record[10]==255 && record[11]==255 &&
+                   ld32(0x537cc0+40)==0x1bff78 && actor>=0x100000 && actor<=0x1fffb80 &&
+                   !(actor&3) && ld32(actor+0x3c8)==sender;
+        }
+        if(hostCategory(record)!=64)return false;
+        switch(record[2]){
+            case 5:return ld32(0x537cc0+5*4)==0x1bfea8;
+            case 6:return ld32(0x537cc0+6*4)==0x1bfed8;
+            case 9:return ld32(0x537cc0+9*4)==0x1bff50;
+            default:return false;
+        }
+    }
+    if(record[0]==ld32(0x86a6a0) && handler==0x1c5d28){
+        if(record[2]==1)return record[14]==1 && discInventoryCell(sender,record);
+        return record[1]==8 && record[3]==sender && hostCategory(record)==128;
+    }
+    // Never dispatch a wire-supplied function, pointer or unchecked channel.
+    // Player subtype 2 is also produced on entering/leaving dialogue.
+    // Bind the flag update to its owner, including when P2 initiates it.
+    if(record[0]==3 && record[0]==ld32(nativeProbe::usa.selector) &&
+       handler==nativeProbe::usa.handler){
+        const auto cases=nativeProbe::usa.cases;
+        switch(record[2]){
+            case 0: // 1DDC9C assigns one of the two quick slots.
+                return record[1]==4 && record[3]==sender && record[4]<2 &&
+                       record[5]<8 && ld32(cases)==0x1d8cf0;
+            case 1:{ // 1DE3EC -> 1DE61C, eight assignable slots
+                if(record[1]!=16 || record[3]!=sender || record[4]>=8 || record[5] ||
+                   ld32(cases+4)!=0x1d8d10)return false;
+                unsigned fields[3];
+                std::memcpy(fields,record+6,sizeof fields);
+                return discAbility(sender,fields[0],fields[1],fields[2]);
+            }
+            case 2:
+                return record[1]==4 && record[3]==sender && record[4]<=2 &&
+                       ld32(cases+8)==0x1d8d50;
+            case 3:
+                return record[1]==2 && record[3]==sender && ld32(cases+12)==0x1d8df4;
+            case 5:{ // 1DE1A0 -> 1D8F00 -> 28CDC4 sets checkpoint +CC
+                if(record[1]!=8 || record[3]!=5 || record[4]!=5 || record[5]!=5 ||
+                   ld32(cases+20)!=0x1d8f00)return false;
+                unsigned key;
+                std::memcpy(&key,record+6,4);
+                return resolveCheckpoint(key,false)!=0;
+            }
+            case 4: // 13DE68 -> 1DE16C announces an already requested exit.
+                // 13D668 elects the first remaining seat. When the
+                // host leaves a pair, the other player sends this too.
+                return record[1]==2 && record[3]<seats && sender!=record[3] &&
+                       (loop.departing & (1u<<record[3])) &&
+                       discAuthority(sender,record[3]) && ld32(cases+16)==0x1d8e40;
+            case 6: // 1DE1E0 requests departure for the local seat only.
+                return record[1]==2 && record[3]==sender && ld32(cases+24)==0x1d8f5c;
+            case 7:return !sender && hostCategory(record)==8;
+            case 8:return !sender && record[1]==1 && ld32(cases+32)==0x1d9064;
+            case 9:return record[1]==1 && ld32(cases+36)==0x1d908c && discAuthority(sender);
+            // 1DE46C sends the two 1BDC98 character checksums for the
+            // local row. 1D90A4 uses the signed seat as an array index.
+            case 10:return record[1]==12 && record[3]==sender && !record[4] && !record[5] &&
+                           ld32(cases+40)==0x1d90a4;
+            // Both producers compare the local index with the owner
+            // assigned by 232040 (default 0 at 1E6208).
+            case 12:return record[1]==1 && sender==ld8(0x4f7148) && ld32(cases+48)==0x1d921c;
+            case 13: // 1DDCC4 uses the same eight-entry table.
+                return record[1]==3 && record[3]==sender && record[4]<8 &&
+                       ld32(cases+52)==0x1d8d38;
+            default:return false;
+        }
+    }
+    if(record[0]!=ld32(0x8e2e94))return false;
+    unsigned kind=hostCategory(record);
+    if(kind==2)return record[2+((record[3]+5)&~3u)]==sender;
+    if(kind!=4 || speaker>=seats)return false;
+    // Each participant produces the one-byte 230304/230090 completion
+    // records. Only the initiator may advance pages or make choices.
+    if(record[2]==3 || record[2]==4)return sender<seats;
+    return speaker==sender;
+}
+// A BD3F tail is a byte count, not a command count. The original
+// 13ACC0 consumer loops back at 13AD3C. Keep events from the same
+// simulation step together, including across the 8192-byte ring wrap.
+enum class DiscStage { send, validate, dispatch };
+// 1D0D6C selects an effect by ingredient name and destination bag.
+// 1D0F94 and 1D0FBC enqueue the upgrade and ingredient consumption
+// together. Resolve both references locally before 1CEEB8 copies text.
+static bool discUpgrade(unsigned sender,unsigned char *record,unsigned left,DiscStage stage){
+    if(left<33 || sender>=seats || record[3]!=sender || record[4] || record[5] ||
+       ld32(nativeProbe::usa.table+4*record[0])!=0x1bfdb0 ||
+       ld32(0x537cc0+32)!=0x1bff20)return false;
+    const auto consume=record+18;
+    if(consume[0]!=record[0] || consume[2] || consume[14]!=2 ||
+       !discInventoryCell(sender,consume))return false;
+    unsigned bag,effect,target,slot;
+    std::memcpy(&bag,record+6,4);
+    std::memcpy(&effect,record+10,4);
+    std::memcpy(&target,record+14,4);
+    std::memcpy(&slot,consume+6,4);
+    if(bag>=2)return false;
+    const unsigned ingredient=discItem(sender,consume[12],slot);
+    if(!ingredient)return false;
+    const unsigned name=ld32(ld32(ingredient));
+    if(name<0x100000 || name>0x1ffffc0)return false;
+    unsigned row=0;
+    for(;row<123;++row){
+        unsigned key=ld32(0x4f42a8+12*row);
+        if(key<0x100000 || key>0x1ffffc0)return false;
+        if(!std::strncmp(reinterpret_cast<const char*>(g_ram+name),
+                         reinterpret_cast<const char*>(g_ram+key),64))break;
+    }
+    if(row==123)return false;
+    const unsigned text=ld32(0x4f42ac+12*row+4*bag);
+    if(!text)return false;
+    const bool sending=stage==DiscStage::send;
+    if(effect!=(sending?text:row))return false;
+    const unsigned index=sending?(target-discItem(sender,bag,0))/72:target&63;
+    const unsigned item=discItem(sender,bag,index);
+    if(!item || item==ingredient || ld8(item+0x21)!=255 || ld8(ld32(item)+0x1c)==8 ||
+       (ld32(item+8)&0x1000000))return false;
+    const unsigned token=(itemDigest(item)&~63u)|index;
+    if(target!=(sending?item:token))return false;
+    if(stage!=DiscStage::validate){
+        std::memcpy(record+10,sending?&row:&text,4);
+        std::memcpy(record+14,sending?&token:&item,4);
+    }
+    return true;
+}
+static bool discBatch(unsigned sender,unsigned char *tail,DiscStage stage,unsigned *pending=nullptr){
+    if(tail[0] || tail[1]<2 || tail[1]>nativeProbe::commandBytes)return false;
+    // Validate in consumer order without committing a partial batch.
+    unsigned speaker=loop.speaker;
+    for(unsigned offset=0;offset<tail[1];){
+        unsigned left=tail[1]-offset;
+        if(left<2)return false;
+        auto record=tail+2+offset;
+        unsigned size=record[1]+2;
+        if(size>left)return false;
+        const bool equipment=size==10 && record[0]==ld32(0x866d18) &&
+                             (record[2]==1 || record[2]==2);
+        const bool merchant=size==10 && record[0]==ld32(0x86a6a0) && !record[2];
+        const bool checkpoint=size==10 && record[0]==3 && record[2]==5;
+        if(stage==DiscStage::send){
+            if(checkpoint){
+                unsigned obj;
+                std::memcpy(&obj,record+6,4);
+                unsigned key=resolveCheckpoint(obj,true);
+                if(!key)return false;
+                std::memcpy(record+6,&key,4);
+            }else if(equipment){
+                unsigned token=discEquipment(sender,record,true);
+                if(!token)return false;
+                std::memcpy(record+6,&token,4);
+            }else if(merchant){
+                unsigned local;
+                std::memcpy(&local,record+6,4);
+                if(record[4] || record[5] || !encodeMerchant(record,local))return false;
+            }
+        }
+        unsigned char single[nativeProbe::tailBytes]={0,static_cast<unsigned char>(size)};
+        std::memcpy(single+2,record,size);
+        const bool upgrade=size==18 && record[0]<16 && record[0]==ld32(0x866d18) && record[2]==8;
+        if(upgrade?!discUpgrade(sender,record,left,stage):!validDiscCommand(sender,single,speaker)){
+            std::fprintf(stderr,"[room] unsupported disc command P%u channel %u size %u type %u\n",
+                         sender+1,record[0],record[1],single[4]);
+            return false;
+        }
+        // 1D90A4 counts messages, not unique players. Validate the
+        // entire frame against one outstanding request before dispatch.
+        if(pending && record[0]==3){
+            if(record[2]==9){
+                if(loop.checkReplies || *pending)return false;
+                *pending=(1u<<seats)-1;
+            }else if(record[2]==10){
+                if(!(loop.checkReplies & *pending & (1u<<sender)))return false;
+                *pending&=~(1u<<sender);
+            }
+        }
+        if(record[0]==ld32(0x8e2e94) && record[1]){
+            if(record[2]==0)speaker=sender;
+            if(record[2]==3)speaker=4;
+        }
+        if(stage==DiscStage::dispatch && checkpoint){
+            unsigned key;
+            std::memcpy(&key,record+6,4);
+            unsigned obj=resolveCheckpoint(key,false);
+            if(!obj)return false;
+            std::memcpy(record+6,&obj,4);
+        }
+        if(stage==DiscStage::dispatch && (equipment || merchant)){
+            unsigned local=equipment?discEquipment(sender,record,false):resolveMerchant(record);
+            if(!local)return false;
+            if(merchant)record[4]=record[5]=0;
+            std::memcpy(record+6,&local,4);
+        }
+        offset+=size;
+    }
+    return true;
+}
+static bool collectDiscCommand(){
+    auto tail=loop.tails[localSeat];
+    std::memset(tail,0,nativeProbe::tailBytes);
+    if(!loop.tick || loop.running)return true;
+    auto row=loop.table+localSeat*0x44e0;
+    unsigned first,last;
+    std::memcpy(&first,row+0x44b0,4);std::memcpy(&last,row+0x44ac,4);
+    unsigned count=(last-first)&8191;
+    if(!count)return true;
+    const auto ring=row+0x24ac;
+    while(count){
+        if(count<2)return false;
+        unsigned size=ring[(first+1)&8191]+2;
+        if(size>count || size>nativeProbe::commandBytes)return false;
+        const bool upgrade=size==18 && ring[first]==ld32(0x866d18) && ring[(first+2)&8191]==8;
+        if(tail[1]+size+(upgrade?15:0)>nativeProbe::commandBytes)break;
+        for(unsigned j=0;j<size;++j)tail[2+tail[1]+j]=ring[(first+j)&8191];
+        tail[1]+=size;
+        first=(first+size)&8191;
+        count-=size;
+    }
+    if(!discBatch(localSeat,tail,DiscStage::send))return false;
+    std::memcpy(row+0x44b0,&first,4);
+    return true;
+}
+// Compare delayed peer checks against the matching past tick.
+static bool discExchange(unsigned char *pads){
+    constexpr unsigned stride=nativeProbe::discStride, base=6316;
+    unsigned char wire[4*stride]{};
+    std::memcpy(wire,pads,36);
+    auto local=loop.table+localSeat*0x44e0+base;
+    if(loop.tick && !loop.running)
+        std::memcpy(wire+36,local+12*(loop.tick&255),12);
+    auto view=nativeProbe::session.camera;
+    loop.futureView[nativeProbe::session.sent&3]=view;
+    std::memcpy(wire+40,&view,2);
+    std::memcpy(wire+48,loop.tails[localSeat],nativeProbe::tailBytes);
+    if(!callLauncher(11,stride,0,wire))return false;
+    std::memset(loop.tails,0,sizeof loop.tails);
+    for(unsigned i=0;i<seats;++i){
+        const auto record=wire+i*stride+36;
+        std::memcpy(&nativeProbe::session.rawView[i],record+4,2);
+        std::memcpy(pads+36*i,wire+i*stride,36);
+        if(record[13]){
+            if(!discBatch(i,record+12,DiscStage::validate))return false;
+            std::memcpy(loop.tails[i],record+12,nativeProbe::tailBytes);
+        }
+        unsigned tick;
+        std::memcpy(&tick,record,4);
+        if(!tick || i==localSeat || !loop.tick)continue;
+        // A retiring peer stops consuming the other rows. Continue
+        // comparing the players who are still simulating together.
+        if(loop.departing & ((1u<<i)|(1u<<localSeat)))continue;
+        if(tick>loop.tick || loop.tick-tick>=256)return false;
+        auto entry=local+12*(tick&255);
+        // Only feed locally indexed data to the verified comparison.
+        // Keep remote bytes out of live player rows and the command queue.
+        constexpr unsigned scratch=0x1ffdf00;
+        nativeProbe::Preserve<32> temp(scratch);
+        std::memcpy(g_ram+scratch,entry,12);
+        std::memcpy(g_ram+scratch+12,record,12);
+        // The game skips unmatched ring slots. A relayed record must
+        // actually match the local epoch before it can count as verified.
+        if(ld32(scratch)!=tick){
+            std::fprintf(stderr,"[room] disc checksum stale P%u tick %u\n",i+1,tick);
+            return false;
+        }
+        auto compare=[&](){
+            Cpu c{};
+            const unsigned remote=scratch+12-12*(tick&255);
+            set32(c.r[16],scratch);set32(c.r[17],scratch+24);set32(c.r[19],0);
+            set32(c.r[20],remote-base);set32(c.r[22],remote);
+            st8(scratch+31,0);
+            return interpretRoomChecksum(c);
+        };
+        if(!loop.comparisons && os::env("RTA_FRAME_TEST")=="1"){
+            // Exercise the original mismatch path on a private copy only.
+            unsigned received=ld32(scratch+20);
+            st32(scratch+20,ld32(scratch+8)^1u);
+            if(!compare() || ld8(scratch+31)!=1)return false;
+            st32(scratch+20,received);
+            std::fprintf(stderr,"[room] disc mismatch flag verified\n");
+        }
+        if(!compare())return false;
+        if(ld8(scratch+31)){
+            std::fprintf(stderr,"[room] disc checksum mismatch P%u tick %u local %08x remote %08x\n",
+                         i+1,tick,ld32(scratch+8),ld32(scratch+20));
+            return false;
+        }
+        if(++loop.comparisons%300==0)
+            std::fprintf(stderr,"[room] disc checks verified %u tick %u\n",loop.comparisons,tick);
+    }
+    return true;
+}
+
+// 217678 opens mode 3 on the owning machine only. 218A48 invokes
+// the card UI outside 139E88. Give that call the same online roster so
+// 2190D4/219310 enqueue the disc's own exit through 1DE0DC.
+// Card I/O can yield to the EE dispatcher before 21C520. Keep the
+// roster until the actual return PC, across any number of host calls.
+static void enterDiscUI(){
+    using namespace nativeProbe;
+    std::memcpy(loop.rows,g_ram+usa.records,sizeof loop.rows);
+    std::memcpy(loop.saved,g_ram+0x402790,sizeof loop.saved);
+    std::memcpy(g_ram+usa.records,loop.table,sizeof loop.table);
+    st32(usa.count,seats);
+    st32(0x4027ac,loop.tick);
+    st8(usa.online,1);
+}
+static void leaveDiscUI(){
+    using namespace nativeProbe;
+    std::memcpy(loop.table,g_ram+usa.records,sizeof loop.table);
+    std::memcpy(g_ram+usa.records,loop.rows,sizeof loop.rows);
+    std::memcpy(g_ram+0x402790,loop.saved,sizeof loop.saved);
+}
+// 323284 invokes the second 19E798 pass (mask 1) after prediction.
+// It owns UI producers including 1C56A8. Keep 13E1F0 and 1DE0DC
+// on the same seat until the actual return, even across EE yields.
+void beginDiscCallbacks(){
+    if(!loopExperiment() || !loop.tick || loop.running || loop.callbacks || discBrowserActive)return;
+    enterDiscUI();
+    loop.callbacks=true;
+}
+void endDiscCallbacks(){
+    if(!loop.callbacks)return;
+    loop.callbacks=false;
+    leaveDiscUI();
+}
+void beginDiscBrowser(){
+    if(!loopExperiment() || !loop.tick || loop.running || discBrowserActive ||
+       ld32(0x88d3a0)!=3 || ld8(0x4f923c)!=localSeat)return;
+    if(!loop.callbacks)enterDiscUI();
+    discBrowserActive=true;
+}
+void endDiscBrowser(){
+    if(!discBrowserActive)return;
+    discBrowserActive=false;
+    if(!loop.callbacks)leaveDiscUI();
+}
+bool inDiscLoop(){return loop.running;}
+bool skipDiscPrediction(){return loop.running && !loop.pending;}
+void collectDiscFrame(){
+    loop.collecting=loopExperiment() && !loop.running && !ld8(nativeProbe::usa.online);
+    if(!loop.collecting)return;
+    // The inverse also happens after a slow display frame. Two EE steps
+    // may run before vblank. Fetch the next sample before 174A10 reads it.
+    if(loop.tick && !loop.latched)latch_pads_now();
+    loop.mask=0;
+    std::memcpy(loop.oldPads,g_ram+0x41bfd8,sizeof loop.oldPads);
+}
+void observeDiscPad(Cpu &cpu){
+    // The paired test leaves both sticks centred after dialogue.
+    if(loop.running && loop.tick==1860 && cpu.r[31].w[0]==0x132b64 &&
+       areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_VIEW")=="1"){
+        unsigned src=cpu.r[5].w[0];
+        // Check the original dead zone, including its float rounding.
+        constexpr unsigned dst=0x1ffdf00;
+        nativeProbe::Preserve<8> temp(dst);
+        bool neutral=true;
+        for(unsigned k:{2u,4u}){
+            Cpu stick{};stick.budget=256;
+            st32(dst,~0u);st32(dst+4,~0u);
+            set32(stick.r[4],ld8(src+k));set32(stick.r[5],ld8(src+k+1));
+            set32(stick.r[6],dst);set32(stick.r[7],dst+4);set32(stick.r[31],0x100000);
+            call(stick,0x174ce0,0);
+            neutral &= stick.pc==0x100000 && !ld32(dst) && !ld32(dst+4);
+        }
+        std::fprintf(stderr,"[room] predicted sticks neutral=%u %02x %02x %02x %02x view %04x\n",
+                     neutral,ld8(src+2),ld8(src+3),ld8(src+4),ld8(src+5),loop.view[localSeat]);
+    }
+    if(loop.running && cpu.r[31].w[0]==0x13ac8c){
+        static const bool checkControls=os::env("RTA_FRAME_TEST")=="1";
+        if(checkControls && areaKey==0xe48d64ec && loop.tick<=1200){
+            unsigned p=cpu.r[5].w[0];
+            for(unsigned k=0;k<10;++k)loop.controlHash=(loop.controlHash^ld8(p+k))*16777619u;
+            if(loop.tick==1200 && loop.consumed+1==seats)
+                std::fprintf(stderr,"[room] confirmed controls %08x\n",loop.controlHash);
+        }
+        ++loop.consumed;
+        const unsigned offset=cpu.r[4].w[0]-0x41bfd8;
+        if(offset<352 && offset%88==0)loop.seen|=1u<<(offset/88);
+        return;
+    }
+    if(!loop.collecting || cpu.r[31].w[0]!=0x174bc8)return;
+    unsigned offset=cpu.r[4].w[0]-0x41bfd8, src=cpu.r[5].w[0];
+    if(offset>=352 || offset%88 || src<0x100000 || src>0x2000000-8)return;
+    const unsigned index=offset/88;
+    auto input=loop.input[index];
+    if(index<seats && loop.latched && naming<0){
+        // SIO2 may still expose the previous report. Reuse 17421C's
+        // packet writer on the sample confirmed for this exact tick.
+        std::memcpy(input,loop.held[index],8);
+        if(!nativeProbe::packPad(input))nativeProbe::swapPadOrder(input);
+    }else std::memcpy(input,g_ram+src,8);
+    loop.mask|=1u<<(offset/88);
+}
+// Both save paths call 1DE0DC(player,0,0). The owner's validated
+// command survives the private browser checkpoint. Run the disc reader
+// against the restored character, including its real 13E540 timers.
+static bool applyDiscSaveExit(unsigned player,const unsigned char *record){
+    using namespace nativeProbe;
+    if(player>=seats || player>=4 || ld32(usa.selector)!=3 ||
+       ld32(usa.table+12)!=usa.handler || ld32(usa.cases+8)!=0x1d8d50)return false;
+    const unsigned char expected[]={3,4,2,static_cast<unsigned char>(player),0,0};
+    if(std::memcmp(expected,record,sizeof expected))return false;
+    const unsigned base=usa.record+player*0x4c30;
+    unsigned actor=ld32(base+0x43d8);
+    if(actor<0x100000 || actor>0x01fffff0 || (actor&3))return false;
+    constexpr unsigned stack=0x1fff000, ring=stack+64;
+    Preserve<1152> scratch(stack-1024);
+    Preserve<1> online(usa.online);
+    st8(usa.online,1);
+    std::memcpy(g_ram+ring,expected,sizeof expected);
+    Cpu c{};c.budget=10000;
+    set32(c.r[29],stack);set32(c.r[31],0x100000);
+    set32(c.r[17],0);set32(c.r[18],ring-0x24a0);
+    set32(c.r[19],sizeof expected);set32(c.r[20],stack+16);set32(c.r[21],usa.table);
+    const unsigned timer=0x5d0bc8+12*player;
+    return interpretRoomSlice(c,0x13acc0,0x13ad44,0x2d17eb26,usa.handler) &&
+           !c.r[19].w[0] && !(ld32(actor+12)&0x00800000u) && ld8(base+0x4bc8)==10 &&
+           ld32(timer+4)==240 && !ld32(timer+8);
+}
+
+bool startDiscFrame(Cpu &cpu){
+    using namespace nativeProbe;
+    if(!loop.collecting)return false;
+    loop.collecting=false;
+    if(!loopExperiment() || !session.played || ld8(usa.online))return false;
+    if(session.localMask!=(1u<<localSeat) || loop.mask!=15){
+        if(loop.tick){
+            std::fprintf(stderr,"[room] disc scheduler invalid roster %x pads %x\n",session.localMask,loop.mask);
+            fail();
+        }
+        return false;
+    }
+    if(loop.tick && !loop.latched){
+        std::fprintf(stderr,"[room] disc scheduler invalid missing sample tick %u\n",loop.tick);
+        fail();
+        return false;
+    }
+    unsigned pending=loop.checkReplies;
+    for(unsigned i=0;i<seats;++i){
+        auto tail=loop.tails[i];
+        if(!tail[1])continue;
+        if(!discBatch(i,tail,DiscStage::dispatch,&pending)){fail();return false;}
+    }
+    loop.checkReplies=pending;
+    if(!loop.tick){
+        Preserve<4*0x44e0> rows(usa.records);
+        Preserve<0xd0> network(0x402790);
+        Preserve<0x50> socketState(0x5d0bc0);
+        Preserve<0xb0> serviceState(0x5d1450);
+        Preserve<0x13c> cfg(0x402a30);
+        Preserve<1024> startupStack(0x1fff000-1024);
+        Cpu startup{}; startup.budget=100000;
+        set32(startup.r[29],0x1fff000);
+        // 1397A0 resets the online clock, histories and queues. Stop
+        // before opening the retired platform sockets at 139D9C.
+        if(!loop.seeded && !interpretRoomSlice(startup,0x1397a0,0x139d9c,0x3897aa86,0)){
+            std::fprintf(stderr,"[room] disc session reset failed\n");fail();return false;
+        }
+        std::memset(g_ram+usa.records,0,sizeof loop.table);
+        st8(0x402a37,seats);st8(0x402a39,localSeat);
+        for(unsigned i=0;i<seats;++i){
+            for(unsigned j=0;j<4;++j)st8(0x402b3b+i*4+j,session.roster[i][3-j]);
+            std::memcpy(g_ram+0x402b5c+i*4,session.roster[i]+4,4);
+        }
+        Cpu roster{};set32(roster.r[3],0x400000);
+        if(!interpretRoomSlice(roster,0x1375e0,0x1376a4,0x3c2bd268,0) ||
+           ld32(usa.count)!=seats || !session.initHistory()){fail();return false;}
+        // Run the complete session initializer, including 184E2C and
+        // the prediction epoch. Keep the network clocks scoped to the loop.
+        if(!loop.seeded){
+            constexpr unsigned top=0x1fff000;
+            Preserve<256> stack(top-256);
+            Preserve<0x50> globals(0x402790);
+            Preserve<1> mode(0x44f090);
+            Cpu init{};init.budget=1000;
+            set32(init.r[29],top);set32(init.r[31],0x100000);
+            call(init,0x13dce0,0);
+            loop.epoch=ld32(0x4027cc);
+            loop.predictionStart=ld32(0x4027d4);
+            if(init.pc!=0x100000 || ld32(0x4027a4)!=loop.epoch ||
+               loop.predictionStart!=loop.epoch-10u){fail();return false;}
+            loop.seeded=true;
+            std::fprintf(stderr,"[room] disc clock initialized epoch %u\n",loop.epoch);
+        }
+        std::memcpy(loop.table,g_ram+usa.records,sizeof loop.table);
+        for(unsigned i=0;i<seats;++i){
+            const auto row=loop.table+i*0x44e0;
+            if(std::memcmp(row,session.roster[i],8) || row[0x44d4]!=(i==localSeat) || row[0x44c0]!=1){
+                fail();return false;
+            }
+        }
+        std::fprintf(stderr,"[room] disc session roster initialized %u P%u\n",seats,localSeat+1);
+        trace={};
+        loop.simulationSeed=ld32(dropSeed);
+        loop.controlHash=2166136261u;
+        loop.tick=1;
+        std::fprintf(stderr,"[room] disc scheduler started P%u input %u\n",localSeat+1,sequence);
+    }
+    // 139E88 repacks only the local player. Remote records must pass
+    // through 13B5D0 after stripping the launcher's private menu markers.
+    {
+        Preserve<4*0x44e0> rows(usa.records);
+        Preserve<0x50> globals(0x402790);
+        Preserve<1> online(usa.online);
+        st32(usa.count,seats);st8(usa.online,1);
+        std::memset(g_ram+usa.records,0,sizeof loop.rows);
+        for(unsigned i=0;i<seats;++i)
+            std::memcpy(g_ram+usa.records+i*0x44e0,session.roster[i],8);
+        for(unsigned i=0;i<seats;++i){
+            if(i==localSeat || loop.table[i*0x44e0+0x44d5])continue;
+            auto state=loop.table+i*0x44e0+16;
+            Predictor history;
+            std::memcpy(history.bytes,state,sizeof history.bytes);
+            if(!session.sample(i,loop.tick,history,nullptr,loop.input[i],true,nullptr,&loop.view[i],state+80)){
+                fail();return false;
+            }
+            std::memcpy(state,history.bytes,sizeof history.bytes);
+            unsigned slot=usa.records+i*0x44e0+0xac+(loop.tick&255)*24;
+            // BD3F carries buttons and sticks. Keep the pressure bytes
+            // that 17421C collected separately in the relay envelope.
+            std::memcpy(loop.input[i],g_ram+slot+4,6);
+            loop.view[i]=ld16(slot+12);
+        }
+    }
+    std::memcpy(loop.rows,g_ram+usa.records,sizeof loop.rows);
+    std::memcpy(loop.saved,g_ram+0x402790,sizeof loop.saved);
+    std::memcpy(g_ram+usa.records,loop.table,sizeof loop.table);
+    std::memcpy(g_ram+0x41bfd8,loop.oldPads,sizeof loop.oldPads);
+    st32(usa.count,seats);
+    // Presentation continues after 131D88 (particles, audio and HUD).
+    // Resume from this machine's last confirmed simulation state.
+    st32(dropSeed,loop.simulationSeed);
+    st32(0x4027ac,loop.tick);
+    st32(0x4027cc,loop.epoch);
+    st32(0x4027d4,loop.predictionStart);
+    // 13B330 releases the previous actor before 13B540 clones its
+    // replacement. 131D88 advances only the pending local input window.
+    static const bool predict=os::env("RTA_DISC_PREDICT")!="0";
+    loop.pending=predict && session.sent-session.played==3 ? 3 : 0;
+    st32(0x4027bc,loop.actor);
+    if(loop.actor)st32(0x44fdcc,loop.cursor);
+    st32(0x4027a4,loop.tick+1+loop.pending);
+    for(unsigned k=1;k<=loop.pending;++k){
+        unsigned at=usa.records+localSeat*0x44e0+0xac+((loop.tick+k)&255)*24;
+        std::memset(g_ram+at,0,24);
+        st32(at,loop.tick+k);
+        std::memcpy(g_ram+at+4,loop.future[(session.played+k)&3],8);
+        st32(at+12,int(short(loop.futureView[(session.played+k)&3])));
+    }
+    st8(usa.online,1);
+    loop.active=0;
+    for(unsigned i=0;i<seats;++i){
+        unsigned row=usa.records+i*0x44e0;
+        if(!ld8(row+0x44d5))loop.active|=1u<<i;
+        unsigned slot=row+0xac+(loop.tick&255)*24;
+        std::memset(g_ram+slot,0,24);
+        st32(slot,loop.tick);
+        std::memcpy(g_ram+slot+4,loop.input[i],8);
+        st32(slot+12,int(short(loop.view[i])));
+        auto tail=loop.tails[i];
+        if(tail[1]){
+            for(unsigned offset=0;offset<tail[1];){
+                const auto record=tail+2+offset;
+                unsigned type=record[1]?record[2]:256;
+                if(record[0]==3 && type==6)loop.departing|=1u<<i;
+                if(record[0]==ld32(0x8e2e94)){
+                    if(type==0)loop.speaker=i;
+                    if(type==3)loop.speaker=4;
+                }
+                std::fprintf(stderr,"[room] disc dispatch tick %u P%u channel %u type %u\n",
+                             loop.tick,i+1,record[0],type);
+                offset+=record[1]+2;
+            }
+            // Keep incoming records separate from the original producer's
+            // outgoing cursor. The consumer reads this slot immediately.
+            unsigned first=i==localSeat?(ld32(row+0x44ac)+4096)&8191:0;
+            for(unsigned j=0;j<tail[1];++j)
+                st8(row+0x24ac+((first+j)&8191),tail[j+2]);
+            st32(slot+16,first);st32(slot+20,tail[1]);
+            tail[1]=0;
+        }
+    }
+    loop.latched=false;
+    loop.presenting=false;loop.running=true;loop.consumed=loop.seen=0;
+    set32(cpu.r[4],1);set32(cpu.r[31],0x32326c);
+    return true;
+}
+// 13444C follows the scheduler with an online presentation pass.
+// Resume at the same label if presentation yields. No speculative actor
+// exists when all controller records have already been confirmed.
+bool presentDiscFrame(Cpu &cpu){
+    if(!loop.running || loop.presenting || loop.reset)return false;
+    if(ld32(0x4027bc) && (++loop.predictions<=3 || loop.predictions%300==0))
+        std::fprintf(stderr,"[room] disc prediction P%u tick %u cursor %u horizon %u actor %x previous %x\n",
+                     localSeat+1,loop.tick,ld32(0x44fdcc),ld32(0x4027a4),ld32(0x4027bc),loop.actor);
+    // Keep camera effects out of the next confirmed simulation tick.
+    loop.simulationSeed=ld32(dropSeed);
+    loop.presenting=true;
+    set32(cpu.r[4],0);set32(cpu.r[31],0x32326c);
+    return true;
+}
+void finishDiscFrame(){
+    if(!loop.running)return;
+    using namespace nativeProbe;
+    if(!loop.presenting)loop.simulationSeed=ld32(dropSeed);
+    else st32(dropSeed,loop.simulationSeed);
+    if(!loop.reset && loop.tick==32 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1"){
+        for(unsigned bag=0;bag<3;++bag){
+            const unsigned item=discItem(localSeat,bag,0);
+            if(!item)continue;
+            unsigned char tail[54]={0,10,static_cast<unsigned char>(ld32(0x866d18)),8,1,0,
+                                    static_cast<unsigned char>(localSeat),0};
+            std::memcpy(tail+8,&item,4);
+            const unsigned token=discEquipment(localSeat,tail+2,true);
+            std::memcpy(tail+8,&token,4);
+            bool valid=token && validDiscCommand(localSeat,tail) &&
+                       !validDiscCommand((localSeat+1)%seats,tail) &&
+                       discEquipment(localSeat,tail+2,false)==item;
+            tail[11]^=1;
+            valid=valid && !validDiscCommand(localSeat,tail);
+            unsigned char sale[54]={0,15,static_cast<unsigned char>(ld32(0x86a6a0)),13,1,
+                                    static_cast<unsigned char>(localSeat)};
+            sale[14]=bag; sale[16]=1;
+            valid=valid && validDiscCommand(localSeat,sale);
+            sale[6]=9;
+            valid=valid && !validDiscCommand(localSeat,sale);
+            sale[6]=0; sale[12]=75;
+            valid=valid && !validDiscCommand(localSeat,sale);
+            sale[12]=0; sale[15]=4;
+            if(valid && !validDiscCommand(localSeat,sale))
+                std::fprintf(stderr,"[room] disc inventory reference verified P%u\n",localSeat+1);
+            break;
+        }
+        // Exercise the restored actor and timer layout without changing
+        // the subsequent gameplay or opening either machine's card.
+        const unsigned base=usa.record+localSeat*0x4c30, actor=ld32(base+0x43d8);
+        if(actor>=0x100000 && actor<=0x01fffff0 && !(actor&3)){
+            Preserve<4> flags(actor+12);
+            Preserve<1> delay(base+0x4bc8);
+            Preserve<12> timer(0x5d0bc8+12*localSeat);
+            unsigned char command[]={3,4,2,static_cast<unsigned char>(localSeat),0,0};
+            st32(actor+12,ld32(actor+12)|0x00800000u);
+            if(!applyDiscSaveExit((localSeat+1)%seats,command) && applyDiscSaveExit(localSeat,command))
+                std::fprintf(stderr,"[room] disc save handler verified P%u\n",localSeat+1);
+        }
+    }
+    // Let the disc enqueue its own inventory byte on each local row.
+    // Reapply the current value so this test cannot grant an item.
+    if(!loop.reset && loop.tick==30 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1"){
+        constexpr unsigned top=0x1fff000;
+        Preserve<1024> scratch(top-1024);
+        Cpu inventory{};
+        inventory.budget=10000;
+        set32(inventory.r[29],top);set32(inventory.r[31],0x100000);
+        for(unsigned repeat=0;repeat<2;++repeat){
+            set32(inventory.r[31],0x100000);
+            set32(inventory.r[4],localSeat);
+            set32(inventory.r[5],ld8(usa.record+localSeat*0x4c30+0x58));
+            call(inventory,0x1c55a8,0);
+            if(inventory.pc!=0x100000){loop.reset=true;break;}
+        }
+    }
+    if(!loop.reset && areaKey==0xe48d64ec && (loop.tick==94 || loop.tick==100) &&
+       os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_CHAT")=="1"){
+        constexpr unsigned top=0x1fff000, draft=0x8e8a40, line=0x8e8ac8;
+        if(loop.tick==94 && localSeat==1){
+            Preserve<4096> scratch(top-4096);
+            Cpu c{};c.budget=100000;
+            set32(c.r[29],top);set32(c.r[31],0x100000);
+            st8(draft,122);st8(draft+1,121);st8(draft+2,localSeat);
+            for(unsigned j=0;j<121;++j)st8(draft+3+j,'A'+j%26);
+            st8(draft+124,32);st8(draft+125,0);
+            call(c,0x31da74,0);
+            if(c.pc!=0x100000)loop.reset=true;
+        }
+        if(loop.tick==100 && ld8(line)==121 && ld8(line+2)==1){
+            bool intact=!ld8(line+124);
+            for(unsigned j=0;j<121;++j)intact&=ld8(line+3+j)=='A'+j%26;
+            if(intact)std::fprintf(stderr,"[room] disc chat delivered 121 P2\n");
+        }
+    }
+    if(!loop.reset && loop.tick==120 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1" &&
+       os::env("RTA_DISC_POTION")=="1"){
+        constexpr unsigned top=0x1fff000;
+        Preserve<4096> scratch(top-4096);
+        Cpu c{};c.budget=100000;
+        set32(c.r[29],top);set32(c.r[31],0x100000);set32(c.r[4],localSeat);
+        set32(c.r[5],localSeat&1);set32(c.r[8],~0u);
+        call(c,0x1c55e0,0);
+        if(c.pc!=0x100000)loop.reset=true;
+    }
+    if(!loop.reset && loop.tick==36 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1"){
+        // Relocate a temporary checkpoint between encode and dispatch.
+        constexpr unsigned a=0x1ffda00,b=a+512,stack=0x1fff000,ring=stack+64;
+        Preserve<1024> objects(a);
+        Preserve<1152> scratch(stack-1024);
+        std::memset(g_ram+a,0,1024);
+        st32(a+72,0x50dc78);st32(b+72,0x50dc78);
+        const auto saved=loop.checkpoints;
+        loop.checkpoints={{a,checkpointKey(a),loop.tick}};
+        unsigned char packet[54]={0,10,3,8,5,5,5,5};
+        std::memcpy(packet+8,&a,4);
+        bool valid=discBatch(localSeat,packet,DiscStage::send);
+        loop.checkpoints.push_back({b,checkpointKey(b),loop.tick});
+        valid=valid && !validDiscCommand(localSeat,packet);
+        loop.checkpoints.erase(loop.checkpoints.begin());
+        valid=valid && discBatch(localSeat,packet,DiscStage::validate) &&
+                       discBatch(localSeat,packet,DiscStage::dispatch);
+        loop.checkpoints=saved;
+        if(valid && !std::memcmp(packet+8,&b,4)){
+            std::memcpy(g_ram+ring,packet+2,10);
+            Cpu c{};c.budget=10000;
+            set32(c.r[29],stack);set32(c.r[31],0x100000);
+            set32(c.r[17],0);set32(c.r[18],ring-0x24a0);
+            set32(c.r[19],10);set32(c.r[20],stack+16);set32(c.r[21],usa.table);
+            if(interpretRoomSlice(c,0x13acc0,0x13ad44,0x2d17eb26,usa.handler) &&
+               !c.r[19].w[0] && ld32(b+0xcc)==1 && !ld32(a+0xcc))
+                std::fprintf(stderr,"[room] disc checkpoint activation verified P%u\n",localSeat+1);
+        }
+    }
+    if(!loop.reset && loop.tick==38 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1"){
+        const unsigned bag=usa.record+localSeat*0x4c30+0x130;
+        constexpr unsigned def=0x1ffdf00;
+        Preserve<128> defs(def);
+        Preserve<144> items(bag);
+        Preserve<4> count(bag+0x1200);
+        std::memset(g_ram+def,0,128);
+        std::memset(g_ram+bag,0,144);
+        st32(bag+0x1200,2);
+        st32(bag,def);st32(bag+72,def+64);
+        st32(def,ld32(0x4f42a8));st8(bag+72+0x22,1);st8(bag+72+0x21,255);
+        const unsigned target=bag+72,effect=ld32(0x4f42ac);
+        const auto channel=static_cast<unsigned char>(ld32(0x866d18));
+        unsigned char pair[54]={0,33,channel,16,8,static_cast<unsigned char>(localSeat)};
+        std::memcpy(pair+12,&effect,4);std::memcpy(pair+16,&target,4);
+        pair[20]=channel;pair[21]=13;pair[23]=localSeat;pair[34]=2;
+        unsigned char copy[54];
+        std::memcpy(copy,pair,sizeof pair);
+        bool ok=!discUpgrade(localSeat,pair+2,18,DiscStage::send) &&
+                discBatch(localSeat,pair,DiscStage::send) &&
+                discBatch(localSeat,pair,DiscStage::validate);
+        pair[12]=255;
+        ok=ok && !discUpgrade(localSeat,pair+2,33,DiscStage::validate);
+        pair[12]=0;
+        if(ok && discBatch(localSeat,pair,DiscStage::dispatch) && !std::memcmp(copy,pair,sizeof pair))
+            std::fprintf(stderr,"[room] disc upgrade references verified P%u\n",localSeat+1);
+    }
+    if(!loop.reset && loop.tick==40 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1"){
+        unsigned char skill[54]={0,10,static_cast<unsigned char>(ld32(0x866d18)),8,7,
+                                 static_cast<unsigned char>(localSeat),1,0,1};
+        bool valid=validDiscCommand(localSeat,skill) && !validDiscCommand((localSeat+1)%seats,skill);
+        skill[8]=102;
+        valid=valid && !validDiscCommand(localSeat,skill);
+        skill[8]=0;
+        valid=valid && !validDiscCommand(localSeat,skill);
+        const unsigned cls=ld32(usa.record+localSeat*0x4c30+0x50);
+        const unsigned id=cls<8?ld32(0x4ef538+cls*0xa88):0;
+        skill[6]=0;
+        std::memcpy(skill+8,&id,4);
+        if(valid && validDiscCommand(localSeat,skill)){
+            if(os::env("RTA_DISC_SKILLS")=="1")
+                for(unsigned i=0;i<seats;++i)st32(usa.record+i*0x4c30+0xe8,1);
+            constexpr unsigned top=0x1fff000;
+            Preserve<1024> scratch(top-1024);
+            Cpu c{};
+            c.budget=10000;
+            set32(c.r[29],top);set32(c.r[31],0x100000);
+            set32(c.r[4],localSeat);set32(c.r[5],0);set32(c.r[6],id);
+            call(c,0x1c57b8,0);
+            if(c.pc==0x100000)std::fprintf(stderr,"[room] disc skill producer verified P%u\n",localSeat+1);
+        }
+    }
+    if(loop.tick==50 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_SKILLS")=="1"){
+        for(unsigned i=0;i<seats;++i){
+            unsigned row=usa.record+i*0x4c30;
+            std::fprintf(stderr,"[room] disc skill P%u remaining %u rank %u\n",i+1,ld32(row+0xe8),ld8(row+0xef));
+        }
+    }
+    if(!loop.reset && loop.tick==54 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1" &&
+       os::env("RTA_DISC_SKILLS")=="1"){
+        constexpr unsigned top=0x1fff000;
+        Preserve<1024> scratch(top-1024);
+        Cpu c{};
+        c.budget=10000;
+        const unsigned cls=ld32(usa.record+localSeat*0x4c30+0x50);
+        set32(c.r[29],top);set32(c.r[31],0x100000);
+        set32(c.r[4],localSeat);set32(c.r[5],7);set32(c.r[6],0);
+        set32(c.r[7],cls<8?ld32(0x4ef538+cls*0xa88):0);
+        call(c,0x1de3ec,0);
+    }
+    // The retired lobby normally drives gameMiscSync. Run its original
+    // reply, cadence and election block while the room owns the roster.
+    static const bool checkTest=os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_SUMS")=="1";
+    const bool reply=(loop.checkReplies & (1u<<localSeat)) && ld32(0x4f7138);
+    const bool service=!loop.departing && !loop.checkReplies && !ld32(0x4f7134) && !ld32(0x4f7138);
+    bool checkFailed=false;
+    if(loop.tick==1900 && areaKey==0xe48d64ec && localSeat==1 && os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_EXIT")=="1")
+        st16(0x4f6948,30); // 18D110 after confirming Exit Multiplayer
+    if(!loop.reset && (reply || service)){
+        constexpr unsigned top=0x1fff000;
+        Preserve<8192> scratch(top-8192);
+        Cpu c{}; c.budget=1000000;
+        set32(c.r[29],top);set32(c.r[31],0x100000);
+        // The original session mode selects the 4F7134 flag consumed
+        // by 1EC5D8. Keep temporary lobby state scoped like the roster.
+        Preserve<4> connected(0x4f7134);
+        Preserve<1> config(0x402a38);
+        // Positive gate fixture only. Normal gameplay uses the character
+        // fields verbatim. Keep the fixture outside combat and card I/O.
+        Preserve<1> p0(0x4dd70c),p1(0x4e233c),p2(0x4e6f6c),p3(0x4ebb9c);
+        Preserve<4> mode(0x506160);
+        if(checkTest && areaKey==0xe48d64ec && loop.tick<=1050){
+            st32(0x506160,1);
+            for(unsigned i=0;i<seats;++i)st8(0x4dd70c+i*0x4c30,2);
+        }
+        set32(c.r[16],0x506160);set32(c.r[17],0x4f0000);
+        checkFailed=!interpretRoomSlice(c,0x1e2244,0x1e2260,0xa4dcc6d6,0) ||
+                    !interpretRoomCharacterChecks(c);
+        if(loop.tick==60 || (loop.tick%240==60 && ld32(0x88d3a0)==3))
+            std::fprintf(stderr,"[room] disc check gate %u mode %x flags %x/%x state %x/%x\n",
+                loop.tick,ld32(0x88d3a0),ld32(0x41b510),ld8(0x4f85c5),
+                ld8(0x4dd70c)&31,ld8(0x4e233c)&31);
+    }
+    if(checkTest && loop.tick<=1050 && !loop.checkReplies && ld8(0x86aaa8)==seats && loop.tick%240==90)
+        std::fprintf(stderr,"[room] disc sums %u received %u error %u\n",
+                     loop.tick,seats,ld32(0x4f7144));
+    if(!loop.reset && seats==2 && areaKey==0xe48d64ec && loop.tick>=1300 && loop.tick<=1700 &&
+       loop.tick%10==0 && os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_DROP")=="1"){
+        constexpr unsigned top=0x1fff000,stock=0x866e78+2*0x1208;
+        Preserve<4096> scratch(top-4096);
+        Cpu c{}; c.budget=100000;
+        set32(c.r[29],top);set32(c.r[31],0x100000);set32(c.r[4],1);
+        unsigned n=ld32(usa.record+0x4c30+0x130+2*0x1208+0x1200);
+        if(loop.tick==1300){
+            std::memset(g_ram+stock,0,72);
+            st16(stock+4,1);st32(stock,0x3fd050);st8(stock+33,255);
+            for(unsigned i=0;i<4;++i)st16(stock+36+8*i,65535);
+            st32(stock+0x1200,1);
+            set32(c.r[5],stock);
+            if(localSeat==1)call(c,0x1c5f78,0);
+        }
+        if(loop.tick==1320 && localSeat==1 && n && discItem(1,2,n-1) && ld32(discItem(1,2,n-1))==0x3fd050){
+            set32(c.r[5],n-1);set32(c.r[6],2);set32(c.r[7],8);set32(c.r[8],74);set32(c.r[9],1);
+            call(c,0x1c59d0,0);
+        }
+        if(loop.tick==1310 || loop.tick==1330 || loop.tick==1700)for(unsigned i=0;i<2;++i){
+            unsigned player=usa.record+i*0x4c30;
+            unsigned count=ld32(player+0x130+2*0x1208+0x1200);
+            unsigned item=count?discItem(i,2,count-1):0;
+            std::fprintf(stderr,"[room] disc drop %u P%u count %u last %x pickups %u\n",
+                loop.tick,i+1,count,item?ld32(item):0,trace.pickups);
+        }
+    }
+    // Stock one real Flawed Soul Gem for the isolated P2 shop route.
+    // Only the game changes the character's inventory and balance.
+    if(!loop.reset && areaKey==0xe48d64ec && (loop.tick==55 || loop.tick==65 || loop.tick==75 || loop.tick==85 || loop.tick==95) &&
+       os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_UPGRADE")=="1"){
+        const unsigned player=usa.record+0x4c30, bagBase=player+0x130+2*0x1208;
+        const unsigned count=ld32(bagBase+0x1200), target=discItem(1,0,0);
+        constexpr unsigned top=0x1fff000,stock=0x866e78+2*0x1208;
+        Preserve<1024> scratch(top-1024);
+        auto send=[](unsigned pc,unsigned a,unsigned b,unsigned d,unsigned e){
+            Cpu c{};c.budget=100000;
+            set32(c.r[29],0x1fff000);set32(c.r[31],0x100000);
+            set32(c.r[4],a);set32(c.r[5],b);set32(c.r[6],d);set32(c.r[7],e);
+            set32(c.r[8],74);set32(c.r[9],1);set32(c.r[10],pc==0x1d1330?1:2);
+            call(c,pc,0);
+        };
+        if(target)std::fprintf(stderr,"[room] disc shop P2 tick %u gold %u count %u effects %x %x %x %x digest %x\n",
+            loop.tick,ld32(player+0xe4),count,ld16(target+36),ld16(target+44),ld16(target+52),ld16(target+60),itemDigest(target));
+        if(loop.tick==55 || loop.tick==75){
+            if(loop.tick==55)st32(player+0xe4,1500);
+            std::memset(g_ram+stock,0,72);
+            st16(stock+4,1);
+            st32(stock,0x3fd050);st8(stock+33,255);
+            for(unsigned i=0;i<4;++i)st16(stock+36+8*i,65535);
+            st32(stock+0x1200,1);
+            if(localSeat==1)send(0x1c5f78,1,stock,0,0);
+        }
+        unsigned gem=count?discItem(1,2,count-1):0;
+        if(loop.tick==85 && localSeat==1 && gem && ld32(gem)==0x3fd050)
+            send(0x1d1330,1,count-1,2,8);
+        if(loop.tick==65 && localSeat==1 && target && gem && ld32(gem)==0x3fd050){
+            send(0x1c5738,1,0,ld32(0x4f42ac+12*30),target);
+            send(0x1c59d0,1,count-1,2,8);
+        }
+    }
+    if(!loop.reset && areaKey==0xe48d64ec && loop.tick>=1100 && loop.tick<=1700 &&
+       loop.tick%50==0 && os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_BROWSER")=="1"){
+        if(loop.tick==1100){
+            constexpr unsigned top=0x1fff000;
+            Preserve<4096> scratch(top-4096);
+            Cpu c{};c.budget=200000;
+            set32(c.r[29],top);set32(c.r[31],0x100000);set32(c.r[4],os::env("RTA_DISC_HOST_SAVE")=="1"?0:1);
+            call(c,0x2175b4,0);
+        }
+        std::fprintf(stderr,"[room] disc browser tick %u mode %d owner %u stage %u online %u\n",
+                     loop.tick,int(ld32(0x88d3a0)),ld8(0x4f923c),privateSave.stage,ld8(usa.online));
+    }
+    if(!loop.reset && areaKey==0xe48d64ec && loop.tick==1600 &&
+       os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_PANE")=="1"){
+        unsigned char pane[]={0,6,static_cast<unsigned char>(ld32(0x866d18)),4,4,0,1,0};
+        if(validDiscCommand(1,pane) && !validDiscCommand(0,pane)){
+            pane[5]=2;
+            if(!validDiscCommand(1,pane))
+                std::fprintf(stderr,"[room] disc pane bounds verified\n");
+        }
+        if(localSeat==1){
+            constexpr unsigned top=0x1fff000;
+            Preserve<4096> scratch(top-4096);
+            // Submit the original four-byte command for pane 0 on P2.
+            Cpu c{};c.budget=200000;
+            set32(c.r[29],top);set32(c.r[31],0x100000);set32(c.r[4],0);
+            set32(c.r[5],localSeat);set32(c.r[6],0);
+            call(c,0x1c5628,0);
+        }
+    }
+    if(!loop.reset && areaKey==0xe48d64ec && (loop.tick==1601 || loop.tick==1610) &&
+       os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_PANE")=="1")
+        std::fprintf(stderr,"[room] disc pane %u owner %d state %d\n",loop.tick,
+                     int(ld32(0x4f4074)),int(ld32(0x4f408c)));
+    if(!loop.reset && areaKey==0xe48d64ec && loop.tick>=1150 && loop.tick<=1700 &&
+       loop.tick%50==0 && os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_MENU")=="1")
+        std::fprintf(stderr,"[room] disc menu %u owners %d %d active %u pause %u\n",loop.tick,
+                     int(ld32(0x4f4074)),int(ld32(0x4f40e8)),ld32(0x4f3f48),ld32(0x41b4f4));
+    // Ask the disc to activate the real hub checkpoint from P2.
+    if(!loop.reset && loop.tick==80 && localSeat==1 && areaKey==0xe48d64ec &&
+       os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_CHECKPOINT")=="1"){
+        for(const auto &entry:loop.checkpoints){
+            if(!resolveCheckpoint(entry.object,true))continue;
+            constexpr unsigned top=0x1fff000;
+            Preserve<1024> scratch(top-1024);
+            Cpu c{};
+            c.budget=10000;
+            set32(c.r[29],top);set32(c.r[31],0x100000);
+            set32(c.r[4],entry.object);
+            call(c,0x1de1a0,0);
+            break;
+        }
+    }
+    if(loop.tick==84 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1" &&
+       os::env("RTA_DISC_CHECKPOINT")=="1"){
+        for(const auto &entry:loop.checkpoints)
+            if(resolveCheckpoint(entry.object,true))
+                std::fprintf(stderr,"[room] disc checkpoint state %08x %u\n",entry.key,ld32(entry.object+0xcc));
+    }
+    // Exercise the actual destination producer independently of the menu.
+    // Only in the paired, isolated test after both sides entered the hub.
+    if(!localSeat && loop.tick==180 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_TRAVEL")=="1"){
+        unsigned char level[]="blood1";
+        unsigned name=catalogLevel(level,sizeof level);
+        if(name){
+            constexpr unsigned top=0x1fff000;
+            Preserve<512> scratch(top-512);
+            Cpu travel{};travel.budget=100000;
+            set32(travel.r[4],name);set32(travel.r[29],top);set32(travel.r[31],0x100000);
+            call(travel,0x1d9250,0);
+            std::fprintf(stderr,"[room] disc travel producer returned %x\n",travel.pc);
+        }
+    }
+    unsigned after=ld32(0x4027ac);
+    unsigned ring=usa.records+localSeat*0x44e0+6316+12*(after&255);
+    const bool invalid=!loop.reset && (checkFailed || loop.seen!=loop.active || loop.consumed!=unsigned(std::popcount(loop.active)) ||
+                       after!=loop.tick+1 || ld32(ring)!=after);
+    if(invalid)
+        std::fprintf(stderr,"[room] disc scheduler invalid tick %u after %u ring %u mask %x pads %u\n",
+                     loop.tick,after,ld32(ring),loop.seen,loop.consumed);
+    if(++loop.completed<=4 || loop.completed%300==0 || after!=loop.tick+1)
+        std::fprintf(stderr,"[room] disc scheduler return %u tick %u -> %u pads %u commands %u seed %08x checksum %08x\n",
+                     loop.completed,loop.tick,after,loop.consumed,loop.commands,ld32(0x404464),ld32(ring+8));
+    if(loop.completed%300==0)trace.print(loop.completed);
+    loop.actor=ld32(0x4027bc);
+    loop.cursor=ld32(0x44fdcc);
+    loop.tick=after;
+    std::memcpy(loop.table,g_ram+usa.records,sizeof loop.table);
+    std::memcpy(g_ram+usa.records,loop.rows,sizeof loop.rows);
+    std::memcpy(g_ram+0x402790,loop.saved,sizeof loop.saved);
+    loop.running=false;
+    if(loop.reset)resetDiscLoop();
+    else if(invalid)fail(); // Restore the borrowed game globals before disconnecting.
+}
+
 bool dispatchHostEvents(Cpu &cpu){
+    observeDiscPad(cpu);
     if(finishHostEvent(cpu))return false;
     using namespace nativeProbe;
     if(!hostEvents || !sequence || drained==sequence || !managed ||
@@ -1793,13 +3738,15 @@ bool dispatchHostEvents(Cpu &cpu){
             if(!resolvePickup(packet)){
                 unsigned key;
                 std::memcpy(&key,packet+4,4);
-                std::fprintf(stderr,"[room] unmatched pickup input %u P%u key %08x tracked %zu\n",
-                             sequence,packet[3]+1,key,ground.size());
+                unsigned id=0;
+                if(packet[1]==22)std::memcpy(&id,packet+20,4);
+                std::fprintf(stderr,"[room] unmatched pickup input %u P%u key %08x id %u tracked %zu\n",
+                             sequence,packet[3]+1,key,id,ground.size());
                 nativeEvents.fetch_or(16);
                 continue;
             }
         }else{
-            if(!hostRecord(false,packet)){fail();return false;}
+            if(!readEvent(packet)){fail();return false;}
             if(hostCategory(packet)==itemEvent && (!awards.empty() || !resolvePickup(packet))){
                 if(awards.size()>=64){fail();return false;}
                 Award award{sequence,{}};
@@ -1809,11 +3756,23 @@ bool dispatchHostEvents(Cpu &cpu){
             }
         }
         if(!packet[1])break;
+        if(nativeProbe::intent && packet[0]==goldChannel && packet[2]==containerCmd){
+            if(packet[1]==sizeof(ContainerGold)+2 && !packet[3]){
+                ContainerGold g;
+                std::memcpy(&g,packet+4,sizeof g);
+                cacheContainer(g);
+            }
+            continue;
+        }
         if(packet[0]==goldChannel && (packet[2]==battle::enemyCmd || packet[2]==battle::healthCmd || packet[2]==battle::hurtCmd || packet[2]==battle::motionCmd)){
             if(!battle::receive(packet)){
                 nativeEvents.fetch_or(16);
                 std::fprintf(stderr,"[room] invalid combat event input %u\n",sequence);
             }
+            continue;
+        }
+        if(packet[0]==goldChannel && (packet[2]==spawnCommand || packet[2]==placedCommand) && !packet[3]){
+            if(!spawnFragment(packet))nativeEvents.fetch_or(16);
             continue;
         }
         if(!applyHostEvent(cpu,packet)){
@@ -1841,8 +3800,9 @@ bool dispatchHostEvents(Cpu &cpu){
 }
 
 bool nativeCommand(unsigned channel,unsigned address,unsigned length,unsigned caller){
+    if(loop.running && ++loop.commands<=8)std::fprintf(stderr,"[room] disc command %u channel %u length %u caller %x\n",sequence,channel,length,caller);
     using namespace nativeProbe;
-    if(!gameplay || !managed || state!=playing || loadingArea || ld8(usa.online) ||
+    if(discMode || !gameplay || !managed || state!=playing || loadingArea || ld8(usa.online) ||
        channel>=16 || !length || length>53 || address<0x100000 || address>0x02000000-64 ||
        privateSave.owner!=4 || importSignal.owner!=4)return false;
     const unsigned handler=ld32(usa.table+4*channel);
@@ -1964,6 +3924,13 @@ void finishNativeSave(){
     const unsigned player=privateSave.owner;
     if(!nativeProbe::live)return;
     nativeStatus=NativeStatus::skipped;
+    if(discMode){
+        if(applyDiscSaveExit(player,privateSave.command)){
+            nativeStatus=NativeStatus::applied;
+            std::fprintf(stderr,"[room] disc save exit applied P%u\n",player+1);
+        }else std::fprintf(stderr,"[room] disc save exit rejected P%u\n",player+1);
+        return;
+    }
     if(player>=seats || !privateSave.command[0] || ld8(usa.online))return;
     const unsigned record=usa.record+player*0x4c30;
     const unsigned actor=ld32(record+0x43d8);
@@ -1980,9 +3947,14 @@ void finishNativeSave(){
 }
 
 void close() {
+    survivor=4;
+    nativeProbe::discMode=false;
+    loop.seeded=loop.campaignStarted=false;
+    areaKey=0;
+    resetDiscLoop();
     resetLoot();
     battle::clear();
-    nativeProbe::worldLoot=nativeProbe::drops=nativeProbe::combat=nativeProbe::loot=nativeProbe::gold=nativeProbe::controllers=nativeProbe::datagrams=nativeProbe::hostEvents=nativeProbe::live=nativeProbe::gameplay=nativeProbe::extended=false;
+    nativeProbe::intent=nativeProbe::items=nativeProbe::worldLoot=nativeProbe::drops=nativeProbe::combat=nativeProbe::loot=nativeProbe::gold=nativeProbe::controllers=nativeProbe::datagrams=nativeProbe::hostEvents=nativeProbe::live=nativeProbe::gameplay=nativeProbe::extended=false;
     nativeEvents=0;
     nativeStatus=NativeStatus::off;
     privateSave.clear();
@@ -2155,8 +4127,66 @@ bool exchange(unsigned char *local, unsigned char *remote) {
         std::fprintf(stderr, "[room] exchanged %u inputs\n", sequence);
     return true;
 }
+// The normal campaign starts from the selected party, not a shared card
+// image. NetLaunch packs the host settings at 135408, then 137464 decodes
+// them and 1EC300 chooses hub or hub2 from the leader's progress.
+// The original mission/arena branches have their own launch records.
+static bool startDiscCampaign(){
+    using namespace nativeProbe;
+    if(!loopExperiment() || loop.campaignStarted || !loop.seeded)return true;
+    loop.campaignStarted=true;
+    if(ld32(0x4d8ae0)!=seats || ld32(0x4f711c) || ld32(0x4f7120) || ld32(0x4f7124) ||
+       (std::memcmp(g_ram+destinationAddress,"hub",4) && std::memcmp(g_ram+destinationAddress,"hub2",5)))
+        return true;
+    const unsigned difficulty=ld32(0x4f719c);
+    if(difficulty>3)return false;
+    constexpr unsigned top=0x1fff000, config=0x402a30, launch=0x402b90;
+    Preserve<4096> stack(top-4096);
+    Preserve<8> settings(config);
+    Preserve<4> header(launch+0xa0);
+    Preserve<1> online(usa.online);
+    st8(usa.online,1);
+    st8(config+2,difficulty);st8(config+3,0);st8(config+5,ld8(0x4f8408));st8(config+7,seats);
+    Cpu c{};c.budget=100000;
+    set32(c.r[29],top);set32(c.r[5],config);set32(c.r[16],launch);
+    if(!interpretRoomSlice(c,0x135408,0x135424,0x8fad4b72,0) ||
+       !interpretRoomSlice(c,0x137464,0x137574,0x4b779013,0) ||
+       ld32(0x4f719c)!=difficulty ||
+       (std::memcmp(g_ram+destinationAddress,"hub",4) && std::memcmp(g_ram+destinationAddress,"hub2",5)))
+        return false;
+    if(os::env("RTA_FRAME_TEST")=="1"){
+        // Exercise both routes with temporary leader progress. No save
+        // game is required and the actual load destination is unchanged.
+        Preserve<2> flags(0x4dd70a);
+        Preserve<1> mission(0x4dd6b0+13*difficulty);
+        for(unsigned route=0;route<2;++route){
+            st8(0x4dd70b,1u<<difficulty);st8(0x4dd70a,1u<<difficulty);
+            st8(0x4dd6b0+13*difficulty,route<<1);
+            Cpu probe{};probe.budget=10000;
+            set32(probe.r[29],top);set32(probe.r[31],0x100000);
+            call(probe,0x1ec300,0);
+            if(probe.pc!=0x100000 || probe.r[2].w[0]!=0x53d6b8+8*route)return false;
+        }
+        std::fprintf(stderr,"[room] disc campaign hub and hub2 verified\n");
+    }
+    std::fprintf(stderr,"[room] disc campaign launch %s difficulty %u players %u\n",
+                 reinterpret_cast<const char*>(g_ram+destinationAddress),difficulty,seats);
+    return true;
+}
 void beginArea() {
     if(!managed || state!=playing || loadingArea || !destinationAddress || !ld8(destinationAddress))return;
+    // Exit Multiplayer counts down in 1DBE14, then 1DBE80 returns
+    // only this console to the title. Never hold it at a party barrier.
+    if(nativeProbe::discMode && (loop.departing & (1u<<localSeat)) &&
+       !std::memcmp(g_ram+destinationAddress,"intro",6)){
+        std::fprintf(stderr,"[room] disc exit P%u returning to intro\n",localSeat+1);
+        close();
+        return;
+    }
+    if(!startDiscCampaign()){
+        std::fprintf(stderr,"[room] disc campaign launch failed\n");
+        areaFailed=true;fail();return;
+    }
     // Compare the locally resolved destination before committing travel.
     areaKey=2166136261u;
     for(unsigned i=0;i<64;++i){
@@ -2173,6 +4203,7 @@ void beginArea() {
 void finishArea() {
     if(!loadingArea)return;
     loadingArea=false;
+    resetDiscLoop();
     std::fprintf(stderr,"[room] input %u ready for area %08x\n",sequence,areaKey);
     areaSamples=0;
     if(!callLauncher(7,0,areaKey) || (nativeProbe::controllers && !nativeProbe::session.begin())){areaFailed=true;fail();return;}
@@ -2181,7 +4212,33 @@ void finishArea() {
 }
 // 1DE46C uses 1BDC98 on the active and saved player records. Only the
 // active party is shared. Never compute or send a digest of local saves.
+// The original online loop stores the random state plus a running
+// accumulator and integer player coordinates in the per-frame ring.
+// Run only its arithmetic, never the peer error or disconnect paths.
+static bool worldCheck(unsigned &digest){
+    constexpr unsigned scratch=0x1ffdf00;
+    unsigned count=ld32(0x4d8ae0);
+    if(count!=seats || count<2 || count>4)return false;
+    for(unsigned i=0;i<count;++i){
+        unsigned actor=ld32(nativeProbe::usa.record+0x4c30*i+17368);
+        if(actor && (actor<0x100000 || actor>0x2000000-28 || (actor&3)))return false;
+    }
+    nativeProbe::Preserve<12> temp(scratch);
+    nativeProbe::Preserve<4> counter(0x4027ac);
+    Cpu c{};
+    if(!interpretRoomSlice(c,0x13af44,0x13af74,0x6344ecb8,0))return false;
+    st32(scratch+8,c.r[7].w[0]);
+    set32(c.r[16],scratch);set32(c.r[21],0x4e0000);
+    if(!interpretRoomSlice(c,0x13afa8,0x13b020,0xb196e250,0))return false;
+    digest=ld32(scratch+8);
+    return true;
+}
+
 void checkCharacters(){
+    unsigned digest;
+    if(nativeProbe::intent && worldCheck(digest))
+        std::fprintf(stderr,"[room] native world check input %u seed %08x digest %08x\n",
+                     sequence,ld32(dropSeed),digest);
     unsigned char hashes[16]{};
     for(unsigned i=0;i<seats;++i){
         Cpu cpu{};
@@ -2199,6 +4256,61 @@ void checkCharacters(){
         std::fprintf(stderr,"[room] character check mismatch mask %u\n",hashes[0]>>1);
     }
 }
+static bool testWorldCheck(unsigned obj){
+    constexpr unsigned first=nativeProbe::usa.record+17368;
+    nativeProbe::Preserve<4> count(0x4d8ae0),a(first),b(first+0x4c30),
+        c(first+2*0x4c30),d(first+3*0x4c30);
+    nativeProbe::Preserve<12> xyz(obj+16);
+    st32(0x4d8ae0,seats);
+    st32(obj+16,0x40a00000);st32(obj+20,0xc0000000);st32(obj+24,0x40400000);
+    for(unsigned i=0;i<seats;++i)st32(first+0x4c30*i,obj);
+    unsigned before=ld32(0x4027ac),digest=0;
+    bool ok=worldCheck(digest) && ld32(0x4027ac)==before &&
+        digest==ld32(dropSeed)+ld32(0x4027c0)+6*seats;
+    std::fprintf(stderr,"[room] native world arithmetic %u mask %x digest %08x expected %08x\n",
+        unsigned(ok),nativeProbe::session.localMask,digest,ld32(dropSeed)+ld32(0x4027c0)+6*seats);
+    return ok;
+}
+
+static bool testNativeRoll(unsigned obj,const unsigned char *a,const unsigned char *b){
+    constexpr unsigned sp=0x1ff9000,parent=sp+752;
+    nativeProbe::Preserve<1200> stack(sp);
+    Cpu c{};
+    st32(sp+696,padEntry);st32(parent+64,frameTag);st32(parent+68,parent+eventFrame);
+    st32(parent+72,rollEvent);st8(parent+77,worldCommand);
+    set32(c.r[29],sp);
+    auto queue=[&](){
+        std::memcpy(preview.emplace_back().bytes,a,55);
+        std::memcpy(preview.emplace_back().bytes,b,55);
+    };
+    bool ok=true;
+    for(unsigned site:{0x101198u,0x10135cu,0x1014ccu,0x10180cu}){
+        set32(c.r[31],site);set32(c.r[4],584);
+        unsigned desc=rollDescriptor(c,site);
+        if(!desc)return false;
+        std::memcpy(g_ram+desc,g_ram+obj+328,72);
+        st16(desc+4,7);st8(desc+32,3);st16(desc+36,16);st32(desc+40,123);
+        queue();
+        unsigned char first[55]{},last[55]{};
+        st32(desc+40,124); // same pickup key, different modifier payload
+        ok=ok && itemAllocate(c) && preview.size()==2 && readEvent(first) && readEvent(last) &&
+            !std::memcmp(first,a,55) && !std::memcmp(last,b,55);
+        if(!ok)break;
+        queue();
+        st32(desc+40,123);
+        ok=!itemAllocate(c);
+        set32(c.r[31],site==0x101198?0x101238:site==0x10135c?0x1013fc:site==0x1014cc?0x101568:0x1018b0);
+        set32(c.r[4],obj);set32(c.r[5],sp+600);set32(c.r[10],1089);set32(c.r[11],desc);
+        itemConstruct(c);
+        ok=ok && preview.empty() && ground.size()==1 && ground.front().id==1 && serial==1 &&
+            !std::memcmp(g_ram+sp+600,b+36,12);
+        resetLoot();
+        if(!ok)break;
+    }
+    resetLoot();
+    return ok;
+}
+
 bool sync(unsigned char (&pads)[4][8]) {
     auto one=pads[0],two=pads[1];
     if (state != playing)
@@ -2216,6 +4328,18 @@ bool sync(unsigned char (&pads)[4][8]) {
         std::memcpy(one,neutral,8);
     }
     if(managed){
+        // Vblank may run repeatedly while one confirmed EE frame is
+        // yielding. Keep its input and command tail until the dispatcher
+        // consumes it. A display refresh must not advance the relay.
+        if(loopExperiment() && loop.tick && (loop.latched || loop.running)){
+            std::memcpy(pads,loop.held,sizeof loop.held);
+            return true;
+        }
+        if(nativeProbe::discMode && loopExperiment()){
+            auto sample=loop.future[(nativeProbe::session.sent+1)&3];
+            std::memcpy(sample,one,8);
+            if(!nativeProbe::packPad(sample)){fail();return false;}
+        }
         importSignal.send(one,localSeat);
         privateSave.send(one,localSeat);
         nativeProbe::encode(one);
@@ -2228,16 +4352,29 @@ bool sync(unsigned char (&pads)[4][8]) {
         if(nativeProbe::controllers && sequence){
             unsigned char frames[144]{};
             auto& stream=nativeProbe::session;
-            bool encoded=stream.process(frames,one,true);
-            if(encoded && !callLauncher(11,0,0,frames)){fail();return false;}
-            if(!encoded || !stream.process(frames,&pads[0][0],false)){
+            auto tails=nativeProbe::discMode?loop.tails:nullptr;
+            bool encoded=(!tails || (collectDiscCommand() && stream.captureCamera())) && stream.process(frames,one,true,tails);
+            // Byte 35 is outside the disc codec. 1 is reserved for a
+            // loading peer. Delay the prompt marker with its own input.
+            if(nativeProbe::intent && nativeProbe::itemPromptTick &&
+               sequence-nativeProbe::itemPromptTick<=3 && privateSave.owner==4 &&
+               importSignal.owner==4)frames[35]=2+(nativeProbe::promptId<=253?nativeProbe::promptId:0);
+            if(encoded && !(nativeProbe::discMode?discExchange(frames):callLauncher(11,0,0,frames))){fail();return false;}
+            if(nativeProbe::intent)for(unsigned i=0;i<seats;++i){
+                auto &flag=frames[36*i+35];
+                nativeProbe::pickupPressed[i]=flag>=2;
+                nativeProbe::requestedId[i]=flag>=3?flag-2:0;
+                if(flag>=2)flag=0;
+            }
+            if(!encoded || !stream.process(frames,&pads[0][0],false,tails)){
                 std::fprintf(stderr,"[room] native controller error sent %u played %u\n",stream.sent,stream.played);
                 fail();return false;
             }
+            if(tails)std::memcpy(loop.view,stream.rawView,sizeof loop.view);
             if(stream.played && stream.played%300==0)
                 std::fprintf(stderr,"[room] native frame %u ready for %u seats\n",stream.played,seats);
         }else if(!callLauncher(4,0,0,&pads[0][0])){fail();return false;}
-        battle::refresh();
+        if(!nativeProbe::discMode)battle::refresh();
         // Exercise delivery through the actual pad hook after negotiation,
         // without a guest producer. Send the current byte so this is idempotent.
         if(sequence==32 && nativeProbe::hostEvents && !localSeat &&
@@ -2284,7 +4421,7 @@ bool sync(unsigned char (&pads)[4][8]) {
         if(sequence==80 && nativeProbe::loot && (os::env("RTA_EVENT_FIXTURE")=="1" || os::env("RTA_FRAME_TEST")=="1")){
             // Use different local object addresses and seeds. Stop before the
             // disc destructor since this stand-in isn't allocated by the game.
-            const unsigned obj=localSeat?0x1ffbd00:0x1ffba00;
+            unsigned obj=localSeat?0x1ffbd00:0x1ffba00;
             nativeProbe::Preserve<600> objectCopy(obj);
             nativeProbe::Preserve<4> rng(dropSeed);
             std::memset(g_ram+obj,0,600);
@@ -2335,7 +4472,7 @@ bool sync(unsigned char (&pads)[4][8]) {
                 }
                 set32(fixture.r[31],0x26d650);set32(fixture.r[4],obj+16);set32(fixture.r[5],0x5469a8);
                 ok=namedDrop(fixture)==bool(localSeat) && ok;
-                if(localSeat){
+                if(localSeat && !nativeProbe::items){
                     unsigned char p[55]{};
                     if(take(p) && hostCategory(p)==rollEvent && p[2]==namedCommand){
                         prepareRoll(fixture,p,obj+400);
@@ -2344,7 +4481,7 @@ bool sync(unsigned char (&pads)[4][8]) {
                         ok=ok && !hostCategory(p);
                     }else ok=false;
                 }
-                for(unsigned site:{0x23bf88u,0x292f74u,0x28ea0cu}){
+                if(!nativeProbe::items)for(unsigned site:{0x23bf88u,0x292f74u,0x28ea0cu}){
                     set32(fixture.r[31],site);
                     set32(fixture.r[20],obj);set32(fixture.r[19],obj);set32(fixture.r[16],obj);
                     set32(fixture.r[4],obj+328);
@@ -2353,6 +4490,60 @@ bool sync(unsigned char (&pads)[4][8]) {
                     st32(dropSeed,localSeat?999:site);
                     ok=!directLoot(fixture) && ok && ld32(dropSeed)==site &&
                         fixture.r[4].w[0]==obj+328 && fixture.r[5].w[0]==12 && fixture.r[6].w[0]==2;
+                }
+                if(nativeProbe::items){
+                    // Different local addresses and rolls, including a scripted
+                    // inline item. Never put a test object on the live heap.
+                    st32(obj+72,0x50d6d8);
+                    st32(obj+80,0x3f7650);
+                    st16(obj+84,localSeat?2:40);
+                    set32(fixture.r[17],obj+80);
+                    embeddedLoot(fixture);
+                    ok=ok && ld16(obj+84)==40;
+                    st32(obj+72,0x511ba8);
+                    for(unsigned ra:placedReturns){
+                        set32(fixture.r[31],ra);
+                        set32(fixture.r[4],400);
+                        ok=itemAllocate(fixture)==bool(localSeat) && ok;
+                    }
+                    for(unsigned ra:dropReturns){
+                        set32(fixture.r[31],ra);
+                        set32(fixture.r[4],584);
+                        ok=itemAllocate(fixture)==bool(localSeat) && ok;
+                    }
+                    set32(fixture.r[31],0x100d34);
+                    set32(fixture.r[4],obj);
+                    set32(fixture.r[5],obj+16);
+                    set32(fixture.r[10],1089);
+                    set32(fixture.r[11],obj+328);
+                    if(!localSeat){
+                        st16(obj+332,7);st8(obj+360,3);st16(obj+364,16);
+                        st32(obj+368,123);
+                        itemConstruct(fixture);
+                    }else{
+                        unsigned char a[55]{},b[55]{};
+                        bool got=take(a) && take(b);
+                        if(nativeProbe::intent && got)ok=testNativeRoll(obj,a,b) && ok;
+                        ok=got && a[2]==spawnCommand && b[2]==spawnCommand &&
+                           !spawnFragment(b) && spawnFragment(a) && spawnFragment(b) &&
+                           !spawnFragment(a) && ok;
+                        auto invalid=incoming;
+                        std::memset(invalid.descriptor,255,4);
+                        ok=ok && !decodeItem(invalid.descriptor);
+                        constexpr unsigned sp=0x1ffb000;
+                        nativeProbe::Preserve<640> stack(sp);
+                        st32(sp+232,padEntry);st32(sp+304,frameTag);
+                        st32(sp+308,sp+240+eventFrame);st32(sp+312,spawnEvent);
+                        std::memcpy(g_ram+sp+496,&incoming,sizeof incoming);
+                        set32(fixture.r[29],sp);set32(fixture.r[20],obj);
+                        ok=itemReplay(fixture) && ok;
+                        std::memcpy(g_ram+obj+328,g_ram+sp+16,72);
+                        itemResult(fixture);
+                        st32(obj+16,0x43000000); // outside old proximity window
+                        ok=ok && ld16(obj+332)==7 && ld8(obj+360)==3 && ld16(obj+364)==16 &&
+                            ld32(obj+368)==123 && serial==1;
+                        set32(fixture.r[29],0);
+                    }
                 }
                 if(ok)std::fprintf(stderr,"[room] world rolls and named item verified\n");
             }else if(nativeProbe::drops){
@@ -2378,8 +4569,90 @@ bool sync(unsigned char (&pads)[4][8]) {
                     }
                 }
             }
+            if(nativeProbe::items){
+                set32(fixture.r[4],obj+640);set32(fixture.r[5],obj+16);set32(fixture.r[6],obj+328);
+                set32(fixture.r[31],0x1c47fc);set32(fixture.r[20],9);
+                if(!localSeat){
+                    placedConstruct(fixture);
+                    ok=ok && ground.size()==2 && ground.back().id==2;
+                    if(ground.size()==2)ground.pop_back();
+                }
+                else{
+                    unsigned char a[55]{},b[55]{};
+                    ok=take(a) && take(b) && a[2]==placedCommand && b[2]==placedCommand &&
+                       spawnFragment(a) && spawnFragment(b) && incoming.descriptor[4]==9 && serial==2 && ok;
+                }
+            }
+            nativeProbe::Preserve<400> landingCopy(obj+640);
+            if(nativeProbe::items){
+                set32(fixture.r[4],obj+640);set32(fixture.r[6],obj+328);
+                set32(fixture.r[31],0x156c54);
+                itemLanded(fixture);
+                std::memcpy(g_ram+obj+640,g_ram+obj,400);
+                st32(obj+640+72,0x511c38);
+                ok=ok && ground.size()==1 && ground[0].object==obj+640 && ground[0].id==1;
+                // Continue the existing award fixture at the new address.
+                obj+=640;
+            }
             set32(fixture.r[4],obj);set32(fixture.r[5],localSeat?0:1);
             trackItem(obj);
+            if(nativeProbe::intent && !ground.empty()){
+                // The reported pickup happened 548 inputs after creation.
+                // A sleeping object gets no refresh while other drops land.
+                ground.front().seen=sequence-548u;
+                remember({obj-640,sequence,3,itemKey(obj-640)});
+                forgetItem(obj-640);
+                ok=ok && ground.front().object==obj && ground.front().id==1;
+                constexpr unsigned actor=0x1ffa000;
+                nativeProbe::Preserve<4> owner(actor+968);
+                ok=testWorldCheck(obj) && ok;
+                set32(fixture.r[21],actor);
+                for(unsigned i=0;i<seats;++i){
+                    st32(actor+968,i);set32(fixture.r[2],2);
+                    localPrompt(fixture);
+                    ok=ok && fixture.r[2].w[0]==unsigned(i==localSeat);
+                }
+                st32(actor+968,seats);
+                set32(fixture.r[2],2);
+                localPrompt(fixture);
+                ok=ok && fixture.r[2].w[0]==2;
+                if(ok)std::fprintf(stderr,"[room] native loot and prompt ownership verified\n");
+                st32(actor+968,localSeat);
+                set32(fixture.r[17],actor);set32(fixture.r[18],obj);
+                set32(fixture.r[8],localSeat);
+                set32(fixture.r[23],1);
+                interactionPrompt(fixture);
+                ok=ok && nativeProbe::itemPromptTick==sequence && nativeProbe::promptId==1;
+                if(!localSeat){
+                    nativeProbe::Preserve<12> candidates(actor+64);
+                    nativeProbe::Preserve<4> flags(obj+12);
+                    st32(actor+64,obj+128);st32(actor+68,obj);st32(actor+72,0);
+                    st32(obj+12,0x100000);
+                    Cpu pick{};
+                    set32(pick.r[17],actor);set32(pick.r[16],actor+64);set32(pick.r[29],actor);
+                    nativeProbe::requestedId[0]=2;
+                    interactionTarget(pick);
+                    ok=ok && !pick.r[9].w[0];
+                    nativeProbe::requestedId[0]=1;
+                    interactionTarget(pick);
+                    ok=ok && !pick.r[9].w[0]; // local selection is the disc's
+                    nativeProbe::requestedId[0]=0;
+                    st32(actor+968,1);
+                    nativeProbe::requestedId[1]=1;
+                    interactionTarget(pick);
+                    ok=ok && pick.r[9].w[0]==1;
+                    nativeProbe::requestedId[1]=0;
+                    st32(actor+968,localSeat);
+                }
+                nativeProbe::pickupPressed[localSeat]=true;
+                ok=ok && !blockInteraction(fixture);
+                set32(fixture.r[18],obj+128); // non-item under the same button
+                st32(obj+128+72,0);
+                ok=ok && blockInteraction(fixture);
+                nativeProbe::pickupPressed[localSeat]=false;
+                interactionPrompt(fixture);
+                ok=ok && !nativeProbe::itemPromptTick && !blockInteraction(fixture);
+            }
             ok=ok && itemPickup(fixture)==bool(localSeat);
             if(!localSeat){
                 set32(fixture.r[17],obj+328);
@@ -2394,6 +4667,16 @@ bool sync(unsigned char (&pads)[4][8]) {
                 unsigned char packet[55]{};
                 ok=take(packet) && ok;
                 ok=ok && hostCategory(packet)==itemEvent && packet[3]==1 && resolvePickup(packet)==obj;
+                if(nativeProbe::items){
+                    ok=ok && packet[1]==22;
+                    packet[20]^=2;
+                    ok=ok && !resolvePickup(packet);
+                    packet[20]^=2;
+                    forgetItem(obj);
+                    ok=ok && !resolvePickup(packet);
+                    remember({obj,sequence,1,itemKey(obj)});
+                    st32(obj+16,0);
+                }
                 st16(obj+332,2);
                 ok=ok && !resolvePickup(packet);
                 packet[3]=seats;
@@ -2409,10 +4692,39 @@ bool sync(unsigned char (&pads)[4][8]) {
                 ok=ok && awards.size()==1 && !resolvePickup(awards.front().bytes);
                 trackItem(obj);
                 ok=ok && resolvePickup(awards.front().bytes)==obj;
-                resetLoot();
             }
+            resetLoot();
+            if(ok && nativeProbe::intent)std::fprintf(stderr,"[room] resting item and pickup intent verified\n");
+            if(ok && nativeProbe::items)std::fprintf(stderr,"[room] descriptor and pickup ID verified\n");
             if(ok && nativeProbe::drops)std::fprintf(stderr,"[room] host roll replay verified\n");
             if(ok)std::fprintf(stderr,"[room] item roll and pickup verified\n");
+        }
+        if(sequence==88 && nativeProbe::intent && os::env("RTA_FRAME_TEST")=="1"){
+            constexpr unsigned obj=0x1ff9000;
+            nativeProbe::Preserve<256> saved(obj);
+            Cpu test{};
+            set32(test.r[29],0x1fff000);
+            bool ok=true;
+            containers.clear();
+            for(unsigned table:{0x513168u,0x5118d8u}){
+                unsigned field=obj+(table==0x513168?220:76);
+                std::memset(g_ram+obj,0,256);
+                st32(obj+72,table);
+                st16(field,localSeat?167:124);
+                if(localSeat)for(unsigned n=0;n<200 && containers.size()<unsigned(table==0x513168?1:2);++n){
+                    nativeProbe::drained=0;
+                    dispatchHostEvents(test);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                containerPrompt(obj);
+                ok=ok && ld16(field)==124;
+                st32(obj+(table==0x513168?216:132),1);
+                st16(field,0);
+                if(localSeat)containerPrompt(obj);
+                ok=ok && !ld16(field);
+            }
+            containers.clear();
+            std::fprintf(stderr,"[room] container gold 124 verified %u\n",unsigned(ok));
         }
         if(sequence==96 && nativeProbe::combat && os::env("RTA_FRAME_TEST")=="1"){
             // Local relay test with two different heap layouts. Run the
@@ -2435,6 +4747,14 @@ bool sync(unsigned char (&pads)[4][8]) {
             set32(test.r[4],obj);set32(test.r[29],stack);set32(test.r[31],0x100000);
             call(test,0x110d30,0);
             bool ok=test.pc==0x100000 && battle::actors[42].object==obj;
+            if(nativeProbe::intent){
+                auto sample=battle::actors[42];
+                sample.targetTick=sequence;sample.remaining=6;sample.adjustment[0]=2;
+                unsigned before=ld32(obj+16);
+                battle::adjust(sample);battle::adjust(sample);
+                ok=ok && sample.remaining==5 && ld32(obj+16)==(localSeat?0x41400000u:0x40000000u);
+                st32(obj+16,before);
+            }
             auto hit=[&](unsigned damage){
                 set32(test.r[4],obj);set32(test.r[5],0);set32(test.r[6],1);
                 set32(test.r[31],0x100000);test.f[12]=damage;
@@ -2672,6 +4992,8 @@ bool sync(unsigned char (&pads)[4][8]) {
             nativeProbe::decode(pads[i],i);
             privateSave.receive(pads[i],i);
         }
+        loop.latched=loopExperiment() && nativeProbe::session.played;
+        if(loop.latched)std::memcpy(loop.held,pads,sizeof loop.held);
         // Trace at the common input index, independent of local boot time.
         static unsigned digest, lastPause;
         static bool paused, pending;

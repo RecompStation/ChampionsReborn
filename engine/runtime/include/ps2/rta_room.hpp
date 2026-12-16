@@ -66,6 +66,7 @@ void openRoom(unsigned players,unsigned code);
 unsigned size();
 unsigned joined();
 unsigned seat();
+unsigned retainedSlot(unsigned fallback);
 
 // Only the local pad's explicit Yes in the save-point browser can enable
 // persistent writes. A failed room remains protected until the title menu.
@@ -111,6 +112,32 @@ void enemyCredit(Cpu &cpu);
 void playerDamage(Cpu &cpu);
 void playerHealth(Cpu &cpu);
 bool directLoot(Cpu &cpu);
+bool placedReplay(Cpu &cpu);
+void placedConstruct(Cpu &cpu);
+void forgetItem(unsigned object);
+void discCheckpoint(unsigned object);
+void beginDiscCallbacks();
+void endDiscCallbacks();
+void beginDiscBrowser();
+void endDiscBrowser();
+inline bool discBrowserActive=false;
+void collectDiscFrame();
+bool startDiscFrame(Cpu &cpu);
+bool presentDiscFrame(Cpu &cpu);
+void finishDiscFrame();
+bool inDiscLoop();
+bool skipDiscPrediction();
+void localPrompt(Cpu &cpu);
+void interactionTarget(Cpu &cpu);
+void interactionPrompt(Cpu &cpu);
+bool blockInteraction(Cpu &cpu);
+void itemLanded(Cpu &cpu);
+void mapLoot(Cpu &cpu);
+void embeddedLoot(Cpu &cpu);
+bool itemAllocate(Cpu &cpu);
+bool itemReplay(Cpu &cpu);
+void itemConstruct(Cpu &cpu);
+void itemResult(Cpu &cpu);
 bool namedDrop(Cpu &cpu);
 bool lootRoll(Cpu &cpu);
 void pickupGranted(Cpu &cpu);
@@ -134,7 +161,11 @@ struct PrivateSave {
         *this={};
         waitingForSave=false;
     }
-    Step step(unsigned pad){
+    Step step(unsigned pad,bool nativeOwner=false){
+        // 217678 already excludes remote pads in the original online loop.
+        // Its peers keep simulating while the owner uses the card UI.
+        if(nativeOwner && stage==idleSave)
+            return phase()==playing && pad==saveAccess.local && pad<saveAccess.players ? browse : cancelled;
         if(owner==4 && pad<saveAccess.players && pad<4){
             owner=pad;
             stage=capture;

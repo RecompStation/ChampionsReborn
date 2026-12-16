@@ -217,7 +217,7 @@ sealed partial class OnlineRoom : IDisposable
                 if(number<=rollNumber)return;
                 if(number!=rollNumber+1 || rolls.Count>=128)throw new IOException("Item roll sequence mismatch");
                 rollNumber=number;
-                rolls.Add((BitConverter.ToInt32(payload[12..]),payload.Slice(16,worldLoot?32:20).ToArray()));
+                rolls.Add((BitConverter.ToInt32(payload[12..]),payload.Slice(16,items?52:worldLoot?32:20).ToArray()));
                 Monitor.PulseAll(gate);
                 return;
             }
@@ -288,14 +288,43 @@ sealed partial class OnlineRoom : IDisposable
                 ReceiveTravel(index, sender, payload);
                 return;
             }
+            // Reliable relay delivery is ordered per sender. A variable-sized
+            // BD3F tail must arrive before its controller frame.
+            if(index==CommandTail && discLoop && from==null){
+                int at=BitConverter.ToInt32(payload[8..]);
+                if(wantsControllers && BitConverter.ToInt32(payload[4..])==generation &&
+                   at>=inputBase && at>=tick-Delay && at<=tick+History && payload[13] is >=2 and <=CommandBytes)
+                {
+                    // Bound incomplete records even when a sender omits the frame.
+                    foreach(var key in tails.Keys.Where(k=>k.tick<tick-Delay).ToArray())
+                        tails.Remove(key);
+                    int offset=payload[12], length=payload[13];
+                    if(offset>=length || offset%PartBytes!=0)return;
+                    if(offset==0)tails.TryAdd((sender,at),new byte[length+2]);
+                    if(!tails.TryGetValue((sender,at),out var part) || part.Length!=length+2 || part[0]!=offset)return;
+                    int size=Math.Min(PartBytes,length-offset);
+                    payload.Slice(14,size).CopyTo(part.AsSpan(offset+2));
+                    part[0]=(byte)(offset+size);
+                    part[1]=(byte)length;
+                }
+                return;
+            }
             if(index==ControllerFrame){
                 if(from!=null || BitConverter.ToInt32(payload[4..])!=generation)return;
                 int at=BitConverter.ToInt32(payload[8..]);
                 if(at<inputBase || at<tick-Delay || at>tick+History)return;
                 // The host can send immediately following PartyCommit, before
                 // the guest thread wakes. Ignore legacy history for these slots.
-                if(!wantsControllers || !ValidFrame(payload.Slice(12,FrameSize),sender,at))return;
-                frames[sender][at%32] ??= payload.Slice(12,FrameSize).ToArray();
+                if(!wantsControllers || frames[sender][at%32]!=null)return;
+                var controller=new byte[FrameSize];
+                payload.Slice(12,Math.Min(FrameSize,48)).CopyTo(controller);
+                if(discLoop && payload[60]!=0){
+                    if(!tails.Remove((sender,at),out var tail) || tail[1]!=payload[60] || tail[0]!=tail[1])return;
+                    tail[0]=0;
+                    tail.CopyTo(controller,48);
+                }
+                if(!ValidFrame(controller,sender,at))return;
+                frames[sender][at%32]=controller;
                 Monitor.PulseAll(gate);
                 return;
             }
@@ -440,8 +469,14 @@ sealed partial class OnlineRoom : IDisposable
     const int HostEvent = -17;
     bool wantsHostEvents, hostEvents, wantsDatagrams, datagrams;
     const int DatagramStart=-19, DatagramEnd=-20, ControllerFrame=-21;
-    bool wantsControllers, controllers, wantsGold, gold, wantsLoot, loot, wantsCombat, combat, wantsDrops, drops, wantsWorldLoot, worldLoot;
-    const int FrameSize=36;
+    bool wantsControllers, controllers, wantsGold, gold, wantsLoot, loot, wantsCombat, combat, wantsDrops, drops, wantsWorldLoot, worldLoot, wantsItems, items, wantsIntent, pickupIntent;
+    bool wantsDisc, discLoop;
+    // 31DE70 permits 121 text bytes plus five bytes of metadata
+    // and a two-byte record header. Preserve that command atomically.
+    const int CommandBytes=128, PartBytes=Payload-14;
+    internal int FrameSize => discLoop ? 50+CommandBytes : 36;
+    const int CommandTail=-103;
+    readonly Dictionary<(int seat,int tick),byte[]> tails=new();
     byte[]? firstFragment;
     int sentEvent, receivedEvent;
     readonly Queue<(int Frame, byte[] Record)> pendingEvents = new();
@@ -501,7 +536,7 @@ sealed partial class OnlineRoom : IDisposable
             BitConverter.TryWriteBytes(packet.AsSpan(4),generation);
             BitConverter.TryWriteBytes(packet.AsSpan(8),++rollNumber);
             BitConverter.TryWriteBytes(packet.AsSpan(12),tick);
-            Array.Copy(local,0,packet,16,worldLoot?32:20);
+            Array.Copy(local,0,packet,16,items?52:worldLoot?32:20);
             for(int peer=1;peer<players;peer++) await Send(Encode(peer,packet));
             return local;
         }
@@ -612,14 +647,17 @@ sealed partial class OnlineRoom : IDisposable
         wantsHostEvents = wantsExtended && command[4] == 1;
         wantsDatagrams = wantsHostEvents && command[5]==1;
         wantsControllers = wantsDatagrams && command[6]==1 && relayOnly;
-        wantsGold = wantsControllers && command[7] is >=1 and <=6;
+        wantsGold = wantsControllers && command[7] is >=1 and <=12;
         wantsLoot = wantsGold && command[7]>=2;
         wantsCombat = wantsLoot && command[7]>=4;
         wantsDrops = wantsCombat && command[7]>=5;
-        wantsWorldLoot = wantsDrops && command[7]==6;
+        wantsWorldLoot = wantsDrops && command[7]>=6;
+        wantsItems = wantsWorldLoot && command[7]>=7;
+        wantsIntent = wantsItems && command[7] is 10 or 11 or 12;
+        wantsDisc = wantsIntent && command[7]==12;
         await Sample(command[8..16], reply);
         if (liveCommitted && tick == 1 && reply.AsSpan(0,8).SequenceEqual(Neutral))
-            reply[0] = worldLoot ? (byte)0xde : drops ? (byte)0xdd : combat ? (byte)0xdc : loot ? (byte)0xdb : gold ? (byte)0xda : controllers ? (byte)0xd9 : datagrams ? (byte)0xd8 : hostEvents ? (byte)0xd7 : extended ? (byte)0xd6 : gameplay ? (byte)0xd5 : (byte)0xd4;
+            reply[0] = discLoop ? (byte)0xe3 : pickupIntent ? (byte)0xe2 : items ? (byte)0xdf : worldLoot ? (byte)0xde : drops ? (byte)0xdd : combat ? (byte)0xdc : loot ? (byte)0xdb : gold ? (byte)0xda : controllers ? (byte)0xd9 : datagrams ? (byte)0xd8 : hostEvents ? (byte)0xd7 : extended ? (byte)0xd6 : gameplay ? (byte)0xd5 : (byte)0xd4;
     }
     internal async Task FirstSampleProbe(byte[] command, byte[] reply)
     {
@@ -679,6 +717,14 @@ sealed partial class OnlineRoom : IDisposable
             if(allDrops) packet[49]=1;
             bool allWorldLoot=allDrops && wantsWorldLoot;
             if(allWorldLoot) packet[50]=1;
+            bool allItems=allWorldLoot && wantsItems;
+            if(allItems) packet[51]=1;
+            bool allIntent=allItems && wantsIntent;
+            if(allIntent) packet[52]=7;
+            bool allDisc=allIntent && wantsDisc;
+            // Votes 4/5/6 require the original character codec on every
+            // seat. Older 1/2/3 peers retain the shared fallback.
+            if(allDisc) packet[53]=4;
             for (int i = 1; i < players; i++) await Emit(PartyOffer, i);
             for (int i = 1; i < players; i++)
             {
@@ -705,6 +751,12 @@ sealed partial class OnlineRoom : IDisposable
                 else allDrops=false;
                 if(packet[50]==1 && ack[46]==2) ack[46]=1;
                 else allWorldLoot=false;
+                if(packet[51]==1 && ack[47]==2) ack[47]=1;
+                else allItems=false;
+                if(packet[52]==7 && ack[48]==8) ack[48]=7;
+                else allIntent=false;
+                if(packet[53]==4 && ack[49]==5) ack[49]=4;
+                else allDisc=false;
                 if (!ack.AsSpan().SequenceEqual(packet.AsSpan(4)))
                     throw new IOException("Party acknowledgement mismatch");
             }
@@ -719,6 +771,9 @@ sealed partial class OnlineRoom : IDisposable
             if(packet[47]==3 && allCombat) packet[48]=6;
             if(packet[48]==6 && allDrops) packet[49]=3;
             if(packet[49]==3 && allWorldLoot) packet[50]=3;
+            if(packet[50]==3 && allItems) packet[51]=3;
+            if(packet[51]==3 && allIntent) packet[52]=9;
+            if(packet[52]==9 && allDisc) packet[53]=6;
         }
         else WaitParty(PartyOffer, 0, deadline).CopyTo(packet, 4);
 
@@ -756,6 +811,12 @@ sealed partial class OnlineRoom : IDisposable
             if(dropVote) packet[49]=2;
             bool worldLootVote=dropVote && wantsWorldLoot && packet[50]==1;
             if(worldLootVote) packet[50]=2;
+            bool itemVote=worldLootVote && wantsItems && packet[51]==1;
+            if(itemVote) packet[51]=2;
+            bool intentVote=itemVote && wantsIntent && packet[52]==7;
+            if(intentVote) packet[52]=8;
+            bool discVote=intentVote && wantsDisc && packet[53]==4;
+            if(discVote)packet[53]=5;
             if (vote) packet[40] = 2;
             await Emit(PartyAck, 0);
             var commit = WaitParty(PartyCommit, 0, deadline);
@@ -764,6 +825,9 @@ sealed partial class OnlineRoom : IDisposable
             if(goldVote) packet[46]=commit[42]==3?(byte)3:(byte)1;
             if(lootVote) packet[47]=commit[43]==3?(byte)3:(byte)1;
             if(worldLootVote) packet[50]=commit[46]==3?(byte)3:(byte)1;
+            if(discVote)packet[53]=commit[49]==6?(byte)6:(byte)4;
+            if(intentVote) packet[52]=commit[48]==9?(byte)9:(byte)7;
+            if(itemVote) packet[51]=commit[47]==3?(byte)3:(byte)1;
             if(dropVote) packet[49]=commit[45]==3?(byte)3:(byte)1;
             if(combatVote) packet[48]=commit[44]==6?(byte)6:(byte)4;
             if(hostVote) packet[43]=commit[39]==3?(byte)3:(byte)1;
@@ -788,6 +852,9 @@ sealed partial class OnlineRoom : IDisposable
                 combat = loot && wantsCombat && packet[48]==6;
                 drops = combat && wantsDrops && packet[49]==3;
                 worldLoot = drops && wantsWorldLoot && packet[50]==3;
+                items = worldLoot && wantsItems && packet[51]==3;
+                pickupIntent = items && wantsIntent && packet[52]==9;
+                discLoop = pickupIntent && wantsDisc && packet[53]==6;
             }
             if (generation == 0 && packet[35] == 4) nativeOffer = packet[34..40];
             pendingParty.Clear();
@@ -910,6 +977,7 @@ sealed partial class OnlineRoom : IDisposable
             recoveryIssued = false;
             Array.Clear(history);
             foreach (var ring in frames) Array.Clear(ring);
+            tails.Clear();
         }
     }
 
@@ -930,7 +998,7 @@ sealed partial class OnlineRoom : IDisposable
 
     int NativeBase => inputBase+(generation==0?1:0); // first sample negotiates
     bool ValidFrame(ReadOnlySpan<byte> frame,int sender,int at) =>
-        at>=NativeBase && frame.Length==FrameSize && frame[35]==0 &&
+        at>=NativeBase && frame.Length==FrameSize && (frame[35]==0 || (pickupIntent && frame[35]>=2)) &&
         BitConverter.ToInt32(frame)==0xbd3f && BitConverter.ToInt32(frame[4..])==at-NativeBase+1 &&
         frame[8]==(((1<<players)-1)<<4 | sender) && frame[9]==1 && frame[10]==1 &&
         frame[11]==255 && BitConverter.ToInt32(frame[24..])==-1;
@@ -949,7 +1017,23 @@ sealed partial class OnlineRoom : IDisposable
             BitConverter.TryWriteBytes(history,ControllerFrame);
             BitConverter.TryWriteBytes(history.AsSpan(4),generation);
             BitConverter.TryWriteBytes(history.AsSpan(8),tick);
-            input.CopyTo(history,12);
+            input.AsSpan(0,Math.Min(FrameSize,48)).CopyTo(history.AsSpan(12));
+            if(discLoop && input[49]!=0){
+                history[60]=input[49];
+                var tail=new byte[Payload];
+                history.AsSpan(0,12).CopyTo(tail);
+                BitConverter.TryWriteBytes(tail,CommandTail);
+                int length=input[49];
+                if(input[48]!=0 || length is <2 or >CommandBytes)throw new IOException("Invalid command length");
+                tail[13]=(byte)length;
+                for(int offset=0;offset<length;offset+=PartBytes){
+                    tail[12]=(byte)offset;
+                    tail.AsSpan(14).Clear();
+                    input.AsSpan(50+offset,Math.Min(PartBytes,length-offset)).CopyTo(tail.AsSpan(14));
+                    for(int peer=0;peer<players;peer++)
+                        if(peer!=seat)await Send(Encode(peer,tail));
+                }
+            }
         }else{
             if(input.Length!=8)throw new IOException("Controller mode mismatch");
             Array.Copy(history, 4, history, 12, Payload - 12);
@@ -1068,6 +1152,9 @@ sealed class GameLink : IDisposable
     internal volatile int TestSlot = -1;
     internal Guid TestSession;
     internal int TestDistinctFrames;
+    internal byte[]? TestImportedCharacter;
+    internal int TestImportOwner = -1;
+    internal Action<int,byte[]>? TestButtons;
 #endif
     async Task Serve()
     {
@@ -1102,12 +1189,20 @@ sealed class GameLink : IDisposable
 #endif
                             break;
                         case 11:
-                            var nativeInput=new byte[36];
-                            var nativeResult=new byte[144];
+                            if(command[1]!=(room!.FrameSize==36?0:room!.FrameSize))
+                                throw new IOException("Controller frame format mismatch");
+                            var nativeInput=new byte[room!.FrameSize];
+                            var nativeResult=new byte[4*room!.FrameSize];
                             await pipe.ReadExactlyAsync(nativeInput);
+#if ROOM_TESTS
+                            // Headless games can exceed 150 inputs/s. Three relay
+                            // recipients plus burst fixtures hit the 600 msg/s cap.
+                            TestButtons?.Invoke(TestSlot,nativeInput);
+                            if(TestSlot==0)await Task.Delay(TestButtons==null?10:5);
+#endif
                             await room!.Sample(nativeInput,nativeResult);
 #if ROOM_TESTS
-                            if(!nativeResult.AsSpan(12,2).SequenceEqual(nativeResult.AsSpan(48,2))) TestDistinctFrames++;
+                            if(!nativeResult.AsSpan(12,2).SequenceEqual(nativeResult.AsSpan(room!.FrameSize+12,2))) TestDistinctFrames++;
 #endif
                             await pipe.WriteAsync(reply);
                             await pipe.WriteAsync(nativeResult);
@@ -1129,6 +1224,10 @@ sealed class GameLink : IDisposable
                             var character = new byte[OnlineRoom.CharacterBytes];
                             await pipe.ReadExactlyAsync(character);
                             var selected = await room!.Import(command[1], character);
+#if ROOM_TESTS
+                            TestImportedCharacter=selected;
+                            TestImportOwner=command[1];
+#endif
                             await pipe.WriteAsync(reply);
                             await pipe.WriteAsync(selected);
                             continue;

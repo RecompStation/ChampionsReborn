@@ -289,6 +289,7 @@ void latch_pads() {
         if(partyV1){
             const auto local=pads[0];
             for(auto& pad:pads) pad=PadSample{};
+            ownedSlot=room::retainedSlot(ownedSlot);
             pads[ownedSlot]=local;
             if(!ownershipReported){
                 std::fprintf(stderr,"[room] disconnected local pad retained on slot %u\n",ownedSlot);

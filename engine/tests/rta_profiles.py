@@ -61,9 +61,20 @@ class Profiles(unittest.TestCase):
 
     def test_profile_layouts(self):
         us, eu = self.profiles["rta"], self.profiles["rta-eu-101"]
-        for table in ("hooks", "addresses"):
-            self.assertEqual(us[table].keys(), eu[table].keys())
-            self.assertNotEqual(us[table], eu[table])
+        # Only the verified USA layout provides the optional online hooks.
+        # A missing shared hook or a new unreviewed exception must still fail.
+        online = set("""
+            nativeCommand hostEvents discCollect discStart discCheckpoint discBrowser discBrowserEnd discEnd discCallbacksEnd discPredict discClone discComm
+            directLoot placedReplay placedConstruct groundDestroy placedDestroy localPrompt
+            interactionTarget interactionPrompt interactionUse namedDrop itemPickup itemResult
+            itemReplay itemAllocate itemConstruct itemLanded embeddedLoot mapLoot lootRoll
+            placedItem placedPickup groundItem pickupGranted goldPickup combatExperience enemyUpdate
+            enemyTarget enemyDamage enemyCredit playerDamage playerHealth
+        """.split())
+        self.assertEqual(us["hooks"].keys() - eu["hooks"].keys(), online)
+        self.assertFalse(eu["hooks"].keys() - us["hooks"].keys())
+        self.assertEqual(us["addresses"].keys(), eu["addresses"].keys())
+        self.assertNotEqual(us["addresses"], eu["addresses"])
         for p, save, inverse in [(us, "BASLUS-20973", "3F7FFFFF"),
                                  (eu, "BESLES-53039", "3F4CCCCC")]:
             self.assertEqual(p["saveId"], save)

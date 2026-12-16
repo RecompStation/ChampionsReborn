@@ -99,6 +99,8 @@ int main(){
         for(unsigned i=0;i<4;i++){
             s.enter(i,4);
             auto& menu=sessions[i];
+            assert(menu.step(owner,true)==(i==owner?room::PrivateSave::browse:room::PrivateSave::cancelled));
+            assert(menu.stage==room::PrivateSave::idleSave && !menu.needsService() && !menu.defer(result));
             assert(menu.step(owner)==room::PrivateSave::wait);
             assert(menu.stage==room::PrivateSave::capture && !menu.defer(result));
             menu.stage=room::PrivateSave::active;

@@ -1,10 +1,9 @@
 Champions - Return to Arms | Windows x64 | Experimental build
 =============================================================
 
-USA v2.00 Internet Game now uses Original Loop over the room relay by
-default. Start a fresh game with matching builds on every device. To use
-the Definitive fallback, set RTA_ORIGINAL_LOOP=0 on every device before
-starting the launcher. European builds keep their existing room settings.
+Use Champions.exe for setup, Play, local co-op and Internet Game.
+USA v2.00 automatically uses the original online gameplay loop over the
+room relay. Use the same build and disc edition on every device.
 
 Testing multiplayer on one PC
 After building once, open Champions.exe up to four times and click Play
@@ -111,15 +110,12 @@ the file with your operator's copy and restart the launcher.
 5. Use the first controller or keyboard on each PC. Return to the title
    or close the game to end the room. Leaving ends the session for all.
 
-Direct UDP is attempted per pair. The service relays inputs when needed.
-Use trusted peers. Players can see one another's network addresses.
-Use fresh characters for testing. Avoid loading saves, imports or snapshots
-during a session. On one PC, use matching builds and the same disc edition.
-The host publishes temporary local state checkpoints at startup, after area
-changes and when periodic RAM checks differ. Allow space for one temporary
-state per guest. No state files are sent over the network. Separate PCs
-still use input sync and area barriers. If a player leaves or the room
-disconnects, return to the title screen and reconnect.
+Use trusted peers. At character selection, choose Import to use a local
+character or start a new one. Import shares the selected character with
+the room. Each player saves their character separately at a checkpoint.
+Extra windows on one PC still use temporary saves. After updating, start
+a fresh online session and avoid loading snapshots during play.
+European rooms may use direct UDP, which can expose peer network addresses.
 
 Direct LAN remains available for two PCs without a room service. Choose
 Host LAN Game or Join LAN Game. Guests paste a private IP with Ctrl+V.

@@ -35,8 +35,8 @@ the others before starting. Focus a window to control it. Additional
 instances use Instances/2 through Instances/4 inside the data directory
 for their own settings, logs and snapshots. Each window reads the same
 edition's progress on startup. Only the first window saves permanently.
-Use the first window as host. Matching local instances share temporary
-host checkpoints. Remote PCs still use input sync and area barriers.
+Use the first window as host. USA v2.00 uses the same relay flow for
+local and remote Internet Game sessions.
 Close games before rebuilding.
 
 Choose the ISO on first launch. You can also supply it explicitly:
@@ -60,11 +60,12 @@ For Internet Game start ./Champions.sh without --offline. The release includes
 a self-contained .NET bridge. Source checkouts can build it with the .NET 10 SDK. Running ps2run directly skips it.
 If rooms.url.txt is missing, place the operator's copy next to Champions.sh.
 The Linux packager includes the file when present in the project root. Match game builds and use separate test saves.
-USA v2.00 Internet Game now uses Original Loop over the room relay by
-default. Start a fresh game with matching builds on every device. To use
-the Definitive fallback, set RTA_ORIGINAL_LOOP=0 on every device before
-starting the launcher. European builds keep their existing room settings.
-On Linux, run `RTA_ORIGINAL_LOOP=0 ./Champions.sh` for the fallback.
+Use the same ./Champions.sh launcher for setup and every play mode.
+In New Game > Internet Game, create a room or join using the host's code.
+USA v2.00 uses the original online gameplay loop over the relay by default.
+Start a fresh session with matching builds and disc editions. At character
+selection, create a character or import a saved one. Import shares that
+character with the room. Each player saves separately at a checkpoint.
 
 ## Updates
 

@@ -29,6 +29,22 @@ class Updates(unittest.TestCase):
         with self.assertRaises(ValueError):
             updates.select_release(dict(info,assets=[]),"v0.0.0")
 
+    def test_player_entry_points(self):
+        # Build scripts and the Linux bridge are internal dependencies.
+        with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as win, tarfile.open(ROOT/updates.ASSET) as linux:
+            prefix = "Champions-Reborn/"
+            endings = (".exe", ".cmd", ".bat", ".sh")
+            self.assertEqual([n for n in win.namelist() if "/" not in n and n.lower().endswith(endings)],
+                             ["Champions.exe"])
+            self.assertEqual([n for n in linux.getnames() if n.startswith(prefix) and
+                              n.count("/") == 1 and n.lower().endswith(endings)], [prefix+"Champions.sh"])
+            self.assertEqual(win.read("Champions.exe")[:2], b"MZ")
+            self.assertTrue(linux.getmember(prefix+"Champions.sh").mode & 0o100)
+            for name in ("Linux/launcher.py", "Linux/desktop.py", "Linux/tools.sh"):
+                self.assertGreater(linux.getmember(prefix+name).size, 0)
+            source = "Launcher/OnlineRoom.cs"
+            self.assertEqual(win.read(source).replace(b"\r\n", b"\n"), linux.extractfile(prefix+source).read())
+
     def test_linux_portable(self):
         with tarfile.open(ROOT/updates.ASSET,"r:gz") as archive:
             prefix = "Champions-Reborn/Linux/"

@@ -1,14 +1,21 @@
-# Champions Return to Arms for Windows
+# Champions Reborn for Windows and Linux
 
-Unofficial, experimental Windows x64 project based on [PS2 Native Recomp](https://github.com/exoteric33/ps2-native-recomp) at commit b33a00b495a58476b037090f9ff30070fd18a61c. The modified engine includes PS2 hardware services and dynamic translation.
+Unofficial, experimental x64 port based on [PS2 Native Recomp](https://github.com/exoteric33/ps2-native-recomp) at commit b33a00b495a58476b037090f9ff30070fd18a61c.
 
 ## Play
 
-Download **Champions-Setup.zip** from Releases when available. Extract it to a short writable path, install the .NET 10 Desktop Runtime for Windows x64 and run Champions.exe. Choose your own unmodified disc image and click **Build game**. The first build downloads tools and libraries. Keep the ISO available. See [the player guide](README.txt) for the accepted checksum, controls, saves and limitations.
+Download the [setup package](https://github.com/RecompStation/ChampionsReborn/releases/latest) for your platform. Extract it into a writable folder. Use the same launcher for setup, solo play, local co-op and Internet Game.
+
+| Platform | Package | Start here |
+| --- | --- | --- |
+| Windows x64 | Champions-Setup.zip | Run `Champions.exe` with the .NET 10 Desktop Runtime installed. |
+| Linux x86-64 | Champions-Setup-Linux.tar.gz | Run `./Champions.sh` in the extracted Champions-Reborn folder. |
+
+Choose your own unmodified ISO, build the game and select Play. Keep the ISO available. The first build downloads tools and libraries. See the [Windows player guide](README.txt) and [Linux instructions](Linux/README.md) for controls, saves and prerequisites.
 
 ## Disc profiles in this checkout
 
-The launchers identify the disc by size and SHA-256. The build also checks SYSTEM.CNF and the boot executable before translation. Published v0.1.1 packages still require USA v2.00.
+The launchers identify the disc by size and SHA-256. The build also checks SYSTEM.CNF and the boot executable before translation.
 
 | Disc | Boot file | Support |
 | --- | --- | --- |
@@ -32,25 +39,13 @@ See [Linux instructions](Linux/README.md) for prerequisites and online play.
 
 ## Internet Game (experimental)
 
-[Self-host the room service](Rooms/README.md) for private two-to-four-player
-games. Give everyone the same
-rooms.url.txt beside Champions.exe. The separate Direct LAN option supports
-two players. Use test saves. For online character creation, rebuild with the same updated
-launcher and disc edition on every machine. Select Import and use the original
-character browser to choose a character or go Back. Other players
-see a waiting message. Confirming sends the chosen character record to
-the room. Only import with trusted players. Older launchers cannot exchange characters.
+Use the same build and disc edition on every device. Keep the included `rooms.url.txt` beside the launcher. In **New Game → Internet Game**, the host creates a room and shares the code privately. Guests join with that code. At character selection, create a character or use **Import** to select a saved one. Only import with trusted players. Each player saves their own character.
 
-Use the same build and disc edition on every machine. Internet rooms now
-confirm party slots at startup and after loading each area. Older launchers
-cannot complete this handshake. For legacy compatibility, set
-`RTA_PARTY_V1=0` on every peer before opening the launcher.
-USA v2.00 Internet Game now uses Original Loop over the room relay by
-default. Start a fresh game with matching builds on every device. To use
-the Definitive fallback, set RTA_ORIGINAL_LOOP=0 on every device before
-starting the launcher. European builds keep their existing room settings.
-The launcher negotiates controller and command support with all peers.
-Look for `disc loop negotiated` in `room.log` to verify Original Loop.
+USA v2.00 uses the original online gameplay loop over the relay by default. European builds keep their existing room settings. Start a fresh session after updating. The separate Direct LAN option supports two players.
+
+## Developer checks
+
+The launcher negotiates capabilities with all peers. Look for `disc loop negotiated` in `room.log` on USA v2.00. To diagnose a regression using the previous protocol, set `RTA_ORIGINAL_LOOP=0` on all devices before opening the same launcher. Clear the variable to restore defaults. Keep legacy party settings consistent across peers. Operators can [self-host the room service](Rooms/README.md).
 
 From the repository root, build and test the service with the .NET 10 SDK.
 
@@ -61,9 +56,7 @@ dotnet run --project RoomTests -c Release
 
 The network tests start a loopback server, exercise two through four seats,
 verify per-frame input order, simulate UDP loss and check relay-only rooms.
-For an optional game test, run `dotnet run --project RoomTests -c Release -- --game`
-after building the Windows game with a local games/rta/disc.iso. This starts
-four game processes and uses isolated test saves under engine/games/rta/room-tests.
+Run `dotnet run --project RoomTests -c Release -- --launcher-modes` to check launcher defaults. For a two-player test with the same defaults, use `dotnet run --project RoomTests -c Release -- --game --party-pair --launcher-defaults` after building the Windows game with a local `engine/games/rta/disc.iso`. The four-process `--game` regression test remains available. These tests use isolated saves under `engine/games/rta/room-tests`.
 Running package.py also creates Champions-Rooms.zip when Rooms is present.
 
 ## Attribution

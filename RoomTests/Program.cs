@@ -197,7 +197,7 @@ try
             WorkingDirectory = engine,
             UseShellExecute = false,
             CreateNoWindow = true,
-            Arguments = $"--disc games/rta/disc.iso --game-dir games/rta --no-record --press 300:start --press 600:cross --press 700:down --save-state 750:{state} --frames 760 --memcard {testRoot}/start"
+            Arguments = $"--disc games/rta/disc.iso --game-dir games/rta --no-record --press 300:start --press 600:down --save-state 750:{state} --frames 760 --memcard {testRoot}/start"
         };
         start.Environment["RTA_SAVES"] = saves;
         start.Environment["PS2_SCALE"] = "1";
@@ -206,7 +206,8 @@ try
         if (!File.Exists(Path.Combine(saves, "current")))
         {
             var argsWithSnapshot = start.Arguments;
-            start.Arguments = start.Arguments.Replace($"--save-state 750:{state}", "");
+            start.Arguments = start.Arguments.Replace("--press 600:down", "--press 600:cross")
+                .Replace($"--save-state 750:{state}", "");
             using var warmup = Process.Start(start)!;
             await warmup.WaitForExitAsync();
             if (warmup.ExitCode != 0 || !File.Exists(Path.Combine(saves, "current")))

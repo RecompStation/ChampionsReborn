@@ -19,8 +19,6 @@ def inspect(profile):
     # Missing literal keys do not exclude dynamically assembled names.
     for key in (b"menu_net_importgame", b"menu_net_newgame", b"menu_trade"):
         print(profile["id"], key.decode(), "literal present", key in text)
-    if profile["id"] != "usa-2.00":
-        return False
 
     ph = struct.unpack_from("<I", data, 28)[0]
     size, count = struct.unpack_from("<HH", data, 42)
@@ -33,6 +31,26 @@ def inspect(profile):
             if addr <= pc <= addr + span - 4:
                 return struct.unpack_from("<I", data, start + pc - addr)[0]
         raise ValueError(hex(pc))
+
+    # The menu projects labels over native records. Verify the router's
+    # offsets and the solo versus party restrictions on both discs.
+    def menu(address, names):
+        for i, name in enumerate(names):
+            key = word(address + 16*i)
+            expected = ("menu_" + name).encode() + b"\0"
+            assert all(word(key+j) & 255 == c for j, c in enumerate(expected)), name
+        assert word(address + len(names)*16) == 0
+
+    addr = {k: int(v, 16) for k, v in profile["addresses"].items() if k in
+            ("title", "gameType", "difficulty", "nextMenu")}
+    assert addr["title"] + 7*16 == addr["gameType"]
+    menu(addr["title"], ["startnewgame", "loadsavedgame", "options", "credits"])
+    menu(addr["gameType"], ["normalgame", "netgame"])
+    menu(addr["difficulty"]+3*16, ["oneplayer", "twoplayer", "threeplayer", "fourplayer"])
+    menu(addr["nextMenu"], ["playmissions", "arena_coop", "arena_vs"])
+    menu(addr["nextMenu"]+4*16, ["playmissions", "arena"])
+    if profile["id"] != "usa-2.00":
+        return False
 
     calls = {}
     for pc in range(base, base + length, 4):

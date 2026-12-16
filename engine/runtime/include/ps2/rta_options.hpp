@@ -91,6 +91,10 @@ struct RtaOptions {
         resetDone=true;
     }
     static constexpr unsigned gameType=rta_layout::gameType;
+    // Both disc layouts put the four player counts after the two lobby
+    // records and their terminator. The solo mode table omits versus.
+    static constexpr unsigned players=rta_layout::difficulty+3*16;
+    static constexpr unsigned partyModes=rta_layout::nextMenu, soloModes=partyModes+4*16;
     enum Screen {normal,lobby,codeEntry,waitingRoom,configure,lan,addressEntry,session};
     unsigned invite=0;
     std::string typed;
@@ -185,7 +189,6 @@ struct RtaOptions {
     unsigned roomInput(unsigned i){
         const unsigned buttons=ld32(pad+12), repeat=ld32(pad+16);
         const bool yes=buttons&ld32(rta_layout::yes), back=buttons&ld32(rta_layout::back);
-        if(screen==normal && (i!=1 || !yes))return i;
         st32(pad+12,0);st32(pad+16,0);
         selection=i<count?i:0;
         auto show=[&](Screen next){
@@ -196,11 +199,11 @@ struct RtaOptions {
             editing=submitCode=false;
             room::enteringCode=next==codeEntry;
         };
-        if(screen==normal){
-            room::close();show(lobby);
-            std::fprintf(stderr,"[room] Internet Game lobby\n");
-        }else if(room::phase()!=room::playing && room::phase()!=room::aligning && (back || (yes && i+1==count))){
-            room::close();show(screen==lobby?normal:lobby);
+        if(room::phase()!=room::playing && room::phase()!=room::aligning && (back || (yes && i+1==count))){
+            const bool leave=screen==lobby;
+            room::close();show(leave?normal:lobby);
+            // The disc owns the transition from game type back to the title.
+            if(leave)st32(pad+12,ld32(rta_layout::back));
         }else if(screen==lobby && yes){
             if(i==2)show(lan);
             else if(!std::getenv("RTA_ROOM_CONFIGURED"))show(configure);
@@ -253,9 +256,17 @@ struct RtaOptions {
         if((addr==title || (addr==gameType && screen==normal)) && room::saveAccess.network)
             room::saveAccess.leave();
         if(addr==gameType){
-            if(screen==normal && room::phase()==room::playing)room::close();
-            if(screen!=normal)roomMenu(input);
-            else {table=addr;pad=input;count=2;}
+            if(screen==normal){
+                room::close();
+                screen=lobby;selection=0;
+                std::fprintf(stderr,"[room] Internet Game lobby\n");
+            }
+            roomMenu(input);
+            return;
+        }
+        if(addr==players){
+            // Skip the retired Normal Game / Internet Game page on Back.
+            if(input && (ld32(input+12)&ld32(rta_layout::back)))st32(rta_layout::state,1);
             return;
         }
         if(addr==title && (screen!=normal || room::phase()!=room::idle)){
@@ -268,14 +279,14 @@ struct RtaOptions {
         }
         if(addr==title){
             room::titleFrame.store(frames_run()+1);
-            // Borrow one record during drawing/input. The original terminator
-            // contains the cursor, and the next record belongs to another menu.
-            table=addr;pad=input;count=5;
-            for(unsigned i=0;i<24;++i)backup[i]=ld32(table+4*i);
-            for(unsigned i=0;i<4;++i){
-                st32(table+80+4*i,backup[16+i]);
-                st32(table+64+4*i,backup[12+i]);
-            }
+            // Borrow the alternate title table until draw/input returns.
+            // Preserve the disc keys for Load, Options and Credits.
+            table=addr;pad=input;count=6;
+            static_assert(title+7*16==gameType);
+            for(unsigned i=0;i<28;++i)backup[i]=ld32(table+4*i);
+            constexpr unsigned source[]={0,0,1,2,3,3,4};
+            for(unsigned i=0;i<7;++i)
+                for(unsigned j=0;j<4;++j)st32(table+16*i+4*j,backup[4*source[i]+j]);
             return;
         }
         if(addr!=rta_layout::options && addr!=rta_layout::pauseOptions)return;
@@ -333,26 +344,26 @@ struct RtaOptions {
         st32(table+16*count+4,cursor*257);
     }
     void label(unsigned entry,unsigned dest){
-        if(table==gameType && screen==normal)return;
         if(rta_party.active){rta_party.label(entry,dest);return;}
-        if(table==title){
-            if(entry==title+64){
-                unsigned offset=0;
-                for(char16_t ch:u"Quit"){st16(dest+offset,ch);offset+=2;}
-            }
-            return;
-        }
         unsigned i=(entry-table)/16;
-        if(!table || i>=count || labels[i].empty())return;
+        std::string_view text;
+        if(table==title){
+            if(i==0)text="Modes";
+            if(i==1)text="Online Multiplayer";
+            if(i==5)text="Quit";
+        }else if(table && i<count)text=labels[i];
+        else if(entry==soloModes || entry==partyModes)text="Campaign";
+        else if(entry==soloModes+16 || entry==partyModes+16)text="The Arena - Co-op";
+        else if(entry==partyModes+32)text="The Arena - Competitive";
+        if(text.empty())return;
         unsigned j=0;
-        for(char ch:labels[i])st16(dest+2*j++,ch);
+        for(char ch:text)st16(dest+2*j++,ch);
         st16(dest+2*j,0);
     }
     void restore(){
         if(rta_party.active){rta_party.restore();return;}
         if(!table)return;
-        if(table==gameType && screen==normal){table=0;return;}
-        if(table==title)backup[17]=ld32(title+84);
+        if(table==title)backup[17]=ld32(title+100);
         for(unsigned i=0;i<4*(count+1);++i)st32(table+4*i,backup[i]);
         table=0;
     }
@@ -362,7 +373,17 @@ struct RtaOptions {
         if(table==gameType){restore();return roomInput(index);}
         if(table==title){
             restore();
-            if(index!=4)return index;
+            if(index==0){
+                if(pad && (ld32(pad+12)&ld32(rta_layout::yes))){
+                    // Run the normal-game handler with the original confirm.
+                    // It resets network state and opens the player-count menu.
+                    st32(rta_layout::state,1);
+                    st32(rta_layout::menu,gameType);
+                }
+                return 0;
+            }
+            if(index<5)return index-1; // Online runs the original New Game transition.
+
             if(pad && (ld32(pad+12)&ld32(rta_layout::yes))){
                 st32(pad+12,ld32(pad+12)&~ld32(rta_layout::yes));
                 flush_memory_card();

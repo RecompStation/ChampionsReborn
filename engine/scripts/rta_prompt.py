@@ -291,6 +291,12 @@ inject("importedSheet", "    rta_options.sandbox.sheet(c.r[29].w[0]+16,c.r[18].w
 import runpy
 from pathlib import Path
 runpy.run_path(str(Path(__file__).with_name("rta_motion.py")))["generate"](disc,base/"rta_clips.hpp")
+inject("drawEquipment", """    if(c.r[31].w[0]==0x@playerEquipmentReturn && c.r[10].w[0]==0xffffffffu){
+        if(unsigned grip=sandbox_motion::bowGrip(c.r[4].w[0],c.r[7].w[0],c.r[21].w[0])){
+            set32(c.r[7],grip);
+            set32(c.r[10],0);
+        }
+    }""","rta_motion")
 inject("stanceMotion", "    sandbox_motion::equip(c.r[4].w[0]);","rta_motion")
 inject("motionLookup", """    if(!c.r[2].w[0] && c.r[18].w[0]){
         if(unsigned clip=sandbox_motion::named(c.r[20].w[0],c.r[21].w[0]))set32(c.r[2],clip);

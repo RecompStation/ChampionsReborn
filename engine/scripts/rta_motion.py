@@ -5,21 +5,36 @@ import struct
 MODELS = 'ragnar2 sonya2 elf_mwo2 elf_fwo2 hem_high elf_fhi2 eru_male eru_fem elf_mdk elf_fdk2 vashir iksar'.split()
 
 
-def archives(iso):
+def models(iso,names,suffix):
     with iso.open('rb') as f:
         directory = f.read(0x200000)
-        for model in MODELS:
+        for model in names:
             i = directory.index(model.upper().encode()+b'.LMP;1')
             sector, size = struct.unpack_from('<IxxxxI', directory, i-31)
             f.seek(sector*2048)
             data = f.read(size)
-            clips = {}
+            entries = {}
             for j in range(struct.unpack_from('<I', data)[0]):
                 a,b,c = struct.unpack_from('<III', data, 4+j*12)
                 name = data[a:data.index(0,a)].decode('ascii').lower()
-                if name.endswith('.anm'):
-                    clips[name[:-4]] = data[b:b+c]
-            yield clips
+                if name.endswith(suffix):
+                    entries[name[:-len(suffix)]] = data[b:b+c]
+            yield entries
+
+
+def archives(iso):
+    return models(iso,MODELS,'.anm')
+
+
+def bow_rotations(bodies):
+    # Match the male/female Barbarian stance donors. Only borrow rotation.
+    for key in ('bm','bf'):
+        body = bodies[key]
+        base = body[0x22]*16
+        grip = base+5*52
+        if not body[grip:grip+4] == body[base+52:base+56] or not body[grip]:
+            raise ValueError('Unexpected bow attachment on '+key)
+        yield struct.unpack_from('<9I',body,grip+4)
 
 
 @lru_cache(maxsize=128)
@@ -192,6 +207,9 @@ def generate(iso,target):
             for i in range(0,len(data),64):
                 lines.append('    "'+''.join(f'\\x{x:02x}' for x in data[i:i+64])+'"')
             lines.append('    "\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0"},')
+    lines.append('};\ninline constexpr unsigned bowRotation[2][9] = {')
+    for rotation in bow_rotations(next(models(iso,['select'],'_bodyv1.vif'))):
+        lines.append('    {'+','.join(hex(x) for x in rotation)+'},')
     lines.append('};\n')
     text = '\n'.join(lines)
     if not target.exists() or target.read_text() != text:

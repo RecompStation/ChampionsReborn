@@ -7,6 +7,20 @@ import rta_motion as motion
 
 
 def check(iso):
+    # Check both body archives used for player and menu rendering.
+    for bodies in motion.models(iso,['select','select2'],'_bodyv1.vif'):
+        assert len(bodies) == 12
+        rotations = list(motion.bow_rotations(bodies))
+        assert all(len(r)==9 and any(r) for r in rotations)
+        missing = set()
+        for key,body in bodies.items():
+            start = body[0x22]*16
+            if not any(body[start+5*52:start+6*52]):
+                missing.add(key)
+                hand = body[start+52:start+104]
+                assert len(hand)==52 and 0 < int.from_bytes(hand[:4],'little') < 64
+                assert any(hand[40:])
+        assert missing == {'im','hem','em','ef'},missing
     rigs = list(motion.archives(iso))
     count = 0
     stance_count = 0

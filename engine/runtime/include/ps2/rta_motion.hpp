@@ -56,6 +56,30 @@ inline unsigned weapon(unsigned bank,const Clip &clip){
     return dest;
 }
 
+// Player equipment draw passes the body VIF and an optional attachment
+// override. Supply a private one-entry attachment table only for a missing
+// bow socket. Native grips and the shared character mesh stay untouched.
+inline unsigned bowGrip(unsigned item,unsigned body,unsigned player){
+    if(!item || !body || ld8(item+0x13)!=5 || player<rta_layout::playerRecords)return 0;
+    unsigned index=player-rta_layout::playerRecords;
+    if(index%0x4c30 || index/0x4c30>=4 || room::phase()!=room::idle || ld8(rta_layout::online))return 0;
+    unsigned model=ld32(player+0x54),job=ld32(player+0x50);
+    if(model>=12 || job>=7)return 0;
+    unsigned sockets=body+16*ld8(body+0x22),hand=sockets+52;
+    if(sockets==body || !ld32(hand) || ld32(hand)>=64)return 0;
+    for(unsigned i=0;i<52;i+=4)if(ld32(sockets+5*52+i))return 0;
+    unsigned bank=prepare(index/0x4c30,model,job);
+    if(!bank)return 0;
+    // 0x1df90..0x1dfff is between the stance table and clip headers.
+    unsigned view=bank+0x1df90,grip=view+48;
+    st8(view+0x22,3);
+    st32(grip,ld32(hand));
+    const auto &rotation=bowRotation[model==1 || model==3 || model==5 || model==7 || model==9];
+    for(unsigned i=0;i<9;++i)st32(grip+4+4*i,rotation[i]);
+    for(unsigned i=40;i<52;i+=4)st32(grip+i,ld32(hand+i));
+    return view;
+}
+
 inline void equip(unsigned slot){
     if(slot>=4 || room::phase()!=room::idle || ld8(rta_layout::online))return;
     unsigned p=rta_layout::playerRecords+slot*0x4c30;

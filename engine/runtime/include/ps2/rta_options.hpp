@@ -387,10 +387,10 @@ struct RtaOptions {
     }
     bool pickingCampaign=false;
     bool pickCampaign(unsigned result){
-        if(!pickingCampaign || (screen!=lobby && screen!=modePicker) || ld32(rta_layout::browser)!=4)return false;
+        if(!pickingCampaign || screen!=modePicker || !room::lobbyState.active || ld32(rta_layout::browser)!=4)return false;
         if(result==0xffffffffu){
             pickingCampaign=false;
-            selection=screen==lobby?3:1;
+            selection=1;
             return false;
         }
         if(result!=1)return false;
@@ -410,7 +410,6 @@ struct RtaOptions {
         std::fprintf(stderr,"[room] campaign browser row %u slot %u\n",row,slot);
         saved.scan(slot);
         if(saved.choices.empty())return true;
-        if(!room::lobbyState.active)room::openRoom(4,0,true);
         auto &s=room::lobbyState;
         room::campaign=std::move(saved.choices.front().record);
         s.mode=1;s.character.clear();
@@ -541,9 +540,6 @@ struct RtaOptions {
             // Keep the original US Internet Game records, order and localized labels.
             row(-1);row(-1);
             row(-1,"Direct LAN");
-            if(RtaParty::image==0x895580 && room::supportsCampaign()){
-                row(-1,"Load Campaign (Experimental)");
-            }
             row(-1,"Back");
         }else if(screen==difficultyPicker){
             for(unsigned j=1;j<=difficultyCount;++j)row(-1,levels[j]);
@@ -700,11 +696,6 @@ struct RtaOptions {
             if(i==2)show(lan);
             else if(!std::getenv("RTA_ROOM_CONFIGURED"))show(configure);
             else {
-                if(i==3){
-                    pickingCampaign=room::openCampaignBrowser();
-                    if(!pickingCampaign)show(invalidWorld);
-                    return 0;
-                }
                 if(!i && !invite){
                     if(const char* initial=std::getenv("RTA_ROOM_CODE")){
                         unsigned num=0;char extra;

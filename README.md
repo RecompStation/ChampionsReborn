@@ -79,7 +79,7 @@ difficulty up to Champion. Adventurous is the default. Load Campaign uses
 the difficulty stored in the save. Start Game takes the party directly into
 either campaign. Arena keeps its own setup screens.
 
-Load Campaign is experimental. Choose it when hosting or from Select Mode.
+Load Campaign is experimental. Host a room, then choose Select Mode > Load Campaign.
 Pick a slot in the original Load Game screen. A single character is selected
 automatically. For a party save, pick one of its characters. To follow the
 same mission progress, use the original leader.

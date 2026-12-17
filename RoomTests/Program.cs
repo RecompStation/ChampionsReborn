@@ -288,13 +288,17 @@ try
                 string keys = i == 0 ? "--press 850:down --press 900:cross " +
                     string.Join(" ", Enumerable.Range(0, 10).Select(k => $"--press {3200 + 100 * k}:cross")) : "--press 850:cross --press 910:cross";
                 if(frameTest && originalLoop){
-                    keys=i==0 ? loadCampaign ?
-                        "--press 850:down --press 890:down --press 930:down --press 970:cross --press 1250:circle --press 1470:cross --press 1740:cross" :
-                        "--press 850:down --press 900:cross" : "--press 850:cross --press 910:cross";
-                    if(loadCampaign && i==0 && args.Contains("--switch-mode")){
-                        // Start an ordinary room, select the campaign in the lobby,
-                        // then replace the automatically selected hero via Import.
-                        keys="--press 850:down --press 900:cross --press 1100:down --press 1150:down --press 1200:down --press 1300:cross --press 1350:down --press 1400:cross --press 1750:cross --press 2200:down --press 2300:cross --press 2650:cross --press 2900:cross";
+                    keys=i==0 ? "--press 850:down --press 900:cross" : "--press 850:cross --press 910:cross";
+                    if(loadCampaign && i==0){
+                        // Host a room, then open Select Mode > Load Campaign.
+                        keys+=" --press 1100:down --press 1150:down --press 1200:down --press 1300:cross --press 1350:down --press 1400:cross";
+                        if(args.Contains("--switch-mode")){
+                            // Replace the automatically selected hero via Import.
+                            keys+=" --press 1750:cross --press 2200:down --press 2300:cross --press 2650:cross --press 2900:cross";
+                        }else{
+                            // Cancel the browser, reopen it and accept the saved hero.
+                            keys+=" --press 1750:circle --press 1970:cross --press 2240:cross";
+                        }
                     }
                     if(i!=0 || !loadCampaign){
                         if(i==0)keys+=" --press 1100:down";

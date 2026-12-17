@@ -1,6 +1,7 @@
 #include "ps2/rta_aspect.hpp"
 #include "ps2/rta_seats.hpp"
 #include "ps2/rta_room.hpp"
+#include "ps2/rta_keys.hpp"
 #include <fstream>
 #include "window.hpp"
 #include "big_stack_thread.hpp"
@@ -548,6 +549,51 @@ void remember_keys_time() {
 }
 
 // Reads keys.ini; writes it with the defaults when it is missing. A line that cannot be read is logged and ignored.
+std::string prompt_key(int input) {
+    switch(input){
+    case keymap::kMouseLeft:return "LMB";
+    case keymap::kMouseRight:return "RMB";
+    case keymap::kMouseMiddle:return "MMB";
+    case keymap::kMouseX1:return "M4";
+    case keymap::kMouseX2:return "M5";
+    case keymap::kWheelUp:return "WU";
+    case keymap::kWheelDown:return "WD";
+    case SDL_SCANCODE_SPACE:return "SPC";
+    case SDL_SCANCODE_RETURN:return "ENT";
+    case SDL_SCANCODE_LSHIFT:return "LSH";
+    case SDL_SCANCODE_RSHIFT:return "RSH";
+    case SDL_SCANCODE_LCTRL:return "LCT";
+    case SDL_SCANCODE_RCTRL:return "RCT";
+    case SDL_SCANCODE_LALT:return "LAT";
+    case SDL_SCANCODE_RALT:return "RAT";
+    case SDL_SCANCODE_LEFT:return "LFT";
+    case SDL_SCANCODE_RIGHT:return "RGT";
+    case SDL_SCANCODE_DOWN:return "DN";
+    case SDL_SCANCODE_BACKSPACE:return "BSP";
+    case SDL_SCANCODE_PAGEUP:return "PGU";
+    case SDL_SCANCODE_PAGEDOWN:return "PGD";
+    case SDL_SCANCODE_KP_ENTER:return "NEN";
+    default:{
+        auto name=keymap::input_name(input);
+        if(name.starts_with("Keypad "))return "N"+name.substr(7);
+        return name;
+    }
+    }
+}
+
+void publish_prompt_keys(){
+    // Match the disc font order in rta_glyphs.py, independent of pad remaps.
+    constexpr int actions[]={keymap::Circle,keymap::Triangle,keymap::Square,keymap::Cross,
+        keymap::L1,keymap::L2,keymap::R1,keymap::R2,keymap::R3,keymap::L3};
+    bool changed=false;
+    for(unsigned i=0;i<10;++i){
+        const auto &keys=g_keys.inputs[actions[i]];
+        unsigned label=ps2::prompts::pack(keys.empty()?"-":prompt_key(keys.front()));
+        changed|=ps2::prompts::labels[i].exchange(label)!=label;
+    }
+    if(changed)++ps2::prompts::revision;
+}
+
 void load_keys() {
     std::string text;
     bool have = false;
@@ -570,6 +616,7 @@ void load_keys() {
     if (have) keymap::parse(text, config, problems);
     for (const std::string &p : problems) std::fprintf(stderr, "[keys] %s, %s\n", g_keys_path.c_str(), p.c_str());
     g_keys = config;
+    publish_prompt_keys();
     if (!g_look_forced && config.look >= 0) g_look = config.look;
     g_keys.look = g_look;
     apply_video_options();
@@ -863,7 +910,7 @@ static bool text_event(const SDL_Event &e){
 }
 
 // the keyboard and the mouse as the first controller
-void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, std::uint8_t &rx, std::uint8_t &ry) {
+unsigned read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, std::uint8_t &rx, std::uint8_t &ry) {
     static const std::uint16_t kDpad[] = {kUp, kDown, kLeft, kRight};
     const Uint8 *keys = SDL_GetKeyboardState(nullptr);
     // mouse buttons only count while the window is the one in front (a click on another window is not for the game)
@@ -882,9 +929,10 @@ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, s
         default: return input > 0 && input < SDL_NUM_SCANCODES && !textHeld[input] && keys[input] != 0;
         }
     };
+    unsigned actions=0;
     const auto any = [&](int action) {
         for (int input : g_keys.inputs[action])
-            if (down(input)) return true;
+            if (down(input)) {actions|=1u<<action;return true;}
         return false;
     };
     for (int i = 0; i < 4; ++i)
@@ -924,6 +972,7 @@ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, s
         if (sx == 0x80) sx = mx;
         if (sy == 0x80) sy = my;
     }
+    return actions;
 }
 
 void pollAssignment() {
@@ -1009,10 +1058,17 @@ void poll_port(int port) {
             lastSource[port] = source;
         }
     }
-    if (active && useKeyboard && !chatting && !ps2::room::editingProfile && !ps2::room::captureChat) read_keyboard(pressed, lx, ly, rx, ry);
+    unsigned keyActions=0, padButtons=0;
+    int axes[6]{};
+    const bool gameplay=!chatting && !ps2::room::editingProfile && !ps2::room::captureChat;
+    if (active && useKeyboard && gameplay) keyActions=read_keyboard(pressed, lx, ly, rx, ry);
     if (active && pad) {
-        for (const PadBinding &b : kPadButtons)
-            if (b.button != SDL_CONTROLLER_BUTTON_BACK && SDL_GameControllerGetButton(pad, b.button)) pressed |= b.mask;
+        for (const PadBinding &b : kPadButtons){
+            if(!SDL_GameControllerGetButton(pad,b.button))continue;
+            padButtons|=1u<<b.button;
+            if(b.button!=SDL_CONTROLLER_BUTTON_BACK)pressed|=b.mask;
+        }
+        for(int i=0;i<6;++i)axes[i]=SDL_GameControllerGetAxis(pad,static_cast<SDL_GameControllerAxis>(i));
         // Select, then Start opens the quick menu, and the game must get neither. So the game gets this Select late: once it has been
         // held for 300 ms without Start, or as a short press when it is let go without Start. (Start first and then Select would
         // already have reached the game: the way is Select first.) A Select of the keyboard (Tab) is not held back.
@@ -1060,6 +1116,9 @@ void poll_port(int port) {
         stick(pad, SDL_CONTROLLER_AXIS_LEFTX, SDL_CONTROLLER_AXIS_LEFTY, lx, ly);
         stick(pad, SDL_CONTROLLER_AXIS_RIGHTX, SDL_CONTROLLER_AXIS_RIGHTY, rx, ry);
     }
+    static ps2::prompts::Activity activity[4];
+    if(active && gameplay && !g_menu.is_open() && !g_block_input[port])
+        activity[port].sample(keyActions,padButtons,axes);
     if (g_menu.is_open()) g_block_input[port] = true;
     if (g_block_input[port]) {
         if (!pressed) g_block_input[port] = false;  // all let go: from the next pass on the game gets this port again
@@ -1330,6 +1389,7 @@ bool capture_event(const SDL_Event &e) {
         g_menu.stop_capture();
         g_key_note = message;
         write_key_lines(changed);
+        publish_prompt_keys();
         std::fprintf(stderr, "[menu] keys: %s\n", message.c_str());
     }
     menu_paint();

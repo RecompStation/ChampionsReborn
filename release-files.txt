@@ -360,6 +360,7 @@ engine/runtime/include/ps2/rta_motion.hpp
 engine/runtime/include/ps2/rta_tracks.hpp
 engine/runtime/include/ps2/rta_aspect.hpp
 engine/runtime/include/ps2/rta_options.hpp
+engine/runtime/include/ps2/rta_keys.hpp
 engine/runtime/include/ps2/rta_room.hpp
 engine/runtime/include/ps2/rta_party.hpp
 engine/runtime/include/ps2/rta_seats.hpp

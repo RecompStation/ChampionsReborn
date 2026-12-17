@@ -206,6 +206,7 @@ if "discStart" in hooks:
     elif "// RTA hook discPredict" in src:
         raise SystemExit("Unknown local controller bypass")
     for name, body in (
+        ("campaignComplete", "ps2::room::campaignComplete();"),
         ("discBrowser", "ps2::room::beginDiscBrowser();"),
         ("discBrowserEnd", "ps2::room::endDiscBrowser();"),
         ("discCheckpoint", "ps2::room::discCheckpoint(c.r[4].w[0]);"),

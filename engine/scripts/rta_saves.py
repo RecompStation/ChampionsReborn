@@ -53,11 +53,35 @@ def check_slots(root, items):
         raise ValueError('Incomplete character slot, keeping previous progress')
 
 
-def store(root, raw):
+def merge_completion(items, completion):
+    # Only the verified USA online build emits this trailer. Never use its
+    # settings to replace existing local options or any character slot.
+    if len(completion) != 1 + 0x2f8 or not completion[0] or completion[0] & ~0x38:
+        raise ValueError('Invalid campaign completion')
+    mask = completion[0]
+    folder = '/BASLUS-20973'
+    config = folder + folder
+    for i, item in enumerate(items):
+        if item[1] == config:
+            if item[0] != 'file' or len(item[2]) != 0x2f8:
+                raise ValueError('Invalid campaign settings')
+            data = item[2]
+            items[i] = ('file', config, bytes([data[0] | mask]) + data[1:])
+            return
+    if ('folder', folder) not in items:
+        items.append(('folder', folder))
+    # A first-time guest may have no card files. Seed local settings, with
+    # only the earned completion flags in the progress word.
+    items.append(('file', config, mask.to_bytes(4, 'little') + completion[5:]))
+
+
+def store(root, raw, completion=None):
     items = []
     with contextlib.redirect_stdout(sys.stderr):
         if len(raw) != 8650752 or not raw.startswith(mc.MAGIC) or mc.check_card('RTA', raw, items):
             raise ValueError('Invalid save data')
+        if completion is not None:
+            merge_completion(items, completion)
         mc.make_card(time.localtime(), items=items)  # verify it can be loaded again
     check_slots(root, items)
     version = str(time.time_ns())
@@ -80,5 +104,9 @@ if __name__ == '__main__':
     root = Path(os.environ['RTA_SAVES'])
     if sys.argv[1] == 'load':
         sys.stdout.buffer.write(load(root))
-    else:
+    elif sys.argv[1] == 'store-completion':
+        store(root, sys.stdin.buffer.read(8650752), sys.stdin.buffer.read())
+    elif sys.argv[1] == 'store':
         store(root, sys.stdin.buffer.read())
+    else:
+        raise ValueError('Invalid save operation')

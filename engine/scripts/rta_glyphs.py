@@ -113,12 +113,70 @@ def diagram(texture,pal):
     return edits
 
 
+def prompt_font(font, pal):
+    height, edits = patch(font, pal)
+    xbox = bytearray(font)
+    for index, _, value in edits:
+        xbox[index] = value
+    boxes = {code: (l,r,t,b) for code,l,r,t,b,*_ in struct.iter_unpack('<8h',font[532:2884])}
+    pixels, sizes = [], []
+    for code in BUTTONS:
+        l,r,t,b = boxes[code]
+        sizes.append((r-l,b-t))
+        pixels.extend(offset(x,y,height) for y in range(t,b) for x in range(l,r))
+    # The high-resolution renderer samples the center of Cross. Reserve two
+    # pairs of identical inks so remapping a key can also invalidate its atlas.
+    x,y = {178:(135,53),130:(82,39),172:(66,52),132:(238,38)}[height]
+    marker = pixels.index(offset(x,2*y,height))
+    slots = sorted(set(range(256)) - set(xbox[4304:]) - {font[pixels[marker]]})[:8]
+    assert len(slots)==8 and len(set(pixels))==len(pixels)
+    face, ink = (34,39,38,128), (255,245,209,128)
+    colors = [(0,0,0,0),(9,10,8,128),(109,91,53,128),(182,163,112,128),face,ink,face,ink]
+    for slot,color in zip(slots,colors):
+        at = 3168+4*(slot^24 if slot&24 in (8,16) else slot)
+        xbox[at:at+4] = bytes(color)
+    palette = [(i,font[i],xbox[i]) for i in range(3168,4192) if font[i]!=xbox[i]]
+    return height, sizes, slots, marker, [(i,font[i],xbox[i]) for i in pixels] + palette
+
+
+def key_letters(font):
+    """Fit the disc's capitals and digits to a common 10 by 12 legend."""
+    height = struct.unpack_from('<H',font,2894)[0]
+    boxes = {c:(l,r,t,b) for c,l,r,t,b,*_ in struct.iter_unpack('<8h',font[532:2884])}
+    for char in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789':
+        l,r,t,b = boxes[ord(char)]
+        pixels = {}
+        for y in range(t,b):
+            for x in range(l,r):
+                slot = font[offset(x,y,height)]
+                at = 3168+4*(slot^24 if slot&24 in (8,16) else slot)
+                pixels[x,y] = font[at]*font[at+3]
+        xs,ys = zip(*(p for p,v in pixels.items() if v>12000))
+        x0,y0 = min(xs),min(ys)
+        w,h = max(xs)-x0+1,max(ys)-y0+1
+        width = min(10, max(4,round(12*w/h)))
+        mask = [4]*120
+        for y in range(12):
+            for x in range(width):
+                value = sum(pixels[x0+(8*x+i)*w//(8*width),y0+(8*y+j)*h//96]
+                            for i in (1,3,5,7) for j in (1,3,5,7))//16
+                mask[y*10+(10-width)//2+x] = 5 if value>=15000 else 3 if value>=7000 else 4
+        yield mask
+
+
 def generate(disc,out,models,pal):
     fonts=next(models(disc,['pfont' if pal else 'font'],'.fnt'))
     with out.open('w') as f:
         print('#pragma once\nnamespace ps2::glyphs {\nstruct Edit { unsigned offset; unsigned char ps, xbox; };',file=f)
+        print('inline constexpr unsigned char letters[][120] = {',file=f)
+        for mask in key_letters(fonts['gamefontmed']):
+            print('{'+','.join(map(str,mask))+'},',file=f)
+        print('};',file=f)
         for name in ('med','small'):
-            height,edits=patch(fonts['gamefont'+name],pal)
+            height,sizes,slots,marker,edits=prompt_font(fonts['gamefont'+name],pal)
+            print('inline constexpr unsigned',name+'Marker =',marker,';',file=f)
+            print('inline constexpr unsigned char '+name+'Colors[] = {'+','.join(map(str,slots))+'};',file=f)
+            print('inline constexpr unsigned '+name+'Sizes[][2] = {'+','.join('{%d,%d}'%s for s in sizes)+'};',file=f)
             print('inline constexpr unsigned',name+'Height =',height,';',file=f)
             print('inline constexpr Edit',name+'[] = {',file=f)
             for i,a,b in edits:

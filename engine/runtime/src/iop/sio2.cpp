@@ -76,6 +76,10 @@ struct Card {
     // The emulation thread changes the card; the window thread (window closed) or a console handler (Ctrl+C) may write the file
     // while that goes on, so a card command and a file write exclude each other.
     std::mutex lock;
+    // Keep earned bits until restart so a later flush of an older in-memory
+    // card cannot roll back an unlock. Index 0 is the mask, then the local
+    // settings used only for a player without an existing config file.
+    std::uint8_t completion[1+0x2f8]{};
     std::atomic<bool> dirty{false};
     std::atomic<std::uint32_t> quiet{0};  // frames since the last change; the file is written after 50
     std::uint64_t reads = 0, writes = 0, erases = 0, reported = 0;  // pages read, pages written, blocks erased (one line at the end of the run)
@@ -530,16 +534,22 @@ bool rta_transfer(Card &c, bool save) {
     // generation. Never let an older copy publish over the primary writer.
     if (save && os::env("RTA_READONLY")=="1") return true;
 #ifdef _WIN32
-    FILE *pipe = _popen(save ? "tools\\portable\\python\\python.exe -I scripts\\rta_saves.py store"
-                             : "tools\\portable\\python\\python.exe -I scripts\\rta_saves.py load", save ? "wb" : "rb");
+    const std::string tool="tools\\portable\\python\\python.exe -I scripts\\rta_saves.py ";
 #else
-    FILE *pipe = popen(save ? "python3 -I scripts/rta_saves.py store"
-                            : "python3 -I scripts/rta_saves.py load", save ? "w" : "r");
+    const std::string tool="python3 -I scripts/rta_saves.py ";
+#endif
+    const auto command=tool+(!save?"load":c.completion[0]?"store-completion":"store");
+#ifdef _WIN32
+    FILE *pipe = _popen(command.c_str(), save ? "wb" : "rb");
+#else
+    FILE *pipe = popen(command.c_str(), save ? "w" : "r");
 #endif
     if (!pipe) return false;
     c.data.resize(kCardBytes);
-    const auto n = save ? std::fwrite(c.data.data(), 1, kCardBytes, pipe)
+    auto n = save ? std::fwrite(c.data.data(), 1, kCardBytes, pipe)
                         : std::fread(c.data.data(), 1, kCardBytes, pipe);
+    if(save && c.completion[0] && n==kCardBytes &&
+       std::fwrite(c.completion,1,sizeof c.completion,pipe)!=sizeof c.completion)n=0;
 #ifdef _WIN32
     return _pclose(pipe) == 0 && n == kCardBytes;
 #else
@@ -881,6 +891,21 @@ void write_card(bool hurry) {
     if (g_options.on_memcard_saved) g_options.on_memcard_saved();
 }
 
+}
+
+bool record_completion(unsigned flag, const std::uint8_t *config) {
+    if ((flag!=8 && flag!=16 && flag!=32) || os::env("RTA_SAVES").empty() ||
+        os::env("RTA_READONLY")=="1") return false;
+    Card &c=g_card;
+    std::lock_guard<std::mutex> hold(c.lock);
+    if (!c.present || c.file.empty() || (c.completion[0]&flag)) return false;
+    c.completion[0]|=flag;
+    std::memcpy(c.completion+1,config,sizeof c.completion-1);
+    // Use the regular atomic folder writer and its retry/shutdown logic.
+    // Don't accelerate an in-progress local save or touch sessionImage.
+    if (!c.dirty) c.quiet=50;
+    c.dirty=true;
+    return true;
 }
 
 // every frame: the file is written 50 frames after the card was last changed (a game writes it in many small steps)

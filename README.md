@@ -4,7 +4,7 @@ Unofficial, experimental x64 port based on [PS2 Native Recomp](https://github.co
 
 ## Play
 
-Choose PlayStation (default) or Xbox under Controls > Button icons in the launcher and select Apply controls. In game, Options > Controls > Button Icons switches prompts immediately and saves your choice. This leaves bindings unchanged.
+Choose PlayStation (default) or Xbox under Controls > Button icons in the launcher and select Apply controls. You can also save your controller preference in Options > Controls > Button Icons in game. Press a bound keyboard key or mouse button to show keycaps for each action's first binding (a spacebar for Space, an up arrow for Shift and a highlighted mouse button for clicks). Use the controller again to restore your chosen icons. Prompts follow local input and leave bindings unchanged.
 
 Download the [setup package](https://github.com/RecompStation/ChampionsReborn/releases/latest) for your platform. Extract it into a writable folder. Use the same launcher for setup, solo play, local co-op and Online Multiplayer.
 
@@ -78,6 +78,11 @@ For New Campaign, the host can use Select Difficulty to choose an unlocked
 difficulty up to Champion. Adventurous is the default. Load Campaign uses
 the difficulty stored in the save. Start Game takes the party directly into
 either campaign. Arena keeps its own setup screens.
+
+When an online campaign ends, the host and each guest earn the original
+difficulty unlock on their own device. Save your character separately.
+This unlock does not authorize any save slot writes. Secondary instances
+using the same local save folder remain read-only.
 
 Load Campaign is experimental. Host a room, then choose Select Mode > Load Campaign.
 Pick a slot in the original Load Game screen. A single character is selected

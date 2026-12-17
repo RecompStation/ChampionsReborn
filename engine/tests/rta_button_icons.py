@@ -2,6 +2,8 @@
 from pathlib import Path
 import struct
 import sys
+import subprocess
+import tempfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 import rta_glyphs as icons
@@ -55,6 +57,18 @@ def check(iso):
     chart,=models(iso,["pconfig" if pal else "config"],".tex")
     tex=chart["dualshock2"]
     roundtrip(tex,icons.diagram(tex,pal))
+    engine=Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory() as directory:
+        root=Path(directory)
+        icons.generate(iso,root/"rta_glyphs.hpp",models,pal)
+        for size in ("med","small"):
+            (root/size).write_bytes(fonts["gamefont"+size])
+        compiler=engine/"tools/portable/llvm-mingw/bin/clang++.exe"
+        command=[str(compiler),"-static"] if sys.platform=="win32" and compiler.exists() else ["c++"]
+        exe=root/"test.exe"
+        subprocess.run(command+["-std=c++20","-I",str(root),"-I",str(engine/"runtime/include"),
+                                str(engine/"tests/rta_key_prompts.cpp"),"-o",str(exe)],check=True)
+        subprocess.run([str(exe)],cwd=root,check=True)
     print(iso.name,"passed")
 
 

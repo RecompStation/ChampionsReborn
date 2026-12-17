@@ -1,5 +1,6 @@
 #pragma once
 #include "rta_glyphs.hpp"
+#include "ps2/rta_keys.hpp"
 #include "ps2/rta_party.hpp"
 #include "ps2/rta_room.hpp"
 #include "ps2/rta_aspect.hpp"
@@ -30,12 +31,16 @@ struct RtaOptions {
         const char *v=std::getenv(key); return v?v:"";
     }
     bool xbox=std::string_view(env("RTA_GLYPHS"))=="xbox";
+    unsigned keyRevision[2]{};
     template<size_t N>
-    void updateFont(unsigned slot,unsigned height,const glyphs::Edit (&edits)[N]){
+    void updateFont(unsigned slot,unsigned height,const glyphs::Edit (&edits)[N],
+                    unsigned marker,const unsigned char *colors,const unsigned sizes[][2]){
         unsigned font=ld32(rta_layout::fonts+slot*4);
         if(font<0x100000 || font>0x1ff0000 || (font&3) || ld16(font)!=147 ||
            ld32(font+16)!=font+2892 || ld16(font+2892)!=256 || ld16(font+2894)!=height)return;
-        applyIcons(font,edits);
+        prompts::render(edits,N,marker,colors,sizes,glyphs::letters,xbox,prompts::keyboard.load(),keyRevision[slot],
+            [font](unsigned i){return ld8(font+i);},
+            [font](unsigned i,unsigned char value){st8(font+i,value);});
     }
     void diagram(unsigned texture){
         if(texture>=0x100000 && texture<=0x1fb0000 && !(texture&3) &&
@@ -52,8 +57,8 @@ struct RtaOptions {
         for(auto &e:edits)st8(font+e.offset,xbox?e.xbox:e.ps);
     }
     void syncGlyphs(){
-        updateFont(0,glyphs::medHeight,glyphs::med);
-        updateFont(1,glyphs::smallHeight,glyphs::small);
+        updateFont(0,glyphs::medHeight,glyphs::med,glyphs::medMarker,glyphs::medColors,glyphs::medSizes);
+        updateFont(1,glyphs::smallHeight,glyphs::small,glyphs::smallMarker,glyphs::smallColors,glyphs::smallSizes);
     }
     void setGlyphs(bool value){
         if(xbox==value)return;

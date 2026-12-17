@@ -175,6 +175,7 @@ bool placedReplay(Cpu &cpu);
 void placedConstruct(Cpu &cpu);
 void forgetItem(unsigned object);
 void discCheckpoint(unsigned object);
+void campaignComplete();
 void beginDiscCallbacks();
 void endDiscCallbacks();
 void beginDiscBrowser();

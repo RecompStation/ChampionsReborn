@@ -22,6 +22,7 @@ static auto GetTickCount64(){
 }
 #endif
 #include "ps2/rta_room.hpp"
+#include "iop/sio2.hpp"
 #include "ps2/system.hpp"
 #include "ps2/generated.hpp"
 namespace ps2 { bool roomDatagram(Cpu&,bool); bool interpretRoomChecksum(Cpu&); bool interpretRoomCharacterChecks(Cpu&); bool interpretRoomSlice(Cpu&, unsigned, unsigned, unsigned, unsigned); }
@@ -4429,6 +4430,20 @@ static bool loadDiscCampaign(unsigned sp){
                  campaign.c_str(),ld32(0x4f719c),seats);
     campaign.clear();
     return true;
+}
+// saveEndConfig has just ORed the earned flag into this console's config.
+// The normal automatic card write remains private, just like any other
+// unconfirmed write. Never accept an unlock from a packet or a loaded world.
+void campaignComplete(){
+    if(state!=playing || !nativeProbe::discMode || !loop.campaignStarted ||
+       !saveAccess.network || localSeat>=seats || seats<2 || seats>4 ||
+       ld32(0x4f711c) || ld32(0x4f7120) || ld32(0x4f7124))return;
+    unsigned difficulty=ld32(0x4f719c);
+    if(difficulty<1 || difficulty>3)return;
+    unsigned bit=4u<<difficulty;
+    if(!(ld32(0x4f8f38)&bit))return;
+    if(iop::sio2::record_completion(bit,g_ram+0x4f8f38))
+        std::fprintf(stderr,"[room] P%u campaign difficulty %u completion queued for local save\n",localSeat+1,difficulty);
 }
 // 1E18EC selects Play Missions, Arena Co-op or Arena Versus. The
 // scramble menu forces one player at 1E1990. It is not a room launch.

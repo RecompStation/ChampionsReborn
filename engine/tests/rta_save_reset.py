@@ -1,5 +1,7 @@
 """Regression coverage for deleting numbered Progress folders."""
 from pathlib import Path
+import json
+import time
 import sys
 import tempfile
 import unittest
@@ -30,6 +32,34 @@ class ProgressReset(unittest.TestCase):
         with self.assertRaises(ValueError):
             rta_saves.check_slots(self.root, [("file", name, damaged)])
         self.assertEqual(self.pointer.read_text(), "1797269993555145300")
+
+    def test_online_completion_preserves_local_settings_and_slots(self):
+        folder = '/BASLUS-20973'
+        config = folder + folder
+        slot = bytes(range(256)) * (0x4bc78 // 256) + bytes(0x4bc78 % 256)
+        original = bytes([2]) + bytes([77]) * 759
+        raw = rta_saves.mc.make_card(time.localtime(), items=[
+            ('folder', folder), ('file', config, original), ('file', config + '_slot2', slot)])
+        # A later flush can still start with the pre-completion card image.
+        for mask in (8, 24):
+            rta_saves.store(self.root, raw, bytes([mask]) + bytes([255]) * 760)
+            current = self.root / self.pointer.read_text()
+            files = {path: (current / f'{i:03}.sav').read_bytes()
+                     for i, (kind, path, _) in enumerate(json.loads((current / 'index.json').read_text()))
+                     if kind == 'file'}
+            self.assertEqual(files, {config: bytes([2 | mask]) + original[1:], config + '_slot2': slot})
+            self.assertEqual(len(rta_saves.load(self.root)), len(raw))
+
+    def test_first_online_completion_and_invalid_masks(self):
+        raw = rta_saves.load(self.root)
+        for invalid in (b'', bytes(761), bytes([64]) + bytes(760), bytes([8]) + bytes(759)):
+            with self.assertRaises(ValueError):
+                rta_saves.store(self.root, raw, invalid)
+        self.assertEqual(self.pointer.read_text(), '1797269993555145300')
+        rta_saves.store(self.root, raw, bytes([8]) + bytes([255]) * 760)
+        generation = self.root / self.pointer.read_text()
+        self.assertEqual((generation / '001.sav').read_bytes()[:4], bytes([8, 0, 0, 0]))
+        self.assertEqual(len(rta_saves.load(self.root)), len(raw))
 
     def test_partial_deletion_stays_protected(self):
         backup = self.root / "1797269993555145299"

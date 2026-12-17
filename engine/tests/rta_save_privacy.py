@@ -30,6 +30,8 @@ struct Card{
     unsigned writes=0,reads=0,erases=0,quiet=0;
     size_t address=0;
     uint8_t term=0x55;
+    uint8_t completion[1+0x2f8]{};
+    std::string file="test";
 } g_card;
 """ + extract('std::uint8_t xor_of(', '\n}\n') + '\n}\n' + extract('struct SessionImage {','Dma g_dma') + extract('void memory_card(std::size_t','\n}\n') + """
 }
@@ -87,7 +89,50 @@ void verify(){
     assert(ram32(0x40020)==~0u && ram32(0x40030)==41 && ram32(0x40250)==~0u);
 }
 }
+namespace os {
+bool readonly=false;
+std::string env(std::string key){return key=="RTA_SAVES"?"isolated":readonly?"1":"0";}
+}
+namespace iop::sio2 {
+using Card=::Card;
+""" + extract('bool record_completion(', '// every frame: the file is written') + """
+}
+namespace completion_test {
+using namespace room;
+Phase state=playing;
+namespace nativeProbe { bool discMode=true; }
+struct {bool campaignStarted=true;} loop;
+unsigned localSeat=0,seats=4,difficulty=1,arena=0;
+unsigned char g_ram[0x500000]{};
+unsigned ld32(unsigned p){
+    if(p==0x4f719c)return difficulty;
+    if(p==0x4f8f38)return g_ram[p];
+    return arena;
+}
+""" + room_src[room_src.index("void campaignComplete()"):room_src.index("static bool startDiscCampaign()")] + """
+void verify(){
+    auto &c=g_card;
+    for(localSeat=0;localSeat<4;++localSeat){
+        saveAccess.enter(localSeat,seats);
+        c.completion[0]=0;
+        difficulty=1;g_ram[0x4f8f38]=8;
+        os::readonly=true;campaignComplete();os::readonly=false;
+        arena=1;campaignComplete();arena=0;
+        loop.campaignStarted=false;campaignComplete();loop.campaignStarted=true;
+        state=idle;campaignComplete();state=playing;
+        difficulty=2;campaignComplete();
+        assert(!c.dirty && !c.completion[0]);
+        difficulty=1;campaignComplete();
+        assert(c.dirty && c.completion[0]==8 && saveAccess.temporary());
+        c.dirty=false;campaignComplete();assert(!c.dirty);
+        difficulty=2;g_ram[0x4f8f38]=24;campaignComplete();
+        assert(c.dirty && c.completion[0]==24 && saveAccess.temporary());
+        c.dirty=false;saveAccess.leave();
+    }
+}
+}
 int main(){
+    completion_test::verify();
     cache_test::verify();
     auto &s=ps2::room::saveAccess;
     auto &c=g_card;

@@ -117,7 +117,7 @@ the file with your operator's copy and restart the launcher.
 3. Guests choose Join Existing Game. Type four digits or paste with Ctrl+V.
    Use Backspace to correct a digit and Enter to join. On a controller,
    select pairs with Up/Down, change them with Left/Right and select Join.
-4. The host can select Start Game with two to four players. This locks the roster.
+4. Choose characters in the USA v2.00 lobby. Start Game locks the roster.
 5. Use the first controller or keyboard on each PC. Return to the title
    or close the game to end the room. Leaving ends the session for all.
 
@@ -135,7 +135,7 @@ Backspace edits and Esc cancels. While typing, keyboard shortcuts and
 gameplay keys are suspended. The original chat accepts up to 121 printable
 ASCII characters. The port filters out the percent sign.
 
-Use trusted peers. At character selection, choose Import to use a local
+Use trusted peers. Choose Import Character to use a local
 character or start a new one. Import shares the selected character with
 the room. Each player saves their character separately at a checkpoint.
 Extra windows on one PC still use temporary saves. After updating, start
@@ -148,19 +148,25 @@ The game starts at a hub and uses the host character's mission unlocks
 at the Planar Gateway. Choosing a side and completing a mission are
 separate milestones. Import does not resume a mid-level checkpoint.
 
-Load Campaign (Experimental) is a separate USA v2.00 room option.
-The host chooses Load Campaign under Online Multiplayer, picks a save
-in the normal Load Game screen, then shares the room code privately.
-Guests choose Join Existing Game for both new and loaded campaigns.
-For a saved campaign, confirm Trust Host and Join after the host
-presses Start Game.
-The transfer waits for everyone to agree. Only accept saves from trusted
-hosts. They contain game scripts that cannot be fully validated.
-Everyone must use the same updated build.
+USA v2.00 online rooms use the updated room service. All players need
+the same build. Join Existing Game works for every mode. In the lobby,
+use Lobby Options to create a character or open the original Import
+Character screen. Lobby Info shows the room code, mode, saved difficulty
+when applicable, and each player's status. Selecting a new character
+clears readiness until you finish.
+The host can use Select Mode to switch between New Campaign, Load Campaign,
+Arena Co-op and Arena Competitive. Competitive requires at least two players.
+Start Game becomes available when two to four players have characters.
+Confirm the selected mode together and follow the game's setup screens.
 
-Choose Resume Campaign and the original difficulty. Each player still
-chooses a character. The host should import the original leader from the
-chosen slot to keep mission unlocks and alignment. The game restores
+Load Campaign is experimental. Choose it when hosting or from Select Mode.
+Pick a slot in the original Load Game screen. A single character is selected
+automatically. For a party save, pick one of its characters. To follow the
+same mission progress, use the original leader and original difficulty.
+Guests receive the campaign automatically by default. Enable Confirm
+campaign downloads in Online settings to be asked first. Only join trusted
+hosts. Campaigns include game scripts that cannot be fully validated.
+The game restores
 the saved world and difficulty with the current party. Loading does
 not install the host's save on guests' devices. Save separately as usual.
 Use a spare slot while testing. Only supported campaign levels appear.

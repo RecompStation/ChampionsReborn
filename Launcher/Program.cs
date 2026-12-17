@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player");
+record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false);
 partial class Champions : Form, IMessageFilter {
     static readonly string home=AppContext.BaseDirectory, engine=Path.Combine(home,"engine"),
         disc=Path.Combine(home,"disc.path"),
@@ -109,6 +109,9 @@ partial class Champions : Form, IMessageFilter {
                 var online=DisplayUpdate("[rta-online] 6 Test One",sample);
                 if(online is not {ProfileName:"Test One",ChatPad:6,Scale:3,Full:true} ||
                    DisplayUpdate("[rta-online] 9 Invalid",sample)!=null ||
+                   DisplayUpdate("[rta-confirm-campaign] 1",online) is not {ConfirmCampaignDownloads:true,ProfileName:"Test One"} ||
+                   DisplayUpdate("[rta-confirm-campaign] 0",online) is not {ConfirmCampaignDownloads:false} ||
+                   DisplayUpdate("[rta-confirm-campaign] 2",online)!=null ||
                    DisplayUpdate("[rta-scale] 2",online) is not {Scale:1,ChatPad:6} ||
                    DisplayUpdate("[rta-full] 0",online) is not {Full:false,ProfileName:"Test One"})return 10;
                 for(int i=0;i<5;i++){
@@ -240,6 +243,8 @@ partial class Champions : Form, IMessageFilter {
     static Settings? DisplayUpdate(string message,Settings current){
         var parts=message.Split(' ',3);
         if(parts.Length>=2 && int.TryParse(parts[1],out int value)){
+            if(parts[0]=="[rta-confirm-campaign]" && parts.Length==2 && value is 0 or 1)
+                return current with{ConfirmCampaignDownloads=value==1};
             if(parts[0]=="[rta-online]" && parts.Length==3 && value is >=0 and <=8 && OnlineRoom.ValidName(parts[2]))
                 return current with{ChatPad=value,ProfileName=parts[2]};
             if(parts[0]=="[rta-scale]" && value is >=1 and <=4)return current with{Scale=value-1};
@@ -357,13 +362,16 @@ partial class Champions : Form, IMessageFilter {
         var chatPad=new ComboBox();
         Choice(chatPad,500,152,210,new[]{"Off","Select + A","Select + B","Select + X","Select + Y",
             "Select + LB","Select + RB","Select + LS","Select + RS"},settings.ChatPad);
+        var confirm=new ComboBox();
+        TextAt(page,0,250,315,"Confirm campaign downloads",11);
+        Choice(confirm,340,250,150,new[]{"Off","On"},settings.ConfirmCampaignDownloads?1:0);
         Btn(page,0,356,190,"Apply online",()=>{
             string name=profile.Text.Trim();
             if(!OnlineRoom.ValidName(name))throw new Exception("Enter 1-10 letters (A-Z), digits, spaces, underscores or hyphens.");
             SaveBindings();
-            Save(settings with{ProfileName=name,ChatPad=chatPad.SelectedIndex});
+            Save(settings with{ProfileName=name,ChatPad=chatPad.SelectedIndex,ConfirmCampaignDownloads=confirm.SelectedIndex==1});
         });
-        Btn(page,200,356,190,"Reset defaults",()=>{profile.Text="Player";chatPad.SelectedIndex=4;bindings["chat"].Text=defaults["chat"];});
+        Btn(page,200,356,190,"Reset defaults",()=>{profile.Text="Player";chatPad.SelectedIndex=4;confirm.SelectedIndex=0;bindings["chat"].Text=defaults["chat"];});
     }
     void ControlsPage(){
         TextAt(page,0,4,460,"Keyboard & mouse",12,true);
@@ -443,6 +451,7 @@ partial class Champions : Form, IMessageFilter {
         p.Environment["RTA_WIDTH"]=settings.WidthPx.ToString();
         p.Environment["RTA_HEIGHT"]=settings.HeightPx.ToString();
         p.Environment["RTA_GLYPHS"]=settings.XboxGlyphs?"xbox":"playstation";
+        p.Environment["RTA_CONFIRM_CAMPAIGN"]=settings.ConfirmCampaignDownloads?"1":"0";
         p.Environment["RTA_PROFILE_NAME"]=settings.ProfileName;
         p.Environment["RTA_CHAT_PAD"]=settings.ChatPad.ToString();
         p.Environment["RTA_PAD"]=settings.Pad;p.Environment["PS2_SCALE"]=(settings.Scale+1).ToString();

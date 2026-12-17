@@ -128,19 +128,25 @@ The game starts at a hub and uses the host character's mission unlocks
 at the Planar Gateway. Choosing a side and completing a mission are
 separate milestones. Import does not resume a mid-level checkpoint.
 
-Load Campaign (Experimental) is a separate USA v2.00 room option.
-The host chooses Load Campaign under Online Multiplayer, picks a save
-in the normal Load Game screen, then shares the room code privately.
-Guests choose Join Existing Game for both new and loaded campaigns.
-For a saved campaign, confirm Trust Host and Join after the host
-presses Start Game.
-The transfer waits for everyone to agree. Only accept saves from trusted
-hosts. They contain game scripts that cannot be fully validated.
-Everyone must use the same updated build.
+USA v2.00 online rooms use the updated room service. All players need
+the same build. Join Existing Game works for every mode. In the lobby,
+use Lobby Options to create a character or open the original Import
+Character screen. Lobby Info shows the room code, mode, saved difficulty
+when applicable, and each player's status. Selecting a new character
+clears readiness until you finish.
+The host can use Select Mode to switch between New Campaign, Load Campaign,
+Arena Co-op and Arena Competitive. Competitive requires at least two players.
+Start Game becomes available when two to four players have characters.
+Confirm the selected mode together and follow the game's setup screens.
 
-Choose Resume Campaign and the original difficulty. Each player still
-chooses a character. The host should import the original leader from the
-chosen slot to keep mission unlocks and alignment. The game restores
+Load Campaign is experimental. Choose it when hosting or from Select Mode.
+Pick a slot in the original Load Game screen. A single character is selected
+automatically. For a party save, pick one of its characters. To follow the
+same mission progress, use the original leader and original difficulty.
+Guests receive the campaign automatically by default. Enable Confirm
+campaign downloads in Online settings to be asked first. Only join trusted
+hosts. Campaigns include game scripts that cannot be fully validated.
+The game restores
 the saved world and difficulty with the current party. Loading does
 not install the host's save on guests' devices. Save separately as usual.
 Use a spare slot while testing. Only supported campaign levels appear.

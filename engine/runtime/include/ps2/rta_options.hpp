@@ -62,7 +62,9 @@ struct RtaOptions {
         std::fprintf(stderr,"[rta-glyphs] %s\n",xbox?"xbox":"playstation");
     }
     std::string draft;
+    bool confirmCampaign=std::string_view(env("RTA_CONFIRM_CAMPAIGN"))=="1";
     void saveOnline(){
+        std::fprintf(stderr,"[rta-confirm-campaign] %d\n",int(confirmCampaign));
         std::fprintf(stderr,"[rta-online] %d %s\n",room::chatButton.load(),room::profileName.c_str());
     }
     void editProfile(unsigned buttons,unsigned yes,unsigned back){
@@ -140,7 +142,7 @@ struct RtaOptions {
             scale=1;aspect=full=0;applied=false;
         }
         if(page==5){
-            room::chatButton=4;room::resetChat=true;room::profileName="Player";saveOnline();
+            confirmCampaign=false;room::chatButton=4;room::resetChat=true;room::profileName="Player";saveOnline();
         }
         if(page==3){
             setGlyphs(false);
@@ -363,13 +365,29 @@ struct RtaOptions {
             pick={};
         }
     } sandbox;
-    enum Screen {normal,lobby,codeEntry,waitingRoom,configure,lan,addressEntry,session,invalidWorld,trustHost};
+    enum Screen {normal,lobby,codeEntry,waitingRoom,configure,lan,addressEntry,session,invalidWorld,trustHost,modePicker,heroPicker};
+    RtaParty heroes;
+    static constexpr const char* lobbyModes[]={"New Campaign","Load Campaign","Arena Co-op","Arena Competitive"};
+    static bool enhanced(){return RtaParty::image==0x895580 && room::supportsCampaign();}
+    static std::string heroName(const std::string &row){
+        std::string name;
+        for(unsigned char c:row){
+            if(!c || name.size()==14)break;
+            name+=c>=32 && c<127 && c!='%'?char(c):'?';
+        }
+        return name;
+    }
+    bool badHero=false;
+    void importHero(){
+        badHero=!room::lobbyState.select(std::string(reinterpret_cast<char*>(g_ram+RtaParty::image),0x4c30));
+        selection=0;
+    }
     bool pickingCampaign=false;
     bool pickCampaign(unsigned result){
-        if(!pickingCampaign || screen!=lobby || ld32(rta_layout::browser)!=4)return false;
+        if(!pickingCampaign || (screen!=lobby && screen!=modePicker) || ld32(rta_layout::browser)!=4)return false;
         if(result==0xffffffffu){
             pickingCampaign=false;
-            selection=3;
+            selection=screen==lobby?3:1;
             return false;
         }
         if(result!=1)return false;
@@ -389,9 +407,18 @@ struct RtaOptions {
         std::fprintf(stderr,"[room] campaign browser row %u slot %u\n",row,slot);
         saved.scan(slot);
         if(saved.choices.empty())return true;
-        room::openRoom(4,0);
+        if(!room::lobbyState.active)room::openRoom(4,0,true);
+        auto &s=room::lobbyState;
         room::campaign=std::move(saved.choices.front().record);
-        screen=waitingRoom;
+        s.mode=1;s.character.clear();
+        heroes.choices.clear();
+        unsigned n=(unsigned char)room::campaign[0x6a];
+        for(unsigned j=0;j<n && j<4;++j){
+            auto record=room::campaign.substr(RtaParty::first+14+j*RtaParty::stride,0x4c30);
+            heroes.choices.push_back({"P"+std::to_string(j+1)+"  "+heroName(record),std::move(record)});
+        }
+        screen=n==1?waitingRoom:heroPicker;
+        badHero=n==1 && !s.select(heroes.choices.front().record);
         return true; // have the disc close the browser through its Back path
     }
     unsigned invite=0;
@@ -426,6 +453,85 @@ struct RtaOptions {
     std::string addressText(){
         return std::to_string(ip[0])+"."+std::to_string(ip[1])+"."+std::to_string(ip[2])+"."+std::to_string(ip[3]);
     }
+    bool paintLobby(Cpu &caller){
+        auto &s=room::lobbyState;
+        auto phase=room::phase();
+        if(caller.r[6].w[0]!=gameType || screen!=waitingRoom || !s.active ||
+           (phase!=room::waiting && phase!=room::approve && phase!=room::staging))return false;
+        if(ld32(rta_layout::browser)!=0xffffffffu)return true;
+        roomMenu(0);
+        restore();
+        // Use the import screen's framed windows and the title font. Keep
+        // temporary strings below the live menu stack, off the card image.
+        Cpu c=caller;
+        unsigned sp=caller.r[29].w[0]-512,buf=sp+64;
+        auto invoke=[&](unsigned pc,std::initializer_list<unsigned> args){
+            unsigned i=4;
+            for(auto v:args)set32(c.r[i++],v);
+            set32(c.r[29],sp);set32(c.r[31],0x100000);
+            c.budget=1000000;call(c,pc,0);
+            return c.r[2].w[0];
+        };
+        auto panel=[&](unsigned x,unsigned y,unsigned w,unsigned h){
+            st32(sp,0);
+            invoke(0x17fbb8,{x,y,w,h,6,0x80808080,0,0});
+        };
+        panel(19,128,356,252);panel(387,128,234,252);
+        unsigned font=caller.r[9].w[0];
+        constexpr unsigned gold=0x804ba3d6, ivory=0x80cde1ee, muted=0x808f9b9c, green=0x8077d794;
+        invoke(0x1800b8,{font,7,ivory,~0u});
+        auto text=[&](unsigned x,unsigned y,unsigned color,const std::string &str){
+            sandbox.writeText(buf,str.substr(0,90).c_str());
+            invoke(0x1802e0,{color,~0u,0});
+            invoke(0x181ca0,{x,y,buf,1000000});
+        };
+        text(197,142,gold,"Lobby Info");
+        text(504,142,gold,"Lobby Options");
+        invoke(0x180500,{});
+        font=ld32(0x4f7104); // Import browser body font.
+        invoke(0x1800b8,{font,7,ivory,~0u});
+        text(197,169,ivory,"Room Code: "+std::to_string(room::code()));
+        text(197,189,ivory,std::string("Mode: ")+lobbyModes[s.mode]);
+        // The save screen uses one-based difficulty, with zero mapped to Adventurous.
+        static constexpr const char *levels[]={"Adventurous","Adventurous","Courageous","Champion"};
+        unsigned difficulty=s.cards[0][4];
+        if(s.mode==1 && difficulty && difficulty<=4)
+            text(197,209,ivory,std::string("Difficulty: ")+levels[difficulty-1]);
+        for(unsigned j=0;j<4;++j){
+            auto &card=s.cards[j];
+            std::string line=room::lobbyNames[j].empty()?"P"+std::to_string(j+1):room::lobbyNames[j];
+            const auto profileLength=line.size();
+            unsigned color=muted;
+            if(j>=room::joined())line="Open";
+            else if(card[0] && card[0]<=7 && card[2]<12){
+                line+=" - L"+std::to_string(card[1])+" "+sandbox.races[card[2]]+" "+sandbox.jobs[card[0]-1]+" - Ready";
+                color=green;
+            }else{
+                line+=card[3]?" - Creating Character":" - Waiting";
+                color=ivory;
+            }
+            unsigned y=241+35*j;
+            sandbox.writeText(buf,line.c_str());
+            // Measure in the native font. Wide profile names can overflow even
+            // before a character is ready, and names may contain " - ".
+            if(j<room::joined() && invoke(0x181bf8,{font,buf,1000000})>328){
+                text(197,y-8,color,line.substr(0,profileLength));
+                text(197,y+8,color,line.substr(profileLength+3));
+                continue;
+            }
+            text(197,y,color,line);
+        }
+        invoke(0x180500,{});
+        invoke(0x1800b8,{caller.r[9].w[0],7,ivory,~0u});
+        for(unsigned j=0;j<count;++j){
+            unsigned y=261+26*j-13*(count-1);
+            bool disabled=j==0 && room::seat()==1 && !s.ready();
+            text(504,y,disabled?muted:j==selection?gold:ivory,
+                 j==selection?"> "+labels[j]+" <":labels[j]);
+        }
+        invoke(0x180500,{});
+        return true;
+    }
     void roomMenu(unsigned input){
         table=gameType;pad=input;count=0;
         if(screen==lobby){
@@ -435,6 +541,12 @@ struct RtaOptions {
             if(RtaParty::image==0x895580 && room::supportsCampaign()){
                 row(-1,"Load Campaign (Experimental)");
             }
+            row(-1,"Back");
+        }else if(screen==modePicker){
+            for(unsigned j=0;j<4;++j)row(-1,j==3 && room::joined()<2?"Competitive (2+ players)":lobbyModes[j]);
+            row(-1,"Back");
+        }else if(screen==heroPicker){
+            for(const auto &hero:heroes.choices)row(-1,hero.label);
             row(-1,"Back");
         }else if(screen==invalidWorld){
             row(-1,"Campaign unavailable");
@@ -461,7 +573,15 @@ struct RtaOptions {
             else if(phase==room::checkingStart)row(-1,"Checking campaign...");
             else if(phase==room::failed)row(-1,"Room unavailable");
             else if(phase==room::connecting)row(-1,"Connecting...");
-            else{
+            else if(room::lobbyState.active){
+                auto &s=room::lobbyState;
+                if(room::seat()==1)row(-1,s.locked || s.committed?"Starting...":"Start Game");
+                row(-1,badHero?"Retry Import":"Import Character");
+                row(-1,"Create Character");
+                if(room::seat()==1)row(-1,"Select Mode");
+                row(-1,"Leave Room");
+                return prepareRoomMenu();
+            }else{
                 row(-1,phase==room::approve?"Start Game":"Waiting for players");
                 row(-1,"Room "+std::to_string(room::code()));
                 for(unsigned i=1;i<=room::size();++i)
@@ -490,6 +610,9 @@ struct RtaOptions {
             }
             row(-1,"Cancel");
         }
+        prepareRoomMenu();
+    }
+    void prepareRoomMenu(){
         if(selection>=count)selection=0;
         for(unsigned i=0;i<4*(count+1);++i)backup[i]=ld32(table+4*i);
         for(unsigned i=0;i<count;++i)
@@ -514,8 +637,48 @@ struct RtaOptions {
             editing=submitCode=false;
             room::enteringCode=next==codeEntry;
         };
-        if(room::phase()!=room::playing && room::phase()!=room::aligning && (back || (yes && i+1==count))){
+        auto &s=room::lobbyState;
+        bool cancel=back || (yes && i+1==count);
+        if(s.active && !s.locked && !s.committed && room::phase()!=room::failed){
+            if(screen==modePicker || screen==heroPicker || screen==invalidWorld){
+                if(!pickingCampaign){
+                    room::poll();
+                    if(room::phase()==room::failed){show(waitingRoom);return 0;}
+                }
+                if(cancel)show(waitingRoom);
+                else if(yes && screen==modePicker && i<4 && (i!=3 || room::joined()>=2)){
+                    if(i==1){
+                        pickingCampaign=room::openCampaignBrowser();
+                        if(!pickingCampaign)show(invalidWorld);
+                    }else{
+                        s.mode=i;room::campaign.clear();show(waitingRoom);
+                    }
+                }else if(yes && screen==heroPicker){
+                    if(i<heroes.choices.size()){
+                        badHero=!s.select(heroes.choices[i].record);
+                        show(waitingRoom);
+                    }
+                }
+                return 0;
+            }
+            if(screen==waitingRoom && yes && !cancel && count>=3){
+                unsigned action=i+(room::seat()==1?0:1);
+                if(action==3 && room::seat()==1){show(modePicker);return 0;}
+                if(action==1 || action==2){
+                    selection=0;
+                    s.character.clear();
+                    if(action==1){
+                        room::stage(false);
+                        badHero=room::phase()==room::failed || !s.openImport();
+                    }else badHero=!s.create();
+                    return 0;
+                }
+            }
+        }
+        if(room::phase()!=room::playing && room::phase()!=room::aligning && cancel &&
+           (!s.locked || screen==trustHost || room::phase()==room::failed)){
             const bool leave=screen==lobby;
+            heroes.choices.clear();badHero=false;
             room::close();show(leave?normal:lobby);
             // The disc owns the transition from game type back to the title.
             if(leave)st32(pad+12,ld32(rta_layout::back));
@@ -535,7 +698,7 @@ struct RtaOptions {
                     }
                 }
                 if(i==0)show(codeEntry);
-                else{room::openRoom(4,0);show(waitingRoom);}
+                else{room::openRoom(4,0,enhanced());show(waitingRoom);}
             }
         }else if(screen==trustHost && yes && i==1 && room::phase()==room::needTrust){
             room::campaign.assign(RtaParty::size,0);
@@ -543,7 +706,7 @@ struct RtaOptions {
         }else if(screen==codeEntry){
             const bool enter=submitCode;submitCode=false;
             if((enter || (i==0 && yes)) && room::validCode(invite) && (!editing || typed.size()==4)){
-                room::openRoom(0,invite);show(waitingRoom);
+                room::openRoom(0,invite,enhanced());show(waitingRoom);
             }
             else if(i>=1 && i<=2){
                 if(invite>9999)invite=0;
@@ -566,14 +729,18 @@ struct RtaOptions {
             }
         }else if(screen==session || screen==waitingRoom){
             auto before=room::phase();
-            room::poll();
-            if(room::phase()==room::needTrust)show(trustHost);
-            if(before==room::approve && yes && i==0)room::acceptGuest();
+            if(before!=room::failed && before!=room::staging)room::poll();
+            if(s.active)room::stage(yes && i==0 && before==room::approve && s.ready());
+            if(room::phase()==room::needTrust && room::campaign.empty()){
+                if(confirmCampaign)show(trustHost);
+                else room::campaign.assign(RtaParty::size,0);
+            }
+            if(!s.active && before==room::approve && yes && i==0)room::acceptGuest();
             if(room::phase()==room::playing){
                 // Continue at the campaign selector with one seat per peer.
                 st32(rta_layout::count,room::size());st32(rta_layout::state,4);
                 st32(rta_layout::menu,rta_layout::nextMenu);st32(rta_layout::cursor,0);
-                show(normal);
+                heroes.choices.clear();badHero=false;show(normal);
             }
         }
         return 0;
@@ -598,11 +765,11 @@ struct RtaOptions {
             roomMenu(input);
             return;
         }
-        if(addr==partyModes && !room::campaign.empty()){
+        if(addr==partyModes && (room::lobbyState.committed || !room::campaign.empty())){
             table=addr;pad=input;count=1;
             for(unsigned i=0;i<8;++i)backup[i]=ld32(table+4*i);
             st32(table+16,0);st32(table+20,0);
-            labels[0]="Resume Campaign";
+            labels[0]=room::lobbyState.committed?lobbyModes[room::lobbyState.mode]:"Resume Campaign";
             return;
         }
         if(addr==players){
@@ -662,6 +829,7 @@ struct RtaOptions {
             row(-5,room::editingProfile?"Name: "+draft+"_":"Profile: "+room::profileName);
             row(-6,std::string("Chat: ")+combos[room::chatButton.load()]);
             std::lock_guard guard(room::chatLabelLock);
+            row(-8,confirmCampaign?"Confirm campaign downloads: On":"Confirm campaign downloads: Off");
             row(-7,room::captureChat?"Press key or Esc":"Chat key: "+room::chatLabel.substr(0,16));
             break;
         }
@@ -722,7 +890,11 @@ struct RtaOptions {
     unsigned finish(unsigned index){
         if(rta_party.active)return rta_party.finish(index);
         if(!table)return index;
-        if(table==partyModes){restore();return 0;}
+        if(table==partyModes){
+            restore();
+            auto &s=room::lobbyState;
+            return s.committed && s.mode>=2?s.mode-1:0;
+        }
         if(table==gameType){restore();return roomInput(index);}
         if(table==title){
             restore();
@@ -787,6 +959,8 @@ struct RtaOptions {
         } else if(id==-6 && ((press&yes) || (repeat&0xc0a000))){
             room::chatButton=(room::chatButton.load()+((repeat&0x408000)?8:1))%9;
             saveOnline();consume=yes|0xc0a000;
+        } else if(id==-8 && ((press&yes) || (repeat&0xc0a000))){
+            confirmCampaign=!confirmCampaign;saveOnline();consume=yes|0xc0a000;
         } else if(id==-7 && (press&yes)){
             room::captureChat=true;consume=yes;
         } else if(id==glyphRow){

@@ -55,7 +55,7 @@ sealed partial class OnlineRoom : IDisposable
     int nextName;
     public static bool ValidName(string name) => name.Length is >=1 and <=10 && name.Trim()==name &&
         name.All(c=>char.IsAsciiLetterOrDigit(c) || " _-".Contains(c));
-    public async Task Run(Uri uri, int room, int capacity, string profile="Player")
+    public async Task Run(Uri uri, int room, int capacity, string profile="Player",bool staging=false)
     {
         try
         {
@@ -66,6 +66,7 @@ sealed partial class OnlineRoom : IDisposable
             // Older servers require every seat to be filled. They ignore the
             // extension and see a two-seat request, so a pair can still start.
             bool flexible = room == 0 && capacity == 4;
+            if(staging)ws.Options.SetRequestHeader("X-Champions-Characters","1");
             if (flexible) ws.Options.SetRequestHeader("X-Champions-Lobby", "flex4");
             if(!ValidName(profile))throw new InvalidDataException();
             ws.Options.SetRequestHeader("X-Champions-Profile", profile);
@@ -100,7 +101,7 @@ sealed partial class OnlineRoom : IDisposable
                     case "HELLO":
                         seat = int.Parse(fields[2]); players = int.Parse(fields[3]);
                         if (players is < 2 or > 4 || seat < 0 || seat >= players) throw new InvalidDataException();
-                        code = int.Parse(fields[1]);
+                        connectedAt=Environment.TickCount64;code = int.Parse(fields[1]);
                         if (!relayOnly) _ = Discover(uri.Host, int.Parse(fields[5]), Convert.FromHexString(fields[4]));
                         break;
                     case "NAME":
@@ -109,7 +110,28 @@ sealed partial class OnlineRoom : IDisposable
                         if(!ValidName(name))throw new InvalidDataException();
                         Volatile.Write(ref names[slot],name);
                         break;
-                    case "COUNT": joined = int.Parse(fields[1]); break;
+                    case "COUNT":
+                        joined=int.Parse(fields[1]);
+                        if(joined<1 || joined>players)throw new InvalidDataException();
+                        break;
+                    case "ROSTER":{
+                        if(!staging || live || fields.Length!=2)throw new InvalidDataException();
+                        var data=Convert.FromHexString(fields[1]);
+                        if(data.Length!=29 || data[0]>3)throw new InvalidDataException();
+                        for(int j=1;j<29;j+=7)
+                            if(data[j]>7 || data[j+2]>=12 || (data[j]!=0 && data[j+1]==0))throw new InvalidDataException();
+                        lock(gate){
+                            data.CopyTo(snapshot,0);
+                            pending=0;
+                            rosterSeen=true;
+                        }
+                        break;
+                    }
+                    case "PREPARE":
+                        if(!staging || live || fields.Length!=2 || !int.TryParse(fields[1],out int id) || id<=0)
+                            throw new InvalidDataException();
+                        lock(gate)pending=id;
+                        break;
                     case "LINK":
                         IPEndPoint.TryParse(fields[2], out var endpoint);
                         links[int.Parse(fields[1])] = new Link(Convert.FromHexString(fields[3]), endpoint);
@@ -322,6 +344,42 @@ sealed partial class OnlineRoom : IDisposable
             Monitor.PulseAll(gate);
         }
     }
+    // Publish only a small preview before GO. Full records use the existing
+    // encrypted character exchange after every client accepts the roster.
+    readonly byte[] snapshot=new byte[29];
+    byte[]? published;
+    int pending,accepted;
+    bool rosterSeen;
+    long connectedAt;
+    internal async Task Stage(byte[] command,byte[] reply)
+    {
+        if(Failed || command[8]>3)throw new IOException("Lobby unavailable");
+        byte[]? outgoing=null;
+        lock(gate){
+            if(!rosterSeen){
+                if(Environment.TickCount64-connectedAt>5000)throw new IOException("Character lobby requires an updated room service");
+                reply[0]=3;
+                return;
+            }
+            var card=command[8..16];
+            if(seat!=0)card[0]=0;
+            if(!live && (published==null || !card.SequenceEqual(published))){
+                published=card;
+                outgoing=[2,..card];
+            }else if(!live && pending!=0 && accepted!=pending &&
+                    card.AsSpan(1).SequenceEqual(snapshot.AsSpan(1+7*seat,7)) &&
+                    (seat!=0 || card[0]==snapshot[0])){
+                accepted=pending;
+                outgoing=[3,..BitConverter.GetBytes(pending)];
+            }else if(!live && pending==0 && seat==0 && command[1]==1){
+                outgoing=[1,(byte)joined,..snapshot];
+            }
+            reply[0]=(byte)(live?2:pending!=0 && accepted==pending?1:0);
+            snapshot.CopyTo(reply,1);
+        }
+        if(outgoing!=null)await Send(outgoing);
+    }
+
     readonly List<(int sender,byte[] packet)> earlyControllers = new();
     // Called under gate. Each frame has at most three preceding command tails.
     void ReceiveController(int index,int sender,ReadOnlySpan<byte> payload)
@@ -406,6 +464,7 @@ sealed partial class OnlineRoom : IDisposable
     internal const int CharacterBytes = 0x4c30;
     const int ImportReady = -12, ImportData = -13, ImportDone = -14, Chunk = Payload - 16;
     readonly int[] importOwners = [-1,-1,-1,-1];
+    readonly int[] nextOwners = [-1,-1,-1,-1];
     readonly byte[]?[] importHashes = new byte[4][];
     int importId = 1, importing = -1, received;
     byte[]? incoming;
@@ -413,9 +472,16 @@ sealed partial class OnlineRoom : IDisposable
 
     void ReceiveImport(int kind, int sender, ReadOnlySpan<byte> packet)
     {
-        if (sender == seat || BitConverter.ToInt32(packet[4..]) != importId ||
-            BitConverter.ToInt32(packet[8..]) != generation) return;
-        int field = BitConverter.ToInt32(packet[12..]);
+        if(sender==seat || BitConverter.ToInt32(packet[8..])!=generation)return;
+        int id=BitConverter.ToInt32(packet[4..]);
+        int field=BitConverter.ToInt32(packet[12..]);
+        // A peer can finish the digest barrier and announce the next hero
+        // before the local waiter wakes. Keep one ordered announcement only.
+        if(id!=importId){
+            if(id==importId+1 && kind==ImportReady && importHashes[sender]!=null &&
+                field>=0 && field<players && nextOwners[sender]<0)nextOwners[sender]=field;
+            return;
+        }
         if (kind == ImportReady && field >= 0 && field <= 4 + MaxCompressed && importOwners[sender] < 0)
             importOwners[sender] = field;
         if (kind == ImportData && incoming != null && sender == importing &&
@@ -504,7 +570,8 @@ sealed partial class OnlineRoom : IDisposable
         {
             if (importHashes.Take(players).Any(x => !digest.SequenceEqual(x!)))
                 throw new IOException("Character digest mismatch");
-            Array.Fill(importOwners, -1);
+            nextOwners.CopyTo(importOwners,0);
+            Array.Fill(nextOwners,-1);
             Array.Clear(importHashes);
             incoming = null;
             importing = -1;
@@ -1281,7 +1348,7 @@ sealed class GameLink : IDisposable
     internal volatile int TestSlot = -1;
     internal Guid TestSession;
     internal int TestDistinctFrames;
-    internal byte[]? TestImportedCharacter;
+    internal readonly byte[]?[] TestCharacters=new byte[4][];
     internal int TestImportOwner = -1;
     internal Action<int,byte[]>? TestButtons;
 #endif
@@ -1307,8 +1374,8 @@ sealed class GameLink : IDisposable
                             room = new OnlineRoom(relayOnly,localCheckpoints);
                             string profile=Encoding.ASCII.GetString(command,2,2)+Encoding.ASCII.GetString(command,8,8);
                             profile=profile.TrimEnd('\0');
-                            _ = room.Run(new Uri(service), BitConverter.ToInt32(command, 4), command[1],
-                                profile.Length==0?"Player":profile);
+                            _ = room.Run(new Uri(service), BitConverter.ToInt32(command, 4), command[1]&127,
+                                profile.Length==0?"Player":profile,(command[1]&128)!=0);
                             break;
                         case 2: break;
                         case 3: _ = room!.Start(); break;
@@ -1354,6 +1421,10 @@ sealed class GameLink : IDisposable
                             await pipe.WriteAsync(reply);
                             await pipe.WriteAsync(decision);
                             continue;
+                        case 14:
+                            await room!.Stage(command,reply);
+                            await pipe.WriteAsync(reply);
+                            continue;
                         case 12:
                             var world = new byte[OnlineRoom.WorldBytes];
                             await pipe.ReadExactlyAsync(world);
@@ -1379,7 +1450,7 @@ sealed class GameLink : IDisposable
                             await pipe.ReadExactlyAsync(character);
                             var selected = await room!.Import(command[1], character);
 #if ROOM_TESTS
-                            TestImportedCharacter=selected;
+                            TestCharacters[command[1]]=selected;
                             TestImportOwner=command[1];
 #endif
                             await pipe.WriteAsync(reply);

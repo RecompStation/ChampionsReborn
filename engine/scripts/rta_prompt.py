@@ -233,6 +233,15 @@ if f"case {profile['serializerCase']}u: goto {label('serializer')[:-1]};" not in
     raise SystemExit("Unexpected party serializer entry")
 # Mode 4 returns a choice here, before applying a local party or fading out.
 if "campaignPick" in hooks:
+    inject("lobbyCreate", """    if(room::lobbyState.committed && room::phase()==room::playing){
+        // Run the creator's original setup before completing its first update.
+        // Its exit path releases the resources allocated by 2245B8.
+        set32(c.r[4],room::lobbyState.launch()?0:1);
+        call(c,0x22a360,depth+1);
+        return;
+    }""","rta_room")
+    inject("lobbyFinish", """    if(room::lobbyState.creating && room::lobbyState.finishCreation(c.r[4].w[0]!=0))
+        set32(c.r[4],1);""","rta_room")
     inject("campaignPick", """    if(rta_options.pickCampaign(c.r[2].w[0]))
         set32(c.r[2],0xffffffffu);""","rta_options")
 inject("prepareLoad","    rta_party.prepareLoad();","rta_party")
@@ -380,6 +389,19 @@ for name, statement in {
     "finish":"set32(c.r[16],rta_options.finish(c.r[16].w[0]));",
 }.items():
     inject(name,"    "+statement,"rta_options")
+
+if "lobbyPaint" in hooks:
+    inject("lobbyPaint", """    if(rta_options.paintLobby(c)){
+        c.pc=c.r[31].w[0];
+        return;
+    }""","rta_options")
+    # The mode-9 reader has already checked and decoded the selected row.
+    # Close via the browser cleanup instead of applying it to a live player.
+    inject("lobbyImport", """    if(room::lobbyState.importing){
+        rta_options.importHero();
+        goto L_@importCancel;
+    }""","rta_options")
+    inject("lobbyCancel","    room::lobbyState.importing=false;","rta_room")
 
 # Change the compiled constants, since writing the original instructions
 # after static translation does not update the native projection routines.

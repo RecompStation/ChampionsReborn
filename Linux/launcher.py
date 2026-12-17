@@ -87,6 +87,12 @@ def profile_name(data):
     return "Player"
 
 
+def confirm_campaign(data):
+    try:
+        return (data/"confirm-campaign.txt").read_text().strip()=="1"
+    except (OSError, UnicodeError):
+        return False
+
 def chat_pad(data):
     try:
         value=int((data/"chat-pad.txt").read_text())
@@ -208,6 +214,7 @@ def run(options, number):
     env.pop("RTA_LAUNCH_SLOT",None)
     launch_source=configure_controllers(env)
     env["RTA_GLYPHS"]=glyph_settings(data)
+    env["RTA_CONFIRM_CAMPAIGN"]="1" if confirm_campaign(data) else "0"
     env["RTA_PROFILE_NAME"]=profile_name(data)
     env["RTA_CHAT_PAD"]=str(chat_pad(data))
     env["RTA_PAD"]=pad_settings(data)
@@ -272,6 +279,9 @@ def run(options, number):
                         log.write(line)
                 except OSError:
                     pass
+            confirm=re.fullmatch(r"\[rta-confirm-campaign\] ([01])",line.strip())
+            if confirm:
+                (data/"confirm-campaign.txt").write_text(confirm[1])
             online=re.fullmatch(r"\[rta-online\] ([0-8]) ([a-zA-Z0-9 _-]{1,10})",line.strip())
             if online:
                 (data/"profile-name.txt").write_text(online[2])

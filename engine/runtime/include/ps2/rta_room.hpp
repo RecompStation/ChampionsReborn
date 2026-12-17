@@ -12,7 +12,11 @@ struct Cpu;
 namespace room {
 inline std::atomic<bool> enteringAddress{false}, disconnected{false};
 inline std::atomic<unsigned> pastedIP{0};
-enum Phase { idle, waiting, connecting, approve, aligning, playing, failed };
+bool supportsCampaign();
+bool openCampaignBrowser();
+bool validCampaign(const std::string &data);
+inline std::string campaign;
+enum Phase { idle, waiting, connecting, approve, aligning, playing, failed, checkingStart, needTrust, transferring, staging };
 Phase phase();
 std::string address();
 inline std::atomic<bool> enteringCode{false};
@@ -101,7 +105,23 @@ inline void receiveName(unsigned char *sample,unsigned seat){
     const unsigned char neutral[]={0,0,128,128,128,128,255,255};
     std::memcpy(sample,neutral,8);
 }
-void openRoom(unsigned players,unsigned code);
+struct Lobby {
+    bool active=false, creating=false, importing=false, committed=false, locked=false;
+    unsigned mode=0, newDifficulty=1;
+    unsigned unlocked() const;
+    bool campaignReady() const;
+    unsigned char cards[4][7]{};
+    std::string character;
+    bool ready() const;
+    bool select(std::string record);
+    bool create();
+    bool openImport();
+    bool finishCreation(bool cancelled);
+    bool launch();
+};
+inline Lobby lobbyState;
+void stage(bool start);
+void openRoom(unsigned players,unsigned code,bool lobby=false);
 unsigned size();
 unsigned joined();
 unsigned seat();

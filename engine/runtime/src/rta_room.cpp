@@ -28,6 +28,7 @@ namespace ps2 { bool roomDatagram(Cpu&,bool); bool interpretRoomChecksum(Cpu&); 
 #include "ps2/os.hpp"
 #include <chrono>
 #include <thread>
+#include <cmath>
 #include <fstream>
 #include <filesystem>
 #include <vector>
@@ -636,13 +637,15 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
     }
     unsigned char request[16]{},reply[33]{};
     request[0]=op;request[1]=n;
+    if(op==2 && !hosting && supportsCampaign() && !lobbyState.active)request[1]=1;
     std::memcpy(request+4,&code,4);
     // The create/join command has ten unused bytes, split by the room code.
     if(op==1){
+        if(lobbyState.active)request[1]|=128;
         for(auto& name:lobbyNames)name.clear();
         for(unsigned i=0;i<profileName.size() && i<10;++i)request[i<2?2+i:6+i]=profileName[i];
     }
-    if(op==4 && pads)std::memcpy(request+8,pads,8);
+    if((op==4 || op==14) && pads)std::memcpy(request+8,pads,8);
     const bool first=op==4 && !sequence;
     const bool candidate=first && nativeProbe::ready();
     if(candidate){
@@ -699,10 +702,12 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
        (op==11 && !transfer(true,pads,frameSize)) ||
        (op==10 && !transfer(true,pads,16)) ||
        (op==9 && !transfer(true,pads,n==4 || n==5?82:55)) ||
+       (op==12 && !transfer(true,pads,0x4bc78)) ||
        (op==8 && !transfer(true,pads,0x4c30)) ||
        !transfer(false,reply,sizeof(reply)) ||
        (op==11 && !reply[32] && !transfer(false,pads,4*frameSize)) ||
        (op==9 && !reply[32] && !transfer(false,pads,n==4 || n==5?82:55)) ||
+       (op==13 && !reply[32] && reply[0]==1 && !transfer(false,pads,0x4bc78)) ||
        (op==8 && !reply[32] && !transfer(false,pads,0x4c30))){
 #ifdef _WIN32
         CloseHandle(bridge);
@@ -713,11 +718,20 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
         return false;
     }
     if(reply[32])return false;
-    if(op==11)return true;
+    if(op==11 || op==12)return true;
+    if(op==13){
+        if(reply[0]==0)return true;
+        if(reply[0]!=1 || !validCampaign(campaign))return false;
+        if(lobbyState.committed && lobbyState.cards[0][4]!=1+(unsigned char)campaign[0x6c])return false;
+        std::fprintf(stderr,"[room] validated campaign received %s\n",campaign.c_str());
+        state=aligning;
+        return true;
+    }
     if(op==10){pads[0]=reply[0];return true;}
     if(first){
         nativeProbe::observedCount=0;
         nativeProbe::discMode=candidate && request[7]==12 && reply[0]==0xe3;
+        if(!campaign.empty() && !nativeProbe::discMode)return false;
         if(request[7]==12)std::fprintf(stderr,"[room] disc loop %s\n",nativeProbe::discMode?"negotiated":"unavailable, using fallback");
         nativeProbe::intent=(candidate && request[7]>=10 && reply[0]==0xe2);
         nativeProbe::items=nativeProbe::intent || (candidate && request[7]>=7 && reply[0]==0xdf);
@@ -775,6 +789,16 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
     std::memcpy(&invitation,reply+4,4);
     if(seats<2||seats>4||localSeat>=seats||occupied>seats)return false;
     if(reply[0]==3){
+        if(lobbyState.active){
+            state=staging;sequence=0;
+            setupLocal(reply+9);
+            std::fprintf(stderr,"[room] P%u of %u, %u direct connections at start\n",localSeat+1,seats,reply[8]);
+            return true;
+        }
+        if(op==3 && !campaign.empty()){state=checkingStart;return true;}
+        if(reply[30]==1){state=checkingStart;return true;}
+        if(reply[30]==2 && campaign.empty()){state=needTrust;return true;}
+        if(reply[30]==0 && !hosting && !campaign.empty())return false;
         state=aligning;sequence=0;
         setupLocal(reply+9);
         std::fprintf(stderr,"[room] P%u of %u, %u direct connections at start\n",localSeat+1,seats,reply[8]);
@@ -944,10 +968,26 @@ bool exchangeCharacter(unsigned owner,std::string& record){
     fail();
     return false;
 }
+bool supportsCampaign(){
+    return os::env("RTA_ORIGINAL_LOOP")=="1" && os::env("RTA_FRAME_SYNC")=="1";
+}
+bool openCampaignBrowser(){
+    // Same mode-4 slot browser and title flag as the USA Load Game handler.
+    if(!supportsCampaign() || (state!=idle && !(lobbyState.active && hosting)) || ld32(0x88d3a0)!=0xffffffffu ||
+       ld32(0x88d3c8) || ld32(0x88d3c0))return false;
+    constexpr unsigned top=0x1fff000;
+    nativeProbe::Preserve<4096> stack(top-4096);
+    Cpu c{};c.budget=100000;
+    set32(c.r[29],top);set32(c.r[31],0x100000);
+    set32(c.r[4],0);set32(c.r[5],1);
+    call(c,0x2176e0,0);
+    return c.pc==0x100000 && ld32(0x88d3a0)==4;
+}
 unsigned joined(){return occupied;}
 unsigned code(){return invitation;}
-void openRoom(unsigned players,unsigned code){
+void openRoom(unsigned players,unsigned code,bool lobby){
     close();
+    lobbyState.active=lobby;
     hosting=code==0;managed=true;
     if(!callLauncher(1,players,code))fail();
 }
@@ -961,6 +1001,31 @@ static unsigned catalogLevel(const unsigned char *name,unsigned size){
     for(unsigned at=0x53d6b8;at<0x53da70;at+=8)
         if(!std::memcmp(g_ram+at,name,size))return at;
     return 0;
+}
+
+// USA v2.00 full level image. Only accept a simple catalog destination.
+// The remaining opaque level script state still requires a trusted host.
+static constexpr unsigned firstPlayer=0x320, playerStride=0x4c3e;
+bool validCampaign(const std::string &data){
+    if(data.size()!=0x4bc78)return false;
+    auto p=reinterpret_cast<const unsigned char*>(data.data());
+    auto word=[&](unsigned i){return p[i]+256u*p[i+1];};
+    auto end=static_cast<const unsigned char*>(std::memchr(p,0,9));
+    unsigned n=word(0x6a);
+    if(!end || !catalogLevel(p,unsigned(end-p)+1) || p[0x14] ||
+       !std::memcmp(p,"pvp",3) || !std::memcmp(p,"comp",4) ||
+       word(0x68)!=0x4c30 || n<1 || n>4 || word(0x31c)!=n || word(0x31e) ||
+       word(0x6c)>3 || word(0x6e))return false;
+    for(unsigned i=0;i<n;++i)for(unsigned j=0;j<3;++j){
+        float coord;
+        std::memcpy(&coord,p+firstPlayer+i*playerStride+2+j*4,4);
+        if(!std::isfinite(coord) || std::fabs(coord)>1000000)return false;
+    }
+    for(unsigned i=0x13418;i<0x16118;i+=36){
+        if(!p[i])return true;
+        if(!std::memchr(p+i,0,32))return false;
+    }
+    return false;
 }
 
 // Resolve only complete local level names. The room supplies an area hash,
@@ -3982,7 +4047,15 @@ void finishNativeSave(){
     std::fprintf(stderr,"[room] native save exit applied P%u\n",player+1);
 }
 
+static int previousReload=-1;
+static void endReload(){
+    if(previousReload>=0)st8(0x4f8f28,previousReload);
+    previousReload=-1;
+}
 void close() {
+    endReload();
+    campaign.clear();
+    lobbyState={};
     survivor=4;
     nativeProbe::discMode=false;
     loop.seeded=loop.campaignStarted=false;
@@ -4076,9 +4149,171 @@ void join(const std::string &ip) {
     state = connecting;
     deadline = GetTickCount64() + 30000;
 }
+// The server freezes membership before it gives the peers encryption keys.
+// Keep controller negotiation stopped until everyone commits a character.
+bool Lobby::ready() const {
+    if(occupied<2 || character.empty())return false;
+    for(unsigned i=0;i<occupied;++i)if(!cards[i][0])return false;
+    return true;
+}
+static bool validHero(const std::string &s){
+    if(s.size()!=0x4c30)return false;
+    auto n=s.find(char(0));
+    unsigned job,race;
+    std::memcpy(&job,s.data()+0x50,4);
+    std::memcpy(&race,s.data()+0x54,4);
+    return n && n<32 && s.find('%')>=n && job<7 && race<12 && s[0x58]!=0;
+}
+bool Lobby::select(std::string row){
+    if(!validHero(row))return false;
+    auto check=row;
+    if(!discCharacter(check,true) || !discCharacter(check,false) || check!=row)return false;
+    character=std::move(row);
+    std::fprintf(stderr,"[room] lobby character selected class %u level %u\n",unsigned(character[0x50]),unsigned((unsigned char)character[0x58]));
+    return true;
+}
+static bool menuCall(unsigned pc,unsigned arg=0,unsigned *result=nullptr){
+    constexpr unsigned top=0x1fff000;
+    nativeProbe::Preserve<0x8000> stack(top-0x8000);
+    Cpu c{};c.budget=4000000;
+    set32(c.r[29],top);set32(c.r[31],0x100000);set32(c.r[4],arg);
+    call(c,pc,0);
+    if(result)*result=c.r[2].w[0];
+    return c.pc==0x100000;
+}
+unsigned Lobby::unlocked() const{
+    // Original difficulty check at 1E1A88. The online campaign config
+    // and card validator currently support through Champion.
+    unsigned limit=0;
+    return menuCall(0x1ec448,0,&limit)?std::min(limit,3u):0;
+}
+bool Lobby::campaignReady() const{
+    // Keep both peers on the same confirmed tick through pad discovery
+    // (174A10 polls every 60 frames). Launching as soon as the clock is
+    // seeded can open Pause on entry. Three polls passed both campaign tests.
+    constexpr unsigned startupTicks=3*60;
+    return committed && mode<=1 && state==playing && loop.seeded &&
+           nativeProbe::session.played>startupTicks;
+}
+bool Lobby::openImport(){
+    if(!active || locked || creating || importing || state==playing ||
+       ld32(0x88d3a0)!=0xffffffffu || ld32(0x88d3c8) || ld32(0x88d3c0))return false;
+    // Same entry as the character creator at 2261E0, using the local pad.
+    st32(0x4f711c,0);st32(0x4f7120,0);st32(0x4f7124,0);
+    importing=menuCall(0x2180b4) && ld32(0x88d3a0)==9;
+    return importing;
+}
+bool Lobby::create(){
+    if(!active || locked || creating || state==playing)return false;
+    st32(0x4d8ae0,1);st32(0x4f711c,0);st32(0x4f7120,0);st32(0x4f7124,0);
+    st32(0x4f719c,1);
+    creating=true;
+    stage(false);
+    if(state==failed)return false;
+    if(!menuCall(0x1e3ba0)){creating=false;return false;}
+    return true;
+}
+bool Lobby::finishCreation(bool cancelled){
+    creating=false;
+    if(!cancelled){
+        // The local game normally materializes new characters at 321024.
+        // Do that now and use the card writer to remove live pointers.
+        bool ok=menuCall(0x2247ec) && menuCall(0x216c80) &&
+            select(std::string(reinterpret_cast<char*>(g_ram+0x879ec0),0x4c30));
+        std::fprintf(stderr,"[room] lobby creation %s\n",ok?"ready":"rejected");
+    }
+    st32(0x4f6b78,1);st32(0x4f6b7c,0x4f6bf8);
+    st8(0x4fdc70,0);
+    return true;
+}
+bool Lobby::launch(){
+    // The title validates against each console's local unlocks. The room
+    // uses the host's checked choice, even on a guest with a fresh card.
+    if(mode<=1)st32(0x4f719c,mode==1?(unsigned char)campaign[0x6c]:newDifficulty);
+    committed=false;
+    if(!active || !nativeProbe::discMode || seats<2 || seats>4){fail();return false;}
+    std::string rows[4];
+    for(unsigned i=0;i<seats;++i){
+        rows[i]=i==localSeat?character:std::string(0x4c30,0);
+        if(!exchangeCharacter(i,rows[i]))return false;
+        if(!validHero(rows[i]) ||
+           rows[i][0x50]+1!=cards[i][0] || (unsigned char)rows[i][0x58]!=cards[i][1] ||
+           rows[i][0x54]!=cards[i][2]){fail();return false;}
+    }
+    st32(0x4d8ae0,seats);
+    for(unsigned i=0;i<seats;++i){
+        unsigned base=0x4d8af0+i*0x4c30;
+        std::memcpy(g_ram+base,rows[i].data(),0x4c30);
+        if(ld32(base+0xac)==0)st32(base+0xac,ld32(base+0xb0));
+        if(!menuCall(0x216ea8,i)){fail();return false;}
+        st8(base+0x4c24,mode==3?i:0);
+        if(!menuCall(0x1be1d8,i)){fail();return false;}
+    }
+    // Continue at the original successful end of character selection.
+    st8(0x8e2c01,0);st32(0x4fbbd8,0);
+    std::fprintf(stderr,"[room] lobby installed %u characters mode %u\n",seats,mode);
+    return true;
+}
+void stage(bool start){
+    if(state!=staging && state!=waiting && state!=approve)return;
+    auto &s=lobbyState;
+    unsigned char message[32]{};
+    if(start && s.ready())std::fprintf(stderr,"[room] lobby start seats %u ready %d host %d mode %u\n",occupied,int(s.ready()),int(hosting),s.mode);
+    message[0]=s.mode;
+    message[4]=s.creating;
+    if(hosting && s.mode==0)message[5]=1+s.newDifficulty;
+    if(hosting && s.mode==1 && campaign.size()==0x4bc78)
+        message[5]=1+(unsigned char)campaign[0x6c];
+    if(!s.character.empty()){
+        message[1]=s.character[0x50]+1;message[2]=s.character[0x58];message[3]=s.character[0x54];
+
+    }
+    if(!callLauncher(14,start && hosting && s.ready(),0,message) ||
+       message[1]>3 || message[0]>3){fail();return;}
+    if(message[0]==3)return;
+    if(!hosting)s.mode=message[1];
+    if(message[0]==2 && s.mode!=message[1]){fail();return;}
+    s.locked=message[0]!=0;
+    std::memcpy(s.cards,message+2,sizeof s.cards);
+    if(message[0]!=2 || state!=staging)return;
+    if(!s.ready() || (s.mode==1 && hosting && !validCampaign(campaign))){fail();return;}
+    const unsigned value=s.cards[0][4];
+    if(s.mode==0){
+        if(value<2 || value>4 || (hosting && (value!=1+s.newDifficulty || s.newDifficulty>s.unlocked()))){
+            fail();return;
+        }
+        s.newDifficulty=value-1;
+    }else if(s.mode==1 && (!value || value>4)){
+        fail();return;
+    }
+    s.committed=true;
+    if(s.mode==1)state=needTrust;
+    else state=aligning;
+}
 void poll() {
     if(managed){
-        if(state!=aligning && state!=playing && !callLauncher(2))fail();
+        if(state==transferring){
+            if(!callLauncher(13,0,0,reinterpret_cast<unsigned char*>(campaign.data())))fail();
+            return;
+        }
+        if(state==aligning || state==playing || state==staging)return;
+        if(state==needTrust && lobbyState.active){
+            if(campaign.empty())return;
+            state=aligning;
+        }else if(!callLauncher(2)){fail();return;}
+        if(state==aligning && !campaign.empty()){
+            if(!managed || !supportsCampaign() || campaign.size()!=0x4bc78 ||
+               (!localSeat && !validCampaign(campaign))){fail();return;}
+            // Never send the old party's character records. Retain spawn
+            // points for occupied seats and use the leader spawn for extras.
+            if(!localSeat)for(unsigned i=0;i<4;++i){
+                char *row=campaign.data()+firstPlayer+i*playerStride;
+                if(i>=unsigned((unsigned char)campaign[0x6a]))std::memcpy(row,campaign.data()+firstPlayer,14);
+                std::memset(row+14,0,playerStride-14);
+            }
+            if(!callLauncher(12,0,0,reinterpret_cast<unsigned char*>(campaign.data()))){fail();return;}
+            state=transferring;
+        }
         return;
     }
     if (state == waiting) {
@@ -4163,17 +4398,49 @@ bool exchange(unsigned char *local, unsigned char *remote) {
         std::fprintf(stderr, "[room] exchanged %u inputs\n", sequence);
     return true;
 }
+static bool loadDiscCampaign(unsigned sp){
+    constexpr unsigned image=0x895580;
+    if(!validCampaign(campaign))return false;
+    auto invoke=[&](unsigned entry,unsigned arg){
+        Cpu c{};c.budget=4000000;
+        set32(c.r[29],sp);set32(c.r[31],0x100000);set32(c.r[4],arg);
+        call(c,entry,0);
+        return c.pc==0x100000;
+    };
+    // Use the card writer's pointer fixups on each newly selected character.
+    for(unsigned i=0;i<seats;++i){
+        if(!invoke(0x216c80,i))return false;
+        auto row=campaign.data()+firstPlayer+i*playerStride;
+        if(i>=unsigned((unsigned char)campaign[0x6a]))std::memcpy(row,campaign.data()+firstPlayer,14);
+        std::memcpy(row+14,g_ram+0x879ec0+i*0x4c30,0x4c30);
+    }
+    // Discard any unused rows even if a sender left stale records there.
+    std::memset(campaign.data()+firstPlayer+seats*playerStride,0,(4-seats)*playerStride);
+    std::memcpy(g_ram+image,campaign.data(),campaign.size());
+    st16(image+0x6a,seats);st32(image+0x31c,seats);
+    // Follow the reload branch of 2195A8 without mounting a guest card.
+    previousReload=ld8(0x4f8f28);
+    st8(0x4f8f28,1);
+    st32(0x41b4f8,0);st8(0x4d8a08,1);st8(0x4039c0,1);
+    if(!invoke(0x221d60,0) || ld32(0x4d8ae0)!=seats ||
+       ld32(0x4f719c)!=ld32(image+0x6c) ||
+       std::strncmp(reinterpret_cast<const char*>(g_ram+destinationAddress),campaign.c_str(),9))return false;
+    std::fprintf(stderr,"[room] disc restored campaign %s difficulty %u players %u\n",
+                 campaign.c_str(),ld32(0x4f719c),seats);
+    campaign.clear();
+    return true;
+}
 // 1E18EC selects Play Missions, Arena Co-op or Arena Versus. The
 // scramble menu forces one player at 1E1990. It is not a room launch.
 static bool startDiscCampaign(){
     using namespace nativeProbe;
-    if(!loopExperiment() || loop.campaignStarted || !loop.seeded)return true;
+    if(!loopExperiment() || loop.campaignStarted || !loop.seeded)return campaign.empty();
     loop.campaignStarted=true;
     const unsigned versus=ld32(0x4f711c), arena=ld32(0x4f7120);
-    if(ld32(0x4d8ae0)!=seats || ld32(0x4f7124) || versus>arena || arena>1)return true;
+    if(ld32(0x4d8ae0)!=seats || ld32(0x4f7124) || versus>arena || arena>1 || (arena && !campaign.empty()))return campaign.empty();
     auto hub=[](){return !std::memcmp(g_ram+destinationAddress,"hub",4) ||
                          !std::memcmp(g_ram+destinationAddress,"hub2",5);};
-    if(!arena && !hub())return true;
+    if(!arena && !hub())return campaign.empty();
     const unsigned difficulty=ld32(0x4f719c);
     if(difficulty>3)return false;
     constexpr unsigned top=0x1fff000, config=0x402a30, launch=0x402b90;
@@ -4207,6 +4474,42 @@ static bool startDiscCampaign(){
         return false;
     };
     if(!run(arena+versus))return false;
+    if(!arena){
+        // NetLaunch continues after the destination store. 21F144(1)
+        // initializes the transient level image, leaving the already installed
+        // player records alone. The next block installs the network roster,
+        // which the room has already done at session startup.
+        constexpr unsigned sp=top-0x2000;
+        Preserve<0x8400> launchFrame(top-0x8400);
+        Cpu init{};init.budget=2000000;
+        set32(init.r[29],sp);set32(init.r[2],seats);
+        if(!interpretRoomSlice(init,0x1375a4,0x1375e0,0x64a15b2d,0))return false;
+        if(!campaign.empty())return loadDiscCampaign(sp);
+        auto reportProgress=[&](){
+            // Query the disc's own Available, Complete and alignment predicates.
+            // No inferred unlocks and no copying leader progress into guests.
+            auto query=[&](unsigned address,unsigned mission=0){
+                Cpu q{};q.budget=10000;
+                set32(q.r[29],sp);set32(q.r[31],0x100000);
+                set32(q.r[4],difficulty);set32(q.r[5],mission);
+                call(q,address,0);
+                return q.pc==0x100000?q.r[2].w[0]:~0u;
+            };
+            unsigned available=0,complete=0;
+            for(unsigned i=0;i<13;++i){
+                unsigned a=query(0x1bf698,i),b=query(0x1bf730,i);
+                if(a>1 || b>1)return false;
+                available|=a<<i;complete|=b<<i;
+            }
+            unsigned chosen=query(0x1bf960),evil=query(0x1bf8d8);
+            if(chosen==~0u || evil==~0u)return false;
+            std::fprintf(stderr,"[room] disc leader difficulty %u alignment %s available %04x complete %04x\n",
+                difficulty,!chosen?"neither":evil?"evil":"good",available,complete);
+            return true;
+        };
+        // A diagnostic read must never prevent a valid campaign from starting.
+        if(!reportProgress())std::fprintf(stderr,"[room] disc leader progress unavailable\n");
+    }
     if(os::env("RTA_FRAME_TEST")=="1" && !arena){
         Preserve<0x51> destination(destinationAddress);
         Preserve<0x18> modes(0x4f7110);
@@ -4217,17 +4520,50 @@ static bool startDiscCampaign(){
                                       reinterpret_cast<const char*>(g_ram+ld32(0x5037b8+4*i))))return false;
         }
         std::fprintf(stderr,"[room] disc arena co-op and 10 versus launches verified\n");
+        // Exercise the original mission script handlers on temporary
+        // progress only. The script sets availability and completion separately.
+        auto missionTest=[&](){
+            const unsigned first=0x4dd6af+13*difficulty;
+            Preserve<13> p1(first),p2(first+0x4c30),p3(first+2*0x4c30),p4(first+3*0x4c30);
+            constexpr unsigned args=top-512;
+            auto script=[&](unsigned address,unsigned value=0,unsigned mission=1){
+                Cpu probe{};probe.budget=10000;
+                st32(args+4,mission);st32(args+8,value);
+                set32(probe.r[5],args);set32(probe.r[29],args);set32(probe.r[31],0x100000);
+                call(probe,address,0);
+                return probe.pc==0x100000?probe.r[2].w[0]:~0u;
+            };
+            auto gateway=[&](unsigned address,unsigned index){
+                Cpu probe{};probe.budget=10000;
+                set32(probe.r[4],index);set32(probe.r[29],args);set32(probe.r[31],0x100000);
+                call(probe,address,0);
+                return probe.pc==0x100000?probe.r[2].w[0]:~0u;
+            };
+            // Gateway indices start at zero, while the script uses mission 1.
+            // Give P2 a different unlock to check the gateway follows P1.
+            for(unsigned j=0;j<4;++j)std::memset(g_ram+first+j*0x4c30,0,13);
+            st8(first+0x4c30+2,1);
+            if(script(0x1420d0,1) || script(0x1420fc)!=1 || script(0x142084)!=0 ||
+               script(0x1420a4) || script(0x142084)!=1 || script(0x1420fc)!=1)return false;
+            for(unsigned j=0;j<seats;++j)if(ld8(first+1+j*0x4c30)!=3)return false;
+            if(gateway(0x2310d4,1)!=0 || gateway(0x2314c8,0)!=0)return false;
+            if(script(0x1420d0,1,2) || script(0x142084,0,2)!=0)return false;
+            return gateway(0x2310d4,1)==1 && gateway(0x231078,1)==1 &&
+                   gateway(0x2310a8,1)==1 && gateway(0x2314c8,0)==1;
+        };
+        if(!missionTest())return false;
+        std::fprintf(stderr,"[room] disc mission availability and completion verified\n");
         // Exercise both routes with temporary leader progress. No save
         // game is required and the actual load destination is unchanged.
         Preserve<2> flags(0x4dd70a);
         Preserve<1> mission(0x4dd6b0+13*difficulty);
-        for(unsigned route=0;route<2;++route){
-            st8(0x4dd70b,1u<<difficulty);st8(0x4dd70a,1u<<difficulty);
+        for(unsigned side=0;side<2;++side)for(unsigned route=0;route<2;++route){
+            st8(0x4dd70b,1u<<difficulty);st8(0x4dd70a,side<<difficulty);
             st8(0x4dd6b0+13*difficulty,route<<1);
             Cpu probe{};probe.budget=10000;
             set32(probe.r[29],top);set32(probe.r[31],0x100000);
             call(probe,0x1ec300,0);
-            if(probe.pc!=0x100000 || probe.r[2].w[0]!=0x53d6b8+8*route)return false;
+            if(probe.pc!=0x100000 || probe.r[2].w[0]!=0x53d6b8+8*(side && route))return false;
         }
         std::fprintf(stderr,"[room] disc campaign hub and hub2 verified\n");
     }
@@ -4264,6 +4600,7 @@ void beginArea() {
     loadingArea=true;
 }
 void finishArea() {
+    endReload();
     if(!loadingArea)return;
     loadingArea=false;
     resetDiscLoop();

@@ -55,9 +55,42 @@ to each model. Some grips and foot placements may differ between races.
 
 ## Online Multiplayer (experimental)
 
-Use the same build and disc edition on every device. Keep the included `rooms.url.txt` beside the launcher. In **New Game → Online Multiplayer**, the host creates a room and shares the four-digit code privately. Set your lobby name and chat bindings in **Online** in the launcher or **Options > Online** in game. Names are unverified. Guests join with that code. At character selection, create a character or use **Import** to select a saved one. Only import with trusted players. Each player saves their own character.
+Use the same build and disc edition on every device. Keep the included `rooms.url.txt` beside the launcher. In **New Game → Online Multiplayer**, the host creates a room and shares the four-digit code privately. Set your lobby name and chat bindings in **Online** in the launcher or **Options > Online** in game. Names are unverified. Guests join with that code. In the USA v2.00 lobby, create a character or use **Import Character** to select a saved one. Only import with trusted players. Each player saves their own character.
 
 USA v2.00 uses the original online gameplay loop over the relay by default. European builds keep their existing room settings. Start a fresh session after updating. The separate Direct LAN option supports two players.
+
+For a new USA v2.00 online campaign, have the host import the character whose
+progress you want to follow. Select the same difficulty as before.
+The game starts at a hub and uses the host character's mission unlocks
+at the Planar Gateway. Choosing a side and completing a mission are
+separate milestones. Import does not resume a mid-level checkpoint.
+
+USA v2.00 online rooms use the updated room service. All players need
+the same build. Join Existing Game works for every mode. In the lobby,
+use Lobby Options to create a character or open the original Import
+Character screen. Lobby Info shows the room code, mode, campaign difficulty
+when applicable, and each player's status. Selecting a new character
+clears readiness until you finish.
+The host can use Select Mode to switch between New Campaign, Load Campaign,
+Arena Co-op and Arena Competitive. Competitive requires at least two players.
+Start Game becomes available when two to four players have characters.
+For New Campaign, the host can use Select Difficulty to choose an unlocked
+difficulty up to Champion. Adventurous is the default. Load Campaign uses
+the difficulty stored in the save. Start Game takes the party directly into
+either campaign. Arena keeps its own setup screens.
+
+Load Campaign is experimental. Host a room, then choose Select Mode > Load Campaign.
+Pick a slot in the original Load Game screen. A single character is selected
+automatically. For a party save, pick one of its characters. To follow the
+same mission progress, use the original leader.
+Guests receive the campaign automatically by default. Enable Confirm
+campaign downloads in Online settings to be asked first. Only join trusted
+hosts. Campaigns include game scripts that cannot be fully validated.
+The game restores
+the saved world and difficulty with the current party. Loading does
+not install the host's save on guests' devices. Save separately as usual.
+Use a spare slot while testing. Only supported campaign levels appear.
+Large saves (over 64 KiB compressed) can fail to transfer.
 
 ## Developer checks
 
@@ -74,7 +107,7 @@ The network tests start a loopback server, exercise two through four seats,
 verify per-frame input order, simulate UDP loss and check relay-only rooms.
 Run `dotnet run --project RoomTests -c Release -- --launcher-modes` to check launcher defaults. For a two-player test with the same defaults, use `dotnet run --project RoomTests -c Release -- --game --party-pair --launcher-defaults` after building the Windows game with a local `engine/games/rta/disc.iso`. The four-process `--game` regression test remains available. These tests use isolated saves under `engine/games/rta/room-tests`.
 
-Game tests remove their own temporary files on exit, including on failure. Guest import fixtures and screenshots requested with `RTA_DISC_SHOTS=1` remain available. Pass `--keep-artifacts` to retain the full run folder for debugging.
+Game tests remove their own temporary files on exit, including on failure. For a host import check, set `RTA_DISC_IMPORT` to the 32-character ID of a retained guest save fixture with a single character in slot 1 and append `--host-import` to the two-player command. It checks both peers against the saved alignment and mission flags at difficulty index 1. Guest import fixtures and screenshots requested with `RTA_DISC_SHOTS=1` remain available. Pass `--keep-artifacts` to retain the full run folder for debugging.
 
 Windows and Linux builds keep the current compiler cache per ISO edition. Under the build lock, the builder removes superseded caches and abandoned temporary builds it can identify as its own. Unrecognized folders and installed versions in `.updates` are left alone.
 Running package.py also creates Champions-Rooms.zip when Rooms is present.

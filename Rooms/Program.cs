@@ -44,6 +44,7 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
     {
         ctx.Response.StatusCode = 400; return;
     }
+    bool staging = ctx.Request.Headers["X-Champions-Characters"] == "1";
     string profile = ctx.Request.Headers["X-Champions-Profile"].ToString().Trim();
     if(profile.Length>10 || profile.Any(c=>!char.IsAsciiLetterOrDigit(c) && !" _-".Contains(c))){
         ctx.Response.StatusCode=400; return;
@@ -100,14 +101,14 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                         do code = profile.Length==0 ? RandomNumberGenerator.GetInt32(10000000,100000000)
                                                    : RandomNumberGenerator.GetInt32(1000,10000); while (rooms.ContainsKey(code));
                         bool flexible = ctx.Request.Headers["X-Champions-Lobby"] == "flex4";
-                        rooms.Add(code, new Party(flexible ? 4 : buffer[8]));
+                        rooms.Add(code, new Party(flexible ? 4 : buffer[8], staging));
                     }
                     else {
                         long now=Environment.TickCount64;
                         if(now-window>=60000){misses.Clear();window=now;}
                         if(misses.GetValueOrDefault(source)>=8 || misses.Count>=4096)return;
                     }
-                    if (!rooms.TryGetValue(code, out var found) || found.Live || found.People.Count >= found.Capacity){
+                    if (!rooms.TryGetValue(code, out var found) || found.Staging!=staging || found.Live || found.People.Count >= found.Capacity){
                         misses[source]=misses.GetValueOrDefault(source)+1;
                         return;
                     }
@@ -123,10 +124,33 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                                 if(q.Name.Length>0)p.Text($"NAME {q.Seat} {q.Name}");
                         p.Text($"COUNT {room.People.Count}");
                     }
+                    if(staging)room.Publish();
                 }
                 else if (!room.Live)
                 {
-                    if (size != 1 || buffer[0] != 1 || me.Seat != 0 || room.People.Count < 2) return;
+                    if(room.Staging){
+                        if(size==9 && buffer[0]==2){
+                            if(buffer[1]>3 || buffer[2]>7 || buffer[4]>=12 ||
+                               (buffer[2]!=0 && buffer[3]==0))return;
+                            if(me.Seat==0)room.Snapshot[0]=buffer[1];
+                            buffer.AsSpan(2,7).CopyTo(room.Snapshot.AsSpan(1+7*me.Seat));
+                            room.Publish();
+                            continue;
+                        }
+                        if(size==31 && buffer[0]==1 && me.Seat==0){
+                            if(room.People.Count>=2 && buffer[1]==room.People.Count &&
+                               room.People.All(p=>room.Snapshot[1+7*p.Seat]!=0) &&
+                               buffer.AsSpan(2,29).SequenceEqual(room.Snapshot)){
+                                room.Pending=++room.Serial;
+                                foreach(var p in room.People)p.Text($"PREPARE {room.Pending}");
+                            }
+                            continue;
+                        }
+                        if(size!=5 || buffer[0]!=3)return;
+                        if(room.Pending==0 || BitConverter.ToInt32(buffer,1)!=room.Pending)continue;
+                        me.Accepted=room.Pending;
+                        if(room.People.Any(p=>p.Accepted!=room.Pending))continue;
+                    }else if (size != 1 || buffer[0] != 1 || me.Seat != 0 || room.People.Count < 2) return;
                     // Freeze membership under gate before publishing links or routing packets.
                     room.Capacity = room.People.Count;
                     room.Live = true;
@@ -174,8 +198,15 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
 await app.RunAsync();
 await discoveryTask;
 
-sealed class Party(int capacity)
+sealed class Party(int capacity,bool staging)
 {
+    public bool Staging=staging;
+    public int Pending,Serial;
+    public readonly byte[] Snapshot=new byte[29];
+    public void Publish(){
+        Pending=0;
+        foreach(var p in People)p.Text("ROSTER "+Convert.ToHexString(Snapshot));
+    }
     public int Capacity = capacity;
     public bool Live;
     public List<Player> People = new();
@@ -185,7 +216,7 @@ sealed class Player(CancellationTokenSource stop)
     public CancellationTokenSource Stop = stop;
     public string Name = "";
     public string Token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
-    public int Seat;
+    public int Seat,Accepted;
     public IPEndPoint? Endpoint;
     public Channel<byte[]> Queue = Channel.CreateBounded<byte[]>(128);
     public void Put(byte[] data) { if (!Queue.Writer.TryWrite(data)) Stop.Cancel(); }

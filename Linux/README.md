@@ -96,14 +96,14 @@ For local play, choose Modes, then the number of players. Campaign and
 The Arena - Co-op support solo play. The Arena - Competitive requires
 at least two players.
 
-Sandbox is an experimental local campaign option under Modes. Create a new
-character, choose a race and appearance, then use Left/Right on the class
-heading to preview the starting stats. Confirm to allocate points. Back
-from allocation resets the points and returns to class selection.
+In Campaign and both Arena modes, choose a race and appearance, then use
+Left/Right to preview each class, its strengths, weaknesses and starting
+stats. Confirm to allocate points. Back resets the points and returns to
+class selection. Race determines your passive, shown on the stats screen.
+Existing characters keep their race and class and receive the passive
+automatically when loaded or imported. This applies locally and online.
 Setup adapts missing weapon stances and skill animations from your disc
 to each model. Some grips and foot placements may differ between races.
-Sandbox shares the regular save list. Use a separate slot for testing.
-Online Multiplayer does not offer Sandbox.
 
 
 For Online Multiplayer start ./Champions.sh without --offline. The release includes

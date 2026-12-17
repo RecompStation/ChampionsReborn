@@ -362,7 +362,8 @@ try
                         if(t<550)return;
                         t-=300;
                     }
-                    if(t>=(seat==0?88:288) && t<=393 && (t-88)%100<6 ||
+                    // Confirm the Campaign class before allocating stat points.
+                    if(t>=500 && t<506 || t>=(seat==0?88:288) && t<=393 && (t-88)%100<6 ||
                        t>=920 && t<926 || t>=1000 && t<1006 || t>=1300 && t<1306 || t>=1400 && t<1406 ||
                        seat==0 && t>=count*1450 && t<count*1450+900 && t%100<6)
                         wire[12]=64;

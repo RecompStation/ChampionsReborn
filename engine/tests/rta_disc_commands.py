@@ -49,7 +49,7 @@ def inspect(profile):
     menu(addr["difficulty"]+3*16, ["oneplayer", "twoplayer", "threeplayer", "fourplayer"])
     menu(addr["nextMenu"], ["playmissions", "arena_coop", "arena_vs"])
     menu(addr["nextMenu"]+4*16, ["playmissions", "arena"])
-    # Sandbox keeps these model IDs and borrows the class byte during allocation.
+    # Campaign keeps these model IDs and borrows the class byte during allocation.
     templates = int(profile["addresses"]["templates"], 16)
     stats = int(profile["addresses"]["baseStats"], 16)
     pairs = [0x60b, 0x50a, 0, 1, 0x302, 0x303, 0x104, 0x105, 0x406, 0x407, 0x208, 0x209]
@@ -61,8 +61,18 @@ def inspect(profile):
     assert word(create-4) == 0xac620000  # sw v0,0(v1) stores the default class
     assert word(create) == 0x3c020042
     assert word(int(profile["hooks"]["sandboxLook"], 16)-40) == 0xa0620025
-    # The queued browser seek is relative to the 14-byte slot prefix.
     hooks = {k: int(v,16) for k,v in profile["hooks"].items()}
+    # Native stat writes, healing operands, resistance accumulator and crit roll.
+    assert word(hooks["sandboxMaxima"]-4) == 0xe60100b0
+    assert word(hooks["sandboxRegen"]+16) == 0x46140000
+    assert word(hooks["sandboxHeal"]+24) == 0x46040000
+    assert word(hooks["sandboxResist"]) == 0x8e6843d8
+    assert word(hooks["sandboxAttack"]+4) == 0x46160034
+    assert word(hooks["sandboxTraits"]+48) == 0x27a60010
+    # Draw the passive after the native centered level and class line.
+    assert word(hooks["passiveSheet"]-8) == 0x0c000000 | (hooks["centerText"] >> 2)
+    assert word(hooks["passiveSheet"]-4) == 0x2692008f
+    # The queued browser seek is relative to the 14-byte slot prefix.
     assert word(hooks["summaryRead"]-4) == 0x24a50062
     assert word(hooks["summaryRead"]+8) == 0x24060004
     assert word(hooks["summaryRace"]) == 0x8e020000

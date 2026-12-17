@@ -62,7 +62,7 @@ inline unsigned weapon(unsigned bank,const Clip &clip){
 inline unsigned bowGrip(unsigned item,unsigned body,unsigned player){
     if(!item || !body || ld8(item+0x13)!=5 || player<rta_layout::playerRecords)return 0;
     unsigned index=player-rta_layout::playerRecords;
-    if(index%0x4c30 || index/0x4c30>=4 || room::phase()!=room::idle || ld8(rta_layout::online))return 0;
+    if(index%0x4c30 || index/0x4c30>=4)return 0;
     unsigned model=ld32(player+0x54),job=ld32(player+0x50);
     if(model>=12 || job>=7)return 0;
     unsigned sockets=body+16*ld8(body+0x22),hand=sockets+52;
@@ -81,7 +81,7 @@ inline unsigned bowGrip(unsigned item,unsigned body,unsigned player){
 }
 
 inline void equip(unsigned slot){
-    if(slot>=4 || room::phase()!=room::idle || ld8(rta_layout::online))return;
+    if(slot>=4)return;
     unsigned p=rta_layout::playerRecords+slot*0x4c30;
     unsigned actor=ld32(p+0x43d8),model=ld32(p+0x54),job=ld32(p+0x50);
     if(!actor || model>=12 || job>=7 || ld32(actor+0x3c8)!=slot)return;
@@ -142,7 +142,6 @@ inline unsigned resolve(unsigned slot,unsigned model,unsigned job,const std::str
 }
 
 inline unsigned named(unsigned archive,unsigned request){
-    if(room::phase()!=room::idle || ld8(rta_layout::online))return 0;
     auto key=name(request);
     if(key.size()<5 || key.compare(key.size()-4,4,".anm"))return 0;
     auto file=name(archive);

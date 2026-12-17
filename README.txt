@@ -121,6 +121,8 @@ the file with your operator's copy and restart the launcher.
 5. Use the first controller or keyboard on each PC. Return to the title
    or close the game to end the room. Leaving ends the session for all.
 
+Choose PlayStation (default) or Xbox under Controls > Button icons in the launcher and select Apply controls. In game, Options > Controls > Button Icons switches prompts immediately and saves your choice. This leaves bindings unchanged.
+
 In Controls, set Chat for keyboard and controller, then apply changes.
 During online gameplay, press F6 or hold Select (Back/View) and promptly
 press Y to start chat by default. Use the keyboard to type. Enter sends it,

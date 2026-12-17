@@ -1,4 +1,5 @@
 #pragma once
+#include "rta_glyphs.hpp"
 #include "ps2/rta_party.hpp"
 #include "ps2/rta_room.hpp"
 #include "ps2/rta_aspect.hpp"
@@ -22,10 +23,42 @@ struct RtaOptions {
     int mode=0, aspect=0, scale=1, full=0;
     int savedMode=0, savedAspect=0, savedScale=1, savedFull=0;
     bool applied=false, resetDone=false;
-    static constexpr int resetRow=-2, assignRow=-3;
+    static constexpr int resetRow=-2, assignRow=-3, glyphRow=-4;
     const char *ratios[5]={"4:3","16:9","16:10","21:9","32:9"};
     static const char *env(const char *key) {
         const char *v=std::getenv(key); return v?v:"";
+    }
+    bool xbox=std::string_view(env("RTA_GLYPHS"))=="xbox";
+    template<size_t N>
+    void updateFont(unsigned slot,unsigned height,const glyphs::Edit (&edits)[N]){
+        unsigned font=ld32(rta_layout::fonts+slot*4);
+        if(font<0x100000 || font>0x1ff0000 || (font&3) || ld16(font)!=147 ||
+           ld32(font+16)!=font+2892 || ld16(font+2892)!=256 || ld16(font+2894)!=height)return;
+        applyIcons(font,edits);
+    }
+    void diagram(unsigned texture){
+        if(texture>=0x100000 && texture<=0x1fb0000 && !(texture&3) &&
+           ld16(texture)==(glyphs::medHeight==172?512:640) &&
+           ld16(texture+2)==(glyphs::medHeight==172?512:448))
+            applyIcons(texture,glyphs::diagram);
+    }
+    template<size_t N>
+    void applyIcons(unsigned font,const glyphs::Edit (&edits)[N]){
+        // Inspect RAM directly so a font reload or quick load can undo a previous edit.
+        const auto &marker=edits[N-1];
+        if(ld8(font+marker.offset)==(xbox?marker.xbox:marker.ps))return;
+        for(auto &e:edits)if(ld8(font+e.offset)!=(xbox?e.ps:e.xbox))return;
+        for(auto &e:edits)st8(font+e.offset,xbox?e.xbox:e.ps);
+    }
+    void syncGlyphs(){
+        updateFont(0,glyphs::medHeight,glyphs::med);
+        updateFont(1,glyphs::smallHeight,glyphs::small);
+    }
+    void setGlyphs(bool value){
+        if(xbox==value)return;
+        xbox=value;
+        syncGlyphs();
+        std::fprintf(stderr,"[rta-glyphs] %s\n",xbox?"xbox":"playstation");
     }
     RtaOptions(){
         int w=std::atoi(env("RTA_WIDTH")), h=std::atoi(env("RTA_HEIGHT"));
@@ -79,6 +112,7 @@ struct RtaOptions {
             scale=1;aspect=full=0;applied=false;
         }
         if(page==3){
+            setGlyphs(false);
             // The game's four player layouts are separate from Windows bindings.
             unsigned layout=ld8(rta_layout::layout);
             if(layout<=1){
@@ -438,7 +472,9 @@ struct RtaOptions {
                 unsigned status=rtaAssignment.load();
                 row(assignRow,status==assignmentDone?"Controllers assigned":status==assignmentCancelled?"Assignment cancelled":"Assign controllers");
             }
-            row(5);row(6);break;
+            row(5);row(6);
+            row(glyphRow,xbox?"Button Icons: Xbox":"Button Icons: PlayStation");
+            break;
         case 5:{
             assignmentFrame=now;
             unsigned status=rtaAssignment.load();
@@ -559,6 +595,10 @@ struct RtaOptions {
                 mode=savedMode;aspect=savedAspect;scale=savedScale;full=savedFull;
                 applied=false;
             }
+        } else if(id==glyphRow){
+            if((press&yes) || (repeat&0xc0a000)){
+                setGlyphs(!xbox);consume=yes|0xc0a000;
+            }
         } else if(id==resetRow){
             if(press&yes){resetCategory();consume=yes;}
         } else if(page==2 && id<0){
@@ -581,4 +621,5 @@ struct RtaOptions {
     }
 };
 inline thread_local RtaOptions rta_options;
+inline const auto registerButtonIcons = syncButtonIcons = +[]{rta_options.syncGlyphs();};
 }

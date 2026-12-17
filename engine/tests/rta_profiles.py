@@ -13,6 +13,14 @@ import rta_profile as rp
 
 
 class Profiles(unittest.TestCase):
+    def test_button_icons(self):
+        pref=self.root/"glyphs.txt"
+        self.assertEqual(launcher.glyph_settings(self.root),"playstation")
+        pref.write_text("xbox")
+        self.assertEqual(launcher.glyph_settings(self.root),"xbox")
+        pref.write_text("unknown")
+        self.assertEqual(launcher.glyph_settings(self.root),"playstation")
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -96,6 +104,8 @@ class Profiles(unittest.TestCase):
              patch("subprocess.Popen") as launch:
             launch.return_value.__enter__.return_value.wait.return_value = 0
             for number,game in [(1,"rta"), (2,"rta-eu-101"), (3,"rta"), (1,"rta")]:
+                expected_icons="xbox" if number==1 and launch.called else "playstation"
+                launch.return_value.__enter__.return_value.stderr=["[rta-glyphs] xbox\n"]
                 reserve.return_value = (number, nullcontext())
                 iso = self.root/(game+".iso")
                 iso.write_bytes(b"US" if game=="rta" else b"EU")
@@ -110,6 +120,7 @@ class Profiles(unittest.TestCase):
                     self.assertEqual(launcher.main(), 0)
                 self.assertEqual((self.root/"disc.path").read_text(), str(self.root/"rta.iso"))
                 self.assertEqual(launch.call_args.kwargs["env"]["RTA_INSTANCE"],str(number))
+                self.assertEqual(launch.call_args.kwargs["env"]["RTA_GLYPHS"],expected_icons)
                 cmd = launch.call_args.args[0]
                 if game == "rta":
                     self.assertEqual(cmd[0], str(binary))

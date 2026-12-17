@@ -108,6 +108,7 @@
       "cancelled": "219A60",
       "editName": "22C358",
       "sandboxLook": "226D7C",
+      "configDiagram": "1E3108",
       "sandboxSheet": "1D29C8",
       "summarySeek": "21ED9C",
       "summaryRead": "21EDB4",
@@ -205,6 +206,7 @@
       "summaryRows": "88CF80",
       "playerRecords": "4D8AF0",
       "creation": "4FDBA0",
+      "fonts": "4F7100",
       "baseStats": "4EF400",
       "nameKey": "8E2C5C",
       "slots": "88D3B0"
@@ -279,6 +281,7 @@
       "cancelled": "21A6A0",
       "editName": "22D638",
       "sandboxLook": "22806C",
+      "configDiagram": "1E3ECC",
       "sandboxSheet": "1D36FC",
       "summarySeek": "21FDA4",
       "summaryRead": "21FDBC",
@@ -376,6 +379,7 @@
       "summaryRows": "88F980",
       "playerRecords": "4DA3F0",
       "creation": "4FF4A0",
+      "fonts": "4F8A00",
       "baseStats": "4F0D00",
       "nameKey": "8E565C",
       "slots": "88FDB0"

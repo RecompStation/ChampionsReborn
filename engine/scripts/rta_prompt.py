@@ -260,6 +260,7 @@ for row, field in enumerate(("RaceLabel","InfoLabel","StatsLabel","SkillLabel","
     inject("sandbox"+field,
            f"    if(auto text=rta_options.sandbox.caption({row},c.r[30].w[0]))set32(c.r[2],text);",
            "rta_options")
+inject("configDiagram","    rta_options.diagram(ld32(c.r[2].w[0]+4));","rta_options")
 inject("sandboxSheet", "    rta_options.sandbox.sheet(c.r[16].w[0],c.r[22].w[0]);", "rta_options")
 # The browser queues two race reads per 16-byte summary. For the first
 # player, start one word earlier and queue class + race into the spare
@@ -290,7 +291,10 @@ inject("importedSheet", "    rta_options.sandbox.sheet(c.r[29].w[0]+16,c.r[18].w
 # Use the original motion player and writable per-skill event slots.
 import runpy
 from pathlib import Path
-runpy.run_path(str(Path(__file__).with_name("rta_motion.py")))["generate"](disc,base/"rta_clips.hpp")
+motion=runpy.run_path(str(Path(__file__).with_name("rta_motion.py")))
+motion["generate"](disc,base/"rta_clips.hpp")
+runpy.run_path(str(Path(__file__).with_name("rta_glyphs.py")))["generate"](
+    disc,base/"rta_glyphs.hpp",motion["models"],profile["game"]=="rta-eu-101")
 inject("drawEquipment", """    if(c.r[31].w[0]==0x@playerEquipmentReturn && c.r[10].w[0]==0xffffffffu){
         if(unsigned grip=sandbox_motion::bowGrip(c.r[4].w[0],c.r[7].w[0],c.r[21].w[0])){
             set32(c.r[7],grip);

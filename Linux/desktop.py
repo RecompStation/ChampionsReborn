@@ -209,6 +209,7 @@ class Desktop:
                 raise ValueError("Assign each controller action once.")
             write_keys(path,{k:v.get() for k,v in fields.items()})
             (self.data/"buttons.txt").write_text(pad)
+            (self.data/"glyphs.txt").write_text(("playstation","xbox")[self.glyphs.current()])
             (self.data/"chat-pad.txt").write_text(str(chat.current()))
             for name,option in (("mixed-input",mixed),("trace-controller",trace)):
                 flag=self.data/name
@@ -220,6 +221,7 @@ class Desktop:
         def reset():
             for k,v in fields.items():
                 v.set(KEYS[k])
+            self.glyphs.current(0)
             chat.current(4)
             mixed.set(False)
             trace.set(False)
@@ -229,6 +231,10 @@ class Desktop:
         row=self.row(p)
         self.button(row,"Apply controls",apply,True)
         self.button(row,"Reset defaults",reset)
+        ttk.Label(row,text="Button icons").pack(side="left",padx=10)
+        self.glyphs=ttk.Combobox(row,values=("PlayStation","Xbox"),state="readonly",width=14)
+        self.glyphs.current(int(self.app.glyph_settings(self.data)=="xbox"))
+        self.glyphs.pack(side="left")
 
     def saves_page(self):
         p=self.page("Saves","Quick saves")
@@ -329,6 +335,7 @@ class Desktop:
                     b.configure(state="normal")
                 self.disc.configure(state="normal")
                 self.refresh()
+                self.glyphs.current(int(self.app.glyph_settings(self.data)=="xbox"))
                 if line:
                     messagebox.showerror("Champions Reborn",f"{self.status.get()}\n\nSetup log: {self.log}",parent=self.root)
                     self.status.set("Could not complete the operation")

@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4);
+record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false);
 partial class Champions : Form, IMessageFilter {
     static readonly string home=AppContext.BaseDirectory, engine=Path.Combine(home,"engine"),
         disc=Path.Combine(home,"disc.path"),
@@ -335,6 +335,9 @@ partial class Champions : Form, IMessageFilter {
         Choice(chatPad,610,294,132,new[]{"Off","Select + A","Select + B","Select + X","Select + Y",
             "Select + LB","Select + RB","Select + LS","Select + RS"},settings.ChatPad);
         TextAt(page,0,328,748,"Click to replace, right-click to add, middle-click to clear. Assign each controller action once.",9);
+        var glyphs=new ComboBox();
+        TextAt(page,410,360,155,"Button icons",10);
+        Choice(glyphs,565,358,177,["PlayStation","Xbox"],settings.XboxGlyphs?1:0);
         Btn(page,0,356,190,"Apply controls",()=>{
             string pad=string.Concat(pads.Select(p=>p.SelectedIndex));
             if(pad.Distinct().Count()!=8)throw new Exception("Assign each controller action once.");
@@ -343,9 +346,9 @@ partial class Champions : Form, IMessageFilter {
                 lines.RemoveAll(l=>l.Split('=')[0].Trim()==k);
                 lines.Add(k+" = "+(t.Text.Trim()==""?"none":t.Text.Trim()));
             }
-            File.WriteAllLines(keys+".tmp",lines);File.Move(keys+".tmp",keys,true);Save(settings with{Pad=pad,ChatPad=chatPad.SelectedIndex});
+            File.WriteAllLines(keys+".tmp",lines);File.Move(keys+".tmp",keys,true);Save(settings with{Pad=pad,ChatPad=chatPad.SelectedIndex,XboxGlyphs=glyphs.SelectedIndex==1});
         },true);
-        Btn(page,200,356,190,"Reset defaults",()=>{foreach(var (k,t) in bindings)t.Text=defaults[k];for(int j=0;j<8;j++)pads[j].SelectedIndex=j;chatPad.SelectedIndex=4;});
+        Btn(page,200,356,190,"Reset defaults",()=>{foreach(var (k,t) in bindings)t.Text=defaults[k];for(int j=0;j<8;j++)pads[j].SelectedIndex=j;chatPad.SelectedIndex=4;glyphs.SelectedIndex=0;});
     }
     async Task Work(Func<Task> task){
         if(busy)return;
@@ -404,6 +407,7 @@ partial class Champions : Form, IMessageFilter {
         if(settings.Aspect!=0)p.ArgumentList.Add("--widescreen");
         p.Environment["RTA_WIDTH"]=settings.WidthPx.ToString();
         p.Environment["RTA_HEIGHT"]=settings.HeightPx.ToString();
+        p.Environment["RTA_GLYPHS"]=settings.XboxGlyphs?"xbox":"playstation";
         p.Environment["RTA_CHAT_PAD"]=settings.ChatPad.ToString();
         p.Environment["RTA_PAD"]=settings.Pad;p.Environment["PS2_SCALE"]=(settings.Scale+1).ToString();
         p.Environment["RTA_TEXT"]="1";
@@ -420,6 +424,11 @@ partial class Champions : Form, IMessageFilter {
         proc.ErrorDataReceived+=(_,e)=>{
             if(e.Data is string detail && detail.StartsWith("[room]")){
                 try{networkLog.WriteLine(detail);}catch(IOException){}
+            }
+            if(e.Data is "[rta-glyphs] xbox" or "[rta-glyphs] playstation"){
+                BeginInvoke(()=>{try{
+                    Save(settings with{XboxGlyphs=e.Data=="[rta-glyphs] xbox"});
+                }catch(Exception ex){Error(ex);}});
             }
             if(e.Data is string msg && msg.StartsWith("[rta-display] ")){
                 BeginInvoke(()=>{try{

@@ -4,6 +4,8 @@ Unofficial, experimental x64 port based on [PS2 Native Recomp](https://github.co
 
 ## Play
 
+Choose PlayStation (default) or Xbox under Controls > Button icons in the launcher and select Apply controls. In game, Options > Controls > Button Icons switches prompts immediately and saves your choice. This leaves bindings unchanged.
+
 Download the [setup package](https://github.com/RecompStation/ChampionsReborn/releases/latest) for your platform. Extract it into a writable folder. Use the same launcher for setup, solo play, local co-op and Online Multiplayer.
 
 | Platform | Package | Start here |

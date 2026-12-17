@@ -423,6 +423,7 @@ void path1_vblank_hand_on();
 
 void vblank() {
     ++g_frames;
+    if(syncButtonIcons)syncButtonIcons();
     crash::test_poll(crash::Thread::Game);
     // Offline EE cache preparation: capture only explicitly requested frames.
     // Disabled for normal runs; the filenames retain the frame and address so

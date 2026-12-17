@@ -1,9 +1,11 @@
 #pragma once
+#include "rta_glyphs.hpp"
 #include "ps2/rta_party.hpp"
 #include "ps2/rta_room.hpp"
 #include "ps2/rta_aspect.hpp"
 #include "ps2/video.hpp"
 #include "ps2/generated.hpp"
+#include <bit>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -22,10 +24,42 @@ struct RtaOptions {
     int mode=0, aspect=0, scale=1, full=0;
     int savedMode=0, savedAspect=0, savedScale=1, savedFull=0;
     bool applied=false, resetDone=false;
-    static constexpr int resetRow=-2, assignRow=-3;
+    static constexpr int resetRow=-2, assignRow=-3, glyphRow=-4;
     const char *ratios[5]={"4:3","16:9","16:10","21:9","32:9"};
     static const char *env(const char *key) {
         const char *v=std::getenv(key); return v?v:"";
+    }
+    bool xbox=std::string_view(env("RTA_GLYPHS"))=="xbox";
+    template<size_t N>
+    void updateFont(unsigned slot,unsigned height,const glyphs::Edit (&edits)[N]){
+        unsigned font=ld32(rta_layout::fonts+slot*4);
+        if(font<0x100000 || font>0x1ff0000 || (font&3) || ld16(font)!=147 ||
+           ld32(font+16)!=font+2892 || ld16(font+2892)!=256 || ld16(font+2894)!=height)return;
+        applyIcons(font,edits);
+    }
+    void diagram(unsigned texture){
+        if(texture>=0x100000 && texture<=0x1fb0000 && !(texture&3) &&
+           ld16(texture)==(glyphs::medHeight==172?512:640) &&
+           ld16(texture+2)==(glyphs::medHeight==172?512:448))
+            applyIcons(texture,glyphs::diagram);
+    }
+    template<size_t N>
+    void applyIcons(unsigned font,const glyphs::Edit (&edits)[N]){
+        // Inspect RAM directly so a font reload or quick load can undo a previous edit.
+        const auto &marker=edits[N-1];
+        if(ld8(font+marker.offset)==(xbox?marker.xbox:marker.ps))return;
+        for(auto &e:edits)if(ld8(font+e.offset)!=(xbox?e.ps:e.xbox))return;
+        for(auto &e:edits)st8(font+e.offset,xbox?e.xbox:e.ps);
+    }
+    void syncGlyphs(){
+        updateFont(0,glyphs::medHeight,glyphs::med);
+        updateFont(1,glyphs::smallHeight,glyphs::small);
+    }
+    void setGlyphs(bool value){
+        if(xbox==value)return;
+        xbox=value;
+        syncGlyphs();
+        std::fprintf(stderr,"[rta-glyphs] %s\n",xbox?"xbox":"playstation");
     }
     RtaOptions(){
         int w=std::atoi(env("RTA_WIDTH")), h=std::atoi(env("RTA_HEIGHT"));
@@ -79,6 +113,7 @@ struct RtaOptions {
             scale=1;aspect=full=0;applied=false;
         }
         if(page==3){
+            setGlyphs(false);
             // The game's four player layouts are separate from Windows bindings.
             unsigned layout=ld8(rta_layout::layout);
             if(layout<=1){
@@ -91,6 +126,213 @@ struct RtaOptions {
         resetDone=true;
     }
     static constexpr unsigned gameType=rta_layout::gameType;
+    // Both disc layouts put the four player counts after the two lobby
+    // records and their terminator. The solo mode table omits versus.
+    static constexpr unsigned players=rta_layout::difficulty+3*16;
+    static constexpr unsigned partyModes=rta_layout::nextMenu, soloModes=partyModes+4*16;
+    // A native selection record contains one model index and four stats.
+    // Only lend the class byte to the allocator while it reads its floors.
+    struct Sandbox {
+        struct Choice { unsigned model=0, job=0; bool choosing=false; } slots[4];
+        unsigned borrowed=0, original=0;
+        static constexpr unsigned classByte(unsigned model){return rta_layout::templates+620*model+17;}
+        static constexpr unsigned record(unsigned slot){return rta_layout::creation+44*slot;}
+        void restore(){
+            if(borrowed)st8(borrowed,original);
+            borrowed=0;
+        }
+        void reset(){
+            restore();
+            for(auto& slot:slots)slot={};
+        }
+        void look(){
+            unsigned slot=ld8(rta_layout::naming);
+            if(slot>=4)return;
+            unsigned model=ld8(record(slot));
+            if(model>=1 && model<=12)slots[slot]={model,ld8(classByte(model)),true};
+        }
+        bool input(){
+            unsigned slot=ld8(rta_layout::naming);
+            if(slot>=4)return false;
+            auto& pick=slots[slot];
+            unsigned rec=record(slot);
+            if(!pick.model || pick.model!=ld8(rec) || pick.job>=7)return false;
+            constexpr unsigned pads=rta_layout::yes+28;
+            unsigned buttons=ld32(pads+88*slot+12);
+            if(!pick.choosing && !(buttons&ld32(rta_layout::back))){
+                borrowed=classByte(pick.model);original=ld8(borrowed);
+                st8(borrowed,pick.job);
+                return false;
+            }
+            if(pick.choosing && (buttons&ld32(rta_layout::back)))return false;
+            if(buttons&0x2000)pick.job=(pick.job+1)%7;
+            else if(buttons&0x8000)pick.job=(pick.job+6)%7;
+            pick.choosing=!(buttons&ld32(rta_layout::yes));
+            for(unsigned i=0;i<4;++i)st8(rec+5+i,ld32(rta_layout::baseStats+16*pick.job+4*i));
+            constexpr unsigned remaining=rta_layout::naming-0x51;
+            st32(remaining,20); // Reset the native point pool on class change or Back.
+            return true;
+        }
+        static void writeText(unsigned dest,const char* text){
+            while(*text){st16(dest,*text++);dest+=2;}
+            st16(dest,0);
+        }
+        static constexpr const char* jobs[]={"Warrior","Cleric","Shadow Knight","Ranger","Wizard","Berserker","Shaman"};
+        static constexpr const char* races[]={"Barbarian","Barbarian","Wood Elf","Wood Elf",
+            "High Elf","High Elf","Erudite","Erudite","Dark Elf","Dark Elf","Vah Shir","Iksar"};
+        // The sheet normally derives both words from class alone. Handle
+        // mixed records even after loading, preserving localized stock names.
+        static bool mixed(unsigned race,unsigned job){
+            constexpr unsigned defaults[]={0,0,3,3,1,1,4,4,2,2,5,6};
+            return race<12 && job<7 && job!=defaults[race];
+        }
+        static void summary(unsigned dest,unsigned slot){
+            if(slot>=5)return;
+            unsigned row=rta_layout::summaryRows+slot*16;
+            unsigned race=ld32(row), job=ld32(row+8);
+            if(!mixed(race,job))return;
+            for(unsigned i=0;i<16 && ld16(dest+2*i);++i){
+                if(ld16(dest+2*i)!='(')continue;
+                std::string name=std::string(races[race])+" "+jobs[job];
+                writeText(dest+2*(i+1),name.c_str());
+                return;
+            }
+        }
+        static void sheet(unsigned dest,unsigned player){
+            unsigned race=ld32(player+0x54), job=ld32(player+0x50);
+            if(!mixed(race,job))return;
+            // Keep the localized level prefix in the native 64-character line.
+            unsigned prefix=0;
+            for(unsigned i=0;i<64;++i){
+                unsigned ch=ld16(dest+2*i);
+                if(!ch)break;
+                if(ch>='0' && ch<='9')prefix=i+1;
+            }
+            std::string name=std::string(" ")+races[race]+" "+jobs[job];
+            if(prefix && prefix+name.size()<64)writeText(dest+2*prefix,name.c_str());
+        }
+        struct Heritage { const char *lore, *effect; };
+        static constexpr Heritage heritage[]={
+            {"The Barbarians call the frozen north of Norrath home. In Halas, on the edge of Everfrost, winter is a way of life, and close-knit families endure it together.",
+             "Hardiness: +5% maximum health."},
+            {"The Wood Elves make their home in Kelethin, a village built high in the trees of Greater Faydark. They count the treants among their oldest allies and defend the forest against those who would drive them from it.",
+             "Keen Senses: +5% ranged weapon damage."},
+            {"After the loss of their ancestral forest, the High Elves made a new home in Felwithe. There, they honour Tunare and preserve the magical traditions they carried with them to Faydwer.",
+             "Divine Affinity: +10% healing received."},
+            {"The Erudites trace their name to Erud, who founded a city on Odus devoted to the pursuit of knowledge. Their scholars gather books and relics from across Norrath, chasing secrets that have long been forgotten elsewhere.",
+             "Arcane Affinity: +5% maximum mana."},
+            {"Deep beneath Nektulos Forest lies Neriak, home of the Dark Elves. Known as the Teir'Dal, they trace their origins to Innoruuk, the god of hatred.",
+             "Dark Resilience: +10% poison and disease resistance."},
+            {"The Vah Shir descend from feline survivors carried to the moon Luclin when a magical disaster tore a piece of Odus from Norrath. They made a home in Shar Vahl, where they pass their history down through stories and songs.",
+             "Feral Instinct: +3% critical hit chance."},
+            {"The Iksar are a scaled people native to Kunark. From that land rose Sebilis, an empire forged by Venril Sathir when he brought the rival Iksar tribes under his rule.",
+             "Regeneration: +25% natural health regeneration."}
+        };
+        enum Race { Barbarian, Wood, High, Erudite, Dark, Vah, Iksar, None };
+        static Race ancestry(unsigned model){
+            return model<10?Race(model/2):model==10?Vah:model==11?Iksar:None;
+        }
+        void describe(unsigned dest){
+            unsigned slot=ld8(rta_layout::naming);
+            if(slot>=4 || !slots[slot].choosing || slots[slot].job>=7)return;
+            static constexpr const char* traits[]={
+                "Strength: Powerful melee attacks and a wide choice of weapons. Weakness: Relies on kills to regain mana.",
+                "Strength: Heals allies and excels against undead. Weakness: Limited to blunt weapons.",
+                "Strength: Drains life and spreads disease. Weakness: Powerful spells cost a lot of mana.",
+                "Strength: Skilled with bows and blades. Weakness: Needs room to make the most of archery.",
+                "Strength: Devastating ranged spells. Weakness: Limited weapons and weak melee attacks.",
+                "Strength: Throwing axes and bursts of melee damage. Weakness: Blood Lust leaves you vulnerable.",
+                "Strength: Powerful spirit magic. Weakness: Less effective with physical attacks."
+            };
+            writeText(dest,traits[slots[slot].job]);
+        }
+        Race passive(unsigned p) const {
+            unsigned offset=p-rta_layout::playerRecords;
+            if(offset>=4*0x4c30 || offset%0x4c30 || ld32(p+0x50)>=7)return None;
+            return ancestry(ld32(p+0x54));
+        }
+        bool passiveLine(unsigned dest,unsigned player) const {
+            // One line in the footer of the owning player's stat panel.
+            static constexpr const char* lines[]={
+                "Hardiness: +5% max HP", "Keen Senses: +5% ranged dmg",
+                "Divine Affinity: +10% healing", "Arcane Affinity: +5% max mana",
+                "+10% poison/disease resist", "Feral Instinct: +3% crit",
+                "Regeneration: +25% HP regen"
+            };
+            Race race=passive(player);
+            if(race==None)return false;
+            writeText(dest,lines[race]);
+            return true;
+        }
+        static unsigned scaled(unsigned bits,float multiplier){
+            return std::bit_cast<unsigned>(std::bit_cast<float>(bits)*multiplier);
+        }
+        void maxima(unsigned p) const {
+            Race race=passive(p);
+            if(race==None)return;
+            if(race==Barbarian)st32(p+0xb0,scaled(ld32(p+0xb0),1.05f));
+            if(race==Erudite)st32(p+0xc4,scaled(ld32(p+0xc4),1.05f));
+        }
+        unsigned healing(unsigned p,unsigned amount,bool natural) const {
+            Race race=passive(p);
+            if(race==High)return scaled(amount,1.10f);
+            if(natural && race==Iksar)return scaled(amount,1.25f);
+            return amount;
+        }
+        void resist(unsigned p) const {
+            if(passive(p)!=Dark)return;
+            unsigned actor=ld32(p+0x43d8);
+            if(!actor)return;
+            // Equipment has been summed. The native cap runs next.
+            for(unsigned field:{0x64u,0x68u})
+                st32(actor+field,std::bit_cast<unsigned>(std::bit_cast<float>(ld32(actor+field))+0.10f));
+        }
+        void attack(unsigned actor,unsigned item,unsigned& chance,unsigned& damage) const {
+            if(!actor)return;
+            for(unsigned n=0;n<4;++n){
+                unsigned p=rta_layout::playerRecords+n*0x4c30;
+                if(ld32(p+0x43d8)!=actor)continue;
+                Race race=passive(p);
+                if(race==Vah)chance=std::bit_cast<unsigned>(std::bit_cast<float>(chance)+0.03f);
+                if(race==Wood && item && ld32(item)>=0x100000 && ld32(item)<0x01ffffe0){
+                    unsigned category=ld8(ld32(item)+0x1e);
+                    if(category==4 || category==6)damage=scaled(damage,1.05f);
+                }
+                return;
+            }
+        }
+        unsigned caption(unsigned row,unsigned dest){
+            unsigned slot=ld8(rta_layout::naming);
+            if(slot>=4)return 0;
+            unsigned model=ld8(record(slot));
+            if(!model || model>12)return 0;
+            unsigned race=ld8(classByte(model)-1);
+            if(race>=12)return 0;
+            const auto& info=heritage[ancestry(race)];
+            const char* texts[]={"Race","Lore","","Racial Passive",races[race],info.lore,"",info.effect};
+            // fp holds only 128 UTF-16 units. Use the preceding 256-unit
+            // scratch buffer at sp+16 for the full wrapped description.
+            if(row==5)dest-=0x200;
+            writeText(dest,texts[row]);
+            return dest;
+        }
+        void heading(unsigned dest){
+            unsigned slot=ld8(rta_layout::naming);
+            if(slot>=4 || !slots[slot].choosing || slots[slot].job>=7)return;
+            std::string title=std::string("Class: < ")+jobs[slots[slot].job]+" >";
+            writeText(dest,title.c_str());
+        }
+        void create(unsigned slot,unsigned fields,unsigned stats){
+            if(slot>=4 || stats!=record(slot)+5)return;
+            auto& pick=slots[slot];
+            if(!pick.model || pick.choosing || pick.job>=7 || pick.model!=ld8(record(slot)))return;
+            if(ld32(fields+4)!=ld8(classByte(pick.model)-1))return;
+            st32(fields,pick.job);
+            std::fprintf(stderr,"[sandbox] P%u model %u class %u stats %u %u %u %u\n",
+                slot+1,ld32(fields+4),pick.job,ld8(stats),ld8(stats+1),ld8(stats+2),ld8(stats+3));
+            pick={};
+        }
+    } sandbox;
     enum Screen {normal,lobby,codeEntry,waitingRoom,configure,lan,addressEntry,session};
     unsigned invite=0;
     std::string typed;
@@ -185,7 +427,6 @@ struct RtaOptions {
     unsigned roomInput(unsigned i){
         const unsigned buttons=ld32(pad+12), repeat=ld32(pad+16);
         const bool yes=buttons&ld32(rta_layout::yes), back=buttons&ld32(rta_layout::back);
-        if(screen==normal && (i!=1 || !yes))return i;
         st32(pad+12,0);st32(pad+16,0);
         selection=i<count?i:0;
         auto show=[&](Screen next){
@@ -196,11 +437,11 @@ struct RtaOptions {
             editing=submitCode=false;
             room::enteringCode=next==codeEntry;
         };
-        if(screen==normal){
-            room::close();show(lobby);
-            std::fprintf(stderr,"[room] Internet Game lobby\n");
-        }else if(room::phase()!=room::playing && room::phase()!=room::aligning && (back || (yes && i+1==count))){
-            room::close();show(screen==lobby?normal:lobby);
+        if(room::phase()!=room::playing && room::phase()!=room::aligning && (back || (yes && i+1==count))){
+            const bool leave=screen==lobby;
+            room::close();show(leave?normal:lobby);
+            // The disc owns the transition from game type back to the title.
+            if(leave)st32(pad+12,ld32(rta_layout::back));
         }else if(screen==lobby && yes){
             if(i==2)show(lan);
             else if(!std::getenv("RTA_ROOM_CONFIGURED"))show(configure);
@@ -252,10 +493,19 @@ struct RtaOptions {
         room::destinationAddress=rta_layout::destination;
         if((addr==title || (addr==gameType && screen==normal)) && room::saveAccess.network)
             room::saveAccess.leave();
+        if(addr==title || addr==players || addr==gameType)sandbox.reset();
         if(addr==gameType){
-            if(screen==normal && room::phase()==room::playing)room::close();
-            if(screen!=normal)roomMenu(input);
-            else {table=addr;pad=input;count=2;}
+            if(screen==normal){
+                room::close();
+                screen=lobby;selection=0;
+                std::fprintf(stderr,"[room] Internet Game lobby\n");
+            }
+            roomMenu(input);
+            return;
+        }
+        if(addr==players){
+            // Skip the retired Normal Game / Internet Game page on Back.
+            if(input && (ld32(input+12)&ld32(rta_layout::back)))st32(rta_layout::state,1);
             return;
         }
         if(addr==title && (screen!=normal || room::phase()!=room::idle)){
@@ -268,14 +518,14 @@ struct RtaOptions {
         }
         if(addr==title){
             room::titleFrame.store(frames_run()+1);
-            // Borrow one record during drawing/input. The original terminator
-            // contains the cursor, and the next record belongs to another menu.
-            table=addr;pad=input;count=5;
-            for(unsigned i=0;i<24;++i)backup[i]=ld32(table+4*i);
-            for(unsigned i=0;i<4;++i){
-                st32(table+80+4*i,backup[16+i]);
-                st32(table+64+4*i,backup[12+i]);
-            }
+            // Borrow the alternate title table until draw/input returns.
+            // Preserve the disc keys for Load, Options and Credits.
+            table=addr;pad=input;count=6;
+            static_assert(title+7*16==gameType);
+            for(unsigned i=0;i<28;++i)backup[i]=ld32(table+4*i);
+            constexpr unsigned source[]={0,0,1,2,3,3,4};
+            for(unsigned i=0;i<7;++i)
+                for(unsigned j=0;j<4;++j)st32(table+16*i+4*j,backup[4*source[i]+j]);
             return;
         }
         if(addr!=rta_layout::options && addr!=rta_layout::pauseOptions)return;
@@ -301,7 +551,9 @@ struct RtaOptions {
                 unsigned status=rtaAssignment.load();
                 row(assignRow,status==assignmentDone?"Controllers assigned":status==assignmentCancelled?"Assignment cancelled":"Assign controllers");
             }
-            row(5);row(6);break;
+            row(5);row(6);
+            row(glyphRow,xbox?"Button Icons: Xbox":"Button Icons: PlayStation");
+            break;
         case 5:{
             assignmentFrame=now;
             unsigned status=rtaAssignment.load();
@@ -333,26 +585,26 @@ struct RtaOptions {
         st32(table+16*count+4,cursor*257);
     }
     void label(unsigned entry,unsigned dest){
-        if(table==gameType && screen==normal)return;
         if(rta_party.active){rta_party.label(entry,dest);return;}
-        if(table==title){
-            if(entry==title+64){
-                unsigned offset=0;
-                for(char16_t ch:u"Quit"){st16(dest+offset,ch);offset+=2;}
-            }
-            return;
-        }
         unsigned i=(entry-table)/16;
-        if(!table || i>=count || labels[i].empty())return;
+        std::string_view text;
+        if(table==title){
+            if(i==0)text="Modes";
+            if(i==1)text="Online Multiplayer";
+            if(i==5)text="Quit";
+        }else if(table && i<count)text=labels[i];
+        else if(entry==soloModes || entry==partyModes)text="Campaign";
+        else if(entry==soloModes+16 || entry==partyModes+16)text="The Arena - Co-op";
+        else if(entry==partyModes+32)text="The Arena - Competitive";
+        if(text.empty())return;
         unsigned j=0;
-        for(char ch:labels[i])st16(dest+2*j++,ch);
+        for(char ch:text)st16(dest+2*j++,ch);
         st16(dest+2*j,0);
     }
     void restore(){
         if(rta_party.active){rta_party.restore();return;}
         if(!table)return;
-        if(table==gameType && screen==normal){table=0;return;}
-        if(table==title)backup[17]=ld32(title+84);
+        if(table==title)backup[17]=ld32(title+100);
         for(unsigned i=0;i<4*(count+1);++i)st32(table+4*i,backup[i]);
         table=0;
     }
@@ -362,7 +614,17 @@ struct RtaOptions {
         if(table==gameType){restore();return roomInput(index);}
         if(table==title){
             restore();
-            if(index!=4)return index;
+            if(index==0){
+                if(pad && (ld32(pad+12)&ld32(rta_layout::yes))){
+                    // Run the normal-game handler with the original confirm.
+                    // It resets network state and opens the player-count menu.
+                    st32(rta_layout::state,1);
+                    st32(rta_layout::menu,gameType);
+                }
+                return 0;
+            }
+            if(index<5)return index-1; // Online runs the original New Game transition.
+
             if(pad && (ld32(pad+12)&ld32(rta_layout::yes))){
                 st32(pad+12,ld32(pad+12)&~ld32(rta_layout::yes));
                 flush_memory_card();
@@ -402,6 +664,10 @@ struct RtaOptions {
                 mode=savedMode;aspect=savedAspect;scale=savedScale;full=savedFull;
                 applied=false;
             }
+        } else if(id==glyphRow){
+            if((press&yes) || (repeat&0xc0a000)){
+                setGlyphs(!xbox);consume=yes|0xc0a000;
+            }
         } else if(id==resetRow){
             if(press&yes){resetCategory();consume=yes;}
         } else if(page==2 && id<0){
@@ -424,4 +690,5 @@ struct RtaOptions {
     }
 };
 inline thread_local RtaOptions rta_options;
+inline const auto registerButtonIcons = syncButtonIcons = +[]{rta_options.syncGlyphs();};
 }

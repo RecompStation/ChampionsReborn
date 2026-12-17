@@ -253,6 +253,119 @@ inject("resume", """    if (rta_party.serializing) {
 
 if label("editEnd") not in source("editName").read_text():
     raise SystemExit("Unexpected name editor")
+# All modes reuse the native stat panel and character constructor.
+# Replace the race/class pairing and class-specific blurbs only in Sandbox.
+# Each translated lookup returns its label in v0, with a scratch string at fp.
+for row, field in enumerate(("RaceLabel","InfoLabel","StatsLabel","SkillLabel","Race","Info","Stats","Skill")):
+    inject("sandbox"+field,
+           f"    if(auto text=rta_options.sandbox.caption({row},c.r[30].w[0]))set32(c.r[2],text);",
+           "rta_options")
+inject("configDiagram","    rta_options.diagram(ld32(c.r[2].w[0]+4));","rta_options")
+inject("sandboxSheet", "    rta_options.sandbox.sheet(c.r[16].w[0],c.r[22].w[0]);", "rta_options")
+# Reuse the level line's buffer and native centered text renderer after it
+# returns. The panel offset in s4 follows the character being inspected.
+inject("passiveSheet", """
+    if(rta_options.sandbox.passiveLine(c.r[16].w[0],c.r[22].w[0])){
+        set32(c.r[4],c.r[20].w[0]+142u);
+        set32(c.r[5],423u);
+        set32(c.r[6],c.r[16].w[0]);
+        set32(c.r[7],1000000u);
+        set32(c.r[31],0x@passiveSheet);
+        call(c,0x@centerText,depth+1);
+        if(c.pc!=0x@passiveSheet)return;
+    }""","rta_options")
+# The browser queues two race reads per 16-byte summary. For the first
+# player, start one word earlier and queue class + race into the spare
+# second half. Leave the stream position and second player's read intact.
+for start, end, old, new in [
+    ("summarySeek","summaryRead","+ 98u", "+ (c.r[17].w[0] ? 98u : 94u)"),
+    ("summaryRead","summaryDone","set32(c.r[6], 0u + 4u);",
+     "set32(c.r[6], c.r[17].w[0] ? 4u : 8u);"),
+    ("summaryRead","summaryDone","c.r[5].d[0] = c.r[16].d[0] + 0ull;",
+     "set32(c.r[5], c.r[16].w[0] + (c.r[17].w[0] ? 0u : 8u));"),
+]:
+    path = source(start)
+    src = path.read_text()
+    a, b = src.index(label(start)), src.index(label(end))
+    if new not in src[a:b]:
+        if src[a:b].count(old) != 1:
+            raise SystemExit("Unexpected summary read at "+start)
+        path.write_text(src[:a]+src[a:b].replace(old,new)+src[b:])
+# Restore the model index for the localized native lookup after I/O completes.
+inject("summaryRace", """    {
+        unsigned slot=ld32(c.r[16].w[0]);
+        unsigned row=0x@summaryRows+slot*16;
+        if(slot<5)st32(row,ld32(row+12));
+    }""")
+inject("summaryLabel", "    rta_options.sandbox.summary(c.r[29].w[0]+0x110,ld32(c.r[16].w[0]));", "rta_options")
+inject("importLabel", "    rta_options.sandbox.sheet(c.r[29].w[0]+16,c.r[20].w[0]+ld32(c.r[17].w[0])+0x4c);", "rta_options")
+inject("importedSheet", "    rta_options.sandbox.sheet(c.r[29].w[0]+16,c.r[18].w[0]);", "rta_options")
+# Use the original motion player and writable per-skill event slots.
+import runpy
+from pathlib import Path
+motion=runpy.run_path(str(Path(__file__).with_name("rta_motion.py")))
+motion["generate"](disc,base/"rta_clips.hpp")
+runpy.run_path(str(Path(__file__).with_name("rta_glyphs.py")))["generate"](
+    disc,base/"rta_glyphs.hpp",motion["models"],profile["game"]=="rta-eu-101")
+inject("drawEquipment", """    if(c.r[31].w[0]==0x@playerEquipmentReturn && c.r[10].w[0]==0xffffffffu){
+        if(unsigned grip=sandbox_motion::bowGrip(c.r[4].w[0],c.r[7].w[0],c.r[21].w[0])){
+            set32(c.r[7],grip);
+            set32(c.r[10],0);
+        }
+    }""","rta_motion")
+inject("stanceMotion", "    sandbox_motion::equip(c.r[4].w[0]);","rta_motion")
+inject("motionLookup", """    if(!c.r[2].w[0] && c.r[18].w[0]){
+        if(unsigned clip=sandbox_motion::named(c.r[20].w[0],c.r[21].w[0]))set32(c.r[2],clip);
+    }""","rta_motion")
+inject("playMotion", """    if(c.r[31].w[0]==0x@slamReturn || c.r[31].w[0]==0x@castReturn || c.r[31].w[0]==0x@skillAttack){
+        auto kind=c.r[31].w[0]==0x@slamReturn?sandbox_motion::Slam:
+                  c.r[31].w[0]==0x@castReturn?sandbox_motion::Cast:sandbox_motion::Attack;
+        set32(c.r[5],sandbox_motion::select(c.r[30].w[0],c.r[5].w[0],kind));
+    }""","rta_motion")
+inject("queueMotion", """    if(c.r[31].w[0]==0x@castFirst || c.r[31].w[0]==0x@castSecond || c.r[31].w[0]==0x@castThird){
+        set32(c.r[5],sandbox_motion::select(c.r[30].w[0],c.r[5].w[0],sandbox_motion::Cast));
+    }""","rta_motion")
+
+inject("sandboxLook", "    rta_options.sandbox.look();", "rta_options")
+inject("sandboxInput", "    if(rta_options.sandbox.input()) goto L_@sandboxDraw;", "rta_options")
+inject("sandboxTitle", "    rta_options.sandbox.heading(c.r[29].w[0]+16);", "rta_options")
+inject("sandboxTraits", "    rta_options.sandbox.describe(c.r[29].w[0]+16);", "rta_options")
+inject("sandboxMaxima", "    rta_options.sandbox.maxima(c.r[16].w[0]);", "rta_options")
+inject("sandboxResist", "    rta_options.sandbox.resist(c.r[19].w[0]);", "rta_options")
+inject("sandboxAttack", "    rta_options.sandbox.attack(c.r[20].w[0],c.r[21].w[0],c.f[22],c.f[23]);", "rta_options")
+
+
+def sandbox_operand(name, old, new):
+    # These instructions are inside basic blocks. Retain the original branches
+    # and delay slots, and fail on translation drift.
+    path = source(name)
+    src = path.read_text()
+    start = src.index(label(name))
+    end = src.index("\nL_", start)
+    block = src[start:end]
+    if new in block:
+        return
+    if block.count(old) != 1:
+        raise SystemExit("Unexpected Sandbox operand " + name)
+    prefix = '#include "rta_layout.hpp"\n#include "ps2/rta_options.hpp"\n'
+    if '#include "ps2/rta_options.hpp"' in src:
+        prefix = ""
+    path.write_text(prefix + src[:start] + block.replace(old, new) + src[end:])
+
+
+# The disc sizes the lower section from its original class text. Reserve
+# twelve lines of lore independently of that localized measurement.
+sandbox_operand("sandboxLore", "0u + 17u", "0u + 14u")
+for name, y in (("sandboxSkillLabel", 294), ("sandboxEffect", 311)):
+    sandbox_operand(name, "c.r[5].w[0] + 2u", f"0u + {y}u")
+for name, reg, natural in (("sandboxRegen", 20, "true"), ("sandboxHeal", 4, "false")):
+    # Increase the gain only. The original potion pool drains at the same rate.
+    sandbox_operand(name, f"c.f[0], c.f[{reg}]);",
+                    f"c.f[0], rta_options.sandbox.healing(c.r[16].w[0],c.f[{reg}],{natural}));")
+
+inject("sandboxEnd", "    rta_options.sandbox.restore();", "rta_options")
+inject("sandboxCreate", "    rta_options.sandbox.create(c.r[19].w[0],c.r[3].w[0],c.r[21].w[0]);", "rta_options")
+
 inject("editName","    if(auto key=room::nextName(ld8(0x@naming),frames_run())) st32(0x@nameKey,key);","rta_room")
 
 for name, statement in {

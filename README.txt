@@ -1,14 +1,14 @@
 Champions - Return to Arms | Windows x64 | Experimental build
 =============================================================
 
-Use Champions.exe for setup, Play, local co-op and Internet Game.
+Use Champions.exe for setup, Play, local co-op and Online Multiplayer.
 USA v2.00 automatically uses the original online gameplay loop over the
 room relay. Use the same build and disc edition on every device.
 
 Testing multiplayer on one PC
 After building once, open Champions.exe up to four times and click Play
 in each launcher. Use windowed mode and a low internal resolution to start.
-Host an Internet Game in one window and join its room code in the others.
+Create an online room in one window and join its room code in the others.
 Wait for everyone to join before starting. Switch windows to control each
 player. Instance numbers identify local folders, independent of room seats.
 Use the first window as host and save there. Each additional window loads
@@ -83,9 +83,20 @@ to add another input or middle-click to clear it. Select Apply controls
 to save. F1 opens more bindings in game. Esc is Start by default.
 The original PS2 prompts remain. Controller menu navigation uses default buttons.
 
-Local co-op
-Connect one Windows gamepad per player before clicking Play. Select
-Start New Game > Normal Game > Four Players for a four-player party.
+Local play
+Choose Modes, select the number of players, then choose Campaign or
+The Arena - Co-op. The Arena - Competitive requires two or more players.
+
+In Campaign and both Arena modes, choose a race and appearance, then use
+Left/Right to preview each class, its strengths, weaknesses and starting
+stats. Confirm to allocate points. Back resets the points and returns to
+class selection. Race determines your passive, shown on the stats screen.
+Existing characters keep their race and class and receive the passive
+automatically when loaded or imported. This applies locally and online.
+Setup adapts missing weapon stances and skill animations from your disc
+to each model. Some grips and foot placements may differ between races.
+
+Connect one Windows gamepad per player before clicking Play.
 The third controller activates the virtual multitap automatically.
 Keyboard and mouse share Player 1 with the first gamepad. Reconnect
 disconnected pads in player order to fill empty slots.
@@ -95,13 +106,13 @@ Type letters, numbers, spaces, hyphens and apostrophes directly on the
 name screen. Backspace erases and Enter confirms. The on-screen keyboard
 still works. Online, use matching builds on all PCs.
 
-Internet Game (experimental, 2-4 players)
+Online Multiplayer (experimental, 2-4 players)
 Each PC needs the same build, its own disc and the updated launcher.
 The official setup includes rooms.url.txt beside Champions.exe. Leave
 it in place for room codes. To use a different trusted service, replace
 the file with your operator's copy and restart the launcher.
 
-1. Start New Game > Internet Game > Host New Game.
+1. Online Multiplayer > Host New Game.
 2. Share the eight-digit code privately. Rooms have four slots on the updated service.
 3. Guests choose Join Existing Game. Type eight digits or paste with Ctrl+V.
    Use Backspace to correct a digit and Enter to join. On a controller,
@@ -109,6 +120,8 @@ the file with your operator's copy and restart the launcher.
 4. The host can select Start Game with two to four players. This locks the roster.
 5. Use the first controller or keyboard on each PC. Return to the title
    or close the game to end the room. Leaving ends the session for all.
+
+Choose PlayStation (default) or Xbox under Controls > Button icons in the launcher and select Apply controls. In game, Options > Controls > Button Icons switches prompts immediately and saves your choice. This leaves bindings unchanged.
 
 In Controls, set Chat for keyboard and controller, then apply changes.
 During online gameplay, press F6 or hold Select (Back/View) and promptly

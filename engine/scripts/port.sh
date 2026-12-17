@@ -259,7 +259,7 @@ translate() {
   [ ! -d "$game/programs" ] || programs=(--programs "$game/programs")
   "$tools/eerecomp" "$elf" --entries "$game/entries.txt" "${modules[@]}" "${overlays[@]}" "${programs[@]}" "${toggles[@]}" --out "$generated" | tail -1
   if [ -n "$rta_profile" ]; then
-    "${py[@]}" -I "$here/rta_profile.py" patch "$rta_profile" "$elf" "$generated"
+    "${py[@]}" -I "$here/rta_profile.py" patch "$rta_profile" "$elf" "$generated" "$iso"
   fi
 }
 

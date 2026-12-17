@@ -34,7 +34,7 @@ curl -fsS https://rooms.example.org/health
 
 ## Play
 
-Choose Start New Game > Internet Game > Host New Game. Share the
+Choose Online Multiplayer > Host New Game. Share the
 eight-digit code privately. The lobby has four slots including the host.
 Guests choose Join Existing Game, paste the code with Ctrl+V or adjust
 digit pairs with the D-pad, then select Join. The host chooses Start Game

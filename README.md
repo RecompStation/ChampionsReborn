@@ -4,7 +4,9 @@ Unofficial, experimental x64 port based on [PS2 Native Recomp](https://github.co
 
 ## Play
 
-Download the [setup package](https://github.com/RecompStation/ChampionsReborn/releases/latest) for your platform. Extract it into a writable folder. Use the same launcher for setup, solo play, local co-op and Internet Game.
+Choose PlayStation (default) or Xbox under Controls > Button icons in the launcher and select Apply controls. In game, Options > Controls > Button Icons switches prompts immediately and saves your choice. This leaves bindings unchanged.
+
+Download the [setup package](https://github.com/RecompStation/ChampionsReborn/releases/latest) for your platform. Extract it into a writable folder. Use the same launcher for setup, solo play, local co-op and Online Multiplayer.
 
 | Platform | Package | Start here |
 | --- | --- | --- |
@@ -37,9 +39,23 @@ Players get a self-contained online bridge and automatic local tool setup on fir
 Extract into a fresh folder on x86-64 Linux and run `./Champions.sh`.
 See [Linux instructions](Linux/README.md) for prerequisites and online play.
 
-## Internet Game (experimental)
+## Local play
 
-Use the same build and disc edition on every device. Keep the included `rooms.url.txt` beside the launcher. In **New Game → Internet Game**, the host creates a room and shares the code privately. Guests join with that code. At character selection, create a character or use **Import** to select a saved one. Only import with trusted players. Each player saves their own character.
+Choose **Modes**, select one to four players, then choose **Campaign** or **The Arena - Co-op**. **The Arena - Competitive** appears for parties of two or more.
+
+In Campaign and both Arena modes, choose a race and appearance, then use
+Left/Right to preview each class, its strengths, weaknesses and starting
+stats. Confirm to allocate points. Back resets the points and returns to
+class selection. Race determines your passive, shown on the stats screen.
+Existing characters keep their race and class and receive the passive
+automatically when loaded or imported. This applies locally and online.
+Setup adapts missing weapon stances and skill animations from your disc
+to each model. Some grips and foot placements may differ between races.
+
+
+## Online Multiplayer (experimental)
+
+Use the same build and disc edition on every device. Keep the included `rooms.url.txt` beside the launcher. In **New Game → Online Multiplayer**, the host creates a room and shares the code privately. Guests join with that code. At character selection, create a character or use **Import** to select a saved one. Only import with trusted players. Each player saves their own character.
 
 USA v2.00 uses the original online gameplay loop over the relay by default. European builds keep their existing room settings. Start a fresh session after updating. The separate Direct LAN option supports two players.
 

@@ -68,6 +68,15 @@ def configure_controllers(env):
     return "desktop"
 
 
+def glyph_settings(data):
+    try:
+        if (data/"glyphs.txt").read_bytes().strip()==b"xbox":
+            return "xbox"
+    except OSError:
+        pass
+    return "playstation"
+
+
 def chat_pad(data):
     try:
         value=int((data/"chat-pad.txt").read_text())
@@ -188,6 +197,7 @@ def run(options, number):
              RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",RTA_INSTANCE=str(number),PS2_WINDOW_TITLE="Champions - Return to Arms"+suffix+(" (temporary saves)" if number>1 else ""))
     env.pop("RTA_LAUNCH_SLOT",None)
     launch_source=configure_controllers(env)
+    env["RTA_GLYPHS"]=glyph_settings(data)
     env["RTA_CHAT_PAD"]=str(chat_pad(data))
     env["RTA_PAD"]=pad_settings(data)
     env["RTA_PAD_EXCLUSIVE"]="0" if (data/"mixed-input").is_file() else "1"
@@ -251,6 +261,8 @@ def run(options, number):
                         log.write(line)
                 except OSError:
                     pass
+            if line.strip() in ("[rta-glyphs] xbox","[rta-glyphs] playstation"):
+                (data/"glyphs.txt").write_text(line.split()[1])
             match=re.fullmatch(r"\[rta-display\] (\d+ \d+ \d+ \d+)\s*",line)
             if match:
                 settings.write_text(match[1])

@@ -5,7 +5,7 @@ fresh writable folder on a Linux filesystem. The build downloads pinned
 graphics libraries and recompiles from your own USA v2.00 or Europe v1.01 disc locally.
 Use ./Champions.sh --choose to switch discs. USA keeps its existing saves.
 Europe uses Saves/Profiles/eu-1.01 for separate progress and snapshots.
-Both editions include the enhanced menus, camera patches and Internet Game
+Both editions include the enhanced menus, camera patches and Online Multiplayer
 rooms. Run ./Champions.sh --rebuild after replacing an older setup. European
 support is experimental. Use matching disc editions for multiplayer tests.
 Keep the ISO in place after building. No Wine or Windows installation is needed.
@@ -57,13 +57,13 @@ From the extracted Champions-Reborn folder:
     ./Champions.sh
 
 For multiplayer tests, build once and run ./Champions.sh in up to four
-terminals. Host an Internet Game in one window and join its room code in
+terminals. Create an online room in one window and join its room code in
 the others before starting. Focus a window to control it. Additional
 instances use Instances/2 through Instances/4 inside the data directory
 for their own settings, logs and snapshots. Each window reads the same
 edition's progress on startup. Only the first window saves permanently.
 Use the first window as host. USA v2.00 uses the same relay flow for
-local and remote Internet Game sessions.
+local and remote online sessions.
 Close games before rebuilding.
 
 Choose the ISO on first launch. You can also supply it explicitly:
@@ -83,6 +83,8 @@ If setup fails, check setup.log or launcher.log in the data folder.
 Saves, snapshots and preferences live in ~/.local/share/ChampionsReborn
 (or under XDG_DATA_HOME). Keep the Linux and Windows build trees separate.
 
+Choose PlayStation (default) or Xbox under Controls > Button icons in the launcher and select Apply controls. In game, Options > Controls > Button Icons switches prompts immediately and saves your choice. This leaves bindings unchanged.
+
 In Controls, set Chat for keyboard and controller, then apply changes.
 During online gameplay, press F6 or hold Select (Back/View) and promptly
 press Y to start chat by default. Use the keyboard to type. Enter sends it,
@@ -90,12 +92,26 @@ Backspace edits and Esc cancels. While typing, keyboard shortcuts and
 gameplay keys are suspended. The original chat accepts up to 121 printable
 ASCII characters. The port filters out the percent sign.
 
-For Internet Game start ./Champions.sh without --offline. The release includes
+For local play, choose Modes, then the number of players. Campaign and
+The Arena - Co-op support solo play. The Arena - Competitive requires
+at least two players.
+
+In Campaign and both Arena modes, choose a race and appearance, then use
+Left/Right to preview each class, its strengths, weaknesses and starting
+stats. Confirm to allocate points. Back resets the points and returns to
+class selection. Race determines your passive, shown on the stats screen.
+Existing characters keep their race and class and receive the passive
+automatically when loaded or imported. This applies locally and online.
+Setup adapts missing weapon stances and skill animations from your disc
+to each model. Some grips and foot placements may differ between races.
+
+
+For Online Multiplayer start ./Champions.sh without --offline. The release includes
 a self-contained .NET bridge. Source checkouts can build it with the .NET 10 SDK. Running ps2run directly skips it.
 If rooms.url.txt is missing, place the operator's copy next to Champions.sh.
 The Linux packager includes the file when present in the project root. Match game builds and use separate test saves.
 Use the same ./Champions.sh launcher for setup and every play mode.
-In New Game > Internet Game, create a room or join using the host's code.
+In Online Multiplayer, create a room or join using the host's code.
 USA v2.00 uses the original online gameplay loop over the relay by default.
 Start a fresh session with matching builds and disc editions. At character
 selection, create a character or import a saved one. Import shares that

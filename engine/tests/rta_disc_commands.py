@@ -19,8 +19,6 @@ def inspect(profile):
     # Missing literal keys do not exclude dynamically assembled names.
     for key in (b"menu_net_importgame", b"menu_net_newgame", b"menu_trade"):
         print(profile["id"], key.decode(), "literal present", key in text)
-    if profile["id"] != "usa-2.00":
-        return False
 
     ph = struct.unpack_from("<I", data, 28)[0]
     size, count = struct.unpack_from("<HH", data, 42)
@@ -33,6 +31,60 @@ def inspect(profile):
             if addr <= pc <= addr + span - 4:
                 return struct.unpack_from("<I", data, start + pc - addr)[0]
         raise ValueError(hex(pc))
+
+    # The menu projects labels over native records. Verify the router's
+    # offsets and the solo versus party restrictions on both discs.
+    def menu(address, names):
+        for i, name in enumerate(names):
+            key = word(address + 16*i)
+            expected = ("menu_" + name).encode() + b"\0"
+            assert all(word(key+j) & 255 == c for j, c in enumerate(expected)), name
+        assert word(address + len(names)*16) == 0
+
+    addr = {k: int(v, 16) for k, v in profile["addresses"].items() if k in
+            ("title", "gameType", "difficulty", "nextMenu")}
+    assert addr["title"] + 7*16 == addr["gameType"]
+    menu(addr["title"], ["startnewgame", "loadsavedgame", "options", "credits"])
+    menu(addr["gameType"], ["normalgame", "netgame"])
+    menu(addr["difficulty"]+3*16, ["oneplayer", "twoplayer", "threeplayer", "fourplayer"])
+    menu(addr["nextMenu"], ["playmissions", "arena_coop", "arena_vs"])
+    menu(addr["nextMenu"]+4*16, ["playmissions", "arena"])
+    # Campaign keeps these model IDs and borrows the class byte during allocation.
+    templates = int(profile["addresses"]["templates"], 16)
+    stats = int(profile["addresses"]["baseStats"], 16)
+    pairs = [0x60b, 0x50a, 0, 1, 0x302, 0x303, 0x104, 0x105, 0x406, 0x407, 0x208, 0x209]
+    assert [word(templates + i*620 + 16) & 0xffff for i in range(1, 13)] == pairs
+    assert [[word(stats + j*16 + i*4) for i in range(4)] for j in range(7)] == [
+        [35, 20, 25, 35], [26, 36, 27, 26], [28, 30, 27, 30], [28, 25, 35, 27],
+        [23, 39, 25, 28], [32, 22, 31, 30], [26, 37, 24, 28]]
+    create = int(profile["hooks"]["sandboxCreate"], 16)
+    assert word(create-4) == 0xac620000  # sw v0,0(v1) stores the default class
+    assert word(create) == 0x3c020042
+    assert word(int(profile["hooks"]["sandboxLook"], 16)-40) == 0xa0620025
+    hooks = {k: int(v,16) for k,v in profile["hooks"].items()}
+    # Native stat writes, healing operands, resistance accumulator and crit roll.
+    assert word(hooks["sandboxMaxima"]-4) == 0xe60100b0
+    assert word(hooks["sandboxRegen"]+16) == 0x46140000
+    assert word(hooks["sandboxHeal"]+24) == 0x46040000
+    assert word(hooks["sandboxResist"]) == 0x8e6843d8
+    assert word(hooks["sandboxAttack"]+4) == 0x46160034
+    assert word(hooks["sandboxTraits"]+48) == 0x27a60010
+    # Draw the passive after the native centered level and class line.
+    assert word(hooks["passiveSheet"]-8) == 0x0c000000 | (hooks["centerText"] >> 2)
+    assert word(hooks["passiveSheet"]-4) == 0x2692008f
+    # The queued browser seek is relative to the 14-byte slot prefix.
+    assert word(hooks["summaryRead"]-4) == 0x24a50062
+    assert word(hooks["summaryRead"]+8) == 0x24060004
+    assert word(hooks["summaryRace"]) == 0x8e020000
+    assert word(hooks["summaryRace"]+16) & 0xffff == int(profile["addresses"]["summaryRows"],16) & 0xffff
+    # Slot, stance and native animation pointer used by the Slam call.
+    ret = hooks["slamReturn"]
+    assert word(ret-8) == 0x0c000000 | (hooks["playMotion"] >> 2)
+    assert word(ret-4) == 0x8c450064
+    assert word(ret-36) & 0xffff == 0x4a86
+    assert int(profile["addresses"]["playerRecords"],16) == int(profile["addresses"]["count"],16)+16
+    if profile["id"] != "usa-2.00":
+        return False
 
     calls = {}
     for pc in range(base, base + length, 4):

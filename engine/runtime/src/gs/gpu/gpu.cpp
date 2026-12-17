@@ -2051,7 +2051,7 @@ void load_tex_index_file(const std::filesystem::path &tsv_path) {
 }
 
 bool rta_text = false;
-bool rta_uploaded[2] = {};
+std::uint32_t rta_font_key[2] = {};
 bool rta_only = false;
 void init_tex_overrides() {
     g_tex_index.clear();
@@ -2070,7 +2070,7 @@ void init_tex_overrides() {
     g_tex_dump_dir.clear();
     g_dumped_tex_keys.clear();
     rta_text = os::env("RTA_TEXT") == "1";
-    rta_uploaded[0]=rta_uploaded[1]=false;
+    rta_font_key[0]=rta_font_key[1]=0;
     if (rta_text) {
         g_tex_overrides_enabled = true;
         g_state_vram_1x.assign(kMemorySize,0);
@@ -2627,7 +2627,12 @@ unsigned rta_font(std::uint32_t *w) {
             const bool big=large || palLarge;
             const unsigned stride=palLarge ? 86 : palSmall ? 66 : large ? 89 : 65;
             const std::uint32_t offset=kCachedWords+kDecodedWords+(rta_only?0:kDecodedOverrideWords)+(big?1024*1024:0);
-            if (!rta_uploaded[big]) {
+            // Sample the center of Cross/A in the even field of each disc font.
+            // Use the uploaded texel, since the game can be ahead of the drawing thread.
+            const unsigned x=palLarge ? 66 : palSmall ? 238 : large ? 135 : 82;
+            const unsigned y=palLarge ? 52 : palSmall ? 38 : large ? 53 : 39;
+            const std::uint32_t key=(stride<<8) | read_pixel_1x(w+25,x,y);
+            if (rta_font_key[big]!=key) {
                 std::vector<std::uint32_t> atlas(1024*1024);
                 auto weights=[](float t){
                     const float u=1-t;
@@ -2654,7 +2659,7 @@ unsigned rta_font(std::uint32_t *w) {
                     atlas[y*1024+x]=color;
                 }
                 wgpuQueueWriteBuffer(g_queue,g_decoded,std::uint64_t(offset)*4,atlas.data(),atlas.size()*4);
-                rta_uploaded[big]=true;
+                rta_font_key[big]=key;
                 std::fprintf(stderr,"[rta] High-resolution text active (%s)\n",big?"large":"small");
             }
             w[24]=offset | (2u<<28);

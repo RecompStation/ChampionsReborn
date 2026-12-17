@@ -80,7 +80,8 @@ def main(args):
         else:
             import runpy
             runpy.run_path(str(ENGINE/"scripts/rta_prompt.py"),
-                           init_globals={"profile":p, "base":Path(extra[1])})
+                           init_globals={"profile":p, "base":Path(extra[1]),
+                                         "disc":Path(extra[2]) if len(extra)>2 else None})
     elif action != "verify":
         raise ValueError("Unknown profile command")
 

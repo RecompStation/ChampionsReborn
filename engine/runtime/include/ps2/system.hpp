@@ -180,6 +180,8 @@ bool load_patches(const std::string &path);
 double gpu_busy_ms();
 void browser_yield();
 std::uint64_t frames_run();
+// Installed by games with switchable prompt textures, including during boot and state loads.
+inline void (*syncButtonIcons)() = nullptr;
 std::uint64_t primitives_drawn();
 // pad 0 is the first controller port, pad 1 the second, which starts unplugged
 void set_pad_buttons(std::uint16_t pressed, int pad = 0);

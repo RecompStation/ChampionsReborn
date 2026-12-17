@@ -142,6 +142,30 @@ Extra windows on one PC still use temporary saves. After updating, start
 a fresh online session and avoid loading snapshots during play.
 European rooms may use direct UDP, which can expose peer network addresses.
 
+For a new USA v2.00 online campaign, have the host import the character whose
+progress you want to follow. Select the same difficulty as before.
+The game starts at a hub and uses the host character's mission unlocks
+at the Planar Gateway. Choosing a side and completing a mission are
+separate milestones. Import does not resume a mid-level checkpoint.
+
+Load Campaign (Experimental) is a separate USA v2.00 room option.
+The host chooses Load Campaign under Online Multiplayer, picks a save
+in the normal Load Game screen, then shares the room code privately.
+Guests choose Join Existing Game for both new and loaded campaigns.
+For a saved campaign, confirm Trust Host and Join after the host
+presses Start Game.
+The transfer waits for everyone to agree. Only accept saves from trusted
+hosts. They contain game scripts that cannot be fully validated.
+Everyone must use the same updated build.
+
+Choose Resume Campaign and the original difficulty. Each player still
+chooses a character. The host should import the original leader from the
+chosen slot to keep mission unlocks and alignment. The game restores
+the saved world and difficulty with the current party. Loading does
+not install the host's save on guests' devices. Save separately as usual.
+Use a spare slot while testing. Only supported campaign levels appear.
+Large saves (over 64 KiB compressed) can fail to transfer.
+
 Direct LAN remains available for two PCs without a room service. Choose
 Host LAN Game or Join LAN Game. Guests paste a private IP with Ctrl+V.
 Only use this unencrypted mode on a trusted LAN or private VPN. Do not

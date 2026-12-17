@@ -59,6 +59,30 @@ Use the same build and disc edition on every device. Keep the included `rooms.ur
 
 USA v2.00 uses the original online gameplay loop over the relay by default. European builds keep their existing room settings. Start a fresh session after updating. The separate Direct LAN option supports two players.
 
+For a new USA v2.00 online campaign, have the host import the character whose
+progress you want to follow. Select the same difficulty as before.
+The game starts at a hub and uses the host character's mission unlocks
+at the Planar Gateway. Choosing a side and completing a mission are
+separate milestones. Import does not resume a mid-level checkpoint.
+
+Load Campaign (Experimental) is a separate USA v2.00 room option.
+The host chooses Load Campaign under Online Multiplayer, picks a save
+in the normal Load Game screen, then shares the room code privately.
+Guests choose Join Existing Game for both new and loaded campaigns.
+For a saved campaign, confirm Trust Host and Join after the host
+presses Start Game.
+The transfer waits for everyone to agree. Only accept saves from trusted
+hosts. They contain game scripts that cannot be fully validated.
+Everyone must use the same updated build.
+
+Choose Resume Campaign and the original difficulty. Each player still
+chooses a character. The host should import the original leader from the
+chosen slot to keep mission unlocks and alignment. The game restores
+the saved world and difficulty with the current party. Loading does
+not install the host's save on guests' devices. Save separately as usual.
+Use a spare slot while testing. Only supported campaign levels appear.
+Large saves (over 64 KiB compressed) can fail to transfer.
+
 ## Developer checks
 
 The launcher negotiates capabilities with all peers. Look for `disc loop negotiated` in `room.log` on USA v2.00. To diagnose a regression using the previous protocol, set `RTA_ORIGINAL_LOOP=0` on all devices before opening the same launcher. Clear the variable to restore defaults. Keep legacy party settings consistent across peers. Operators can [self-host the room service](Rooms/README.md).
@@ -74,7 +98,7 @@ The network tests start a loopback server, exercise two through four seats,
 verify per-frame input order, simulate UDP loss and check relay-only rooms.
 Run `dotnet run --project RoomTests -c Release -- --launcher-modes` to check launcher defaults. For a two-player test with the same defaults, use `dotnet run --project RoomTests -c Release -- --game --party-pair --launcher-defaults` after building the Windows game with a local `engine/games/rta/disc.iso`. The four-process `--game` regression test remains available. These tests use isolated saves under `engine/games/rta/room-tests`.
 
-Game tests remove their own temporary files on exit, including on failure. Guest import fixtures and screenshots requested with `RTA_DISC_SHOTS=1` remain available. Pass `--keep-artifacts` to retain the full run folder for debugging.
+Game tests remove their own temporary files on exit, including on failure. For a host import check, set `RTA_DISC_IMPORT` to the 32-character ID of a retained guest save fixture with a single character in slot 1 and append `--host-import` to the two-player command. It checks both peers against the saved alignment and mission flags at difficulty index 1. Guest import fixtures and screenshots requested with `RTA_DISC_SHOTS=1` remain available. Pass `--keep-artifacts` to retain the full run folder for debugging.
 
 Windows and Linux builds keep the current compiler cache per ISO edition. Under the build lock, the builder removes superseded caches and abandoned temporary builds it can identify as its own. Unrecognized folders and installed versions in `.updates` are left alone.
 Running package.py also creates Champions-Rooms.zip when Rooms is present.

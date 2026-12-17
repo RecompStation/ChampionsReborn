@@ -231,6 +231,10 @@ for action in ("beginArea","finishArea"):
 
 if f"case {profile['serializerCase']}u: goto {label('serializer')[:-1]};" not in source("serializer").read_text():
     raise SystemExit("Unexpected party serializer entry")
+# Mode 4 returns a choice here, before applying a local party or fading out.
+if "campaignPick" in hooks:
+    inject("campaignPick", """    if(rta_options.pickCampaign(c.r[2].w[0]))
+        set32(c.r[2],0xffffffffu);""","rta_options")
 inject("prepareLoad","    rta_party.prepareLoad();","rta_party")
 inject("serialize", """    if (rta_party.pending) {
         rta_party.serializing=true;

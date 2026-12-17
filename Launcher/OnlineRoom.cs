@@ -304,44 +304,15 @@ sealed partial class OnlineRoom : IDisposable
                 ReceiveTravel(index, sender, payload);
                 return;
             }
-            // Reliable relay delivery is ordered per sender. A variable-sized
-            // BD3F tail must arrive before its controller frame.
-            if(index==CommandTail && discLoop && from==null){
-                int at=BitConverter.ToInt32(payload[8..]);
-                if(wantsControllers && BitConverter.ToInt32(payload[4..])==generation &&
-                   at>=inputBase && at>=tick-Delay && at<=tick+History && payload[13] is >=2 and <=CommandBytes)
-                {
-                    // Bound incomplete records even when a sender omits the frame.
-                    foreach(var key in tails.Keys.Where(k=>k.tick<tick-Delay).ToArray())
-                        tails.Remove(key);
-                    int offset=payload[12], length=payload[13];
-                    if(offset>=length || offset%PartBytes!=0)return;
-                    if(offset==0)tails.TryAdd((sender,at),new byte[length+2]);
-                    if(!tails.TryGetValue((sender,at),out var part) || part.Length!=length+2 || part[0]!=offset)return;
-                    int size=Math.Min(PartBytes,length-offset);
-                    payload.Slice(14,size).CopyTo(part.AsSpan(offset+2));
-                    part[0]=(byte)(offset+size);
-                    part[1]=(byte)length;
-                }
-                return;
-            }
-            if(index==ControllerFrame){
-                if(from!=null || BitConverter.ToInt32(payload[4..])!=generation)return;
-                int at=BitConverter.ToInt32(payload[8..]);
-                if(at<inputBase || at<tick-Delay || at>tick+History)return;
-                // The host can send immediately following PartyCommit, before
-                // the guest thread wakes. Ignore legacy history for these slots.
-                if(!wantsControllers || frames[sender][at%32]!=null)return;
-                var controller=new byte[FrameSize];
-                payload.Slice(12,Math.Min(FrameSize,48)).CopyTo(controller);
-                if(discLoop && payload[60]!=0){
-                    if(!tails.Remove((sender,at),out var tail) || tail[1]!=payload[60] || tail[0]!=tail[1])return;
-                    tail[0]=0;
-                    tail.CopyTo(controller,48);
-                }
-                if(!ValidFrame(controller,sender,at))return;
-                frames[sender][at%32]=controller;
-                Monitor.PulseAll(gate);
+            if(index is ControllerFrame or CommandTail){
+                if(from!=null)return;
+                // PartyCommit is received on this thread, but validated by
+                // the waiting game thread. Keep the wire bytes until the
+                // negotiated frame size and command format are both known.
+                if(party==null && wantsControllers){
+                    if(earlyControllers.Count < 4 * History * 4)
+                        earlyControllers.Add((sender,payload.ToArray()));
+                }else if(controllers)ReceiveController(index,sender,payload);
                 return;
             }
             if(controllers && index>=0)return;
@@ -351,28 +322,108 @@ sealed partial class OnlineRoom : IDisposable
             Monitor.PulseAll(gate);
         }
     }
-    // Host-owned party state. Each reliable snapshot describes a
-    // complete roster, independent of input history and local save contents.
-    // One fixed-size character, never a save slot or a card. Use the ordered,
-    // authenticated relay even when the gameplay link is direct.
+    readonly List<(int sender,byte[] packet)> earlyControllers = new();
+    // Called under gate. Each frame has at most three preceding command tails.
+    void ReceiveController(int index,int sender,ReadOnlySpan<byte> payload)
+    {
+        // Reliable relay delivery is ordered per sender. A variable-sized
+        // BD3F tail must arrive before its controller frame.
+        if(index==CommandTail && discLoop){
+            int at=BitConverter.ToInt32(payload[8..]);
+            if(wantsControllers && BitConverter.ToInt32(payload[4..])==generation &&
+               at>=inputBase && at>=tick-Delay && at<=tick+History && payload[13] is >=2 and <=CommandBytes)
+            {
+                // Bound incomplete records even when a sender omits the frame.
+                foreach(var key in tails.Keys.Where(k=>k.tick<tick-Delay).ToArray())
+                    tails.Remove(key);
+                int offset=payload[12], length=payload[13];
+                if(offset>=length || offset%PartBytes!=0)return;
+                if(offset==0)tails.TryAdd((sender,at),new byte[length+2]);
+                if(!tails.TryGetValue((sender,at),out var part) || part.Length!=length+2 || part[0]!=offset)return;
+                int size=Math.Min(PartBytes,length-offset);
+                payload.Slice(14,size).CopyTo(part.AsSpan(offset+2));
+                part[0]=(byte)(offset+size);
+                part[1]=(byte)length;
+            }
+            return;
+        }
+        if(index==ControllerFrame){
+            if(BitConverter.ToInt32(payload[4..])!=generation)return;
+            int at=BitConverter.ToInt32(payload[8..]);
+            if(at<inputBase || at<tick-Delay || at>tick+History)return;
+
+            if(!wantsControllers || frames[sender][at%32]!=null)return;
+            var controller=new byte[FrameSize];
+            payload.Slice(12,Math.Min(FrameSize,48)).CopyTo(controller);
+            if(discLoop && payload[60]!=0){
+                if(!tails.Remove((sender,at),out var tail) || tail[1]!=payload[60] || tail[0]!=tail[1])return;
+                tail[0]=0;
+                tail.CopyTo(controller,48);
+            }
+            if(!ValidFrame(controller,sender,at))return;
+            frames[sender][at%32]=controller;
+            Monitor.PulseAll(gate);
+            return;
+        }
+    }
+
+    // An ordinary host starts with PartyOffer (or a legacy pad). A loaded
+    // host sends only a length announcement until every guest consents.
+    long checkingSince;
+    internal byte CampaignOffer()
+    {
+        lock(gate){
+            if(seat==0 || !authority || !live || party!=null)return 0;
+            if(importOwners[0]>4)return 2;
+            if(pendingParty.ContainsKey((PartyOffer,0)) || frames[0][0]!=null)return 0;
+            checkingSince=checkingSince==0 ? Environment.TickCount64 : checkingSince;
+            return (byte)(Environment.TickCount64-checkingSince<6000 ? 1 : 0);
+        }
+    }
+
+    internal const int WorldBytes = 0x4bc78;
+    const int MaxCompressed = 65536;
+    // A host advertises 4 + compressed length. Only explicitly consenting
+    // guests announce 4. Normal imports use the distinct seat IDs 0..3.
+    internal async Task<byte[]> Campaign(byte[] world)
+    {
+        if (world.Length != WorldBytes) throw new IOException("Invalid campaign size");
+        byte[] block = new byte[MaxCompressed];
+        if (seat == 0)
+        {
+            if (!System.IO.Compression.BrotliEncoder.TryCompress(world, block, out int length, 5, 20))
+                throw new IOException("Campaign exceeds experimental transfer limit");
+            Array.Resize(ref block, length);
+        }
+        var compressed = await TransferRecord(0, block, true);
+        byte[] restored = new byte[WorldBytes];
+        if (!System.IO.Compression.BrotliDecoder.TryDecompress(compressed, restored, out int written) ||
+            written != WorldBytes || (seat == 0 && !world.SequenceEqual(restored)))
+            throw new IOException("Invalid campaign data");
+        return restored;
+    }
+
     internal const int CharacterBytes = 0x4c30;
     const int ImportReady = -12, ImportData = -13, ImportDone = -14, Chunk = Payload - 16;
     readonly int[] importOwners = [-1,-1,-1,-1];
     readonly byte[]?[] importHashes = new byte[4][];
     int importId = 1, importing = -1, received;
     byte[]? incoming;
+    bool receivingCampaign;
 
     void ReceiveImport(int kind, int sender, ReadOnlySpan<byte> packet)
     {
         if (sender == seat || BitConverter.ToInt32(packet[4..]) != importId ||
             BitConverter.ToInt32(packet[8..]) != generation) return;
         int field = BitConverter.ToInt32(packet[12..]);
-        if (kind == ImportReady && field >= 0 && field < players)
+        if (kind == ImportReady && field >= 0 && field <= 4 + MaxCompressed && importOwners[sender] < 0)
             importOwners[sender] = field;
         if (kind == ImportData && incoming != null && sender == importing &&
-            field == received && received < CharacterBytes)
+            field == received && received < incoming.Length)
         {
-            int length = Math.Min(Chunk, CharacterBytes - received);
+            int total = receivingCampaign ? importOwners[0] - 4 : incoming.Length;
+            if (total <= received || total > incoming.Length) return;
+            int length = Math.Min(Chunk, total - received);
             packet.Slice(16, length).CopyTo(incoming.AsSpan(received));
             received += length;
         }
@@ -380,11 +431,14 @@ sealed partial class OnlineRoom : IDisposable
             importHashes[sender] = packet.Slice(16, 32).ToArray();
     }
 
-    internal async Task<byte[]> Import(int owner, byte[] local)
+    internal Task<byte[]> Import(int owner, byte[] local) => TransferRecord(owner, local, false);
+
+    async Task<byte[]> TransferRecord(int owner, byte[] local, bool campaign)
     {
-        if (!live || owner < 0 || owner >= players || local.Length != CharacterBytes)
+        int purpose = campaign ? 4 + (seat == 0 ? local.Length : 0) : owner;
+        if (!live || owner < 0 || owner >= players || (!campaign && local.Length != CharacterBytes))
             throw new IOException("Invalid character import");
-        long deadline = Environment.TickCount64 + 20000;
+        long deadline = Environment.TickCount64 + (campaign ? 90000 : 20000);
         async Task Until(Func<bool> ready)
         {
             for (;;)
@@ -405,28 +459,43 @@ sealed partial class OnlineRoom : IDisposable
             for (int i=0; i<players; ++i)
                 if (i != seat) await Send(Encode(i, packet));
         }
-        var result = seat == owner ? local : new byte[CharacterBytes];
+        var result = seat == owner ? local : new byte[local.Length];
         lock (gate)
         {
+            receivingCampaign = campaign;
             importing = owner;
-            importOwners[seat] = owner;
+            importOwners[seat] = purpose;
             incoming = seat == owner ? null : result;
         }
-        await Broadcast(ImportReady, owner, ReadOnlyMemory<byte>.Empty);
+        await Broadcast(ImportReady, purpose, ReadOnlyMemory<byte>.Empty);
         await Until(() => importOwners.Take(players).All(x => x >= 0));
+        int size;
         lock (gate)
-            if (importOwners.Take(players).Any(x => x != owner))
-                throw new IOException("Character owner mismatch");
+        {
+            size = campaign ? importOwners[0] - 4 : CharacterBytes;
+            if (size < 1 || size > local.Length ||
+                importOwners.Take(players).Skip(campaign ? 1 : 0).Any(x => x != (campaign ? 4 : owner)))
+                throw new IOException("Room members chose incompatible import modes");
+        }
         if (seat == owner)
         {
-            for (int offset=0; offset<CharacterBytes; offset+=Chunk)
+            for (int offset=0; offset<size; offset+=Chunk)
             {
-                await Broadcast(ImportData, offset, local.AsMemory(offset, Math.Min(Chunk, CharacterBytes-offset)));
+                await Broadcast(ImportData, offset, local.AsMemory(offset, Math.Min(Chunk, size-offset)));
                 // Leave headroom under the room service's 600 packets/second.
                 if (offset / Chunk % 10 == 9) await Task.Delay(28 * (players-1), stop.Token);
             }
         }
-        else await Until(() => received == CharacterBytes);
+        else
+        {
+            await Until(() => received >= size);
+            lock (gate)
+            {
+                incoming = null;
+                if (received != size) throw new IOException("Invalid import length");
+                Array.Resize(ref result, size);
+            }
+        }
         var digest = SHA256.HashData(result);
         lock (gate) importHashes[seat] = digest;
         await Broadcast(ImportDone, owner, digest);
@@ -836,6 +905,15 @@ sealed partial class OnlineRoom : IDisposable
             if (vote) packet[40] = 2;
             await Emit(PartyAck, 0);
             var commit = WaitParty(PartyCommit, 0, deadline);
+#if ROOM_TESTS
+            if(generation==0 && discVote && Environment.GetEnvironmentVariable("RTA_TEST_SLOW_COMMIT")=="1"){
+                await Task.Delay(350);
+                lock(gate){
+                    if(earlyControllers.Count==0)throw new IOException("Expected an early controller frame");
+                    Console.WriteLine($"Buffered {earlyControllers.Count} early packets on P{seat+1}");
+                }
+            }
+#endif
             if(packetVote) packet[44]=commit[40]==3?(byte)3:(byte)1;
             if(controllerVote) packet[45]=commit[41]==3?(byte)3:(byte)1;
             if(goldVote) packet[46]=commit[42]==3?(byte)3:(byte)1;
@@ -871,6 +949,12 @@ sealed partial class OnlineRoom : IDisposable
                 items = worldLoot && wantsItems && packet[51]==3;
                 pickupIntent = items && wantsIntent && packet[52]==9;
                 discLoop = pickupIntent && wantsDisc && packet[53]==6;
+                if(controllers){
+                    foreach(var ring in frames)Array.Clear(ring);
+                    foreach(var (sender,raw) in earlyControllers)
+                        ReceiveController(BitConverter.ToInt32(raw),sender,raw);
+                }
+                earlyControllers.Clear();
             }
             if (generation == 0 && packet[35] == 4) nativeOffer = packet[34..40];
             pendingParty.Clear();
@@ -1204,6 +1288,7 @@ sealed class GameLink : IDisposable
     async Task Serve()
     {
         OnlineRoom? room = null;
+        Task<byte[]>? transfer = null;
         try
         {
             await pipe.WaitForConnectionAsync();
@@ -1218,6 +1303,7 @@ sealed class GameLink : IDisposable
                     {
                         case 1:
                             room?.Dispose();
+                            transfer=null;
                             room = new OnlineRoom(relayOnly,localCheckpoints);
                             string profile=Encoding.ASCII.GetString(command,2,2)+Encoding.ASCII.GetString(command,8,8);
                             profile=profile.TrimEnd('\0');
@@ -1268,6 +1354,26 @@ sealed class GameLink : IDisposable
                             await pipe.WriteAsync(reply);
                             await pipe.WriteAsync(decision);
                             continue;
+                        case 12:
+                            var world = new byte[OnlineRoom.WorldBytes];
+                            await pipe.ReadExactlyAsync(world);
+                            if(transfer!=null)throw new IOException("Campaign transfer already active");
+                            var source=room!;
+                            transfer=Task.Run(()=>source.Campaign(world));
+                            await pipe.WriteAsync(reply);
+                            continue;
+                        case 13:
+                            if(transfer==null)throw new IOException("Campaign transfer missing");
+                            if(!transfer.IsCompleted){
+                                await pipe.WriteAsync(reply);
+                                continue;
+                            }
+                            var restored=await transfer;
+                            transfer=null;
+                            reply[0]=1;
+                            await pipe.WriteAsync(reply);
+                            await pipe.WriteAsync(restored);
+                            continue;
                         case 8:
                             var character = new byte[OnlineRoom.CharacterBytes];
                             await pipe.ReadExactlyAsync(character);
@@ -1281,12 +1387,14 @@ sealed class GameLink : IDisposable
                             continue;
                         case 6: await room!.BeginArea(BitConverter.ToUInt32(command, 4)); break;
                         case 7: await room!.FinishArea(BitConverter.ToUInt32(command, 4)); break;
-                        case 5: room?.Dispose(); room = null; break;
+                        case 5: room?.Dispose(); room = null; transfer=null; break;
                         default: return;
                     }
                     if (command[0] is not (4 or 6 or 7))
                     {
                         room?.Status(reply);
+                        if(command[0]==2 && command[1]==1 && reply[0]==3)
+                            reply[30]=room!.CampaignOffer();
                         CurrentCode = room?.Code ?? 0;
                     }
                 }

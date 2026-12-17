@@ -12,7 +12,11 @@ struct Cpu;
 namespace room {
 inline std::atomic<bool> enteringAddress{false}, disconnected{false};
 inline std::atomic<unsigned> pastedIP{0};
-enum Phase { idle, waiting, connecting, approve, aligning, playing, failed };
+bool supportsCampaign();
+bool openCampaignBrowser();
+bool validCampaign(const std::string &data);
+inline std::string campaign;
+enum Phase { idle, waiting, connecting, approve, aligning, playing, failed, checkingStart, needTrust, transferring };
 Phase phase();
 std::string address();
 inline std::atomic<bool> enteringCode{false};

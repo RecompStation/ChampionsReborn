@@ -363,7 +363,37 @@ struct RtaOptions {
             pick={};
         }
     } sandbox;
-    enum Screen {normal,lobby,codeEntry,waitingRoom,configure,lan,addressEntry,session};
+    enum Screen {normal,lobby,codeEntry,waitingRoom,configure,lan,addressEntry,session,invalidWorld,trustHost};
+    bool pickingCampaign=false;
+    bool pickCampaign(unsigned result){
+        if(!pickingCampaign || screen!=lobby || ld32(rta_layout::browser)!=4)return false;
+        if(result==0xffffffffu){
+            pickingCampaign=false;
+            selection=3;
+            return false;
+        }
+        if(result!=1)return false;
+        pickingCampaign=false;
+        // Resolve the filename from the card directory entry (offset 32),
+        // never assume a displayed row number is the physical save slot.
+        unsigned row=ld32(0x88d3b0);
+        screen=invalidWorld;selection=0;
+        if(row>=5)return true;
+        char file[33]{};
+        for(unsigned i=0;i<32;++i)file[i]=char(ld8(0x88d060+64*row+i));
+        std::string name(file);
+        auto mark=name.rfind("_slot");
+        if(mark==std::string::npos || mark+6!=name.size() || name.back()<'0' || name.back()>'4')return true;
+        RtaParty saved;
+        unsigned slot=name.back()-'0';
+        std::fprintf(stderr,"[room] campaign browser row %u slot %u\n",row,slot);
+        saved.scan(slot);
+        if(saved.choices.empty())return true;
+        room::openRoom(4,0);
+        room::campaign=std::move(saved.choices.front().record);
+        screen=waitingRoom;
+        return true; // have the disc close the browser through its Back path
+    }
     unsigned invite=0;
     std::string typed;
     bool editing=false, submitCode=false;
@@ -401,7 +431,18 @@ struct RtaOptions {
         if(screen==lobby){
             // Keep the original US Internet Game records, order and localized labels.
             row(-1);row(-1);
-            row(-1,"Direct LAN");row(-1,"Back");
+            row(-1,"Direct LAN");
+            if(RtaParty::image==0x895580 && room::supportsCampaign()){
+                row(-1,"Load Campaign (Experimental)");
+            }
+            row(-1,"Back");
+        }else if(screen==invalidWorld){
+            row(-1,"Campaign unavailable");
+            row(-1,"Back");
+        }else if(screen==trustHost){
+            row(-1,"Receive host save and scripts?");
+            row(-1,"Trust Host and Join");
+            row(-1,"Cancel");
         }else if(screen==lan){
             row(-1,"Host LAN Game");row(-1,"Join LAN Game");row(-1,"Back");
         }else if(screen==configure){
@@ -416,7 +457,9 @@ struct RtaOptions {
             row(-1,"Back");
         }else if(screen==waitingRoom){
             auto phase=room::phase();
-            if(phase==room::failed)row(-1,"Room unavailable");
+            if(phase==room::transferring)row(-1,"Transferring campaign...");
+            else if(phase==room::checkingStart)row(-1,"Checking campaign...");
+            else if(phase==room::failed)row(-1,"Room unavailable");
             else if(phase==room::connecting)row(-1,"Connecting...");
             else{
                 row(-1,phase==room::approve?"Start Game":"Waiting for players");
@@ -464,7 +507,8 @@ struct RtaOptions {
         selection=i<count?i:0;
         auto show=[&](Screen next){
             if(editing && typed.size()<4)invite=0;
-            screen=next;selection=0;
+            pickingCampaign=false;
+            screen=next;selection=next==trustHost?2:0;
             room::enteringAddress=next==addressEntry;
             room::codeKeys.clear();
             editing=submitCode=false;
@@ -479,6 +523,11 @@ struct RtaOptions {
             if(i==2)show(lan);
             else if(!std::getenv("RTA_ROOM_CONFIGURED"))show(configure);
             else {
+                if(i==3){
+                    pickingCampaign=room::openCampaignBrowser();
+                    if(!pickingCampaign)show(invalidWorld);
+                    return 0;
+                }
                 if(!i && !invite){
                     if(const char* initial=std::getenv("RTA_ROOM_CODE")){
                         unsigned num=0;char extra;
@@ -488,9 +537,14 @@ struct RtaOptions {
                 if(i==0)show(codeEntry);
                 else{room::openRoom(4,0);show(waitingRoom);}
             }
+        }else if(screen==trustHost && yes && i==1 && room::phase()==room::needTrust){
+            room::campaign.assign(RtaParty::size,0);
+            show(waitingRoom);
         }else if(screen==codeEntry){
             const bool enter=submitCode;submitCode=false;
-            if((enter || (i==0 && yes)) && room::validCode(invite) && (!editing || typed.size()==4)){room::openRoom(0,invite);show(waitingRoom);}
+            if((enter || (i==0 && yes)) && room::validCode(invite) && (!editing || typed.size()==4)){
+                room::openRoom(0,invite);show(waitingRoom);
+            }
             else if(i>=1 && i<=2){
                 if(invite>9999)invite=0;
                 unsigned factor[]={100,1};
@@ -513,6 +567,7 @@ struct RtaOptions {
         }else if(screen==session || screen==waitingRoom){
             auto before=room::phase();
             room::poll();
+            if(room::phase()==room::needTrust)show(trustHost);
             if(before==room::approve && yes && i==0)room::acceptGuest();
             if(room::phase()==room::playing){
                 // Continue at the campaign selector with one seat per peer.
@@ -543,13 +598,20 @@ struct RtaOptions {
             roomMenu(input);
             return;
         }
+        if(addr==partyModes && !room::campaign.empty()){
+            table=addr;pad=input;count=1;
+            for(unsigned i=0;i<8;++i)backup[i]=ld32(table+4*i);
+            st32(table+16,0);st32(table+20,0);
+            labels[0]="Resume Campaign";
+            return;
+        }
         if(addr==players){
             // Skip the retired Normal Game / Internet Game page on Back.
             if(input && (ld32(input+12)&ld32(rta_layout::back)))st32(rta_layout::state,1);
             return;
         }
         if(addr==title && (screen!=normal || room::phase()!=room::idle)){
-            room::close();screen=normal;
+            room::close();pickingCampaign=false;screen=normal;
         }
         if(addr==RtaParty::pause){
             if(room::phase()==room::playing)room::drewPause=true;
@@ -660,6 +722,7 @@ struct RtaOptions {
     unsigned finish(unsigned index){
         if(rta_party.active)return rta_party.finish(index);
         if(!table)return index;
+        if(table==partyModes){restore();return 0;}
         if(table==gameType){restore();return roomInput(index);}
         if(table==title){
             restore();

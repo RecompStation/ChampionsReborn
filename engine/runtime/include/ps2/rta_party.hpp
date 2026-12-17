@@ -26,7 +26,7 @@ struct RtaParty {
     unsigned long long last = 0;
     bool active = false, picker = false, pending = false, serializing = false;
     std::string record;
-    void scan() {
+    void scan(int campaignSlot=-1) {
         choices.clear();
         if (player) {
             choices.push_back({"Drop out P" + std::to_string(player + 1) + " without saving?", {}});
@@ -50,7 +50,7 @@ struct RtaParty {
                 ++index;
             unsigned slot;
             if (!index || std::sscanf(line.c_str(), rta_layout::slotPattern, &slot) != 1 ||
-                slot >= 5)
+                slot >= 5 || (campaignSlot>=0 && slot!=unsigned(campaignSlot)))
                 continue;
             char file[16];
             std::snprintf(file, sizeof(file), "%03u.sav", index - 1);
@@ -64,6 +64,10 @@ struct RtaParty {
             unsigned n = word(0x6a);
             if (word(0x68) != stride - 14 || n < 1 || n > 4 || word(first - 4) != n || word(first - 2))
                 continue;
+            if (campaignSlot>=0) {
+                if (room::validCampaign(data)) choices.push_back({{},std::move(data)});
+                return;
+            }
             for (unsigned j = 0; j < n; ++j) {
                 auto r = data.substr(first + stride * j + 14, stride - 14);
                 std::string name;

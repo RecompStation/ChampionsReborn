@@ -731,6 +731,7 @@ static bool runRoomSlice(Cpu &c, unsigned start, unsigned end, unsigned fingerpr
             pc+=8;
             if(c.pc!=pc)return false;
         } else if (i.op==Jal && ((start==0x1397a0 && end==0x139d9c && i.branch_target_of()==0x3b60c0) ||
+                   (start==0x1375a4 && end==0x1375e0 && pc==0x1375cc && i.branch_target_of()==0x21f144) ||
                    (start==0x137464 && end==0x1375a4 &&
                     ((pc==0x137504 && i.branch_target_of()==0x1ec830) ||
                      (pc==0x137554 && i.branch_target_of()==0x1ec300) ||

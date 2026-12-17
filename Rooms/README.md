@@ -35,7 +35,7 @@ curl -fsS https://rooms.example.org/health
 ## Play
 
 Choose Online Multiplayer > Host New Game. Share the
-eight-digit code privately. The lobby has four slots including the host.
+four-digit code privately. The lobby has four slots including the host.
 Guests choose Join Existing Game, paste the code with Ctrl+V or adjust
 digit pairs with the D-pad, then select Join. The host chooses Start Game
 as soon as at least one guest has joined. Starting locks the roster.
@@ -64,6 +64,8 @@ This is an experimental input synchronization service for trusted players.
 Everyone in a room sees the other players' network endpoints. The server
 distributes keys over WSS and must be trusted. Pairwise inputs use AES-GCM.
 The service has no player accounts, identity verification or moderation.
+Updated clients send a self-selected lobby name. Older hosts still get eight digits. The service limits failed joins to eight per address per minute. Enable ROOM_TRUST_GATEWAY only behind the supplied proxy with port 8080 private.
+
 Anyone with the room code can take an open seat. Do not publish codes.
 Limit access and monitor bandwidth if hosting beyond a group of friends.
 The service limits room count and message rates. An unused lobby expires

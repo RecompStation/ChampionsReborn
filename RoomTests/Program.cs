@@ -705,10 +705,20 @@ try
         {
             for (int i = 0; i < n; i++)
             {
-                _ = peers[i].Run(url, i == 0 ? 0 : peers[0].Code, 4);
+                _ = peers[i].Run(url, i == 0 ? 0 : peers[0].Code, 4, $"Friend {i}");
                 await Wait(() => peers[i].Code != 0);
             }
             await Wait(() => peers[0].Joined == n);
+            if(peers[0].Code is <1000 or >9999)throw new Exception("Expected four digits");
+            foreach(var peer in peers){
+                await Wait(()=>peer.Joined==n);
+                for(int j=0;j<n;j++){
+                    var roster=new byte[33];
+                    peer.Status(roster);
+                    if(roster[9]!=j+1 || System.Text.Encoding.ASCII.GetString(roster,10,8)!=$"Friend {j}")
+                        throw new Exception("Incorrect lobby name");
+                }
+            }
             if (peers[0].Joined != n) throw new Exception("Wrong membership");
             await Task.Delay(300);
             await peers[0].Start();

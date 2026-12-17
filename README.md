@@ -55,7 +55,7 @@ to each model. Some grips and foot placements may differ between races.
 
 ## Online Multiplayer (experimental)
 
-Use the same build and disc edition on every device. Keep the included `rooms.url.txt` beside the launcher. In **New Game → Online Multiplayer**, the host creates a room and shares the code privately. Guests join with that code. At character selection, create a character or use **Import** to select a saved one. Only import with trusted players. Each player saves their own character.
+Use the same build and disc edition on every device. Keep the included `rooms.url.txt` beside the launcher. In **New Game → Online Multiplayer**, the host creates a room and shares the four-digit code privately. Set your lobby name and chat bindings in **Online** in the launcher or **Options > Online** in game. Names are unverified. Guests join with that code. At character selection, create a character or use **Import** to select a saved one. Only import with trusted players. Each player saves their own character.
 
 USA v2.00 uses the original online gameplay loop over the relay by default. European builds keep their existing room settings. Start a fresh session after updating. The separate Direct LAN option supports two players.
 

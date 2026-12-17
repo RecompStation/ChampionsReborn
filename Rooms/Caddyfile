@@ -1,4 +1,6 @@
 {$ROOM_DOMAIN} {
-    reverse_proxy rooms:8080
+    reverse_proxy rooms:8080 {
+        header_up X-Champions-IP {remote_host}
+    }
 }
 

@@ -1,6 +1,8 @@
 services:
   rooms:
     build: .
+    environment:
+      ROOM_TRUST_GATEWAY: "1"
     restart: unless-stopped
     ports:
       - "20974:20974/udp"

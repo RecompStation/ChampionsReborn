@@ -61,7 +61,34 @@ struct RtaOptions {
         syncGlyphs();
         std::fprintf(stderr,"[rta-glyphs] %s\n",xbox?"xbox":"playstation");
     }
+    std::string draft;
+    void saveOnline(){
+        std::fprintf(stderr,"[rta-online] %d %s\n",room::chatButton.load(),room::profileName.c_str());
+    }
+    void editProfile(unsigned buttons,unsigned yes,unsigned back){
+        bool accept=buttons&yes, cancel=buttons&back;
+        while(unsigned key=room::profileKeys.take()){
+            if(key==13)accept=true;
+            else if(key==27)cancel=true;
+            else if(key==8){if(!draft.empty())draft.pop_back();}
+            else if(room::profileChar(key) && draft.size()<10)draft+=char(key);
+        }
+        if(accept || cancel){
+            if(accept && !cancel && draft.find_first_not_of(' ')!=std::string::npos){
+                room::profileName=draft.substr(0,draft.find_last_not_of(' ')+1);
+                room::profileName.erase(0,room::profileName.find_first_not_of(' '));
+                saveOnline();
+            }
+            room::editingProfile=false;
+        }
+    }
     RtaOptions(){
+        std::string name=env("RTA_PROFILE_NAME");
+        if(!name.empty() && name.size()<=10 && name.front()!=' ' && name.back()!=' ' &&
+           name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-")==std::string::npos)
+            room::profileName=name;
+        unsigned chat=*env("RTA_CHAT_PAD")?std::atoi(env("RTA_CHAT_PAD")):4;
+        room::chatButton=chat<=8?chat:4;
         int w=std::atoi(env("RTA_WIDTH")), h=std::atoi(env("RTA_HEIGHT"));
         for(const char *p=env("RTA_MODES"); *p;){
             Mode m{}; int n=0;
@@ -111,6 +138,9 @@ struct RtaOptions {
             for(unsigned i=0;i<modes.size();++i)
                 if(modes[i].w==960 && modes[i].h==720)mode=int(i);
             scale=1;aspect=full=0;applied=false;
+        }
+        if(page==5){
+            room::chatButton=4;room::resetChat=true;room::profileName="Player";saveOnline();
         }
         if(page==3){
             setGlyphs(false);
@@ -340,24 +370,25 @@ struct RtaOptions {
     void readCode(){
         while(auto key=room::codeKeys.take()){
             selection=0;
-            if(key==13){submitCode=invite>=10000000 && (!editing || typed.size()==8);break;}
-            if(key>=10000000){invite=key;editing=false;continue;}
+            if(key==13){submitCode=room::validCode(invite) && (!editing || typed.size()==4);break;}
+            if(room::validCode(key)){invite=key;editing=false;continue;}
             if(key==8){
-                if(!editing)typed=invite?digits():"";
+                if(!editing)typed=invite && invite<=9999?digits():"";
                 if(!typed.empty())typed.pop_back();
             }else{
                 if(!editing)typed.clear();
-                if(typed.size()<8 && (!typed.empty() || key!='0'))typed+=char(key);
+                if(typed.size()<4 && (!typed.empty() || key!='0'))typed+=char(key);
             }
             editing=true;
             invite=0;
             for(char c:typed)invite=invite*10+c-'0';
-            for(size_t j=typed.size();j<8;++j)invite*=10;
+            for(size_t j=typed.size();j<4;++j)invite*=10;
         }
     }
     std::string digits(){
-        if(editing)return typed+std::string(8-typed.size(),'_');
-        return std::to_string(100000000+invite).substr(1);
+        if(editing)return typed+std::string(4-typed.size(),'_');
+        if(invite>=10000000)return std::to_string(invite);
+        return std::to_string(10000+invite).substr(1);
     }
     Screen screen=normal;
     unsigned selection=0;
@@ -380,7 +411,7 @@ struct RtaOptions {
         }else if(screen==codeEntry){
             readCode();
             row(-1,"Join "+digits());
-            for(unsigned i=0;i<4;++i)row(-1,"Digits "+std::to_string(i*2+1)+"-"+std::to_string(i*2+2)+"   < "+digits().substr(i*2,2)+" >");
+            for(unsigned i=0;i<2;++i)row(-1,"Digits "+std::to_string(i*2+1)+"-"+std::to_string(i*2+2)+"   < "+digits().substr(i*2,2)+" >");
             row(-1,"Type code or Ctrl V");
             row(-1,"Back");
         }else if(screen==waitingRoom){
@@ -391,7 +422,9 @@ struct RtaOptions {
                 row(-1,phase==room::approve?"Start Game":"Waiting for players");
                 row(-1,"Room "+std::to_string(room::code()));
                 for(unsigned i=1;i<=room::size();++i)
-                    row(-1,"Player "+std::to_string(i)+(i==room::seat()?" - You":i>room::joined()?" - Open":" - Ready"));
+                    row(-1,"P"+std::to_string(i)+"  "+(i>room::joined()?"Open":
+                        (room::lobbyNames[i-1].empty()?"Player":room::lobbyNames[i-1])+
+                        (i==room::seat()?" (You)":i==1?" (Host)":"")));
             }
             row(-1,"Cancel");
         }else if(screen==addressEntry){
@@ -430,7 +463,7 @@ struct RtaOptions {
         st32(pad+12,0);st32(pad+16,0);
         selection=i<count?i:0;
         auto show=[&](Screen next){
-            if(editing && typed.size()<8)invite=0;
+            if(editing && typed.size()<4)invite=0;
             screen=next;selection=0;
             room::enteringAddress=next==addressEntry;
             room::codeKeys.clear();
@@ -449,7 +482,7 @@ struct RtaOptions {
                 if(!i && !invite){
                     if(const char* initial=std::getenv("RTA_ROOM_CODE")){
                         unsigned num=0;char extra;
-                        if(std::sscanf(initial,"%8u %c",&num,&extra)==1 && num>=10000000 && num<=99999999)invite=num;
+                        if(std::sscanf(initial,"%8u %c",&num,&extra)==1 && room::validCode(num))invite=num;
                     }
                 }
                 if(i==0)show(codeEntry);
@@ -457,14 +490,15 @@ struct RtaOptions {
             }
         }else if(screen==codeEntry){
             const bool enter=submitCode;submitCode=false;
-            if((enter || (i==0 && yes)) && invite>=10000000 && (!editing || typed.size()==8)){room::openRoom(0,invite);show(waitingRoom);}
-            else if(i>=1 && i<=4){
-                unsigned factor[]={1000000,10000,100,1};
+            if((enter || (i==0 && yes)) && room::validCode(invite) && (!editing || typed.size()==4)){room::openRoom(0,invite);show(waitingRoom);}
+            else if(i>=1 && i<=2){
+                if(invite>9999)invite=0;
+                unsigned factor[]={100,1};
                 unsigned f=factor[i-1],old=(invite/f)%100;
                 unsigned step=(repeat&0x802000)?1:(repeat&0x408000)?99:0;
                 if(step)editing=false;
                 invite=invite-old*f+((old+step)%100)*f;
-                if(yes)selection=i%4;
+                if(yes)selection=i%2;
             }
         }else if(screen==lan && yes){
             if(i==0){room::host();show(session);}
@@ -474,7 +508,7 @@ struct RtaOptions {
             else if(i>=1 && i<=4){
                 int step=(repeat&0x802000)?1:(repeat&0x408000)?-1:0;
                 ip[i-1]=(ip[i-1]+step+256)%256;
-                if(yes)selection=i%4;
+                if(yes)selection=i%2;
             }
         }else if(screen==session || screen==waitingRoom){
             auto before=room::phase();
@@ -490,6 +524,12 @@ struct RtaOptions {
         return 0;
     }
     void begin(unsigned addr,unsigned input){
+        int newFull=room::changedFull.exchange(-1), newScale=room::changedScale.exchange(-1);
+        if(newFull>=0 || newScale>0){
+            if(newFull>=0)full=savedFull=newFull;
+            if(newScale>0)scale=savedScale=newScale;
+            std::fprintf(stderr,"[rta-display] %d %d %d %d\n",savedMode,savedAspect,savedScale,savedFull);
+        }
         room::destinationAddress=rta_layout::destination;
         if((addr==title || (addr==gameType && screen==normal)) && room::saveAccess.network)
             room::saveAccess.leave();
@@ -530,10 +570,10 @@ struct RtaOptions {
         }
         if(addr!=rta_layout::options && addr!=rta_layout::pauseOptions)return;
         auto now=frames_run();
-        if(owner!=addr || now<last || now-last>5){page=cursor=0;resetDone=false;rtaAssignment=0;}
+        if(owner!=addr || now<last || now-last>5){page=cursor=0;resetDone=false;rtaAssignment=0;room::editingProfile=false;room::captureChat=false;}
         last=now;owner=table=addr;pad=input;count=0;
         switch(page){
-        case 0: for(auto name:{"Audio","Display","Controls","Gameplay"})row(-1,name);break;
+        case 0: for(auto name:{"Audio","Display","Controls","Gameplay","Online"})row(-1,name);break;
         case 1: row(1);row(2);row(7);break;
         case 2:{
             auto [w,h]=modes[mode];
@@ -555,6 +595,15 @@ struct RtaOptions {
             row(glyphRow,xbox?"Button Icons: Xbox":"Button Icons: PlayStation");
             break;
         case 5:{
+            static constexpr const char* combos[]={"Off","Select + A","Select + B","Select + X","Select + Y",
+                "Select + LB","Select + RB","Select + LS","Select + RS"};
+            row(-5,room::editingProfile?"Name: "+draft+"_":"Profile: "+room::profileName);
+            row(-6,std::string("Chat: ")+combos[room::chatButton.load()]);
+            std::lock_guard guard(room::chatLabelLock);
+            row(-7,room::captureChat?"Press key or Esc":"Chat key: "+room::chatLabel.substr(0,16));
+            break;
+        }
+        case 6:{
             assignmentFrame=now;
             unsigned status=rtaAssignment.load();
             if(!status || status==assignmentDone || status==assignmentCancelled){
@@ -570,7 +619,7 @@ struct RtaOptions {
         }
         case 4: for(int i:{4,8,9,10,11,12})row(i);break;
         }
-        if(page && page!=5)row(resetRow,resetDone?"Defaults Restored":"Reset to Default");
+        if(page && page!=6)row(resetRow,resetDone?"Defaults Restored":"Reset to Default");
         // Temporarily project the selected rows into the game's own menu.
         // Restore before the caller processes the original menu index.
         for(unsigned i=0;i<4*(count+1);++i)backup[i]=ld32(table+4*i);
@@ -643,7 +692,13 @@ struct RtaOptions {
         unsigned consume=0;
         if(std::getenv("RTA_MENU_LOG") && (press||repeat))
             std::fprintf(stderr,"[options] %x page %u row %u press %x repeat %x yes %x back %x\n",owner,page,index,press,repeat,yes,back);
-        if(page==5){
+        if(page==5 && (room::editingProfile || room::captureChat)){
+            if(room::editingProfile){cursor=0;editProfile(press,yes,back);}
+            else {cursor=2;if(press&back)room::captureChat=false;}
+            st32(pad+12,0);st32(pad+16,0);
+            return 0;
+        }
+        if(page==6){
             cursor=0;
             st32(pad+12,0);st32(pad+16,0);
             return 0;
@@ -652,7 +707,7 @@ struct RtaOptions {
             if(players>=1 && players<=4){
                 assignmentFrame=frames_run();
                 rtaAssignment=players;
-                page=5;cursor=0;
+                page=6;cursor=0;
             }
             consume=yes;
         } else if(page && (press&back)){
@@ -664,6 +719,13 @@ struct RtaOptions {
                 mode=savedMode;aspect=savedAspect;scale=savedScale;full=savedFull;
                 applied=false;
             }
+        } else if(id==-5 && (press&yes)){
+            draft=room::profileName;room::profileKeys.clear();room::editingProfile=true;consume=yes;
+        } else if(id==-6 && ((press&yes) || (repeat&0xc0a000))){
+            room::chatButton=(room::chatButton.load()+((repeat&0x408000)?8:1))%9;
+            saveOnline();consume=yes|0xc0a000;
+        } else if(id==-7 && (press&yes)){
+            room::captureChat=true;consume=yes;
         } else if(id==glyphRow){
             if((press&yes) || (repeat&0xc0a000)){
                 setGlyphs(!xbox);consume=yes|0xc0a000;

@@ -85,7 +85,12 @@ Saves, snapshots and preferences live in ~/.local/share/ChampionsReborn
 
 Choose PlayStation (default) or Xbox under Controls > Button icons in the launcher and select Apply controls. In game, Options > Controls > Button Icons switches prompts immediately and saves your choice. This leaves bindings unchanged.
 
-In Controls, set Chat for keyboard and controller, then apply changes.
+In Online, set your profile name and both chat bindings, then apply changes.
+In game, use Options > Online. Select Profile and type a name using the
+keyboard. Enter saves and Escape cancels. Names have 1-10 characters
+(A-Z, digits, spaces, hyphens or underscores) and appear in the next lobby.
+Names are self-selected. Only start with people you expect.
+Changes made in game are available in the launcher after you quit.
 During online gameplay, press F6 or hold Select (Back/View) and promptly
 press Y to start chat by default. Use the keyboard to type. Enter sends it,
 Backspace edits and Esc cancels. While typing, keyboard shortcuts and

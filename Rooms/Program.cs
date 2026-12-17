@@ -9,6 +9,9 @@ var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.ConfigureKestrel(k => { k.Limits.MaxConcurrentConnections = 256; k.Limits.MaxConcurrentUpgradedConnections = 128; });
 var app = builder.Build();
 var gate = new object();
+// The gateway overwrites this header. The application port is internal only.
+var misses = new Dictionary<string,int>();
+long window = Environment.TickCount64;
 var rooms = new Dictionary<int, Party>();
 var tokens = new Dictionary<string, Player>();
 int udpPort = int.Parse(Environment.GetEnvironmentVariable("ROOM_UDP_PORT") ?? "20974");
@@ -41,9 +44,17 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
     {
         ctx.Response.StatusCode = 400; return;
     }
+    string profile = ctx.Request.Headers["X-Champions-Profile"].ToString().Trim();
+    if(profile.Length>10 || profile.Any(c=>!char.IsAsciiLetterOrDigit(c) && !" _-".Contains(c))){
+        ctx.Response.StatusCode=400; return;
+    }
+    string source = ctx.Connection.RemoteIpAddress?.ToString() ?? "local";
+    if(Environment.GetEnvironmentVariable("ROOM_TRUST_GATEWAY")=="1" &&
+       IPAddress.TryParse(ctx.Request.Headers["X-Champions-IP"].ToString(),out var remote))
+        source=remote.ToString();
     using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
     using var stop = CancellationTokenSource.CreateLinkedTokenSource(stopping, ctx.RequestAborted);
-    var me = new Player(stop);
+    var me = new Player(stop){Name=profile};
     var ct = stop.Token;
     Party? room = null;
     int code = 0;
@@ -85,18 +96,33 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                     if (code == 0)
                     {
                         if (buffer[8] is < 2 or > 4 || rooms.Count >= 64) return;
-                        do code = RandomNumberGenerator.GetInt32(10000000, 100000000); while (rooms.ContainsKey(code));
+                        // Old clients can only enter eight digits. Keep their rooms separate.
+                        do code = profile.Length==0 ? RandomNumberGenerator.GetInt32(10000000,100000000)
+                                                   : RandomNumberGenerator.GetInt32(1000,10000); while (rooms.ContainsKey(code));
                         bool flexible = ctx.Request.Headers["X-Champions-Lobby"] == "flex4";
                         rooms.Add(code, new Party(flexible ? 4 : buffer[8]));
                     }
-                    if (!rooms.TryGetValue(code, out var found) || found.Live || found.People.Count >= found.Capacity) return;
+                    else {
+                        long now=Environment.TickCount64;
+                        if(now-window>=60000){misses.Clear();window=now;}
+                        if(misses.GetValueOrDefault(source)>=8 || misses.Count>=4096)return;
+                    }
+                    if (!rooms.TryGetValue(code, out var found) || found.Live || found.People.Count >= found.Capacity){
+                        misses[source]=misses.GetValueOrDefault(source)+1;
+                        return;
+                    }
                     room = found;
                     me.Seat = room.People.Count;
                     room.People.Add(me);
                     tokens.Add(me.Token, me);
                     stop.CancelAfter(TimeSpan.FromMinutes(10));
                     me.Text($"HELLO {code} {me.Seat} {room.Capacity} {me.Token} {udpPort}");
-                    foreach (var p in room.People) p.Text($"COUNT {room.People.Count}");
+                    foreach (var p in room.People){
+                        if(p.Name.Length>0)
+                            foreach(var q in room.People)
+                                if(q.Name.Length>0)p.Text($"NAME {q.Seat} {q.Name}");
+                        p.Text($"COUNT {room.People.Count}");
+                    }
                 }
                 else if (!room.Live)
                 {
@@ -157,6 +183,7 @@ sealed class Party(int capacity)
 sealed class Player(CancellationTokenSource stop)
 {
     public CancellationTokenSource Stop = stop;
+    public string Name = "";
     public string Token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
     public int Seat;
     public IPEndPoint? Endpoint;

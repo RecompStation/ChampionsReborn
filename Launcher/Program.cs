@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false);
+record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player");
 partial class Champions : Form, IMessageFilter {
     static readonly string home=AppContext.BaseDirectory, engine=Path.Combine(home,"engine"),
         disc=Path.Combine(home,"disc.path"),
@@ -106,7 +106,12 @@ partial class Champions : Form, IMessageFilter {
                 if(sample is not {WidthPx:3840,HeightPx:2160,Aspect:1,Scale:3,Full:true} ||
                     sample.Pad!=form.settings.Pad || DisplayUpdate("[rta-display] -1 0 4 0",sample)!=null)return 8;
                 form.Opacity=0;form.ShowInTaskbar=false;form.Show();
-                for(int i=0;i<4;i++){
+                var online=DisplayUpdate("[rta-online] 6 Test One",sample);
+                if(online is not {ProfileName:"Test One",ChatPad:6,Scale:3,Full:true} ||
+                   DisplayUpdate("[rta-online] 9 Invalid",sample)!=null ||
+                   DisplayUpdate("[rta-scale] 2",online) is not {Scale:1,ChatPad:6} ||
+                   DisplayUpdate("[rta-full] 0",online) is not {Full:false,ProfileName:"Test One"})return 10;
+                for(int i=0;i<5;i++){
                     form.ShowPage(i);
                     if(i==2){
                         var b=form.bindings["cross"];
@@ -169,8 +174,8 @@ partial class Champions : Form, IMessageFilter {
         if(File.Exists(prefs)) settings=JsonSerializer.Deserialize<Settings>(File.ReadAllText(prefs))??new();
         RestoreProfile();
         TextAt(this,28,18,700,"CHAMPIONS    /    RETURN TO ARMS",17,true);
-        string[] tabs={"Play","Display","Controls","Saves"};
-        for(int i=0;i<4;i++){int t=i;Btn(this,30+i*190,68,183,tabs[i],()=>ShowPage(t)).Tag=i;}
+        string[] tabs={"Play","Display","Controls","Saves","Online"};
+        for(int i=0;i<tabs.Length;i++){int t=i;Btn(this,30+i*151,68,144,tabs[i],()=>ShowPage(t)).Tag=i;}
         Add(this,page,30,122,752,425);
         Add(this,status,30,558,750,44);status.ForeColor=gold;
         FormClosing+=(_,e)=>{if(busy){e.Cancel=true;status.Text="Wait for the build or close the game first.";}};
@@ -217,6 +222,7 @@ partial class Champions : Form, IMessageFilter {
             TextAt(page,0,230,738,"Aspect ratio shapes the picture inside the window. Black bars fill unused space.");
             Btn(page,0,290,192,"Apply display",()=>Save(settings with{Aspect=aspect.SelectedIndex,Full=full.Checked,WidthPx=resolutions[height.SelectedIndex].W,HeightPx=resolutions[height.SelectedIndex].H,Scale=scale.SelectedIndex}),true);
         }else if(n==2) ControlsPage();
+        else if(n==4) OnlinePage();
         else{
             TextAt(page,0,8,730,"Quick saves",15,true);
             Add(page,states,0,55,745,214);states.BackColor=slate;states.ForeColor=Color.White;states.BorderStyle=BorderStyle.None;
@@ -232,6 +238,13 @@ partial class Champions : Form, IMessageFilter {
         return Directory.Exists(folder)?Directory.GetFiles(folder,"quick_*.state").OrderByDescending(File.GetLastWriteTimeUtc):[];
     }
     static Settings? DisplayUpdate(string message,Settings current){
+        var parts=message.Split(' ',3);
+        if(parts.Length>=2 && int.TryParse(parts[1],out int value)){
+            if(parts[0]=="[rta-online]" && parts.Length==3 && value is >=0 and <=8 && OnlineRoom.ValidName(parts[2]))
+                return current with{ChatPad=value,ProfileName=parts[2]};
+            if(parts[0]=="[rta-scale]" && value is >=1 and <=4)return current with{Scale=value-1};
+            if(parts[0]=="[rta-full]" && value is 0 or 1)return current with{Full=value==1};
+        }
         var fields=message.Split(' ');
         if(fields.Length!=5 || fields[0]!="[rta-display]" ||
            !int.TryParse(fields[1],out int mode) || (uint)mode>=resolutions.Length ||
@@ -275,7 +288,7 @@ partial class Champions : Form, IMessageFilter {
         if(value!=null && append && previous!="" && previous!="none")
             value=string.Join(", ",previous.Split(',',StringSplitOptions.TrimEntries).Append(value).Distinct(StringComparer.OrdinalIgnoreCase));
         b.Text=value??previous;b.BackColor=slate;b.ForeColor=Color.White;
-        status.Text=value==null?"":"Choose Apply controls to save your changes.";
+        status.Text=value==null?"":"Apply to save your changes.";
     }
     protected override void OnDeactivate(EventArgs e){EndCapture();base.OnDeactivate(e);}
     protected override bool ProcessCmdKey(ref Message msg,Keys keyData){
@@ -303,9 +316,7 @@ partial class Champions : Form, IMessageFilter {
         EndCapture(mouse);
         return true;
     }
-    void ControlsPage(){
-        TextAt(page,0,4,460,"Keyboard & mouse",12,true);
-        TextAt(page,508,4,230,"Controller",12,true);
+    void BindingFields(bool online){
         bindings.Clear();
         var map=new Dictionary<string,string>(defaults);
         if(File.Exists(keys))foreach(var l in File.ReadLines(keys)){
@@ -313,27 +324,56 @@ partial class Champions : Form, IMessageFilter {
         }
         int i=0;
         foreach(var (name,value) in map){
-            int x=i/9*246,y=38+i%9*32;
-            TextAt(page,x,y,88,name.Replace('_',' '),9);
+            if((name=="chat")!=online)continue;
+            int x=i/9*246,y=online?152:38+i%9*32;
+            TextAt(page,x,y,88,online?"Chat key":name.Replace('_',' '),9);
             var b=bindings[name]=Add(page,new Button{Font=new Font("Segoe UI",9),FlatStyle=FlatStyle.Flat,
                 AutoEllipsis=true,UseMnemonic=false,Cursor=Cursors.Hand,BackColor=slate,ForeColor=Color.White},x+79,y,159,29,value);
             b.FlatAppearance.BorderSize=0;
             b.Click+=(_,_)=>BeginCapture(b,false);
             b.MouseDown+=(_,e)=>{
                 if(e.Button==MouseButtons.Right)BeginCapture(b,true);
-                if(e.Button==MouseButtons.Middle){b.Text="none";status.Text="Choose Apply controls to save your changes.";}
+                if(e.Button==MouseButtons.Middle){b.Text="none";status.Text="Apply to save your changes.";}
             };
             i++;
         }
+    }
+    void SaveBindings(){
+            var lines=File.Exists(keys)?File.ReadAllLines(keys).ToList():new List<string>();
+            foreach(var (k,t) in bindings){
+                lines.RemoveAll(l=>l.Split('=')[0].Trim()==k);
+                lines.Add(k+" = "+(t.Text.Trim()==""?"none":t.Text.Trim()));
+            }
+            File.WriteAllLines(keys+".tmp",lines);File.Move(keys+".tmp",keys,true);
+    }
+    void OnlinePage(){
+        TextAt(page,0,4,730,"Online settings",15,true);
+        TextAt(page,0,49,170,"Profile name",11);
+        var profile=Add(page,new TextBox{BackColor=slate,ForeColor=Color.White,MaxLength=10},175,48,260,32,settings.ProfileName);
+        TextAt(page,0,88,740,"Lobby names are unverified. Use 1-10 letters, digits, spaces, underscores or hyphens.",10);
+        BindingFields(true);
+        TextAt(page,0,195,740,"Click to replace the chat key, right-click to add, middle-click to clear.",10);
+        TextAt(page,340,152,154,"Controller chat",9);
+        var chatPad=new ComboBox();
+        Choice(chatPad,500,152,210,new[]{"Off","Select + A","Select + B","Select + X","Select + Y",
+            "Select + LB","Select + RB","Select + LS","Select + RS"},settings.ChatPad);
+        Btn(page,0,356,190,"Apply online",()=>{
+            string name=profile.Text.Trim();
+            if(!OnlineRoom.ValidName(name))throw new Exception("Enter 1-10 letters (A-Z), digits, spaces, underscores or hyphens.");
+            SaveBindings();
+            Save(settings with{ProfileName=name,ChatPad=chatPad.SelectedIndex});
+        });
+        Btn(page,200,356,190,"Reset defaults",()=>{profile.Text="Player";chatPad.SelectedIndex=4;bindings["chat"].Text=defaults["chat"];});
+    }
+    void ControlsPage(){
+        TextAt(page,0,4,460,"Keyboard & mouse",12,true);
+        TextAt(page,508,4,230,"Controller",12,true);
+        BindingFields(false);
         string[] labels={"A / Cross","B / Circle","X / Square","Y / Triangle","LB / L1","RB / R1","LS / L3","RS / R3"};
-        for(i=0;i<8;i++){
+        for(int i=0;i<8;i++){
             TextAt(page,508,38+i*32,101,labels[i],9);
             Choice(pads[i],610,38+i*32,132,actions,settings.Pad[i]-'0');
         }
-        TextAt(page,508,294,101,"Chat",9);
-        var chatPad=new ComboBox();
-        Choice(chatPad,610,294,132,new[]{"Off","Select + A","Select + B","Select + X","Select + Y",
-            "Select + LB","Select + RB","Select + LS","Select + RS"},settings.ChatPad);
         TextAt(page,0,328,748,"Click to replace, right-click to add, middle-click to clear. Assign each controller action once.",9);
         var glyphs=new ComboBox();
         TextAt(page,410,360,155,"Button icons",10);
@@ -341,14 +381,9 @@ partial class Champions : Form, IMessageFilter {
         Btn(page,0,356,190,"Apply controls",()=>{
             string pad=string.Concat(pads.Select(p=>p.SelectedIndex));
             if(pad.Distinct().Count()!=8)throw new Exception("Assign each controller action once.");
-            var lines=File.Exists(keys)?File.ReadAllLines(keys).ToList():new List<string>();
-            foreach(var (k,t) in bindings){
-                lines.RemoveAll(l=>l.Split('=')[0].Trim()==k);
-                lines.Add(k+" = "+(t.Text.Trim()==""?"none":t.Text.Trim()));
-            }
-            File.WriteAllLines(keys+".tmp",lines);File.Move(keys+".tmp",keys,true);Save(settings with{Pad=pad,ChatPad=chatPad.SelectedIndex,XboxGlyphs=glyphs.SelectedIndex==1});
+            SaveBindings();Save(settings with{Pad=pad,XboxGlyphs=glyphs.SelectedIndex==1});
         },true);
-        Btn(page,200,356,190,"Reset defaults",()=>{foreach(var (k,t) in bindings)t.Text=defaults[k];for(int j=0;j<8;j++)pads[j].SelectedIndex=j;chatPad.SelectedIndex=4;glyphs.SelectedIndex=0;});
+        Btn(page,200,356,190,"Reset defaults",()=>{foreach(var (k,t) in bindings)t.Text=defaults[k];for(int j=0;j<8;j++)pads[j].SelectedIndex=j;glyphs.SelectedIndex=0;});
     }
     async Task Work(Func<Task> task){
         if(busy)return;
@@ -408,6 +443,7 @@ partial class Champions : Form, IMessageFilter {
         p.Environment["RTA_WIDTH"]=settings.WidthPx.ToString();
         p.Environment["RTA_HEIGHT"]=settings.HeightPx.ToString();
         p.Environment["RTA_GLYPHS"]=settings.XboxGlyphs?"xbox":"playstation";
+        p.Environment["RTA_PROFILE_NAME"]=settings.ProfileName;
         p.Environment["RTA_CHAT_PAD"]=settings.ChatPad.ToString();
         p.Environment["RTA_PAD"]=settings.Pad;p.Environment["PS2_SCALE"]=(settings.Scale+1).ToString();
         p.Environment["RTA_TEXT"]="1";
@@ -430,7 +466,7 @@ partial class Champions : Form, IMessageFilter {
                     Save(settings with{XboxGlyphs=e.Data=="[rta-glyphs] xbox"});
                 }catch(Exception ex){Error(ex);}});
             }
-            if(e.Data is string msg && msg.StartsWith("[rta-display] ")){
+            if(e.Data is string msg && msg.StartsWith("[rta-")){
                 BeginInvoke(()=>{try{
                     if(DisplayUpdate(msg,settings) is Settings update)Save(update);
                 }catch(Exception ex){Error(ex);}});

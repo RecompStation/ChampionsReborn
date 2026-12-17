@@ -63,7 +63,17 @@ inline OnlineChat onlineChat;
 // Last main-menu draw, plus one so zero means never drawn.
 inline std::atomic<unsigned long long> titleFrame{0};
 inline bool drewPause=false;
-inline TextKeys codeKeys, nameKeys;
+inline TextKeys codeKeys, nameKeys, profileKeys;
+inline std::atomic<bool> editingProfile{false}, captureChat{false}, resetChat{false};
+inline std::atomic<int> chatButton{-1}, changedFull{-1}, changedScale{-1};
+inline std::mutex chatLabelLock;
+inline std::string chatLabel;
+inline std::string profileName="Player", lobbyNames[4];
+inline bool profileChar(unsigned c){
+    return (c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9') || c==' ' || c=='_' || c=='-';
+}
+inline bool validCode(unsigned n){return (n>=1000 && n<=9999) || (n>=10000000 && n<=99999999);}
+
 inline std::atomic<int> naming{-1};
 inline unsigned long long lastNameFrame=0;
 inline std::deque<unsigned> syncedNames;

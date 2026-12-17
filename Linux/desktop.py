@@ -1,5 +1,6 @@
 """Desktop front end for the same Linux build and play commands as the CLI."""
 import os
+import re
 from collections import deque
 from pathlib import Path
 import queue
@@ -32,7 +33,7 @@ def key_map(path):
 
 def write_keys(path, values):
     lines = path.read_text().splitlines() if path.is_file() else []
-    lines = [s for s in lines if s.partition("=")[0].strip() not in KEYS]
+    lines = [s for s in lines if s.partition("=")[0].strip() not in values]
     for k, v in values.items():
         lines.append(f"{k} = {v.strip() or 'none'}")
     tmp = path.with_suffix(".tmp")
@@ -89,6 +90,7 @@ class Desktop:
         self.play_page()
         self.display_page()
         self.controls_page()
+        self.online_page()
         self.saves_page()
         self.refresh()
         root.bind("<Return>",lambda e:self.launch() if self.book.index("current")==0 and
@@ -176,10 +178,43 @@ class Desktop:
         self.button(row,"Apply display",apply,True)
         self.button(row,"Reset defaults",reset)
 
+    def online_page(self):
+        p=self.page("Online","Online settings")
+        path=self.data/"keys.ini"
+        self.profile=tk.StringVar(value=self.app.profile_name(self.data))
+        self.chat_key=tk.StringVar(value=key_map(path)["chat"])
+        for label,var in (("Profile name",self.profile),("Chat key",self.chat_key)):
+            row=self.row(p)
+            ttk.Label(row,text=label,width=20).pack(side="left")
+            ttk.Entry(row,textvariable=var,width=28).pack(side="left")
+        row=self.row(p)
+        ttk.Label(row,text="Controller chat",width=20).pack(side="left")
+        self.chat=ttk.Combobox(row,values=("Off",)+tuple("Select + "+k for k in ("A","B","X","Y","LB","RB","LS","RS")),
+                               state="readonly",width=25)
+        self.chat.current(self.app.chat_pad(self.data))
+        self.chat.pack(side="left")
+        ttk.Label(p,text="Lobby names are unverified. Use 1-10 letters, digits, spaces, underscores or hyphens.").pack(anchor="w",pady=10)
+        def apply():
+            name=self.profile.get().strip()
+            if not re.fullmatch(r"[a-zA-Z0-9 _-]{1,10}",name):
+                raise ValueError("Enter 1-10 letters (A-Z), digits, spaces, underscores or hyphens.")
+            write_keys(path,{"chat":self.chat_key.get()})
+            (self.data/"profile-name.txt").write_text(name)
+            (self.data/"chat-pad.txt").write_text(str(self.chat.current()))
+            self.status.set("Online settings saved")
+        def reset():
+            self.profile.set("Player")
+            self.chat_key.set(KEYS["chat"])
+            self.chat.current(4)
+        row=self.row(p)
+        self.button(row,"Apply online",apply,True)
+        self.button(row,"Reset defaults",reset)
+
     def controls_page(self):
         p=self.page("Controls","Keyboard and controller")
         path=self.data/"keys.ini"
-        fields={k:tk.StringVar(value=v) for k,v in key_map(path).items()}
+        fields={k:tk.StringVar(value=v) for k,v in key_map(path).items() if k!="chat"}
+        self.fields=fields
         grid=self.row(p)
         for i,(k,v) in enumerate(fields.items()):
             col=2*(i//9)
@@ -192,11 +227,6 @@ class Desktop:
             b.current(int(index))
             b.grid(row=i,column=5)
             buttons.append(b)
-        ttk.Label(grid,text="Chat").grid(row=8,column=4,padx=6)
-        chat=ttk.Combobox(grid,values=("Off",)+tuple("Select + "+k for k in ("A","B","X","Y","LB","RB","LS","RS")),
-                          state="readonly",width=12)
-        chat.current(self.app.chat_pad(self.data))
-        chat.grid(row=8,column=5)
         ttk.Label(p,text="Separate key names with commas. Use each controller action once.").pack(anchor="w",pady=5)
         options=self.row(p)
         mixed=tk.BooleanVar(value=(self.data/"mixed-input").is_file())
@@ -210,7 +240,6 @@ class Desktop:
             write_keys(path,{k:v.get() for k,v in fields.items()})
             (self.data/"buttons.txt").write_text(pad)
             (self.data/"glyphs.txt").write_text(("playstation","xbox")[self.glyphs.current()])
-            (self.data/"chat-pad.txt").write_text(str(chat.current()))
             for name,option in (("mixed-input",mixed),("trace-controller",trace)):
                 flag=self.data/name
                 if option.get():
@@ -222,7 +251,6 @@ class Desktop:
             for k,v in fields.items():
                 v.set(KEYS[k])
             self.glyphs.current(0)
-            chat.current(4)
             mixed.set(False)
             trace.set(False)
             for i,b in enumerate(buttons):
@@ -341,6 +369,10 @@ class Desktop:
                     self.status.set("Could not complete the operation")
                 elif self.status.get()=="Starting game...":
                     self.status.set("Ready")
+                    self.profile.set(self.app.profile_name(self.data))
+                    self.chat.current(self.app.chat_pad(self.data))
+                    for k,v in key_map(self.data/"keys.ini").items():
+                        (self.chat_key if k=="chat" else self.fields[k]).set(v)
                     mode,aspect,scale,full=self.app.display_settings(self.data)
                     for box,index in zip(self.choices,(mode,aspect,scale-1)):
                         box.current(index)

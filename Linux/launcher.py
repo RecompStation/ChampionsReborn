@@ -77,6 +77,16 @@ def glyph_settings(data):
     return "playstation"
 
 
+def profile_name(data):
+    try:
+        value=(data/"profile-name.txt").read_text().strip()
+        if re.fullmatch(r"[a-zA-Z0-9 _-]{1,10}",value):
+            return value
+    except (OSError,UnicodeError):
+        pass
+    return "Player"
+
+
 def chat_pad(data):
     try:
         value=int((data/"chat-pad.txt").read_text())
@@ -198,6 +208,7 @@ def run(options, number):
     env.pop("RTA_LAUNCH_SLOT",None)
     launch_source=configure_controllers(env)
     env["RTA_GLYPHS"]=glyph_settings(data)
+    env["RTA_PROFILE_NAME"]=profile_name(data)
     env["RTA_CHAT_PAD"]=str(chat_pad(data))
     env["RTA_PAD"]=pad_settings(data)
     env["RTA_PAD_EXCLUSIVE"]="0" if (data/"mixed-input").is_file() else "1"
@@ -261,6 +272,18 @@ def run(options, number):
                         log.write(line)
                 except OSError:
                     pass
+            online=re.fullmatch(r"\[rta-online\] ([0-8]) ([a-zA-Z0-9 _-]{1,10})",line.strip())
+            if online:
+                (data/"profile-name.txt").write_text(online[2])
+                (data/"chat-pad.txt").write_text(online[1])
+            quick=re.fullmatch(r"\[rta-(full|scale)\] ([0-4])",line.strip())
+            if quick:
+                mode,aspect,scale,full=display_settings(data)
+                if quick[1]=="full" and quick[2] in ("0","1"):
+                    full=int(quick[2])
+                elif quick[1]=="scale" and quick[2]!="0":
+                    scale=int(quick[2])
+                settings.write_text(f"{mode} {aspect} {scale} {full}")
             if line.strip() in ("[rta-glyphs] xbox","[rta-glyphs] playstation"):
                 (data/"glyphs.txt").write_text(line.split()[1])
             match=re.fullmatch(r"\[rta-display\] (\d+ \d+ \d+ \d+)\s*",line)

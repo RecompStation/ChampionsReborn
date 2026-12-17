@@ -637,6 +637,11 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
     unsigned char request[16]{},reply[33]{};
     request[0]=op;request[1]=n;
     std::memcpy(request+4,&code,4);
+    // The create/join command has ten unused bytes, split by the room code.
+    if(op==1){
+        for(auto& name:lobbyNames)name.clear();
+        for(unsigned i=0;i<profileName.size() && i<10;++i)request[i<2?2+i:6+i]=profileName[i];
+    }
     if(op==4 && pads)std::memcpy(request+8,pads,8);
     const bool first=op==4 && !sequence;
     const bool candidate=first && nativeProbe::ready();
@@ -773,7 +778,14 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
         state=aligning;sequence=0;
         setupLocal(reply+9);
         std::fprintf(stderr,"[room] P%u of %u, %u direct connections at start\n",localSeat+1,seats,reply[8]);
-    }else state=hosting && occupied>=2?approve:waiting;
+    }else{
+        if(reply[9]>=1 && reply[9]<=4){
+            std::string name;
+            for(unsigned i=10;i<20 && profileChar(reply[i]);++i)name+=char(reply[i]);
+            lobbyNames[reply[9]-1]=name;
+        }
+        state=hosting && occupied>=2?approve:waiting;
+    }
     return true;
 }
 

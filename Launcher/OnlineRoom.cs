@@ -51,7 +51,11 @@ sealed partial class OnlineRoom : IDisposable
     {
         try { await Send([1]); } catch { Dispose(); }
     }
-    public async Task Run(Uri uri, int room, int capacity)
+    readonly string[] names = new string[4];
+    int nextName;
+    public static bool ValidName(string name) => name.Length is >=1 and <=10 && name.Trim()==name &&
+        name.All(c=>char.IsAsciiLetterOrDigit(c) || " _-".Contains(c));
+    public async Task Run(Uri uri, int room, int capacity, string profile="Player")
     {
         try
         {
@@ -63,6 +67,8 @@ sealed partial class OnlineRoom : IDisposable
             // extension and see a two-seat request, so a pair can still start.
             bool flexible = room == 0 && capacity == 4;
             if (flexible) ws.Options.SetRequestHeader("X-Champions-Lobby", "flex4");
+            if(!ValidName(profile))throw new InvalidDataException();
+            ws.Options.SetRequestHeader("X-Champions-Profile", profile);
             await ws.ConnectAsync(uri, stop.Token);
             byte[] hello = "CR03....."u8.ToArray();
             BitConverter.TryWriteBytes(hello.AsSpan(4), room);
@@ -96,6 +102,12 @@ sealed partial class OnlineRoom : IDisposable
                         if (players is < 2 or > 4 || seat < 0 || seat >= players) throw new InvalidDataException();
                         code = int.Parse(fields[1]);
                         if (!relayOnly) _ = Discover(uri.Host, int.Parse(fields[5]), Convert.FromHexString(fields[4]));
+                        break;
+                    case "NAME":
+                        if(fields.Length<3 || !int.TryParse(fields[1],out int slot) || (uint)slot>=players)throw new InvalidDataException();
+                        string name=string.Join(" ",fields.Skip(2));
+                        if(!ValidName(name))throw new InvalidDataException();
+                        Volatile.Write(ref names[slot],name);
                         break;
                     case "COUNT": joined = int.Parse(fields[1]); break;
                     case "LINK":
@@ -1117,15 +1129,25 @@ sealed partial class OnlineRoom : IDisposable
     {
         // Only local processes get this per-link rendezvous tag. Never send
         // state files or paths over the network or accept them from peers.
-        if(live && localCheckpoints)
+        bool started=live;
+        if(started && localCheckpoints)
         for(int i=1;i<players;i++){
             if(seat!=0 && seat!=i)continue;
             if(links[seat==0?i:0] is Link link)
                 HMACSHA256.HashData(link.Key,"champions-local-v1"u8).AsSpan(0,7).CopyTo(reply.AsSpan(9+7*(i-1)));
         }
-        reply[0] = (byte)(Failed ? 4 : live ? 3 : code != 0 ? 2 : 1);
+        reply[0] = (byte)(Failed ? 4 : started ? 3 : code != 0 ? 2 : 1);
         reply[1] = (byte)players; reply[2] = (byte)seat; reply[3] = (byte)joined;
         BitConverter.TryWriteBytes(reply.AsSpan(4), code); reply[8] = (byte)Direct;
+        // Before GO, the local rendezvous bytes are free. Rotate one name per poll.
+        if(reply[0]==2){
+            int slot=nextName++ & 3;
+            if(Volatile.Read(ref names[slot]) is string name){
+                reply[9]=(byte)(slot+1);
+                Encoding.ASCII.GetBytes(name,reply.AsSpan(10));
+                reply[10+name.Length]=0;
+            }
+        }
     }
     public void Dispose()
     {
@@ -1197,7 +1219,10 @@ sealed class GameLink : IDisposable
                         case 1:
                             room?.Dispose();
                             room = new OnlineRoom(relayOnly,localCheckpoints);
-                            _ = room.Run(new Uri(service), BitConverter.ToInt32(command, 4), command[1]);
+                            string profile=Encoding.ASCII.GetString(command,2,2)+Encoding.ASCII.GetString(command,8,8);
+                            profile=profile.TrimEnd('\0');
+                            _ = room.Run(new Uri(service), BitConverter.ToInt32(command, 4), command[1],
+                                profile.Length==0?"Player":profile);
                             break;
                         case 2: break;
                         case 3: _ = room!.Start(); break;

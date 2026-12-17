@@ -778,6 +778,20 @@ static bool text_event(const SDL_Event &e){
         cancel_chat();
         std::memset(textHeld,0,sizeof(textHeld));
     }
+    if(editingProfile){
+        if(e.type==SDL_TEXTINPUT){
+            for(unsigned char ch:std::string(e.text.text))if(profileChar(ch))profileKeys.push(ch);
+            return true;
+        }
+        if(e.type==SDL_KEYDOWN){
+            auto key=e.key.keysym.scancode;
+            textHeld[key]=true;
+            if(key==SDL_SCANCODE_BACKSPACE)profileKeys.push(8);
+            else if(!e.key.repeat && key==SDL_SCANCODE_ESCAPE)profileKeys.push(27);
+            else if(!e.key.repeat && (key==SDL_SCANCODE_RETURN || key==SDL_SCANCODE_KP_ENTER))profileKeys.push(13);
+            return true;
+        }
+    }
     if(!chatting && can_chat()){
         int input=0;
         if(e.type==SDL_KEYDOWN && !e.key.repeat)input=e.key.keysym.scancode;
@@ -836,9 +850,9 @@ static bool text_event(const SDL_Event &e){
         if(!e.key.repeat){
             char *text=SDL_GetClipboardText();
             unsigned value=0;char extra;
-            if(text && std::sscanf(text,"%8u %c",&value,&extra)==1 && value>=10000000 && value<=99999999)
+            if(text && std::sscanf(text,"%8u %c",&value,&extra)==1 && validCode(value))
                 queue.push(value);
-            else set_notice("Copy an eight-digit room code first");
+            else set_notice("Copy a four-digit room code first");
             SDL_free(text);
         }
     }else if(!((e.key.keysym.sym>=32 && e.key.keysym.sym<=126) ||
@@ -995,7 +1009,7 @@ void poll_port(int port) {
             lastSource[port] = source;
         }
     }
-    if (active && useKeyboard && !chatting) read_keyboard(pressed, lx, ly, rx, ry);
+    if (active && useKeyboard && !chatting && !ps2::room::editingProfile && !ps2::room::captureChat) read_keyboard(pressed, lx, ly, rx, ry);
     if (active && pad) {
         for (const PadBinding &b : kPadButtons)
             if (b.button != SDL_CONTROLLER_BUTTON_BACK && SDL_GameControllerGetButton(pad, b.button)) pressed |= b.mask;
@@ -1007,7 +1021,7 @@ void poll_port(int port) {
         const bool sel = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_BACK), st = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_START);
         const Uint32 now = SDL_GetTicks();
         // The launcher stores a physical button index, independent of PS2 remaps.
-        static const int chatPad=std::atoi(ps2::os::env("RTA_CHAT_PAD").c_str());
+        const int chatPad=ps2::room::chatButton.load();
         static bool chatCombo=false;
         if(port==0 && chatPad>=1 && chatPad<=8){
             const auto &binding=kPadButtons[chatPad-1];
@@ -1119,7 +1133,10 @@ void cycle_look(int step = 1) {
 
 void toggle_fullscreen() {
     const bool full = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN;
-    SDL_SetWindowFullscreen(g_window, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+    if(SDL_SetWindowFullscreen(g_window, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP)==0){
+        ps2::room::changedFull=int(!full);
+        std::fprintf(stderr,"[rta-full] %d\n",int(!full));
+    }
 }
 
 void window_pixels(int &w, int &h) {
@@ -1339,6 +1356,8 @@ void menu_command(quickmenu::Command c, int step) {
     case Command::scale:
         g_scale_now = g_scale_next = (static_cast<int>(ps2::video_scale()) - 1 + step + 4) % 4 + 1;
         ps2::set_video_scale(static_cast<std::uint32_t>(g_scale_next));
+        ps2::room::changedScale=g_scale_next;
+        std::fprintf(stderr,"[rta-scale] %d\n",g_scale_next);
         g_keys.scale = g_scale_next;
         rewrite_keys_file([](const std::string &t) { return keymap::with_scale(t, g_scale_next); }, "resolution");
         set_notice("Resolution " + std::to_string(g_scale_next) + "x" + (g_scale_locked ? " (PS2_SCALE still sets the next start)" : ""));
@@ -1608,7 +1627,15 @@ void poll() {
     const bool wasChatting=chatting;
     const auto previousDraft=chatDraft;
     if(chatting && (!can_chat() || g_menu.is_open()))cancel_chat();
-    const bool typing=chatting || ps2::room::enteringCode || ps2::room::naming>=0;
+    if(ps2::room::resetChat.exchange(false)){
+        g_keys.inputs[keymap::Chat]={SDL_SCANCODE_F6};
+        write_key_lines({keymap::Chat});
+    }
+    {
+        std::lock_guard guard(ps2::room::chatLabelLock);
+        ps2::room::chatLabel=keymap::keys_text(g_keys,keymap::Chat);
+    }
+    const bool typing=chatting || ps2::room::editingProfile || ps2::room::enteringCode || ps2::room::naming>=0;
     if(typing && !SDL_IsTextInputActive())SDL_StartTextInput();
     SDL_Event e;
     while (timed_poll_event(e)) {
@@ -1624,6 +1651,21 @@ void poll() {
             const char *name = SDL_GameControllerGetStringForButton(button);
             std::fprintf(stderr, "[pad] SDL id %d button %s %s\n", int(e.cbutton.which),
                          name ? name : "unknown", e.type == SDL_CONTROLLERBUTTONDOWN ? "down" : "up");
+        }
+        if(ps2::room::captureChat){
+            int input=0;
+            if(e.type==SDL_KEYDOWN){
+                if(e.key.repeat)continue;
+                input=e.key.keysym.scancode;textHeld[input]=true;
+                if(input==SDL_SCANCODE_ESCAPE){ps2::room::captureChat=false;continue;}
+            }else if(e.type==SDL_MOUSEBUTTONDOWN)input=mouse_input(e.button.button);
+            else if(e.type==SDL_MOUSEWHEEL)input=e.wheel.y>0?keymap::kWheelUp:keymap::kWheelDown;
+            if(input){
+                g_keys.inputs[keymap::Chat]={input};
+                write_key_lines({keymap::Chat});
+                ps2::room::captureChat=false;
+                continue;
+            }
         }
         if (!g_menu.is_open() && text_event(e)) continue;
         if (menu_event(e)) continue;

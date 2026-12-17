@@ -113,8 +113,8 @@ it in place for room codes. To use a different trusted service, replace
 the file with your operator's copy and restart the launcher.
 
 1. Online Multiplayer > Host New Game.
-2. Share the eight-digit code privately. Rooms have four slots on the updated service.
-3. Guests choose Join Existing Game. Type eight digits or paste with Ctrl+V.
+2. Share the four-digit code privately. Rooms have four slots on the updated service.
+3. Guests choose Join Existing Game. Type four digits or paste with Ctrl+V.
    Use Backspace to correct a digit and Enter to join. On a controller,
    select pairs with Up/Down, change them with Left/Right and select Join.
 4. The host can select Start Game with two to four players. This locks the roster.
@@ -123,7 +123,12 @@ the file with your operator's copy and restart the launcher.
 
 Choose PlayStation (default) or Xbox under Controls > Button icons in the launcher and select Apply controls. In game, Options > Controls > Button Icons switches prompts immediately and saves your choice. This leaves bindings unchanged.
 
-In Controls, set Chat for keyboard and controller, then apply changes.
+In Online, set your profile name and both chat bindings, then apply changes.
+In game, use Options > Online. Select Profile and type a name using the
+keyboard. Enter saves and Escape cancels. Names have 1-10 characters
+(A-Z, digits, spaces, hyphens or underscores) and appear in the next lobby.
+Names are self-selected. Only start with people you expect.
+Changes made in game are available in the launcher after you quit.
 During online gameplay, press F6 or hold Select (Back/View) and promptly
 press Y to start chat by default. Use the keyboard to type. Enter sends it,
 Backspace edits and Esc cancels. While typing, keyboard shortcuts and

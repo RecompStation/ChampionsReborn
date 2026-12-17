@@ -311,12 +311,16 @@ try
                             for(int k=0;k<5-i;k++)keys+=$" --press {2440+10*k}:right";
                         }
                     }
+                    if(i==0 && !loadCampaign && arena==0){
+                        // Select the first unlocked difficulty from the host lobby.
+                        keys+=" --press 3200:down --press 3250:down --press 3300:down --press 3350:down --press 3400:cross --press 3500:cross";
+                    }
                     if(i==0 && arena>0){
                         keys+=" --press 3200:down --press 3250:down --press 3300:down --press 3400:cross --press 3450:down --press 3500:down";
                         if(arena==3)keys+=" --press 3550:down";
                         keys+=" --press 3600:cross";
                     }
-                    if(i==0)for(int k=0;k<54;k++)keys+=$" --press {(arena>0?3800:3100)+100*k}:cross";
+                    if(i==0)for(int k=0;k<54;k++)keys+=$" --press {(arena>0 || !loadCampaign?3800:3100)+100*k}:cross";
                 }
                 var p = new ProcessStartInfo(Path.Combine(engine, runner))
                 {
@@ -446,9 +450,9 @@ try
                         if(seat==speaker && frame>=1510 && frame<1580)wire[29]=108;
                         return;
                     }
-                    // Character creation is now local. Only confirm mode and difficulty here.
+                    // Campaign launch must require no confirmations after Start Game.
                     wire[12]=wire[13]=0;
-                    if(seat==0 && frame>=88 && frame%100>=88 && frame%100<94)wire[12]=64;
+                    if(arena>0 && seat==0 && frame>=88 && frame%100>=88 && frame%100<94)wire[12]=64;
                 };
                 var proc = Process.Start(p)!;
                 async Task<string> ReadGameLog()
@@ -535,7 +539,7 @@ try
                         if(!log.Contains($"disc session roster initialized {count} P{slot+1}") ||
                            !log.Contains("disc arena co-op and 10 versus launches verified") ||
                            !log.Contains("disc mission availability and completion verified") ||
-                           !log.Contains("disc leader difficulty ") ||
+                           !log.Contains("disc leader difficulty 1 ") ||
                            !log.Contains("disc campaign hub and hub2 verified") || !log.Contains("disc campaign launch hub"))
                             throw new Exception($"Incomplete original launch on P{slot+1}");
                         if(Environment.GetEnvironmentVariable("RTA_DISC_CHAT")=="1" && !log.Contains("disc chat delivered 121 P2"))

@@ -161,6 +161,7 @@ struct RtaOptions {
     // Both disc layouts put the four player counts after the two lobby
     // records and their terminator. The solo mode table omits versus.
     static constexpr unsigned players=rta_layout::difficulty+3*16;
+    static constexpr unsigned campaignLevels=0x4f6e38;
     static constexpr unsigned partyModes=rta_layout::nextMenu, soloModes=partyModes+4*16;
     // A native selection record contains one model index and four stats.
     // Only lend the class byte to the allocator while it reads its floors.
@@ -365,8 +366,10 @@ struct RtaOptions {
             pick={};
         }
     } sandbox;
-    enum Screen {normal,lobby,codeEntry,waitingRoom,configure,lan,addressEntry,session,invalidWorld,trustHost,modePicker,heroPicker};
+    enum Screen {normal,lobby,codeEntry,waitingRoom,configure,lan,addressEntry,session,invalidWorld,trustHost,modePicker,difficultyPicker,heroPicker};
     RtaParty heroes;
+    static constexpr const char *levels[]={"Adventurous","Adventurous","Courageous","Champion"};
+    unsigned difficultyCount=0;
     static constexpr const char* lobbyModes[]={"New Campaign","Load Campaign","Arena Co-op","Arena Competitive"};
     static bool enhanced(){return RtaParty::image==0x895580 && room::supportsCampaign();}
     static std::string heroName(const std::string &row){
@@ -456,6 +459,7 @@ struct RtaOptions {
     bool paintLobby(Cpu &caller){
         auto &s=room::lobbyState;
         auto phase=room::phase();
+        if(caller.r[6].w[0]==campaignLevels && s.committed && s.mode<=1 && phase==room::playing)return true;
         if(caller.r[6].w[0]!=gameType || screen!=waitingRoom || !s.active ||
            (phase!=room::waiting && phase!=room::approve && phase!=room::staging))return false;
         if(ld32(rta_layout::browser)!=0xffffffffu)return true;
@@ -493,9 +497,8 @@ struct RtaOptions {
         text(197,169,ivory,"Room Code: "+std::to_string(room::code()));
         text(197,189,ivory,std::string("Mode: ")+lobbyModes[s.mode]);
         // The save screen uses one-based difficulty, with zero mapped to Adventurous.
-        static constexpr const char *levels[]={"Adventurous","Adventurous","Courageous","Champion"};
-        unsigned difficulty=s.cards[0][4];
-        if(s.mode==1 && difficulty && difficulty<=4)
+        unsigned difficulty=s.mode==0 && room::seat()==1?1+s.newDifficulty:s.cards[0][4];
+        if(s.mode<=1 && difficulty && difficulty<=4)
             text(197,209,ivory,std::string("Difficulty: ")+levels[difficulty-1]);
         for(unsigned j=0;j<4;++j){
             auto &card=s.cards[j];
@@ -542,6 +545,9 @@ struct RtaOptions {
                 row(-1,"Load Campaign (Experimental)");
             }
             row(-1,"Back");
+        }else if(screen==difficultyPicker){
+            for(unsigned j=1;j<=difficultyCount;++j)row(-1,levels[j]);
+            row(-1,"Back");
         }else if(screen==modePicker){
             for(unsigned j=0;j<4;++j)row(-1,j==3 && room::joined()<2?"Competitive (2+ players)":lobbyModes[j]);
             row(-1,"Back");
@@ -579,6 +585,7 @@ struct RtaOptions {
                 row(-1,badHero?"Retry Import":"Import Character");
                 row(-1,"Create Character");
                 if(room::seat()==1)row(-1,"Select Mode");
+                if(room::seat()==1 && s.mode==0)row(-1,"Select Difficulty");
                 row(-1,"Leave Room");
                 return prepareRoomMenu();
             }else{
@@ -640,12 +647,15 @@ struct RtaOptions {
         auto &s=room::lobbyState;
         bool cancel=back || (yes && i+1==count);
         if(s.active && !s.locked && !s.committed && room::phase()!=room::failed){
-            if(screen==modePicker || screen==heroPicker || screen==invalidWorld){
+            if(screen==modePicker || screen==difficultyPicker || screen==heroPicker || screen==invalidWorld){
                 if(!pickingCampaign){
                     room::poll();
                     if(room::phase()==room::failed){show(waitingRoom);return 0;}
                 }
                 if(cancel)show(waitingRoom);
+                else if(yes && screen==difficultyPicker && i<difficultyCount){
+                    s.newDifficulty=i+1;show(waitingRoom);
+                }
                 else if(yes && screen==modePicker && i<4 && (i!=3 || room::joined()>=2)){
                     if(i==1){
                         pickingCampaign=room::openCampaignBrowser();
@@ -664,6 +674,10 @@ struct RtaOptions {
             if(screen==waitingRoom && yes && !cancel && count>=3){
                 unsigned action=i+(room::seat()==1?0:1);
                 if(action==3 && room::seat()==1){show(modePicker);return 0;}
+                if(action==4 && room::seat()==1 && s.mode==0){
+                    difficultyCount=s.unlocked();
+                    show(difficultyPicker);selection=s.newDifficulty-1;return 0;
+                }
                 if(action==1 || action==2){
                     selection=0;
                     s.character.clear();
@@ -765,11 +779,16 @@ struct RtaOptions {
             roomMenu(input);
             return;
         }
+        if(addr==campaignLevels && input && room::lobbyState.campaignReady()){
+            table=addr;pad=input;
+            return;
+        }
         if(addr==partyModes && (room::lobbyState.committed || !room::campaign.empty())){
             table=addr;pad=input;count=1;
             for(unsigned i=0;i<8;++i)backup[i]=ld32(table+4*i);
             st32(table+16,0);st32(table+20,0);
-            labels[0]=room::lobbyState.committed?lobbyModes[room::lobbyState.mode]:"Resume Campaign";
+            auto &s=room::lobbyState;
+            labels[0]=!s.committed?"Resume Campaign":s.mode<=1?"Starting...":lobbyModes[s.mode];
             return;
         }
         if(addr==players){
@@ -890,9 +909,21 @@ struct RtaOptions {
     unsigned finish(unsigned index){
         if(rta_party.active)return rta_party.finish(index);
         if(!table)return index;
+        if(table==campaignLevels){
+            // Let the title complete its normal confirmation and menu cleanup.
+            // Choose a valid local row. Lobby::launch installs the agreed value.
+            table=0;
+            auto &s=room::lobbyState;
+            unsigned d=s.mode==1?(unsigned char)room::campaign[0x6c]:s.newDifficulty;
+            st32(pad+12,ld32(rta_layout::yes));st32(pad+16,0);
+            return d && d<=s.unlocked()?d-1:0;
+        }
         if(table==partyModes){
             restore();
             auto &s=room::lobbyState;
+            if(pad && s.committed && s.mode<=1){
+                st32(pad+12,s.campaignReady()?ld32(rta_layout::yes):0);st32(pad+16,0);
+            }
             return s.committed && s.mode>=2?s.mode-1:0;
         }
         if(table==gameType){restore();return roomInput(index);}

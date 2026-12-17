@@ -68,18 +68,21 @@ separate milestones. Import does not resume a mid-level checkpoint.
 USA v2.00 online rooms use the updated room service. All players need
 the same build. Join Existing Game works for every mode. In the lobby,
 use Lobby Options to create a character or open the original Import
-Character screen. Lobby Info shows the room code, mode, saved difficulty
+Character screen. Lobby Info shows the room code, mode, campaign difficulty
 when applicable, and each player's status. Selecting a new character
 clears readiness until you finish.
 The host can use Select Mode to switch between New Campaign, Load Campaign,
 Arena Co-op and Arena Competitive. Competitive requires at least two players.
 Start Game becomes available when two to four players have characters.
-Confirm the selected mode together and follow the game's setup screens.
+For New Campaign, the host can use Select Difficulty to choose an unlocked
+difficulty up to Champion. Adventurous is the default. Load Campaign uses
+the difficulty stored in the save. Start Game takes the party directly into
+either campaign. Arena keeps its own setup screens.
 
 Load Campaign is experimental. Choose it when hosting or from Select Mode.
 Pick a slot in the original Load Game screen. A single character is selected
 automatically. For a party save, pick one of its characters. To follow the
-same mission progress, use the original leader and original difficulty.
+same mission progress, use the original leader.
 Guests receive the campaign automatically by default. Enable Confirm
 campaign downloads in Online settings to be asked first. Only join trusted
 hosts. Campaigns include game scripts that cannot be fully validated.

@@ -722,6 +722,7 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
     if(op==13){
         if(reply[0]==0)return true;
         if(reply[0]!=1 || !validCampaign(campaign))return false;
+        if(lobbyState.committed && lobbyState.cards[0][4]!=1+(unsigned char)campaign[0x6c])return false;
         std::fprintf(stderr,"[room] validated campaign received %s\n",campaign.c_str());
         state=aligning;
         return true;
@@ -4171,13 +4172,28 @@ bool Lobby::select(std::string row){
     std::fprintf(stderr,"[room] lobby character selected class %u level %u\n",unsigned(character[0x50]),unsigned((unsigned char)character[0x58]));
     return true;
 }
-static bool menuCall(unsigned pc,unsigned arg=0){
+static bool menuCall(unsigned pc,unsigned arg=0,unsigned *result=nullptr){
     constexpr unsigned top=0x1fff000;
     nativeProbe::Preserve<0x8000> stack(top-0x8000);
     Cpu c{};c.budget=4000000;
     set32(c.r[29],top);set32(c.r[31],0x100000);set32(c.r[4],arg);
     call(c,pc,0);
+    if(result)*result=c.r[2].w[0];
     return c.pc==0x100000;
+}
+unsigned Lobby::unlocked() const{
+    // Original difficulty check at 1E1A88. The online campaign config
+    // and card validator currently support through Champion.
+    unsigned limit=0;
+    return menuCall(0x1ec448,0,&limit)?std::min(limit,3u):0;
+}
+bool Lobby::campaignReady() const{
+    // Keep both peers on the same confirmed tick through pad discovery
+    // (174A10 polls every 60 frames). Launching as soon as the clock is
+    // seeded can open Pause on entry. Three polls passed both campaign tests.
+    constexpr unsigned startupTicks=3*60;
+    return committed && mode<=1 && state==playing && loop.seeded &&
+           nativeProbe::session.played>startupTicks;
 }
 bool Lobby::openImport(){
     if(!active || locked || creating || importing || state==playing ||
@@ -4211,6 +4227,9 @@ bool Lobby::finishCreation(bool cancelled){
     return true;
 }
 bool Lobby::launch(){
+    // The title validates against each console's local unlocks. The room
+    // uses the host's checked choice, even on a guest with a fresh card.
+    if(mode<=1)st32(0x4f719c,mode==1?(unsigned char)campaign[0x6c]:newDifficulty);
     committed=false;
     if(!active || !nativeProbe::discMode || seats<2 || seats>4){fail();return false;}
     std::string rows[4];
@@ -4242,6 +4261,7 @@ void stage(bool start){
     if(start && s.ready())std::fprintf(stderr,"[room] lobby start seats %u ready %d host %d mode %u\n",occupied,int(s.ready()),int(hosting),s.mode);
     message[0]=s.mode;
     message[4]=s.creating;
+    if(hosting && s.mode==0)message[5]=1+s.newDifficulty;
     if(hosting && s.mode==1 && campaign.size()==0x4bc78)
         message[5]=1+(unsigned char)campaign[0x6c];
     if(!s.character.empty()){
@@ -4257,6 +4277,15 @@ void stage(bool start){
     std::memcpy(s.cards,message+2,sizeof s.cards);
     if(message[0]!=2 || state!=staging)return;
     if(!s.ready() || (s.mode==1 && hosting && !validCampaign(campaign))){fail();return;}
+    const unsigned value=s.cards[0][4];
+    if(s.mode==0){
+        if(value<2 || value>4 || (hosting && (value!=1+s.newDifficulty || s.newDifficulty>s.unlocked()))){
+            fail();return;
+        }
+        s.newDifficulty=value-1;
+    }else if(s.mode==1 && (!value || value>4)){
+        fail();return;
+    }
     s.committed=true;
     if(s.mode==1)state=needTrust;
     else state=aligning;

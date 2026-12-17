@@ -354,6 +354,9 @@ engine/profiles.json
 engine/scripts/rta_build.py
 engine/scripts/rta_profile.py
 engine/scripts/rta_prompt.py
+engine/scripts/rta_motion.py
+engine/runtime/include/ps2/rta_motion.hpp
+engine/runtime/include/ps2/rta_tracks.hpp
 engine/runtime/include/ps2/rta_aspect.hpp
 engine/runtime/include/ps2/rta_options.hpp
 engine/runtime/include/ps2/rta_room.hpp

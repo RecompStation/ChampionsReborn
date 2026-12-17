@@ -287,26 +287,22 @@ inject("summaryRace", """    {
 inject("summaryLabel", "    rta_options.sandbox.summary(c.r[29].w[0]+0x110,ld32(c.r[16].w[0]));", "rta_options")
 inject("importLabel", "    rta_options.sandbox.sheet(c.r[29].w[0]+16,c.r[20].w[0]+ld32(c.r[17].w[0])+0x4c);", "rta_options")
 inject("importedSheet", "    rta_options.sandbox.sheet(c.r[29].w[0]+16,c.r[18].w[0]);", "rta_options")
-# The native Slam dispatcher passes the stance's walk/jog placeholder
-# for non-Barbarians. Substitute only this animation call, never the
-# shared table, so a Shaman using the same model keeps its normal walk.
-inject("playMotion", """    if(c.r[31].w[0]==0x@slamReturn){
-        unsigned slot=ld32(c.r[30].w[0]+0x3c8);
-        unsigned player=0x@playerRecords+slot*0x4c30;
-        unsigned stance=c.r[3].w[0];
-        if(slot<4 && stance<8 && !ld32(player+0x50) && ld32(player+0x54)>=2 && ld32(player+0x54)<12){
-            unsigned base=c.r[8].w[0];
-            unsigned attack=ld32(base+104*stance+0x74);
-            // Unsupported stances can map the attack to idle or throw.
-            if(!attack || attack==ld32(base+104*stance+0x44) || stance==6)
-                attack=ld32(base+0x74);
-            if(attack){
-                if(std::getenv("RTA_MENU_LOG"))std::fprintf(stderr,"[sandbox] Slam model %u stance %u clip %x -> %x\\n",
-                    ld32(player+0x54),stance,c.r[5].w[0],attack);
-                set32(c.r[5],attack);
-            }
-        }
-    }""","rta_options")
+# Use the original motion player and writable per-skill event slots.
+import runpy
+from pathlib import Path
+runpy.run_path(str(Path(__file__).with_name("rta_motion.py")))["generate"](disc,base/"rta_clips.hpp")
+inject("stanceMotion", "    sandbox_motion::equip(c.r[4].w[0]);","rta_motion")
+inject("motionLookup", """    if(!c.r[2].w[0] && c.r[18].w[0]){
+        if(unsigned clip=sandbox_motion::named(c.r[20].w[0],c.r[21].w[0]))set32(c.r[2],clip);
+    }""","rta_motion")
+inject("playMotion", """    if(c.r[31].w[0]==0x@slamReturn || c.r[31].w[0]==0x@castReturn || c.r[31].w[0]==0x@skillAttack){
+        auto kind=c.r[31].w[0]==0x@slamReturn?sandbox_motion::Slam:
+                  c.r[31].w[0]==0x@castReturn?sandbox_motion::Cast:sandbox_motion::Attack;
+        set32(c.r[5],sandbox_motion::select(c.r[30].w[0],c.r[5].w[0],kind));
+    }""","rta_motion")
+inject("queueMotion", """    if(c.r[31].w[0]==0x@castFirst || c.r[31].w[0]==0x@castSecond || c.r[31].w[0]==0x@castThird){
+        set32(c.r[5],sandbox_motion::select(c.r[30].w[0],c.r[5].w[0],sandbox_motion::Cast));
+    }""","rta_motion")
 
 inject("sandboxLook", "    rta_options.sandbox.look();", "rta_options")
 inject("sandboxInput", "    if(rta_options.sandbox.input()) goto L_@sandboxDraw;", "rta_options")

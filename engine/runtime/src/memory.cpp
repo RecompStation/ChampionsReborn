@@ -2,6 +2,7 @@
 #include "ipu/ipu.hpp"
 #include "vu_micro.hpp"
 #include "ps2/memory.hpp"
+#include "ps2/rta_tracks.hpp"
 #include "ps2/system.hpp"
 
 #include <atomic>
@@ -224,6 +225,7 @@ void unmapped(const char *what, std::uint32_t a) {
 
 template <typename T>
 T read_slow(std::uint32_t a) {
+    if(auto data=sandbox_motion::track(a,sizeof(T)))return load<T>(data);
     const Target t = resolve(a);
     if (t.host) {
         T v;
@@ -381,6 +383,7 @@ std::uint64_t slow_ld64(std::uint32_t a) {
 }
 
 void slow_ld128(std::uint32_t a, Reg128 &out) {
+    if(auto data=sandbox_motion::track(a,16)){std::memcpy(&out,data,16);return;}
     if (const std::uint8_t *host = ram_mirror(physical(a))) {
         ++hw::g_slow_seq;
         std::memcpy(&out, host, 16);

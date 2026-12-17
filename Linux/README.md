@@ -98,6 +98,8 @@ Sandbox is an experimental local campaign option under Modes. Create a new
 character, choose a race and appearance, then use Left/Right on the class
 heading to preview the starting stats. Confirm to allocate points. Back
 from allocation resets the points and returns to class selection.
+Setup adapts missing weapon stances and skill animations from your disc
+to each model. Some grips and foot placements may differ between races.
 Sandbox shares the regular save list. Use a separate slot for testing.
 Online Multiplayer does not offer Sandbox.
 

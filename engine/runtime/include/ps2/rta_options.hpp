@@ -95,6 +95,122 @@ struct RtaOptions {
     // records and their terminator. The solo mode table omits versus.
     static constexpr unsigned players=rta_layout::difficulty+3*16;
     static constexpr unsigned partyModes=rta_layout::nextMenu, soloModes=partyModes+4*16;
+    // A native selection record contains one model index and four stats.
+    // Only lend the class byte to the allocator while it reads its floors.
+    struct Sandbox {
+        struct Choice { unsigned model=0, job=0; bool choosing=false; } slots[4];
+        bool active=false;
+        unsigned borrowed=0, original=0;
+        static constexpr unsigned classByte(unsigned model){return rta_layout::templates+620*model+17;}
+        static constexpr unsigned record(unsigned slot){return rta_layout::creation+44*slot;}
+        bool local() const {return active && room::phase()==room::idle && !ld8(rta_layout::online);}
+        void restore(){
+            if(borrowed)st8(borrowed,original);
+            borrowed=0;
+        }
+        void reset(bool enable){
+            restore();active=enable;
+            for(auto& slot:slots)slot={};
+        }
+        void look(){
+            if(!local())return;
+            unsigned slot=ld8(rta_layout::naming);
+            if(slot>=4)return;
+            unsigned model=ld8(record(slot));
+            if(model>=1 && model<=12)slots[slot]={model,ld8(classByte(model)),true};
+        }
+        bool input(){
+            if(!local())return false;
+            unsigned slot=ld8(rta_layout::naming);
+            if(slot>=4)return false;
+            auto& pick=slots[slot];
+            unsigned rec=record(slot);
+            if(!pick.model || pick.model!=ld8(rec) || pick.job>=7)return false;
+            constexpr unsigned pads=rta_layout::yes+28;
+            unsigned buttons=ld32(pads+88*slot+12);
+            if(!pick.choosing && !(buttons&ld32(rta_layout::back))){
+                borrowed=classByte(pick.model);original=ld8(borrowed);
+                st8(borrowed,pick.job);
+                return false;
+            }
+            if(pick.choosing && (buttons&ld32(rta_layout::back)))return false;
+            if(buttons&0x2000)pick.job=(pick.job+1)%7;
+            else if(buttons&0x8000)pick.job=(pick.job+6)%7;
+            pick.choosing=!(buttons&ld32(rta_layout::yes));
+            for(unsigned i=0;i<4;++i)st8(rec+5+i,ld32(rta_layout::baseStats+16*pick.job+4*i));
+            constexpr unsigned remaining=rta_layout::naming-0x51;
+            st32(remaining,20); // Reset the native point pool on class change or Back.
+            return true;
+        }
+        static void writeText(unsigned dest,const char* text){
+            while(*text){st16(dest,*text++);dest+=2;}
+            st16(dest,0);
+        }
+        static constexpr const char* jobs[]={"Warrior","Cleric","Shadow Knight","Ranger","Wizard","Berserker","Shaman"};
+        static constexpr const char* races[]={"Barbarian","Barbarian","Wood Elf","Wood Elf",
+            "High Elf","High Elf","Erudite","Erudite","Dark Elf","Dark Elf","Vah Shir","Iksar"};
+        // The sheet normally derives both words from class alone. Handle
+        // mixed records even after loading, preserving localized stock names.
+        static bool mixed(unsigned race,unsigned job){
+            constexpr unsigned defaults[]={0,0,3,3,1,1,4,4,2,2,5,6};
+            return race<12 && job<7 && job!=defaults[race];
+        }
+        static void summary(unsigned dest,unsigned slot){
+            if(slot>=5)return;
+            unsigned row=rta_layout::summaryRows+slot*16;
+            unsigned race=ld32(row), job=ld32(row+8);
+            if(!mixed(race,job))return;
+            for(unsigned i=0;i<16 && ld16(dest+2*i);++i){
+                if(ld16(dest+2*i)!='(')continue;
+                std::string name=std::string(races[race])+" "+jobs[job];
+                writeText(dest+2*(i+1),name.c_str());
+                return;
+            }
+        }
+        static void sheet(unsigned dest,unsigned player){
+            unsigned race=ld32(player+0x54), job=ld32(player+0x50);
+            if(!mixed(race,job))return;
+            // Keep the localized level prefix in the native 64-character line.
+            unsigned prefix=0;
+            for(unsigned i=0;i<64;++i){
+                unsigned ch=ld16(dest+2*i);
+                if(!ch)break;
+                if(ch>='0' && ch<='9')prefix=i+1;
+            }
+            std::string name=std::string(" ")+races[race]+" "+jobs[job];
+            if(prefix && prefix+name.size()<64)writeText(dest+2*prefix,name.c_str());
+        }
+        unsigned caption(unsigned row,unsigned dest){
+            if(!local())return 0;
+            constexpr const char* texts[]={"Race","Appearance","Class","Base Stats",nullptr,
+                "Choose your look next.","Choose after appearance.","Set by your class."};
+            unsigned slot=ld8(rta_layout::naming);
+            if(slot>=4)return 0;
+            unsigned model=ld8(record(slot));
+            if(!model || model>12)return 0;
+            unsigned race=ld8(classByte(model)-1);
+            if(race>=12)return 0;
+            writeText(dest,row==4?races[race]:texts[row]);
+            return dest;
+        }
+        void heading(unsigned dest){
+            if(!local())return;
+            unsigned slot=ld8(rta_layout::naming);
+            if(slot>=4 || !slots[slot].choosing || slots[slot].job>=7)return;
+            std::string title=std::string("Class: < ")+jobs[slots[slot].job]+" >";
+            writeText(dest,title.c_str());
+        }
+        void create(unsigned slot,unsigned fields,unsigned stats){
+            if(!local() || slot>=4 || stats!=record(slot)+5)return;
+            auto& pick=slots[slot];
+            if(!pick.model || pick.choosing || pick.job>=7 || pick.model!=ld8(record(slot)))return;
+            if(ld32(fields+4)!=ld8(classByte(pick.model)-1))return;
+            st32(fields,pick.job);
+            std::fprintf(stderr,"[sandbox] P%u model %u class %u stats %u %u %u %u\n",
+                slot+1,ld32(fields+4),pick.job,ld8(stats),ld8(stats+1),ld8(stats+2),ld8(stats+3));
+            pick={};
+        }
+    } sandbox;
     enum Screen {normal,lobby,codeEntry,waitingRoom,configure,lan,addressEntry,session};
     unsigned invite=0;
     std::string typed;
@@ -255,6 +371,16 @@ struct RtaOptions {
         room::destinationAddress=rta_layout::destination;
         if((addr==title || (addr==gameType && screen==normal)) && room::saveAccess.network)
             room::saveAccess.leave();
+        if(addr==title || addr==players || addr==gameType)sandbox.reset(false);
+        if((addr==soloModes || addr==partyModes) && room::phase()==room::idle && !ld8(rta_layout::online)){
+            table=addr;pad=input;count=addr==soloModes?3:4;
+            for(unsigned i=0;i<4*(count+1);++i)backup[i]=ld32(table+4*i);
+            for(unsigned i=0;i<4;++i){
+                st32(table+16*count+4*i,backup[4*(count-1)+i]);
+                st32(table+16*(count-1)+4*i,backup[i]);
+            }
+            return;
+        }
         if(addr==gameType){
             if(screen==normal){
                 room::close();
@@ -351,6 +477,9 @@ struct RtaOptions {
             if(i==0)text="Modes";
             if(i==1)text="Online Multiplayer";
             if(i==5)text="Quit";
+        }else if(table==soloModes || table==partyModes){
+            constexpr const char* rows[]={"Campaign","The Arena - Co-op","The Arena - Competitive"};
+            if(i<count)text=i==count-1?"Sandbox (Experimental)":rows[i];
         }else if(table && i<count)text=labels[i];
         else if(entry==soloModes || entry==partyModes)text="Campaign";
         else if(entry==soloModes+16 || entry==partyModes+16)text="The Arena - Co-op";
@@ -363,6 +492,7 @@ struct RtaOptions {
     void restore(){
         if(rta_party.active){rta_party.restore();return;}
         if(!table)return;
+        if(table==soloModes || table==partyModes)backup[4*(count-1)+1]=ld32(table+16*count+4);
         if(table==title)backup[17]=ld32(title+100);
         for(unsigned i=0;i<4*(count+1);++i)st32(table+4*i,backup[i]);
         table=0;
@@ -370,6 +500,12 @@ struct RtaOptions {
     unsigned finish(unsigned index){
         if(rta_party.active)return rta_party.finish(index);
         if(!table)return index;
+        if(table==soloModes || table==partyModes){
+            bool selected=index==count-1;
+            restore();
+            if(pad && (ld32(pad+12)&ld32(rta_layout::yes)))sandbox.reset(selected);
+            return selected?0:index;
+        }
         if(table==gameType){restore();return roomInput(index);}
         if(table==title){
             restore();

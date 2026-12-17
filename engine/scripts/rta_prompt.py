@@ -253,6 +253,67 @@ inject("resume", """    if (rta_party.serializing) {
 
 if label("editEnd") not in source("editName").read_text():
     raise SystemExit("Unexpected name editor")
+# Local Sandbox reuses the native stat panel and character constructor.
+# Replace the race/class pairing and class-specific blurbs only in Sandbox.
+# Each translated lookup returns its label in v0, with a scratch string at fp.
+for row, field in enumerate(("RaceLabel","InfoLabel","StatsLabel","SkillLabel","Race","Info","Stats","Skill")):
+    inject("sandbox"+field,
+           f"    if(auto text=rta_options.sandbox.caption({row},c.r[30].w[0]))set32(c.r[2],text);",
+           "rta_options")
+inject("sandboxSheet", "    rta_options.sandbox.sheet(c.r[16].w[0],c.r[22].w[0]);", "rta_options")
+# The browser queues two race reads per 16-byte summary. For the first
+# player, start one word earlier and queue class + race into the spare
+# second half. Leave the stream position and second player's read intact.
+for start, end, old, new in [
+    ("summarySeek","summaryRead","+ 98u", "+ (c.r[17].w[0] ? 98u : 94u)"),
+    ("summaryRead","summaryDone","set32(c.r[6], 0u + 4u);",
+     "set32(c.r[6], c.r[17].w[0] ? 4u : 8u);"),
+    ("summaryRead","summaryDone","c.r[5].d[0] = c.r[16].d[0] + 0ull;",
+     "set32(c.r[5], c.r[16].w[0] + (c.r[17].w[0] ? 0u : 8u));"),
+]:
+    path = source(start)
+    src = path.read_text()
+    a, b = src.index(label(start)), src.index(label(end))
+    if new not in src[a:b]:
+        if src[a:b].count(old) != 1:
+            raise SystemExit("Unexpected summary read at "+start)
+        path.write_text(src[:a]+src[a:b].replace(old,new)+src[b:])
+# Restore the model index for the localized native lookup after I/O completes.
+inject("summaryRace", """    {
+        unsigned slot=ld32(c.r[16].w[0]);
+        unsigned row=0x@summaryRows+slot*16;
+        if(slot<5)st32(row,ld32(row+12));
+    }""")
+inject("summaryLabel", "    rta_options.sandbox.summary(c.r[29].w[0]+0x110,ld32(c.r[16].w[0]));", "rta_options")
+inject("importLabel", "    rta_options.sandbox.sheet(c.r[29].w[0]+16,c.r[20].w[0]+ld32(c.r[17].w[0])+0x4c);", "rta_options")
+inject("importedSheet", "    rta_options.sandbox.sheet(c.r[29].w[0]+16,c.r[18].w[0]);", "rta_options")
+# The native Slam dispatcher passes the stance's walk/jog placeholder
+# for non-Barbarians. Substitute only this animation call, never the
+# shared table, so a Shaman using the same model keeps its normal walk.
+inject("playMotion", """    if(c.r[31].w[0]==0x@slamReturn){
+        unsigned slot=ld32(c.r[30].w[0]+0x3c8);
+        unsigned player=0x@playerRecords+slot*0x4c30;
+        unsigned stance=c.r[3].w[0];
+        if(slot<4 && stance<8 && !ld32(player+0x50) && ld32(player+0x54)>=2 && ld32(player+0x54)<12){
+            unsigned base=c.r[8].w[0];
+            unsigned attack=ld32(base+104*stance+0x74);
+            // Unsupported stances can map the attack to idle or throw.
+            if(!attack || attack==ld32(base+104*stance+0x44) || stance==6)
+                attack=ld32(base+0x74);
+            if(attack){
+                if(std::getenv("RTA_MENU_LOG"))std::fprintf(stderr,"[sandbox] Slam model %u stance %u clip %x -> %x\\n",
+                    ld32(player+0x54),stance,c.r[5].w[0],attack);
+                set32(c.r[5],attack);
+            }
+        }
+    }""","rta_options")
+
+inject("sandboxLook", "    rta_options.sandbox.look();", "rta_options")
+inject("sandboxInput", "    if(rta_options.sandbox.input()) goto L_@sandboxDraw;", "rta_options")
+inject("sandboxTitle", "    rta_options.sandbox.heading(c.r[29].w[0]+16);", "rta_options")
+inject("sandboxEnd", "    rta_options.sandbox.restore();", "rta_options")
+inject("sandboxCreate", "    rta_options.sandbox.create(c.r[19].w[0],c.r[3].w[0],c.r[21].w[0]);", "rta_options")
+
 inject("editName","    if(auto key=room::nextName(ld8(0x@naming),frames_run())) st32(0x@nameKey,key);","rta_room")
 
 for name, statement in {

@@ -94,6 +94,14 @@ For local play, choose Modes, then the number of players. Campaign and
 The Arena - Co-op support solo play. The Arena - Competitive requires
 at least two players.
 
+Sandbox is an experimental local campaign option under Modes. Create a new
+character, choose a race and appearance, then use Left/Right on the class
+heading to preview the starting stats. Confirm to allocate points. Back
+from allocation resets the points and returns to class selection.
+Sandbox shares the regular save list. Use a separate slot for testing.
+Online Multiplayer does not offer Sandbox.
+
+
 For Online Multiplayer start ./Champions.sh without --offline. The release includes
 a self-contained .NET bridge. Source checkouts can build it with the .NET 10 SDK. Running ps2run directly skips it.
 If rooms.url.txt is missing, place the operator's copy next to Champions.sh.

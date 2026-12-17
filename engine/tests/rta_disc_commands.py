@@ -49,6 +49,30 @@ def inspect(profile):
     menu(addr["difficulty"]+3*16, ["oneplayer", "twoplayer", "threeplayer", "fourplayer"])
     menu(addr["nextMenu"], ["playmissions", "arena_coop", "arena_vs"])
     menu(addr["nextMenu"]+4*16, ["playmissions", "arena"])
+    # Sandbox keeps these model IDs and borrows the class byte during allocation.
+    templates = int(profile["addresses"]["templates"], 16)
+    stats = int(profile["addresses"]["baseStats"], 16)
+    pairs = [0x60b, 0x50a, 0, 1, 0x302, 0x303, 0x104, 0x105, 0x406, 0x407, 0x208, 0x209]
+    assert [word(templates + i*620 + 16) & 0xffff for i in range(1, 13)] == pairs
+    assert [[word(stats + j*16 + i*4) for i in range(4)] for j in range(7)] == [
+        [35, 20, 25, 35], [26, 36, 27, 26], [28, 30, 27, 30], [28, 25, 35, 27],
+        [23, 39, 25, 28], [32, 22, 31, 30], [26, 37, 24, 28]]
+    create = int(profile["hooks"]["sandboxCreate"], 16)
+    assert word(create-4) == 0xac620000  # sw v0,0(v1) stores the default class
+    assert word(create) == 0x3c020042
+    assert word(int(profile["hooks"]["sandboxLook"], 16)-40) == 0xa0620025
+    # The queued browser seek is relative to the 14-byte slot prefix.
+    hooks = {k: int(v,16) for k,v in profile["hooks"].items()}
+    assert word(hooks["summaryRead"]-4) == 0x24a50062
+    assert word(hooks["summaryRead"]+8) == 0x24060004
+    assert word(hooks["summaryRace"]) == 0x8e020000
+    assert word(hooks["summaryRace"]+16) & 0xffff == int(profile["addresses"]["summaryRows"],16) & 0xffff
+    # Slot, stance and native animation pointer used by the Slam call.
+    ret = hooks["slamReturn"]
+    assert word(ret-8) == 0x0c000000 | (hooks["playMotion"] >> 2)
+    assert word(ret-4) == 0x8c450064
+    assert word(ret-36) & 0xffff == 0x4a86
+    assert int(profile["addresses"]["playerRecords"],16) == int(profile["addresses"]["count"],16)+16
     if profile["id"] != "usa-2.00":
         return False
 

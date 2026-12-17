@@ -86,6 +86,14 @@ The original PS2 prompts remain. Controller menu navigation uses default buttons
 Local play
 Choose Modes, select the number of players, then choose Campaign or
 The Arena - Co-op. The Arena - Competitive requires two or more players.
+
+Sandbox is an experimental local campaign option under Modes. Create a new
+character, choose a race and appearance, then use Left/Right on the class
+heading to preview the starting stats. Confirm to allocate points. Back
+from allocation resets the points and returns to class selection.
+Sandbox shares the regular save list. Use a separate slot for testing.
+Online Multiplayer does not offer Sandbox.
+
 Connect one Windows gamepad per player before clicking Play.
 The third controller activates the virtual multitap automatically.
 Keyboard and mouse share Player 1 with the first gamepad. Reconnect

@@ -41,6 +41,14 @@ See [Linux instructions](Linux/README.md) for prerequisites and online play.
 
 Choose **Modes**, select one to four players, then choose **Campaign** or **The Arena - Co-op**. **The Arena - Competitive** appears for parties of two or more.
 
+Sandbox is an experimental local campaign option under Modes. Create a new
+character, choose a race and appearance, then use Left/Right on the class
+heading to preview the starting stats. Confirm to allocate points. Back
+from allocation resets the points and returns to class selection.
+Sandbox shares the regular save list. Use a separate slot for testing.
+Online Multiplayer does not offer Sandbox.
+
+
 ## Online Multiplayer (experimental)
 
 Use the same build and disc edition on every device. Keep the included `rooms.url.txt` beside the launcher. In **New Game → Online Multiplayer**, the host creates a room and shares the code privately. Guests join with that code. At character selection, create a character or use **Import** to select a saved one. Only import with trusted players. Each player saves their own character.

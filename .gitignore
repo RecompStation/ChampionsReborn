@@ -4,6 +4,7 @@
 !/.gitattributes
 !/LICENSE
 !/README.md
+!/NATIVE-ENGINE.md
 !/README.txt
 !/Build-RTA.ps1
 !/package.py

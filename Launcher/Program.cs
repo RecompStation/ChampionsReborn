@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false);
+record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1);
 partial class Champions : Form, IMessageFilter {
     static readonly string home=AppContext.BaseDirectory, engine=Path.Combine(home,"engine"),
         disc=Path.Combine(home,"disc.path"),
@@ -114,7 +114,9 @@ partial class Champions : Form, IMessageFilter {
                    DisplayUpdate("[rta-confirm-campaign] 2",online)!=null ||
                    DisplayUpdate("[rta-scale] 2",online) is not {Scale:1,ChatPad:6} ||
                    DisplayUpdate("[rta-full] 0",online) is not {Full:false,ProfileName:"Test One"})return 10;
-                for(int i=0;i<5;i++){
+                if(DisplayUpdate("[rta-visual] 2047",sample) is not {Visual:2047} ||
+                   DisplayUpdate("[rta-visual] 2048",sample)!=null)return 11;
+                for(int i=0;i<6;i++){
                     form.ShowPage(i);
                     if(i==2){
                         var b=form.bindings["cross"];
@@ -177,8 +179,8 @@ partial class Champions : Form, IMessageFilter {
         if(File.Exists(prefs)) settings=JsonSerializer.Deserialize<Settings>(File.ReadAllText(prefs))??new();
         RestoreProfile();
         TextAt(this,28,18,700,"CHAMPIONS    /    RETURN TO ARMS",17,true);
-        string[] tabs={"Play","Display","Controls","Saves","Online"};
-        for(int i=0;i<tabs.Length;i++){int t=i;Btn(this,30+i*151,68,144,tabs[i],()=>ShowPage(t)).Tag=i;}
+        string[] tabs={"Play","Display","Controls","Saves","Online","Visual"};
+        for(int i=0;i<tabs.Length;i++){int t=i;Btn(this,30+i*126,68,119,tabs[i],()=>ShowPage(t)).Tag=i;}
         Add(this,page,30,122,752,425);
         Add(this,status,30,558,750,44);status.ForeColor=gold;
         FormClosing+=(_,e)=>{if(busy){e.Cancel=true;status.Text="Wait for the build or close the game first.";}};
@@ -222,10 +224,11 @@ partial class Champions : Form, IMessageFilter {
             Choice(aspect,0,103,225,ratios,settings.Aspect);
             Choice(scale,500,103,225,["1\u00D7   Original","2\u00D7","3\u00D7","4\u00D7"],settings.Scale);
             Add(page,full,0,166,650,34,"Borderless fullscreen at desktop resolution");full.Checked=settings.Full;
-            TextAt(page,0,230,738,"Aspect ratio shapes the picture inside the window. Black bars fill unused space.");
+            TextAt(page,0,244,738,"Aspect ratio shapes the picture inside the window. Black bars fill unused space.");
             Btn(page,0,290,192,"Apply display",()=>Save(settings with{Aspect=aspect.SelectedIndex,Full=full.Checked,WidthPx=resolutions[height.SelectedIndex].W,HeightPx=resolutions[height.SelectedIndex].H,Scale=scale.SelectedIndex}),true);
         }else if(n==2) ControlsPage();
         else if(n==4) OnlinePage();
+        else if(n==5) VisualPage();
         else{
             TextAt(page,0,8,730,"Quick saves",15,true);
             Add(page,states,0,55,745,214);states.BackColor=slate;states.ForeColor=Color.White;states.BorderStyle=BorderStyle.None;
@@ -243,6 +246,8 @@ partial class Champions : Form, IMessageFilter {
     static Settings? DisplayUpdate(string message,Settings current){
         var parts=message.Split(' ',3);
         if(parts.Length>=2 && int.TryParse(parts[1],out int value)){
+            if(parts[0]=="[rta-visual]" && parts.Length==2 && value is >=0 and <=2047)
+                return current with{Visual=value,NativeMesh=false};
             if(parts[0]=="[rta-confirm-campaign]" && parts.Length==2 && value is 0 or 1)
                 return current with{ConfirmCampaignDownloads=value==1};
             if(parts[0]=="[rta-online]" && parts.Length==3 && value is >=0 and <=8 && OnlineRoom.ValidName(parts[2]))
@@ -351,6 +356,63 @@ partial class Champions : Form, IMessageFilter {
             }
             File.WriteAllLines(keys+".tmp",lines);File.Move(keys+".tmp",keys,true);
     }
+    static int VisualFlags(Settings s){
+        if(s.Visual is >=0 and <=2047)return s.Visual;
+        if(s.NativeMesh)return 17;
+        string keys=Path.Combine(saveRoot,"keys.ini");
+        if(File.Exists(keys)){
+            foreach(var line in File.ReadLines(keys)){
+                var pair=line.Split('#')[0].Split('=',2);
+                if(pair.Length==2 && pair[0].Trim()=="look" && pair[1].Trim() is "crisp" or "soft" or "sharp")return 0;
+            }
+        }
+        return 16;
+    }
+    void VisualPage(){
+        TextAt(page,0,4,730,"Visual settings",15,true);
+        string[] names=["Native character meshes","World lighting","Contact shadows",
+                        "Colour boost","Edge smoothing","HD texture packs","Ambient occlusion","Bloom","Distance haze","Native renderer","Native animation"];
+        var checks=new CheckBox[names.Length];
+        for(int i=0;i<names.Length;i++){
+            var box=Add(page,new CheckBox(),(i%2)*367,40+(i/2)*32,360,31,names[i]);
+            box.Checked=(VisualFlags(settings)&(1<<i))!=0;
+            checks[i]=box;
+        }
+        var asset=Add(page,new ComboBox{DropDownStyle=ComboBoxStyle.DropDown},0,349,465,32);
+        asset.Items.AddRange(["world/hub","world/blood1","world/airarena","barrel.lmp/barrel",
+            "ant.lmp/ant@ant.lmp/attack1","wcache/bow/1","eqcache/bm_lethbody/11@ragnar2.lmp/b_idlea"]);
+        asset.SelectedIndex=0;
+        Btn(page,480,345,200,"Preview asset",async ()=>await PreviewAsset(asset.Text)).Enabled=
+            profile!=null && Unchanged(verified,iso) && File.Exists(Path.Combine(engine,@"tools\portable\python\python.exe"));
+        TextAt(page,0,238,740,"HD packs load at startup from textures_index.tsv in your Textures folder.");
+        Btn(page,0,300,186,"Apply visual",()=>{
+            int bits=0;
+            for(int i=0;i<checks.Length;i++)if(checks[i].Checked)bits|=1<<i;
+            Save(settings with{Visual=bits,NativeMesh=false});
+        },true);
+        Btn(page,195,300,200,"Reset defaults",()=>{
+            foreach(var box in checks)box.Checked=box==checks[4];
+            Save(settings with{Visual=16,NativeMesh=false});
+        });
+        Btn(page,405,300,275,"Open Textures folder",()=>{
+            var folder=Directory.CreateDirectory(Path.Combine(saveRoot,"Textures"));
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder.FullName){UseShellExecute=true});
+        });
+    }
+    Task PreviewAsset(string key)=>Work(async ()=>{
+        if(string.IsNullOrWhiteSpace(key) || !Unchanged(verified,iso))
+            throw new InvalidOperationException("Choose a verified ISO and an asset.");
+        status.Text="Preparing native asset preview...";
+        var args=new ProcessStartInfo(Path.Combine(engine,@"tools\portable\python\python.exe")){
+            WorkingDirectory=engine,UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true
+        };
+        foreach(string arg in new[]{"-B", @"scripts\rta_assets.py","--",iso,key})args.ArgumentList.Add(arg);
+        using var preview=Process.Start(args) ?? throw new InvalidOperationException("Could not start preview.");
+        var log=await preview.StandardError.ReadToEndAsync();
+        await preview.WaitForExitAsync();
+        if(preview.ExitCode!=0)throw new InvalidOperationException(log.Trim());
+        status.Text="Preview closed.";
+    });
     void OnlinePage(){
         TextAt(page,0,4,730,"Online settings",15,true);
         TextAt(page,0,49,170,"Profile name",11);
@@ -456,6 +518,10 @@ partial class Champions : Form, IMessageFilter {
         p.Environment["RTA_CHAT_PAD"]=settings.ChatPad.ToString();
         p.Environment["RTA_PAD"]=settings.Pad;p.Environment["PS2_SCALE"]=(settings.Scale+1).ToString();
         p.Environment["RTA_TEXT"]="1";
+        int visual=VisualFlags(settings);
+        p.Environment["RTA_VISUAL"]=visual.ToString();
+        string index=Path.Combine(saveRoot,"Textures","textures_index.tsv");
+        if((visual&32)!=0 && File.Exists(index))p.Environment.TryAdd("PS2_TEX_OVERRIDE_DIR",index);
         p.Environment["RTA_INSTANCE"]=instance.ToString();
         p.Environment["PS2_WINDOW_TITLE"]="Champions - Return to Arms"+suffix+(instance>1?" (temporary saves)":"");
         status.Text="Game running\u2026";

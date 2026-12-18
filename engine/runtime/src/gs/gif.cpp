@@ -1,4 +1,5 @@
 #include "gif.hpp"
+#include "ps2/rta_mesh.hpp"
 
 #include "gs.hpp"
 #include "queue.hpp"
@@ -153,6 +154,9 @@ void note(Odd &o, int path, std::uint32_t reg, char how, std::uint32_t address) 
 struct GsSink {
     int path;
     void tag(const Path &p, const Reg128 &q) {
+        mesh::drawing=path==1 && (q.w[0]&0xffff0000u)==mesh::tag && p.nreg==4 ? q.w[3] : 0;
+        mesh::terrain=path==1 && (q.w[0]&0xffff0000u)==mesh::terrainTag && p.nreg==3;
+        mesh::vertexLight=0;
         ++g_tags[path][p.flg];
         g_last_tag[path][0] = q.d[0];
         g_last_tag[path][1] = q.d[1];
@@ -425,6 +429,9 @@ void render(int path, const std::uint8_t *data, std::uint32_t qwc) {
     }
     GsSink sink{path};
     walk(g_paths[path], data, qwc, sink);
+    mesh::drawing=0;
+    mesh::terrain=false;
+    mesh::vertexLight=0;
 }
 
 // VU1's GIF reads a kicked packet round the data memory until a tag with EOP has had all its data, and the next XGKICK waits for

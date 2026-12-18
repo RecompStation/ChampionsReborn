@@ -1,4 +1,7 @@
 #include "gs.hpp"
+#include "ps2/rta_scene.hpp"
+#include "ps2/rta_mesh.hpp"
+#include "champions/glb.hpp"
 
 #include "gif.hpp"
 #include "queue.hpp"
@@ -30,6 +33,68 @@
 namespace ps2::vu { extern std::uint32_t g_trace_vu1_pc; void trace_dump(const char *path); }
 
 namespace ps2::gs {
+namespace capture {
+static bridge::Builder native;
+static void advance(std::uint64_t frame,const bridge::Input* input){
+    bool ready=input && native.scene && native.scene->frame+1==frame && native.complete(*input);
+    if(ready && scene::target && native.scene->frame==scene::target){
+        if(!champions::writeGlb(*native.scene,scene::output(".glb")))
+            std::fprintf(stderr,"[scene] failed to export native scene\n");
+        // Render from the completed world-space graph, with no GS state or VRAM.
+        if(os::env("RTA_NATIVE_PREVIEW")=="1"){
+            champions::render::Target target(640,480);
+            target.draw(*native.scene,native.scene->camera);
+            std::ofstream out(scene::output(".native.ppm"),std::ios::binary);
+            out<<"P6\n640 480\n255\n";
+            for(const auto& pixel:target.pixels)out.write(reinterpret_cast<const char*>(pixel.data()),3);
+            if(!out)std::fprintf(stderr,"[scene] failed to write native preview\n");
+        }
+    }
+    if(native.scene || input)champions::scenes.publish(ready?native.scene:nullptr);
+    native.begin(frame,bridge::enabled() || (scene::target && scene::target==frame));
+}
+// One bounded stream of the submitted GS primitives. Store register bits
+// explicitly (including float bits), never a compiler-dependent struct dump.
+static std::ofstream stream;
+static bool enabled=false;
+static unsigned count=0;
+static constexpr unsigned limit=262144;
+static void boundary(std::uint64_t frame){
+    if(!scene::target)return;
+    if(enabled){
+        stream.write("DONE",4);
+        stream.close();
+        if(!stream)std::fprintf(stderr,"[scene] failed to finish draw capture\n");
+        enabled=false;
+    }
+    if(frame!=scene::target)return;
+    stream.open(scene::output(".draw"),std::ios::binary);
+    stream.write("RGS1",4);
+    enabled=bool(stream);
+    count=0;
+    if(!enabled)std::fprintf(stderr,"[scene] cannot write draw capture\n");
+}
+static void draw(const State &s,int n){
+    static_assert(std::endian::native==std::endian::little);
+    if(count++>=limit){
+        stream.write("FULL",4);
+        stream.close();
+        enabled=false;
+        return;
+    }
+    const auto attr=(s.prmodecont&1)?s.prim:((s.prim&7)|(s.prmode&~7ull));
+    const auto &c=s.ctx[(attr>>9)&1];
+    const std::uint64_t state[]={attr|(std::uint64_t(mesh::drawing)<<32),c.tex0,c.tex1,c.clamp,c.alpha,c.test,c.frame,c.zbuf,c.xyoffset,c.scissor,s.texa};
+    stream.write(reinterpret_cast<const char*>(state),sizeof state);
+    for(int i=0;i<n;++i){
+        const auto &v=s.queue[i];
+        const std::uint32_t vertex[]={v.x,v.y,v.z,v.r|(v.g<<8)|(v.b<<16)|(unsigned(v.a)<<24),
+            std::bit_cast<unsigned>(v.s),std::bit_cast<unsigned>(v.t),std::bit_cast<unsigned>(v.q),v.u,v.v,v.f};
+        stream.write(reinterpret_cast<const char*>(vertex),sizeof vertex);
+    }
+}
+} // namespace capture
+
 
 namespace trace {  // defined further down (PS2_TRACE_DRAWS)
 extern std::uint64_t g_frame, g_number;
@@ -723,6 +788,7 @@ void offset_set(int ctx, std::uint64_t value) {
 }
 
 void frame_start(std::uint64_t frame) {
+    capture::boundary(frame);
     if (spec()) flush();
     g_frame = frame;
     g_number = 0;
@@ -858,12 +924,19 @@ void transfer(const State &s, std::uint64_t dir) {
     const int needed = prim == 0 ? 1 : (prim == 1 || prim == 2 || prim == 6) ? 2 : prim == 7 ? 1 : 3;
     if (s.count < needed) return;
     if (draw) {
+        if (capture::enabled) [[unlikely]] capture::draw(s,needed);
+        bridge::submitted=false;
+        if(capture::native.scene && needed==3){
+            auto attr=(s.prmodecont&1)?s.prim:((s.prim&7)|(s.prmode&~7ull));
+            capture::native.append(s.ctx[(attr>>9)&1],unsigned(attr),s.queue,mesh::drawing);
+        }
         if (!trace::any() || trace::draw(s, needed)) {
             if (cpu_raster()) raster::draw(s, s.queue, needed);
 #ifdef PS2_GPU
             if (gpu_on()) gpu::draw(s, s.queue, needed);
 #endif
         }
+        bridge::submitted=false;
         ++g_primitives;
     }
     switch (prim) {
@@ -904,6 +977,7 @@ void transfer(const State &s, std::uint64_t dir) {
     std::memcpy(&v.t, &tbits, 4);
     v.u = static_cast<std::uint32_t>(s.uv) & 0x3FFFu;
     v.v = static_cast<std::uint32_t>(s.uv >> 16) & 0x3FFFu;
+    if(mesh::drawing)capture::native.skin(x,y,z);
     kick(draw);
 }
 
@@ -1101,7 +1175,10 @@ static void write_packed_generic(std::uint32_t reg, const Reg128 &q);
         s.st = q.d[0];
         std::memcpy(&s.q, &q.w[2], 4);
         break;
-    case 0x3: s.uv = (q.w[0] & 0x3FFFu) | ((q.w[1] & 0x3FFFu) << 16); break;
+    case 0x3:
+        if(mesh::drawing)capture::native.pendingDepth=q.w[2]==0x534b494eu?std::bit_cast<float>(q.w[3]):0.f;
+        if(mesh::terrain)mesh::vertexLight=q.w[2]&0x3ffffu;
+        s.uv = (q.w[0] & 0x3FFFu) | ((q.w[1] & 0x3FFFu) << 16); break;
     case 0x4: {
         const bool adc = (q.d[1] >> 47) & 1u;
         ++g_writes[adc ? 0x0C : 0x04];
@@ -1857,8 +1934,13 @@ void vblank(bool start) {
     if (start) {
         g_odd_field = !g_odd_field;
         raise(8);
-        if (queue::active()) queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), 0, nullptr, 0);
+        auto& input=bridge::pending;
+        bool send=bridge::enabled() || scene::target;
+        if(send && !queue::vu_active())bridge::finish(input);
+        if (queue::active()) queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), 0,
+                                         send?&input:nullptr,send?sizeof input:0);
         else {
+            capture::advance(frame_count(),send?&input:nullptr);
             trace::frame_start(frame_count());
 #ifdef PS2_GPU
             if (gpu_on()) gpu::flush();
@@ -2089,8 +2171,12 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
         case queue::kGifReset: gif::render_reset(); break;
         case queue::kReset: render_reset(); break;
         case queue::kSoftReset: soft_reset(); break;
-        case queue::kVblank:
+        case queue::kVblank: {
+            bridge::Input input;
+            if(h.bytes==sizeof input)std::memcpy(&input,payload,sizeof input);
+            capture::advance(h.arg0,h.bytes==sizeof input?&input:nullptr);
             trace::frame_start(h.arg0);
+            }
 #ifdef PS2_GPU
             if (gpu_on()) gpu::flush();
 #endif

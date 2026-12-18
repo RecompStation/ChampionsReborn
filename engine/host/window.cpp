@@ -56,6 +56,7 @@
 #include "ps2/hitch.hpp"
 #include "ps2/os.hpp"
 #include "ps2/video.hpp"
+#include "ps2/rta_visual.hpp"
 #include "stretch.hpp"
 #ifdef PS2_GPU
 #include "../runtime/src/gs/gpu/overlay.hpp"  // the quick menu's panel in the WebGPU present pass
@@ -1177,7 +1178,12 @@ void rewrite_keys_file(const std::function<std::string(const std::string &)> &ch
 // F2: the next look (step -1: the one before, from the quick menu). The title says which one, and the choice goes into keys.ini (the
 // other lines of the file stay as they are).
 void cycle_look(int step = 1) {
+    if(ps2::visual::managed)g_look=int(ps2::visual::look(g_look));
     g_look = (g_look + step + keymap::kLookCount) % keymap::kLookCount;
+    if(ps2::visual::managed){
+        unsigned flags=ps2::visual::flags();
+        if(bool(flags&ps2::visual::smooth)!=bool(g_look&1))ps2::visual::set(flags^ps2::visual::smooth);
+    }
     g_keys.look = g_look;
     apply_video_options();
     g_notice_text = std::string("Picture look (F2): ") + keymap::look_name(g_look);
@@ -1219,7 +1225,7 @@ void menu_paint(bool show_again = true) {
     if (g_menu.is_open()) {
         g_scale_now = g_scale_next = static_cast<int>(ps2::video_scale());
         quickmenu::Values v;
-        v.look = keymap::look_name(g_look);
+        v.look = keymap::look_name(ps2::visual::managed?int(ps2::visual::look(g_look)):g_look);
         v.scale_now = g_scale_now;
         v.scale_next = g_scale_next;
         v.scale_locked = false;

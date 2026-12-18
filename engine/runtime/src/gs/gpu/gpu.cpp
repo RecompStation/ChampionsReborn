@@ -1,6 +1,9 @@
 #include "ps2/rta_aspect.hpp"
 #include "gpu.hpp"
 #include "hwdraw.hpp"
+#include "ps2/rta_mesh.hpp"
+#include "ps2/rta_bridge.hpp"
+#include "ps2/rta_world.hpp"
 #include "overlay.hpp"
 #include "setup.hpp"
 #include "tiles.hpp"
@@ -68,6 +71,7 @@ constexpr std::uint32_t kKindMask = 0xFFu, kUpscaledSource = 0x100u;
 static_assert(kKindMask == tiles::kKindMask, "the tile lists (tiles.cpp) read the shape records");
 constexpr std::uint32_t kSetupWords = 40;  // 25 fields, then the texture, frame and depth formats as the shader needs them (fmt_words)
 constexpr std::uint32_t kMipWords = 8;     // the mipmap words of a setup, in a table beside the setups (Batch::mips, make_mip)
+std::uint64_t depthOffset=0;
 constexpr std::uint32_t kDecodedWords = 4u << 20;
 constexpr std::uint32_t kDecodedOverrideWords = 28u << 20;  // allocated in g_decoded only when PS2_TEX_OVERRIDES is enabled
 constexpr std::uint32_t kDecodePrims = 64;
@@ -3289,7 +3293,7 @@ void flush_batch() {
         }
     }
     const std::uint32_t param = push_params({tile_offset, prim_offset, setup_offset, lists.tiles, list_offset, snapshot_lo, snapshot_hi, snapshot_stride, snapshot_run, mip_offset,
-                                             alias_list, alias_serial, alias_x, alias_y, alias_w, alias_h});
+                                             alias_list, alias_serial, alias_x, alias_y, alias_w, alias_h, g_live ? 0u : visual::flags() & visual::post});
     note_raster(prims, lists.tiles, lists.total, snapshot);
     if (stat::g_on) {
         stat::batch(prims, kWhyName[g_why]);
@@ -5315,8 +5319,10 @@ bool init(Mode m) {
     g_cache = make_buffer(static_cast<std::uint64_t>(kCacheWords) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
     init_tex_overrides();
     rta_only = rta_text && g_tex_index.empty() && !g_tex_dump_enabled;
-    const std::uint64_t decoded_words = static_cast<std::uint64_t>(kCachedWords) + kDecodedWords + (g_tex_overrides_enabled && !rta_only ? kDecodedOverrideWords : 0) + (rta_text?2*1024*1024:0);
-    const WGPUBufferUsage decoded_usage = WGPUBufferUsage_Storage | (g_tex_overrides_enabled ? WGPUBufferUsage_CopyDst : 0);
+    const std::uint64_t decoded_words = world::depth.values.size() + (2u<<20) + static_cast<std::uint64_t>(kCachedWords) + kDecodedWords + (g_tex_overrides_enabled && !rta_only ? kDecodedOverrideWords : 0) + (rta_text?2*1024*1024:0);
+    const WGPUBufferUsage decoded_usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst;
+    depthOffset=decoded_words*4-sizeof(world::depth.values);
+    world::depth.ready=false;
     g_decoded = make_buffer(decoded_words * 4, decoded_usage);  // the kept textures, then this submit's pictures (plus override space only when PS2_TEX_OVERRIDES is on)
     if (const char *decode = std::getenv("PS2_DECODE")) g_decode = std::atoi(decode) != 0;
     if (const char *cache = std::getenv("PS2_DECODE_CACHE")) g_dec_on = std::atoi(cache) != 0, g_dec_small = std::atoi(cache) != 2;  // 0 off, 2 not for small batches
@@ -5566,7 +5572,18 @@ void draw(const State &st, const Vertex *v, int count) {
         if (count < 3) return;
         // the corners, the edge rule and the box as vectors (setup.hpp; tests/draw_setup.cpp checks it against the scalar arithmetic)
         int box[4];
-        if (!prim_setup::triangle(rec, box, v, ofx, ofy, samples, setup[10], setup[11], fst, iip)) return;
+        if(bridge::submitted && !g_live && fst && iip){
+            if(!bridge::triangle.encode(rec,box,samples,setup[10],setup[11]))return;
+            static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
+            if(stats){
+                static unsigned draws=0;
+                ++draws;
+                if(!(draws&(draws-1)))std::fprintf(stderr,"[native] triangles=%u\n",draws);
+            }
+        }else if (!prim_setup::triangle(rec, box, v, ofx, ofy, samples, setup[10], setup[11], fst, iip)) return;
+        const unsigned visualBits=visual::flags();
+        if(mesh::drawing && (visualBits&visual::meshes))rec[1]|=0x200u;
+        else rec[1]|=world::material(c,static_cast<unsigned>(attr),v,visualBits,mesh::vertexLight);
         minx = box[0];
         miny = box[1];
         maxx = box[2];
@@ -5978,6 +5995,14 @@ void flush() {
     if (g_mode == Mode::off) return;
     flush_all();
     submit();
+    auto &depth=world::depth;
+    depth.ready=depth.dirty && g_decoded && (visual::flags()&visual::shadows);
+    if(depth.dirty){
+        if(depth.ready)wgpuQueueWriteBuffer(g_queue,g_decoded,depthOffset,
+                                           depth.values.data(),sizeof(depth.values));
+        depth.values.fill(0);
+        depth.dirty=false;
+    }
     wt::frame();
     if (stat::g_on) stat::frame_end();
     dec_stat_frame();
@@ -6618,7 +6643,7 @@ void push_display(const DisplaySource &src, std::uint32_t scratch_at, std::uint3
 std::uint32_t display_params(const DisplaySource &src, std::uint32_t scratch_at) {
     const DisplayOverlay &o = src.overlay;
     return push_params({src.fbp, src.fbw, src.psm, src.dbx, src.dby, src.width, src.height, src.halved ? 1u : 0u, scratch_at,
-                        o.active ? 1u : 0u, o.fbp, o.fbw, o.psm, o.dbx, o.dby, static_cast<std::uint32_t>(o.x), static_cast<std::uint32_t>(o.y), o.width, o.height});
+                        o.active ? 1u : 0u, o.fbp, o.fbw, o.psm, o.dbx, o.dby, static_cast<std::uint32_t>(o.x), static_cast<std::uint32_t>(o.y), o.width, o.height, g_live ? 0u : visual::flags() & visual::post});
 }
 
 std::uint32_t scale() { return g_scale; }

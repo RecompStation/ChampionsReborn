@@ -89,6 +89,7 @@ class Desktop:
         self.profile = tk.StringVar()
         self.play_page()
         self.display_page()
+        self.visual_page()
         self.controls_page()
         self.online_page()
         self.saves_page()
@@ -177,6 +178,47 @@ class Desktop:
         row=self.row(p)
         self.button(row,"Apply display",apply,True)
         self.button(row,"Reset defaults",reset)
+
+    def load_visual(self):
+        flags=self.app.visual_settings(self.data)
+        for i,var in enumerate(self.visual):
+            var.set(bool(flags&(1<<i)))
+
+    def visual_page(self):
+        p=self.page("Visual","Visual settings")
+        names=["Native character meshes","World lighting","Contact shadows",
+               "Colour boost","Edge smoothing","HD texture packs","Ambient occlusion","Bloom","Distance haze","Native renderer","Native animation"]
+        self.visual=[tk.BooleanVar() for _ in names]
+        self.load_visual()
+        for i,label in enumerate(names):
+            if i%2==0:
+                row=self.row(p)
+            ttk.Checkbutton(row,text=label,variable=self.visual[i],width=30).pack(side="left",pady=2)
+        ttk.Label(p,text="HD packs load at startup from textures_index.tsv in this folder:").pack(anchor="w",pady=(10,0))
+        ttk.Label(p,text=str(self.data/"Textures"),wraplength=680).pack(anchor="w")
+        def apply():
+            bits=sum(1<<i for i,v in enumerate(self.visual) if v.get())
+            (self.data/"visual.txt").write_text(str(bits))
+            if bits&32:
+                (self.data/"Textures").mkdir(exist_ok=True)
+            self.status.set("Visual settings saved")
+        def reset():
+            for i,var in enumerate(self.visual):
+                var.set(i==4)
+            apply()
+        row=self.row(p)
+        self.button(row,"Apply visual",apply,True)
+        self.button(row,"Reset defaults",reset)
+        row=self.row(p)
+        asset=ttk.Combobox(row,width=44,values=("world/hub","world/blood1","world/airarena",
+            "barrel.lmp/barrel","ant.lmp/ant@ant.lmp/attack1","wcache/bow/1",
+            "eqcache/bm_lethbody/11@ragnar2.lmp/b_idlea"))
+        asset.current(0)
+        asset.pack(side="left",padx=(0,10))
+        def preview():
+            if Path(self.path.get()).expanduser().is_file() or self.choose():
+                self.start(["--asset-preview",str(Path(self.path.get()).expanduser().resolve()),asset.get()])
+        self.button(row,"Preview asset",preview)
 
     def online_page(self):
         p=self.page("Online","Online settings")
@@ -325,7 +367,10 @@ class Desktop:
 
     def worker(self,args):
         env=dict(os.environ,RTA_LAUNCH_SLOT=str(self.number),PYTHONUNBUFFERED="1")
-        command=[sys.executable,"-u",str(self.app.ROOT/"Linux/launcher.py"),*args]
+        if args[:1]==["--asset-preview"]:
+            command=[sys.executable,"-B","-u",str(self.app.ROOT/"engine/scripts/rta_assets.py"),"--",*args[1:]]
+        else:
+            command=[sys.executable,"-u",str(self.app.ROOT/"Linux/launcher.py"),*args]
         try:
             with self.log.open("w",encoding="utf-8") as log, subprocess.Popen(
                     command,stdin=self.lock,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
@@ -367,6 +412,7 @@ class Desktop:
                     b.configure(state="normal")
                 self.disc.configure(state="normal")
                 self.refresh()
+                self.load_visual()
                 self.glyphs.current(int(self.app.glyph_settings(self.data)=="xbox"))
                 if line:
                     messagebox.showerror("Champions Reborn",f"{self.status.get()}\n\nSetup log: {self.log}",parent=self.root)

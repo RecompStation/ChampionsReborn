@@ -36,6 +36,7 @@ def label(name):
 # can be shared by several discs and must not embed a single game's layout.
 save = profile["saveId"]
 header = "#pragma once\nnamespace ps2::rta_layout {\n"
+header += f'inline constexpr char edition[]="{profile["id"]}";\n'
 for name, value in addresses.items():
     header += f"inline constexpr unsigned {name}=0x{value}u;\n"
 header += f'inline constexpr char slotPattern[] = R"( "/{save}/{save}_slot%u)";\n}}\n'
@@ -75,6 +76,13 @@ def inject(name, snippet, include="system"):
         prefix = ''
     path.write_text(prefix+src.replace(key,key+marker+render(snippet)+"\n"))
 
+
+inject("poseStart", "    if((ps2::visual::flags()&ps2::visual::animation) && ps2::motion_player::initial(c))goto L_@poseDone;", "rta_player")
+inject("curveStep", "    if((ps2::visual::flags()&ps2::visual::animation) && ps2::motion_player::step(c))goto L_@curveCommit;", "rta_player")
+inject("sceneSubmit", "    ps2::scene::submit(c,0x@sceneEquipmentEnd,0x@playerEquipmentReturn,0x@playerRecords);", "rta_scene")
+inject("sceneView", "    ps2::scene::view(c.r[4].w[0]);", "rta_scene")
+inject("sceneProjection", "    ps2::scene::project(c);", "rta_scene")
+inject("sceneEnemy", "    ps2::scene::enemy(c.r[4].w[0]);", "rta_scene")
 
 # Keep the disc's mode-9 allocation, success bookkeeping and cleanup. Only
 # spectators skip local card reads and the list renderer.

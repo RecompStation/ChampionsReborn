@@ -73,7 +73,7 @@ Choose the ISO on first launch. You can also supply it explicitly:
 Run the same launcher for future sessions. Options include --choose,
 --build-only, --rebuild, --resume and --offline. Use --rebuild after an
 update. F1 opens the runtime menu. Use Options > Display in game.
-Opening Champions.sh without arguments shows Play, Display, Controls and
+Opening Champions.sh without arguments shows Play, Display, Visual, Controls, Online and
 Saves. The first setup uses Zenity or a terminal such as Konsole while the
 private Python and Tk download. Choose an ISO and press Play to build it.
 The launcher shows build progress and returns when you quit the game.
@@ -84,6 +84,31 @@ Saves, snapshots and preferences live in ~/.local/share/ChampionsReborn
 (or under XDG_DATA_HOME). Keep the Linux and Windows build trees separate.
 
 Choose PlayStation (default) or Xbox under Controls > Button icons in the launcher and select Apply controls. You can also save your controller preference in Options > Controls > Button Icons in game. Press a bound keyboard key or mouse button to show keycaps for each action's first binding (a spacebar for Space, an up arrow for Shift and a highlighted mouse button for clicks). Use the controller again to restore your chosen icons. Prompts follow local input and leave bindings unchanged.
+
+In Visual, choose native meshes, world lighting, contact shadows, colour
+boost and edge smoothing, then select Apply visual. Options > Visual in
+the game updates the same settings. F2 also changes edge smoothing.
+
+Open Options > Visual > More visual settings in game or Visual in the launcher.
+Ambient occlusion darkens creases, Bloom adds glow around bright surfaces
+and Distance haze softens distant scenery. All three are off by default.
+Reset all Visual settings also resets the options on the parent page.
+
+Native renderer handles supported 3D triangles and materials. Native
+animation decodes supported motion clips and skins character meshes.
+Both are experimental and off by default. You can switch either one
+during play. Like Native meshes, they use additional CPU time and memory.
+The game still handles effects, menus and gameplay timing.
+
+Under Visual, select an example or type an asset key and choose Preview
+asset. Try world/hub or ant.lmp/ant@ant.lmp/attack1. This loads directly
+from the selected ISO. Left drag to orbit, right drag to pan, scroll to
+zoom, Space to pause animation, R to reset and Escape to close. The
+preview builds on demand and large levels can take a while to load.
+
+For optional HD textures, enable HD texture packs and put textures_index.tsv
+and the referenced PNG files in the Textures folder shown on that page.
+Restart the game to load the pack. No replacement artwork is bundled.
 
 In Online, set your profile name and both chat bindings, then apply changes.
 In game, use Options > Online. Select Profile and type a name using the

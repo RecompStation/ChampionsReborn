@@ -28,6 +28,8 @@
 #include "ps2/state_request.hpp"
 #include "ps2/system.hpp"
 #include "ps2/video.hpp"
+#include "ps2/rta_visual.hpp"
+#include "ps2/rta_bridge.hpp"
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -635,7 +637,10 @@ bool request_state_operation(bool loading, const char *path, void (*complete)(bo
 }
 
 void set_video_options(std::uint32_t options) { g_video_options.store(options, std::memory_order_relaxed); }
-std::uint32_t video_options() { return g_video_options.load(std::memory_order_relaxed); }
+std::uint32_t video_options() {
+    const unsigned value=g_video_options.load(std::memory_order_relaxed);
+    return visual::managed ? visual::look(value) : value;
+}
 void set_video_scale(std::uint32_t scale) { g_video_scale.store(scale, std::memory_order_relaxed); }
 std::uint32_t video_scale() { return g_video_scale.load(std::memory_order_relaxed); }
 
@@ -1507,6 +1512,16 @@ void run_vu_thread() {
                 vif::reset_vu_side();
                 vu::reset();
                 break;
+            case gs::queue::kVblank: {
+                bridge::Input in;
+                if(h.bytes==sizeof in){
+                    std::memcpy(&in,payload,sizeof in);
+                    bridge::finish(in);
+                    payload=reinterpret_cast<const std::uint8_t*>(&in);
+                }
+                out.post(gs::queue::kVblank,h.arg0,h.arg1,payload,h.bytes);
+                break;
+            }
             case gs::queue::kVuFence:
                 gif::path1_fence();
                 g_vu_fence.fetch_add(1);

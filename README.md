@@ -120,3 +120,26 @@ Running package.py also creates Champions-Rooms.zip when Rooms is present.
 ## Attribution
 
 See [engine/LICENSE](engine/LICENSE) for the upstream MIT notice and [the player guide](README.txt) for widescreen credits. Game data is supplied locally by the player.
+
+## Native engine development
+
+Use **Visual** in the launcher or **Options > Visual** in the title and pause menus. Select **Apply visual** in the launcher. In-game changes apply immediately and are saved to the launcher, except that HD texture packs load on the next start. Edge smoothing defaults to on. Other effects are opt-in. Existing users keep their previous mesh setting.
+
+Open Options > Visual > More visual settings in game or Visual in the launcher.
+Ambient occlusion darkens creases, Bloom adds glow around bright surfaces
+and Distance haze softens distant scenery. All three are off by default.
+Reset all Visual settings also resets the options on the parent page.
+
+Native renderer handles supported 3D triangles and materials. Native
+animation decodes supported motion clips and skins character meshes.
+Both are experimental and off by default. You can switch either one
+during play. Like Native meshes, they use additional CPU time and memory.
+The game still handles effects, menus and gameplay timing.
+
+Under Visual, select an example or type an asset key and choose Preview
+asset. Try world/hub or ant.lmp/ant@ant.lmp/attack1. This loads directly
+from the selected ISO. Left drag to orbit, right drag to pan, scroll to
+zoom, Space to pause animation, R to reset and Escape to close. The
+preview builds on demand and large levels can take a while to load.
+
+See [hybrid rendering, scene capture and asset inspection](NATIVE-ENGINE.md) for the optional developer tools, supported disc profiles and rendering comparison tests.

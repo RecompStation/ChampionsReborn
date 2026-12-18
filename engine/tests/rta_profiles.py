@@ -13,6 +13,17 @@ import rta_profile as rp
 
 
 class Profiles(unittest.TestCase):
+    def test_visual_settings(self):
+        self.assertEqual(launcher.visual_settings(self.root),16)
+        (self.root/"keys.ini").write_text("look = crisp")
+        self.assertEqual(launcher.visual_settings(self.root),0)
+        (self.root/"native-mesh").touch()
+        self.assertEqual(launcher.visual_settings(self.root),17)
+        (self.root/"visual.txt").write_text("4")
+        self.assertEqual(launcher.visual_settings(self.root),4)
+        (self.root/"visual.txt").write_text("65535")
+        self.assertEqual(launcher.visual_settings(self.root),0)
+
     def test_button_icons(self):
         pref=self.root/"glyphs.txt"
         self.assertEqual(launcher.glyph_settings(self.root),"playstation")
@@ -78,7 +89,10 @@ class Profiles(unittest.TestCase):
             itemReplay itemAllocate itemConstruct itemLanded embeddedLoot mapLoot lootRoll
             placedItem placedPickup groundItem pickupGranted goldPickup combatExperience enemyUpdate
             enemyTarget enemyDamage enemyCredit playerDamage playerHealth
+            campaignPick campaignComplete lobbyPaint lobbyImport lobbyCreate lobbyCancel lobbyFinish
         """.split())
+        required = {"poseStart","poseDone","curveStep","curveCommit","sceneProjection","sceneView","sceneSubmit","sceneEquipmentEnd","sceneEnemy"}
+        self.assertTrue(required <= us["hooks"].keys() & eu["hooks"].keys())
         self.assertEqual(us["hooks"].keys() - eu["hooks"].keys(), online)
         self.assertFalse(eu["hooks"].keys() - us["hooks"].keys())
         self.assertEqual(us["addresses"].keys(), eu["addresses"].keys())
@@ -103,9 +117,13 @@ class Profiles(unittest.TestCase):
              patch("subprocess.run") as build, \
              patch("subprocess.Popen") as launch:
             launch.return_value.__enter__.return_value.wait.return_value = 0
+            (self.root/"native-mesh").touch()
+            (self.root/"Textures").mkdir()
+            index=self.root/"Textures"/"textures_index.tsv"
+            index.touch()
             for number,game in [(1,"rta"), (2,"rta-eu-101"), (3,"rta"), (1,"rta")]:
                 expected_icons="xbox" if number==1 and launch.called else "playstation"
-                launch.return_value.__enter__.return_value.stderr=["[rta-glyphs] xbox\n"]
+                launch.return_value.__enter__.return_value.stderr=["[rta-glyphs] xbox\n","[rta-visual] 2047\n","[rta-visual] 2048\n"]
                 reserve.return_value = (number, nullcontext())
                 iso = self.root/(game+".iso")
                 iso.write_bytes(b"US" if game=="rta" else b"EU")
@@ -116,7 +134,9 @@ class Profiles(unittest.TestCase):
                 if game!="rta":
                     folder = folder/"Profiles"/"eu-1.01"
                 argv = ["launcher", str(iso)] + (["--offline"] if game=="rta" else [])
-                with patch.object(sys,"argv",argv):
+                with patch.object(sys,"argv",argv), patch.dict(launcher.os.environ, RTA_NATIVE_MESH="0"):
+                    launcher.os.environ.pop("PS2_LOOK",None)
+                    launcher.os.environ.pop("PS2_TEX_OVERRIDE_DIR",None)
                     self.assertEqual(launcher.main(), 0)
                 self.assertEqual((self.root/"disc.path").read_text(), str(self.root/"rta.iso"))
                 self.assertEqual(launch.call_args.kwargs["env"]["RTA_INSTANCE"],str(number))
@@ -131,6 +151,10 @@ class Profiles(unittest.TestCase):
                 self.assertEqual(cmd[cmd.index("--quick-dir")+1], str(folder))
                 shared = saves if game=="rta" else saves/"Profiles"/"eu-1.01"
                 env = launch.call_args.kwargs["env"]
+                updated=expected_icons=="xbox"
+                self.assertEqual(env["RTA_VISUAL"], "2047" if updated else "17" if number==1 else "16")
+                self.assertEqual(env.get("PS2_TEX_OVERRIDE_DIR"),str(index) if updated else None)
+                self.assertNotIn("PS2_LOOK",env)
                 self.assertEqual(env["RTA_SAVES"], str(shared/"Progress"))
                 self.assertEqual(env["RTA_READONLY"], str(int(number!=1)))
                 session = shared/"Progress" if number==1 else folder

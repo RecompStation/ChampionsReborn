@@ -41,9 +41,36 @@ Getting started
 5. Click Play to start normally. For saved progress choose Load Saved Game
    from the title screen. Resume latest uses the latest F5 snapshot instead.
 
+Visual settings
+Use Visual in the launcher and select Apply visual. In game, use Options >
+Visual. Native meshes, world lighting, contact shadows, colour boost and
+edge smoothing can be changed while playing. F2 also changes edge smoothing.
+
+Open Options > Visual > More visual settings in game or Visual in the launcher.
+Ambient occlusion darkens creases, Bloom adds glow around bright surfaces
+and Distance haze softens distant scenery. All three are off by default.
+Reset all Visual settings also resets the options on the parent page.
+
+Native renderer handles supported 3D triangles and materials. Native
+animation decodes supported motion clips and skins character meshes.
+Both are experimental and off by default. You can switch either one
+during play. Like Native meshes, they use additional CPU time and memory.
+The game still handles effects, menus and gameplay timing.
+
+Under Visual, select an example or type an asset key and choose Preview
+asset. Try world/hub or ant.lmp/ant@ant.lmp/attack1. This loads directly
+from the selected ISO. Left drag to orbit, right drag to pan, scroll to
+zoom, Space to pause animation, R to reset and Escape to close. The
+preview builds on demand and large levels can take a while to load.
+
+
+For optional HD packs, open the Textures folder from the launcher and put
+textures_index.tsv and the corresponding PNGs there. Enable HD texture
+packs and restart the game. No replacement artwork is bundled.
+
 Display and controls
 Open Options from the title or pause menu to choose Audio, Display,
-Controls or Gameplay. Use Left and Right to adjust values. Back returns
+Controls, Gameplay, Online or Visual. Use Left and Right to adjust values. Back returns
 to the categories. The original controller setup is under Controls.
 Reset to Default affects only the open category. Controls resets all
 four in-game layouts and leaves launcher bindings alone. Display resets

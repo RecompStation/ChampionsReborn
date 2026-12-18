@@ -1,10 +1,12 @@
 #pragma once
 #include "rta_glyphs.hpp"
 #include "ps2/rta_keys.hpp"
+#include "ps2/rta_scene.hpp"
 #include "ps2/rta_party.hpp"
 #include "ps2/rta_room.hpp"
 #include "ps2/rta_aspect.hpp"
 #include "ps2/video.hpp"
+#include "ps2/rta_visual.hpp"
 #include "ps2/generated.hpp"
 #include <bit>
 #include <cstdio>
@@ -146,6 +148,7 @@ struct RtaOptions {
                 if(modes[i].w==960 && modes[i].h==720)mode=int(i);
             scale=1;aspect=full=0;applied=false;
         }
+        if(page==8)visual::set(visual::defaults);
         if(page==5){
             confirmCampaign=false;room::chatButton=4;room::resetChat=true;room::profileName="Player";saveOnline();
         }
@@ -817,7 +820,7 @@ struct RtaOptions {
         if(owner!=addr || now<last || now-last>5){page=cursor=0;resetDone=false;rtaAssignment=0;room::editingProfile=false;room::captureChat=false;}
         last=now;owner=table=addr;pad=input;count=0;
         switch(page){
-        case 0: for(auto name:{"Audio","Display","Controls","Gameplay","Online"})row(-1,name);break;
+        case 0: for(auto name:{"Audio","Display","Controls","Gameplay","Online","Visual"})row(-1,name);break;
         case 1: row(1);row(2);row(7);break;
         case 2:{
             auto [w,h]=modes[mode];
@@ -848,6 +851,17 @@ struct RtaOptions {
             row(-7,room::captureChat?"Press key or Esc":"Chat key: "+room::chatLabel.substr(0,16));
             break;
         }
+        case 7: case 8:{
+            const char* names[]={"Native meshes","World lighting","Contact shadows","Colour boost",
+                                 "Edge smoothing","HD packs (restart)","Ambient occlusion","Bloom","Distance haze",
+                                 "Native renderer","Native animation"};
+            unsigned bits=visual::flags();
+            for(unsigned i=page==7?0:6;i<(page==7?6:11);++i)
+                row(-1,std::string(names[i])+((bits&(1u<<i))?": On":": Off"));
+            if(page==7)row(-1,"More visual settings");
+            else row(resetRow,resetDone?"Defaults Restored":"Reset all Visual settings");
+            break;
+        }
         case 6:{
             assignmentFrame=now;
             unsigned status=rtaAssignment.load();
@@ -864,7 +878,7 @@ struct RtaOptions {
         }
         case 4: for(int i:{4,8,9,10,11,12})row(i);break;
         }
-        if(page && page!=6)row(resetRow,resetDone?"Defaults Restored":"Reset to Default");
+        if(page && page<6)row(resetRow,resetDone?"Defaults Restored":"Reset to Default");
         // Temporarily project the selected rows into the game's own menu.
         // Restore before the caller processes the original menu index.
         for(unsigned i=0;i<4*(count+1);++i)backup[i]=ld32(table+4*i);
@@ -974,9 +988,11 @@ struct RtaOptions {
             consume=yes;
         } else if(page && (press&back)){
             rtaAssignment=0;
-            cursor=page-1;page=0;consume=back;
+            if(page==8){page=7;cursor=6;}
+            else {cursor=page==7?5:page-1;page=0;}
+            consume=back;
         } else if(!page && (press&yes)){
-            page=index+1;cursor=0;consume=yes;
+            page=index==5?7:index+1;cursor=0;consume=yes;
             if(page==2){
                 mode=savedMode;aspect=savedAspect;scale=savedScale;full=savedFull;
                 applied=false;
@@ -996,6 +1012,11 @@ struct RtaOptions {
             }
         } else if(id==resetRow){
             if(press&yes){resetCategory();consume=yes;}
+        } else if(page==7 && index==6 && (press&yes)){
+            page=8;cursor=0;consume=yes;
+        } else if(((page==7 && index<6) || (page==8 && index<5)) && ((press&yes) || (repeat&0xc0a000))){
+            visual::set(visual::flags()^(1u<<(index+(page==8?6:0))));
+            consume=yes|0xc0a000;
         } else if(page==2 && id<0){
             int delta=(repeat&0x802000)?1:(repeat&0x408000)?-1:0;
             if(press&yes){consume=yes;delta=1;}
@@ -1016,5 +1037,10 @@ struct RtaOptions {
     }
 };
 inline thread_local RtaOptions rta_options;
-inline const auto registerButtonIcons = syncButtonIcons = +[]{rta_options.syncGlyphs();};
+inline const auto registerButtonIcons = syncButtonIcons = +[]{
+    rta_options.syncGlyphs();
+    if(scene::target && frame_count()==std::uint64_t(scene::target)+1)
+        scene::scene.save(rta_layout::playerRecords,rta_layout::edition);
+    if(bridge::enabled() || scene::target)scene::snapshot(rta_layout::playerRecords);
+};
 }

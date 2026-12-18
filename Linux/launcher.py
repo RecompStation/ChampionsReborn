@@ -48,6 +48,23 @@ def reserve_instance():
     raise ValueError("Four Champions instances are already open.")
 
 
+def visual_settings(data):
+    try:
+        bits=int((data/"visual.txt").read_text().strip())
+        return bits if 0<=bits<=2047 else 0
+    except (OSError,ValueError):
+        if (data/"native-mesh").is_file():
+            return 17
+        try:
+            for line in (data/"keys.ini").read_text().splitlines():
+                name,_,value=line.partition("#")[0].partition("=")
+                if name.strip()=="look" and value.strip() in ("crisp","soft","sharp"):
+                    return 0
+        except (OSError,UnicodeError):
+            pass
+        return 16
+
+
 def display_settings(data):
     try:
         m,a,s,f = map(int,(data/"display.txt").read_text().split())
@@ -211,6 +228,11 @@ def run(options, number):
     env=dict(os.environ,RTA_SAVES=str(progress),RTA_READONLY=str(int(number!=1)),PS2_KEYS=str(data/"keys.ini"),
              RTA_MODES=",".join(MODES),RTA_WIDTH=w,RTA_HEIGHT=h,RTA_ASPECT=RATIOS[aspect],
              RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",RTA_INSTANCE=str(number),PS2_WINDOW_TITLE="Champions - Return to Arms"+suffix+(" (temporary saves)" if number>1 else ""))
+    visual=visual_settings(data)
+    env["RTA_VISUAL"]=str(visual)
+    index=data/"Textures"/"textures_index.tsv"
+    if visual&32 and index.is_file():
+        env.setdefault("PS2_TEX_OVERRIDE_DIR",str(index))
     env.pop("RTA_LAUNCH_SLOT",None)
     launch_source=configure_controllers(env)
     env["RTA_GLYPHS"]=glyph_settings(data)
@@ -279,6 +301,9 @@ def run(options, number):
                         log.write(line)
                 except OSError:
                     pass
+            visual_line=re.fullmatch(r"\[rta-visual\] ([0-9]{1,4})",line.strip())
+            if visual_line and int(visual_line[1])<=2047:
+                (data/"visual.txt").write_text(visual_line[1])
             confirm=re.fullmatch(r"\[rta-confirm-campaign\] ([01])",line.strip())
             if confirm:
                 (data/"confirm-campaign.txt").write_text(confirm[1])

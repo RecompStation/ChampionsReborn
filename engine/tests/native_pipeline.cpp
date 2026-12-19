@@ -1,6 +1,11 @@
 // Standalone C++20. Optional argument contains length-prefixed ANM streams.
 #include "champions/animation.hpp"
 #include "champions/render.hpp"
+#include "champions/content.hpp"
+#include "champions/motion.hpp"
+#include "champions/platform.hpp"
+#include "champions/entities.hpp"
+#include "champions/heightfield.hpp"
 #include <cassert>
 #include <fstream>
 #include <iostream>
@@ -8,6 +13,290 @@ using namespace champions;
 using namespace champions::animation;
 
 int main(int argc,char** argv){
+    {
+        HeightField field;
+        field.columns=field.rows=1;field.inverseCell=.01f;
+        field.starts={0,1};field.indices={0};
+        field.patches.push_back({0,0,7,7,0,0,1,0,0,false,0,0,2,2,0});
+        field.heights={-16,32,48,320};
+        // Two floors at the same XY. Both translated radius routines
+        // select the upper one exactly when the foot can step up to it.
+        HeightField stacked;
+        stacked.columns=stacked.rows=1;stacked.inverseCell=.00625f;
+        stacked.starts={0,2};stacked.indices={0,1};stacked.heights.resize(64);
+        for(int z:{0,32})stacked.patches.push_back({0,0,32,32,0,0,1,0,z,false,0,0,8,8,0});
+        auto floorAt=[&](float z){return stacked.support(16,16,z+12,6);};
+        assert(!floorAt(-13) && floorAt(-12)==0 && floorAt(0)==0);
+        assert(floorAt(19.99f)==0 && floorAt(20)==32 && floorAt(32)==32 && floorAt(50)==32);
+        assert(stacked.highest(16,16)==32 && !stacked.support(16,16,32,0));
+        assert(field.highest(0,0)==-1 && field.highest(7,7)==20);
+        assert(field.nearbyHeight(7,7,2,4)==2 && field.nearbyHeight(7,7,16,4)==20);
+        assert(!field.highest(8,7) && !field.highest(NAN,0));
+        field.patches[0].mirrored=true;field.patches[0].v=-1;
+        assert(field.highest(0,3)==-1);
+        assert(HeightField::product(32767,std::bit_cast<float>(0x38000100u))<1);
+    }
+    {
+        display::Frame a;
+        a.world=1;a.direct=true;a.zone=7;a.w=640;a.h=448;
+        a.vertices.assign(3,display::Vtx{0,0,0,1,0,0,0,0});
+        a.track(81,0);a.interfaceStart=3;a.vertices.push_back(a.vertices.front());
+        auto b=a;
+        b.vertices[0].x=.1f;b.vertices[3].x=.25f;
+        display::MotionHistory history;
+        history.prepare(a,b,1,120,false);
+        assert(!history.advance(100) && history.advance(8341667));
+        auto& mid=history.sample(b);
+        assert(std::abs(mid[0].x-.05f)<.001f && mid[3].x==.25f);
+        assert(history.advance(40000000) && !history.advance(50000000));
+        assert(history.sample(b)[0].x==.1f);
+        unsigned pictures=0;
+        for(unsigned i=0;i<50;++i){
+            auto now=1ull+i*20000000ull;
+            history.prepare(a,b,now,120,true);
+            ++pictures;
+            while(history.due && history.due<now+20000000){
+                bool advanced=history.advance(history.due);
+                assert(advanced);
+                ++pictures;
+            }
+        }
+        assert(pictures==120);
+        auto reject=[&]{history.prepare(a,b,1,120,true);assert(!history.advance(11000000));};
+        b.zone++;reject();b.zone--;
+        b.motion.front().key++;reject();b.motion.front().key--;
+        b.vertices[0].u=1;reject();b.vertices[0].u=0;
+        b.vertices[0].x=.8f;reject();
+        b.panelStart=3;
+        b.vertices[3].texture=0x20000000u;
+        b.layoutInterface(80,true);
+        assert(b.vertices[0].x==.8f && std::abs(b.vertices[3].x-.2f)<.001f);
+        assert(b.vertices[3].texture==0x22000000u);
+    }
+    {
+        using namespace champions::platform;
+        for(bool pal:{false,true}){
+            auto rate=TickRate::video(pal);
+            std::uint64_t cycles=0;
+            for(unsigned i=0;i<rate.numerator;i++){
+                auto length=rate.duration(i,294912000);
+                assert(length==rate.duration(i+rate.numerator*100ull,294912000));
+                cycles+=length;
+            }
+            assert(cycles==294912000ull*rate.denominator);
+            SimulationClock clock;
+            std::uint64_t now=clock.next(1,1000000,pal);
+            for(int i=0;i<(pal?50:60000);i++)now=clock.next(now,1000000,pal);
+            assert(std::abs(double(now)-1-(pal?1000000:1001000000))<=1);
+            assert(clock.next(now+500000,1000000,pal)==now+500000);
+        }
+        PadSample pad{0xabcd,{0,89,142,255},8,225,true};
+        unsigned char wire[8];
+        pad.encode(wire);
+        assert(wire[0]==0xcd && wire[1]==0xab && PadSample::decode(wire)==pad);
+        for(unsigned mask=0;mask<16;mask++){
+            StereoRoute route{bool(mask&1),bool(mask&2),bool(mask&4),bool(mask&8)};
+            StereoRoute::Pair dry[3]{},wet[3]{};
+            std::int32_t source[]={-32768,0,32767};
+            route.block(dry,wet,source,-32768,16384);
+            for(unsigned i=0;i<3;i++){
+                int l=-source[i],r=source[i]>>1;
+                route.sample(dry[i],wet[i],l,r);
+                assert(dry[i][0]==(mask&1?2*l:0) && dry[i][1]==(mask&2?2*r:0));
+                assert(wet[i][0]==(mask&4?2*l:0) && wet[i][1]==(mask&8?2*r:0));
+            }
+        }
+        StereoStream stream;
+        std::uint8_t bytes[64]{};
+        bytes[2]=0x21;bytes[18]=0x43;bytes[33]=bytes[49]=7;
+        std::int16_t samples[56];
+        assert(stream.open(bytes,16) && stream.frames==28);
+        assert(stream.read({samples,2})==1 && samples[0]==4096 && samples[1]==12288);
+        assert(stream.read(samples)==27 && samples[0]==8192 && samples[1]==16384);
+        assert(!stream.read(samples));
+        bytes[49]=0;
+        assert(!stream.open(bytes,16) && !stream.read(samples));
+        StereoMix mix;
+        std::int16_t result[28];
+        mix.add(30000,-32000);mix.add(5000,-1000);mix.store(result);
+        assert(result[0]==32767 && result[1]==-32768);
+        constexpr int f[][2]={{0,0},{60,0},{115,-52},{98,-55},{122,-60}};
+        std::int32_t a=0,b=0,x=0,y=0;
+        std::uint32_t seed=71;
+        for(int header=0;header<256;header++){
+            std::uint16_t words[7];
+            for(auto& w:words)w=(seed=seed*1664525+1013904223)>>16;
+            decodeVag(header,words,result,a,b);
+            auto coeff=f[std::min(header>>4,4)];
+            for(int i=0;i<28;i++){
+                int n=std::int16_t(((words[i/4]>>((i%4)*4))&15)<<12)>>(header&15);
+                n+=(x*coeff[0]+y*coeff[1]+32)>>6;
+                y=x;x=std::clamp(n,-32768,32767);
+                assert(result[i]==x);
+            }
+            assert(a==x && b==y);
+        }
+    }
+    {
+        Scene world;
+        SpatialIndex tree;
+        std::vector<Id> ids;
+        for(float z:{0.f,3.f}){
+            Mesh m{Id(world.indices.size()),3};
+            for(auto p:{Vec{0,0,z},Vec{4,0,z+1},Vec{0,4,z}}){
+                m.bounds.add(p);world.indices.push_back(Id(world.vertices.size()));
+                world.vertices.push_back({p});
+            }
+            world.meshes.push_back(m);
+        }
+        assert(world.ground(tree,ids,{1,1,0},3,1)==3.25f);
+        assert(world.ground(tree,ids,{1,1,0},0,1)==.25f);
+        assert(world.ground(tree,ids,{3,3,0},2,1)==2);
+        auto floor=world.support(tree,ids,{1,1,0},.25f,1);
+        assert(floor && floor.mesh==0 && floor.normal.z>.96f);
+        assert(!world.support(tree,ids,{1,1,0},1.5f,.5f));
+        assert(!world.support(tree,ids,{NAN,1,0},0,1));
+        world.nodes.push_back({Kind::surface,none,0});
+        world.nodes.push_back({Kind::surface,none,1});
+        assert(world.sweep({1,1,5},{1,1,4}).node==none);
+        assert(world.sweep({1,1,5},{1,1,5}).node==none);
+        assert(world.sweep({1,1,5},{1,1,0}).point.z==3.25f);
+        assert(world.sweep({1,1,0},{1,1,5}).point.z==.25f);
+        Rig::Local state[2]{},layer[2]{};
+        layer[0].t[0]=5;layer[1].t[1]=2;
+        Rig::blend(state,layer,2,0,1,true,true);
+        layer[1].t[1]=4;
+        Rig::blend(state,layer,2,2,1,false,false);
+        assert(state[0].t[0]==0 && state[1].t[1]==2);
+        ModelFrame frame{};
+        frame.poses=3;
+        frame.classify(0,EntityKind::prop);
+        frame.identity[0]=7;
+        frame.link();
+        assert(frame.entity[1].parent==none && !frame.owner(1));
+        frame.classify(1,EntityKind::equipment,0);
+        frame.link();
+        assert(frame.owner(2)==7);
+        assert(frame.entity[2].parent==0);
+        ModelFrame::portrait(frame.pose[0],640,224);
+        assert(frame.pose[0].base[12]==320 && frame.pose[0].base[15]==1);
+    }
+    for(unsigned height:{224u,256u}){
+        auto image=std::make_shared<display::Texture>();
+        image->width=8;image->height=8;image->rgba.resize(64);
+        display::Widget even{image,0,0,8,0,0,16,16,8,4};
+        auto odd=even;
+        odd.y+=2;odd.Y+=2;odd.v+=4.25f;odd.V+=4.25f;
+        assert(even.progressive() && odd.progressive());
+        assert(even.y==odd.y && even.Y==odd.Y && even.v==odd.v && even.V==odd.V);
+        assert(!even.progressive());
+        auto pal=std::make_shared<display::Texture>();
+        pal->height=77;
+        display::Widget tile{pal,0,0,-140,0,38,152,-63,76,76.5f};
+        auto alt=tile;alt.v=.25f;alt.V=38.75f;
+        assert(tile.progressive() && alt.progressive());
+        assert(tile.y==alt.y && tile.v==alt.v && tile.V==77 && alt.V==77);
+        display::Interface hover;
+        hover.sprites.push_back(even);
+        for(int i=0;i<100;i++){
+            auto shadow=even;
+            shadow.x+=i%10;shadow.X+=i%10;
+            shadow.y+=i/10;shadow.Y+=i/10;
+            hover.sprites.push_back(shadow);
+        }
+        hover.sprites.push_back(odd);hover.sprites.back().layer=3;
+        hover.compactHighlights();
+        assert(hover.sprites.size()==3 && hover.sprites.back().layer==3);
+        assert(hover.sprites[1].color==0x40000000u);
+        display::Interface ui;
+        float h=float(height);
+        ui.sprites.push_back({image,0,-640,-h,0,0,0,h,8,8,0,0,1280,2*height});
+        assert(!ui.turntable(640,h));
+        ui.sprites.push_back({image,0,0,-h,0,0,640,h,8,8,0,0,1280,2*height});
+        assert(ui.turntable(640,h));
+        ui.sprites.push_back({image,0,0.125f,1.125f,2,2,24,36,6,6,0,0,1280,2*height,1,true});
+        display::Frame frame;
+        frame.w=640;frame.h=height;frame.actors=1;
+        frame.appendInterface(ui);
+        assert(frame.sprites==3 && frame.foreground==12 && frame.vertices.size()==18);
+        assert(frame.vertices[12].x==0 && frame.vertices[12].u==2.5f/8);
+        assert(frame.vertices[14].v==5.5f/8);
+        ui.sprites[1].layer=1;
+        assert(!ui.turntable(640,h));
+    }
+    Sway sway;
+    Rig chain;
+    chain.bones.resize(3);
+    chain.bones[1].parent=0;chain.bones[2].parent=1;
+    Transform links[3]{};
+    assert(sway.apply(1,1,{},{1,0,0},1.f/60,chain,links,1));
+    assert(sway.apply(1,2,{2,0,0},{1,0,0},1.f/60,chain,links,1));
+    assert(sway.bend!=0 && links[2].rigid());
+    assert(sway.apply(2,3,{},{1,0,0},1.f/60,chain,links,1) && sway.bend==0);
+    Vec bent;
+    assert(bend({0,0,2},{1,0,1},{0,0,0},{0,0,.5f},bent));
+    assert(std::abs(bent.z-1.25f)<.0001f && bent.x>1);
+    assert(!bend({0,0,2},{1,0,1},{0,0,0},{0,0,-5},bent));
+    display::PresentationClock clock;
+    assert(clock.select(100,1,3,60));
+    assert(!clock.select(500,2,2,60));
+    assert(clock.select(600,3,1,60));
+    assert(clock.select(700,1,3,50));
+    assert(clock.select(20000700,2,3,50));
+    assert(clock.skipped==1);
+    float view[16]={1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    assert(visibleInView({{-1,-1,1},{1,1,2}},view,640,224));
+    assert(!visibleInView({{700,0,1},{701,1,2}},view,640,224));
+    EntitySet visible;
+    visible.begin(1,1);auto stable=visible.observe(1,7);visible.finish();
+    visible.begin(1,2);visible.retain(1,7);visible.retain(2,7);visible.finish();
+    assert(visible.items.size()==1);
+    visible.begin(1,3);assert(visible.observe(1,7)==stable);visible.finish();
+    visible.begin(1,4);visible.retain(1,8);visible.finish();
+    assert(visible.items.empty());
+    {
+        using Layer=display::SceneLayer;
+        display::Interface menu;
+        auto atlas=std::make_shared<assets::Texture>();
+        display::Widget glyphs[2]{};
+        glyphs[1].x=4;
+        assert(!menu.text(glyphs,{}));
+        assert(menu.text(glyphs,atlas) && menu.sprites[1].label);
+        assert(menu.sprites[1].image==atlas && menu.sprites[1].x==4);
+        menu.sprites.resize(8191);
+        assert(!menu.text(glyphs,atlas) && menu.sprites.size()==8191);
+        auto box=std::make_unique<display::FrameMailbox<Layer>>();
+        Layer layer{};
+        for(unsigned i=1;i<=9;i++){
+            layer.outputHeight=i;
+            auto serial=box->publish(layer);
+            assert(serial==i && !layer.outputHeight);
+        }
+        assert(!box->take(1).serial);
+        assert(box->take(9).outputHeight==9);
+        assert(!box->take(9).serial);
+    }
+    EntitySet ids;
+    ids.begin(5,10);
+    auto first=ids.observe(12,17);
+    ids.finish();ids.begin(5,11);
+    assert(ids.observe(12,17)==first && ids.observe(12,18)!=first);
+    ids.finish();ids.begin(5,12);ids.finish();
+    assert(ids.items.empty());
+    ids.begin(6,13);assert(ids.observe(12,17)!=first);
+    ids.begin(6,7);assert(ids.items.empty());
+    SpatialIndex index;
+    std::vector<Mesh> meshes;
+    std::vector<Id> found,expected;
+    Camera camera{{},1,1};
+    for(int i=-100;i<100;++i){
+        Mesh mesh{};
+        mesh.bounds.add({float(i),-4,8});mesh.bounds.add({float(i+1),6,10});
+        if(camera.visible(mesh.bounds,{}))expected.push_back(Id(meshes.size()));
+        meshes.push_back(mesh);
+    }
+    index.query(meshes,[&](auto box){return camera.visible(box,{});},found);
+    assert(found==expected);
     Scene s;
     s.reset(0);
     s.camera={{},1,1};
@@ -57,8 +346,20 @@ int main(int argc,char** argv){
             std::vector<std::uint8_t> buf(n);
             in.read(reinterpret_cast<char*>(buf.data()),n);
             if(!in || !rig.load(buf)){std::cerr<<"Invalid clip "<<count<<"\n";return 1;}
+            content::Clip clip;
+            assert(clip.identify(buf,0));
+            content::Blob stored;
+            clip.store(stored,rig);
+            Rig cached;
+            assert(clip.restore(stored,cached));
+            stored.cursor=0;
+            stored.bytes.pop_back();
+            assert(!clip.restore(stored,cached));
             for(float time:{0.f,rig.frames*.5f,float(rig.frames-1)}){
                 assert(rig.evaluate(time,palette));
+                Transform converted[64];
+                assert(cached.evaluate(time,converted));
+                assert(!std::memcmp(converted,palette.data(),rig.bones.size()*sizeof(Transform)));
                 for(unsigned j=0;j<rig.bones.size();j++)assert(palette[j].point({1,2,3}).finite());
             }
             buf.resize(20);

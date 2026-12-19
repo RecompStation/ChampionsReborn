@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -64,7 +65,7 @@ def inputs(engine):
 
 def translation_changed(changed):
     # The cache driver and run-time save helper are not translator inputs.
-    ignored = {"scripts/rta_build.py", "scripts/rta_saves.py"}
+    ignored = {"scripts/rta_build.py", "scripts/rta_index.py", "scripts/rta_saves.py"}
     return any(p.startswith(("scripts/", "recomp/", "tools/")) or p == "profiles.json"
                for p in changed - ignored)
 
@@ -182,6 +183,98 @@ def cache_session(cache, iso):
                 print(f"Cache cleanup skipped: {exc}", file=sys.stderr)
 
 
+
+CONTENT_FORMAT = b"CRPACK02"
+
+
+def content_valid(path, digest):
+    try:
+        with path.open("rb") as stream:
+            header = stream.read(56)
+            if len(header) != 56 or header[:40] != CONTENT_FORMAT + bytes.fromhex(digest):
+                return False
+            offset, count, _ = struct.unpack_from("<QII", header, 40)
+            return 0 < count <= 1500000 and offset >= 56 and path.stat().st_size == offset + count * 24
+    except OSError:
+        return False
+
+
+def import_content(iso, profile, clean=False):
+    if profile.get("patchSet") == "original":
+        return
+    game = profile["game"]
+    folder = ENGINE/"games"/game
+    dest = folder/"native.pack"
+    index = folder/"native.idx"
+    if index.stat().st_size <= 52 or os.environ.get("RTA_CONTENT") == "0":
+        return
+    full = os.environ.get("RTA_FULL_CONTENT") == "1"
+    digest = profile["sha256"]
+    marker = folder/"native.pack.json"
+    stamp = {"disc":digest, "format":CONTENT_FORMAT.decode(), "full":full, "clips":3, "metadata":1}
+    if not clean and content_valid(dest, digest):
+        info = dest.stat()
+        if read_json(marker) == dict(stamp, size=info.st_size, modified=info.st_mtime_ns):
+            print("Reusing native content.", flush=True)
+            return
+    base = installation(ENGINE.parent)
+    if not clean and base != ENGINE.parent:
+        # Staged updates use a fresh game directory. Link only completed
+        # same-edition libraries, with independent replacement on rebuild.
+        current = base/".updates"/"current"
+        active = current.read_text().strip() if current.is_file() else ""
+        roots = [base]
+        if re.fullmatch("[0-9a-f]{32}", active):
+            roots.insert(0, current.parent/active)
+        for other in roots:
+            src = other/"engine"/"games"/game/"native.pack"
+            if not content_valid(src,digest):
+                continue
+            info = src.stat()
+            record = dict(stamp, size=info.st_size, modified=info.st_mtime_ns)
+            if read_json(src.with_suffix(".pack.json")) != record:
+                continue
+            try:
+                with tempfile.TemporaryDirectory(prefix=".link-", dir=folder) as tmp:
+                    link = Path(tmp)/dest.name
+                    os.link(src,link)
+                    link.replace(dest)
+                write_json(marker,record)
+                print("Reusing installed native content.",flush=True)
+                return
+            except OSError:
+                continue
+    # Build beside the destination. Never discard the last usable library
+    # until the replacement has passed validation.
+    minimum = (10 if full else 2) << 30
+    if shutil.disk_usage(folder).free < minimum:
+        if full:
+            raise RuntimeError("Full import requires 10 GiB free. Disable full import or free space.")
+        print("Low disk space. Retaining ISO streaming.", flush=True)
+        return
+    print("Converting native assets ("+("full" if full else "compact")+")...", flush=True)
+    runner = ENGINE/"build"/("native-"+game)/RUNNER
+    with tempfile.TemporaryDirectory(prefix=".import-", dir=folder) as stage:
+        pending = Path(stage)/"native.pack"
+        env = dict(os.environ, RTA_VISUAL="65552", RTA_FULL_CONTENT="1" if full else "0")
+        import rta_assets
+        disc = rta_assets.Disc(iso)
+        try:
+            with (Path(stage)/"clips.bin").open("wb") as ranges:
+                for extent in disc.archives.values():
+                    for key, size, at, _ in rta_assets.scene.entries(disc.file, *extent):
+                        if key.endswith(".anm"):
+                            ranges.write(struct.pack("<QI", at, size))
+        finally:
+            disc.file.close()
+        subprocess.run([runner,"--import-content",folder,iso,pending], cwd=ENGINE,env=env,check=True)
+        if not content_valid(pending, digest):
+            raise RuntimeError("Invalid imported content, retaining previous library")
+        pending.replace(dest)
+        info = dest.stat()
+        write_json(marker, dict(stamp, size=info.st_size, modified=info.st_mtime_ns))
+        print("Native content ready (%d MiB)." % (info.st_size >> 20), flush=True)
+
 def build(iso, clean=False):
     cache = installation(ENGINE.parent)/".rta-build"/sys.platform
     with cache_session(cache, iso):
@@ -231,10 +324,14 @@ def build(iso, clean=False):
             print("Preparing a full build for "+profile["label"], flush=True)
         subprocess.run(args, cwd=work, env=env, check=True)
         publish(work, ENGINE, profile)
-        print("Game build ready.", flush=True)
+        # A conversion failure must not discard a successful compilation.
         write_json(marker, {"profile":profile["sha256"], "files":files, "tools":key,
                             "generated":generated_files(work, game)})
         write_json(pointer, {"dir":work.name})
+        import rta_index
+        rta_index.index(iso, ENGINE/"games"/game, profile["sha256"])
+        import_content(iso, profile, clean)
+        print("Game build ready.", flush=True)
 
 
 if __name__ == "__main__":

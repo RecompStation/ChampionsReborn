@@ -180,29 +180,53 @@ class Desktop:
         self.button(row,"Reset defaults",reset)
 
     def load_visual(self):
+        flag=self.data/"full-content.txt"
+        self.full_content.set(flag.is_file() and flag.read_text().strip()=="1")
         flags=self.app.visual_settings(self.data)
+        self.render_mode.current(int(bool(flags&self.app.NATIVE_MODE)))
+        self.refresh_mode()
         for i,var in enumerate(self.visual):
             var.set(bool(flags&(1<<i)))
 
+    def refresh_mode(self):
+        self.hybrid_geometry.configure(state="disabled" if self.render_mode.current()==1 else "normal")
+
     def visual_page(self):
         p=self.page("Visual","Visual settings")
+        row=self.row(p)
+        ttk.Label(row,text="Rendering Mode").pack(side="left")
+        self.render_mode=ttk.Combobox(row,width=23,state="readonly",values=("Hybrid","Native (Experimental)"))
+        self.render_mode.pack(side="left",padx=12)
+        self.render_mode.bind("<<ComboboxSelected>>",lambda _:self.refresh_mode())
+        ttk.Label(row,text="Applies on next game launch").pack(side="left")
         names=["Native character meshes","World lighting","Contact shadows",
-               "Colour boost","Edge smoothing","HD texture packs","Ambient occlusion","Bloom","Distance haze","Native renderer","Native animation"]
+               "Colour boost","Edge smoothing","HD texture packs","Ambient occlusion","Bloom","Distance haze","Hybrid geometry","Native animation","Dynamic lighting","Cast shadows","Reflections","Ground mist","Low-cost scene effects"]
         self.visual=[tk.BooleanVar() for _ in names]
-        self.load_visual()
         for i,label in enumerate(names):
             if i%2==0:
                 row=self.row(p)
-            ttk.Checkbutton(row,text=label,variable=self.visual[i],width=30).pack(side="left",pady=2)
-        ttk.Label(p,text="HD packs load at startup from textures_index.tsv in this folder:").pack(anchor="w",pady=(10,0))
+            box=ttk.Checkbutton(row,text=label,variable=self.visual[i],width=30)
+            box.pack(side="left")
+            if i==9:
+                self.hybrid_geometry=box
+        self.full_content=tk.BooleanVar()
+        ttk.Checkbutton(p,text="Cache large textures on rebuild (requires 10 GiB free)",
+                        variable=self.full_content).pack(anchor="w")
+        self.load_visual()
         ttk.Label(p,text=str(self.data/"Textures"),wraplength=680).pack(anchor="w")
         def apply():
             bits=sum(1<<i for i,v in enumerate(self.visual) if v.get())
+            if self.render_mode.current()==1:
+                bits|=self.app.NATIVE_MODE
             (self.data/"visual.txt").write_text(str(bits))
+            (self.data/"full-content.txt").write_text(str(int(self.full_content.get())))
             if bits&32:
                 (self.data/"Textures").mkdir(exist_ok=True)
             self.status.set("Visual settings saved")
         def reset():
+            self.full_content.set(False)
+            self.render_mode.current(0)
+            self.refresh_mode()
             for i,var in enumerate(self.visual):
                 var.set(i==4)
             apply()

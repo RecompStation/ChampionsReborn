@@ -37,9 +37,10 @@ inline bool writeGlb(const Scene& s,const std::filesystem::path& file){
         if(!s.resolve(i,t))continue;
         j<<",{";matrix(t);
         if(n.mesh!=none)j<<R"(,"mesh":)"<<n.mesh;
-        if(n.kind==Kind::player || n.kind==Kind::enemy){
-            j<<R"(,"name":")"<<(n.kind==Kind::player?"Player ":"Enemy ")<<n.slot
+        if(n.kind==Kind::player || n.kind==Kind::enemy || n.kind==Kind::pickup){
+            j<<R"(,"name":")"<<(n.kind==Kind::player?"Player ":n.kind==Kind::enemy?"Enemy ":"Pickup ")<<n.slot
              <<R"(","extras":{"slot":)"<<n.slot;
+            if(n.identity)j<<R"(,"identity":)"<<n.identity;
             if(n.model!=none)j<<R"(,"model":)"<<n.model;
             j<<'}';
         }
@@ -56,7 +57,7 @@ inline bool writeGlb(const Scene& s,const std::filesystem::path& file){
     j<<R"(],"meshes":[)";
     for(Id i=0;i<s.meshes.size();++i){
         if(i)j<<',';
-        j<<R"({"extras":{"stripKey":)"<<s.meshes[i].source<<R"(},"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1,"COLOR_0":2},"indices":)"
+        j<<R"({"extras":{"stripKey":)"<<s.meshes[i].source<<R"(,"placement":)"<<s.meshes[i].instance<<R"(,"equipment":)"<<s.meshes[i].equipment<<R"(},"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1,"COLOR_0":2},"indices":)"
          <<3+i<<R"(,"material":)"<<s.meshes[i].material<<"}]}";
     }
     Bounds bounds;

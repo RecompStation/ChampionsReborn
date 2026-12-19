@@ -4,17 +4,32 @@ check_tools() {
     for tool in ar ranlib python3 clang++ cmake ninja curl unzip pkg-config git; do
         command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; return 1; }
     done
+    printf '#include <stdint.h>\nint main(void){return 0;}\n' |
+        "$CC" -std=c11 -x c - -o "$1/probe-c" && "$1/probe-c" || return 1
     python3 -c 'import tkinter, ssl, sys; assert sys.version_info >= (3,10)' || return 1
     pkg-config --exists sdl2 || return 1
     printf '#include <format>\nint main(){return std::format("{}",1)!="1";}\n' |
         "$CXX" -std=c++20 -x c++ - -o "$1/probe" && "$1/probe"
 }
 
+install_c_driver() (
+    set -eu
+    local stage
+    stage=$(mktemp "$CC.XXXXXX")
+    cat > "$stage" <<'EOF'
+#!/usr/bin/env bash
+exec "$(dirname "$0")/champions-cxx" --driver-mode=gcc "$@"
+EOF
+    chmod 700 "$stage"
+    mv -f "$stage" "$CC"
+)
+
 prepare_tools() {
     local base="${XDG_DATA_HOME:-$HOME/.local/share}/ChampionsReborn/Tools"
     local hash=9496f94a8b78c536573c93d946ec9bba74bd9ff79ee55aaa4b546e30db8f511b
     local manager="$base/micromamba-2.3.3" key prefix
     if [[ ${RTA_SYSTEM_TOOLS:-0} == 1 ]]; then
+        export CC="${CC:-clang}"
         export CXX="${CXX:-clang++}"
         return
     fi
@@ -23,7 +38,13 @@ prepare_tools() {
     export MAMBA_ROOT_PREFIX="$base/cache"
     mkdir -p "$base"
     export PATH="$prefix/bin:$PATH" CMAKE_PREFIX_PATH="$prefix" PKG_CONFIG_PATH="$prefix/lib/pkgconfig"
+    # Use the same pinned compiler, linker and sysroot for the movie decoder.
+    # Older ready caches have only the C++ wrapper.
+    export CC="$prefix/bin/champions-cc"
     export CXX="$prefix/bin/champions-cxx"
+    if [[ -f "$prefix/.ready" && -x "$CXX" && ! -x "$CC" ]]; then
+        install_c_driver
+    fi
     if [[ -f "$prefix/.ready" && -x "$CXX" && -x "$prefix/bin/python3" ]]; then return; fi
     (
         set -eu
@@ -55,6 +76,7 @@ exec "$root/bin/clang++" --gcc-toolchain="$root" --sysroot="$root/x86_64-conda-l
 EOF
         chmod 700 "$prefix/bin/champions-cxx"
         export CXX="$prefix/bin/champions-cxx"
+        install_c_driver
         check_tools "$prefix"
         touch "$prefix/.ready"
     ) 9>"$base/install.lock"

@@ -1,8 +1,11 @@
 #include "ps2/rta_aspect.hpp"
 #include "gpu.hpp"
+#include "ps2/rta_ui.hpp"
+#include "ps2/rta_scene.hpp"
 #include "hwdraw.hpp"
 #include "ps2/rta_mesh.hpp"
 #include "ps2/rta_bridge.hpp"
+#include "ps2/rta_terrain.hpp"
 #include "ps2/rta_world.hpp"
 #include "overlay.hpp"
 #include "setup.hpp"
@@ -49,6 +52,7 @@
 extern const char kGsShader[];
 extern const char kBlitShader[];
 
+#include "champions/motion.hpp"
 namespace ps2::gs {
 void swizzle_tables(std::vector<std::uint32_t> &out);
 }
@@ -72,6 +76,9 @@ static_assert(kKindMask == tiles::kKindMask, "the tile lists (tiles.cpp) read th
 constexpr std::uint32_t kSetupWords = 40;  // 25 fields, then the texture, frame and depth formats as the shader needs them (fmt_words)
 constexpr std::uint32_t kMipWords = 8;     // the mipmap words of a setup, in a table beside the setups (Batch::mips, make_mip)
 std::uint64_t depthOffset=0;
+constexpr unsigned worldCapacity=6u<<20;
+unsigned worldBase=0,worldUsed=0,worldBinding=~0u;
+std::unordered_map<unsigned,unsigned> worldOffsets;
 constexpr std::uint32_t kDecodedWords = 4u << 20;
 constexpr std::uint32_t kDecodedOverrideWords = 28u << 20;  // allocated in g_decoded only when PS2_TEX_OVERRIDES is enabled
 constexpr std::uint32_t kDecodePrims = 64;
@@ -506,6 +513,7 @@ bool enabled() { return mode() != 0; }
 }  // namespace post
 
 struct Batch {
+    std::vector<unsigned> terrainIds;
     Shapes &prims = g_shapes;
     std::vector<std::uint32_t> setups;
     std::vector<std::uint32_t> mips;  // kMipWords per setup, the same index as `setups` (make_mip)
@@ -2724,6 +2732,34 @@ std::uint32_t resolve_tex_override(const std::uint32_t *w, std::uint32_t base_w,
     return e.cached_dec;
 }
 
+// Reserve the tail of the existing scratch arena only while ISO images
+// are bound. Never recycle an offset still used by an unsubmitted batch.
+struct TerrainCache {
+    unsigned used=0;
+    std::uint64_t serial=0;
+    bool full=false;
+    std::unordered_map<unsigned,unsigned> offsets;
+    static constexpr unsigned capacity=kDecodedWords/2;
+    unsigned available()const{return used?kDecodedWords-capacity:kDecodedWords;}
+    void begin(){
+        if(full && serial!=g_serial)*this={};
+    }
+    unsigned bind(unsigned id,champions::render::Image image){
+        serial=g_serial;
+        if(auto it=offsets.find(id);it!=offsets.end())return it->second;
+        unsigned n=unsigned(image.rgba.size());
+        if(!n || n>=capacity || g_decoded_used>kDecodedWords-capacity)return ~0u;
+        if(n+1>capacity-used){full=true;return ~0u;}
+        unsigned offset=kCachedWords+kDecodedWords-capacity+used;
+        unsigned size=image.w|(image.h<<16);
+        static_assert(sizeof(champions::render::Pixel)==4);
+        wgpuQueueWriteBuffer(g_queue,g_decoded,std::uint64_t(offset)*4,&size,4);
+        wgpuQueueWriteBuffer(g_queue,g_decoded,std::uint64_t(offset+1)*4,image.rgba.data(),std::uint64_t(n)*4);
+        used+=n+1;
+        return offsets[id]=offset|0x80000000u;
+    }
+} terrainCache;
+
 struct Decode {
     // offset is the destination start in g_decoded for row v0; raster indexes with w[24] = offset - (v0 << tw).
     std::uint32_t setup, offset, words, v0, v1;
@@ -2810,7 +2846,7 @@ void plan_decodes(std::uint32_t prims) {
     if (g_tex_dump_enabled || g_tex_overrides_enabled) {
         for (std::uint32_t i = 0; i < setups; ++i) {
             std::uint32_t *w = b.setups.data() + i * kSetupWords;
-            if (!(w[0] & 2u)) continue;
+            if (!(w[0] & 2u) || w[24]!=~0u) continue;
             const std::uint32_t tw = w[15] & 0xFFu, th = w[15] >> 8;
             const std::uint32_t bw = 1u << tw, bh = 1u << th;
             // Large dynamic text/glyph pages (such as Silent Hill 2's 512x512 message pages) are drawn with only a few pixels per setup:
@@ -2828,6 +2864,34 @@ void plan_decodes(std::uint32_t prims) {
                     if (ov != 0xFFFFFFFFu) w[24] = ov;
                 }
             }
+        }
+    }
+    // Bind each unambiguous terrain placement to its own ISO image. Keep
+    // HD overrides first and share the lifetime of this submit's decode arena.
+    static const bool useIso=os::env("RTA_ISO_TEXTURES")!="0";
+    if(useIso && !g_live && !live::terrain.images.empty() && b.terrainIds.size()==setups){
+        static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
+        static unsigned bound=0;
+        terrainCache.begin();
+        for(unsigned i=0;i<setups;++i){
+            auto id=b.terrainIds[i];
+            if(!id)continue;
+            auto w=b.setups.data()+i*kSetupWords;
+            if(w[24]!=0xffffffffu || w[14]!=0x13 || !(w[0]&2))continue;
+            bool worn=id&0x80000000u;
+            auto image=worn?live::terrain.equipmentImage(id&0x7fffffffu):live::terrain.image(id);
+            if(!image.w)continue;
+            w[24]=terrainCache.bind(id,image);
+            if(w[24]==0xffffffffu)continue;
+            if(stats && worn){
+                static unsigned gearCount=0;
+                ++gearCount;
+                if((gearCount&(gearCount-1))==0)
+                    std::fprintf(stderr,"[equipment] ISO texture setups=%u\n",gearCount);
+            }
+            if(stats)++bound;
+            if(stats && (bound&(bound-1))==0)
+                std::fprintf(stderr,"[terrain] ISO texture setups=%u\n",bound);
         }
     }
     if (!g_decode) return;
@@ -2954,7 +3018,7 @@ void plan_decodes(std::uint32_t prims) {
             ++g_dec_count.in_place;
             continue;
         }
-        if (g_decoded_used + pic_words > kDecodedWords) continue;
+        if (g_decoded_used + pic_words > terrainCache.available()) continue;
         if (g_scale > 1 && rendered(pages(w[12], w[13], w[14], 0, 0, (1 << tw) - 1, (1 << th) - 1))) continue;
         ++g_dec_count.pictures;
         g_dec_count.picture_words += pic_words;
@@ -3159,6 +3223,7 @@ void reset_batch() {
     exact_reset();
     b.prims.clear();
     b.setups.clear();
+    b.terrainIds.clear();
     b.mips.clear();
     b.any_mip = false;
     b.setup_serial = 0;
@@ -5315,15 +5380,21 @@ bool init(Mode m) {
     g_tables = make_buffer(tables.size() * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
     wgpuQueueWriteBuffer(g_queue, g_tables, 0, tables.data(), tables.size() * 4);
     g_clut = make_buffer(static_cast<std::uint64_t>(kClutSlots) * kClutEntries * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
-    g_scratch = make_buffer((static_cast<std::uint64_t>(g_copy_words) + 2ull * g_field_words) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
+    g_scratch = make_buffer((static_cast<std::uint64_t>(g_copy_words) + 2ull * g_field_words) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
     g_cache = make_buffer(static_cast<std::uint64_t>(kCacheWords) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
     init_tex_overrides();
     rta_only = rta_text && g_tex_index.empty() && !g_tex_dump_enabled;
     const std::uint64_t decoded_words = world::depth.values.size() + (2u<<20) + static_cast<std::uint64_t>(kCachedWords) + kDecodedWords + (g_tex_overrides_enabled && !rta_only ? kDecodedOverrideWords : 0) + (rta_text?2*1024*1024:0);
     const WGPUBufferUsage decoded_usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst;
-    depthOffset=decoded_words*4-sizeof(world::depth.values);
+    // The shader addresses the two depth buffers relative to the end of
+    // the binding. Insert the optional terrain arena *before* both buffers.
+    const auto totalWords=decoded_words+(mesh::worldPass && !mesh::nativeFrame?worldCapacity:0);
+    depthOffset=totalWords*4-sizeof(world::depth.values);
+    worldBase=unsigned(decoded_words-world::depth.values.size()-(2u<<20));
+    worldOffsets.clear();worldUsed=0;
     world::depth.ready=false;
-    g_decoded = make_buffer(decoded_words * 4, decoded_usage);  // the kept textures, then this submit's pictures (plus override space only when PS2_TEX_OVERRIDES is on)
+    terrainCache={};
+    g_decoded = make_buffer(totalWords * 4, decoded_usage);  // the kept textures, then this submit's pictures (plus override space only when PS2_TEX_OVERRIDES is on)
     if (const char *decode = std::getenv("PS2_DECODE")) g_decode = std::atoi(decode) != 0;
     if (const char *cache = std::getenv("PS2_DECODE_CACHE")) g_dec_on = std::atoi(cache) != 0, g_dec_small = std::atoi(cache) != 2;  // 0 off, 2 not for small batches
     g_dec_stat = !os::env("PS2_DECODE_CACHE_STAT").empty();
@@ -5368,6 +5439,7 @@ bool init(Mode m) {
     }
     g_mode = m;
     g_current_mode = m;
+    scene::directDevice.store(m==Mode::primary && !g_live,std::memory_order_relaxed);
     return true;
 }
 
@@ -5520,7 +5592,405 @@ static bool compile_pipelines() {
     return true;
 }
 
+static void drawPrimitive(const State &st, const Vertex *v, int count);
+
+// Remember only the shared framebuffer, viewport and depth attachment.
+// The sky disables depth writes. Restoring them starts the native pass.
+#include "native_frame.hpp"
+// Own scanout even before the first published scene. Startup and empty
+// fields must never expose stale GS pixels, including through field blending.
+// The scripted IPU movie writes the original display surface directly.
+// An empty native list alone is never a reason to display old VRAM.
+static bool scriptedVideo=false;
+static bool directPicture(){
+    return !scriptedVideo && mesh::terrainPass=="native-only" && scene::directDevice.load(std::memory_order_relaxed)
+        && bridge::enabled() && (visual::flags()&visual::renderer);
+}
+void drawInterface(const ui::List& list,unsigned w,unsigned h){
+    if(g_live || !w || !h)return;
+    auto& f=native_frame::building;
+    f.w=w;f.h=h;
+    if(scriptedVideo!=list.scriptedVideo){
+        scriptedVideo=list.scriptedVideo;
+        if(os::env("RTA_ENGINE_STATS")=="1")
+            std::fprintf(stderr,"[scripted-video] original=%u serial=%llu\n",
+                unsigned(scriptedVideo),static_cast<unsigned long long>(list.serial));
+    }
+    f.direct=directPicture();
+    if(scriptedVideo){f.clear();return;}
+    static bool reported=os::env("RTA_ENGINE_STATS")!="1";
+    if(!reported){
+        std::fprintf(stderr,"[presentation] pass=%s device=%u flags=%u initial=%u bridge=%u\n",
+            mesh::terrainPass.c_str(),unsigned(scene::directDevice.load()),visual::flags(),visual::initial(),unsigned(bridge::enabled()));
+        reported=true;
+    }
+    if(f.direct && !list.serial)f.failed=true;
+    f.detached=list.detached;
+    f.dropped=list.dropped;
+    f.outputHeight=list.outputHeight;
+    f.appendInterface(list);
+    static const int scale=std::atoi(os::env("RTA_HUD_PERCENT").c_str());
+    static const bool contrast=os::env("RTA_TEXT_CONTRAST")=="1";
+    f.layoutInterface(scale>0?scale:100,contrast);
+}
+bool nativeOutput(DisplaySource& src){
+    auto& frame=native_frame::completed;
+    if(!frame.direct || g_live || !frame.w || !frame.h || frame.w>2048 || frame.h>1024 || frame.outputHeight>frame.h*2)return false;
+    // Native projection uses a half-height logical viewport. Submit a
+    // progressive surface even when the emulated video circuit is blank.
+    src={0,(frame.w+63)/64,0,0,0,frame.w,frame.outputHeight?frame.outputHeight:frame.h*2,false,{}};
+    return true;
+}
+bool renderBetweenTicks(){
+    if(!native_frame::refresh() || !native_frame::history.due)return false;
+    DisplaySource src{};
+    if(!nativeOutput(src) || !native_frame::history.advance(native_frame::now()))return false;
+    return present(src);
+}
+bool ownsPicture(){
+    const auto& f=native_frame::building;
+    return f.direct || directPicture();
+}
+bool beginModels(unsigned w,unsigned h){
+    if(g_live || !w || !h)return false;
+    auto& f=native_frame::building;
+    f.w=w;f.h=h;
+    return true;
+}
+void sealNativeFrame(){
+    auto& f=native_frame::building;
+    static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
+    if(f.direct && stats){
+        static unsigned frames=0,empty=0,incomplete=0;
+        ++frames;
+        if(!f.detached && f.vertices.empty())++empty;
+        if(f.failed || f.dropped || (f.detached && f.vertices.empty()))++incomplete;
+        if(frames%100==0)
+            std::fprintf(stderr,"[native-coverage] frames=%u idle=%u incomplete=%u intermediate=%u host_vertices=%zu host_texels=%zu\n",frames,empty,incomplete,native_frame::history.rendered,f.vertices.capacity()*sizeof(champions::display::Vtx),f.texels.capacity()*sizeof(unsigned));
+    }
+    native_frame::history.prepare(native_frame::completed,f,native_frame::now(),native_frame::refresh(),g_options.pal);
+    std::swap(native_frame::building,native_frame::completed);
+    native_frame::building.clear();
+}
+static Context clearTarget{};
+static unsigned bindWorldImage(unsigned id,champions::render::Image im){
+    auto [it,fresh]=worldOffsets.emplace(id,worldBase+worldUsed);
+    if(fresh){
+        unsigned size=im.w|(im.h<<16);
+        wgpuQueueWriteBuffer(g_queue,g_decoded,std::uint64_t(it->second)*4,&size,4);
+        wgpuQueueWriteBuffer(g_queue,g_decoded,std::uint64_t(it->second+1)*4,im.rgba.data(),im.rgba.size_bytes());
+        worldUsed+=1+unsigned(im.rgba.size());
+    }
+    return 0x80000000u|it->second;
+}
+
+// Use the same native depth attachment as terrain, with an explicit
+// opaque material. No texture, blend, colour or topology from the GS.
+bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champions::display::Instance* instance){
+    auto& t=live::terrain;
+    if(!(mesh::nativeFrame?native_frame::building.w!=0:(actor.sky?t.cleared:t.drawn)) || g_live || (!mesh::nativeFrame && !g_decoded) || actor.count<3 || actor.count>83 ||
+       actor.material>=t.files.gear.size())return false;
+    if(mesh::nativeFrame && !actor.visible(float(native_frame::building.w),float(native_frame::building.h)))return true;
+    unsigned id=0x40000000u|actor.material;
+    // Prefer a resolved worn variant over a shared cache model.
+    auto owner=actor.kind==2 && mesh::terrainPass!="native-only"?t.owner(actor.key):0;
+    auto surface=owner?champions::display::Surface{t.equipmentImage(owner),false}:t.surface(actor.material);
+    auto im=surface.image;
+    if(owner)id=0x80000000u|(owner>>2);
+    if(!im.w || !im.h || im.w>1024 || im.h>1024)return false;
+    unsigned w=mesh::nativeFrame?native_frame::building.w:((clearTarget.frame>>16)&63)*32;
+    unsigned h=mesh::nativeFrame?native_frame::building.h:((clearTarget.scissor>>48)+1)/2;
+    if(mesh::terrainPass!="native-only" || ps2::scene::target)scene.appendActor(actor,w,h,id,im.w,im.h);
+    if(mesh::terrainPass=="actors-omit")return true;
+    auto flags=visual::flags();
+    auto& frame=native_frame::building;
+    unsigned material=mesh::nativeFrame?frame.bind(id,im):0;
+    if(frame.gpuLight && !actor.sky)material|=actor.stride==4?0x18000000u:0x10000000u;
+    if(mesh::terrainPass=="native-only" && !actor.sky && !actor.opaqueSkin && surface.masked)
+        material|=0x80000000u;
+    if(!mesh::nativeFrame && worldUsed+1+im.rgba.size()>worldCapacity && !worldOffsets.contains(id)){
+        emit_all();submit();worldOffsets.clear();worldUsed=0;
+    }
+    static State state{};
+    float x=32768.f-16*w,y=32768.f-16*h;
+    if(!mesh::nativeFrame){
+        state.prim=0x11b;state.prmodecont=1;state.colclamp=1;
+        auto& c=state.ctx[0];
+        c.frame=clearTarget.frame;c.zbuf=clearTarget.zbuf;
+        c.scissor=clearTarget.scissor;c.xyoffset=clearTarget.xyoffset;
+        c.test=0x50000;c.tex1=0x60;
+        // Dome vertices use their own projected depth range. Never let the
+        // background occlude gameplay geometry on the shared attachment.
+        if(actor.sky){c.zbuf|=1ull<<32;c.test=0x30000;}
+        c.tex0=(1ull<<14)|(10ull<<26)|(10ull<<30)|(1ull<<34);
+        c.clamp=10ull|(std::uint64_t(im.w-1)<<14)|(std::uint64_t(im.h-1)<<34);
+        worldBinding=bindWorldImage(id,im);
+        g_setup_cache.generation=~g_setup_generation;
+        bridge::submitted=true;bridge::viewport=0;bridge::drawKey=0;
+        bridge::triangle.material={id,im.w,im.h,false,0,false};
+        x=float(c.xyoffset&65535);y=float(c.xyoffset>>32&65535);
+    }
+    // The disc's ambient and directional records are in 0..255 units.
+    // Convert to the shader's neutral 128 multiplier after skinning.
+    auto& lighting=mesh::terrainPass=="native-only" && actor.kind==2 && t.actors.valid()?t.actors:t.sky;
+    bool lit=!actor.sky && lighting.valid() && (!mesh::nativeFrame || t.drawn);
+    auto sun=lighting.direction.unit();
+    std::array<std::uint8_t,4> colors[84];
+    for(unsigned i=0;i<actor.count;++i){
+        colors[i]={128,128,128,128};
+        if(!lit)continue;
+        auto n=actor.corners[i].normal;
+        auto normal=t.view.pose.rotate({float(n[0]),float(n[1]),float(n[2])});
+        auto col=lighting.ambient+lighting.direct*std::max(0.f,normal.dot(sun)/127.f);
+        auto byte=[](float value){return std::uint8_t(std::clamp(value*.5f,0.f,255.f));};
+        colors[i]={byte(col.x),byte(col.y),byte(col.z),128};
+    }
+    champions::render::Triangle nativeTriangle{};
+    auto& tri=mesh::nativeFrame?nativeTriangle:bridge::triangle;
+    const unsigned firstVertex=unsigned(frame.vertices.size());
+    for(unsigned i=2;i<actor.count;++i){
+        if(actor.corners[i].restart)continue;
+        unsigned slots[]={i-2+(i&1),i-1-(i&1),i};
+        for(unsigned k=0;k<3;k++){
+            auto& a=actor.corners[slots[k]];
+            tri.p[k]={{(a.x-x)/16,(a.y-y)/16,float(a.z)},
+                a.texU(im.w),a.texV(im.h),colors[slots[k]],255};
+        }
+        if(!frame.gpuLight && !actor.sky && (flags&visual::enhanced)){
+            champions::Vec positions[3];
+            bool direct=mesh::terrainPass=="native-only";
+            bool valid=true;
+            if(direct)for(unsigned k=0;k<3;k++)
+                valid&=scene.lightingFrame.fromClip(actor.corners[slots[k]].clip,float(w),float(h),positions[k]);
+            if(valid)scene.lightingFrame.shade(tri,float(w),float(h),actor.stride==4,
+                flags&visual::dynamic,flags&visual::castShadows,flags&visual::reflections,flags&visual::mist,
+                direct?positions:nullptr);
+        }
+        if(mesh::nativeFrame)frame.actorTriangle(tri,material,actor,slots);
+        else drawPrimitive(state,state.queue,3);
+    }
+    if(mesh::nativeFrame){
+        if(actor.owner && native_frame::refresh()){
+            auto key=(actor.owner*0x9e3779b97f4a7c15ull)^actor.geometry;
+            frame.track(key|(1ull<<63),firstVertex);
+        }
+        if(instance)frame.queue.submit(*instance,firstVertex,unsigned(frame.vertices.size()));
+        ++(actor.sky?frame.sky:frame.actors);return true;
+    }
+    worldBinding=~0u;bridge::submitted=false;
+    g_setup_cache.generation=~g_setup_generation;
+    return true;
+}
+
+static void worldDraw(const Context& target){
+    auto& t=live::terrain;
+    if(t.words>worldCapacity || t.triangles.empty() || (!mesh::nativeFrame && !g_decoded))return;
+    if(mesh::terrainPass=="world-omit"){t.drawn=true;return;}
+    if(mesh::nativeFrame){
+        auto& frame=native_frame::building;
+        for(auto& g:t.groups){
+            if(!g.count)continue;
+            unsigned image=frame.bind(t.sources[g.material],t.images[g.material]);
+            if(frame.gpuLight)image|=0x10000000u;
+            for(unsigned i=g.first;i<g.first+g.count;i++){
+                auto first=unsigned(frame.vertices.size());
+                frame.triangle(t.triangles[i],image);
+                if(native_frame::refresh() && i<t.triangleIds.size())frame.track(t.triangleIds[i],first);
+                ++t.issued;
+            }
+        }
+        frame.zone=t.level;
+        frame.world=t.issued;
+        t.drawn=true;
+        return;
+    }
+    unsigned need=0;
+    for(auto& g:t.groups)if(!worldOffsets.contains(t.sources[g.material]))
+        need+=1+unsigned(t.images[g.material].rgba.size());
+    if(worldUsed+need>worldCapacity){
+        // Submit all pending readers before recycling the native texture arena.
+        emit_all();submit();worldOffsets.clear();worldUsed=0;
+    }
+    State state{};
+    state.prim=0x11b;state.prmodecont=1;state.colclamp=1;
+    auto& c=state.ctx[0];
+    c.frame=target.frame;c.zbuf=target.zbuf;c.scissor=target.scissor;c.xyoffset=target.xyoffset;
+    c.test=0x50000; // opaque, reverse depth greater or equal
+    c.tex1=0x60;
+    bridge::submitted=true;bridge::viewport=0;bridge::drawKey=0;
+    for(auto& g:t.groups){
+        if(!g.count)continue;
+        auto im=t.images[g.material];
+        worldBinding=bindWorldImage(t.sources[g.material],im);
+        // Atlas-free UVs. Region clamp keeps all four filtered taps in the
+        // bound ISO image, including the non-power-of-two right/bottom edges.
+        c.tex0=(1ull<<14)|(10ull<<26)|(10ull<<30);
+        c.clamp=10ull|(std::uint64_t(im.w-1)<<14)|(std::uint64_t(im.h-1)<<34);
+        g_setup_cache.generation=~g_setup_generation;
+        for(unsigned i=g.first;i<g.first+g.count;i++){
+            bridge::triangle=t.triangles[i];
+            drawPrimitive(state,state.queue,3);
+            ++t.issued;
+        }
+    }
+    worldBinding=~0u;bridge::submitted=false;
+    g_setup_cache.generation=~g_setup_generation;
+    t.drawn=true;
+}
+// Plan from the scene snapshot, even when the game submits no clear,
+// opaque pass, actor, or framebuffer resolve.
+void planNativeFrame(unsigned w,unsigned h,const champions::lighting::Frame& lighting,const bridge::PlayerStatus (&status)[4]){
+    if(g_live || w<240 || w>768 || h<100 || h>320)return;
+    auto& t=live::terrain;
+    t.view.fx=t.focalX/w;t.view.fy=t.focalY/h;
+    if(mesh::terrainPass!="native-only")t.prepare(t.view.pose.point({0,0,320}),&t.view,12);
+    t.plan(w,h);
+    if(t.triangles.empty() || t.words>worldCapacity)return;
+    auto& f=native_frame::building;
+    f.w=w;f.h=h;
+    f.scale=t.depthScale;f.bias=t.depthBias;
+    if(mesh::terrainPass=="native-only" && t.sky.valid()){
+        auto horizon=t.sky.ambient+t.sky.direct*.35f;
+        auto channel=[](float v){return unsigned(std::clamp(v,0.f,255.f));};
+        f.hazeTint=channel(horizon.x)|(channel(horizon.y)<<8)|(channel(horizon.z)<<16)|0xff000000u;
+    }
+    std::memcpy(f.status,status,sizeof f.status);
+    auto flags=visual::flags();
+    if(mesh::terrainPass=="native-only" && (flags&visual::enhanced))
+        f.packLighting(lighting,flags);
+    if(!f.gpuLight && lighting.ready && (flags&visual::enhanced))
+        for(auto& tri:t.triangles)
+            lighting.shade(tri,float(w),float(h),false,flags&visual::dynamic,flags&visual::castShadows,false,flags&visual::mist);
+    worldDraw({});
+}
+void beginOpaque(const State& state,const champions::lighting::Frame& lighting){
+    // Register writes alone are insufficient. The sky temporarily restores
+    // depth state several times between batches without drawing to it.
+    const auto attr=state.prmodecont&1?state.prim:state.prmode;
+    const auto& c=state.ctx[(attr>>9)&1];
+    // A composite sampling the world target must also see the terrain in
+    // scenes with no actors. TEX0 is in 256-byte units, FRAME in 8 KiB.
+    const bool readsWorld=(attr&16) && (c.tex0&0x3fff)==32*(clearTarget.frame&511)
+                          && (c.frame&511)!=(clearTarget.frame&511);
+    if(readsWorld || (c.frame==clearTarget.frame && c.zbuf==clearTarget.zbuf))
+        finishTerrain(lighting);
+}
+
+void finishTerrain(const champions::lighting::Frame& lighting){
+    auto& t=live::terrain;
+    if(t.cleared && !t.drawn){
+        t.cleared=false;
+        auto flags=visual::flags();
+        if(lighting.ready && (flags&visual::enhanced)){
+            auto w=float((clearTarget.frame>>16)&63)*32;
+            auto h=float((clearTarget.scissor>>48)+1)*.5f;
+            for(auto& tri:t.triangles)
+                lighting.shade(tri,w,h,false,flags&visual::dynamic,flags&visual::castShadows,false,flags&visual::mist);
+        }
+        worldDraw(clearTarget);
+    }
+}
+
+// A reflective skinned strip has two sets of UVs. Join its colour
+// pass to the pose pass by ordered XYZ, then fetch the seam from the ISO.
+// Keep the reflection pass and blended character lighting intact.
+static bool wornDraw(const State& st,const Vertex* v){
+    auto& t=live::terrain;
+    static const bool enabled=os::env("RTA_ISO_EQUIPMENT")!="0" && os::env("RTA_ISO_TEXTURES")!="0";
+    if(!enabled)return false;
+    auto ref=t.owner(bridge::drawKey);
+    auto uv=t.wornUV(ref,bridge::drawKey,bridge::drawSlot);
+    if(!uv)return false;
+    auto im=t.equipmentImage(ref);
+    if(!im.w || !im.h || im.w>1024 || im.h>1024)return false;
+    const auto attr=st.prmodecont&1?st.prim:(st.prim&7)|(st.prmode&~7ull);
+    auto& original=st.ctx[0];
+    if(attr!=0x15c || original.test!=0x507f5 || original.alpha!=9 ||
+       (original.tex0>>34&7)!=7 || (original.tex0>>20&63)!=0x13)return false;
+    for(unsigned k=0;k<3;++k)
+        if((uv[k][0]&16383)!=v[k].u || (uv[k][1]&16383)!=v[k].v)return false;
+    auto id=0x80000000u|(ref>>2);
+    if(worldUsed+1+im.rgba.size()>worldCapacity && !worldOffsets.contains(id))return false;
+    static State state{};
+    state.prim=0x15c;state.prmodecont=1;state.colclamp=1;state.fogcol=st.fogcol;
+    auto& c=state.ctx[0];
+    c.frame=original.frame;c.zbuf=original.zbuf;c.scissor=original.scissor;c.xyoffset=original.xyoffset;
+    c.test=0x507f5;c.alpha=9;c.tex1=0x60;
+    c.tex0=(1ull<<14)|(10ull<<26)|(10ull<<30)|(7ull<<34);
+    c.clamp=10ull|(std::uint64_t(im.w-1)<<14)|(std::uint64_t(im.h-1)<<34);
+    bridge::triangle.material={id,im.w,im.h,true,3,true};
+    for(unsigned k=0;k<3;++k){
+        auto& p=bridge::triangle.p[k];
+        p.u=(uv[k][0]&16383)/(16.f*im.w);
+        p.v=(uv[k][1]&16383)/(16.f*im.h);
+    }
+    worldBinding=bindWorldImage(id,im);
+    g_setup_cache.generation=~g_setup_generation;
+    drawPrimitive(state,v,3);
+    worldBinding=~0u;g_setup_cache.generation=~g_setup_generation;
+    static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
+    static unsigned replaced=0;
+    ++replaced;
+    if(stats && (replaced&(replaced-1))==0)std::fprintf(stderr,"[world-pass] equipment triangles=%u\n",replaced);
+    return true;
+}
+
 void draw(const State &st, const Vertex *v, int count) {
+    if(mesh::worldPass && !mesh::nativeFrame && !g_live && count==3 && bridge::submitted && bridge::drawKey &&
+       live::terrain.drawn && live::enabledLive() && wornDraw(st,v))return;
+    if(mesh::worldPass && !mesh::nativeFrame && !g_live && count==2 && (st.prim&7)==6 && (visual::flags()&visual::renderer)){
+        auto& t=live::terrain;
+        auto attr=st.prmodecont&1?st.prim:(st.prim&7)|(st.prmode&~7ull);
+        auto& c=st.ctx[(attr>>9)&1];
+        unsigned w=((c.frame>>16)&63)*32,h=((c.scissor>>48)+1)/2;
+        if(!t.drawn && t.depthScale && attr==6 && !v[0].z && !v[1].z && (c.test&0x70000)==0x30000 &&
+           (c.frame>>24)==2 && !(c.zbuf>>32) && w>=240 && w<=768 && h>=100 && h<=320 &&
+           v[1].x==32768+16*w && v[1].y>=32768+16*h){
+            drawPrimitive(st,v,count);
+            clearTarget={};
+            clearTarget.frame=c.frame;clearTarget.zbuf=c.zbuf;
+            clearTarget.scissor=c.scissor;clearTarget.xyoffset=c.xyoffset;
+            t.view.fx=t.focalX/w;t.view.fy=t.focalY/h;
+            t.prepare(t.view.pose.point({0,0,320}),&t.view,12);
+            t.plan(w,h);
+            // Claim the static layer before any world packets are read.
+            // Only a non-terrain pass can start composition after the sky.
+            t.cleared=!t.triangles.empty() && t.words<=worldCapacity && g_decoded;
+            return;
+        }
+    }
+    // Take one decision per GIF tag. The source pass selects the placement
+    // and state, but contributes no triangle coordinates, UVs or topology.
+    if(mesh::replaceTerrain && mesh::terrainStrip && count==3){
+        auto& t=live::terrain;
+        if(mesh::terrainTaken){
+            ++t.suppressed;
+            return;
+        }
+        auto key=mesh::terrainStrip;
+        auto attr=st.prmodecont&1?st.prim:(st.prim&7)|(st.prmode&~7ull);
+        const auto& ctx=st.ctx[(attr>>9)&1];
+        float cx=(32768.f-float(ctx.xyoffset&65535))/16;
+        float cy=(32768.f-float((ctx.xyoffset>>32)&65535))/16;
+        if(!g_live && bridge::submitted && (visual::flags()&visual::renderer) &&
+           t.projectStrip(key,t.view,t.depthScale,t.depthBias,cx,cy,bridge::triangle.material)){
+            mesh::terrainTaken=true;
+            ++t.taken;
+            ++t.suppressed;
+            bridge::viewport=0;
+            if(mesh::terrainPass!="omit")for(const auto& tri:t.staged){
+                bridge::triangle=tri;
+                drawPrimitive(st,v,count);
+                ++t.issued;
+            }
+            return;
+        }
+        mesh::terrainStrip=0; // retain the entire original strip on any miss
+    }
+    drawPrimitive(st,v,count);
+}
+
+static void drawPrimitive(const State &st, const Vertex *v, int count) {
     if (g_image.active && !g_image.pending.empty()) flush_image();
     std::uint64_t attr = st.prim;
     if (!(st.prmodecont & 1u)) attr = (st.prim & 7u) | (st.prmode & ~7ull);
@@ -5536,6 +6006,7 @@ void draw(const State &st, const Vertex *v, int count) {
         cache.serial = ++g_setup_serials;
         const std::uint32_t *w = cache.setup;
         cache.flags = make_setup(st, attr, cache.setup);
+        if(worldBinding!=~0u)cache.setup[24]=worldBinding;
         cache.font_rows = rta_text && prim==6 && (cache.flags&18u)==18u ? rta_font(cache.setup) : 0;
         cache.route = g_live ? hw::live_route(cache.setup) : 0;
         cache.look = g_live ? hw::live_look() : -1;
@@ -5575,6 +6046,20 @@ void draw(const State &st, const Vertex *v, int count) {
         if(bridge::submitted && !g_live && fst && iip){
             if(!bridge::triangle.encode(rec,box,samples,setup[10],setup[11]))return;
             static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
+            if(bridge::viewport){
+                for(unsigned i=0;i<3;++i){
+                    auto p=bridge::clipPoints[i];
+                    rec[4+2*i]=f2u(p.x);
+                    rec[5+2*i]=f2u(p.y);
+                    rec[17+3*i]=f2u(p.z);
+                }
+                rec[27]|=bridge::viewport;
+                if(stats){
+                    static unsigned projected=0;
+                    ++projected;
+                    if((projected&(projected-1))==0)std::fprintf(stderr,"[native] GPU projections=%u\n",projected);
+                }
+            }
             if(stats){
                 static unsigned draws=0;
                 ++draws;
@@ -5583,7 +6068,7 @@ void draw(const State &st, const Vertex *v, int count) {
         }else if (!prim_setup::triangle(rec, box, v, ofx, ofy, samples, setup[10], setup[11], fst, iip)) return;
         const unsigned visualBits=visual::flags();
         if(mesh::drawing && (visualBits&visual::meshes))rec[1]|=0x200u;
-        else rec[1]|=world::material(c,static_cast<unsigned>(attr),v,visualBits,mesh::vertexLight);
+        else if(worldBinding==~0u)rec[1]|=world::material(c,static_cast<unsigned>(attr),v,visualBits,mesh::vertexLight);
         minx = box[0];
         miny = box[1];
         maxx = box[2];
@@ -5701,7 +6186,7 @@ void draw(const State &st, const Vertex *v, int count) {
         }
     }
     const Range &tex = cache.tex;
-    if (flags & 2u) {
+    if ((flags & 2u) && worldBinding==~0u) {
         if (!b.prims.empty()) {
             batch_ranges();
             // A texture made of the upper byte of 32-bit words (PSMT8H, PSMT4HL, PSMT4HH) is not changed by a 24-bit depth buffer: the drawing
@@ -5814,8 +6299,15 @@ void draw(const State &st, const Vertex *v, int count) {
         }
         b.setup_serial = cache.serial;
     }
+    unsigned placement=bridge::submitted && !cache.mip_top ? mesh::placement&0xfffffu : 0;
+    if(bridge::submitted && !cache.mip_top && bridge::drawKey && !placement && live::enabledLive()){
+        static const bool enabled=os::env("RTA_ISO_EQUIPMENT")!="0";
+        if(enabled)if(auto ref=live::terrain.owner(bridge::drawKey))placement=0x80000000u|ref;
+    }
+    if(new_setup)b.terrainIds.push_back(placement);
+    else if(setup_index<b.terrainIds.size() && b.terrainIds[setup_index]!=placement)b.terrainIds[setup_index]=0;
     if (cache.mip[0]) ++(cache.mip_top ? g_mip_shapes : g_filter_shapes);
-    if (new_setup && (flags & 2u)) {
+    if (new_setup && (flags & 2u) && worldBinding==~0u) {
         for (std::uint32_t n = 0; n <= cache.mip_top; ++n) {
             const Range &lvl = cache.mip_levels[n];
             if (g_batch_reads.empty() || g_batch_reads.back().lo != lvl.lo || g_batch_reads.back().hi != lvl.hi) {
@@ -6637,7 +7129,36 @@ void push_display(const DisplaySource &src, std::uint32_t scratch_at, std::uint3
             hw::live_reader(q.lo, q.hi);
         }
     }
-    g_commands.push_back({kDisplay, (src.width * g_scale + 7) / 8, (src.height * g_scale + 7) / 8, param});
+    auto& f=native_frame::completed;
+    // The game can change display rectangles while loading. Direct frames
+    // are already in normalized device coordinates, independent of the crop.
+    bool native=mesh::nativeFrame && (f.direct || (src.width==f.w && src.height/2<=f.h && src.height/2+2>=f.h))
+                && !f.failed && !f.vertices.empty();
+    if((f.direct || directPicture()) && !native){
+        // No scene to present (e.g. a blank field between levels). An
+        // exhausted arena must be reported and never sample stale VRAM.
+        if(f.failed || f.detached)std::fprintf(stderr,"[native-incomplete] detached=%u failed=%u\n",f.detached,unsigned(f.failed));
+        submit();post::drain();
+        auto encoder=wgpuDeviceCreateCommandEncoder(g_device,nullptr);
+        wgpuCommandEncoderClearBuffer(encoder,g_scratch,4ull*scratch_at,4ull*src.width*src.height*g_scale*g_scale);
+        auto clear=wgpuCommandEncoderFinish(encoder,nullptr);
+        wgpuQueueSubmit(g_queue,1,&clear);
+        wgpuCommandBufferRelease(clear);wgpuCommandEncoderRelease(encoder);
+        return;
+    }
+    bool overlay=mesh::terrainPass=="native";
+    if(!native && mesh::terrainPass=="native-only" && os::env("RTA_ENGINE_STATS")=="1")
+        std::fprintf(stderr,"[native-fallback] source=%ux%u target=%ux%u failed=%u vertices=%zu\n",
+            src.width,src.height,f.w,f.h,unsigned(f.failed),f.vertices.size());
+    if(!native || overlay)
+        g_commands.push_back({kDisplay, (src.width * g_scale + 7) / 8, (src.height * g_scale + 7) / 8, param});
+    if(native){
+        submit();post::drain();
+        native_frame::device.draw(f,src.width*g_scale,src.height*g_scale,scratch_at,overlay);
+        static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
+        if(stats)std::fprintf(stderr,"[native-frame] display=%u terrain=%u actors=%u sky=%u vertices=%zu sprites=%u overlay=%u edges=%zu\n",
+            src.fbp,f.world,f.actors,f.sky,f.vertices.size(),f.sprites,unsigned(overlay),f.edges.size());
+    }
 }
 
 std::uint32_t display_params(const DisplaySource &src, std::uint32_t scratch_at) {
@@ -6680,7 +7201,7 @@ void set_scale(std::uint32_t new_scale) {
     if (g_scratch) wgpuBufferRelease(g_scratch);
     if (g_readback) wgpuBufferRelease(g_readback);
     g_vram = make_buffer(static_cast<std::uint64_t>(kMemorySize) * g_scale * g_scale, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
-    g_scratch = make_buffer((static_cast<std::uint64_t>(g_copy_words) + 2ull * g_field_words) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
+    g_scratch = make_buffer((static_cast<std::uint64_t>(g_copy_words) + 2ull * g_field_words) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
     g_readback = make_buffer(static_cast<std::uint64_t>(g_copy_words) * 4, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
 
     rebuild_group();
@@ -6770,7 +7291,7 @@ bool present(const DisplaySource &src) {
     static const std::string skip_asked = os::env("PS2_PRESENT_SKIP");
     static const bool check_same = skip_asked == "check";  // PS2_PRESENT_SKIP=check: present every picture, but prove each "unchanged" call by reading the picture back
     static const bool skip_same = check_same || (skip_asked.empty() ? kSkipSamePictures : skip_asked != "0");
-    if (skip_same && !g_live) {
+    if (skip_same && !g_live && !native_frame::completed.direct) {
         std::uint32_t key[29];
         picture_key(src, key);
         const std::uint64_t work = picture_work();
@@ -6805,7 +7326,7 @@ bool present(const DisplaySource &src) {
     log.skipped(false);
     const std::uint32_t current = field_base(g_field), previous = field_base(g_field + 1);
     static const bool weave_off = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
-    const bool blend = src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !weave_off;
+    const bool blend = !(mesh::nativeFrame && (directPicture() || native_frame::completed.direct || native_frame::completed.world || native_frame::completed.actors || native_frame::completed.sky || native_frame::completed.sprites)) && src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !weave_off;
     const std::uint32_t param = display_params(src, current);
     push_display(src, current, param);
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);

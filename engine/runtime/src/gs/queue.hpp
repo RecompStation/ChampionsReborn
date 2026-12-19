@@ -5,9 +5,11 @@
 #include <cstdint>
 #include <memory>
 
+namespace ps2::live { struct ActorBatch; }
+namespace ps2::gs { void renderActor(const live::ActorBatch&); }
 namespace ps2::gs::queue {
 
-enum Type : std::uint32_t { kWrap, kGif, kGifReset, kReset, kSoftReset, kVblank, kPresent, kDownload, kVif1, kVif1Write, kVuReset, kState, kVuFence, kDownloadAsync, kPath3Idle, kDownloadTrip, kIdle };
+enum Type : std::uint32_t { kWrap, kGif, kGifReset, kReset, kSoftReset, kVblank, kPresent, kDownload, kVif1, kVif1Write, kVuReset, kState, kVuFence, kDownloadAsync, kPath3Idle, kDownloadTrip, kIdle, kActor, kScene };
 
 enum class Role { Emulation, Vu, Render };
 

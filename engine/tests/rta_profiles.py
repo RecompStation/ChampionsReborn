@@ -22,6 +22,10 @@ class Profiles(unittest.TestCase):
         (self.root/"visual.txt").write_text("4")
         self.assertEqual(launcher.visual_settings(self.root),4)
         (self.root/"visual.txt").write_text("65535")
+        self.assertEqual(launcher.visual_settings(self.root),65535)
+        (self.root/"visual.txt").write_text("65536")
+        self.assertEqual(launcher.visual_settings(self.root),65536)
+        (self.root/"visual.txt").write_text("131072")
         self.assertEqual(launcher.visual_settings(self.root),0)
 
     def test_button_icons(self):
@@ -91,7 +95,17 @@ class Profiles(unittest.TestCase):
             enemyTarget enemyDamage enemyCredit playerDamage playerHealth
             campaignPick campaignComplete lobbyPaint lobbyImport lobbyCreate lobbyCancel lobbyFinish
         """.split())
-        required = {"poseStart","poseDone","curveStep","curveCommit","sceneProjection","sceneView","sceneSubmit","sceneEquipmentEnd","sceneEnemy"}
+        required = set("""
+            poseStart poseDone curveStep curveCommit sceneProjection sceneView
+            sceneMap sceneIcon scenePanel sceneClip sceneQuad sceneIconEnd
+            scenePanelEnd sceneClipEnd sceneInk sceneScissor sceneGlyphA sceneGlyphB
+            sceneGlyphC sceneGlyphD sceneTextEnd
+            sceneSubmit sceneReturn sceneEquipmentEnd sceneEnemy sceneArrow
+            sceneMarker sceneTip sceneTint sceneTile sceneZero sceneRotate
+            sceneCorner sceneBackdrop sceneFill sceneGlow sceneBlend sceneFlare
+            sceneStrip sceneHalo sceneArrowEnd sceneTileEnd sceneBackdropEnd sceneFillEnd
+            sceneHaloEnd sceneWide sceneNarrow sceneWindowEnd
+        """.split())
         self.assertTrue(required <= us["hooks"].keys() & eu["hooks"].keys())
         self.assertEqual(us["hooks"].keys() - eu["hooks"].keys(), online)
         self.assertFalse(eu["hooks"].keys() - us["hooks"].keys())
@@ -123,7 +137,7 @@ class Profiles(unittest.TestCase):
             index.touch()
             for number,game in [(1,"rta"), (2,"rta-eu-101"), (3,"rta"), (1,"rta")]:
                 expected_icons="xbox" if number==1 and launch.called else "playstation"
-                launch.return_value.__enter__.return_value.stderr=["[rta-glyphs] xbox\n","[rta-visual] 2047\n","[rta-visual] 2048\n"]
+                launch.return_value.__enter__.return_value.stderr=["[rta-glyphs] xbox\n","[rta-visual] 131071\n","[rta-visual] 131072\n"]
                 reserve.return_value = (number, nullcontext())
                 iso = self.root/(game+".iso")
                 iso.write_bytes(b"US" if game=="rta" else b"EU")
@@ -152,7 +166,7 @@ class Profiles(unittest.TestCase):
                 shared = saves if game=="rta" else saves/"Profiles"/"eu-1.01"
                 env = launch.call_args.kwargs["env"]
                 updated=expected_icons=="xbox"
-                self.assertEqual(env["RTA_VISUAL"], "2047" if updated else "17" if number==1 else "16")
+                self.assertEqual(env["RTA_VISUAL"], "131071" if updated else "17" if number==1 else "16")
                 self.assertEqual(env.get("PS2_TEX_OVERRIDE_DIR"),str(index) if updated else None)
                 self.assertNotIn("PS2_LOOK",env)
                 self.assertEqual(env["RTA_SAVES"], str(shared/"Progress"))

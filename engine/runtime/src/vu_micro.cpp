@@ -1,5 +1,5 @@
 #include "vu_micro.hpp"
-#include "ps2/rta_mesh.hpp"
+#include "ps2/rta_live.hpp"
 
 #include "gs/gif.hpp"
 #include "gs/queue.hpp"
@@ -574,7 +574,7 @@ void xgkick(Unit &u, std::uint32_t address) {
     if (count) {
         if (first + count <= qwords) {
             const auto *p=u.data+first*16;
-            gif::transfer(1, mesh::active() ? mesh::packet(p,first,count) : p, count);
+            gif::transfer(1, ps2::live::submit(p,first,count), count);
         }
         else xgkick_wrapped(u, first, count);
     }
@@ -1574,7 +1574,20 @@ void vu0_vi_written(unsigned reg) {
 }
 
 void run(int n, std::uint32_t address) {
-    if(n==1 && address==0x230 && (bridge::enabled() || scene::target))bridge::calibrate(g_vu1_mem);
+    if(!mesh::nativeFrame && n==1 && (address==0x230 || address==0x240) && (bridge::enabled() || scene::target)){
+        if(!bridge::optics.scale){
+            bridge::calibrate(g_vu1_mem);
+            if(!bridge::optics.scale)bridge::calibrate(&g_vu1.vf[1],true);
+        }
+    }
+    if(n==1)ps2::live::beginLive(g_vu1_mem,g_top,g_itop,address,&g_vu1.vf[1],g_options.game_dir,g_options.disc_path);
+    // Order native geometry with the world clear and UI, before XGKICK.
+    if(n==1 && !mesh::nativeFrame && mesh::actorPass && (g_top==256 || g_top==635)){
+        auto& actor=ps2::live::models[g_top==256];
+        if(actor.ticket && gs::queue::active())
+            gs::queue::post(gs::queue::kActor,0,0,&actor,sizeof actor);
+        else if(actor.ticket)gs::renderActor(actor);
+    }
     if(n==1 && mesh::active())mesh::begin(g_vu1_mem,g_top,g_itop,address);
     if (n == 0) {
         if (vu0_polling()) return;

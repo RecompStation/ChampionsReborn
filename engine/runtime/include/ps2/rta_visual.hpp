@@ -7,9 +7,11 @@
 namespace ps2::visual {
 enum Feature : unsigned {
     meshes=1, lighting=2, shadows=4, grade=8, smooth=16, textures=32,
-    occlusion=64, bloom=128, haze=256, post=occlusion|bloom|haze, renderer=512, animation=1024
+    occlusion=64, bloom=128, haze=256, post=occlusion|bloom|haze, renderer=512, animation=1024,
+    dynamic=2048, castShadows=4096, reflections=8192, mist=16384, economy=32768, nativeMode=65536,
+    enhanced=dynamic|castShadows|reflections|mist
 };
-constexpr unsigned mask=63|post|renderer|animation;
+constexpr unsigned mask=63|post|renderer|animation|enhanced|economy|nativeMode;
 inline constexpr unsigned defaults=smooth;
 inline const bool managed=!os::env("RTA_VISUAL").empty();
 inline unsigned initial(){
@@ -20,8 +22,15 @@ inline unsigned initial(){
     auto parsed=std::from_chars(value.data(),end,bits);
     return parsed.ec==std::errc{} && parsed.ptr==end && bits<=mask ? bits : 0;
 }
-inline std::atomic<unsigned> settings{initial()};
-inline unsigned flags(){return settings.load(std::memory_order_relaxed);}
+// The scene hooks and GPU queues select their protocol once at startup.
+// Keep the requested mode separate so live adjustments cannot split a frame.
+inline const unsigned startup=initial();
+inline const bool nativeStartup=(startup&nativeMode)!=0;
+inline std::atomic<unsigned> settings{startup};
+inline unsigned requested(){return settings.load(std::memory_order_relaxed);}
+inline unsigned flags(){
+    return (requested()&~nativeMode) | (nativeStartup?unsigned(renderer):0u);
+}
 inline unsigned look(unsigned value){
     return (value&~1u)|unsigned((flags()&smooth)!=0);
 }

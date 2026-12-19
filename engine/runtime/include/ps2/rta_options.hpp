@@ -148,7 +148,7 @@ struct RtaOptions {
                 if(modes[i].w==960 && modes[i].h==720)mode=int(i);
             scale=1;aspect=full=0;applied=false;
         }
-        if(page==8)visual::set(visual::defaults);
+        if(page==8 || page==9)visual::set(visual::defaults);
         if(page==5){
             confirmCampaign=false;room::chatButton=4;room::resetChat=true;room::profileName="Player";saveOnline();
         }
@@ -851,14 +851,20 @@ struct RtaOptions {
             row(-7,room::captureChat?"Press key or Esc":"Chat key: "+room::chatLabel.substr(0,16));
             break;
         }
-        case 7: case 8:{
+        case 7: case 8: case 9:{
             const char* names[]={"Native meshes","World lighting","Contact shadows","Colour boost",
                                  "Edge smoothing","HD packs (restart)","Ambient occlusion","Bloom","Distance haze",
-                                 "Native renderer","Native animation"};
-            unsigned bits=visual::flags();
-            for(unsigned i=page==7?0:6;i<(page==7?6:11);++i)
+                                 "Hybrid geometry","Native animation","Dynamic lighting","Cast shadows","Reflections","Ground mist","Low-cost scene effects"};
+            unsigned bits=visual::requested();
+            if(page==7){
+                bool native=(bits&visual::nativeMode)!=0;
+                row(-1,std::string("Rendering Mode: ")+(native?"Native (Experimental)":"Hybrid")+
+                       (native!=visual::nativeStartup?" - Restart":""));
+            }
+            for(unsigned i=page==7?0:page==8?5:11;i<(page==7?5:page==8?11:16);++i)
                 row(-1,std::string(names[i])+((bits&(1u<<i))?": On":": Off"));
             if(page==7)row(-1,"More visual settings");
+            else if(page==8)row(-1,"Scene effects");
             else row(resetRow,resetDone?"Defaults Restored":"Reset all Visual settings");
             break;
         }
@@ -988,7 +994,8 @@ struct RtaOptions {
             consume=yes;
         } else if(page && (press&back)){
             rtaAssignment=0;
-            if(page==8){page=7;cursor=6;}
+            if(page==9){page=8;cursor=6;}
+            else if(page==8){page=7;cursor=6;}
             else {cursor=page==7?5:page-1;page=0;}
             consume=back;
         } else if(!page && (press&yes)){
@@ -1014,8 +1021,11 @@ struct RtaOptions {
             if(press&yes){resetCategory();consume=yes;}
         } else if(page==7 && index==6 && (press&yes)){
             page=8;cursor=0;consume=yes;
-        } else if(((page==7 && index<6) || (page==8 && index<5)) && ((press&yes) || (repeat&0xc0a000))){
-            visual::set(visual::flags()^(1u<<(index+(page==8?6:0))));
+        } else if(page==8 && index==6 && (press&yes)){
+            page=9;cursor=0;consume=yes;
+        } else if(((page==7 && index<6) || (page==8 && index<6) || (page==9 && index<5)) && ((press&yes) || (repeat&0xc0a000))){
+            unsigned bit=page==7 ? (index==0?16:index-1) : index+(page==8?5:11);
+            visual::set(visual::requested()^(1u<<bit));
             consume=yes|0xc0a000;
         } else if(page==2 && id<0){
             int delta=(repeat&0x802000)?1:(repeat&0x408000)?-1:0;
@@ -1039,8 +1049,10 @@ struct RtaOptions {
 inline thread_local RtaOptions rta_options;
 inline const auto registerButtonIcons = syncButtonIcons = +[]{
     rta_options.syncGlyphs();
+};
+inline const auto registerSceneSnapshot = snapshotScene = +[]{
     if(scene::target && frame_count()==std::uint64_t(scene::target)+1)
         scene::scene.save(rta_layout::playerRecords,rta_layout::edition);
-    if(bridge::enabled() || scene::target)scene::snapshot(rta_layout::playerRecords);
+    if(bridge::enabled() || scene::target)scene::snapshot(rta_layout::playerRecords,rta_layout::edition);
 };
 }

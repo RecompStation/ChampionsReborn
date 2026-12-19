@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1);
+record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false);
 partial class Champions : Form, IMessageFilter {
     static readonly string home=AppContext.BaseDirectory, engine=Path.Combine(home,"engine"),
         disc=Path.Combine(home,"disc.path"),
@@ -114,8 +114,10 @@ partial class Champions : Form, IMessageFilter {
                    DisplayUpdate("[rta-confirm-campaign] 2",online)!=null ||
                    DisplayUpdate("[rta-scale] 2",online) is not {Scale:1,ChatPad:6} ||
                    DisplayUpdate("[rta-full] 0",online) is not {Full:false,ProfileName:"Test One"})return 10;
-                if(DisplayUpdate("[rta-visual] 2047",sample) is not {Visual:2047} ||
-                   DisplayUpdate("[rta-visual] 2048",sample)!=null)return 11;
+                if(DisplayUpdate("[rta-visual] 65535",sample) is not {Visual:65535} ||
+                   DisplayUpdate("[rta-visual] 65536",sample) is not {Visual:NativeMode} ||
+                   DisplayUpdate("[rta-visual] 131071",sample) is not {Visual:VisualMask} ||
+                   DisplayUpdate("[rta-visual] 131072",sample)!=null)return 11;
                 for(int i=0;i<6;i++){
                     form.ShowPage(i);
                     if(i==2){
@@ -246,7 +248,7 @@ partial class Champions : Form, IMessageFilter {
     static Settings? DisplayUpdate(string message,Settings current){
         var parts=message.Split(' ',3);
         if(parts.Length>=2 && int.TryParse(parts[1],out int value)){
-            if(parts[0]=="[rta-visual]" && parts.Length==2 && value is >=0 and <=2047)
+            if(parts[0]=="[rta-visual]" && parts.Length==2 && value is >=0 and <=VisualMask)
                 return current with{Visual=value,NativeMesh=false};
             if(parts[0]=="[rta-confirm-campaign]" && parts.Length==2 && value is 0 or 1)
                 return current with{ConfirmCampaignDownloads=value==1};
@@ -356,8 +358,9 @@ partial class Champions : Form, IMessageFilter {
             }
             File.WriteAllLines(keys+".tmp",lines);File.Move(keys+".tmp",keys,true);
     }
+    const int NativeMode=1<<16, VisualMask=(NativeMode<<1)-1;
     static int VisualFlags(Settings s){
-        if(s.Visual is >=0 and <=2047)return s.Visual;
+        if(s.Visual is >=0 and <=VisualMask)return s.Visual;
         if(s.NativeMesh)return 17;
         string keys=Path.Combine(saveRoot,"keys.ini");
         if(File.Exists(keys)){
@@ -369,30 +372,40 @@ partial class Champions : Form, IMessageFilter {
         return 16;
     }
     void VisualPage(){
-        TextAt(page,0,4,730,"Visual settings",15,true);
+        TextAt(page,0,4,185,"Rendering Mode",13,true);
+        var mode=Add(page,new ComboBox{DropDownStyle=ComboBoxStyle.DropDown},188,1,246,32);
+        mode.Items.AddRange(["Hybrid","Native (Experimental)"]);
+        mode.SelectedIndex=(VisualFlags(settings)&NativeMode)!=0?1:0;
+        TextAt(page,450,5,260,"Applies on next game launch.");
         string[] names=["Native character meshes","World lighting","Contact shadows",
-                        "Colour boost","Edge smoothing","HD texture packs","Ambient occlusion","Bloom","Distance haze","Native renderer","Native animation"];
+                        "Colour boost","Edge smoothing","HD texture packs","Ambient occlusion","Bloom","Distance haze","Hybrid geometry","Native animation","Dynamic lighting","Cast shadows","Reflections","Ground mist","Low-cost scene effects"];
         var checks=new CheckBox[names.Length];
         for(int i=0;i<names.Length;i++){
-            var box=Add(page,new CheckBox(),(i%2)*367,40+(i/2)*32,360,31,names[i]);
+            var box=Add(page,new CheckBox(),(i%2)*367,36+(i/2)*29,360,29,names[i]);
             box.Checked=(VisualFlags(settings)&(1<<i))!=0;
             checks[i]=box;
         }
+        void RefreshMode()=>checks[9].Enabled=mode.SelectedIndex==0;
+        mode.SelectedIndexChanged+=(_,_)=>RefreshMode();
+        RefreshMode();
         var asset=Add(page,new ComboBox{DropDownStyle=ComboBoxStyle.DropDown},0,349,465,32);
         asset.Items.AddRange(["world/hub","world/blood1","world/airarena","barrel.lmp/barrel",
             "ant.lmp/ant@ant.lmp/attack1","wcache/bow/1","eqcache/bm_lethbody/11@ragnar2.lmp/b_idlea"]);
         asset.SelectedIndex=0;
         Btn(page,480,345,200,"Preview asset",async ()=>await PreviewAsset(asset.Text)).Enabled=
             profile!=null && Unchanged(verified,iso) && File.Exists(Path.Combine(engine,@"tools\portable\python\python.exe"));
-        TextAt(page,0,238,740,"HD packs load at startup from textures_index.tsv in your Textures folder.");
+        var full=Add(page,new CheckBox(),0,273,710,25,"Cache large textures on rebuild (requires 10 GiB free)");
+        full.Checked=settings.FullContent;
         Btn(page,0,300,186,"Apply visual",()=>{
-            int bits=0;
+            int bits=mode.SelectedIndex==1?NativeMode:0;
             for(int i=0;i<checks.Length;i++)if(checks[i].Checked)bits|=1<<i;
-            Save(settings with{Visual=bits,NativeMesh=false});
+            Save(settings with{Visual=bits,NativeMesh=false,FullContent=full.Checked});
         },true);
         Btn(page,195,300,200,"Reset defaults",()=>{
+            mode.SelectedIndex=0;
             foreach(var box in checks)box.Checked=box==checks[4];
-            Save(settings with{Visual=16,NativeMesh=false});
+            full.Checked=false;
+            Save(settings with{Visual=16,NativeMesh=false,FullContent=false});
         });
         Btn(page,405,300,275,"Open Textures folder",()=>{
             var folder=Directory.CreateDirectory(Path.Combine(saveRoot,"Textures"));
@@ -484,6 +497,7 @@ partial class Champions : Form, IMessageFilter {
             CreateNoWindow=true,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=folder};
         foreach(var arg in new[]{"-NoProfile","-ExecutionPolicy","Bypass","-File",Path.Combine(folder,"Build-RTA.ps1"),"-Iso",iso})p.ArgumentList.Add(arg);
         using var proc=new Process{StartInfo=p};
+        p.Environment["RTA_FULL_CONTENT"]=settings.FullContent?"1":"0";
         if(clean)p.ArgumentList.Add("-Clean");
         using var log=new StreamWriter(Path.Combine(home,"launcher-build.log")){AutoFlush=true};
         void Record(object sender,DataReceivedEventArgs e){
@@ -520,6 +534,8 @@ partial class Champions : Form, IMessageFilter {
         p.Environment["RTA_TEXT"]="1";
         int visual=VisualFlags(settings);
         p.Environment["RTA_VISUAL"]=visual.ToString();
+        if(p.Environment.TryGetValue("RTA_TERRAIN_PASS",out var pass) && pass=="native-only")
+            p.Environment.Remove("RTA_TERRAIN_PASS");
         string index=Path.Combine(saveRoot,"Textures","textures_index.tsv");
         if((visual&32)!=0 && File.Exists(index))p.Environment.TryAdd("PS2_TEX_OVERRIDE_DIR",index);
         p.Environment["RTA_INSTANCE"]=instance.ToString();

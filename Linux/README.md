@@ -92,9 +92,35 @@ the game updates the same settings. F2 also changes edge smoothing.
 Open Options > Visual > More visual settings in game or Visual in the launcher.
 Ambient occlusion darkens creases, Bloom adds glow around bright surfaces
 and Distance haze softens distant scenery. All three are off by default.
-Reset all Visual settings also resets the options on the parent page.
+Select **Scene effects** on that page for **Dynamic lighting**, **Cast shadows**,
+**Reflections** and **Ground mist**. In the launcher these are on the Visual
+tab. All four are experimental and off by default. Each uses the native
+triangle renderer when needed and can increase CPU and memory use.
+**Low-cost scene effects** reduces shadow resolution, reflection steps and
+the number of lights when those effects are enabled. It is off by default.
+Reflections are approximate. Native mode also applies them to supported
+water surfaces. Low-cost mode reduces the work of the native fullscreen filters.
+**Reset all Visual settings** on the Scene effects page resets every Visual option.
 
-Native renderer handles supported 3D triangles and materials. Native
+The default compact cache uses about 444 MiB per edition. Keep the ISO available.
+With less than 2 GiB free the build skips compact conversion and streams from
+the ISO. For an optional cache of roughly 6 GiB per edition, enable **Cache
+large textures on rebuild** in **Visual**, select **Apply visual** and use
+**Rebuild** with at least 10 GiB free. Clear the box, apply and rebuild to
+return to compact storage. **Native animation** adds foot placement and
+secondary motion on verified tail rigs in Native mode.
+
+**Rendering Mode** defaults to **Hybrid**. Choose **Native (Experimental)**
+in Visual and select **Apply visual** to use the independent renderer on the next
+launch. No other switches are required. In **Options > Visual**, confirm the
+mode or press left or right to change it. Restart the game when prompted.
+The **Hybrid geometry** setting retains your previous Native renderer preference
+for Hybrid mode and has no effect on Native mode.
+
+Hybrid geometry streams level geometry from your ISO and uses disc textures
+for matching terrain and worn equipment. Dynamic lighting reads each level's
+light direction and colour. Shadows and reflections can include nearby scenery
+outside your view. In Hybrid mode unsupported draws use the original path. Native
 animation decodes supported motion clips and skins character meshes.
 Both are experimental and off by default. You can switch either one
 during play. Like Native meshes, they use additional CPU time and memory.

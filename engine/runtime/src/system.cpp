@@ -26,6 +26,7 @@
 #include "ps2/pace.hpp"
 #include "ps2/state.hpp"
 #include "ps2/state_request.hpp"
+#include "champions/platform.hpp"
 #include "ps2/system.hpp"
 #include "ps2/video.hpp"
 #include "ps2/rta_visual.hpp"
@@ -76,15 +77,7 @@ bool frame_capture_requested(std::uint64_t frame) {
 // What the game's controller port gets: the pad state of one port as the host tells it. The host (window thread) writes g_pad_in at any
 // time; the emulation takes it over once per frame (latch_pads), so a run is the same however the host's timing falls. The recording
 // (quick_keys.inc) notes what was taken over.
-struct PadSample {
-    std::uint16_t buttons = 0;
-    std::uint8_t axes[4] = {0x80, 0x80, 0x80, 0x80};  // right x, right y, left x, left y (as set_pad_axis numbers them)
-    std::uint8_t l2 = 0xFF, r2 = 0xFF;                // pressure of L2 and R2
-    bool connected = false;
-    bool operator==(const PadSample &o) const {
-        return buttons == o.buttons && std::memcmp(axes, o.axes, 4) == 0 && l2 == o.l2 && r2 == o.r2 && connected == o.connected;
-    }
-};
+using champions::platform::PadSample;
 
 // the quick keys F5, F8 and F9 (quick_keys.inc, further down in this file)
 namespace quick {
@@ -165,10 +158,7 @@ void refill(Cpu &c) {
 // 24,600,576 cycles. At 60 the pictures ran 0.1 % ahead of the sound the SPU2 makes at 48000 Hz of IOP time, and a film whose
 // pictures a game counts in fields drifted against its own sound stream by about a millisecond a second.
 std::uint64_t frame_cycles(std::uint64_t field) {
-    if (g_options.pal) return kEeClock / 50u;
-    constexpr std::uint64_t num = kEeClock * 1001u, den = 60000u;
-    const std::uint64_t phase = field % 5u;  // num * 5 / den is whole, so the pattern repeats every five fields
-    return (phase + 1u) * num / den - phase * num / den;
+    return champions::platform::TickRate::video(g_options.pal).duration(field,kEeClock);
 }
 
 void dump_frame() {
@@ -256,10 +246,7 @@ void latch_pads() {
             online=true;
         }
         unsigned char data[4][8]{};
-        std::memcpy(data[0], &pads[0].buttons,2);
-        std::memcpy(data[0]+2,pads[0].axes,4);
-        data[0][6]=pads[0].l2;
-        data[0][7]=pads[0].r2;
+        pads[0].encode(data[0]);
         if(room::naming+1==int(room::seat()))room::sendName(data[0]);
         else if(room::naming>=0)room::nameKeys.clear();
         if(room::sync(data)){
@@ -273,11 +260,7 @@ void latch_pads() {
             }
             for(unsigned i=0;i<room::size();++i){
                 room::receiveName(data[i],i);
-                std::memcpy(&pads[i].buttons,data[i],2);
-                std::memcpy(pads[i].axes,data[i]+2,4);
-                pads[i].l2=data[i][6];
-                pads[i].r2=data[i][7];
-                pads[i].connected=true;
+                pads[i]=PadSample::decode(data[i]);
             }
             for(unsigned i=room::size();i<4;++i)pads[i]=PadSample{};
             apply=15;
@@ -306,14 +289,7 @@ void latch_pads() {
     }else if(online && room::phase()!=room::playing){online=false;apply=15;}
 #endif
     quick::pads_hook(pads, apply);
-    for (int p = 0; p < 4; ++p) {
-        if (!(apply & (1u << p))) continue;
-        iop::sio2::set_buttons(p, pads[p].buttons);
-        for (int a = 0; a < 4; ++a) iop::sio2::set_axis(p, a, pads[p].axes[a]);
-        iop::sio2::set_pressure(p, 8, pads[p].l2);
-        iop::sio2::set_pressure(p, 9, pads[p].r2);
-        iop::sio2::set_connected(p, pads[p].connected);
-    }
+    iop::sio2::latch(pads,apply);
 }
 
 // PS2_TIME=<from>[,<count>] (count 500 if not given): the wall time per frame of frames <from> to <from>+<count>, as one [time] line.
@@ -426,6 +402,7 @@ void path1_vblank_hand_on();
 void vblank() {
     ++g_frames;
     if(syncButtonIcons)syncButtonIcons();
+    if(snapshotScene)snapshotScene();
     crash::test_poll(crash::Thread::Game);
     // Offline EE cache preparation: capture only explicitly requested frames.
     // Disabled for normal runs; the filenames retain the frame and address so
@@ -521,6 +498,9 @@ void vblank() {
     track_words();
     ee::live::frame_tick();   // code windows that settled are translated in the background, finished libraries come in here (docs/gvz.md)
     path1_vblank_fence();
+    // Render this tick's immutable native inputs before handing the window
+    // its present. No dependency on the emulated display interrupt.
+    if(snapshotScene)gs::submit_scene();
     if (g_options.on_vblank) g_options.on_vblank();
     path1_vblank_hand_on();
     iop::sio2::flush_cards();
@@ -1456,6 +1436,7 @@ int run() {
 bool display_frame(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) { return gs::display(rgba, width, height); }
 bool attach_window(const WindowTarget &t) { return gs::attach_window(static_cast<int>(t.kind), t.display, t.window, t.surface, t.selector, t.width, t.height); }
 void resize_window(std::uint32_t width, std::uint32_t height) { gs::resize_window(width, height); }
+bool render_between_ticks() { return gs::renderBetweenTicks(); }
 bool present_frame() { return gs::present(); }
 void read_switches() {
     kernel::g_trace_irq = std::getenv("PS2_TRACE_INTC") != nullptr;  // PS2_TRACE_INTC=1: the interrupt trace
@@ -1568,7 +1549,7 @@ Rendered render_pending(bool surface, const std::function<void(const std::uint32
         quick::on_present(regs);  // the picture for an F9 report is taken here, on the thread that may read the GPU
         if (before_present) before_present();
         if (surface) {
-            gs::present(regs);
+            if(copy || gs::present_latest())gs::present(regs);
             if (!copy) return;
         }
         std::uint32_t width = 0, height = 0;

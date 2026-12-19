@@ -29,7 +29,7 @@ struct Texture {
     static Id column(Id x,Id y){
         return (x&1)+2*(x&6)+2*(y&1);
     }
-    void load(Bytes b){
+    void load(Bytes b,bool rawAlpha=false){
         Id size=word(b,0);
         width=size&65535;height=size>>16;
         require(width && height && width<=2048 && height<=2048);
@@ -63,7 +63,7 @@ struct Texture {
             at+=count*16;
             auto pixel=[&](Id i){
                 auto p=src.subspan(i*4,4);
-                return Pixel{p[0],p[1],p[2],std::uint8_t(std::min(255,p[3]*2))};
+                return Pixel{p[0],p[1],p[2],std::uint8_t(rawAlpha?p[3]:std::min(255,p[3]*2))};
             };
             if(!colors && (w==16 && h==16 || w==8 && h==2)){
                 colors=w*h;
@@ -113,7 +113,7 @@ struct Texture {
 
     // World texture banks contain sparse rectangles of 16x16 tiles.
     // Each palette has its own Huffman codes and per-index predictors.
-    void terrain(Bytes bank,Id entry){
+    void terrain(Bytes bank,Id entry,bool rawAlpha=false){
         Id size=word(bank,entry);
         width=size&65535;height=size>>16;
         require(width && height && width<=2048 && height<=2048);
@@ -168,7 +168,7 @@ struct Texture {
                         Id j=(value&~24u)|((value&8)<<1)|((value&16)>>1);
                         Id p=word(bank,base+4*j);
                         rgba[y*width+x]={std::uint8_t(p),std::uint8_t(p>>8),std::uint8_t(p>>16),
-                                         std::uint8_t(std::min(255u,(p>>24)*2))};
+                                         std::uint8_t(rawAlpha?p>>24:std::min(255u,(p>>24)*2))};
                     }
                 }
             }

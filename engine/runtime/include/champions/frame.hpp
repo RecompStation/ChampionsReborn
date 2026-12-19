@@ -1,0 +1,536 @@
+#pragma once
+#include "assets.hpp"
+#include "entities.hpp"
+#include <mutex>
+#include "instances.hpp"
+#include "lighting.hpp"
+#include <bit>
+#include <unordered_map>
+#include <unordered_set>
+#include <cstring>
+
+namespace champions::display {
+using Texture=assets::Texture;
+// The UI and world own separate instances on their producer threads.
+// Returned UI references may outlive eviction while a frame is in flight.
+template<class Key,class Value> struct Resources {
+    std::unordered_map<Key,Value> cache;
+    std::unordered_map<Key,std::uint64_t> lastUse;
+    std::uint64_t clock{};
+    unsigned residentPixels{};
+    Value* find(Key key){
+        auto it=cache.find(key);
+        if(it==cache.end())return nullptr;
+        lastUse[key]=++clock;
+        return &it->second;
+    }
+    template<class Discard> void reserve(unsigned area,Discard discard){
+        while(!cache.empty() && (cache.size()>=256 || residentPixels+area>(4u<<20))){
+            auto victim=std::min_element(lastUse.begin(),lastUse.end(),
+                [](auto& a,auto& b){return a.second<b.second;});
+            residentPixels-=unsigned(discard(victim->first,cache.at(victim->first)));
+            cache.erase(victim->first);lastUse.erase(victim);
+        }
+    }
+    void clear(){cache.clear();lastUse.clear();clock=residentPixels=0;}
+};
+struct Surface {render::Image image; bool masked;};
+struct MaterialLibrary : Resources<Id,Texture> {
+    void reserveActor(unsigned area){
+        reserve(area,[&](Id id,const Texture& tex){cutouts.erase(id);return tex.rgba.size();});
+    }
+    std::unordered_set<Id> cutouts;
+    // Uniform zero alpha is common on opaque assets. Only classify
+    // textures with both transparent and solid texels as masked.
+    static bool masked(champions::render::Image image){
+        // Some character sheets encode a continuous gloss channel.
+        // A few saturated highlights on those sheets are not coverage.
+        unsigned clear=0,solid=0,intermediate=0;
+        for(auto& p:image.rgba){
+            clear+=p[3]==0;
+            solid+=p[3]>=128;
+            intermediate+=p[3]>0 && p[3]<128;
+        }
+        return clear && solid && solid*8ull>=intermediate;
+    }
+    void clearMaterials(){clear();cutouts.clear();}
+};
+struct Widget {
+    std::shared_ptr<const Texture> image;
+    unsigned color;
+    float x,y,u,v,X,Y,U,V;
+    unsigned left,top,right,bottom,layer{};
+    bool label{};
+    // Packed sprites and font atlases contain the even rows followed by
+    // the odd rows. Normalise the two field offsets before clipping.
+    bool progressive(){
+        if(!image || image->height<2 || V<=v || v<0)return false;
+        float rows=image->height*.5f;
+        float bias=v-std::floor(v);
+        if((bias!=0 && bias!=.25f) || Y-y!=2*(V-v))return false;
+        // Odd-height PAL panels put the extra row in the second strip.
+        bool lower=v>=std::floor(rows);
+        float start=(lower?std::floor(rows):0)+bias;
+        if(v<start || V>start+rows || (!label && (v!=start || V!=start+rows)))return false;
+        float shift=(lower?1.f:0.f)+4*bias;
+        y-=shift;Y-=shift;
+        v=2*(v-start);V=2*(V-start);
+        return true;
+    }
+};
+struct LayerQuad {
+    struct Corner {float x,y,u,v;unsigned color;float z{};};
+    Corner p[4]{};
+    std::shared_ptr<const Texture> image;
+    float depth{};
+    bool additive{};
+};
+struct Interface {
+    struct Emitter {float x,y,distance,size;unsigned color;};
+    std::vector<Emitter> emitters;
+    std::vector<LayerQuad> water,effects;
+    std::vector<LayerQuad> map;
+    std::vector<Widget> sprites;
+    // Text arrives in logical coordinates. A run is atomic so a full
+    // frame never leaves half a prompt visible. Atlas ownership travels
+    // with the frame, independently of the next font selection.
+    bool text(std::span<const Widget> glyphs,const std::shared_ptr<const Texture>& atlas){
+        if(glyphs.empty())return true;
+        if(!atlas || sprites.size()>8192 || glyphs.size()>8192-sprites.size())return false;
+        for(auto glyph:glyphs){
+            glyph.label=true;
+            glyph.image=atlas;
+            sprites.push_back(std::move(glyph));
+        }
+        return true;
+    }
+    // Hover draws a coloured icon followed by a dense grid of
+    // displaced silhouettes. Replace only that grid with one shadow.
+    void compactHighlights(){
+        std::size_t write=0;
+        for(std::size_t i=0;i<sprites.size();){
+            auto icon=sprites[i++];
+            sprites[write++]=icon;
+            if(icon.label || !icon.image || icon.image->width<=1 || icon.image->height<=1)continue;
+            auto end=i;
+            while(end<sprites.size()){
+                auto& s=sprites[end];
+                if(s.label || s.layer!=icon.layer || s.image!=icon.image ||
+                   s.X-s.x!=icon.X-icon.x || s.Y-s.y!=icon.Y-icon.y ||
+                   std::abs(s.x-icon.x)>16 || std::abs(s.y-icon.y)>16 ||
+                   s.left!=icon.left || s.top!=icon.top || s.right!=icon.right || s.bottom!=icon.bottom)break;
+                ++end;
+            }
+            if(end-i<25)continue;
+            icon.x+=2;icon.X+=2;icon.y+=2;icon.Y+=2;icon.color=0x40000000u;
+            sprites[write++]=icon;
+            i=end;
+        }
+        sprites.resize(write);
+    }
+    // The two halves of the equipment screen share a layer. Detect the
+    // full-height turntable and the adjacent item panel in logical space.
+    bool turntable(float width,float height) const {
+        bool left=false,right=false;
+        for(auto& q:sprites){
+            if(q.layer || q.label || !q.image || q.X-q.x<.94f*width)continue;
+            left|=q.x<-.9f*width && q.Y-q.y>1.45f*height;
+            right|=std::abs(q.x)<.08f*width && q.Y-q.y>1.85f*height;
+        }
+        return left && right;
+    }
+};
+// Immutable transfer of presentation data, including the matching poses.
+// No platform resource or game memory is borrowed by the consumer.
+struct SceneLayer : Interface {
+    ModelFrame models{};
+    std::uint64_t serial{};
+    unsigned dropped{},detached{};
+    unsigned decodedPixels{},outputHeight{};
+};
+template<class List> struct FrameMailbox {
+    std::mutex lock;
+    List slots[8];
+    std::uint64_t serial{};
+    std::uint64_t publish(List& list){
+        // Reverse depth. Keep equal-depth cells in simulation order.
+        if(list.water.size()>1)std::stable_sort(list.water.begin(),list.water.end(),
+            [](const auto& a,const auto& b){return a.depth<b.depth;});
+        std::lock_guard guard(lock);
+        list.serial=++serial;
+        slots[serial%8]=std::move(list);
+        list={};
+        return serial;
+    }
+    List take(std::uint64_t key){
+        std::lock_guard guard(lock);
+        auto& src=slots[key%8];
+        if(!key || src.serial!=key)return {};
+        List result=std::move(src);src={};
+        return result;
+    }
+};
+struct Particle {
+    float origin[3],velocity[3],acceleration[3],tint[4],fade[4];
+    float radius,growth,u[2],v[2];
+    void sample(float age,const float (&basis)[16],const std::shared_ptr<const Texture>& image,
+                Interface& target)const{
+        if(!image || !(age>=0) || target.effects.size()>=8192)return;
+        auto& effects=target.effects;
+        unsigned color=0;
+        for(unsigned k=0;k<4;++k){
+            float c=tint[k]+age*fade[k];
+            if(std::isfinite(c))color|=unsigned(std::clamp(c,0.f,255.f))<<(8*k);
+        }
+        if(!(color>>24))return;
+        float xyzw[4];
+        for(unsigned k=0;k<4;k++){
+            float coord=basis[12+k];
+            for(unsigned a=0;a<3;a++){
+                float initial=origin[a];
+                float speed=velocity[a];
+                float acc=acceleration[a];
+                coord+=(initial+age*(speed+age*acc))*basis[a*4+k];
+            }
+            xyzw[k]=coord;
+        }
+        float d=xyzw[3];
+        if(!std::isfinite(xyzw[2]) || !(d>1 && d<10000))return;
+        float x=xyzw[0]/d,y=xyzw[1]/d;
+        float size=(radius+age*growth)/d;
+        if(!(std::abs(x)<1500 && std::abs(y)<800 && size>0 && size<512))return;
+        // Keep simulation distance and radiance before sprite expansion.
+        auto& emitters=target.emitters;
+        if(emitters.size()<1024 && size>1 && (color>>24)>=8)
+            emitters.push_back({x,y,d,size,color});
+        LayerQuad q{};q.image=image;q.additive=true;
+        q.depth=std::clamp(xyzw[2]/d*16.f/65535.f,0.f,1.f);
+        for(unsigned k=0;k<4;k++){
+            float u=this->u[k&1],v=this->v[k>>1];
+            q.p[k]={x+(k&1?size:-size),y+(k&2?size:-size)*.5f,u,v,color};
+        }
+        effects.push_back(q);
+    }
+};
+struct Effects {
+    bool lights,shadows,reflections,mist;
+    // The same material lookup and projection are used for the colour and
+    // caster passes. Neither pass needs an emulated draw list.
+    template<class Batch,class Resolve>
+    unsigned illuminate(lighting::Frame& f,float w,float h,float focal,Interface& list,
+                        std::span<const lighting::Light> fixtures,std::span<lighting::Flame> flames,
+                        std::span<const Batch> batches,Resolve material)const{
+        if(!f.ready || !(w>0 && h>0 && focal>0))return 0;
+        std::array<lighting::Light,1024> sparks;
+        unsigned sparkCount=0;
+        if(lights)for(auto& e:list.emitters){
+            auto p=f.camera.unproject({e.x/w,e.y/h,e.distance});
+            Vec c{float(e.color&255),float((e.color>>8)&255),float((e.color>>16)&255)},power;
+            float radius=std::clamp(e.size*e.distance/focal*6,18.f,96.f);
+            if(p.finite() && lighting::radiance(c,(e.color>>24)/128.f,radius,power))
+                sparks[sparkCount++]={p,power,radius};
+            if(sparkCount==sparks.size())break;
+        }
+        if(lights && !fixtures.empty()){
+            // Reserve at least half of the budget for moving spell and particle lights.
+            std::array<std::pair<float,unsigned>,512> nearby;
+            unsigned used=0;
+            for(unsigned i=0;i<fixtures.size() && i<flames.size();i++){
+                auto d=fixtures[i].position-f.focus;
+                if(d.dot(d)<240*240 && used<nearby.size())nearby[used++]={d.dot(d),i};
+            }
+            std::sort(nearby.begin(),nearby.begin()+used);
+            for(unsigned n=0;n<used;n++){
+                auto id=nearby[n].second;
+                auto light=fixtures[id];
+                auto local=f.camera.pose.inverseRigid(light.position);
+                bool seen=local.z>1 && std::abs(local.x*f.camera.fx)<local.z*.9f &&
+                          std::abs(local.y*f.camera.fy)<local.z*.9f && list.emitters.size()<1024;
+                bool burning=false;
+                if(seen)for(unsigned j=0;j<sparkCount;j++){
+                    auto& s=sparks[j];
+                    auto delta=s.position-light.position;
+                    if(delta.dot(delta)<18*18 && s.color.x>s.color.z*1.4f && s.color.y>s.color.z){
+                        burning=true;break;
+                    }
+                }
+                float intensity=flames[id].observe(burning,seen);
+                if(!intensity)continue;
+                light.color=light.color*intensity;
+                f.add(light);
+                if(f.count>=(f.map.economy?2u:8u))break;
+            }
+        }
+        const unsigned fixed=f.count;
+        for(unsigned i=0;i<sparkCount;i++)f.transient(sparks[i],fixed);
+        unsigned casts=0;
+        if(shadows || reflections)for(auto& b:batches){
+            if(b.sky || !f.map.budget)continue;
+            auto surface=material(b.material);
+            auto image=surface.image;
+            bool masked=surface.masked && !b.opaqueSkin;
+            constexpr auto capacity=std::extent_v<decltype(b.corners)>;
+            if(b.count>capacity)continue;
+            champions::Vertex tex[capacity]{};
+            Vec p[capacity];
+            bool valid[capacity]{};
+            for(unsigned i=0;i<b.count;i++){
+                valid[i]=f.fromClip(b.corners[i].clip,w,h,p[i]);
+                if(image.w && image.h){
+                    tex[i].u=std::min(.999999f,b.corners[i].texU(image.w));
+                    tex[i].v=std::min(.999999f,b.corners[i].texV(image.h));
+                }
+                if(i<2 || b.corners[i].restart || !valid[i] || !valid[i-1] || !valid[i-2])continue;
+                f.map.cast(p[i-2],p[i-1],p[i],{96,90,85},image,&tex[i-2],&tex[i-1],&tex[i],masked);
+                ++casts;
+            }
+        }
+        for(auto& q:list.water){
+            Vec pos[4];
+            bool visible=true;
+            for(unsigned k=0;k<4;k++){
+                auto& v=q.p[k];
+                float z=v.z*65535.f-f.bias;
+                if(!(z>0)){visible=false;break;}
+                pos[k]=f.camera.unproject({v.x/w,v.y/h,f.scale/z});
+                if(!pos[k].finite()){visible=false;break;}
+            }
+            if(!visible)continue;
+            for(unsigned start=0;start<2;start++){
+                render::Triangle tri{};
+                for(unsigned i=0;i<3;i++)tri.p[i].color=std::bit_cast<std::array<std::uint8_t,4>>(q.p[start+i].color);
+                f.shade(tri,w,h,true,lights,shadows,reflections,mist,pos+start,true);
+                for(unsigned i=start?2:0;i<3;i++)q.p[start+i].color=std::bit_cast<unsigned>(tri.p[i].color);
+            }
+        }
+        return casts;
+    }
+};
+constexpr unsigned vertexLimit=3*262144, wordLimit=16u<<20;
+struct Vtx {
+    float x,y,z,w,u,v;
+    unsigned color,texture;
+};
+static_assert(sizeof(Vtx)==32);
+// Window-only scheduling. Never delay simulation to synthesize a frame.
+// Skip stale presents only while another picture is already in the queue.
+struct PresentationClock {
+    std::uint64_t last{},skipped{};
+    unsigned tick{};
+    bool select(std::uint64_t now,unsigned frame,unsigned queued,unsigned hz){
+        bool continuous=frame==tick+1;
+        tick=frame;
+        if(continuous && last && now>=last && hz && queued>=2 && queued<=3 &&
+           now-last<1000000000ull/hz){
+            ++skipped;
+            return false;
+        }
+        last=now;
+        return true;
+    }
+};
+struct Frame {
+    unsigned w{},h{},outputHeight{},sky{},world{},actors{};
+    PlayerStatus status[4]{};
+    unsigned sprites{},interfaceStart{},glowStart{},panelStart{},foreground{};
+    float scale{},bias{};
+    unsigned hazeTint{};
+    bool gpuLight{};
+    void packLighting(const lighting::Frame& light,unsigned flags){
+        if(!light.ready || !texels.empty() || !light.camera.valid())return;
+        auto& map=light.map;
+        unsigned side=map.samples.empty()?0u:unsigned(map.side);
+        if(side>384 || map.samples.size()!=side*side)return;
+        texels.resize(176+2*map.samples.size());
+        auto put=[&](unsigned i,float x){texels[i]=std::bit_cast<unsigned>(x);};
+        auto vec=[&](unsigned i,Vec v){put(i,v.x);put(i+1,v.y);put(i+2,v.z);};
+        texels[0]=flags;texels[1]=side;texels[2]=std::min(light.count,map.economy?4u:16u);
+        put(3,light.scale);put(4,light.bias);
+        auto& cam=light.camera;
+        vec(5,cam.pose.origin);vec(8,cam.pose.x*(1.f/cam.fx));vec(11,cam.pose.y*(1.f/cam.fy));
+        vec(14,cam.pose.z);vec(17,light.sun);vec(20,light.focus);
+        vec(23,map.basis.origin);
+        float scaleXY=map.economy?.5f:1.f;
+        vec(26,map.basis.x*scaleXY);vec(29,map.basis.y*scaleXY);vec(32,map.basis.z);
+        if(light.sky.valid()){vec(35,light.sky.ambient);vec(38,light.sky.direct);}
+        for(unsigned i=0;i<texels[2];i++){
+            auto& p=light.points[i];unsigned k=48+8*i;
+            vec(k,p.position);put(k+3,1.f/std::max(.001f,p.radius*p.radius));vec(k+4,p.color);
+        }
+        for(unsigned i=0;i<map.samples.size();i++){
+            auto& s=map.samples[i];put(176+2*i,s.z);
+            auto byte=[](float c){return unsigned(std::clamp(c,0.f,255.f));};
+            texels[177+2*i]=byte(s.color.x)|(byte(s.color.y)<<8)|(byte(s.color.z)<<16);
+        }
+        gpuLight=true;
+    }
+    bool failed{},direct{};
+    unsigned detached{},dropped{};
+    struct Range {std::uint64_t key;unsigned first,count;};
+    std::uint64_t zone{};
+    std::vector<Range> motion;
+    void track(std::uint64_t key,unsigned first){
+        if(first<vertices.size())motion.push_back({key,first,unsigned(vertices.size())-first});
+    }
+    SceneQueue queue;
+    std::vector<Vtx> vertices;
+    struct Edge {float depth;unsigned first;};
+    std::vector<Edge> edges;
+    std::vector<unsigned> texels;
+    std::unordered_map<unsigned,unsigned> offsets;
+    void clear(){
+        hazeTint=sprites=interfaceStart=0;w=h=outputHeight=sky=world=actors=0;failed=direct=gpuLight=false;detached=dropped=0;
+        motion.clear();zone=0;
+        queue.elements.clear();vertices.clear();texels.clear();offsets.clear();edges.clear();
+    }
+    unsigned bind(unsigned key,render::Image image){
+        if(auto it=offsets.find(key);it!=offsets.end())return it->second;
+        auto n=image.rgba.size();
+        if(!image.w || !image.h || image.w>2048 || image.h>2048 ||
+           n!=image.w*image.h || texels.size()+1+n>wordLimit){failed=true;return 0;}
+        unsigned at=unsigned(texels.size());
+        offsets.emplace(key,at);
+        texels.resize(at+n+1);
+        texels[at]=image.w|(image.h<<16);
+        std::memcpy(texels.data()+at+1,image.rgba.data(),4*n);
+        return at;
+    }
+    // Scale the completed HUD as a group so its map, cursor, tooltip and
+    // hit coordinates stay aligned. Preview models have their own camera.
+    void layoutInterface(int percent,bool contrast){
+        if(!direct || panelStart>=vertices.size())return;
+        float zoom=world?std::clamp(percent,75,100)*.01f:1.f;
+        if(zoom==1 && !contrast)return;
+        for(std::size_t i=panelStart;i<vertices.size();++i){
+            auto& v=vertices[i];
+            v.x*=zoom;v.y*=zoom;
+            if(contrast && (v.texture&0x20000000u))v.texture|=0x02000000u;
+        }
+    }
+    void appendInterface(const Interface& list){
+        interfaceStart=unsigned(vertices.size());
+        std::unordered_map<const Texture*,unsigned> images;
+        auto layer=[&](const LayerQuad& q,bool map){
+            if(!q.image || vertices.size()+6>vertexLimit)return;
+            if(map){
+                float x=q.p[0].x+w,y=q.p[0].y+h;
+                if(x<w*1.2f || x>2*w || y<0 || y>h)return;
+            }
+            auto [it,fresh]=images.emplace(q.image.get(),0);
+            if(fresh)it->second=bind(0xc0000000u+unsigned(images.size()),q.image->image());
+            if(failed)return;
+            for(unsigned slot:{0u,1u,2u,2u,1u,3u}){
+                const auto& p=q.p[slot];
+                vertices.push_back({p.x/w,-p.y/h,p.z?p.z:q.depth,1,p.u/q.image->width,p.v/q.image->height,p.color,it->second});
+            }
+            ++sprites;
+        };
+        // Fractional coverage is blended after opaque depth writes.
+        // Merge cutout edges and water in far-to-near reverse depth order.
+        // Reserve room for HUD and effects before adding optional edge work.
+        auto reserve=6ull*(list.water.size()+list.effects.size()+list.map.size()+list.sprites.size());
+        if(vertices.size()+reserve+3ull*edges.size()>vertexLimit){
+            for(auto& e:edges)for(unsigned i=0;i<3;i++)vertices[e.first+i].texture|=0x40000000u;
+            edges.clear();
+        }
+        std::stable_sort(edges.begin(),edges.end(),[](auto a,auto b){return a.depth<b.depth;});
+        auto edge=edges.begin();
+        auto blendUntil=[&](float z){
+            while(edge!=edges.end() && edge->depth<=z){
+                unsigned at=edge++->first;
+                for(unsigned i=0;i<3;i++){
+                    auto copy=vertices[at+i];
+                    vertices.push_back(copy);
+                }
+            }
+        };
+        for(auto& q:list.water){blendUntil(q.depth);layer(q,false);}
+        blendUntil(1.f);
+        for(auto& q:list.effects)if(!q.additive)layer(q,false);
+        glowStart=unsigned(vertices.size());
+        for(auto& q:list.effects)if(q.additive)layer(q,false);
+        panelStart=unsigned(vertices.size());
+        // The inventory builds its backdrop after the turntable model.
+        // Submit the rear panels first and keep labels above the model.
+        auto panel=[&](Widget q){
+            const bool fields=direct && q.progressive();
+            if(q.x==q.X || q.y==q.Y || !q.image || vertices.size()+6>vertexLimit)return;
+            // Reconstruct progressive boundaries once for every tile.
+            // Preserve the same shared edge after clipping or scaling.
+            float x=std::round(q.x)+w,y=std::round(q.y)+h;
+            float X=std::round(q.X)+w,Y=std::round(q.Y)+h;
+            if(x==X || y==Y)return;
+            float l=std::max(float(q.left),std::min(x,X)),r=std::min(float(q.right),std::max(x,X));
+            float t=std::max(float(q.top),std::min(y,Y)),b=std::min(float(q.bottom),std::max(y,Y));
+            if(l>=r || t>=b)return;
+            auto [it,fresh]=images.emplace(q.image.get(),0);
+            if(fresh)it->second=bind(0xc0000000u+unsigned(images.size()),q.image->image());
+            if(failed)return;
+            auto vertex=[&](float a,float d){
+                auto sample=[](float lo,float hi,float fraction,unsigned size){
+                    float p=lo+(hi-lo)*fraction;
+                    // Keep magnified atlas tiles out of adjacent icons.
+                    if(std::abs(hi-lo)>1 && (std::min(lo,hi)>0 || std::max(lo,hi)<size))
+                        p=std::clamp(p,std::min(lo,hi)+.5f,std::max(lo,hi)-.5f);
+                    return p/size;
+                };
+                float u=sample(q.u,q.U,(a-x)/(X-x),q.image->width);
+                float v=sample(q.v,q.V,(d-y)/(Y-y),q.image->height);
+                // Label coverage has a dedicated sampling rule. Keep the original
+                // glyph advances, hit regions and clipping rectangle.
+                vertices.push_back({a/w-1,1-d/h,1,1,u,v,q.color,it->second|(fields?0x01000000u:0u)|(direct && q.label?0x20000000u:0u)});
+            };
+            vertex(l,t);vertex(r,t);vertex(r,b);
+            vertex(l,t);vertex(r,b);vertex(l,b);
+            ++sprites;
+        };
+        // Layout depth belongs to the UI. Bucket by its eight logical
+        // layers, preserving front-to-back order within each layer.
+        auto panels=[&](unsigned depth){
+            // Widgets are produced front to back, including their backing
+            // tiles. Two windows can share a depth. A global text pass
+            // would lift the covered window's labels over a modal dialog.
+            for(auto i=list.sprites.rbegin();i!=list.sprites.rend();++i)
+                if(std::min(i->layer,7u)==depth)panel(*i);
+        };
+        bool preview=!world && actors;
+        if(preview)panels(0);
+        foreground=unsigned(vertices.size());
+        for(auto it=list.map.rbegin();it!=list.map.rend();++it)layer(*it,true);
+        for(unsigned depth=preview?1:0;depth<8;depth++)panels(depth);
+    }
+    template<class Actor> void actorTriangle(const render::Triangle& tri,unsigned tex,
+                       const Actor& actor,const unsigned (&slots)[3]){
+        if(failed || !w || !h)return;
+        if(vertices.size()+3>vertexLimit){failed=true;return;}
+        if((tex&0x80000000u)){
+            float z=(tri.p[0].screen.z+tri.p[1].screen.z+tri.p[2].screen.z)/(3.f*65535);
+            if(std::isfinite(z))edges.push_back({std::clamp(z,0.f,1.f),unsigned(vertices.size())});
+        }
+        // Keep the skinned clip coordinates intact through clipping and
+        // interpolation. Quantized screen samples are only for scene probes.
+        for(unsigned k=0;k<3;k++){
+            const auto& p=tri.p[k];
+            const auto& c=actor.corners[slots[k]].clip;
+            vertices.push_back({c[0]/w,-c[1]/h,actor.sky?0.f:c[2]/65535.f,c[3],
+                p.u,p.v,std::bit_cast<unsigned>(p.color),tex});
+        }
+    }
+    void triangle(const render::Triangle& tri,unsigned tex){
+        if(failed || !w || !h)return;
+        if(vertices.size()+3>vertexLimit){failed=true;return;}
+        for(auto& p:tri.p){
+            if(!p.screen.finite() || !std::isfinite(p.u) || !std::isfinite(p.v))return;
+        }
+        for(auto& p:tri.p){
+            // Reconstruct homogeneous W for perspective interpolation. The
+            // shared scene stores reverse depth in the camera's 16-bit units.
+            float z=std::clamp(p.screen.z/65535.f,0.f,1.f);
+            float q=std::max(1.f,p.screen.z-bias);
+            float clipW=1.f/q;
+            vertices.push_back({(p.screen.x/w-1)*clipW,(1-p.screen.y/h)*clipW,
+                z*clipW,clipW,p.u,p.v,std::bit_cast<unsigned>(p.color),tex});
+        }
+    }
+};
+}

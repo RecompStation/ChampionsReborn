@@ -123,14 +123,45 @@ See [engine/LICENSE](engine/LICENSE) for the upstream MIT notice and [the player
 
 ## Native engine development
 
-Use **Visual** in the launcher or **Options > Visual** in the title and pause menus. Select **Apply visual** in the launcher. In-game changes apply immediately and are saved to the launcher, except that HD texture packs load on the next start. Edge smoothing defaults to on. Other effects are opt-in. Existing users keep their previous mesh setting.
+Hybrid is the default. To try the new renderer, select Native (Experimental)
+under Visual > Rendering Mode, apply the change and restart. Native animation
+adds foot placement and tail motion on supported rigs.
+
+Keep your ISO available. The compact asset cache uses about 444 MiB per
+edition and streams large textures from the ISO. With less than 2 GiB free,
+a new compact import is skipped. For a larger cache of roughly 6 GiB per
+edition, enable Cache large textures on rebuild in the launcher, apply the
+visual settings and rebuild with at least 10 GiB free. To return to compact
+storage, clear that option, apply and rebuild.
+
+See the [native engine roadmap](NATIVE-ENGINE.md#roadmap) for completed phases, remaining work and verification criteria. Phase 8 provides independent asset previews. Phase 9 adds an opt-in [native gameplay renderer](NATIVE-ENGINE.md#independent-gameplay-frames) for the supported disc profiles. The launcher still defaults to hybrid rendering.
+
+Use **Visual** in the launcher or **Options > Visual** in the title and pause menus. Select **Apply visual** in the launcher. In-game changes apply immediately and are saved to the launcher, except that Rendering Mode and HD texture packs take effect on the next start. Edge smoothing defaults to on. Other effects are opt-in. Existing users keep their previous mesh setting.
 
 Open Options > Visual > More visual settings in game or Visual in the launcher.
 Ambient occlusion darkens creases, Bloom adds glow around bright surfaces
 and Distance haze softens distant scenery. All three are off by default.
-Reset all Visual settings also resets the options on the parent page.
+Select **Scene effects** on that page for **Dynamic lighting**, **Cast shadows**,
+**Reflections** and **Ground mist**. In the launcher these are on the Visual
+tab. All four are experimental and off by default. Each uses the native
+triangle renderer when needed and can increase CPU and memory use.
+**Low-cost scene effects** reduces shadow resolution, reflection steps and
+the number of lights when those effects are enabled. It is off by default.
+Reflections are approximate. Native mode also applies them to supported
+water surfaces. Low-cost mode reduces the work of the native fullscreen filters.
+**Reset all Visual settings** on the Scene effects page resets every Visual option.
 
-Native renderer handles supported 3D triangles and materials. Native
+**Rendering Mode** defaults to **Hybrid**. Choose **Native (Experimental)**
+in Visual and select **Apply visual** to use the independent renderer on the next
+launch. No other switches are required. In **Options > Visual**, confirm the
+mode or press left or right to change it. Restart the game when prompted.
+The **Hybrid geometry** setting retains your previous Native renderer preference
+for Hybrid mode and has no effect on Native mode.
+
+Hybrid geometry streams level geometry from your ISO and uses disc textures
+for matching terrain and worn equipment. Dynamic lighting reads each level's
+light direction and colour. Shadows and reflections can include nearby scenery
+outside your view. In Hybrid mode unsupported draws use the original path. Native
 animation decodes supported motion clips and skins character meshes.
 Both are experimental and off by default. You can switch either one
 during play. Like Native meshes, they use additional CPU time and memory.

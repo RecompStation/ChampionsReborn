@@ -5,6 +5,12 @@
 #include <cstdint>
 #include <vector>
 
+namespace champions { struct PlayerStatus; }
+namespace ps2::bridge { struct Builder; using PlayerStatus=champions::PlayerStatus; }
+namespace ps2::ui { struct List; }
+namespace ps2::live { struct ActorBatch; }
+namespace champions::display { struct Instance; }
+namespace champions::lighting { struct Frame; }
 namespace ps2::gs::gpu {
 
 enum class Mode { off, mirror, primary };
@@ -27,6 +33,16 @@ struct SurfaceTarget {
 extern Mode g_current_mode;  // set by init(); read through mode() on every shape, so it is not a call
 inline Mode mode() { return g_current_mode; }
 bool init(Mode m);
+bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champions::display::Instance* instance=nullptr);
+void sealNativeFrame();
+bool renderBetweenTicks();
+bool ownsPicture();
+bool nativeOutput(DisplaySource& src);
+bool beginModels(unsigned w,unsigned h);
+void drawInterface(const ui::List& list,unsigned w,unsigned h);
+void planNativeFrame(unsigned w,unsigned h,const champions::lighting::Frame& lighting,const bridge::PlayerStatus (&status)[4]);
+void finishTerrain(const champions::lighting::Frame& lighting);
+void beginOpaque(const State& state,const champions::lighting::Frame& lighting);
 void draw(const State &s, const Vertex *v, int count);
 void image_begin(const State &s);
 void image_data(const std::uint8_t *data, std::size_t bytes);

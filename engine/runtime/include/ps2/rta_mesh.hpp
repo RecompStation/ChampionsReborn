@@ -1,6 +1,6 @@
 #pragma once
 #include "ps2/rta_visual.hpp"
-#include "champions/animation.hpp"
+#include "champions/instances.hpp"
 #include <array>
 #include <algorithm>
 #include <bit>
@@ -11,8 +11,22 @@
 namespace ps2::mesh {
 // RTA's MSCAL 0x44 consumes one half of VU1's double buffer and
 // writes the strip after the other half. Do not share these across threads.
-inline bool enabled(){return visual::flags()&(visual::meshes|visual::animation);}
-inline thread_local unsigned drawing=0;
+inline bool enabled(){return visual::flags()&(visual::meshes|visual::animation|visual::reflections|visual::dynamic);}
+inline thread_local unsigned drawing=0,stripSlot=0;
+inline thread_local bool carryingClip=false;
+inline thread_local unsigned placement=0;
+// Developer-only terrain handoff. The upper 12 bits carry a word offset
+// instead of a reflection tint when both ends opt into this packet format.
+inline const auto terrainPass=(visual::initial()&visual::nativeMode)?std::string("native-only"):os::env("RTA_TERRAIN_PASS");
+inline const bool replaceTerrain=terrainPass=="1" || terrainPass=="omit";
+inline const bool nativeFrame=terrainPass=="native" || terrainPass=="native-only";
+inline const bool isolateActors=nativeFrame || terrainPass=="actors-only";
+inline const bool actorPass=isolateActors || terrainPass=="actors" || terrainPass=="actors-omit";
+inline thread_local unsigned actorTicket=0;
+inline const bool worldPass=actorPass || terrainPass=="world" || terrainPass=="world-omit";
+inline thread_local bool staticPacket=false;
+inline thread_local unsigned terrainStrip=0;
+inline thread_local bool terrainTaken=false;
 using Quad=std::array<unsigned,4>;
 using Point=std::array<float,4>;
 struct Batch {
@@ -32,12 +46,12 @@ inline Quad read(const unsigned char* p,unsigned pos){
 
 // Skin in homogeneous coordinates. The original animation evaluator has
 // already composed the joint palettes with the current view and projection.
-inline bool decode(Batch &batch,const unsigned char *ram,unsigned top,unsigned count,unsigned program=0x220){
+inline bool decode(Batch &batch,const unsigned char *ram,unsigned top,unsigned count,unsigned program=0x220,const unsigned char *source=nullptr,Point* normals=nullptr,champions::display::Influence* sourcePoints=nullptr){
     const bool world=program!=0x220;
-    const bool terrain=program==0x230;
-    const unsigned stride=world?3:4,limit=world?84:63;
+    const bool terrain=program==0x230 || program==0x240;
+    const unsigned stride=world && program!=0x240?3:4,limit=stride==3?84:63;
     if(count==0 || count>41 || (top!=256 && top!=635))return false;
-    const auto *in=ram+16*top;
+    const auto *in=source?source:ram+16*top;
     unsigned at=count*3+2,run=0,bone=0;
     unsigned key=2166136261u;
     for(unsigned i=0;i<count;++i){
@@ -55,12 +69,20 @@ inline bool decode(Batch &batch,const unsigned char *ram,unsigned top,unsigned c
         const auto normal=std::bit_cast<std::array<int,4>>(read(in,count+i));
         if(world)for(int j=0;j<3;++j)if(normal[j]<-128 || normal[j]>127)return false;
         champions::animation::Skin skin;
+        champions::display::Influence vertex{xyz,0,0,{float(normal[0]),float(normal[1]),float(normal[2])}};
+        unsigned shift=0;
         unsigned total=0;
         auto add=[&](unsigned joint,unsigned weight){
             if(joint>252 || joint%4 || weight>255)return false;
+            if(sourcePoints){
+                if(shift>=32)return false;
+                vertex.joints|=(joint/4)<<shift;
+                vertex.weights|=weight<<shift;
+                shift+=8;
+            }
             if(!world){
-                total+=weight;
-                return skin.add(joint/4,weight);
+                if(!skin.add(joint/4,weight))return false;
+                if(!normals){total+=weight;return true;}
             }
             // Remove projection scale from the palette before rotating
             // normals. The third camera axis is in W, not packed depth.
@@ -69,14 +91,14 @@ inline bool decode(Batch &batch,const unsigned char *ram,unsigned top,unsigned c
                 const auto row=std::bit_cast<Point>(read(ram,joint+j));
                 const float factor=xyz[j]*float(weight);
                 for(unsigned k=0;k<4;++k){
-                    clip[k]+=row[k]*factor;
-                    if(world && j<3 && k!=2){
+                    if(world)clip[k]+=row[k]*factor;
+                    if(j<3 && k!=2){
                         axis[k]+=float(normal[j])*row[k];
                         scale[k]+=row[k]*row[k];
                     }
                 }
             }
-            if(world)for(int k:{0,1,3}){
+            for(int k:{0,1,3}){
                 if(!(scale[k]>0))return false;
                 direction[k]+=axis[k]*float(weight)/std::sqrt(scale[k]);
             }
@@ -110,7 +132,7 @@ inline bool decode(Batch &batch,const unsigned char *ram,unsigned top,unsigned c
             return std::bit_cast<Point>(read(ram,joint*4+row));
         },clip))return false;
         auto dest=(read(in,2*count+2+i)[0]&0x7fff)/stride;
-        if(dest>=limit || total!=255 || (!terrain && !(clip[3]>0)))return false;
+        if(dest>=limit || total!=255 || (!terrain && !(nativeFrame && source && normals) && !(clip[3]>0)))return false;
         if(world){
             float x=direction[0],y=direction[1],z=direction[3];
             float length=std::sqrt(x*x+y*y+z*z);
@@ -118,6 +140,8 @@ inline bool decode(Batch &batch,const unsigned char *ram,unsigned top,unsigned c
             float diffuse=(-.46f*x-.64f*y-.61f*z)/length;
             batch.light[dest]=unsigned(std::clamp(128.f+20.f*(diffuse-.52f),106.f,140.f));
         }
+        if(sourcePoints)sourcePoints[dest]=vertex;
+        if(normals)normals[dest]=direction;
         batch.clip[dest]=clip;
     }
     // Packed texture seams duplicate a vertex into another strip slot.
@@ -126,6 +150,8 @@ inline bool decode(Batch &batch,const unsigned char *ram,unsigned top,unsigned c
         b=(b&0x7fff)/stride;
         if(a>=limit || b>=limit)return false;
         batch.light[b]=batch.light[a];
+        if(sourcePoints)sourcePoints[b]=sourcePoints[a];
+        if(normals)normals[b]=normals[a];
         batch.clip[b]=batch.clip[a];
         return true;
     };
@@ -147,7 +173,7 @@ inline bool decode(Batch &batch,const unsigned char *ram,unsigned top,unsigned c
         if(at>=128)return false;
         auto header=read(in,at);
         unsigned slots=header[0]&32767;
-        if(slots<3 || slots>83 || header[2]!=0x413)return false;
+        if(slots<3 || slots>=limit || header[2]!=(stride==3?0x413u:0x41f3u))return false;
         for(unsigned i=0;i<slots;++i)if(!batch.light[i])return false;
         batch.slots=slots;
     }
@@ -240,7 +266,7 @@ struct Surface {
     }
 };
 inline thread_local Surface surfaces[2];
-inline bool active(){return visual::flags()&(visual::lighting|visual::meshes|visual::animation);}
+inline bool active(){return visual::flags()&(visual::lighting|visual::meshes|visual::animation|visual::reflections|visual::dynamic);}
 inline void begin(const unsigned char* ram,unsigned top,unsigned n,unsigned address){
     if(top!=256 && top!=635)return;
     auto &surface=surfaces[top==256];

@@ -101,8 +101,14 @@ class Updates(unittest.TestCase):
                         patch.object(sys,"argv",["launcher.py",str(iso),"--build-only",flag]), \
                         patch.object(os,"umask"), patch.object(launcher.subprocess,"run") as command:
                     self.assertEqual(launcher.main(),0)
-                    command.assert_called_once_with([sys.executable,"-I","scripts/rta_build.py",
-                                                    str(iso.resolve()),*extra], cwd=root/"engine",check=True)
+                    command.assert_called_once()
+                    self.assertEqual(command.call_args.args,([sys.executable,"-I","scripts/rta_build.py",
+                                                           str(iso.resolve()),*extra],))
+                    kwargs=command.call_args.kwargs
+                    self.assertEqual(kwargs["cwd"],root/"engine")
+                    self.assertIs(kwargs["check"],True)
+                    self.assertEqual(kwargs["env"]["RTA_FULL_CONTENT"],"1" if extra else "0")
+                    (launcher.DATA/"full-content.txt").write_text("1")
 
     def test_unsafe_tar(self):
         with tempfile.TemporaryDirectory() as tmp:

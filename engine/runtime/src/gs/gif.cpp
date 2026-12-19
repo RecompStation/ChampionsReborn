@@ -154,8 +154,25 @@ void note(Odd &o, int path, std::uint32_t reg, char how, std::uint32_t address) 
 struct GsSink {
     int path;
     void tag(const Path &p, const Reg128 &q) {
-        mesh::drawing=path==1 && (q.w[0]&0xffff0000u)==mesh::tag && p.nreg==4 ? q.w[3] : 0;
-        mesh::terrain=path==1 && (q.w[0]&0xffff0000u)==mesh::terrainTag && p.nreg==3;
+        auto marker=q.w[0]>>16;
+        if(mesh::worldPass){
+            mesh::staticPacket=path==1 && (marker&0x2000) && (p.nreg==3 || p.nreg==4);
+            if(mesh::staticPacket)marker&=~0x2000u;
+        }
+        if(mesh::actorPass){
+            mesh::actorTicket=path==1 && (marker&0x800) && (p.nreg==3 || p.nreg==4)?q.w[2]>>16:0;
+            if(mesh::actorTicket)marker&=~0x800u;
+        }
+        mesh::carryingClip=path==1 && (marker==0x80 || marker==0x52cd || marker==0x52d4) && (p.nreg==3 || p.nreg==4);
+        if(mesh::worldPass)mesh::stripSlot=0;
+        mesh::drawing=path==1 && ((marker&~0x80u)<<16)==mesh::tag && p.nreg==4 ? q.w[3] : 0;
+        mesh::terrain=path==1 && ((marker&~0x80u)<<16)==mesh::terrainTag && p.nreg==3;
+        mesh::placement=mesh::carryingClip && marker!=0x52cd?q.w[3]:0;
+        if(mesh::replaceTerrain){
+            mesh::terrainTaken=false;
+            mesh::terrainStrip=mesh::placement;
+            mesh::placement&=0xfffffu;
+        }
         mesh::vertexLight=0;
         ++g_tags[path][p.flg];
         g_last_tag[path][0] = q.d[0];
@@ -431,6 +448,12 @@ void render(int path, const std::uint8_t *data, std::uint32_t qwc) {
     walk(g_paths[path], data, qwc, sink);
     mesh::drawing=0;
     mesh::terrain=false;
+    mesh::carryingClip=false;
+    mesh::placement=0;
+    mesh::staticPacket=false;
+    mesh::actorTicket=0;
+    mesh::terrainStrip=0;
+    mesh::terrainTaken=false;
     mesh::vertexLight=0;
 }
 

@@ -42,6 +42,17 @@ Getting started
    from the title screen. Resume latest uses the latest F5 snapshot instead.
 
 Visual settings
+Hybrid is the default. To try the new renderer, select Native (Experimental)
+under Visual > Rendering Mode, apply the change and restart. Native animation
+adds foot placement and tail motion on supported rigs.
+
+Keep your ISO available. The compact asset cache uses about 444 MiB per
+edition and streams large textures from the ISO. With less than 2 GiB free,
+a new compact import is skipped. For a larger cache of roughly 6 GiB per
+edition, enable Cache large textures on rebuild in the launcher, apply the
+visual settings and rebuild with at least 10 GiB free. To return to compact
+storage, clear that option, apply and rebuild.
+
 Use Visual in the launcher and select Apply visual. In game, use Options >
 Visual. Native meshes, world lighting, contact shadows, colour boost and
 edge smoothing can be changed while playing. F2 also changes edge smoothing.
@@ -51,10 +62,6 @@ Ambient occlusion darkens creases, Bloom adds glow around bright surfaces
 and Distance haze softens distant scenery. All three are off by default.
 Reset all Visual settings also resets the options on the parent page.
 
-Native renderer handles supported 3D triangles and materials. Native
-animation decodes supported motion clips and skins character meshes.
-Both are experimental and off by default. You can switch either one
-during play. Like Native meshes, they use additional CPU time and memory.
 The game still handles effects, menus and gameplay timing.
 
 Under Visual, select an example or type an asset key and choose Preview

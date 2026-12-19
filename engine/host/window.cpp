@@ -56,6 +56,7 @@
 #include "ps2/hitch.hpp"
 #include "ps2/os.hpp"
 #include "ps2/video.hpp"
+#include "champions/platform.hpp"
 #include "ps2/rta_visual.hpp"
 #include "stretch.hpp"
 #ifdef PS2_GPU
@@ -1880,6 +1881,8 @@ void wait_until(std::uint64_t target) {
 }
 
 void pace() {
+    static champions::platform::SimulationClock simulation;
+    if(!g_last)simulation={};
     if (no_limit()) return;
     static bool stuck = false;  // the device took no sound for a second; the clock paces the game until it takes some again
     if (g_audio && !audio_paced() && !stuck) {
@@ -1890,7 +1893,10 @@ void pace() {
         const auto period = static_cast<std::uint64_t>(frequency / (ps2::g_options.pal ? 50.0 : 60000.0 / 1001.0) * (1.0 + steer));
         const std::uint64_t now = SDL_GetPerformanceCounter();
         // more than two frames behind (a load, a hold): start counting again from now rather than rushing to catch up
-        if (g_last && now < g_last + 2 * period) {
+        if(ps2::visual::nativeStartup){
+            g_last=simulation.next(now,SDL_GetPerformanceFrequency(),ps2::g_options.pal,steer);
+            if(g_last>now)wait_until(g_last);
+        }else if (g_last && now < g_last + 2 * period) {
             g_last += period;
             wait_until(g_last);
         } else {
@@ -1924,7 +1930,10 @@ void pace() {
     const std::uint64_t frequency = SDL_GetPerformanceFrequency();
     const std::uint64_t period = ps2::g_options.pal ? frequency / 50 : frequency * 1001 / 60000;  // NTSC fields are 59.94 a second (system.cpp, frame_cycles)
     const std::uint64_t now = SDL_GetPerformanceCounter();
-    if (g_last && now - g_last < period) {
+    if(ps2::visual::nativeStartup){
+        g_last=simulation.next(now,frequency,ps2::g_options.pal);
+        if(g_last>now)wait_until(g_last);
+    }else if (g_last && now - g_last < period) {
         SDL_Delay(static_cast<Uint32>((period - (now - g_last)) * 1000 / frequency));
         g_last += period;
     } else {
@@ -2628,10 +2637,16 @@ int run_window(const std::function<int()> &emulate) {
             poll();
         }
         window_stage("drawing the pictures of the emulation (render_pending)");
+        auto idleRender=[&]{
+            static const bool interpolate=std::atoi(ps2::os::env("RTA_RENDER_HZ").c_str())>60;
+            if(interpolate && g_gpu_present && ps2::visual::nativeStartup){
+                if(!ps2::render_between_ticks())ps2::wait_render_work(1);
+            }else ps2::wait_render_work(4);
+        };
         if (!waits().on) {
             if (ps2::render_pending(g_gpu_present, g_gpu_present ? none : copy, show_speed, 8.0) == ps2::Rendered::idle) {
                 window_stage("waiting for the emulation to post work (wait_render_work)");
-                ps2::wait_render_work(4);
+                idleRender();
             }
             continue;
         }
@@ -2640,7 +2655,7 @@ int run_window(const std::function<int()> &emulate) {
         const auto t1 = WaitLog::Clock::now();
         if (idle) {
             window_stage("waiting for the emulation to post work (wait_render_work)");
-            ps2::wait_render_work(4);
+            idleRender();
         }
         waits().working.store(waits().working.load() + std::chrono::duration<double, std::milli>(t1 - t0).count());
         if (idle) waits().idle.store(waits().idle.load() + WaitLog::ms(t1));

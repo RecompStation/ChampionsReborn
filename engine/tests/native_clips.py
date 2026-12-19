@@ -7,6 +7,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"scripts"))
 import rta_motion
+import rta_assets
 import rta_profile
 
 
@@ -28,5 +29,28 @@ def check(executable, iso):
 if __name__ == "__main__":
     if len(sys.argv)<3:
         sys.exit("Usage: native_clips.py <native_pipeline executable> <ISO> [<ISO> ...]")
+    if sys.argv[2]=="--all":
+        for name in sys.argv[3:]:
+            iso=Path(name)
+            print(rta_profile.identify(iso)["id"],flush=True)
+            disc=rta_assets.Disc(iso)
+            try:
+                with tempfile.TemporaryDirectory() as tmp:
+                    clips=Path(tmp)/"clips"
+                    with clips.open("wb") as out:
+                        for extent in disc.archives.values():
+                            for key,size,at,_ in rta_assets.scene.entries(disc.file,*extent):
+                                if not key.endswith(".anm"):
+                                    continue
+                                data=disc.read(at,size)
+                                # The artist's empty skin test has no joints.
+                                if key=="skintest.anm" and data[:4]==bytes(4):
+                                    continue
+                                out.write(struct.pack("<I",size))
+                                out.write(data)
+                    subprocess.run([Path(sys.argv[1]).resolve(),clips],check=True)
+            finally:
+                disc.file.close()
+        sys.exit(0)
     for name in sys.argv[2:]:
         check(Path(sys.argv[1]).resolve(), Path(name))

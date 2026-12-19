@@ -48,10 +48,13 @@ def reserve_instance():
     raise ValueError("Four Champions instances are already open.")
 
 
+NATIVE_MODE=1<<16
+VISUAL_MASK=(NATIVE_MODE<<1)-1
+
 def visual_settings(data):
     try:
         bits=int((data/"visual.txt").read_text().strip())
-        return bits if 0<=bits<=2047 else 0
+        return bits if 0<=bits<=VISUAL_MASK else 0
     except (OSError,ValueError):
         if (data/"native-mesh").is_file():
             return 17
@@ -208,7 +211,9 @@ def run(options, number):
         args = [sys.executable, "-I", "scripts/rta_build.py", str(path)]
         if options.clean_rebuild:
             args.append("--clean")
-        subprocess.run(args, cwd=ENGINE, check=True)
+        flag=data/"full-content.txt"
+        build_env=dict(os.environ, RTA_FULL_CONTENT="1" if flag.is_file() and flag.read_text().strip()=="1" else "0")
+        subprocess.run(args, cwd=ENGINE, check=True, env=build_env)
     if not os.access(binary,os.X_OK):
         raise ValueError("No executable game build found. Try --rebuild.")
     if number == 1:
@@ -230,6 +235,8 @@ def run(options, number):
              RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",RTA_INSTANCE=str(number),PS2_WINDOW_TITLE="Champions - Return to Arms"+suffix+(" (temporary saves)" if number>1 else ""))
     visual=visual_settings(data)
     env["RTA_VISUAL"]=str(visual)
+    if env.get("RTA_TERRAIN_PASS")=="native-only":
+        del env["RTA_TERRAIN_PASS"]
     index=data/"Textures"/"textures_index.tsv"
     if visual&32 and index.is_file():
         env.setdefault("PS2_TEX_OVERRIDE_DIR",str(index))
@@ -301,8 +308,8 @@ def run(options, number):
                         log.write(line)
                 except OSError:
                     pass
-            visual_line=re.fullmatch(r"\[rta-visual\] ([0-9]{1,4})",line.strip())
-            if visual_line and int(visual_line[1])<=2047:
+            visual_line=re.fullmatch(r"\[rta-visual\] ([0-9]{1,6})",line.strip())
+            if visual_line and int(visual_line[1])<=VISUAL_MASK:
                 (data/"visual.txt").write_text(visual_line[1])
             confirm=re.fullmatch(r"\[rta-confirm-campaign\] ([01])",line.strip())
             if confirm:

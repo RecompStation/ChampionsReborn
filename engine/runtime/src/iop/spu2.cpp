@@ -1,3 +1,4 @@
+#include "champions/platform.hpp"
 #include "spu2.hpp"
 
 #include "hw.hpp"
@@ -246,29 +247,17 @@ void check_irq(std::uint32_t address, std::uint32_t words) {
 // samples = false reads only the block's header (its flags and where the next block is), for a voice whose envelope has stopped:
 // its samples are never heard, and a key on decodes the voice afresh.
 void decode_block(Voice &v, std::int16_t *out, bool samples = true) {
-    static const int kFilter[5][2] = {{0, 0}, {60, 0}, {115, -52}, {98, -55}, {122, -60}};
-    const std::uint16_t *const ram = g_ram.data();
-    const std::uint32_t at = v.next & kRamMask;
-    const std::uint16_t header = ram[at];
-    const int shift = header & 0xF, filter = std::min((header >> 4) & 0xF, 4);
-    const unsigned flags = header >> 8;
-    if (samples) {
-        // the history in locals, so the 28 dependent steps do not go through memory
-        const int f0 = kFilter[filter][0], f1 = kFilter[filter][1];
-        std::int32_t s1 = v.s1, s2 = v.s2;
-        for (int j = 0; j < 7; ++j) {
-            const std::uint16_t word = ram[(at + 1 + j) & kRamMask];
-            for (int q = 0; q < 4; ++q) {
-                std::int32_t sample = static_cast<std::int16_t>(((word >> (q * 4)) & 0xF) << 12) >> shift;
-                sample += (s1 * f0 + s2 * f1 + 32) >> 6;
-                sample = std::clamp(sample, -32768, 32767);
-                s2 = s1;
-                s1 = sample;
-                out[j * 4 + q] = static_cast<std::int16_t>(sample);
-            }
+    const auto at=v.next & kRamMask;
+    const auto header=g_ram[at];
+    const unsigned flags=header>>8;
+    if(samples){
+        std::uint16_t wrapped[7];
+        auto data=g_ram.data()+at+1;
+        if(at>kRamMask-7){
+            for(unsigned j=0;j<7;j++)wrapped[j]=g_ram[(at+1+j)&kRamMask];
+            data=wrapped;
         }
-        v.s1 = s1;
-        v.s2 = s2;
+        champions::platform::decodeVag(header,data,out,v.s1,v.s2);
     }
     v.block[out == v.buffer ? 0 : 1] = at;
     block_end(v)[out == v.buffer ? 0 : 1] = (flags & 1u) != 0;
@@ -409,7 +398,9 @@ template <bool kSweep>
 void render_voice_batch(Voice &v, std::uint32_t bit, const Routing &route, std::int32_t (*dry)[2], std::int32_t (*wet)[2], std::int16_t *raw, const std::int16_t *noise) {
     const std::uint32_t step = std::min<std::uint32_t>(v.pitch, 0x3FFFu);
     const std::int32_t fixed_l = static_cast<std::int16_t>(v.voll << 1), fixed_r = static_cast<std::int16_t>(v.volr << 1);
-    const bool to_dry_l = route.dry[0] & bit, to_dry_r = route.dry[1] & bit, to_wet_l = route.wet[0] & bit, to_wet_r = route.wet[1] & bit;
+    const champions::platform::StereoRoute bus{
+        bool(route.dry[0]&bit),bool(route.dry[1]&bit),
+        bool(route.wet[0]&bit),bool(route.wet[1]&bit)};
     std::int32_t made[kBatch];  // !kSweep: the voice's sample after its envelope, for the samples 0 .. count-1
     unsigned count = 0;
     std::uint32_t position = v.position;
@@ -456,10 +447,7 @@ void render_voice_batch(Voice &v, std::uint32_t bit, const Routing &route, std::
             // the volume sweeps step once per sample whatever the voice is sent to
             const std::int32_t l = out * (v.voll & 0x8000u ? volume(v.voll, v.vol[0]) : fixed_l) >> 15;
             const std::int32_t r = out * (v.volr & 0x8000u ? volume(v.volr, v.vol[1]) : fixed_r) >> 15;
-            if (to_dry_l) dry[n][0] += l;
-            if (to_dry_r) dry[n][1] += r;
-            if (to_wet_l) wet[n][0] += l;
-            if (to_wet_r) wet[n][1] += r;
+            bus.sample(dry[n],wet[n],l,r);
         } else {
             made[n] = out;
             count = n + 1;
@@ -471,18 +459,7 @@ void render_voice_batch(Voice &v, std::uint32_t bit, const Routing &route, std::
     if constexpr (!kSweep) {
         if (raw)
             for (unsigned n = 0; n < count; ++n) raw[n] = clamp16(made[n]);
-        if (to_dry_l || to_wet_l) {
-            std::int32_t l[kBatch];
-            for (unsigned n = 0; n < count; ++n) l[n] = made[n] * fixed_l >> 15;
-            if (to_dry_l) for (unsigned n = 0; n < count; ++n) dry[n][0] += l[n];
-            if (to_wet_l) for (unsigned n = 0; n < count; ++n) wet[n][0] += l[n];
-        }
-        if (to_dry_r || to_wet_r) {
-            std::int32_t r[kBatch];
-            for (unsigned n = 0; n < count; ++n) r[n] = made[n] * fixed_r >> 15;
-            if (to_dry_r) for (unsigned n = 0; n < count; ++n) dry[n][1] += r[n];
-            if (to_wet_r) for (unsigned n = 0; n < count; ++n) wet[n][1] += r[n];
-        }
+        bus.block(dry,wet,{made,count},fixed_l,fixed_r);
     }
 }
 
@@ -548,7 +525,7 @@ void feed_input(int core) {
     }
 }
 
-void render_input(int core, const Routing &route, std::int32_t *dry, std::int32_t *wet, std::int16_t &raw_l, std::int16_t &raw_r) {
+void render_input(int core, const Routing &route, champions::platform::StereoRoute::Pair &dry, champions::platform::StereoRoute::Pair &wet, std::int16_t &raw_l, std::int16_t &raw_r) {
     Core &k = g_cores[core];
     if (!k.input_count) return;
     const unsigned slot = k.input_read;
@@ -556,10 +533,8 @@ void render_input(int core, const Routing &route, std::int32_t *dry, std::int32_
     raw_l = k.input[slot][0];
     raw_r = k.input[slot][1];
     const std::int32_t l = k.input[slot][0] * static_cast<std::int16_t>(k.bvol[0]) >> 15, r = k.input[slot][1] * static_cast<std::int16_t>(k.bvol[1]) >> 15;
-    dry[0] += l;
-    dry[1] += r;
-    if (route.input_wet[0]) wet[0] += l;
-    if (route.input_wet[1]) wet[1] += r;
+    champions::platform::StereoRoute{true,true,route.input_wet[0],route.input_wet[1]}
+        .sample(dry,wet,l,r);
     k.input_read = (k.input_read + 1) % kInputFrames;
     --k.input_count;
 }
@@ -756,7 +731,7 @@ void tick() {
     }
     std::int32_t peak_pre[2] = {}, peak_out = 0;  // for the problem report: the loudest sample before and after the master volume
     for (unsigned n = 0; n < kBatch; ++n) {
-        std::int32_t mix[2] = {};
+        champions::platform::StereoMix mix;
         for (int c = 0; c < 2; ++c) {
             peak_pre[c] = std::max({peak_pre[c], std::abs(sum[c][n][0]), std::abs(sum[c][n][1])});
             const std::int32_t l = sum[c][n][0] * master(g_cores[c].mvol[0]) >> 15, r = sum[c][n][1] * master(g_cores[c].mvol[1]) >> 15;
@@ -764,11 +739,9 @@ void tick() {
                 rings[1][0][n] = clamp16(l);
                 rings[1][1][n] = clamp16(r);
             }
-            mix[0] += l;
-            mix[1] += r;
+            mix.add(l,r);
         }
-        out[n * 2] = clamp16(mix[0]);
-        out[n * 2 + 1] = clamp16(mix[1]);
+        mix.store(out+n*2);
         peak_out = std::max({peak_out, std::abs(static_cast<std::int32_t>(out[n * 2])), std::abs(static_cast<std::int32_t>(out[n * 2 + 1]))});
     }
     note_batch(peak_pre, peak_out);

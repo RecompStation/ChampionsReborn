@@ -918,6 +918,16 @@ fn fetch_at(s: Setup, x: u32, y: u32, k: u32) -> u32 {
         // texture; the bound keeps the index inside the buffer in any case (in place of wgpu's run-time check, PS2_GPU_TRUSTED)
         let hd_shift = (s.dec >> 28u) & 7u;
         let dec_base = s.dec & 0x0FFFFFFFu;
+        if ((s.dec & 0x80000000u) != 0u) {
+            // Disc images are tightly packed. The surrounding page can hold
+            // unrelated material data, so preserve the original border taps.
+            let size = decoded[min(dec_base, arrayLength(&decoded) - 1u)];
+            let width = size & 65535u;
+            if (x < width && y < (size >> 16u)) {
+                return decoded[min(dec_base + 1u + y*width + x, arrayLength(&decoded) - 1u)];
+            }
+            return convert(s, load_texel(addr(s.tf, x, y), k));
+        }
         return decoded[min(dec_base + (y << (s.tw + hd_shift)) + x, arrayLength(&decoded) - 1u)];
     }
     return convert(s, load_texel(addr(s.tf, x, y), k));
@@ -1693,12 +1703,23 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
     ui_size = vec2<i32>(0);
     switch kind {
         case 0u {
-            let x0 = fat(p + 4u);
-            let y0 = fat(p + 5u);
-            let x1 = fat(p + 6u);
-            let y1 = fat(p + 7u);
-            let x2 = fat(p + 8u);
-            let y2 = fat(p + 9u);
+            var x0 = fat(p + 4u);
+            var y0 = fat(p + 5u);
+            var x1 = fat(p + 6u);
+            var y1 = fat(p + 7u);
+            var x2 = fat(p + 8u);
+            var y2 = fat(p + 9u);
+            let layout_bits = data[p + 27u];
+            let project_clip = (layout_bits & 0x00800000u) != 0u;
+            if (project_clip) {
+                let dx = f32((layout_bits >> 3u)&1023u)-2048.0;
+                let dy = f32((layout_bits >> 13u)&1023u)*0.5-2048.0;
+                let w = vec3f(fat(p+17u),fat(p+20u),fat(p+23u));
+                let xx = floor(vec3f(32768.)+16.*vec3f(x0,x1,x2)/w)/16.+vec3f(dx);
+                let yy = floor(vec3f(32768.)+16.*vec3f(y0,y1,y2)/w)/16.+vec3f(dy);
+                x0=xx.x; x1=xx.y; x2=xx.z;
+                y0=yy.x; y1=yy.y; y2=yy.z;
+            }
             let inv = fat(p + 10u);
             let s0 = edge_at(x1, y1, x2, y2, px, py) * inv;
             let s1 = edge_at(x2, y2, x0, y0, px, py) * inv;
@@ -1786,6 +1807,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             let t1 = vertex_tex(p, 1u);
             let t2 = vertex_tex(p, 2u);
             var t = weighted4(t0, t1, t2, w0, w1, w2);
+            if (project_clip) {t.z=1.;}
             t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
             if ((material_bits & 0x1ffff800u)!=0u) {
                 let l0 = f32((material_bits >> 11u)&63u);

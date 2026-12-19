@@ -7,8 +7,14 @@
 #include <memory>
 #include <mutex>
 #include <vector>
+#include <unordered_map>
 
 namespace champions {
+struct PlayerStatus {
+    float health{},mana{};
+    unsigned level{},active{};
+};
+static_assert(sizeof(PlayerStatus)==16);
 using Id=std::uint32_t;
 struct Vec {
     float x{},y{},z{};
@@ -67,14 +73,89 @@ struct Camera {
 };
 struct Vertex { Vec position;float u,v;std::array<std::uint8_t,4> color; };
 struct Material {Id texture,width,height;bool cutout;Id combine{};bool textureAlpha{};};
-struct Mesh {Id first,count,material;Bounds bounds;Id source{};};
-enum class Kind:Id {root,surface,player,enemy};
+struct Mesh {Id first,count,material;Bounds bounds;Id source{},instance{},tint{},equipment{};};
+// Immutable within one level. Return original mesh order so equal-depth
+// surfaces still have deterministic ordering after the material sort.
+struct SpatialIndex {
+    struct Branch {Bounds box;Id first,count,right;};
+    std::vector<Branch> branches;
+    std::vector<Id> order;
+    Id build(const std::vector<Mesh>& meshes,Id first,Id count){
+        Id node=Id(branches.size());
+        Bounds box;
+        for(Id i=first;i<first+count;++i){
+            auto& b=meshes[order[i]].bounds;
+            box.add(b.lo);box.add(b.hi);
+        }
+        branches.push_back({box,first,count,0});
+        if(count>8){
+            Vec size=box.hi-box.lo;
+            auto axis=[size](Vec p){
+                return size.x>=size.y && size.x>=size.z?p.x:size.y>=size.z?p.y:p.z;
+            };
+            auto center=[&](Id i){
+                auto& b=meshes[i].bounds;
+                return axis(b.lo)+axis(b.hi);
+            };
+            auto start=order.begin()+first;
+            std::nth_element(start,start+count/2,start+count,[&](Id i,Id j){return center(i)<center(j);});
+            build(meshes,first,count/2);
+            Id right=build(meshes,first+count/2,count-count/2);
+            branches[node].right=right;
+        }
+        return node;
+    }
+    template<class Predicate> void query(const std::vector<Mesh>& meshes,Predicate accept,std::vector<Id>& ids){
+        ids.clear();
+        if(order.size()!=meshes.size()){
+            branches.clear();order.resize(meshes.size());
+            for(Id i=0;i<order.size();++i)order[i]=i;
+            if(!order.empty())build(meshes,0,Id(order.size()));
+        }
+        if(branches.empty())return;
+        auto visit=[&](auto& self,Id index)->void{
+            auto& b=branches[index];
+            if(!accept(b.box))return;
+            if(b.right){self(self,index+1);self(self,b.right);return;}
+            for(Id i=b.first;i<b.first+b.count;++i)
+                if(accept(meshes[order[i]].bounds))ids.push_back(order[i]);
+        };
+        visit(visit,0);
+        std::sort(ids.begin(),ids.end());
+    }
+};
+// Keys are adapter-local. Render work only carries monotonic identities.
+struct EntitySet {
+    using Key=std::uint64_t;
+    struct Item {Key model,identity,last;};
+    std::unordered_map<Key,Item> items;
+    Key serial{},area{},tick{};
+    void begin(Key zone,Key frame){
+        if(zone!=area || frame!=tick+1)items.clear();
+        tick=frame;area=zone;
+    }
+    Key observe(Key source,Key model){
+        auto& item=items[source];
+        if(!item.identity || item.model!=model)item={model,++serial,tick};
+        item.last=tick;
+        return item.identity;
+    }
+    void retain(Key source,Key model){
+        auto it=items.find(source);
+        if(it!=items.end() && it->second.model==model)it->second.last=tick;
+    }
+    void finish(){
+        std::erase_if(items,[&](auto& it){return it.second.last!=tick;});
+    }
+};
+enum class Kind:Id {root,surface,player,enemy,pickup};
 constexpr Id none=~Id{};
 struct Node {
     Kind kind;
     Id parent=none,mesh=none,slot=none,model=none;
     Transform local{};
     bool enabled=true;
+    std::uint64_t identity{};
 };
 struct Scene {
     std::uint64_t frame{};
@@ -84,6 +165,41 @@ struct Scene {
     std::vector<Id> indices;
     std::vector<Mesh> meshes;
     std::vector<Material> materials;
+    struct Support {
+        Id mesh=none,triangle=none;
+        float height{};
+        Vec normal{};
+        explicit operator bool()const{return mesh!=none;}
+    };
+    Support support(SpatialIndex& spatial,std::vector<Id>& nearby,Vec toe,float base,float range)const{
+        Support best;
+        if(!toe.finite() || !std::isfinite(base) || !std::isfinite(range) || range<=0)return best;
+        spatial.query(meshes,[&](auto& b){
+            return b.lo.x<=toe.x && toe.x<=b.hi.x && b.lo.y<=toe.y && toe.y<=b.hi.y &&
+                b.lo.z<base+range && b.hi.z>base-range;
+        },nearby);
+        for(auto id:nearby){
+            const auto& m=meshes[id];
+            for(Id j=m.first;j<m.first+m.count;j+=3){
+                auto at=[&](Id k){return vertices[indices[k]].position;};
+                auto a=at(j),u=at(j+1)-a,v=at(j+2)-a,d=toe-a;
+                auto n=u.cross(v);
+                if(n.z*n.z<.6f*n.dot(n) || std::abs(n.z)<.001f)continue;
+                float x=d.cross(v).z/n.z,y=u.cross(d).z/n.z;
+                if(x<0 || y<0 || x+y>1)continue;
+                float h=a.z+x*u.z+y*v.z;
+                if(std::abs(h-base)<range){
+                    best={id,(j-m.first)/3,h,(n.z<0?n*(-1.f):n).unit()};
+                    range=std::abs(h-base);
+                }
+            }
+        }
+        return best;
+    }
+    float ground(SpatialIndex& spatial,std::vector<Id>& nearby,Vec toe,float base,float scale)const{
+        auto hit=support(spatial,nearby,toe,base,4*scale);
+        return hit?hit.height:base;
+    }
     void reset(std::uint64_t n){
         frame=n;camera={};nodes.clear();vertices.clear();indices.clear();meshes.clear();materials.clear();
         nodes.push_back({Kind::root});
@@ -102,6 +218,15 @@ struct Scene {
     }
     struct Hit {Id node=none,triangle=none;float distance=INFINITY;Vec point{};};
     // Two-sided picking in world coordinates, independent of the original view.
+    // A point projectile travels only the segment covered by one tick.
+    // Leave authoritative damage and trigger decisions to the game.
+    Hit sweep(Vec from,Vec to)const{
+        Vec delta=to-from;
+        float length2=delta.dot(delta);
+        if(!from.finite() || !to.finite() || !std::isfinite(length2) || length2<=0)return {};
+        auto hit=pick(from,delta);
+        return hit.distance<=std::sqrt(length2)?hit:Hit{};
+    }
     Hit pick(Vec origin,Vec direction)const{
         direction=direction.unit();
         Hit hit;

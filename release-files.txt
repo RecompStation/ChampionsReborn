@@ -8,6 +8,11 @@ Launcher/Updates.cs
 VERSION
 Launcher/OnlineRoom.cs
 Launcher/crest.ico
+Launcher/Art/Disease.png
+Launcher/Art/Faydwer.png
+Launcher/Art/Frozen.png
+Launcher/Art/Hall.png
+Launcher/Art/War.png
 engine/scripts/rta_saves.py
 engine/.gitattributes
 engine/.gitignore

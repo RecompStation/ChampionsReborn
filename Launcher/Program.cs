@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false);
+record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false);
 partial class Champions : Form, IMessageFilter {
     static readonly string home=AppContext.BaseDirectory, engine=Path.Combine(home,"engine"),
         disc=Path.Combine(home,"disc.path"),
@@ -92,6 +92,12 @@ partial class Champions : Form, IMessageFilter {
             if(check){
                 if(instance!=1)throw new Exception("Launcher check already running.");
                 CheckSlots();
+                if(StartupScene(JsonSerializer.Deserialize<Settings>("{}")!)!=0)return 12;
+                for(int i=0;i<namesOfThemes.Length;i++){
+                    var saved=new Settings(Theme:i);
+                    if(StartupScene(JsonSerializer.Deserialize<Settings>(JsonSerializer.Serialize(saved))!)!=i)return 13;
+                    if((uint)StartupScene(saved with{ShuffleThemes=true})>=namesOfThemes.Length)return 14;
+                }
             }
             if(!args.Contains("--check"))Directory.CreateDirectory(saveRoot);
             using var form=new Champions();
@@ -118,7 +124,7 @@ partial class Champions : Form, IMessageFilter {
                    DisplayUpdate("[rta-visual] 65536",sample) is not {Visual:NativeMode} ||
                    DisplayUpdate("[rta-visual] 524287",sample) is not {Visual:VisualMask} ||
                    DisplayUpdate("[rta-visual] 524288",sample)!=null)return 11;
-                for(int i=0;i<6;i++){
+                for(int i=0;i<7;i++){
                     form.ShowPage(i);
                     if(i==2){
                         var b=form.bindings["cross"];
@@ -147,6 +153,15 @@ partial class Champions : Form, IMessageFilter {
                     using var shot=new Bitmap(form.Width,form.Height);
                     form.DrawToBitmap(shot,form.Bounds with { X=0,Y=0 });
                     shot.Save($"screen-{i}.png");
+                    if(i==6){
+                        for(int theme=0;theme<namesOfThemes.Length;theme++){
+                            form.SetScene(theme);
+                            form.ShowPage(6);
+                            if(!form.page.Controls.OfType<Button>().Any(b=>b.Text==namesOfThemes[theme] && b.BackColor==gold))return 11;
+                            form.DrawToBitmap(shot,form.Bounds with {X=0,Y=0});
+                            shot.Save($"theme-{theme}.png");
+                        }
+                    }
                 }
                 return form.Ready() ? 0:1;
             }
@@ -194,9 +209,10 @@ partial class Champions : Form, IMessageFilter {
         RestoreProfile();
         DoubleBuffered=true;
         page.BackColor=Color.Transparent;
+        scene=StartupScene(settings);
         StartScene();
-        string[] tabs={"Play","Display","Controls","Saves","Online","Visual"};
-        for(int i=0;i<tabs.Length;i++){int t=i;Btn(this,30+i*126,68+extra,119,tabs[i],()=>ShowPage(t)).Tag=i;}
+        string[] tabs={"Play","Display","Controls","Saves","Online","Visual","Themes"};
+        for(int i=0;i<tabs.Length;i++){int t=i;Btn(this,30+i*107,68+extra,102,tabs[i],()=>ShowPage(t)).Tag=i;}
         Add(this,page,30,122+extra,752,425);
         Add(this,status,30,558+extra,750,44);status.ForeColor=gold;
         FormClosing+=(_,e)=>{if(busy){e.Cancel=true;status.Text="Wait for the build or close the game first.";}};
@@ -208,6 +224,7 @@ partial class Champions : Form, IMessageFilter {
         ShowPage(0);
     }
     void ShowPage(int n){
+        onThemes=n==6;
         EndCapture();
         foreach(var tab in Controls.OfType<Button>()){
             bool active=Equals(tab.Tag,n);
@@ -220,6 +237,7 @@ partial class Champions : Form, IMessageFilter {
             if(child!=height&&child!=aspect&&child!=scale&&child!=full&&child!=states&&!pads.Contains(child))child.Dispose();
         }
         status.Text="";
+        redraw();
         if(n==0){
             TextAt(page,0,10,740,(Ready()?"Ready to play":"Set up your game")+suffix,15,true);
             TextAt(page,0,60,740,profile==null?"ISO: "+Supported:$"ISO: {profile.label}  /  {profile.video}",11,true);
@@ -250,6 +268,7 @@ partial class Champions : Form, IMessageFilter {
         }else if(n==2) ControlsPage();
         else if(n==4) OnlinePage();
         else if(n==5) VisualPage();
+        else if(n==6) ThemePage();
         else{
             TextAt(page,0,8,730,"Quick saves",15,true);
             Add(page,states,0,55,745,214);states.BackColor=slate;states.ForeColor=Color.White;states.BorderStyle=BorderStyle.None;
@@ -600,7 +619,7 @@ partial class Champions {
     sealed class GlassPanel : Panel {
         public GlassPanel(){ DoubleBuffered=true; }
     }
-    float drift,phase;
+    float drift,tilt,phase;
     protected override void OnPaintBackground(PaintEventArgs e){
         if(BackgroundImage is not Bitmap frame){base.OnPaintBackground(e);return;}
         var area=Rectangle.Intersect(ClientRectangle,e.ClipRectangle);
@@ -624,15 +643,17 @@ partial class Champions {
                 if(c.BackColor.A<255)c.Invalidate();
             status.Invalidate();
         }
+        redraw=Render;
         clock.Tick+=(_,_)=>{
             if(WindowState!=FormWindowState.Normal || !ContainsFocus)return;
             drift+=(Math.Clamp(2f*PointToClient(MousePosition).X/ClientSize.Width-1,-1,1)-drift)*.09f;
+            tilt+=(Math.Clamp(2f*PointToClient(MousePosition).Y/ClientSize.Height-1,-1,1)-tilt)*.09f;
             phase=(phase+.45f)%180;
             Render();
         };
         status.TextChanged+=(_,_)=>Render();
         ClientSizeChanged+=(_,_)=>Render();
-        Disposed+=(_,_)=>{clock.Dispose();gate?.Dispose();BackgroundImage?.Dispose();};
+        Disposed+=(_,_)=>{clock.Dispose();gate?.Dispose();DisposePainting();BackgroundImage?.Dispose();};
         Render();
         clock.Enabled=!Environment.GetCommandLineArgs().Contains("--check") && SystemInformation.UIEffectsEnabled && SystemInformation.IsMenuAnimationEnabled;
     }
@@ -645,78 +666,16 @@ partial class Champions {
         float header=h-548;
         float offset=(header-162)/2;
         g.TranslateTransform(0,offset);
-        using var sky=new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0,-1,810,325),Color.FromArgb(7,16,37),Color.FromArgb(97,173,184),90);
-        g.FillRectangle(sky,0,0,810,320);
-        var rng=new Random(53);
-        using var paint=new SolidBrush(Color.LightCyan);
-        for(int i=0;i<125;i++)g.FillEllipse(paint,rng.Next(810),rng.Next(110),1.3f,1.3f);
-        float moon=577+drift*2;
-        for(int r=110;r>31;r-=3){
-            paint.Color=Color.FromArgb(7,157,239,255);
-            g.FillEllipse(paint,moon-r,66-r,r*2,r*2);
-        }
-        paint.Color=Color.FromArgb(230,251,243);
-        g.FillEllipse(paint,moon-31,35,62,62);
-        void Ridge(Color color,float speed,int y, float relief=1){
-            paint.Color=color;
-            var points=new List<PointF>{new(-50,820)};
-            for(int x=-40;x<870;x+=5)
-                points.Add(new(x+speed*drift,y+relief*(19*MathF.Sin(x*.037f+speed)+7*MathF.Cos(x*.085f)+rng.Next(7))));
-            points.Add(new(880,820));
-            g.FillPolygon(paint,points.ToArray());
-        }
-        Ridge(Color.FromArgb(60,103,128),-4,97);
-        Ridge(Color.FromArgb(33,64,88),-7,118);
-        var stone=Color.FromArgb(13,29,47);
-        g.TranslateTransform(-10*drift,0);
-        paint.Color=stone;
-        g.FillPolygon(paint,new Point[]{new(481,218),new(596,112),new(630,95),new(703,99),new(807,218)});
-        void Tower(int x,int y,int w){
-            paint.Color=stone;
-            g.FillRectangle(paint,x-w,y,w*2,124-y);
-            g.FillPolygon(paint,new Point[]{new(x-w-3,y),new(x,y-w*3),new(x+w+3,y)});
-            paint.Color=Color.Wheat;
-            for(int j=y+5;j<105;j+=13)g.FillRectangle(paint,x-1,j,2,5);
-        }
-        Tower(615,90,6);Tower(635,69,9);Tower(660,51,12);Tower(682,78,8);Tower(700,87,6);
-        g.TranslateTransform(10*drift,0);
-        // Generate every pine in world coordinates before applying camera motion.
-        void Forest(int count,float baseline,float depth,float height,Color color){
-            paint.Color=color;
-            for(int i=0;i<count;i++){
-                float world=rng.Next(-65,875);
-                float x=world-depth*drift;
-                float edge=MathF.Pow(Math.Abs(world-405)/405,3);
-                float size=height*(.38f+rng.NextSingle()*.62f+edge*1.45f);
-                float bottom=baseline+30*MathF.Sin(world*.012f)+rng.Next(22);
-                g.FillRectangle(paint,x-size*.016f,bottom-size*.8f,size*.032f,size*.8f);
-                for(int j=0;j<6;j++){
-                    float y=bottom-size+j*size*.115f,w=size*(.045f+j*.023f);
-                    g.FillPolygon(paint,new PointF[]{new(x,y),new(x-w,y+size*.29f),new(x+w,y+size*.29f)});
-                }
-            }
-        }
-        Ridge(Color.FromArgb(19,43,61),-12,169,1.7f);
-        Forest(94,202,14,68,Color.FromArgb(19,43,61));
-        using var mist=new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0,185,810,420),Color.FromArgb(0,96,180,191),Color.FromArgb(128,197,202),90);
-        g.FillRectangle(mist,0,186,810,418);
-        Ridge(Color.FromArgb(32,75,89),-17,422,3);
-        Forest(105,470,18,118,Color.FromArgb(32,75,89));
-        Ridge(Color.FromArgb(13,37,51),-23,556,2);
-        Forest(85,590,24,162,Color.FromArgb(13,37,51));
-        Forest(65,740,32,213,Color.FromArgb(6,17,29));
+        DrawLandscape(g);
+
         using var veil=new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(-1,0,560,820),Color.FromArgb(175,8,14,25),Color.FromArgb(0,8,14,25),0f);
         g.FillRectangle(veil,0,0,558,820);
         DrawGate(g);
-        for(int i=0;i<42;i++){
-            float t=(phase+i*43)%180;
-            paint.Color=Color.FromArgb((int)(205*MathF.Sin(t*MathF.PI/180)),255,188,84);
-            g.FillEllipse(paint,rng.Next(810)+9*MathF.Sin(t*.05f)-14*drift,755-t*4.2f,2,2);
-        }
+        DrawParticles(g);
         g.TranslateTransform(0,-offset);
         using var trim=new Pen(Color.FromArgb(210,212,170,102));
         void PanelFrame(float y,float height){
-            paint.Color=Color.FromArgb(172,16,11,13);
+            using var paint=new System.Drawing.Drawing2D.LinearGradientBrush(new RectangleF(15,y,780,height),Color.FromArgb(185,12,9,13),Color.FromArgb(onThemes && height>100?8:142,12,9,13),0f);
             g.FillRectangle(paint,16,y,778,height);
             g.DrawRectangle(Pens.Black,15,y-1,780,height+2);
             g.DrawRectangle(trim,16,y,778,height);
@@ -730,7 +689,7 @@ partial class Champions {
         if(!string.IsNullOrWhiteSpace(status.Text))PanelFrame(header+495,49);
         g.TranslateTransform(0,offset);
         float factor=Math.Min(1,header/92);
-        g.TranslateTransform(263-152*factor,84);
+        g.TranslateTransform(274-152*factor,84);
         g.ScaleTransform(factor,factor);
         using var title=new Font("Georgia",45,FontStyle.Bold,GraphicsUnit.Pixel);
         using var subtitle=new Font("Georgia",16,FontStyle.Bold,GraphicsUnit.Pixel);
@@ -754,7 +713,7 @@ partial class Champions {
             gate=new Bitmap(1740,1660,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
             using var stone=Graphics.FromImage(gate);
             stone.ScaleTransform(2,2);
-            stone.TranslateTransform(30,0);
+            stone.TranslateTransform(30,10);
             stone.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             var random=new Random(76);
             using var mortar=new Pen(Color.FromArgb(21,16,16),2);
@@ -778,10 +737,10 @@ partial class Champions {
             }
             for(int i=0;i<2;i++){
                 var state=stone.Save();
-                if(i==1){stone.TranslateTransform(810,0);stone.ScaleTransform(-1,1);}
-                for(int y=100;y<830;y+=44)Block([new(-30,y),new(41,y),new(41,y+44),new(-30,y+44)]);
+                if(i==1){stone.TranslateTransform(831,0);stone.ScaleTransform(-1,1);}
+                for(int y=i==1?-32:100;y<830;y+=44)Block([new(-30,y),new(41,y),new(41,y+44),new(-30,y+44)]);
                 PointF Arc(float a,float r)=>new(405-(364+r)*MathF.Cos(a),100-(149+r)*MathF.Sin(a));
-                for(int j=0;j<11;j++){
+                for(int j=0;i==0 && j<11;j++){
                     float a=j*.078f,b=a+.078f;
                     Block([Arc(a,71),Arc(b,71),Arc(b,0),Arc(a,0)]);
                 }
@@ -789,9 +748,10 @@ partial class Champions {
                     Block([new(-30,y),new(50,y),new(50,y+12),new(-30,y+12)]);
                     stone.DrawLine(Pens.Peru,-30,y+9,49,y+9);
                 }
+                if(i==1){stone.Restore(state);continue;}
                 using var cloth=new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(48,0,48,160),Color.Maroon,Color.FromArgb(40,5,10),0f);
                 cloth.InterpolationColors=new System.Drawing.Drawing2D.ColorBlend{Positions=[0,.25f,.58f,.85f,1],Colors=[Color.FromArgb(64,9,11),Color.Firebrick,Color.FromArgb(82,7,10),Color.Brown,Color.Maroon]};
-                Point[] banner=[new(48,-2),new(96,-2),new(96,121),new(72,146),new(48,121)];
+                Point[] banner=[new(48,-10),new(96,-10),new(96,121),new(72,146),new(48,121)];
                 stone.FillPolygon(cloth,banner);
                 stone.DrawLines(Pens.BurlyWood,[new Point(52,0),new Point(52,119),new Point(72,139),new Point(92,119),new Point(92,0)]);
                 stone.FillPolygon(Brushes.Black,new Point[]{new(57,85),new(87,85),new(76,102),new(72,126),new(68,102)});
@@ -801,9 +761,9 @@ partial class Champions {
             }
         }
         var save=g.Save();
-        g.TranslateTransform(-8*drift,0);
-        g.DrawImage(gate,-30,0,870,830);
-        foreach(int x in new[]{72,738}){
+        g.TranslateTransform(-14*drift,-7*tilt);
+        g.DrawImage(gate,-30,-10,870,830);
+        foreach(int x in new[]{72}){
             float wave=MathF.Sin(phase*MathF.PI/9+x);
             using var brush=new SolidBrush(Color.FromArgb(10,255,129,30));
             for(int r=82;r>8;r-=3)g.FillEllipse(brush,x-r,73-r,r*2,r*2);
@@ -818,5 +778,76 @@ partial class Champions {
             Flame(5,20+wave*2,Brushes.LightYellow);
         }
         g.Restore(save);
+    }
+}
+
+partial class Champions {
+    static readonly string[] namesOfThemes=["Burning Forest of Faydwer","Hall of Champions","Plane of War","Frozen Ruins","Plane of Disease"];
+    static int StartupScene(Settings s)=>s.ShuffleThemes?Random.Shared.Next(namesOfThemes.Length):Math.Clamp(s.Theme,0,namesOfThemes.Length-1);
+    int scene;
+    bool onThemes;
+    Action redraw=()=>{};
+    Bitmap? painting;
+    static readonly string[] artFiles=["Faydwer","Hall","War","Frozen","Disease"];
+    void DisposePainting(){
+        painting?.Dispose();
+        painting=null;
+    }
+    void SetScene(int index){
+        if(scene!=index){scene=index;DisposePainting();}
+        redraw();
+    }
+    void ThemePage(){
+        TextAt(page,10,10,310,"Launcher theme",15,true);
+        for(int i=0;i<namesOfThemes.Length;i++){
+            int index=i;
+            Btn(page,10,58+49*i,295,namesOfThemes[i],()=>{
+                Save(settings with{Theme=index,ShuffleThemes=false});
+                SetScene(index);
+                ShowPage(6);
+                status.Text=namesOfThemes[index]+" selected.";
+            },scene==index);
+        }
+        var shuffle=Add(page,new CheckBox{Checked=settings.ShuffleThemes},10,311,310,38,"Randomise theme on startup");
+        shuffle.CheckedChanged+=(_,_)=>{
+            if(shuffle.Checked==settings.ShuffleThemes)return;
+            try{
+                Save(settings with{ShuffleThemes=shuffle.Checked});
+                if(!shuffle.Checked){
+                    SetScene(Math.Clamp(settings.Theme,0,4));
+                    ShowPage(6);
+                }
+                status.Text=settings.ShuffleThemes?"A random theme will be chosen at each launch.":namesOfThemes[scene]+" selected.";
+            }catch(Exception e){shuffle.Checked=settings.ShuffleThemes;Error(e);}
+        };
+        TextAt(page,10,365,320,"Choosing a scene turns off randomisation.");
+    }
+    void DrawLandscape(Graphics g){
+        if(painting==null){
+            string name="Scenery."+artFiles[scene]+".png";
+            using var data=typeof(Champions).Assembly.GetManifestResourceStream(name)
+                ?? throw new InvalidDataException("Missing landscape: "+name);
+            using var original=new Bitmap(data);
+            painting=original.Clone(new Rectangle(0,0,original.Width,original.Height),
+                System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+        }
+        // Keep the entire painting rigid. The near arch travels faster than the distant scenery.
+        g.DrawImage(painting,-9-5*drift,-10-3*tilt,828,828);
+    }
+    void DrawParticles(Graphics g){
+        // Only weather and fine embers move independently of solid objects.
+        if(scene==4)return;
+        var rng=new Random(19);
+        bool snow=scene==3;
+        using var brush=new SolidBrush(Color.White);
+        for(int i=0;i<(snow?48:21);i++){
+            float t=(phase+i*43)%180;
+            float x=rng.Next(810)+9*MathF.Sin(t*.06f+i)-9*drift;
+            float y=snow?t*4.2f:755-t*4.2f;
+            float size=.7f+i%3*.53f;
+            brush.Color=Color.FromArgb((int)(145*MathF.Sin(t*MathF.PI/180)),
+                snow?Color.AliceBlue:scene==1?Color.Wheat:Color.Orange);
+            g.FillEllipse(brush,x,y,size,size);
+        }
     }
 }

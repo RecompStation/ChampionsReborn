@@ -9,9 +9,10 @@ enum Feature : unsigned {
     meshes=1, lighting=2, shadows=4, grade=8, smooth=16, textures=32,
     occlusion=64, bloom=128, haze=256, post=occlusion|bloom|haze, renderer=512, animation=1024,
     dynamic=2048, castShadows=4096, reflections=8192, mist=16384, economy=32768, nativeMode=65536,
+    anisotropic=131072, gpuShadows=262144,
     enhanced=dynamic|castShadows|reflections|mist
 };
-constexpr unsigned mask=63|post|renderer|animation|enhanced|economy|nativeMode;
+constexpr unsigned mask=63|post|renderer|animation|enhanced|economy|nativeMode|anisotropic|gpuShadows;
 inline constexpr unsigned defaults=smooth;
 inline const bool managed=!os::env("RTA_VISUAL").empty();
 inline unsigned initial(){
@@ -29,7 +30,9 @@ inline const bool nativeStartup=(startup&nativeMode)!=0;
 inline std::atomic<unsigned> settings{startup};
 inline unsigned requested(){return settings.load(std::memory_order_relaxed);}
 inline unsigned flags(){
-    return (requested()&~nativeMode) | (nativeStartup?unsigned(renderer):0u);
+    auto bits=requested()&~nativeMode;
+    if(!nativeStartup)return bits&~(anisotropic|gpuShadows);
+    return bits|renderer|((bits&gpuShadows)?unsigned(castShadows):0u);
 }
 inline unsigned look(unsigned value){
     return (value&~1u)|unsigned((flags()&smooth)!=0);

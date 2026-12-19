@@ -49,7 +49,7 @@ def reserve_instance():
 
 
 NATIVE_MODE=1<<16
-VISUAL_MASK=(NATIVE_MODE<<1)-1
+VISUAL_MASK=(NATIVE_MODE<<3)-1
 
 def visual_settings(data):
     try:

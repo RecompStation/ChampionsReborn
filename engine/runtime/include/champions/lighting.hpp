@@ -12,7 +12,7 @@ struct Map {
     std::vector<Sample> samples,lower;
     Transform basis;
     unsigned budget{};
-    void begin(Vec center,Vec sun,bool low=false){
+    void orient(Vec center,Vec sun,bool low){
         economy=low;
         side=low?192:384;
         basis.z=sun.unit();
@@ -20,6 +20,9 @@ struct Map {
         if(basis.x.dot(basis.x)<.5f)basis.x={1,0,0};
         basis.y=basis.z.cross(basis.x);
         basis.origin=basis.x*std::round(center.dot(basis.x))+basis.y*std::round(center.dot(basis.y));
+    }
+    void begin(Vec center,Vec sun,bool low=false){
+        orient(center,sun,low);
         samples.assign(side*side,Sample{});
         lower.assign(low?0:side*side,Sample{});
         budget=side*side*12;
@@ -185,7 +188,7 @@ struct Frame {
             if(!map.samples.empty() || revision){
                 map=Map{};terrain=Map{};staticInstances.clear();revision=0;
             }
-            map.economy=low;
+            map.orient(focus,sun,low);
             return;
         }
         if(world){

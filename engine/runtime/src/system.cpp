@@ -16,6 +16,7 @@
 #include "ipu/ipu.hpp"
 #include "ps2/crash.hpp"
 #include "ps2/disc.hpp"
+#include "ps2/rta_music.hpp"
 #include "ps2/ee_live.hpp"
 #include "kernel.hpp"
 #include "load_stats.hpp"
@@ -101,6 +102,7 @@ struct Event {
     int id;
     std::uint64_t at;
     std::function<void()> action;
+    std::uint64_t order{};
 };
 
 std::uint64_t g_base = 0;
@@ -112,6 +114,10 @@ std::uint64_t g_slices = 0;  // slices begun (slice_number)
 // Everything else (vblank, timers, DMA, IOP, sound) keeps the console's timing. 100 is the console exactly.
 std::int64_t g_ee_speed = 100;
 std::vector<Event> g_events;
+engine::timing::Scheduler simulation;
+std::uint64_t nextOrder{};
+bool nativeTiming(){return visual::nativeStartup && snapshotScene;}
+void simulation_step(std::uint64_t due);
 std::atomic<bool> g_halted{false};  // set by the window thread when it is closed, read by the emulation thread (and the vector unit loops)
 std::string g_halt_reason;
 std::uint64_t g_frames = 0;
@@ -128,7 +134,7 @@ std::atomic<std::uint32_t> g_video_options{0};
 std::atomic<std::uint32_t> g_video_scale{1};
 
 std::uint64_t next_event_time() {
-    std::uint64_t t = UINT64_MAX;
+    std::uint64_t t = simulation.deadline();
     for (const Event &e : g_events) t = std::min(t, e.at);
     return t;
 }
@@ -138,6 +144,9 @@ void run_due_events() {
     for (;;) {
         const std::uint64_t t = now();
         auto it = std::min_element(g_events.begin(), g_events.end(), [](const Event &a, const Event &b) { return a.at < b.at; });
+        if (simulation.pending() && simulation.dispatch(t,
+                it==g_events.end()?UINT64_MAX:it->at,
+                it==g_events.end()?UINT64_MAX:it->order,simulation_step))continue;
         if (it == g_events.end() || it->at > t) return;
         auto action = std::move(it->action);
         g_events.erase(it);
@@ -179,19 +188,22 @@ void dump_frame() {
 
 void apply_presses() {
     // Once the last press is over the pad is left alone, so the web page's live input works after a scripted start.
-    std::uint64_t last = 0;
-    for (const Press &p : g_options.presses) last = std::max<std::uint64_t>(last, p.frame + p.frames);
-    if (!g_options.presses.empty() && g_frames <= last) {
-        std::uint16_t mask = 0;
-        std::uint8_t stick = 0;
-        for (const Press &p : g_options.presses)
-            if (g_frames >= p.frame && g_frames < p.frame + p.frames) {
-                mask |= p.buttons;
-                stick |= p.stick;
-            }
-        set_pad_buttons(mask, 0);
-        set_pad_axis(2, (stick & 4u) ? 0x00 : (stick & 8u) ? 0xFF : 0x80, 0);
-        set_pad_axis(3, (stick & 1u) ? 0x00 : (stick & 2u) ? 0xFF : 0x80, 0);
+    for (unsigned pad = 0; pad < 4 && !g_options.presses.empty(); ++pad) {
+        std::uint64_t last = 0;
+        for (const Press &p : g_options.presses) if (p.pad == pad) last = std::max<std::uint64_t>(last, p.frame + p.frames);
+        if (last && g_frames <= last) {
+            std::uint16_t mask = 0;
+            std::uint8_t stick = 0;
+            for (const Press &p : g_options.presses)
+                if (p.pad == pad && g_frames >= p.frame && g_frames < p.frame + p.frames) {
+                    mask |= p.buttons;
+                    stick |= p.stick;
+                }
+            if (pad) set_pad_connected(pad, true);
+            set_pad_buttons(mask, pad);
+            set_pad_axis(2, (stick & 4u) ? 0x00 : (stick & 8u) ? 0xFF : 0x80, pad);
+            set_pad_axis(3, (stick & 1u) ? 0x00 : (stick & 2u) ? 0xFF : 0x80, pad);
+        }
     }
     if (!g_options.axis_presses.empty()) {
         // Outside a hold the stick rests; within one it takes the given tilt.
@@ -289,6 +301,12 @@ void latch_pads() {
     }else if(online && room::phase()!=room::playing){online=false;apply=15;}
 #endif
     quick::pads_hook(pads, apply);
+    if(visual::nativeStartup){
+        unsigned select=0;
+        for(unsigned i=0;i<4;++i)
+            if(pads[i].connected && (pads[i].buttons&1))select|=1u<<i;
+        bridge::inventoryInput(select);
+    }
     iop::sio2::latch(pads,apply);
 }
 
@@ -399,8 +417,18 @@ void report_load() {
 void path1_vblank_fence();
 void path1_vblank_hand_on();
 
-void vblank() {
+// Common update and presentation safe point. Only the compatibility path
+// enters through the guest event queue.
+void update_frame() {
     ++g_frames;
+    rta_music::bank.pump();
+    static const bool traceTiming=os::env("RTA_PACING_TRACE")=="1";
+    if(traceTiming){
+        auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        std::fprintf(stderr,"[update-time] %lld %llu %llu\n",static_cast<long long>(ns),
+            static_cast<unsigned long long>(g_frames),static_cast<unsigned long long>(now()));
+    }
     if(syncButtonIcons)syncButtonIcons();
     if(snapshotScene)snapshotScene();
     crash::test_poll(crash::Thread::Game);
@@ -506,17 +534,49 @@ void vblank() {
     iop::sio2::flush_cards();
     if (g_options.trace_iop_modules && g_frames % 25 == 0) std::fprintf(stderr, "[frame] %llu prims %llu\n", static_cast<unsigned long long>(g_frames), static_cast<unsigned long long>(gs::primitives_drawn()));
     if (!g_options.frames_dir.empty() && frame_capture_requested(g_frames)) dump_frame();
+}
+
+void notify_guest() {
     hw::vblank_start();
     iop::vblank(true);
     schedule(hw::kEventVblankEnd + 100, now() + hblank_cycles() * 22u, [] { iop::vblank(false); });
     kernel::on_vblank_start();
+}
+
+void finish_frame() {
     if (g_options.max_frames && g_frames >= g_options.max_frames) halt("frame limit reached");
     if (g_options.save_state_frame && g_frames == g_options.save_state_frame) g_state_request = g_file_state_request = true;
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
     if(room::needsCheckpoint() || room::privateSave.needsService())g_state_request=true;
 #endif
     if (quick::vblank_tick()) g_state_request = true;  // F5, F8 or F9 was pressed: served at the same safe point
+}
+
+void vblank() {
+    update_frame();
+    notify_guest();
+    finish_frame();
     schedule(hw::kEventVblank, now() + frame_cycles(g_frames), vblank);
+}
+
+void arm_simulation(std::uint64_t anchor) {
+    if (!simulation.arm(anchor,g_frames,kEeClock,champions::platform::TickRate::video(g_options.pal),nextOrder++))
+        halt("Invalid simulation deadline");
+}
+
+void simulation_step(std::uint64_t due) {
+    update_frame();
+    notify_guest();
+    finish_frame();
+    // Guest instructions can overshoot a slice. Preserve the original cycle
+    // anchor rather than shortening the following tick to compensate.
+    const auto anchor=now();
+    arm_simulation(anchor);
+    static const bool trace=os::env("RTA_TIMING_STATS")=="1";
+    if(trace && (g_frames==1 || g_frames%100==0))
+        std::fprintf(stderr,"[simulation] tick=%llu due=%llu anchor=%llu next=%llu\n",
+            (unsigned long long)g_frames,(unsigned long long)due,
+            (unsigned long long)anchor,(unsigned long long)simulation.deadline());
 }
 
 void idle(Cpu &c) {
@@ -580,10 +640,11 @@ void set_budget(Cpu &c, std::int64_t cycles) {
 
 void schedule(int event, std::uint64_t at, std::function<void()> action) {
     g_events.erase(std::remove_if(g_events.begin(), g_events.end(), [&](const Event &e) { return e.id == event; }), g_events.end());
-    g_events.push_back({event, at, std::move(action)});
+    g_events.push_back({event, at, std::move(action),nextOrder++});
 }
 
 std::uint64_t scheduled_at(int event) {
+    if(event==hw::kEventVblank && simulation.pending())return simulation.deadline();
     for (const Event &e : g_events)
         if (e.id == event) return e.at;
     return UINT64_MAX;
@@ -712,11 +773,32 @@ void machine_state(state::Stream &s) {
     const bool forced_rate = g_options.rate_forced, forced_pal = g_options.pal;
     s.pod(g_options.pal);
     if (forced_rate) g_options.pal = forced_pal;  // --pal / --ntsc win over the state (a 50 Hz disc can be run at 60 Hz to see what a 60 Hz one asks)
-    s.vec(g_events, [&s](Event &e) {
+    // Preserve v12 checkpoint bytes and insertion order across rendering modes.
+    // Only the serialized copy carries the compatibility event in Native mode.
+    std::vector<Event> saved;
+    if(s.saving() && simulation.pending()){
+        saved=g_events;
+        auto position=std::lower_bound(saved.begin(),saved.end(),simulation.order(),
+            [](const Event& e,std::uint64_t order){return e.order<order;});
+        saved.insert(position,Event{hw::kEventVblank,simulation.deadline(),{}});
+    }
+    s.vec(saved.empty()?g_events:saved, [&s](Event &e) {
         s.pod(e.id);
         s.pod(e.at);
         if (s.loading()) e.action = event_action(e.id, e.at);
     });
+    if(s.loading()){
+        simulation.cancel();
+        nextOrder=0;
+        for(auto& e:g_events)e.order=nextOrder++;
+        if(nativeTiming()){
+            auto tick=std::find_if(g_events.begin(),g_events.end(),[](const Event& e){return e.id==hw::kEventVblank;});
+            if(tick!=g_events.end()){
+                simulation.restore(tick->at,tick->order);
+                g_events.erase(tick);
+            }
+        }
+    }
     kernel::state(s);
     hw::state(s);
     dmac::state(s);
@@ -816,6 +898,8 @@ bool load_state(const std::uint8_t *data, std::size_t size) {
     try {
         state::Reader r(data, size);
         machine_state(r);
+        ++restoreSerial;
+        gs::reset_presentation();
         refreshFolderSaveCache();
         program_after_load();
         // The state's memory may come from a build with other patches (a cave's data words, a table): put the patches that hold
@@ -1223,6 +1307,7 @@ void boot(std::uint32_t entry, const std::vector<std::string> &args) {
     kernel::reset();
     if (!g_options.disc_path.empty() && (!g_options.disc_program || !disc::is_open()) && !disc::open(g_options.disc_path))
         std::fprintf(stderr, "[ee] cannot open disc image %s\n", g_options.disc_path.c_str());
+    rta_music::bank.prepare(visual::nativeStartup, g_options.disc_path);
     iop::set_trace(g_options.trace_iop_modules, g_options.trace_iop_hle);
     iop::reset();
     std::vector<std::string> guest_args = args;
@@ -1246,7 +1331,9 @@ void boot(std::uint32_t entry, const std::vector<std::string> &args) {
     setup_pace();
     setup_ee_speed();
     apply_patches(true);
-    schedule(hw::kEventVblank, frame_cycles(g_frames), vblank);
+    simulation.cancel();
+    if(nativeTiming())arm_simulation(0);
+    else schedule(hw::kEventVblank, frame_cycles(g_frames), vblank);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1568,6 +1655,12 @@ bool parse_press(const std::string &spec, Press &press) {
     if (colon == std::string::npos) return false;
     press.frame = std::strtoull(spec.c_str(), nullptr, 10);
     std::string rest = spec.substr(colon + 1);
+    press.pad = 0;
+    if (rest.size() >= 3 && rest[0] == 'p' && rest[2] == ':') {
+        if (rest[1] < '1' || rest[1] > '4') return false;
+        press.pad = rest[1] - '1';
+        rest.erase(0, 3);
+    }
     press.frames = 6;
     const auto second = rest.find(':');
     if (second != std::string::npos) {

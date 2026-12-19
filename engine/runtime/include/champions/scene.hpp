@@ -1,5 +1,6 @@
 #pragma once
 // Renderer-neutral scene. No guest memory, platform or graphics API dependencies.
+#include "engine/material.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -72,7 +73,7 @@ struct Camera {
     }
 };
 struct Vertex { Vec position;float u,v;std::array<std::uint8_t,4> color; };
-struct Material {Id texture,width,height;bool cutout;Id combine{};bool textureAlpha{};};
+using engine::render::Material;
 struct Mesh {Id first,count,material;Bounds bounds;Id source{},instance{},tint{},equipment{};};
 // Immutable within one level. Return original mesh order so equal-depth
 // surfaces still have deterministic ordering after the material sort.
@@ -133,6 +134,15 @@ struct EntitySet {
     void begin(Key zone,Key frame){
         if(zone!=area || frame!=tick+1)items.clear();
         tick=frame;area=zone;
+    }
+    // A pool can recycle an occupied slot between two render observations,
+    // even for an identical model. The next observation must mint a new ID.
+    Key invalidate(Key source){
+        auto it=items.find(source);
+        if(it==items.end())return 0;
+        auto old=it->second.identity;
+        items.erase(it);
+        return old;
     }
     Key observe(Key source,Key model){
         auto& item=items[source];

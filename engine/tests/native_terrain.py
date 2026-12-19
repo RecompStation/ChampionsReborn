@@ -37,17 +37,27 @@ def check(executable, iso):
         d.file.close()
     result=subprocess.check_output([executable,folder,iso,*map(str,expected)],text=True,
                                    env=dict(os.environ,RTA_TERRAIN_PASS="native-only"))
+    signatures={}
     failed=[]
     for line in result.splitlines():
-        key,count,missing,materials=map(int,line.split())
+        key,count,missing,materials,signature,bindings=map(int,line.split())
         name,want=expected.pop(key)
+        signatures[name]=(signature,materials,bindings)
         if count!=want or missing or not materials:
             failed.append((name,want,count,missing))
     print(game,len(result.splitlines()),"levels checked",failed,expected,flush=True)
-    assert not failed and not expected
+    assert not failed and not expected and signatures
+    return game,signatures
 
 if __name__=="__main__":
     if len(sys.argv)<3:
         sys.exit("Pass the rta_terrain executable and one or more built ISO paths")
-    for name in sys.argv[2:]:
-        check(Path(sys.argv[1]).resolve(),Path(name))
+    imports = dict(check(Path(sys.argv[1]).resolve(), Path(name)) for name in sys.argv[2:])
+    if "rta" in imports and "rta-eu-101" in imports:
+        us, eu = imports["rta"], imports["rta-eu-101"]
+        assert us.keys() == eu.keys(), us.keys() ^ eu.keys()
+        for i, label in enumerate(("heightfields", "material counts", "terrain bindings and pixels")):
+            differences = sorted(name for name in us if us[name][i] != eu[name][i])
+            assert not differences, (label + " differ from USA 2.00", differences)
+            print(len(us), "matching", label)
+        print(sum(row[1] for row in us.values()), "materials per edition")

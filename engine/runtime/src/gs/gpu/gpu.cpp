@@ -16,6 +16,7 @@
 #include "ps2/video.hpp"
 
 #include <webgpu/webgpu.h>
+#include "engine/gpu.hpp"
 #ifndef __EMSCRIPTEN__
 #include <webgpu/wgpu.h>
 #endif
@@ -58,6 +59,14 @@ void swizzle_tables(std::vector<std::uint32_t> &out);
 }
 
 namespace ps2::gs::gpu {
+// API completion only. The compositor may display, defer or discard this frame.
+static void trace_surface_present(WGPUStatus status) {
+    static const bool enabled=os::env("RTA_PACING_TRACE")=="1";
+    if(!enabled)return;
+    auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    std::fprintf(stderr,"[surface-return] %lld %u\n",static_cast<long long>(ns),unsigned(status==WGPUStatus_Success));
+}
 
 namespace {
 
@@ -3713,7 +3722,7 @@ void run(Job &j) {
     wgpuDevicePoll(g_device, false, nullptr);
 #endif
     if (j.view) {
-        wgpuSurfacePresent(g_surface);
+        trace_surface_present(wgpuSurfacePresent(g_surface));
         wgpuTextureViewRelease(j.view);
         wgpuTextureRelease(j.texture);
     }
@@ -5601,10 +5610,15 @@ static void drawPrimitive(const State &st, const Vertex *v, int count);
 // fields must never expose stale GS pixels, including through field blending.
 // The scripted IPU movie writes the original display surface directly.
 // An empty native list alone is never a reason to display old VRAM.
-static bool scriptedVideo=false;
+static bool scriptedVideo=false,originalInventory=false;
 static bool directPicture(){
-    return !scriptedVideo && mesh::terrainPass=="native-only" && scene::directDevice.load(std::memory_order_relaxed)
+    return !scriptedVideo && !originalInventory && mesh::terrainPass=="native-only" && scene::directDevice.load(std::memory_order_relaxed)
         && bridge::enabled() && (visual::flags()&visual::renderer);
+}
+// Only Native gameplay opts into extra coverage when shrinking the
+// render target. Preserve the original blit for Hybrid and fallbacks.
+static unsigned blitOptions(){
+    return ps2::video_options() | (directPicture() && native_frame::completed.world ? 0x10000u : 0u);
 }
 void drawInterface(const ui::List& list,unsigned w,unsigned h){
     if(g_live || !w || !h)return;
@@ -5616,8 +5630,15 @@ void drawInterface(const ui::List& list,unsigned w,unsigned h){
             std::fprintf(stderr,"[scripted-video] original=%u serial=%llu\n",
                 unsigned(scriptedVideo),static_cast<unsigned long long>(list.serial));
     }
+    if(originalInventory!=list.originalInventory){
+        originalInventory=list.originalInventory;
+        g_have_previous=false; // Never weave a world field into the menu or vice versa.
+        if(os::env("RTA_ENGINE_STATS")=="1")
+            std::fprintf(stderr,"[inventory-pass] original=%u serial=%llu\n",
+                unsigned(originalInventory),static_cast<unsigned long long>(list.serial));
+    }
     f.direct=directPicture();
-    if(scriptedVideo){f.clear();return;}
+    if(scriptedVideo || originalInventory){f.clear();return;}
     static bool reported=os::env("RTA_ENGINE_STATS")!="1";
     if(!reported){
         std::fprintf(stderr,"[presentation] pass=%s device=%u flags=%u initial=%u bridge=%u\n",
@@ -5641,10 +5662,16 @@ bool nativeOutput(DisplaySource& src){
     src={0,(frame.w+63)/64,0,0,0,frame.w,frame.outputHeight?frame.outputHeight:frame.h*2,false,{}};
     return true;
 }
-bool renderBetweenTicks(){
-    if(!native_frame::refresh() || !native_frame::history.due)return false;
+bool hasPresentationHistory(){
+    return native_frame::history.rate!=0;
+}
+bool presentationDue(unsigned epoch){
+    return native_frame::completed.epoch==epoch && native_frame::history.advance(native_frame::now());
+}
+bool renderBetweenTicks(unsigned epoch){
+    if(!hasPresentationHistory())return false;
     DisplaySource src{};
-    if(!nativeOutput(src) || !native_frame::history.advance(native_frame::now()))return false;
+    if(!nativeOutput(src) || !presentationDue(epoch))return false;
     return present(src);
 }
 bool ownsPicture(){
@@ -5657,8 +5684,9 @@ bool beginModels(unsigned w,unsigned h){
     f.w=w;f.h=h;
     return true;
 }
-void sealNativeFrame(){
+void sealNativeFrame(std::uint64_t tick,unsigned epoch){
     auto& f=native_frame::building;
+    f.tick=tick;f.epoch=epoch;
     static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
     if(f.direct && stats){
         static unsigned frames=0,empty=0,incomplete=0;
@@ -5666,7 +5694,7 @@ void sealNativeFrame(){
         if(!f.detached && f.vertices.empty())++empty;
         if(f.failed || f.dropped || (f.detached && f.vertices.empty()))++incomplete;
         if(frames%100==0)
-            std::fprintf(stderr,"[native-coverage] frames=%u idle=%u incomplete=%u intermediate=%u host_vertices=%zu host_texels=%zu\n",frames,empty,incomplete,native_frame::history.rendered,f.vertices.capacity()*sizeof(champions::display::Vtx),f.texels.capacity()*sizeof(unsigned));
+            std::fprintf(stderr,"[native-coverage] frames=%u idle=%u incomplete=%u clocked=%u host_vertices=%zu host_texels=%zu\n",frames,empty,incomplete,native_frame::history.rendered,f.vertices.capacity()*sizeof(champions::display::Vtx),f.texels.capacity()*sizeof(unsigned));
     }
     native_frame::history.prepare(native_frame::completed,f,native_frame::now(),native_frame::refresh(),g_options.pal);
     std::swap(native_frame::building,native_frame::completed);
@@ -5704,10 +5732,27 @@ bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champi
     if(mesh::terrainPass=="actors-omit")return true;
     auto flags=visual::flags();
     auto& frame=native_frame::building;
-    unsigned material=mesh::nativeFrame?frame.bind(id,im):0;
-    if(frame.gpuLight && !actor.sky)material|=actor.stride==4?0x18000000u:0x10000000u;
-    if(mesh::terrainPass=="native-only" && !actor.sky && !actor.opaqueSkin && surface.masked)
-        material|=0x80000000u;
+    const auto* boundMesh=(!owner && (actor.rigidScenery || actor.socketJoint!=~0u)) && instance && instance->mesh &&
+        instance->mesh->texels.size()==actor.count?instance->mesh.get():nullptr;
+    // The upper half of the key space is reserved for decoded images.
+    // Resident image keys expire alongside their source cache entries.
+    std::uint64_t imageKey=boundMesh?(1ull<<63)|t.textureKey(actor.material,im):id;
+    unsigned material=mesh::nativeFrame?frame.bind(imageKey,im):0;
+    if(boundMesh){
+        static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
+        if(stats){
+            static std::unordered_set<std::uint64_t> reported;
+            if(reported.size()<1024 && reported.insert(boundMesh->identity^imageKey).second)
+                std::fprintf(stderr,"[%s] mesh=%llx texture=%llx points=%u indices=%zu joint=%u\n",
+                    actor.rigidScenery?"scenery":"socket",
+                    static_cast<unsigned long long>(boundMesh->identity),static_cast<unsigned long long>(imageKey),
+                    actor.count,boundMesh->indices.size(),actor.socketJoint);
+        }
+    }
+    const bool gpuLit=frame.gpuLight && !actor.sky && !actor.previewLight.enabled;
+    const bool mask=mesh::terrainPass=="native-only" && !actor.sky && !actor.opaqueSkin && surface.masked;
+    material=engine::render::gpu::Surface{engine::render::gpu::Layer::surface,mask,gpuLit,gpuLit && actor.stride==4,
+        actor.inverseCoverage}.bind(material);
     if(!mesh::nativeFrame && worldUsed+1+im.rgba.size()>worldCapacity && !worldOffsets.contains(id)){
         emit_all();submit();worldOffsets.clear();worldUsed=0;
     }
@@ -5735,13 +5780,47 @@ bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champi
     auto& lighting=mesh::terrainPass=="native-only" && actor.kind==2 && t.actors.valid()?t.actors:t.sky;
     bool lit=!actor.sky && lighting.valid() && (!mesh::nativeFrame || t.drawn);
     auto sun=lighting.direction.unit();
+    // The original model pass attenuates once per object, then evaluates
+    // the directional contribution against each skinned normal. Only use
+    // the verified single-source case. Terrain has its own per-vertex path.
+    champions::Vec localDirection{},localColor{},fill{};
+    bool pedestal=false;
+    if(lit && actor.sampleCrystal && t.localLights.count==1 && mesh::nativeFrame &&
+       mesh::terrainPass=="native-only" && !actor.previewLight.enabled){
+        const auto& source=t.localLights.sources[0];
+        auto delta=source.position-actor.lightOrigin;
+        float weight=1.f-delta.dot(delta)*source.inverseRadiusSquared;
+        if(weight>0 && weight<1){
+            localDirection=delta.unit();
+            auto rgb=source.rgb*weight;
+            localColor={std::floor(rgb.x),std::floor(rgb.y),std::floor(rgb.z)};
+            pedestal=actor.pedestal && t.actors.valid();
+            if(pedestal){
+                sun=t.actors.direction.unit();
+                fill=champions::Vec{-sun.x,-sun.y,sun.z*.5f}.unit();
+            }
+        }
+    }
     std::array<std::uint8_t,4> colors[84];
     for(unsigned i=0;i<actor.count;++i){
         colors[i]={128,128,128,128};
-        if(!lit)continue;
         auto n=actor.corners[i].normal;
+        if(actor.previewLight.enabled){
+            auto rgb=actor.previewLight.shade(n[0]/127.f,n[1]/127.f,n[2]/127.f);
+            for(unsigned k=0;k<3;++k)colors[i][k]=std::uint8_t(std::clamp(rgb[k]*128.f,0.f,255.f));
+            continue;
+        }
+        if(!lit)continue;
         auto normal=t.view.pose.rotate({float(n[0]),float(n[1]),float(n[2])});
-        auto col=lighting.ambient+lighting.direct*std::max(0.f,normal.dot(sun)/127.f);
+        float key=std::max(0.f,normal.dot(sun)/127.f);
+        auto col=lighting.ambient+lighting.direct*key;
+        if(pedestal){
+            // The pedestal uses the character palette with a 16-unit
+            // ambient lift and an opposing fill, in 128-neutral units.
+            float bounce=std::max(0.f,normal.dot(fill)/127.f);
+            col=t.actors.ambient*(1.f+.8f*bounce)+t.actors.direct*key+champions::Vec{32,32,32};
+        }
+        col=col+localColor*(2.f*std::max(0.f,normal.dot(localDirection)/127.f));
         auto byte=[](float value){return std::uint8_t(std::clamp(value*.5f,0.f,255.f));};
         colors[i]={byte(col.x),byte(col.y),byte(col.z),128};
     }
@@ -5754,9 +5833,10 @@ bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champi
         for(unsigned k=0;k<3;k++){
             auto& a=actor.corners[slots[k]];
             tri.p[k]={{(a.x-x)/16,(a.y-y)/16,float(a.z)},
-                a.texU(im.w),a.texV(im.h),colors[slots[k]],255};
+                boundMesh?boundMesh->texels[slots[k]].u/im.w:a.texU(im.w),
+                boundMesh?boundMesh->texels[slots[k]].v/im.h:a.texV(im.h),colors[slots[k]],255};
         }
-        if(!frame.gpuLight && !actor.sky && (flags&visual::enhanced)){
+        if(!frame.gpuLight && !actor.sky && !actor.previewLight.enabled && (flags&visual::enhanced)){
             champions::Vec positions[3];
             bool direct=mesh::terrainPass=="native-only";
             bool valid=true;
@@ -5770,7 +5850,7 @@ bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champi
         else drawPrimitive(state,state.queue,3);
     }
     if(mesh::nativeFrame){
-        if(actor.owner && native_frame::refresh()){
+        if(actor.owner && !actor.previewLight.enabled && native_frame::refresh()){
             auto key=(actor.owner*0x9e3779b97f4a7c15ull)^actor.geometry;
             frame.track(key|(1ull<<63),firstVertex);
         }
@@ -5788,24 +5868,51 @@ static void worldDraw(const Context& target){
     if(mesh::terrainPass=="world-omit"){t.drawn=true;return;}
     if(mesh::nativeFrame){
         auto& frame=native_frame::building;
+        const auto bindings=t.bindings();
         for(auto& g:t.groups){
             if(!g.count)continue;
-            unsigned image=frame.bind(t.sources[g.material],t.images[g.material]);
-            if(frame.gpuLight)image|=0x10000000u;
+            // The per-frame terrain namespace starts at one. Actor, equipment
+            // and UI textures use the other three high-bit namespaces.
+            auto slot=bindings.materials[g.material].texture;
+            auto texture=bindings.image(g.material);
+            auto start=frame.texels.size();
+            unsigned image=frame.bind(slot+1,texture);
+            if(frame.failed)return;
+            if(mesh::terrainPass=="native-only"){
+                if(bindings.materials[g.material].cutout){
+                    image|=engine::render::gpu::Surface::alphaReference;
+                }else if(start==image && (visual::flags()&visual::anisotropic)){
+                    auto& levels=t.mipLevels[slot];
+                    if(levels.empty()){
+                        const auto end=frame.texels.size();
+                        engine::render::gpu::terrainMips(frame.texels,image);
+                        levels.assign(frame.texels.begin()+end,frame.texels.end());
+                    }else if(frame.texels.size()+levels.size()<=engine::render::gpu::wordLimit/2){
+                        frame.texels[image]|=0x80000000u;
+                        frame.texels.insert(frame.texels.end(),levels.begin(),levels.end());
+                    }
+                }
+            }
             for(unsigned i=g.first;i<g.first+g.count;i++){
                 auto first=unsigned(frame.vertices.size());
                 frame.triangle(t.triangles[i],image);
+                if(image&engine::render::gpu::Surface::lowAlphaCutout){
+                    for(auto j=first;j<frame.vertices.size();++j){
+                        auto& color=frame.vertices[j].color;
+                        color=(color&0xffffffu)|(live::Terrain::coverageRef<<24);
+                    }
+                }
                 if(native_frame::refresh() && i<t.triangleIds.size())frame.track(t.triangleIds[i],first);
                 ++t.issued;
             }
         }
-        frame.zone=t.level;
+        frame.zone=bindings.scene;
         frame.world=t.issued;
         t.drawn=true;
         return;
     }
     unsigned need=0;
-    for(auto& g:t.groups)if(!worldOffsets.contains(t.sources[g.material]))
+    for(auto& g:t.groups)if(!worldOffsets.contains(t.compatibilityKey(g.material)))
         need+=1+unsigned(t.images[g.material].rgba.size());
     if(worldUsed+need>worldCapacity){
         // Submit all pending readers before recycling the native texture arena.
@@ -5821,7 +5928,7 @@ static void worldDraw(const Context& target){
     for(auto& g:t.groups){
         if(!g.count)continue;
         auto im=t.images[g.material];
-        worldBinding=bindWorldImage(t.sources[g.material],im);
+        worldBinding=bindWorldImage(t.compatibilityKey(g.material),im);
         // Atlas-free UVs. Region clamp keeps all four filtered taps in the
         // bound ISO image, including the non-power-of-two right/bottom edges.
         c.tex0=(1ull<<14)|(10ull<<26)|(10ull<<30);
@@ -7147,14 +7254,14 @@ void push_display(const DisplaySource &src, std::uint32_t scratch_at, std::uint3
         return;
     }
     bool overlay=mesh::terrainPass=="native";
-    if(!native && mesh::terrainPass=="native-only" && os::env("RTA_ENGINE_STATS")=="1")
+    if(!native && !originalInventory && mesh::terrainPass=="native-only" && os::env("RTA_ENGINE_STATS")=="1")
         std::fprintf(stderr,"[native-fallback] source=%ux%u target=%ux%u failed=%u vertices=%zu\n",
             src.width,src.height,f.w,f.h,unsigned(f.failed),f.vertices.size());
     if(!native || overlay)
         g_commands.push_back({kDisplay, (src.width * g_scale + 7) / 8, (src.height * g_scale + 7) / 8, param});
     if(native){
         submit();post::drain();
-        native_frame::device.draw(f,src.width*g_scale,src.height*g_scale,scratch_at,overlay);
+        native_frame::draw(f,src.width*g_scale,src.height*g_scale,scratch_at,overlay);
         static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
         if(stats)std::fprintf(stderr,"[native-frame] display=%u terrain=%u actors=%u sky=%u vertices=%zu sprites=%u overlay=%u edges=%zu\n",
             src.fbp,f.world,f.actors,f.sky,f.vertices.size(),f.sprites,unsigned(overlay),f.edges.size());
@@ -7232,7 +7339,7 @@ void set_scale(std::uint32_t new_scale) {
         const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
         const float aspect = ps2::display_aspect();
         const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
-        const std::uint32_t blit[8] = {g_last_src.width * g_scale, g_last_src.height * g_scale, current, previous, 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options()};
+        const std::uint32_t blit[8] = {g_last_src.width * g_scale, g_last_src.height * g_scale, current, previous, 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), blitOptions()};
         wgpuQueueWriteBuffer(g_queue, g_blit_params, 0, blit, sizeof blit);
         ++g_field;
         g_have_previous = true;
@@ -7275,7 +7382,7 @@ void picture_key(const DisplaySource &src, std::uint32_t (&key)[29]) {
     const DisplayOverlay &o = src.overlay;
     const std::uint32_t words[29] = {src.fbp, src.fbw, src.psm, src.dbx, src.dby, src.width, src.height, src.halved ? 1u : 0u, o.active ? 1u : 0u, o.fbp, o.fbw, o.psm, o.dbx, o.dby,
                                      static_cast<std::uint32_t>(o.x), static_cast<std::uint32_t>(o.y), o.width, o.height, g_surface_width, g_surface_height,
-                                     f2u(ps2::display_aspect()), ps2::video_options(), g_scale, g_overlay.on ? 1u : 0u, g_overlay.x, g_overlay.y, g_overlay.width, g_overlay.height, g_picture_epoch};
+                                     f2u(ps2::display_aspect()), blitOptions(), g_scale, g_overlay.on ? 1u : 0u, g_overlay.x, g_overlay.y, g_overlay.width, g_overlay.height, g_picture_epoch};
     std::memcpy(key, words, sizeof words);
 }
 
@@ -7332,7 +7439,7 @@ bool present(const DisplaySource &src) {
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
     const float aspect = ps2::display_aspect();
     const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
-    const std::uint32_t blit[8] = {src.width * g_scale, src.height * g_scale, current, previous, blend ? 1u : 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options()};
+    const std::uint32_t blit[8] = {src.width * g_scale, src.height * g_scale, current, previous, blend ? 1u : 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), blitOptions()};
     post::drain();  // the last picture is presented before this one's acquire
     std::memcpy(post::g_blit, blit, sizeof blit);  // written by the next submit (its job with the submit thread), before the frame's other writes
     post::g_blit_pending = true;
@@ -7375,7 +7482,7 @@ bool present(const DisplaySource &src) {
         ps2::hitch::enter_present_stage("presenting the picture (wgpuSurfacePresent)");
         {
             wt::Scope s(wt::kPresent);
-            wgpuSurfacePresent(g_surface);
+            trace_surface_present(wgpuSurfacePresent(g_surface));
         }
 #endif
         ps2::hitch::enter_present_stage(nullptr);
@@ -7532,7 +7639,7 @@ bool present_again() {
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
     const float aspect = ps2::display_aspect();
     const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
-    const std::uint32_t tail[3] = {static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options()};
+    const std::uint32_t tail[3] = {static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), blitOptions()};
     wgpuQueueWriteBuffer(g_queue, g_blit_params, 20, tail, sizeof tail);
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
     wgpuSurfaceGetCurrentTexture(g_surface, &st);

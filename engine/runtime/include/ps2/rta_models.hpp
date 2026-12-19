@@ -10,7 +10,19 @@ struct ModelAssets {
         Strip strip;unsigned count;
         mutable std::shared_ptr<const champions::display::Geometry> mesh;
         mutable unsigned key{};
+        mutable unsigned source=champions::none;
     };
+    // Both native.pack and disc fallback converge before the mesh is shared.
+    static bool finishMesh(champions::display::Geometry& mesh,const Strip& strip){
+        mesh.texels.reserve(mesh.points.size());
+        for(unsigned i=0;i<mesh.points.size();i++)
+            mesh.texels.push_back({(strip.uv[i][0]&16383)/16.f,(strip.uv[i][1]&16383)/16.f});
+        return mesh.seal([](auto& key,const auto& vertex){
+            for(float v:vertex.point)key.scalar(v);
+            key.add(vertex.joints);key.add(vertex.weights);
+            key.scalar(vertex.normal.x);key.scalar(vertex.normal.y);key.scalar(vertex.normal.z);
+        });
+    }
     static bool restore(Piece& piece,Bank& bank){
         using namespace champions;
         content::Blob b;
@@ -31,7 +43,7 @@ struct ModelAssets {
             if(total!=255 || (v.joints&0xc0c0c0c0u))return false;
             if(j>=2 && !restart)geometry->indices.insert(geometry->indices.end(),{j-2+(j&1),j-1-(j&1),j});
         }
-        if(!b.done())return false;
+        if(!b.done() || !finishMesh(*geometry,s))return false;
         s.slots=slots;s.program=program;piece.key=key;piece.mesh=geometry;
         return true;
     }
@@ -39,6 +51,7 @@ struct ModelAssets {
         bridge::Models::Part key;
         std::vector<Piece> pieces;
         unsigned material=champions::none;
+        bool exactEquipment{};
     };
     static unsigned archiveMaterial(Bank& bank,unsigned last,unsigned signature){
         auto base=load<Key>(bank.gear[last].data()+12);
@@ -85,16 +98,24 @@ struct ModelAssets {
         }
         return !e.pieces.empty();
     }
+    static Key partKey(const bridge::Models::Part& part){
+        Key hash=part.bytes^part.variant;
+        for(auto byte:part.prefix)hash=(hash^byte)*1099511628211ull;
+        return hash;
+    }
+    const Entry* cached(const bridge::Models::Part& part,Key hash)const{
+        auto it=entries.find(hash);
+        if(it==entries.end())return nullptr;
+        auto& key=it->second.key;
+        return key.variant==part.variant && key.bytes==part.bytes &&
+               !std::memcmp(key.prefix,part.prefix,64)?&it->second:nullptr;
+    }
     const Entry* resolve(Bank& bank,const bridge::Models::Part& part){
         auto p=part.prefix;
         unsigned n=p[0];
         if(n<3 || n>41 || !part.bytes || part.bytes>1048576)return nullptr;
-        Key hash=part.bytes^part.variant;
-        for(auto byte:part.prefix)hash=(hash^byte)*1099511628211ull;
-        if(auto it=entries.find(hash);it!=entries.end()){
-            auto& key=it->second.key;
-            return key.variant==part.variant && key.bytes==part.bytes && !std::memcmp(key.prefix,p,64)?&it->second:nullptr;
-        }
+        Key hash=partKey(part);
+        if(entries.contains(hash))return cached(part,hash);
         Key key=Key(n)<<48;
         for(unsigned j=0;j<3;++j)
             key|=Key((load<unsigned short>(p+14+2*j)-load<unsigned short>(p+8+2*j))&65535)<<(16*j);
@@ -130,6 +151,7 @@ struct ModelAssets {
                 }
                 Entry e{part,{}};
                 e.material=material;
+                e.exactEquipment=!pass && kind==2 && part.variant;
                 if(!fromLibrary(bank,at,kind,e)){
                     e.pieces.clear();
                     Byte header[64];
@@ -162,7 +184,7 @@ struct ModelAssets {
     static bool palette(float (&out)[64][16],const bridge::Models& data,unsigned index){
         if(index>=data.poses || index>=std::size(data.pose))return false;
         auto& pose=data.pose[index];
-        if(pose.count>64 || pose.first>1024 || pose.first+pose.count>data.joints || data.joints>1024)return false;
+        if(!data.validPalette(pose))return false;
         // A rigid attachment can keep an arbitrary skeleton slot in
         // its weight stream. All slots share the single object transform.
         for(unsigned i=0;i<(pose.count?pose.count:64u);i++){
@@ -178,8 +200,149 @@ struct ModelAssets {
         }
         return true;
     }
+    using Graph=engine::render::Scene;
+    using Vertex=champions::display::Influence;
+    static bool tracing(){
+        static const bool enabled=os::env("RTA_LIFECYCLE")=="1";
+        return enabled;
+    }
+    Graph graph;
+    Graph::Registry handles;
+    using Rig=champions::display::Rig;
+    using Handle=engine::render::Handle;
+    std::shared_ptr<Rig> evaluate(const bridge::Models& data,unsigned index,unsigned frame){
+        const auto& p=data.pose[index];
+        if(!data.validPalette(p))return {};
+        auto id=data.identity[index];
+        auto* cache=id && p.count?&palettes[id]:nullptr;
+        if(cache && cache->result && cache->joints.size()==p.count &&
+           !std::memcmp(cache->base.data(),p.base,sizeof p.base) &&
+           !std::memcmp(cache->joints.data(),data.joint+p.first,p.count*sizeof(*data.joint))){
+            cache->frame=frame;
+            return cache->result;
+        }
+        auto rig=std::make_shared<Rig>();
+        if(!palette(rig->bones,data,index))return {};
+        rig->count=p.count?p.count:64;
+        if(cache){
+            std::copy_n(p.base,16,cache->base.begin());
+            cache->joints.assign(data.joint+p.first,data.joint+p.first+p.count);
+            cache->result=rig;
+            cache->frame=frame;
+        }
+        return rig;
+    }
+    struct Prepared {
+        std::array<std::shared_ptr<Rig>,256> poses{};
+        std::shared_ptr<const Graph::Snapshot<Vertex>> snapshot;
+        std::array<unsigned,257> offsets{};
+    };
+    Prepared prepare(const bridge::Models& data,unsigned frame){
+        Prepared result;
+        if(mesh::terrainPass!="native-only")return result;
+        const bool trace=tracing();
+        if(trace)graph.observer=[](Graph::Event event){
+            constexpr const char* names[]={"spawn","hidden","shown","despawn"};
+            std::fprintf(stderr,"[graph-life] event=%s generation=%llu parent=%llu\n",
+                names[unsigned(event.change)],(unsigned long long)event.entity.generation,
+                (unsigned long long)event.parent.generation);
+        };
+        const auto count=std::min(data.poses,256u);
+        std::array<Key,256> visible{};
+        std::copy_n(data.identity,count,visible.begin());
+        std::sort(visible.begin(),visible.begin()+count);
+        graph.reconcile(handles,data.liveIdentities,{visible.data(),count});
+        auto root=[&](Key id){return graph.acquire(handles,id);};
+        using Kind=champions::EntityKind;
+        std::array<Handle,256> actors{};
+        std::vector<Graph::Binding> bindings;
+        for(unsigned i=0;i<count;++i){
+            auto kind=data.entity[i].kind;
+            if(data.entity[i].transient()){
+                auto id=data.identity[i];
+                if(id && std::binary_search(data.liveIdentities.begin(),data.liveIdentities.end(),id))
+                    root(id); // A cold first draw still owns its lifetime.
+                continue;
+            }
+            if(kind!=Kind::player && kind!=Kind::actor && kind!=Kind::npc &&
+               kind!=Kind::enemy && kind!=Kind::preview)continue;
+            auto id=data.identity[i];
+            if(!id || !data.pose[i].count || !data.validPalette(data.pose[i]) ||
+               !std::binary_search(data.liveIdentities.begin(),data.liveIdentities.end(),id))continue;
+            auto h=root(id);
+            auto pose=evaluate(data,i,frame);
+            if(!pose || !graph.evaluate(h,pose))continue;
+            result.poses[i]=pose;
+            actors[i]=h;
+            bindings.clear();
+            for(unsigned j=i+1;j<count;++j){
+                auto& e=data.entity[j];
+                if(e.kind==Kind::equipment && e.parent==i)
+                    bindings.push_back({e.gripSlot,e.gripAsset});
+            }
+            // Duplicate or unidentified grips cannot safely replace a child.
+            if(!graph.sync(h,bindings))continue;
+            for(unsigned j=i+1;j<count;++j){
+                auto& e=data.entity[j];
+                if(e.kind!=Kind::equipment || e.parent!=i || e.owner!=id ||
+                   data.pose[j].count || !e.socket.valid(pose->count))continue;
+                auto child=graph.child(h,e.gripSlot);
+                auto grip=evaluate(data,j,frame);
+                if(grip && graph.evaluate(child,grip)){
+                    result.poses[j]=grip;
+                    actors[j]=child;
+                }
+            }
+        }
+        std::vector<Graph::Submission<Vertex>> submissions;
+        const auto parts=std::min(data.parts,256u);
+        for(unsigned i=0;i<parts;++i){
+            result.offsets[i]=unsigned(submissions.size());
+            auto& part=data.part[i];
+            if(part.pose>=data.poses || part.pose>=std::size(data.pose))continue;
+            auto& item=data.entity[part.pose];
+            auto id=data.identity[part.pose];
+            auto handle=actors[part.pose];
+            bool animated=graph.valid(handle);
+            if(item.transient() && (!handles.contains(id) || !data.validPalette(data.pose[part.pose])))continue;
+            if(!animated && (!id || !item.placed || (!item.rigidScenery && !item.transient()) ||
+                             data.pose[part.pose].count))continue;
+            // Only committed, validated bindings enter the immutable list.
+            // The first draw still resolves the archive and strip material.
+            auto entry=cached(part,partKey(part));
+            if(!entry || entry->pieces.size()>8192-submissions.size())continue;
+            bool projected=item.transient() && !item.rigidScenery;
+            if(animated){
+                if(item.kind==Kind::equipment && (!entry->exactEquipment || part.variant!=item.gripAsset))continue;
+            }else{
+                handle=root(id);
+                auto matrix=item.placement;
+                if(projected)std::copy_n(data.pose[part.pose].base,16,matrix.begin());
+                if(!graph.transform(handle,matrix))continue;
+            }
+            auto start=submissions.size();
+            for(auto& piece:entry->pieces){
+                if(!piece.mesh || !piece.mesh->identity || piece.source==champions::none){
+                    submissions.resize(start);break;
+                }
+                if(animated && std::any_of(piece.mesh->points.begin(),piece.mesh->points.end(),
+                    [&](const auto& v){return !v.accepts(result.poses[part.pose]->count);})){
+                    submissions.resize(start);break;
+                }
+                submissions.push_back({handle,piece.mesh,piece.source,projected});
+            }
+        }
+        if(trace)for(unsigned i=0;i<count;++i)if(graph.valid(actors[i]) && data.identity[i] && frame%100==0)
+            std::fprintf(stderr,"[actor-link] frame=%u id=%llu generation=%llu\n",frame,
+                (unsigned long long)data.identity[i],(unsigned long long)actors[i].generation);
+        result.offsets[parts]=unsigned(submissions.size());
+        if(!submissions.empty())result.snapshot=graph.freeze<Vertex>(submissions,data.sceneryCamera);
+        return result;
+    }
     template<class Emit> void draw(Bank& bank,const bridge::Models& data,Emit emit,unsigned frame,bool stats){
         std::erase_if(palettes,[&](auto& it){return frame-it.second.frame>1;});
+        auto prepared=prepare(data,frame);
+        unsigned shared=0,cold=0,skinned=0,grips=0,ordinary=0;
         unsigned bound=0,issued=0,attempts=0,last=~0u;
         std::shared_ptr<champions::display::Rig> rig;
         for(unsigned i=0;i<data.parts && i<256 && attempts<8192;i++){
@@ -188,23 +351,15 @@ struct ModelAssets {
                 last=~0u;
                 if(part.pose>=data.poses || part.pose>=std::size(data.pose))continue;
                 const auto& p=data.pose[part.pose];
-                if(p.count>64 || p.first>1024 || p.first+p.count>data.joints || data.joints>1024)continue;
-                auto id=data.identity[part.pose];
-                auto* cache=id && p.count?&palettes[id]:nullptr;
-                if(cache && cache->result && cache->joints.size()==p.count &&
-                   !std::memcmp(cache->base.data(),p.base,sizeof p.base) &&
-                   !std::memcmp(cache->joints.data(),data.joint+p.first,p.count*sizeof(*data.joint))){
-                    rig=cache->result;
-                }else{
-                    rig=std::make_shared<champions::display::Rig>();
-                    if(!palette(rig->bones,data,part.pose))continue;
-                    if(cache){
-                        std::copy_n(p.base,16,cache->base.begin());
-                        cache->joints.assign(data.joint+p.first,data.joint+p.first+p.count);
-                        cache->result=rig;
-                    }
+                if(!data.validPalette(p))continue;
+                rig=prepared.poses[part.pose];
+                if(!rig && prepared.snapshot && prepared.offsets[i]<prepared.offsets[i+1]){
+                    auto& matrix=prepared.snapshot->draws[prepared.offsets[i]].clip;
+                    rig=std::make_shared<Rig>();
+                    for(auto& bone:rig->bones)std::copy(matrix.begin(),matrix.end(),bone);
                 }
-                if(cache)cache->frame=frame;
+                if(!rig)rig=evaluate(data,part.pose,frame);
+                if(!rig)continue;
                 last=part.pose;
             }
             auto entry=resolve(bank,part);
@@ -216,10 +371,17 @@ struct ModelAssets {
                 continue;
             }
             ++bound;
+            unsigned cursor=prepared.offsets[i];
+            unsigned transientDraws=0;
             for(auto& piece:entry->pieces){
                 if(++attempts>8192)break;
                 Draw draw{};
                 auto& strip=piece.strip;
+                const auto* packet=prepared.snapshot && cursor<prepared.offsets[i+1]?
+                    &prepared.snapshot->draws[cursor++]:nullptr;
+                // A cache reset between preparation and use may have
+                // replaced an entry. Never mix two binding generations.
+                if(packet && (packet->mesh!=piece.mesh || packet->material!=piece.source))packet=nullptr;
                 const bool native=mesh::terrainPass=="native-only";
                 std::shared_ptr<champions::display::Geometry> imported;
                 if(native && piece.mesh){
@@ -227,7 +389,12 @@ struct ModelAssets {
                     draw.stride=strip.program==0x220?4:3;
                     draw.projected.slots=strip.slots;
                     draw.projected.key=piece.key;
-                    for(unsigned j=0;j<strip.slots;j++)
+                    if(packet){
+                        if(!packet->project([&](unsigned j,auto clip,auto normal){
+                            draw.projected.clip[j]=clip;
+                            draw.normals[j]=normal;
+                        }))draw.kind=0;
+                    }else for(unsigned j=0;j<strip.slots;j++)
                         if(!piece.mesh->points[j].project(rig->bones,draw.projected.clip[j],draw.normals[j])){
                             draw.kind=0;break;
                         }
@@ -240,23 +407,58 @@ struct ModelAssets {
                               nullptr,nullptr,imported?imported->points.data():nullptr);
                 }
                 ResidentBatch batch{};
-                if(draw.kind && draw.projectStrip(true) && batch.assemble(strip,draw,piece.count,bank,piece.mesh.get())){
+                const bool rigid=native && data.entity[last].rigidScenery && !data.pose[last].count;
+                const auto& entity=data.entity[last];
+                const bool attached=native && entry->exactEquipment && !data.pose[last].count &&
+                    entity.kind==champions::EntityKind::equipment && entity.parent<last &&
+                    entity.socket.valid(data.pose[entity.parent].count);
+                if(draw.kind && draw.projectStrip(true) && batch.assemble(strip,draw,piece.count,bank,piece.mesh.get(),
+                        packet?packet->material:(rigid || attached)?piece.source:champions::none)){
+                    if(packet && packet->pose){
+                        if(packet->parent==Handle{})++skinned;
+                        else ++grips;
+                    }else if(packet)++shared;
+                    else if(prepared.poses[last])++ordinary;
+                    else if(entity.placed)++cold;
+                    if(packet && entity.transient())++transientDraws;
+                    if(rigid || attached || prepared.poses[last] || (native && entity.transient()))
+                        piece.source=batch.material;
                     if(entry->material!=champions::none)batch.material=entry->material;
                     // Body sheets use alpha for highlights. A hair or armour
                     // part may share the pose, but also carries a model key.
                     auto kind=data.entity[part.pose].kind;
+                    // The original enemy body pass tests alpha LESS than 0x7f.
+                    // Only interpret a confirmed resident archive pair this way.
+                    // The unskinned 0x210 foliage pass uses the same low-alpha
+                    // test. Only masked sheets participate in the GPU cutout.
+                    batch.inverseCoverage=native && (strip.program==0x210 ||
+                        (kind==champions::EntityKind::enemy && entry->material!=champions::none && (part.variant>>32)));
                     batch.opaqueSkin=native && part.variant && !unsigned(part.variant) &&
                         (kind==champions::EntityKind::player || kind==champions::EntityKind::preview);
                     if(imported){
                         imported->points.resize(batch.count);
                         for(unsigned j=2;j<batch.count;j++)if(!batch.corners[j].restart)
                             imported->indices.insert(imported->indices.end(),{j-2+(j&1),j-1-(j&1),j});
+                        if(!finishMesh(*imported,strip))continue;
                         piece.mesh=imported;
                         piece.key=batch.key;
                     }
                     batch.owner=data.owner(part.pose);
-                    batch.geometry=strip.location;
-                    if(native && !batch.sky)batch.instance={piece.mesh,rig};
+                    batch.previewLight=entity.previewLight;
+                    batch.sampleCrystal=entity.sampleCrystal;
+                    batch.pedestal=entity.pedestal;
+                    batch.lightOrigin=entity.lightOrigin;
+                    batch.rigidScenery=rigid && !batch.sky && piece.mesh && piece.mesh->identity;
+                    batch.geometry=batch.rigidScenery?piece.mesh->identity:strip.location;
+                    if(attached && !batch.sky && piece.mesh && piece.mesh->identity){
+                        batch.socketJoint=entity.socket.joint;
+                        // Keep matching meshes on different hands distinct during interpolation.
+                        engine::render::ContentKey key{piece.mesh->identity};
+                        key.add(entity.socket.joint);
+                        for(float v:entity.socket.local)key.scalar(v);
+                        batch.geometry=key.value;
+                    }
+                    if(native && !batch.sky)batch.instance={piece.mesh,packet && packet->pose?packet->pose:rig};
                     emit(batch);
                     ++issued;
                 }else if(stats && frame%100==0){
@@ -265,7 +467,18 @@ struct ModelAssets {
                         static_cast<unsigned long long>(strip.location));
                 }
             }
+            if(data.entity[last].transient() && frame%5==0 && tracing()){
+                auto id=data.identity[last];
+                auto it=handles.find(id);
+                auto generation=it==handles.end()?0:it->second.generation;
+                std::fprintf(stderr,"[transient-draw] frame=%u id=%llu generation=%llu shared=%u pieces=%zu\n",
+                    frame,(unsigned long long)id,(unsigned long long)generation,transientDraws,entry->pieces.size());
+            }
         }
+        if(stats && frame%100==0 && (skinned || grips || ordinary))
+            std::fprintf(stderr,"[shared-actors] frame=%u skinned=%u grips=%u fallback=%u\n",frame,skinned,grips,ordinary);
+        if(stats && frame%100==0 && (shared || cold))
+            std::fprintf(stderr,"[shared-scene] frame=%u draws=%u fallback=%u live=%zu\n",frame,shared,cold,handles.size());
         if(stats && (bound!=data.parts || data.rejected || issued!=attempts || frame%10==0))
             std::fprintf(stderr,"[models] frame=%u poses=%u joints=%u parts=%u/%u rejected=%u batches=%u/%u\n",
                 frame,data.poses,data.joints,bound,data.parts,data.rejected,issued,attempts);

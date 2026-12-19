@@ -10,6 +10,14 @@ using Models=champions::ModelFrame;
 using Input=champions::GameSnapshot;
 inline thread_local Lens optics;
 inline Input pending;
+// A Select edge only requests fresh backing fields. The game alone
+// decides whether a pane is accepted and can take display ownership.
+inline unsigned inventoryFields{};
+inline void inventoryInput(unsigned pressed){
+    static unsigned previous{};
+    if(pressed & ~previous)inventoryFields=2;
+    previous=pressed;
+}
 inline const auto mode=os::env("RTA_NATIVE_SCENE");
 inline bool enabled(){
     return mode=="1" || (mode!="0" && (visual::flags()&(visual::meshes|visual::renderer|visual::animation|visual::enhanced)));
@@ -153,7 +161,7 @@ struct Builder {
         lightingFrame.ready=false;
         if(in && (flags&visual::enhanced)){
             lightingFrame.build(*scene,in->lens.scale,in->lens.bias,{-.48f,-.37f,.78f},
-                flags&(visual::castShadows|visual::reflections),flags&visual::economy,terrain,images,revision,sky);
+                (flags&visual::reflections) || ((flags&visual::castShadows) && !(flags&visual::gpuShadows)),flags&visual::economy,terrain,images,revision,sky);
             for(unsigned j=0;j<emitterCount;++j){
                 auto light=emitters[j];
                 light.position=lightingFrame.position(light.position,float(halfW),float(halfH));

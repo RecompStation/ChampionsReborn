@@ -1,5 +1,6 @@
 #pragma once
 #include "scene.hpp"
+#include "engine/mesh.hpp"
 #include <span>
 
 namespace champions::animation {
@@ -223,19 +224,6 @@ struct Rig {
         return sample(time,state) && compose(state,palette);
     }
 };
-// Column-major parent and socket, row-major affine joint.
-inline void attach(const float (&parent)[16],const float (&joint)[12],
-                   const float (&local)[12],float (&target)[16]){
-    for(unsigned k=0;k<4;k++)for(unsigned a=0;a<4;a++){
-        float v=k==3?parent[12+a]:0;
-        for(unsigned j=0;j<3;j++){
-            float component=k==3?joint[j*4+3]:0;
-            for(unsigned l=0;l<3;l++)component+=joint[j*4+l]*local[3*k+l];
-            v+=parent[j*4+a]*component;
-        }
-        target[k*4+a]=v;
-    }
-}
 // Secondary bend on a verified chain, in model space. Each rotation
 // pivots at its transformed joint and carries the complete distal chain.
 struct Sway {

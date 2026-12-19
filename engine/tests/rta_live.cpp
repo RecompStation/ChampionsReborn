@@ -4,8 +4,144 @@
 #include "ps2/rta_models.hpp"
 #include "ps2/rta_ui.hpp"
 #include <cassert>
+#include "ps2/rta_tracks.hpp"
+
+static void retargetAdapter(){
+    using namespace ps2::sandbox_motion;
+    std::vector<std::uint8_t> ram(0x100000);
+    constexpr unsigned bank=0x80000,weapon=bank+0x1e000;
+    auto put=[&](unsigned pos,unsigned v){std::memcpy(ram.data()+pos,&v,4);};
+    put(bank,0x53424d31);
+    put(bank+4,1+11*8+3);
+    char bytes[160]{};
+    const Clip gear{11,4,weapon-bank,sizeof bytes,"idle",bytes};
+    const Clip skill{11,3,16,sizeof bytes,"cast",bytes};
+    stances={&gear,1};
+    skills={&skill,1};
+    pages[0]={bytes,sizeof bytes};
+    for(unsigned i:{8u,12u,16u}){
+        unsigned offset=96+i;
+        std::memcpy(bytes+i,&offset,4);
+        put(weapon+i,trackBase+offset);
+        put(bank+16+i,bank+16+offset);
+    }
+    auto test=[&](unsigned addr){return nativeClip(ram,0,11,3,addr).size();};
+    assert(test(weapon)==sizeof bytes && test(bank+16)==sizeof bytes);
+    assert(!test(weapon+4) && !test(0xfffffffcu));
+    assert(nativeClip(ram,1,11,3,weapon).empty());
+    assert(nativeClip(ram,0,11,2,weapon).empty());
+    assert(nativeClip(ram,0,2,3,weapon).empty());
+    put(weapon+24,42); // Game-owned event data may change.
+    assert(test(weapon)==sizeof bytes);
+    put(weapon+8,trackBase+pageSize+104);
+    assert(!test(weapon));
+    put(weapon+8,trackBase+104);
+    pages[0].size=112;
+    assert(!test(weapon));
+    put(bank+16+116,42);
+    assert(!test(bank+16));
+    skills={};stances={};pages[0]={};
+
+    unsigned rotation[2][9]{};
+    rotation[0][0]=rotation[0][4]=rotation[0][8]=0x3f800000;
+    rotations=rotation;
+    std::uint8_t bow[52]{},hand[52]{42};
+    float local[12]{},shift=3;
+    std::memcpy(hand+40,&shift,4);
+    unsigned joint=0;
+    assert(!missingBow(bow,hand,11,42,joint,local));
+    assert(missingBow(bow,hand,11,64,joint,local));
+    assert(joint==42 && local[0]==1 && local[9]==shift);
+    bow[51]=1;
+    assert(!missingBow(bow,hand,11,64,joint,local));
+    rotations=nullptr;
+}
+
+
+static void actorSubmission(){
+    using namespace ps2::live;
+    ModelAssets assets;
+    auto inputs=std::make_unique<ps2::bridge::Models>();
+    auto& m=*inputs;
+    m.poses=2;m.parts=1;m.joints=1;
+    m.pose[0].count=1;
+    m.entity[0].kind=champions::EntityKind::player;
+    m.identity[0]=91;
+    m.liveIdentities={91};
+    auto& grip=m.entity[1];
+    grip.kind=champions::EntityKind::equipment;
+    grip.parent=0;grip.gripSlot=3;grip.gripAsset=88;grip.socket.joint=0;
+    m.link();
+    auto& part=m.part[0];
+    part.pose=1;part.variant=88;
+    auto cold=assets.prepare(m,1);
+    assert(!cold.snapshot);
+    if(ps2::mesh::terrainPass!="native-only"){
+        assert(assets.handles.empty());
+        return;
+    }
+    auto h=assets.handles.at(91);
+    auto child=assets.graph.child(h,3);
+    assert(assets.graph.parent(child)==h);
+    auto& entry=assets.entries[ModelAssets::partKey(part)];
+    entry.key=part;
+    auto mesh=std::make_shared<champions::display::Geometry>();
+    mesh->points.resize(3);mesh->texels.resize(3);mesh->indices={0,1,2};
+    for(auto& v:mesh->points)v.weights=255;
+    assert(mesh->seal([](auto&,auto&){}));
+    auto& piece=entry.pieces.emplace_back();
+    piece.mesh=mesh;piece.source=7;
+    assert(!assets.prepare(m,2).snapshot); // Unconfirmed disc pair.
+    entry.exactEquipment=true;
+    auto frame=assets.prepare(m,3).snapshot;
+    assert(frame && frame->draws.size()==1 && frame->draws[0].entity==child);
+    assert(frame->draws[0].parent==h && frame->draws[0].pose);
+    m.parts=m.poses=0;
+    assets.prepare(m,4);
+    assert(assets.graph.child(h,3)==child);
+    m.parts=1;m.poses=2;
+    grip.gripAsset=89;
+    assert(!assets.prepare(m,5).snapshot); // Old part must not follow the replacement.
+    auto changed=assets.graph.child(h,3);
+    assert(!assets.graph.valid(child) && changed.generation!=child.generation);
+    m.identity[0]=92;m.liveIdentities={92};m.link();
+    assets.prepare(m,6);
+    assert(!assets.graph.valid(h) && !assets.graph.valid(changed));
+    assert(assets.graph.valid(assets.handles.at(92)) && assets.handles.size()==1);
+    assert(frame->draws[0].entity==child && frame->draws[0].pose->count==64);
+    m.poses=1;m.pose[0].count=0;part.pose=0;
+    m.sceneryCamera=engine::render::identity;
+    m.entity[0].kind=champions::EntityKind::projectile;
+    m.entity[0].placed=true;
+    m.entity[0].placement=engine::render::identity;
+    m.sceneryCamera[12]=100;
+    m.pose[0].base[12]=5;
+    m.identity[0]=93;m.liveIdentities={93};
+    piece.source=champions::none;
+    assert(!assets.prepare(m,7).snapshot);
+    auto shot=assets.handles.at(93);
+    piece.source=7;
+    auto warm=assets.prepare(m,8).snapshot;
+    assert(warm && warm->draws.front().entity==shot);
+    assert(warm->draws.front().clip[12]==5);
+    m.entity[0].kind=champions::EntityKind::destructible;
+    m.identity[0]=94;m.liveIdentities={94};
+    auto debris=assets.prepare(m,9).snapshot;
+    assert(debris && !assets.graph.valid(shot) && debris->draws.front().entity!=shot);
+    ++part.variant;
+    assert(!assets.prepare(m,10).snapshot);
+    assert(warm->draws.front().mesh==mesh && warm->draws.front().material==7);
+    champions::PoolOccupancy mask;
+    auto next=[](unsigned p){return p==104?112u:0u;};
+    assert(mask.read(100,4,104,next) && mask.limit==512);
+    assert(!mask.vacant[0] && mask.vacant[1] && !mask.vacant[2] && mask.vacant[3]);
+    assert(!mask.read(100,4,104,[](unsigned p){return p;}));
+    assert(!mask.read(100,4,101,next) && !mask.read(100,4,2148,next));
+}
 
 int main(){
+    actorSubmission();
+    retargetAdapter();
     using namespace ps2::live;
     // CPU camera, packed joint transform and homogeneous clipping.
     float camera[16]={800,0,0,0, 0,400,0,0, 0,0,-2,1, 0,0,1024,0};
@@ -50,6 +186,21 @@ int main(){
     assert(matrices[0][0]==1 && matrices[0][12]==98.5f);
     modelInputs.pose[0].first=1024;
     assert(!ModelAssets::palette(matrices,modelInputs,0));
+    // Full scenery budget with all five selection rigs still on screen.
+    modelInputs.joints=modelInputs.worldJoints;
+    assert(!modelInputs.fits(1) && modelInputs.fits(64,true));
+    for(unsigned n=0;n<modelInputs.previewSlots;++n){
+        assert(modelInputs.fits(64,true));
+        modelInputs.pose[0].first=modelInputs.joints;
+        modelInputs.pose[0].count=64;
+        modelInputs.joints+=64;
+        modelInputs.previewJoints+=64;
+        assert(ModelAssets::palette(matrices,modelInputs,0));
+    }
+    assert(!modelInputs.fits(1,true) && !modelInputs.fits(1));
+    ++modelInputs.pose[0].first;
+    assert(!ModelAssets::palette(matrices,modelInputs,0));
+    modelInputs.joints=1;modelInputs.previewJoints=0;
     modelInputs.pose[0].first=modelInputs.pose[0].count=0;
     assert(ModelAssets::palette(matrices,modelInputs,0) && matrices[13][12]==100);
     Draw crossing{};
@@ -124,7 +275,8 @@ int main(){
     batch.world.vertices={{{0,0,10},.5f,0,{}},{{1,0,10}},{{0,1,10}},{{1,1,10}}};
     batch.world.indices={0,1,2,1,2,3};
     batch.world.meshes.push_back({0,6,0,{{0,0,10},{1,1,10}}});
-    batch.images.push_back({148,148,{}});
+    std::vector<champions::render::Pixel> terrainPixels(148*148);
+    batch.images.push_back({148,148,terrainPixels});
     auto project=[&]{
         return batch.projectStrip(123,{{},1,1},1000,-1,320,112.5f,{0,1024,1024});
     };
@@ -144,7 +296,7 @@ int main(){
     batch.images[0]={};
     batch.plan(320,112);
     assert(batch.groups.empty() && batch.triangles.empty());
-    batch.images[0]={148,148,{}};
+    batch.images[0]={148,148,terrainPixels};
     batch.view.pose.origin.x=100;
     batch.plan(320,112);
     assert(batch.triangles.empty());
@@ -234,9 +386,27 @@ int main(){
     pose.projected.clip[2]={1.25f,-2.f,0x1p44f,3.f};
     ActorBatch model;
     assert(model.assemble(body,pose,3,files));
+    {
+        // Relocation must not change the native mesh ID or sampling coordinates.
+        champions::display::Geometry a,b,c;
+        for(auto* g:{&a,&b,&c}){g->points.resize(4);g->indices={0,1,2,2,1,3};}
+        assert(ModelAssets::finishMesh(a,body));
+        auto relocated=body;relocated.location+=4096;
+        assert(ModelAssets::finishMesh(b,relocated) && a.identity==b.identity);
+        assert(a.texels[2].v/128==model.corners[2].texV(128));
+        relocated.uv[2][1]++;
+        assert(ModelAssets::finishMesh(c,relocated) && c.identity!=a.identity);
+        ActorBatch cached;
+        assert(cached.assemble(body,pose,3,files,&a,model.material));
+        assert(!cached.assemble(body,pose,3,files,&a,1));
+    }
     if(ps2::mesh::nativeFrame){
         const auto& clip=model.corners[2].clip;
-        assert(clip[0]==1.25f && clip[1]==-2.f && clip[2]==4.f && clip[3]==3.f);
+        // Clip depth is in units of 2^46, before perspective division.
+        assert(clip[0]==1.25f && clip[1]==-2.f && clip[2]==.25f && clip[3]==3.f);
+        pose.projected.clip[2][2]=0x1p48f;
+        assert(model.assemble(body,pose,3,files) && clip[2]==4.f);
+        pose.projected.clip[2][2]=0x1p44f;
         pose.projected.clip[2][0]=std::numeric_limits<float>::infinity();
         assert(!model.assemble(body,pose,3,files));
         pose.projected.clip[2][0]=1.25f;

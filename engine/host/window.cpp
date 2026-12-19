@@ -2386,6 +2386,11 @@ bool open_window(bool fullscreen) {
         int w,h,x,y;
         SDL_GetWindowSizeInPixels(g_window,&w,&h);
         SDL_GetWindowPosition(g_window,&x,&y);
+        if(ps2::os::env("RTA_PACING_TRACE")=="1"){
+            SDL_DisplayMode mode{};
+            if(SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(g_window),&mode)==0)
+                std::fprintf(stderr,"[monitor] %dx%d refresh=%d Hz\n",mode.w,mode.h,mode.refresh_rate);
+        }
         SDL_Rect b{};
         SDL_GetDisplayBounds(SDL_GetWindowDisplayIndex(g_window),&b);
         std::fprintf(stderr,"[display] requested %dx%d, client %dx%d at %d,%d, display %dx%d, borderless %d\n",width,height,w,h,x,y,b.w,b.h,int(bool(flags & SDL_WINDOW_BORDERLESS)));

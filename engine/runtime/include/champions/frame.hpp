@@ -3,6 +3,8 @@
 #include "entities.hpp"
 #include <mutex>
 #include "instances.hpp"
+#include "engine/presentation.hpp"
+#include "engine/submission.hpp"
 #include "lighting.hpp"
 #include <bit>
 #include <unordered_map>
@@ -36,8 +38,14 @@ template<class Key,class Value> struct Resources {
 };
 struct Surface {render::Image image; bool masked;};
 struct MaterialLibrary : Resources<Id,Texture> {
+    std::unordered_map<Id,std::uint64_t> textureKeys;
+    std::uint64_t textureKey(Id source,render::Image image){
+        auto [it,inserted]=textureKeys.try_emplace(source);
+        if(inserted)it->second=engine::render::ContentKey::texture(image);
+        return it->second;
+    }
     void reserveActor(unsigned area){
-        reserve(area,[&](Id id,const Texture& tex){cutouts.erase(id);return tex.rgba.size();});
+        reserve(area,[&](Id id,const Texture& tex){cutouts.erase(id);textureKeys.erase(id);return tex.rgba.size();});
     }
     std::unordered_set<Id> cutouts;
     // Uniform zero alpha is common on opaque assets. Only classify
@@ -53,7 +61,7 @@ struct MaterialLibrary : Resources<Id,Texture> {
         }
         return clear && solid && solid*8ull>=intermediate;
     }
-    void clearMaterials(){clear();cutouts.clear();}
+    void clearMaterials(){clear();cutouts.clear();textureKeys.clear();}
 };
 struct Widget {
     std::shared_ptr<const Texture> image;
@@ -103,6 +111,31 @@ struct Interface {
             sprites.push_back(std::move(glyph));
         }
         return true;
+    }
+    // The original scissor includes its last scanline. After reconstructing
+    // both fields, a clipped panel fill can share that row with the bottom
+    // border. Trim only when matching tiles cover both seams end to end.
+    static void clipPanelFill(Widget& fill, std::span<const Widget> preceding,
+                              float w, float h) {
+        if(fill.label || (fill.color&0xffffff) || !fill.color || fill.color>>24>=128 ||
+           fill.y+h>=fill.bottom-1.f || fill.Y+h<=fill.bottom)return;
+        const float left=std::max(fill.x+w,float(fill.left));
+        const float right=std::min(fill.X+w,float(fill.right));
+        float upper=right,lower=right;
+        // The panel builder emits each horizontal strip left to right.
+        // Bound the lookback even for large or malformed sprite lists.
+        for(unsigned n=0;n<128 && !preceding.empty();++n){
+            auto tile=preceding.back();
+            preceding=preceding.first(preceding.size()-1);
+            if(tile.label || tile.color!=fill.color || tile.layer!=fill.layer)break;
+            if(!tile.progressive())continue;
+            float l=std::max(tile.x+w,float(tile.left)),r=std::min(tile.X+w,float(tile.right));
+            float t=std::max(tile.y+h,float(tile.top)),b=std::min(tile.Y+h,float(tile.bottom));
+            if(l>=r || t>=b)continue;
+            if(b==fill.y+h && r>=upper)upper=std::min(upper,l);
+            if(t==fill.bottom-1.f && b>fill.bottom && r>=lower)lower=std::min(lower,l);
+            if(upper<=left && lower<=left){--fill.bottom;return;}
+        }
     }
     // Hover draws a coloured icon followed by a dense grid of
     // displaced silhouettes. Replace only that grid with one shadow.
@@ -173,6 +206,7 @@ template<class List> struct FrameMailbox {
 struct Particle {
     float origin[3],velocity[3],acceleration[3],tint[4],fade[4];
     float radius,growth,u[2],v[2];
+    bool additive=true;
     void sample(float age,const float (&basis)[16],const std::shared_ptr<const Texture>& image,
                 Interface& target)const{
         if(!image || !(age>=0) || target.effects.size()>=8192)return;
@@ -201,9 +235,9 @@ struct Particle {
         if(!(std::abs(x)<1500 && std::abs(y)<800 && size>0 && size<512))return;
         // Keep simulation distance and radiance before sprite expansion.
         auto& emitters=target.emitters;
-        if(emitters.size()<1024 && size>1 && (color>>24)>=8)
+        if(additive && emitters.size()<1024 && size>1 && (color>>24)>=8)
             emitters.push_back({x,y,d,size,color});
-        LayerQuad q{};q.image=image;q.additive=true;
+        LayerQuad q{};q.image=image;q.additive=additive;
         q.depth=std::clamp(xyzw[2]/d*16.f/65535.f,0.f,1.f);
         for(unsigned k=0;k<4;k++){
             float u=this->u[k&1],v=this->v[k>>1];
@@ -306,12 +340,6 @@ struct Effects {
         return casts;
     }
 };
-constexpr unsigned vertexLimit=3*262144, wordLimit=16u<<20;
-struct Vtx {
-    float x,y,z,w,u,v;
-    unsigned color,texture;
-};
-static_assert(sizeof(Vtx)==32);
 // Window-only scheduling. Never delay simulation to synthesize a frame.
 // Skip stale presents only while another picture is already in the queue.
 struct PresentationClock {
@@ -341,33 +369,30 @@ struct Frame {
         auto& map=light.map;
         unsigned side=map.samples.empty()?0u:unsigned(map.side);
         if(side>384 || map.samples.size()!=side*side)return;
-        texels.resize(176+2*map.samples.size());
-        auto put=[&](unsigned i,float x){texels[i]=std::bit_cast<unsigned>(x);};
-        auto vec=[&](unsigned i,Vec v){put(i,v.x);put(i+1,v.y);put(i+2,v.z);};
-        texels[0]=flags;texels[1]=side;texels[2]=std::min(light.count,map.economy?4u:16u);
-        put(3,light.scale);put(4,light.bias);
+        using Lighting=engine::render::gpu::Lighting;
+        Lighting data;
+        auto vec=[](Vec v){return Lighting::Triple{v.x,v.y,v.z};};
+        data.side=side;data.scale=light.scale;data.bias=light.bias;
         auto& cam=light.camera;
-        vec(5,cam.pose.origin);vec(8,cam.pose.x*(1.f/cam.fx));vec(11,cam.pose.y*(1.f/cam.fy));
-        vec(14,cam.pose.z);vec(17,light.sun);vec(20,light.focus);
-        vec(23,map.basis.origin);
+        data.eye=vec(cam.pose.origin);data.right=vec(cam.pose.x*(1.f/cam.fx));
+        data.down=vec(cam.pose.y*(1.f/cam.fy));data.forward=vec(cam.pose.z);
+        data.sun=vec(light.sun);data.focus=vec(light.focus);data.origin=vec(map.basis.origin);
         float scaleXY=map.economy?.5f:1.f;
-        vec(26,map.basis.x*scaleXY);vec(29,map.basis.y*scaleXY);vec(32,map.basis.z);
-        if(light.sky.valid()){vec(35,light.sky.ambient);vec(38,light.sky.direct);}
-        for(unsigned i=0;i<texels[2];i++){
-            auto& p=light.points[i];unsigned k=48+8*i;
-            vec(k,p.position);put(k+3,1.f/std::max(.001f,p.radius*p.radius));vec(k+4,p.color);
+        data.x=vec(map.basis.x*scaleXY);data.y=vec(map.basis.y*scaleXY);data.z=vec(map.basis.z);
+        if(light.sky.valid()){data.ambient=vec(light.sky.ambient);data.direct=vec(light.sky.direct);}
+        for(unsigned i=0;i<std::min(light.count,map.economy?4u:16u);i++){
+            auto& p=light.points[i];
+            data.points.push_back({vec(p.position),vec(p.color),p.radius});
         }
-        for(unsigned i=0;i<map.samples.size();i++){
-            auto& s=map.samples[i];put(176+2*i,s.z);
+        gpuLight=data.pack(texels,flags,map.samples,[](const auto& s){
             auto byte=[](float c){return unsigned(std::clamp(c,0.f,255.f));};
-            texels[177+2*i]=byte(s.color.x)|(byte(s.color.y)<<8)|(byte(s.color.z)<<16);
-        }
-        gpuLight=true;
+            return Lighting::Sample{s.z,byte(s.color.x)|(byte(s.color.y)<<8)|(byte(s.color.z)<<16)};
+        });
     }
     bool failed{},direct{};
     unsigned detached{},dropped{};
-    struct Range {std::uint64_t key;unsigned first,count;};
-    std::uint64_t zone{};
+    using Range=engine::presentation::Range;
+    std::uint64_t zone{},tick{},epoch{};
     std::vector<Range> motion;
     void track(std::uint64_t key,unsigned first){
         if(first<vertices.size())motion.push_back({key,first,unsigned(vertices.size())-first});
@@ -377,13 +402,13 @@ struct Frame {
     struct Edge {float depth;unsigned first;};
     std::vector<Edge> edges;
     std::vector<unsigned> texels;
-    std::unordered_map<unsigned,unsigned> offsets;
+    std::unordered_map<std::uint64_t,unsigned> offsets;
     void clear(){
         hazeTint=sprites=interfaceStart=0;w=h=outputHeight=sky=world=actors=0;failed=direct=gpuLight=false;detached=dropped=0;
-        motion.clear();zone=0;
+        motion.clear();zone=tick=epoch=0;
         queue.elements.clear();vertices.clear();texels.clear();offsets.clear();edges.clear();
     }
-    unsigned bind(unsigned key,render::Image image){
+    unsigned bind(std::uint64_t key,render::Image image){
         if(auto it=offsets.find(key);it!=offsets.end())return it->second;
         auto n=image.rgba.size();
         if(!image.w || !image.h || image.w>2048 || image.h>2048 ||
@@ -452,8 +477,10 @@ struct Frame {
         panelStart=unsigned(vertices.size());
         // The inventory builds its backdrop after the turntable model.
         // Submit the rear panels first and keep labels above the model.
-        auto panel=[&](Widget q){
+        auto panel=[&](const Widget& source){
+            auto q=source;
             const bool fields=direct && q.progressive();
+            if(fields)Interface::clipPanelFill(q,std::span(list.sprites).first(&source-list.sprites.data()),w,h);
             if(q.x==q.X || q.y==q.Y || !q.image || vertices.size()+6>vertexLimit)return;
             // Reconstruct progressive boundaries once for every tile.
             // Preserve the same shared edge after clipping or scaling.

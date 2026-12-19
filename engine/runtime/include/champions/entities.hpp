@@ -1,5 +1,6 @@
 #pragma once
 #include "animation.hpp"
+#include "engine/scene.hpp"
 namespace champions {
 inline bool visibleInView(const Bounds& box,const float (&view)[16],unsigned width,unsigned height){
     if(!box.lo.finite() || !box.hi.finite())return false;
@@ -15,10 +16,22 @@ inline bool visibleInView(const Bounds& box,const float (&view)[16],unsigned wid
     }
     return false;
 }
+// Champions grants one turntable to the accepted inventory request. A
+// disconnected or stale seat must never borrow another party member's kit.
+constexpr unsigned inventorySlot(unsigned members,unsigned ready,unsigned owner){
+    if(members==1 && ready==1)return 0;
+    return members<=4 && owner<members && (ready&(1u<<owner))?owner:4u;
+}
 struct Lens {float x{},y{},scale{},bias{};};
 struct Actor { Vec position; Id slot,model; std::uint64_t identity{}; };
 struct Worn {Id signature,sample,width,height,slot;};
+struct TerrainLights {
+    struct Source { Vec position, rgb; float inverseRadiusSquared; };
+    Source sources[4]{};
+    unsigned count{};
+};
 struct GameSnapshot {
+    TerrainLights terrainLights{};
     std::uint64_t interfaceId{};
     PlayerStatus status[4]{};
     unsigned viewWidth{},viewHeight{};
@@ -36,14 +49,45 @@ enum class EntityKind : std::uint8_t {
     scenery, player, actor, preview, equipment, prop, sky, npc, enemy, projectile,
     pickup, destructible, light, effect, camera
 };
+// The game stores a linked free list, not a dense prefix of live slots.
+// Validate a complete walk before using it. No guest memory access here.
+struct PoolOccupancy {
+    std::array<bool,512> vacant{};
+    unsigned limit{};
+    template<class Next>
+    bool read(unsigned base,unsigned stride,unsigned firstFree,Next next){
+        if(!base || !stride)return false;
+        PoolOccupancy result;
+        for(auto p=firstFree;p;p=next(p)){
+            unsigned delta=p-base,index=delta/stride;
+            if(p<base || delta%stride || index>=512 || result.vacant[index])return false;
+            result.vacant[index]=true;
+        }
+        result.limit=512;
+        while(result.limit && result.vacant[result.limit-1])--result.limit;
+        *this=result;
+        return true;
+    }
+};
 struct RenderEntity {
+    bool transient()const{return kind==EntityKind::projectile || kind==EntityKind::destructible;}
     EntityKind kind{};
+    bool rigidScenery{},portraitIdle{},placed{};
+    bool sampleCrystal{},pedestal{};
+    Vec lightOrigin{};
+    engine::render::Matrix placement{};
+    engine::render::PreviewLight previewLight{};
+    engine::render::Socket socket{};
+    unsigned gripSlot=~0u;
+    std::uint64_t gripAsset{};
     unsigned parent=~0u;
     Vec origin{};
     std::uint64_t owner{};
 };
 struct ModelFrame {
     RenderEntity entity[256]{};
+    engine::render::Matrix sceneryCamera{};
+    std::vector<std::uint64_t> liveIdentities;
     void classify(unsigned first,EntityKind kind,unsigned parent=~0u){
         for(unsigned i=first;i<poses;i++){
             entity[i].kind=kind;
@@ -57,6 +101,9 @@ struct ModelFrame {
             auto& item=entity[i];
             if(item.parent<i){
                 item.owner=identity[item.parent];
+                item.previewLight=entity[item.parent].previewLight;
+                item.sampleCrystal=entity[item.parent].sampleCrystal;
+                item.lightOrigin=entity[item.parent].lightOrigin;
                 item.origin=entity[item.parent].origin;
             }
         }
@@ -77,15 +124,14 @@ struct ModelFrame {
     }
     // Weak perspective in character space. Keep the item panel independent of
     // world position, level camera, depth range and the current field.
-    static void portrait(Pose& pose,float width,float height){
-        auto& m=pose.base;
+    static void portrait(float (&m)[16],float width,float height){
         std::fill_n(m,16,0.f);
-        m[0]=width/144.f;
+        m[0]=width/82.f;
         m[6]=-std::ldexp(255.f,46);
         m[7]=.001f; // Forward basis for normal projection.
-        m[9]=-height/55.f;
+        m[9]=-height/51.f;
         m[12]=width*.5f;
-        m[13]=height*.61f;
+        m[13]=height*.67f;
         m[14]=std::ldexp(32768.f,46);
         m[15]=1.f;
     }
@@ -95,7 +141,19 @@ struct ModelFrame {
     animation::Foot feet[8]{};
     unsigned footCount{};
     Pose pose[256];
-    Joint joint[1024];
+    // Five selection actors can overlap while the animated backdrop is live.
+    // Reserve their palettes separately from the normal scene budget.
+    static constexpr unsigned worldJoints=1024,previewSlots=5;
+    Joint joint[worldJoints+previewSlots*64];
+    unsigned previewJoints{};
+    bool fits(unsigned count,bool preview=false)const{
+        if(count>64 || previewJoints>joints || joints>std::size(joint))return false;
+        return count<=std::size(joint)-joints &&
+            (preview ? previewJoints+count<=previewSlots*64 : joints-previewJoints+count<=worldJoints);
+    }
+    bool validPalette(const Pose& p)const{
+        return joints<=std::size(joint) && p.count<=64 && p.first<=joints && p.count<=joints-p.first;
+    }
     Part part[256];
 };
 }

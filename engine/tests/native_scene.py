@@ -18,6 +18,11 @@ import rta_scene as scene
 class SceneTests(unittest.TestCase):
     def test_portable_headers_do_not_call_guest_runtime(self):
         headers = list((ENGINE / "runtime/include/champions").glob("*.hpp"))
+        reusable = list((ENGINE / "runtime/include/engine").rglob("*.hpp"))
+        self.assertTrue(reusable)
+        for path in reusable:
+            self.assertNotRegex(path.read_text(), r'\bchampions\b|usa-2\.00|eu-1\.01')
+        headers.extend(reusable)
         self.assertTrue(headers)
         for path in headers:
             with self.subTest(header=path.name):
@@ -79,7 +84,7 @@ class SceneTests(unittest.TestCase):
         self.assertFalse(meta["bindings"][1]["candidates"])
 
 
-def capture(iso,profile,folder,enabled,hub=False):
+def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecycle=False):
     game = profile["game"]
     usa = game=="rta"
     frame = 8400 if usa else (9400 if hub else 4100)
@@ -95,18 +100,201 @@ def capture(iso,profile,folder,enabled,hub=False):
                   (2500,2650,22,"right:6"),(2700,2830,22,"down:6"),(2900,2910,10,"right:7"),
                   (3000,3700,100,"cross"),(3850,4400,12,"right:5"),(4500,5200,100,"cross"),
                   (5300,5310,10,"up"),(5400,5410,10,"left"),(5500,frame,100,"cross")]
-    if hub:
+    if party:
+        args.extend(["--press",f"{1050 if usa else 1450}:down:5"])
+    elif hub:
         args.extend(["--save-state",f"{frame-100}:{folder/'hub.state'}"])
     delay=1000 if hub and not usa else 0
     for start,stop,step,key in inputs:
         for n in range(start if start==600 else start+delay,min(stop+delay,frame),step):
-            args.extend(["--press",f"{n}:{key}"])
+            if not party or n<5700+delay:
+                args.extend(["--press",f"{n}:{key}"])
+            if party and 1400+delay<=n<5600+delay:
+                args.extend(["--press",f"{n+4800+delay}:p2:{key}"])
+    if party:
+        # P1 accepts the handoff. P2 picks Vah Shir and finishes creation.
+        for n in (5800,5830):
+            args.extend(["--press",f"{n+delay}:p2:right:5"])
+        for n in range(10400,13000,100):
+            pad="p2" if n<11400 else "p1"
+            args.extend(["--press",f"{n+2*delay}:{pad}:cross"])
+        tick=13200+2*delay
+        args[args.index("--frames")+1]=str(tick+1002)
+        for offset,key in [(20,"select"),(140,"p2:select"),(240,"circle"),
+                           (360,"p2:select"),(490,"p2:cross"),(610,"p2:circle"),
+                           (750,"select"),(880,"circle")]:
+            args.extend(["--press",f"{tick+offset}:{key}:5"])
+    if ranger:
+        # Change the default Iksar class before leaving the class picker.
+        for n in range(1550 if usa else 1950, 1610 if usa else 2010, 20):
+            args.extend(["--press",f"{n}:left:5"])
+    if lifecycle:
+        # Exit through the pause menu to repopulate the original intro pool.
+        args[args.index("--frames")+1]=str(frame+2605)
+        for offset,key in [(20,"select"),(340,"circle"),(710,"start"),
+                           (800,"down"),(830,"down"),(860,"down"),(890,"down"),
+                           (920,"down"),(1040,"cross"),(1170,"left"),(1230,"cross")]:
+            args.extend(["--press",f"{frame+offset}:{key}:5"])
     env = dict(os.environ,RTA_SCENE_DIR=str(folder),RTA_SCENE_FRAME=str(frame if enabled else 0),
                RTA_NATIVE_MESH="1",RTA_SAVES=str(folder))
+    if lifecycle:
+        env["RTA_LIFECYCLE"]="1"
     with (folder/"run.log").open("wb") as log:
         subprocess.run(args,cwd=ENGINE,env=env,stdout=log,stderr=subprocess.STDOUT,
                        check=True,timeout=600)
     return folder/f"scene-{frame}.json"
+
+
+def transient_samples(log):
+    # Only count complete, shared submissions. An identity alone is not
+    # evidence that any part was successfully drawn.
+    drawn={(frame,actor):int(generation) for frame,actor,generation,n,total in re.findall(
+        r"\[transient-draw\] frame=(\d+) id=(\d+) generation=(\d+) shared=(\d+) pieces=(\d+)",log)
+        if generation!="0" and n==total and n!="0"}
+    for frame,role,slot,actor in re.findall(
+            r"\[transient-life\] frame=(\d+) role=(\w+) slot=(\d+) id=(\d+)",log):
+        if (frame,actor) in drawn:
+            yield int(frame),role,int(slot),int(actor),drawn[frame,actor]
+
+
+def check_shots(log):
+    shots={}
+    for _,role,slot,actor,generation in transient_samples(log):
+        if role=="shot":
+            assert shots.setdefault(slot,{}).setdefault(actor,generation)==generation
+    repeated=[(slot,ids) for slot,ids in shots.items() if len(ids)>1]
+    assert repeated,"No reused projectile slot rendered"
+    for slot,ids in repeated:
+        assert len(set(ids.values()))==len(ids)
+        for actor,generation in list(ids.items())[:-1]:
+            assert f"slot={slot} event=release retired={actor}\n" in log
+            assert f"event=despawn generation={generation} parent=0" in log
+    return sum(map(len,shots.values()))
+
+
+def check_breakage(log):
+    records={}
+    for frame,role,slot,actor,generation in transient_samples(log):
+        records.setdefault(slot,[]).append((frame,role,actor,generation))
+    for slot,items in records.items():
+        before,after=items[0],items[-1]
+        if before[1]!="barrel" or after[1]!="fragment":
+            continue
+        assert before[2]!=after[2] and before[3]!=after[3]
+        assert f"slot={slot} event=release retired={before[2]}\n" in log
+        assert f"event=despawn generation={before[3]} parent=0" in log
+        for adjacent in (slot-1,slot+1):
+            neighbors=records[adjacent]
+            assert neighbors[0][0]<=before[0] and neighbors[-1][0]>=after[0]
+            assert len({row[1:] for row in neighbors})==1
+        return slot
+    raise AssertionError("No visible barrel-to-fragment slot reuse")
+
+
+def check_lifecycle(log,frame):
+    check_shots(log)
+    # Match IDs dynamically. A slot number is local to the adapter, a
+    # generation belongs to the renderer, and neither is a game address.
+    areas=re.findall(r"\[terrain\] gameplay area=([0-9a-f]+)",log)
+    assert "6f72746e69" in areas and "627568" in areas[areas.index("6f72746e69")+1:]
+    assert "6f72746e69" in areas[areas.index("627568")+1:], "Intro did not reload"
+    replacements=[]
+    freed={}
+    allocated=set()
+    actors={}
+    links={}
+    events={}
+    for line in log.splitlines():
+        if line.startswith("[pool-life]"):
+            row=dict(x.split("=") for x in line.split()[1:])
+            slot=row["slot"]
+            if row["event"]=="release":
+                freed[slot]=row["retired"]
+                allocated.discard(slot)
+            elif freed.get(slot,"0")!="0":
+                allocated.add(slot)
+        elif line.startswith("[actor-life]"):
+            row=dict(x.split("=") for x in line.split()[1:])
+            slot=row["slot"]
+            if slot in allocated and row["allocated"]=="1" and row["released"]=="1":
+                assert row["id"]!=freed[slot]
+                actors[row["id"]]=slot
+                if row["sameModel"]=="1" and row["prior"]==freed[slot]:
+                    replacements.append((slot,row["prior"],row["id"]))
+        elif line.startswith("[actor-link]"):
+            row=dict(x.split("=") for x in line.split()[1:])
+            links.setdefault(int(row["frame"]),{})[row["id"]]=row["generation"]
+        elif line.startswith("[graph-life]"):
+            row=dict(x.split("=") for x in line.split()[1:])
+            events.setdefault(row["generation"],[]).append(row["event"])
+    assert actors, "No recycled pool slot observed"
+    assert "[inventory-pass] original=1" in log and "[inventory-pass] original=0" in log
+    survivors=[]
+    for actor,generation in links.get(frame,{}).items():
+        if actor not in actors or links.get(frame+600,{}).get(actor)!=generation:
+            continue
+        changes=events[generation]
+        if changes[:3]==["spawn","hidden","shown"]:
+            survivors.append(actors[actor])
+    assert survivors, "No recycled actor retained across inventory"
+    rendered=[]
+    generations={actor:g for sample in links.values() for actor,g in sample.items()}
+    for slot,old,new in replacements:
+        if old not in generations or new not in generations:
+            continue
+        a,b=generations[old],generations[new]
+        assert old!=new and a!=b and events[a][-1]=="despawn" and events[b][0]=="spawn"
+        rendered.append(slot)
+    assert rendered, "No same-model actor slot reuse across intro reload"
+    return survivors,rendered
+
+
+def check_ranger(iso,profile,folder):
+    game=profile["game"]
+    frame=8400 if game=="rta" else 9400
+    runner=ENGINE/"build"/("native-"+game)/("ps2run.exe" if os.name=="nt" else "ps2run")
+    args=[runner,"--disc",iso,"--game-dir","games/"+game,"--memcard",folder/"test.ps2",
+          "--no-record","--load-state",folder/"hub.state","--frames",str(frame+505),
+          "--press",f"{frame+20}:select:5","--axis",f"{frame+200}:rx:255:90",
+          "--press",f"{frame+420}:circle:5","--frame-every","100"]
+    # Same absolute field numbers for each renderer. Include both parities,
+    # the first fully black field, and the return from the menu to the hub.
+    opening=range(24,68)
+    closing=range(420,489 if game=="rta" else 478)
+    for offset in (*opening,*closing):
+        args.extend(["--frame-at",str(frame+offset)])
+    args.extend(["--frames-dir",folder])
+    log=subprocess.run(args,cwd=ENGINE,env=dict(os.environ,RTA_SAVES=str(folder)),
+                       stdout=subprocess.PIPE,stderr=subprocess.STDOUT,check=True,timeout=240).stdout
+    for trace in ((folder/"run.log").read_bytes(),log):
+        assert b"[retarget] model=11 job=3 bones=64" in trace
+        assert b"[bow-socket] model=11 joint=42" in trace
+        assert re.search(rb"\[socket\].*joint=42\b",trace)
+        assert not re.search(rb"\[(native-incomplete|native-fallback|model-miss|asset-miss)\]|unsupported=[1-9]",trace)
+    assert re.findall(rb"\[inventory-pass\] original=(\d)",log)==[b"1",b"0"]
+    assert b"[inventory-owner] model=11 slot=0" in log
+    # Same checkpoint and inputs. Compare the original moving preview,
+    # pedestal and UI together, including a right-stick turn.
+    reference=folder/"hybrid"
+    reference.mkdir()
+    subprocess.run(args[:-1]+[reference],cwd=ENGINE,
+                   env=dict(os.environ,RTA_SAVES=str(folder),RTA_VISUAL="16"),
+                   stdout=subprocess.PIPE,stderr=subprocess.STDOUT,check=True,timeout=240)
+    for offset in (*opening,100,200,300,400,*closing):
+        name=f"frame_{frame+offset:05}.ppm"
+        a=(folder/name).read_bytes()
+        b=(reference/name).read_bytes()
+        if offset<43:
+            # The backdrop is resolved from a fresh world field. Compare
+            # the fade against the corresponding reference field even when
+            # the interlaced source edges differ by a scanline.
+            x,y=(image.split(b"\n",3)[3] for image in (a,b))
+            assert len(x)==len(y)>0 and abs(sum(x)-sum(y))<len(x),name
+        else:
+            assert a==b,name
+        if offset==43:
+            assert not any(b.split(b"\n",3)[3]),name
+    print(profile["id"],"Iksar Ranger hub and inventory submission verified")
 
 
 def check_native_effects(iso,profile,folder):
@@ -154,22 +342,22 @@ def check_native_effects(iso,profile,folder):
     env=dict(os.environ,RTA_VISUAL="97744",RTA_ENGINE_STATS="1",RTA_SAVES=str(folder))
     trace=subprocess.run(menu,cwd=ENGINE,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                          check=True,timeout=240).stdout
-    frames=[line for line in trace.splitlines() if line.startswith(b"[native-frame]")]
-    assert frames and re.search(rb"terrain=0 actors=[1-9][0-9]* sky=0 .*sprites=[1-9]",frames[-1]),frames[-3:]
+    frames=[line for line in trace.splitlines() if line.startswith(b"[inventory-pass]")]
+    assert frames and b"original=1" in frames[-1],frames[-3:]
     assert b"[model-miss]" not in trace
-    # The icon can pulse. A field mismatch changes most of the panel.
-    def panel(index):
-        with (folder/f"frame_{index:05}.ppm").open("rb") as ppm:
-            assert ppm.readline().strip()==b"P6"
-            w,h=map(int,ppm.readline().split())
-            assert ppm.readline().strip()==b"255" and w>0 and h>0
-            rgb=ppm.read()
-            assert len(rgb)==3*w*h
-            return b"".join(rgb[y*3*w:y*3*w+3*w//2] for y in range(h))
-    a,b=panel(frame+300),panel(frame+301)
-    changes=sum(x!=y for x,y in zip(a,b))
-    assert len(a)==len(b) and changes<len(a)//10,(len(a),changes)
-    print(profile["id"],"inventory",frames[-1],"changed channels",changes,len(a),flush=True)
+    # Adjacent original fields alternate. Compare each to the corresponding
+    # Hybrid field rather than treating interlacing as a layout change.
+    reference=folder/"hybrid-fields"
+    reference.mkdir()
+    control=menu.copy()
+    control[control.index("--frames-dir")+1]=reference
+    subprocess.run(control,cwd=ENGINE,env=dict(env,RTA_VISUAL=str(97744 & ~65536)),
+                   stdout=subprocess.PIPE,stderr=subprocess.STDOUT,check=True,timeout=240)
+    for index in (frame+300,frame+301):
+        name=f"frame_{index:05}.ppm"
+        pixels=(folder/name).read_bytes()
+        assert pixels.startswith(b"P6") and pixels==(reference/name).read_bytes(),name
+    print(profile["id"],"both inventory fields matched Hybrid",flush=True)
     base=replay(0)
     for flag in (64,128,256,2048,4096,8192,16384,31168,31168|32768):
         image=replay(flag)
@@ -187,7 +375,7 @@ def check_native_effects(iso,profile,folder):
         assert replay(flags)==replay(flags,content=False), "Imported scene differs from disc"
 
 
-def check_indoor(iso,progress):
+def check_indoor(iso,progress,breakables=False):
     """Load the second US campaign slot from an isolated copy and exercise Blood1."""
     import shutil
     game=rta_profile.identify(iso)["game"]
@@ -206,6 +394,9 @@ def check_indoor(iso,progress):
             env.pop(key,None)
         args=[runner,"--disc",iso,"--game-dir","games/"+game,"--memcard",folder/"card.ps2",
               "--no-record","--frames-dir",folder,"--frames","4005","--frame-every","500"]
+        if breakables:
+            env.update(RTA_VISUAL="65552",RTA_LIFECYCLE="1")
+            args.extend(["--save-state",f"3010:{folder/'indoor.state'}"])
         for key in ("300:start","600:down","660:down","730:cross","1150:down","1250:cross",
                     "1470:cross","1700:cross","2200:cross","3050:cross:120","3300:cross:100",
                     "3700:cross:120"):
@@ -214,6 +405,14 @@ def check_indoor(iso,progress):
                            check=True,timeout=600).stdout
         area=b"gameplay area="+format(int.from_bytes(b"blood1","little"),"x").encode()
         assert area in log, "Expected a Blood1 campaign in the second slot"
+        if breakables:
+            replay=[runner,"--disc",iso,"--game-dir","games/"+game,"--memcard",folder/"card.ps2",
+                    "--no-record","--load-state",folder/"indoor.state","--frames","3505",
+                    "--axis","3020:lx:20:95","--axis","3020:ly:65:95","--press","3115:cross:250"]
+            result=subprocess.run(replay,cwd=ENGINE,env=env,stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT,check=True,timeout=600)
+            print(game,"recycled barrel slot",check_breakage(result.stdout.decode(errors="replace")))
+            return
         level=log.split(area)[-1]
         assert b"frames=4000" in level and b"overlay=0" in level
         assert not re.search(rb"native-incomplete|native-fallback|asset-miss|model-miss|(?:incomplete|unsupported|modelPackets|dropped)=[1-9]",log)
@@ -223,6 +422,30 @@ def check_indoor(iso,progress):
         assert re.search(rb"\[simulation-effects\].*?quads=[1-9]",level)
         assert len(set((folder/"frame_04000.ppm").read_bytes()[64:]))>64
         print("Blood1 coverage",rows[-1],flush=True)
+
+
+def check_selection(iso,profile,folder):
+    """Cycle in both directions with overlapping selection actors and backdrop."""
+    game=profile["game"]
+    start=1400 if game=="rta" else 1800
+    runner=ENGINE/"build"/("native-"+game)/("ps2run.exe" if os.name=="nt" else "ps2run")
+    args=[runner,"--disc",iso,"--game-dir","games/"+game,"--memcard",folder/"test.ps2",
+          "--no-record","--frames",str(start+2170),"--press","300:start"]
+    for tick in range(600,start,100):
+        args.extend(["--press",f"{tick}:cross"])
+    for j in range(26):
+        key="right" if j<13 else "left"
+        args.extend(["--press",f"{start+80*j}:{key}:5"])
+    env=dict(os.environ,RTA_SAVES=str(folder),RTA_ENTITY_TRACE="1")
+    log=subprocess.run(args,cwd=ENGINE,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+                       check=True,timeout=300).stdout
+    previews=re.findall(rb"\[entity\].* row=([1-9a-f][0-9a-f]*) .* joints=(\d+)",log)
+    sizes={int(n) for _,n in previews}
+    assert {60,62,63,64}<=sizes and len({row for row,_ in previews})>=12, previews[-10:]
+    peak=max(int(n) for n in re.findall(rb"\[models\].* joints=(\d+)",log))
+    assert peak>1024, "Did not exercise the overlapping Wood Elf transition"
+    assert not re.search(rb"unsupported=[1-9]|rejected=[1-9]|modelPackets=[1-9]|\[(model-miss|asset-miss|native-fallback|native-incomplete)\]",log)
+    print(profile["id"],"selection rig sizes",sorted(sizes),"peak joints",peak)
 
 
 def check_import(iso,progress):
@@ -269,6 +492,12 @@ def check_import(iso,progress):
 def check_route(folder,path):
     log=(folder/"run.log").read_bytes()
     coverage=re.findall(rb"\[native-coverage\] frames=(\d+) idle=(\d+) incomplete=(\d+)",log)
+    rigid = re.findall(rb"\[scenery\] mesh=([0-9a-f]+) texture=([0-9a-f]+) points=(\d+) indices=(\d+)", log)
+    assert rigid and all(int(k,16) and int(n)>=3 and int(i)%3==0 for k,_,n,i in rigid), "Missing rigid meshes"
+    assert any(int(i)>0 for _,_,_,i in rigid), "No drawable rigid scenery"
+    sockets = re.findall(rb"\[socket\] mesh=([0-9a-f]+) texture=([0-9a-f]+) points=(\d+) indices=(\d+) joint=(\d+)", log)
+    assert any(int(m,16) and int(t,16) and int(n)>=3 and int(i)>=3 and int(i)%3==0 and int(j)<64
+               for m,t,n,i,j in sockets), "No drawable equipment on a resolved joint"
     assert coverage and int(coverage[-1][0])>=8400 and int(coverage[-1][2])==0, coverage[-1:]
     assert b"[native-incomplete]" not in log and b"[native-fallback]" not in log
     assert b"[model-miss]" not in log and b"[asset-miss]" not in log
@@ -634,7 +863,7 @@ def live(iso):
 if __name__=="__main__":
     if len(sys.argv)==1:
         unittest.main()
-    elif sys.argv[1] in ("--native-route","--native-effects"):
+    elif sys.argv[1] in ("--native-route","--native-effects","--native-ranger","--native-selection","--native-inventory","--native-lifecycle"):
         if len(sys.argv)<3:
             sys.exit("Pass at least one built ISO path after the test switch")
         # Launch through the persisted selector, with only default smoothing enabled.
@@ -646,14 +875,37 @@ if __name__=="__main__":
             profile=rta_profile.identify(iso)
             with tempfile.TemporaryDirectory() as tmp:
                 folder=Path(tmp)
-                path=capture(iso,profile,folder,True,hub=True)
+                if sys.argv[1]=="--native-lifecycle":
+                    capture(iso,profile,folder,False,hub=True,ranger=True,lifecycle=True)
+                    slots,reused=check_lifecycle((folder/"run.log").read_text(errors="replace"),
+                                          8400 if profile["game"]=="rta" else 9400)
+                    print(profile["game"],"retained across inventory",slots,"new generations on reload",reused)
+                    continue
+                if sys.argv[1]=="--native-inventory":
+                    capture(iso,profile,folder,False,hub=True,ranger=True,party=True)
+                    log=(folder/"run.log").read_bytes()
+                    events=re.findall(rb"\[inventory-owner\] model=(\d+) slot=(\d+)|\[roster\] players=(\d+)",log)
+                    owners=[(model,slot) for model,slot,_ in events if model]
+                    assert owners==[(b"11",b"0")]*2+[(b"10",b"1")]*3+[(b"11",b"0")],owners
+                    assert re.findall(rb"\[inventory-pass\] original=(\d)",log)==[b"1",b"0"]*3
+                    assert events[-1][2]==b"2"
+                    print(profile["game"],"local inventory passed")
+                    continue
+                if sys.argv[1]=="--native-selection":
+                    check_selection(iso,profile,folder)
+                    continue
+                ranger=sys.argv[1]=="--native-ranger"
+                path=capture(iso,profile,folder,True,hub=True,ranger=ranger)
+                if ranger:
+                    check_ranger(iso,profile,folder)
+                    continue
                 check_route(folder,path)
                 if sys.argv[1]=="--native-effects":
                     check_native_effects(iso,profile,folder)
-    elif sys.argv[1]=="--native-indoor":
+    elif sys.argv[1] in ("--native-indoor","--native-breakables"):
         if len(sys.argv)!=4:
-            sys.exit("Usage: --native-indoor <USA ISO> <Progress directory with Blood1 slot 2>")
-        check_indoor(Path(sys.argv[2]).resolve(),Path(sys.argv[3]).resolve())
+            sys.exit(f"Usage: {sys.argv[1]} <USA ISO> <Progress directory with Blood1 slot 2>")
+        check_indoor(Path(sys.argv[2]).resolve(),Path(sys.argv[3]).resolve(),sys.argv[1]=="--native-breakables")
     elif sys.argv[1]=="--native-import":
         if len(sys.argv)!=4:
             sys.exit("Usage: --native-import <built ISO> <matching Progress directory>")

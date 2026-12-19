@@ -138,6 +138,14 @@ See the [native engine roadmap](NATIVE-ENGINE.md#roadmap) for completed phases, 
 
 Use **Visual** in the launcher or **Options > Visual** in the title and pause menus. Select **Apply visual** in the launcher. In-game changes apply immediately and are saved to the launcher, except that Rendering Mode and HD texture packs take effect on the next start. Edge smoothing defaults to on. Other effects are opt-in. Existing users keep their previous mesh setting.
 
+In Native gameplay, **World lighting** adds mild directional shading based on surface
+slope. **Colour boost** slightly increases brightness and saturation. Both act on
+the world before the foreground HUD. **Edge smoothing** runs when the game
+draws the window, so raw game frame dumps omit it. At high internal resolutions,
+Native samples more of each output pixel when reducing the picture. The difference
+can be subtle because downscaling already smooths edges. Hybrid keeps its original
+downscaling filter. All three settings can be changed during play.
+
 Open Options > Visual > More visual settings in game or Visual in the launcher.
 Ambient occlusion darkens creases, Bloom adds glow around bright surfaces
 and Distance haze softens distant scenery. All three are off by default.
@@ -149,6 +157,20 @@ triangle renderer when needed and can increase CPU and memory use.
 the number of lights when those effects are enabled. It is off by default.
 Reflections are approximate. Native mode also applies them to supported
 water surfaces. Low-cost mode reduces the work of the native fullscreen filters.
+In **Native** mode, open **Scene effects > Native rendering** or use the
+two Native checkboxes on the launcher's Visual tab. Both default to off.
+
+- **Anisotropic filtering** builds mipmaps for opaque terrain and takes up to
+  four samples along the longer texture footprint. Look for less shimmer on
+  distant ground as you move. The difference shrinks at higher internal
+  resolutions. Cutouts, characters, UI, oversized textures and textures over
+  the atlas budget retain the existing filtering.
+- **GPU shadows** generates a directional shadow map from the submitted world
+  geometry, including posed actors, with filtered edges. It takes precedence
+  over Cast shadows and works independently of Dynamic lighting. The map is
+  1024 × 1024 or 512 × 512 with Low-cost scene effects. Casters outside the
+  submitted scene can be missing. Reflections still use the CPU scene map.
+
 **Reset all Visual settings** on the Scene effects page resets every Visual option.
 
 **Rendering Mode** defaults to **Hybrid**. Choose **Native (Experimental)**

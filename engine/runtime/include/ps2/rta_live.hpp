@@ -1,5 +1,6 @@
 #pragma once
 #include "ps2/rta_mesh.hpp"
+#include "engine/preview.hpp"
 #include <fstream>
 #include "champions/content.hpp"
 #include <unordered_map>
@@ -346,7 +347,12 @@ struct ActorBatch {
     };
     unsigned ticket{},material{},kind{},count{},stride{},key{};
     std::uint64_t owner{},geometry{};
-    bool sky{},opaqueSkin{};
+    bool rigidScenery{};
+    bool sampleCrystal{},pedestal{};
+    champions::Vec lightOrigin{};
+    unsigned socketJoint=~0u;
+    engine::render::PreviewLight previewLight{};
+    bool sky{},opaqueSkin{},inverseCoverage{};
     Corner corners[84]{};
     // Cull only when every vertex is outside the same homogeneous plane.
     // Offscreen casters remain available to the light and reflection maps.
@@ -360,17 +366,21 @@ struct ActorBatch {
         }
         return false;
     }
-    bool assemble(const Strip& strip,const Draw& pose,unsigned n,const Bank& files,const champions::display::Geometry* geometry=nullptr){
+    bool assemble(const Strip& strip,const Draw& pose,unsigned n,const Bank& files,const champions::display::Geometry* geometry=nullptr,unsigned resolved=champions::none){
         if(!pose.kind || pose.kind>2 || n<3 || n>41 || (!geometry && !strip.seams) ||
            strip.seams>=128 || strip.slots<3 || strip.slots>83)return false;
-        auto it=std::upper_bound(files.gear.begin(),files.gear.end(),strip.location,
-            [](Key at,const Bank::Gear& p){return at<load<Key>(p.data()+12);});
-        if(it==files.gear.begin())return false;
-        const auto* p=(--it)->data();
+        if(resolved==champions::none){
+            auto it=std::upper_bound(files.gear.begin(),files.gear.end(),strip.location,
+                [](Key at,const Bank::Gear& p){return at<load<Key>(p.data()+12);});
+            if(it==files.gear.begin())return false;
+            resolved=unsigned(it-files.gear.begin()-1);
+        }
+        if(resolved>=files.gear.size())return false;
+        const auto* p=files.gear[resolved].data();
         if(strip.location-load<Key>(p+12)>=load<unsigned>(p+20) ||
            (load<Key>(p)==0)!=(pose.kind==1))return false;
         sky=pose.kind==1 && p[8]==1;
-        material=unsigned(it-files.gear.begin());
+        material=resolved;
         count=strip.slots;kind=pose.kind;stride=pose.stride;key=pose.projected.key;
         unsigned seen[84]{};
         if(geometry){

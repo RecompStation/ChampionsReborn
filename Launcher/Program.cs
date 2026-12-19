@@ -116,8 +116,8 @@ partial class Champions : Form, IMessageFilter {
                    DisplayUpdate("[rta-full] 0",online) is not {Full:false,ProfileName:"Test One"})return 10;
                 if(DisplayUpdate("[rta-visual] 65535",sample) is not {Visual:65535} ||
                    DisplayUpdate("[rta-visual] 65536",sample) is not {Visual:NativeMode} ||
-                   DisplayUpdate("[rta-visual] 131071",sample) is not {Visual:VisualMask} ||
-                   DisplayUpdate("[rta-visual] 131072",sample)!=null)return 11;
+                   DisplayUpdate("[rta-visual] 524287",sample) is not {Visual:VisualMask} ||
+                   DisplayUpdate("[rta-visual] 524288",sample)!=null)return 11;
                 for(int i=0;i<6;i++){
                     form.ShowPage(i);
                     if(i==2){
@@ -358,7 +358,7 @@ partial class Champions : Form, IMessageFilter {
             }
             File.WriteAllLines(keys+".tmp",lines);File.Move(keys+".tmp",keys,true);
     }
-    const int NativeMode=1<<16, VisualMask=(NativeMode<<1)-1;
+    const int NativeMode=1<<16, VisualMask=(NativeMode<<3)-1;
     static int VisualFlags(Settings s){
         if(s.Visual is >=0 and <=VisualMask)return s.Visual;
         if(s.NativeMesh)return 17;
@@ -378,14 +378,17 @@ partial class Champions : Form, IMessageFilter {
         mode.SelectedIndex=(VisualFlags(settings)&NativeMode)!=0?1:0;
         TextAt(page,450,5,260,"Applies on next game launch.");
         string[] names=["Native character meshes","World lighting","Contact shadows",
-                        "Colour boost","Edge smoothing","HD texture packs","Ambient occlusion","Bloom","Distance haze","Hybrid geometry","Native animation","Dynamic lighting","Cast shadows","Reflections","Ground mist","Low-cost scene effects"];
+                        "Colour boost","Edge smoothing","HD texture packs","Ambient occlusion","Bloom","Distance haze","Hybrid geometry","Native animation","Dynamic lighting","Cast shadows","Reflections","Ground mist","Low-cost scene effects","Anisotropic filtering (Native)","GPU shadows (Native)"];
         var checks=new CheckBox[names.Length];
         for(int i=0;i<names.Length;i++){
-            var box=Add(page,new CheckBox(),(i%2)*367,36+(i/2)*29,360,29,names[i]);
-            box.Checked=(VisualFlags(settings)&(1<<i))!=0;
+            var box=Add(page,new CheckBox(),(i%2)*367,34+(i/2)*26,360,26,names[i]);
+            box.Checked=(VisualFlags(settings)&(1<<(i<16?i:i+1)))!=0;
             checks[i]=box;
         }
-        void RefreshMode()=>checks[9].Enabled=mode.SelectedIndex==0;
+        void RefreshMode(){
+            checks[9].Enabled=mode.SelectedIndex==0;
+            checks[16].Enabled=checks[17].Enabled=mode.SelectedIndex==1;
+        }
         mode.SelectedIndexChanged+=(_,_)=>RefreshMode();
         RefreshMode();
         var asset=Add(page,new ComboBox{DropDownStyle=ComboBoxStyle.DropDown},0,349,465,32);
@@ -398,7 +401,7 @@ partial class Champions : Form, IMessageFilter {
         full.Checked=settings.FullContent;
         Btn(page,0,300,186,"Apply visual",()=>{
             int bits=mode.SelectedIndex==1?NativeMode:0;
-            for(int i=0;i<checks.Length;i++)if(checks[i].Checked)bits|=1<<i;
+            for(int i=0;i<checks.Length;i++)if(checks[i].Checked)bits|=1<<(i<16?i:i+1);
             Save(settings with{Visual=bits,NativeMesh=false,FullContent=full.Checked});
         },true);
         Btn(page,195,300,200,"Reset defaults",()=>{

@@ -6,6 +6,51 @@
 #include <sstream>
 #include <bit>
 
+// Stable comparison over decoded values. Never compare struct padding,
+// runtime pointers or archive offsets across editions.
+static std::uint64_t terrainSignature(const champions::HeightField& field){
+    std::uint64_t hash=14695981039346656037ull;
+    auto add=[&](std::uint32_t word){
+        for(unsigned i=0;i<32;i+=8)hash=(hash^((word>>i)&255))*1099511628211ull;
+    };
+    auto scalar=[&](float value){add(std::bit_cast<std::uint32_t>(value));};
+    add(field.originX);add(field.originY);add(field.columns);add(field.rows);
+    scalar(field.samplesPerUnit);scalar(field.inverseCell);scalar(field.maxRadius);
+    add(unsigned(field.patches.size()));
+    for(auto& p:field.patches){
+        add(p.left);add(p.top);add(p.right);add(p.bottom);
+        scalar(p.x);scalar(p.y);scalar(p.c);scalar(p.s);
+        add(p.z);add(p.mirrored);add(p.u);add(p.v);add(p.width);add(p.height);
+        add(p.first);add(p.minimum);
+    }
+    auto sequence=[&](auto& values){
+        add(unsigned(values.size()));
+        for(auto v:values)add(v);
+    };
+    sequence(field.starts);sequence(field.indices);sequence(field.heights);
+    return hash;
+}
+
+// Compare texture slots and decoded pixels independently of archive layout.
+// Stream one image at a time to stay inside the same residency budget.
+static std::uint64_t materialSignature(ps2::live::Terrain& t){
+    auto bindings=t.bindings();
+    std::uint64_t hash=14695981039346656037ull;
+    auto add=[&](std::uint32_t value){hash=(hash^value)*1099511628211ull;};
+    add(std::uint32_t(bindings.scene));add(std::uint32_t(bindings.scene>>32));
+    for(auto& mesh:t.world.meshes)add(mesh.material);
+    for(unsigned id=0;id<bindings.materials.size();id++){
+        auto& mat=bindings.materials[id];
+        add(mat.texture);add(mat.width);add(mat.height);add(mat.cutout);add(mat.combine);add(mat.textureAlpha);
+        if(!t.fetch(id) || !bindings.resident(id))throw std::runtime_error("Missing terrain binding");
+        for(auto pixel:bindings.image(id).rgba)add(std::bit_cast<std::uint32_t>(pixel));
+        t.pixels-=unsigned(t.maps[id].rgba.size());
+        t.maps[id]={};t.images[id]={};
+        assert(!bindings.resident(id));
+    }
+    return hash;
+}
+
 // Supply a single hub-only replay log, never a mixed-level boot trace.
 static void compareHub(const champions::HeightField& field,const char* path){
     std::ifstream input(path);
@@ -17,7 +62,7 @@ static void compareHub(const champions::HeightField& field,const char* path){
             if(!(inputRow>>std::hex>>a>>b>>z>>r>>h))throw std::runtime_error("Malformed floor trace");
             float x=std::bit_cast<float>(a),y=std::bit_cast<float>(b);
             float radius=4*std::sqrt(std::bit_cast<float>(r));
-            auto actual=field.support(x,y,field.truncateFloat(double(std::bit_cast<float>(z))+12),radius);
+            auto actual=field.floorAt(x,y,std::bit_cast<float>(z),radius);
             if(actual.value_or(-1000000)!=std::bit_cast<int>(h) && ++failures<=5)
                 std::cerr<<line<<" actual "<<actual.value_or(-1000000)<<std::endl;
             ++count;
@@ -141,6 +186,8 @@ int main(int argc,char** argv){
                     assert(t.collision.highest(-4.788f,489.999f)==-31);
                 }
             }
+            assert(t.bindings().scene==name);
+            auto signature=materialSignature(t);
             assert(t.sky.valid());
             if(!t.actors.valid())t.readLights(p);
             assert(t.actors.valid());
@@ -165,7 +212,7 @@ int main(int argc,char** argv){
                 assert(t.images[g.material].w && t.images[g.material].h);
             }
             for(auto& tri:t.triangles)for(auto& corner:tri.p)assert(corner.screen.finite());
-            std::cout<<key<<" "<<t.world.indices.size()/3<<" "<<t.missing<<" "<<t.maps.size()<<std::endl;
+            std::cout<<key<<" "<<t.world.indices.size()/3<<" "<<t.missing<<" "<<t.maps.size()<<" "<<terrainSignature(t.collision)<<" "<<signature<<std::endl;
             break;
         }
     }

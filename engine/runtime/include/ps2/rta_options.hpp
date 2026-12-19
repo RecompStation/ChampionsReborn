@@ -851,6 +851,12 @@ struct RtaOptions {
             row(-7,room::captureChat?"Press key or Esc":"Chat key: "+room::chatLabel.substr(0,16));
             break;
         }
+        case 10:{
+            auto bits=visual::requested();
+            row(-1,std::string("Anisotropic filtering: ")+(bits&visual::anisotropic?"On":"Off"));
+            row(-1,std::string("GPU shadows: ")+(bits&visual::gpuShadows?"On":"Off"));
+            break;
+        }
         case 7: case 8: case 9:{
             const char* names[]={"Native meshes","World lighting","Contact shadows","Colour boost",
                                  "Edge smoothing","HD packs (restart)","Ambient occlusion","Bloom","Distance haze",
@@ -865,7 +871,7 @@ struct RtaOptions {
                 row(-1,std::string(names[i])+((bits&(1u<<i))?": On":": Off"));
             if(page==7)row(-1,"More visual settings");
             else if(page==8)row(-1,"Scene effects");
-            else row(resetRow,resetDone?"Defaults Restored":"Reset all Visual settings");
+            else {row(-1,"Native rendering");row(resetRow,resetDone?"Defaults Restored":"Reset all Visual settings");}
             break;
         }
         case 6:{
@@ -994,7 +1000,8 @@ struct RtaOptions {
             consume=yes;
         } else if(page && (press&back)){
             rtaAssignment=0;
-            if(page==9){page=8;cursor=6;}
+            if(page==10){page=9;cursor=5;}
+            else if(page==9){page=8;cursor=6;}
             else if(page==8){page=7;cursor=6;}
             else {cursor=page==7?5:page-1;page=0;}
             consume=back;
@@ -1023,8 +1030,10 @@ struct RtaOptions {
             page=8;cursor=0;consume=yes;
         } else if(page==8 && index==6 && (press&yes)){
             page=9;cursor=0;consume=yes;
-        } else if(((page==7 && index<6) || (page==8 && index<6) || (page==9 && index<5)) && ((press&yes) || (repeat&0xc0a000))){
-            unsigned bit=page==7 ? (index==0?16:index-1) : index+(page==8?5:11);
+        } else if(page==9 && index==5 && (press&yes)){
+            page=10;cursor=0;consume=yes;
+        } else if(((page==10 && index<2) || (page==7 && index<6) || (page==8 && index<6) || (page==9 && index<5)) && ((press&yes) || (repeat&0xc0a000))){
+            unsigned bit=page==10 ? 17+index : page==7 ? (index==0?16:index-1) : index+(page==8?5:11);
             visual::set(visual::requested()^(1u<<bit));
             consume=yes|0xc0a000;
         } else if(page==2 && id<0){

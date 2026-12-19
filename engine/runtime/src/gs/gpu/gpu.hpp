@@ -9,7 +9,7 @@ namespace champions { struct PlayerStatus; }
 namespace ps2::bridge { struct Builder; using PlayerStatus=champions::PlayerStatus; }
 namespace ps2::ui { struct List; }
 namespace ps2::live { struct ActorBatch; }
-namespace champions::display { struct Instance; }
+#include "champions/instances.hpp"
 namespace champions::lighting { struct Frame; }
 namespace ps2::gs::gpu {
 
@@ -34,8 +34,10 @@ extern Mode g_current_mode;  // set by init(); read through mode() on every shap
 inline Mode mode() { return g_current_mode; }
 bool init(Mode m);
 bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champions::display::Instance* instance=nullptr);
-void sealNativeFrame();
-bool renderBetweenTicks();
+void sealNativeFrame(std::uint64_t tick=0,unsigned epoch=0);
+bool hasPresentationHistory();
+bool presentationDue(unsigned epoch);
+bool renderBetweenTicks(unsigned epoch);
 bool ownsPicture();
 bool nativeOutput(DisplaySource& src);
 bool beginModels(unsigned w,unsigned h);

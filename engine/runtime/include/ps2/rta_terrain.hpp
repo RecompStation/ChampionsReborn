@@ -1,6 +1,7 @@
 #pragma once
 #include "champions/frame.hpp"
 #include "champions/heightfield.hpp"
+#include "champions/entities.hpp"
 #include "ps2/rta_live.hpp"
 #include "champions/lighting.hpp"
 #include <string_view>
@@ -12,6 +13,21 @@ struct Terrain : champions::display::MaterialLibrary {
     using Id=champions::Id;
     using Vec=champions::Vec;
     champions::HeightField collision;
+    champions::TerrainLights localLights{};
+    // Original terrain modulation is neutral at 128. Apply the authored
+    // falloff before clipping, independently of optional shader lighting.
+    auto terrainColor(const champions::Vertex& vertex)const{
+        auto color=vertex.color;
+        for(unsigned i=0;i<localLights.count;++i){
+            auto& light=localLights.sources[i];
+            Vec d=vertex.position-light.position;
+            float weight=1.f-d.dot(d)*light.inverseRadiusSquared;
+            if(!(weight>0))continue;
+            auto add=[&](unsigned k,float c){color[k]=std::uint8_t(std::min(255.f,color[k]+weight*c));};
+            add(0,light.rgb.x);add(1,light.rgb.y);add(2,light.rgb.z);
+        }
+        return color;
+    }
     // WORLD grid offsets point into a separate index block. Height data
     // are shared across rotated and reflected instances.
     bool importCollision(std::span<const Byte> bytes){
@@ -43,7 +59,9 @@ struct Terrain : champions::display::MaterialLibrary {
             auto [it,fresh]=sources.emplace(src,unsigned(field.heights.size()));
             if(fresh){
                 if(field.heights.size()+n>4194304)return false;
-                for(unsigned j=0;j<n;j++)field.heights.push_back(half(src+20+2*j));
+                // WORLD stores signed elevation in the upper twelve bits.
+                // Decode once per shared grid for both supported discs.
+                for(unsigned j=0;j<n;j++)field.heights.push_back(half(src+20+2*j)>>4);
             }
             int z=signedWord(at+28);
             if(z<-1000000 || z>1000000)return false;
@@ -120,9 +138,31 @@ struct Terrain : champions::display::MaterialLibrary {
     Bank files;
     champions::Scene world;
     std::vector<champions::assets::Texture> maps;
+    std::unordered_map<Id,std::vector<unsigned>> mipLevels;
+    // WORLD cutout draws use LESS 0x2f. Ignore uniform and low-only alpha
+    // on ordinary terrain, where the original pass disables alpha testing.
+    static constexpr unsigned coverageRef=0x2f;
+    void publishTerrain(Id id){
+        auto image=maps[id].image();
+        images[id]=image;
+        bool low=false,high=false;
+        for(auto& pixel:image.rgba){
+            low|=pixel[3]==0;
+            high|=pixel[3]>=64;
+            if(low && high)break;
+        }
+        world.materials[id].cutout=mesh::terrainPass=="native-only" && low && high;
+    }
     std::unordered_map<Key,Id> materials;
     Key level=0;
-    std::vector<Id> sources;
+    // Physical locations and compatibility cache IDs never enter the native frame.
+    struct Source {Key bank; Id size,entry,instance;};
+    std::vector<Source> sources;
+    Key sceneName{};
+    engine::render::MaterialBindings bindings()const{
+        return {sceneName,world.materials,images};
+    }
+    Id compatibilityKey(Id material)const{return sources[material].instance;}
     std::vector<champions::render::Image> images;
     unsigned next=0,end=0,missing=0,pixels=0,framesAway=0;
     std::vector<Byte> packet;
@@ -157,11 +197,11 @@ struct Terrain : champions::display::MaterialLibrary {
     }
     void reset(Key key){
         clearMaterials();
-        level=key;sky={};actors={};fixtures.clear();flames={};strips.clear();depthScale=0;staged.clear();
+        level=key;sceneName=0;sky={};actors={};fixtures.clear();flames={};strips.clear();depthScale=0;staged.clear();
         drawn=cleared=false;groups.clear();visible.clear();triangles.clear();words=0;
         files.library.collect();files.library.ready.clear();
         collision={};spatial={};world={};world.reset(0);
-        sources.clear();images.clear();maps.clear();materials.clear();pixels=missing=next=end=0;
+        sources.clear();images.clear();maps.clear();mipLevels.clear();materials.clear();pixels=missing=next=end=0;
     }
     Id material(const Byte* p,Id instance){
         auto at=load<Key>(p+16);
@@ -175,19 +215,20 @@ struct Terrain : champions::display::MaterialLibrary {
         if(!w || !h || w>2048 || h>2048)return champions::none;
         Id id=Id(maps.size());
         world.materials.push_back({id,w,h,false,0,false});
-        sources.push_back(instance);
+        // Assign slots in authored WORLD order before any streaming or culling.
+        sources.push_back({at,size,entry,instance});
         maps.emplace_back();images.emplace_back();
         return it->second=id;
     }
     bool fetch(Id id){
         if(images[id].w)return true;
-        auto p=files.placements[sources[id]-1].data();
-        auto at=load<Key>(p+16);
-        unsigned size=load<unsigned>(p+24),entry=load<unsigned>(p+40);
+        const auto& source=sources[id];
+        auto at=source.bank;
+        unsigned size=source.size,entry=source.entry;
         if(pixels+world.materials[id].width*world.materials[id].height>12u*1024*1024)return false;
         auto& m=world.materials[id];
         if(files.library.image(at+entry,maps[id],m.width,m.height)){
-            pixels+=Id(maps[id].rgba.size());images[id]=maps[id].image();return true;
+            pixels+=Id(maps[id].rgba.size());publishTerrain(id);return true;
         }
         if(at!=files.previousBank || files.bytes.size()!=size){
             files.previousBank=~Key{};
@@ -200,7 +241,7 @@ struct Terrain : champions::display::MaterialLibrary {
         try{tex.terrain(files.bytes,entry,true);}catch(const std::runtime_error&){return false;}
         pixels+=Id(tex.rgba.size());
         maps[id]=std::move(tex);
-        images[id]=maps[id].image();
+        publishTerrain(id);
         return true;
     }
     bool collectEnds{};
@@ -359,6 +400,7 @@ struct Terrain : champions::display::MaterialLibrary {
         if(!key)return;
         if(key!=level){
             reset(key);
+            sceneName=load<Key>(list[anchor-1].data()+68);
             auto light=[&](int pos){
                 auto p=list[anchor-1].data()+pos;
                 return Vec{load<float>(p),load<float>(p+4),load<float>(p+8)};
@@ -424,13 +466,13 @@ struct Terrain : champions::display::MaterialLibrary {
             required+=world.materials[i].width*world.materials[i].height;
         for(Id i=0;i<maps.size();++i)if(!needed[i] && images[i].w){
             pixels-=Id(maps[i].rgba.size());
-            maps[i]={};images[i]={};
+            maps[i]={};images[i]={};mipLevels.erase(i);
         }
         unsigned decoded=0;
         for(Id i=0;i<maps.size() && pixels+required>(12u<<20);++i){
             if(needed[i]!=1 || !images[i].w)continue;
             pixels-=Id(maps[i].rgba.size());
-            maps[i]={};images[i]={};
+            maps[i]={};images[i]={};mipLevels.erase(i);
         }
         for(unsigned priority:{2u,1u})
             for(Id i=0;i<maps.size() && limit;++i)if(needed[i]==priority && !images[i].w){
@@ -597,7 +639,8 @@ struct Terrain : champions::display::MaterialLibrary {
         groups.clear();visible.clear();triangles.clear();triangleIds.clear();words=0;
         if(!w || !h || !depthScale || !view.valid())return;
         spatial.query(world.meshes,[&](auto& box){return view.visible(box,{});},visible);
-        for(auto i:visible)if(!images[world.meshes[i].material].w){visible.clear();return;}
+        const auto bound=bindings();
+        for(auto i:visible)if(!bound.resident(world.meshes[i].material)){visible.clear();return;}
         std::stable_sort(visible.begin(),visible.end(),[&](Id a,Id b){
             return world.meshes[a].material<world.meshes[b].material;
         });
@@ -612,7 +655,7 @@ struct Terrain : champions::display::MaterialLibrary {
                 champions::render::Corner corners[3],clip[4];
                 for(int k=0;k<3;k++){
                     auto& v=world.vertices[world.indices[j+k]];
-                    corners[k]={view.pose.inverseRigid(v.position),v.u,v.v,v.color,255};
+                    corners[k]={view.pose.inverseRigid(v.position),v.u,v.v,terrainColor(v),255};
                 }
                 // Clip to representable 16-bit reverse depth before division.
                 float nearZ=std::max(.1f,depthScale/(65535.f-depthBias));

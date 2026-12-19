@@ -166,6 +166,9 @@ inject("sceneProjection", "    ps2::scene::project(c);", "rta_scene")
 for kind in ("Ground","Placed"):
     inject("scene"+kind, "    ps2::scene::observePickup(c.r[4].w[0],0x@scene"+kind+"Table,0x@sceneItems);", "rta_scene")
     inject("scene"+kind+"End", "    ps2::scene::forgetPickup(c.r[4].w[0]);", "rta_scene")
+# Successful pool pop after initialization (s0) and pool push entry (a0).
+inject("sceneAllocate", "    ps2::scene::poolChange(c.r[16].w[0],true);", "rta_scene")
+inject("sceneRelease", "    ps2::scene::poolChange(c.r[4].w[0],false);", "rta_scene")
 inject("sceneEnemy", "    ps2::scene::enemy(c.r[4].w[0]);", "rta_scene")
 
 # Keep the disc's mode-9 allocation, success bookkeeping and cleanup. Only
@@ -337,6 +340,20 @@ if "campaignPick" in hooks:
         set32(c.r[4],1);""","rta_room")
     inject("campaignPick", """    if(rta_options.pickCampaign(c.r[2].w[0]))
         set32(c.r[2],0xffffffffu);""","rta_options")
+# Earlier EU translations placed the pending party change on Save Game.
+# Move only that exact patch when refreshing an existing translation.
+if "partyConfirmation" in hooks:
+    path = source("prepareLoad")
+    text = path.read_text()
+    old = "L_0018E19C:\n// RTA hook prepareLoad\n    rta_party.prepareLoad();\n"
+    if old in text:
+        path.write_text(text.replace(old, "L_0018E19C:\n", 1))
+    # EU asks before entering the load browser. A No returns to pause,
+    # where a later ordinary load must not apply the abandoned seat change.
+    inject("partyConfirmation", """    if (c.r[2].d[0] == 1 && rta_party.pending) {
+        rta_party.pending = false;
+        rta_party.record.clear();
+    }""", "rta_party")
 inject("prepareLoad","    rta_party.prepareLoad();","rta_party")
 inject("serialize", """    if (rta_party.pending) {
         rta_party.serializing=true;

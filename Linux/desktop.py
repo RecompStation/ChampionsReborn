@@ -186,7 +186,7 @@ class Desktop:
         self.render_mode.current(int(bool(flags&self.app.NATIVE_MODE)))
         self.refresh_mode()
         for i,var in enumerate(self.visual):
-            var.set(bool(flags&(1<<i)))
+            var.set(bool(flags&(1<<(i if i<16 else i+1))))
 
     def refresh_mode(self):
         self.hybrid_geometry.configure(state="disabled" if self.render_mode.current()==1 else "normal")
@@ -200,7 +200,7 @@ class Desktop:
         self.render_mode.bind("<<ComboboxSelected>>",lambda _:self.refresh_mode())
         ttk.Label(row,text="Applies on next game launch").pack(side="left")
         names=["Native character meshes","World lighting","Contact shadows",
-               "Colour boost","Edge smoothing","HD texture packs","Ambient occlusion","Bloom","Distance haze","Hybrid geometry","Native animation","Dynamic lighting","Cast shadows","Reflections","Ground mist","Low-cost scene effects"]
+               "Colour boost","Edge smoothing","HD texture packs","Ambient occlusion","Bloom","Distance haze","Hybrid geometry","Native animation","Dynamic lighting","Cast shadows","Reflections","Ground mist","Low-cost scene effects","Anisotropic filtering (Native)","GPU shadows (Native)"]
         self.visual=[tk.BooleanVar() for _ in names]
         for i,label in enumerate(names):
             if i%2==0:
@@ -215,7 +215,7 @@ class Desktop:
         self.load_visual()
         ttk.Label(p,text=str(self.data/"Textures"),wraplength=680).pack(anchor="w")
         def apply():
-            bits=sum(1<<i for i,v in enumerate(self.visual) if v.get())
+            bits=sum(1<<(i if i<16 else i+1) for i,v in enumerate(self.visual) if v.get())
             if self.render_mode.current()==1:
                 bits|=self.app.NATIVE_MODE
             (self.data/"visual.txt").write_text(str(bits))

@@ -1,4 +1,8 @@
 #include "champions/platform.hpp"
+#include "ps2/rta_music.hpp"
+#include "engine/voice_mixer.hpp"
+#include <bit>
+#include "ps2/rta_visual.hpp"
 #include "spu2.hpp"
 
 #include "hw.hpp"
@@ -246,7 +250,7 @@ void check_irq(std::uint32_t address, std::uint32_t words) {
 
 // samples = false reads only the block's header (its flags and where the next block is), for a voice whose envelope has stopped:
 // its samples are never heard, and a key on decodes the voice afresh.
-void decode_block(Voice &v, std::int16_t *out, bool samples = true) {
+void decode_block(Voice &v, std::int16_t *out, bool samples = true, unsigned lane = 2) {
     const auto at=v.next & kRamMask;
     const auto header=g_ram[at];
     const unsigned flags=header>>8;
@@ -257,7 +261,8 @@ void decode_block(Voice &v, std::int16_t *out, bool samples = true) {
             for(unsigned j=0;j<7;j++)wrapped[j]=g_ram[(at+1+j)&kRamMask];
             data=wrapped;
         }
-        champions::platform::decodeVag(header,data,out,v.s1,v.s2);
+        if (lane >= 2 || !rta_music::bank.refill(lane, g_ram.data()+at, out, v.s1, v.s2))
+            champions::platform::decodeVag(header,data,out,v.s1,v.s2);
     }
     v.block[out == v.buffer ? 0 : 1] = at;
     block_end(v)[out == v.buffer ? 0 : 1] = (flags & 1u) != 0;
@@ -265,7 +270,69 @@ void decode_block(Voice &v, std::int16_t *out, bool samples = true) {
     v.next = (flags & 1u) ? v.lsax : ((at + 8) & kRamMask);
 }
 
+// Only the recurring short menu sample verified in both imports. The driver
+// retains key timing, pitch, ADPCM state, release and hardware ring writes.
+struct MenuEffect {
+    using Mixer = engine::audio::VoiceMixer<8>;
+    Mixer pool;
+    Mixer::Id bindings[2][24]{};
+    bool enabled{}, trace{};
+    unsigned starts{}, rejects{}, batches{}, nonzero{}, overlap{};
+    std::uint32_t effectMask{}, musicMask{};
+
+    Mixer::Id& binding(Voice& voice) {
+        const unsigned core = reinterpret_cast<std::uintptr_t>(&voice) >= reinterpret_cast<std::uintptr_t>(g_cores[1].voices) ? 1 : 0;
+        return bindings[core][&voice-g_cores[core].voices];
+    }
+    void clear() {
+        pool.clear();
+        for (auto& core:bindings) for (auto& id:core) id={};
+    }
+    void stop(Voice& voice) {
+        auto& id=binding(voice);
+        if (id) pool.stop(id);
+        id={};
+    }
+    void begin(Voice& voice) {
+        if (!enabled) return;
+        stop(voice);
+        if (voice.ssa!=0xc3540 || g_ram.size()<0xc3540+3192) return;
+        std::uint32_t hash=2166136261u;
+        for (unsigned i=0;i<3192;++i) {
+            const auto word=g_ram[voice.ssa+i];
+            hash=(hash^(word&255))*16777619u;
+            hash=(hash^(word>>8))*16777619u;
+        }
+        if (hash!=0x4964cb1eu) return;
+        auto& id=binding(voice);
+        id=pool.external(1);
+        if (id) ++starts;
+        else ++rejects;
+    }
+    bool mix(Voice& voice, const champions::platform::StereoRoute& route,
+             std::span<const std::int32_t> samples, Mixer::Pair* dry, Mixer::Pair* wet,
+             int left,int right) {
+        auto id=binding(voice);
+        if (!id || !pool.route(id,{left,right,route.directLeft,route.directRight,
+                                    route.sendLeft,route.sendRight}) ||
+            !pool.submit(id,samples,{dry,kBatch},{wet,kBatch})) return false;
+        ++batches;
+        if (trace) {
+            for (unsigned i=0;i<samples.size();++i) {
+                if (((route.directLeft || route.sendLeft) && (samples[i]*left>>15)) ||
+                    ((route.directRight || route.sendRight) && (samples[i]*right>>15))) {
+                    effectMask|=1u<<i;
+                    ++nonzero;
+                }
+            }
+        }
+        return true;
+    }
+};
+MenuEffect effect;
+
 void key_on(Voice &v) {
+    effect.begin(v);
     v.key_on = false;
     v.lsax_written = false;
     v.end = false;
@@ -459,14 +526,80 @@ void render_voice_batch(Voice &v, std::uint32_t bit, const Routing &route, std::
     if constexpr (!kSweep) {
         if (raw)
             for (unsigned n = 0; n < count; ++n) raw[n] = clamp16(made[n]);
-        bus.block(dry,wet,{made,count},fixed_l,fixed_r);
+        if (!effect.enabled || noise || !count ||
+            !effect.mix(v,bus,{made,count},dry,wet,fixed_l,fixed_r))
+            bus.block(dry,wet,{made,count},fixed_l,fixed_r);
     }
+}
+
+// Champions' stereo music ring. The driver chooses tracks, fills alternating
+// pages, and programs the next loop address. Only take over stable sustain
+// batches with the observed channel layout. At this pitch a batch crosses
+// at most one block. Leave release, noise and uncertain bindings alone.
+struct MusicStats {
+    std::uint64_t frames{}, audible{}, refills{}, wraps{};
+};
+MusicStats musicStats[2];
+
+bool render_music(Voice& v, unsigned voice, const Routing& route,
+                  std::int32_t (*dry)[2], std::int32_t (*wet)[2]) {
+    if (voice < 22 || voice > 23 || &v != &g_cores[1].voices[voice] ||
+        v.ssa != 0x3808 || v.pitch != 0x7fe || v.phase != kSustain ||
+        !v.lsax_written || v.adsr2 != 0x1fc0 || (v.voll | v.volr) & 0x8000 ||
+        (voice == 22 ? v.volr : v.voll)) return false;
+    const unsigned channel = voice - 22;
+    const auto inLane = [channel](unsigned a) {
+        return a >= 0x3808 && a < 0x4008 && !(a & 7) && ((a - 0x3808) / 0x200 % 2) == channel;
+    };
+    if (!inLane(v.block[0]) || !inLane(v.block[1]) || !inLane(v.next) || !inLane(v.lsax) ||
+        (block_end(v)[0] && !(g_ram[v.block[0]] & 0x200))) return false;
+
+    static_assert(kBatch * 0x7fe < 28 * 4096);
+    auto& stats = musicStats[channel];
+    engine::audio::Stream<28> stream(v.buffer, v.position);
+    std::int16_t pcm[kBatch];
+    if (!stream.render(pcm, v.pitch, [&](std::span<std::int16_t,28> tail) {
+        if (block_end(v)[0]) {
+            v.end = true;
+            ++stats.wraps;
+        }
+        v.block[0] = v.block[1];
+        block_end(v)[0] = block_end(v)[1];
+        check_irq(v.block[0], 8);
+        decode_block(v, tail.data(), true, channel);
+        ++stats.refills;
+    })) return false;
+
+    std::int32_t samples[kBatch];
+    const auto rate = phase_rate(v, v.phase);
+    for (unsigned n = 0; n < kBatch; ++n) {
+        step_envelope(v.phase, v.env, v.adsr1, rate);
+        samples[n] = pcm[n] * v.env.level >> 15;
+        stats.audible += samples[n] != 0 && (v.voll || v.volr);
+    }
+    stats.frames += kBatch;
+    const auto bit = 1u << voice;
+    if (effect.trace) {
+        const int l=static_cast<std::int16_t>(v.voll<<1), r=static_cast<std::int16_t>(v.volr<<1);
+        for (unsigned i=0;i<kBatch;++i)
+            if ((((route.dry[0]|route.wet[0])&bit) && (samples[i]*l>>15)) ||
+                (((route.dry[1]|route.wet[1])&bit) && (samples[i]*r>>15)))
+                effect.musicMask|=1u<<i;
+    }
+    champions::platform::StereoRoute{bool(route.dry[0]&bit), bool(route.dry[1]&bit),
+        bool(route.wet[0]&bit), bool(route.wet[1]&bit)}
+        .block(dry, wet, {samples,kBatch}, static_cast<std::int16_t>(v.voll << 1),
+               static_cast<std::int16_t>(v.volr << 1));
+    return true;
 }
 
 void render_voice(Voice &v, unsigned voice, const Routing &route, std::int32_t (*dry)[2], std::int32_t (*wet)[2], std::int16_t *raw, const std::int16_t *noise) {
     if (v.key_on) key_on(v);
+    if (voice >= 22 && visual::nativeStartup && !noise && !raw &&
+        render_music(v, voice, route, dry, wet)) return;
     if ((v.voll | v.volr) & 0x8000u) render_voice_batch<true>(v, 1u << voice, route, dry, wet, raw, noise);
     else render_voice_batch<false>(v, 1u << voice, route, dry, wet, raw, noise);
+    if (effect.enabled && v.phase==kOff) effect.stop(v);
 }
 
 void feed_input(int core) {
@@ -752,6 +885,10 @@ void tick() {
                      static_cast<double>(phases[1]) / ticks, static_cast<double>(phases[2]) / ticks, static_cast<double>(phases[3]) / ticks, static_cast<double>(phases[4]) / ticks);
     if (!g_first_tick) g_first_tick = kernel::now();
     g_last_tick = kernel::now();
+    if (effect.trace) {
+        effect.overlap+=std::popcount(effect.effectMask & effect.musicMask);
+        effect.effectMask=effect.musicMask=0;
+    }
     g_chip_wav.write(out, kBatch);
     g_out_wav.write(out, kBatch);
     if (g_sink) g_sink(out, kBatch);
@@ -1004,6 +1141,12 @@ void write_global(std::uint32_t off, std::uint32_t value) {
 }
 
 void reset() {
+    effect.clear();
+    effect.enabled=visual::nativeStartup && os::env("RTA_NATIVE_VOICES")!="0";
+    effect.trace=os::env("RTA_MUSIC_LOG")=="1";
+    effect.starts=effect.rejects=effect.batches=effect.nonzero=effect.overlap=0;
+    effect.musicMask=effect.effectMask=0;
+    musicStats[0] = musicStats[1] = {};
     kernel::register_job(kernel::kJobSpuTick, [](const kernel::Job &) { tick(); });
     std::fill(g_ram.begin(), g_ram.end(), 0);
     for (Core &k : g_cores) k = Core{};
@@ -1143,6 +1286,15 @@ void dump_voices() {
 // Called when the run ends (with PS2_DUMP_AUDIO set): closes the files the sound went into while it ran, the one path names
 // included. A file left open is closed when the program exits normally, or keeps its last header update.
 void dump_audio(const char *) {
+    if (os::env("RTA_MUSIC_LOG") == "1") {
+        std::fprintf(stderr,"[voices] starts=%u rejects=%u batches=%u nonzero=%u overlap=%u\n",
+                     effect.starts,effect.rejects,effect.batches,effect.nonzero,effect.overlap);
+        rta_music::bank.report();
+        for (const auto& m : musicStats)
+            std::fprintf(stderr, "[music] frames=%llu nonzero=%llu refills=%llu wraps=%llu\n",
+                static_cast<unsigned long long>(m.frames), static_cast<unsigned long long>(m.audible),
+                static_cast<unsigned long long>(m.refills), static_cast<unsigned long long>(m.wraps));
+    }
     g_chip_wav.close();
     g_out_wav.close();
 }
@@ -1152,6 +1304,7 @@ void dump_audio(const char *) {
 namespace ps2::iop::spu2 {
 
 void state(ps2::state::Stream &s) {
+    if (s.loading()) { effect.clear(); rta_music::bank.cancel(); }
     s.tag("spu2");
     s.vec(g_ram);
     for (Core &k : g_cores) {

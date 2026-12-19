@@ -1,6 +1,9 @@
 // Standalone disc playback and verification share the renderer's SDL host.
 // Playback owns SDL only while running outside the simulation.
 #include "champions/video.hpp"
+#include "engine/media_clock.hpp"
+#include <atomic>
+#include <chrono>
 #include "champions/platform.hpp"
 #include "ps2/disc.hpp"
 #include <SDL.h>
@@ -22,12 +25,20 @@ std::vector<Byte> readTrack(const char* name,unsigned limit){
     return bytes;
 }
 using champions::platform::StereoStream;
+struct AudioFeed {
+    StereoStream* stream{};
+    unsigned submitted{};
+    std::atomic<unsigned> played{};
+};
 void feed(void* client,Uint8* dst,int bytes){
-    auto& music=*static_cast<StereoStream*>(client);
+    auto& audio=*static_cast<AudioFeed*>(client);
+    // Previous buffer consumed by SDL. This is not physical speaker timing.
+    audio.played.store(audio.submitted,std::memory_order_relaxed);
     std::memset(dst,0,bytes);
-    music.read({reinterpret_cast<std::int16_t*>(dst),std::size_t(bytes)/2});
+    audio.submitted+=static_cast<unsigned>(audio.stream->read({reinterpret_cast<std::int16_t*>(dst),std::size_t(bytes)/2}));
 }
 struct Player {
+    AudioFeed audioFeed;
     SDL_Window* window{};
     SDL_Renderer* renderer{};
     SDL_Texture* texture{};
@@ -57,45 +68,70 @@ struct Player {
             SDL_AudioSpec spec{};
             spec.freq=48000;spec.channels=2;spec.format=AUDIO_S16SYS;spec.samples=1024;
             spec.callback=feed;
-            spec.userdata=&audio;
+            audioFeed.stream=&audio;
+            spec.userdata=&audioFeed;
             device=SDL_OpenAudioDevice(nullptr,0,&spec,nullptr,0);
         }
         return true;
     }
-    bool wait(std::uint64_t target){
-        for(;;){
-            SDL_Event event;
-            while(SDL_PollEvent(&event)){
-                if(event.type==SDL_QUIT || event.type==SDL_CONTROLLERBUTTONDOWN ||
-                   (event.type==SDL_KEYDOWN && !event.key.repeat))return false;
-            }
-            auto now=SDL_GetPerformanceCounter();
-            if(now>=target)return true;
-            SDL_Delay(1);
+    bool poll(){
+        SDL_Event event;
+        while(SDL_PollEvent(&event)){
+            if(event.type==SDL_QUIT || event.type==SDL_CONTROLLERBUTTONDOWN ||
+               (event.type==SDL_KEYDOWN && !event.key.repeat))return false;
         }
+        return true;
     }
     int play(Decoder& decoder,StereoStream& audio){
+        using namespace engine::media;
         auto f=decoder.format();
-        if(!start(f,audio))return 1;
+        if(!f.rate || !f.divisor || !start(f,audio))return 1;
         Picture pic;
         auto state=decoder.next(pic);
-        auto startTime=SDL_GetPerformanceCounter();
-        auto freq=SDL_GetPerformanceFrequency();
+        Clock clock;
+        const auto host=[]() -> Time {
+            return std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+        };
+        const auto epoch=clock.seek(host(),0);
         if(device)SDL_PauseAudioDevice(device,0);
-        auto end=startTime;
+        unsigned shown=0,dropped=0;
+        Time end=0;
+        const auto update=[&] {
+            const auto cursor=audioFeed.played.load(std::memory_order_relaxed);
+            clock.advance(host(),AudioPosition{epoch,timestamp(cursor,48000)});
+            return cursor;
+        };
         while(state==Result::frame){
-            if(!wait(end))return 0;
-            if(SDL_UpdateYUVTexture(texture,nullptr,pic.y.data(),f.width,pic.u.data(),f.width/2,
-                                    pic.v.data(),f.width/2))return 1;
-            SDL_RenderClear(renderer);
-            if(SDL_RenderCopy(renderer,texture,nullptr,nullptr))return 1;
-            SDL_RenderPresent(renderer);
-            end=startTime+(pic.index+1)*freq*f.divisor/f.rate;
+            if(!poll())return 0;
+            if(pic.index>=36000)return 1;
+            update();
+            const auto pts=timestamp(pic.index*f.divisor,f.rate);
+            end=timestamp((pic.index+1)*f.divisor,f.rate);
+            const auto action=clock.select({epoch,pts,end});
+            if(action==Decision::wait){SDL_Delay(1);continue;}
+            if(action==Decision::present){
+                if(SDL_UpdateYUVTexture(texture,nullptr,pic.y.data(),f.width,pic.u.data(),f.width/2,
+                                        pic.v.data(),f.width/2))return 1;
+                SDL_RenderClear(renderer);
+                if(SDL_RenderCopy(renderer,texture,nullptr,nullptr))return 1;
+                SDL_RenderPresent(renderer);
+                ++shown;
+            }else ++dropped;
+            // Pull at most one picture between event polls. The decoder owns
+            // these spans until next(), including while waiting for the PTS.
             state=decoder.next(pic);
         }
         if(state!=Result::end)return 1;
-        if(device)end=std::max(end,startTime+freq*audio.frames/48000);
-        wait(end);
+        const auto tail=device?std::max(end,timestamp(audio.frames,48000)):end;
+        while(poll()){
+            auto cursor=update();
+            if(clock.position()>=tail && (!device || cursor>=audio.frames ||
+                                         !clock.followingAudio() || clock.position()-tail>=second))break;
+            SDL_Delay(1);
+        }
+        std::fprintf(stderr,"[media] presented=%u dropped=%u audio=%u device=%d\n",
+                     shown,dropped,audioFeed.played.load(),int(device!=0));
         return 0;
     }
 };

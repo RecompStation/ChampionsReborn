@@ -1,0 +1,280 @@
+// Headless integration test. Only engine headers and wgpu-native are required.
+#include "engine/gpu.hpp"
+#include "engine/presentation.hpp"
+#include "engine/submission.hpp"
+#include <webgpu/wgpu.h>
+#include <atomic>
+#include <fstream>
+#include <stdexcept>
+using namespace engine::render;
+namespace gpu=engine::render::gpu;
+struct Normal {float x,y,z;};
+using Types=gpu::Streams<Normal>;
+using Vertex=Types::Influence;
+using Mesh=Types::Geometry;
+using Packet=gpu::Prepared<Normal>;
+constexpr unsigned W=256,H=144,bytes=W*H*4;
+using ImageData=std::vector<Pixel>;
+static void check(bool ok,const char* message){
+    if(!ok)throw std::runtime_error(message);
+}
+struct Host {
+    WGPUInstance instance=wgpuCreateInstance(nullptr);
+    WGPUAdapter adapter{};
+    WGPUDevice device{};
+    WGPUQueue queue{};
+    WGPUBuffer target{},readback{};
+    Host(){
+        std::atomic<bool> done{};
+        auto wait=[&]{while(!done.load())wgpuInstanceProcessEvents(instance);done=false;};
+        WGPURequestAdapterCallbackInfo a=WGPU_REQUEST_ADAPTER_CALLBACK_INFO_INIT;
+        a.mode=WGPUCallbackMode_AllowSpontaneous;
+        a.userdata1=&adapter;a.userdata2=&done;
+        a.callback=[](WGPURequestAdapterStatus,WGPUAdapter value,WGPUStringView,void* p,void* flag){
+            *static_cast<WGPUAdapter*>(p)=value;*static_cast<std::atomic<bool>*>(flag)=true;
+        };
+        WGPURequestAdapterOptions options=WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
+#ifdef _WIN32
+        options.backendType=WGPUBackendType_D3D12;
+#endif
+        wgpuInstanceRequestAdapter(instance,&options,a);
+        wait();check(adapter,"no adapter");
+        WGPURequestDeviceCallbackInfo d=WGPU_REQUEST_DEVICE_CALLBACK_INFO_INIT;
+        d.mode=WGPUCallbackMode_AllowSpontaneous;d.userdata1=&device;d.userdata2=&done;
+        d.callback=[](WGPURequestDeviceStatus,WGPUDevice value,WGPUStringView,void* p,void* flag){
+            *static_cast<WGPUDevice*>(p)=value;*static_cast<std::atomic<bool>*>(flag)=true;
+        };
+        WGPUDeviceDescriptor desc=WGPU_DEVICE_DESCRIPTOR_INIT;
+        wgpuAdapterRequestDevice(adapter,&desc,d);wait();check(device,"no device");
+        queue=wgpuDeviceGetQueue(device);
+        WGPUBufferDescriptor b=WGPU_BUFFER_DESCRIPTOR_INIT;
+        b.size=bytes;b.usage=WGPUBufferUsage_Storage|WGPUBufferUsage_CopySrc;
+        target=wgpuDeviceCreateBuffer(device,&b);
+        b.usage=WGPUBufferUsage_MapRead|WGPUBufferUsage_CopyDst;
+        readback=wgpuDeviceCreateBuffer(device,&b);
+    }
+    ImageData read(){
+        auto enc=wgpuDeviceCreateCommandEncoder(device,nullptr);
+        wgpuCommandEncoderCopyBufferToBuffer(enc,target,0,readback,0,bytes);
+        auto cmd=wgpuCommandEncoderFinish(enc,nullptr);
+        wgpuQueueSubmit(queue,1,&cmd);
+        wgpuCommandBufferRelease(cmd);wgpuCommandEncoderRelease(enc);
+        WGPUBufferMapCallbackInfo cb=WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+        cb.mode=WGPUCallbackMode_AllowProcessEvents;
+        bool ok=false;cb.userdata1=&ok;
+        cb.callback=[](WGPUMapAsyncStatus s,WGPUStringView,void* p,void*){
+            *static_cast<bool*>(p)=s==WGPUMapAsyncStatus_Success;
+        };
+        wgpuBufferMapAsync(readback,WGPUMapMode_Read,0,bytes,cb);
+        wgpuDevicePoll(device,true,nullptr);
+        check(ok,"map");
+        ImageData image(W*H);
+        std::memcpy(image.data(),wgpuBufferGetConstMappedRange(readback,0,bytes),bytes);
+        wgpuBufferUnmap(readback);
+        return image;
+    }
+    ~Host(){
+        wgpuBufferRelease(readback);wgpuBufferRelease(target);wgpuQueueRelease(queue);
+        wgpuDeviceRelease(device);wgpuAdapterRelease(adapter);wgpuInstanceRelease(instance);
+    }
+};
+static Matrix place(float x,float y,float z,float width,float height){
+    return {width,0,0,0,0,height,0,0,0,0,1,.01f,x,y,z,1};
+}
+static std::shared_ptr<const Mesh> quad(float width=1){
+    Mesh m;
+    for(unsigned i:{0u,1u,3u,2u}){
+        float u=i&1,v=i>>1;
+        m.points.push_back({{u-.5f,v-.5f,0,1},0,1,{0,0,1}});
+        m.texels.push_back({u*width,v});
+    }
+    m.indices={0,1,2,0,2,3};
+    check(m.seal([](ContentKey& k,const Vertex& v){for(float c:v.point)k.scalar(c);}),"mesh");
+    return std::make_shared<const Mesh>(std::move(m));
+}
+static unsigned delta(const ImageData& a,const ImageData& b){
+    unsigned n=0;for(unsigned i=0;i<a.size();i++)n+=a[i]!=b[i];return n;
+}
+int main(int argc,char** argv){
+    std::setvbuf(stdout,nullptr,_IONBF,0);
+    // A non-square chain stops before either dimension becomes zero.
+    std::vector<unsigned> atlas{0,4|(2<<16),0,0x40404040,0,0,0,0x40404040,0,0};
+    gpu::terrainMips(atlas,1);
+    check(atlas.size()==12 && atlas[10]==0x20202020 && !atlas[11] &&
+          (atlas[1]&0x80000000u),"mip packing");
+    Host host;
+    gpu::Device renderer;
+    renderer.g_device=host.device;renderer.g_queue=host.queue;
+    Types::Residency cache;
+    auto render=[&](const Packet& packet){
+        auto batch=packet.plan(cache);
+        check(renderer.draw(batch,cache,W,H,host.target),"draw");
+        return host.read();
+    };
+    Scene scene;
+    auto mesh=quad();
+    std::weak_ptr<const Mesh> lease=mesh;
+    using Layer=gpu::Layer;
+    std::vector<Scene::Submission<Vertex>> items;
+    std::vector<Material> materials;
+    std::vector<gpu::Surface> surfaces;
+    std::vector<Pixel> pixels;
+    auto add=[&](Matrix m,Pixel pixel,gpu::Surface s={},Handle parent={}){
+        auto h=scene.spawn(parent);
+        check(scene.transform(h,m),"transform");
+        unsigned id=unsigned(items.size());
+        items.push_back({h,mesh,id});surfaces.push_back(s);
+        materials.push_back({id,1,1,s.mask});pixels.push_back(pixel);
+        return h;
+    };
+    // Submit deliberately out of pass order. Green is behind the red mask.
+    add(place(0,.8f,.01f,.5f,.16f),{255,240,40,255},{Layer::foreground});
+    add(place(.5f,0,.45f,1,.8f),{0,0,100,128},{Layer::glow});
+    add(place(0,0,.5f,1.8f,.8f),{200,0,0,128},{Layer::translucent});
+    add(place(-.6f,0,.8f,.6f,.8f),{240,40,0,255},{Layer::surface,true});
+    items.back().mesh=quad(2);
+    add(place(0,0,.2f,2,1.1f),{0,160,0,255});
+    add(place(0,0,.1f,2,1.1f),{255,255,255,255});
+    add(place(0,-.8f,.7f,1.9f,.32f),{135,135,135,255},{Layer::surface,false,true,true});
+    // A second blend behind the first still contributes, in submission order.
+    add(place(.25f,.22f,.35f,.18f,.12f),{0,160,0,128},{Layer::translucent});
+    // Bright additive geometry behind the opaque base must be rejected.
+    add(place(.4f,0,.1f,.3f,.2f),{255,255,255,255},{Layer::glow});
+    // Inverse cutouts keep alpha 126, reject 127, and write depth ahead of blends.
+    add(place(-.1f,0,.85f,.1f,.12f),{10,30,180,126},{Layer::surface,true,false,false,true});
+    add(place(.1f,0,.85f,.1f,.12f),{10,30,180,127},{Layer::surface,true,false,false,true});
+    auto actor=add(identity,{40,80,255,255});
+    auto gear=add(identity,{240,200,20,255},{},actor);
+    auto animate=[&](float x){
+        for(auto h:{actor,gear}){
+            auto p=std::make_shared<EvaluatedPose>();p->count=1;
+            auto m=h==actor?place(x,.78f,.6f,.16f,.34f):place(x+.12f,.8f,.8f,.08f,.22f);
+            std::copy(m.begin(),m.end(),p->bones[0]);
+            check(scene.evaluate(h,p),"pose");
+        }
+    };
+    animate(-.7f);
+    gpu::Lighting l;
+    l.scale=65535*7;l.right={1,0,0};l.down={0,1,0};l.forward={0,0,1};
+    l.sun={0,0,-1};l.side=32;l.x={1,0,0};l.y={0,1,0};l.z={0,0,1};
+    l.samples.resize(32*32);
+    for(unsigned i=0;i<l.samples.size();i++)l.samples[i].depth=i%32<16?18.f:0.f;
+    l.points.push_back({{5,8,4},{100,0,0},10});
+    Matrix camera=identity;
+    auto prepare=[&](unsigned flags=0){
+        auto snap=scene.freeze<Vertex>(items,camera);
+        check(bool(snap),"freeze");
+        std::vector<Image> images;
+        for(auto& p:pixels)images.push_back({1,1,{&p,1}});
+        Pixel mask[]={{240,40,0,255},{0,0,0,0}};
+        images[3]={2,1,mask};materials[3].width=2;
+        auto packet=Packet::compile(*snap,{1,materials,images},surfaces,l,flags);
+        check(bool(packet),"prepare");
+        return packet;
+    };
+    materials[0].width=2;
+    auto bad=scene.freeze<Vertex>(items,camera);
+    check(!Packet::compile(*bad,{1,materials,{}},surfaces,l),"missing textures");
+    bad.reset();materials[0].width=1;
+    auto original=prepare();
+    auto base=render(*original);
+    check(cache.instanceCount==2,"animated instances");
+    auto probe=[&](unsigned x,unsigned y,Pixel expected){
+        auto p=base[y*W+x];
+        std::printf("%u,%u: %u %u %u %u\n",x,y,p[0],p[1],p[2],p[3]);
+        for(unsigned c=0;c<4;c++)check(std::abs(int(p[c])-expected[c])<=1,"depth/blend probe");
+    };
+    probe(20,72,{240,40,0,255});probe(83,72,{100,80,0,255});
+    probe(180,72,{100,80,50,255});probe(128,14,{255,240,40,255});
+    probe(115,72,{10,30,180,255});probe(141,72,{100,80,50,255});
+    probe(160,56,{50,120,50,255});
+    probe(38,16,{40,80,255,255});probe(54,14,{240,200,20,255});
+    for(unsigned bit:{gpu::bloom,gpu::dynamicLight,gpu::shadows,gpu::reflection}){
+        auto image=render(*prepare(bit));
+        auto n=delta(base,image);
+        std::printf("effect %u changed %u pixels\n",bit,n);
+        check(n>20 && image[14*W+128]==base[14*W+128],"effect or foreground");
+    }
+    {
+        // Project the green plane onto the lit strip. No supplied
+        // environment depths should be required by the GPU caster pass.
+        auto saved=l;
+        l.samples.clear();l.side=0;
+        surfaces[4].lit=true;
+        auto projected=render(*prepare(gpu::gpuShadows));
+        auto plain=render(*prepare());
+        check(delta(plain,projected)>20 && projected[14*W+128]==plain[14*W+128],"GPU shadow pass");
+        surfaces[4].lit=false;l=saved;
+    }
+    {
+        // Each synthetic surface consists of one indexed quad. Only the
+        // solid layer participates, including the actor and its attachment.
+        using namespace engine::presentation;
+        auto first=original->plan(cache);
+        animate(-.5f);
+        camera[12]=.16f;
+        auto next=prepare();
+        auto last=next->plan(cache);
+        auto endpoint=render(*next);
+        std::vector<Range> ranges;
+        for(unsigned i=0;i<last.interfaceStart;i+=6)ranges.push_back({1+i,i,6});
+        History<gpu::Vtx> history;
+        auto pair=[&](Stamp stamp){
+            return history.pair({7,19,2},stamp,first.vertices,ranges,last.vertices,ranges);
+        };
+        check(pair({7,20,2}),"snapshot pair");
+        auto center=[](const ImageData& image,Pixel color){
+            unsigned count=0,total=0;
+            for(unsigned i=0;i<image.size();i++)if(image[i]==color){total+=i%W;++count;}
+            check(count!=0,"missing projected object");
+            return float(total)/count;
+        };
+        for(unsigned hz:{90,120,144,240}){
+            Clock clock;
+            check(clock.begin(1,hz,{60000,1001}) && clock.advance(1),"first presentation");
+            check(clock.advance(clock.due),"intermediate presentation");
+            float t=clock.fraction;
+            check(t>0 && t<1,"interpolation fraction");
+            auto& v=history.sample(last.vertices,t);
+            gpu::Batch sampled{v,last.texels,last.interfaceStart,last.glowStart,last.panelStart,last.foreground};
+            // Posed clip positions are already evaluated. Do not skin twice.
+            cache.plan({},last.interfaceStart,[](const float*){return std::array<float,4>{};});
+            check(renderer.draw(sampled,cache,W,H,host.target),"sample draw");
+            auto image=host.read();
+            for(Pixel color:{Pixel{240,40,0,255},Pixel{40,80,255,255},Pixel{240,200,20,255}}){
+                float expected=std::lerp(center(base,color),center(endpoint,color),t);
+                check(std::abs(center(image,color)-expected)<1.1f,"camera, pose or gear position");
+            }
+            check(center(image,{255,240,40,255})==center(endpoint,{255,240,40,255}),"foreground lag");
+            std::printf("%u Hz fraction %.3f verified on GPU\n",hz,t);
+        }
+        check(!pair({8,20,2}) && &history.sample(last.vertices,.5f)==&last.vertices,"scene reset");
+        check(pair({7,20,2}) && !pair({7,20,3}) &&
+              &history.sample(last.vertices,.5f)==&last.vertices,"checkpoint reset");
+        check(render(*next)==endpoint && render(*original)==base,"immutable frames");
+        camera=identity;
+    }
+    auto lit=render(*prepare(gpu::dynamicLight));
+    l.points[0].position[0]=-5;
+    check(delta(lit,render(*prepare(gpu::dynamicLight)))>100,"moving point light");
+    animate(.55f);
+    auto moved=render(*prepare());
+    check(moved[14*W+214]==base[14*W+54] && moved[16*W+198]==base[16*W+38],"motion");
+    camera[12]=.1f;
+    check(delta(moved,render(*prepare()))>100,"camera");
+    check(scene.despawn(gear),"detach");items.pop_back();
+    pixels[4]={100,10,100,255};
+    auto replacement=render(*prepare());
+    check(cache.instanceCount==1 && replacement[14*W+214]!=moved[14*W+214],"gear removal");
+    check(replacement[72*W+128]!=base[72*W+128],"updated texture");
+    items.clear();mesh.reset();scene.clear();cache.reset();
+    check(!lease.expired() && render(*original)==base,"retained frame");
+    original.reset();cache.reset();check(lease.expired(),"resource release");
+    if(argc>1){
+        std::ofstream out(argv[1],std::ios::binary);
+        out<<"P6\n"<<W<<" "<<H<<"\n255\n";
+        for(auto p:base)out.write(reinterpret_cast<const char*>(p.data()),3);
+        check(bool(out),"write");
+    }
+    std::puts("GPU scene passed");
+}

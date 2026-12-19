@@ -25,7 +25,7 @@ class Profiles(unittest.TestCase):
         self.assertEqual(launcher.visual_settings(self.root),65535)
         (self.root/"visual.txt").write_text("65536")
         self.assertEqual(launcher.visual_settings(self.root),65536)
-        (self.root/"visual.txt").write_text("131072")
+        (self.root/"visual.txt").write_text("524288")
         self.assertEqual(launcher.visual_settings(self.root),0)
 
     def test_button_icons(self):
@@ -100,7 +100,7 @@ class Profiles(unittest.TestCase):
             sceneMap sceneIcon scenePanel sceneClip sceneQuad sceneIconEnd
             scenePanelEnd sceneClipEnd sceneInk sceneScissor sceneGlyphA sceneGlyphB
             sceneGlyphC sceneGlyphD sceneTextEnd
-            sceneSubmit sceneReturn sceneEquipmentEnd sceneEnemy sceneArrow
+            sceneSubmit sceneReturn sceneEquipmentEnd sceneAllocate sceneRelease sceneEnemy sceneArrow
             sceneMarker sceneTip sceneTint sceneTile sceneZero sceneRotate
             sceneCorner sceneBackdrop sceneFill sceneGlow sceneBlend sceneFlare
             sceneStrip sceneHalo sceneArrowEnd sceneTileEnd sceneBackdropEnd sceneFillEnd
@@ -108,7 +108,11 @@ class Profiles(unittest.TestCase):
         """.split())
         self.assertTrue(required <= us["hooks"].keys() & eu["hooks"].keys())
         self.assertEqual(us["hooks"].keys() - eu["hooks"].keys(), online)
-        self.assertFalse(eu["hooks"].keys() - us["hooks"].keys())
+        # Only PAL asks for confirmation between the party picker and load.
+        self.assertEqual(eu["hooks"].keys() - us["hooks"].keys(), {"partyConfirmation"})
+        self.assertEqual(eu["hooks"]["partyConfirmation"], "18D7F0")
+        self.assertEqual(eu["hooks"]["prepareLoad"], "18D850")
+        self.assertEqual(us["hooks"]["prepareLoad"], "18D9AC")
         self.assertEqual(us["addresses"].keys(), eu["addresses"].keys())
         self.assertNotEqual(us["addresses"], eu["addresses"])
         for p, save, inverse in [(us, "BASLUS-20973", "3F7FFFFF"),
@@ -137,7 +141,7 @@ class Profiles(unittest.TestCase):
             index.touch()
             for number,game in [(1,"rta"), (2,"rta-eu-101"), (3,"rta"), (1,"rta")]:
                 expected_icons="xbox" if number==1 and launch.called else "playstation"
-                launch.return_value.__enter__.return_value.stderr=["[rta-glyphs] xbox\n","[rta-visual] 131071\n","[rta-visual] 131072\n"]
+                launch.return_value.__enter__.return_value.stderr=["[rta-glyphs] xbox\n","[rta-visual] 524287\n","[rta-visual] 524288\n"]
                 reserve.return_value = (number, nullcontext())
                 iso = self.root/(game+".iso")
                 iso.write_bytes(b"US" if game=="rta" else b"EU")
@@ -166,7 +170,7 @@ class Profiles(unittest.TestCase):
                 shared = saves if game=="rta" else saves/"Profiles"/"eu-1.01"
                 env = launch.call_args.kwargs["env"]
                 updated=expected_icons=="xbox"
-                self.assertEqual(env["RTA_VISUAL"], "131071" if updated else "17" if number==1 else "16")
+                self.assertEqual(env["RTA_VISUAL"], "524287" if updated else "17" if number==1 else "16")
                 self.assertEqual(env.get("PS2_TEX_OVERRIDE_DIR"),str(index) if updated else None)
                 self.assertNotIn("PS2_LOOK",env)
                 self.assertEqual(env["RTA_SAVES"], str(shared/"Progress"))

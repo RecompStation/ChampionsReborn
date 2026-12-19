@@ -226,6 +226,7 @@ engine/scripts/webspeed.mjs
 engine/scripts/windows.py
 engine/scripts/wine-bench.sh
 engine/tests/native_pipeline.cpp
+engine/tests/scene_submission.cpp
 engine/tests/adma_progress.cpp
 engine/tests/airblade_dma_order.cpp
 engine/tests/analysis_tailcall.py
@@ -379,6 +380,12 @@ engine/runtime/include/champions/scene.hpp
 engine/runtime/include/champions/animation.hpp
 engine/runtime/include/champions/entities.hpp
 engine/runtime/include/champions/heightfield.hpp
+engine/runtime/include/engine/heightfield.hpp
+engine/runtime/include/engine/material.hpp
+engine/runtime/include/engine/mesh.hpp
+engine/runtime/include/engine/preview.hpp
+engine/runtime/include/engine/reference.hpp
+engine/runtime/include/engine/scene.hpp
 engine/runtime/include/champions/platform.hpp
 engine/runtime/include/champions/motion.hpp
 engine/runtime/include/champions/video.hpp

@@ -37,8 +37,17 @@ int main(){
     assert(clip[0]==5*127+6*128 && clip[3]==255 && direction[1]==255);
     float bone[12]{1,0,0,2,0,1,0,0,0,0,1,0};
     float socket[12]{1,0,0,0,1,0,0,0,1,4,0,0},attachment[16];
-    champions::animation::attach(m,bone,socket,attachment);
+    engine::render::Socket grip{1};
+    std::copy_n(socket,12,grip.local);
+    assert(grip.valid(2) && !grip.valid(1));
+    grip.compose(m,bone,attachment);
     assert(attachment[12]==9);
+    grip.local[0]=-1;
+    grip.local[9]=-4;
+    grip.compose(m,bone,attachment);
+    assert(attachment[12]==1 && attachment[0]==-1);
+    grip.local[1]=NAN;
+    assert(!grip.valid(2));
 
     auto mesh=std::make_shared<Geometry>();
     mesh->points={x,x,x};mesh->indices={0,1,2};
@@ -73,6 +82,20 @@ int main(){
     p.sample(20,basis,tex,layer);
     assert(layer.emitters.size()==1 && layer.emitters.front().x==2);
     assert(layer.effects.size()==1 && layer.effects.front().additive);
+    // A source-over impact keeps the same age-based motion and atlas
+    // coordinates but must not become an additive light.
+    Particle hit=p;
+    hit.additive=false;
+    hit.tint[0]=48;hit.fade[0]=-.6f;hit.tint[3]=204;hit.fade[3]=-6.8f;
+    hit.radius=900;hit.growth=-22;hit.u[0]=193;hit.u[1]=223;
+    Interface impact;
+    hit.sample(6,basis,tex,impact);
+    assert(impact.emitters.empty() && impact.effects.size()==1);
+    auto& q=impact.effects.front();
+    assert(!q.additive && q.p[0].u==193 && q.p[3].u==223);
+    assert(q.p[0].color==0xa300002c && std::abs(q.p[3].x-77.4f)<.001f);
+    hit.sample(31,basis,tex,impact);
+    assert(impact.effects.size()==1);
     layer.sprites.push_back({tex,1,-40,-40,0,0,40,40,1,1,100,100,180,180,3});
     layer.sprites.push_back({tex,2,-40,-40,0,0,40,40,1,1,100,100,180,180,0});
     Frame frame;

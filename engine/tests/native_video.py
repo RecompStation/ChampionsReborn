@@ -1,6 +1,7 @@
 """Exercise the bundled decoder and SDL clock without a display or save data."""
 from pathlib import Path
 import os
+import re
 import subprocess
 import sys
 import time
@@ -25,15 +26,25 @@ def check(iso):
         assert b"[video] 640x448 30000/1001 frames=350 " in log, log[-500:]
         assert b"stereo=654472" in log, log[-500:]
     start = time.monotonic()
-    run("--play-disc-movie")
+    playback = run("--play-disc-movie")
     elapsed = time.monotonic() - start
     assert elapsed >= (13.5 if b"stereo=654472" in log else 11.6), elapsed
+    def verify_clock(output, device):
+        match = re.search(rb"\[media\] presented=(\d+) dropped=(\d+) audio=(\d+) device=(\d+)", output)
+        assert match, output[-500:]
+        shown, dropped, cursor, opened = map(int, match.groups())
+        assert shown > 0 and shown + dropped == 350 and opened == device, match.groups()
+        assert cursor == (654472 if device else 0), match.groups()
+        print(profile["id"], "device", device, "presented", shown, "dropped", dropped, "audio", cursor, flush=True)
+    if profile["game"] in ("rta", "rta-eu-101"):
+        verify_clock(playback, 1)
+        env["SDL_AUDIODRIVER"] = "unavailable-test-device"
+        verify_clock(run("--play-disc-movie"), 0)
     print(profile["id"], log.split(b"[video]")[-1].strip(), round(elapsed, 2), flush=True)
 
 
 def scripted(iso):
     """Compare the original US logo with Native using disposable progress."""
-    import re
     import shutil
     import tempfile
     game = rta_profile.identify(iso)["game"]

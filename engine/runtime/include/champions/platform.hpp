@@ -1,4 +1,5 @@
 #pragma once
+#include "engine/timing.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -6,37 +7,15 @@
 #include <span>
 
 namespace champions::platform {
-// Fractional ticks are carried between deadlines. Catch-up is bounded
-// so loading and suspend/resume cannot trigger a burst of game updates.
-struct TickRate {
-    unsigned numerator,denominator;
+// The adapter selects the edition's rate. The engine owns tick arithmetic.
+struct TickRate : engine::timing::Rate {
     static constexpr TickRate video(bool pal){
-        return pal?TickRate{50,1}:TickRate{60000,1001};
-    }
-    // Derive the fractional phase from the saved tick number. Restoring
-    // a checkpoint therefore needs no extra clock state.
-    constexpr std::uint64_t duration(std::uint64_t tick,std::uint64_t frequency)const{
-        auto scaled=frequency*denominator;
-        auto fraction=scaled%numerator;
-        auto phase=((tick%numerator)*fraction)%numerator;
-        return scaled/numerator+(phase+fraction>=numerator);
+        return pal?TickRate{{50,1}}:TickRate{{60000,1001}};
     }
 };
-struct SimulationClock {
-    std::uint64_t deadline{};
-    double remainder{};
+struct SimulationClock : engine::timing::Pacer {
     std::uint64_t next(std::uint64_t now,std::uint64_t frequency,bool pal,double correction=0){
-        auto rate=TickRate::video(pal);
-        const double period=frequency*(double(rate.denominator)/rate.numerator)*(1+std::clamp(correction,-.01,.01));
-        if(!deadline || now>deadline+2*period || now+period<deadline){
-            deadline=now;remainder=0;
-        }else{
-            remainder+=period;
-            auto whole=std::uint64_t(remainder);
-            deadline+=whole;
-            remainder-=whole;
-        }
-        return deadline;
+        return Pacer::next(now,frequency,TickRate::video(pal),correction);
     }
 };
 struct PadSample {

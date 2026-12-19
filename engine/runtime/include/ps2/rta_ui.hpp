@@ -72,7 +72,7 @@ inline champions::display::Widget widget(const Sprite& q){
         (int(q.U)-4)/16.f,q.V/16.f,q.left,q.top,q.right,q.bottom,q.layer,q.label};
 }
 struct List : champions::display::SceneLayer {
-    bool scriptedVideo{};
+    bool scriptedVideo{},originalInventory{},primeInventory{},seedInventory{};
 };
 using Exchange=champions::display::FrameMailbox<List>;
 inline Exchange exchange;

@@ -1,0 +1,102 @@
+#pragma once
+#include "streams.hpp"
+
+namespace engine::render::gpu {
+// The producer supplies the shadow/environment samples in light-space order.
+// Basis vectors reconstruct the world from reverse depth in the fragment pass.
+struct Lighting {
+    using Triple=std::array<float,3>;
+    struct Point {Triple position,color;float radius;};
+    struct Sample {float depth;unsigned color;};
+    float scale{},bias{};
+    Triple eye{},right{},down{},forward{},sun{},focus{},origin{},x{},y{},z{},ambient{},direct{};
+    std::vector<Point> points;
+    unsigned side{};
+    std::vector<Sample> samples;
+    bool pack(std::vector<unsigned>& out,unsigned flags)const{
+        return pack(out,flags,samples,[](Sample s){return s;});
+    }
+    bool pack(std::vector<unsigned>& out,unsigned flags,const auto& samples,auto convert)const{
+        if(side>384 || samples.size()!=side*side || points.size()>16 || !out.empty())return false;
+        out.resize(176+2*samples.size());
+        auto put=[&](unsigned i,float v){out[i]=std::bit_cast<unsigned>(v);};
+        auto vec=[&](unsigned i,Triple v){for(unsigned j=0;j<3;j++)put(i+j,v[j]);};
+        out[0]=flags;out[1]=side;out[2]=unsigned(points.size());
+        put(3,scale);put(4,bias);
+        vec(5,eye);vec(8,right);vec(11,down);vec(14,forward);vec(17,sun);vec(20,focus);
+        vec(23,origin);vec(26,x);vec(29,y);vec(32,z);vec(35,ambient);vec(38,direct);
+        for(unsigned i=0;i<points.size();i++){
+            auto& p=points[i];unsigned k=48+8*i;
+            vec(k,p.position);put(k+3,1.f/std::max(.001f,p.radius*p.radius));vec(k+4,p.color);
+        }
+        for(unsigned i=0;i<samples.size();i++){
+            auto s=convert(samples[i]);
+            put(176+2*i,s.depth);
+            out[177+2*i]=s.color;
+        }
+        return true;
+    }
+};
+
+// Convert an immutable snapshot into owned GPU input. Texture views are
+// borrowed only during conversion. Distances within a layer follow submission
+// order, so the caller can supply painter order without a material sort.
+template<class Normal> class Prepared {
+    using Types=Streams<Normal>;
+    using Vertex=typename Types::Influence;
+    std::vector<Vtx> vertices;
+    std::vector<unsigned> words;
+    typename Types::SceneQueue queue;
+    unsigned alpha{},glow{},rear{},front{},flags{};
+    float scale{},bias{};
+public:
+    static std::unique_ptr<Prepared> compile(const Scene::Snapshot<Vertex>& snapshot,
+            const MaterialBindings& assets,std::span<const Surface> surfaces,
+            const Lighting& light={},unsigned flags=0){
+        auto out=std::make_unique<Prepared>();
+        out->flags=flags;out->scale=light.scale;out->bias=light.bias;
+        auto& v=out->vertices;
+        auto& atlas=out->words;
+        if(!light.pack(atlas,flags))return {};
+        std::unordered_map<unsigned,unsigned> textures;
+        for(auto layer:{Layer::surface,Layer::translucent,Layer::glow,Layer::backdrop,Layer::foreground}){
+            for(auto& d:snapshot.draws){
+                if(d.material>=surfaces.size() || !assets.resident(d.material))return {};
+                auto s=surfaces[d.material];
+                if(s.layer!=layer)continue;
+                auto image=assets.image(d.material);
+                auto [addr,fresh]=textures.try_emplace(assets.materials[d.material].texture,unsigned(atlas.size()));
+                if(fresh){
+                    if(image.w>65535 || image.h>65535 || atlas.size()+1+image.rgba.size()>wordLimit)return {};
+                    atlas.push_back(image.w|(image.h<<16));
+                    for(auto pixel:image.rgba)atlas.push_back(std::bit_cast<unsigned>(pixel));
+                }
+                auto& mesh=*d.mesh;
+                if(mesh.indices.empty() || mesh.indices.size()%3 || v.size()+mesh.indices.size()>vertexLimit)return {};
+                auto first=unsigned(v.size());
+                std::vector<Vtx> points(mesh.points.size());
+                s.mask|=assets.materials[d.material].cutout;
+                if(!d.project([&](unsigned i,auto p,auto){
+                    auto uv=mesh.texels[i];
+                    points[i]={p[0],p[1],p[2],p[3],uv.u/image.w,uv.v/image.h,0x80808080u,s.bind(addr->second)};
+                }))return {};
+                for(auto index:mesh.indices){
+                    if(index>=points.size())return {};
+                    v.push_back(points[index]);
+                }
+                if(d.pose && layer==Layer::surface)out->queue.submit({d.mesh,d.pose},first,unsigned(v.size()));
+            }
+            if(layer==Layer::surface)out->alpha=unsigned(v.size());
+            if(layer==Layer::translucent)out->glow=unsigned(v.size());
+            if(layer==Layer::glow)out->rear=unsigned(v.size());
+            if(layer==Layer::backdrop)out->front=unsigned(v.size());
+        }
+        if(v.empty())return {};
+        return out;
+    }
+    Batch plan(typename Types::Residency& cache)const{
+        cache.plan(queue,alpha,[](const float* m){return std::array<float,4>{m[0],m[1],m[2],m[3]};});
+        return {vertices,words,alpha,glow,rear,front,flags,scale,bias};
+    }
+};
+}

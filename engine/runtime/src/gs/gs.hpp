@@ -12,6 +12,7 @@ class Stream;
 }
 
 namespace ps2::gs {
+void reset_presentation();
 
 inline constexpr std::uint32_t kMemorySize = 4u << 20;
 

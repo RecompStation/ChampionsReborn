@@ -14,18 +14,48 @@ using namespace champions::animation;
 
 int main(int argc,char** argv){
     {
+        using namespace engine::render;
+        Pixel texels[1]={{1,2,3,4}};
+        Image slots[2]={{},{1,1,texels}};
+        Material refs[3]={{1,1,1,false},{0,1,1,false},{1,2,1,false}};
+        MaterialBindings bindings{7,refs,slots};
+        assert(bindings.resident(0) && bindings.image(0).rgba.data()==texels);
+        assert(!bindings.resident(1) && !bindings.resident(2) && !bindings.resident(3));
+        auto key=ContentKey::texture(slots[1]);
+        auto copy=texels[0];
+        assert(key==ContentKey::texture({1,1,{&copy,1}}));
+        copy[3]++;
+        assert(key!=ContentKey::texture({1,1,{&copy,1}}));
+        IndexedMesh<unsigned> triangle;
+        triangle.points={1,2,3};triangle.indices={0,1,2};
+        auto encode=[](auto& h,unsigned v){h.add(v);};
+        assert(!triangle.seal(encode));
+        triangle.texels.resize(3);
+        assert(triangle.seal(encode));
+        triangle.indices[2]=3;
+        assert(!triangle.seal(encode) && !triangle.identity);
+        slots[1]={};
+        assert(!bindings.resident(0));
+    }
+    {
         HeightField field;
         field.columns=field.rows=1;field.inverseCell=.01f;
         field.starts={0,1};field.indices={0};
         field.patches.push_back({0,0,7,7,0,0,1,0,0,false,0,0,2,2,0});
-        field.heights={-16,32,48,320};
+        field.heights={-1,2,3,20};
+        engine::HeightField<> unitGrid;
+        unitGrid.columns=unitGrid.rows=1;unitGrid.inverseCell=.1f;
+        unitGrid.starts={0,1};unitGrid.indices={0};
+        unitGrid.patches.push_back({0,0,2,2,0,0,1,0,0,false,0,0,2,2,0});
+        unitGrid.heights={-7,12,9,21};
+        assert(unitGrid.highest(1,0)==12 && unitGrid.support(0,0,0,.5f)==-7);
         // Two floors at the same XY. Both translated radius routines
         // select the upper one exactly when the foot can step up to it.
         HeightField stacked;
         stacked.columns=stacked.rows=1;stacked.inverseCell=.00625f;
         stacked.starts={0,2};stacked.indices={0,1};stacked.heights.resize(64);
         for(int z:{0,32})stacked.patches.push_back({0,0,32,32,0,0,1,0,z,false,0,0,8,8,0});
-        auto floorAt=[&](float z){return stacked.support(16,16,z+12,6);};
+        auto floorAt=[&](float z){return stacked.floorAt(16,16,z,6);};
         assert(!floorAt(-13) && floorAt(-12)==0 && floorAt(0)==0);
         assert(floorAt(19.99f)==0 && floorAt(20)==32 && floorAt(32)==32 && floorAt(50)==32);
         assert(stacked.highest(16,16)==32 && !stacked.support(16,16,32,0));
@@ -41,10 +71,11 @@ int main(int argc,char** argv){
         a.world=1;a.direct=true;a.zone=7;a.w=640;a.h=448;
         a.vertices.assign(3,display::Vtx{0,0,0,1,0,0,0,0});
         a.track(81,0);a.interfaceStart=3;a.vertices.push_back(a.vertices.front());
-        auto b=a;
+        auto b=a;b.tick=1;
         b.vertices[0].x=.1f;b.vertices[3].x=.25f;
         display::MotionHistory history;
         history.prepare(a,b,1,120,false);
+        assert(history.advance(1));
         assert(!history.advance(100) && history.advance(8341667));
         auto& mid=history.sample(b);
         assert(std::abs(mid[0].x-.05f)<.001f && mid[3].x==.25f);
@@ -54,7 +85,6 @@ int main(int argc,char** argv){
         for(unsigned i=0;i<50;++i){
             auto now=1ull+i*20000000ull;
             history.prepare(a,b,now,120,true);
-            ++pictures;
             while(history.due && history.due<now+20000000){
                 bool advanced=history.advance(history.due);
                 assert(advanced);
@@ -64,6 +94,9 @@ int main(int argc,char** argv){
         assert(pictures==120);
         auto reject=[&]{history.prepare(a,b,1,120,true);assert(!history.advance(11000000));};
         b.zone++;reject();b.zone--;
+        b.epoch++;reject();b.epoch--;
+        b.tick++;reject();b.tick--;
+        b.motion.push_back(b.motion.front());reject();b.motion.pop_back();
         b.motion.front().key++;reject();b.motion.front().key--;
         b.vertices[0].u=1;reject();b.vertices[0].u=0;
         b.vertices[0].x=.8f;reject();
@@ -174,11 +207,32 @@ int main(int argc,char** argv){
         frame.identity[0]=7;
         frame.link();
         assert(frame.entity[1].parent==none && !frame.owner(1));
+        static_assert(inventorySlot(1,1,~0u)==0);
+        static_assert(inventorySlot(2,3,0)==0 && inventorySlot(2,3,1)==1);
+        static_assert(inventorySlot(2,1,1)==4 && inventorySlot(2,3,~0u)==4);
+        static_assert(inventorySlot(4,15,3)==3 && inventorySlot(3,15,3)==4);
+        static_assert(inventorySlot(5,15,0)==4);
+        engine::render::PreviewClock seats[4];
+        // Even identical characters must have independent animation epochs.
+        assert(seats[inventorySlot(2,3,0)].sample(11,100,.5f,10)==0);
+        assert(seats[inventorySlot(2,3,1)].sample(11,101,.5f,10)==0);
+        assert(seats[0].sample(11,101,.5f,10)==.5f);
+        assert(seats[1].sample(11,102,.5f,10)==.5f);
+        engine::render::PreviewClock previewClock;
+        assert(previewClock.sample(3,100,.5f,2)==0);
+        assert(previewClock.sample(3,101,.5f,2)==.5f);
+        assert(previewClock.sample(3,101,.5f,2)==.5f);
+        assert(previewClock.sample(3,104,.5f,2)==0);
+        assert(previewClock.sample(4,105,.5f,2)==0);
+        assert(previewClock.sample(4,10,.5f,2)==0);
+        frame.entity[0].previewLight={{.5f,.5f,.5f},{.5f,.5f,.5f},{0,0,-1},true};
         frame.classify(1,EntityKind::equipment,0);
         frame.link();
         assert(frame.owner(2)==7);
+        auto light=frame.entity[2].previewLight;
+        assert(light.enabled && light.shade(0,0,-1)[0]==1 && light.shade(0,0,1)[0]==.5f);
         assert(frame.entity[2].parent==0);
-        ModelFrame::portrait(frame.pose[0],640,224);
+        ModelFrame::portrait(frame.pose[0].base,640,224);
         assert(frame.pose[0].base[12]==320 && frame.pose[0].base[15]==1);
     }
     for(unsigned height:{224u,256u}){
@@ -196,6 +250,37 @@ int main(int argc,char** argv){
         auto alt=tile;alt.v=.25f;alt.V=38.75f;
         assert(tile.progressive() && alt.progressive());
         assert(tile.y==alt.y && tile.v==alt.v && tile.V==77 && alt.V==77);
+        // Half-open panel seams from the US and PAL field layouts.
+        auto edge=std::make_shared<display::Texture>();
+        edge->width=edge->height=16;
+        auto center=std::make_shared<display::Texture>();
+        center->width=128;center->height=64;
+        for(bool oddField:{false,true}){
+            const float seam=height==224?170.f:192.f;
+            const float gap=height==224?1.f:5.f;
+            const unsigned end=unsigned(height+seam+gap+1);
+            const float v=oddField?0.f:32.25f;
+            const float y=seam+(oddField?0.f:2.f);
+            display::Widget fill{center,0x40000000,0,y,0,v,256,y+64,128,v+32,0,0,384,end};
+            assert(fill.progressive());
+            std::vector<display::Widget> borders;
+            for(int x=0;x<64;x+=32){
+                float u=oddField?0.f:8.25f;
+                borders.push_back({edge,fill.color,float(x),y-16,0,u,float(x+32),y,16,u+8,0,0,2048,2048});
+                u=oddField?8.f:.25f;
+                auto row=seam+gap+1;
+                borders.push_back({edge,fill.color,float(x),row,0,u,float(x+32),row+16,16,u+8,0,0,2048,2048});
+            }
+            auto check=[&](unsigned expected){
+                auto q=fill;
+                display::Interface::clipPanelFill(q,borders,320,height);
+                assert(q.bottom==expected);
+            };
+            check(end-1);
+            borders.back().layer=1;check(end);
+            borders.back().layer=0;borders.back().color=0x20000000;check(end);
+            borders.pop_back();check(end);
+        }
         display::Interface hover;
         hover.sprites.push_back(even);
         for(int i=0;i<100;i++){
@@ -285,6 +370,21 @@ int main(int argc,char** argv){
     assert(ids.items.empty());
     ids.begin(6,13);assert(ids.observe(12,17)!=first);
     ids.begin(6,7);assert(ids.items.empty());
+    // Release and same-model reuse without a missing render frame.
+    EntitySet pool;
+    pool.begin(1,1);
+    auto old=pool.observe(42,7);
+    auto survivor=pool.observe(43,7);
+    pool.finish();
+    assert(pool.invalidate(42)==old && !pool.invalidate(42));
+    pool.begin(1,2);
+    auto replacement=pool.observe(42,7);
+    pool.retain(43,7);
+    pool.finish();
+    assert(replacement!=old && pool.observe(43,7)==survivor);
+    assert(pool.invalidate(42)==replacement && pool.observe(42,7)!=replacement);
+    pool.begin(2,3);
+    assert(pool.observe(43,7)!=survivor);
     SpatialIndex index;
     std::vector<Mesh> meshes;
     std::vector<Id> found,expected;

@@ -52,16 +52,8 @@ struct Triangle {
         return true;
     }
 };
-using Pixel=std::array<std::uint8_t,4>;
-struct Image {
-    Id w{},h{};
-    std::span<const Pixel> rgba;
-    Pixel sample(float u,float v)const{
-        if(!std::isfinite(u) || !std::isfinite(v) || !w || !h || std::uint64_t(w)*h>rgba.size())return {255,255,255,255};
-        auto wrap=[](float x,Id size){return std::min(size-1,Id((x-std::floor(x))*size));};
-        return rgba[wrap(v,h)*w+wrap(u,w)];
-    }
-};
+using engine::render::Pixel;
+using engine::render::Image;
 // CPU reference backend for independent scenes. Perspective-correct UVs,
 // repeat sampling, alpha cutouts and a reciprocal depth buffer.
 class Target {
@@ -114,9 +106,10 @@ public:
         std::fill(depth.begin(),depth.end(),0.f);
         std::fill(pixels.begin(),pixels.end(),Pixel{});
         if(!view.valid())return;
+        const engine::render::MaterialBindings bindings{0,s.materials,maps};
         s.visit(view,[&](Id,const Transform& t,const Mesh& m){
             auto mat=s.materials[m.material];
-            auto texture=mat.texture<maps.size()?maps[mat.texture]:Image{};
+            auto texture=bindings.image(m.material);
             for(Id j=m.first;j<m.first+m.count;j+=3){
                 Corner src[3],cut[4];
                 unsigned count=0;

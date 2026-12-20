@@ -1,12 +1,12 @@
 Champions - Return to Arms | Windows x64 | Experimental build
 =============================================================
 
-Use Champions.exe for setup, Play, local co-op and Online Multiplayer.
+Use ChampionsReborn.exe for setup, Play, local co-op and Online Multiplayer.
 USA v2.00 automatically uses the original online gameplay loop over the
 room relay. Use the same build and disc edition on every device.
 
 Testing multiplayer on one PC
-After building once, open Champions.exe up to four times and click Play
+After building once, open ChampionsReborn.exe up to four times and click Play
 in each launcher. Use windowed mode and a low internal resolution to start.
 Create an online room in one window and join its room code in the others.
 Wait for everyone to join before starting. Switch windows to control each
@@ -21,7 +21,7 @@ Close games before rebuilding from the first launcher.
 Getting started
 1. Extract the entire Champions-Setup.zip to a short, writable folder.
    Keep that folder in place after building.
-2. Run Champions.exe. It requires the .NET 10 Desktop Runtime for Windows x64.
+2. Run ChampionsReborn.exe. It requires the .NET 10 Desktop Runtime for Windows x64.
    https://dotnet.microsoft.com/en-us/download/dotnet/10.0
 3. Choose ISO and select your own unmodified image. Accepted SHA-256 hashes
    USA v2.00 (SLUS-209.73)
@@ -54,13 +54,12 @@ visual settings and rebuild with at least 10 GiB free. To return to compact
 storage, clear that option, apply and rebuild.
 
 Use Visual in the launcher and select Apply visual. In game, use Options >
-Visual. Native meshes, world lighting, contact shadows, colour boost and
-edge smoothing can be changed while playing. F2 also changes edge smoothing.
-
-Open Options > Visual > More visual settings in game or Visual in the launcher.
-Ambient occlusion darkens creases, Bloom adds glow around bright surfaces
-and Distance haze softens distant scenery. All three are off by default.
-Reset all Visual settings also resets the options on the parent page.
+Visual. Lighting and effects groups Lighting, Shadows, Ambient occlusion,
+Bloom, Reflections, Distance haze and Ground mist. Enhanced shadows replaces
+the separate Cast shadows and GPU shadows controls. Native uses the GPU
+shadow map and Hybrid uses the CPU scene map. Contact shadows remains a
+separate Hybrid option under Advanced. Reset on the main Visual page
+restores Hybrid and the defaults.
 
 The game still handles effects, menus and gameplay timing.
 
@@ -104,7 +103,7 @@ The 1x to 4x setting changes internal resolution. Try 1x first.
 The launcher sets this scale at startup. F11 toggles fullscreen.
 On Windows, RX 7900 cards prefer Vulkan at 3x and 4x with Direct3D 12
 as a fallback. Try 3x for smoother gameplay. To force Direct3D 12,
-set PS2_GPU_BACKEND=dx12 before starting Champions.exe.
+set PS2_GPU_BACKEND=dx12 before starting ChampionsReborn.exe.
 Text and supported HUD and menu graphics scale automatically with the
 internal resolution. Try 2x or higher for sharper edges. The layout
 stays the same. Detail is limited by the original artwork.
@@ -142,7 +141,7 @@ still works. Online, use matching builds on all PCs.
 
 Online Multiplayer (experimental, 2-4 players)
 Each PC needs the same build, its own disc and the updated launcher.
-The official setup includes rooms.url.txt beside Champions.exe. Leave
+The official setup includes rooms.url.txt beside ChampionsReborn.exe. Leave
 it in place for room codes. To use a different trusted service, replace
 the file with your operator's copy and restart the launcher.
 
@@ -265,13 +264,13 @@ were tested through character setup. Physical four-player play is unverified.
 
 Developers
 Publish Launcher/Champions.csproj in Release with dotnet publish and
-place Champions.exe next to Build-RTA.ps1. For a manual game build,
+place ChampionsReborn.exe next to Build-RTA.ps1. For a manual game build,
 run .\Build-RTA.ps1 -Iso 'D:\Games\YourDisc.iso' from PowerShell.
-Use Champions.exe for play so the folder-save bridge is enabled.
+Use ChampionsReborn.exe for play so the folder-save bridge is enabled.
 
 Updates
 On Play, select Check for updates or enable Auto-update for automatic
-installation on startup. Keep launching the original Champions.exe.
+installation on startup. Keep launching the original ChampionsReborn.exe.
 The first build with 0.1.6 creates a local cache for each ISO edition.
 Rebuild and automatic updates reuse unchanged files in .rta-build. Keep
 the ISO available. A new compiler or missing cache can require a full build.

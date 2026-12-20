@@ -188,6 +188,20 @@ inline void selectParts(unsigned model,unsigned hidden,unsigned pose,std::uint64
             auto& part=models.part[models.parts++];
             part.variant=variant;part.pose=pose-1;part.bytes=bytes;
             std::memcpy(part.prefix,g_ram+start,64);
+            // Character variants can share an identical first strip and
+            // texture but have different strip boundaries near the crown.
+            part.tailOffset=part.tailSignature=0;
+            if((variant>>32) && !unsigned(variant)){
+                for(unsigned off=(bytes-64)&~15u;off && bytes-off<=2048;off-=16){
+                    unsigned n=ld8(start+off);
+                    if(n>=3 && n<=41 && ld32(start+off)==(0x04000000u|n) &&
+                       ld32(start+off+4)==(0x69008000u|(n<<16))){
+                        part.tailOffset=off;
+                        part.tailSignature=champions::content::check(g_ram+start+off,64);
+                        break;
+                    }
+                }
+            }
         }
         if(i<n)start=ld32(row+4*(i+1));
     }
@@ -508,6 +522,11 @@ inline PropPool::Item largeProp(const ActorPool& pool,unsigned p,unsigned matrix
             return {ld32(p+144),ld32(p+200),ld8(p+156)?p+152:0,false,false};
         return {};
     }
+    // While airborne, debris occupies a large physics slot. The game
+    // transfers it to a small prop only once it settles.
+    if(table==(us?0x511ba8u:0x513de8u) && (ld16(p+320)&4) &&
+       !std::memcmp(g_ram+p+100,"barrel_explode.vif",19) && residentPair(ld32(p+76),ld32(p+80)))
+        return {ld32(p+76),ld32(p+232),0,true,true};
     if(Pickup::type(p,table,us?0x3f7650:0x3f8f50)==champions::none)return {};
     return {ld32(p+76),ld32(p+232),0,true,bool(ld16(p+320)&1),true};
 }
@@ -1069,13 +1088,14 @@ inline void residentProps(unsigned desc,unsigned width,unsigned height,champions
         };
         if(stride==1280 && type==0x50e5a0 && residentPair(item.mesh,ld32(p+452)))
             entity.kind=champions::EntityKind::projectile;
-        if(stride==384 && ((type==0x5119f8 && named(ld32(p+80),"barrel.vif") &&
+        if((stride==384 && ((type==0x5119f8 && named(ld32(p+80),"barrel.vif") &&
             residentPair(item.mesh,ld32(p+100))) || (type==0x511d58 && item.physics &&
-            named(p+100,"barrel_explode.vif") && residentPair(item.mesh,ld32(p+80)))))
+            named(p+100,"barrel_explode.vif") && residentPair(item.mesh,ld32(p+80))))) ||
+           (stride==1280 && type==0x511ba8 && item.physics && !item.pickup))
             entity.kind=champions::EntityKind::destructible;
         if(lifecycleTrace && entity.transient() && frame_count()%5==0)
             std::fprintf(stderr,"[transient-life] frame=%llu role=%s slot=%u id=%llu\n",
-                (unsigned long long)frame_count(),stride==1280?"shot":item.physics?"fragment":"barrel",
+                (unsigned long long)frame_count(),entity.kind==champions::EntityKind::projectile?"shot":item.physics?"fragment":"barrel",
                 (p-(stride==1280?actors.start:pool.start))/stride,(unsigned long long)objectId);
         if(entity.rigidScenery || entity.transient()){
             entity.placed=true;
@@ -1277,6 +1297,7 @@ inline void modelPacket(unsigned packet){
                     if(!currentPose || models.parts>=256){++models.rejected;return;}
                     auto& part=models.part[models.parts++];
                     part.variant=0;part.pose=(attachment?attachment:currentPose)-1;part.bytes=size;
+                    part.tailOffset=part.tailSignature=0;
                     std::memcpy(part.prefix,g_ram+src,64);
                 }
             }
@@ -1300,7 +1321,9 @@ struct ParticleInput {
             auto head=rings+r*16;
             auto first=ld32(head),last=ld32(head+4);
             unsigned begin=ld32(head+8),end=ld32(head+12);
-            if(!first || begin>=256 || end>256)continue;
+            // Both cursors include the block header. A full final page
+            // can report 257 until the next append links a new page.
+            if(!first || begin>=256 || end>257)continue;
             for(unsigned p=first;count<64;){
                 unsigned offset=p-links;
                 if(offset>=256 || offset%4)break;

@@ -184,12 +184,18 @@ class Desktop:
         self.full_content.set(flag.is_file() and flag.read_text().strip()=="1")
         flags=self.app.visual_settings(self.data)
         self.render_mode.current(int(bool(flags&self.app.NATIVE_MODE)))
+        self.visual_flags=flags
+        self.quality.current(int(bool(flags&32768)))
+        self.lighting.current(2 if flags&2048 else (flags>>1)&1)
+        self.shadows.current(int(bool(flags&(4096|262144))))
+        for flag,var in self.visual.items():
+            var.set(bool(flags&flag))
         self.refresh_mode()
-        for i,var in enumerate(self.visual):
-            var.set(bool(flags&(1<<(i if i<16 else i+1))))
 
     def refresh_mode(self):
-        self.hybrid_geometry.configure(state="disabled" if self.render_mode.current()==1 else "normal")
+        native=self.render_mode.current()==1
+        for flag in (1,512,4,131072):
+            self.visual_boxes[flag].configure(state="normal" if native==(flag==131072) else "disabled")
 
     def visual_page(self):
         p=self.page("Visual","Visual settings")
@@ -199,23 +205,39 @@ class Desktop:
         self.render_mode.pack(side="left",padx=12)
         self.render_mode.bind("<<ComboboxSelected>>",lambda _:self.refresh_mode())
         ttk.Label(row,text="Applies on next game launch").pack(side="left")
-        names=["Native character meshes","World lighting","Contact shadows",
-               "Colour boost","Edge smoothing","HD texture packs","Ambient occlusion","Bloom","Distance haze","Hybrid geometry","Native animation","Dynamic lighting","Cast shadows","Reflections","Ground mist","Low-cost scene effects","Anisotropic filtering (Native)","GPU shadows (Native)"]
-        self.visual=[tk.BooleanVar() for _ in names]
-        for i,label in enumerate(names):
+        row=self.row(p)
+        def choice(label,values):
+            ttk.Label(row,text=label).pack(side="left")
+            box=ttk.Combobox(row,width=10,state="readonly",values=values)
+            box.pack(side="left",padx=6)
+            return box
+        self.quality=choice("Effects quality",("High","Low"))
+        self.lighting=choice("Lighting",("Original","Enhanced","Dynamic"))
+        self.shadows=choice("Shadows",("Original","Enhanced"))
+        options=[(16,"Anti-aliasing"),(131072,"Anisotropic filtering (Native)"),
+                 (8,"Colour boost"),(32,"HD texture packs (restart)"),
+                 (64,"Ambient occlusion"),(128,"Bloom"),(8192,"Reflections"),(256,"Distance haze"),
+                 (16384,"Ground mist"),(1024,"Native animation"),
+                 (1,"Native character meshes (Hybrid)"),(512,"Hybrid geometry"),(4,"Contact shadows (Hybrid)")]
+        self.visual={}
+        self.visual_boxes={}
+        for i,(flag,label) in enumerate(options):
             if i%2==0:
                 row=self.row(p)
-            box=ttk.Checkbutton(row,text=label,variable=self.visual[i],width=30)
+            self.visual[flag]=tk.BooleanVar()
+            box=ttk.Checkbutton(row,text=label,variable=self.visual[flag],width=34)
             box.pack(side="left")
-            if i==9:
-                self.hybrid_geometry=box
+            self.visual_boxes[flag]=box
         self.full_content=tk.BooleanVar()
         ttk.Checkbutton(p,text="Cache large textures on rebuild (requires 10 GiB free)",
                         variable=self.full_content).pack(anchor="w")
         self.load_visual()
         ttk.Label(p,text=str(self.data/"Textures"),wraplength=680).pack(anchor="w")
         def apply():
-            bits=sum(1<<(i if i<16 else i+1) for i,v in enumerate(self.visual) if v.get())
+            bits=sum(flag for flag,v in self.visual.items() if v.get())
+            bits|=self.quality.current()*32768 | self.shadows.current()*4096
+            bits|=(0,2,2048|(self.visual_flags&2))[self.lighting.current()]
+            self.visual_flags=bits
             if self.render_mode.current()==1:
                 bits|=self.app.NATIVE_MODE
             (self.data/"visual.txt").write_text(str(bits))
@@ -227,8 +249,10 @@ class Desktop:
             self.full_content.set(False)
             self.render_mode.current(0)
             self.refresh_mode()
-            for i,var in enumerate(self.visual):
-                var.set(i==4)
+            for box in (self.quality,self.lighting,self.shadows):
+                box.current(0)
+            for flag,var in self.visual.items():
+                var.set(flag==16)
             apply()
         row=self.row(p)
         self.button(row,"Apply visual",apply,True)

@@ -99,7 +99,7 @@ struct ModelAssets {
         return !e.pieces.empty();
     }
     static Key partKey(const bridge::Models::Part& part){
-        Key hash=part.bytes^part.variant;
+        Key hash=part.bytes^part.variant^(Key(part.tailOffset)<<32)^part.tailSignature;
         for(auto byte:part.prefix)hash=(hash^byte)*1099511628211ull;
         return hash;
     }
@@ -108,6 +108,7 @@ struct ModelAssets {
         if(it==entries.end())return nullptr;
         auto& key=it->second.key;
         return key.variant==part.variant && key.bytes==part.bytes &&
+               key.tailOffset==part.tailOffset && key.tailSignature==part.tailSignature &&
                !std::memcmp(key.prefix,part.prefix,64)?&it->second:nullptr;
     }
     const Entry* resolve(Bank& bank,const bridge::Models::Part& part){
@@ -124,7 +125,11 @@ struct ModelAssets {
         // First try the instance-specific disc pair. Unindexed NPC variants
         // can still use the model's own archive texture.
         auto begin=it;
-        for(unsigned pass=part.variant?0:1;pass<2;pass++){
+        // Prefer a complete match in the prepared strip index. Preserve
+        // the prior texture and prefix fallbacks for older content caches.
+        const bool anchored=part.tailOffset && !bank.segments.empty();
+        unsigned skin=champions::none;
+        for(unsigned pass=part.variant?0:1;pass<(anchored?3u:2u);pass++){
             it=begin;
             // Repeated first edges are common. Search the bounded bucket
             // once per distinct extent instead of stopping at the 32nd probe.
@@ -148,6 +153,22 @@ struct ModelAssets {
                 if(kind==1 && (part.variant>>32)){
                     material=archiveMaterial(bank,unsigned(end-bank.gear.begin()-1),unsigned(part.variant>>32));
                     if(!pass && material==champions::none)continue;
+                }
+                if(anchored && pass<2){
+                    // A different body archive can own the equipped skin.
+                    // Keep the verified material independently of geometry.
+                    if(!pass && material!=champions::none && skin==champions::none){
+                        auto first=std::lower_bound(bank.segments.begin(),bank.segments.end(),at+8,
+                            [](const auto& s,Key addr){return s.location<addr;});
+                        if(first!=bank.segments.end() && first->location==at+8 &&
+                           first->signature==champions::content::check(p,64))skin=material;
+                    }
+                    if(pass && material==champions::none && kind==1)material=skin;
+                    const auto tail=at+part.tailOffset+8;
+                    auto last=std::lower_bound(bank.segments.begin(),bank.segments.end(),tail,
+                        [](const auto& s,Key addr){return s.location<addr;});
+                    if(last==bank.segments.end() || last->location!=tail ||
+                       last->signature!=part.tailSignature)continue;
                 }
                 Entry e{part,{}};
                 e.material=material;

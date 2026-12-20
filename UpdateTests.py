@@ -35,10 +35,10 @@ class Updates(unittest.TestCase):
             prefix = "Champions-Reborn/"
             endings = (".exe", ".cmd", ".bat", ".sh")
             self.assertEqual([n for n in win.namelist() if "/" not in n and n.lower().endswith(endings)],
-                             ["Champions.exe"])
+                             ["ChampionsReborn.exe"])
             self.assertEqual([n for n in linux.getnames() if n.startswith(prefix) and
                               n.count("/") == 1 and n.lower().endswith(endings)], [prefix+"Champions.sh"])
-            self.assertEqual(win.read("Champions.exe")[:2], b"MZ")
+            self.assertEqual(win.read("ChampionsReborn.exe")[:2], b"MZ")
             self.assertTrue(linux.getmember(prefix+"Champions.sh").mode & 0o100)
             for name in ("Linux/launcher.py", "Linux/desktop.py", "Linux/tools.sh"):
                 self.assertGreater(linux.getmember(prefix+name).size, 0)
@@ -76,7 +76,7 @@ class Updates(unittest.TestCase):
 
     def test_windows(self):
         with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as z:
-            for path in ["VERSION","Launcher/Updates.cs","Champions.exe","Build-RTA.ps1"]:
+            for path in ["VERSION","Launcher/Updates.cs","ChampionsReborn.exe","Build-RTA.ps1"]:
                 self.assertEqual(z.read(path),(ROOT/path).read_bytes())
 
     def test_linux_rebuild_commands(self):

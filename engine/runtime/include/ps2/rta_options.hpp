@@ -148,7 +148,7 @@ struct RtaOptions {
                 if(modes[i].w==960 && modes[i].h==720)mode=int(i);
             scale=1;aspect=full=0;applied=false;
         }
-        if(page==8 || page==9)visual::set(visual::defaults);
+        if(page==7)visual::set(visual::defaults);
         if(page==5){
             confirmCampaign=false;room::chatButton=4;room::resetChat=true;room::profileName="Player";saveOnline();
         }
@@ -851,27 +851,41 @@ struct RtaOptions {
             row(-7,room::captureChat?"Press key or Esc":"Chat key: "+room::chatLabel.substr(0,16));
             break;
         }
-        case 10:{
-            auto bits=visual::requested();
-            row(-1,std::string("Anisotropic filtering: ")+(bits&visual::anisotropic?"On":"Off"));
-            row(-1,std::string("GPU shadows: ")+(bits&visual::gpuShadows?"On":"Off"));
-            break;
-        }
-        case 7: case 8: case 9:{
-            const char* names[]={"Native meshes","World lighting","Contact shadows","Colour boost",
-                                 "Edge smoothing","HD packs (restart)","Ambient occlusion","Bloom","Distance haze",
-                                 "Hybrid geometry","Native animation","Dynamic lighting","Cast shadows","Reflections","Ground mist","Low-cost scene effects"};
-            unsigned bits=visual::requested();
+        case 7: case 8: case 9: case 10:{
+            const unsigned bits=visual::requested();
+            const bool native=bits&visual::nativeMode;
+            auto toggle=[&](unsigned bit,const char* label){
+                row(-1,std::string(label)+(bits&bit?": On":": Off"));
+            };
             if(page==7){
-                bool native=(bits&visual::nativeMode)!=0;
                 row(-1,std::string("Rendering Mode: ")+(native?"Native (Experimental)":"Hybrid")+
                        (native!=visual::nativeStartup?" - Restart":""));
+                row(-1,bits&visual::economy?"Effects quality: Low":"Effects quality: High");
+                row(-1,"Image quality");
+                row(-1,"Lighting and effects");
+                row(-1,"Advanced");
+                row(resetRow,resetDone?"Defaults Restored":"Reset all Visual settings");
+            }else if(page==8){
+                toggle(visual::smooth,"Anti-aliasing");
+                toggle(visual::grade,"Colour boost");
+                toggle(visual::textures,"HD packs (restart)");
+                if(native)toggle(visual::anisotropic,"Anisotropic filtering");
+            }else if(page==9){
+                row(-1,bits&visual::dynamic?"Lighting: Dynamic":bits&visual::lighting?"Lighting: Enhanced":"Lighting: Original");
+                row(-1,bits&(visual::castShadows|visual::gpuShadows)?"Shadows: Enhanced":"Shadows: Original");
+                toggle(visual::occlusion,"Ambient occlusion");
+                toggle(visual::bloom,"Bloom");
+                toggle(visual::reflections,"Reflections");
+                toggle(visual::haze,"Distance haze");
+                toggle(visual::mist,"Ground mist");
+            }else{
+                toggle(visual::animation,"Native animation");
+                if(!native){
+                    toggle(visual::meshes,"Native character meshes");
+                    toggle(visual::renderer,"Hybrid geometry");
+                    toggle(visual::shadows,"Contact shadows");
+                }
             }
-            for(unsigned i=page==7?0:page==8?5:11;i<(page==7?5:page==8?11:16);++i)
-                row(-1,std::string(names[i])+((bits&(1u<<i))?": On":": Off"));
-            if(page==7)row(-1,"More visual settings");
-            else if(page==8)row(-1,"Scene effects");
-            else {row(-1,"Native rendering");row(resetRow,resetDone?"Defaults Restored":"Reset all Visual settings");}
             break;
         }
         case 6:{
@@ -1000,9 +1014,7 @@ struct RtaOptions {
             consume=yes;
         } else if(page && (press&back)){
             rtaAssignment=0;
-            if(page==10){page=9;cursor=5;}
-            else if(page==9){page=8;cursor=6;}
-            else if(page==8){page=7;cursor=6;}
+            if(page>=8 && page<=10){cursor=page-6;page=7;}
             else {cursor=page==7?5:page-1;page=0;}
             consume=back;
         } else if(!page && (press&yes)){
@@ -1026,15 +1038,27 @@ struct RtaOptions {
             }
         } else if(id==resetRow){
             if(press&yes){resetCategory();consume=yes;}
-        } else if(page==7 && index==6 && (press&yes)){
-            page=8;cursor=0;consume=yes;
-        } else if(page==8 && index==6 && (press&yes)){
-            page=9;cursor=0;consume=yes;
-        } else if(page==9 && index==5 && (press&yes)){
-            page=10;cursor=0;consume=yes;
-        } else if(((page==10 && index<2) || (page==7 && index<6) || (page==8 && index<6) || (page==9 && index<5)) && ((press&yes) || (repeat&0xc0a000))){
-            unsigned bit=page==10 ? 17+index : page==7 ? (index==0?16:index-1) : index+(page==8?5:11);
-            visual::set(visual::requested()^(1u<<bit));
+        } else if(page==7 && index>=2 && index<=4){
+            if(press&yes){page=index+6;cursor=0;consume=yes;}
+        } else if(page>=7 && page<=10 && ((press&yes) || (repeat&0xc0a000))){
+            auto bits=visual::requested();
+            if(page==9 && index==0){
+                const unsigned level=bits&visual::dynamic?2:bits&visual::lighting?1:0;
+                const unsigned next=(level+((repeat&0x408000)?2:1))%3;
+                bits&=~(visual::dynamic|visual::lighting);
+                if(next)bits|=next==2?visual::dynamic:visual::lighting;
+            }else if(page==9 && index==1){
+                const auto mask=visual::castShadows|visual::gpuShadows;
+                bits=bits&mask?bits&~mask:bits|visual::castShadows;
+            }else{
+                constexpr unsigned switches[][7]={
+                    {visual::nativeMode,visual::economy},
+                    {visual::smooth,visual::grade,visual::textures,visual::anisotropic},
+                    {0,0,visual::occlusion,visual::bloom,visual::reflections,visual::haze,visual::mist},
+                    {visual::animation,visual::meshes,visual::renderer,visual::shadows}};
+                bits^=switches[page-7][index];
+            }
+            visual::set(bits);
             consume=yes|0xc0a000;
         } else if(page==2 && id<0){
             int delta=(repeat&0x802000)?1:(repeat&0x408000)?-1:0;

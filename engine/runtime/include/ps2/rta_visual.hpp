@@ -31,8 +31,12 @@ inline std::atomic<unsigned> settings{startup};
 inline unsigned requested(){return settings.load(std::memory_order_relaxed);}
 inline unsigned flags(){
     auto bits=requested()&~nativeMode;
+    // Both legacy shadow flags represent the enhanced preset. Use the
+    // active backend until a requested renderer change takes effect.
+    if(bits&gpuShadows)bits|=castShadows;
     if(!nativeStartup)return bits&~(anisotropic|gpuShadows);
-    return bits|renderer|((bits&gpuShadows)?unsigned(castShadows):0u);
+    if(bits&castShadows)bits|=gpuShadows;
+    return bits|renderer;
 }
 inline unsigned look(unsigned value){
     return (value&~1u)|unsigned((flags()&smooth)!=0);

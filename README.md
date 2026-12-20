@@ -10,7 +10,7 @@ Download the [setup package](https://github.com/RecompStation/ChampionsReborn/re
 
 | Platform | Package | Start here |
 | --- | --- | --- |
-| Windows x64 | Champions-Setup.zip | Run `Champions.exe` with the .NET 10 Desktop Runtime installed. |
+| Windows x64 | Champions-Setup.zip | Run `ChampionsReborn.exe` with the .NET 10 Desktop Runtime installed. |
 | Linux x86-64 | Champions-Setup-Linux.tar.gz | Run `./Champions.sh` in the extracted Champions-Reborn folder. |
 
 Choose your own unmodified ISO, build the game and select Play. Keep the ISO available. The first build downloads tools and libraries. See the [Windows player guide](README.txt) and [Linux instructions](Linux/README.md) for controls, saves and prerequisites.
@@ -136,42 +136,27 @@ storage, clear that option, apply and rebuild.
 
 See the [native engine roadmap](NATIVE-ENGINE.md#roadmap) for completed phases, remaining work and verification criteria. Phase 8 provides independent asset previews. Phase 9 adds an opt-in [native gameplay renderer](NATIVE-ENGINE.md#independent-gameplay-frames) for the supported disc profiles. The launcher still defaults to hybrid rendering.
 
-Use **Visual** in the launcher or **Options > Visual** in the title and pause menus. Select **Apply visual** in the launcher. In-game changes apply immediately and are saved to the launcher, except that Rendering Mode and HD texture packs take effect on the next start. Edge smoothing defaults to on. Other effects are opt-in. Existing users keep their previous mesh setting.
+Use **Visual** in the launcher or **Options > Visual** in the title and pause menus. Select **Apply visual** in the launcher. In-game changes apply immediately and are saved to the launcher, except that Rendering Mode and HD texture packs take effect on the next start. Anti-aliasing defaults to on. Other effects are opt-in.
 
-In Native gameplay, **World lighting** adds mild directional shading based on surface
-slope. **Colour boost** slightly increases brightness and saturation. Both act on
-the world before the foreground HUD. **Edge smoothing** runs when the game
-draws the window, so raw game frame dumps omit it. At high internal resolutions,
-Native samples more of each output pixel when reducing the picture. The difference
-can be subtle because downscaling already smooths edges. Hybrid keeps its original
-downscaling filter. All three settings can be changed during play.
+- **Effects quality** changes the cost of enabled effects. Low reduces shadow
+  resolution, reflection steps and fullscreen filter work.
+- **Image quality** includes Anti-aliasing (formerly Edge smoothing), Colour
+  boost, HD texture packs and, in Native mode, Anisotropic filtering. The
+  latter builds mipmaps for opaque terrain and takes up to four samples.
+  Anti-aliasing runs during window presentation, after raw frame captures.
+- **Lighting and effects** groups Lighting, Shadows, Ambient occlusion, Bloom,
+  Reflections, Distance haze and Ground mist. Enhanced lighting selects the
+  previous World lighting effect. Dynamic selects the local light option.
+  Existing combined lighting settings persist until you change Lighting.
+- **Shadows** accepts either legacy Cast shadows or GPU shadows as Enhanced.
+  Native uses a directional GPU shadow map (1024 x 1024 on High or 512 x 512
+  on Low). Hybrid uses the CPU scene map. Both work independently of Lighting.
+  Casters outside the submitted scene can be missing.
+- **Advanced** keeps Native animation available. Hybrid also offers Native
+  character meshes, Hybrid geometry and Contact shadows. In the launchers,
+  unavailable settings are disabled and retain their values when switching modes.
 
-Open Options > Visual > More visual settings in game or Visual in the launcher.
-Ambient occlusion darkens creases, Bloom adds glow around bright surfaces
-and Distance haze softens distant scenery. All three are off by default.
-Select **Scene effects** on that page for **Dynamic lighting**, **Cast shadows**,
-**Reflections** and **Ground mist**. In the launcher these are on the Visual
-tab. All four are experimental and off by default. Each uses the native
-triangle renderer when needed and can increase CPU and memory use.
-**Low-cost scene effects** reduces shadow resolution, reflection steps and
-the number of lights when those effects are enabled. It is off by default.
-Reflections are approximate. Native mode also applies them to supported
-water surfaces. Low-cost mode reduces the work of the native fullscreen filters.
-In **Native** mode, open **Scene effects > Native rendering** or use the
-two Native checkboxes on the launcher's Visual tab. Both default to off.
-
-- **Anisotropic filtering** builds mipmaps for opaque terrain and takes up to
-  four samples along the longer texture footprint. Look for less shimmer on
-  distant ground as you move. The difference shrinks at higher internal
-  resolutions. Cutouts, characters, UI, oversized textures and textures over
-  the atlas budget retain the existing filtering.
-- **GPU shadows** generates a directional shadow map from the submitted world
-  geometry, including posed actors, with filtered edges. It takes precedence
-  over Cast shadows and works independently of Dynamic lighting. The map is
-  1024 × 1024 or 512 × 512 with Low-cost scene effects. Casters outside the
-  submitted scene can be missing. Reflections still use the CPU scene map.
-
-**Reset all Visual settings** on the Scene effects page resets every Visual option.
+**Reset all Visual settings** on the main Visual page restores Hybrid and the defaults.
 
 **Rendering Mode** defaults to **Hybrid**. Choose **Native (Experimental)**
 in Visual and select **Apply visual** to use the independent renderer on the next

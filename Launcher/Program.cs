@@ -415,17 +415,33 @@ partial class Champions : Form, IMessageFilter {
         mode.Items.AddRange(["Hybrid","Native (Experimental)"]);
         mode.SelectedIndex=(VisualFlags(settings)&NativeMode)!=0?1:0;
         TextAt(page,450,5,260,"Applies on next game launch.");
-        string[] names=["Native character meshes","World lighting","Contact shadows",
-                        "Colour boost","Edge smoothing","HD texture packs","Ambient occlusion","Bloom","Distance haze","Hybrid geometry","Native animation","Dynamic lighting","Cast shadows","Reflections","Ground mist","Low-cost scene effects","Anisotropic filtering (Native)","GPU shadows (Native)"];
-        var checks=new CheckBox[names.Length];
-        for(int i=0;i<names.Length;i++){
-            var box=Add(page,new CheckBox(),(i%2)*367,34+(i/2)*26,360,26,names[i]);
-            box.Checked=(VisualFlags(settings)&(1<<(i<16?i:i+1)))!=0;
-            checks[i]=box;
+        int flags=VisualFlags(settings);
+        ComboBox Choice(string label,int x,int width,string[] choices,int value){
+            TextAt(page,x,37,width,label);
+            var box=Add(page,new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},x,60,width,30);
+            box.Items.AddRange(choices);
+            box.SelectedIndex=value;
+            return box;
+        }
+        var quality=Choice("Effects quality",0,220,["High","Low"],(flags&32768)!=0?1:0);
+        var lighting=Choice("Lighting",245,220,["Original","Enhanced","Dynamic"],(flags&2048)!=0?2:flags>>1&1);
+        var shadows=Choice("Shadows",490,220,["Original","Enhanced"],(flags&(4096|262144))!=0?1:0);
+        (int flag,string label)[] options=[
+            (16,"Anti-aliasing"),(131072,"Anisotropic filtering (Native)"),
+            (8,"Colour boost"),(32,"HD texture packs (restart)"),
+            (64,"Ambient occlusion"),(128,"Bloom"),(8192,"Reflections"),(256,"Distance haze"),
+            (16384,"Ground mist"),(1024,"Native animation"),
+            (1,"Native character meshes (Hybrid)"),(512,"Hybrid geometry"),(4,"Contact shadows (Hybrid)")];
+        var checks=new Dictionary<int,CheckBox>();
+        for(int i=0;i<options.Length;i++){
+            var (flag,label)=options[i];
+            var box=Add(page,new CheckBox(),(i%2)*367,96+(i/2)*25,360,25,label);
+            box.Checked=(flags&flag)!=0;
+            checks[flag]=box;
         }
         void RefreshMode(){
-            checks[9].Enabled=mode.SelectedIndex==0;
-            checks[16].Enabled=checks[17].Enabled=mode.SelectedIndex==1;
+            checks[1].Enabled=checks[512].Enabled=checks[4].Enabled=mode.SelectedIndex==0;
+            checks[131072].Enabled=mode.SelectedIndex==1;
         }
         mode.SelectedIndexChanged+=(_,_)=>RefreshMode();
         RefreshMode();
@@ -439,12 +455,18 @@ partial class Champions : Form, IMessageFilter {
         full.Checked=settings.FullContent;
         Btn(page,0,300,186,"Apply visual",()=>{
             int bits=mode.SelectedIndex==1?NativeMode:0;
-            for(int i=0;i<checks.Length;i++)if(checks[i].Checked)bits|=1<<(i<16?i:i+1);
+            foreach(var (flag,box) in checks)if(box.Checked)bits|=flag;
+            if(quality.SelectedIndex==1)bits|=32768;
+            if(shadows.SelectedIndex==1)bits|=4096;
+            bits|=lighting.SelectedIndex switch{1=>2,2=>2048|(flags&2),_=>0};
+            flags=bits;
             Save(settings with{Visual=bits,NativeMesh=false,FullContent=full.Checked});
         },true);
         Btn(page,195,300,200,"Reset defaults",()=>{
             mode.SelectedIndex=0;
-            foreach(var box in checks)box.Checked=box==checks[4];
+            flags=16;
+            quality.SelectedIndex=lighting.SelectedIndex=shadows.SelectedIndex=0;
+            foreach(var (flag,box) in checks)box.Checked=flag==16;
             full.Checked=false;
             Save(settings with{Visual=16,NativeMesh=false,FullContent=false});
         });

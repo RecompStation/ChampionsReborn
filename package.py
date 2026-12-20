@@ -6,7 +6,7 @@ root = Path(__file__).resolve().parent
 files = (root / 'release-files.txt').read_text(encoding='utf-8').splitlines()
 if len(files) != len(set(files)):
     raise ValueError('Duplicate release entry')
-files.append('Champions.exe')
+files.append('ChampionsReborn.exe')
 # Match the Linux package. Never bundle credentials or query tokens.
 config = root / 'rooms.url.txt'
 if config.exists():
@@ -17,7 +17,7 @@ for name in files:
     path = (root / name).resolve()
     if not path.is_file() or path.relative_to(root).as_posix() != name:
         raise ValueError(name)
-    if name != 'Champions.exe' and (path.suffix.lower() in {
+    if name != 'ChampionsReborn.exe' and (path.suffix.lower() in {
         '.iso', '.ps2', '.elf', '.state', '.sav', '.inputs', '.log', '.path', '.exe', '.dll'
     } or name.startswith(('engine/games/', 'engine/generated/', 'engine/build/', 'engine/tools/portable/'))):
         raise ValueError(name)

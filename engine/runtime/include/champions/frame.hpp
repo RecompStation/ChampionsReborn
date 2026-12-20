@@ -44,8 +44,10 @@ struct MaterialLibrary : Resources<Id,Texture> {
         if(inserted)it->second=engine::render::ContentKey::texture(image);
         return it->second;
     }
+    // Shares the four-megapixel source cache lifetime (two bytes per texel).
+    std::unordered_map<Id,std::vector<unsigned>> actorSlopes;
     void reserveActor(unsigned area){
-        reserve(area,[&](Id id,const Texture& tex){cutouts.erase(id);textureKeys.erase(id);return tex.rgba.size();});
+        reserve(area,[&](Id id,const Texture& tex){cutouts.erase(id);textureKeys.erase(id);actorSlopes.erase(id);return tex.rgba.size();});
     }
     std::unordered_set<Id> cutouts;
     // Uniform zero alpha is common on opaque assets. Only classify
@@ -61,7 +63,7 @@ struct MaterialLibrary : Resources<Id,Texture> {
         }
         return clear && solid && solid*8ull>=intermediate;
     }
-    void clearMaterials(){clear();cutouts.clear();textureKeys.clear();}
+    void clearMaterials(){clear();cutouts.clear();textureKeys.clear();actorSlopes.clear();}
 };
 struct Widget {
     std::shared_ptr<const Texture> image;
@@ -385,7 +387,7 @@ struct PresentationClock {
 struct Frame {
     unsigned w{},h{},outputHeight{},sky{},world{},actors{};
     PlayerStatus status[4]{};
-    unsigned sprites{},interfaceStart{},glowStart{},panelStart{},foreground{};
+    unsigned sprites{},interfaceStart{},glowStart{},panelStart{},foreground{},mapEnd{};
     float scale{},bias{};
     unsigned hazeTint{};
     bool gpuLight{};
@@ -445,7 +447,7 @@ struct Frame {
     std::unordered_map<std::uint64_t,unsigned> offsets;
     void clear(){
         hazeTint=sprites=interfaceStart=0;w=h=outputHeight=sky=world=actors=0;failed=direct=gpuLight=false;detached=dropped=0;
-        motion.clear();coverage=0;gameplay=false;zone=tick=epoch=0;
+        motion.clear();mapEnd=0;coverage=0;gameplay=false;zone=tick=epoch=0;
         queue.elements.clear();vertices.clear();texels.clear();offsets.clear();edges.clear();
     }
     unsigned bind(std::uint64_t key,render::Image image){
@@ -460,19 +462,113 @@ struct Frame {
         std::memcpy(texels.data()+at+1,image.rgba.data(),4*n);
         return at;
     }
-    // Scale the completed HUD as a group so its map, cursor, tooltip and
-    // hit coordinates stay aligned. Preview models have their own camera.
-    void layoutInterface(int percent,bool contrast){
+    // HUD anchors use normalized coordinates inside the active viewport.
+    // Split only in empty gutters so adjacent tiles and glyphs stay together.
+    void layoutInterface(int percent,bool contrast,unsigned filter=0,float aspect=0,bool scalable=false){
         if(!direct || panelStart>=vertices.size())return;
-        float zoom=world?std::clamp(percent,75,100)*.01f:1.f;
-        if(zoom==1 && !contrast)return;
-        for(std::size_t i=panelStart;i<vertices.size();++i){
-            auto& v=vertices[i];
-            v.x*=zoom;v.y*=zoom;
-            if(contrast && (v.texture&0x20000000u))v.texture|=0x02000000u;
+        for(auto& v:std::span(vertices).subspan(panelStart)){
+            if(v.texture&0x10000000u)continue;
+            if(v.texture&0x20000000u){
+                if(scalable){v.texture|=0x2e000000u;continue;}
+                if(contrast)v.texture|=0x02000000u;
+            }else if(filter==3)v.texture|=0x0c000000u;
+            if(filter==1)v.texture|=0x04000000u;
+            if(filter==2)v.texture|=0x08000000u;
+        }
+        // Ultrawide gameplay expands the camera. Preserve the width of
+        // each HUD group relative to display height, anchored to its corner.
+        const float fit=aspect>16.f/9 ? (16.f/9)/aspect : 1.f;
+        if(percent==100 && fit==1)return;
+        const float zoom=std::clamp(percent,75,150)*.01f;
+        auto hud=std::span(vertices).subspan(panelStart);
+        if(hud.size()%6)return;
+        if(!gameplay){
+            // Keep the original turntable and any full-screen backdrops in
+            // place. Fit the foreground as one unit, including its cursor,
+            // highlight and tooltip. Never scale individual lines of text.
+            if(mapEnd<panelStart || mapEnd>vertices.size())return;
+            auto menu=std::span(vertices).subspan(mapEnd);
+            if(menu.empty() || menu.size()%6)return;
+            auto backdrop=[](auto q){
+                return std::abs(q[0].x-q[2].x)>1.8f && std::abs(q[0].y-q[2].y)>1.7f;
+            };
+            float l=1,r=-1,b=1,t=-1;
+            bool labels=false;
+            for(size_t i=0;i<menu.size();i+=6){
+                auto q=menu.subspan(i,6);
+                if(backdrop(q))continue;
+                labels|=bool(q[0].texture&0x20000000u);
+                for(auto& v:q){
+                    l=std::min(l,v.x);r=std::max(r,v.x);
+                    b=std::min(b,v.y);t=std::max(t,v.y);
+                }
+            }
+            if(!labels || r<=l || t<=b)return;
+            float s=std::min({zoom,2.f/(r-l),2.f/(t-b)});
+            auto offset=[](float a,float b,float factor){
+                return std::max(-1-a*factor,std::min(1-b*factor,(a+b)*.5f*(1-factor)));
+            };
+            float x=offset(l,r,s*fit),y=offset(b,t,s);
+            for(size_t i=0;i<menu.size();i+=6){
+                auto q=menu.subspan(i,6);
+                if(!backdrop(q))for(auto& v:q){v.x=v.x*s*fit+x;v.y=v.y*s+y;}
+            }
+            return;
+        }
+        auto transform=[&](std::span<Vtx> group,float x,float y){
+            for(auto& v:group){v.x=x+(v.x-x)*zoom*fit;v.y=y+(v.y-y)*zoom;}
+        };
+        // The map can contain thousands of quads and move as the world
+        // scrolls. Pin the entire layer independently of the status panels.
+        if(mapEnd>panelStart && mapEnd<=vertices.size()){
+            transform(hud.first(mapEnd-panelStart),.96f,.96f);
+            hud=hud.subspan(mapEnd-panelStart);
+        }
+        if(hud.empty() || hud.size()>6*512)return;
+        // Join adjacent tiles and labels in both axes. Never let an unrelated
+        // message across the middle of the viewport move a corner panel.
+        struct Rect {
+            float l=1,r=-1,b=1,t=-1;
+            void include(float x,float y){
+                l=std::min(l,x);r=std::max(r,x);b=std::min(b,y);t=std::max(t,y);
+            }
+            bool touches(const Rect& other)const{
+                return l<=other.r+.025f && other.l<=r+.025f &&
+                       b<=other.t+.025f && other.b<=t+.025f;
+            }
+        };
+        const unsigned count=unsigned(hud.size()/6);
+        std::vector<Rect> rects(count);
+        std::vector<unsigned> parent(count);
+        auto root=[&](unsigned i){
+            while(i!=parent[i]){parent[i]=parent[parent[i]];i=parent[i];}
+            return i;
+        };
+        for(unsigned i=0;i<count;++i){
+            parent[i]=i;
+            for(auto& v:hud.subspan(6*i,6))rects[i].include(v.x,v.y);
+            for(unsigned j=0;j<i;++j)if(rects[i].touches(rects[j])){
+                auto a=root(i),b=root(j);
+                parent[std::max(a,b)]=std::min(a,b);
+            }
+        }
+        for(unsigned i=0;i<count;++i){
+            auto& bounds=rects[root(i)];
+            bounds.include(rects[i].l,rects[i].b);bounds.include(rects[i].r,rects[i].t);
+        }
+        auto anchor=[&](float lo,float hi){
+            float edge=hi<0?lo:lo>0?hi:(lo+hi)*.5f;
+            if(zoom<=1)return edge;
+            return std::clamp(edge,(hi*zoom-1)/(zoom-1),(lo*zoom+1)/(zoom-1));
+        };
+        for(unsigned i=0;i<count;++i){
+            auto box=rects[root(i)];
+            if((box.r-box.l)*zoom>=2 || (box.t-box.b)*zoom>=2)continue;
+            transform(hud.subspan(6*i,6),anchor(box.l,box.r),anchor(box.b,box.t));
         }
     }
-    void appendInterface(const Interface& list){
+    using UiImages=std::unordered_map<const Texture*,const Texture*>;
+    void appendInterface(const Interface& list,const UiImages* replacements=nullptr){
         interfaceStart=unsigned(vertices.size());
         std::unordered_map<const Texture*,unsigned> images;
         auto layer=[&](const LayerQuad& q,bool map){
@@ -533,8 +629,10 @@ struct Frame {
             float l=std::max(float(q.left),std::min(x,X)),r=std::min(float(q.right),std::max(x,X));
             float t=std::max(float(q.top),std::min(y,Y)),b=std::min(float(q.bottom),std::max(y,Y));
             if(l>=r || t>=b)return;
-            auto [it,fresh]=images.emplace(q.image.get(),0);
-            if(fresh)it->second=bind(0xc0000000u+unsigned(images.size()),q.image->image());
+            const Texture* page=q.image.get();
+            if(replacements && replacements->contains(page))page=replacements->at(page);
+            auto [it,fresh]=images.emplace(page,0);
+            if(fresh)it->second=bind(0xc0000000u+unsigned(images.size()),page->image());
             if(failed)return;
             auto vertex=[&](float a,float d){
                 auto sample=[](float lo,float hi,float fraction,unsigned size){
@@ -548,7 +646,7 @@ struct Frame {
                 float v=sample(q.v,q.V,(d-y)/(Y-y),q.image->height);
                 // Label coverage has a dedicated sampling rule. Keep the original
                 // glyph advances, hit regions and clipping rectangle.
-                vertices.push_back({a/w-1,1-d/h,1,1,u,v,q.color,it->second|(fields?0x01000000u:0u)|(direct && q.label?0x20000000u:0u)});
+                vertices.push_back({a/w-1,1-d/h,1,1,u,v,q.color,it->second|(fields && page==q.image.get()?0x01000000u:0u)|(direct && q.label?0x20000000u:0u)});
             };
             vertex(l,t);vertex(r,t);vertex(r,b);
             vertex(l,t);vertex(r,b);vertex(l,b);
@@ -567,6 +665,7 @@ struct Frame {
         if(preview)panels(0);
         foreground=unsigned(vertices.size());
         for(auto it=list.map.rbegin();it!=list.map.rend();++it)layer(*it,true);
+        mapEnd=unsigned(vertices.size());
         for(unsigned depth=preview?1:0;depth<8;depth++)panels(depth);
     }
     template<class Actor> void actorTriangle(const render::Triangle& tri,unsigned tex,

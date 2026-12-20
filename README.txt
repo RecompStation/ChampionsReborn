@@ -69,6 +69,46 @@ highlights. Effects quality Low halves the sampling directions for both.
 These filters run before the foreground UI. Hybrid retains its original effects.
 Restart the game when changing rendering modes.
 
+Native controls are on the launcher Visuals page and in Visual > Advanced
+during play. Existing profiles start with these enhancements off.
+
+* UI quality controls Native foreground graphics. Original uses the internal
+  resolution. Enhanced draws at display resolution with sharper sampling.
+  HD also reconstructs magnified icons, panels and bars with cubic filtering.
+* Text quality is separate. Enhanced strengthens the original bitmap lettering.
+  Scalable reconstructs outlines at display size using each disc's own atlas,
+  keeping the original spacing, accents, colour and button mappings. It cannot
+  recover every detail lost in the original artwork. Try HD and Scalable first.
+* UI scale (75% to 150%) adjusts grouped HUD elements and Native menu layouts.
+  The layout limits enlargement to keep content on screen. Inventory including
+  tooltips, movies and original fallback screens retain the original pass.
+* HD UI textures enables optional replacement atlases. No pack is bundled.
+  Place ui.txt and PNG files in Textures/UI under the launcher Textures
+  folder. Restart after installing or changing files. Missing pages use
+  original art. This setting works independently of world texture packs.
+  Scalable text or HD UI textures also selects display output for foreground
+  graphics, even when UI quality is Original.
+* Normal mapping derives small surface slopes from eligible opaque textures
+  at load time, caching them in memory until eviction. Surface materials
+  adds roughness and specular response. Dynamic lighting is recommended.
+  Effects quality Low reduces normal sampling cost. Use the original switches
+  to turn either enhancement off independently.
+
+Optional material packs use the Textures folder with HD texture packs enabled.
+Run with RTA_MATERIAL_TRACE=1 and read the [material] lines for decoded texture
+keys and sizes. Create materials.tsv with one whitespace-separated row per key.
+The columns are the 16-digit hex key, roughness, specular strength, metallic
+fraction and normal strength. Each property is an integer from 0 to 255.
+Example row (replace the key with one from your log)
+
+0123456789abcdef 180 75 0 120
+
+An optional same-size 8-bit RGB or RGBA PNG named 0123456789abcdef.png
+supplies tangent X and Y in red and green, with 128 neutral. Maximum 512x512.
+Without a matching PNG the engine uses generated detail where supported.
+Set strength to 0 to disable detail on a material. Restart after editing.
+Packs are local and make no changes to the ISO or saves.
+
 The game still handles effects, menus and gameplay timing.
 
 Under Visual, select an example or type an asset key and choose Preview
@@ -103,7 +143,8 @@ Windows matching the desktop height or width use a borderless frame to fit.
 Ultrawide uses the chosen resolution's exact ratio, including 3440x1440,
 3840x1600 and 5120x2160. For a 2160-pixel-high desktop, select 3840x2160
 for 16:9 or 5120x2160 for ultrawide. F11 toggles desktop fullscreen.
-Wider views expand the gameplay camera. HUD, movies and menus may stretch.
+Wider views expand the gameplay camera. Enhanced and HD UI quality keep Native HUD
+groups in proportion beyond 16:9. Movies and original menus may stretch.
 Use Play rather than an old snapshot if the camera retains its previous size.
 Projection and inventory adjustments are based on No.47 and Switz0018's
 work at https://github.com/PCSX2/pcsx2_patches/blob/main/patches/SLUS-20973_4028A55F.pnach
@@ -112,9 +153,9 @@ The launcher sets this scale at startup. F11 toggles fullscreen.
 On Windows, RX 7900 cards prefer Vulkan at 3x and 4x with Direct3D 12
 as a fallback. Try 3x for smoother gameplay. To force Direct3D 12,
 set PS2_GPU_BACKEND=dx12 before starting ChampionsReborn.exe.
-Text and supported HUD and menu graphics scale automatically with the
-internal resolution. Try 2x or higher for sharper edges. The layout
-stays the same. Detail is limited by the original artwork.
+With both quality controls at Original and no UI pack enabled, the Native
+foreground follows internal resolution.
+Try 2x or higher for sharper edges. Detail is limited by the original artwork.
 Apply changes on each tab before switching tabs. Controls maps keyboard
 and mouse actions and eight physical controller buttons. Swap two entries
 to keep each action assigned once. All controllers use the same layout.

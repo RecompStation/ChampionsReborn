@@ -58,18 +58,26 @@ public:
         auto& v=out->vertices;
         auto& atlas=out->words;
         if(!light.pack(atlas,flags))return {};
-        std::unordered_map<unsigned,unsigned> textures;
+        std::unordered_map<std::uint64_t,unsigned> textures;
         for(auto layer:{Layer::surface,Layer::translucent,Layer::glow,Layer::backdrop,Layer::foreground}){
             for(auto& d:snapshot.draws){
                 if(d.material>=surfaces.size() || !assets.resident(d.material))return {};
                 auto s=surfaces[d.material];
                 if(s.layer!=layer)continue;
                 auto image=assets.image(d.material);
-                auto [addr,fresh]=textures.try_emplace(assets.materials[d.material].texture,unsigned(atlas.size()));
+                // A shared albedo may have different finishes on two surfaces.
+                std::uint64_t key=assets.materials[d.material].texture;
+                if(flags&(detail|Effect::surfaces))key|=std::uint64_t(d.material)<<32;
+                auto [addr,fresh]=textures.try_emplace(key,unsigned(atlas.size()));
                 if(fresh){
                     if(image.w>65535 || image.h>16383 || atlas.size()+1+image.rgba.size()>wordLimit)return {};
                     atlas.push_back(image.w|(image.h<<16));
                     for(auto pixel:image.rgba)atlas.push_back(std::bit_cast<unsigned>(pixel));
+                    if(s.lit && s.layer==Layer::surface && !s.mask && !assets.materials[d.material].cutout &&
+                       (flags&(detail|Effect::surfaces))){
+                        auto normals=(flags&detail)?slopes(image):std::vector<unsigned>{};
+                        attachDetail(atlas,addr->second,s.finish,normals);
+                    }
                 }
                 if(!d.mesh || d.mesh->points.size()!=d.mesh->texels.size())return {};
                 auto& mesh=*d.mesh;

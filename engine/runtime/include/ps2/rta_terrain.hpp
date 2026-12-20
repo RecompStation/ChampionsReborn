@@ -138,7 +138,8 @@ struct Terrain : champions::display::MaterialLibrary {
     Bank files;
     champions::Scene world;
     std::vector<champions::assets::Texture> maps;
-    std::unordered_map<Id,std::vector<unsigned>> mipLevels;
+    std::unordered_map<Id,std::vector<unsigned>> mipLevels,normalMaps;
+    size_t normalWords{};
     // WORLD cutout draws use LESS 0x2f. Ignore uniform and low-only alpha
     // on ordinary terrain, where the original pass disables alpha testing.
     static constexpr unsigned coverageRef=0x2f;
@@ -201,7 +202,7 @@ struct Terrain : champions::display::MaterialLibrary {
         drawn=cleared=false;groups.clear();visible.clear();triangles.clear();words=0;
         files.library.collect();files.library.ready.clear();
         collision={};spatial={};world={};world.reset(0);
-        sources.clear();images.clear();maps.clear();mipLevels.clear();materials.clear();pixels=missing=next=end=0;
+        sources.clear();images.clear();maps.clear();mipLevels.clear();normalMaps.clear();normalWords=0;materials.clear();pixels=missing=next=end=0;
     }
     Id material(const Byte* p,Id instance){
         auto at=load<Key>(p+16);
@@ -467,12 +468,18 @@ struct Terrain : champions::display::MaterialLibrary {
         for(Id i=0;i<maps.size();++i)if(!needed[i] && images[i].w){
             pixels-=Id(maps[i].rgba.size());
             maps[i]={};images[i]={};mipLevels.erase(i);
+            if(auto it=normalMaps.find(i);it!=normalMaps.end()){
+                normalWords-=it->second.size();normalMaps.erase(it);
+            }
         }
         unsigned decoded=0;
         for(Id i=0;i<maps.size() && pixels+required>(12u<<20);++i){
             if(needed[i]!=1 || !images[i].w)continue;
             pixels-=Id(maps[i].rgba.size());
             maps[i]={};images[i]={};mipLevels.erase(i);
+            if(auto it=normalMaps.find(i);it!=normalMaps.end()){
+                normalWords-=it->second.size();normalMaps.erase(it);
+            }
         }
         for(unsigned priority:{2u,1u})
             for(Id i=0;i<maps.size() && limit;++i)if(needed[i]==priority && !images[i].w){

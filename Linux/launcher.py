@@ -49,7 +49,7 @@ def reserve_instance():
 
 
 NATIVE_MODE=1<<16
-VISUAL_MASK=(NATIVE_MODE<<3)-1
+VISUAL_MASK=(1<<30)-1
 
 def visual_settings(data):
     try:
@@ -238,6 +238,9 @@ def run(options, number):
     if env.get("RTA_TERRAIN_PASS")=="native-only":
         del env["RTA_TERRAIN_PASS"]
     index=data/"Textures"/"textures_index.tsv"
+    env.setdefault("RTA_UI_DIR",str(index.parent/"UI"))
+    if visual&32:
+        env.setdefault("RTA_MATERIAL_DIR",str(index.parent))
     if visual&32 and index.is_file():
         env.setdefault("PS2_TEX_OVERRIDE_DIR",str(index))
     env.pop("RTA_LAUNCH_SLOT",None)
@@ -308,7 +311,7 @@ def run(options, number):
                         log.write(line)
                 except OSError:
                     pass
-            visual_line=re.fullmatch(r"\[rta-visual\] ([0-9]{1,6})",line.strip())
+            visual_line=re.fullmatch(r"\[rta-visual\] ([0-9]{1,10})",line.strip())
             if visual_line and int(visual_line[1])<=VISUAL_MASK:
                 (data/"visual.txt").write_text(visual_line[1])
             confirm=re.fullmatch(r"\[rta-confirm-campaign\] ([01])",line.strip())

@@ -25,6 +25,7 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <sstream>
 #include <chrono>
 #include <condition_variable>
 #include <cmath>
@@ -1653,7 +1654,7 @@ bool inflate_rfc1951(const std::uint8_t *src, std::size_t src_len, std::vector<s
     return true;
 }
 
-bool decode_png_rgba_ps2(const std::string &path, std::uint32_t &out_w, std::uint32_t &out_h, std::vector<std::uint32_t> &out_words) {
+bool decode_png_rgba_ps2(const std::string &path, std::uint32_t &out_w, std::uint32_t &out_h, std::vector<std::uint32_t> &out_words, bool fullAlpha=false) {
     std::ifstream f(os::path(path), std::ios::binary | std::ios::ate);
     if (!f) return false;
     const auto sz = f.tellg();
@@ -1749,7 +1750,7 @@ bool decode_png_rgba_ps2(const std::string &path, std::uint32_t &out_w, std::uin
         }
         const std::uint32_t ps2_a = (static_cast<std::uint32_t>(a) * 128u + 127u) / 255u;
         out_words[i] = static_cast<std::uint32_t>(r) | (static_cast<std::uint32_t>(g) << 8) |
-                       (static_cast<std::uint32_t>(b) << 16) | (ps2_a << 24);
+                       (static_cast<std::uint32_t>(b) << 16) | ((fullAlpha?unsigned(a):ps2_a) << 24);
     }
     return true;
 }
@@ -2074,7 +2075,103 @@ void load_tex_index_file(const std::filesystem::path &tsv_path) {
 bool rta_text = false;
 std::uint32_t rta_font_key[2] = {};
 bool rta_only = false;
+// Pack metadata is keyed by the decoded albedo, independent of disc offsets.
+// All file reads occur at initialization. Missing entries use generated slopes.
+struct FinishOverride {
+    engine::render::gpu::Finish material;
+    unsigned w{},h{};
+    std::vector<unsigned> map;
+};
+std::unordered_map<std::uint64_t,FinishOverride> finishes;
+void loadFinishes(){
+    finishes.clear();
+    auto directory=os::env("RTA_MATERIAL_DIR");
+    if(directory.empty() || !visual::nativeStartup)return;
+    auto path=os::path(directory);
+    std::ifstream input(path/"materials.tsv");
+    unsigned used=0;
+    std::string line;
+    for(unsigned row=0;row<4096 && std::getline(input,line);row++){
+        std::istringstream fields(line);
+        std::string name;
+        FinishOverride entry;
+        auto& m=entry.material;
+        if(!(fields>>name>>m.roughness>>m.specular>>m.metallic>>m.strength) ||
+           name.size()!=16 || name.find_first_not_of("0123456789abcdefABCDEF")!=std::string::npos ||
+           std::max({m.roughness,m.specular,m.metallic,m.strength})>255)continue;
+        std::uint64_t key=std::stoull(name,nullptr,16);
+        auto file=path/(name+".png");
+        std::vector<unsigned> pixels;
+        if(m.strength && used<(4u<<20) && decode_png_rgba_ps2(os::utf8(file),entry.w,entry.h,pixels) &&
+           entry.w<=512 && entry.h<=512 && used+(pixels.size()+1)/2<=(4u<<20)){
+            entry.map.resize((pixels.size()+1)/2);
+            for(size_t i=0;i<pixels.size();i++)
+                entry.map[i/2]|=((pixels[i]^0x8080u)&65535u)<<((i%2)*16);
+            used+=unsigned(entry.map.size());
+        }
+        finishes[key]=std::move(entry);
+    }
+}
+// Packs use progressive RGBA pages. Coordinates and glyph metrics always
+// come from the disc, even when a pack supplies a higher density atlas.
+struct UiPack {
+    using Texture=champions::display::Texture;
+    std::unordered_map<std::uint64_t,Texture> pages;
+    std::unordered_set<std::uint64_t> logged;
+    bool trace{};
+    void load(){
+        pages.clear(); logged.clear();
+        trace=os::env("RTA_UI_TRACE")=="1";
+        auto directory=os::env("RTA_UI_DIR");
+        if(directory.empty() || !visual::nativeStartup)return;
+        auto path=os::path(directory);
+        std::ifstream manifest(path/"ui.txt");
+        std::string key;
+        unsigned remaining=8u<<20;
+        for(unsigned i=0;i<1024 && remaining && (manifest>>key);++i){
+            if(key.size()!=16 || key.find_first_not_of("0123456789abcdefABCDEF")!=std::string::npos)continue;
+            Texture page;
+            std::vector<unsigned> words;
+            if(!decode_png_rgba_ps2(os::utf8(path/(key+".png")),page.width,page.height,words,true) ||
+               page.width>2048 || page.height>2048 || words.size()>remaining)continue;
+            page.rgba.resize(words.size());
+            std::memcpy(page.rgba.data(),words.data(),words.size()*4);
+            remaining-=unsigned(words.size());
+            pages.emplace(std::stoull(key,nullptr,16),std::move(page));
+        }
+    }
+    void submit(champions::display::Frame& f,const champions::display::Interface& list,bool enabled){
+        if(!f.direct || (!trace && (!enabled || pages.empty())))return f.appendInterface(list);
+        champions::display::Frame::UiImages selected;
+        std::unordered_set<const Texture*> seen;
+        size_t budget=f.texels.size();
+        for(auto& q:list.sprites){
+            auto src=q.image.get();
+            if(!src || !src->width || !src->height || !seen.insert(src).second)continue;
+            auto id=engine::render::ContentKey::texture(src->image());
+            auto it=pages.find(id);
+            auto page=it==pages.end()?nullptr:&it->second;
+            if(enabled && page && page->width>=src->width && page->width*src->height==page->height*src->width){
+                selected[src]=page;
+                budget+=1+page->rgba.size();
+            }else budget+=1+src->rgba.size();
+            if(trace && logged.size()<4096 && logged.insert(id).second)
+                std::fprintf(stderr,"[ui-page] %016llx %ux%u label=%u replacement=%u\n",
+                    (unsigned long long)id,src->width,src->height,unsigned(q.label),unsigned(selected.contains(src)));
+        }
+        // Reserve room for original map and effect pages too. A full atlas
+        // falls back to original sprites rather than rejecting a scene.
+        for(auto layer:{&list.map,&list.effects,&list.water})
+            for(auto& quad:*layer)if(quad.image && seen.insert(quad.image.get()).second)
+                budget+=1+quad.image->rgba.size();
+        if(budget>engine::render::gpu::wordLimit)selected.clear();
+        f.appendInterface(list,&selected);
+    }
+};
+UiPack uiPack;
 void init_tex_overrides() {
+    uiPack.load();
+    loadFinishes();
     g_tex_index.clear();
     g_ident_tex_key.clear();
     std::memset(g_tex_size_in_index, 0, sizeof g_tex_size_in_index);
@@ -3857,6 +3954,7 @@ void ensure_capacity() {
 
 // The picture onto the window's texture: the blit (blit.wgsl) and the overlay panel, one render pass. With `pipeline` (PS2_BLIT_CHECK)
 // that present pass instead of g_blit, and no overlay.
+void displayNativeUI(WGPURenderPassEncoder);
 void encode_present(WGPUCommandEncoder enc, WGPUTextureView view, const WGPUPassTimestampWrites *timestamps, WGPURenderPipeline pipeline = nullptr) {
     WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
     color.view = view;
@@ -3875,6 +3973,7 @@ void encode_present(WGPUCommandEncoder enc, WGPUTextureView view, const WGPUPass
     wgpuRenderPassEncoderSetPipeline(rp, pipeline ? pipeline : g_blit);
     wgpuRenderPassEncoderSetBindGroup(rp, 0, g_blit_group, 0, nullptr);
     wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
+    if(!pipeline)displayNativeUI(rp);
     if (!pipeline && g_overlay.on && g_overlay.group && g_surface_width && g_surface_height) {
         // the panel's own rectangle, cut to the window (a window made smaller than the panel shows its top left part)
         const std::uint32_t ox = std::min(g_overlay.x, g_surface_width - 1), oy = std::min(g_overlay.y, g_surface_height - 1);
@@ -5606,6 +5705,7 @@ static void drawPrimitive(const State &st, const Vertex *v, int count);
 // Remember only the shared framebuffer, viewport and depth attachment.
 // The sky disables depth writes. Restoring them starts the native pass.
 #include "native_frame.hpp"
+namespace { void displayNativeUI(WGPURenderPassEncoder rp){native_frame::device.display(rp);} }
 // Own scanout even before the first published scene. Startup and empty
 // fields must never expose stale GS pixels, including through field blending.
 // The scripted IPU movie writes the original display surface directly.
@@ -5680,10 +5780,13 @@ void drawInterface(ui::List& list,unsigned w,unsigned h,std::uint64_t tick,unsig
         if(!early.sprites.empty() && list.sprites.size()+early.sprites.size()<=8192)
             list.sprites.insert(list.sprites.begin(),early.sprites.begin(),early.sprites.end());
     }
-    f.appendInterface(list);
+    uiPack.submit(f,list,visual::flags()&visual::uiPack);
     static const int scale=std::atoi(os::env("RTA_HUD_PERCENT").c_str());
     static const bool contrast=os::env("RTA_TEXT_CONTRAST")=="1";
-    f.layoutInterface(scale>0?scale:100,contrast);
+    auto options=visual::flags();
+    f.layoutInterface(scale>0?scale:(int(visual::zoom(options))),contrast || (options&visual::enhancedText),
+                      (options&visual::filterMask)>>21,
+                      visual::uiQuality(options)?ps2::display_aspect():0.f,options&visual::scalable);
 }
 bool nativeOutput(DisplaySource& src){
     auto& frame=native_frame::completed;
@@ -5758,6 +5861,29 @@ static unsigned bindWorldImage(unsigned id,champions::render::Image im){
 
 // Use the same native depth attachment as terrain, with an explicit
 // opaque material. No texture, blend, colour or topology from the GS.
+static void applyFinish(champions::display::Frame& frame,unsigned base,
+                        engine::render::Image im,engine::render::gpu::Finish finish,
+                        std::span<const unsigned> slopes,unsigned flags,unsigned source){
+    static const bool trace=os::env("RTA_MATERIAL_TRACE")=="1";
+    if(trace || !finishes.empty()){
+        const auto key=live::terrain.textureKey(source,im);
+        auto it=finishes.find(key);
+        if(trace){
+            static std::unordered_set<std::uint64_t> seen;
+            if(seen.size()<4096 && seen.insert(key).second)
+                std::fprintf(stderr,"[material] %016llx %ux%u pack=%d\n",
+                    static_cast<unsigned long long>(key),im.w,im.h,int(it!=finishes.end()));
+        }
+        if(it!=finishes.end()){
+            auto& entry=it->second;
+            finish=entry.material;
+            if(!finish.strength)slopes={};
+            else if((flags&visual::detail) && entry.w==im.w && entry.h==im.h && !entry.map.empty())
+                slopes=entry.map;
+        }
+    }
+    engine::render::gpu::attachDetail(frame.texels,base,finish,slopes);
+}
 bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champions::display::Instance* instance){
     auto& t=live::terrain;
     if(!(mesh::nativeFrame?native_frame::building.w!=0:(actor.sky?t.cleared:t.drawn)) || g_live || (!mesh::nativeFrame && !g_decoded) || actor.count<3 || actor.count>83 ||
@@ -5781,6 +5907,7 @@ bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champi
     // The upper half of the key space is reserved for decoded images.
     // Resident image keys expire alongside their source cache entries.
     std::uint64_t imageKey=boundMesh?(1ull<<63)|t.textureKey(actor.material,im):id;
+    auto before=frame.texels.size();
     unsigned material=mesh::nativeFrame?frame.bind(imageKey,im):0;
     if(boundMesh){
         static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
@@ -5795,6 +5922,18 @@ bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champi
     }
     const bool gpuLit=frame.gpuLight && !actor.sky && !actor.previewLight.enabled;
     const bool mask=mesh::terrainPass=="native-only" && !actor.sky && !actor.opaqueSkin && surface.masked;
+    if(gpuLit && !frame.failed && before==material && !owner && !surface.masked && !actor.inverseCoverage &&
+       mesh::terrainPass=="native-only" && (flags&(visual::detail|visual::surfaces))){
+        std::span<const unsigned> slopes;
+        if(flags&visual::detail){
+            auto [it,added]=t.actorSlopes.try_emplace(actor.material);
+            if(added)it->second=engine::render::gpu::slopes(im);
+            slopes=it->second;
+        }
+        using Finish=engine::render::gpu::Finish;
+        // Preserve the existing gloss hint. Do not infer metal from brightness.
+        applyFinish(frame,material,im,actor.stride==4?Finish{92,174,0,72}:Finish{204,51,0,72},slopes,flags,actor.material);
+    }
     material=engine::render::gpu::Surface{engine::render::gpu::Layer::surface,mask,gpuLit,gpuLit && actor.stride==4,
         actor.inverseCoverage}.bind(material);
     if(!mesh::nativeFrame && worldUsed+1+im.rgba.size()>worldCapacity && !worldOffsets.contains(id)){
@@ -5937,6 +6076,24 @@ static void worldDraw(const Context& target){
                         frame.texels.insert(frame.texels.end(),levels.begin(),levels.end());
                     }
                 }
+            }
+            // Only solid terrain is eligible. Slot replacement invalidates
+            // both derived maps. Keep at most 16 MiB of slopes per scene.
+            auto extras=visual::flags()&(visual::detail|visual::surfaces);
+            if(frame.gpuLight && extras && !bindings.materials[g.material].cutout){
+                if(start==image){
+                    std::span<const unsigned> normals;
+                    if(extras&visual::detail){
+                        auto [it,added]=t.normalMaps.try_emplace(slot);
+                        if(added && t.normalWords+(texture.rgba.size()+1)/2<=(4u<<20)){
+                            it->second=engine::render::gpu::slopes(texture);
+                            t.normalWords+=it->second.size();
+                        }
+                        normals=it->second;
+                    }
+                    applyFinish(frame,image,texture,{},normals,extras,0x80000000u|slot);
+                }
+                image|=0x10000000u;
             }
             for(unsigned i=g.first;i<g.first+g.count;i++){
                 auto first=unsigned(frame.vertices.size());
@@ -7265,7 +7422,11 @@ struct FakeStatus {
 // The parameters of the display kernel (gs.wgsl): the picture of the main read circuit, where to put it in the scratch buffer, and the
 // rectangle of the second read circuit that goes over it (all zero when there is none).
 // The display kernel's work: the picture comes from a card target when one holds it current, else from memory (after what the card holds newer there is written back).
-void push_display(const DisplaySource &src, std::uint32_t scratch_at, std::uint32_t param) {
+void push_display(const DisplaySource &src, std::uint32_t scratch_at, std::uint32_t param,bool window=false) {
+    if(native_frame::device.displayGroup){
+        post::drain();
+        native_frame::device.clearDisplay();
+    }
     if (g_live) {
         const DisplayOverlay &o = src.overlay;
         hw::live_position(static_cast<std::uint32_t>(g_commands.size()));
@@ -7306,7 +7467,7 @@ void push_display(const DisplaySource &src, std::uint32_t scratch_at, std::uint3
         g_commands.push_back({kDisplay, (src.width * g_scale + 7) / 8, (src.height * g_scale + 7) / 8, param});
     if(native){
         submit();post::drain();
-        native_frame::draw(f,src.width*g_scale,src.height*g_scale,scratch_at,overlay);
+        native_frame::draw(f,src.width*g_scale,src.height*g_scale,scratch_at,overlay,window);
         static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
         if(stats)std::fprintf(stderr,"[native-frame] display=%u terrain=%u actors=%u sky=%u vertices=%zu sprites=%u overlay=%u edges=%zu\n",
             src.fbp,f.world,f.actors,f.sky,f.vertices.size(),f.sprites,unsigned(overlay),f.edges.size());
@@ -7480,7 +7641,7 @@ bool present(const DisplaySource &src) {
     static const bool weave_off = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
     const bool blend = !(mesh::nativeFrame && (directPicture() || native_frame::completed.direct || native_frame::completed.world || native_frame::completed.actors || native_frame::completed.sky || native_frame::completed.sprites)) && src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !weave_off;
     const std::uint32_t param = display_params(src, current);
-    push_display(src, current, param);
+    push_display(src, current, param,true);
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
     const float aspect = ps2::display_aspect();
     const float vw = std::min(sw, sh * aspect), vh = vw / aspect;

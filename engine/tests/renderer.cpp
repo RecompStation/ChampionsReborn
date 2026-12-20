@@ -4,6 +4,47 @@
 #include <cstdio>
 using namespace champions::display;
 int main(){
+    {
+        Frame f;
+        f.gameplay=f.direct=true;f.world=1;
+        for(float x:{-.9f,.5f})for(int i:{0,1,2,2,1,3})
+            f.vertices.push_back({x+.3f*(i&1),.9f-.2f*(i>>1),0,1,0,0,0,0x20000000u});
+        // A lower centre message crossing the viewport axes must not
+        // resize the bar while it is visible.
+        for(int i:{0,1,2,2,1,3})
+            f.vertices.push_back({-.4f+.8f*(i&1),.3f-.6f*(i>>1),0,1,0,0,0,0x20000000u});
+        f.layoutInterface(150,true,2);
+        auto wide=f;
+        wide.layoutInterface(100,false,0,32.f/9);
+        assert(std::abs(wide.vertices[1].x-wide.vertices[0].x-.225f)<.001f);
+        assert(std::abs(f.vertices[0].x+.9f)<.001f && std::abs(f.vertices[1].x+.45f)<.001f);
+        assert(std::abs(f.vertices[6].x-.35f)<.001f && std::abs(f.vertices[7].x-.8f)<.001f);
+        for(auto& v:f.vertices)assert(v.texture==0x2a000000u && std::abs(v.x)<=1 && std::abs(v.y)<=1);
+    }
+    {
+        Frame menu;menu.direct=true;menu.w=320;menu.h=224;
+        Interface layer;
+        auto small=std::make_shared<Texture>();
+        small->width=small->height=4;small->rgba.resize(16);
+        Texture hd{8,8,std::vector<champions::render::Pixel>(64,{255,12,34,255})};
+        Widget tile{small,0x80808080,-30,-12,0,0,-10,-8,4,2,0,0,640,448};
+        layer.sprites.push_back(tile);
+        tile.x=-10;tile.X=10;tile.label=true;
+        layer.sprites.push_back(tile);
+        Frame::UiImages map{{small.get(),&hd}};
+        menu.appendInterface(layer,&map);
+        assert(menu.sprites==2 && !menu.failed);
+        auto page=menu.vertices.front().texture&0xffffffu;
+        assert(menu.texels[page]==(8u<<16|8) && menu.texels[page+1]==0xff220cff);
+        menu.layoutInterface(125,false,3,16.f/9,true);
+        assert((menu.vertices[0].texture&0xff000000u)==0x2e000000u);
+        assert((menu.vertices[6].texture&0xff000000u)==0x0c000000u);
+        assert(menu.vertices[0].x==menu.vertices[7].x);
+        assert(std::abs(menu.vertices[1].x-menu.vertices[0].x-25.f/320)<.00001f);
+        Frame fallback;fallback.direct=true;fallback.w=320;fallback.h=224;
+        fallback.appendInterface(layer);
+        assert(fallback.vertices.front().texture&0x01000000u);
+    }
     PageMirror atlas;
     std::vector<unsigned> words(80*atlas.page+11,42),device(words.size());
     unsigned writes=0;

@@ -53,10 +53,11 @@ fn hud(pos:vec2u, base:vec4f) -> vec4f {
 )WGSL";
 static engine::render::gpu::Device device;
 static Residency resident;
-static void draw(const Frame& f,unsigned w,unsigned h,unsigned at,bool overlay){
+static void draw(const Frame& f,unsigned w,unsigned h,unsigned at,bool overlay,bool window){
     device.g_device=g_device;
     device.g_queue=g_queue;
     device.output=statusShader;
+    device.displayFormat=g_surface_format;
     device.stats=os::env("RTA_ENGINE_STATS")=="1";
     device.cull=os::env("RTA_GPU_CULL")!="0";
     unsigned end=unsigned(f.vertices.size());
@@ -72,6 +73,7 @@ static void draw(const Frame& f,unsigned w,unsigned h,unsigned at,bool overlay){
     std::memcpy(batch.extension.data(),f.status,sizeof f.status);
     static const SceneQueue empty;
     resident.plan(history.fraction<1?empty:f.queue,batch.interfaceStart,f.w,f.h);
-    device.draw(batch,resident,w,h,g_scratch,at,overlay,!f.sprites);
+    device.draw(batch,resident,w,h,g_scratch,at,overlay,!f.sprites,
+                window && f.direct && !overlay && (visual::uiQuality(visual::flags()) || (visual::flags()&(visual::scalable|visual::uiPack))));
 }
 }

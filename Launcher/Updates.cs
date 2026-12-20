@@ -28,7 +28,7 @@ partial class Champions {
     }
     void UpdateControls(){
         Btn(page,394,145,185,"Check for updates",async ()=>await CheckUpdate(false));
-        TextAt(page,580,12,160,LocalTag(home),11,true);
+
         var auto=Add(page,new CheckBox{Checked=File.Exists(automatic)},590,145,155,38,"Auto-update");
         auto.Click+=(_,_)=>{
             try{

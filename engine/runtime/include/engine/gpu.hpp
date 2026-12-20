@@ -138,24 +138,70 @@ fn environment(p:vec3f,ray:vec3f)->vec3f {
     }
     return mix(vec3f(62,65,74),vec3f(153,167,200),clamp(ray.z,0.0,1.0));
 }
-fn lit(p:Raster)->vec4f {
+fn slopePair(start:u32,dims:vec2u,coord:vec2i)->vec2f {
+    let p=vec2u(clamp(coord,vec2i(0),vec2i(dims)-1));
+    let i=p.y*dims.x+p.x;
+    let packed=pixels[start+i/2u]>>((i&1u)*16u);
+    return unpack4x8snorm(packed).xy;
+}
+fn lit(p:Raster,albedo:vec3f,dims:vec2u)->vec4f {
+    let dx=dpdx(p.world);
+    let dy=dpdy(p.world);
+    let du=dpdx(p.uv);
+    let dv=dpdy(p.uv);
+    let footprint=max(length(du*vec2f(dims)),length(dv*vec2f(dims)));
     let n=cross(dpdx(p.world),dpdy(p.world));
-    if((p.image&0x10000000u)==0u || dot(n,n)<1e-14){return p.color;}
+    if((p.image&0x10000000u)==0u || dot(n,n)<1e-14){return vec4f(albedo*p.color.rgb,p.color.a);}
     let flags=pixels[0];
     let eye=normalize(triple(5u)-p.world);
-    let normal=normalize(n)*select(-1.0,1.0,dot(n,eye)>=0);
+    var normal=normalize(n)*select(-1.0,1.0,dot(n,eye)>=0);
     let glossy=(p.image&0x08000000u)!=0u;
+    let base=p.image&0xffffffu;
+    let extra=base+1u+dims.x*dims.y;
+    let mapped=(pixels[base]&0x40000000u)!=0u;
+    let finishOn=(flags&134217728u)!=0u;
+    let flat=normal;
+    var finish=select(vec4f(0.8,0.2,0,0),vec4f(0.36,0.68,0,0),glossy);
+    if(mapped){finish=unpack4x8unorm(pixels[extra]);}
+    let determinant=du.x*dv.y-du.y*dv.x;
+    if(finish.w>0 && abs(determinant)>1e-12 && footprint<4.0){
+        let uv=clamp(p.uv,vec2f(0),vec2f(1))*vec2f(dims)-0.5;
+        let at=vec2i(floor(uv));
+        let f=fract(uv);
+        let start=extra+1u;
+        var grad=slopePair(start,dims,at);
+        if((flags&32768u)==0u){
+            grad=mix(mix(grad,slopePair(start,dims,at+vec2i(1,0)),f.x),
+                     mix(slopePair(start,dims,at+vec2i(0,1)),slopePair(start,dims,at+vec2i(1)),f.x),f.y);
+        }
+        let t=dx*dv.y-dy*du.y;
+        let b=dy*du.x-dx*dv.x;
+        let strength=finish.w*sign(determinant)*(1.0-smoothstep(1.0,4.0,footprint));
+        normal=normalize(flat+(t*grad.x*inverseSqrt(max(dot(t,t),1e-20))+
+                               b*grad.y*inverseSqrt(max(dot(b,b),1e-20)))*strength);
+    }
+    let power=mix(80.0,5.0,finish.x);
+    let specTint=mix(vec3f(1),albedo,finish.z)*finish.y;
+    var highlights=vec3f(0);
     var vis=1.0;
     if((flags&262144u)!=0u){vis=gpuVisibility(p.world);}
     else if((flags&4096u)!=0u && pixels[1]>0u){vis=visibility(lightSpace(p.world));}
     var rgb=p.color.rgb*mix(0.68,1.0,vis);
-    if((flags&2048u)!=0u){
-        let sun=triple(17u);
+    let sun=triple(17u);
+    if(finishOn){
+        let facing=clamp(dot(normal,eye),0.0,1.0);
+        let spec=pow(max(dot(normal,normalize(sun+eye)),0.0),power);
+        highlights+=specTint*(0.025+0.09*(1.0-facing)+spec*vis*0.38*max(0.0,dot(normal,sun)));
+        rgb*=1.0-0.14*finish.z;
+    }
+    if((flags&2048u)==0u){
+        rgb*=1.0+0.55*dot(normal-flat,sun)*vis;
+    }else{
         let lambert=max(0.0,dot(normal,sun));
         let tint=triple(35u)+triple(38u)*lambert*vis;
         rgb*=vec3f(1)+(tint-vec3f(dot(tint,vec3f(1.0/3.0))))/1024;
         rgb*=0.86+0.26*lambert;
-        if(glossy && lambert>0){
+        if(!finishOn && glossy && lambert>0){
             rgb+=vec3f(1,0.96,0.9)*pow(max(0.0,dot(normal,normalize(sun+eye))),24)*vis*0.195;
         }
         for(var i=0u;i<pixels[2];i++){
@@ -167,7 +213,9 @@ fn lit(p:Raster)->vec4f {
             let diffuse=max(0.0,dot(normal,l));
             if(diffuse<=0){continue;}
             var spec=0.0;
-            if(glossy){spec=0.7*pow(max(0.0,dot(normal,normalize(l+eye))),24);}
+            if(finishOn){
+                highlights+=specTint*pow(max(0.0,dot(normal,normalize(l+eye))),power)*triple(k+4u)*(falloff*falloff/255);
+            }else if(glossy){spec=0.7*pow(max(0.0,dot(normal,normalize(l+eye))),24);}
             rgb+=(p.color.rgb*diffuse+vec3f(spec))*triple(k+4u)*(falloff*falloff/128);
         }
     }
@@ -180,7 +228,7 @@ fn lit(p:Raster)->vec4f {
         let fog=0.2*clamp((range-240)/420,0.0,1.0)*clamp((scalar(22u)+28-p.world.z)/55,0.0,1.0);
         rgb=mix(rgb,vec3f(133,143,153)/128,fog);
     }
-    return vec4f(clamp(rgb,vec3f(0),vec3f(255.0/128.0)),p.color.a);
+    return vec4f(albedo*clamp(rgb,vec3f(0),vec3f(255.0/128.0))+highlights,p.color.a);
 }
 fn bilinear(base:u32,dims:vec2u,uv:vec2f)->vec4f {
     let pos=clamp(uv,vec2f(0),vec2f(1))*vec2f(dims)-0.5;
@@ -195,9 +243,14 @@ fn anisotropic(base:u32,dims:vec2u,uv:vec2f,dx:vec2f,dy:vec2f)->vec4f {
     let minor=max(1.0,max(min(length(dx),length(dy)),span*0.25));
     let lod=log2(minor);
     var offset=base;
+    var skip=0u;
+    if((pixels[base]&0x40000000u)!=0u){
+        let count=dims.x*dims.y;
+        skip=1u+select(0u,(count+1u)/2u,(pixels[base+1u+count]>>24u)!=0u);
+    }
     var size=dims;
     for(var i=0u;i<u32(min(lod,12.0)) && all(size>=vec2u(2));i++){
-        offset+=size.x*size.y;
+        offset+=size.x*size.y+skip;skip=0u;
         size/=2u;
     }
     let taps=u32(clamp(ceil(span/minor),1.0,4.0));
@@ -206,7 +259,7 @@ fn anisotropic(base:u32,dims:vec2u,uv:vec2f,dx:vec2f,dy:vec2f)->vec4f {
         let sampleUV=uv+major/vec2f(dims)*((f32(i)+0.5)/f32(taps)-0.5);
         var c=bilinear(offset,size,sampleUV);
         if(all(size>=vec2u(2))){
-            c=mix(c,bilinear(offset+size.x*size.y,size/2u,sampleUV),fract(lod));
+            c=mix(c,bilinear(offset+size.x*size.y+skip,size/2u,sampleUV),fract(lod));
         }
         sum+=c;
     }
@@ -267,6 +320,27 @@ fn gpuVisibility(world:vec3f)->f32 {
     }
     return result/9;
 }
+// Reconstruct a smooth implicit outline from an atlas without needing a
+// character code. Both the ink and the outer silhouette have contours.
+// The local signed distance is (coverage - threshold) / screen gradient.
+// Clamp the transition for very thin strokes and retain authored fades.
+fn curve(t:f32)->vec4f {
+    let t2=t*t;
+    let t3=t2*t;
+    return 0.5*vec4f(-t+2*t2-t3,2-5*t2+3*t3,t+4*t2-3*t3,t3-t2);
+}
+fn atlasCurve(image:u32,dims:vec2u,pos:vec2i,f:vec2f)->vec4f {
+    let wx=curve(f.x);
+    let wy=curve(f.y);
+    var sum=vec4f(0);
+    for(var j=0;j<4;j++){
+        for(var i=0;i<4;i++){
+            let s=fetch(image,dims,pos+vec2i(i-1,j-1));
+            sum+=vec4f(s.rgb*s.a,s.a)*wx[i]*wy[j];
+        }
+    }
+    return clamp(vec4f(sum.rgb/max(sum.a,0.001),sum.a),vec4f(0),vec4f(1));
+}
 fn filtered(p:Raster) -> vec4f {
     let base=p.image&0x00ffffffu;
     let header=pixels[base];
@@ -276,22 +350,49 @@ fn filtered(p:Raster) -> vec4f {
     var f=fract(xy);
     // Sharpen only magnified type. Preserve normal bilinear filtering at
     // one-to-one resolution and when shrinking the interface.
-    let footprint=max(fwidth(xy),vec2f(0.5));
-    if((p.image&0x20000000u)!=0u){
+    let pixelSize=fwidth(xy);
+    let footprint=max(pixelSize,vec2f(0.5));
+    let ui=(p.image&0x10000000u)==0u;
+    let enhanced=(p.image&0x22000000u)==0x22000000u;
+    if(ui && (p.image&0x08000000u)!=0u){
+        f=clamp((f-0.5)/clamp(pixelSize,vec2f(0.18),vec2f(1))+0.5,vec2f(0),vec2f(1));
+    }else if(enhanced || ((p.image&0x24000000u)==0x20000000u)){
         f=clamp((f-0.5)/min(footprint,vec2f(1))+0.5,vec2f(0),vec2f(1));
     }
     let dx=dpdx(p.uv)*vec2f(dims);
     let dy=dpdy(p.uv)*vec2f(dims);
-    let lighting=lit(p);
-    if((header&0x80000000u)!=0u && max(length(dx),length(dy))>1.0){
-        return anisotropic(base,dims,p.uv,dx,dy)*lighting;
+    var texel=vec4f(0);
+    let minified=(header&0x80000000u)!=0u && max(length(dx),length(dy))>1.0;
+    if(minified){
+        texel=anisotropic(base,dims,p.uv,dx,dy);
+    }else{
+        let ab=mix(fetch(p.image,dims,a),fetch(p.image,dims,a+vec2i(1,0)),f.x);
+        let cd=mix(fetch(p.image,dims,a+vec2i(0,1)),fetch(p.image,dims,a+vec2i(1,1)),f.x);
+        texel=mix(ab,cd,f.y);
     }
-    let ab=mix(fetch(p.image,dims,a),fetch(p.image,dims,a+vec2i(1,0)),f.x);
-    let cd=mix(fetch(p.image,dims,a+vec2i(0,1)),fetch(p.image,dims,a+vec2i(1,1)),f.x);
-    let texel=mix(ab,cd,f.y);
-    var result=texel*lighting;
-    if(usesReference(p.image)){result.a=texel.a;}
-    if ((p.image&0x22000000u)==0x22000000u) {
+    let outline=ui && (p.image&0x2e000000u)==0x2e000000u;
+    let hd=ui && (p.image&0x2c000000u)==0x0c000000u;
+    let magnification=1.0-max(pixelSize.x,pixelSize.y);
+    if((outline || hd) && magnification>0.0){
+        let s=atlasCurve(p.image,dims,a,fract(xy));
+        texel=mix(texel,s,smoothstep(0.0,0.55,magnification));
+    }
+    // Evaluate derivatives outside non-uniform control flow.
+    let span=clamp(fwidth(texel),vec4f(0.18),vec4f(1));
+    if(outline && magnification>0.0){
+        let distance=(texel-0.5)/span;
+        let coverage=smoothstep(vec4f(-0.65),vec4f(0.65),distance);
+        // Colour button artwork shares the type atlas. Do not quantize
+        // its RGB channels independently or alter the icon's hue.
+        let chroma=max(texel.r,max(texel.g,texel.b))-min(texel.r,min(texel.g,texel.b));
+        let neutral=1.0-smoothstep(0.02,0.12,chroma);
+        let weight=smoothstep(0.0,0.65,magnification);
+        texel=mix(texel,coverage,weight*vec4f(vec3f(neutral*0.82),0.68));
+    }
+    let lighting=lit(p,texel.rgb,dims);
+    var result=vec4f(lighting.rgb,texel.a*lighting.a);
+    if(!minified && usesReference(p.image)){result.a=texel.a;}
+    if (!outline && (p.image&0x22000000u)==0x22000000u) {
         return vec4f(result.rgb,min(1.0,result.a*1.45));
     }
     return result;
@@ -438,6 +539,8 @@ struct Device {
     Device& operator=(const Device&)=delete;
     // Borrow device and queue. Release before shutting down the host device.
     ~Device(){
+        clearDisplay();
+        if(displayPipeline)wgpuRenderPipelineRelease(displayPipeline);
         for(auto p:{skinned,pipeline,panels,transparent,additive,post,casters,skinCasters})if(p)wgpuRenderPipelineRelease(p);
         for(auto p:{compose,visibility})if(p)wgpuComputePipelineRelease(p);
         for(auto b:{geometry,atlas,params,points,poses})if(b)wgpuBufferRelease(b);
@@ -449,6 +552,22 @@ struct Device {
         WGPUBufferDescriptor desc=WGPU_BUFFER_DESCRIPTOR_INIT;
         desc.size=size;desc.usage=usage;
         return wgpuDeviceCreateBuffer(g_device,&desc);
+    }
+    // Borrow the caller's final viewport. The retained bind group owns
+    // this frame's buffers until the presentation encoder has consumed it.
+    WGPUTextureFormat displayFormat=WGPUTextureFormat_Undefined;
+    WGPURenderPipeline displayPipeline{};
+    WGPUBindGroup displayGroup{};
+    unsigned displayFirst{},displayCount{};
+    void clearDisplay(){
+        if(displayGroup)wgpuBindGroupRelease(displayGroup);
+        displayGroup=nullptr;
+    }
+    void display(WGPURenderPassEncoder pass)const{
+        if(!displayGroup)return;
+        wgpuRenderPassEncoderSetPipeline(pass,displayPipeline);
+        wgpuRenderPassEncoderSetBindGroup(pass,0,displayGroup,0,nullptr);
+        wgpuRenderPassEncoderDraw(pass,displayCount,1,displayFirst,0);
     }
     WGPUBuffer points{},poses{};
     std::size_t pointCapacity{},poseCapacity{};
@@ -536,6 +655,13 @@ struct Device {
         pipeline=create(Layer::surface);
         skinned=create(Layer::surface,"skin");
         panels=create(Layer::foreground);
+        if(displayFormat!=WGPUTextureFormat_Undefined){
+            target.format=displayFormat;
+            desc.depthStencil=nullptr;
+            displayPipeline=create(Layer::foreground);
+            desc.depthStencil=&ds;
+            target.format=WGPUTextureFormat_RGBA8Unorm;
+        }
         transparent=create(Layer::translucent);
         additive=create(Layer::glow);
         fs.targets=nullptr;fs.targetCount=0;
@@ -562,7 +688,8 @@ struct Device {
     }
     template<class Residency>
     bool draw(const Batch& f,Residency& resident,unsigned w,unsigned h,WGPUBuffer g_scratch,
-              unsigned at=0,bool overlay=false,bool extension=false){
+              unsigned at=0,bool overlay=false,bool extension=false,bool deferUI=false){
+        clearDisplay();
         if(!g_device || !g_queue || !g_scratch || !w || !h || !f.valid() ||
            uint64_t(w)*h+at>wgpuBufferGetSize(g_scratch)/4)return false;
         init();resize(w,h);
@@ -673,7 +800,12 @@ struct Device {
         auto sceneFX=f.glowStart>f.interfaceStart?overlayGroup(transparent):nullptr;
         auto glowFX=f.panelStart>f.glowStart?overlayGroup(additive):nullptr;
         auto rearGroup=f.foreground>f.panelStart?overlayGroup(panels):nullptr;
-        auto spriteGroup=f.vertices.size()>f.foreground?overlayGroup(panels):nullptr;
+        if(deferUI && displayPipeline && f.vertices.size()>f.foreground){
+            displayFirst=f.foreground;
+            displayCount=unsigned(f.vertices.size())-displayFirst;
+            displayGroup=overlayGroup(displayPipeline);
+        }
+        auto spriteGroup=!displayGroup && f.vertices.size()>f.foreground?overlayGroup(panels):nullptr;
         entries[0]=WGPU_BIND_GROUP_ENTRY_INIT;
         entries[0].textureView=filter?filteredView:cv;
         entries[1].buffer=g_scratch;entries[1].size=WGPU_WHOLE_SIZE;

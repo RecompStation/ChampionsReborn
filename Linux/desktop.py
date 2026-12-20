@@ -185,6 +185,9 @@ class Desktop:
         flags=self.app.visual_settings(self.data)
         self.render_mode.current(int(bool(flags&self.app.NATIVE_MODE)))
         self.visual_flags=flags
+        self.hud_scale.current(((flags>>23)&7)%6)
+        self.ui_quality.current(2 if (flags>>21)&3==3 else (flags>>19)&1)
+        self.text_quality.current(2 if flags&(1<<28) else (flags>>20)&1)
         self.quality.current(int(bool(flags&32768)))
         self.lighting.current(2 if flags&2048 else (flags>>1)&1)
         self.shadows.current(int(bool(flags&(4096|262144))))
@@ -197,6 +200,10 @@ class Desktop:
         self.visual_boxes[8].configure(text="Colour grading" if native else "Colour boost")
         self.visual_boxes[64].configure(text="Ambient occlusion (multi-scale)" if native else "Ambient occlusion")
         self.visual_boxes[128].configure(text="Soft bloom" if native else "Bloom")
+        for widget in self.hybrid_rows+self.native_rows:
+            widget.pack_forget()
+        for widget in (self.native_rows if native else self.hybrid_rows):
+            widget.pack(fill="x")
         for flag in (1,512,4,131072):
             self.visual_boxes[flag].configure(state="normal" if native==(flag==131072) else "disabled")
 
@@ -224,13 +231,32 @@ class Desktop:
                  (1,"Native character meshes (Hybrid)"),(512,"Hybrid geometry"),(4,"Contact shadows (Hybrid)")]
         self.visual={}
         self.visual_boxes={}
+        hybrid=ttk.Frame(p)
         for i,(flag,label) in enumerate(options):
+            if i==10:
+                hybrid.pack(fill="x")
             if i%2==0:
-                row=self.row(p)
+                row=self.row(p if i<10 else hybrid)
             self.visual[flag]=tk.BooleanVar()
             box=ttk.Checkbutton(row,text=label,variable=self.visual[flag],width=34)
             box.pack(side="left")
             self.visual_boxes[flag]=box
+        self.hybrid_rows=[self.visual_boxes[f].master for f in (1,4)]
+        extra=ttk.Frame(p)
+        extra.pack(fill="x")
+        self.native_rows=[]
+        for i,(flag,label) in enumerate([(1<<26,"Normal mapping"),(1<<27,"Surface materials"),
+                                          (1<<29,"HD UI textures")]):
+            if i%2==0:
+                row=ttk.Frame(extra)
+                self.native_rows.append(row)
+            self.visual[flag]=tk.BooleanVar()
+            ttk.Checkbutton(row,text=label,variable=self.visual[flag],width=34).pack(side="left")
+        row=ttk.Frame(extra)
+        self.native_rows.append(row)
+        self.hud_scale=choice("UI scale",("100%","110%","125%","150%","75%","90%"))
+        self.ui_quality=choice("UI quality",("Original","Enhanced","HD"))
+        self.text_quality=choice("Text quality",("Original","Enhanced","Scalable"))
         self.full_content=tk.BooleanVar()
         ttk.Checkbutton(p,text="Cache large textures on rebuild (requires 10 GiB free)",
                         variable=self.full_content).pack(anchor="w")
@@ -238,6 +264,9 @@ class Desktop:
         ttk.Label(p,text=str(self.data/"Textures"),wraplength=680).pack(anchor="w")
         def apply():
             bits=sum(flag for flag,v in self.visual.items() if v.get())
+            bits|=self.hud_scale.current()<<23
+            bits|=(0,(1<<19)|(2<<21),(1<<19)|(3<<21))[self.ui_quality.current()]
+            bits|=(0,1<<20,1<<28)[self.text_quality.current()]
             bits|=self.quality.current()*32768 | self.shadows.current()*4096
             bits|=(0,2,2048|(self.visual_flags&2))[self.lighting.current()]
             self.visual_flags=bits
@@ -252,7 +281,7 @@ class Desktop:
             self.full_content.set(False)
             self.render_mode.current(0)
             self.refresh_mode()
-            for box in (self.quality,self.lighting,self.shadows):
+            for box in (self.quality,self.lighting,self.shadows,self.hud_scale,self.ui_quality,self.text_quality):
                 box.current(0)
             for flag,var in self.visual.items():
                 var.set(flag==16)

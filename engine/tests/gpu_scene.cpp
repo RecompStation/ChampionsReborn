@@ -48,7 +48,7 @@ struct Host {
         wgpuAdapterRequestDevice(adapter,&desc,d);wait();check(device,"no device");
         queue=wgpuDeviceGetQueue(device);
         WGPUBufferDescriptor b=WGPU_BUFFER_DESCRIPTOR_INIT;
-        b.size=bytes;b.usage=WGPUBufferUsage_Storage|WGPUBufferUsage_CopySrc;
+        b.size=bytes;b.usage=WGPUBufferUsage_Storage|WGPUBufferUsage_CopySrc|WGPUBufferUsage_CopyDst;
         target=wgpuDeviceCreateBuffer(device,&b);
         b.usage=WGPUBufferUsage_MapRead|WGPUBufferUsage_CopyDst;
         readback=wgpuDeviceCreateBuffer(device,&b);
@@ -104,6 +104,7 @@ int main(int argc,char** argv){
           (atlas[1]&0x80000000u),"mip packing");
     Host host;
     gpu::Device renderer;
+    renderer.displayFormat=WGPUTextureFormat_RGBA8Unorm;
     renderer.g_device=host.device;renderer.g_queue=host.queue;
     Types::Residency cache;
     auto render=[&](const Packet& packet){
@@ -166,6 +167,17 @@ int main(int argc,char** argv){
         check(bool(snap),"freeze");
         std::vector<Image> images;
         for(auto& p:pixels)images.push_back({1,1,{&p,1}});
+        std::array<Pixel,64> relief;
+        for(unsigned i=0;i<64;i++){
+            auto l=static_cast<unsigned char>(70+18*(i%8));
+            relief[i]={l,l,l,255};
+        }
+        if(materials[0].width==8){
+            for(unsigned i=0;i<64;i++)
+                relief[i]=(i%8==i/8 || i%8==3)?Pixel{255,255,255,255}:Pixel{0,0,0,0};
+            images[0]={8,8,relief};
+        }
+        if(materials[6].width==8)images[6]={8,8,relief};
         Pixel mask[]={{240,40,0,255},{0,0,0,0}};
         images[3]={2,1,mask};materials[3].width=2;
         auto packet=Packet::compile(*snap,{1,materials,images},surfaces,l,flags);
@@ -185,9 +197,76 @@ int main(int argc,char** argv){
     auto bad=scene.freeze<Vertex>(items,camera);
     check(!Packet::compile(*bad,{1,materials,{}},surfaces,l),"missing textures");
     bad.reset();materials[0].width=1;
+    {
+        materials[6].width=materials[6].height=8;
+        auto sun=l.sun;l.sun={.8f,0,-.6f};
+        auto plain=render(*prepare());
+        auto bump=render(*prepare(gpu::detail));
+        auto matte=render(*prepare(gpu::surfaces));
+        surfaces[6].finish={32,220,240,90};
+        auto metal=render(*prepare(gpu::surfaces));
+        check(delta(plain,bump)>20 && delta(plain,matte)>20 && delta(matte,metal)>20,"material controls");
+        check(bump[14*W+128]==plain[14*W+128],"normal map on HUD");
+        materials[6].width=materials[6].height=1;
+        surfaces[6].finish={};l.sun=sun;
+    }
+    {
+        // A generated atlas tests ink coverage and icon filtering separately.
+        materials[0].width=materials[0].height=8;
+        auto sample=prepare();
+        auto batch=sample->plan(cache);
+        auto vertices=batch.vertices;
+        auto probe=[&](unsigned style){
+            for(unsigned i=batch.foreground;i<vertices.size();++i)
+                vertices[i].texture=(vertices[i].texture&0xffffffu)|style;
+            gpu::Batch b{vertices,batch.texels,batch.interfaceStart,batch.glowStart,
+                         batch.panelStart,batch.foreground,batch.flags,batch.scale,batch.bias};
+            check(renderer.draw(b,cache,W,H,host.target),"UI draw");
+            return host.read();
+        };
+        auto bitmap=probe(0x20000000u);
+        auto ink=probe(0x2e000000u);
+        auto icon=probe(0x0c000000u);
+        check(delta(bitmap,ink)>50 && delta(bitmap,icon)>20,"UI filters");
+        check(ink[72*W+128]==bitmap[72*W+128] && bitmap==probe(0x20000000u),"UI isolation");
+        materials[0].width=materials[0].height=1;
+    }
     auto original=prepare();
     auto base=render(*original);
     check(cache.instanceCount==2,"animated instances");
+    {
+        // Strip foreground from a small world target, then draw it into a
+        // double-size viewport and read back the upper middle rectangle.
+        auto batch=original->plan(cache);
+        check(renderer.draw(batch,cache,W,H,host.target,0,false,false,true),"display split");
+        check(host.read()[14*W+128]!=base[14*W+128],"UI still baked into world");
+        WGPUTextureDescriptor td=WGPU_TEXTURE_DESCRIPTOR_INIT;
+        td.format=renderer.displayFormat;td.size={2*W,2*H,1};
+        td.usage=WGPUTextureUsage_RenderAttachment|WGPUTextureUsage_CopySrc;
+        auto tex=wgpuDeviceCreateTexture(host.device,&td);
+        auto view=wgpuTextureCreateView(tex,nullptr);
+        auto encoder=wgpuDeviceCreateCommandEncoder(host.device,nullptr);
+        WGPURenderPassColorAttachment ca=WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+        ca.view=view;ca.loadOp=WGPULoadOp_Clear;ca.storeOp=WGPUStoreOp_Store;
+        WGPURenderPassDescriptor rd=WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+        rd.colorAttachmentCount=1;rd.colorAttachments=&ca;
+        auto pass=wgpuCommandEncoderBeginRenderPass(encoder,&rd);
+        renderer.display(pass);
+        wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);
+        WGPUTexelCopyTextureInfo src=WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+        src.texture=tex;src.origin.x=W/2;
+        WGPUTexelCopyBufferInfo dst=WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
+        dst.buffer=host.target;dst.layout.bytesPerRow=W*4;dst.layout.rowsPerImage=H;
+        WGPUExtent3D extent{W,H,1};
+        wgpuCommandEncoderCopyTextureToBuffer(encoder,&src,&dst,&extent);
+        auto command=wgpuCommandEncoderFinish(encoder,nullptr);
+        wgpuQueueSubmit(host.queue,1,&command);
+        auto hud=host.read();
+        check(hud[28*W+128]==base[14*W+128] && hud[14*W+128][3]==0,"display UI resolution");
+        wgpuCommandBufferRelease(command);wgpuCommandEncoderRelease(encoder);
+        wgpuTextureViewRelease(view);wgpuTextureRelease(tex);
+        check(render(*original)==base && !renderer.displayGroup,"display reset");
+    }
     auto probe=[&](unsigned x,unsigned y,Pixel expected){
         auto p=base[y*W+x];
         std::printf("%u,%u: %u %u %u %u\n",x,y,p[0],p[1],p[2],p[3]);

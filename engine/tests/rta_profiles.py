@@ -25,7 +25,7 @@ class Profiles(unittest.TestCase):
         self.assertEqual(launcher.visual_settings(self.root),65535)
         (self.root/"visual.txt").write_text("65536")
         self.assertEqual(launcher.visual_settings(self.root),65536)
-        (self.root/"visual.txt").write_text("524288")
+        (self.root/"visual.txt").write_text("1073741824")
         self.assertEqual(launcher.visual_settings(self.root),0)
 
     def test_button_icons(self):
@@ -141,7 +141,7 @@ class Profiles(unittest.TestCase):
             index.touch()
             for number,game in [(1,"rta"), (2,"rta-eu-101"), (3,"rta"), (1,"rta")]:
                 expected_icons="xbox" if number==1 and launch.called else "playstation"
-                launch.return_value.__enter__.return_value.stderr=["[rta-glyphs] xbox\n","[rta-visual] 524287\n","[rta-visual] 524288\n"]
+                launch.return_value.__enter__.return_value.stderr=["[rta-glyphs] xbox\n","[rta-visual] 1073741823\n","[rta-visual] 1073741824\n"]
                 reserve.return_value = (number, nullcontext())
                 iso = self.root/(game+".iso")
                 iso.write_bytes(b"US" if game=="rta" else b"EU")
@@ -170,7 +170,7 @@ class Profiles(unittest.TestCase):
                 shared = saves if game=="rta" else saves/"Profiles"/"eu-1.01"
                 env = launch.call_args.kwargs["env"]
                 updated=expected_icons=="xbox"
-                self.assertEqual(env["RTA_VISUAL"], "524287" if updated else "17" if number==1 else "16")
+                self.assertEqual(env["RTA_VISUAL"], "1073741823" if updated else "17" if number==1 else "16")
                 self.assertEqual(env.get("PS2_TEX_OVERRIDE_DIR"),str(index) if updated else None)
                 self.assertNotIn("PS2_LOOK",env)
                 self.assertEqual(env["RTA_SAVES"], str(shared/"Progress"))

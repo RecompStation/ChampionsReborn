@@ -10,9 +10,20 @@ enum Feature : unsigned {
     occlusion=64, bloom=128, haze=256, post=occlusion|bloom|haze, renderer=512, animation=1024,
     dynamic=2048, castShadows=4096, reflections=8192, mist=16384, economy=32768, nativeMode=65536,
     anisotropic=131072, gpuShadows=262144,
-    enhanced=dynamic|castShadows|reflections|mist
+    displayUI=1u<<19, enhancedText=1u<<20, filterMask=3u<<21, zoomMask=7u<<23,
+    detail=1u<<26, surfaces=1u<<27, scalable=1u<<28, uiPack=1u<<29,
+    nativeExtras=scalable|uiPack|displayUI|enhancedText|filterMask|zoomMask|detail|surfaces,
+    enhanced=dynamic|castShadows|reflections|mist|detail|surfaces
 };
-constexpr unsigned mask=63|post|renderer|animation|enhanced|economy|nativeMode|anisotropic|gpuShadows;
+inline unsigned uiQuality(unsigned bits){
+    return (bits&filterMask)==filterMask?2u:unsigned(bool(bits&displayUI));
+}
+inline unsigned textQuality(unsigned bits){
+    return bits&scalable?2u:unsigned(bool(bits&enhancedText));
+}
+inline constexpr unsigned zoomLevels[]={100,110,125,150,75,90};
+inline unsigned zoom(unsigned bits){return zoomLevels[((bits>>23)&7)%6];}
+constexpr unsigned mask=nativeExtras|63|post|renderer|animation|enhanced|economy|nativeMode|anisotropic|gpuShadows;
 inline constexpr unsigned defaults=smooth;
 inline const bool managed=!os::env("RTA_VISUAL").empty();
 inline unsigned initial(){
@@ -34,7 +45,7 @@ inline unsigned flags(){
     // Both legacy shadow flags represent the enhanced preset. Use the
     // active backend until a requested renderer change takes effect.
     if(bits&gpuShadows)bits|=castShadows;
-    if(!nativeStartup)return bits&~(anisotropic|gpuShadows);
+    if(!nativeStartup)return bits&~(anisotropic|gpuShadows|nativeExtras);
     if(bits&castShadows)bits|=gpuShadows;
     return bits|renderer;
 }

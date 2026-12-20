@@ -1,5 +1,82 @@
 # Native engine roadmap and implementation notes
 
+## Native UI quality (U1–U8)
+
+The four controls in Visual > Advanced supersede the earlier UI filter,
+resolution, HUD scale and text toggles. Both launchers encode the same
+30-bit settings word. Old settings remain readable. Applying a preset
+normalizes legacy smooth/sharp selections. Hybrid masks the Native bits.
+
+- U1. The game submits sprite rectangles and atlas coordinates. The host
+  display draws the Native foreground after the world blit. Internal PPM
+  captures exercise filtering and layout but exclude that final scaling.
+  The original inventory turntable, item tooltip, scripted movies and
+  fallback screens stay together on their existing path.
+- U2–U4. Scalable uses a local signed-distance approximation based on the
+  interpolated atlas coverage and screen derivatives. Cubic reconstruction
+  uses premultiplied samples to avoid transparent colour bleed. There is
+  no Unicode guess or installed font requirement. The glyph key is the
+  decoded page plus the original UV rectangle. Disc language, icon remaps,
+  placement, clipping, depth and advance remain authored. The technique
+  improves magnification but cannot replace missing source contours.
+- U5–U7. Scale after progressive reconstruction and clipping. HUD groups
+  and the map use their original anchors. A non-gameplay foreground fits
+  as one group inside the viewport, excluding full-screen quads. Keep
+  original input coordinates and inventory ownership. RTA_HUD_PERCENT
+  overrides the selector for diagnostics.
+- UI packs. Set RTA_UI_TRACE=1 and read [ui-page] lines for decoded keys,
+  dimensions and first use. RTA_UI_DIR overrides the launcher Textures/UI
+  directory. ui.txt lists one 16-digit hex key per line. Supply a matching
+  <key>.png in ordinary progressive RGBA order at the original aspect and
+  equal or larger dimensions, preserving the complete atlas layout. Remaps
+  and localized fonts can have different keys. Limits are 2048 per axis,
+  1024 entries and 32 MiB decoded resident pages. Restart to reload. A page
+  miss or a frame that would exceed the atlas budget retains original art.
+- U8. renderer.cpp checks progressive and replacement atlas selection,
+  adjacent edges and menu scale. gpu_scene.cpp checks a generated diagonal
+  glyph, icon filtering, world isolation and double-size output. Windows
+  ps2run checks used USA 2.00 dungeon Vulkan and Europe 1.01 hub D3D12.
+  At 3x, changing Enhanced to Scalable with HD selected changed 25405 and
+  13735 pixels respectively. Both scripted menus emitted the same four
+  setting changes. Original Native Vulkan baselines, Hybrid controls and
+  two inventory fields matched byte for byte per edition. Window checks
+  used 1920x1080 and 2560x1080 respectively. No Linux gameplay or physical
+  display measurement is implied.
+
+## Native UI and surface detail (G1–G8)
+
+- G1/G2. The production WebGPU device can retain the foreground range for
+  the host display pass. The world stays at internal resolution. Bind groups
+  are released at handoff, including transitions to original rendering.
+  Bitmap labels preserve authored advances. Sharp narrows the interpolation
+  region for magnified icons. Smooth uses bilinear filtering. Enhanced text
+  adjusts coverage separately. Internal PPM capture intentionally draws the
+  whole picture at internal resolution, so it cannot verify the final display pass.
+- G3. Gameplay map geometry has its own transform. Connected sprite tiles
+  share a scale and viewport anchor. Above 16:9, Match display UI compensates
+  HUD width relative to viewport height. Keep inventory, preview and menu
+  authority in the original layout. RTA_HUD_PERCENT overrides the user scale.
+- G4/G5. A material word stores roughness, specular intensity, metallic
+  fraction and normal strength. Optional packed XY gradients sit after
+  albedo and before mip levels. Terrain caches hold at most 16 MiB of
+  generated detail per scene. Actor slopes follow the four-megapixel
+  source cache. Each slope pair occupies two bytes. The optional PNG
+  cache is capped at 16 MiB. See README.txt for local pack format.
+- G6/G7. Tangents come from world and UV derivatives. Relief fades under
+  minification. Low quality uses one slope lookup instead of four. The
+  material response uses the existing directional and point lights.
+  Original opaque assets use dielectric defaults and existing gloss hints.
+  Metallic values require explicit material input. Masks, UI and effects
+  stay outside automatic generation. No disc offsets or conversion changes.
+- G8. Run gpu_scene for display-target readback, reversion to internal
+  rendering, isolated normal and finish changes, and foreground exclusion.
+  Run renderer for anchored HUD groups and native_pipeline for continuity.
+  rta_profiles.py checks Linux launch settings and game-to-launcher updates.
+  Windows --check inspects both launcher modes after game preparation.
+  Use separate disposable saves for US and EU. Recheck the dungeon with
+  HUD scale 125% as the checkpoint notice appears. The fixed --health
+  sampling rectangle in frame_audit.py assumes 100% scale.
+
 ## Rendering stability checks (R1–R8)
 
 1. Set `RTA_FRAME_AUDIT=1` to trace input and completed frame coverage. Use

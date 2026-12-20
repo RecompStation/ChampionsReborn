@@ -880,7 +880,14 @@ struct RtaOptions {
                 toggle(visual::mist,"Ground mist");
             }else{
                 toggle(visual::animation,"Native animation");
-                if(!native){
+                if(native){
+                    toggle(visual::detail,"Normal mapping");
+                    toggle(visual::surfaces,"Surface materials");
+                    row(-1,std::string("UI quality: ")+std::array{"Original","Enhanced","HD"}[visual::uiQuality(bits)]);
+                    row(-1,"UI scale: "+std::to_string(visual::zoom(bits))+"%");
+                    row(-1,std::string("Text quality: ")+std::array{"Original","Enhanced","Scalable"}[visual::textQuality(bits)]);
+                    toggle(visual::uiPack,"HD UI textures");
+                }else{
                     toggle(visual::meshes,"Native character meshes");
                     toggle(visual::renderer,"Hybrid geometry");
                     toggle(visual::shadows,"Contact shadows");
@@ -1042,7 +1049,23 @@ struct RtaOptions {
             if(press&yes){page=index+6;cursor=0;consume=yes;}
         } else if(page>=7 && page<=10 && ((press&yes) || (repeat&0xc0a000))){
             auto bits=visual::requested();
-            if(page==9 && index==0){
+            if(page==10 && (bits&visual::nativeMode) && index>0){
+                if(index>=3 && index<=5){
+                    const unsigned count=index==4?6:3;
+                    const auto level=index==3?visual::uiQuality(bits):index==5?visual::textQuality(bits):(bits>>23)&7;
+                    auto next=(level+((repeat&0x408000)?count-1:1))%count;
+                    if(index==4)bits=(bits&~visual::zoomMask)|(next<<23);
+                    if(index==3)bits=(bits&~(visual::displayUI|visual::filterMask))|
+                        (next?visual::displayUI|(next==2?visual::filterMask:2u<<21):0);
+                    if(index==5)bits=(bits&~(visual::enhancedText|visual::scalable))|
+                        (next==2?visual::scalable:next?visual::enhancedText:0);
+                }else if(index==6){
+                    bits^=visual::uiPack;
+                }else{
+                    constexpr unsigned extra[]={0,visual::detail,visual::surfaces};
+                    if(index<3)bits^=extra[index];
+                }
+            }else if(page==9 && index==0){
                 const unsigned level=bits&visual::dynamic?2:bits&visual::lighting?1:0;
                 const unsigned next=(level+((repeat&0x408000)?2:1))%3;
                 bits&=~(visual::dynamic|visual::lighting);

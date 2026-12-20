@@ -43,7 +43,45 @@ inline void terrainMips(std::vector<unsigned>& words,unsigned base){
         first=dst;w/=2;h/=2;
     }
 }
-enum Effect : unsigned { gpuShadows=262144, worldLighting=2,colourBoost=8,ao=64,bloom=128,haze=256,dynamicLight=2048,shadows=4096,reflection=8192,mist=16384,economy=32768 };
+// One material word, followed by two signed tangent slopes per texel.
+struct Finish {
+    unsigned roughness=196,specular=65,metallic=0,strength=120;
+    unsigned pack()const{
+        return std::min(255u,roughness)|(std::min(255u,specular)<<8)|
+               (std::min(255u,metallic)<<16)|(std::min(255u,strength)<<24);
+    }
+};
+inline std::vector<unsigned> slopes(const auto& image){
+    unsigned w=image.w,h=image.h;
+    if(w<4 || h<4 || w>512 || h>512 || image.rgba.size()!=w*h)return {};
+    std::vector<unsigned> map((w*h+1)/2);
+    auto luminance=[&](unsigned i){
+        auto p=image.rgba[i];
+        return (int(p[0])*54+int(p[1])*183+int(p[2])*19)>>8;
+    };
+    // Clamp the derivative of painted edges to limit false relief.
+    auto encode=[](int d){return unsigned(std::clamp(d*2,-96,96))&255;};
+    for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++){
+        unsigned i=y*w+x;
+        int dx=luminance(x?i-1:i)-luminance(x+1<w?i+1:i);
+        int dy=luminance(y?i-w:i)-luminance(y+1<h?i+w:i);
+        map[i/2]|=(encode(dx)|(encode(dy)<<8))<<((i%2)*16);
+    }
+    return map;
+}
+inline bool attachDetail(std::vector<unsigned>& atlas,unsigned base,Finish finish,std::span<const unsigned> data){
+    if(base>=atlas.size() || (atlas[base]&0x40000000u))return false;
+    const auto n=(atlas[base]&65535u)*((atlas[base]>>16)&16383u);
+    if(!n || base+1+n>atlas.size() || (!data.empty() && data.size()!=(n+1)/2) ||
+       atlas.size()+1+data.size()>wordLimit/2)return false;
+    if(data.empty())finish.strength=0;
+    else if(!finish.strength)return false;
+    atlas[base]|=0x40000000u;
+    auto at=atlas.insert(atlas.begin()+base+1+n,finish.pack());
+    atlas.insert(at+1,data.begin(),data.end());
+    return true;
+}
+enum Effect : unsigned { detail=1u<<26, surfaces=1u<<27, gpuShadows=262144, worldLighting=2,colourBoost=8,ao=64,bloom=128,haze=256,dynamicLight=2048,shadows=4096,reflection=8192,mist=16384,economy=32768 };
 struct Surface {
     Layer layer=Layer::surface;
     // A low-pass cutout writes depth directly, without a translucent edge pass.
@@ -65,6 +103,7 @@ struct Surface {
         return (binding&(highAlphaCutout|singlePass))==highAlphaCutout;
     }
     bool mask{},lit{},glossy{},keepLowAlpha{};
+    Finish finish{};
     unsigned bind(unsigned offset)const{
         auto mode=state(layer,mask).blend!=Blend::cutout?Coverage::solid:
                   keepLowAlpha?Coverage::low:Coverage::high;

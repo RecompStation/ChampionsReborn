@@ -42,7 +42,8 @@ Getting started
    from the title screen. Resume latest uses the latest F5 snapshot instead.
 
 Visual settings
-Hybrid is the default. To try the new renderer, select Native (Experimental)
+RecompEngine offers two rendering modes. Original is the default and keeps
+the compatibility renderer. To try the experimental Reborn Renderer, select it
 under Visual > Rendering Mode, apply the change and restart. Native animation
 adds foot placement and tail motion on supported rigs.
 
@@ -54,39 +55,39 @@ visual settings and rebuild with at least 10 GiB free. To return to compact
 storage, clear that option, apply and rebuild.
 
 Use Visual in the launcher and select Apply visual. In game, use Options >
-Visual. Lighting and effects groups Lighting, Shadows, Ambient occlusion,
-Bloom, Reflections, Distance haze and Ground mist. Enhanced shadows replaces
-the separate Cast shadows and GPU shadows controls. Native uses the GPU
-shadow map and Hybrid uses the CPU scene map. Contact shadows remains a
-separate Hybrid option under Advanced. Reset on the main Visual page
-restores Hybrid and the defaults.
+Visual. Lighting and effects groups Lighting, Shadows, Ambient Occlusion,
+Bloom, Reflections and Distance haze. Enhanced shadows replaces
+the separate Cast shadows and GPU shadows controls. Reborn Renderer uses the GPU
+shadow map and Original uses the CPU scene map. Contact shadows remains a
+separate Original option under Advanced. Reset on the main Visual page
+restores Original and the defaults.
 
-Native mode upgrades the existing switches without changing saved preferences.
+Reborn Renderer mode upgrades the existing switches without changing saved preferences.
 Image quality > Colour grading adjusts midtone contrast, saturation and tint.
-Lighting and effects > Multi-scale occlusion (Ambient occlusion in the launcher)
+Lighting and effects > Ambient Occlusion
 adds contact shading at three distances. Soft bloom spreads light around bright
 highlights. Effects quality Low halves the sampling directions for both.
-These filters run before the foreground UI. Hybrid retains its original effects.
+These filters run before the foreground UI. Original retains its original effects.
 Restart the game when changing rendering modes.
 
-Native controls are on the launcher Visuals page and in Visual > Advanced
+Reborn Renderer controls are on the launcher Visuals page and in Visual > Advanced
 during play. Existing profiles start with these enhancements off.
 
-* UI quality controls Native foreground graphics. Original uses the internal
+* UI quality controls Reborn Renderer foreground graphics. Original uses the internal
   resolution. Enhanced draws at display resolution with sharper sampling.
   HD also reconstructs magnified icons, panels and bars with cubic filtering.
-* Text quality is separate. Enhanced strengthens the original bitmap lettering.
-  Scalable reconstructs outlines at display size using each disc's own atlas,
+  Text follows UI quality. Enhanced strengthens the original bitmap lettering.
+  HD uses scalable text and reconstructs outlines at display size using each disc's own atlas,
   keeping the original spacing, accents, colour and button mappings. It cannot
-  recover every detail lost in the original artwork. Try HD and Scalable first.
-* UI scale (75% to 150%) adjusts grouped HUD elements and Native menu layouts.
+  recover every detail lost in the original artwork. Try HD first.
+* UI scale (75% to 150%) adjusts grouped HUD elements and Reborn Renderer menu layouts.
   The layout limits enlargement to keep content on screen. Inventory including
   tooltips, movies and original fallback screens retain the original pass.
 * HD UI textures enables optional replacement atlases. No pack is bundled.
   Place ui.txt and PNG files in Textures/UI under the launcher Textures
   folder. Restart after installing or changing files. Missing pages use
   original art. This setting works independently of world texture packs.
-  Scalable text or HD UI textures also selects display output for foreground
+  HD UI textures also selects display output for foreground
   graphics, even when UI quality is Original.
 * Normal mapping derives small surface slopes from eligible opaque textures
   at load time, caching them in memory until eviction. Surface materials
@@ -143,7 +144,7 @@ Windows matching the desktop height or width use a borderless frame to fit.
 Ultrawide uses the chosen resolution's exact ratio, including 3440x1440,
 3840x1600 and 5120x2160. For a 2160-pixel-high desktop, select 3840x2160
 for 16:9 or 5120x2160 for ultrawide. F11 toggles desktop fullscreen.
-Wider views expand the gameplay camera. Enhanced and HD UI quality keep Native HUD
+Wider views expand the gameplay camera. Enhanced and HD UI quality keep the HUD
 groups in proportion beyond 16:9. Movies and original menus may stretch.
 Use Play rather than an old snapshot if the camera retains its previous size.
 Projection and inventory adjustments are based on No.47 and Switz0018's
@@ -153,7 +154,7 @@ The launcher sets this scale at startup. F11 toggles fullscreen.
 On Windows, RX 7900 cards prefer Vulkan at 3x and 4x with Direct3D 12
 as a fallback. Try 3x for smoother gameplay. To force Direct3D 12,
 set PS2_GPU_BACKEND=dx12 before starting ChampionsReborn.exe.
-With both quality controls at Original and no UI pack enabled, the Native
+With UI quality at Original and no UI pack enabled, the Reborn Renderer
 foreground follows internal resolution.
 Try 2x or higher for sharper edges. Detail is limited by the original artwork.
 Apply changes on each tab before switching tabs. Controls maps keyboard

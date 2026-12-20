@@ -15,12 +15,19 @@ enum Feature : unsigned {
     nativeExtras=scalable|uiPack|displayUI|enhancedText|filterMask|zoomMask|detail|surfaces,
     enhanced=dynamic|castShadows|reflections|mist|detail|surfaces
 };
-inline unsigned uiQuality(unsigned bits){
+inline constexpr unsigned uiQuality(unsigned bits){
     return (bits&filterMask)==filterMask?2u:unsigned(bool(bits&displayUI));
 }
-inline unsigned textQuality(unsigned bits){
-    return bits&scalable?2u:unsigned(bool(bits&enhancedText));
+// Retain the old bit positions so existing profiles still parse. UI
+// quality wins over conflicting legacy text choices on load and live edits.
+inline constexpr unsigned normalize(unsigned bits){
+    const auto level=uiQuality(bits);
+    return (bits&~(mist|scalable|enhancedText)) |
+           (level==2?unsigned(scalable):level?unsigned(enhancedText):0u);
 }
+static_assert(normalize(mist|scalable|enhancedText)==0);
+static_assert(normalize(displayUI|scalable)==(displayUI|enhancedText));
+static_assert(normalize(displayUI|filterMask|enhancedText|mist)==(displayUI|filterMask|scalable));
 inline constexpr unsigned zoomLevels[]={100,110,125,150,75,90};
 inline unsigned zoom(unsigned bits){return zoomLevels[((bits>>23)&7)%6];}
 constexpr unsigned mask=nativeExtras|63|post|renderer|animation|enhanced|economy|nativeMode|anisotropic|gpuShadows;
@@ -32,7 +39,7 @@ inline unsigned initial(){
     unsigned bits=0;
     const auto end=value.data()+value.size();
     auto parsed=std::from_chars(value.data(),end,bits);
-    return parsed.ec==std::errc{} && parsed.ptr==end && bits<=mask ? bits : 0;
+    return parsed.ec==std::errc{} && parsed.ptr==end && bits<=mask ? normalize(bits) : 0;
 }
 // The scene hooks and GPU queues select their protocol once at startup.
 // Keep the requested mode separate so live adjustments cannot split a frame.
@@ -53,6 +60,7 @@ inline unsigned look(unsigned value){
     return (value&~1u)|unsigned((flags()&smooth)!=0);
 }
 inline void set(unsigned bits){
+    bits=normalize(bits);
     settings.store(bits&mask,std::memory_order_relaxed);
     std::fprintf(stderr,"[rta-visual] %u\n",bits&mask);
     std::fflush(stderr);

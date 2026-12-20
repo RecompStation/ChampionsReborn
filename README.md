@@ -123,7 +123,8 @@ See [engine/LICENSE](engine/LICENSE) for the upstream MIT notice and [the player
 
 ## Native engine development
 
-Hybrid is the default. To try the new renderer, select Native (Experimental)
+RecompEngine offers two rendering modes. Original is the default and keeps
+the compatibility renderer. To try the experimental Reborn Renderer, select it
 under Visual > Rendering Mode, apply the change and restart. Native animation
 adds foot placement and tail motion on supported rigs.
 
@@ -134,41 +135,41 @@ edition, enable Cache large textures on rebuild in the launcher, apply the
 visual settings and rebuild with at least 10 GiB free. To return to compact
 storage, clear that option, apply and rebuild.
 
-See the [native engine roadmap](NATIVE-ENGINE.md#roadmap) for completed phases, remaining work and verification criteria. Phase 8 provides independent asset previews. Phase 9 adds an opt-in [native gameplay renderer](NATIVE-ENGINE.md#independent-gameplay-frames) for the supported disc profiles. The launcher still defaults to hybrid rendering.
+See the [native engine roadmap](NATIVE-ENGINE.md#roadmap) for completed phases, remaining work and verification criteria. Phase 8 provides independent asset previews. Phase 9 adds an opt-in [native gameplay renderer](NATIVE-ENGINE.md#independent-gameplay-frames) for the supported disc profiles. RecompEngine defaults to Original rendering.
 
 Use **Visual** in the launcher or **Options > Visual** in the title and pause menus. Select **Apply visual** in the launcher. In-game changes apply immediately and are saved to the launcher, except that Rendering Mode and HD texture packs take effect on the next start. Anti-aliasing defaults to on. Other effects are opt-in.
 
 - **Effects quality** changes the cost of enabled effects. Low reduces shadow
   resolution, reflection steps and fullscreen filter work.
 - **Image quality** includes Anti-aliasing (formerly Edge smoothing), Colour
-  boost, HD texture packs and, in Native mode, Anisotropic filtering. The
+  boost, HD texture packs and, in Reborn Renderer mode, Anisotropic filtering. The
   latter builds mipmaps for opaque terrain and takes up to four samples.
   Anti-aliasing runs during window presentation, after raw frame captures.
-- **Lighting and effects** groups Lighting, Shadows, Ambient occlusion, Bloom,
-  Reflections, Distance haze and Ground mist. Enhanced lighting selects the
+- **Lighting and effects** groups Lighting, Shadows, Ambient Occlusion, Bloom,
+  Reflections and Distance haze. Enhanced lighting selects the
   previous World lighting effect. Dynamic selects the local light option.
   Existing combined lighting settings persist until you change Lighting.
 - **Shadows** accepts either legacy Cast shadows or GPU shadows as Enhanced.
-  Native uses a directional GPU shadow map (1024 x 1024 on High or 512 x 512
-  on Low). Hybrid uses the CPU scene map. Both work independently of Lighting.
+  Reborn Renderer uses a directional GPU shadow map (1024 x 1024 on High or 512 x 512
+  on Low). Original uses the CPU scene map. Both work independently of Lighting.
   Casters outside the submitted scene can be missing.
-- **Advanced** keeps Native animation available. Hybrid also offers Native
-  character meshes, Hybrid geometry and Contact shadows. In the launchers,
+- **Advanced** keeps Native animation available. Original also offers Native
+  character meshes, Enhanced geometry and Contact shadows. In the launchers,
   unavailable settings are disabled and retain their values when switching modes.
 
-**Reset all Visual settings** on the main Visual page restores Hybrid and the defaults.
+**Reset all Visual settings** on the main Visual page restores Original and the defaults.
 
-**Rendering Mode** defaults to **Hybrid**. Choose **Native (Experimental)**
+RecompEngine defaults to **Original** under **Rendering Mode**. This is the
+compatibility renderer. Choose **Reborn Renderer** (experimental)
 in Visual and select **Apply visual** to use the independent renderer on the next
 launch. No other switches are required. In **Options > Visual**, confirm the
 mode or press left or right to change it. Restart the game when prompted.
-The **Hybrid geometry** setting retains your previous Native renderer preference
-for Hybrid mode and has no effect on Native mode.
+The **Enhanced geometry** setting applies only to Original mode.
 
-Hybrid geometry streams level geometry from your ISO and uses disc textures
+Enhanced geometry streams level geometry from your ISO and uses disc textures
 for matching terrain and worn equipment. Dynamic lighting reads each level's
 light direction and colour. Shadows and reflections can include nearby scenery
-outside your view. In Hybrid mode unsupported draws use the original path. Native
+outside your view. In Original mode unsupported draws use the original path. Native
 animation decodes supported motion clips and skins character meshes.
 Both are experimental and off by default. You can switch either one
 during play. Like Native meshes, they use additional CPU time and memory.

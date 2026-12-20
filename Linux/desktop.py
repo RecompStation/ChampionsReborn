@@ -187,7 +187,6 @@ class Desktop:
         self.visual_flags=flags
         self.hud_scale.current(((flags>>23)&7)%6)
         self.ui_quality.current(2 if (flags>>21)&3==3 else (flags>>19)&1)
-        self.text_quality.current(2 if flags&(1<<28) else (flags>>20)&1)
         self.quality.current(int(bool(flags&32768)))
         self.lighting.current(2 if flags&2048 else (flags>>1)&1)
         self.shadows.current(int(bool(flags&(4096|262144))))
@@ -198,7 +197,6 @@ class Desktop:
     def refresh_mode(self):
         native=self.render_mode.current()==1
         self.visual_boxes[8].configure(text="Colour grading" if native else "Colour boost")
-        self.visual_boxes[64].configure(text="Ambient occlusion (multi-scale)" if native else "Ambient occlusion")
         self.visual_boxes[128].configure(text="Soft bloom" if native else "Bloom")
         for widget in self.hybrid_rows+self.native_rows:
             widget.pack_forget()
@@ -211,10 +209,10 @@ class Desktop:
         p=self.page("Visual","Visual settings")
         row=self.row(p)
         ttk.Label(row,text="Rendering Mode").pack(side="left")
-        self.render_mode=ttk.Combobox(row,width=23,state="readonly",values=("Hybrid","Native (Experimental)"))
+        self.render_mode=ttk.Combobox(row,width=23,state="readonly",values=("Original","Reborn Renderer"))
         self.render_mode.pack(side="left",padx=12)
         self.render_mode.bind("<<ComboboxSelected>>",lambda _:self.refresh_mode())
-        ttk.Label(row,text="Applies on next game launch").pack(side="left")
+        ttk.Label(row,text="RecompEngine  |  Next launch").pack(side="left")
         row=self.row(p)
         def choice(label,values):
             ttk.Label(row,text=label).pack(side="left")
@@ -224,23 +222,23 @@ class Desktop:
         self.quality=choice("Effects quality",("High","Low"))
         self.lighting=choice("Lighting",("Original","Enhanced","Dynamic"))
         self.shadows=choice("Shadows",("Original","Enhanced"))
-        options=[(16,"Anti-aliasing"),(131072,"Anisotropic filtering (Native)"),
+        options=[(16,"Anti-aliasing"),(131072,"Anisotropic filtering (Reborn Renderer)"),
                  (8,"Colour boost"),(32,"HD texture packs (restart)"),
-                 (64,"Ambient occlusion"),(128,"Bloom"),(8192,"Reflections"),(256,"Distance haze"),
-                 (16384,"Ground mist"),(1024,"Native animation"),
-                 (1,"Native character meshes (Hybrid)"),(512,"Hybrid geometry"),(4,"Contact shadows (Hybrid)")]
+                 (64,"Ambient Occlusion"),(128,"Bloom"),(8192,"Reflections"),(256,"Distance haze"),
+                 (1024,"Native animation")]
+        hybrid_options=[(1,"Native character meshes (Original)"),(512,"Enhanced geometry"),(4,"Contact shadows (Original)")]
         self.visual={}
         self.visual_boxes={}
         hybrid=ttk.Frame(p)
-        for i,(flag,label) in enumerate(options):
-            if i==10:
-                hybrid.pack(fill="x")
-            if i%2==0:
-                row=self.row(p if i<10 else hybrid)
-            self.visual[flag]=tk.BooleanVar()
-            box=ttk.Checkbutton(row,text=label,variable=self.visual[flag],width=34)
-            box.pack(side="left")
-            self.visual_boxes[flag]=box
+        for parent,group in ((p,options),(hybrid,hybrid_options)):
+            for i,(flag,label) in enumerate(group):
+                if i%2==0:
+                    row=self.row(parent)
+                self.visual[flag]=tk.BooleanVar()
+                box=ttk.Checkbutton(row,text=label,variable=self.visual[flag],width=34)
+                box.pack(side="left")
+                self.visual_boxes[flag]=box
+        hybrid.pack(fill="x")
         self.hybrid_rows=[self.visual_boxes[f].master for f in (1,4)]
         extra=ttk.Frame(p)
         extra.pack(fill="x")
@@ -256,7 +254,6 @@ class Desktop:
         self.native_rows.append(row)
         self.hud_scale=choice("UI scale",("100%","110%","125%","150%","75%","90%"))
         self.ui_quality=choice("UI quality",("Original","Enhanced","HD"))
-        self.text_quality=choice("Text quality",("Original","Enhanced","Scalable"))
         self.full_content=tk.BooleanVar()
         ttk.Checkbutton(p,text="Cache large textures on rebuild (requires 10 GiB free)",
                         variable=self.full_content).pack(anchor="w")
@@ -265,8 +262,7 @@ class Desktop:
         def apply():
             bits=sum(flag for flag,v in self.visual.items() if v.get())
             bits|=self.hud_scale.current()<<23
-            bits|=(0,(1<<19)|(2<<21),(1<<19)|(3<<21))[self.ui_quality.current()]
-            bits|=(0,1<<20,1<<28)[self.text_quality.current()]
+            bits|=(0,(1<<19)|(2<<21)|(1<<20),(1<<19)|(3<<21)|(1<<28))[self.ui_quality.current()]
             bits|=self.quality.current()*32768 | self.shadows.current()*4096
             bits|=(0,2,2048|(self.visual_flags&2))[self.lighting.current()]
             self.visual_flags=bits
@@ -281,7 +277,7 @@ class Desktop:
             self.full_content.set(False)
             self.render_mode.current(0)
             self.refresh_mode()
-            for box in (self.quality,self.lighting,self.shadows,self.hud_scale,self.ui_quality,self.text_quality):
+            for box in (self.quality,self.lighting,self.shadows,self.hud_scale,self.ui_quality):
                 box.current(0)
             for flag,var in self.visual.items():
                 var.set(flag==16)

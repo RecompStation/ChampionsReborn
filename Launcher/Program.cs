@@ -164,7 +164,7 @@ partial class Champions : Form, IMessageFilter {
                     form.DrawToBitmap(shot,form.Bounds with { X=0,Y=0 });
                     shot.Save($"screen-{i}.png");
                     if(i==5){
-                        var mode=form.page.Controls.OfType<ComboBox>().Single(c=>c.Items.Contains("Native (Experimental)"));
+                        var mode=form.page.Controls.OfType<ComboBox>().Single(c=>c.Items.Contains("Reborn Renderer"));
                         foreach(int choice in new[]{0,1}){
                             mode.SelectedIndex=choice;
                             Application.DoEvents();
@@ -492,10 +492,10 @@ partial class Champions : Form, IMessageFilter {
     }
     void VisualPage(){
         TextAt(page,0,4,185,"Rendering Mode",13,true);
-        var mode=Add(page,new ComboBox{DropDownStyle=ComboBoxStyle.DropDown},188,1,246,32);
-        mode.Items.AddRange(["Hybrid","Native (Experimental)"]);
+        var mode=Add(page,new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},188,1,246,32);
+        mode.Items.AddRange(["Original","Reborn Renderer"]);
         mode.SelectedIndex=(VisualFlags(settings)&NativeMode)!=0?1:0;
-        TextAt(page,450,5,260,"Applies on next game launch.");
+        TextAt(page,450,5,260,"RecompEngine  |  Next launch");
         int flags=VisualFlags(settings);
         ComboBox Choice(string label,int x,int width,string[] choices,int value){
             TextAt(page,x,37,width,label);
@@ -508,11 +508,11 @@ partial class Champions : Form, IMessageFilter {
         var lighting=Choice("Lighting",245,220,["Original","Enhanced","Dynamic"],(flags&2048)!=0?2:flags>>1&1);
         var shadows=Choice("Shadows",490,220,["Original","Enhanced"],(flags&(4096|262144))!=0?1:0);
         (int flag,string label)[] options=[
-            (16,"Anti-aliasing"),(131072,"Anisotropic filtering (Native)"),
+            (16,"Anti-aliasing"),(131072,"Anisotropic filtering (Reborn Renderer)"),
             (8,"Colour boost"),(32,"HD texture packs (restart)"),
-            (64,"Ambient occlusion"),(128,"Bloom"),(8192,"Reflections"),(256,"Distance haze"),
-            (16384,"Ground mist"),(1024,"Native animation"),
-            (1,"Native character meshes (Hybrid)"),(512,"Hybrid geometry"),(4,"Contact shadows (Hybrid)")];
+            (64,"Ambient Occlusion"),(128,"Bloom"),(8192,"Reflections"),(256,"Distance haze"),
+            (1024,"Native animation"),
+            (1,"Native character meshes (Original)"),(512,"Enhanced geometry"),(4,"Contact shadows (Original)")];
         var checks=new Dictionary<int,CheckBox>();
         for(int i=0;i<options.Length;i++){
             var (flag,label)=options[i];
@@ -520,7 +520,7 @@ partial class Champions : Form, IMessageFilter {
             box.Checked=(flags&flag)!=0;
             checks[flag]=box;
         }
-        // Native controls occupy the two rows reserved for Hybrid geometry.
+        // Native controls occupy the two rows reserved for Enhanced geometry.
         void NativeCheck(int flag,int x,int width,string label){
             var box=Add(page,new CheckBox(),x,221,width,25,label);
             box.Checked=(flags&flag)!=0;
@@ -529,9 +529,6 @@ partial class Champions : Form, IMessageFilter {
         NativeCheck(1<<26,0,177,"Normal mapping");
         NativeCheck(1<<27,177,190,"Surface materials");
         NativeCheck(1<<29,367,260,"HD UI textures");
-        var textQuality=Add(page,new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},490,246,238,28);
-        textQuality.Items.AddRange(["Text quality: Original","Text quality: Enhanced","Text quality: Scalable"]);
-        textQuality.SelectedIndex=(flags&(1<<28))!=0?2:(flags>>20)&1;
         var zoom=Add(page,new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},0,246,220,28);
         zoom.Items.AddRange(["UI scale: 100%","UI scale: 110%","UI scale: 125%","UI scale: 150%","UI scale: 75%","UI scale: 90%"]);
         zoom.SelectedIndex=((flags>>23)&7)%6;
@@ -541,10 +538,9 @@ partial class Champions : Form, IMessageFilter {
         void RefreshMode(){
             bool native=mode.SelectedIndex==1;
             checks[8].Text=native?"Colour grading":"Colour boost";
-            checks[64].Text=native?"Ambient occlusion (multi-scale)":"Ambient occlusion";
             checks[128].Text=native?"Soft bloom":"Bloom";
             checks[1].Visible=checks[512].Visible=checks[4].Visible=!native;
-            zoom.Visible=filter.Visible=textQuality.Visible=native;
+            zoom.Visible=filter.Visible=native;
             foreach(var (flag,box) in checks)if(flag>=1<<19)box.Visible=native;
             checks[131072].Enabled=mode.SelectedIndex==1;
         }
@@ -562,8 +558,11 @@ partial class Champions : Form, IMessageFilter {
             int bits=mode.SelectedIndex==1?NativeMode:0;
             foreach(var (flag,box) in checks)if(box.Checked)bits|=flag;
             bits|=zoom.SelectedIndex<<23;
-            bits|=filter.SelectedIndex switch { 1=>(1<<19)|(2<<21),2=>(1<<19)|(3<<21),_=>0 };
-            bits|=textQuality.SelectedIndex switch { 1=>1<<20,2=>1<<28,_=>0 };
+            bits|=filter.SelectedIndex switch {
+                1=>(1<<19)|(2<<21)|(1<<20),
+                2=>(1<<19)|(3<<21)|(1<<28),
+                _=>0
+            };
             if(quality.SelectedIndex==1)bits|=32768;
             if(shadows.SelectedIndex==1)bits|=4096;
             bits|=lighting.SelectedIndex switch{1=>2,2=>2048|(flags&2),_=>0};
@@ -573,7 +572,7 @@ partial class Champions : Form, IMessageFilter {
         Btn(actionsBar,195,2,200,"Reset defaults",()=>{
             mode.SelectedIndex=0;
             flags=16;
-            zoom.SelectedIndex=filter.SelectedIndex=textQuality.SelectedIndex=quality.SelectedIndex=lighting.SelectedIndex=shadows.SelectedIndex=0;
+            zoom.SelectedIndex=filter.SelectedIndex=quality.SelectedIndex=lighting.SelectedIndex=shadows.SelectedIndex=0;
             foreach(var (flag,box) in checks)box.Checked=flag==16;
             full.Checked=false;
             Save(settings with{Visual=16,NativeMesh=false,FullContent=false});

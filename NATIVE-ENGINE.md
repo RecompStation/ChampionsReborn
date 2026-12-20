@@ -1,9 +1,15 @@
-# Native engine roadmap and implementation notes
+# RecompEngine roadmap and implementation notes
+
+Player-facing Rendering Mode names are **Original** (formerly Hybrid,
+the default compatibility path) and **Reborn Renderer** (formerly Native,
+experimental). Historical test results and internal identifiers retain the
+earlier terms. The mode bit and saved profiles are unchanged.
 
 ## Native UI quality (U1–U8)
 
-The four controls in Visual > Advanced supersede the earlier UI filter,
-resolution, HUD scale and text toggles. Both launchers encode the same
+UI quality, UI scale and HD UI textures supersede the earlier UI controls.
+Original, Enhanced and HD select original, enhanced and scalable text,
+respectively. UI quality overrides old independent text choices. Both launchers encode the same
 30-bit settings word. Old settings remain readable. Applying a preset
 normalizes legacy smooth/sharp selections. Hybrid masks the Native bits.
 
@@ -746,7 +752,7 @@ A moving actor casts a shadow onto other geometry, light movement changes it, an
 
 #### Phase 12 — Environmental effects and polish
 
-Native mode draws the sky, world, ripples and particles before compositing the HUD. Depth-based ambient occlusion, bloom and distance haze run on native targets. Ground mist uses player height and camera depth. Distance haze uses a tint from the active world lighting when available. Low-cost scene effects reduces filter taps, uses a 192 by 192 shadow map, six to twelve reflection steps and at most four local lights. It does not enable any effect on its own.
+Native mode draws the sky, world, ripples and particles before compositing the HUD. Depth-based ambient occlusion, bloom and distance haze run on native targets. Distance haze uses a tint from the active world lighting when available. Low-cost scene effects reduces filter taps, uses a 192 by 192 shadow map, six to twelve reflection steps and at most four local lights. It does not enable any effect on its own.
 
 **Target**
 
@@ -913,7 +919,7 @@ The launcher sets RTA_VISUAL using the following bit values. Legacy RTA_NATIVE_M
 | 8 | Colour boost | Luminance and saturation adjustment on eligible surfaces |
 | 16 | Edge smoothing | Final window AA, shared with F2 |
 | 32 | HD texture packs | Load the local Textures index at startup |
-| 64 | Ambient occlusion | Paired depth samples darken small concavities |
+| 64 | Ambient Occlusion | Paired depth samples darken small concavities |
 | 128 | Bloom | Nearby bright world pixels contribute a soft glow |
 | 256 | Distance haze | Blend distant surfaces towards a cool tint |
 | 512 | Hybrid geometry | Stream supported scene triangles to the compute backend |
@@ -921,7 +927,7 @@ The launcher sets RTA_VISUAL using the following bit values. Legacy RTA_NATIVE_M
 | 2048 | Dynamic lighting | Directional and local lighting on eligible geometry |
 | 4096 | Cast shadows | Project visible geometry into a directional shadow map |
 | 8192 | Reflections | Approximate reflections on tagged models |
-| 16384 | Ground mist | Fade distant low surfaces |
+| 16384 | Reserved | Cleared on load and settings changes |
 | 32768 | Low-cost scene effects | Reduce shadow, reflection and lighting work |
 
 ## Phase 4 world post-processing

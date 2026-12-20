@@ -858,7 +858,7 @@ struct RtaOptions {
                 row(-1,std::string(label)+(bits&bit?": On":": Off"));
             };
             if(page==7){
-                row(-1,std::string("Rendering Mode: ")+(native?"Native (Experimental)":"Hybrid")+
+                row(-1,std::string("Rendering Mode: ")+(native?"Reborn Renderer":"Original")+
                        (native!=visual::nativeStartup?" - Restart":""));
                 row(-1,bits&visual::economy?"Effects quality: Low":"Effects quality: High");
                 row(-1,"Image quality");
@@ -873,11 +873,10 @@ struct RtaOptions {
             }else if(page==9){
                 row(-1,bits&visual::dynamic?"Lighting: Dynamic":bits&visual::lighting?"Lighting: Enhanced":"Lighting: Original");
                 row(-1,bits&(visual::castShadows|visual::gpuShadows)?"Shadows: Enhanced":"Shadows: Original");
-                toggle(visual::occlusion,native?"Multi-scale occlusion":"Ambient occlusion");
+                toggle(visual::occlusion,"Ambient Occlusion");
                 toggle(visual::bloom,native?"Soft bloom":"Bloom");
                 toggle(visual::reflections,"Reflections");
                 toggle(visual::haze,"Distance haze");
-                toggle(visual::mist,"Ground mist");
             }else{
                 toggle(visual::animation,"Native animation");
                 if(native){
@@ -885,11 +884,10 @@ struct RtaOptions {
                     toggle(visual::surfaces,"Surface materials");
                     row(-1,std::string("UI quality: ")+std::array{"Original","Enhanced","HD"}[visual::uiQuality(bits)]);
                     row(-1,"UI scale: "+std::to_string(visual::zoom(bits))+"%");
-                    row(-1,std::string("Text quality: ")+std::array{"Original","Enhanced","Scalable"}[visual::textQuality(bits)]);
                     toggle(visual::uiPack,"HD UI textures");
                 }else{
                     toggle(visual::meshes,"Native character meshes");
-                    toggle(visual::renderer,"Hybrid geometry");
+                    toggle(visual::renderer,"Enhanced geometry");
                     toggle(visual::shadows,"Contact shadows");
                 }
             }
@@ -1050,16 +1048,14 @@ struct RtaOptions {
         } else if(page>=7 && page<=10 && ((press&yes) || (repeat&0xc0a000))){
             auto bits=visual::requested();
             if(page==10 && (bits&visual::nativeMode) && index>0){
-                if(index>=3 && index<=5){
+                if(index==3 || index==4){
                     const unsigned count=index==4?6:3;
-                    const auto level=index==3?visual::uiQuality(bits):index==5?visual::textQuality(bits):(bits>>23)&7;
+                    const auto level=index==3?visual::uiQuality(bits):(bits>>23)&7;
                     auto next=(level+((repeat&0x408000)?count-1:1))%count;
                     if(index==4)bits=(bits&~visual::zoomMask)|(next<<23);
                     if(index==3)bits=(bits&~(visual::displayUI|visual::filterMask))|
                         (next?visual::displayUI|(next==2?visual::filterMask:2u<<21):0);
-                    if(index==5)bits=(bits&~(visual::enhancedText|visual::scalable))|
-                        (next==2?visual::scalable:next?visual::enhancedText:0);
-                }else if(index==6){
+                }else if(index==5){
                     bits^=visual::uiPack;
                 }else{
                     constexpr unsigned extra[]={0,visual::detail,visual::surfaces};
@@ -1074,10 +1070,10 @@ struct RtaOptions {
                 const auto mask=visual::castShadows|visual::gpuShadows;
                 bits=bits&mask?bits&~mask:bits|visual::castShadows;
             }else{
-                constexpr unsigned switches[][7]={
+                constexpr unsigned switches[][6]={
                     {visual::nativeMode,visual::economy},
                     {visual::smooth,visual::grade,visual::textures,visual::anisotropic},
-                    {0,0,visual::occlusion,visual::bloom,visual::reflections,visual::haze,visual::mist},
+                    {0,0,visual::occlusion,visual::bloom,visual::reflections,visual::haze},
                     {visual::animation,visual::meshes,visual::renderer,visual::shadows}};
                 bits^=switches[page-7][index];
             }

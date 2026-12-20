@@ -225,7 +225,7 @@ struct Frame {
     std::unordered_set<Id> staticInstances;
     std::uint64_t revision=0;
     void build(const Scene& scene,float depthScale,float depthBias,Vec direction,bool needMap,bool low=false,
-               const Scene* world=nullptr,std::span<const render::Image> images={},std::uint64_t version=0,Environment environment={}){
+               const Scene* world=nullptr,std::span<const render::Image> images={},std::uint64_t version=0,Environment environment={},bool followView=false){
         count=0;
         camera=scene.camera;
         scale=depthScale;bias=depthBias;
@@ -234,7 +234,20 @@ struct Frame {
         ready=camera.valid() && scale>0 && sun.finite();
         if(!ready)return;
         focus=camera.pose.point({0,0,320});
-        for(auto& node:scene.nodes)if(node.kind==Kind::player){focus=node.local.origin;break;}
+        unsigned players=0;
+        float heights=0;
+        for(auto& node:scene.nodes)if(node.kind==Kind::player){
+            if(!players)focus=node.local.origin;
+            heights+=node.local.origin.z;
+            ++players;
+        }
+        // In co-op slot zero can be remote. Anchor the map to the visible
+        // ground so walking across a stationary view cannot drag its edge.
+        if(followView && players>1){
+            auto& pose=camera.pose;
+            float depth=std::abs(pose.z.z)>.1f?(heights/players-pose.origin.z)/pose.z.z:0;
+            focus=pose.point({0,0,depth>0 && depth<1024?depth:320.f});
+        }
         map.economy=low;
         if(!needMap){
             if(!map.samples.empty() || revision){

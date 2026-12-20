@@ -5733,9 +5733,15 @@ namespace { void displayNativeUI(WGPURenderPassEncoder rp){native_frame::device.
 // fields must never expose stale GS pixels, including through field blending.
 // The scripted IPU movie writes the original display surface directly.
 // An empty native list alone is never a reason to display old VRAM.
-static bool scriptedVideo=false,originalInventory=false;
+static bool openingInventory=false;
+static unsigned feedbackWeight=0;
+void inventoryFeedback(unsigned weight){
+    // One resolve is tiled into many sprites. Apply FIX only once per field.
+    if(openingInventory && weight<128)feedbackWeight=weight;
+}
+static bool originalEffect=false,scriptedVideo=false,originalInventory=false;
 static bool directPicture(){
-    return !scriptedVideo && !originalInventory && mesh::terrainPass=="native-only" && scene::directDevice.load(std::memory_order_relaxed)
+    return !originalEffect && !scriptedVideo && !originalInventory && mesh::terrainPass=="native-only" && scene::directDevice.load(std::memory_order_relaxed)
         && bridge::enabled() && (visual::flags()&visual::renderer);
 }
 // Only Native gameplay opts into extra coverage when shrinking the
@@ -5758,6 +5764,7 @@ void drawInterface(ui::List& list,unsigned w,unsigned h,std::uint64_t tick,unsig
             std::fprintf(stderr,"[scripted-video] original=%u serial=%llu\n",
                 unsigned(scriptedVideo),static_cast<unsigned long long>(list.serial));
     }
+    openingInventory=list.opening && (list.primeInventory || list.originalInventory);
     if(originalInventory!=list.originalInventory){
         originalInventory=list.originalInventory;
         g_have_previous=false; // Never weave a world field into the menu or vice versa.
@@ -5765,13 +5772,29 @@ void drawInterface(ui::List& list,unsigned w,unsigned h,std::uint64_t tick,unsig
             std::fprintf(stderr,"[inventory-pass] original=%u serial=%llu\n",
                 unsigned(originalInventory),static_cast<unsigned long long>(list.serial));
     }
+    if(originalEffect!=list.originalEffect){
+        originalEffect=list.originalEffect;
+        g_have_previous=false;
+        if(os::env("RTA_ENGINE_STATS")=="1")
+            std::fprintf(stderr,"[effect-pass] original=%u serial=%llu\n",unsigned(originalEffect),static_cast<unsigned long long>(list.serial));
+    }
     f.direct=directPicture();
-    if(scriptedVideo || originalInventory){f.clear();return;}
+    if(f.direct)f.presentationGain=list.worldGain/128.f;
+    if(scriptedVideo || originalInventory || originalEffect){f.clear();return;}
     static bool reported=os::env("RTA_ENGINE_STATS")!="1";
     if(!reported){
         std::fprintf(stderr,"[presentation] pass=%s device=%u flags=%u initial=%u bridge=%u\n",
             mesh::terrainPass.c_str(),unsigned(scene::directDevice.load()),visual::flags(),visual::initial(),unsigned(bridge::enabled()));
         reported=true;
+    }
+    // During unload the old actor pool can outlive its WORLD. Only
+    // keep standalone models when the menu actually submitted a panel.
+    if(f.direct && !f.zone && !f.world && list.map.empty() && list.effects.empty() &&
+       ((!list.detached && list.sprites.empty()) ||
+        (native_frame::completed.world && f.actors && !list.turntable(float(w),float(h)) && !list.primeInventory))){
+        f.clear();
+        f.direct=true;
+        return;
     }
     if(f.direct && !list.serial)f.failed=true;
     if(f.direct && f.world && !list.primeInventory && !list.turntable(float(w),float(h))){
@@ -5841,7 +5864,7 @@ bool beginModels(unsigned w,unsigned h){
     f.w=w;f.h=h;
     return true;
 }
-void sealNativeFrame(std::uint64_t tick,unsigned epoch){
+void sealNativeFrame(std::uint64_t tick,unsigned epoch,std::uint64_t area){
     auto& f=native_frame::building;
     f.tick=tick;f.epoch=epoch;
     static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
@@ -5860,7 +5883,18 @@ void sealNativeFrame(std::uint64_t tick,unsigned epoch){
         std::fprintf(stderr,"[frame-seal] tick=%llu zone=%llx coverage=%u previous=%u hold=%d world=%u actors=%u failed=%d\n",
             static_cast<unsigned long long>(tick),static_cast<unsigned long long>(f.zone),
             f.coverage,previous.coverage,int(split),f.world,f.actors,int(f.failed));
-    if(split){
+    // Allow one submission and two alternating display fields before scanout.
+    // Let those draws run while retaining the last complete native image.
+    const bool warming=originalEffect && previous.direct && previous.epoch==epoch &&
+                       tick>previous.tick && tick-previous.tick<=3;
+    // Fade the last complete scene while the inventory prepares its own
+    // display buffers. Never retain a frame across a restore or area change.
+    const bool backdrop=openingInventory && previous.direct && previous.world &&
+        previous.epoch==epoch && tick>previous.tick && tick-previous.tick<=64 &&
+        area && previous.zone==area;
+    if(backdrop)previous.presentationGain*=1-feedbackWeight/128.f;
+    feedbackWeight=0;
+    if(split || warming || backdrop){
         native_frame::history.reset();
         native_frame::history.geometry.clear();
         f.clear();
@@ -6071,7 +6105,8 @@ bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champi
 
 static void worldDraw(const Context& target){
     auto& t=live::terrain;
-    if(t.words>worldCapacity || t.triangles.empty() || (!mesh::nativeFrame && !g_decoded))return;
+    // Direct frames bind visible textures in their own bounded arena.
+    if(t.triangles.empty() || (!mesh::nativeFrame && (!g_decoded || t.words>worldCapacity)))return;
     if(mesh::terrainPass=="world-omit"){t.drawn=true;return;}
     if(mesh::nativeFrame){
         auto& frame=native_frame::building;
@@ -6104,8 +6139,8 @@ static void worldDraw(const Context& target){
             // Only solid terrain is eligible. Slot replacement invalidates
             // both derived maps. Keep at most 16 MiB of slopes per scene.
             auto extras=visual::flags()&(visual::detail|visual::surfaces);
-            if(frame.gpuLight && extras && !bindings.materials[g.material].cutout){
-                if(start==image){
+            if(frame.gpuLight && (extras || (visual::flags()&visual::gpuShadows)) && !bindings.materials[g.material].cutout){
+                if(extras && start==image){
                     std::span<const unsigned> normals;
                     if(extras&visual::detail){
                         auto [it,added]=t.normalMaps.try_emplace(slot);
@@ -6178,7 +6213,7 @@ void planNativeFrame(unsigned w,unsigned h,const champions::lighting::Frame& lig
     t.view.fx=t.focalX/w;t.view.fy=t.focalY/h;
     if(mesh::terrainPass!="native-only")t.prepare(t.view.pose.point({0,0,320}),&t.view,12);
     t.plan(w,h);
-    if(t.triangles.empty() || t.words>worldCapacity)return;
+    if(t.triangles.empty() || (!mesh::nativeFrame && t.words>worldCapacity))return;
     auto& f=native_frame::building;
     f.w=w;f.h=h;
     f.scale=t.depthScale;f.bias=t.depthBias;
@@ -7484,7 +7519,8 @@ void push_display(const DisplaySource &src, std::uint32_t scratch_at, std::uint3
         return;
     }
     bool overlay=mesh::terrainPass=="native";
-    if(!native && !originalInventory && mesh::terrainPass=="native-only" && os::env("RTA_ENGINE_STATS")=="1")
+    // Explicit disc passes already report their own entry and exit.
+    if(!native && !originalInventory && !originalEffect && mesh::terrainPass=="native-only" && os::env("RTA_ENGINE_STATS")=="1")
         std::fprintf(stderr,"[native-fallback] source=%ux%u target=%ux%u failed=%u vertices=%zu\n",
             src.width,src.height,f.w,f.h,unsigned(f.failed),f.vertices.size());
     if(!native || overlay)

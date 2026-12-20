@@ -188,6 +188,19 @@ int main(int argc,char** argv){
     add(place(.65f,.15f,.21f,.18f,.2f),{0,160,0,255});
     auto flat=render(*prepare());
     {
+        auto sceneFrame=prepare();
+        auto batch=sceneFrame->plan(cache);
+        batch.presentationGain=0.5f;
+        check(renderer.draw(batch,cache,W,H,host.target),"fade draw");
+        auto faded=host.read();
+        for(unsigned i=0;i<flat.size();++i){
+            for(unsigned c=0;c<3;++c)
+                check(std::abs(2*int(faded[i][c])-int(flat[i][c]))<=1,"fade RGB");
+            check(faded[i][3]==flat[i][3],"fade preserves alpha");
+        }
+        check(render(*sceneFrame)==flat,"fade reset");
+    }
+    {
         // Read back the exact vertex stream, including signed zero, partial
         // blocks and unchanged regions across packed and direct uploads.
         gpu::Device packed;

@@ -1669,7 +1669,18 @@ inline void fill(const Cpu& c,unsigned caller){
 }
 inline std::atomic<bool> directDevice{false};
 inline unsigned detached{};
-inline bool linkedPane{};
+inline bool linkedPane{},linkedEffect{};
+// The pause-menu Gate beam lives in the scripted prop pool, outside
+// the billboard rings. Leave its entire ordered GS list intact.
+inline bool gateBeam(unsigned matrix){
+    auto pool=PropPool::read(matrix);
+    for(unsigned p=pool.start;p<pool.end;p+=384){
+        if(pool.slots.vacant[(p-pool.start)/384] || ld32(p+72)!=0x50ecf8+pool.delta)continue;
+        auto link=ld32(p+8);
+        if(valid(link,8) && ld32(link+4)==p+8 && ld32(p+80) && ld32(p+80)<=ld32(p+76))return true;
+    }
+    return false;
+}
 // The accepted inventory transition outlives the pane on close. The disc
 // then raises the world RGB multipliers from black to 0x80. Follow those
 // signals only for a confirmed inventory, never an unrelated area fade.
@@ -1678,6 +1689,18 @@ struct InventoryTransition {
     std::uint64_t epoch{},first{},last{};
     // The two display buffers drain after the final world gain update.
     static constexpr unsigned fields=2;
+    unsigned gains[fields]{};
+    unsigned presentedGain(const Roster& r,bool returning){
+        // The display banks trail the world multiplier by two fields.
+        if(!returning){
+            gains[0]=gains[1]=0;
+            return 128;
+        }
+        auto& slot=gains[frame_count()%fields];
+        unsigned previous=slot;
+        slot=std::min(128u,ld32(r.world-60));
+        return previous;
+    }
     bool active(const Roster& r) {
         if(!world || epoch!=restoreSerial || world!=ld32(r.world))return false;
         unsigned gain=ld32(r.world-60);
@@ -1710,6 +1733,15 @@ inline bool consumeRecord(Cpu& c,bool pal){
         linkedPane=true;
         return false;
     }
+    // The loading thread owns its GS list through the final semaphore
+    // handshake (USA 3224d8, PAL 3236e4). Keep both banks linked.
+    if(!detached && (!ld32(roster.world) || ld8(pal?0x508268:0x506094)==1))linkedEffect=true;
+    if(!detached && !linkedEffect && valid(ld32(roster.world),56)){
+        unsigned gain=ld32(roster.world-60);
+        linkedEffect=(gain<128 && gain==ld32(roster.world-56) && gain==ld32(roster.world-52))
+                     || gateBeam(pal?0x450ac0:0x44f1c0);
+    }
+    if(linkedEffect)return false;
     if(bank>1)return false;
     c.r[2].d[0]=0;
     c.budget-=7;
@@ -1822,11 +1854,19 @@ inline void snapshot(unsigned records,const char* edition){
         const bool inventory=ui::source.pending.turntable(float(in.viewWidth),float(in.viewHeight));
         const bool fading=desc && inventoryTransition.observe(Roster::from(pal?0x450ac0:0x44f1c0));
         const auto age=frame_count()-inventoryTransition.first;
+        const auto roster=Roster::from(pal?0x450ac0:0x44f1c0);
+        auto& uiLayer=ui::source.pending;
+        // Keep the ordered inventory pass for the turntable and its closing
+        // feedback. Once the disc releases the pane, resume the Reborn world
+        // under the disc's rising RGB gain.
+        const bool returning=fading && !inventory && !ld32(roster.pane+0x4994) && !detached;
+        uiLayer.worldGain=inventoryTransition.presentedGain(roster,returning);
+        uiLayer.opening=fading && !inventory && ld32(roster.pane)<4 && !detached;
         // Never seed from stale world pixels on an unsolicited menu or restore.
         ui::source.pending.seedInventory=fading && age==0 && bridge::inventoryFields && !detached;
         ui::source.pending.primeInventory=bridge::inventoryFields || (fading && age<InventoryTransition::fields);
         if(bridge::inventoryFields)--bridge::inventoryFields;
-        ui::source.pending.originalInventory=((fading && age>=InventoryTransition::fields) || (inventory && linkedPane)) && !detached &&
+        ui::source.pending.originalInventory=((fading && !returning && age>=InventoryTransition::fields) || (inventory && linkedPane)) && !detached &&
             directModels() && directDevice.load(std::memory_order_relaxed);
         if(inventory && !ui::source.pending.originalInventory)ui::source.pending.compactHighlights();
         rosterActors(desc,inventory);
@@ -1866,6 +1906,8 @@ inline void snapshot(unsigned records,const char* edition){
             layer.sprites.erase(layer.sprites.begin(),layer.sprites.begin()+prefix.widgets);
             layer.restarted=true;
         }
+        layer.originalEffect=linkedEffect && !layer.detached && !layer.originalInventory;
+        linkedEffect=false;
         linkedPane=false;
         ui::source.pending.authoredEffects=unsigned(ui::source.pending.effects.size());
         if(!inventory)sceneEffects(desc);

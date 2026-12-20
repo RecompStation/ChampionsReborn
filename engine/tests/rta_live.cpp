@@ -325,7 +325,7 @@ int main(){
     source.mapRows(rows,atlas,0,2,0,0,1,0,0,1);
     assert(source.pending.map.size()==1);
     auto& quad=source.pending.map.front();
-    assert(quad.p[0].u==30.1f && quad.p[0].v==40.1f && quad.p[3].color==0x84808080);
+    assert(quad.p[0].u==30.5f && quad.p[0].v==40.5f && quad.p[3].color==0x84808080);
     // Inverse of the eight atlas orientations used by the game.
     constexpr unsigned order[8][4]={{0,1,2,3},{2,3,0,1},{1,0,3,2},{3,2,1,0},
                                     {0,2,1,3},{2,0,3,1},{1,3,0,2},{3,1,2,0}};

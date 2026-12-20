@@ -17,9 +17,10 @@ namespace ps2 {
 struct RtaOptions {
     static constexpr unsigned title=rta_layout::title;
     unsigned table=0, pad=0, cursor=0, page=0, count=0;
-    unsigned backup[32]{};
-    int ids[7]{};
-    std::string labels[7];
+    static constexpr unsigned maxRows=8;
+    unsigned backup[4*(maxRows+1)]{};
+    int ids[maxRows]{};
+    std::string labels[maxRows];
     unsigned long long last=0;
     unsigned owner=0;
     struct Mode { int w,h; };

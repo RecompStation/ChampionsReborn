@@ -73,7 +73,8 @@ inline champions::display::Widget widget(const Sprite& q){
 }
 struct List : champions::display::SceneLayer {
     unsigned bank{};
-    bool scriptedVideo{},originalInventory{},primeInventory{},seedInventory{};
+    unsigned worldGain{128};
+    bool opening{},originalEffect{},scriptedVideo{},originalInventory{},primeInventory{},seedInventory{};
 };
 using Exchange=champions::display::FrameMailbox<List>;
 inline Exchange exchange;
@@ -259,7 +260,7 @@ struct Source : champions::display::Resources<std::uint64_t,std::shared_ptr<Text
                     if(code&64)corner^=1;
                     if(code&128)corner=(corner>>1)|((corner&1)<<1);
                     q.p[k]={ox+ux*(x+1)+vx*(y+1),oy+uy*(x+1)+vy*(y+1),
-                        float(col*10)+.1f+9.8f*((corner>>1)&1),float(tile*10)+.1f+9.8f*(corner&1),
+                        float(col*10)+.5f+9.f*((corner>>1)&1),float(tile*10)+.5f+9.f*(corner&1),
                         0x00808080u|(a<<24)};
                 }
                 if(visible)pending.map.push_back(q);

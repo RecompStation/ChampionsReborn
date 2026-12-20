@@ -182,16 +182,20 @@ fn localVisibility(world:vec3f,k:u32)->f32 {
     let fade=smoothstep(0.01,0.12,min(edge.x,edge.y))*smoothstep(0.5,2.0,z);
     if(fade<=0){return 1;}
     let dims=vec2i(textureDimensions(localDepth));
-    let at=vec2i(uv*vec2f(dims));
+    let pos=uv*vec2f(dims);
+    let at=vec2i(pos);
+    // Continuous tent weights avoid stepping a whole row at texel boundaries.
+    let phase=fract(pos);
     let referenceDepth=0.5/max(0.5,z-0.14-0.007*z);
     var litCount=0.0;
     for(var y=-1;y<=1;y++){
         for(var x=-1;x<=1;x++){
             let depth=textureLoad(localDepth,clamp(at+vec2i(x,y),vec2i(0),dims-1),0);
-            litCount+=select(0.0,1.0,referenceDepth>=depth);
+            let w=1.5-abs(vec2f(f32(x),f32(y))+0.5-phase);
+            litCount+=select(0.0,w.x*w.y,referenceDepth>=depth);
         }
     }
-    return mix(1.0,litCount/9,fade*0.85);
+    return mix(1.0,litCount/4,fade*0.85);
 }
 var<private> receiver:vec4f;
 fn lit(p:Raster,albedo:vec3f,dims:vec2u)->vec4f {
@@ -254,7 +258,10 @@ fn lit(p:Raster,albedo:vec3f,dims:vec2u)->vec4f {
         energy+=directBRDF(normal,eye,sun,baseColour,f0,finish)*vis*tint*select(0.45,0.92,dynamic);
         var ambient=vec3f(0.37);
         if(reflective && pixels[1]>0u){ambient=environment(p.world+normal*2,reflect(-eye,normal))/255;}
-        energy+=ambient*ambient*mix(f,f0,finish.x)*(1-0.7*finish.x);
+        // Keep the environment response proportional to the painted
+        // illumination on rough dielectrics, especially in dark interiors.
+        let ambientGain=mix(clamp(baked,vec3f(0),vec3f(1)),vec3f(1),finish.z);
+        energy+=ambientGain*ambient*ambient*mix(f,f0,finish.x)*(1-0.7*finish.x);
         if(dynamic){
             for(var i=0u;i<pixels[2];i++){
                 let k=48u+8u*i;
@@ -269,7 +276,9 @@ fn lit(p:Raster,albedo:vec3f,dims:vec2u)->vec4f {
         // Soft shoulder for bright highlights before display-space bloom.
         let excess=max(energy-0.72,vec3f(0));
         energy=min(energy,vec3f(0.72))+excess/(1+excess/0.28);
-        return vec4f(sqrt(max(energy,vec3f(0))),p.color.a);
+        let shaded=sqrt(max(energy,vec3f(0)));
+        let painted=albedo*p.color.rgb*mix(0.68,1.0,vis);
+        return vec4f(mix(shaded,painted,0.45*finish.x*(1-finish.z)),p.color.a);
     }
     var rgb=p.color.rgb*mix(0.68,1.0,vis);
     if(!dynamic){
@@ -415,8 +424,12 @@ fn gpuVisibility(world:vec3f,n:vec3f)->f32 {
     let edge=min(border.x,border.y);
     if(edge<3){return 1;}
     let high=size>512;
-    let slope=1-abs(dot(n,triple(17u)));
-    let bias=select(1.6,0.32+0.88*slope,high);
+    // Compare against the receiver plane at each sample. A single
+    // depth for all neighbours self-shadows steep walls in a lattice.
+    let nz=dot(n,triple(32u));
+    let slope=1-abs(nz);
+    let bias=select(1.6,0.48+1.2*slope,high);
+    let plane=-vec2f(dot(n,normalize(triple(26u))),dot(n,normalize(triple(29u))))*sign(nz)/max(abs(nz),0.1);
     let z=0.5+(q.z+bias)/4096;
     let center=vec2i(uv);
     // A short blocker search keeps nearby contacts crisp and widens
@@ -436,9 +449,14 @@ fn gpuVisibility(world:vec3f,n:vec3f)->f32 {
         for(var x=-1;x<=1;x++){
             let offset=vec2i(round(vec2f(f32(x),f32(y))*radius));
             let delta=abs(vec2f(offset)+0.5-fract(uv))/radius;
-            let weight=select(1.0,(1.5-delta.x)*(1.5-delta.y),high);
+            let weight=(1.5-delta.x)*(1.5-delta.y);
             let sampleZ=textureLoad(sunDepth,center+offset,0);
-            result+=select(0.0,weight,z>=sampleZ);
+            let displacement=vec2f(offset)+0.5-fract(uv);
+            // Economy projects the same basis at half scale. Each depth
+            // texel therefore spans twice the light-space distance.
+            let span=select(768.0,384.0,high)/size;
+            let correction=clamp(dot(plane,displacement)*span,0.0,select(12.0,3.0,high));
+            result+=select(0.0,weight,z+correction/4096>=sampleZ);
             weights+=weight;
         }
     }
@@ -724,7 +742,7 @@ fn traceSurface(origin:vec3f,dir:vec3f,rough:f32)->vec4f {
 inline constexpr auto standardOutput=R"WGSL(
 struct Output {
     width:u32, height:u32, start:u32, overlay:u32, samples:vec4u,
-    extension: array<vec4u,4>
+    extension: array<vec4u,4>, gain:f32
 }
 fn hud(pos:vec2u, base:vec4f)->vec4f {return base;}
 )WGSL";
@@ -898,7 +916,7 @@ fn softenSteps(p:vec2i,z:f32,base:vec3f)->vec3f {
     }
     var color=textureLoad(colorTarget,vec2i(p.xy),0);
     if(outputInfo.overlay==0u){color=hud(p.xy,color);}
-    screen[index]=pack4x8unorm(color);
+    screen[index]=pack4x8unorm(vec4f(color.rgb*outputInfo.gain,color.a));
 }
 )WGSL";
 // Integer copies preserve the exact vertex bit patterns. Keep this
@@ -1220,7 +1238,7 @@ struct Device {
         cs.compute.entryPoint=view("rejectInstances");
         visibility=wgpuDeviceCreateComputePipeline(g_device,&cs);
         wgpuShaderModuleRelease(module);
-        params=make_buffer(96,WGPUBufferUsage_Uniform|WGPUBufferUsage_CopyDst);
+        params=make_buffer(112,WGPUBufferUsage_Uniform|WGPUBufferUsage_CopyDst);
     }
     template<class Residency>
     bool draw(const Batch& f,Residency& resident,unsigned w,unsigned h,WGPUBuffer g_scratch,
@@ -1263,7 +1281,7 @@ struct Device {
         // Ping-pong the existing post target. No third colour allocation
         // when both reflection and atmosphere run, even after live toggles.
         auto filteredView=filter?(screens?cv:viewFor(filteredColor)):nullptr;
-        unsigned info[24]={w,h,at,overlay?1u:(extension?0u:2u),flags,
+        unsigned info[28]={w,h,at,overlay?1u:(extension?0u:2u),flags,
                          std::bit_cast<unsigned>(f.scale),std::bit_cast<unsigned>(f.bias),f.hazeTint};
         auto bytes=f.vertices.size()*sizeof(Vtx),images=f.texels.size()*4;
         if(bytes>geometryBytes)geometryMirror.prior.clear();
@@ -1314,6 +1332,7 @@ struct Device {
             uploadAtlas(f.texels,f.offsets);
         uploadedSerial=atlasSerial;
         auto atlasMs=cpu();
+        info[24]=std::bit_cast<unsigned>(f.presentationGain);
         std::copy(f.extension.begin(),f.extension.end(),info+8);
         wgpuQueueWriteBuffer(g_queue,params,0,info,sizeof info);
         WGPUBindGroupEntry entries[4]={WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT};
@@ -1412,7 +1431,7 @@ struct Device {
         auto sceneFX=f.glowStart>f.interfaceStart?overlayGroup(blend):nullptr;
         auto glowFX=f.panelStart>f.glowStart?overlayGroup(glow):nullptr;
         auto rearGroup=f.foreground>f.panelStart?overlayGroup(rear):nullptr;
-        if(deferUI && displayPipeline && f.vertices.size()>f.foreground){
+        if(deferUI && f.presentationGain==1 && displayPipeline && f.vertices.size()>f.foreground){
             displayFirst=f.foreground;
             displayCount=unsigned(f.vertices.size())-displayFirst;
             displayGroup=overlayGroup(displayPipeline);
@@ -1437,7 +1456,7 @@ struct Device {
         }
         entries[0].textureView=filter?filteredView:sceneView;
         entries[1].buffer=g_scratch;entries[1].size=WGPU_WHOLE_SIZE;
-        entries[2].binding=2;entries[2].buffer=params;entries[2].size=96;
+        entries[2].binding=2;entries[2].buffer=params;entries[2].size=112;
         bg.layout=wgpuComputePipelineGetBindGroupLayout(compose,0);
         bg.entryCount=3;
         auto outputGroup=wgpuDeviceCreateBindGroup(g_device,&bg);

@@ -139,6 +139,7 @@ struct Batch {
     unsigned hazeTint{};
     std::array<unsigned,16> extension{};
     const AtlasOffsets* offsets{};
+    float presentationGain=1;
     bool valid()const{
         return !vertices.empty() && vertices.size()<=vertexLimit && !texels.empty() &&
             texels.size()<=wordLimit && interfaceStart<=glowStart && glowStart<=panelStart &&

@@ -51,6 +51,17 @@ int main(){
     assert(f.map.visibility({0,0,0})==1 && f.map.visibility({30,0,0})==0);
     update({1,0,1});
     assert(f.map.visibility({30,0,0})>0);
+    {
+        auto duo=scene;
+        duo.nodes.push_back({Kind::player,0});
+        duo.nodes.back().local.origin={10,0,240};
+        Frame shared;
+        for(float x:{-120.f,120.f}){
+            duo.nodes[2].local.origin={x,0,240};
+            shared.build(duo,1000,0,{0,0,1},false,true,nullptr,{},0,{},true);
+            assert(shared.focus.x==0 && shared.focus.z==240);
+        }
+    }
     render::Triangle tri{};
     for(int i=0;i<3;++i){
         tri.p[i].screen={float(i==1?120:80),float(i==2?120:80),100};

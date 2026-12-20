@@ -247,8 +247,8 @@ class Desktop:
         extra=ttk.Frame(p)
         extra.pack(fill="x")
         self.native_rows=[]
-        for i,(flag,label) in enumerate([(1<<26,"Normal mapping"),(1<<27,"Surface materials"),
-                                          (1<<29,"HD UI textures")]):
+        for i,(flag,label) in enumerate([(1<<26,"Normal mapping"),(1<<27,"PBR materials"),
+                                          (1<<29,"HD UI textures"),(1<<30,"Enhanced water")]):
             if i%2==0:
                 row=ttk.Frame(extra)
                 self.native_rows.append(row)

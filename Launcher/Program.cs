@@ -574,7 +574,7 @@ partial class Champions : Form, IMessageFilter {
             checks[flag]=box;
         }
         NativeCheck(1<<26,0,177,"Normal mapping");
-        NativeCheck(1<<27,177,190,"Surface materials");
+        NativeCheck(1<<27,177,190,"PBR materials");
         NativeCheck(1<<29,367,161,"HD UI textures");
         NativeCheck(1<<30,528,200,"Enhanced water");
         var zoom=Add(page,new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList},0,249,220,28);

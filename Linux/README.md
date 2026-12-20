@@ -124,6 +124,23 @@ launch. No other switches are required. In **Options > Visual**, confirm the
 mode or press left or right to change it. Restart the game when prompted.
 The **Enhanced geometry** setting applies only to Original mode.
 
+In Reborn Renderer, enable **PBR materials** in Visual settings (Advanced
+in game) for richer highlights on supported surfaces. This reuses the old
+Surface materials preference. Normal mapping and Reflections remain separate.
+Try Dynamic lighting with Enhanced shadows and High Effects quality for a
+2048 x 2048 directional map and one 512 x 512 local shadow where a stable
+light qualifies. Low uses a 512 x 512 directional map and skips local shadows.
+Both disc editions work without an extra material pack.
+
+In Reborn Renderer, **Reflections** adds screen-space reflections on supported
+glossy surfaces, keeping the environment estimate when rays leave the view.
+**Enhanced water** uses the game's ripple grid for highlights, refraction,
+depth-dependent colour and soft edges. Enable both to reflect nearby objects
+in water. **Effects quality** on High adds foam on disturbed shallow edges.
+Low skips foam and reduces reflection sampling. Both switches are in the
+launcher Visuals page and under **Visual > Lighting and effects** in game.
+Water requires a supported ripple surface. Painted water and movies are unchanged.
+
 Enhanced geometry streams level geometry from your ISO and uses disc textures
 for matching terrain and worn equipment. Dynamic lighting reads each level's
 light direction and colour. Shadows and reflections can include nearby scenery

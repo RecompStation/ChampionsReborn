@@ -49,7 +49,7 @@ def reserve_instance():
 
 
 NATIVE_MODE=1<<16
-VISUAL_MASK=(1<<30)-1
+VISUAL_MASK=(1<<31)-1
 
 def graphics_api(data):
     try:

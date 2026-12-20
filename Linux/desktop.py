@@ -10,7 +10,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
-BG, PANEL, INK, GOLD = "#202b32", "#324853", "#f3f5f4", "#ffda95"
+from scenery import BG, PANEL, INK, GOLD, SERIF, THEMES, Scenery, styles
 KEYS = {
     "left_up":"W", "left_down":"S", "left_left":"A", "left_right":"D",
     "cross":"Space, Enter, Keypad Enter", "circle":"E, Middle Mouse",
@@ -57,54 +57,137 @@ class Desktop:
         root.protocol("WM_DELETE_WINDOW",self.close)
         root.report_callback_exception = lambda kind, error, trace: messagebox.showerror(
             "Champions Reborn",str(error),parent=root)
-        style = ttk.Style(root)
-        style.theme_use("clam")
-        style.configure(".",background=BG,foreground=INK,font=("DejaVu Sans",10))
-        style.configure("TNotebook",borderwidth=0)
-        style.configure("TNotebook.Tab",padding=(22,9),background=PANEL)
-        style.map("TNotebook.Tab",background=[("selected",GOLD)],foreground=[("selected",BG)])
-        style.configure("TButton",background=PANEL,padding=(14,9),borderwidth=0)
-        style.map("TButton",background=[("active","#46616d")],foreground=[("disabled","#89969c")])
-        style.configure("Gold.TButton",background=GOLD,foreground=BG)
-        style.map("Gold.TButton",background=[("active","#ffe8bc")])
-        style.map("TCheckbutton",background=[("active",BG)])
-        for widget in ("TEntry","TCombobox"):
-            style.configure(widget,fieldbackground=PANEL,padding=5,arrowcolor=INK)
-            style.map(widget,fieldbackground=[("readonly",PANEL)],foreground=[("readonly",INK)])
-        root.option_add("*TCombobox*Listbox.background",PANEL)
-        root.option_add("*TCombobox*Listbox.foreground",INK)
-        style.configure("TProgressbar",background=GOLD,troughcolor=PANEL)
-        top = ttk.Frame(root,padding=(22,16))
-        top.pack(fill="x")
-        ttk.Label(top,text="CHAMPIONS   /   RETURN TO ARMS",foreground=GOLD,
-                  font=("DejaVu Sans",16,"bold")).pack(side="left")
-        ttk.Label(top,text="RecompEngine  |  v"+(app.ROOT/"VERSION").read_text().strip()).pack(side="right")
-        self.book = ttk.Notebook(root)
-        self.book.pack(padx=20,fill="both",expand=True)
+        styles(root)
+        self.header = h = max(62,min(162,root.winfo_screenheight()-610))
+        height = h+548
+        root.geometry(f"810x{height}+{max(0,(root.winfo_screenwidth()-810)//2)}+{max(0,(root.winfo_screenheight()-height)//2)}")
+        root.resizable(False,False)
+        c = self.canvas = tk.Canvas(root,bg=BG,highlightthickness=0)
+        c.pack(fill="both",expand=True)
+        self.art = Scenery(c,app.ROOT/"Launcher"/"Art",self.data/"theme.json",h)
+        self.nav = {}
+        self.pages = {}
+        self.action_rows = {}
+        self.last_option = "Display"
+        self.current = None
         self.status = tk.StringVar(value="Ready" if number==1 else "Temporary saves in this instance")
-        self.bar = ttk.Progressbar(root,mode="indeterminate",length=200)
-        self.bar.pack(fill="x",padx=22,pady=(6,0))
-        ttk.Label(root,textvariable=self.status,anchor="w",width=1).pack(fill="x",padx=22,pady=10)
+        self.bar = ttk.Progressbar(c,mode="indeterminate")
+        self.bar.place(x=32,y=h+531,width=746,height=4)
+        self.caption(32,520,self.status,13,GOLD)
+        c.create_text(448,h+25,text="RecompEngine\nv"+(app.ROOT/"VERSION").read_text().strip(),
+                      justify="center",fill=GOLD,font=("DejaVu Sans",-13,"bold"))
+        for i,name in enumerate(("Play","Options","Themes")):
+            b = ttk.Button(c,text=name,command=lambda page=name:self.show(page))
+            b.place(x=30+i*120,y=h+6,width=112,height=38)
+            self.nav[name] = b
+        self.categories = ("Display","Controls","Online","Visuals")
+        for name in self.categories:
+            self.nav[name] = ttk.Button(c,text=name,command=lambda page=name:self.show(page))
         self.path = tk.StringVar(value=app.DISC.read_text().strip() if app.DISC.exists() else "")
-        self.profile = tk.StringVar()
+        self.disc_label = tk.StringVar()
+        self.heading = tk.StringVar()
         self.play_page()
         self.display_page()
         self.visual_page()
         self.controls_page()
         self.online_page()
         self.saves_page()
+        self.theme_page()
         self.refresh()
-        root.bind("<Return>",lambda e:self.launch() if self.book.index("current")==0 and
+        self.show("Play")
+        root.bind("<Return>",lambda e:self.launch() if self.current=="Play" and
                   isinstance(e.widget,(tk.Tk,ttk.Entry)) else None)
-        root.update_idletasks()
-        w,h=max(790,root.winfo_reqwidth()),max(510,root.winfo_reqheight())
-        root.geometry(f"{w}x{h}+{max(0,(root.winfo_screenwidth()-w)//2)}+{max(0,(root.winfo_screenheight()-h)//2)}")
+        for event in ("<Button-4>","<Button-5>","<MouseWheel>"):
+            root.bind(event,self.scroll)
+        root.bind("<FocusIn>",self.reveal,add=True)
+
+    def caption(self,x,y,var,size=14,color=INK,tag="footer"):
+        item=self.canvas.create_text(x,self.header+y,anchor="w",fill=color,tags=tag,
+            text=var.get(),width=748,font=(SERIF if size>14 else "DejaVu Sans",-size,"bold" if size>14 else "normal"))
+        var.trace_add("write",lambda *_:self.canvas.itemconfigure(item,text=var.get()))
+
+    def show(self,name):
+        if name=="Options":
+            name=self.last_option
+        options=name in self.categories
+        if options:
+            self.last_option=name
+        if not self.current or (self.current=="Themes")!=(name=="Themes"):
+            self.art.draw(name=="Themes")
+        if self.current!=name:
+            self.root.focus_set()
+        self.current=name
+        for key,b in self.nav.items():
+            active=key==name or (key=="Options" and options) or (key=="Play" and name=="Saves")
+            b.configure(style="Selected.TButton" if active else "TButton")
+            if key in self.categories:
+                if options:
+                    b.place(x=30+188*self.categories.index(key),y=self.header+64,width=182,height=38)
+                else:
+                    b.place_forget()
+        for key in self.pages:
+            self.canvas.itemconfigure(key,state="normal" if name==key else "hidden")
+
+    def scroll(self,event):
+        if self.current not in self.categories or isinstance(event.widget,ttk.Combobox):
+            return
+        view=self.pages[self.current]
+        view.yview_scroll(-2 if event.num==4 or event.delta>0 else 2,"units")
+
+    def reveal(self,event):
+        view=self.pages.get(self.current)
+        if not view or not str(event.widget).startswith(str(view)+"."):
+            return
+        top=event.widget.winfo_rooty()-view.winfo_rooty()
+        bottom=top+event.widget.winfo_height()-view.winfo_height()
+        if top<0 or bottom>0:
+            height=view.bbox("all")[3]
+            view.yview_moveto((view.canvasy(0)+(top if top<0 else bottom))/height)
 
     def page(self,name,title):
-        page = ttk.Frame(self.book,padding=(4,14))
-        self.book.add(page,text=name)
-        ttk.Label(page,text=title,foreground=GOLD,font=("DejaVu Sans",13,"bold")).pack(anchor="w",pady=(0,10))
+        if name=="Saves":
+            page=ttk.Frame(self.canvas,padding=10)
+            self.canvas.create_window(30,self.header+70,window=page,width=750,height=410,anchor="nw",tags=name)
+            self.pages[name]=None
+        else:
+            view=tk.Canvas(self.canvas,bg=BG,highlightthickness=0,yscrollincrement=12)
+            self.pages[name]=view
+            scroll=ttk.Scrollbar(self.canvas,orient="vertical",command=view.yview)
+            self.canvas.create_window(30,self.header+114,anchor="nw",window=view,width=740,height=308,tags=name)
+            self.canvas.create_window(772,self.header+114,anchor="nw",window=scroll,width=14,height=308,tags=name)
+            view.configure(yscrollcommand=scroll.set)
+            page=ttk.Frame(view,padding=(8,4))
+            self.action_rows[page]=name
+            view.create_window(0,0,anchor="nw",window=page,width=740)
+            page.bind("<Configure>",lambda e:view.configure(scrollregion=view.bbox("all")))
+        ttk.Label(page,text=title,foreground=GOLD,font=(SERIF,-18,"bold")).pack(anchor="w",pady=(0,8))
         return page
+
+    def actions_row(self,p):
+        row=ttk.Frame(self.canvas)
+        name=self.action_rows[p]
+        self.canvas.create_window(30,self.header+438,anchor="nw",window=row,tags=name)
+        return row
+
+    def theme_page(self):
+        self.pages["Themes"]=None
+        c=self.canvas
+        self.theme_buttons=[]
+        def change(index=None):
+            self.art.save(index)
+            self.art.draw(True)
+            for i,b in enumerate(self.theme_buttons):
+                b.configure(style="Selected.TButton" if i==self.art.scene else "TButton")
+            self.status.set("Random theme on startup" if self.art.shuffle.get() else THEMES[self.art.scene][2]+" selected")
+        c.create_text(40,self.header+89,text="Launcher theme",font=(SERIF,-19,"bold"),fill=GOLD,anchor="w",tags="Themes")
+        for i,theme in enumerate(THEMES):
+            b=ttk.Button(c,text=theme[2],command=lambda j=i:change(j),
+                         style="Selected.TButton" if i==self.art.scene else "TButton")
+            self.theme_buttons.append(b)
+            c.create_window(40,self.header+108+i*49,window=b,width=273,height=38,anchor="nw",tags="Themes")
+        for i,(text,var) in enumerate((("Show characters",self.art.characters),("Randomise theme on startup",self.art.shuffle))):
+            b=ttk.Checkbutton(c,text=text,variable=var,command=change)
+            c.create_window(40,self.header+409+i*35,window=b,anchor="nw",height=30,tags="Themes")
 
     def row(self,parent):
         row = ttk.Frame(parent)
@@ -128,29 +211,40 @@ class Desktop:
         return bool(name)
 
     def play_page(self):
-        p=self.page("Play","Game disc")
-        row=self.row(p)
-        self.disc=ttk.Entry(row,textvariable=self.path,width=32)
-        self.disc.pack(side="left",fill="x",expand=True,padx=(0,10))
+        c=self.canvas
+        self.pages["Play"]=None
+        def place(widget,x,y,w,height=38):
+            c.create_window(30+x,self.header+60+y,window=widget,width=w,height=height,anchor="nw",tags="Play")
+            return widget
+        def action(text,fn,x,y,w,primary=False):
+            b=ttk.Button(c,text=text,command=fn,style="Gold.TButton" if primary else "TButton")
+            self.actions.append(b)
+            return place(b,x,y,w)
+        self.caption(30,88,self.heading,21,GOLD,"Play")
+        self.caption(30,135,self.disc_label,15,GOLD,"Play")
+        self.disc=place(ttk.Entry(c,textvariable=self.path),0,96,744,32)
         self.disc.bind("<FocusOut>",lambda e:self.refresh())
-        self.button(row,"Choose ISO…",self.choose)
-        ttk.Label(p,textvariable=self.profile).pack(anchor="w",pady=6)
-        ttk.Label(p,text="The first build uses your ISO and can take several minutes. Keep the ISO available.").pack(anchor="w",pady=6)
-        row=self.row(p)
-        self.button(row,"Play",self.launch,True)
-        self.resume=self.button(row,"Resume latest",lambda:self.launch("--resume"))
+        action("Choose ISO…",self.choose,0,145,185)
         if self.number==1:
-            self.button(row,"Rebuild",lambda:self.launch("--build-only","--rebuild"))
-            self.button(row,"Check for updates",lambda:self.launch("--update"))
+            self.build=action("Build game",lambda:self.launch("--build-only","--rebuild"),197,145,185)
+            action("Check for updates",lambda:self.launch("--update"),394,145,185)
             base=self.app.ROOT
             if base.parent.name==".updates":
                 base=base.parent.parent
             self.auto=tk.BooleanVar(value=(base/".auto-update").exists())
-            check=ttk.Checkbutton(p,text="Automatically install stable updates before play",
-                variable=self.auto,command=lambda:self.start(["--auto-update","on" if self.auto.get() else "off"]))
-            check.pack(anchor="w",pady=7)
-            self.actions.append(check)
-        ttk.Label(p,text="F1   Controls       F5   Quick save       F8   Quick load       F11   Fullscreen",foreground=GOLD).pack(anchor="w",pady=12)
+            check=ttk.Checkbutton(c,text="Auto-update",variable=self.auto,
+                command=lambda:self.start(["--auto-update","on" if self.auto.get() else "off"]))
+            self.actions.append(place(check,590,145,154))
+            self.clean=action("Clean rebuild",lambda:self.launch("--build-only","--clean-rebuild"),556,354,188)
+        for y,text in ((283,"Rebuild reuses unchanged files. Clean rebuild starts a fresh build from your ISO."
+                         if self.number==1 else "Temporary saves in this instance. Use the first window to save permanently."),
+                       (313,"Keep the ISO available. Choose ISO to switch editions."),
+                       (366,"F1   Controls      F5   Quick save      F8   Quick load      F11   Fullscreen")):
+            c.create_text(30,self.header+y,text=text,anchor="w",tags="Play",fill=GOLD if y==366 else INK,
+                          font=("DejaVu Sans",-14,"bold" if y==366 else "normal"))
+        action("Play",self.launch,0,354,189,True)
+        self.resume=action("Resume latest",lambda:self.launch("--resume"),200,354,183)
+        action("Quick saves",lambda:self.show("Saves"),394,354,150)
 
     def display_page(self):
         p=self.page("Display","Display settings")
@@ -183,7 +277,7 @@ class Desktop:
             self.full.set(False)
             self.rate.current(0)
             apply()
-        row=self.row(p)
+        row=self.actions_row(p)
         self.button(row,"Apply display",apply,True)
         self.button(row,"Reset defaults",reset)
 
@@ -219,7 +313,7 @@ class Desktop:
             self.visual_boxes[flag].configure(state="normal" if native==(flag==131072) else "disabled")
 
     def visual_page(self):
-        p=self.page("Visual","Visual settings")
+        p=self.page("Visuals","Visual settings")
         row=self.row(p)
         ttk.Label(row,text="Rendering Mode").pack(side="left")
         self.render_mode=ttk.Combobox(row,width=23,state="readonly",values=("Original","Reborn Renderer"))
@@ -245,8 +339,8 @@ class Desktop:
         hybrid_options=[(1,"Native character meshes (Original)"),(512,"Enhanced geometry"),(4,"Contact shadows (Original)")]
         self.visual={}
         self.visual_boxes={}
-        hybrid=ttk.Frame(p)
-        for parent,group in ((p,options),(hybrid,hybrid_options)):
+        variants=ttk.Frame(p)
+        for parent,group in ((p,options),(variants,hybrid_options)):
             for i,(flag,label) in enumerate(group):
                 if i%2==0:
                     row=self.row(parent)
@@ -254,19 +348,17 @@ class Desktop:
                 box=ttk.Checkbutton(row,text=label,variable=self.visual[flag],width=34)
                 box.pack(side="left")
                 self.visual_boxes[flag]=box
-        hybrid.pack(fill="x")
+        variants.pack(fill="x")
         self.hybrid_rows=[self.visual_boxes[f].master for f in (1,4)]
-        extra=ttk.Frame(p)
-        extra.pack(fill="x")
         self.native_rows=[]
         for i,(flag,label) in enumerate([(1<<26,"Normal mapping"),(1<<27,"PBR materials"),
                                           (1<<29,"HD UI textures"),(1<<30,"Enhanced water")]):
             if i%2==0:
-                row=ttk.Frame(extra)
+                row=ttk.Frame(variants)
                 self.native_rows.append(row)
             self.visual[flag]=tk.BooleanVar()
             ttk.Checkbutton(row,text=label,variable=self.visual[flag],width=34).pack(side="left")
-        row=ttk.Frame(extra)
+        row=ttk.Frame(variants)
         self.native_rows.append(row)
         self.hud_scale=choice("UI scale",("100%","110%","125%","150%","75%","90%"))
         self.ui_quality=choice("UI quality",("Original","Enhanced","HD"))
@@ -300,7 +392,7 @@ class Desktop:
             for flag,var in self.visual.items():
                 var.set(flag==16)
             apply()
-        row=self.row(p)
+        row=self.actions_row(p)
         self.button(row,"Apply visual",apply,True)
         self.button(row,"Reset defaults",reset)
         row=self.row(p)
@@ -346,7 +438,7 @@ class Desktop:
             self.chat_key.set(KEYS["chat"])
             self.chat.current(4)
             self.confirm_campaign.set(False)
-        row=self.row(p)
+        row=self.actions_row(p)
         self.button(row,"Apply online",apply,True)
         self.button(row,"Reset defaults",reset)
 
@@ -359,7 +451,9 @@ class Desktop:
         for i,(k,v) in enumerate(fields.items()):
             col=2*(i//9)
             ttk.Label(grid,text=k.replace("_"," ").title()).grid(row=i%9,column=col,sticky="w",padx=(0,6))
-            ttk.Entry(grid,width=17,textvariable=v).grid(row=i%9,column=col+1,padx=(0,14),pady=1)
+            ttk.Entry(grid,width=16,textvariable=v).grid(row=i%9,column=col+1,padx=(0,14),pady=1,sticky="ew")
+        for column in (1,3):
+            grid.columnconfigure(column,weight=1)
         buttons=[]
         for i,(label,index) in enumerate(zip(("A","B","X","Y","LB","RB","LS","RS"),self.app.pad_settings(self.data))):
             ttk.Label(grid,text=label).grid(row=i,column=4,padx=6)
@@ -396,7 +490,7 @@ class Desktop:
             for i,b in enumerate(buttons):
                 b.current(i)
             apply()
-        row=self.row(p)
+        row=self.actions_row(p)
         self.button(row,"Apply controls",apply,True)
         self.button(row,"Reset defaults",reset)
         ttk.Label(row,text="Button icons").pack(side="left",padx=10)
@@ -407,7 +501,7 @@ class Desktop:
     def saves_page(self):
         p=self.page("Saves","Quick saves")
         self.list=tk.Listbox(p,bg=PANEL,fg=INK,selectbackground=GOLD,selectforeground=BG,
-            height=7,relief="flat",font=("DejaVu Sans",11),exportselection=False)
+            height=7,relief="flat",font=("DejaVu Sans",-14),exportselection=False)
         self.list.pack(fill="both",expand=True)
         ttk.Label(p,text="In-game progress is stored separately for each disc edition.").pack(anchor="w",pady=10)
         row=self.row(p)
@@ -415,6 +509,7 @@ class Desktop:
             selected=self.list.curselection()
             if selected:
                 self.launch("--snapshot",str(self.states[selected[0]]))
+        self.button(row,"Back",lambda:self.show("Play"))
         self.load=self.button(row,"Load selected",load,True)
         self.button(row,"Open save folder",lambda:subprocess.Popen(["xdg-open",str(self.folder if self.folder.exists() else self.data)]))
 
@@ -425,7 +520,12 @@ class Desktop:
             matches=[p for p in self.app.rta_profile.catalog() if p["size"]==path.stat().st_size]
             if len(matches)==1:
                 profile=matches[0]
-        self.profile.set("ISO: "+profile["label"]+"   ·   Verification runs when you press Play" if profile else "Choose a supported USA v2.00 or Europe v1.01 ISO.")
+        built=profile and (self.app.ENGINE/"build"/("native-"+profile["game"])/"ps2run").is_file()
+        self.heading.set("Ready to play" if built else "Set up your game")
+        if self.number==1:
+            self.build.configure(text="Rebuild" if built else "Build game")
+            self.clean.configure(state="normal" if built and not self.busy else "disabled")
+        self.disc_label.set("ISO: "+profile["label"]+"   ·   Verification runs when you press Play" if profile else "Choose a supported USA v2.00 or Europe v1.01 ISO.")
         suffix=Path("Profiles")/profile["id"] if profile and profile["game"]!="rta" else Path()
         self.folder=self.app.SAVES/suffix
         self.states=sorted((self.data/"Saves"/suffix/"states").glob("quick_*.state"),

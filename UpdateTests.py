@@ -40,7 +40,12 @@ class Updates(unittest.TestCase):
                               n.count("/") == 1 and n.lower().endswith(endings)], [prefix+"Champions.sh"])
             self.assertEqual(win.read("ChampionsReborn.exe")[:2], b"MZ")
             self.assertTrue(linux.getmember(prefix+"Champions.sh").mode & 0o100)
-            for name in ("Linux/launcher.py", "Linux/desktop.py", "Linux/tools.sh"):
+            self.assertLessEqual((ROOT/updates.ASSET).stat().st_size,64*1024*1024)
+            art = sorted((ROOT/"Launcher/Art").glob("*.png"))
+            self.assertTrue(art)
+            for path in art:
+                self.assertEqual(linux.extractfile(prefix+"Launcher/Art/"+path.name).read(),path.read_bytes())
+            for name in ("Linux/launcher.py", "Linux/desktop.py", "Linux/scenery.py", "Linux/tools.sh"):
                 self.assertGreater(linux.getmember(prefix+name).size, 0)
             source = "Launcher/OnlineRoom.cs"
             self.assertEqual(win.read(source).replace(b"\r\n", b"\n"), linux.extractfile(prefix+source).read())

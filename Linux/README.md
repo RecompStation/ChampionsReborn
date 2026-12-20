@@ -25,6 +25,18 @@ Updates reuse the same tools while that list stays unchanged. Run
 For an existing complete development environment use
 `RTA_SYSTEM_TOOLS=1 ./Champions.sh` to skip the download.
 
+### Launcher
+
+Open `./Champions.sh` from the desktop. Play includes disc selection,
+builds, updates and quick saves. Options groups Display, Controls, Online
+and Visuals. Scroll within a page to reach additional settings. Apply and
+Reset stay visible below the list.
+
+Themes lets you preview six landscapes, show or hide characters and
+randomise the scene at startup. The artwork ships with the launcher.
+Your choice is stored in `theme.json` under the launcher data directory,
+separately from game settings and saves.
+
 ### Steam Deck and Steam Controller
 
 Opening Champions.sh directly requests SDL's Steam Controller and Steam Deck

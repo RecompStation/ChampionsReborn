@@ -18,6 +18,10 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+#include <future>
+#include <memory>
+#endif
 #include <mutex>
 #include <string>
 #include <system_error>
@@ -26,6 +30,9 @@
 
 #ifdef _WIN32
 #include <io.h>
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
 #elif !defined(__EMSCRIPTEN__)
 #include <unistd.h>
 #endif
@@ -80,7 +87,10 @@ struct Card {
     // card cannot roll back an unlock. Index 0 is the mask, then the local
     // settings used only for a player without an existing config file.
     std::uint8_t completion[1+0x2f8]{};
-    std::atomic<bool> dirty{false};
+    std::atomic<bool> dirty{false}, publishing{false};
+#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    std::future<bool> publication;
+#endif
     std::atomic<std::uint32_t> quiet{0};  // frames since the last change; the file is written after 50
     std::uint64_t reads = 0, writes = 0, erases = 0, reported = 0;  // pages read, pages written, blocks erased (one line at the end of the run)
 };
@@ -529,31 +539,106 @@ bool restore_backup(const std::string &named, bool empty, std::vector<std::uint8
 // own card over the other's saves.
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
 // Only the in-memory SIO interface sees pages. The helper commits validated game files.
+#ifdef _WIN32
+// Run the bundled interpreter directly. Limit inheritance to the helper's
+// standard streams, especially when other game services have pipes open.
+struct SavePipe {
+    HANDLE parent{}, process{};
+    ~SavePipe(){
+        if(parent)CloseHandle(parent);
+        if(process)CloseHandle(process);
+    }
+    bool open(bool save,const char* operation){
+        std::wstring command=L"tools\\portable\\python\\python.exe -I -B -S scripts\\rta_saves.py ";
+        while(*operation)command+=*operation++;
+        SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};
+        HANDLE child{};
+        if(!CreatePipe(save?&child:&parent,save?&parent:&child,&sa,65536))return false;
+        HANDLE sink=CreateFileW(L"NUL",GENERIC_READ|GENERIC_WRITE,FILE_SHARE_READ|FILE_SHARE_WRITE,
+                                &sa,OPEN_EXISTING,0,nullptr);
+        HANDLE err{};
+        auto self=GetCurrentProcess();
+        auto log=GetStdHandle(STD_ERROR_HANDLE);
+        if(log && log!=INVALID_HANDLE_VALUE)
+            DuplicateHandle(self,log,self,&err,0,TRUE,DUPLICATE_SAME_ACCESS);
+        HANDLE handles[]={child,sink,err};
+        STARTUPINFOEXW si{};
+        si.StartupInfo.cb=sizeof(si);
+        si.StartupInfo.dwFlags=STARTF_USESTDHANDLES;
+        si.StartupInfo.hStdInput=save?child:sink;
+        si.StartupInfo.hStdOutput=save?sink:child;
+        si.StartupInfo.hStdError=err?err:sink;
+        SIZE_T bytes=0;
+        InitializeProcThreadAttributeList(nullptr,1,0,&bytes);
+        auto list=static_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(HeapAlloc(GetProcessHeap(),0,bytes));
+        bool ok=false;
+        if(list && InitializeProcThreadAttributeList(list,1,0,&bytes)){
+            si.lpAttributeList=list;
+            PROCESS_INFORMATION pi{};
+            if(sink!=INVALID_HANDLE_VALUE && SetHandleInformation(parent,HANDLE_FLAG_INHERIT,0) &&
+               UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,
+                                         (err?3:2)*sizeof(HANDLE),nullptr,nullptr) &&
+               CreateProcessW(L"tools\\portable\\python\\python.exe",command.data(),nullptr,nullptr,TRUE,
+                              CREATE_NO_WINDOW|EXTENDED_STARTUPINFO_PRESENT,nullptr,nullptr,&si.StartupInfo,&pi)){
+                CloseHandle(pi.hThread);
+                process=pi.hProcess;
+                ok=true;
+            }
+            DeleteProcThreadAttributeList(list);
+        }
+        if(list)HeapFree(GetProcessHeap(),0,list);
+        CloseHandle(child);
+        if(err)CloseHandle(err);
+        if(sink!=INVALID_HANDLE_VALUE)CloseHandle(sink);
+        return ok;
+    }
+    bool transfer(bool save,std::uint8_t* data,std::size_t size){
+        while(size){
+            DWORD n=0;
+            if(!(save?WriteFile(parent,data,DWORD(size),&n,nullptr):ReadFile(parent,data,DWORD(size),&n,nullptr)) || !n)return false;
+            size-=n;
+            data+=n;
+        }
+        return true;
+    }
+    bool finish(){
+        CloseHandle(parent);parent=nullptr;
+        DWORD code=1;
+        return WaitForSingleObject(process,INFINITE)==WAIT_OBJECT_0 && GetExitCodeProcess(process,&code) && code==0;
+    }
+};
+#endif
 bool rta_transfer(Card &c, bool save) {
-    // Secondary instances have an in-memory card initialized from the common
-    // generation. Never let an older copy publish over the primary writer.
-    if (save && os::env("RTA_READONLY")=="1") return true;
-#ifdef _WIN32
-    const std::string tool="tools\\portable\\python\\python.exe -I scripts\\rta_saves.py ";
-#else
-    const std::string tool="python3 -I scripts/rta_saves.py ";
-#endif
-    const auto command=tool+(!save?"load":c.completion[0]?"store-completion":"store");
-#ifdef _WIN32
-    FILE *pipe = _popen(command.c_str(), save ? "wb" : "rb");
-#else
-    FILE *pipe = popen(command.c_str(), save ? "w" : "r");
-#endif
-    if (!pipe) return false;
+    if(save && os::env("RTA_READONLY")=="1")return true;
     c.data.resize(kCardBytes);
-    auto n = save ? std::fwrite(c.data.data(), 1, kCardBytes, pipe)
-                        : std::fread(c.data.data(), 1, kCardBytes, pipe);
-    if(save && c.completion[0] && n==kCardBytes &&
-       std::fwrite(c.completion,1,sizeof c.completion,pipe)!=sizeof c.completion)n=0;
+    const char* operation=!save?"load-prefix":c.completion[0]?"store-completion":"store";
 #ifdef _WIN32
-    return _pclose(pipe) == 0 && n == kCardBytes;
+    SavePipe pipe;
+    if(!pipe.open(save,operation))return false;
+    auto transfer=[&](std::uint8_t* data,std::size_t size){return pipe.transfer(save,data,size);};
 #else
-    return pclose(pipe) == 0 && n == kCardBytes;
+    auto command=std::string("python3 -I -B -S scripts/rta_saves.py ")+operation;
+    FILE *pipe=popen(command.c_str(),save?"w":"r");
+    if(!pipe)return false;
+    auto transfer=[&](std::uint8_t* data,std::size_t size){
+        return (save?std::fwrite(data,1,size,pipe):std::fread(data,1,size,pipe))==size;
+    };
+#endif
+    bool ok;
+    if(save){
+        ok=transfer(c.data.data(),kCardBytes) && (!c.completion[0] || transfer(c.completion,sizeof c.completion));
+    }else{
+        // Only the trailing wholly erased pages are omitted.
+        std::uint8_t count[2]{};
+        ok=transfer(count,sizeof count);
+        auto bytes=std::size_t(count[0]+256u*count[1])*kPageBytes;
+        ok=ok && bytes && bytes<=kCardBytes && transfer(c.data.data(),bytes);
+        if(ok)std::fill(c.data.begin()+bytes,c.data.end(),0xff);
+    }
+#ifdef _WIN32
+    return pipe.finish() && ok;
+#else
+    return pclose(pipe)==0 && ok;
 #endif
 }
 #endif
@@ -867,9 +952,9 @@ void test_hook(Card &c) {
 // Writes the card file if the game changed the card since the last write. In a hurry (Ctrl+C, the console or terminal closing)
 // the card lock is waited for only a moment; a card command that still holds it is in the middle of changing a page, so then
 // the file is not written at all and keeps the last whole card.
-void write_card(bool hurry) {
+void write_card(bool hurry, bool background=false) {
     Card &c = g_card;
-    if (!c.present || !c.dirty || c.file.empty()) return;
+    if (!c.present || (!c.dirty && !c.publishing) || c.file.empty()) return;
     std::unique_lock<std::mutex> hold(c.lock, std::defer_lock);
     if (!hurry) hold.lock();
     else
@@ -878,6 +963,38 @@ void write_card(bool hurry) {
         std::fprintf(stderr, "[mc] the card is busy, so %s is not written now; it keeps the card written last\n", c.file.c_str());
         return;
     }
+#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    // One immutable image in flight. A newer dirty card remains live and
+    // keeps its own quiet period. Only explicit flushes wait for publication.
+    if(c.publication.valid()){
+        if(background && c.publication.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+        bool ok=c.publication.get();
+        c.publishing=false;
+        if(ok){
+            std::fprintf(stderr,"[mc] folder save committed\n");
+            if(g_options.on_memcard_saved)g_options.on_memcard_saved();
+        }else{
+            std::fprintf(stderr,"[mc] folder save failed, retaining in-memory progress for retry\n");
+            c.dirty=true;
+        }
+        if(background)return;
+    }
+    if(background && c.dirty && !os::env("RTA_SAVES").empty()){
+        try{
+            auto snapshot=std::make_unique<Card>();
+            snapshot->data=c.data;
+            std::memcpy(snapshot->completion,c.completion,sizeof c.completion);
+            c.publication=std::async(std::launch::async,[image=std::move(snapshot)]{
+                try{return rta_transfer(*image,true);}
+                catch(...){return false;}
+            });
+            c.publishing=true;
+            c.dirty=false;
+            c.quiet=0;
+            return;
+        }catch(...){ /* Low memory or no worker available. Save synchronously. */ }
+    }
+#endif
     if (!c.dirty.exchange(false)) return;  // another thread wrote it in the meantime
     c.quiet = 0;
     if (!write_card_file(c, hurry)) {
@@ -912,8 +1029,8 @@ bool record_completion(unsigned flag, const std::uint8_t *config) {
 void flush_cards() {
     Card &c = g_card;
     test_hook(c);
-    if (!c.dirty || c.quiet.fetch_add(1) + 1 < 50) return;
-    write_card(false);
+    const bool ready=c.dirty && c.quiet.fetch_add(1)+1>=50;
+    if(ready || c.publishing)write_card(false,true);
 }
 
 // the end of the run (the window was closed, the frame limit was reached, the game stopped, Ctrl+C): the card file is written now

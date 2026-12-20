@@ -510,9 +510,11 @@ struct RtaOptions {
             unsigned tex=invoke(0x17365c,{0x53fa80,name});
             if(!tex || tex>0x1fffffc || ld16(tex)!=100 || ld16(tex+2)!=100)continue;
             c.f[12]=std::bit_cast<unsigned>(32.f);
-            c.f[13]=std::bit_cast<unsigned>(234.f+35.f*j);
+            c.f[13]=std::bit_cast<unsigned>(237.f+35.f*j);
             c.f[14]=c.f[15]=std::bit_cast<unsigned>(.30f);
-            invoke(0x17fb18,{tex,6,0x80808080});
+            // The panel covers sprites in its own ordering bucket (6).
+            // Submit with the foreground labels so the head is visible.
+            invoke(0x17fb18,{tex,7,0x80808080});
             portrait[j]=true;
         }
         unsigned font=caller.r[9].w[0];

@@ -4,7 +4,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mcformat as mc
 
-def load(root, generation=None):
+def load(root, generation=None, *, prefix=False):
     index = root / 'current'
     items = []
     if generation is not None or index.exists():
@@ -19,7 +19,7 @@ def load(root, generation=None):
         except FileNotFoundError:
             if generation is not None or any(p.name.isdigit() for p in root.iterdir()):
                 raise
-            return mc.make_card(time.localtime(), items=[])
+            return mc.make_card(time.localtime(), items=[], prefix=prefix)
         for i, (kind, name, size) in enumerate(json.loads((directory / 'index.json').read_text())):
             if kind == 'folder':
                 items.append((kind, name))
@@ -30,7 +30,7 @@ def load(root, generation=None):
                 items.append((kind, name, data))
             else:
                 raise ValueError('Invalid save')
-    return mc.make_card(time.localtime(), items=items)
+    return mc.make_card(time.localtime(), items=items, prefix=prefix)
 
 def recover_copy(root, generation, destination):
     """Validate a retained generation and publish in a new, private directory."""
@@ -153,6 +153,10 @@ if __name__ == '__main__':
     root = Path(os.environ['RTA_SAVES'])
     if sys.argv[1] == 'load':
         sys.stdout.buffer.write(load(root))
+    elif sys.argv[1] == 'load-prefix':
+        data = load(root, prefix=True)
+        sys.stdout.buffer.write((len(data) // mc.RAW_PAGE).to_bytes(2, 'little'))
+        sys.stdout.buffer.write(data)
     elif sys.argv[1] == 'recover-copy' and len(sys.argv) == 4:
         print(recover_copy(root, sys.argv[2], Path(sys.argv[3])))
     elif sys.argv[1] == 'store-completion':

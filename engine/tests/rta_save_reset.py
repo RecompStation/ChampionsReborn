@@ -98,6 +98,19 @@ class ProgressReset(unittest.TestCase):
             rta_saves.load(self.root)
         self.assertTrue(backup.is_dir())
 
+    def test_erased_suffix(self):
+        from unittest.mock import patch
+        fixed = time.localtime(1700000000)
+        with patch.object(rta_saves.time, 'localtime', return_value=fixed):
+            for data in (b'', bytes(131072) + b'tail'):
+                if data:
+                    rta_saves.publish(self.root, [('folder', '/RTA'), ('file', '/RTA/data', data)])
+                full = rta_saves.load(self.root)
+                prefix = rta_saves.load(self.root, prefix=True)
+                self.assertEqual(len(prefix) % 528, 0)
+                self.assertLess(len(prefix), len(full))
+                self.assertEqual(prefix.ljust(8650752, b'\xff'), full)
+
     def test_missing_manifest_stays_protected(self):
         (self.root / self.pointer.read_text()).mkdir()
         with self.assertRaises(FileNotFoundError):

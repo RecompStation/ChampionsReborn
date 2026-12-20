@@ -954,6 +954,35 @@ submitted 11700 and 9000 water quads respectively with either setting.
 The dry EU hub at tick 4040 was byte-identical across water settings.
 Physical pointer hover and Linux runtime were not exercised.
 
+### Optimization handoff
+
+O1–O10 complete. Resume with render-thread scheduling and interpolation
+handoffs on US Blood1. Trace skipped ticks, queue arrival, scene build and
+surface timing together. Check the 1% lows against 50 FPS at max (47.79)
+and 60 FPS off (51.14) on Vulkan. Use the EU hub as the control and keep
+the discontinuity guard on scene changes. The one audio underrun at
+checkpoint restore is separate from steady gameplay.
+
+### Save and lobby fixes after O10
+
+The folder card loads once at startup. The bridge sends the page count and
+a complete prefix, restoring only erased trailing pages as FF. The original
+full-card helper command remains available. Saving uses one immutable
+snapshot after the usual 50 quiet ticks. Publication and validation run on
+a worker. Explicit flushes drain the worker and any newer edits. Keep the
+game's prompts and scene load timing. Windows invokes the bundled helper
+directly with CREATE_NO_WINDOW.
+
+Windows disposable tests under engine/build/save-lobby used the timed
+dirty-card hook. The median longest update near the flush went from
+339 to 18 ms on US and 335 to 21 ms on EU (three pairs each). Median
+standalone helper load times including process startup went from 91 to
+55 ms US and 78 to 48 ms EU (nine trials per case). A locked current pointer
+kept the prior generation and the retry committed. Checked a US Blood1
+crystal overwrite and reload and an EU hub load. In a four-row local US
+lobby fixture the background covered layer 6 portraits. Layer 7 showed all
+four in Original and Reborn. Live online verification remains open.
+
 ### O1–O10 follow-up after character smoothing
 
 O1–O3. Windows RX 7900 XT, 3840x2160 client, 4x internal scale, widescreen,

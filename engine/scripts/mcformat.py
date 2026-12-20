@@ -102,8 +102,15 @@ _popcount = int.bit_count if hasattr(int, "bit_count") else (lambda n: bin(n).co
 _INDEX_MASKS = [int.from_bytes(bytes((i >> j) & 1 for i in range(128)), "little") for j in range(7)]
 
 
+# Empty slot padding is common. Compute its exact code once.
+_ZERO_CHUNK = bytes(128)
+_ZERO_ECC = ecc_plain(_ZERO_CHUNK)
+
+
 def ecc_chunk(chunk):
     """Same result as ecc_plain, without a loop over the bytes."""
+    if chunk == _ZERO_CHUNK:
+        return _ZERO_ECC
     folded = int.from_bytes(chunk, "little")
     for shift in (512, 256, 128, 64, 32, 16, 8):
         folded ^= folded >> shift
@@ -302,7 +309,7 @@ def _card_join(folder, name):
     return ("" if folder == "/" else folder) + "/" + name
 
 
-def make_card(when, break_ecc=(), items=(), summary=None):
+def make_card(when, break_ecc=(), items=(), summary=None, *, prefix=False):
     """Returns the bytes of a formatted card, following [mymc] ps2mc.format() and [mcman] mcman_format2(), empty or holding
     `items`: ("file", card path, bytes) and ("folder", card path) in the order they are made (CardTree). `summary`, a dict, gets
     the numbers of files, folders and clusters in use."""
@@ -355,7 +362,9 @@ def make_card(when, break_ecc=(), items=(), summary=None):
     erased_first = lay["backup2"] * PAGES_PER_BLOCK
     assert not any(used[erased_first:erased_first + PAGES_PER_BLOCK])
     out = bytearray()
-    for page in range(PAGES_PER_CARD):
+    # The game bridge can reconstruct the erased suffix without sending it.
+    end = used.rfind(b"\x01") + 1 if prefix else PAGES_PER_CARD
+    for page in range(end):
         if not used[page]:
             out += b"\xFF" * RAW_PAGE
         else:

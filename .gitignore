@@ -154,3 +154,8 @@ id_ed25519
 .idea/
 *.user
 *.pyc
+
+# Embedded launcher backgrounds
+!/Launcher/Art/
+/Launcher/Art/*
+!/Launcher/Art/*.png

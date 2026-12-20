@@ -10,9 +10,16 @@ Launcher/OnlineRoom.cs
 Launcher/crest.ico
 Launcher/Art/Disease.png
 Launcher/Art/Faydwer.png
-Launcher/Art/Frozen.png
 Launcher/Art/Hall.png
 Launcher/Art/War.png
+Launcher/Art/FaydwerHero.png
+Launcher/Art/HallHero.png
+Launcher/Art/WarHero.png
+Launcher/Art/DiseaseHero.png
+Launcher/Art/FearHero.png
+Launcher/Art/HateHero.png
+Launcher/Art/Fear.png
+Launcher/Art/Hate.png
 engine/scripts/rta_saves.py
 engine/.gitattributes
 engine/.gitignore

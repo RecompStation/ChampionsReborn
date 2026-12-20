@@ -159,6 +159,13 @@ Use **Visual** in the launcher or **Options > Visual** in the title and pause me
 
 **Reset all Visual settings** on the main Visual page restores Original and the defaults.
 
+**Graphics API** works with either renderer. Automatic is the default.
+Windows also offers Vulkan and Direct3D 12. Linux and Steam Deck offer Vulkan.
+Apply in the launcher or change the preference in the in-game Visual menu.
+Restart the game to switch. The menu shows the running API when it differs
+from the preference. A startup fallback leaves the saved choice intact.
+Unset the strict PS2_GPU_BACKEND override to use the selector.
+
 RecompEngine defaults to **Original** under **Rendering Mode**. This is the
 compatibility renderer. Choose **Reborn Renderer** (experimental)
 in Visual and select **Apply visual** to use the independent renderer on the next

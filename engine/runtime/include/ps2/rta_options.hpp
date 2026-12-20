@@ -148,7 +148,7 @@ struct RtaOptions {
                 if(modes[i].w==960 && modes[i].h==720)mode=int(i);
             scale=1;aspect=full=0;applied=false;
         }
-        if(page==7)visual::set(visual::defaults);
+        if(page==7){visual::set(visual::defaults);visual::setApi(visual::automatic);}
         if(page==5){
             confirmCampaign=false;room::chatButton=4;room::resetChat=true;room::profileName="Player";saveOnline();
         }
@@ -864,6 +864,7 @@ struct RtaOptions {
                 row(-1,"Image quality");
                 row(-1,"Lighting and effects");
                 row(-1,"Advanced");
+                row(-1,visual::apiLabel());
                 row(resetRow,resetDone?"Defaults Restored":"Reset all Visual settings");
             }else if(page==8){
                 toggle(visual::smooth,"Anti-aliasing");
@@ -1045,6 +1046,10 @@ struct RtaOptions {
             if(press&yes){resetCategory();consume=yes;}
         } else if(page==7 && index>=2 && index<=4){
             if(press&yes){page=index+6;cursor=0;consume=yes;}
+        } else if(page==7 && index==5 && ((press&yes) || (repeat&0xc0a000))){
+            const auto count=visual::apiCount;
+            visual::setApi((visual::requestedApi.load()+((repeat&0x408000)?count-1:1))%count);
+            consume=yes|0xc0a000;
         } else if(page>=7 && page<=10 && ((press&yes) || (repeat&0xc0a000))){
             auto bits=visual::requested();
             if(page==10 && (bits&visual::nativeMode) && index>0){

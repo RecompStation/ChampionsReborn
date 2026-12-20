@@ -68,7 +68,13 @@ Lighting and effects > Ambient Occlusion
 adds contact shading at three distances. Soft bloom spreads light around bright
 highlights. Effects quality Low halves the sampling directions for both.
 These filters run before the foreground UI. Original retains its original effects.
-Restart the game when changing rendering modes.
+Rendering Mode and Graphics API changes take effect on the next launch.
+Choose Automatic (default), Vulkan or Direct3D 12 on Windows. Linux and
+Steam Deck offer Automatic and Vulkan. Both renderers use this preference.
+The in-game Visual menu shows the active API in parentheses if different.
+A pending change says Restart. Reset all Visual settings restores Automatic.
+If the preferred device cannot start, the game tries the available fallback
+and keeps your choice for next time.
 
 Reborn Renderer controls are on the launcher Visuals page and in Visual > Advanced
 during play. Existing profiles start with these enhancements off.
@@ -152,8 +158,8 @@ work at https://github.com/PCSX2/pcsx2_patches/blob/main/patches/SLUS-20973_4028
 The 1x to 4x setting changes internal resolution. Try 1x first.
 The launcher sets this scale at startup. F11 toggles fullscreen.
 On Windows, RX 7900 cards prefer Vulkan at 3x and 4x with Direct3D 12
-as a fallback. Try 3x for smoother gameplay. To force Direct3D 12,
-set PS2_GPU_BACKEND=dx12 before starting ChampionsReborn.exe.
+as a fallback on Automatic. The developer override PS2_GPU_BACKEND forces
+one API with no fallback. Unset it to use the menu preference.
 With UI quality at Original and no UI pack enabled, the Reborn Renderer
 foreground follows internal resolution.
 Try 2x or higher for sharper edges. Detail is limited by the original artwork.

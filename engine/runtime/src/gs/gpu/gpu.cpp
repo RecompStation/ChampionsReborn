@@ -5288,10 +5288,12 @@ static bool open_backend([[maybe_unused]] std::uint32_t backends, const char *na
         return give_up();
     }
     bool selected_dx12 = false;
+    auto detected=visual::other;
     g_vendor_id = 0;
     WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
     if (wgpuAdapterGetInfo(adapter, &info) == WGPUStatus_Success) {
         selected_dx12 = info.backendType == WGPUBackendType_D3D12;
+        detected=selected_dx12?visual::d3d12:info.backendType==WGPUBackendType_Vulkan?visual::vulkan:visual::other;
         g_vendor_id = info.vendorID;
 #ifdef _WIN32
         // Probe the actual high-performance adapter before creating the D3D device.
@@ -5341,6 +5343,7 @@ static bool open_backend([[maybe_unused]] std::uint32_t backends, const char *na
         std::fprintf(stderr, "[gpu] no device on %s\n", name);
         return give_up();
     }
+    visual::activeApi.store(detected);
     g_adapter = adapter;
     // The requested backend mask may include DX12 even when wgpu selects Metal or Vulkan.
     g_dx12_compiler = selected_dx12 ? (dxc_dll.empty() ? "FXC" : "DXC") : nullptr;
@@ -5376,6 +5379,17 @@ bool init(Mode m) {
         else if (backend == "dx12" || backend == "d3d12") order.push_back({WGPUInstanceBackend_DX12, "Direct3D 12"}), forced = true;
         else std::fprintf(stderr, "[gpu] PS2_GPU_BACKEND=%s is not vulkan, dx12 or d3d12: ignored\n", os::env("PS2_GPU_BACKEND").c_str());
     }
+    // A menu choice is a preference, unlike the strict diagnostic override.
+    if(!forced && visual::startupApi!=visual::automatic){
+#ifdef _WIN32
+        const Try vk{WGPUInstanceBackend_Vulkan,"Vulkan"},dx{WGPUInstanceBackend_DX12,"Direct3D 12"};
+        order={vk,dx};
+        if(visual::startupApi==visual::d3d12)std::swap(order[0],order[1]);
+#else
+        order.push_back({WGPUInstanceBackend_Vulkan,"Vulkan"});
+        order.push_back({WGPUInstanceBackend_Primary,"the best API"});
+#endif
+    }
     if (order.empty()) {
 #ifdef _WIN32
         if (hw::enabled()) {  // PS2_GPU_HW=1: on the one Windows laptop tried the card path ran faster on Vulkan while the painter is faster on Direct3D 12; PS2_GPU_BACKEND still wins.
@@ -5397,7 +5411,7 @@ bool init(Mode m) {
     bool prefer_vulkan = false;
     bool *probe = nullptr;
 #ifdef _WIN32
-    if (!forced && !hw::enabled() && os::env("RTA_TEXT") == "1" && std::atoi(os::env("PS2_SCALE").c_str()) >= 3)
+    if (!forced && visual::startupApi==visual::automatic && !hw::enabled() && os::env("RTA_TEXT") == "1" && std::atoi(os::env("PS2_SCALE").c_str()) >= 3)
         probe = &prefer_vulkan;
 #endif
     for (int round = 0; round < 2 && !chosen; ++round) {
@@ -5431,6 +5445,13 @@ bool init(Mode m) {
     }
     if (!chosen) return false;
     if (forced) std::fprintf(stderr, "[gpu] graphics API: %s (asked for by PS2_GPU_BACKEND)\n", chosen->name);
+    else if(visual::startupApi!=visual::automatic){
+        const auto active=visual::activeApi.load();
+        bool fallback=active!=visual::startupApi;
+        std::fprintf(stderr,"[gpu] graphics API: %s (requested %s%s)\n",visual::apiName(active),
+                     visual::apiName(visual::startupApi),fallback?", fallback":"");
+        visual::fallbackNotice.store(fallback);
+    }
     else if (chosen == &order[0] && order.size() > 1) std::fprintf(stderr, "[gpu] graphics API: %s (the default on Windows%s; PS2_GPU_BACKEND=vulkan or dx12 picks)\n", chosen->name,
                  hw::enabled() ? " with PS2_GPU_HW=1" :
                  "");

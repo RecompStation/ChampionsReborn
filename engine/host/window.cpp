@@ -1,6 +1,7 @@
 #include "ps2/rta_aspect.hpp"
 #include "ps2/rta_seats.hpp"
 #include "ps2/rta_room.hpp"
+#include "ps2/rta_visual.hpp"
 #include "ps2/rta_keys.hpp"
 #include <fstream>
 #include "window.hpp"
@@ -1613,7 +1614,7 @@ void show_notice() {
         std::ifstream file("../VERSION");
         if (!(file >> number) || number.size() > 24 || number.find_first_not_of("0123456789.") != std::string::npos)
             return std::string{};
-        return "v" + number;
+        return "RecompEngine  v" + number;
     }();
     const auto last = ps2::room::titleFrame.load();
     const auto now = ps2::frames_run() + 1;
@@ -1621,6 +1622,12 @@ void show_notice() {
     if (visible != !g_title_version.empty()) {
         g_title_version = visible ? version : std::string{};
         if (!g_menu.is_open() && g_note_text.empty()) menu_paint(false);
+    }
+    if(!g_menu.is_open() && g_note_text.empty() && ps2::visual::fallbackNotice.exchange(false)){
+        g_note_text=std::string(ps2::visual::apiName(ps2::visual::startupApi))+" unavailable - using "+
+                    ps2::visual::apiName(ps2::visual::activeApi.load());
+        g_note_until=SDL_GetTicks()+6500;
+        menu_paint(false);
     }
     ps2::QuickNotice n;
     if (ps2::quick_notice(n)) {

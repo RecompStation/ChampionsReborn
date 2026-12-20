@@ -51,6 +51,12 @@ def reserve_instance():
 NATIVE_MODE=1<<16
 VISUAL_MASK=(1<<30)-1
 
+def graphics_api(data):
+    try:
+        return int((data/"graphics-api.txt").read_text().strip()=="1")
+    except (OSError,UnicodeError):
+        return 0
+
 def visual_settings(data):
     try:
         bits=int((data/"visual.txt").read_text().strip())
@@ -235,6 +241,7 @@ def run(options, number):
              RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",RTA_INSTANCE=str(number),PS2_WINDOW_TITLE="Champions - Return to Arms"+suffix+(" (temporary saves)" if number>1 else ""))
     visual=visual_settings(data)
     env["RTA_VISUAL"]=str(visual)
+    env["RTA_GRAPHICS_API"]=str(graphics_api(data))
     if env.get("RTA_TERRAIN_PASS")=="native-only":
         del env["RTA_TERRAIN_PASS"]
     index=data/"Textures"/"textures_index.tsv"
@@ -311,6 +318,9 @@ def run(options, number):
                         log.write(line)
                 except OSError:
                     pass
+            api_line=re.fullmatch(r"\[rta-api\] ([01])",line.strip())
+            if api_line:
+                (data/"graphics-api.txt").write_text(api_line[1])
             visual_line=re.fullmatch(r"\[rta-visual\] ([0-9]{1,10})",line.strip())
             if visual_line and int(visual_line[1])<=VISUAL_MASK:
                 (data/"visual.txt").write_text(visual_line[1])

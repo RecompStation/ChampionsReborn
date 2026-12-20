@@ -78,7 +78,7 @@ class Desktop:
         top.pack(fill="x")
         ttk.Label(top,text="CHAMPIONS   /   RETURN TO ARMS",foreground=GOLD,
                   font=("DejaVu Sans",16,"bold")).pack(side="left")
-        ttk.Label(top,text="v"+(app.ROOT/"VERSION").read_text().strip()).pack(side="right")
+        ttk.Label(top,text="RecompEngine  |  v"+(app.ROOT/"VERSION").read_text().strip()).pack(side="right")
         self.book = ttk.Notebook(root)
         self.book.pack(padx=20,fill="both",expand=True)
         self.status = tk.StringVar(value="Ready" if number==1 else "Temporary saves in this instance")
@@ -184,6 +184,7 @@ class Desktop:
         self.full_content.set(flag.is_file() and flag.read_text().strip()=="1")
         flags=self.app.visual_settings(self.data)
         self.render_mode.current(int(bool(flags&self.app.NATIVE_MODE)))
+        self.graphics_api.current(self.app.graphics_api(self.data))
         self.visual_flags=flags
         self.hud_scale.current(((flags>>23)&7)%6)
         self.ui_quality.current(2 if (flags>>21)&3==3 else (flags>>19)&1)
@@ -212,7 +213,10 @@ class Desktop:
         self.render_mode=ttk.Combobox(row,width=23,state="readonly",values=("Original","Reborn Renderer"))
         self.render_mode.pack(side="left",padx=12)
         self.render_mode.bind("<<ComboboxSelected>>",lambda _:self.refresh_mode())
-        ttk.Label(row,text="RecompEngine  |  Next launch").pack(side="left")
+        ttk.Label(row,text="Graphics API").pack(side="left")
+        self.graphics_api=ttk.Combobox(row,width=11,state="readonly",values=("Automatic","Vulkan"))
+        self.graphics_api.pack(side="left",padx=8)
+        ttk.Label(row,text="Apply on next launch").pack(side="left")
         row=self.row(p)
         def choice(label,values):
             ttk.Label(row,text=label).pack(side="left")
@@ -269,6 +273,7 @@ class Desktop:
             if self.render_mode.current()==1:
                 bits|=self.app.NATIVE_MODE
             (self.data/"visual.txt").write_text(str(bits))
+            (self.data/"graphics-api.txt").write_text(str(self.graphics_api.current()))
             (self.data/"full-content.txt").write_text(str(int(self.full_content.get())))
             if bits&32:
                 (self.data/"Textures").mkdir(exist_ok=True)
@@ -276,6 +281,7 @@ class Desktop:
         def reset():
             self.full_content.set(False)
             self.render_mode.current(0)
+            self.graphics_api.current(0)
             self.refresh_mode()
             for box in (self.quality,self.lighting,self.shadows,self.hud_scale,self.ui_quality):
                 box.current(0)

@@ -110,6 +110,13 @@ large textures on rebuild** in **Visual**, select **Apply visual** and use
 return to compact storage. **Native animation** adds foot placement and
 secondary motion on verified tail rigs in Reborn Renderer mode.
 
+**Graphics API** works with either renderer. Automatic is the default.
+Linux and Steam Deck also offer Vulkan. Direct3D 12 is Windows-only.
+Apply in the launcher or change the preference in the in-game Visual menu.
+Restart the game to switch. The menu shows the running API when it differs
+from the preference. A startup fallback leaves the saved choice intact.
+Unset the strict PS2_GPU_BACKEND override to use the selector.
+
 RecompEngine defaults to **Original** under **Rendering Mode**. This is the
 compatibility renderer. Choose **Reborn Renderer** (experimental)
 in Visual and select **Apply visual** to use the independent renderer on the next

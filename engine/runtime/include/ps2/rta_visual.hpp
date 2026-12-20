@@ -5,6 +5,39 @@
 #include <cstdio>
 
 namespace ps2::visual {
+// Stable launcher protocol across editions. Never serialize device state
+// into guest checkpoints or overwrite the preference after a fallback.
+enum Api : unsigned { automatic, vulkan, d3d12, other };
+#ifdef _WIN32
+inline constexpr unsigned apiCount=3;
+#else
+inline constexpr unsigned apiCount=2;
+#endif
+inline constexpr const char* apiName(unsigned value){
+    return value==automatic?"Automatic":value==vulkan?"Vulkan":value==d3d12?"Direct3D 12":"Other";
+}
+inline const unsigned startupApi=[]()->unsigned{
+    const auto s=os::env("RTA_GRAPHICS_API");
+    if(s=="1")return vulkan;
+    if(s=="2" && apiCount>2)return d3d12;
+    return automatic;
+}();
+inline std::atomic<unsigned> requestedApi{startupApi},activeApi{automatic};
+inline std::atomic<bool> fallbackNotice{false};
+inline void setApi(unsigned value){
+    if(value>=apiCount)return;
+    requestedApi.store(value);
+    std::fprintf(stderr,"[rta-api] %u\n",value);
+    std::fflush(stderr);
+}
+inline std::string apiLabel(){
+    const unsigned pref=requestedApi.load(),active=activeApi.load();
+    std::string label="Graphics API: ";
+    label+=apiName(pref);
+    if(pref!=startupApi)label+=" - Restart";
+    else if(active && active!=pref)label+=" ("+std::string(apiName(active))+")";
+    return label;
+}
 enum Feature : unsigned {
     meshes=1, lighting=2, shadows=4, grade=8, smooth=16, textures=32,
     occlusion=64, bloom=128, haze=256, post=occlusion|bloom|haze, renderer=512, animation=1024,

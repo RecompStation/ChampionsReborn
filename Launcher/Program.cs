@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true);
+record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true,int GraphicsApi=0);
 partial class Champions : Form, IMessageFilter {
     static readonly string home=AppContext.BaseDirectory, engine=Path.Combine(home,"engine"),
         disc=Path.Combine(home,"disc.path"),
@@ -124,6 +124,8 @@ partial class Champions : Form, IMessageFilter {
                    DisplayUpdate("[rta-confirm-campaign] 2",online)!=null ||
                    DisplayUpdate("[rta-scale] 2",online) is not {Scale:1,ChatPad:6} ||
                    DisplayUpdate("[rta-full] 0",online) is not {Full:false,ProfileName:"Test One"})return 10;
+                if(DisplayUpdate("[rta-api] 2",sample) is not {GraphicsApi:2} ||
+                   DisplayUpdate("[rta-api] 3",sample)!=null)return 18;
                 if(DisplayUpdate("[rta-visual] 65535",sample) is not {Visual:65535} ||
                    DisplayUpdate("[rta-visual] 65536",sample) is not {Visual:NativeMode} ||
                    DisplayUpdate("[rta-visual] 1073741823",sample) is not {Visual:VisualMask} ||
@@ -252,8 +254,8 @@ partial class Champions : Form, IMessageFilter {
         Btn(this,30,68+extra,194,"Play",()=>ShowPage(0)).Tag=0;
         Btn(this,232,68+extra,194,"Options",()=>ShowPage(lastOption)).Tag=3;
         Btn(this,434,68+extra,194,"Themes",()=>ShowPage(6)).Tag=6;
-        var version=TextAt(this,634,72+extra,144,LocalTag(home),11,true);
-        version.TextAlign=ContentAlignment.MiddleCenter;
+        Add(this,new Label{Font=new Font("Segoe UI",10,FontStyle.Bold),ForeColor=gold,
+            TextAlign=ContentAlignment.MiddleCenter},634,65+extra,144,44,"RecompEngine\n"+LocalTag(home));
         foreach(var (id,title) in new[]{(1,"Display"),(2,"Controls"),(4,"Online"),(5,"Visuals")}){
             var category=Btn(this,30+categories.Count*188,126+extra,182,title,()=>ShowPage(id));
             category.Tag=id;
@@ -356,6 +358,8 @@ partial class Champions : Form, IMessageFilter {
     static Settings? DisplayUpdate(string message,Settings current){
         var parts=message.Split(' ',3);
         if(parts.Length>=2 && int.TryParse(parts[1],out int value)){
+            if(parts[0]=="[rta-api]" && parts.Length==2 && value is >=0 and <=2)
+                return current with{GraphicsApi=value};
             if(parts[0]=="[rta-visual]" && parts.Length==2 && value is >=0 and <=VisualMask)
                 return current with{Visual=value,NativeMesh=false};
             if(parts[0]=="[rta-confirm-campaign]" && parts.Length==2 && value is 0 or 1)
@@ -491,11 +495,15 @@ partial class Champions : Form, IMessageFilter {
         return 16;
     }
     void VisualPage(){
-        TextAt(page,0,4,185,"Rendering Mode",13,true);
-        var mode=Add(page,new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},188,1,246,32);
+        TextAt(page,0,4,158,"Rendering Mode",12,true);
+        var mode=Add(page,new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},159,1,197,32);
         mode.Items.AddRange(["Original","Reborn Renderer"]);
         mode.SelectedIndex=(VisualFlags(settings)&NativeMode)!=0?1:0;
-        TextAt(page,450,5,260,"RecompEngine  |  Next launch");
+        TextAt(page,367,4,136,"Graphics API",12,true);
+        var api=Add(page,new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},505,1,223,32);
+        api.Items.AddRange(["Automatic","Vulkan","Direct3D 12"]);
+        api.SelectedIndex=settings.GraphicsApi is >=0 and <=2?settings.GraphicsApi:0;
+        TextAt(page,490,246,238,"Mode and API apply next launch.",9);
         int flags=VisualFlags(settings);
         ComboBox Choice(string label,int x,int width,string[] choices,int value){
             TextAt(page,x,37,width,label);
@@ -567,15 +575,15 @@ partial class Champions : Form, IMessageFilter {
             if(shadows.SelectedIndex==1)bits|=4096;
             bits|=lighting.SelectedIndex switch{1=>2,2=>2048|(flags&2),_=>0};
             flags=bits;
-            Save(settings with{Visual=bits,NativeMesh=false,FullContent=full.Checked});
+            Save(settings with{Visual=bits,GraphicsApi=api.SelectedIndex,NativeMesh=false,FullContent=full.Checked});
         },true);
         Btn(actionsBar,195,2,200,"Reset defaults",()=>{
-            mode.SelectedIndex=0;
+            mode.SelectedIndex=api.SelectedIndex=0;
             flags=16;
             zoom.SelectedIndex=filter.SelectedIndex=quality.SelectedIndex=lighting.SelectedIndex=shadows.SelectedIndex=0;
             foreach(var (flag,box) in checks)box.Checked=flag==16;
             full.Checked=false;
-            Save(settings with{Visual=16,NativeMesh=false,FullContent=false});
+            Save(settings with{Visual=16,GraphicsApi=0,NativeMesh=false,FullContent=false});
         });
         Btn(actionsBar,405,2,275,"Open Textures folder",()=>{
             var folder=Directory.CreateDirectory(Path.Combine(saveRoot,"Textures"));
@@ -704,6 +712,7 @@ partial class Champions : Form, IMessageFilter {
         p.Environment["RTA_TEXT"]="1";
         int visual=VisualFlags(settings);
         p.Environment["RTA_VISUAL"]=visual.ToString();
+        p.Environment["RTA_GRAPHICS_API"]=settings.GraphicsApi switch {1=>"1",2=>"2",_=>"0"};
         p.Environment.TryAdd("RTA_UI_DIR",Path.Combine(saveRoot,"Textures","UI"));
         if(p.Environment.TryGetValue("RTA_TERRAIN_PASS",out var pass) && pass=="native-only")
             p.Environment.Remove("RTA_TERRAIN_PASS");

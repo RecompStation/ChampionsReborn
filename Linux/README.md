@@ -102,6 +102,11 @@ boost, contrast and edge smoothing, then select Apply visual. Color Boost Level
 and Contrast Level each offer Off and levels 1–5 in 10% steps up to 50%. Options > Visual in
 the game updates the same settings. F2 also changes edge smoothing.
 
+Reborn Renderer also offers **Geometry smoothing** under Visual in the launcher
+and Options > Visual > Advanced in game. Off is the default. Low, Medium and
+High progressively raise the detail limit on nearby animated bodies.
+The renderer reduces detail at a distance. Start with Low on handhelds.
+
 Open Options > Visual > More visual settings in game or Visual in the launcher.
 Ambient Occlusion darkens creases, Bloom adds glow around bright surfaces
 and Distance haze softens distant scenery. All three are off by default.

@@ -137,7 +137,7 @@ sealed partial class OnlineRoom : IDisposable
                         links[int.Parse(fields[1])] = new Link(Convert.FromHexString(fields[3]), endpoint);
                         break;
                     case "GO":
-                        if (joined < 2 || joined > players || seat >= joined) throw new InvalidDataException();
+                        if (joined < 1 || joined > players || seat >= joined) throw new InvalidDataException();
                         players = joined;
                         for (int i = 0; i < links.Length; i++)
                             if ((links[i] != null) != (i < players && i != seat)) throw new InvalidDataException();

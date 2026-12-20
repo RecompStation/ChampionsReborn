@@ -211,7 +211,7 @@ Type letters, numbers, spaces, hyphens and apostrophes directly on the
 name screen. Backspace erases and Enter confirms. The on-screen keyboard
 still works. Online, use matching builds on all PCs.
 
-Online Multiplayer (experimental, 2-4 players)
+Online Multiplayer (experimental, 1-4 players)
 Each PC needs the same build, its own disc and the updated launcher.
 The official setup includes rooms.url.txt beside ChampionsReborn.exe. Leave
 it in place for room codes. To use a different trusted service, replace
@@ -261,7 +261,9 @@ when applicable, and each player's status. Selecting a new character
 clears readiness until you finish.
 The host can use Select Mode to switch between New Campaign, Load Campaign,
 Arena Co-op and Arena Competitive. Competitive requires at least two players.
-Start Game becomes available when two to four players have characters.
+Start Game is available when everyone in the room has a character.
+On an updated room service the host can start alone and stay online.
+Starting locks the roster, so wait for any guests before starting.
 Confirm the selected mode together and follow the game's setup screens.
 
 Load Campaign is experimental. Choose it when hosting or from Select Mode.

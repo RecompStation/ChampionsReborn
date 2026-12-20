@@ -83,8 +83,9 @@ static void draw(const Frame& f,unsigned w,unsigned h,unsigned at,bool overlay,b
     if(f.gpuLight && !f.texels.empty())batch.flags|=f.texels[0]&engine::render::gpu::gpuShadows;
     static_assert(sizeof f.status==sizeof batch.extension);
     std::memcpy(batch.extension.data(),f.status,sizeof f.status);
-    static const SceneQueue empty;
-    resident.plan(history.fraction<1?empty:f.queue,batch.interfaceStart,f.w,f.h);
+    resident.plan(f.queue,batch.interfaceStart,f.w,f.h,history.fraction<1,batch.vertices,visual::geometryLevel());
+    if(device.stats && resident.addedVertices && f.tick%25==0)
+        std::fprintf(stderr,"[geometry] tick=%llu extra=%u\n",(unsigned long long)f.tick,resident.addedVertices);
     const auto planned=profile?now():0;
     bool submitted=device.draw(batch,resident,w,h,g_scratch,at,overlay,!f.sprites,
                 window && f.direct && !overlay && (visual::uiQuality(visual::flags()) || (visual::flags()&(visual::scalable|visual::uiPack))),serial);

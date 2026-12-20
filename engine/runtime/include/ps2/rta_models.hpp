@@ -1,4 +1,5 @@
 #pragma once
+#include <map>
 #include "ps2/rta_live.hpp"
 #include "ps2/rta_bridge.hpp"
 
@@ -52,7 +53,71 @@ struct ModelAssets {
         std::vector<Piece> pieces;
         unsigned material=champions::none;
         bool exactEquipment{};
+        mutable bool checkedNormals{};
     };
+    // Some strip restarts reuse the normal from a different UV island
+    // (e.g. the underside of the jaw on a neck strip). Only borrow a
+    // matching corner from this same surface when the existing normal is
+    // nearly tangent and the replacement fits every incident face.
+    static void checkNormals(const Entry& entry){
+        using namespace champions;
+        using Mesh=display::Geometry;
+        if(entry.checkedNormals)return;
+        for(auto& p:entry.pieces)if(!p.mesh || p.source==none)return;
+        entry.checkedNormals=true;
+        auto key=[](const Piece& p,unsigned i){
+            auto& v=p.mesh->points[i];
+            auto uv=p.mesh->texels[i];
+            return std::array<unsigned,8>{p.source,v.joints,v.weights,
+                std::bit_cast<unsigned>(v.point[0]),std::bit_cast<unsigned>(v.point[1]),
+                std::bit_cast<unsigned>(v.point[2]),std::bit_cast<unsigned>(uv.u),std::bit_cast<unsigned>(uv.v)};
+        };
+        auto position=[](auto& v){return Vec{v.point[0],v.point[1],v.point[2]};};
+        struct Candidate {Vec normal{};bool conflict{};};
+        std::map<std::array<unsigned,8>,Candidate> candidates;
+        for(auto& p:entry.pieces){
+            auto& m=*p.mesh;
+            for(unsigned j=0;j<m.indices.size();j+=3){
+                auto a=position(m.points[m.indices[j]]);
+                auto b=position(m.points[m.indices[j+1]]);
+                auto c=position(m.points[m.indices[j+2]]);
+                auto face=(b-a).cross(c-a).unit();
+                for(unsigned k=0;k<3;k++){
+                    unsigned i=m.indices[j+k];
+                    auto n=m.points[i].normal;
+                    if(std::abs(n.unit().dot(face))<.9f)continue;
+                    auto [it,added]=candidates.try_emplace(key(p,i),Candidate{n});
+                    if(!added && n.unit().dot(it->second.normal.unit())<.999f)it->second.conflict=true;
+                }
+            }
+        }
+        for(auto& p:entry.pieces){
+            auto& m=*p.mesh;
+            std::shared_ptr<Mesh> copy;
+            for(unsigned i=0;i<m.points.size();i++){
+                auto it=candidates.find(key(p,i));
+                if(it==candidates.end() || it->second.conflict)continue;
+                auto n=m.points[i].normal.unit(),alt=it->second.normal.unit();
+                if(n.dot(n)<.9f || n.dot(alt)>.5f)continue;
+                bool valid=false;
+                for(unsigned j=0;j<m.indices.size();j+=3){
+                    auto t=&m.indices[j];
+                    if(t[0]!=i && t[1]!=i && t[2]!=i)continue;
+                    auto a=position(m.points[t[0]]),b=position(m.points[t[1]]),c=position(m.points[t[2]]);
+                    auto face=(b-a).cross(c-a).unit();
+                    valid=std::abs(n.dot(face))<.55f && std::abs(alt.dot(face))>.72f;
+                    if(!valid)break;
+                }
+                if(!valid)continue;
+                if(!copy)copy=std::make_shared<Mesh>(m);
+                copy->points[i].normal=it->second.normal;
+            }
+            if(copy){
+                copy->texels.clear();
+                if(finishMesh(*copy,p.strip))p.mesh=copy;
+            }
+        }
+    }
     static unsigned archiveMaterial(Bank& bank,unsigned last,unsigned signature){
         auto base=load<Key>(bank.gear[last].data()+12);
         for(unsigned i=last;;--i){
@@ -341,6 +406,8 @@ struct ModelAssets {
                 if(projected)std::copy_n(data.pose[part.pose].base,16,matrix.begin());
                 if(!graph.transform(handle,matrix))continue;
             }
+            if(animated && !unsigned(part.variant) && (item.kind==Kind::npc || item.kind==Kind::actor))
+                checkNormals(*entry);
             auto start=submissions.size();
             for(auto& piece:entry->pieces){
                 if(!piece.mesh || !piece.mesh->identity || piece.source==champions::none){
@@ -466,6 +533,12 @@ struct ModelAssets {
                         (kind==champions::EntityKind::enemy && entry->material!=champions::none && (part.variant>>32)));
                     batch.opaqueSkin=native && part.variant && !unsigned(part.variant) &&
                         (kind==champions::EntityKind::player || kind==champions::EntityKind::preview);
+                    // A four-word skin vertex describes animation, not gloss.
+                    // Preserve separately bound hair, armour and socket materials.
+                    batch.bodySheet=native && !unsigned(part.variant) &&
+                        (kind==champions::EntityKind::npc || kind==champions::EntityKind::actor ||
+                         kind==champions::EntityKind::player || kind==champions::EntityKind::preview ||
+                         kind==champions::EntityKind::enemy);
                     if(imported){
                         imported->points.resize(batch.count);
                         for(unsigned j=2;j<batch.count;j++)if(!batch.corners[j].restart)

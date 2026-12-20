@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true,int GraphicsApi=0,int RenderHz=0,int Tone=-1);
+record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true,int GraphicsApi=0,int RenderHz=0,int Tone=-1,int Geometry=0);
 partial class Champions : Form, IMessageFilter {
     static readonly string home=AppContext.BaseDirectory, engine=Path.Combine(home,"engine"),
         disc=Path.Combine(home,"disc.path"),
@@ -83,6 +83,7 @@ partial class Champions : Form, IMessageFilter {
         ["start"]="Esc",["select"]="Tab, Backspace",["l3"]="X",["r3"]="C",["chat"]="F6"};
     [STAThread] static int Main(string[] args){
         ApplicationConfiguration.Initialize();
+        var checkFolder=Directory.GetCurrentDirectory();
         try{
             Directory.SetCurrentDirectory(home);
             if(args.Length==2 && args[0]=="--updated" && int.TryParse(args[1],out var pid)){
@@ -165,6 +166,8 @@ partial class Champions : Form, IMessageFilter {
                 if(ToneLevels(new Settings(Visual:8))!=1 || ToneLevels(new Settings(Visual:16))!=0 ||
                    DisplayUpdate("[rta-tone] 15",sample) is not {Tone:15} ||
                    ToneLevels(new Settings(Tone:15))!=27 || ToneLevels(new Settings(Tone:109))!=45 ||
+                   DisplayUpdate("[rta-geometry] 3",sample) is not {Geometry:3} ||
+                   DisplayUpdate("[rta-geometry] 4",sample)!=null ||
                    DisplayUpdate("[rta-tone] 109",sample) is not {Tone:109} ||
                    DisplayUpdate("[rta-tone] 70",sample)!=null || DisplayUpdate("[rta-tone] 16",sample)!=null)return 19;
                 if(DisplayUpdate("[rta-api] 2",sample) is not {GraphicsApi:2} ||
@@ -244,7 +247,7 @@ partial class Champions : Form, IMessageFilter {
                     Application.DoEvents();
                     using var shot=new Bitmap(form.Width,form.Height);
                     form.DrawToBitmap(shot,form.Bounds with { X=0,Y=0 });
-                    shot.Save($"screen-{i}.png");
+                    shot.Save(Path.Combine(checkFolder,$"screen-{i}.png"));
                     if(i==5){
                         var mode=form.page.Controls.OfType<ComboBox>().Single(c=>c.Items.Contains("Reborn Renderer"));
                         foreach(int choice in new[]{0,1}){
@@ -255,7 +258,7 @@ partial class Champions : Form, IMessageFilter {
                             CheckRepaint();
                             if(scaleBox.Visible!=(choice==1))return 17;
                             form.DrawToBitmap(shot,form.Bounds with { X=0,Y=0 });
-                            shot.Save($"visual-{choice}.png");
+                            shot.Save(Path.Combine(checkFolder,$"visual-{choice}.png"));
                         }
                     }
                     if(i==6){
@@ -267,11 +270,11 @@ partial class Champions : Form, IMessageFilter {
                                 form.ShowPage(6);
                                 if(!form.page.Controls.OfType<Button>().Any(b=>b.Text==namesOfThemes[theme] && b.BackColor==gold))return 11;
                                 form.DrawToBitmap(shot,form.Bounds with {X=0,Y=0});
-                                shot.Save($"theme-{theme}-{visible}.png");
+                                shot.Save(Path.Combine(checkFolder,$"theme-{theme}-{visible}.png"));
                                 if(visible){
                                     form.ShowPage(0);
                                     form.DrawToBitmap(shot,form.Bounds with {X=0,Y=0});
-                                    shot.Save($"play-{theme}.png");
+                                    shot.Save(Path.Combine(checkFolder,$"play-{theme}.png"));
                                 }
                             }
                         }
@@ -282,7 +285,7 @@ partial class Champions : Form, IMessageFilter {
             form.Shown+=async (_,_)=>{form.WarmTabs();await form.StartLauncher(args);};
             Application.Run(form);
             return 0;
-        }catch(Exception e){if(args.Contains("--check")) File.WriteAllText("check-error.log",e.ToString());else MessageBox.Show(e.Message,"Champions");return 1;}
+        }catch(Exception e){if(args.Contains("--check")) File.WriteAllText(Path.Combine(checkFolder,"check-error.log"),e.ToString());else MessageBox.Show(e.Message,"Champions");return 1;}
     }
     T Add<T>(Control parent,T c,int x,int y,int w,int h,string text="") where T:Control{
         int D(int v)=>(int)Math.Round(v*DeviceDpi/96d);
@@ -486,7 +489,7 @@ partial class Champions : Form, IMessageFilter {
         1=>(DeviceDpi,settings.Aspect,settings.WidthPx,settings.HeightPx,settings.Scale,settings.Full,settings.RenderHz,VisualFlags(settings)&NativeMode),
         2=>(DeviceDpi,settings.Pad,settings.XboxGlyphs,File.GetLastWriteTimeUtc(keys)),
         4=>(DeviceDpi,settings.ProfileName,settings.ChatPad,settings.ConfirmCampaignDownloads,File.GetLastWriteTimeUtc(keys)),
-        5=>(DeviceDpi,VisualFlags(settings),ToneLevels(settings),settings.GraphicsApi,settings.FullContent,profile!=null && Unchanged(verified,iso),File.Exists(Path.Combine(engine,@"tools\portable\python\python.exe"))),
+        5=>(DeviceDpi,VisualFlags(settings),ToneLevels(settings),settings.Geometry,settings.GraphicsApi,settings.FullContent,profile!=null && Unchanged(verified,iso),File.Exists(Path.Combine(engine,@"tools\portable\python\python.exe"))),
         6=>(DeviceDpi,scene,settings.ShowCharacters,settings.ShuffleThemes),
         _=>throw new ArgumentOutOfRangeException(nameof(n))
     };
@@ -575,6 +578,8 @@ partial class Champions : Form, IMessageFilter {
         if(parts.Length>=2 && int.TryParse(parts[1],out int value)){
             if(parts[0]=="[rta-hz]" && parts.Length==2 && RenderRates.Contains(value))
                 return current with{RenderHz=value};
+            if(parts[0]=="[rta-geometry]" && parts.Length==2 && value is >=0 and <=3)
+                return current with{Geometry=value};
             if(parts[0]=="[rta-tone]" && parts.Length==2 && ValidTone(value))
                 return current with{Tone=value};
             if(parts[0]=="[rta-api]" && parts.Length==2 && value is >=0 and <=2)
@@ -728,7 +733,7 @@ partial class Champions : Form, IMessageFilter {
         var api=Add(page,new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList},505,1,223,32);
         api.Items.AddRange(["Automatic","Vulkan","Direct3D 12"]);
         api.SelectedIndex=settings.GraphicsApi is >=0 and <=2?settings.GraphicsApi:0;
-        TextAt(page,490,246,238,"Mode and API apply next launch.",9);
+        TextAt(page,490,279,238,"Mode and API apply next launch.",9,labelHeight:25);
         int flags=VisualFlags(settings);
         ComboBox Choice(string label,int x,int width,string[] choices,int value){
             TextAt(page,x,35,width,label,labelHeight:21);
@@ -772,17 +777,20 @@ partial class Champions : Form, IMessageFilter {
         NativeCheck(1<<27,177,190,"PBR materials");
         NativeCheck(1<<29,367,161,"HD UI textures");
         NativeCheck(1<<30,528,200,"Enhanced water");
-        var zoom=Add(page,new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList},0,249,220,28);
+        var zoom=Add(page,new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList},0,249,182,28);
         zoom.Items.AddRange(["UI scale: 100%","UI scale: 110%","UI scale: 125%","UI scale: 150%","UI scale: 75%","UI scale: 90%"]);
         zoom.SelectedIndex=((flags>>23)&7)%6;
-        var filter=Add(page,new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList},245,249,220,28);
+        var filter=Add(page,new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList},197,249,200,28);
         filter.Items.AddRange(["UI quality: Original","UI quality: Enhanced","UI quality: HD"]);
         filter.SelectedIndex=((flags>>21)&3)==3?2:(flags>>19)&1;
+        var geometry=Add(page,new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList},412,249,298,28);
+        foreach(var value in new[]{"Off","Low","Medium","High"})geometry.Items.Add("Geometry smoothing: "+value);
+        geometry.SelectedIndex=settings.Geometry is >=0 and <=3?settings.Geometry:0;
         void RefreshMode(){
             bool native=mode.SelectedIndex==1;
             checks[128].Text=native?"Soft bloom":"Bloom";
             checks[1].Visible=checks[512].Visible=checks[4].Visible=!native;
-            zoom.Visible=filter.Visible=native;
+            zoom.Visible=filter.Visible=geometry.Visible=native;
             foreach(var (flag,box) in checks)if(flag>=1<<19)box.Visible=native;
             checks[131072].Enabled=mode.SelectedIndex==1;
         }
@@ -794,7 +802,7 @@ partial class Champions : Form, IMessageFilter {
         asset.SelectedIndex=0;
         Btn(page,480,314,200,"Preview asset",async ()=>await PreviewAsset(asset.Text)).Enabled=
             profile!=null && Unchanged(verified,iso) && File.Exists(Path.Combine(engine,@"tools\portable\python\python.exe"));
-        var full=Add(page,new BrassCheck(),0,278,710,25,"Cache large textures on rebuild (requires 10 GiB free)");
+        var full=Add(page,new BrassCheck(),0,278,485,25,"Cache large textures on rebuild (requires 10 GiB free)");
         full.Checked=settings.FullContent;
         Btn(actionsBar,0,2,186,"Apply visual",()=>{
             int bits=mode.SelectedIndex==1?NativeMode:0;
@@ -810,15 +818,15 @@ partial class Champions : Form, IMessageFilter {
             if(shadows.SelectedIndex==1)bits|=4096;
             bits|=lighting.SelectedIndex switch{1=>2,2=>2048|(flags&2),_=>0};
             flags=bits;
-            Save(settings with{Visual=bits,Tone=64|boost.SelectedIndex|(contrast.SelectedIndex<<3),GraphicsApi=api.SelectedIndex,NativeMesh=false,FullContent=full.Checked});
+            Save(settings with{Visual=bits,Geometry=geometry.SelectedIndex,Tone=64|boost.SelectedIndex|(contrast.SelectedIndex<<3),GraphicsApi=api.SelectedIndex,NativeMesh=false,FullContent=full.Checked});
         },true);
         Btn(actionsBar,195,2,200,"Reset defaults",()=>{
             mode.SelectedIndex=api.SelectedIndex=0;
             flags=16;
-            boost.SelectedIndex=contrast.SelectedIndex=zoom.SelectedIndex=filter.SelectedIndex=quality.SelectedIndex=lighting.SelectedIndex=shadows.SelectedIndex=0;
+            geometry.SelectedIndex=boost.SelectedIndex=contrast.SelectedIndex=zoom.SelectedIndex=filter.SelectedIndex=quality.SelectedIndex=lighting.SelectedIndex=shadows.SelectedIndex=0;
             foreach(var (flag,box) in checks)box.Checked=flag==16;
             full.Checked=false;
-            Save(settings with{Visual=16,Tone=0,GraphicsApi=0,NativeMesh=false,FullContent=false});
+            Save(settings with{Visual=16,Geometry=0,Tone=0,GraphicsApi=0,NativeMesh=false,FullContent=false});
         });
         Btn(actionsBar,405,2,275,"Open Textures folder",()=>{
             var folder=Directory.CreateDirectory(Path.Combine(saveRoot,"Textures"));
@@ -947,6 +955,7 @@ partial class Champions : Form, IMessageFilter {
         p.Environment["RTA_TEXT"]="1";
         int visual=VisualFlags(settings);
         p.Environment["RTA_VISUAL"]=visual.ToString();
+        p.Environment["RTA_GEOMETRY"]=settings.Geometry.ToString();
         p.Environment["RTA_TONE"]=(64+ToneLevels(settings)).ToString();
         p.Environment["RTA_RENDER_HZ"]=(RenderRates.Contains(settings.RenderHz)?settings.RenderHz:0).ToString();
         p.Environment["RTA_GRAPHICS_API"]=settings.GraphicsApi switch {1=>"1",2=>"2",_=>"0"};

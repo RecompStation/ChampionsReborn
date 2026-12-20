@@ -99,6 +99,17 @@ inline void setTone(unsigned levels){
     std::fflush(stderr);
 }
 inline const bool nativeStartup=(startup&nativeMode)!=0;
+inline std::atomic<unsigned> geometry{[](){
+    auto v=os::env("RTA_GEOMETRY");
+    return v.size()==1 && v[0]>='0' && v[0]<='3'?unsigned(v[0]-'0'):0u;
+}()};
+inline unsigned geometryLevel(){return nativeStartup?geometry.load():0u;}
+inline void setGeometry(unsigned value){
+    if(value>3)return;
+    geometry.store(value);
+    std::fprintf(stderr,"[rta-geometry] %u\n",value);
+    std::fflush(stderr);
+}
 inline std::atomic<unsigned> settings{startup};
 inline unsigned requested(){return settings.load(std::memory_order_relaxed);}
 inline unsigned flags(){

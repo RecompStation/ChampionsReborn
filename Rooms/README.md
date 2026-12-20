@@ -37,8 +37,9 @@ curl -fsS https://rooms.example.org/health
 Choose Online Multiplayer > Host New Game. Share the
 four-digit code privately. The lobby has four slots including the host.
 Guests choose Join Existing Game, paste the code with Ctrl+V or adjust
-digit pairs with the D-pad, then select Join. The host chooses Start Game
-as soon as at least one guest has joined. Starting locks the roster.
+digit pairs with the D-pad, then select Join. The host can start alone
+and stay online with the updated server and client. Competitive Arena
+requires at least two players. Starting locks the roster.
 Each computer supplies one player. Updated hosts fall back to two slots on
 older services. Update the server and all clients for flexible lobbies.
 Direct LAN is the separate two-player IP mode and needs no service.

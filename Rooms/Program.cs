@@ -138,7 +138,7 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                             continue;
                         }
                         if(size==31 && buffer[0]==1 && me.Seat==0){
-                            if(room.People.Count>=2 && buffer[1]==room.People.Count &&
+                            if((room.People.Count>=2 || room.Snapshot[0]!=3) && buffer[1]==room.People.Count &&
                                room.People.All(p=>room.Snapshot[1+7*p.Seat]!=0) &&
                                buffer.AsSpan(2,29).SequenceEqual(room.Snapshot)){
                                 room.Pending=++room.Serial;
@@ -150,7 +150,7 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                         if(room.Pending==0 || BitConverter.ToInt32(buffer,1)!=room.Pending)continue;
                         me.Accepted=room.Pending;
                         if(room.People.Any(p=>p.Accepted!=room.Pending))continue;
-                    }else if (size != 1 || buffer[0] != 1 || me.Seat != 0 || room.People.Count < 2) return;
+                    }else if (size != 1 || buffer[0] != 1 || me.Seat != 0) return;
                     // Freeze membership under gate before publishing links or routing packets.
                     room.Capacity = room.People.Count;
                     room.Live = true;

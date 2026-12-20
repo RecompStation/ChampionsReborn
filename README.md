@@ -73,7 +73,9 @@ when applicable, and each player's status. Selecting a new character
 clears readiness until you finish.
 The host can use Select Mode to switch between New Campaign, Load Campaign,
 Arena Co-op and Arena Competitive. Competitive requires at least two players.
-Start Game becomes available when two to four players have characters.
+Start Game is available when everyone in the room has a character.
+On an updated room service the host can start alone and stay online.
+Starting locks the roster, so wait for any guests before starting.
 For New Campaign, the host can use Select Difficulty to choose an unlocked
 difficulty up to Champion. Adventurous is the default. Load Campaign uses
 the difficulty stored in the save. Start Game takes the party directly into
@@ -161,6 +163,14 @@ Use **Visual** in the launcher or **Options > Visual** in the title and pause me
 - **Advanced** keeps Native animation available. Original also offers Native
   character meshes, Enhanced geometry and Contact shadows. In the launchers,
   unavailable settings are disabled and retain their values when switching modes.
+
+**Geometry smoothing** is available with Reborn Renderer in the launcher's
+Visual settings and under Options → Visual → Advanced in game. It defaults
+to Off. Low, Medium and High allow up to 4, 9 and 16 triangles per source
+triangle on supported animated bodies. Try Low first on slower GPUs.
+The effect is most visible during close-up dialogue. Distant characters use
+less detail, and separate weapons, equipment, scenery and HUD geometry stay
+unchanged. No texture packs or ISO changes are required.
 
 **Reset all Visual settings** on the main Visual page restores Original and the defaults.
 

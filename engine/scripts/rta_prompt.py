@@ -314,6 +314,9 @@ if "discStart" in hooks:
         # The confirmed scheduler restores its pad history before this
         # optional speculative actor allocation. Require a pending local sample.
         ("discClone", "if (ps2::room::skipDiscPrediction()) goto L_0013B59C;"),
+        # 13DD88 reports no remote rows for a host-only roster. Suppress
+        # only the automatic 240-frame exit, never the player's Exit command.
+        ("discLastGuest", "if (ps2::room::size()==1 && ps2::room::phase()==ps2::room::playing) set32(c.r[2],0);"),
         ("discComm", "if (ps2::room::inDiscLoop()) { c.pc=c.r[31].w[0]; return; }"),
     ):
         inject(name, "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n    "+body+"\n#endif", "rta_room")

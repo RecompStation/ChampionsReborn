@@ -67,6 +67,7 @@
       "discCallbacksEnd": "32328C",
       "discPredict": "13A040",
       "discClone": "13B204",
+      "discLastGuest": "1DB90C",
       "discComm": "31FB30",
       "goldPickup": "1DC268",
       "enemyUpdate": "110D30",

@@ -5965,6 +5965,15 @@ bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champi
     // The upper half of the key space is reserved for decoded images.
     // Resident image keys expire alongside their source cache entries.
     std::uint64_t imageKey=boundMesh?(1ull<<63)|t.textureKey(actor.material,im):id;
+    // A single body atlas can alternate between three- and four-word
+    // strips. Low-alpha testing only applies to masked images. Splitting
+    // solid neighbours by packet width gives them different BRDFs and
+    // prevents shared PN edges across the strip boundary.
+    const bool solidBody=actor.bodySheet && !boundMesh && !surface.masked &&
+        (actor.stride==3 || actor.stride==4) && !actor.rigidScenery && actor.socketJoint==~0u;
+    const bool body=solidBody || (actor.bodySheet && actor.stride==4 && !boundMesh);
+    // Texture and finish share an atlas entry. Keep different uses independent.
+    if(body)imageKey|=1ull<<32;
     auto before=frame.texels.size();
     unsigned material=mesh::nativeFrame?frame.bind(imageKey,im):0;
     if(boundMesh){
@@ -5980,7 +5989,7 @@ bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champi
     }
     const bool gpuLit=frame.gpuLight && !actor.sky && !actor.previewLight.enabled;
     const bool mask=mesh::terrainPass=="native-only" && !actor.sky && !actor.opaqueSkin && surface.masked;
-    if(gpuLit && !frame.failed && before==material && !owner && !surface.masked && !actor.inverseCoverage &&
+    if(gpuLit && !frame.failed && before==material && !owner && !surface.masked && (solidBody || !actor.inverseCoverage) &&
        mesh::terrainPass=="native-only" && (flags&(visual::detail|visual::surfaces))){
         std::span<const unsigned> slopes;
         if(flags&visual::detail){
@@ -5989,10 +5998,11 @@ bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champi
             slopes=it->second;
         }
         using Finish=engine::render::gpu::Finish;
-        // Preserve the existing gloss hint. Do not infer metal from brightness.
-        applyFinish(frame,material,im,actor.stride==4?Finish{92,174,0,72}:Finish{204,51,0,72},slopes,flags,actor.material);
+        const auto finish=body?Finish{190,54,0,44}:
+            actor.stride==4?Finish{92,174,0,72}:Finish{204,51,0,72};
+        applyFinish(frame,material,im,finish,slopes,flags,actor.material);
     }
-    material=engine::render::gpu::Surface{engine::render::gpu::Layer::surface,mask,gpuLit,gpuLit && actor.stride==4,
+    material=engine::render::gpu::Surface{engine::render::gpu::Layer::surface,mask,gpuLit,gpuLit && actor.stride==4 && !body,
         actor.inverseCoverage}.bind(material);
     if(!mesh::nativeFrame && worldUsed+1+im.rgba.size()>worldCapacity && !worldOffsets.contains(id)){
         emit_all();submit();worldOffsets.clear();worldUsed=0;
@@ -6095,7 +6105,8 @@ bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champi
             auto key=(actor.owner*0x9e3779b97f4a7c15ull)^actor.geometry;
             frame.track(key|(1ull<<63),firstVertex);
         }
-        if(instance)frame.queue.submit(*instance,firstVertex,unsigned(frame.vertices.size()));
+        if(instance)frame.queue.submit(*instance,firstVertex,unsigned(frame.vertices.size()),
+            solidBody && gpuLit);
         ++(actor.sky?frame.sky:frame.actors);return true;
     }
     worldBinding=~0u;bridge::submitted=false;
@@ -6224,7 +6235,7 @@ void planNativeFrame(unsigned w,unsigned h,const champions::lighting::Frame& lig
     }
     std::memcpy(f.status,status,sizeof f.status);
     auto flags=visual::flags();
-    if(mesh::terrainPass=="native-only" && (flags&visual::enhanced))
+    if(mesh::terrainPass=="native-only" && ((flags&(visual::enhanced|visual::lighting)) || visual::geometryLevel()))
         f.packLighting(lighting,flags);
     if(!f.gpuLight && lighting.ready && (flags&visual::enhanced))
         for(auto& tri:t.triangles)

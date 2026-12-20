@@ -96,7 +96,7 @@ public:
                     if(index>=points.size())return {};
                     v.push_back(points[index]);
                 }
-                if(d.pose && layer==Layer::surface)out->queue.submit({d.mesh,d.pose},first,unsigned(v.size()));
+                if(d.pose && layer==Layer::surface)out->queue.submit({d.mesh,d.pose},first,unsigned(v.size()),s.lit && !s.mask);
             }
             if(layer==Layer::surface)out->alpha=unsigned(v.size());
             if(layer==Layer::translucent)out->glow=unsigned(v.size());
@@ -106,8 +106,8 @@ public:
         if(v.empty())return {};
         return out;
     }
-    Batch plan(typename Types::Residency& cache)const{
-        cache.plan(queue,alpha,[](const float* m){return std::array<float,4>{m[0],m[1],m[2],m[3]};});
+    Batch plan(typename Types::Residency& cache,bool sampled=false,unsigned quality=0)const{
+        cache.plan(queue,alpha,[](const float* m){return std::array<float,4>{m[0],m[1],m[2],m[3]};},sampled,vertices,quality);
         return {vertices,words,alpha,glow,rear,front,flags,scale,bias};
     }
 };

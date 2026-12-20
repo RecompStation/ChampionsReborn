@@ -1,5 +1,6 @@
 #pragma once
 #include "render.hpp"
+#include "engine/ranges.hpp"
 #include <unordered_set>
 #include <span>
 
@@ -58,8 +59,12 @@ struct Map {
     }
     void raster(Vec a,Vec b,Vec c,Coverage bounds,Vec color,render::Image texture,
                 const Vertex* va,const Vertex* vb,const Vertex* vc,bool cutout){
+        budget-=bounds.cost;
+        rasterRows(a,b,c,bounds,color,texture,va,vb,vc,cutout);
+    }
+    void rasterRows(Vec a,Vec b,Vec c,Coverage bounds,Vec color,render::Image texture,
+                    const Vertex* va,const Vertex* vb,const Vertex* vc,bool cutout){
         auto [cost,det,x0,x1,y0,y1]=bounds;
-        budget-=cost;
         Vec d=b-a,e=c-a;
         for(int y=y0;y<y1;++y)for(int x=x0;x<x1;++x){
             float u=x+.5f-a.x,v=y+.5f-a.y;
@@ -265,6 +270,37 @@ struct Frame {
                 revision=version;
                 tileCenter=focus;
                 staticInstances.clear();
+                // Select in original order (including the shared coverage
+                // budget), then own disjoint rows. Each pixel sees exactly
+                // the same sequence of depth ties and second surfaces.
+                struct Job { Vec a,b,c; Map::Coverage bounds; Id first,material; };
+                constexpr unsigned rows=32;
+                struct Scratch {
+                    std::vector<Job> jobs;
+                    std::array<std::vector<unsigned>,384/rows> bands;
+                };
+                static thread_local Scratch scratch;
+                auto& jobs=scratch.jobs;
+                auto& bands=scratch.bands;
+                jobs.clear();
+                for(auto& band:bands)band.clear();
+                auto flush=[&]{
+                    if(jobs.empty())return;
+                    engine::sharedRanges().run(terrain.side/rows,[&](std::size_t band) noexcept {
+                        unsigned lo=unsigned(band)*rows;
+                        for(unsigned index:bands[band]){
+                            auto& job=jobs[index];
+                            auto bounds=job.bounds;
+                            bounds.y0=std::max<unsigned>(lo,bounds.y0);
+                            bounds.y1=std::min<unsigned>(lo+rows,bounds.y1);
+                            auto idx=world->indices.data()+job.first;
+                            terrain.rasterRows(job.a,job.b,job.c,bounds,{},images[job.material],
+                                &world->vertices[idx[0]],&world->vertices[idx[1]],&world->vertices[idx[2]],false);
+                        }
+                    },1);
+                    jobs.clear();
+                    for(auto& band:bands)band.clear();
+                };
                 for(auto& m:world->meshes){
                     if(!terrain.budget)break;
                     if(m.material>=images.size() || !images[m.material].w)continue;
@@ -275,9 +311,17 @@ struct Frame {
                         auto& a=world->vertices[world->indices[j]];
                         auto& b=world->vertices[world->indices[j+1]];
                         auto& c=world->vertices[world->indices[j+2]];
-                        terrain.cast(a.position,b.position,c.position,{},images[m.material],&a,&b,&c);
+                        auto p=terrain.project(a.position),q=terrain.project(b.position),r=terrain.project(c.position);
+                        auto bounds=terrain.coverage(p,q,r);
+                        if(!bounds.cost || bounds.cost>terrain.budget)continue;
+                        terrain.budget-=bounds.cost;
+                        for(unsigned band=bounds.y0/rows;band*rows<bounds.y1;++band)
+                            bands[band].push_back(unsigned(jobs.size()));
+                        jobs.push_back({p,q,r,bounds,j,m.material});
+                        if(jobs.size()==16384)flush();
                     }
                 }
+                flush();
             }
             map=terrain;
             map.budget=map.side*map.side*12;

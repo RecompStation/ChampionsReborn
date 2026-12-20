@@ -184,6 +184,89 @@ int main(int argc,char** argv){
         check(bool(packet),"prepare");
         return packet;
     };
+    // Same silhouette, two triangles. Split normals must stay split, and
+    // changing the palette must rotate the highlights without moving the quad.
+    {
+        unsigned id=unsigned(items.size()-2);
+        surfaces[id].lit=true;
+        auto sample=[&](Normal a,Normal b,float forward=0.01f){
+            auto shape=std::make_shared<Mesh>(*mesh);
+            shape->points.clear();shape->texels.clear();
+            for(unsigned j=0;j<6;j++){
+                auto i=mesh->indices[j];
+                auto v=mesh->points[i];
+                v.normal=j<3?a:b;
+                shape->points.push_back(v);
+                shape->texels.push_back(mesh->texels[i]);
+                shape->indices[j]=j;
+            }
+            items[id].mesh=shape;
+            auto pose=std::make_shared<EvaluatedPose>();pose->count=1;
+            auto m=place(-.7f,.78f,.6f,.16f,.34f);
+            m[11]=forward;
+            std::copy(m.begin(),m.end(),pose->bones[0]);
+            check(scene.evaluate(actor,pose),"normal pose");
+            auto frame=prepare(gpu::dynamicLight);
+            auto expected=render(*frame);
+            auto sampled=frame->plan(cache,true);
+            check(renderer.draw(sampled,cache,W,H,host.target),"sampled lighting");
+            check(expected==host.read(),"sampled positions retain skinned normals");
+            return expected;
+        };
+        Normal front{0,0,-1},side{1,0,0};
+        auto smooth=sample(front,front);
+        auto split=sample(front,side);
+        auto turned=sample(front,front,-.01f);
+        check(delta(smooth,split)>30 && delta(split,turned)>30,"authored normal splits and pose");
+        // World lighting estimates terrain slopes from depth. A smooth
+        // skinned surface must not acquire a second, flat lighting term.
+        for(unsigned extra:{0u,unsigned(gpu::reflection)}){
+            auto a=render(*prepare(gpu::dynamicLight|extra));
+            auto b=render(*prepare(gpu::dynamicLight|gpu::worldLighting|extra));
+            check(a[16*W+38]==b[16*W+38] && b[16*W+38][3]==255,"smooth skin avoids depth relief");
+            check(delta(a,b)>100,"terrain retains depth relief");
+        }
+        check(sample({},{})==smooth,"geometric normal fallback");
+        // Two triangles with duplicate UV corners share just the diagonal.
+        // The edge mask must reject the four open edges and hard splits.
+        auto curved=std::make_shared<Mesh>(*items[id].mesh);
+        for(unsigned i=0;i<6;i++){
+            auto& v=curved->points[i];
+            // A grazing view permits curvature. Front-facing trim is protected.
+            v.normal={v.point[0]*.8f,1.f,-.18f};
+            if(i>=3)curved->texels[i].u+=1;
+        }
+        items[id].mesh=curved;
+        auto pose=std::make_shared<EvaluatedPose>();pose->count=1;
+        auto m=place(-.5f,0,.95f,.75f,.8f);
+        m[11]=.6f;
+        std::copy(m.begin(),m.end(),pose->bones[0]);
+        check(scene.evaluate(actor,pose),"PN pose");
+        auto patch=prepare(gpu::dynamicLight);
+        auto linear=render(*patch);
+        for(unsigned level=1;level<=3;level++){
+            auto batch=patch->plan(cache,false,level);
+            check(cache.addedVertices==6*((level+1)*(level+1)-1),"PN rate");
+            auto desc=cache.data[cache.records.front()[0]];
+            check(cache.data[desc[1]][0]==12,"PN split UV and boundary mask");
+            check(renderer.draw(batch,cache,W,H,host.target),"PN draw");
+            auto image=host.read();
+            check(delta(image,linear)>10,"PN bends geometry");
+            auto interpolated=patch->plan(cache,true,level);
+            check(renderer.draw(interpolated,cache,W,H,host.target) && image==host.read(),"PN sampled pose");
+        }
+        auto crease=std::make_shared<Mesh>(*curved);
+        crease->points[3].normal=side;
+        items[id].mesh=crease;
+        prepare()->plan(cache,false,3);
+        check(!cache.addedVertices,"PN hard split");
+        items[id].mesh=curved;
+        animate(-.7f);
+        prepare()->plan(cache,false,3);
+        check(cache.addedVertices==18,"PN adaptive rate");
+        items[id].mesh=mesh;surfaces[id].lit=false;
+        animate(-.7f);
+    }
     // A shallow depth step should darken only the receiving surface.
     add(place(.65f,.15f,.21f,.18f,.2f),{0,160,0,255});
     auto flat=render(*prepare());
@@ -535,6 +618,24 @@ int main(int argc,char** argv){
         auto pair=[&](Stamp stamp){
             return history.pair({7,19,2},stamp,first.vertices,ranges,last.vertices,ranges);
         };
+        {
+            std::vector<gpu::Vtx> a(32768),b(32768);
+            std::vector<Range> many;
+            for(unsigned i=0;i<a.size();++i){
+                a[i].w=b[i].w=1;
+                b[i].x=float(i)/131072;
+                if(!(i%256))many.push_back({1+i,i,256});
+            }
+            for(int pass=0;pass<2;++pass){
+                check(history.pair({7,19,2},{7,20,2},a,many,b,many),"large snapshot pair");
+                for(float t:{.25f,.75f}){
+                    auto& result=history.sample(b,t,true);
+                    for(unsigned i=0;i<b.size();++i)
+                        check(result[i].x==std::lerp(0.f,b[i].x,t),"ordered and reverse interpolation");
+                }
+                std::reverse(many.begin(),many.end());
+            }
+        }
         check(pair({7,20,2}),"snapshot pair");
         auto center=[](const ImageData& image,Pixel color){
             unsigned count=0,total=0;
@@ -550,8 +651,8 @@ int main(int argc,char** argv){
             check(t>0 && t<1,"interpolation fraction");
             auto& v=history.sample(last.vertices,t,true);
             gpu::Batch sampled{v,last.texels,last.interfaceStart,last.glowStart,last.panelStart,last.foreground};
-            // Posed clip positions are already evaluated. Do not skin twice.
-            cache.plan({},last.interfaceStart,[](const float*){return std::array<float,4>{};});
+            // Keep lighting inputs resident without replacing the sampled positions.
+            next->plan(cache,true);
             check(renderer.draw(sampled,cache,W,H,host.target),"sample draw");
             auto image=host.read();
             for(Pixel color:{Pixel{240,40,0,255},Pixel{40,80,255,255},Pixel{240,200,20,255}}){

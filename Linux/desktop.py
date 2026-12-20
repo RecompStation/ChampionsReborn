@@ -288,6 +288,7 @@ class Desktop:
         self.render_mode.current(int(bool(flags&self.app.NATIVE_MODE)))
         self.graphics_api.current(self.app.graphics_api(self.data))
         self.visual_flags=flags
+        self.geometry_quality.current(self.app.geometry_settings(self.data))
         tone=self.app.tone_settings(self.data,flags)
         tone=((tone&3)|((tone>>2)<<3)) if tone<16 else tone-64
         self.boost.current(tone&7)
@@ -369,6 +370,9 @@ class Desktop:
         self.native_rows.append(row)
         self.hud_scale=choice("UI scale",("100%","110%","125%","150%","75%","90%"))
         self.ui_quality=choice("UI quality",("Original","Enhanced","HD"))
+        row=ttk.Frame(variants)
+        self.native_rows.append(row)
+        self.geometry_quality=choice("Geometry smoothing",("Off","Low","Medium","High"))
         self.full_content=tk.BooleanVar()
         ttk.Checkbutton(p,text="Cache large textures on rebuild (requires 10 GiB free)",
                         variable=self.full_content).pack(anchor="w")
@@ -376,6 +380,7 @@ class Desktop:
         ttk.Label(p,text=str(self.data/"Textures"),wraplength=680).pack(anchor="w")
         def apply():
             bits=sum(flag for flag,v in self.visual.items() if v.get())
+            (self.data/"geometry.txt").write_text(str(self.geometry_quality.current()))
             tone=64|self.boost.current()|(self.contrast.current()<<3)
             if self.boost.current():
                 bits|=8
@@ -398,7 +403,7 @@ class Desktop:
             self.render_mode.current(0)
             self.graphics_api.current(0)
             self.refresh_mode()
-            for box in (self.boost,self.contrast,self.quality,self.lighting,self.shadows,self.hud_scale,self.ui_quality):
+            for box in (self.geometry_quality,self.boost,self.contrast,self.quality,self.lighting,self.shadows,self.hud_scale,self.ui_quality):
                 box.current(0)
             for flag,var in self.visual.items():
                 var.set(flag==16)

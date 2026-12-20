@@ -46,6 +46,39 @@ try
         try { if ((await http.GetStringAsync($"http://127.0.0.1:{testPort}/health")).Contains("Champions")) break; } catch (HttpRequestException) { }
         await Task.Delay(50);
     }
+    if(args.Contains("--solo")){
+        foreach(bool staging in new[]{true,false}){
+            using var host=new OnlineRoom(true);
+            _=host.Run(url,0,4,"Host",staging);
+            await Wait(()=>host.Code!=0 && host.Joined==1);
+            if(staging){
+                var cmd=new byte[16];
+                cmd[9]=cmd[10]=1;
+                cmd[13]=2;
+                var status=new byte[33];
+                for(int i=0;i<250 && !host.Live;i++){
+                    await host.Stage(cmd,status);
+                    cmd[1]=(byte)(status[2]==1 && status[0]==0?1:0);
+                    await Task.Delay(10);
+                }
+            }else await host.Start();
+            await Wait(()=>host.Live);
+            var offer=new byte[16];
+            offer.AsSpan(2,5).Fill(1);offer[7]=12;
+            var reply=new byte[32];
+            await host.FirstLiveSample(offer,reply);
+            var id=host.SessionId;
+            if(reply[0]!=0xe3 || id==Guid.Empty)throw new Exception("Missing online session");
+            var hero=new byte[0x4c30];hero[0]=42;
+            if(!(await host.Import(0,hero)).SequenceEqual(hero))throw new Exception("Hero mismatch");
+            await host.BeginArea(1);
+            await host.FinishArea(1);
+            if(!host.Live || host.Failed || host.Joined!=1 || host.SessionId!=id)
+                throw new Exception("Host lost its online session");
+            Console.WriteLine($"One-player online session retained across travel, staging={staging}");
+        }
+        return;
+    }
     if(args.Contains("--roster")){
         if(args.Contains("--service"))url=new Uri(File.ReadAllText("rooms.url.txt").Trim());
         using var host=new OnlineRoom(true);
@@ -225,7 +258,7 @@ try
         bool frameTest = launcherDefaults || Environment.GetEnvironmentVariable("RTA_FRAME_SYNC")=="1";
         bool originalLoop = launcherDefaults || Environment.GetEnvironmentVariable("RTA_ORIGINAL_LOOP")=="1";
         if (pair && Environment.GetEnvironmentVariable("RTA_PARTY_V1") == "0") throw new InvalidOperationException("Pair ownership test requires party mode");
-        int count = pair ? 2 : frameTest && args.Contains("--party-trio") ? 3 : 4;
+        int count = args.Contains("--host-only") ? 1 : pair ? 2 : frameTest && args.Contains("--party-trio") ? 3 : 4;
         var root = Directory.GetCurrentDirectory();
         var runner = Environment.GetEnvironmentVariable("RTA_TEST_RUNNER") ?? "build/native-rta/ps2run.exe";
         var engine = Path.Combine(root, "engine");
@@ -485,6 +518,16 @@ try
                 await game.proc.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(6));
                 var log = await game.log;
                 Console.WriteLine(string.Join("\n", log.Split('\n').Where(l => l.StartsWith("[room]"))));
+            }
+            if(count==1){
+                var host=games[0];
+                var log=await host.log;
+                if(host.proc.ExitCode!=0 || host.link.TestSession==Guid.Empty ||
+                   !log.Contains("lobby installed 1 characters") || !log.Contains("resumed area ") ||
+                   !log.Contains("disc scheduler return 600 ") || log.Contains("connection ended"))
+                    throw new Exception("One-player campaign failed");
+                Console.WriteLine("Online host-only campaign verified");
+                return;
             }
             string talker=Environment.GetEnvironmentVariable("RTA_DISC_GUEST")=="1"?"P2":"P1";
             string? worldTrace=null, confirmedControls=null, leaderDialogue=null;

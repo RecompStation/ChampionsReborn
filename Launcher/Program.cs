@@ -185,20 +185,28 @@ partial class Champions : Form, IMessageFilter {
             list.FlatStyle=FlatStyle.Flat;
             list.BackColor=slate;
             list.ForeColor=Color.Wheat;
+            if(list.DrawMode==DrawMode.Normal){
+                list.DrawMode=DrawMode.OwnerDrawFixed;
+                list.ItemHeight=Font.Height+4;
+                list.DrawItem+=(_,e)=>{
+                    if(e.Index<0 || e.Index>=list.Items.Count)return;
+                    bool highlight=e.State.HasFlag(DrawItemState.Selected) && !e.State.HasFlag(DrawItemState.ComboBoxEdit);
+                    using var fill=new SolidBrush(highlight?Color.FromArgb(105,28,25):slate);
+                    e.Graphics.FillRectangle(fill,e.Bounds);
+                    TextRenderer.DrawText(e.Graphics,list.GetItemText(list.Items[e.Index]),list.Font,e.Bounds,
+                        list.Enabled?Color.Wheat:Color.Silver,TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|
+                        TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+                    e.DrawFocusRectangle();
+                };
+            }
         }
         if(c is Label or CheckBox)c.BackColor=Color.Transparent;
         c.SetBounds(D(x),D(y),D(w),D(h)); c.Text=text;parent.Controls.Add(c);return c;
     }
     Label TextAt(Control parent,int x,int y,int w,string text,int size=10,bool accent=false)=>
-        Add(parent,new Label{UseMnemonic=false,Font=new Font(size>=15?"Georgia":"Segoe UI",size,accent?FontStyle.Bold:FontStyle.Regular),ForeColor=accent?gold:ForeColor,AutoEllipsis=true},x,y,w,30,text);
+        Add(parent,new Label{UseMnemonic=false,TextAlign=size>=15?ContentAlignment.MiddleLeft:ContentAlignment.TopLeft,Font=new Font(accent && size>=11?"Georgia":"Segoe UI",size,accent?FontStyle.Bold:FontStyle.Regular),ForeColor=accent?gold:ForeColor,AutoEllipsis=true},x,y,w,30,text);
     Button Btn(Control parent,int x,int y,int w,string name,Action fn,bool accent=false){
-        var b=Add(parent,new Button{FlatStyle=FlatStyle.Flat,BackColor=accent?gold:slate,ForeColor=accent?ink:Color.White,Cursor=Cursors.Hand},x,y,w,38,name);
-        b.FlatAppearance.BorderColor=accent?Color.LemonChiffon:Color.FromArgb(130,99,66);
-        b.FlatAppearance.MouseOverBackColor=accent?Color.Wheat:Color.FromArgb(100,55,42);
-        b.FlatAppearance.MouseDownBackColor=accent?Color.BurlyWood:ink;
-        b.EnabledChanged+=(_,_)=>{
-            b.BackColor=b.Enabled?(accent?gold:slate):Color.FromArgb(143,154,162);
-        };
+        var b=Add(parent,new MenuButton{Font=new Font("Georgia",parent==this?9.5f:10,FontStyle.Bold),FlatStyle=FlatStyle.Flat,BackColor=accent?gold:slate,ForeColor=accent?ink:Color.White,Cursor=Cursors.Hand},x,y,w,38,name);
         b.Click+=(_,_)=>{try{fn();}catch(Exception e){Error(e);}};return b;
     }
     void Error(Exception e)=>MessageBox.Show(this,e.Message,"Champions",MessageBoxButtons.OK,MessageBoxIcon.Warning);
@@ -210,7 +218,7 @@ partial class Champions : Form, IMessageFilter {
     Settings settings=new();
     Champions(){
         Text="Champions Reborn"+suffix; Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        Font=new Font("Segoe UI",10);BackColor=ink;ForeColor=Color.WhiteSmoke;StartPosition=FormStartPosition.CenterScreen;
+        Font=new Font("Segoe UI",10);BackColor=ink;ForeColor=Color.FromArgb(237,230,217);StartPosition=FormStartPosition.CenterScreen;
         int extra=Math.Clamp(Screen.FromControl(this).WorkingArea.Height*96/DeviceDpi-662,0,100);
         FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;ClientSize=new Size(810*DeviceDpi/96,(610+extra)*DeviceDpi/96);
         AutoScaleMode=AutoScaleMode.None;
@@ -386,7 +394,7 @@ partial class Champions : Form, IMessageFilter {
             if((name=="chat")!=online)continue;
             int x=i/9*246,y=online?152:38+i%9*32;
             TextAt(page,x,y,88,online?"Chat key":name.Replace('_',' '),9);
-            var b=bindings[name]=Add(page,new Button{Font=new Font("Segoe UI",9),FlatStyle=FlatStyle.Flat,
+            var b=bindings[name]=Add(page,new MenuButton{Font=new Font("Segoe UI",9),FlatStyle=FlatStyle.Flat,
                 AutoEllipsis=true,UseMnemonic=false,Cursor=Cursors.Hand,BackColor=slate,ForeColor=Color.White},x+79,y,159,29,value);
             b.FlatAppearance.BorderColor=Color.FromArgb(130,99,66);
             b.Click+=(_,_)=>BeginCapture(b,false);
@@ -861,6 +869,82 @@ partial class Champions {
             brush.Color=Color.FromArgb((int)(145*MathF.Sin(t*MathF.PI/180)),
                 scene==1?Color.Wheat:Color.Orange);
             g.FillEllipse(brush,x,y,size,size);
+        }
+    }
+}
+
+partial class Champions {
+    // Keep native button input, accessibility and keyboard activation.
+    sealed class MenuButton : Button {
+        bool hover,pressed;
+        public MenuButton(){DoubleBuffered=true;}
+        protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);hover=true;Invalidate();}
+        protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hover=false;Invalidate();}
+        protected override void OnMouseDown(MouseEventArgs e){
+            pressed=e.Button==MouseButtons.Left;Invalidate();base.OnMouseDown(e);
+        }
+        protected override void OnMouseCaptureChanged(EventArgs e){
+            pressed=false;Invalidate();base.OnMouseCaptureChanged(e);
+        }
+        protected override void OnPaint(PaintEventArgs e){
+            var g=e.Graphics;
+            float d=DeviceDpi/96f;
+            bool compact=Height<33*d,primary=Enabled && BackColor==gold;
+            bool selected=Enabled && Tag is int && ForeColor==gold;
+            bool hot=Enabled && hover,down=pressed && hot;
+            Color top,bottom,edge,letters;
+            if(!Enabled){
+                top=Color.FromArgb(51,48,48);bottom=Color.FromArgb(28,28,32);
+                edge=Color.FromArgb(104,95,82);letters=Color.FromArgb(175,168,155);
+            }else if(primary){
+                top=hot?Color.LemonChiffon:Color.FromArgb(255,225,155);
+                bottom=hot?Color.Goldenrod:Color.FromArgb(181,115,45);
+                edge=Color.FromArgb(255,234,169);letters=Color.FromArgb(46,22,9);
+            }else{
+                top=selected?Color.FromArgb(153,49,36):hot?Color.FromArgb(109,66,39):Color.FromArgb(64,50,43);
+                bottom=selected?Color.FromArgb(63,13,22):hot?Color.FromArgb(49,28,22):Color.FromArgb(21,19,23);
+                edge=selected||hot?gold:Color.FromArgb(165,126,76);
+                letters=selected||hot?Color.LemonChiffon:Color.FromArgb(245,225,191);
+            }
+            if(down)(top,bottom)=(bottom,top);
+            g.Clear(Color.FromArgb(15,12,14));
+            g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            float w=Width-1,h=Height-1;
+            PointF[] Frame(float n){
+                float c=(compact?3:6)*d;
+                return [new(n+c,n),new(w-n-c,n),new(w-n,n+c),new(w-n,h-n-c),
+                        new(w-n-c,h-n),new(n+c,h-n),new(n,h-n-c),new(n,n+c)];
+            }
+            using var fill=new System.Drawing.Drawing2D.LinearGradientBrush(ClientRectangle,top,bottom,90f);
+            using var border=new Pen(edge,d);
+            using var inset=new Pen(Color.FromArgb(primary?155:95,primary?Color.SaddleBrown:edge),Math.Max(1,d*.65f));
+            var frame=Frame(d*.65f);
+            g.FillPolygon(fill,frame);
+            g.DrawPolygon(border,frame);
+            if(!compact)g.DrawPolygon(inset,Frame(d*3));
+            var flags=TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|
+                TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPadding;
+            int span=TextRenderer.MeasureText(g,Text,Font,Size.Empty,flags).Width;
+            if(!compact && Enabled && w-span>42*d){
+                using var gem=new SolidBrush(primary?Color.SaddleBrown:edge);
+                float y=h/2,r=3*d;
+                foreach(float x in new[]{11*d,w-11*d}){
+                    g.FillPolygon(gem,new PointF[]{new(x-r,y),new(x,y-r*1.35f),new(x+r,y),new(x,y+r*1.35f)});
+                    if(primary || selected){
+                        float dir=x<w/2?1:-1;
+                        g.DrawLine(inset,x+dir*r,y,w/2-dir*(span/2+9*d),y);
+                    }
+                }
+            }
+            int pad=(int)(7*d);
+            var bounds=new Rectangle(pad,down?(int)d:0,Width-2*pad,Height);
+            if(!compact && Enabled){
+                var shadow=bounds;shadow.Offset(0,(int)Math.Ceiling(d));
+                TextRenderer.DrawText(g,Text,Font,shadow,primary?Color.Wheat:Color.Black,flags);
+            }
+            TextRenderer.DrawText(g,Text,Font,bounds,letters,flags);
+            if(Focused && ShowFocusCues)
+                ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(ClientRectangle,-pad,-pad),letters,bottom);
         }
     }
 }

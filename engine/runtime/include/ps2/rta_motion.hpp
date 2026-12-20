@@ -5,10 +5,6 @@
 #include "ps2/rta_tracks.hpp"
 
 namespace ps2::sandbox_motion {
-struct Clip {
-    unsigned model,job,offset,size;
-    const char *name,*data;
-};
 #include "rta_clips.hpp"
 
 inline std::string name(unsigned addr){
@@ -41,6 +37,7 @@ inline unsigned prepare(unsigned slot,unsigned model,unsigned job){
 // Only the event header needs writable EE memory, separate for each player.
 inline const bool tracksInstalled=[](){
     static_assert(sizeof(equipment)/sizeof(Clip)<=sizeof(pages)/sizeof(Page));
+    skills=clips;stances=equipment;portraits=previewIdle;rotations=bowRotation;
     unsigned i=0;
     for(auto &motion:equipment)pages[i++]={motion.data,motion.size+16};
     return true;

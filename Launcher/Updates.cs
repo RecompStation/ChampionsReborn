@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 
 partial class Champions {
+    const string LauncherFile="ChampionsReborn.exe";
     const string Repo="RecompStation/ChampionsReborn", Asset="Champions-Setup.zip";
     static readonly DirectoryInfo here=new(AppContext.BaseDirectory);
     static readonly string install=here.Parent?.Name==".updates" ? here.Parent.Parent!.FullName : here.FullName;
@@ -16,7 +17,9 @@ partial class Champions {
         if(here.Parent?.Name==".updates" || !File.Exists(current))return false;
         string id=File.ReadAllText(current).Trim();
         if(!Guid.TryParseExact(id,"N",out _))return false;
-        string path=Path.Combine(updates,id,"Champions.exe");
+        string path=Path.Combine(updates,id,LauncherFile);
+        // Allow rollback to a stage installed before the launcher rename.
+        if(!File.Exists(path))path=Path.Combine(updates,id,"Champions.exe");
         if(!File.Exists(path))return false;
         var p=new ProcessStartInfo(path){UseShellExecute=false};
         foreach(string arg in args)p.ArgumentList.Add(arg);
@@ -25,8 +28,8 @@ partial class Champions {
     }
     void UpdateControls(){
         Btn(page,394,145,185,"Check for updates",async ()=>await CheckUpdate(false));
-        TextAt(page,580,12,160,LocalTag(home),11,true);
-        var auto=Add(page,new CheckBox{Checked=File.Exists(automatic)},590,145,155,38,"Auto-update");
+
+        var auto=Add(page,new BrassCheck{Checked=File.Exists(automatic)},590,145,155,38,"Auto-update");
         auto.Click+=(_,_)=>{
             try{
                 if(auto.Checked)File.WriteAllText(automatic,"on");
@@ -78,7 +81,7 @@ partial class Champions {
                 using var zip=new ZipArchive(new MemoryStream(bytes));
                 if(zip.Entries.Sum(e=>e.Length)>512L*1024*1024)throw new InvalidDataException("Setup too large.");
                 zip.ExtractToDirectory(stage);
-                if(LocalTag(stage)!=tag || !File.Exists(Path.Combine(stage,"Champions.exe")))
+                if(LocalTag(stage)!=tag || !File.Exists(Path.Combine(stage,LauncherFile)))
                     throw new InvalidDataException("Setup does not match release.");
             });
             await BuildAt(stage);
@@ -86,7 +89,7 @@ partial class Champions {
                !File.Exists(Path.Combine(stage,"disc.path")))throw new Exception("Incomplete build.");
             var next=current+"."+id;
             File.WriteAllText(next,id);
-            var start=new ProcessStartInfo(Path.Combine(stage,"Champions.exe")){UseShellExecute=false};
+            var start=new ProcessStartInfo(Path.Combine(stage,LauncherFile)){UseShellExecute=false};
             start.ArgumentList.Add("--updated");
             start.ArgumentList.Add(Environment.ProcessId.ToString());
             File.Move(next,current,true);

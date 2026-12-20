@@ -1,0 +1,1989 @@
+#pragma once
+#include "ps2/os.hpp"
+#include "champions/content.hpp"
+#include "ps2/cpu.hpp"
+#include "ps2/memory.hpp"
+#include "ps2/system.hpp"
+#include <array>
+#include <bit>
+#include <charconv>
+#include <cstdio>
+#include <cmath>
+#include <fstream>
+#include <locale>
+#include <unordered_set>
+#include "ps2/rta_bridge.hpp"
+#include "ps2/rta_mesh.hpp"
+#include "ps2/rta_ui.hpp"
+#include "ps2/rta_tracks.hpp"
+#include "ps2/rta_motion_reads.hpp"
+
+// Scene inputs and the optional native queue handoff run on the EE thread.
+// The GS consumes queued work independently and joins by vblank number on disk.
+namespace ps2::scene {
+// Read only the query copy on the caller's stack, before the epilogue.
+// Retain exact float bits so a disc test can replay boundary coordinates.
+inline void traceSupport(unsigned stack,unsigned radiusSquared,unsigned result){
+    static const bool trace=os::env("RTA_HEIGHT_TRACE")=="1";
+    if(trace)std::fprintf(stderr,"[floor-reference] %08x %08x %08x %08x %08x\n",
+        ld32(stack),ld32(stack+4),ld32(stack+8),radiusSquared,result);
+}
+inline void traceHeight(unsigned stack,unsigned result){
+    static const bool trace=os::env("RTA_HEIGHT_TRACE")=="1";
+    if(trace)std::fprintf(stderr,"[height-reference] %08x %08x %08x\n",ld32(stack),ld32(stack+4),result);
+}
+inline const unsigned target=[]{
+    auto s=os::env("RTA_SCENE_FRAME");
+    unsigned n=0;
+    auto end=s.data()+s.size();
+    auto result=std::from_chars(s.data(),end,n);
+    return result.ec==std::errc{} && result.ptr==end && !os::env("RTA_SCENE_DIR").empty()?n:0u;
+}();
+inline auto output(const char *suffix){
+    return os::path(os::env("RTA_SCENE_DIR"))/("scene-"+std::to_string(target)+suffix);
+}
+inline bool valid(unsigned p,unsigned bytes){
+    return p>=0x100000 && !(p&3) && p<=0x2000000-bytes;
+}
+template<size_t N> struct Vector {
+    std::array<float,N> data{};
+    bool present=false;
+    void read(unsigned p){
+        if(!valid(p,N*4))return;
+        for(unsigned i=0;i<N;++i)data[i]=std::bit_cast<float>(ld32(p+4*i));
+        present=true;
+    }
+    void write(std::ostream &out) const {
+        if(!present){out<<"null";return;}
+        for(float x:data)if(!std::isfinite(x)){out<<"null";return;}
+        out<<'[';
+        for(unsigned i=0;i<N;++i)out<<(i?",":"")<<data[i];
+        out<<']';
+    }
+};
+struct Object {
+    unsigned address=0,model=0;
+    Vector<3> position;
+    void observe(unsigned p){
+        address=p;
+        position.read(p+16);
+    }
+};
+// Transient EE addresses identify instances only within this capture.
+struct Binding {
+    unsigned caller,packet,texture,width,height,mesh,signature,slot,textureSample;
+};
+inline unsigned signature(unsigned p,unsigned length=40){
+    unsigned hash=2166136261u;
+    for(unsigned i=0;i<length;++i)hash=(hash^ld8(p+i))*16777619u;
+    return hash;
+}
+struct Scene {
+    std::array<Binding,2048> bindings{};
+    unsigned count=0;
+    Vector<12> camera;
+    Vector<4> projection;
+    unsigned viewFrame=0,projectionFrame=0;
+    std::array<Object,4> players{};
+    std::array<Object,256> enemies{};
+    void save(unsigned records,const char* edition){
+        std::ofstream out(output(".json"));
+        out.imbue(std::locale::classic());
+        out.precision(9);
+        out<<R"({"schema":1,"edition":")"<<edition<<R"(","frame":)"<<target
+           <<R"(,"viewFrame":)"<<viewFrame<<R"(,"camera":)";
+        camera.write(out);
+        out<<R"(,"projectionFrame":)"<<projectionFrame<<R"(,"projection":)";
+        projection.write(out);
+        out<<R"(,"objects":[)";
+        bool first=true;
+        auto emit=[&](const char *kind,unsigned slot,const Object &o){
+            if(!o.address)return;
+            if(!first)out<<',';
+            first=false;
+            out<<R"({"kind":")"<<kind<<R"(","slot":)"<<slot<<R"(,"address":)"<<o.address
+               <<R"(,"model":)"<<o.model<<R"(,"position":)";
+            o.position.write(out);
+            out<<'}';
+        };
+        for(unsigned i=0;i<4;++i){
+            unsigned record=records+i*0x4c30,p=ld32(record+0x43d8);
+            if(valid(p,972) && ld32(p+968)==i){
+                players[i].observe(p);
+                players[i].model=ld32(record+0x54);
+                emit("player",i,players[i]);
+            }
+        }
+        for(unsigned i=0;i<256;++i)emit("enemy",i,enemies[i]);
+        out<<R"(],"bindings":[)";
+        for(unsigned i=0;i<count;++i){
+            auto &b=bindings[i];
+            if(i)out<<',';
+            out<<R"({"caller":)"<<b.caller<<R"(,"packet":)"<<b.packet
+               <<R"(,"texture":)"<<b.texture<<R"(,"width":)"<<b.width
+               <<R"(,"height":)"<<b.height<<R"(,"mesh":)"<<b.mesh
+               <<R"(,"textureSample":)"<<b.textureSample<<R"(,"signature":)"<<b.signature<<R"(,"player":)";
+            if(b.slot<4)out<<b.slot;
+            else out<<"null";
+            out<<'}';
+        }
+        out<<"]}\n";
+        out.close();
+        if(!out)std::fprintf(stderr,"[scene] cannot write scene metadata\n");
+    }
+};
+inline Scene scene;
+// EE-only registry. Placed loot may sleep between updates. Revalidate
+// the descriptor on each snapshot and retire the object on destruction.
+struct Pickup {
+    unsigned object{},table{},base{},model{};
+    std::uint64_t identity{},seen{};
+    static unsigned type(unsigned p,unsigned vtable,unsigned items){
+        if(!valid(p,580) || ld32(p+72)!=vtable)return champions::none;
+        unsigned offset=ld32(p+328)-items;
+        return offset<607*64 && !(offset&63)?offset/64:champions::none;
+    }
+};
+inline Pickup pickups[128]{};
+// The direct scene enumerates simulation pools. Preserve observation for
+// the optional diagnostic export and the hybrid comparison path only.
+inline bool simulationOnly(){return !target && mesh::terrainPass=="native-only";}
+inline void forgetPickup(unsigned p){
+    if(!simulationOnly() && p)for(auto& item:pickups)if(item.object==p)item={};
+}
+inline void observePickup(unsigned p,unsigned table,unsigned base){
+    if(simulationOnly() || (!bridge::enabled() && !target))return;
+    unsigned model=Pickup::type(p,table,base);
+    if(model==champions::none){forgetPickup(p);return;}
+    Pickup* empty=nullptr;
+    for(auto& item:pickups){
+        if(item.object==p){
+            if(item.model==model && item.table==table){item.seen=frame_count();return;}
+            empty=&item;break;
+        }
+        if(!item.object && !empty)empty=&item;
+    }
+    static std::uint64_t serial=1ull<<32;
+    if(empty)*empty={p,table,base,model,++serial,frame_count()};
+}
+
+inline bridge::Worn worn[64]{};
+inline unsigned wornCount=0;
+inline bridge::Models models{};
+inline unsigned firstJoint{},jointCount{},currentPose{};
+// Relocated model offsets describe ISO mesh sections in LOD-major order.
+inline void selectParts(unsigned model,unsigned hidden,unsigned pose,std::uint64_t variant=0){
+    if(!pose || !valid(model,40))return;
+    unsigned n=ld8(model+18),levels=ld8(model+38);
+    if(!n || n>32 || !levels || levels>127)return;
+    // Use the full-detail ISO mesh. The mask identifies equipped body sections.
+    unsigned row=model+40;
+    if(!valid(row,4*(n+1)))return;
+    unsigned start=ld32(row);
+    for(unsigned i=0;i<=n;i++){
+        if(i<n && (hidden&(1u<<i)))continue;
+        unsigned end=ld32(row+4*i),bytes=end-start;
+        if(bytes && bytes<=(1u<<20) && bytes>=64 && valid(start,bytes)){
+            if(models.parts>=256){++models.rejected;return;}
+            auto& part=models.part[models.parts++];
+            part.variant=variant;part.pose=pose-1;part.bytes=bytes;
+            std::memcpy(part.prefix,g_ram+start,64);
+            // Character variants can share an identical first strip and
+            // texture but have different strip boundaries near the crown.
+            part.tailOffset=part.tailSignature=0;
+            if((variant>>32) && !unsigned(variant)){
+                for(unsigned off=(bytes-64)&~15u;off && bytes-off<=2048;off-=16){
+                    unsigned n=ld8(start+off);
+                    if(n>=3 && n<=41 && ld32(start+off)==(0x04000000u|n) &&
+                       ld32(start+off+4)==(0x69008000u|(n<<16))){
+                        part.tailOffset=off;
+                        part.tailSignature=champions::content::check(g_ram+start+off,64);
+                        break;
+                    }
+                }
+            }
+        }
+        if(i<n)start=ld32(row+4*(i+1));
+    }
+}
+inline bool directModels(){
+    return mesh::terrainPass=="native-only" && bridge::enabled() && (visual::flags()&visual::renderer);
+}
+// Sample the action's clock directly. Rendering must not advance the
+// simulation or run gameplay events when a second pass needs the pose.
+inline unsigned sampled{},unsupported{};
+using PreviewInput=engine::render::Preview<champions::Transform>;
+inline bool storePalette(std::span<const champions::Transform> palette){
+    if(palette.empty() || palette.size()>64 || models.joints>std::size(models.joint)-palette.size())return false;
+    for(unsigned i=0;i<palette.size();i++){
+        auto& t=palette[i];
+        if(!t.rigid())return false;
+        auto& m=models.joint[models.joints+i].m;
+        float values[]={t.x.x,t.y.x,t.z.x,t.origin.x,t.x.y,t.y.y,t.z.y,t.origin.y,t.x.z,t.y.z,t.z.z,t.origin.z};
+        for(unsigned k=0;k<12;k++){
+            float v=values[k]*(k%4==3?64.f:4096.f);
+            if(!(v>=-32768 && v<=32767))return false;
+            m[k]=std::int16_t(std::round(v));
+        }
+    }
+    return true;
+}
+struct MotionClip {
+    unsigned address{};
+    champions::animation::Rig rig;
+    std::vector<std::uint8_t> source;
+    std::uint64_t waiting{};
+};
+inline MotionClip motionClips[32];
+inline MotionReads motionReads;
+inline unsigned actionPose(unsigned skeleton,const float* root=nullptr,unsigned slot=4,unsigned race=~0u,unsigned job=~0u,PreviewInput* preview=nullptr){
+    if(!valid(skeleton,40))return 0;
+    unsigned layers=ld8(skeleton+4);
+    if(!layers || layers>16 || !valid(skeleton,8+layers*32))return 0;
+    using Rig=champions::animation::Rig;
+    // A clip address can be recycled on travel, costume changes and
+    // state loads. Validate all bytes consumed by the decoder on reuse.
+    auto& clips=motionClips;
+    static unsigned next{};
+    const Rig* base=nullptr;
+    Rig::Local state[64],local[64];
+    auto number=[](unsigned p){return std::bit_cast<float>(ld32(p));};
+    for(unsigned i=0;i<layers;i++){
+        unsigned layer=skeleton+8+32*i,clip=ld32(layer);
+        float clock=number(layer+24);
+        if(i && clock<0)continue;
+        auto generated=valid(clip,80)?sandbox_motion::Bytes{}:
+            sandbox_motion::nativeClip({g_ram,0x2000000},slot,race,job,clip);
+        if((generated.empty() && !valid(clip,80)) || !std::isfinite(clock))return 0;
+        auto flags=ld16(layer+28);
+        float weight=1;
+        if(i){
+            float a=number(layer+8),b=number(layer+16);
+            if(!std::isfinite(a) || !std::isfinite(b))return 0;
+            weight=std::clamp(std::min(a,b),0.f,1.f);
+            if(weight<.001f)continue;
+            if(flags&256)weight=weight*weight*(3-2*weight);
+        }
+        const Rig* action=nullptr;
+        // Generated tracks are immutable and already use relative offsets.
+        // Never walk beyond a writable header into the next clip's events.
+        if(!generated.empty()){
+            static std::unordered_map<const std::uint8_t*,Rig> decoded;
+            auto it=decoded.find(generated.data());
+            if(it==decoded.end()){
+                Rig r;
+                if(!r.load(generated))return 0;
+                it=decoded.emplace(generated.data(),std::move(r)).first;
+                if(os::env("RTA_ENGINE_STATS")=="1")
+                    std::fprintf(stderr,"[retarget] model=%u job=%u bones=%zu bytes=%zu\n",
+                                 race,job,it->second.bones.size(),generated.size());
+            }
+            action=&it->second;
+        }
+        if(!action)for(auto& entry:clips)if(entry.address==clip &&
+            !std::memcmp(g_ram+clip,entry.source.data(),entry.source.size())){
+            action=&entry.rig;break;
+        }
+        if(!action){
+            Rig decoded;
+            namespace db=champions::content;
+            db::Clip::Span data{g_ram+clip,std::min(0x2000000u-clip,262144u)};
+            db::Clip source;
+            db::Key waiting{};
+            bool imported=false;
+            if(visual::nativeStartup){
+                if(source.identify(data,clip))imported=motionReads.resolve(source,decoded,waiting);
+            }else{
+                // Preserve the existing synchronous compatibility path.
+                static MotionSource legacy;
+                static const bool content=os::env("RTA_CONTENT")!="0";
+                if(content && !legacy.attempted)legacy.dir=os::path(g_options.game_dir);
+                if(content && legacy.open() && source.identify(data,clip)){
+                    db::Blob blob;
+                    for(unsigned i=0;i<256 && legacy.library.read(source.variant(i),blob);++i){
+                        if(source.restore(blob,decoded)){imported=true;break;}
+                    }
+                }
+            }
+            if(imported){
+                static bool logged=false;
+                if(!logged && os::env("RTA_ENGINE_STATS")=="1"){
+                    std::fprintf(stderr,"[content] sampled imported animation (%s)\n",
+                                 visual::nativeStartup?"background":"compatibility");
+                    logged=true;
+                }
+            }else if(!decoded.load(data,clip))return 0;
+            if(base==&clips[next%32].rig)++next;
+            auto& entry=clips[next++%32];
+            entry.source.assign(g_ram+clip,g_ram+clip+decoded.encodedBytes);
+            entry.address=clip;entry.waiting=waiting;
+            entry.rig=std::move(decoded);
+            action=&entry.rig;
+        }
+        if(!base)base=action;
+        if(action->bones.size()!=base->bones.size() || !action->sample(clock,local))return 0;
+        Rig::blend(state,local,unsigned(action->bones.size()),ld64(clip+72),weight,!i,flags&2048);
+    }
+    if(!base || !models.fits(unsigned(base->bones.size()),preview!=nullptr))return 0;
+    auto& rig=*base;
+    champions::Transform world[64];
+    auto palette=preview?preview->palette:std::span<champions::Transform>(world);
+    if(!rig.compose(state,palette))return 0;
+    // Only the two known tail hierarchies. Clothing names also identify
+    // rigid armor and never authorize secondary deformation.
+    if(root && slot<4 && rig.bones.size()==64 && (race==10 || race==11) &&
+       (visual::flags()&visual::animation)){
+        static champions::animation::Sway tails[4];
+        unsigned first=race==10?58:57;
+        if(rig.bones[first].parent==1 && rig.bones.back().inverseBind.y<-12)
+            tails[slot].apply(models.identity[models.poses],frame_count(),{root[9],root[10],root[11]},
+                              {root[0],root[1],root[2]},g_options.pal?1.f/50:1.f/60,rig,palette,first);
+    }
+    if(!storePalette(std::span(palette).first(rig.bones.size())))return 0;
+    if(root && models.footCount<=6 && rig.bones.size()>=12 && (visual::flags()&visual::animation)){
+        unsigned stride=rig.bones[6].parent==5?5:4;
+        auto chain=[&](unsigned j){
+            if(rig.bones[j].parent!=1)return false;
+            for(unsigned i=1;i<stride;i++)if(rig.bones[j+i].parent!=j+i-1)return false;
+            return true;
+        };
+        if(chain(2) && chain(2+stride))for(unsigned j:{2u,2+stride}){
+            auto& f=models.feet[models.footCount++];
+            f.pose=models.poses;f.first=j;f.end=j+stride-1;
+            auto axis=[&](unsigned k){return champions::Vec{root[k],root[k+1],root[k+2]};};
+            f.model={axis(0),axis(3),axis(6),axis(9)};
+            for(unsigned i=0;i<stride;i++)f.rest[i]=rig.bones[j+i].inverseBind*(-1);
+        }
+    }
+    ++sampled;
+    return unsigned(rig.bones.size());
+}
+// Inputs live for one frame. Never carry a slot or a pose over a load.
+inline unsigned actorRoots[std::size(models.pose)]{};
+inline bool characterRoot(unsigned p,float (&local)[12]){
+    auto number=[&](unsigned offset){return std::bit_cast<float>(ld32(p+offset));};
+    float heading=ld16(p+56)*(6.28318530718f/65536.f);
+    float scale=number(220),shift=number(224);
+    if(!(scale>0 && scale<100 && std::abs(shift)<1000))return false;
+    float x=std::cos(heading),y=std::sin(heading);
+    float basis[]={-y*scale,x*scale,0,-x*scale,-y*scale,0,0,0,scale,
+        number(16)+x*shift,number(20)+y*shift,number(60)};
+    for(float value:basis)if(!std::isfinite(value))return false;
+    std::copy_n(basis,12,local);
+    return true;
+}
+// Both editions keep live characters and their streamed equipment in
+// per-player simulation records. Previews use separate temporary actors.
+struct Roster {
+    unsigned records,gear,world,pane;
+    static Roster from(unsigned matrix){
+        switch(matrix){
+            case 0x44f1c0:return {0x4d8af0,0x8659e8,0x44fdc8,0x4f4074};
+            case 0x450ac0:return {0x4da3f0,0x8683e8,0x4516c8,0x4f5974};
+            default:return {};
+        }
+    }
+    unsigned player(unsigned slot)const{
+        if(!records || slot>=4 || !valid(ld32(world),56))return 0;
+        unsigned p=ld32(records+slot*0x4c30+0x43d8);
+        if(!valid(p,1372) || ld32(p+968)!=slot || !valid(ld32(p+1348),40) ||
+           !ld8(p+280))return 0;
+        const auto record=records+slot*0x4c30;
+        auto clip=ld32(p+284);
+        if(!valid(clip,80) && sandbox_motion::nativeClip({g_ram,0x2000000},slot,
+                ld32(record+84),ld32(record+80),clip).empty())return 0;
+        return p;
+    }
+};
+// The object allocator exposes start and high-water pointers, not a list
+// of visible actors. A recycled slot must still own its simulation node.
+struct ActorPool {
+    unsigned start{},end{};
+    champions::PoolOccupancy slots{};
+    static ActorPool read(unsigned matrix){
+        unsigned a=matrix==0x44f1c0?0x403a20:matrix==0x450ac0?0x405320:0;
+        if(!a || ld32(a)!=1280 || ld32(a+4)!=512)return {};
+        unsigned first=ld32(a+8),last=ld32(a+12);
+        if(!valid(first,512*1280))return {};
+        ActorPool pool{first,last};
+        if(pool.slots.read(first,1280,last,[](unsigned p){return ld32(p);}))
+            pool.end=first+pool.slots.limit*1280;
+        else if(last-first>512*1280 || (last-first)%1280)return {};
+        return pool;
+    }
+    unsigned model(unsigned p)const{
+        if(p<start || p>=end || (p-start)%1280 || slots.vacant[(p-start)/1280])return 0;
+        unsigned node=ld32(p+8);
+        if(!valid(node,8) || ld32(node+4)!=p+8 || !valid(ld32(p+72),48) ||
+           !ld8(p+280) || ld8(p+280)>16 || !valid(ld32(p+284),80))return 0;
+        auto mesh=[](unsigned m){
+            return valid(m,48) && ld8(m+18) && ld8(m+18)<=32 && ld8(m+38) &&
+                valid(ld32(m+40),64) && ld32(m+40)>=m+40 && ld32(m+40)-m<1048576;
+        };
+        auto vif=[](unsigned name,unsigned length){
+            if(!valid(name,length))return false;
+            auto str=reinterpret_cast<const char*>(g_ram+name);
+            auto end=static_cast<const char*>(std::memchr(str,0,length));
+            return end && std::string_view(str,end-str).ends_with(".vif");
+        };
+        unsigned archive=ld32(p+36);
+        if(valid(archive,16) && ld16(p+562) && vif(ld32(archive+8),80) && mesh(ld32(archive+12)))
+            return ld32(archive+12);
+        // Scripted characters store the archive names inline. Smaller
+        // animated ambient actors have a resident mesh/texture pair.
+        if(vif(p+1000,32) && mesh(ld32(p+1064)))return ld32(p+1064);
+        if(ld32(p+968)==p+16 && valid(ld32(p+1048),768) && mesh(ld32(p+1044)))
+            return ld32(p+1044);
+        return 0;
+    }
+};
+// Short-lived props share the small-object allocator. Class identity is
+// edition-specific, but the simulation fields have the same layout.
+// Unlisted script subclasses sometimes inherit a standard resident
+// mesh/texture pair. Accept only a complete LOD table whose first section
+// begins with a position stream, never arbitrary words in an object slot.
+inline bool residentPair(unsigned m,unsigned tex){
+    if(!valid(m,48) || !valid(tex,32) || !ld16(tex) || !ld16(tex+2) ||
+       ld16(tex)>1024 || ld16(tex+2)>1024 || !ld16(tex+6))return false;
+    unsigned n=ld8(m+18),lod=ld8(m+38);
+    if(!n || n>32 || !lod || lod>127 || !valid(m+40,4*(n+1)))return false;
+    auto start=ld32(m+40);
+    if(start<m+40+4*(n+1) || start-m>1048576 || !valid(start,64) ||
+       ld8(start)<3 || ld8(start)>41 || ld32(start)!=(0x04000000u|ld8(start)) ||
+       ld32(start+4)!=(0x69008000u|(unsigned(ld8(start))<<16)))return false;
+    unsigned prev=start;
+    for(unsigned i=1;i<=n;i++){
+        auto end=ld32(m+40+4*i);
+        if(end<prev || end-start>1048576 || !valid(start,end-start))return false;
+        prev=end;
+    }
+    return prev-start>=64;
+}
+struct PropPool {
+    unsigned start{},end{},delta{};
+    champions::PoolOccupancy slots{};
+    static PropPool read(unsigned matrix){
+        unsigned a=matrix==0x44f1c0?0x403a10:matrix==0x450ac0?0x405310:0;
+        if(!a || ld32(a)!=384 || ld32(a+4)!=512)return {};
+        unsigned first=ld32(a+8),last=ld32(a+12);
+        if(!valid(first,512*384))return {};
+        PropPool pool{first,last,matrix==0x44f1c0?0u:0x2240u};
+        if(pool.slots.read(first,384,last,[](unsigned p){return ld32(p);}))
+            pool.end=first+pool.slots.limit*384;
+        else if(last-first>512*384 || (last-first)%384)return {};
+        return pool;
+    }
+    struct Item {unsigned mesh,mask,action;bool quarterTurn,physics,pickup{};};
+    Item lookup(unsigned p)const{
+        if(p<start || p>=end || (p-start)%384 || slots.vacant[(p-start)/384])return {};
+        auto node=ld32(p+8);
+        if(!valid(node,8) || ld32(node+4)!=p+8)return {};
+        switch(ld32(p+72)-delta){
+            case 0x511728:return {ld32(p+76),ld32(p+352),0,true,false};
+            case 0x511848:return {ld32(p+92),ld32(p+144),ld8(p+104)?p+100:0,true,false};
+            case 0x5117b8:return {ld32(p+88),~0u,0,true,false};
+            case 0x50d178:return {ld32(p+260),~0u,0,false,false};
+            case 0x512bc8:return {ld32(p+76),ld32(p+352),0,false,false};
+            case 0x511968:
+            case 0x5119f8:return {ld32(p+96),~0u,0,true,false};
+            case 0x511cc8:
+            case 0x511d58:return {ld32(p+76),ld32(p+232),0,true,bool(ld16(p+320)&1)};
+            case 0x513468:return {ld32(p+144),ld32(p+200),ld8(p+156)?p+152:0,false,false};
+            case 0x50dc78:return {ld32(p+272),ld32(p+120),ld32(p+128)?p+76:0,false,false};
+            case 0x50dbe8:return {ld32(p+348),~0u,ld8(p+77)?p+216:0,false,false};
+            default:
+                if(residentPair(ld32(p+144),ld32(p+148)) && ld8(p+156)<=16)
+                    return {ld32(p+144),ld32(p+200),ld8(p+156)?p+152:0,false,false};
+                return {};
+        }
+    }
+};
+// The animated ring object has the same action layout as a portal,
+// but lives in a large slot alongside NPCs.
+inline PropPool::Item largeProp(const ActorPool& pool,unsigned p,unsigned matrix){
+    if(p<pool.start || p>=pool.end || (p-pool.start)%1280 || pool.slots.vacant[(p-pool.start)/1280])return {};
+    auto link=ld32(p+8);
+    if(!valid(link,8) || ld32(link+4)!=p+8)return {};
+    auto table=ld32(p+72);
+    bool us=matrix==0x44f1c0;
+    // Scripted scenery shares the portal mesh, mask and animation layout.
+    switch(table-(us?0u:0x2240u)){
+    case 0x50e5a0:case 0x50e470:case 0x516038:
+        return {ld32(p+448),~0u,0,false,false};
+    case 0x512ad0:return {ld32(p+112),ld32(p+392),0,false,false};
+    case 0x50f328:case 0x511b18:return {ld32(p+76),ld32(p+232),0,false,false};
+    case 0x513330:case 0x5133c0:case 0x513468:case 0x5134f8:case 0x513588:
+    case 0x5136d8:case 0x5138c8:case 0x513970:case 0x513a18:case 0x513ac0:
+    case 0x513b68:case 0x513c10:case 0x513d60:
+        return {ld32(p+144),ld32(p+200),ld8(p+156)?p+152:0,false,false};
+    }
+    if(table!=(us?0x511ba8u:0x513de8u) && table!=(us?0x511c38u:0x513e78u)){
+        if(!pool.model(p) && residentPair(ld32(p+144),ld32(p+148)) && ld8(p+156)<=16)
+            return {ld32(p+144),ld32(p+200),ld8(p+156)?p+152:0,false,false};
+        return {};
+    }
+    // While airborne, debris occupies a large physics slot. The game
+    // transfers it to a small prop only once it settles.
+    if(table==(us?0x511ba8u:0x513de8u) && (ld16(p+320)&4) &&
+       !std::memcmp(g_ram+p+100,"barrel_explode.vif",19) && residentPair(ld32(p+76),ld32(p+80)))
+        return {ld32(p+76),ld32(p+232),0,true,true};
+    if(Pickup::type(p,table,us?0x3f7650:0x3f8f50)==champions::none)return {};
+    return {ld32(p+76),ld32(p+232),0,true,bool(ld16(p+320)&1),true};
+}
+// An airborne drop stores its physical basis in rows. Apply the mesh
+// scale and local pivot without touching the simulation's cached transform.
+inline void dropTransform(unsigned p,float (&local)[12]){
+    auto scalar=[](unsigned a){return std::bit_cast<float>(ld32(a));};
+    float scale=scalar(p+576);
+    for(unsigned i=0;i<3;i++){
+        local[9+i]=scalar(p+416+i*4);
+        for(unsigned j=0;j<3;j++){
+            local[3*j+i]=scalar(p+468+i*12+j*4)*scale;
+            local[9+i]-=scalar(p+240+j*4)*local[3*j+i];
+        }
+    }
+}
+struct Dome {
+    unsigned table{},count{};
+    static Dome read(unsigned matrix){
+        auto ptr=matrix==0x44f1c0?0x86af54:matrix==0x450ac0?0x86d954:0;
+        if(!ptr)return {};
+        unsigned p=ld32(ptr);
+        if(!valid(p,4))return {};
+        unsigned n=ld32(p);
+        if(n>512 || !valid(p+4,n*12))return {};
+        return {p+4,n};
+    }
+    unsigned model(unsigned i)const{
+        unsigned entry=table+i*12,name=ld32(entry);
+        // LMP names are packed strings, with no word alignment.
+        if(name<0x100000 || name>0x2000000-64)return 0;
+        auto s=reinterpret_cast<const char*>(g_ram+name);
+        auto end=static_cast<const char*>(std::memchr(s,0,64));
+        if(!end || !std::string_view(s,end-s).ends_with(".vif"))return 0;
+        return ld32(entry+4);
+    }
+};
+inline void skyDome(unsigned desc){
+    if(!desc || !directModels() || !valid(ld32(desc),56))return;
+    auto matrix=desc-0xc08;
+    auto dome=Dome::read(matrix);
+    if(!dome.count || models.poses>=std::size(models.pose))return;
+    // Rotate with simulation time. A distant sky has no camera parallax.
+    auto area=reinterpret_cast<const char*>(g_ram+desc+0x50);
+    bool rotating=std::string_view(area,8).find("torment")!=std::string_view::npos;
+    unsigned ticks=rotating?ld32(desc+4):0;
+    float a=std::uint16_t(ticks*3)*(6.28318530718f/65536.f);
+    float x=std::cos(a),y=std::sin(a);
+    float local[]={x,y,0,-y,x,0,0,0,1,0,0,0},view[16]{};
+    std::memcpy(local+9,g_ram+matrix-0x188,3*sizeof(float));
+    for(float v:local)if(!std::isfinite(v))return;
+    std::memcpy(view,g_ram+matrix,sizeof view);
+    for(float v:view)if(!std::isfinite(v))return;
+    auto& pose=models.pose[models.poses];
+    bridge::Models::project(pose,local,view);
+    pose.first=pose.count=0;
+    ++models.poses;
+    for(unsigned i=0;i<dome.count;i++)if(auto mesh=dome.model(i))selectParts(mesh,~0u,models.poses);
+}
+inline champions::EntitySet entities;
+inline const bool lifecycleTrace=os::env("RTA_LIFECYCLE")=="1";
+struct ActorHistory {
+    unsigned model{};
+    std::uint64_t id{};
+    bool released{},allocated{};
+};
+inline ActorHistory history[512]{};
+inline unsigned poolSlot(unsigned p){
+    unsigned a=g_options.pal?0x405320:0x403a20;
+    if(ld32(a)!=1280 || ld32(a+4)!=512)return 512;
+    unsigned base=ld32(a+8),offset=p-base;
+    return valid(base,512*1280) && !(offset%1280)?std::min(offset/1280,512u):512u;
+}
+inline void poolChange(unsigned p,bool allocated){
+    if(mesh::terrainPass!="native-only" || !valid(p,4))return;
+    // Boundary notifications are idempotent. Invalidate even if the new
+    // occupant uses the same model before the next scene sample.
+    auto old=entities.invalidate(p);
+    entities.invalidate((1ull<<32)|p);
+    if(!lifecycleTrace)return;
+    auto slot=poolSlot(p);
+    if(slot>=512){
+        auto desc=g_options.pal?0x405310u:0x403a10u;
+        unsigned start=ld32(desc+8),offset=p-start;
+        if(ld32(desc)==384 && valid(start,512*384) && offset<512*384 && !(offset%384))
+            std::fprintf(stderr,"[prop-life] frame=%llu slot=%u event=%s retired=%llu\n",
+                (unsigned long long)frame_count(),offset/384,allocated?"allocate":"release",(unsigned long long)old);
+        return;
+    }
+    auto& h=history[slot];
+    if(allocated)h.allocated=true;
+    else {h.released=true;h.allocated=false;}
+    std::fprintf(stderr,"[pool-life] frame=%llu slot=%u event=%s retired=%llu\n",
+        (unsigned long long)frame_count(),slot,allocated?"allocate":"release",(unsigned long long)old);
+}
+inline std::uint64_t actorIdentity(unsigned p,unsigned model){
+    auto id=entities.observe(p,model);
+    if(lifecycleTrace){
+        unsigned slot=poolSlot(p);
+        if(slot<512){
+            auto& h=history[slot];
+            if(h.id!=id || h.allocated || h.released || frame_count()%100==0)
+                std::fprintf(stderr,"[actor-life] frame=%llu slot=%u id=%llu prior=%llu sameModel=%u released=%u allocated=%u\n",
+                    (unsigned long long)frame_count(),slot,(unsigned long long)id,(unsigned long long)h.id,
+                    unsigned(h.model==model),unsigned(h.released),unsigned(h.allocated));
+            h={model,id};
+        }
+    }
+    return id;
+}
+enum class Presentation { world,inventory,selection };
+inline unsigned idlePortrait(PreviewInput& preview,unsigned slot,unsigned race,unsigned skeleton){
+    if(slot>=4 || race>=12 || !valid(skeleton,12))return 0;
+    static champions::animation::Rig rigs[12];
+    static engine::render::PreviewClock clocks[4];
+    auto& rig=rigs[race];
+    if(!rig.frames){
+        for(auto& src:sandbox_motion::portraits)if(src.model==race){
+            if(!rig.load({reinterpret_cast<const std::uint8_t*>(src.data),src.size}))return 0;
+            break;
+        }
+    }
+    // During equipment swaps the active skeleton may still be changing.
+    auto clip=ld32(skeleton+8);
+    // Roster::player already checked this address, including private stance banks.
+    if(!rig.frames || clip>0x2000000-4 || ld32(clip)!=rig.bones.size())return 0;
+    float time=clocks[slot].sample(race,frame_count(),g_options.pal?.6f:.5f,rig.frames);
+    if(!models.fits(unsigned(rig.bones.size()),true) || !preview.sample(rig,time) || !storePalette(preview.palette.first(rig.bones.size())))return 0;
+    if(frame_count()%100==0 && os::env("RTA_ENGINE_STATS")=="1")
+        std::fprintf(stderr,"[portrait] model=%u idle=%.2f joints=%zu slot=%u\n",race,time,rig.bones.size(),slot);
+    return unsigned(rig.bones.size());
+}
+inline void selectCharacter(unsigned p,unsigned model,const float (&local)[12],const float (&camera)[16],unsigned mask,unsigned texture=0,unsigned slot=4,unsigned race=~0u,unsigned job=~0u,Presentation mode=Presentation::world){
+    auto& pose=models.pose[models.poses];
+    if(mode!=Presentation::inventory){
+        bridge::Models::project(pose,local,camera);
+        for(float v:pose.base)if(!std::isfinite(v))return;
+    }
+    pose.first=models.joints;
+    models.identity[models.poses]=actorIdentity(p,model);
+    models.entity[models.poses].origin={local[9],local[10],local[11]};
+    if(mode==Presentation::world){
+        pose.count=actionPose(p+276,slot<4?local:nullptr,slot,race,job);
+    }else{
+        // Selection actors supply their own scripted entrance and camera.
+        // Inventory uses an isolated idle clock and a character-space view.
+        champions::Transform bones[64];
+        PreviewInput view{};
+        view.palette=bones;
+        view.light={{.83f,.80f,.78f},{.52f,.51f,.48f},{-.32f,-.48f,-.81f},true};
+        if(mode==Presentation::inventory){
+            bridge::Models::portrait(view.camera,bridge::pending.viewWidth,bridge::pending.viewHeight);
+            pose.count=idlePortrait(view,slot,race,p+276);
+            models.entity[models.poses].portraitIdle=pose.count!=0;
+        }else{
+            pose.count=0;
+            std::copy_n(pose.base,16,view.camera);
+        }
+        std::copy_n(view.camera,16,pose.base);
+        if(!pose.count)pose.count=actionPose(p+276,nullptr,slot,race,job,&view);
+        models.previewJoints+=pose.count;
+        models.entity[models.poses].previewLight=view.light;
+    }
+    if(!pose.count)++unsupported;
+    models.joints+=pose.count;
+    currentPose=++models.poses;
+    // SELECT shares one VIF extent between multiple skin textures.
+    auto variant=valid(texture,768)?std::uint64_t(signature(texture+512,256))<<32:0;
+    selectParts(model,mask,currentPose,variant);
+}
+// Placed objects have a separate placement transform and signed Q15
+// orientation. Read the placement before the game builds any strip tags.
+inline void place(unsigned object,unsigned model,const float (&view)[16]){
+    if(!valid(model,40) || models.poses>=std::size(models.pose))return;
+    std::int32_t xyz[3];
+    std::memcpy(xyz,g_ram+object+40,sizeof xyz);
+    unsigned flags=ld32(object+36),orientation=ld32(object+52);
+    float cosine=std::int16_t(ld16(object+54))/32767.f,sine=std::int16_t(ld16(object+56))/32767.f;
+    auto& pose=models.pose[models.poses];
+    for(unsigned i=0;i<4;i++){
+        auto x=view[i],y=view[i+4],z=view[i+8];
+        if(flags&1){
+            if(orientation&0x40000)std::swap(x,y);
+            pose.base[i]=orientation&0x10000?-x:x;
+            pose.base[i+4]=orientation&0x20000?-y:y;
+        }else{
+            pose.base[i]=x*cosine+y*sine;
+            pose.base[i+4]=(y*cosine-x*sine)*(flags&64?-1.f:1.f);
+        }
+        pose.base[i+8]=z;
+        pose.base[i+12]=view[i+12]+view[i]*(xyz[0]*.25f)+view[i+4]*(xyz[1]*.25f)+z*(xyz[2]*.25f);
+    }
+    for(float v:pose.base)if(!std::isfinite(v))return;
+    pose.first=pose.count=0;
+    models.entity[models.poses].origin={xyz[0]*.25f,xyz[1]*.25f,xyz[2]*.25f};
+    models.identity[models.poses]=entities.observe(object,model);
+    auto skeleton=ld32(object+4);
+    models.entity[models.poses].rigidScenery=!skeleton;
+    if(!skeleton){
+        auto& node=models.entity[models.poses];
+        node.placed=true;
+        auto& m=node.placement;
+        m=engine::render::identity;
+        if(flags&1){
+            if(orientation&0x40000){std::swap(m[0],m[1]);std::swap(m[4],m[5]);}
+            if(orientation&0x10000){m[0]=-m[0];m[1]=-m[1];}
+            if(orientation&0x20000){m[4]=-m[4];m[5]=-m[5];}
+        }else{
+            float sign=flags&64?-1.f:1.f;
+            m[0]=cosine;m[1]=sine;m[4]=-sine*sign;m[5]=cosine*sign;
+        }
+        for(unsigned k=0;k<3;++k)m[12+k]=xyz[k]*.25f;
+        std::copy_n(view,16,models.sceneryCamera.begin());
+    }
+    if(auto n=actionPose(skeleton)){
+        pose.first=models.joints;pose.count=n;models.joints+=n;
+    }else if(skeleton)++unsupported;
+    selectParts(model,~0u,++models.poses);
+}
+// WORLD contains interleaved terrain and linked model records. Enumerate
+// the latter even when the old spatial traversal skipped their cells.
+inline void attach(unsigned,unsigned,unsigned,unsigned,unsigned,unsigned=~0u);
+// Character creation keeps five cached outfits, with eight part records
+// per outfit. Their keys are race descriptors, independent of actor order.
+struct Preview {
+    unsigned row{},styles{},outfit{},record{};
+    bool ready()const{
+        // During a save check the selection actor already has its new
+        // body but may still be blending from the previous race's rig.
+        if(!record)return true;
+        for(unsigned j=0;j<8;j++){
+            unsigned part=outfit+100*j;
+            if(ld32(part+96) && (!valid(ld32(part),40) || !valid(ld32(part+4),768)))return false;
+        }
+        return true;
+    }
+    bool hidden(unsigned detail)const{
+        if(!record)return false;
+        auto name=[](unsigned addr){
+            if(addr<0x100000 || addr>0x2000000-64)return std::string_view{};
+            const char* s=reinterpret_cast<const char*>(g_ram+addr);
+            auto end=static_cast<const char*>(std::memchr(s,0,64));
+            return end?std::string_view(s,end-s):std::string_view{};
+        };
+        unsigned race=ld32(record+84);
+        auto definition=[&](unsigned slot){
+            unsigned item=ld32(record+17392+4*slot);
+            return valid(item,4)?ld32(item):0u;
+        };
+        auto head=definition(11);
+        if(valid(head,64)){
+            auto id=name(ld32(head));
+            if(detail)return race!=11 && race!=6 && id.find("leatherhelmet")==std::string_view::npos;
+            if(id.find("circlet")==std::string_view::npos &&
+               (race!=7 || name(ld32(head+48)).find("cloth1")==std::string_view::npos))return true;
+        }
+        auto body=definition(4);
+        if(detail || !valid(body,64))return false;
+        auto mesh=name(ld32(body+48));
+        if(race==7)return mesh.find("cloth3body")!=std::string_view::npos;
+        return race==9 && (mesh.find("chainbody")!=std::string_view::npos ||
+                           name(ld32(body)).find("chain")!=std::string_view::npos);
+    }
+    static Preview read(unsigned actor,unsigned matrix){
+        if(!valid(actor,1084) || std::memcmp(g_ram+actor+968,"select.lmp",11))return {};
+        if(matrix!=0x44f1c0 && matrix!=0x450ac0)return {};
+        unsigned offset=matrix==0x44f1c0?0:0x1900;
+        unsigned cache=ld32(0x4fdb7c+offset);
+        if(!ld32(0x4fbbdc+offset) || !valid(cache,4040))return {};
+        for(unsigned i=0;i<5;i++){
+            unsigned race=ld8(cache+4000+i*8);
+            if(race>12)continue;
+            unsigned row=0x4fbbf8+offset+620*race;
+            unsigned key=ld32(row);
+            if(!valid(key,4) || std::strncmp(reinterpret_cast<const char*>(g_ram+key),
+                reinterpret_cast<const char*>(g_ram+actor+1076),4))continue;
+            unsigned styles=offset?0x8e55c0u:0x8e2bc0u;
+            // Slot zero holds the imported outfit. The save's race
+            // selects the hair and facial details, independent of class.
+            if(!race){
+                unsigned look=ld8(styles+0xd1);
+                if(look>=12)return {};
+                row+=620*(look==11?1:look==10?2:look+3);
+            }
+            unsigned slot=ld8(styles+65);
+            unsigned record=!race && slot<4?Roster::from(matrix).records+slot*0x4c30:0;
+            return {row,styles+race,cache+800*i,record};
+        }
+        return {};
+    }
+    unsigned parts(unsigned body,bool draw)const{
+        if(!outfit)return 0;
+        unsigned mask=~0u;
+        auto add=[&](unsigned model,unsigned texture){
+            if(!valid(model,40) || !valid(texture,768) || !ld8(model+18) || ld8(model+18)>32)return;
+            mask&=~ld32(model);
+            if(draw)attach(model,texture,body,~0u,~0u);
+        };
+        unsigned tint=ld8(styles+16);
+        for(unsigned j=0;j<2;j++){
+            unsigned style=ld8(styles+32*j);
+            if(style<8 && tint<8 && !hidden(j))add(ld32(row+28+32*j+style*4),
+                                     ld32(row+92+j*256+32*style+4*tint));
+        }
+        for(unsigned j=0;j<8;j++){
+            unsigned part=outfit+100*j;
+            if(ld32(part+96))add(ld32(part),ld32(part+4));
+        }
+        return mask;
+    }
+};
+inline void rosterActors(unsigned desc,bool inventory){
+    if(!desc || !directModels())return;
+    auto roster=Roster::from(desc-0xc08);
+    unsigned owner=4;
+    if(inventory && roster.records){
+        // The pause owner and controller assignment are separate from the
+        // active pane. Resolve it once before reading any equipment banks.
+        unsigned ready=0;
+        for(unsigned i=0;i<4;++i)if(roster.player(i))ready|=1u<<i;
+        owner=champions::inventorySlot(ld32(roster.records-16),ready,ld32(roster.pane));
+    }
+    const bool portrait=owner<4;
+    if(inventory && ui::source.pending.originalInventory){
+        // The original pass owns the body and all equipped parts together.
+        // Do not sample the substitute idle or advance its private clock.
+        if(portrait && frame_count()%100==0 && os::env("RTA_ENGINE_STATS")=="1")
+            std::fprintf(stderr,"[inventory-owner] model=%u slot=%u\n",
+                         ld32(roster.records+owner*0x4c30+84),owner);
+        return;
+    }
+    float camera[16]{};
+    if(!portrait){
+        std::memcpy(camera,g_ram+desc-0xc08,sizeof camera);
+        for(float v:camera)if(!std::isfinite(v))return;
+    }
+    unsigned players=0,gear=0;
+    for(unsigned i=0;i<4 && models.poses<std::size(models.pose);i++){
+        if(portrait && i!=owner)continue;
+        unsigned p=roster.player(i);
+        float local[12]{};
+        if(!p || (!portrait && !characterRoot(p,local)))continue;
+        unsigned body=ld32(p+1348),record=roster.records+i*0x4c30;
+        // Ten banks, each with four 88-byte resident asset descriptors.
+        // Mesh data follows the texture within the same allocation.
+        static constexpr unsigned slots[]={4,10,9,11,12,13,2,0,1,3};
+        struct Asset {unsigned model,texture,grip,mask;};
+        Asset assets[12];
+        unsigned count=0,mask=~0u;
+        auto add=[&](unsigned m,unsigned t,unsigned grip,unsigned hidden){
+            if(!valid(m,40) || !valid(t,768) || !ld8(m+18) || ld8(m+18)>32)return;
+            mask&=~ld32(m);
+            assets[count++]={m,t,grip,hidden};
+        };
+        for(unsigned bank=0;bank<10;++bank){
+            unsigned slot=slots[bank],item=ld32(record+17392+slot*4);
+            if(!valid(item,4) || !valid(ld32(item),56))continue;
+            unsigned a=roster.gear+bank*352+i*88;
+            unsigned t=ld32(a),bytes=ld32(a+4),off=ld32(a+76);
+            if(!ld16(a+10) || !ld8(a+12) || off<768 || off>=bytes ||
+               bytes>0x2000000 || bytes-off<40 || !valid(t,bytes))continue;
+            unsigned m=t+off;
+            if(!valid(m,40))continue;
+            unsigned hidden=~ld32(m+8);
+            if(ld8(ld32(item)+28)==3 && (ld16(m+16)&2)){
+                static constexpr unsigned styles[]={1,0,9,8,7,6,5,4,3,2,1,9};
+                unsigned race=ld32(record+84);
+                unsigned style=race<12?styles[race]:0;
+                unsigned row=m+16*ld8(m+33)+16*style;
+                if(valid(row,16))hidden=(hidden|ld32(row))&~ld32(row+8);
+            }
+            add(m,t,slot==1?1u:~0u,hidden);
+        }
+        unsigned race=ld32(record+84);
+        if(race==11 || (race==10 && ld8(record+35)==4))
+            add(ld32(p+1352),ld32(p+1368),~0u,~0u);
+        if(race==11 || race==6)add(ld32(p+1356),ld32(p+1364),~0u,~0u);
+        currentPose=0;
+        actorRoots[models.poses]=p;
+        selectCharacter(p,body,local,camera,mask,ld32(p+1360),i,race,ld32(record+80),
+                        portrait?Presentation::inventory:Presentation::world);
+        if(!currentPose)continue;
+        models.classify(currentPose-1,champions::EntityKind::player);
+        if(!inventory){
+            // The original light sample uses the centre of the standing
+            // volume, independent of the animated root and equipment grips.
+            auto value=[&](unsigned off){return std::bit_cast<float>(ld32(p+off));};
+            auto& player=models.entity[currentPose-1];
+            float height=value(32);
+            player.lightOrigin={value(16),value(20),value(24)+height*.5f};
+            player.sampleCrystal=height>0 && height<512 && player.lightOrigin.finite();
+        }
+        auto start=models.poses;
+        ++players;
+        for(unsigned k=0;k<count;k++){
+            auto& a=assets[k];
+            attach(a.model,a.texture,body,a.grip,a.mask,race);
+            ++gear;
+        }
+        models.classify(start,champions::EntityKind::equipment,currentPose-1);
+    }
+    currentPose=0;
+    static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
+    if(stats && players && frame_count()%100==0)
+        std::fprintf(stderr,"[roster] players=%u attachments=%u\n",players,gear);
+}
+inline void residentActors(unsigned desc,unsigned width,unsigned height){
+    if(!desc || !directModels() || !valid(ld32(desc),56))return;
+    float camera[16];
+    std::memcpy(camera,g_ram+desc-0xc08,sizeof camera);
+    for(float v:camera)if(!std::isfinite(v))return;
+    auto pool=ActorPool::read(desc-0xc08);
+    unsigned visited=0,drawn=0;
+    for(unsigned p=pool.start;p<pool.end;p+=1280){
+        unsigned model=pool.model(p);
+        if(!model || std::find(actorRoots,actorRoots+models.poses,p)!=actorRoots+models.poses)continue;
+        float local[12];
+        // A live pool record can temporarily lack a renderable transform.
+        // Retain its identity without submitting stale geometry.
+        if(!characterRoot(p,local)){entities.retain(p,model);continue;}
+        // Keep the simulation lifetime independent of frustum membership.
+        actorIdentity(p,model);
+        ++visited;
+        champions::Vec center{local[9],local[10],local[11]};
+        float radius=std::abs(std::bit_cast<float>(ld32(p+32)));
+        float r=std::isfinite(radius)?std::clamp(radius,24.f,160.f):160.f;
+        champions::Vec extent{r,r,r};
+        if(!champions::visibleInView({center-extent,center+extent},camera,width,height))continue;
+        auto preview=Preview::read(p,desc-0xc08);
+        if(!preview.ready())continue;
+        if(models.poses>=std::size(models.pose) || models.parts>=256 ||
+           !models.fits(ld32(ld32(p+284)),preview.outfit!=0)){
+            ++models.rejected;continue;
+        }
+        currentPose=0;
+        // Enemy variants can share a mesh prefix across archives. Use the
+        // resident model's paired TEX to disambiguate the imported material.
+        unsigned texture=ld32(p+1064)==model?ld32(p+1068):0;
+        unsigned archive=ld32(p+36);
+        if(!texture && !preview.outfit && ld16(p+562) && valid(archive,24) && ld32(archive+12)==model){
+            unsigned name=ld32(archive+16),image=ld32(archive+20);
+            if(valid(name,80) && valid(image,768)){
+                auto s=reinterpret_cast<const char*>(g_ram+name);
+                auto end=static_cast<const char*>(std::memchr(s,0,80));
+                if(end && std::string_view(s,end-s).ends_with(".tex"))texture=image;
+            }
+        }
+        selectCharacter(p,model,local,camera,preview.outfit?preview.parts(model,false):ld32(p+544),texture,
+                        4,~0u,~0u,preview.outfit?Presentation::selection:Presentation::world);
+        if(!currentPose)continue;
+        ++drawn;
+        unsigned before=models.parts;
+        preview.parts(model,true);
+        unsigned first=currentPose-1;
+        using champions::EntityKind;
+        auto kind=preview.outfit?EntityKind::preview:
+            ld32(p+1064)==model?EntityKind::npc:
+            ld16(p+562) && valid(ld32(p+36),16)?EntityKind::enemy:EntityKind::actor;
+        models.classify(first,kind);
+        if(models.poses>first+1)models.classify(first+1,EntityKind::equipment,first);
+        static const bool trace=os::env("RTA_ENTITY_TRACE")=="1";
+        if(trace && frame_count()%50==0 && valid(p+1000,32)){
+            auto tex=ld32(p+1068);
+            std::fprintf(stderr,"[entity] frame=%u actor=%x mask=%x body=%x hidden=%x texture=%x sig=%x row=%x styles=%x parts=%u joints=%u\n",unsigned(frame_count()),p,ld32(p+544),model,preview.outfit?preview.parts(model,false):0,tex,valid(tex,768)?signature(tex+512,256):0,preview.row,preview.styles,models.parts,models.pose[first].count);
+        }
+        static const bool audit=os::env("RTA_ENGINE_STATS")=="1";
+        if(audit && preview.record && frame_count()%100==0)
+            std::fprintf(stderr,"[import-preview] frame=%u race=%u bones=%u parts=%u\n",
+                         unsigned(frame_count()),ld32(preview.record+84),
+                         models.pose[currentPose-1].count,models.parts-before);
+    }
+    static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
+    if(stats && frame_count()%100==0)
+        std::fprintf(stderr,"[resident] active=%u visible=%u\n",visited,drawn);
+}
+inline void residentProps(unsigned desc,unsigned width,unsigned height,champions::TerrainLights& lights){
+    if(!desc || !directModels() || !valid(ld32(desc),56))return;
+    float camera[16];
+    std::memcpy(camera,g_ram+desc-0xc08,sizeof camera);
+    for(float v:camera)if(!std::isfinite(v))return;
+    auto pool=PropPool::read(desc-0xc08);
+    unsigned drawn=0;
+    auto actors=ActorPool::read(desc-0xc08);
+    for(unsigned stride:{384u,1280u}){
+      for(unsigned p=stride==384?pool.start:actors.start;p<(stride==384?pool.end:actors.end);p+=stride){
+        auto item=stride==384?pool.lookup(p):largeProp(actors,p,desc-0xc08);
+        unsigned type=ld32(p+72)-pool.delta;
+        // The save point carries a live local light. Its signed colour and
+        // inverse squared radius feed the original terrain vertex program.
+        if(stride==384 && type==0x50dc78 && item.mesh && lights.count<std::size(lights.sources)){
+            auto value=[&](unsigned offset){return std::bit_cast<float>(ld32(p+offset));};
+            champions::Vec pos{value(184),value(188),value(192)};
+            float radius=value(164),inverse=value(168);
+            auto channel=[&](unsigned offset){return float(std::int16_t(ld16(p+offset)));};
+            champions::Vec rgb{channel(146),channel(148),channel(150)};
+            if(pos.finite() && radius>0 && inverse>0 && std::abs(radius*radius*inverse-1.f)<.001f &&
+               std::min({rgb.x,rgb.y,rgb.z})>=0 && std::max({rgb.x,rgb.y,rgb.z})<=512)
+                lights.sources[lights.count++]={pos,rgb,inverse};
+        }
+        // The ring has a separately animated companion with its own
+        // position, scale and action. Cull it independently of the base.
+        if(stride==1280 && type==0x5136d8 && item.mesh && ld32(p+1096) &&
+           valid(ld32(p+1120),40) && valid(ld32(p+1124),64)){
+            float scale=std::bit_cast<float>(ld32(p+1104));
+            float angle=ld16(p+56)*(6.28318530718f/65536.f);
+            float x=std::cos(angle)*scale,y=std::sin(angle)*scale;
+            float basis[]={x,y,0,-y,x,0,0,0,scale,0,0,0};
+            std::memcpy(basis+9,g_ram+p+1108,12);
+            champions::Vec pos{basis[9],basis[10],basis[11]},extent{40,40,80};
+            auto childId=entities.observe((1ull<<32)|p,ld32(p+1120));
+            if(std::isfinite(scale) && scale>0 && champions::visibleInView({pos-extent,pos+extent},camera,width,height)){
+                if(models.poses>=std::size(models.pose)){++models.rejected;break;}
+                auto& child=models.pose[models.poses];
+                bridge::Models::project(child,basis,camera);
+                models.entity[models.poses].kind=champions::EntityKind::effect;
+                models.entity[models.poses].origin=pos;
+                models.identity[models.poses]=childId;
+                child.first=models.joints;
+                child.count=ld8(p+1136)?actionPose(p+1132):0;
+                if(ld8(p+1136) && !child.count)++unsupported;
+                models.joints+=child.count;
+                selectParts(ld32(p+1120),~0u,++models.poses);
+                ++drawn;
+            }
+        }
+        if(!valid(item.mesh,40))continue;
+        auto objectId=entities.observe(p,item.mesh);
+        float local[12];
+        if(stride==1280 && (type==0x511ba8 || type==0x50f328 || type==0x511b18))
+            dropTransform(p,local);
+        else if(item.physics)std::memcpy(local,g_ram+p+272,sizeof local);
+        else{
+            float a=ld16(p+56)*(6.28318530718f/65536.f)+(item.quarterTurn?1.57079632679f:0.f);
+            float x=std::cos(a),y=std::sin(a);
+            float basis[]={x,y,0,-y,x,0,0,0,1};
+            std::copy_n(basis,9,local);
+            std::memcpy(local+9,g_ram+p+16,12);
+        }
+        if(!std::all_of(std::begin(local),std::end(local),[](float v){return std::isfinite(v);}))continue;
+        champions::Vec center{local[9],local[10],local[11]},extent{40,40,80};
+        if(!champions::visibleInView({center-extent,center+extent},camera,width,height))continue;
+        if(models.poses>=std::size(models.pose) || models.parts>=256){++models.rejected;break;}
+        auto& pose=models.pose[models.poses];
+        bridge::Models::project(pose,local,camera);
+        pose.first=models.joints;
+        models.entity[models.poses].origin=center;
+        models.identity[models.poses]=objectId;
+        models.entity[models.poses].kind=item.pickup?champions::EntityKind::pickup:champions::EntityKind::prop;
+        auto& entity=models.entity[models.poses];
+        if(stride==384 && type==0x50dc78){
+            entity.sampleCrystal=entity.pedestal=true;
+            entity.lightOrigin=center;
+        }
+        entity.rigidScenery=!item.action && !item.physics && !item.pickup;
+        // Only observed projectile and barrel layouts. Keep other script
+        // subclasses and unknown texture pairs on their previous paths.
+        auto named=[](unsigned at,const char* name){
+            auto n=unsigned(std::strlen(name)+1);
+            // Script strings can begin at any byte, unlike word-aligned mesh records.
+            return at>=0x100000 && at<=0x2000000-n && !std::memcmp(g_ram+at,name,n);
+        };
+        if(stride==1280 && type==0x50e5a0 && residentPair(item.mesh,ld32(p+452)))
+            entity.kind=champions::EntityKind::projectile;
+        if((stride==384 && ((type==0x5119f8 && named(ld32(p+80),"barrel.vif") &&
+            residentPair(item.mesh,ld32(p+100))) || (type==0x511d58 && item.physics &&
+            named(p+100,"barrel_explode.vif") && residentPair(item.mesh,ld32(p+80))))) ||
+           (stride==1280 && type==0x511ba8 && item.physics && !item.pickup))
+            entity.kind=champions::EntityKind::destructible;
+        if(lifecycleTrace && entity.transient() && frame_count()%5==0)
+            std::fprintf(stderr,"[transient-life] frame=%llu role=%s slot=%u id=%llu\n",
+                (unsigned long long)frame_count(),entity.kind==champions::EntityKind::projectile?"shot":item.physics?"fragment":"barrel",
+                (p-(stride==1280?actors.start:pool.start))/stride,(unsigned long long)objectId);
+        if(entity.rigidScenery || entity.transient()){
+            entity.placed=true;
+            entity.placement=engine::render::identity;
+            for(unsigned col=0;col<4;++col)
+                std::copy_n(local+3*col,3,entity.placement.begin()+4*col);
+            std::copy_n(camera,16,models.sceneryCamera.begin());
+        }
+        pose.count=actionPose(item.action);
+        if(item.action && !pose.count)++unsupported;
+        models.joints+=pose.count;
+        selectParts(item.mesh,item.mask,++models.poses);
+        ++drawn;
+      }
+    }
+    static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
+    if(stats && frame_count()%100==0)std::fprintf(stderr,"[props] visible=%u\n",drawn);
+}
+inline void waterSurface(unsigned p,unsigned material,const float (&view)[16]);
+inline void placements(unsigned desc,unsigned width,unsigned height){
+    if(!desc || !directModels())return;
+    unsigned world=ld32(desc);
+    if(!valid(world,56))return;
+    unsigned count=ld32(world),table=ld32(world+36);
+    if(!count || count>65536 || !valid(table,60*count))return;
+    float view[16];
+    std::memcpy(view,g_ram+desc-0xc08,sizeof view);
+    for(float v:view)if(!std::isfinite(v))return;
+    unsigned linked=0,inside=0,ready=0;
+    for(unsigned i=0;i<count;i++){
+        unsigned p=table+60*i;
+        unsigned flags=ld32(p+36);
+        if(!(flags&(2048|128)))continue;
+        ++linked;
+        champions::Bounds box;
+        std::memcpy(&box.lo,g_ram+p+8,12);
+        std::memcpy(&box.hi,g_ram+p+20,12);
+        if(!champions::visibleInView(box,view,width,height)){
+            if(!(flags&128)){
+                unsigned ref=ld32(p);
+                if(valid(ref,176))entities.retain(p,ld32(ref+160));
+            }
+            continue;
+        }
+        ++inside;
+        if(flags&128){
+            // Both editions place the ripple material 0xd54 bytes before
+            // the WORLD descriptor. Its texture pointer is at byte 152.
+            waterSurface(p,desc-0xd54,view);
+            continue;
+        }
+        unsigned ref=ld32(p);
+        if(!valid(ref,176))continue;
+        unsigned model=ld32(ref+160);
+        if(!valid(model,40))continue;
+        ++ready;
+        place(p,model,view);
+    }
+    static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
+    if(stats && frame_count()%100==0)
+        std::fprintf(stderr,"[placement] linked=%u inside=%u ready=%u\n",linked,inside,ready);
+}
+inline void attach(unsigned model,unsigned texture,unsigned owner,unsigned slot,unsigned mask,unsigned race){
+    if(!currentPose)return;
+    if(!valid(model,40))return;
+    // Identical meshes can occur in several armour sets. Bind the instance
+    // to its ISO pair before batching, never infer ownership from positions.
+    std::uint64_t variant=valid(texture,768)?
+        signature(model)|(std::uint64_t(signature(texture+512,256))<<32):0;
+    unsigned pose=currentPose;
+    if(ld8(model+19)!=255 && valid(owner,36) && models.poses<std::size(models.pose)){
+        const bool bow=slot==~0u && ld8(model+19)==5;
+        if(slot==~0u)slot=ld8(model+19);
+        if(slot>=128)return;
+        unsigned grip=owner+16*ld8(owner+34)+52*slot;
+        if(!valid(grip,52))return;
+        auto& parent=models.pose[currentPose-1];
+        bool borrowed=false;
+        engine::render::Socket socket{ld32(grip)};
+        std::memcpy(socket.local,g_ram+grip+4,sizeof socket.local);
+        if(bow && race<12 && ld8(owner+34) && sandbox_motion::rotations){
+            unsigned hand=grip-4*52;
+            if(sandbox_motion::missingBow({g_ram+grip,52},{g_ram+hand,52},race,parent.count,
+                                          socket.joint,socket.local)){
+                borrowed=true;
+                static bool reported=false;
+                if(!reported && os::env("RTA_ENGINE_STATS")=="1"){
+                    std::fprintf(stderr,"[bow-socket] model=%u joint=%u\n",race,socket.joint);
+                    reported=true;
+                }
+            }
+        }
+        unsigned index=socket.joint;
+        if(index<parent.count && parent.first+index<models.joints){
+            auto& target=models.pose[models.poses];
+            auto joint=models.joint[parent.first+index].m;
+            if(!socket.valid(parent.count))return;
+            float bone[12];
+            for(unsigned i=0;i<12;i++)bone[i]=joint[i]/(i%4==3?64.f:4096.f);
+            // On the Iksar neutral idle the borrowed bow points into the
+            // screen. Turn its basis about the hand to match the Wood Elf
+            // portrait yaw, preserving the grip position and gameplay socket.
+            if(borrowed && race==11 && models.entity[currentPose-1].portraitIdle){
+                constexpr float yaw=-.60f;
+                float c=std::cos(yaw),s=std::sin(yaw);
+                for(unsigned k=0;k<9;k+=3){
+                    auto v=socket.local+k;
+                    auto axis=[&](const float* row){return row[0]*v[0]+row[1]*v[1]+row[2]*v[2];};
+                    float x=axis(bone),y=axis(bone+4);
+                    float dx=(c-1)*x-s*y,dy=s*x+(c-1)*y;
+                    for(unsigned j=0;j<3;++j)v[j]+=bone[j]*dx+bone[4+j]*dy;
+                }
+            }
+            models.entity[models.poses].socket=socket;
+            models.entity[models.poses].gripSlot=slot;
+            models.entity[models.poses].gripAsset=variant;
+            socket.compose(parent.base,bone,target.base);
+            target.first=target.count=0;
+            pose=++models.poses;
+        }
+    }
+    selectParts(model,mask,pose,variant);
+}
+inline unsigned packetReads{};
+inline void modelPacket(unsigned packet){
+    ++packetReads;
+    // At the game-side scene builder the root, packed local bones and
+    // immutable mesh references can be separate calls. Follow only inline
+    // records and bounded references. Never execute a tag or follow a jump.
+    unsigned at=packet&0x1ffffff;
+    bool rootInPacket=false;
+    unsigned attachment=0;
+    // Hand props supply a bone row offset followed by a local 3x4 grip.
+    // Compose the grip separately so it cannot replace the wearer's pose.
+    if(currentPose && models.poses<std::size(models.pose) && valid(at,160) && ld32(at)==0x10000009 &&
+       ld32(at+96)==0x6001c000 && ld32(at+104)==0x6c03c001 && ld32(at+156)==0x1400001a){
+        auto& parent=models.pose[currentPose-1];
+        auto index=ld32(at+100)/4;
+        if(index<parent.count && parent.first+index<models.joints){
+            auto& target=models.pose[models.poses];
+            auto joint=models.joint[parent.first+index].m;
+            float local[12];
+            std::memcpy(local,g_ram+at+108,sizeof local);
+            for(auto v:local)if(!std::isfinite(v))return;
+            for(unsigned k=0;k<4;k++)for(unsigned a=0;a<4;a++){
+                float v=k==3?parent.base[12+a]:0;
+                for(unsigned j=0;j<3;j++){
+                    float component=k==3?joint[j*4+3]/64.f:0;
+                    for(unsigned l=0;l<3;l++)component+=joint[j*4+l]/4096.f*local[l*4+k];
+                    v+=parent.base[j*4+a]*component;
+                }
+                target.base[k*4+a]=v;
+            }
+            target.first=target.count=0;
+            attachment=++models.poses;
+        }
+    }
+    for(unsigned step=0;step<32 && valid(at,16);step++){
+        auto tag=ld32(at);
+        unsigned type=(tag>>28)&7,size=(tag&65535)*16;
+        if(type==6 || type==7)return;
+        if(type==1){
+            if(size>4096 || !valid(at+16,size))return;
+            if(ld32(at+8)==0x1400001e){
+                jointCount=0;
+                if(rootInPacket && currentPose)models.pose[currentPose-1].count=0;
+            }
+            for(unsigned off=16;off+68<=size+16;off+=4){
+                if(ld32(at+off)!=0x6c04c000)continue;
+                // The world placement program uses a different matrix scale.
+                if(off+76>size+16 || ld32(at+off+72)!=0x14000002)continue;
+                currentPose=0;
+                if(models.poses>=std::size(models.pose)){++models.rejected;return;}
+                auto& pose=models.pose[models.poses];
+                std::memcpy(pose.base,g_ram+at+off+4,64);
+                for(float v:pose.base)if(!std::isfinite(v))return;
+                pose.first=firstJoint;pose.count=jointCount;
+                currentPose=++models.poses;rootInPacket=true;
+                break;
+            }
+            at+=size+16;
+        }else if(type==3){
+            unsigned src=ld32(at+4)&0x1ffffff;
+            if(size>=16 && valid(src,size)){
+                auto start=ld32(src),format=ld32(src+4);
+                if(!start && (format&0xff00ffff)==0x6d008000){
+                    unsigned count=ld32(src+8);
+                    jointCount=0;
+                    if(count && count<=64 && 16+24*count<=size && models.fits(count)){
+                        firstJoint=models.joints;
+                        jointCount=count;
+                        std::memcpy(models.joint+firstJoint,g_ram+src+16,24*count);
+                        models.joints+=count;
+                        if(rootInPacket && currentPose){
+                            auto& pose=models.pose[currentPose-1];
+                            pose.first=firstJoint;pose.count=count;
+                        }
+                    }
+                }else if(size>=64 && (format&0xff00ffff)==0x69008000 &&
+                         (start>>24)==4 && (start&255)==((format>>16)&255)){
+                    if(!currentPose || models.parts>=256){++models.rejected;return;}
+                    auto& part=models.part[models.parts++];
+                    part.variant=0;part.pose=(attachment?attachment:currentPose)-1;part.bytes=size;
+                    part.tailOffset=part.tailSignature=0;
+                    std::memcpy(part.prefix,g_ram+src,64);
+                }
+            }
+            at+=16;
+        }else return;
+    }
+}
+// Reconstruct billboard motion from the game particle pool. The age,
+// velocity, acceleration and per-channel rates belong to the simulation.
+// Twelve independent rings use up to 64 linked 4 KiB pages. Only visit
+// live pages and never follow a pointer outside the allocator's link array.
+struct ParticleInput {
+    float basis[16]{};
+    unsigned table{},count{};
+    struct Range {unsigned data,bytes,ring;} ranges[64]{};
+    void read(unsigned rings){
+        count=0;
+        unsigned links=table-400;
+        std::uint64_t visited=0;
+        for(unsigned r=0;r<12;++r){
+            auto head=rings+r*16;
+            auto first=ld32(head),last=ld32(head+4);
+            unsigned begin=ld32(head+8),end=ld32(head+12);
+            // Both cursors include the block header. A full final page
+            // can report 257 until the next append links a new page.
+            if(!first || begin>=256 || end>257)continue;
+            for(unsigned p=first;count<64;){
+                unsigned offset=p-links;
+                if(offset>=256 || offset%4)break;
+                auto bit=1ull<<(offset/4);
+                if(visited&bit)break;
+                visited|=bit;
+                unsigned lo=p==first?(begin&~31u):0;
+                unsigned hi=p==last?((end+30)&~31u):256;
+                if(hi>lo)ranges[count++]={links-0x40000+offset*1024+16*lo,16*(hi-lo),r};
+                if(p==last)break;
+                p=ld32(p);
+            }
+        }
+    }
+};
+inline void particles(const ParticleInput& pool,const std::shared_ptr<ui::Texture>& image){
+    if(!image || !pool.table)return;
+    auto real=[](unsigned p){return std::bit_cast<float>(ld32(p));};
+    auto table=pool.table;
+    unsigned now=ld16(table+2048);
+    auto& effects=ui::source.pending.effects;
+    for(unsigned i=0;i<pool.count && effects.size()<8192;i++){
+        auto [data,bytes,ring]=pool.ranges[i];
+        for(unsigned j=0;j+32<=bytes;j+=512){
+            auto block=data+j;
+            if((ld32(block+12)&0xff000000)!=0x6d000000)continue;
+            unsigned count=(ld32(block+12)>>16&255)/2;
+            if(count>30 || (count+1)*16>bytes-j)continue;
+            for(unsigned n=0;n<count && effects.size()<8192;n++){
+                unsigned pt=block+16+n*16,kind=ld16(pt+14);
+                // The VU index already includes the reserved first definition.
+                // A zero index is padding in a partially consumed page.
+                if(!kind || kind>124 || kind%4)continue;
+                auto def=table+16*kind;
+                float age=std::uint16_t(now-ld16(pt+6));
+                if(age>256)continue;
+                champions::display::Particle particle{};
+                // Ring 1 uses source-over for impacts. Preserve additive fire
+                // and the existing fallback for unverified rings.
+                particle.additive=ring!=1;
+                for(unsigned k=0;k<4;k++){
+                    particle.tint[k]=real(def+32+k*4)-8388608.f;
+                    particle.fade[k]=real(def+48+k*4);
+                }
+                for(unsigned a=0;a<3;a++){
+                    particle.origin[a]=std::int16_t(ld16(pt+a*2));
+                    particle.velocity[a]=std::int16_t(ld16(pt+8+a*2))/4096.f;
+                    particle.acceleration[a]=real(def+a*4);
+                }
+                // VU sprite extents are twice the projected radius horizontally
+                // and one radius vertically in field coordinates.
+                particle.radius=2*real(def+28);particle.growth=2*real(def+12);
+                for(unsigned k=0;k<2;k++){
+                    particle.u[k]=ld16(def+k*16)/16.f;
+                    particle.v[k]=ld16(def+4+k*16)/16.f;
+                }
+                particle.sample(age,pool.basis,image,ui::source.pending);
+            }
+        }
+    }
+}
+// Inventory textures are stored in fixed-size linked chunks instead of
+// one contiguous TEX payload. Copy a bounded, complete chain on the EE.
+inline ui::Bytes interfaceTexture(unsigned texture,std::vector<std::uint8_t>& joined){
+    if(!valid(texture,24))return {};
+    unsigned pixels=ld32(texture+16),length=ld16(texture+6)*16;
+    if(!length)return {};
+    if(valid(pixels,length))return {g_ram+pixels,length};
+    auto p=ld32(texture+20);
+    for(unsigned i=0;i<256 && valid(p,16);++i){
+        auto tag=ld32(p),n=(tag&65535)*16;
+        if(!n || n>length-joined.size() || !valid(p+16,n))return {};
+        joined.insert(joined.end(),g_ram+p+16,g_ram+p+16+n);
+        if(tag>>28==6 && joined.size()==length)return joined;
+        if(tag>>28!=2)return {};
+        p=ld32(p+4);
+    }
+    return {};
+}
+// The simulation keeps pairs of blade endpoints in half-unit coordinates.
+// Retain continuity across chunks, but break the ribbon at the near plane.
+inline unsigned trailCamera{};
+inline std::shared_ptr<ui::Texture> effectTexture(unsigned texture){
+    if(!valid(texture,24))return {};
+    std::vector<std::uint8_t> joined;
+    return ui::source.decode(interfaceTexture(texture,joined),ld32(texture));
+}
+// The automap is a 216-cell-wide exploration grid. Project the visible
+// section directly from the map camera and the edition's display scale.
+inline void mapGrid(const Cpu& c,unsigned grid,bool pal){
+    if(!directModels())return;
+    unsigned sp=c.r[29].w[0],left=c.r[23].w[0],cols=c.r[30].w[0];
+    if(!valid(sp,288) || left>=216 || cols<2 || cols>64 || left+cols>216)return;
+    unsigned top=ld32(sp+280),bottom=ld32(sp+284),world=ld32(sp+252);
+    if(top>=bottom || bottom>216 || bottom-top>128 || !valid(world,112) || !valid(grid,432*bottom))return;
+    auto image=effectTexture(ld32(world+108));
+    auto f=[&](unsigned i){return std::bit_cast<float>(c.f[i]);};
+    float ux=f(pal?29:30),vx=f(pal?30:29),uy=f(31),vy=std::bit_cast<float>(ld32(sp+272));
+    float sx=pal?1.6f:2.f,sy=pal?8.f/7.f:1.f;
+    ui::source.mapRows({g_ram+grid+432*top,432*(bottom-top)},image,left,cols,
+        sx*(f(26)+left*ux+top*vx),sy*(f(27)+left*uy+top*vy),sx*ux,sy*uy,sx*vx,sy*vy);
+}
+// A WORLD water cell owns a simulation grid only while the ripple
+// allocator has a page for it. Unallocated surfaces are flat.
+inline void waterSurface(unsigned p,unsigned material,const float (&view)[16]){
+    auto ref=ld32(p);
+    if(!valid(ref,12))return;
+    auto page=ld32(ref+8);
+    if(page && !valid(page,4768))return;
+    unsigned variant=(ld32(p+36)&4096)?4:0;
+    unsigned blend=ld32(material+variant);
+    if(blend>>31)blend=0u-blend;
+    unsigned rgb=ld32(material+8+variant);
+    auto real=[](unsigned at){return std::bit_cast<float>(ld32(at));};
+    float local[12]={0,0,real(material+16+variant),1,0,0,0,1,0,
+        std::floor(real(p+8)+.5f),std::floor(real(p+12)+.5f),std::int32_t(ld32(p+48))*.25f};
+    bridge::Models::Pose pose{};
+    bridge::Models::project(pose,local,view);
+    static constexpr std::uint8_t flat[2560]{};
+    auto rows=page?ui::Bytes{g_ram+page+64,2560}:ui::Bytes{flat};
+    ui::source.surface(rows,pose.base,(rgb&0xffffff)|(blend<<24),effectTexture(ld32(material+152)));
+}
+// Weapon trails live in circular buffers of 128 signed position samples.
+inline void trail(unsigned data,unsigned trailUV,const std::shared_ptr<ui::Texture>& image){
+    if(!image || !valid(trailCamera,64))return;
+    float m[16];
+    std::memcpy(m,g_ram+trailCamera,sizeof m);
+    unsigned start=ld8(data+1028)&126,n=((ld8(data+1029)-start)&127)+1;
+    auto uv=trailUV+4*std::int8_t(ld8(data+1030));
+    int length=std::int16_t(ld16(data+1032));
+    if(!length || !valid(uv,8))return;
+    float offset=std::bit_cast<float>(ld32(uv)),step=128.f/length;
+    float span=std::bit_cast<float>(ld32(uv+4))-offset-1.f;
+    if(!(std::abs(offset)<4096 && std::abs(span)<4096))return;
+    offset+=.5f;
+    auto& out=ui::source.pending.effects;
+    ui::LayerQuad q{};q.image=image;q.additive=true;
+    bool previous=false;
+    for(unsigned sample=0;sample<n/2;sample++){
+        bool visible=true;
+        for(unsigned j=0;j<2;++j){
+            unsigned src=data+8*((start+2*sample+j)&127);
+            float x=int16_t(ld16(src)),y=int16_t(ld16(src+2)),z=int16_t(ld16(src+4));
+            auto axis=[&](unsigned k){return x*m[k]+y*m[k+4]+z*m[k+8]+2*m[k+12];};
+            float d=axis(3);
+            if(!(d>1 && d<20000)){visible=false;break;}
+            float sx=axis(0)/d,sy=axis(1)/d,depth=axis(2)/d*16/65535;
+            if(!(std::abs(sx)<4096 && std::abs(sy)<4096 && depth>=0 && depth<=1)){visible=false;break;}
+            unsigned alpha=unsigned(std::max(0,8-int(sample*8/22)));
+            q.p[j+2]={sx,sy,(10.f-sample)*step,offset+j*span,0x808080u|(alpha<<24),depth};
+        }
+        if(previous && visible && out.size()<8192)out.push_back(q);
+        if(visible){q.p[0]=q.p[2];q.p[1]=q.p[3];}
+        previous=visible;
+    }
+}
+inline void sceneEffects(unsigned desc){
+    if(!directModels() || !desc || !valid(ld32(desc),56))return;
+    unsigned delta=desc==0x4516c8?0x2a00:0;
+    unsigned textures=0x7d8a80+delta;
+    ParticleInput pool;
+    pool.table=0x82c490+delta;
+    float camera[16];
+    std::memcpy(camera,g_ram+desc-0xc88,sizeof camera);
+    if(!bridge::sceneLens(camera).scale)return;
+    std::shared_ptr<ui::Texture> atlas;
+    unsigned pages=0;
+    for(unsigned i=0;i<=16;++i){
+        unsigned set=i?0x7e1d50+delta+(i-1)*312:desc-0x330;
+        if(i && !ld32(set+304))continue;
+        pool.read(set);
+        if(!pool.count)continue;
+        if(!atlas)atlas=effectTexture(ld32(textures+12));
+        if(!atlas)break;
+        if(!i)std::copy_n(camera,16,pool.basis);
+        else{
+            float local[12];
+            std::memcpy(local,g_ram+set+256,sizeof local);
+            bridge::Models::Pose pose{};
+            bridge::Models::project(pose,local,camera);
+            std::copy_n(pose.base,16,pool.basis);
+        }
+        pages+=pool.count;
+        particles(pool,atlas);
+    }
+    auto& layer=ui::source.pending;
+    if(layer.effects.size()>layer.authoredEffects)
+        champions::display::orderParticles(std::span(layer.effects).subspan(layer.authoredEffects));
+    std::shared_ptr<ui::Texture> ribbon;
+    unsigned active=0;
+    for(unsigned i=0;i<64;++i){
+        unsigned p=0x82cd00+delta+i*1040;
+        if(!ld16(p+1024) || ld8(p+1028)==ld8(p+1029))continue;
+        if(!ribbon)ribbon=effectTexture(ld32(textures+28));
+        if(!ribbon)break;
+        trail(p,desc-0x120,ribbon);
+        ++active;
+    }
+    static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
+    if(stats && frame_count()%100==0)
+        std::fprintf(stderr,"[simulation-effects] pages=%u trails=%u quads=%zu\n",
+                     pages,active,ui::source.pending.effects.size());
+}
+
+// Capture the layout helper's resolved corners before the caller recycles
+// its registers. An interlaced sprite has two sets of texture coordinates.
+struct Layout {
+    unsigned caller{},color{},count{};
+    std::uint64_t clip{};
+    ui::Sprite quads[2]{};
+};
+inline Layout layout;
+inline void beginQuad(unsigned color,unsigned caller,std::uint64_t clip=0x07ff000007ff0000ull){
+    if(!directModels())return;
+    layout.caller=caller;layout.count=0;layout.color=color;layout.clip=clip;
+}
+inline void finishQuad(const Cpu& c){
+    if(!directModels() || !layout.caller)return;
+    auto reg=[&](unsigned i){return c.r[i].w[0];};
+    auto add=[&](unsigned a,unsigned b,unsigned u,unsigned v){
+        unsigned x=reg(a),y=reg(b),st=reg(u),end=reg(v);
+        unsigned l=unsigned(layout.clip),t=unsigned(layout.clip>>32);
+        layout.quads[layout.count++]={{},layout.color,x&65535,x>>16,st&16383,(st>>16)&16383,
+            y&65535,y>>16,end&16383,(end>>16)&16383,l&2047,t&2047,((l>>16)&2047)+1,((t>>16)&2047)+1};
+    };
+    layout.count=0;
+    if(reg(7)==5 && reg(8)==34){
+        add(5,6,10,11); // A progressive target samples the source once.
+    }else if(reg(7)==reg(6)+64)add(3,4,8,9);
+    else add(5,7,8,9);
+}
+inline void drawLayout(unsigned texture){
+    auto& list=ui::source.pending;
+    layout.caller=0;
+    if(!layout.count || list.sprites.size()+layout.count>8192){++list.dropped;return;}
+    std::shared_ptr<const ui::Texture> image=texture?effectTexture(texture):ui::white();
+    if(!image && valid(texture,8)){
+        bool second=texture>=0x100040 && ld32(texture-64)==ld32(texture) && ld16(texture-58)==ld16(texture+6);
+        image=ui::loading.match(ld32(texture),ld16(texture+6)*16,second);
+    }
+    if(!image){++list.dropped;return;}
+    for(unsigned i=0;i<layout.count;++i){
+        auto q=layout.quads[i];q.image=image;list.sprites.push_back(ui::widget(q));
+    }
+}
+// Text colour and scissor can change within a single font run.
+struct TextRun {
+    unsigned caller{},color{0x80808080},uv{};
+    std::uint64_t clip{0x07ff000007ff0000ull};
+    std::vector<champions::display::Widget> glyphs;
+};
+inline TextRun run;
+inline void ink(unsigned color,unsigned caller){
+    if(!directModels())return;
+    // The save browser can emit title glyphs after closing the previous
+    // text run. Its next colour command starts a fresh nine-qword header,
+    // replacing those unsubmitted glyphs before the original draw.
+    if(!run.glyphs.empty() && (caller==0x180628 || caller==0x180bd0)){
+        const bool pal=caller==0x180bd0;
+        const unsigned browser=ld32(pal?0x88fda0:0x88d3a0);
+        if((browser==3 || browser==4) && ld32(pal?0x7d5fcc:0x7d35cc)==9)
+            run.glyphs.clear();
+    }
+    run.color=color;run.caller=caller;
+}
+inline void scissor(std::uint64_t rect){if(directModels())run.clip=rect;}
+inline void firstUV(unsigned uv){if(directModels())run.uv=uv;}
+inline void glyph(unsigned xy,unsigned end,unsigned last){
+    if(!directModels() || run.glyphs.size()>=8192)return;
+    unsigned l=unsigned(run.clip),t=unsigned(run.clip>>32);
+    run.glyphs.push_back(ui::widget({{},run.color,xy&65535,xy>>16,run.uv&16383,(run.uv>>16)&16383,
+        last&65535,last>>16,end&16383,(end>>16)&16383,l&2047,t&2047,((l>>16)&2047)+1,((t>>16)&2047)+1}));
+}
+inline void drawText(unsigned texture){
+    auto& list=ui::source.pending;
+    auto image=effectTexture(texture);
+    if(!list.text(run.glyphs,image))++list.dropped;
+    run.glyphs.clear();run.clip=0x07ff000007ff0000ull;
+}
+// These primitives come from the minimap and effect layout routines.
+// Hold corners until the shared texture lookup has completed.
+struct Shape {
+    unsigned caller{},color{},uv{},n{},size{};
+    bool additive{};
+    ui::LayerQuad q{};
+    std::vector<ui::LayerQuad> ready;
+    void start(unsigned end,unsigned tint,unsigned vertices){
+        if(!directModels())return;
+        if(caller!=end)ready.clear();
+        map=vertices==4 || vertices==3;
+        caller=end;color=tint;size=vertices;n=uv=0;
+    }
+    void corner(std::uint64_t pos,unsigned st,unsigned vertices){
+        uv=st;size=vertices;point(pos);
+    }
+    void point(std::uint64_t pos){
+        if(!caller || n>=size || ready.size()>=8192)return;
+        q.p[n++]={float(int(pos&65535)-32768)/16,float(int((pos>>16)&65535)-32768)/16,
+                  float(uv&16383)/16,float((uv>>16)&16383)/16,color};
+        if(n!=size)return;
+        n=0;
+        if(size==3)q.p[3]=q.p[2];
+        if(size==2){
+            q.p[3]=q.p[1];q.p[2]=q.p[0];
+            std::swap(q.p[1].y,q.p[2].y);std::swap(q.p[1].v,q.p[2].v);
+        }
+        q.depth=float((pos>>32)&65535)/65535;
+        ready.push_back(q);
+    }
+    void draw(unsigned texture){
+        auto& list=ui::source.pending;
+        auto& dest=map?list.map:list.effects;
+        std::shared_ptr<const ui::Texture> image=size==3?ui::white():effectTexture(texture);
+        if(image && dest.size()+ready.size()<=8192){
+            for(auto& part:ready){
+                part.image=image;part.additive=!map && additive;
+                if(map)part.depth=0;
+                dest.push_back(part);
+            }
+        }else if(!ready.empty())++list.dropped;
+        ready.clear();caller=0;
+    }
+    bool map{};
+};
+inline Shape shape;
+inline void rectangle(unsigned caller,unsigned color,unsigned a,unsigned b,unsigned uv,unsigned end){
+    if(!directModels())return;
+    beginQuad(color,caller);
+    layout.count=1;
+    layout.quads[0]={{},color,a&65535,a>>16,uv&16383,(uv>>16)&16383,b&65535,b>>16,
+                      end&16383,(end>>16)&16383,0,0,2048,2048};
+}
+inline void backdrop(const Cpu& c,unsigned caller){
+    if(!directModels() || !valid(c.r[29].w[0],28))return;
+    rectangle(caller,ld32(c.r[29].w[0]+24),c.r[5].w[0],c.r[4].w[0],0x80008,c.r[10].w[0]);
+}
+inline void fill(const Cpu& c,unsigned caller){
+    rectangle(caller,c.r[21].w[0],c.r[2].w[0],c.r[4].w[0],0,0x100010);
+}
+inline std::atomic<bool> directDevice{false};
+inline unsigned detached{};
+inline bool linkedPane{};
+// The accepted inventory transition outlives the pane on close. The disc
+// then raises the world RGB multipliers from black to 0x80. Follow those
+// signals only for a confirmed inventory, never an unrelated area fade.
+struct InventoryTransition {
+    unsigned world{};
+    std::uint64_t epoch{},first{},last{};
+    // The two display buffers drain after the final world gain update.
+    static constexpr unsigned fields=2;
+    bool active(const Roster& r) {
+        if(!world || epoch!=restoreSerial || world!=ld32(r.world))return false;
+        unsigned gain=ld32(r.world-60);
+        if(ld32(r.pane+0x4994)==1 || (gain<128 && gain==ld32(r.world-56) && gain==ld32(r.world-52)))
+            last=frame_count();
+        return frame_count()-last<=fields;
+    }
+    bool observe(const Roster& r){
+        if(ld32(r.pane)<4 && ld32(r.pane+24)==0 && ld32(r.pane+0x4994)==1){
+            if(world!=ld32(r.world) || epoch!=restoreSerial)first=frame_count();
+            world=ld32(r.world);
+            epoch=restoreSerial;
+        }
+        if(active(r))return true;
+        world=0;
+        return false;
+    }
+};
+inline InventoryTransition inventoryTransition;
+// Preserve the caller's allocation and writable return address. Native
+// rendering has already consumed its inputs before this compatibility stub.
+inline bool consumeRecord(Cpu& c,bool pal){
+    if(!directModels() || !directDevice.load(std::memory_order_relaxed))return false;
+    const unsigned counter=pal?0x6f6a68:0x6f4068;
+    unsigned index=ld32(counter),bank=ld32(pal?0x41cdd4:0x41b4d4);
+    // The inventory turntable and item highlight share one ordered draw
+    // list. Keep the original links while a local pane is being built.
+    const auto roster=Roster::from(pal?0x450ac0:0x44f1c0);
+    if(linkedPane || bridge::inventoryFields || inventoryTransition.active(roster) || (ld32(roster.pane)<4 && ld32(roster.pane-0x12c))){
+        linkedPane=true;
+        return false;
+    }
+    if(bank>1)return false;
+    c.r[2].d[0]=0;
+    c.budget-=7;
+    if(index>=2048)return true;
+    auto& layer=ui::source.pending;
+    // Widget construction can precede its first link. Use the counts at
+    // the previous link so the new run keeps its leading sprites.
+    if(detached && bank!=layer.bank)layer.prefix=layer.last;
+    layer.bank=bank;
+    layer.last={unsigned(layer.map.size()),unsigned(layer.effects.size()),unsigned(layer.sprites.size())};
+    unsigned entry=counter-65536+bank*32768+index*16;
+    unsigned texture=c.r[6].w[0];
+    c.budget-=12;
+    if(texture){
+        c.budget-=4;
+        if(!valid(texture,8) || ld16(texture+4)>=ld32(pal?0x41da90:0x41c190))texture=0;
+    }
+    st32(counter,index+1);
+    st32(entry,c.r[4].w[0]&0x0fffffff);
+    st32(entry+4,c.r[8].w[0]);
+    st32(entry+8,texture);
+    st32(entry+12,0);
+    c.r[2].d[0]=entry;
+    ++detached;
+    return true;
+}
+// Direct layout receives only the material, logical UI depth and producer.
+// The draw pointer is deliberately absent from this interface.
+inline void finishLayout(unsigned caller,unsigned texture,unsigned depth){
+    auto& sprites=ui::source.pending.sprites;
+    auto first=sprites.size();
+    if(layout.caller && caller==layout.caller)drawLayout(texture);
+    else if(shape.caller && caller==shape.caller)shape.draw(texture);
+    else if(run.caller && caller==run.caller)drawText(texture);
+    for(auto i=first;i<sprites.size();i++)sprites[i].layer=depth;
+    static const bool trace=os::env("RTA_LAYOUT_TRACE")=="1";
+    if(trace && first<sprites.size() && frame_count()%100<2){
+        const auto& q=sprites[first];
+        std::fprintf(stderr,"[layout] frame=%u order=%zu depth=%u label=%u count=%zu xy=%d,%d size=%d,%d tex=%u,%u y=%.3f,%.3f v=%.3f,%.3f\n",
+            unsigned(frame_count()),first,depth,unsigned(q.label),sprites.size()-first,
+            int(q.x),int(q.y),int(q.X-q.x),int(q.Y-q.y),
+            q.image->width,q.image->height,q.y,q.Y,q.v,q.V);
+    }
+}
+inline void submit(const Cpu &c,unsigned equipmentReturn,unsigned playerReturn,unsigned records){
+    if(!directModels() && mesh::nativeFrame && bridge::enabled() && (visual::flags()&visual::renderer)){
+        // Developer comparison with the original overlay.
+        modelPacket(c.r[4].w[0]);
+    }
+    bool capture=target && frame_count()==target && scene.count<scene.bindings.size();
+    if(!capture && (directModels() || !bridge::enabled() || c.r[31].w[0]!=equipmentReturn))return;
+    Binding temp{};
+    auto &b=capture?scene.bindings[scene.count++]:temp;
+    b.caller=c.r[31].w[0];
+    b.packet=c.r[4].w[0];
+    b.texture=c.r[6].w[0];
+    b.slot=4;
+    if(valid(b.texture,8)){
+        b.width=ld16(b.texture);
+        b.height=ld16(b.texture+2);
+    }
+    // The equipment routine retains its VIF in s0 until packet submission.
+    if(b.caller==equipmentReturn && valid(c.r[16].w[0],40)){
+        b.mesh=c.r[16].w[0];
+        b.signature=signature(b.mesh);
+        if(valid(b.texture,768))b.textureSample=signature(b.texture+512,256);
+        // s5 was saved at sp+56 by this routine before reusing it for TEX.
+        unsigned sp=c.r[29].w[0];
+        if(valid(sp,80) && ld32(sp+72)==playerReturn){
+            unsigned delta=ld32(sp+56)-records;
+            if(delta%0x4c30==0 && delta/0x4c30<4)b.slot=delta/0x4c30;
+            if(!directModels() && b.slot<4 && b.textureSample && wornCount<64)
+                worn[wornCount++]={b.signature,b.textureSample,b.width,b.height,b.slot};
+        }
+    }
+}
+inline void view(unsigned p){
+    if(!simulationOnly() && (bridge::enabled() || target) && valid(p,48)){
+        scene.camera.read(p);
+        scene.viewFrame=frame_count();
+    }
+}
+inline void project(const Cpu &c){
+    if(!target || frame_count()>target)return;
+    for(unsigned i=0;i<4;++i)scene.projection.data[i]=std::bit_cast<float>(c.f[12+i]);
+    scene.projection.present=true;
+    scene.projectionFrame=frame_count();
+}
+inline void enemy(unsigned p){
+    if(!simulationOnly() && (bridge::enabled() || (target && frame_count()==target)) && valid(p,968))
+        scene.enemies[ld8(p+560)].observe(p);
+}
+// Emulation thread. Convert the row-vector view to a camera pose and
+// copy only numeric actor data into the ordered render queue.
+inline void snapshot(unsigned records,const char* edition){
+    auto& in=bridge::pending;
+    unsigned desc=!std::strcmp(edition,"usa-2.00")?0x44fdc8:
+                  !std::strcmp(edition,"eu-1.01")?0x4516c8:0;
+    trailCamera=desc?desc-0xcb8+48:0;
+    // Logical half extents of the main gameplay camera, before presentation
+    // crops the interlaced fields. Unknown editions never claim the frame.
+    bool pal=!std::strcmp(edition,"eu-1.01");
+    in.terrainLights={};
+    in.viewWidth=desc?(pal?512:640):0;
+    in.viewHeight=desc?(pal?256:224):0;
+    if(mesh::nativeFrame){
+        if(visual::nativeStartup)motionReads.begin(desc?ld32(desc):0,frame_count(),restoreSerial,motionClips);
+        entities.begin(desc?ld32(desc):0,frame_count(),restoreSerial);
+        using champions::EntityKind;
+        const bool inventory=ui::source.pending.turntable(float(in.viewWidth),float(in.viewHeight));
+        const bool fading=desc && inventoryTransition.observe(Roster::from(pal?0x450ac0:0x44f1c0));
+        const auto age=frame_count()-inventoryTransition.first;
+        // Never seed from stale world pixels on an unsolicited menu or restore.
+        ui::source.pending.seedInventory=fading && age==0 && bridge::inventoryFields && !detached;
+        ui::source.pending.primeInventory=bridge::inventoryFields || (fading && age<InventoryTransition::fields);
+        if(bridge::inventoryFields)--bridge::inventoryFields;
+        ui::source.pending.originalInventory=((fading && age>=InventoryTransition::fields) || (inventory && linkedPane)) && !detached &&
+            directModels() && directDevice.load(std::memory_order_relaxed);
+        if(inventory && !ui::source.pending.originalInventory)ui::source.pending.compactHighlights();
+        rosterActors(desc,inventory);
+        if(!inventory){
+            auto start=models.poses;
+            skyDome(desc);
+            models.classify(start,EntityKind::sky);
+            residentActors(desc,in.viewWidth,in.viewHeight);
+            residentProps(desc,in.viewWidth,in.viewHeight,in.terrainLights);
+            start=models.poses;
+            placements(desc,in.viewWidth,in.viewHeight);
+            models.classify(start,EntityKind::scenery);
+        }
+        std::fill_n(actorRoots,std::size(actorRoots),0u);
+        static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
+        if(stats && (packetReads || ui::source.pending.dropped || (detached && frame_count()%100==0)))
+            std::fprintf(stderr,"[native-input] frame=%u detached=%u ui=%zu dropped=%u modelPackets=%u\n",
+                unsigned(frame_count()),detached,ui::source.pending.sprites.size(),ui::source.pending.dropped,packetReads);
+        if(stats && (unsupported || (sampled && frame_count()%100==0)))
+            std::fprintf(stderr,"[actions] frame=%u clips=%u unsupported=%u\n",unsigned(frame_count()),sampled,unsupported);
+        sampled=unsupported=0;
+        packetReads=0;
+        // Match each edition's visible game area without sampling DISPLAY2.
+        ui::source.pending.outputHeight=desc?(pal?509:447):0;
+        ui::source.pending.detached=detached;
+        detached=0;
+        shape.caller=0;shape.ready.clear();
+        run.glyphs.clear();layout.caller=0;
+        auto& layer=ui::source.pending;
+        const auto prefix=layer.prefix;
+        if(!inventory && !linkedPane && !layer.primeInventory && layer.repeatedLayout(float(in.viewHeight))){
+            if(os::env("RTA_FRAME_AUDIT")=="1")
+                std::fprintf(stderr,"[layout-restart] tick=%llu map=%u/%zu effects=%u/%zu widgets=%u/%zu\n",
+                    (unsigned long long)frame_count(),prefix.map,layer.map.size(),prefix.effects,layer.effects.size(),prefix.widgets,layer.sprites.size());
+            layer.map.erase(layer.map.begin(),layer.map.begin()+prefix.map);
+            layer.effects.erase(layer.effects.begin(),layer.effects.begin()+prefix.effects);
+            layer.sprites.erase(layer.sprites.begin(),layer.sprites.begin()+prefix.widgets);
+            layer.restarted=true;
+        }
+        linkedPane=false;
+        ui::source.pending.authoredEffects=unsigned(ui::source.pending.effects.size());
+        if(!inventory)sceneEffects(desc);
+        if(stats && frame_count()%300==0)
+            std::fprintf(stderr,"[native-art] images=%zu hits=%u resident=%zu\n",
+                         ui::source.art.size(),ui::source.artHits,ui::source.cache.size());
+        models.link();
+        // Inventory suppresses the world pass without despawning the world.
+        if(!inventory)entities.finish();
+        // Hidden objects can still own a render handle. Send only identity
+        // values across the mailbox, never source addresses.
+        models.liveIdentities.clear();
+        for(auto& item:entities.items)models.liveIdentities.push_back(item.second.identity);
+        std::sort(models.liveIdentities.begin(),models.liveIdentities.end());
+        ui::source.pending.models=models;
+        std::fill_n(models.entity,std::size(models.entity),champions::RenderEntity{});
+        std::fill_n(models.identity,std::size(models.identity),0);
+        // US logo callback 0x321788 latches startup. The movie service
+        // sets completion on normal exit. Start instead sets the skip word.
+        // Carry ownership with this exact frame, never poll RAM on the GPU.
+        ui::source.pending.scriptedVideo=desc && !pal &&
+            ld32(0x506088)==1 && !ld32(0x506084) && !ld32(0x50602c);
+        in.interfaceId=ui::exchange.publish(ui::source.pending);
+        models.footCount=models.poses=models.joints=models.previewJoints=models.parts=models.rejected=0;
+        firstJoint=jointCount=currentPose=0;
+    }
+    in.count=0;
+    in.wornCount=wornCount;
+    std::copy_n(worn,wornCount,in.worn);
+    wornCount=0;
+    // Area descriptor and relocated WORLD table. Keep guest pointers on the
+    // emulation thread. Match both the name and layout against the disc index.
+    in.area=0;
+    unsigned world=desc?ld32(desc):0;
+    if(valid(world,56)){
+        in.records=ld32(world);
+        in.table=ld32(world+36)-world;
+        if(in.records && in.records<=65536 && in.table<=(0x2000000-world) &&
+           in.records<=(0x2000000-world-in.table)/60){
+            for(unsigned i=0;i<8;i++){
+                unsigned ch=ld8(desc+0x50+i);
+                if(!ch)break;
+                if(ch>='A' && ch<='Z')ch+=32;
+                in.area|=std::uint64_t(ch)<<(8*i);
+            }
+        }
+    }
+    in.nativeCamera=mesh::nativeFrame;
+    auto m=scene.camera.data;
+    if(in.nativeCamera){
+        // Both supported WORLD descriptors follow the view matrix by
+        // 0xcb8 bytes. The CPU projection immediately follows the view.
+        in.lens={};
+        if(desc){
+            unsigned addr=desc-0xcb8;
+            float matrix[16];
+            std::memcpy(matrix,g_ram+addr+48,sizeof matrix);
+            in.lens=bridge::sceneLens(matrix);
+            std::memcpy(m.data(),g_ram+addr,48);
+        }
+    }
+    auto& t=in.camera;
+    t={{m[0],m[3],m[6]},{m[1],m[4],m[7]},{m[2],m[5],m[8]},{}};
+    t.origin=t.rotate({-m[9],-m[10],-m[11]});
+    in.view=(in.nativeCamera?in.lens.scale>0:(scene.camera.present && scene.viewFrame+1==frame_count())) &&
+            t.rigid() && t.origin.finite();
+    // Only the emulation thread sees addresses. A fresh, session-local ID
+    // prevents a recycled enemy slot inheriting the previous creature's pose.
+    struct Life {unsigned address{};std::uint64_t id{};};
+    static Life live[260]{};
+    static std::uint64_t serial=0,area=0,lastFrame=0;
+    auto frame=frame_count();
+    bool reset=area!=in.area || lastFrame+1!=frame;
+    if(reset)std::fill_n(live,260,Life{});
+    area=in.area;lastFrame=frame;
+    bool seen[260]{};
+    auto actor=[&](unsigned slot,unsigned model,const Vector<3>& position,unsigned address){
+        auto& p=position.data;
+        if(!position.present)return;
+        seen[slot]=true;
+        auto& life=live[slot];
+        if(life.address!=address)life={address,++serial};
+        in.actors[in.count++]={{p[0],p[1],p[2]},slot,model,life.id};
+    };
+    for(unsigned i=0;i<4;++i){
+        unsigned record=records+i*0x4c30,p=ld32(record+0x43d8);
+        in.status[i]={};
+        if(valid(p,972) && ld32(p+968)==i){
+            auto fraction=[&](unsigned offset){
+                float value=std::bit_cast<float>(ld32(record+offset));
+                float cap=std::bit_cast<float>(ld32(record+offset+4));
+                return std::isfinite(value) && std::isfinite(cap) && cap>0?
+                    std::clamp(value/cap,0.f,1.f):0.f;
+            };
+            in.status[i]={fraction(172),fraction(192),ld8(record+88),1};
+            Vector<3> pos;
+            pos.read(p+16);
+            actor(i,ld32(record+0x54),pos,p);
+        }
+    }
+    if(simulationOnly())return;
+    for(unsigned i=0;i<256;++i){
+        auto& e=scene.enemies[i];
+        if(e.address)actor(i+4,champions::none,e.position,e.address);
+        e={};
+    }
+    for(unsigned i=0;i<260;i++)if(!seen[i])live[i]={};
+    for(unsigned i=0;i<128;i++){
+        auto& item=pickups[i];
+        if(!item.object)continue;
+        if(!area || (reset && item.seen+1!=frame && item.seen!=frame) ||
+           Pickup::type(item.object,item.table,item.base)!=item.model){
+            item={};continue;
+        }
+        Vector<3> pos;
+        pos.read(item.object+16);
+        auto& p=pos.data;
+        in.actors[in.count++]={{p[0],p[1],p[2]},260+i,item.model,item.identity};
+    }
+}
+} // namespace ps2::scene

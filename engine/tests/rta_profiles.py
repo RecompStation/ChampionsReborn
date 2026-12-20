@@ -13,6 +13,27 @@ import rta_profile as rp
 
 
 class Profiles(unittest.TestCase):
+    def test_graphics_api(self):
+        self.assertEqual(launcher.graphics_api(self.root),0)
+        for saved,want in [("1",1),("2",0),("0",0),("invalid",0)]:
+            (self.root/"graphics-api.txt").write_text(saved)
+            self.assertEqual(launcher.graphics_api(self.root),want)
+
+    def test_visual_settings(self):
+        self.assertEqual(launcher.visual_settings(self.root),16)
+        (self.root/"keys.ini").write_text("look = crisp")
+        self.assertEqual(launcher.visual_settings(self.root),0)
+        (self.root/"native-mesh").touch()
+        self.assertEqual(launcher.visual_settings(self.root),17)
+        (self.root/"visual.txt").write_text("4")
+        self.assertEqual(launcher.visual_settings(self.root),4)
+        (self.root/"visual.txt").write_text("65535")
+        self.assertEqual(launcher.visual_settings(self.root),65535)
+        (self.root/"visual.txt").write_text("65536")
+        self.assertEqual(launcher.visual_settings(self.root),65536)
+        (self.root/"visual.txt").write_text("2147483648")
+        self.assertEqual(launcher.visual_settings(self.root),0)
+
     def test_button_icons(self):
         pref=self.root/"glyphs.txt"
         self.assertEqual(launcher.glyph_settings(self.root),"playstation")
@@ -78,9 +99,26 @@ class Profiles(unittest.TestCase):
             itemReplay itemAllocate itemConstruct itemLanded embeddedLoot mapLoot lootRoll
             placedItem placedPickup groundItem pickupGranted goldPickup combatExperience enemyUpdate
             enemyTarget enemyDamage enemyCredit playerDamage playerHealth
+            campaignPick campaignComplete lobbyPaint lobbyImport lobbyCreate lobbyCancel lobbyFinish
         """.split())
+        required = set("""
+            poseStart poseDone curveStep curveCommit sceneProjection sceneView
+            sceneMap sceneIcon scenePanel sceneClip sceneQuad sceneIconEnd
+            scenePanelEnd sceneClipEnd sceneInk sceneScissor sceneGlyphA sceneGlyphB
+            sceneGlyphC sceneGlyphD sceneTextEnd
+            sceneSubmit sceneReturn sceneEquipmentEnd sceneAllocate sceneRelease sceneEnemy sceneArrow
+            sceneMarker sceneTip sceneTint sceneTile sceneZero sceneRotate
+            sceneCorner sceneBackdrop sceneFill sceneGlow sceneBlend sceneFlare
+            sceneStrip sceneHalo sceneArrowEnd sceneTileEnd sceneBackdropEnd sceneFillEnd
+            sceneHaloEnd sceneWide sceneNarrow sceneWindowEnd
+        """.split())
+        self.assertTrue(required <= us["hooks"].keys() & eu["hooks"].keys())
         self.assertEqual(us["hooks"].keys() - eu["hooks"].keys(), online)
-        self.assertFalse(eu["hooks"].keys() - us["hooks"].keys())
+        # Only PAL asks for confirmation between the party picker and load.
+        self.assertEqual(eu["hooks"].keys() - us["hooks"].keys(), {"partyConfirmation"})
+        self.assertEqual(eu["hooks"]["partyConfirmation"], "18D7F0")
+        self.assertEqual(eu["hooks"]["prepareLoad"], "18D850")
+        self.assertEqual(us["hooks"]["prepareLoad"], "18D9AC")
         self.assertEqual(us["addresses"].keys(), eu["addresses"].keys())
         self.assertNotEqual(us["addresses"], eu["addresses"])
         for p, save, inverse in [(us, "BASLUS-20973", "3F7FFFFF"),
@@ -103,9 +141,13 @@ class Profiles(unittest.TestCase):
              patch("subprocess.run") as build, \
              patch("subprocess.Popen") as launch:
             launch.return_value.__enter__.return_value.wait.return_value = 0
+            (self.root/"native-mesh").touch()
+            (self.root/"Textures").mkdir()
+            index=self.root/"Textures"/"textures_index.tsv"
+            index.touch()
             for number,game in [(1,"rta"), (2,"rta-eu-101"), (3,"rta"), (1,"rta")]:
                 expected_icons="xbox" if number==1 and launch.called else "playstation"
-                launch.return_value.__enter__.return_value.stderr=["[rta-glyphs] xbox\n"]
+                launch.return_value.__enter__.return_value.stderr=["[rta-hz] 165\n","[rta-hz] 999\n","[rta-api] 1\n","[rta-api] 2\n","[rta-glyphs] xbox\n","[rta-visual] 2147483647\n","[rta-visual] 2147483648\n"]
                 reserve.return_value = (number, nullcontext())
                 iso = self.root/(game+".iso")
                 iso.write_bytes(b"US" if game=="rta" else b"EU")
@@ -116,7 +158,9 @@ class Profiles(unittest.TestCase):
                 if game!="rta":
                     folder = folder/"Profiles"/"eu-1.01"
                 argv = ["launcher", str(iso)] + (["--offline"] if game=="rta" else [])
-                with patch.object(sys,"argv",argv):
+                with patch.object(sys,"argv",argv), patch.dict(launcher.os.environ, RTA_NATIVE_MESH="0"):
+                    launcher.os.environ.pop("PS2_LOOK",None)
+                    launcher.os.environ.pop("PS2_TEX_OVERRIDE_DIR",None)
                     self.assertEqual(launcher.main(), 0)
                 self.assertEqual((self.root/"disc.path").read_text(), str(self.root/"rta.iso"))
                 self.assertEqual(launch.call_args.kwargs["env"]["RTA_INSTANCE"],str(number))
@@ -131,6 +175,12 @@ class Profiles(unittest.TestCase):
                 self.assertEqual(cmd[cmd.index("--quick-dir")+1], str(folder))
                 shared = saves if game=="rta" else saves/"Profiles"/"eu-1.01"
                 env = launch.call_args.kwargs["env"]
+                updated=expected_icons=="xbox"
+                self.assertEqual(env["RTA_RENDER_HZ"],"165" if updated else "0")
+                self.assertEqual(env["RTA_GRAPHICS_API"],"1" if updated else "0")
+                self.assertEqual(env["RTA_VISUAL"], "2147483647" if updated else "17" if number==1 else "16")
+                self.assertEqual(env.get("PS2_TEX_OVERRIDE_DIR"),str(index) if updated else None)
+                self.assertNotIn("PS2_LOOK",env)
                 self.assertEqual(env["RTA_SAVES"], str(shared/"Progress"))
                 self.assertEqual(env["RTA_READONLY"], str(int(number!=1)))
                 session = shared/"Progress" if number==1 else folder

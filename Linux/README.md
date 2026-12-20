@@ -25,6 +25,18 @@ Updates reuse the same tools while that list stays unchanged. Run
 For an existing complete development environment use
 `RTA_SYSTEM_TOOLS=1 ./Champions.sh` to skip the download.
 
+### Launcher
+
+Open `./Champions.sh` from the desktop. Play includes disc selection,
+builds, updates and quick saves. Options groups Display, Controls, Online
+and Visuals. Scroll within a page to reach additional settings. Apply and
+Reset stay visible below the list.
+
+Themes lets you preview six landscapes, show or hide characters and
+randomise the scene at startup. The artwork ships with the launcher.
+Your choice is stored in `theme.json` under the launcher data directory,
+separately from game settings and saves.
+
 ### Steam Deck and Steam Controller
 
 Opening Champions.sh directly requests SDL's Steam Controller and Steam Deck
@@ -73,7 +85,7 @@ Choose the ISO on first launch. You can also supply it explicitly:
 Run the same launcher for future sessions. Options include --choose,
 --build-only, --rebuild, --resume and --offline. Use --rebuild after an
 update. F1 opens the runtime menu. Use Options > Display in game.
-Opening Champions.sh without arguments shows Play, Display, Controls and
+Opening Champions.sh without arguments shows Play, Display, Visual, Controls, Online and
 Saves. The first setup uses Zenity or a terminal such as Konsole while the
 private Python and Tk download. Choose an ISO and press Play to build it.
 The launcher shows build progress and returns when you quit the game.
@@ -84,6 +96,101 @@ Saves, snapshots and preferences live in ~/.local/share/ChampionsReborn
 (or under XDG_DATA_HOME). Keep the Linux and Windows build trees separate.
 
 Choose PlayStation (default) or Xbox under Controls > Button icons in the launcher and select Apply controls. You can also save your controller preference in Options > Controls > Button Icons in game. Press a bound keyboard key or mouse button to show keycaps for each action's first binding (a spacebar for Space, an up arrow for Shift and a highlighted mouse button for clicks). Use the controller again to restore your chosen icons. Prompts follow local input and leave bindings unchanged.
+
+In Visual, choose native meshes, world lighting, contact shadows, colour
+boost and edge smoothing, then select Apply visual. Options > Visual in
+the game updates the same settings. F2 also changes edge smoothing.
+
+Open Options > Visual > More visual settings in game or Visual in the launcher.
+Ambient Occlusion darkens creases, Bloom adds glow around bright surfaces
+and Distance haze softens distant scenery. All three are off by default.
+Select **Scene effects** on that page for **Dynamic lighting**, **Cast shadows**,
+and **Reflections**. In the launcher these are on the Visual
+tab. All three are experimental and off by default. Each uses the native
+triangle renderer when needed and can increase CPU and memory use.
+**Low-cost scene effects** reduces shadow resolution, reflection steps and
+the number of lights when those effects are enabled. It is off by default.
+Reflections are approximate. Reborn Renderer mode also applies them to supported
+water surfaces. Low-cost mode reduces the work of the native fullscreen filters.
+**Reset all Visual settings** on the Scene effects page resets every Visual option.
+
+The default compact cache uses about 444 MiB per edition. Keep the ISO available.
+With less than 2 GiB free the build skips compact conversion and streams from
+the ISO. For an optional cache of roughly 6 GiB per edition, enable **Cache
+large textures on rebuild** in **Visual**, select **Apply visual** and use
+**Rebuild** with at least 10 GiB free. Clear the box, apply and rebuild to
+return to compact storage. **Native animation** adds foot placement and
+secondary motion on verified tail rigs in Reborn Renderer mode.
+
+**Graphics API** works with either renderer. Automatic is the default.
+Linux and Steam Deck also offer Vulkan. Direct3D 12 is Windows-only.
+Apply in the launcher or change the preference in the in-game Visual menu.
+Restart the game to switch. The menu shows the running API when it differs
+from the preference. A startup fallback leaves the saved choice intact.
+Unset the strict PS2_GPU_BACKEND override to use the selector.
+
+RecompEngine defaults to **Original** under **Rendering Mode**. This is the
+compatibility renderer. Choose **Reborn Renderer** (experimental)
+in Visual and select **Apply visual** to use the independent renderer on the next
+launch. No other switches are required. In **Options > Visual**, confirm the
+mode or press left or right to change it. Restart the game when prompted.
+The **Enhanced geometry** setting applies only to Original mode.
+
+With Reborn Renderer selected, open Display > Frame rate in the launcher
+or in game. Choose Original timing (default) or a target of 90, 120, 144,
+165 or 240 FPS and apply the change. Restart the game for it to take effect.
+Higher targets interpolate supported camera and character motion. Gameplay
+keeps its original timing. Actual frame rates depend on hardware and scene.
+
+In Reborn Renderer, enable **PBR materials** in Visual settings (Advanced
+in game) for richer highlights on supported surfaces. This reuses the old
+Surface materials preference. Normal mapping and Reflections remain separate.
+Try Dynamic lighting with Enhanced shadows and High Effects quality for a
+2048 x 2048 directional map and one 512 x 512 local shadow where a stable
+light qualifies. Low uses a 512 x 512 directional map and skips local shadows.
+Both disc editions work without an extra material pack.
+Enhanced water keeps the original lava map colour and ripple motion without
+applying clear-water refraction or shoreline foam to that map.
+
+For smoother silhouettes in Reborn, enable **Anti-aliasing** with **Effects
+quality** set to High. Low keeps presentation smoothing only. **Anisotropic
+filtering** reduces shimmer on eligible terrain at either quality level.
+Turn it off separately to reduce texture sampling cost.
+
+For softer fire particles and local volumetric light, select **Dynamic**
+under Lighting and turn on **Distance haze** in Reborn Renderer. High
+integrates up to eight nearby lights per pixel, Low up to two. The effect
+is intentionally subtle and depends on the scene. Turn Distance haze off
+to keep dynamic surface lighting alone. Existing profiles with both options
+enabled get the new effect automatically.
+
+In Reborn Renderer, **Reflections** adds screen-space reflections on supported
+glossy surfaces, keeping the environment estimate when rays leave the view.
+**Enhanced water** uses the game's ripple grid for highlights, refraction,
+depth-dependent colour and soft edges. Enable both to reflect nearby objects
+in water. **Effects quality** on High adds foam on disturbed shallow edges.
+Low skips foam and reduces reflection sampling. Both switches are in the
+launcher Visuals page and under **Visual > Lighting and effects** in game.
+Water requires a supported ripple surface. Painted water and movies are unchanged.
+
+Enhanced geometry streams level geometry from your ISO and uses disc textures
+for matching terrain and worn equipment. Dynamic lighting reads each level's
+light direction and colour. Shadows and reflections can include nearby scenery
+outside your view. In Original mode unsupported draws use the original path. Native
+animation decodes supported motion clips and skins character meshes.
+Both are experimental and off by default. You can switch either one
+during play. Like Native meshes, they use additional CPU time and memory.
+The game still handles effects, menus and gameplay timing.
+
+Under Visual, select an example or type an asset key and choose Preview
+asset. Try world/hub or ant.lmp/ant@ant.lmp/attack1. This loads directly
+from the selected ISO. Left drag to orbit, right drag to pan, scroll to
+zoom, Space to pause animation, R to reset and Escape to close. The
+preview builds on demand and large levels can take a while to load.
+
+For optional HD textures, enable HD texture packs and put textures_index.tsv
+and the referenced PNG files in the Textures folder shown on that page.
+Restart the game to load the pack. No replacement artwork is bundled.
 
 In Online, set your profile name and both chat bindings, then apply changes.
 In game, use Options > Online. Select Profile and type a name using the

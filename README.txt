@@ -1,12 +1,12 @@
 Champions - Return to Arms | Windows x64 | Experimental build
 =============================================================
 
-Use Champions.exe for setup, Play, local co-op and Online Multiplayer.
+Use ChampionsReborn.exe for setup, Play, local co-op and Online Multiplayer.
 USA v2.00 automatically uses the original online gameplay loop over the
 room relay. Use the same build and disc edition on every device.
 
 Testing multiplayer on one PC
-After building once, open Champions.exe up to four times and click Play
+After building once, open ChampionsReborn.exe up to four times and click Play
 in each launcher. Use windowed mode and a low internal resolution to start.
 Create an online room in one window and join its room code in the others.
 Wait for everyone to join before starting. Switch windows to control each
@@ -21,7 +21,7 @@ Close games before rebuilding from the first launcher.
 Getting started
 1. Extract the entire Champions-Setup.zip to a short, writable folder.
    Keep that folder in place after building.
-2. Run Champions.exe. It requires the .NET 10 Desktop Runtime for Windows x64.
+2. Run ChampionsReborn.exe. It requires the .NET 10 Desktop Runtime for Windows x64.
    https://dotnet.microsoft.com/en-us/download/dotnet/10.0
 3. Choose ISO and select your own unmodified image. Accepted SHA-256 hashes
    USA v2.00 (SLUS-209.73)
@@ -41,9 +41,113 @@ Getting started
 5. Click Play to start normally. For saved progress choose Load Saved Game
    from the title screen. Resume latest uses the latest F5 snapshot instead.
 
+Visual settings
+RecompEngine offers two rendering modes. Original is the default and keeps
+the compatibility renderer. To try the experimental Reborn Renderer, select it
+under Visual > Rendering Mode, apply the change and restart. Native animation
+adds foot placement and tail motion on supported rigs.
+
+With Reborn Renderer selected, open Display > Frame rate in the launcher
+or in game. Choose Original timing (default) or a target of 90, 120, 144,
+165 or 240 FPS and apply the change. Restart the game for it to take effect.
+Higher targets interpolate supported camera and character motion. Gameplay
+keeps its original timing. Actual frame rates depend on hardware and scene.
+
+Keep your ISO available. The compact asset cache uses about 444 MiB per
+edition and streams large textures from the ISO. With less than 2 GiB free,
+a new compact import is skipped. For a larger cache of roughly 6 GiB per
+edition, enable Cache large textures on rebuild in the launcher, apply the
+visual settings and rebuild with at least 10 GiB free. To return to compact
+storage, clear that option, apply and rebuild.
+
+Use Visual in the launcher and select Apply visual. In game, use Options >
+Visual. Lighting and effects groups Lighting, Shadows, Ambient Occlusion,
+Bloom, Reflections and Distance haze. Enhanced shadows replaces
+the separate Cast shadows and GPU shadows controls. Reborn Renderer uses the GPU
+shadow map and Original uses the CPU scene map. Contact shadows remains a
+separate Original option under Advanced. Reset on the main Visual page
+restores Original and the defaults.
+
+Reborn Renderer mode upgrades the existing switches without changing saved preferences.
+Image quality > Colour grading adjusts midtone contrast, saturation and tint.
+Lighting and effects > Ambient Occlusion
+adds contact shading at three distances. Soft bloom spreads light around bright
+highlights. Effects quality Low halves the sampling directions for both.
+These filters run before the foreground UI. Original retains its original effects.
+Rendering Mode and Graphics API changes take effect on the next launch.
+Choose Automatic (default), Vulkan or Direct3D 12 on Windows. Linux and
+Steam Deck offer Automatic and Vulkan. Both renderers use this preference.
+The in-game Visual menu shows the active API in parentheses if different.
+A pending change says Restart. Reset all Visual settings restores Automatic.
+If the preferred device cannot start, the game tries the available fallback
+and keeps your choice for next time.
+
+Reborn Renderer controls are on the launcher Visuals page and in Visual > Advanced
+during play. Existing profiles start with these enhancements off.
+
+* UI quality controls Reborn Renderer foreground graphics. Original uses the internal
+  resolution. Enhanced draws at display resolution with sharper sampling.
+  HD also reconstructs magnified icons, panels and bars with cubic filtering.
+  Text follows UI quality. Enhanced strengthens the original bitmap lettering.
+  HD uses scalable text and reconstructs outlines at display size using each disc's own atlas,
+  keeping the original spacing, accents, colour and button mappings. It cannot
+  recover every detail lost in the original artwork. Try HD first.
+* UI scale (75% to 150%) adjusts grouped HUD elements and Reborn Renderer menu layouts.
+  The layout limits enlargement to keep content on screen. Inventory including
+  tooltips, movies and original fallback screens retain the original pass.
+* HD UI textures enables optional replacement atlases. No pack is bundled.
+  Place ui.txt and PNG files in Textures/UI under the launcher Textures
+  folder. Restart after installing or changing files. Missing pages use
+  original art. This setting works independently of world texture packs.
+  HD UI textures also selects display output for foreground
+  graphics, even when UI quality is Original.
+* Normal mapping derives small surface slopes from eligible opaque textures
+  at load time, caching them in memory until eviction. PBR materials
+  enables roughness, metallic and specular shading on supported surfaces. Dynamic lighting is recommended.
+  Effects quality Low reduces normal sampling cost. Use the original switches
+  to turn either enhancement off independently.
+
+Reborn High adds depth-aware smoothing before the HUD when Anti-aliasing
+is on. Low retains presentation smoothing. Anisotropic filtering is
+independent and filters eligible terrain on both quality settings.
+
+In Reborn Renderer, select Dynamic lighting and enable Distance haze
+for local volumetric light and softer additive particle intersections.
+Low Effects quality limits scattering to two lights, High to eight.
+
+Optional material packs use the Textures folder with HD texture packs enabled.
+Run with RTA_MATERIAL_TRACE=1 and read the [material] lines for decoded texture
+keys and sizes. Create materials.tsv with one whitespace-separated row per key.
+The columns are the 16-digit hex key, roughness, specular strength, metallic
+fraction and normal strength. An optional sixth column sets emission
+(default 0). Each property is an integer from 0 to 255. Emission makes
+the surface self-lit without creating a new light source.
+Example row (replace the key with one from your log)
+
+0123456789abcdef 180 75 0 120
+
+An optional same-size 8-bit RGB or RGBA PNG named 0123456789abcdef.png
+supplies tangent X and Y in red and green, with 128 neutral. Maximum 512x512.
+Without a matching PNG the engine uses generated detail where supported.
+Set strength to 0 to disable detail on a material. Restart after editing.
+Packs are local and make no changes to the ISO or saves.
+
+The game still handles effects, menus and gameplay timing.
+
+Under Visual, select an example or type an asset key and choose Preview
+asset. Try world/hub or ant.lmp/ant@ant.lmp/attack1. This loads directly
+from the selected ISO. Left drag to orbit, right drag to pan, scroll to
+zoom, Space to pause animation, R to reset and Escape to close. The
+preview builds on demand and large levels can take a while to load.
+
+
+For optional HD packs, open the Textures folder from the launcher and put
+textures_index.tsv and the corresponding PNGs there. Enable HD texture
+packs and restart the game. No replacement artwork is bundled.
+
 Display and controls
 Open Options from the title or pause menu to choose Audio, Display,
-Controls or Gameplay. Use Left and Right to adjust values. Back returns
+Controls, Gameplay, Online or Visual. Use Left and Right to adjust values. Back returns
 to the categories. The original controller setup is under Controls.
 Reset to Default affects only the open category. Controls resets all
 four in-game layouts and leaves launcher bindings alone. Display resets
@@ -62,18 +166,19 @@ Windows matching the desktop height or width use a borderless frame to fit.
 Ultrawide uses the chosen resolution's exact ratio, including 3440x1440,
 3840x1600 and 5120x2160. For a 2160-pixel-high desktop, select 3840x2160
 for 16:9 or 5120x2160 for ultrawide. F11 toggles desktop fullscreen.
-Wider views expand the gameplay camera. HUD, movies and menus may stretch.
+Wider views expand the gameplay camera. Enhanced and HD UI quality keep the HUD
+groups in proportion beyond 16:9. Movies and original menus may stretch.
 Use Play rather than an old snapshot if the camera retains its previous size.
 Projection and inventory adjustments are based on No.47 and Switz0018's
 work at https://github.com/PCSX2/pcsx2_patches/blob/main/patches/SLUS-20973_4028A55F.pnach
 The 1x to 4x setting changes internal resolution. Try 1x first.
 The launcher sets this scale at startup. F11 toggles fullscreen.
 On Windows, RX 7900 cards prefer Vulkan at 3x and 4x with Direct3D 12
-as a fallback. Try 3x for smoother gameplay. To force Direct3D 12,
-set PS2_GPU_BACKEND=dx12 before starting Champions.exe.
-Text and supported HUD and menu graphics scale automatically with the
-internal resolution. Try 2x or higher for sharper edges. The layout
-stays the same. Detail is limited by the original artwork.
+as a fallback on Automatic. The developer override PS2_GPU_BACKEND forces
+one API with no fallback. Unset it to use the menu preference.
+With UI quality at Original and no UI pack enabled, the Reborn Renderer
+foreground follows internal resolution.
+Try 2x or higher for sharper edges. Detail is limited by the original artwork.
 Apply changes on each tab before switching tabs. Controls maps keyboard
 and mouse actions and eight physical controller buttons. Swap two entries
 to keep each action assigned once. All controllers use the same layout.
@@ -108,7 +213,7 @@ still works. Online, use matching builds on all PCs.
 
 Online Multiplayer (experimental, 2-4 players)
 Each PC needs the same build, its own disc and the updated launcher.
-The official setup includes rooms.url.txt beside Champions.exe. Leave
+The official setup includes rooms.url.txt beside ChampionsReborn.exe. Leave
 it in place for room codes. To use a different trusted service, replace
 the file with your operator's copy and restart the launcher.
 
@@ -231,13 +336,13 @@ were tested through character setup. Physical four-player play is unverified.
 
 Developers
 Publish Launcher/Champions.csproj in Release with dotnet publish and
-place Champions.exe next to Build-RTA.ps1. For a manual game build,
+place ChampionsReborn.exe next to Build-RTA.ps1. For a manual game build,
 run .\Build-RTA.ps1 -Iso 'D:\Games\YourDisc.iso' from PowerShell.
-Use Champions.exe for play so the folder-save bridge is enabled.
+Use ChampionsReborn.exe for play so the folder-save bridge is enabled.
 
 Updates
 On Play, select Check for updates or enable Auto-update for automatic
-installation on startup. Keep launching the original Champions.exe.
+installation on startup. Keep launching the original ChampionsReborn.exe.
 The first build with 0.1.6 creates a local cache for each ISO edition.
 Rebuild and automatic updates reuse unchanged files in .rta-build. Keep
 the ISO available. A new compiler or missing cache can require a full build.

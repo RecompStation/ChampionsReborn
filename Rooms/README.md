@@ -26,7 +26,7 @@ curl -fsS https://rooms.example.org/health
    issuance fails, check DNS, firewall and Caddy logs. The service and
    gateway use Docker's private network. Only the gateway publishes HTTP.
 4. Give each player a text file named **rooms.url.txt** containing just
-   `wss://rooms.example.org/rooms`. Put it beside Champions.exe and restart
+   `wss://rooms.example.org/rooms`. Put it beside ChampionsReborn.exe and restart
    the launcher. Use the same current game build everywhere. See below.
 5. Stop with `docker compose down`. To update, replace the server source
    files, preserve .env and the certificate volume, and run the build

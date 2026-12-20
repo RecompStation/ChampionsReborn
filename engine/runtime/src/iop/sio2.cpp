@@ -1016,22 +1016,19 @@ void arm_dma(int channel, std::uint32_t madr, std::uint32_t block_words, std::ui
     d.blocks = blocks;
 }
 
-void set_buttons(int pad, std::uint16_t pressed_mask) {
-    if (pad >= 0 && pad < 4) g_pads[pad].buttons = pressed_mask;
-}
-
-void set_axis(int pad, int axis, std::uint8_t value) {
-    if (pad >= 0 && pad < 4 && axis >= 0 && axis < 4) g_pads[pad].axes[axis] = value;
-}
-
-void set_pressure(int pad, int button, std::uint8_t value) {
-    if (pad >= 0 && pad < 4 && button >= 0 && button < 16) g_feel[pad].pressure[button] = value;
-}
-
-void set_connected(int pad, bool connected) {
-    // Keep the adapter attached across disconnects so the remaining slots stay put.
-    if (connected && (pad == 2 || pad == 3)) g_tap = true;
-    if (pad >= 0 && pad < 4) g_pads[pad].connected = g_plugged[pad] = connected;
+// Only this adapter knows the pressure channels and multitap layout.
+void latch(const champions::platform::PadSample (&pads)[4],unsigned changed) {
+    for(unsigned i=0;i<4;++i){
+        if(!(changed&(1u<<i)))continue;
+        const auto& src=pads[i];
+        auto& dest=g_pads[i];
+        dest.buttons=src.buttons;
+        std::copy_n(src.axes,4,dest.axes);
+        g_feel[i].pressure[8]=src.l2;
+        g_feel[i].pressure[9]=src.r2;
+        if(src.connected && i>=2)g_tap=true;
+        dest.connected=g_plugged[i]=src.connected;
+    }
 }
 
 std::uint16_t rumble(int pad) { return pad >= 0 && pad < 4 ? g_feel[pad].rumble.load(std::memory_order_relaxed) : 0; }

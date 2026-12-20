@@ -154,6 +154,7 @@ void Builder::add_slanted_spans(const std::uint32_t *rec, int tx0, int ty0, int 
     // operations, in the same order and without fused multiply-add, as the scalar loop of the earlier versions did, so the spans are the same.
     typedef double V4 __attribute__((vector_size(32)));
     typedef long long M4 __attribute__((vector_size(32)));
+    if(rec[27]&0x00800000u){whole();return;}
     const double px0 = u2f(rec[4]), px1 = u2f(rec[6]), px2 = u2f(rec[8]), py0 = u2f(rec[5]), py1 = u2f(rec[7]), py2 = u2f(rec[9]);
     const double inv = u2f(rec[10]);
     const V4 xa = {px1, px2, px0, px0}, xb = {px2, px0, px1, px0}, ya = {py1, py2, py0, py0}, yb = {py2, py0, py1, py0};  // edge e runs from point a to point b: {1, 2}, {2, 0}, {0, 1}

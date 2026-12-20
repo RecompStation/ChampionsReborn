@@ -11,7 +11,7 @@ try {
     } else { 'python' }
     dotnet publish Launcher/Champions.csproj -c Release -o Launcher/out "-p:Version=$version"
     if ($LASTEXITCODE) { throw 'Launcher publish failed' }
-    Copy-Item Launcher/out/Champions.exe Champions.exe -Force
+    Copy-Item Launcher/out/ChampionsReborn.exe ChampionsReborn.exe -Force
     foreach ($script in 'package.py','Linux/package_linux.py','engine/tests/rta_build_cache.py','UpdateTests.py') {
         & $python $script
         if ($LASTEXITCODE) { throw "$script failed" }

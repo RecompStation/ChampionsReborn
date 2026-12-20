@@ -207,6 +207,16 @@ def generate(iso,target):
             for i in range(0,len(data),64):
                 lines.append('    "'+''.join(f'\\x{x:02x}' for x in data[i:i+64])+'"')
             lines.append('    "\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0"},')
+    # Presentation-only source. Keep these out of the guest stance tables.
+    lines.append('};\ninline constexpr Clip previewIdle[] = {')
+    for model, rig in enumerate(rigs):
+        data = rig.get('nw_idlea')
+        if not data:
+            continue
+        lines.append(f'    {{{model},0,0,{len(data)},"nw_idlea.anm",')
+        for i in range(0,len(data),64):
+            lines.append('    "'+''.join(f'\\x{x:02x}' for x in data[i:i+64])+'"')
+        lines.append('    },')
     lines.append('};\ninline constexpr unsigned bowRotation[2][9] = {')
     for rotation in bow_rotations(next(models(iso,['select'],'_bodyv1.vif'))):
         lines.append('    {'+','.join(hex(x) for x in rotation)+'},')

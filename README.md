@@ -10,7 +10,7 @@ Download the [setup package](https://github.com/RecompStation/ChampionsReborn/re
 
 | Platform | Package | Start here |
 | --- | --- | --- |
-| Windows x64 | Champions-Setup.zip | Run `Champions.exe` with the .NET 10 Desktop Runtime installed. |
+| Windows x64 | Champions-Setup.zip | Run `ChampionsReborn.exe` with the .NET 10 Desktop Runtime installed. |
 | Linux x86-64 | Champions-Setup-Linux.tar.gz | Run `./Champions.sh` in the extracted Champions-Reborn folder. |
 
 Choose your own unmodified ISO, build the game and select Play. Keep the ISO available. The first build downloads tools and libraries. See the [Windows player guide](README.txt) and [Linux instructions](Linux/README.md) for controls, saves and prerequisites.
@@ -120,3 +120,109 @@ Running package.py also creates Champions-Rooms.zip when Rooms is present.
 ## Attribution
 
 See [engine/LICENSE](engine/LICENSE) for the upstream MIT notice and [the player guide](README.txt) for widescreen credits. Game data is supplied locally by the player.
+
+## Native engine development
+
+RecompEngine offers two rendering modes. Original is the default and keeps
+the compatibility renderer. To try the experimental Reborn Renderer, select it
+under Visual > Rendering Mode, apply the change and restart. Native animation
+adds foot placement and tail motion on supported rigs.
+
+Keep your ISO available. The compact asset cache uses about 444 MiB per
+edition and streams large textures from the ISO. With less than 2 GiB free,
+a new compact import is skipped. For a larger cache of roughly 6 GiB per
+edition, enable Cache large textures on rebuild in the launcher, apply the
+visual settings and rebuild with at least 10 GiB free. To return to compact
+storage, clear that option, apply and rebuild.
+
+See the [native engine roadmap](NATIVE-ENGINE.md#roadmap) for completed phases, remaining work and verification criteria. Phase 8 provides independent asset previews. Phase 9 adds an opt-in [native gameplay renderer](NATIVE-ENGINE.md#independent-gameplay-frames) for the supported disc profiles. RecompEngine defaults to Original rendering.
+
+Use **Visual** in the launcher or **Options > Visual** in the title and pause menus. Select **Apply visual** in the launcher. In-game changes apply immediately and are saved to the launcher, except that Rendering Mode and HD texture packs take effect on the next start. Anti-aliasing defaults to on. Other effects are opt-in.
+
+- **Effects quality** changes the cost of enabled effects. Low reduces shadow
+  resolution, reflection steps and fullscreen filter work.
+- **Image quality** includes Anti-aliasing (formerly Edge smoothing), Colour
+  boost, HD texture packs and, in Reborn Renderer mode, Anisotropic filtering. The
+  latter builds mipmaps for opaque terrain and takes up to four samples.
+  Anti-aliasing runs during presentation. Reborn High also smooths depth edges before drawing the HUD.
+- **Lighting and effects** groups Lighting, Shadows, Ambient Occlusion, Bloom,
+  Reflections and Distance haze. Enhanced lighting selects the
+  previous World lighting effect. Dynamic selects the local light option.
+  Existing combined lighting settings persist until you change Lighting.
+- **Shadows** accepts either legacy Cast shadows or GPU shadows as Enhanced.
+  Reborn Renderer uses a directional GPU shadow map (2048 x 2048 on High or 512 x 512
+  on Low). Original uses the CPU scene map. Both work independently of Lighting.
+  Casters outside the submitted scene can be missing.
+- **Advanced** keeps Native animation available. Original also offers Native
+  character meshes, Enhanced geometry and Contact shadows. In the launchers,
+  unavailable settings are disabled and retain their values when switching modes.
+
+**Reset all Visual settings** on the main Visual page restores Original and the defaults.
+
+**Graphics API** works with either renderer. Automatic is the default.
+Windows also offers Vulkan and Direct3D 12. Linux and Steam Deck offer Vulkan.
+Apply in the launcher or change the preference in the in-game Visual menu.
+Restart the game to switch. The menu shows the running API when it differs
+from the preference. A startup fallback leaves the saved choice intact.
+Unset the strict PS2_GPU_BACKEND override to use the selector.
+
+RecompEngine defaults to **Original** under **Rendering Mode**. This is the
+compatibility renderer. Choose **Reborn Renderer** (experimental)
+in Visual and select **Apply visual** to use the independent renderer on the next
+launch. No other switches are required. In **Options > Visual**, confirm the
+mode or press left or right to change it. Restart the game when prompted.
+The **Enhanced geometry** setting applies only to Original mode.
+
+With Reborn Renderer selected, open Display > Frame rate in the launcher
+or in game. Choose Original timing (default) or a target of 90, 120, 144,
+165 or 240 FPS and apply the change. Restart the game for it to take effect.
+Higher targets interpolate supported camera and character motion. Gameplay
+keeps its original timing. Actual frame rates depend on hardware and scene.
+
+In Reborn Renderer, enable **PBR materials** in Visual settings (Advanced
+in game) for richer highlights on supported surfaces. This reuses the old
+Surface materials preference. Normal mapping and Reflections remain separate.
+Try Dynamic lighting with Enhanced shadows and High Effects quality for a
+2048 x 2048 directional map and one 512 x 512 local shadow where a stable
+light qualifies. Low uses a 512 x 512 directional map and skips local shadows.
+Both disc editions work without an extra material pack.
+Enhanced water keeps the original lava map colour and ripple motion without
+applying clear-water refraction or shoreline foam to that map.
+
+For smoother silhouettes in Reborn, enable **Anti-aliasing** with **Effects
+quality** set to High. Low keeps presentation smoothing only. **Anisotropic
+filtering** reduces shimmer on eligible terrain at either quality level.
+Turn it off separately to reduce texture sampling cost.
+
+For softer fire particles and local volumetric light, select **Dynamic**
+under Lighting and turn on **Distance haze** in Reborn Renderer. High
+integrates up to eight nearby lights per pixel, Low up to two. The effect
+is intentionally subtle and depends on the scene. Turn Distance haze off
+to keep dynamic surface lighting alone. Existing profiles with both options
+enabled get the new effect automatically.
+
+In Reborn Renderer, **Reflections** adds screen-space reflections on supported
+glossy surfaces, keeping the environment estimate when rays leave the view.
+**Enhanced water** uses the game's ripple grid for highlights, refraction,
+depth-dependent colour and soft edges. Enable both to reflect nearby objects
+in water. **Effects quality** on High adds foam on disturbed shallow edges.
+Low skips foam and reduces reflection sampling. Both switches are in the
+launcher Visuals page and under **Visual > Lighting and effects** in game.
+Water requires a supported ripple surface. Painted water and movies are unchanged.
+
+Enhanced geometry streams level geometry from your ISO and uses disc textures
+for matching terrain and worn equipment. Dynamic lighting reads each level's
+light direction and colour. Shadows and reflections can include nearby scenery
+outside your view. In Original mode unsupported draws use the original path. Native
+animation decodes supported motion clips and skins character meshes.
+Both are experimental and off by default. You can switch either one
+during play. Like Native meshes, they use additional CPU time and memory.
+The game still handles effects, menus and gameplay timing.
+
+Under Visual, select an example or type an asset key and choose Preview
+asset. Try world/hub or ant.lmp/ant@ant.lmp/attack1. This loads directly
+from the selected ISO. Left drag to orbit, right drag to pan, scroll to
+zoom, Space to pause animation, R to reset and Escape to close. The
+preview builds on demand and large levels can take a while to load.
+
+See [hybrid rendering, scene capture and asset inspection](NATIVE-ENGINE.md) for the optional developer tools, supported disc profiles and rendering comparison tests.

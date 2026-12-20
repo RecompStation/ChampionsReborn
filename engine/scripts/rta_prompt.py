@@ -36,6 +36,7 @@ def label(name):
 # can be shared by several discs and must not embed a single game's layout.
 save = profile["saveId"]
 header = "#pragma once\nnamespace ps2::rta_layout {\n"
+header += f'inline constexpr char edition[]="{profile["id"]}";\n'
 for name, value in addresses.items():
     header += f"inline constexpr unsigned {name}=0x{value}u;\n"
 header += f'inline constexpr char slotPattern[] = R"( "/{save}/{save}_slot%u)";\n}}\n'
@@ -75,6 +76,102 @@ def inject(name, snippet, include="system"):
         prefix = ''
     path.write_text(prefix+src.replace(key,key+marker+render(snippet)+"\n"))
 
+
+inject("poseStart", "    if((ps2::visual::flags()&ps2::visual::animation) && ps2::motion_player::initial(c))goto L_@poseDone;", "rta_player")
+inject("curveStep", "    if((ps2::visual::flags()&ps2::visual::animation) && ps2::motion_player::step(c))goto L_@curveCommit;", "rta_player")
+inject("supportResult", "    ps2::scene::traceSupport(c.r[29].w[0],c.f[20],c.r[19].w[0]);", "rta_scene")
+inject("heightResult", "    ps2::scene::traceHeight(c.r[29].w[0], c.f[0]);", "rta_scene")
+inject("sceneMap", "    ps2::scene::mapGrid(c,0x@mapGrid," + ("true" if profile["video"]=="PAL" else "false") + ");", "rta_scene")
+inject("sceneIcon", "    ps2::scene::beginQuad(c.r[8].w[0],0x@sceneIconEnd);", "rta_scene")
+inject("scenePanel", "    ps2::scene::beginQuad(c.r[24].w[0],0x@scenePanelEnd);", "rta_scene")
+inject("sceneClip", "    ps2::scene::beginQuad(c.r[25].w[0],0x@sceneClipEnd,c.r[3].d[0]|c.r[4].d[0]|c.r[2].d[0]);", "rta_scene")
+inject("sceneQuad", "    ps2::scene::finishQuad(c);", "rta_scene")
+# Font layout has no label between resolving a corner and recycling the
+# register. Match one instruction in a verified basic block, never a line
+# number or an unchecked global substitution.
+def layout_value(name, instruction, snippet):
+    path = source(name)
+    src = path.read_text()
+    marker = "// RTA layout "+name+" "+instruction+"\n"
+    if marker in src:
+        return
+    start = src.index(label(name)+"\n")
+    end = src.index("\nL_",start+1)
+    if src.count(instruction,start,end)!=1:
+        raise SystemExit("Unrecognized layout block "+name+" "+instruction)
+    at = src.rindex("\n",start,src.index(instruction,start,end))+1
+    prefix = '#include "ps2/rta_scene.hpp"\n'
+    if prefix in src:
+        prefix = ""
+    path.write_text(prefix+src[:at]+marker+"    ps2::scene::"+render(snippet)+";\n"+src[at:])
+
+# A new font run carries its own initial colour before any inline changes.
+layout_value("sceneInitialInk","st32((c.r[9].w[0]), c.r[25].w[0]);","ink(c.r[25].w[0],0x@sceneTextEnd)")
+layout_value("sceneInk","st32((c.r[9].w[0]), c.r[24].w[0]);","ink(c.r[24].w[0],0x@sceneTextEnd)")
+dest,reg = (19,8) if profile["video"]=="PAL" else (12,7)
+layout_value("sceneScissor",f"st64((c.r[{dest}].w[0]), c.r[{reg}].d[0]);",f"scissor(c.r[{reg}].d[0])")
+for mode,dest,uv,xy,uv2,xy2 in (("A",8,4,5,6,7),("B",7,8,5,6,4),("C",4,2,5,6,8),("D",3,2,8,4,9)):
+    name="sceneGlyph"+mode
+    layout_value(name,f"st64((c.r[{dest}].w[0]), c.r[{uv}].d[0]);",f"firstUV(c.r[{uv}].w[0])")
+    layout_value(name,f"st64((c.r[{dest}].w[0] + 24u), c.r[{xy2}].d[0]);",
+                 f"glyph(c.r[{xy}].w[0],c.r[{uv2}].w[0],c.r[{xy2}].w[0])")
+
+def operand(block,dest,reg,call,width=64):
+    lane = 'd' if width==64 else 'w'
+    layout_value("scene"+block, f"st{width}((c.r[{dest}].w[0]), c.r[{reg}].{lane}[0]);",call)
+
+pal=profile["video"]=="PAL"
+operand("Wide",5,3,"beginQuad(0x80808080,0x@sceneWindowEnd,c.r[3].d[0])")
+operand("Narrow",15 if pal else 24,4,"beginQuad(0x80808080,0x@sceneWindowEnd,c.r[4].d[0])")
+operand("Backdrop",15,4,"backdrop(c,0x@sceneBackdropEnd)")
+operand("Fill",10,2,"fill(c,0x@sceneFillEnd)")
+operand("Arrow",2,5,"shape.start(0x@sceneArrowEnd,c.r[5].w[0],3)",32)
+operand("Marker",7,2,"shape.point(c.r[2].d[0])")
+operand("Marker",5,2,"shape.color=c.r[2].w[0]",32)
+operand("Tip",4,2,"shape.point(c.r[2].d[0])")
+operand("Tint",4,2,"shape.start(0x@sceneTileEnd,c.r[2].w[0],4)",32)
+operand("Tile",4,2,"shape.uv=c.r[2].w[0]")
+layout_value("sceneZero","st64((c.r[2].w[0]), 0ull);","shape.uv=0")
+if not pal:
+    operand("Rotate",4,2,"shape.point(c.r[2].d[0])")
+operand("Corner",4 if pal else 3,2,"shape.point(c.r[2].d[0])")
+layout_value("sceneGlow","set32(c.r[3], 0u + 72u);","shape.additive=true")
+inject("sceneBlend","    ps2::scene::shape.additive=false;","rta_scene")
+operand("Flare",8,5,"shape.start(0x@sceneHaloEnd,c.r[5].w[0],2)",32)
+for reg,uv in zip((11,12,8,4) if pal else (3,4,5,9),("0x100010u","c.r[2].w[0]","c.r[2].w[0]","c.r[10].w[0]") if not pal else ("0x100010u","c.r[6].w[0]","c.r[16].w[0]","c.r[8].w[0]")):
+    operand("Strip",13,reg,f"shape.corner(c.r[{reg}].d[0],{uv},4)")
+operand("Halo",13,4,"shape.corner(c.r[4].d[0],c.r[9].w[0],2)")
+operand("Halo",13,6,"shape.corner(c.r[6].d[0],c.r[5].w[0],2)")
+
+# Publish each completed layout from its producer. These call sites have
+# no layout inputs in their delay slots on either verified executable.
+for kind in ("Icon","Panel","Clip","Window","Text","Tile","Arrow","Backdrop","Fill","Halo"):
+    name="scene"+kind+"End"
+    path=source(name)
+    src=path.read_text()
+    marker="// RTA layout "+name+"\n"
+    if marker in src:
+        continue
+    key="    { c.r[31].sd[0] = static_cast<std::int32_t>(0x00"+hooks[name]+"u);"
+    if src.count(key)!=1:
+        raise SystemExit("Unexpected layout producer "+name)
+    line=src[src.index(key):].splitlines()[0]
+    if "0x00"+hooks["sceneSubmit"]+"u" not in line:
+        raise SystemExit("Unexpected layout destination "+name)
+    call=render("    if(ps2::scene::directModels())ps2::scene::finishLayout(0x@"+name+",c.r[6].w[0],c.r[5].w[0]);\n")
+    path.write_text('#include "ps2/rta_scene.hpp"\n'+src.replace(key,marker+call+key))
+
+inject("sceneSubmit", """    ps2::scene::submit(c,0x@sceneEquipmentEnd,0x@playerEquipmentReturn,0x@playerRecords);
+    if(ps2::scene::consumeRecord(c,"""+("true" if pal else "false")+"""))goto L_@sceneReturn;""", "rta_scene")
+inject("sceneView", "    ps2::scene::view(c.r[4].w[0]);", "rta_scene")
+inject("sceneProjection", "    ps2::scene::project(c);", "rta_scene")
+for kind in ("Ground","Placed"):
+    inject("scene"+kind, "    ps2::scene::observePickup(c.r[4].w[0],0x@scene"+kind+"Table,0x@sceneItems);", "rta_scene")
+    inject("scene"+kind+"End", "    ps2::scene::forgetPickup(c.r[4].w[0]);", "rta_scene")
+# Successful pool pop after initialization (s0) and pool push entry (a0).
+inject("sceneAllocate", "    ps2::scene::poolChange(c.r[16].w[0],true);", "rta_scene")
+inject("sceneRelease", "    ps2::scene::poolChange(c.r[4].w[0],false);", "rta_scene")
+inject("sceneEnemy", "    ps2::scene::enemy(c.r[4].w[0]);", "rta_scene")
 
 # Keep the disc's mode-9 allocation, success bookkeeping and cleanup. Only
 # spectators skip local card reads and the list renderer.
@@ -245,6 +342,20 @@ if "campaignPick" in hooks:
         set32(c.r[4],1);""","rta_room")
     inject("campaignPick", """    if(rta_options.pickCampaign(c.r[2].w[0]))
         set32(c.r[2],0xffffffffu);""","rta_options")
+# Earlier EU translations placed the pending party change on Save Game.
+# Move only that exact patch when refreshing an existing translation.
+if "partyConfirmation" in hooks:
+    path = source("prepareLoad")
+    text = path.read_text()
+    old = "L_0018E19C:\n// RTA hook prepareLoad\n    rta_party.prepareLoad();\n"
+    if old in text:
+        path.write_text(text.replace(old, "L_0018E19C:\n", 1))
+    # EU asks before entering the load browser. A No returns to pause,
+    # where a later ordinary load must not apply the abandoned seat change.
+    inject("partyConfirmation", """    if (c.r[2].d[0] == 1 && rta_party.pending) {
+        rta_party.pending = false;
+        rta_party.record.clear();
+    }""", "rta_party")
 inject("prepareLoad","    rta_party.prepareLoad();","rta_party")
 inject("serialize", """    if (rta_party.pending) {
         rta_party.serializing=true;

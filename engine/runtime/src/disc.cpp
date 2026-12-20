@@ -2,6 +2,8 @@
 #include "ps2/disc_bundle.hpp"
 #include "ps2/hitch.hpp"
 #include "ps2/os.hpp"
+#include "ps2/rta_ui.hpp"
+#include "ps2/rta_visual.hpp"
 #include "disc_folder.hpp"
 #include "load_stats.hpp"
 
@@ -172,6 +174,22 @@ bool open(const std::string &name, std::uint64_t size, Reader reader, Probe prob
     std::fprintf(stderr, "[disc] %s: %zu files, %llu sectors, layer 1 at %u\n", name.c_str(), g_index.size(),
                  static_cast<unsigned long long>(g_size / kSector), g_layer1);
     g_indexed = true;
+    // Use the mounted disc's file table, including second-layer entries.
+    // Independent of the ordering and chunk sizes of subsequent game reads.
+    if(visual::nativeStartup || os::env("RTA_TERRAIN_PASS")=="native-only"){
+        auto& source=ui::source;
+        source.clearArt();
+        for(auto& [path,entry]:g_index){
+            if(entry.directory || !entry.size || entry.size>(2u<<20))continue;
+            auto file=std::string_view(path).substr(path.find_last_of("/\\")+1);
+            if(file!="HUD.LMP" && file!="ICONS.LMP" && file!="FRONTEND.LMP" &&
+               file!="MAPICONS.LMP" && file!="LANGMENU.LMP" && file!="HATEICON.LMP")continue;
+            auto offset=std::uint64_t(entry.sector)*kSector;
+            if(offset+entry.size>g_size)continue;
+            std::vector<std::uint8_t> bytes(entry.size);
+            if(g_reader(offset,bytes.data(),bytes.size())==bytes.size())source.loadArt(bytes);
+        }
+    }
     if (!os::env("PS2_DISC_CHECK").empty()) self_check();
     return true;
 }
@@ -188,6 +206,18 @@ bool read(std::uint32_t sector, std::uint32_t count, void *out) {
     if (hitch::on()) {  // PS2_HITCH_LOG=<ms>: a disc read that held the game up (one third of the limit, since a frame has other work too)
         const double ms = hitch::ms_since(started);
         if (ms > hitch::threshold_ms() / 3) std::fprintf(stderr, "[hitch] disc read of %u sectors at sector %u (%.1f MB) took %.1f ms\n", count, sector, want / 1048576.0, ms);
+    }
+    static const bool nativeLoading=visual::nativeStartup || os::env("RTA_TERRAIN_PASS")=="native-only";
+    if(nativeLoading && g_indexed && got>=kSector){
+        ui::loading.observe({static_cast<const std::uint8_t*>(out),kSector},[&](unsigned offset,auto& bytes){
+            auto address=std::uint64_t(sector)*kSector+offset;
+            if(address+bytes.size()>g_size)return false;
+            if(offset+bytes.size()<=got){
+                std::memcpy(bytes.data(),static_cast<const std::uint8_t*>(out)+offset,bytes.size());
+                return true;
+            }
+            return g_reader(address,bytes.data(),bytes.size())==bytes.size();
+        });
     }
     if (got < want) std::memset(static_cast<std::uint8_t *>(out) + got, 0, want - got);
     // A game on a two-layer disc reads the second layer with the same sector numbers, which simply continue: the layer

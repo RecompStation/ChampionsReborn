@@ -564,6 +564,62 @@ fn load_clut(@builtin(local_invocation_index) k: u32, @builtin(workgroup_id) wid
     }
 }
 
+// One record for each 16-bit GS framebuffer address, immediately before the
+// contact shadow map. Keep this out of emulated memory and texture feedback.
+fn scene_index(l: Loc) -> u32 {
+    return arrayLength(&decoded)-71680u-2097152u+l.word*2u+(l.shift>>4u);
+}
+
+fn scene_sample(p: vec2<i32>) -> u32 {
+    if (any(p<vec2<i32>(0)) || p.x>=i32(prm(5u)) || p.y>=i32((prm(6u)+prm(7u))>>prm(7u))) {return 0u;}
+    let l=locate(prm(2u),prm(0u),prm(1u),prm(3u)+u32(p.x),prm(4u)+u32(p.y));
+    let record=decoded[scene_index(l)];
+    // Reject overwritten pixels, including CPU uploads and framebuffer copies.
+    let raw=load_at(l,0u);
+    let color=select(raw,pack16(raw),prm(2u)==0u);
+    return select(0u,record,(record>>16u)==(color&32767u));
+}
+
+fn scene_rgb(record: u32) -> vec3<f32> {
+    return vec3<f32>((vec3<u32>(record)>>vec3<u32>(16,21,26))&vec3<u32>(31))*8.0;
+}
+
+fn scene_effects(p: vec2<i32>, color: u32, bits: u32) -> u32 {
+    let center=scene_sample(p);
+    let z=f32(center&65535u);
+    if (z==0.0) {return color;}
+    var rgb=vec3<f32>((vec3<u32>(color)>>vec3<u32>(0,8,16))&vec3<u32>(255));
+    var occlusion=0.0;
+    var glow=vec3<f32>(0.0);
+    if ((bits&192u)!=0u) {
+        // Paired samples cancel the slope of a flat surface. Larger GS Z is closer.
+        let rays=array<vec2<i32>,8>(vec2i(3,0),vec2i(0,2),vec2i(2,1),vec2i(-2,1),
+                                    vec2i(8,0),vec2i(0,5),vec2i(6,3),vec2i(-6,3));
+        for (var i=0u;i<8u;i++) {
+            let a=scene_sample(p+rays[i]);
+            let b=scene_sample(p-rays[i]);
+            if ((bits&64u)!=0u && a!=0u && b!=0u) {
+                let dz=vec2f(f32(a&65535u),f32(b&65535u))/z-1.0;
+                let fade=1.0-smoothstep(0.05,0.16,max(abs(dz.x),abs(dz.y)));
+                occlusion+=fade*smoothstep(0.002,0.022,dz.x+dz.y);
+            }
+            if ((bits&128u)!=0u) {
+                let ca=scene_rgb(a);
+                let cb=scene_rgb(b);
+                let luma=vec3f(0.299,0.587,0.114);
+                glow+=select(0.5,1.0,i<4u)*(ca*smoothstep(135.,225.,dot(ca,luma))+
+                                             cb*smoothstep(135.,225.,dot(cb,luma)));
+            }
+        }
+    }
+    rgb=rgb*(1.0-0.035*occlusion)+glow*0.022;
+    if ((bits&256u)!=0u) {
+        rgb=mix(rgb,vec3f(158.,173.,196.),0.19*(1.0-smoothstep(900.,2400.,z)));
+    }
+    let c=vec3u(clamp(rgb+0.5,vec3f(0.),vec3f(255.)));
+    return c.x|(c.y<<8u)|(c.z<<16u);
+}
+
 @compute @workgroup_size(8, 8)
 fn display(@builtin(global_invocation_id) gid: vec3<u32>) {
     let w = prm(5u) * SCALE;
@@ -579,6 +635,9 @@ fn display(@builtin(global_invocation_id) gid: vec3<u32>) {
     var c = read_sample(psm, prm(0u), prm(1u), prm(3u) + gid.x / SCALE, prm(4u) + sy / SCALE, (sy % SCALE) * SCALE + gid.x % SCALE);
     if (psm == PSMCT16 || psm == PSMCT16S) {
         c = ((c & 0x1Fu) << 3u) | ((c & 0x3E0u) << 6u) | ((c & 0x7C00u) << 9u);
+    }
+    if (prm(19u)!=0u && (psm==0u || psm==PSMCT16 || psm==PSMCT16S)) {
+        c=scene_effects(vec2i(i32(gid.x/SCALE),i32(sy/SCALE)),c,prm(19u));
     }
     c = c | 0xFF000000u;
     // The second read circuit (prm 9..18): its rectangle goes over the picture of the main one (PMODE ALP is 0xFF, all of it shows).
@@ -859,6 +918,16 @@ fn fetch_at(s: Setup, x: u32, y: u32, k: u32) -> u32 {
         // texture; the bound keeps the index inside the buffer in any case (in place of wgpu's run-time check, PS2_GPU_TRUSTED)
         let hd_shift = (s.dec >> 28u) & 7u;
         let dec_base = s.dec & 0x0FFFFFFFu;
+        if ((s.dec & 0x80000000u) != 0u) {
+            // Disc images are tightly packed. The surrounding page can hold
+            // unrelated material data, so preserve the original border taps.
+            let size = decoded[min(dec_base, arrayLength(&decoded) - 1u)];
+            let width = size & 65535u;
+            if (x < width && y < (size >> 16u)) {
+                return decoded[min(dec_base + 1u + y*width + x, arrayLength(&decoded) - 1u)];
+            }
+            return convert(s, load_texel(addr(s.tf, x, y), k));
+        }
         return decoded[min(dec_base + (y << (s.tw + hd_shift)) + x, arrayLength(&decoded) - 1u)];
     }
     return convert(s, load_texel(addr(s.tf, x, y), k));
@@ -1261,7 +1330,27 @@ fn early(s: Setup, x: i32, y: i32, k: u32, zin: u32) -> bool {
     return true;
 }
 
-fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
+// The depth plane follows the texture cache. It is immutable while this
+// frame renders. Reject disocclusions before sampling towards the key light.
+fn visual_contact(s: Setup, x: i32, y: i32, z: u32) -> f32 {
+    let cell = vec2<i32>((x*320+160)/(s.scax1+1), (y*224+112)/(s.scay1+1));
+    if (cell.x<6 || cell.y<6 || cell.x>=320 || cell.y>=224) {return 1.0;}
+    let center = arrayLength(&decoded)-71680u+u32(cell.y*320+cell.x);
+    let reference = f32(decoded[center]);
+    let depth = f32(z);
+    let bias = max(3.0, depth*0.008);
+    let valid = 1.0-smoothstep(bias,3.0*bias,abs(depth-reference));
+    if (valid<=0.0) {return 1.0;}
+    var shade = 0.0;
+    for (var i=1u; i<=6u; i++) {
+        let nearby = f32(decoded[center-i*320u-((i*2u)/3u)]);
+        let delta = (nearby-depth)/bias;
+        shade += smoothstep(1.0+f32(i)*0.5,5.0+f32(i),delta)*(1.0-smoothstep(22.0,44.0,delta));
+    }
+    return 1.0-valid*shade*0.035;
+}
+
+fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr, material_bits: u32, light: f32, surface: u32) {
     let ux = u32(x);
     let uy = u32(y);
     let z = min(at.z, s.zmax);
@@ -1345,8 +1434,9 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
         let tg = i32((t >> 8u) & 0xFFu);
         let tb = i32((t >> 16u) & 0xFFu);
         let ta = i32(t >> 24u);
-        let tcc = has(s, F_TCC);
-        switch mode(s, 20u, 2u) {
+        let native_surface = (surface & 128u) != 0u;
+        let tcc = select(has(s, F_TCC), (surface & 4u) != 0u, native_surface);
+        switch select(mode(s, 20u, 2u), surface & 3u, native_surface) {
             case 0u {
                 r = clamp255((tr * r) >> 7u);
                 g = clamp255((tg * g) >> 7u);
@@ -1380,6 +1470,22 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
                 }
             }
         }
+    }
+    // Shade only eligible geometry, keeping alpha, depth and fog intact.
+    if ((material_bits & 0x1ffffc00u)!=0u) {
+        var factor = light;
+        if ((material_bits&0x400u)!=0u) {factor *= visual_contact(s,x,y,z);}
+        r = i32(clamp(f32(r)*factor+0.5,0.0,255.0));
+        g = i32(clamp(f32(g)*factor+0.5,0.0,255.0));
+        b = i32(clamp(f32(b)*factor+0.5,0.0,255.0));
+    }
+    if ((material_bits&0x200u)!=0u) {
+        let rgb = vec3<f32>(f32(r), f32(g), f32(b));
+        let luma = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let graded = clamp((rgb-vec3<f32>(luma))*1.05 + vec3<f32>(luma*1.035+1.0), vec3<f32>(0.0), vec3<f32>(255.0));
+        r = i32(graded.x);
+        g = i32(graded.y);
+        b = i32(graded.z);
     }
     if (has(s, F_FGE)) {
         let f = i32(at.f);
@@ -1502,6 +1608,30 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
             mask = mask | 0xFF000000u;
         }
         write_frame(s, fl, k, u32(r) | (u32(g) << 8u) | (u32(b) << 16u) | (out_a << 24u), mask);
+        if (k==0u && prm(16u)!=0u && (s.fpsm==PSMCT16 || s.fpsm==PSMCT16S) && (mask&0xffffffu)!=0xffffffu) {
+            let pixel=pack16(u32(r)|(u32(g)<<8u)|(u32(b)<<16u))&32767u;
+            decoded[scene_index(fl)]=select(0u,(z&65535u)|(pixel<<16u),(material_bits&0x20000000u)!=0u);
+        } else if (k==0u && prm(16u)!=0u && s.fpsm==0u && (mask&0xffffffu)!=0xffffffu) {
+            // RTA resolves a double-width and double-height world into 32-bit
+            // display tiles. Carry the tag across that copy only.
+            var record=0u;
+            if (has(s,F_TME) && has(s,F_FST) && s.tpsm==PSMCT16 && s.tbp==0u &&
+                s.tbw==2u*s.fbw && s.fbw>=8u && ux<s.fbw*64u &&
+                (uy/32u+1u)*s.tbw*32u<=s.fbp && s.fbp+(uy/32u+1u)*s.fbw*32u<=16384u) {
+                // Each 32-line output page samples a 64-line source page.
+                // Reject mixed footprints, e.g. a single HUD pixel over terrain.
+                var depth=0u;
+                for (var j=0u;j<4u;j++) {
+                    let src=locate(PSMCT16,0u,s.tbw,2u*ux+(j&1u),2u*uy+(j>>1u));
+                    let tag=decoded[scene_index(src)];
+                    if (tag==0u || (tag>>16u)!=(load_at(src,0u)&32767u)) {depth=0u;break;}
+                    depth=max(depth,tag&65535u);
+                }
+                let pixel=pack16(u32(r)|(u32(g)<<8u)|(u32(b)<<16u))&32767u;
+                if (depth!=0u) {record=depth|(pixel<<16u);}
+            }
+            decoded[scene_index(fl)]=record;
+        }
     }
     if (write_z && zte) {
         if (alias_serial != 0u) {
@@ -1566,21 +1696,36 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
     let kind = data[p + 1u] & 0xFFu;
     upscaled_source = (data[p + 1u] & 0x100u) != 0u;
     var at: Attr;
+    var light = 1.0;
+    let material_bits = data[p+1u];
+    var surface = 0u;
     sharp_sprite = false;
     ui_size = vec2<i32>(0);
     switch kind {
         case 0u {
-            let x0 = fat(p + 4u);
-            let y0 = fat(p + 5u);
-            let x1 = fat(p + 6u);
-            let y1 = fat(p + 7u);
-            let x2 = fat(p + 8u);
-            let y2 = fat(p + 9u);
+            var x0 = fat(p + 4u);
+            var y0 = fat(p + 5u);
+            var x1 = fat(p + 6u);
+            var y1 = fat(p + 7u);
+            var x2 = fat(p + 8u);
+            var y2 = fat(p + 9u);
+            let layout_bits = data[p + 27u];
+            let project_clip = (layout_bits & 0x00800000u) != 0u;
+            if (project_clip) {
+                let dx = f32((layout_bits >> 3u)&1023u)-2048.0;
+                let dy = f32((layout_bits >> 13u)&1023u)*0.5-2048.0;
+                let w = vec3f(fat(p+17u),fat(p+20u),fat(p+23u));
+                let xx = floor(vec3f(32768.)+16.*vec3f(x0,x1,x2)/w)/16.+vec3f(dx);
+                let yy = floor(vec3f(32768.)+16.*vec3f(y0,y1,y2)/w)/16.+vec3f(dy);
+                x0=xx.x; x1=xx.y; x2=xx.z;
+                y0=yy.x; y1=yy.y; y2=yy.z;
+            }
             let inv = fat(p + 10u);
             let s0 = edge_at(x1, y1, x2, y2, px, py) * inv;
             let s1 = edge_at(x2, y2, x0, y0, px, py) * inv;
             let c2 = edge_at(x0, y0, x1, y1, px, py) * inv;
             let inclusive = data[p + 27u];
+            surface = inclusive >> 24u;
             // An edge that is exactly horizontal or vertical decides coverage at the console pixel's centre, as a sprite does
             // below: 2D pieces laid side by side for the console's grid (Digital Devil Saga's solar-noise dial is two
             // rectangles, x 27-56.5 and 57-86.5) leave a gap narrower than a pixel that covers no console pixel centre but
@@ -1662,7 +1807,14 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             let t1 = vertex_tex(p, 1u);
             let t2 = vertex_tex(p, 2u);
             var t = weighted4(t0, t1, t2, w0, w1, w2);
+            if (project_clip) {t.z=1.;}
             t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
+            if ((material_bits & 0x1ffff800u)!=0u) {
+                let l0 = f32((material_bits >> 11u)&63u);
+                let l1 = f32((material_bits >> 17u)&63u);
+                let l2 = f32((material_bits >> 23u)&63u);
+                light = (96.0+bary1(l0,l1,l2,w1,w2))/128.0;
+            }
             at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, tz);
         }
         case 1u {
@@ -1801,7 +1953,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, data[p + 24u]);
         }
     }
-    plot(s, x, y, k, at);
+    plot(s, x, y, k, at, material_bits, light, surface);
 }
 
 @compute @workgroup_size(64)

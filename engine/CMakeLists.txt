@@ -71,6 +71,16 @@ if(PS2_RUNTIME_LIB AND NOT EMSCRIPTEN)
 else()
     set(PS2_PREBUILT OFF)
     set(PS2_API PUBLIC)
+    if(CMAKE_SYSTEM_NAME MATCHES "Windows|Linux")
+        enable_language(C)
+        set(mpeg_root "${CMAKE_CURRENT_SOURCE_DIR}/runtime/vendor/aosp-mpeg2")
+        file(GLOB mpeg_c "${mpeg_root}/common/*.c" "${mpeg_root}/decoder/*.c"
+             "${mpeg_root}/common/riscv/*.c" "${mpeg_root}/decoder/riscv/*.c")
+        add_library(champions_mpeg OBJECT ${mpeg_c})
+        target_include_directories(champions_mpeg PRIVATE "${mpeg_root}/common" "${mpeg_root}/decoder"
+            "${mpeg_root}/common/riscv" "${mpeg_root}/decoder/riscv")
+        target_compile_options(champions_mpeg PRIVATE -fno-strict-aliasing -fwrapv)
+    endif()
     add_library(ps2runtime STATIC
         runtime/src/memory.cpp
         runtime/src/os.cpp
@@ -115,6 +125,10 @@ else()
     target_compile_options(ps2runtime PRIVATE -Wall -Wextra)
     # the interpreter (runtime/src/interp.cpp) decodes with the recompiler's tables
     target_include_directories(ps2runtime PRIVATE recomp)
+    if(TARGET champions_mpeg)
+        target_sources(ps2runtime PRIVATE $<TARGET_OBJECTS:champions_mpeg> runtime/src/video.cpp)
+        set_source_files_properties(runtime/src/video.cpp PROPERTIES INCLUDE_DIRECTORIES "${mpeg_root}/common;${mpeg_root}/decoder")
+    endif()
     if(NOT EMSCRIPTEN)
         # Vector programs the build does not know are compiled while the game runs (runtime/src/vu_live.cpp, docs/vu-live.md): the
         # generator is the one of the vurecomp tool, and the headers its output includes are embedded in the runner.
@@ -809,6 +823,13 @@ if(PS2_GENERATED)
     if(SDL2_FOUND AND NOT EMSCRIPTEN)
         target_sources(ps2run PRIVATE host/window.cpp host/keymap.cpp host/quickmenu.cpp host/stretch.cpp)
         target_compile_definitions(ps2run PRIVATE PS2_WINDOW)
+        if(CMAKE_SYSTEM_NAME MATCHES "Windows|Linux")
+            target_sources(ps2run PRIVATE host/movie.cpp)
+            target_compile_definitions(ps2run PRIVATE CHAMPIONS_VIDEO)
+            if(WIN32)
+                target_link_libraries(ps2run PRIVATE -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
+            endif()
+        endif()
         if(WIN32 AND PS2_WIN_STATIC AND TARGET SDL2::SDL2-static)
             target_link_libraries(ps2run PRIVATE SDL2::SDL2-static)
         else()

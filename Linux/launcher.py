@@ -48,6 +48,41 @@ def reserve_instance():
     raise ValueError("Four Champions instances are already open.")
 
 
+NATIVE_MODE=1<<16
+VISUAL_MASK=(1<<31)-1
+
+RENDER_RATES=(0,90,120,144,165,240)
+
+def render_hz(data):
+    try:
+        hz=int((data/"render-hz.txt").read_text().strip())
+        return hz if hz in RENDER_RATES else 0
+    except (ValueError,OSError):
+        return 0
+
+def graphics_api(data):
+    try:
+        return int((data/"graphics-api.txt").read_text().strip()=="1")
+    except (OSError,UnicodeError):
+        return 0
+
+def visual_settings(data):
+    try:
+        bits=int((data/"visual.txt").read_text().strip())
+        return bits if 0<=bits<=VISUAL_MASK else 0
+    except (OSError,ValueError):
+        if (data/"native-mesh").is_file():
+            return 17
+        try:
+            for line in (data/"keys.ini").read_text().splitlines():
+                name,_,value=line.partition("#")[0].partition("=")
+                if name.strip()=="look" and value.strip() in ("crisp","soft","sharp"):
+                    return 0
+        except (OSError,UnicodeError):
+            pass
+        return 16
+
+
 def display_settings(data):
     try:
         m,a,s,f = map(int,(data/"display.txt").read_text().split())
@@ -191,7 +226,9 @@ def run(options, number):
         args = [sys.executable, "-I", "scripts/rta_build.py", str(path)]
         if options.clean_rebuild:
             args.append("--clean")
-        subprocess.run(args, cwd=ENGINE, check=True)
+        flag=data/"full-content.txt"
+        build_env=dict(os.environ, RTA_FULL_CONTENT="1" if flag.is_file() and flag.read_text().strip()=="1" else "0")
+        subprocess.run(args, cwd=ENGINE, check=True, env=build_env)
     if not os.access(binary,os.X_OK):
         raise ValueError("No executable game build found. Try --rebuild.")
     if number == 1:
@@ -211,6 +248,18 @@ def run(options, number):
     env=dict(os.environ,RTA_SAVES=str(progress),RTA_READONLY=str(int(number!=1)),PS2_KEYS=str(data/"keys.ini"),
              RTA_MODES=",".join(MODES),RTA_WIDTH=w,RTA_HEIGHT=h,RTA_ASPECT=RATIOS[aspect],
              RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",RTA_INSTANCE=str(number),PS2_WINDOW_TITLE="Champions - Return to Arms"+suffix+(" (temporary saves)" if number>1 else ""))
+    visual=visual_settings(data)
+    env["RTA_VISUAL"]=str(visual)
+    env["RTA_RENDER_HZ"]=str(render_hz(data))
+    env["RTA_GRAPHICS_API"]=str(graphics_api(data))
+    if env.get("RTA_TERRAIN_PASS")=="native-only":
+        del env["RTA_TERRAIN_PASS"]
+    index=data/"Textures"/"textures_index.tsv"
+    env.setdefault("RTA_UI_DIR",str(index.parent/"UI"))
+    if visual&32:
+        env.setdefault("RTA_MATERIAL_DIR",str(index.parent))
+    if visual&32 and index.is_file():
+        env.setdefault("PS2_TEX_OVERRIDE_DIR",str(index))
     env.pop("RTA_LAUNCH_SLOT",None)
     launch_source=configure_controllers(env)
     env["RTA_GLYPHS"]=glyph_settings(data)
@@ -279,6 +328,15 @@ def run(options, number):
                         log.write(line)
                 except OSError:
                     pass
+            hz_line=re.fullmatch(r"\[rta-hz\] (0|90|120|144|165|240)",line.strip())
+            if hz_line:
+                (data/"render-hz.txt").write_text(hz_line[1])
+            api_line=re.fullmatch(r"\[rta-api\] ([01])",line.strip())
+            if api_line:
+                (data/"graphics-api.txt").write_text(api_line[1])
+            visual_line=re.fullmatch(r"\[rta-visual\] ([0-9]{1,10})",line.strip())
+            if visual_line and int(visual_line[1])<=VISUAL_MASK:
+                (data/"visual.txt").write_text(visual_line[1])
             confirm=re.fullmatch(r"\[rta-confirm-campaign\] ([01])",line.strip())
             if confirm:
                 (data/"confirm-campaign.txt").write_text(confirm[1])

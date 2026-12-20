@@ -18,6 +18,23 @@ class ProgressReset(unittest.TestCase):
         self.pointer = self.root / "current"
         self.pointer.write_text("1797269993555145300")
 
+    def test_recover_without_replacing_damaged_current(self):
+        source = self.root / "progress"
+        good = rta_saves.publish(source, [("folder", "/RTA"), ("file", "/RTA/data", b"save")])
+        (source / "current").write_text("broken")
+        dest = self.root / "copy"
+        version = rta_saves.recover_copy(source, good, dest)
+        self.assertEqual((dest / version / "001.sav").read_bytes(), b"save")
+        self.assertEqual((source / "current").read_text(), "broken")
+        with self.assertRaises(FileExistsError):
+            rta_saves.recover_copy(source, good, dest)
+        with self.assertRaises(ValueError):
+            rta_saves.recover_copy(source, good, source / "copy")
+        (source / good / "001.sav").write_bytes(b"")
+        with self.assertRaises(ValueError):
+            rta_saves.recover_copy(source, good, self.root / "bad")
+        self.assertFalse((self.root / "bad").exists())
+
     def test_reset_and_save_again(self):
         raw = rta_saves.load(self.root)
         self.assertEqual(len(raw), 8650752)
@@ -59,6 +76,19 @@ class ProgressReset(unittest.TestCase):
         rta_saves.store(self.root, raw, bytes([8]) + bytes([255]) * 760)
         generation = self.root / self.pointer.read_text()
         self.assertEqual((generation / '001.sav').read_bytes()[:4], bytes([8, 0, 0, 0]))
+        self.assertEqual(len(rta_saves.load(self.root)), len(raw))
+
+    def test_short_write_does_not_publish(self):
+        from unittest.mock import patch
+        raw = rta_saves.load(self.root)
+        rta_saves.store(self.root, raw)
+        before = self.pointer.read_bytes()
+        entries = set(self.root.iterdir())
+        with patch.object(rta_saves.os, "fsync", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                rta_saves.store(self.root, raw)
+        self.assertEqual(self.pointer.read_bytes(), before)
+        self.assertEqual(set(self.root.iterdir()), entries)
         self.assertEqual(len(rta_saves.load(self.root)), len(raw))
 
     def test_partial_deletion_stays_protected(self):

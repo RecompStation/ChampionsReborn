@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['Linux/**', '.github/workflows/linux-setup.yml']
+    paths: ['Linux/**', 'engine/runtime/**', 'engine/host/**', 'engine/CMakeLists.txt', 'engine/tests/renderer.cpp', 'engine/tests/frame_audit.py', 'engine/tests/native_pipeline.cpp', 'engine/tests/scheduler.cpp', 'engine/tests/read_ahead.cpp', 'engine/tests/music.cpp', 'engine/tests/environmental_return.cpp', 'engine/tests/dialogue.cpp', 'engine/tests/media_clock.cpp', 'engine/tests/scene_submission.cpp', 'release-files.txt', '.github/workflows/linux-setup.yml']
 permissions:
   contents: read
 jobs:
@@ -39,7 +39,27 @@ jobs:
           mkdir -p build/fixture
           echo 'void fixture() {}' > build/fixture/test.cpp
           cmake -S . -B build/check -DPS2_GENERATED="$PWD/build/fixture" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$CXX"
-          ninja -C build/check -j3 ps2padtest
+          ninja -C build/check -j3 ps2padtest champions_mpeg
+          "$CXX" -std=c++20 -Iruntime/include tests/native_pipeline.cpp -o build/native_pipeline
+          build/native_pipeline
+          "$CXX" -std=c++20 -Iruntime/include tests/renderer.cpp -o build/renderer
+          build/renderer
+          python3 tests/frame_audit.py --self-test
+          "$CXX" -std=c++20 -Iruntime/include tests/scheduler.cpp -o build/scheduler
+          build/scheduler
+          "$CXX" -std=c++20 -pthread -Iruntime/include tests/read_ahead.cpp -o build/read_ahead
+          build/read_ahead
+          "$CXX" -std=c++20 -pthread -Iruntime/include tests/music.cpp -o build/music
+          build/music
+          "$CXX" -std=c++20 -Iruntime/include tests/environmental_return.cpp -o build/environmental_return
+          build/environmental_return
+          "$CXX" -std=c++20 -pthread -Iruntime/include tests/dialogue.cpp -o build/dialogue
+          build/dialogue
+          "$CXX" -std=c++20 -pthread -Iruntime/include tests/media_clock.cpp -o build/media_clock
+          build/media_clock
+          "$CXX" -std=c++20 -Iruntime/include tests/scene_submission.cpp -o build/scene_submission
+          build/scene_submission
+          "$CXX" -std=c++20 -Iruntime/include $(pkg-config --cflags sdl2) -fsyntax-only host/movie.cpp
           echo '#include <SDL.h>' > build/probe.cpp
           echo 'int main(){ return SDL_Init(0); }' >> build/probe.cpp
           "$CXX" build/probe.cpp $(pkg-config --cflags --libs sdl2) -o build/probe

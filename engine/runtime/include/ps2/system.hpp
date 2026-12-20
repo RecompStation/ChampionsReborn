@@ -21,6 +21,7 @@ struct Press {
     std::uint32_t frames;
     std::uint16_t buttons;
     std::uint8_t stick = 0;
+    std::uint8_t pad = 0; // --press frame:p2:cross:5
 };
 
 struct Patch {
@@ -157,6 +158,7 @@ struct WindowTarget {
 bool attach_window(const WindowTarget &target);
 void resize_window(std::uint32_t width, std::uint32_t height);
 bool present_frame();
+bool render_between_ticks();
 void init_graphics();
 void start_render_thread();
 void start_vu_thread();
@@ -182,6 +184,9 @@ void browser_yield();
 std::uint64_t frames_run();
 // Installed by games with switchable prompt textures, including during boot and state loads.
 inline void (*syncButtonIcons)() = nullptr;
+// Producer-only discontinuity marker. Never serialized into a checkpoint.
+inline std::uint64_t restoreSerial{};
+inline void (*snapshotScene)() = nullptr;
 std::uint64_t primitives_drawn();
 // pad 0 is the first controller port, pad 1 the second, which starts unplugged
 void set_pad_buttons(std::uint16_t pressed, int pad = 0);

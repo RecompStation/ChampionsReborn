@@ -11,6 +11,33 @@ import rta_build as cache
 
 
 class Incremental(unittest.TestCase):
+    def test_staged_library_reuse(self):
+        import struct
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            engine = base/".updates"/("b"*32)/"engine"
+            src = base/"engine"/"games"/"rta"
+            dst = engine/"games"/"rta"
+            src.mkdir(parents=True)
+            dst.mkdir(parents=True)
+            (dst/"native.idx").write_bytes(bytes(53))
+            p = src/"native.pack"
+            digest = "A"*64
+            p.write_bytes(cache.CONTENT_FORMAT + bytes.fromhex(digest) + struct.pack("<QII",57,1,0) +
+                          b"a"+struct.pack("<QQII",1,56,1,0))
+            info = p.stat()
+            cache.write_json(src/"native.pack.json", dict(disc=digest,format=cache.CONTENT_FORMAT.decode(),
+                             full=False,clips=3,metadata=1,size=info.st_size,modified=info.st_mtime_ns))
+            with patch.object(cache,"ENGINE",engine), patch.dict(cache.os.environ,{"RTA_FULL_CONTENT":"0","RTA_CONTENT":"1"}):
+                cache.import_content(None,dict(game="rta",sha256=digest))
+            linked = dst/"native.pack"
+            self.assertTrue(p.samefile(linked))
+            self.assertFalse(cache.content_valid(linked,"B"*64))
+            linked.unlink()
+            linked.write_bytes(p.read_bytes()[:-1])
+            self.assertFalse(cache.content_valid(linked,digest))
+            self.assertTrue(cache.content_valid(p,digest))
+
     def test_iso_recheck(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -46,7 +73,26 @@ class Incremental(unittest.TestCase):
             self.assertFalse(stale.exists())
             self.assertTrue(live.exists() and other.exists() and iso.exists())
 
-    def test_upgrade(self):
+    def test_native_index(self):
+        import rta_index
+        with tempfile.TemporaryDirectory() as temp, patch.object(rta_index.rta_assets, "Disc") as disc:
+            folder = Path(temp)
+            iso = folder/"game.iso"
+            index = folder/"native.idx"
+            rta_index.index(iso, folder, "aa"*32)
+            first = index.read_bytes()
+            self.assertEqual(first, rta_index.MAGIC + bytes.fromhex("aa"*32) + bytes(12))
+            rta_index.index(iso, folder, "aa"*32)
+            self.assertEqual(disc.call_count, 1)
+            index.write_bytes(first[:-1])
+            rta_index.index(iso, folder, "aa"*32)
+            self.assertEqual(index.read_bytes(), first)
+            rta_index.index(iso, folder, "bb"*32)
+            self.assertEqual(disc.call_count, 3)
+            self.assertEqual(index.read_bytes()[8:40], bytes.fromhex("bb"*32))
+
+    @patch("rta_index.rta_assets.Disc")
+    def test_upgrade(self, disc):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
             stage = base/".updates"/("a"*32)
@@ -78,6 +124,7 @@ class Incremental(unittest.TestCase):
                     patch.object(cache.rta_profile, "verify_boot"), \
                     patch.object(subprocess, "run", side_effect=compile_game) as run:
                 cache.build(iso)
+                self.assertTrue((base/"engine/games/rta/native.idx").is_file())
                 work = calls[0][0]
                 stamp = (work/"host/test.cpp").stat().st_mtime_ns
                 cache.ENGINE = stage/"engine"

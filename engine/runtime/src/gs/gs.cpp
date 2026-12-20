@@ -1,4 +1,8 @@
+#include <chrono>
 #include "gs.hpp"
+#include "ps2/rta_scene.hpp"
+#include "ps2/rta_terrain.hpp"
+#include "champions/glb.hpp"
 
 #include "gif.hpp"
 #include "queue.hpp"
@@ -29,7 +33,331 @@
 
 namespace ps2::vu { extern std::uint32_t g_trace_vu1_pc; void trace_dump(const char *path); }
 
+#include "ps2/rta_models.hpp"
+#include "ps2/rta_ui.hpp"
+#include "ps2/rta_cook.hpp"
 namespace ps2::gs {
+namespace capture {
+static bridge::Builder native;
+struct Actors {
+    bridge::Builder replay;
+    unsigned tickets[32]{},models{},equipment{},fallback{},primary{},secondary{},remaining{};
+    void retire(std::uint64_t frame,bool stats){
+        if(stats && frame%10==0 && (models || equipment || fallback))
+            std::fprintf(stderr,"[actors] frame=%llu models=%u equipment=%u fallback=%u primary=%u secondary=%u remaining=%u\n",
+                static_cast<unsigned long long>(frame),models,equipment,fallback,primary,secondary,remaining);
+        if(!++replay.epoch){replay.table.clear();replay.epoch=1;}
+        std::fill_n(tickets,32,0);
+        models=equipment=fallback=primary=secondary=remaining=0;
+    }
+} actors;
+#ifdef PS2_GPU
+// Only the GS consumer sees these values, from the matching UI snapshot.
+// Priming keeps both world targets alive without displaying old GS pixels.
+static bool primeInventory{},seedInventory{};
+static void seedBackdrop(const State& s){
+    // The first feedback resolve normally keeps the previous field (FIX=0).
+    // Native has no such field. Copy the freshly rendered world once, then
+    // let the original feedback commands darken it at their own cadence.
+    State copy=s;
+    copy.ctx[0].alpha|=0x80ull<<32;
+    gpu::draw(copy,s.queue,2);
+}
+// The direct pass must not consult the submitted-triangle scene. Build its
+// lighting inputs from the same simulation snapshot as the colour pass.
+static void illuminate(const bridge::Input& in,ui::List& list,champions::display::Effects& effects,
+                       std::span<const live::ResidentBatch> batches,std::uint64_t revision,std::uint64_t frame,unsigned epoch){
+    using namespace champions;
+    auto& terrain=live::terrain;
+    auto& f=native.lightingFrame;
+    unsigned flags=visual::flags();
+    bool lights=flags&visual::dynamic,shadows=flags&visual::castShadows;
+    bool reflections=flags&visual::reflections,mist=flags&visual::mist;
+    float w=float(in.viewWidth),h=float(in.viewHeight);
+    f.ready=false;
+    if(!(flags&visual::enhanced) || !terrain.depthScale || !w || !h)return;
+    Scene snapshot;
+    snapshot.camera={in.camera,in.lens.x/w,in.lens.y/h};
+    for(unsigned i=0;i<in.count && i<std::size(in.actors);i++){
+        auto& a=in.actors[i];
+        if(a.slot>=4 || !a.position.finite())continue;
+        snapshot.nodes.push_back({Kind::player});
+        snapshot.nodes.back().local.origin=a.position;
+        break;
+    }
+    f.build(snapshot,in.lens.scale,in.lens.bias,{-.48f,-.37f,.78f},(shadows && !(flags&visual::gpuShadows)) || reflections,
+            flags&visual::economy,&terrain.world,terrain.images,revision,terrain.sky);
+    if(!f.ready)return;
+    effects={lights,shadows,reflections,mist};
+    auto casts=effects.illuminate(f,w,h,in.lens.x,
+        list,terrain.fixtures,terrain.flames,batches,[&](Id id){return terrain.surface(id);});
+    static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
+    static champions::lighting::StationaryLights stable;
+    if(lights && (flags&visual::gpuShadows) && !(flags&visual::economy))
+        stable.select({f.points,f.count},in.area,frame,epoch,f.focus);
+    if(stats && (list.serial==10 || list.serial%100==0)){
+        unsigned selected=0;
+        for(unsigned i=0;i<f.count;i++)selected+=f.points[i].shadow;
+        std::fprintf(stderr,"[native-emitters] fixtures=%zu candidates=%u active=%u\n",
+                     terrain.fixtures.size(),selected,f.count);
+    }
+    if(stats && list.serial%100==0)
+        std::fprintf(stderr,"[native-light] sources=%u casters=%u water=%zu map=%zu\n",
+                     f.count,casts,list.water.size(),f.map.samples.size());
+}
+#endif
+static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unused]] unsigned epoch){
+#ifdef PS2_GPU
+    if(mesh::nativeFrame && mesh::terrainPass!="native-only")gpu::sealNativeFrame();
+#endif
+    static const bool profile=os::env("RTA_PASS_PROFILE")=="1";
+    using Timer=std::chrono::steady_clock;
+    auto last=profile?Timer::now():Timer::time_point{};
+    auto mark=[&](const char* stage){
+        if(!profile)return;
+        auto time=Timer::now();
+        std::fprintf(stderr,"[cpu-pass] %s %.4f ms\n",stage,std::chrono::duration<double,std::milli>(time-last).count());
+        last=time;
+    };
+    bool direct=mesh::terrainPass=="native-only";
+    bool ready=input && native.scene && native.scene->frame+1==frame && native.complete(*input);
+    static const bool sceneStats=os::env("RTA_ENGINE_STATS")=="1";
+    if(mesh::actorPass)actors.retire(frame,sceneStats);
+    if(sceneStats && input && native.scene && !ready && frame%60==0)
+        std::fprintf(stderr,"[scene] unavailable frame=%llu full=%d half=%u view=%d scale=%g lens=%g,%g meshes=%zu\n",
+            static_cast<unsigned long long>(frame),int(native.full),native.halfW,int(input->view),
+            input->lens.scale,input->lens.x,input->lens.y,native.scene->meshes.size());
+    auto& terrain=live::terrain;
+    static std::uint64_t revision=1;
+    static const bool inspect=os::env("RTA_NATIVE_PREVIEW")=="1";
+    bool preview=ready && inspect && scene::target && native.scene->frame==scene::target;
+    unsigned anchor=0;
+    if(input && ((visual::flags()&(visual::dynamic|visual::castShadows|visual::reflections|visual::renderer)) || (inspect && scene::target))){
+        anchor=terrain.lookup(input->area,input->records,input->table,g_options.game_dir,g_options.disc_path);
+        if(anchor && terrain.level!=terrain.area(terrain.files.placements[anchor-1]) && os::env("RTA_ENGINE_STATS")=="1")
+            std::fprintf(stderr,"[terrain] gameplay area=%llx records=%u\n",static_cast<unsigned long long>(input->area),input->records);
+        if(!direct && !anchor && ready)for(auto& mesh:native.scene->meshes)if(mesh.instance){anchor=mesh.instance;break;}
+    }
+    auto before=terrain.next;
+    auto old=terrain.level;
+    terrain.update(anchor,g_options.game_dir,g_options.disc_path);
+    if(before!=terrain.next || old!=terrain.level)++revision;
+    terrain.equipment((direct || ready) && anchor?input:nullptr);
+    if(ready && !terrain.owners.empty()){
+        unsigned owned=0;
+        auto& graph=*native.scene;
+        unsigned player[4]{};
+        for(unsigned i=1;i<graph.nodes.size();++i){
+            auto& node=graph.nodes[i];
+            if(node.kind==champions::Kind::player && node.slot<4)player[node.slot]=i;
+            if(node.mesh>=graph.meshes.size())continue;
+            auto& mesh=graph.meshes[node.mesh];
+            auto ref=terrain.owner(mesh.source);
+            if(!ref || !player[ref&3])continue;
+            node.parent=player[ref&3];
+            auto& owner=graph.nodes[node.parent];
+            node.local.origin=node.local.origin-owner.local.origin;
+            node.identity=owner.identity;
+            mesh.equipment=ref;
+            ++owned;
+        }
+        static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
+        if(stats && frame%100==0)std::fprintf(stderr,"[equipment] worn=%u groups=%u pixels=%u\n",
+            input->wornCount,owned,terrain.wornPixels);
+    }
+    bool active=ready && anchor && terrain.level && !terrain.world.meshes.empty();
+    terrain.localLights={};
+    if(mesh::worldPass && sceneStats && frame%10==0 && terrain.drawn)
+        std::fprintf(stderr,"[world-pass] frame=%llu materials=%zu submitted=%u suppressed=%u words=%zu\n",
+            static_cast<unsigned long long>(frame),terrain.groups.size(),terrain.issued,terrain.suppressed,terrain.words);
+    if(mesh::replaceTerrain || mesh::worldPass){
+        if(sceneStats && terrain.taken && frame%10==0)
+            std::fprintf(stderr,"[terrain-pass] frame=%llu strips=%u suppressed=%u issued=%u\n",
+                static_cast<unsigned long long>(frame),terrain.taken,terrain.suppressed,terrain.issued);
+        terrain.taken=terrain.issued=terrain.suppressed=0;
+        terrain.depthScale=0;
+        if(mesh::replaceTerrain && active && input->area && old==terrain.level && terrain.next==terrain.end && !terrain.missing){
+            terrain.view=native.scene->camera;
+            terrain.depthScale=input->lens.scale;
+            terrain.depthBias=input->lens.bias;
+        }
+    }
+    if(active && (!direct || preview)){
+        auto& camera=native.scene->camera;
+        auto center=camera.pose.point({0,0,320});
+        for(auto& n:native.scene->nodes)if(n.kind==champions::Kind::player){center=n.local.origin;break;}
+        auto changed=terrain.prepare(center,(preview || mesh::worldPass)?&camera:nullptr,preview?32768:12);
+        if(changed)++revision;
+        if(preview){
+            champions::render::Target target(640,480);
+            terrain.render(target,camera);
+            std::ofstream out(scene::output(".terrain.ppm"),std::ios::binary);
+            out<<"P6\n640 480\n255\n";
+            for(const auto& pixel:target.pixels)out.write(reinterpret_cast<const char*>(pixel.data()),3);
+        }
+    }
+    if(mesh::worldPass){
+        terrain.cleared=terrain.drawn=false;
+        terrain.depthScale=0;
+        if(input && input->area && input->view && input->lens.scale && (direct || old==terrain.level) &&
+           anchor && terrain.next==terrain.end && !terrain.missing &&
+           terrain.lookup(input->area,input->records,input->table,g_options.game_dir,g_options.disc_path)==anchor){
+            if(direct && mesh::nativeFrame)terrain.localLights=input->terrainLights;
+            terrain.view.pose=input->camera;
+            terrain.focalX=input->lens.x;terrain.focalY=input->lens.y;
+            terrain.depthScale=input->lens.scale;terrain.depthBias=input->lens.bias;
+            if(direct && input->viewWidth && input->viewHeight){
+                terrain.view.fx=input->lens.x/input->viewWidth;
+                terrain.view.fy=input->lens.y/input->viewHeight;
+                if(terrain.prepare(terrain.view.pose.point({0,0,320}),&terrain.view,32768))++revision;
+            }
+        }
+    }
+#ifdef PS2_GPU
+    auto list=mesh::nativeFrame?ui::exchange.take(input?input->interfaceId:0):ui::List{};
+    bool isolated=mesh::terrainPass=="native-only";
+    static const bool audit=os::env("RTA_FRAME_AUDIT")=="1";
+    if(audit && isolated)
+        std::fprintf(stderr,"[frame-audit] tick=%llu epoch=%u area=%llx serial=%llu detached=%u widgets=%zu map=%zu effects=%zu water=%zu dropped=%u inventory=%d movie=%d\n",
+            static_cast<unsigned long long>(frame),epoch,static_cast<unsigned long long>(input?input->area:0),
+            static_cast<unsigned long long>(list.serial),list.detached,list.sprites.size(),list.map.size(),
+            list.effects.size(),list.water.size(),list.dropped,int(list.originalInventory),int(list.scriptedVideo));
+    primeInventory=isolated && list.primeInventory && !list.originalInventory;
+    seedInventory=primeInventory && list.seedInventory;
+    bool enabled=mesh::nativeFrame && input && gpu::mode()!=gpu::Mode::off && (visual::flags()&visual::renderer);
+    static live::ModelAssets assets;
+    static std::vector<live::ResidentBatch> batches;
+    batches.clear();
+    if(old!=terrain.level)assets.reset();
+    champions::display::Effects effects{};
+    if(enabled && isolated){
+        // Observe the simulation root without feeding visual surface hits
+        // into gameplay. Render geometry can omit walkable invisible floors.
+        if(anchor && sceneStats && frame%50==0){
+            for(unsigned i=0;i<input->count;++i){
+                const auto& actor=input->actors[i];
+                if(actor.slot>=4)continue;
+                auto point=actor.position;
+                auto highest=terrain.collision.highest(point.x,point.y);
+                auto contact=terrain.world.support(terrain.spatial,terrain.nearby,point,point.z,64.f);
+                std::fprintf(stderr,"[support] frame=%llu slot=%u root=%.3f hit=%u surface=%.3f normalZ=%.3f x=%.4f y=%.4f highest=%d\n",
+                    static_cast<unsigned long long>(frame),actor.slot,point.z,unsigned(bool(contact)),contact.height,contact.normal.z,point.x,point.y,highest.value_or(-1000000));
+            }
+        }
+        if(anchor && list.models.footCount){
+            unsigned adjusted=0;
+            for(unsigned i=0;i<list.models.footCount;i++){
+                auto& foot=list.models.feet[i];
+                if(foot.pose>=list.models.poses)continue;
+                auto& p=list.models.pose[foot.pose];
+                if(p.count<=foot.end || p.first+p.count>list.models.joints)continue;
+                adjusted+=foot.place(list.models.joint+p.first,[&](auto toe,float base,float scale){
+                    return terrain.ground(toe,base,scale);
+                });
+            }
+            if(sceneStats && frame%100==0)std::fprintf(stderr,"[feet] tracked=%u adjusted=%u\n",list.models.footCount,adjusted);
+        }
+        if(list.models.parts){
+            if(!terrain.files.attempted)terrain.files.open(g_options.game_dir,g_options.disc_path,false);
+            assets.draw(terrain.files,list.models,&batches,unsigned(frame),sceneStats);
+        }
+        mark("prepare");
+        illuminate(*input,list,effects,batches,revision,frame,epoch);
+        mark("lights");
+    }else
+#endif
+    native.effects(ready?input:nullptr,active?&terrain.world:nullptr,terrain.images,revision,active?terrain.sky:champions::lighting::Environment{});
+#ifdef PS2_GPU
+    // Water writes only its own quad colours. Terrain preparation reads the
+    // same immutable light map and owns a separate vertex stream.
+    auto build=[&]{
+        if(enabled && !list.originalInventory && terrain.depthScale && !(isolated && list.turntable(input->viewWidth,input->viewHeight)))
+            gpu::planNativeFrame(input->viewWidth,input->viewHeight,native.lightingFrame,input->status);
+    };
+    if(enabled && isolated && native.lightingFrame.ready && input->lens.x>0 && !list.water.empty())
+        effects.waterPass(native.lightingFrame,float(input->viewWidth),float(input->viewHeight),list,build);
+    else build();
+#endif
+    mark("terrain");
+    if(ready && scene::target && native.scene->frame==scene::target){
+        if(!champions::writeGlb(*native.scene,scene::output(".glb")))
+            std::fprintf(stderr,"[scene] failed to export native scene\n");
+        // Render from the completed world-space graph, with no GS state or VRAM.
+        if(os::env("RTA_NATIVE_PREVIEW")=="1"){
+            champions::render::Target target(640,480);
+            target.draw(*native.scene,native.scene->camera);
+            std::ofstream out(scene::output(".native.ppm"),std::ios::binary);
+            out<<"P6\n640 480\n255\n";
+            for(const auto& pixel:target.pixels)out.write(reinterpret_cast<const char*>(pixel.data()),3);
+            if(!out)std::fprintf(stderr,"[scene] failed to write native preview\n");
+        }
+    }
+    if(native.scene || input)champions::scenes.publish(ready?native.scene:nullptr);
+    native.begin(frame,(!direct && bridge::enabled()) || (scene::target && scene::target==frame));
+#ifdef PS2_GPU
+    if(mesh::nativeFrame){
+        if(enabled && !list.originalInventory && list.models.parts && (terrain.drawn || isolated) &&
+           gpu::beginModels(input->viewWidth,input->viewHeight)){
+            // Character previews can exist before a WORLD is mounted.
+            if(!terrain.files.attempted)terrain.files.open(g_options.game_dir,g_options.disc_path,false);
+            auto emit=[](const live::ResidentBatch& batch){
+                if(gpu::drawActor(batch,native,&batch.instance)){
+                    if(batch.kind==1)++actors.models;else ++actors.equipment;
+                }else ++actors.fallback;
+            };
+            if(isolated){for(auto& b:batches)emit(b);}
+            else assets.draw(terrain.files,list.models,emit,unsigned(frame),sceneStats);
+        }
+        if(enabled && isolated)
+            gpu::drawInterface(list,input->viewWidth,input->viewHeight,frame,epoch);
+        mark("objects");
+        if(isolated)gpu::sealNativeFrame(frame,epoch);
+        mark("seal");
+    }
+#endif
+}
+// One bounded stream of the submitted GS primitives. Store register bits
+// explicitly (including float bits), never a compiler-dependent struct dump.
+static std::ofstream stream;
+static bool enabled=false;
+static unsigned count=0;
+static constexpr unsigned limit=262144;
+static void boundary(std::uint64_t frame){
+    if(!scene::target)return;
+    if(enabled){
+        stream.write("DONE",4);
+        stream.close();
+        if(!stream)std::fprintf(stderr,"[scene] failed to finish draw capture\n");
+        enabled=false;
+    }
+    if(frame!=scene::target)return;
+    stream.open(scene::output(".draw"),std::ios::binary);
+    stream.write("RGS1",4);
+    enabled=bool(stream);
+    count=0;
+    if(!enabled)std::fprintf(stderr,"[scene] cannot write draw capture\n");
+}
+static void draw(const State &s,int n){
+    static_assert(std::endian::native==std::endian::little);
+    if(count++>=limit){
+        stream.write("FULL",4);
+        stream.close();
+        enabled=false;
+        return;
+    }
+    const auto attr=(s.prmodecont&1)?s.prim:((s.prim&7)|(s.prmode&~7ull));
+    const auto &c=s.ctx[(attr>>9)&1];
+    const std::uint64_t state[]={attr|(std::uint64_t(mesh::drawing)<<32),c.tex0,c.tex1,c.clamp,c.alpha,c.test,c.frame,c.zbuf,c.xyoffset,c.scissor,s.texa};
+    stream.write(reinterpret_cast<const char*>(state),sizeof state);
+    for(int i=0;i<n;++i){
+        const auto &v=s.queue[i];
+        const std::uint32_t vertex[]={v.x,v.y,v.z,v.r|(v.g<<8)|(v.b<<16)|(unsigned(v.a)<<24),
+            std::bit_cast<unsigned>(v.s),std::bit_cast<unsigned>(v.t),std::bit_cast<unsigned>(v.q),v.u,v.v,v.f};
+        stream.write(reinterpret_cast<const char*>(vertex),sizeof vertex);
+    }
+}
+} // namespace capture
+
 
 namespace trace {  // defined further down (PS2_TRACE_DRAWS)
 extern std::uint64_t g_frame, g_number;
@@ -723,6 +1051,7 @@ void offset_set(int ctx, std::uint64_t value) {
 }
 
 void frame_start(std::uint64_t frame) {
+    capture::boundary(frame);
     if (spec()) flush();
     g_frame = frame;
     g_number = 0;
@@ -857,13 +1186,63 @@ void transfer(const State &s, std::uint64_t dir) {
     const std::uint32_t prim = static_cast<std::uint32_t>(s.prim) & 7u;
     const int needed = prim == 0 ? 1 : (prim == 1 || prim == 2 || prim == 6) ? 2 : prim == 7 ? 1 : 3;
     if (s.count < needed) return;
-    if (draw) {
+    if (draw
+#ifdef PS2_GPU
+        && !capture::primeInventory
+#endif
+    ) {
+        if (capture::enabled) [[unlikely]] capture::draw(s,needed);
+#ifdef PS2_GPU
+        if(mesh::worldPass && live::terrain.cleared && !mesh::staticPacket && gpu_on())
+            gpu::beginOpaque(s,capture::native.lightingFrame);
+#endif
+        // In isolation the native target is the entire picture. Keep packet
+        // parsing and resource transfers alive for transitions back to menus.
+#ifdef PS2_GPU
+        if(mesh::nativeFrame && mesh::terrainPass=="native-only" && gpu::ownsPicture())draw=false;
+#endif
+        if(draw && mesh::actorPass && needed==3){
+            auto& a=capture::actors;
+            auto attr=(s.prmodecont&1)?s.prim:((s.prim&7)|(s.prmode&~7ull));
+            if(mesh::actorTicket && a.tickets[mesh::actorTicket%32]==mesh::actorTicket){
+                if((attr&0x7ff)==0x35c)a.replay.match(s.queue,1);
+                ++a.primary;draw=false;
+            }else if((attr&0x7ff)==0x15c && !mesh::staticPacket && a.replay.match(s.queue,0)){
+                ++a.secondary;draw=false;
+            }
+        }
+        if(mesh::worldPass && mesh::staticPacket && needed==3 && (live::terrain.cleared || live::terrain.drawn)){
+            ++live::terrain.suppressed;
+            draw=false;
+        }
+        // Regression control. Withhold even unrecognised triangle passes
+        // while a native world owns the frame. Sprites and lines stay live.
+        if(draw && mesh::actorPass && needed==3 && (live::terrain.cleared || live::terrain.drawn)){
+            ++capture::actors.remaining;
+            if(mesh::isolateActors)draw=false;
+        }
+    }
+    if(draw){
+        bridge::submitted=false;
+        if(capture::native.scene && needed==3){
+            auto attr=(s.prmodecont&1)?s.prim:((s.prim&7)|(s.prmode&~7ull));
+            capture::native.append(s.ctx[(attr>>9)&1],unsigned(attr),s.queue,mesh::drawing,mesh::placement,mesh::stripSlot);
+        }
         if (!trace::any() || trace::draw(s, needed)) {
             if (cpu_raster()) raster::draw(s, s.queue, needed);
 #ifdef PS2_GPU
-            if (gpu_on()) gpu::draw(s, s.queue, needed);
+            if (gpu_on()){
+                const auto& ctx=s.ctx[0];
+                // Context 0 blended sprite, (source - destination) * FIX +
+                // destination, resolving a 16-bit surface to 32-bit colour.
+                if(capture::seedInventory && (s.prim&0x27f)==0x56 && (ctx.alpha&0xff000000ffull)==0x64 &&
+                   ((ctx.tex0>>20)&63)==2 && ((ctx.frame>>24)&63)==0)
+                    capture::seedBackdrop(s);
+                else gpu::draw(s,s.queue,needed);
+            }
 #endif
         }
+        bridge::submitted=false;
         ++g_primitives;
     }
     switch (prim) {
@@ -888,6 +1267,15 @@ void transfer(const State &s, std::uint64_t dir) {
 
 [[gnu::always_inline]] static inline void vertex(std::uint32_t x, std::uint32_t y, std::uint32_t z, std::uint8_t f, bool draw) {
     State &s = g_state;
+#ifdef PS2_GPU
+    // Dedicated scanout has no consumer for the GS vertex FIFO. Register
+    // writes, image transfers and developer capture still run normally.
+    if(mesh::nativeFrame && !capture::enabled && !mesh::drawing &&
+       !mesh::carryingClip && !capture::primeInventory && gpu::ownsPicture()){
+        s.count=0;
+        return;
+    }
+#endif
     if (s.count >= 3) s.count = 2;
     Vertex &v = s.queue[s.count++];
     v.x = x;
@@ -904,6 +1292,11 @@ void transfer(const State &s, std::uint64_t dir) {
     std::memcpy(&v.t, &tbits, 4);
     v.u = static_cast<std::uint32_t>(s.uv) & 0x3FFFu;
     v.v = static_cast<std::uint32_t>(s.uv >> 16) & 0x3FFFu;
+    if(mesh::carryingClip)capture::native.remember(x,y,z);
+    if(mesh::drawing){
+        if(mesh::worldPass)++mesh::stripSlot;
+        capture::native.skin(x,y,z);
+    }
     kick(draw);
 }
 
@@ -1091,6 +1484,12 @@ static void write_packed_generic(std::uint32_t reg, const Reg128 &q);
     State &s = g_state;
     switch (reg) {
     case 0x1: {
+        if(mesh::carryingClip){
+            float xyw[3];
+            for(unsigned j=0;j<4;++j)
+                std::memcpy(reinterpret_cast<unsigned char*>(xyw)+j*3,reinterpret_cast<const unsigned char*>(q.w)+j*4+1,3);
+            capture::native.nextClip={xyw[0],xyw[1],xyw[2]};
+        }
         std::uint32_t qbits;
         std::memcpy(&qbits, &s.q, 4);
         s.rgbaq = (q.w[0] & 0xFFu) | ((q.w[1] & 0xFFu) << 8) | ((q.w[2] & 0xFFu) << 16) | ((q.w[3] & 0xFFu) << 24) |
@@ -1101,7 +1500,10 @@ static void write_packed_generic(std::uint32_t reg, const Reg128 &q);
         s.st = q.d[0];
         std::memcpy(&s.q, &q.w[2], 4);
         break;
-    case 0x3: s.uv = (q.w[0] & 0x3FFFu) | ((q.w[1] & 0x3FFFu) << 16); break;
+    case 0x3:
+        if(mesh::drawing)capture::native.pendingDepth=q.w[2]==0x534b494eu?std::bit_cast<float>(q.w[3]):0.f;
+        if(mesh::terrain)mesh::vertexLight=q.w[2]&0x3ffffu;
+        s.uv = (q.w[0] & 0x3FFFu) | ((q.w[1] & 0x3FFFu) << 16); break;
     case 0x4: {
         const bool adc = (q.d[1] >> 47) & 1u;
         ++g_writes[adc ? 0x0C : 0x04];
@@ -1155,6 +1557,12 @@ template <bool Xyzf>
         // 0x4 (XYZF2) or 0x5 (XYZ2)
         const bool adc = (q2.d[1] >> 47) & 1u;
         ++g_writes[Xyzf ? (adc ? 0x0C : 0x04) : (adc ? 0x0D : 0x05)];
+#ifdef PS2_GPU
+        if(mesh::nativeFrame && !capture::enabled && !capture::primeInventory && gpu::ownsPicture()){
+            s.count=0;
+            continue;
+        }
+#endif
         if (s.count >= 3) s.count = 2;
         Vertex &v = s.queue[s.count++];
         v.x = q2.w[0] & 0xFFFFu;
@@ -1853,12 +2261,54 @@ void write_privileged(std::uint32_t address, std::uint64_t value) {
     }
 }
 
+void renderActor(const live::ActorBatch& batch){
+#ifdef PS2_GPU
+    if(!gpu_on())return;
+    auto& a=capture::actors;
+    if(live::terrain.cleared && !batch.sky)gpu::finishTerrain(capture::native.lightingFrame);
+    if(gpu::drawActor(batch,capture::native)){
+        a.tickets[batch.ticket%32]=batch.ticket;
+        if(batch.kind==1)++a.models;else ++a.equipment;
+    }else ++a.fallback;
+#endif
+}
+
+// Stamp the queued snapshot on the producer. A restore can return to the
+// same map and even the next sequential tick, so frame number alone is unsafe.
+static std::atomic<unsigned> presentationEpoch{};
+void reset_presentation(){++presentationEpoch;}
+static thread_local bool submittedScene=false;
+void submit_scene(){
+#ifdef PS2_GPU
+    submittedScene=false;
+    if(!scene::directModels() || !scene::directDevice.load(std::memory_order_relaxed))return;
+    const auto& input=bridge::pending;
+    if(queue::active()){
+        queue::post(queue::kScene,static_cast<std::uint32_t>(frame_count()),presentationEpoch.load(),&input,sizeof input);
+    }else{
+        capture::advance(frame_count(),&input,presentationEpoch.load());
+        trace::frame_start(frame_count());
+        if(gpu_on())gpu::flush();
+    }
+    submittedScene=true;
+#endif
+}
 void vblank(bool start) {
     if (start) {
         g_odd_field = !g_odd_field;
         raise(8);
-        if (queue::active()) queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), 0, nullptr, 0);
+        if(submittedScene){submittedScene=false;return;}
+        auto& input=bridge::pending;
+        bool send=bridge::enabled() || scene::target;
+        if(send && !queue::vu_active())bridge::finish(input);
+        if (queue::active()) queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), presentationEpoch.load(),
+                                         send?&input:nullptr,send?sizeof input:0);
         else {
+#ifdef PS2_GPU
+            if(mesh::worldPass && live::terrain.cleared && gpu_on())
+                gpu::finishTerrain(capture::native.lightingFrame);
+#endif
+            capture::advance(frame_count(),send?&input:nullptr,presentationEpoch.load());
             trace::frame_start(frame_count());
 #ifdef PS2_GPU
             if (gpu_on()) gpu::flush();
@@ -1898,11 +2348,19 @@ double gpu_busy_ms() {
 
 DisplayRegs display_regs() { return DisplayRegs{g_pmode, g_smode2, {g_dispfb[0], g_dispfb[1]}, {g_display[0], g_display[1]}}; }
 
+bool renderBetweenTicks(){
+#ifdef PS2_GPU
+    if(mesh::nativeFrame && !capture::enabled && gpu::ownsPicture())return gpu::renderBetweenTicks(presentationEpoch.load());
+#endif
+    return false;
+}
 bool present() { return present(display_regs()); }
 
 bool present(const DisplayRegs &r) {
 #ifdef PS2_GPU
     if (!gpu::has_surface()) return false;
+    gpu::DisplaySource output{};
+    if(gpu::nativeOutput(output))return gpu::present(output);
     const int circuit = (r.pmode & 2u) ? 1 : (r.pmode & 1u) ? 0 : -1;
     if (circuit < 0) return true;
     const std::uint64_t fb = r.dispfb[circuit], disp = r.display[circuit];
@@ -1920,6 +2378,11 @@ bool present(const DisplayRegs &r) {
 bool display(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) { return display(display_regs(), rgba, width, height); }
 
 bool display(const DisplayRegs &r, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) {
+#ifdef PS2_GPU
+    gpu::DisplaySource output{};
+    if(gpu_on() && !cpu_raster() && gpu::nativeOutput(output))
+        return gpu::display(output,rgba,width,height);
+#endif
     const int circuit = (r.pmode & 2u) ? 1 : (r.pmode & 1u) ? 0 : -1;
     if (circuit < 0) return false;
     const std::uint64_t fb = r.dispfb[circuit], disp = r.display[circuit];
@@ -1987,7 +2450,10 @@ bool copy_frame(const DisplayRegs &r, std::vector<std::uint32_t> &rgba, std::uin
     static std::vector<std::uint32_t> previous;
     bool got = false;
 #ifdef PS2_GPU
-    if (gpu_on() && !cpu_raster()) {
+    gpu::DisplaySource output{};
+    if(gpu_on() && !cpu_raster() && gpu::nativeOutput(output))
+        got=gpu::display_async(output,rgba,width,height);
+    else if (gpu_on() && !cpu_raster()) {
         const int circuit = (r.pmode & 2u) ? 1 : (r.pmode & 1u) ? 0 : -1;
         if (circuit < 0) return false;
         const std::uint64_t fb = r.dispfb[circuit], disp = r.display[circuit];
@@ -2016,7 +2482,7 @@ bool copy_frame(const DisplayRegs &r, std::vector<std::uint32_t> &rgba, std::uin
 }
 
 std::atomic<std::uint32_t> g_presented{0};
-std::uint32_t g_posted_presents = 0;
+std::atomic<std::uint32_t> g_posted_presents{0};
 
 std::atomic<std::uint32_t> g_idle_done{0};
 
@@ -2047,6 +2513,21 @@ void start_thread() {
 std::uint32_t g_present_frame = 0;
 
 std::uint32_t present_frame() { return g_present_frame; }
+
+bool present_latest(){
+#ifdef PS2_GPU
+    if(mesh::nativeFrame && gpu::ownsPicture() && !g_options.sync_pictures &&
+       g_options.frames_dir.empty() && !capture::enabled){
+        if(gpu::hasPresentationHistory())return gpu::presentationDue(presentationEpoch.load());
+        static champions::display::PresentationClock clock;
+        auto now=std::chrono::steady_clock::now().time_since_epoch();
+        auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();
+        auto queued=g_posted_presents.load()-g_presented.load();
+        return clock.select(ns,g_present_frame,queued,g_options.pal?50u:60u);
+    }
+#endif
+    return true;
+}
 
 void post_present() {
     const DisplayRegs regs = display_regs();
@@ -2085,12 +2566,33 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
             if (!cpu_at_start) cpu_at_start = step_cpu;
         }
         switch (h.type) {
+        case queue::kActor: {
+#ifdef PS2_GPU
+            if(mesh::actorPass && gpu_on() && h.bytes==sizeof(live::ActorBatch)){
+                live::ActorBatch batch;
+                std::memcpy(&batch,payload,sizeof batch);
+                renderActor(batch);
+            }
+#endif
+            break;
+        }
         case queue::kGif: gif::render(static_cast<int>(h.arg0), payload, h.arg1); break;
         case queue::kGifReset: gif::render_reset(); break;
         case queue::kReset: render_reset(); break;
         case queue::kSoftReset: soft_reset(); break;
-        case queue::kVblank:
+        case queue::kScene:
+        case queue::kVblank: {
+            bridge::Input input;
+            if(h.bytes==sizeof input)std::memcpy(&input,payload,sizeof input);
+#ifdef PS2_GPU
+            // A direct scanout may have neither actors nor a composite.
+            // Drain the pending static layer before retiring this camera.
+            if(mesh::worldPass && live::terrain.cleared && gpu_on())
+                gpu::finishTerrain(capture::native.lightingFrame);
+#endif
+            capture::advance(h.arg0,h.bytes==sizeof input?&input:nullptr,h.arg1);
             trace::frame_start(h.arg0);
+            }
 #ifdef PS2_GPU
             if (gpu_on()) gpu::flush();
 #endif
@@ -2142,7 +2644,7 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
             const unsigned kind = h.type < 16 ? h.type : 15;
             busy[kind] += ms;
             ++messages[kind];
-            if (h.type == queue::kVblank) last_frame = h.arg0;
+            if (h.type == queue::kVblank || h.type == queue::kScene) last_frame = h.arg0;
             if (ms > hitch::threshold_ms())
                 std::fprintf(stderr, "[hitch] window thread: one message of kind %u (arg %u, %u bytes) took %.1f ms (its CPU time %.1f ms), around frame %u\n", h.type, h.arg0, h.arg1, ms,
                              hitch::thread_cpu_ms() - step_cpu, last_frame);

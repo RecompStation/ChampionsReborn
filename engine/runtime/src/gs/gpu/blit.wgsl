@@ -299,12 +299,17 @@ fn smooth_at(p: vec2<f32>) -> vec3<f32> {
 fn reduced_scene(uv: vec2<f32>) -> vec3<f32> {
     let size = vec2<f32>(f32(blit.width), f32(blit.height));
     let footprint = size / vec2<f32>(f32(blit.out_width), f32(blit.out_height));
-    let n = vec2<i32>(clamp(ceil(footprint) + 1.0, vec2<f32>(2.0), vec2<f32>(6.0)));
+    // Reduction already integrates a full output pixel. Smooth edges
+    // with denser coverage and a half-source-texel wider reconstruction
+    // footprint instead of running the enlargement filter on a single tap.
+    let edges = (blit.options & 65536u) != 0u && (blit.options & 1u) != 0u;
+    let span = footprint + select(0.0, 0.5, edges);
+    let n = vec2<i32>(clamp(ceil(footprint) + select(1.0, 2.0, edges), vec2<f32>(2.0), vec2<f32>(6.0)));
     let centre = uv * size - 0.5;
     var sum = vec3<f32>(0.0);
     for (var j = 0; j < n.y; j = j + 1) {
         for (var i = 0; i < n.x; i = i + 1) {
-            let offset = ((vec2<f32>(f32(i), f32(j)) + 0.5) / vec2<f32>(n) - 0.5) * footprint;
+            let offset = ((vec2<f32>(f32(i), f32(j)) + 0.5) / vec2<f32>(n) - 0.5) * span;
             sum = sum + smooth_at(centre + offset);
         }
     }

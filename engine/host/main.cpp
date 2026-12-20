@@ -4,6 +4,7 @@
 #include "ps2/disc_bundle.hpp"
 #include "ps2/hide_home.hpp"
 #include "ps2/os.hpp"
+namespace ps2::live { int cook(const std::string&,const std::string&,const std::string&); }
 #include "ps2/system.hpp"
 #include "ps2/ee_live.hpp"
 #include "ps2/vu_live.hpp"
@@ -116,7 +117,7 @@ int usage() {
                  "usage: ps2run [elf] [--arg text]... [--frames n] [--ntsc] [--misses file]\n"
                  "              [--disc image.iso] [--memcard card.ps2] [--pal | --ntsc] [--trace-syscalls] [--trace-io] [--trace-threads]\n"
                  "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n] [--frame-at n]...\n"
-                 "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen]\n"
+                 "              [--press frame:[p1:|p2:|p3:|p4:]button[+button][:frames]]... [--window] [--fullscreen]\n"
                  "              [--save-state frame:file] [--load-state file|newest] [--quick-dir dir] [--widescreen] [--patches file]\n"
                  "              [--record file] [--no-record] [--replay file [--replay-continue]] [--rtc seconds] [--game-dir dir]\n");
     return 2;
@@ -761,6 +762,13 @@ int main(int argc, char **argv) {
         argv = utf8_argv.data();
     }
 #endif
+#ifdef CHAMPIONS_VIDEO
+    if(argc==3 && (std::string_view(argv[1])=="--check-disc-movie" || std::string_view(argv[1])=="--play-disc-movie")){
+        extern int discMovie(const char*,bool);
+        return discMovie(argv[2],std::string_view(argv[1])=="--check-disc-movie");
+    }
+#endif
+    if(argc==5 && std::string_view(argv[1])=="--import-content")return ps2::live::cook(argv[2],argv[3],argv[4]);
     // A game packed into this very file (tools/ps2_disc_toolkit bundle) starts with no program: the disc comes from
     // the file itself and the saves go beside it. Any option after the name still works (--frames, --window, ...).
     ps2::disc::SelfBundleInfo bundle_info;

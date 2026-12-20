@@ -16,6 +16,7 @@
 #include "ipu/ipu.hpp"
 #include "ps2/crash.hpp"
 #include "ps2/disc.hpp"
+#include "ps2/rta_music.hpp"
 #include "ps2/ee_live.hpp"
 #include "kernel.hpp"
 #include "load_stats.hpp"
@@ -26,8 +27,11 @@
 #include "ps2/pace.hpp"
 #include "ps2/state.hpp"
 #include "ps2/state_request.hpp"
+#include "champions/platform.hpp"
 #include "ps2/system.hpp"
 #include "ps2/video.hpp"
+#include "ps2/rta_visual.hpp"
+#include "ps2/rta_bridge.hpp"
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -74,15 +78,7 @@ bool frame_capture_requested(std::uint64_t frame) {
 // What the game's controller port gets: the pad state of one port as the host tells it. The host (window thread) writes g_pad_in at any
 // time; the emulation takes it over once per frame (latch_pads), so a run is the same however the host's timing falls. The recording
 // (quick_keys.inc) notes what was taken over.
-struct PadSample {
-    std::uint16_t buttons = 0;
-    std::uint8_t axes[4] = {0x80, 0x80, 0x80, 0x80};  // right x, right y, left x, left y (as set_pad_axis numbers them)
-    std::uint8_t l2 = 0xFF, r2 = 0xFF;                // pressure of L2 and R2
-    bool connected = false;
-    bool operator==(const PadSample &o) const {
-        return buttons == o.buttons && std::memcmp(axes, o.axes, 4) == 0 && l2 == o.l2 && r2 == o.r2 && connected == o.connected;
-    }
-};
+using champions::platform::PadSample;
 
 // the quick keys F5, F8 and F9 (quick_keys.inc, further down in this file)
 namespace quick {
@@ -106,6 +102,7 @@ struct Event {
     int id;
     std::uint64_t at;
     std::function<void()> action;
+    std::uint64_t order{};
 };
 
 std::uint64_t g_base = 0;
@@ -117,6 +114,10 @@ std::uint64_t g_slices = 0;  // slices begun (slice_number)
 // Everything else (vblank, timers, DMA, IOP, sound) keeps the console's timing. 100 is the console exactly.
 std::int64_t g_ee_speed = 100;
 std::vector<Event> g_events;
+engine::timing::Scheduler simulation;
+std::uint64_t nextOrder{};
+bool nativeTiming(){return visual::nativeStartup && snapshotScene;}
+void simulation_step(std::uint64_t due);
 std::atomic<bool> g_halted{false};  // set by the window thread when it is closed, read by the emulation thread (and the vector unit loops)
 std::string g_halt_reason;
 std::uint64_t g_frames = 0;
@@ -133,7 +134,7 @@ std::atomic<std::uint32_t> g_video_options{0};
 std::atomic<std::uint32_t> g_video_scale{1};
 
 std::uint64_t next_event_time() {
-    std::uint64_t t = UINT64_MAX;
+    std::uint64_t t = simulation.deadline();
     for (const Event &e : g_events) t = std::min(t, e.at);
     return t;
 }
@@ -143,6 +144,9 @@ void run_due_events() {
     for (;;) {
         const std::uint64_t t = now();
         auto it = std::min_element(g_events.begin(), g_events.end(), [](const Event &a, const Event &b) { return a.at < b.at; });
+        if (simulation.pending() && simulation.dispatch(t,
+                it==g_events.end()?UINT64_MAX:it->at,
+                it==g_events.end()?UINT64_MAX:it->order,simulation_step))continue;
         if (it == g_events.end() || it->at > t) return;
         auto action = std::move(it->action);
         g_events.erase(it);
@@ -163,10 +167,7 @@ void refill(Cpu &c) {
 // 24,600,576 cycles. At 60 the pictures ran 0.1 % ahead of the sound the SPU2 makes at 48000 Hz of IOP time, and a film whose
 // pictures a game counts in fields drifted against its own sound stream by about a millisecond a second.
 std::uint64_t frame_cycles(std::uint64_t field) {
-    if (g_options.pal) return kEeClock / 50u;
-    constexpr std::uint64_t num = kEeClock * 1001u, den = 60000u;
-    const std::uint64_t phase = field % 5u;  // num * 5 / den is whole, so the pattern repeats every five fields
-    return (phase + 1u) * num / den - phase * num / den;
+    return champions::platform::TickRate::video(g_options.pal).duration(field,kEeClock);
 }
 
 void dump_frame() {
@@ -187,19 +188,22 @@ void dump_frame() {
 
 void apply_presses() {
     // Once the last press is over the pad is left alone, so the web page's live input works after a scripted start.
-    std::uint64_t last = 0;
-    for (const Press &p : g_options.presses) last = std::max<std::uint64_t>(last, p.frame + p.frames);
-    if (!g_options.presses.empty() && g_frames <= last) {
-        std::uint16_t mask = 0;
-        std::uint8_t stick = 0;
-        for (const Press &p : g_options.presses)
-            if (g_frames >= p.frame && g_frames < p.frame + p.frames) {
-                mask |= p.buttons;
-                stick |= p.stick;
-            }
-        set_pad_buttons(mask, 0);
-        set_pad_axis(2, (stick & 4u) ? 0x00 : (stick & 8u) ? 0xFF : 0x80, 0);
-        set_pad_axis(3, (stick & 1u) ? 0x00 : (stick & 2u) ? 0xFF : 0x80, 0);
+    for (unsigned pad = 0; pad < 4 && !g_options.presses.empty(); ++pad) {
+        std::uint64_t last = 0;
+        for (const Press &p : g_options.presses) if (p.pad == pad) last = std::max<std::uint64_t>(last, p.frame + p.frames);
+        if (last && g_frames <= last) {
+            std::uint16_t mask = 0;
+            std::uint8_t stick = 0;
+            for (const Press &p : g_options.presses)
+                if (p.pad == pad && g_frames >= p.frame && g_frames < p.frame + p.frames) {
+                    mask |= p.buttons;
+                    stick |= p.stick;
+                }
+            if (pad) set_pad_connected(pad, true);
+            set_pad_buttons(mask, pad);
+            set_pad_axis(2, (stick & 4u) ? 0x00 : (stick & 8u) ? 0xFF : 0x80, pad);
+            set_pad_axis(3, (stick & 1u) ? 0x00 : (stick & 2u) ? 0xFF : 0x80, pad);
+        }
     }
     if (!g_options.axis_presses.empty()) {
         // Outside a hold the stick rests; within one it takes the given tilt.
@@ -254,10 +258,7 @@ void latch_pads() {
             online=true;
         }
         unsigned char data[4][8]{};
-        std::memcpy(data[0], &pads[0].buttons,2);
-        std::memcpy(data[0]+2,pads[0].axes,4);
-        data[0][6]=pads[0].l2;
-        data[0][7]=pads[0].r2;
+        pads[0].encode(data[0]);
         if(room::naming+1==int(room::seat()))room::sendName(data[0]);
         else if(room::naming>=0)room::nameKeys.clear();
         if(room::sync(data)){
@@ -271,11 +272,7 @@ void latch_pads() {
             }
             for(unsigned i=0;i<room::size();++i){
                 room::receiveName(data[i],i);
-                std::memcpy(&pads[i].buttons,data[i],2);
-                std::memcpy(pads[i].axes,data[i]+2,4);
-                pads[i].l2=data[i][6];
-                pads[i].r2=data[i][7];
-                pads[i].connected=true;
+                pads[i]=PadSample::decode(data[i]);
             }
             for(unsigned i=room::size();i<4;++i)pads[i]=PadSample{};
             apply=15;
@@ -304,14 +301,13 @@ void latch_pads() {
     }else if(online && room::phase()!=room::playing){online=false;apply=15;}
 #endif
     quick::pads_hook(pads, apply);
-    for (int p = 0; p < 4; ++p) {
-        if (!(apply & (1u << p))) continue;
-        iop::sio2::set_buttons(p, pads[p].buttons);
-        for (int a = 0; a < 4; ++a) iop::sio2::set_axis(p, a, pads[p].axes[a]);
-        iop::sio2::set_pressure(p, 8, pads[p].l2);
-        iop::sio2::set_pressure(p, 9, pads[p].r2);
-        iop::sio2::set_connected(p, pads[p].connected);
+    if(visual::nativeStartup){
+        unsigned select=0;
+        for(unsigned i=0;i<4;++i)
+            if(pads[i].connected && (pads[i].buttons&1))select|=1u<<i;
+        bridge::inventoryInput(select);
     }
+    iop::sio2::latch(pads,apply);
 }
 
 // PS2_TIME=<from>[,<count>] (count 500 if not given): the wall time per frame of frames <from> to <from>+<count>, as one [time] line.
@@ -421,9 +417,20 @@ void report_load() {
 void path1_vblank_fence();
 void path1_vblank_hand_on();
 
-void vblank() {
+// Common update and presentation safe point. Only the compatibility path
+// enters through the guest event queue.
+void update_frame() {
     ++g_frames;
+    rta_music::bank.pump();
+    static const bool traceTiming=os::env("RTA_PACING_TRACE")=="1";
+    if(traceTiming){
+        auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        std::fprintf(stderr,"[update-time] %lld %llu %llu\n",static_cast<long long>(ns),
+            static_cast<unsigned long long>(g_frames),static_cast<unsigned long long>(now()));
+    }
     if(syncButtonIcons)syncButtonIcons();
+    if(snapshotScene)snapshotScene();
     crash::test_poll(crash::Thread::Game);
     // Offline EE cache preparation: capture only explicitly requested frames.
     // Disabled for normal runs; the filenames retain the frame and address so
@@ -519,22 +526,57 @@ void vblank() {
     track_words();
     ee::live::frame_tick();   // code windows that settled are translated in the background, finished libraries come in here (docs/gvz.md)
     path1_vblank_fence();
+    // Render this tick's immutable native inputs before handing the window
+    // its present. No dependency on the emulated display interrupt.
+    if(snapshotScene)gs::submit_scene();
     if (g_options.on_vblank) g_options.on_vblank();
     path1_vblank_hand_on();
     iop::sio2::flush_cards();
     if (g_options.trace_iop_modules && g_frames % 25 == 0) std::fprintf(stderr, "[frame] %llu prims %llu\n", static_cast<unsigned long long>(g_frames), static_cast<unsigned long long>(gs::primitives_drawn()));
     if (!g_options.frames_dir.empty() && frame_capture_requested(g_frames)) dump_frame();
+}
+
+void notify_guest() {
     hw::vblank_start();
     iop::vblank(true);
     schedule(hw::kEventVblankEnd + 100, now() + hblank_cycles() * 22u, [] { iop::vblank(false); });
     kernel::on_vblank_start();
+}
+
+void finish_frame() {
     if (g_options.max_frames && g_frames >= g_options.max_frames) halt("frame limit reached");
     if (g_options.save_state_frame && g_frames == g_options.save_state_frame) g_state_request = g_file_state_request = true;
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
     if(room::needsCheckpoint() || room::privateSave.needsService())g_state_request=true;
 #endif
     if (quick::vblank_tick()) g_state_request = true;  // F5, F8 or F9 was pressed: served at the same safe point
+}
+
+void vblank() {
+    update_frame();
+    notify_guest();
+    finish_frame();
     schedule(hw::kEventVblank, now() + frame_cycles(g_frames), vblank);
+}
+
+void arm_simulation(std::uint64_t anchor) {
+    if (!simulation.arm(anchor,g_frames,kEeClock,champions::platform::TickRate::video(g_options.pal),nextOrder++))
+        halt("Invalid simulation deadline");
+}
+
+void simulation_step(std::uint64_t due) {
+    update_frame();
+    notify_guest();
+    finish_frame();
+    // Guest instructions can overshoot a slice. Preserve the original cycle
+    // anchor rather than shortening the following tick to compensate.
+    const auto anchor=now();
+    arm_simulation(anchor);
+    static const bool trace=os::env("RTA_TIMING_STATS")=="1";
+    if(trace && (g_frames==1 || g_frames%100==0))
+        std::fprintf(stderr,"[simulation] tick=%llu due=%llu anchor=%llu next=%llu\n",
+            (unsigned long long)g_frames,(unsigned long long)due,
+            (unsigned long long)anchor,(unsigned long long)simulation.deadline());
 }
 
 void idle(Cpu &c) {
@@ -598,10 +640,11 @@ void set_budget(Cpu &c, std::int64_t cycles) {
 
 void schedule(int event, std::uint64_t at, std::function<void()> action) {
     g_events.erase(std::remove_if(g_events.begin(), g_events.end(), [&](const Event &e) { return e.id == event; }), g_events.end());
-    g_events.push_back({event, at, std::move(action)});
+    g_events.push_back({event, at, std::move(action),nextOrder++});
 }
 
 std::uint64_t scheduled_at(int event) {
+    if(event==hw::kEventVblank && simulation.pending())return simulation.deadline();
     for (const Event &e : g_events)
         if (e.id == event) return e.at;
     return UINT64_MAX;
@@ -635,7 +678,10 @@ bool request_state_operation(bool loading, const char *path, void (*complete)(bo
 }
 
 void set_video_options(std::uint32_t options) { g_video_options.store(options, std::memory_order_relaxed); }
-std::uint32_t video_options() { return g_video_options.load(std::memory_order_relaxed); }
+std::uint32_t video_options() {
+    const unsigned value=g_video_options.load(std::memory_order_relaxed);
+    return visual::managed ? visual::look(value) : value;
+}
 void set_video_scale(std::uint32_t scale) { g_video_scale.store(scale, std::memory_order_relaxed); }
 std::uint32_t video_scale() { return g_video_scale.load(std::memory_order_relaxed); }
 
@@ -727,11 +773,32 @@ void machine_state(state::Stream &s) {
     const bool forced_rate = g_options.rate_forced, forced_pal = g_options.pal;
     s.pod(g_options.pal);
     if (forced_rate) g_options.pal = forced_pal;  // --pal / --ntsc win over the state (a 50 Hz disc can be run at 60 Hz to see what a 60 Hz one asks)
-    s.vec(g_events, [&s](Event &e) {
+    // Preserve v12 checkpoint bytes and insertion order across rendering modes.
+    // Only the serialized copy carries the compatibility event in Native mode.
+    std::vector<Event> saved;
+    if(s.saving() && simulation.pending()){
+        saved=g_events;
+        auto position=std::lower_bound(saved.begin(),saved.end(),simulation.order(),
+            [](const Event& e,std::uint64_t order){return e.order<order;});
+        saved.insert(position,Event{hw::kEventVblank,simulation.deadline(),{}});
+    }
+    s.vec(saved.empty()?g_events:saved, [&s](Event &e) {
         s.pod(e.id);
         s.pod(e.at);
         if (s.loading()) e.action = event_action(e.id, e.at);
     });
+    if(s.loading()){
+        simulation.cancel();
+        nextOrder=0;
+        for(auto& e:g_events)e.order=nextOrder++;
+        if(nativeTiming()){
+            auto tick=std::find_if(g_events.begin(),g_events.end(),[](const Event& e){return e.id==hw::kEventVblank;});
+            if(tick!=g_events.end()){
+                simulation.restore(tick->at,tick->order);
+                g_events.erase(tick);
+            }
+        }
+    }
     kernel::state(s);
     hw::state(s);
     dmac::state(s);
@@ -831,6 +898,8 @@ bool load_state(const std::uint8_t *data, std::size_t size) {
     try {
         state::Reader r(data, size);
         machine_state(r);
+        ++restoreSerial;
+        gs::reset_presentation();
         refreshFolderSaveCache();
         program_after_load();
         // The state's memory may come from a build with other patches (a cave's data words, a table): put the patches that hold
@@ -1238,6 +1307,7 @@ void boot(std::uint32_t entry, const std::vector<std::string> &args) {
     kernel::reset();
     if (!g_options.disc_path.empty() && (!g_options.disc_program || !disc::is_open()) && !disc::open(g_options.disc_path))
         std::fprintf(stderr, "[ee] cannot open disc image %s\n", g_options.disc_path.c_str());
+    rta_music::bank.prepare(visual::nativeStartup, g_options.disc_path);
     iop::set_trace(g_options.trace_iop_modules, g_options.trace_iop_hle);
     iop::reset();
     std::vector<std::string> guest_args = args;
@@ -1261,7 +1331,9 @@ void boot(std::uint32_t entry, const std::vector<std::string> &args) {
     setup_pace();
     setup_ee_speed();
     apply_patches(true);
-    schedule(hw::kEventVblank, frame_cycles(g_frames), vblank);
+    simulation.cancel();
+    if(nativeTiming())arm_simulation(0);
+    else schedule(hw::kEventVblank, frame_cycles(g_frames), vblank);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1451,6 +1523,7 @@ int run() {
 bool display_frame(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) { return gs::display(rgba, width, height); }
 bool attach_window(const WindowTarget &t) { return gs::attach_window(static_cast<int>(t.kind), t.display, t.window, t.surface, t.selector, t.width, t.height); }
 void resize_window(std::uint32_t width, std::uint32_t height) { gs::resize_window(width, height); }
+bool render_between_ticks() { return gs::renderBetweenTicks(); }
 bool present_frame() { return gs::present(); }
 void read_switches() {
     kernel::g_trace_irq = std::getenv("PS2_TRACE_INTC") != nullptr;  // PS2_TRACE_INTC=1: the interrupt trace
@@ -1507,6 +1580,16 @@ void run_vu_thread() {
                 vif::reset_vu_side();
                 vu::reset();
                 break;
+            case gs::queue::kVblank: {
+                bridge::Input in;
+                if(h.bytes==sizeof in){
+                    std::memcpy(&in,payload,sizeof in);
+                    bridge::finish(in);
+                    payload=reinterpret_cast<const std::uint8_t*>(&in);
+                }
+                out.post(gs::queue::kVblank,h.arg0,h.arg1,payload,h.bytes);
+                break;
+            }
             case gs::queue::kVuFence:
                 gif::path1_fence();
                 g_vu_fence.fetch_add(1);
@@ -1553,7 +1636,7 @@ Rendered render_pending(bool surface, const std::function<void(const std::uint32
         quick::on_present(regs);  // the picture for an F9 report is taken here, on the thread that may read the GPU
         if (before_present) before_present();
         if (surface) {
-            gs::present(regs);
+            if(copy || gs::present_latest())gs::present(regs);
             if (!copy) return;
         }
         std::uint32_t width = 0, height = 0;
@@ -1572,6 +1655,12 @@ bool parse_press(const std::string &spec, Press &press) {
     if (colon == std::string::npos) return false;
     press.frame = std::strtoull(spec.c_str(), nullptr, 10);
     std::string rest = spec.substr(colon + 1);
+    press.pad = 0;
+    if (rest.size() >= 3 && rest[0] == 'p' && rest[2] == ':') {
+        if (rest[1] < '1' || rest[1] > '4') return false;
+        press.pad = rest[1] - '1';
+        rest.erase(0, 3);
+    }
     press.frames = 6;
     const auto second = rest.find(':');
     if (second != std::string::npos) {

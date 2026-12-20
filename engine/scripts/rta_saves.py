@@ -1,14 +1,14 @@
 """Convert the running game's page stream to atomic generations of individual save files."""
-import os, sys, time, json, contextlib, re, shutil
+import os, sys, time, json, contextlib, re, shutil, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mcformat as mc
 
-def load(root):
+def load(root, generation=None):
     index = root / 'current'
     items = []
-    if index.exists():
-        version = index.read_text().strip()
+    if generation is not None or index.exists():
+        version = generation if generation is not None else index.read_text().strip()
         if not version.isdigit():
             raise ValueError('Bad generation')
         directory = root / version
@@ -17,7 +17,7 @@ def load(root):
         try:
             directory.lstat()
         except FileNotFoundError:
-            if any(p.name.isdigit() for p in root.iterdir()):
+            if generation is not None or any(p.name.isdigit() for p in root.iterdir()):
                 raise
             return mc.make_card(time.localtime(), items=[])
         for i, (kind, name, size) in enumerate(json.loads((directory / 'index.json').read_text())):
@@ -32,6 +32,22 @@ def load(root):
                 raise ValueError('Invalid save')
     return mc.make_card(time.localtime(), items=items)
 
+def recover_copy(root, generation, destination):
+    """Validate a retained generation and publish in a new, private directory."""
+    if not re.fullmatch(r'[0-9]{19}', generation):
+        raise ValueError('Expected a numbered save generation')
+    if destination.resolve().is_relative_to(root.resolve()):
+        raise ValueError('Recovery must be outside the original progress directory')
+    raw = load(root, generation)
+    items = []
+    with contextlib.redirect_stdout(sys.stderr):
+        if mc.check_card('RTA', raw, items) or not items:
+            raise ValueError('Empty or invalid save generation')
+    check_slots(None, items)
+    destination.mkdir(mode=0o700, exist_ok=False)
+    return publish(destination, items)
+
+
 def check_slots(root, items):
     # A valid filesystem can still contain an allocated slot whose character
     # pages were never written. Do not publish that as a new save. Allow an
@@ -42,6 +58,8 @@ def check_slots(root, items):
         data = payload[0]
         if len(data) == 0x4bc78 and data[0x68:0x6c] != b'\xff' * 4 and data[0x31c:0x320] != b'\xff' * 4:
             continue
+        if root is None:
+            raise ValueError('Incomplete character slot')
         pointer = root / 'current'
         version = pointer.read_text().strip() if pointer.is_file() else ''
         folder = root / version
@@ -75,6 +93,47 @@ def merge_completion(items, completion):
     items.append(('file', config, mask.to_bytes(4, 'little') + completion[5:]))
 
 
+def durable_file(path, payload):
+    with path.open("xb") as stream:
+        stream.write(payload)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def sync_folder(path):
+    if os.name == "posix":
+        # Some removable filesystems cannot sync directory handles.
+        with contextlib.suppress(OSError):
+            fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+
+
+def publish(root, items):
+    root.mkdir(parents=True, exist_ok=True)
+    version = str(time.time_ns())
+    # A failed write must never leave a partial numbered generation.
+    with tempfile.TemporaryDirectory(prefix=".saving-", dir=root) as temp:
+        stage = Path(temp)
+        folder = stage / version
+        folder.mkdir()
+        manifest = []
+        for i, (kind, name, *data) in enumerate(items):
+            if data:
+                durable_file(folder / f'{i:03}.sav', data[0])
+            manifest.append([kind, name, len(data[0]) if data else 0])
+        durable_file(folder / 'index.json', json.dumps(manifest, indent=2).encode())
+        durable_file(stage / 'pointer', version.encode())
+        sync_folder(folder)
+        folder.rename(root / version)
+        sync_folder(root)
+        (stage / 'pointer').replace(root / 'current')
+        sync_folder(root)
+    return version
+
+
 def store(root, raw, completion=None):
     items = []
     with contextlib.redirect_stdout(sys.stderr):
@@ -84,17 +143,7 @@ def store(root, raw, completion=None):
             merge_completion(items, completion)
         mc.make_card(time.localtime(), items=items)  # verify it can be loaded again
     check_slots(root, items)
-    version = str(time.time_ns())
-    folder = root / version
-    folder.mkdir(parents=True)
-    manifest = []
-    for i, (kind, name, *data) in enumerate(items):
-        if data:
-            (folder / f'{i:03}.sav').write_bytes(data[0])
-        manifest.append([kind, name, len(data[0]) if data else 0])
-    (folder / 'index.json').write_text(json.dumps(manifest, indent=2))
-    (root / 'pending').write_text(version)
-    (root / 'pending').replace(root / 'current')
+    version = publish(root, items)
     older = sorted(p for p in root.iterdir() if re.fullmatch(r'[0-9]{19}',p.name) and p.name != version and (p/'index.json').is_file())
     for p in older[:-9]:
         if not p.is_symlink() and (os.name != 'nt' or not p.is_junction()):
@@ -104,6 +153,8 @@ if __name__ == '__main__':
     root = Path(os.environ['RTA_SAVES'])
     if sys.argv[1] == 'load':
         sys.stdout.buffer.write(load(root))
+    elif sys.argv[1] == 'recover-copy' and len(sys.argv) == 4:
+        print(recover_copy(root, sys.argv[2], Path(sys.argv[3])))
     elif sys.argv[1] == 'store-completion':
         store(root, sys.stdin.buffer.read(8650752), sys.stdin.buffer.read())
     elif sys.argv[1] == 'store':

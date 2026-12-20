@@ -1,6 +1,7 @@
 #include "ps2/rta_aspect.hpp"
 #include "ps2/rta_seats.hpp"
 #include "ps2/rta_room.hpp"
+#include "ps2/rta_visual.hpp"
 #include "ps2/rta_keys.hpp"
 #include <fstream>
 #include "window.hpp"
@@ -56,6 +57,8 @@
 #include "ps2/hitch.hpp"
 #include "ps2/os.hpp"
 #include "ps2/video.hpp"
+#include "champions/platform.hpp"
+#include "ps2/rta_visual.hpp"
 #include "stretch.hpp"
 #ifdef PS2_GPU
 #include "../runtime/src/gs/gpu/overlay.hpp"  // the quick menu's panel in the WebGPU present pass
@@ -1177,7 +1180,12 @@ void rewrite_keys_file(const std::function<std::string(const std::string &)> &ch
 // F2: the next look (step -1: the one before, from the quick menu). The title says which one, and the choice goes into keys.ini (the
 // other lines of the file stay as they are).
 void cycle_look(int step = 1) {
+    if(ps2::visual::managed)g_look=int(ps2::visual::look(g_look));
     g_look = (g_look + step + keymap::kLookCount) % keymap::kLookCount;
+    if(ps2::visual::managed){
+        unsigned flags=ps2::visual::flags();
+        if(bool(flags&ps2::visual::smooth)!=bool(g_look&1))ps2::visual::set(flags^ps2::visual::smooth);
+    }
     g_keys.look = g_look;
     apply_video_options();
     g_notice_text = std::string("Picture look (F2): ") + keymap::look_name(g_look);
@@ -1219,7 +1227,7 @@ void menu_paint(bool show_again = true) {
     if (g_menu.is_open()) {
         g_scale_now = g_scale_next = static_cast<int>(ps2::video_scale());
         quickmenu::Values v;
-        v.look = keymap::look_name(g_look);
+        v.look = keymap::look_name(ps2::visual::managed?int(ps2::visual::look(g_look)):g_look);
         v.scale_now = g_scale_now;
         v.scale_next = g_scale_next;
         v.scale_locked = false;
@@ -1606,7 +1614,7 @@ void show_notice() {
         std::ifstream file("../VERSION");
         if (!(file >> number) || number.size() > 24 || number.find_first_not_of("0123456789.") != std::string::npos)
             return std::string{};
-        return "v" + number;
+        return "RecompEngine  v" + number;
     }();
     const auto last = ps2::room::titleFrame.load();
     const auto now = ps2::frames_run() + 1;
@@ -1614,6 +1622,12 @@ void show_notice() {
     if (visible != !g_title_version.empty()) {
         g_title_version = visible ? version : std::string{};
         if (!g_menu.is_open() && g_note_text.empty()) menu_paint(false);
+    }
+    if(!g_menu.is_open() && g_note_text.empty() && ps2::visual::fallbackNotice.exchange(false)){
+        g_note_text=std::string(ps2::visual::apiName(ps2::visual::startupApi))+" unavailable - using "+
+                    ps2::visual::apiName(ps2::visual::activeApi.load());
+        g_note_until=SDL_GetTicks()+6500;
+        menu_paint(false);
     }
     ps2::QuickNotice n;
     if (ps2::quick_notice(n)) {
@@ -1874,6 +1888,8 @@ void wait_until(std::uint64_t target) {
 }
 
 void pace() {
+    static champions::platform::SimulationClock simulation;
+    if(!g_last)simulation={};
     if (no_limit()) return;
     static bool stuck = false;  // the device took no sound for a second; the clock paces the game until it takes some again
     if (g_audio && !audio_paced() && !stuck) {
@@ -1884,7 +1900,10 @@ void pace() {
         const auto period = static_cast<std::uint64_t>(frequency / (ps2::g_options.pal ? 50.0 : 60000.0 / 1001.0) * (1.0 + steer));
         const std::uint64_t now = SDL_GetPerformanceCounter();
         // more than two frames behind (a load, a hold): start counting again from now rather than rushing to catch up
-        if (g_last && now < g_last + 2 * period) {
+        if(ps2::visual::nativeStartup){
+            g_last=simulation.next(now,SDL_GetPerformanceFrequency(),ps2::g_options.pal,steer);
+            if(g_last>now)wait_until(g_last);
+        }else if (g_last && now < g_last + 2 * period) {
             g_last += period;
             wait_until(g_last);
         } else {
@@ -1918,7 +1937,10 @@ void pace() {
     const std::uint64_t frequency = SDL_GetPerformanceFrequency();
     const std::uint64_t period = ps2::g_options.pal ? frequency / 50 : frequency * 1001 / 60000;  // NTSC fields are 59.94 a second (system.cpp, frame_cycles)
     const std::uint64_t now = SDL_GetPerformanceCounter();
-    if (g_last && now - g_last < period) {
+    if(ps2::visual::nativeStartup){
+        g_last=simulation.next(now,frequency,ps2::g_options.pal);
+        if(g_last>now)wait_until(g_last);
+    }else if (g_last && now - g_last < period) {
         SDL_Delay(static_cast<Uint32>((period - (now - g_last)) * 1000 / frequency));
         g_last += period;
     } else {
@@ -2371,6 +2393,11 @@ bool open_window(bool fullscreen) {
         int w,h,x,y;
         SDL_GetWindowSizeInPixels(g_window,&w,&h);
         SDL_GetWindowPosition(g_window,&x,&y);
+        if(ps2::os::env("RTA_PACING_TRACE")=="1"){
+            SDL_DisplayMode mode{};
+            if(SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(g_window),&mode)==0)
+                std::fprintf(stderr,"[monitor] %dx%d refresh=%d Hz\n",mode.w,mode.h,mode.refresh_rate);
+        }
         SDL_Rect b{};
         SDL_GetDisplayBounds(SDL_GetWindowDisplayIndex(g_window),&b);
         std::fprintf(stderr,"[display] requested %dx%d, client %dx%d at %d,%d, display %dx%d, borderless %d\n",width,height,w,h,x,y,b.w,b.h,int(bool(flags & SDL_WINDOW_BORDERLESS)));
@@ -2622,10 +2649,16 @@ int run_window(const std::function<int()> &emulate) {
             poll();
         }
         window_stage("drawing the pictures of the emulation (render_pending)");
+        auto idleRender=[&]{
+            static const bool interpolate=std::atoi(ps2::os::env("RTA_RENDER_HZ").c_str())>60;
+            if(interpolate && g_gpu_present && ps2::visual::nativeStartup){
+                if(!ps2::render_between_ticks())ps2::wait_render_work(1);
+            }else ps2::wait_render_work(4);
+        };
         if (!waits().on) {
             if (ps2::render_pending(g_gpu_present, g_gpu_present ? none : copy, show_speed, 8.0) == ps2::Rendered::idle) {
                 window_stage("waiting for the emulation to post work (wait_render_work)");
-                ps2::wait_render_work(4);
+                idleRender();
             }
             continue;
         }
@@ -2634,7 +2667,7 @@ int run_window(const std::function<int()> &emulate) {
         const auto t1 = WaitLog::Clock::now();
         if (idle) {
             window_stage("waiting for the emulation to post work (wait_render_work)");
-            ps2::wait_render_work(4);
+            idleRender();
         }
         waits().working.store(waits().working.load() + std::chrono::duration<double, std::milli>(t1 - t0).count());
         if (idle) waits().idle.store(waits().idle.load() + WaitLog::ms(t1));

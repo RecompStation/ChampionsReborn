@@ -35,12 +35,17 @@ class Updates(unittest.TestCase):
             prefix = "Champions-Reborn/"
             endings = (".exe", ".cmd", ".bat", ".sh")
             self.assertEqual([n for n in win.namelist() if "/" not in n and n.lower().endswith(endings)],
-                             ["Champions.exe"])
+                             ["ChampionsReborn.exe"])
             self.assertEqual([n for n in linux.getnames() if n.startswith(prefix) and
                               n.count("/") == 1 and n.lower().endswith(endings)], [prefix+"Champions.sh"])
-            self.assertEqual(win.read("Champions.exe")[:2], b"MZ")
+            self.assertEqual(win.read("ChampionsReborn.exe")[:2], b"MZ")
             self.assertTrue(linux.getmember(prefix+"Champions.sh").mode & 0o100)
-            for name in ("Linux/launcher.py", "Linux/desktop.py", "Linux/tools.sh"):
+            self.assertLessEqual((ROOT/updates.ASSET).stat().st_size,64*1024*1024)
+            art = sorted((ROOT/"Launcher/Art").glob("*.png"))
+            self.assertTrue(art)
+            for path in art:
+                self.assertEqual(linux.extractfile(prefix+"Launcher/Art/"+path.name).read(),path.read_bytes())
+            for name in ("Linux/launcher.py", "Linux/desktop.py", "Linux/scenery.py", "Linux/tools.sh"):
                 self.assertGreater(linux.getmember(prefix+name).size, 0)
             source = "Launcher/OnlineRoom.cs"
             self.assertEqual(win.read(source).replace(b"\r\n", b"\n"), linux.extractfile(prefix+source).read())
@@ -74,9 +79,22 @@ class Updates(unittest.TestCase):
                 self.assertEqual(windows.read(config.name), config.read_bytes())
                 self.assertEqual(windows.read(config.name), linux.extractfile("Champions-Reborn/"+config.name).read())
 
+    def test_shared_engine_payload(self):
+        # The two installers must both support a clean compile without
+        # relying on an older installation to supply missing headers.
+        headers = (ROOT/"engine/runtime/include").rglob("*.hpp")
+        paths = [p.relative_to(ROOT).as_posix() for p in headers]
+        paths += ["engine/tests/renderer.cpp", "engine/tests/frame_audit.py"]
+        with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as win, tarfile.open(ROOT/updates.ASSET) as linux:
+            for name in paths:
+                expected = (ROOT/name).read_bytes()
+                self.assertEqual(win.read(name), expected, name)
+                self.assertEqual(linux.extractfile("Champions-Reborn/"+name).read(),
+                                 expected.replace(b"\r\n", b"\n") if name.endswith(".py") else expected, name)
+
     def test_windows(self):
         with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as z:
-            for path in ["VERSION","Launcher/Updates.cs","Champions.exe","Build-RTA.ps1"]:
+            for path in ["VERSION","Launcher/Updates.cs","ChampionsReborn.exe","Build-RTA.ps1"]:
                 self.assertEqual(z.read(path),(ROOT/path).read_bytes())
 
     def test_linux_rebuild_commands(self):
@@ -101,8 +119,14 @@ class Updates(unittest.TestCase):
                         patch.object(sys,"argv",["launcher.py",str(iso),"--build-only",flag]), \
                         patch.object(os,"umask"), patch.object(launcher.subprocess,"run") as command:
                     self.assertEqual(launcher.main(),0)
-                    command.assert_called_once_with([sys.executable,"-I","scripts/rta_build.py",
-                                                    str(iso.resolve()),*extra], cwd=root/"engine",check=True)
+                    command.assert_called_once()
+                    self.assertEqual(command.call_args.args,([sys.executable,"-I","scripts/rta_build.py",
+                                                           str(iso.resolve()),*extra],))
+                    kwargs=command.call_args.kwargs
+                    self.assertEqual(kwargs["cwd"],root/"engine")
+                    self.assertIs(kwargs["check"],True)
+                    self.assertEqual(kwargs["env"]["RTA_FULL_CONTENT"],"1" if extra else "0")
+                    (launcher.DATA/"full-content.txt").write_text("1")
 
     def test_unsafe_tar(self):
         with tempfile.TemporaryDirectory() as tmp:

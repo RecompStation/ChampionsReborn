@@ -212,11 +212,15 @@ fn anisotropic(base:u32,dims:vec2u,uv:vec2f,dx:vec2f,dy:vec2f)->vec4f {
     }
     return sum/f32(taps);
 }
+// Keep the depth-writing pass, light-space mask and fractional
+// edge pass complementary at the same texture alpha.
+const cutoutThreshold=0.49;
+fn usesReference(image:u32)->bool {return (image&0x44000000u)==0x44000000u;}
 fn rejected(p:Raster,a:f32)->bool {
     let image=p.image;
-    if((image&0x44000000u)==0x44000000u){return a>=p.color.a*(128.0/255.0);}
+    if(usesReference(image)){return a>=p.color.a*(128.0/255.0);}
     return ((image&0x04000000u)!=0u && a>=127.0/255.0) ||
-           ((image&0x80000000u)!=0u && a<select(0.49,0.25,(image&0x40000000u)!=0u));
+           ((image&0x80000000u)!=0u && a<select(cutoutThreshold,0.25,(image&0x40000000u)!=0u));
 }
 fn shadowCoord(world:vec3f)->vec3f {
     // Snap the light-space center to a texel to avoid shimmering in motion.
@@ -242,7 +246,7 @@ fn projectCaster(p:Raster)->Raster {
         let base=p.image&0xffffffu;
         let word=pixels[base];
         let dims=vec2u(word&65535u,(word>>16u)&16383u);
-        let alpha=bilinear(p.image,dims,p.uv).a*select(p.color.a,1.0,(p.image&0x44000000u)==0x44000000u);
+        let alpha=bilinear(p.image,dims,p.uv).a*select(p.color.a,1.0,usesReference(p.image));
         if(rejected(p,alpha)){discard;}
     }
 }
@@ -286,7 +290,7 @@ fn filtered(p:Raster) -> vec4f {
     let cd=mix(fetch(p.image,dims,a+vec2i(0,1)),fetch(p.image,dims,a+vec2i(1,1)),f.x);
     let texel=mix(ab,cd,f.y);
     var result=texel*lighting;
-    if((p.image&0x44000000u)==0x44000000u){result.a=texel.a;}
+    if(usesReference(p.image)){result.a=texel.a;}
     if ((p.image&0x22000000u)==0x22000000u) {
         return vec4f(result.rgb,min(1.0,result.a*1.45));
     }
@@ -300,7 +304,7 @@ fn filtered(p:Raster) -> vec4f {
 @fragment fn sprite(p:Raster) -> @location(0) vec4f {
     let color=clamp(filtered(p),vec4f(0),vec4f(1));
     if ((p.image&0x80000000u)!=0u) {
-        if (color.a>=0.49 || color.a<=0.001) { discard; }
+        if (color.a>=cutoutThreshold || color.a<=0.001) { discard; }
         return vec4f(color.rgb,color.a*(255.0/128.0));
     }
     return color;

@@ -5620,10 +5620,15 @@ static bool directPicture(){
 static unsigned blitOptions(){
     return ps2::video_options() | (directPicture() && native_frame::completed.world ? 0x10000u : 0u);
 }
-void drawInterface(const ui::List& list,unsigned w,unsigned h){
+void drawInterface(ui::List& list,unsigned w,unsigned h,std::uint64_t tick,unsigned epoch){
     if(g_live || !w || !h)return;
     auto& f=native_frame::building;
     f.w=w;f.h=h;
+    // A refresh may divide one layout across two snapshots. Keep only
+    // the early map and prompt, never duplicate the simulation particles.
+    static champions::display::Interface partial;
+    auto early=std::move(partial);
+    partial={};
     if(scriptedVideo!=list.scriptedVideo){
         scriptedVideo=list.scriptedVideo;
         if(os::env("RTA_ENGINE_STATS")=="1")
@@ -5646,9 +5651,35 @@ void drawInterface(const ui::List& list,unsigned w,unsigned h){
         reported=true;
     }
     if(f.direct && !list.serial)f.failed=true;
+    if(f.direct && f.world && !list.primeInventory && !list.turntable(float(w),float(h))){
+        f.gameplay=true;
+        if(!list.map.empty())f.coverage|=native_frame::Frame::automap;
+        if(list.authoredEffects)f.coverage|=native_frame::Frame::overlays;
+        for(auto& q:list.sprites){
+            if(q.label || !q.image)continue;
+            // Do not hold through fullscreen fades or replacement panels.
+            if(q.X-q.x>=1.8f*w && q.Y-q.y>=1.7f*h){f.gameplay=false;break;}
+            if(q.isHud(float(h)))f.coverage|=native_frame::Frame::hud;
+        }
+    }
     f.detached=list.detached;
     f.dropped=list.dropped;
     f.outputHeight=list.outputHeight;
+    f.tick=tick;f.epoch=epoch;
+    auto& old=native_frame::completed;
+    if(f.splitAfter(old)){
+        partial.map=std::move(list.map);
+        partial.sprites=std::move(list.sprites);
+        return;
+    }
+    if(!list.restarted && f.sameWorld(old) && tick==old.tick+2 && (f.coverage&native_frame::Frame::hud)){
+        if(list.map.empty() && !early.map.empty()){
+            list.map=std::move(early.map);
+            f.coverage|=native_frame::Frame::automap;
+        }
+        if(!early.sprites.empty() && list.sprites.size()+early.sprites.size()<=8192)
+            list.sprites.insert(list.sprites.begin(),early.sprites.begin(),early.sprites.end());
+    }
     f.appendInterface(list);
     static const int scale=std::atoi(os::env("RTA_HUD_PERCENT").c_str());
     static const bool contrast=os::env("RTA_TEXT_CONTRAST")=="1";
@@ -5695,6 +5726,19 @@ void sealNativeFrame(std::uint64_t tick,unsigned epoch){
         if(f.failed || f.dropped || (f.detached && f.vertices.empty()))++incomplete;
         if(frames%100==0)
             std::fprintf(stderr,"[native-coverage] frames=%u idle=%u incomplete=%u clocked=%u host_vertices=%zu host_texels=%zu\n",frames,empty,incomplete,native_frame::history.rendered,f.vertices.capacity()*sizeof(champions::display::Vtx),f.texels.capacity()*sizeof(unsigned));
+    }
+    auto& previous=native_frame::completed;
+    static const bool audit=os::env("RTA_FRAME_AUDIT")=="1";
+    const bool split=f.splitAfter(previous);
+    if(audit && f.direct)
+        std::fprintf(stderr,"[frame-seal] tick=%llu zone=%llx coverage=%u previous=%u hold=%d world=%u actors=%u failed=%d\n",
+            static_cast<unsigned long long>(tick),static_cast<unsigned long long>(f.zone),
+            f.coverage,previous.coverage,int(split),f.world,f.actors,int(f.failed));
+    if(split){
+        native_frame::history.reset();
+        native_frame::history.geometry.clear();
+        f.clear();
+        return;
     }
     native_frame::history.prepare(native_frame::completed,f,native_frame::now(),native_frame::refresh(),g_options.pal);
     std::swap(native_frame::building,native_frame::completed);
@@ -5880,7 +5924,8 @@ static void worldDraw(const Context& target){
             if(frame.failed)return;
             if(mesh::terrainPass=="native-only"){
                 if(bindings.materials[g.material].cutout){
-                    image|=engine::render::gpu::Surface::alphaReference;
+                    using Surface=engine::render::gpu::Surface;
+                    image|=Surface::coverage(Surface::Coverage::belowReference);
                 }else if(start==image && (visual::flags()&visual::anisotropic)){
                     auto& levels=t.mipLevels[slot];
                     if(levels.empty()){

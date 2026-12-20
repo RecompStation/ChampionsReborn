@@ -47,12 +47,28 @@ enum Effect : unsigned { gpuShadows=262144, worldLighting=2,colourBoost=8,ao=64,
 struct Surface {
     Layer layer=Layer::surface;
     // A low-pass cutout writes depth directly, without a translucent edge pass.
+    enum class Coverage { solid, high, low, belowReference };
+    static constexpr unsigned highAlphaCutout=0x80000000u;
+    static constexpr unsigned singlePass=0x40000000u;
     static constexpr unsigned lowAlphaCutout=0x04000000u;
     // Reference supplied in the vertex alpha byte instead of modulating opacity.
-    static constexpr unsigned alphaReference=lowAlphaCutout|0x40000000u;
+    static constexpr unsigned alphaReference=lowAlphaCutout|singlePass;
+    static constexpr unsigned coverage(Coverage mode){
+        switch(mode){
+            case Coverage::high:return highAlphaCutout;
+            case Coverage::low:return lowAlphaCutout;
+            case Coverage::belowReference:return alphaReference;
+            default:return 0;
+        }
+    }
+    static constexpr bool needsEdge(unsigned binding){
+        return (binding&(highAlphaCutout|singlePass))==highAlphaCutout;
+    }
     bool mask{},lit{},glossy{},keepLowAlpha{};
     unsigned bind(unsigned offset)const{
-        return offset|(state(layer,mask).blend==Blend::cutout?(keepLowAlpha?lowAlphaCutout:0x80000000u):0u)
+        auto mode=state(layer,mask).blend!=Blend::cutout?Coverage::solid:
+                  keepLowAlpha?Coverage::low:Coverage::high;
+        return offset|coverage(mode)
                      |(lit?0x10000000u:0u)|(glossy?0x08000000u:0u);
     }
 };
@@ -115,7 +131,8 @@ struct SceneQueue {
     struct Component {Instance model;unsigned first;};
     std::vector<Component> elements;
     void submit(const Instance& model,unsigned first,unsigned end){
-        if(!model.mesh || !model.pose || first>=end || model.mesh->indices.size()!=end-first)return;
+        if(!model.mesh || !model.pose || first>=end || first%3 || end%3 ||
+           model.mesh->indices.size()!=end-first)return;
         elements.push_back({model,first});
     }
 };
@@ -124,7 +141,7 @@ struct SceneQueue {
 struct Residency {
     struct Vertex {std::array<float,4> point;unsigned joints,weights,pad[2];};
     static_assert(sizeof(Vertex)==32);
-    struct Page {std::shared_ptr<const Geometry> owner;unsigned offset;};
+    struct Page {std::shared_ptr<const Geometry> owner;unsigned offset,bones;};
     std::unordered_map<const Geometry*,Page> pages;
     std::vector<Vertex> stream;
     struct Range {unsigned first,count,instances,start;};
@@ -139,24 +156,37 @@ struct Residency {
         unsigned cursor=0;
         if(stream.size()+stop>2*1024*1024)reset();
         std::unordered_map<const Rig*,unsigned> palettes;
-        std::unordered_map<const Geometry*,unsigned> groups;
+        const Geometry* previousMesh=nullptr;
         std::vector<std::vector<Word>> records;
         auto ordinary=[&](unsigned end){
             if(end>cursor){
                 draws.push_back({cursor,end-cursor,1,0});
-                groups.clear();
+                previousMesh=nullptr;
             }
         };
         for(auto& item:queue.elements){
             auto& mesh=item.model.mesh;
+            const auto& rig=item.model.pose;
+            if(!mesh || !rig || mesh->indices.empty() || mesh->indices.size()>stop)continue;
+            if(!palettes.contains(rig.get()) && !rig->valid())continue;
             auto count=unsigned(mesh->indices.size());
-            if(item.first<cursor || item.first>=stop || count>stop-item.first)continue;
-            // A malformed mesh remains in the ordinary vertex range.
-            if(!pages.contains(mesh.get()) && std::any_of(mesh->indices.begin(),mesh->indices.end(),
-               [&](auto slot){return slot>=mesh->points.size();}))continue;
+            if(item.first%3 || count%3 || item.first<cursor || item.first>=stop || count>stop-item.first)continue;
+            // A cached mesh can return with a shorter palette. Never read
+            // through that palette into the following instance's matrices.
+            unsigned bones=0;
+            if(auto it=pages.find(mesh.get());it!=pages.end())bones=it->second.bones;
+            else for(auto slot:mesh->indices){
+                if(slot>=mesh->points.size()){bones=65;break;}
+                auto& vertex=mesh->points[slot];
+                if(!vertex.accepts(64) || !std::all_of(vertex.point.begin(),vertex.point.end(),
+                   [](float v){return std::isfinite(v);})){bones=65;break;}
+                for(unsigned s=0;s<32;s+=8)if((vertex.weights>>s)&255)
+                    bones=std::max(bones,1u+((vertex.joints>>s)&255u));
+            }
+            if(bones>rig->count)continue; // retain the ordinary CPU-projected triangles
             ordinary(item.first);
             cursor=item.first+count;
-            auto [page,add]=pages.try_emplace(mesh.get(),Page{mesh,unsigned(stream.size())});
+            auto [page,add]=pages.try_emplace(mesh.get(),Page{mesh,unsigned(stream.size()),bones});
             if(add)for(unsigned slot:mesh->indices){
                 auto& p=mesh->points[slot];
                 stream.push_back({p.point,p.joints,p.weights,{}});
@@ -166,12 +196,14 @@ struct Residency {
                 auto row=convert(m+j);
                 data.push_back(std::bit_cast<Word>(row));
             }
-            auto [group,first]=groups.try_emplace(mesh.get(),unsigned(draws.size()));
-            if(first){
+            // Instance adjacent submissions only. A-B-A must stay in that
+            // order when A and B touch the same reverse-depth sample.
+            if(previousMesh!=mesh.get()){
+                previousMesh=mesh.get();
                 records.resize(draws.size()+1);
                 draws.push_back({page->second.offset,count,0,1});
             }
-            records[group->second].push_back({pose->second,item.first,page->second.offset,count});
+            records.back().push_back({pose->second,item.first,page->second.offset,count});
         }
         ordinary(stop);
         for(unsigned i=0;i<draws.size();++i)if(draws[i].start){

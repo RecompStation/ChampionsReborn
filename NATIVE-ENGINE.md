@@ -1,5 +1,52 @@
 # Native engine roadmap and implementation notes
 
+## Rendering stability checks (R1–R8)
+
+1. Set `RTA_FRAME_AUDIT=1` to trace input and completed frame coverage. Use
+   consecutive P6 captures from `--frames-dir` and capture stderr. Run
+   `python engine/tests/frame_audit.py captures --log replay.log --health`.
+   Use --health only with the full first-player red bar in widescreen gameplay.
+   Omit it for fades, menus or other layouts. --reference takes matched
+   captures of the same dimensions and ticks. This is a coarse image alarm.
+2. Native can receive only part of an authored draw list on one refresh.
+   When HUD and authored effects disappear together in uninterrupted gameplay,
+   keep the last complete picture for at most one refresh. Simulation continues.
+   Carry split widgets and map data only into immediate recovery. If a bank
+   switch delivers two HUD and effect lists, keep the fresh one when both
+   have map coverage or neither has a map. Never replay sampled particles.
+3. The shared material coverage and shader tests preserve authored reference
+   alpha and distinct hard and fractional coverage. Avoid global opacity overrides.
+4. Batch adjacent compatible instances only. Preserve A-B-A order and
+   existing reverse-depth and blend policies.
+5. Check texture and geometry input and cached joint requirements before
+   GPU submission. Keep ordinary projected ranges for unsupported instances.
+6. Reset identity on restore or scene discontinuity. A missing transform
+   can hide an actor without destroying it.
+7. Keep authored overlays and trails separate from simulated particles.
+   Reject non-finite samples and stably order source-over billboards.
+8. Run the renderer, native_pipeline, gpu_scene, scene_submission, scene_graph,
+   scene_lighting and frame_audit.py --self-test checks. Verify both setup
+   archives with UpdateTests.py. Linux CI includes the CPU renderer and scanner.
+
+### Windows game regression
+
+Use disposable profiles and the disc-specific ps2run executable. Restore a
+moving dungeon save-crystal route with the map open (US 2.00) or hub with
+map closed (EU 1.01). Use --widescreen, PS2_SCALE=1, RTA_VISUAL=203992.
+Relative to restore, drive lx alternately at 255 and 0 starting at ticks
+30, 80, 130, 210, 290 and 380 for 36, 40, 65, 70, 80 and 85 ticks.
+Compare 479 contiguous images for 480 ticks with PS2_GPU_BACKEND=vulkan
+and dx12. Keep checkpoints private and local to the matching build.
+
+Both Windows APIs passed on RX 7900 XT. US lost the HUD ten times before
+the fix. Afterwards ten single holds and four duplicate-list removals gave
+zero flagged frames. At tick 1927 the map went from 2582 to 1291 cells.
+EU needed neither intervention. End cycles matched across APIs at
+11218896186 US and 25244531654 EU. A 3840x2160 Vulkan window run per
+edition reproduced those counts. Hybrid controls sampled 60 images per
+edition with the HUD present. These runs do not validate panel scanout,
+all campaign transitions, the same dungeon on EU or Linux/Deck execution.
+
 ## Roadmap
 
 Updated against the `native-engine` working tree, including the native coverage and material tests. This is the working plan for the engine. Multiplayer has separate phase numbers in [Online research](ONLINE-RESEARCH.md).

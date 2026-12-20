@@ -111,10 +111,11 @@ template<class Vertex> struct IndexedMesh {
     std::uint64_t identity{};
     template<class Encode> bool seal(Encode encode){
         identity=0;
-        if(points.empty() || texels.size()!=points.size() || indices.size()%3)return false;
+        if(points.empty() || indices.empty() || texels.size()!=points.size() || indices.size()%3)return false;
         ContentKey key;
         key.add(unsigned(points.size()));
         for(unsigned i=0;i<points.size();++i){
+            if(!std::isfinite(texels[i].u) || !std::isfinite(texels[i].v))return false;
             encode(key,points[i]);
             key.scalar(texels[i].u);key.scalar(texels[i].v);
         }

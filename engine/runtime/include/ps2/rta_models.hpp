@@ -377,6 +377,8 @@ struct ModelAssets {
                 if(!rig && prepared.snapshot && prepared.offsets[i]<prepared.offsets[i+1]){
                     auto& matrix=prepared.snapshot->draws[prepared.offsets[i]].clip;
                     rig=std::make_shared<Rig>();
+                    // Rigid snapshots deliberately alias every authored joint.
+                    rig->count=std::size(rig->bones);
                     for(auto& bone:rig->bones)std::copy(matrix.begin(),matrix.end(),bone);
                 }
                 if(!rig)rig=evaluate(data,part.pose,frame);

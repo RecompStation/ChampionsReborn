@@ -23,6 +23,7 @@ int main(){
     atlas.sync(words,upload);
     assert(words==device);
     auto rig=std::make_shared<Rig>();
+    rig->count=2;
     auto& m=rig->bones[0];
     m[0]=m[5]=m[10]=m[15]=1;
     m[12]=3;
@@ -65,6 +66,21 @@ int main(){
     gpu.uploaded=96;
     gpu.plan(queue,9,320,224);
     assert(gpu.draws.size()==2 && gpu.stream.size()==3 && gpu.uploaded==96);
+    // Cached geometry must not index a bone from the next palette.
+    auto shortRig=std::make_shared<Rig>(*rig);shortRig->count=1;
+    queue.elements.clear();queue.submit({mesh,shortRig},0,3);
+    gpu.plan(queue,3,320,224);
+    assert(gpu.draws.size()==1 && !gpu.draws[0].start);
+    auto alternate=std::make_shared<Geometry>(*mesh);
+    queue.elements.clear();
+    queue.submit({mesh,rig},0,3);
+    queue.submit({alternate,rig},3,6);
+    queue.submit({mesh,rig},6,9);
+    gpu.plan(queue,9,320,224);
+    assert(gpu.draws.size()==3 && gpu.draws[0].first==gpu.draws[2].first);
+    assert(gpu.draws[0].first!=gpu.draws[1].first);
+    alternate->texels.resize(3);alternate->texels[2].u=NAN;
+    assert(!alternate->seal([](auto&,const auto&){}));
     auto invalid=std::make_shared<Geometry>();
     invalid->indices={1,2,3};
     queue.elements.clear();queue.submit({invalid,rig},0,3);
@@ -74,6 +90,15 @@ int main(){
     assert(!gpu.uploaded && gpu.pages.empty());
 
     auto tex=std::make_shared<Texture>();
+    {
+        SceneLayer list;
+        Widget bar{};bar.x=-20;bar.y=-180;bar.image=tex;
+        list.sprites={bar,bar};list.effects.resize(2);list.prefix={0,1,1};
+        assert(list.repeatedLayout(224));
+        list.map.resize(2);assert(!list.repeatedLayout(224));
+        list.prefix.map=1;assert(list.repeatedLayout(224));
+        list.sprites.back().label=true;assert(!list.repeatedLayout(224));
+    }
     tex->width=tex->height=1;tex->rgba.push_back({255,255,255,255});
     Interface layer;
     Particle p{};
@@ -105,5 +130,35 @@ int main(){
     assert(frame.vertices[6].color==2 && frame.vertices[12].color==1);
     assert(frame.vertices[6].x==100.f/128-1 && frame.offsets.size()==1);
     assert(frame.vertices[6].u==12.f/80);
+    using Surface=engine::render::gpu::Surface;
+    assert(Surface::needsEdge(Surface::coverage(Surface::Coverage::high)));
+    assert(!Surface::needsEdge(Surface::coverage(Surface::Coverage::belowReference)));
+    assert(!Surface::needsEdge(Surface::coverage(Surface::Coverage::low)));
+    LayerQuad particles[4]{};
+    particles[0].depth=.8f;particles[1].additive=true;
+    particles[2].depth=particles[3].depth=.2f;
+    particles[2].p[0].color=9;
+    orderParticles(particles);
+    assert(particles[0].p[0].color==9 && particles[2].depth==.8f && particles[3].additive);
+    auto count=layer.effects.size();
+    p.tint[1]=NAN;p.sample(1,basis,tex,layer);
+    assert(layer.effects.size()==count);
+    Frame old,next;
+    old.direct=next.direct=old.gameplay=next.gameplay=true;
+    old.world=next.world=old.zone=next.zone=next.detached=1;
+    old.tick=100;next.tick=101;
+    old.coverage=Frame::hud|Frame::automap|Frame::overlays;
+    for(auto incomplete:{0u,unsigned(Frame::automap)}){
+        next.coverage=incomplete;
+        assert(next.splitAfter(old));
+    }
+    next.coverage=Frame::hud|Frame::overlays;assert(!next.splitAfter(old));
+    next.coverage=0;next.epoch=1;assert(!next.splitAfter(old));
+    next.epoch=0;next.zone=2;assert(!next.splitAfter(old));
+    next.zone=1;next.tick=102;assert(!next.splitAfter(old));
+    next.tick=101;next.gameplay=false;assert(!next.splitAfter(old));
+    champions::EntitySet live;
+    live.begin(1,100,2);auto id=live.observe(42,7);live.finish();
+    live.begin(1,101,3);assert(live.observe(42,7)!=id);
     std::puts("renderer passed");
 }

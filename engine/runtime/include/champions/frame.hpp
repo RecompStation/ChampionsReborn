@@ -69,6 +69,7 @@ struct Widget {
     float x,y,u,v,X,Y,U,V;
     unsigned left,top,right,bottom,layer{};
     bool label{};
+    bool isHud(float height)const{return image && !label && x<0 && y<-.5f*height;}
     // Packed sprites and font atlases contain the even rows followed by
     // the odd rows. Normalise the two field offsets before clipping.
     bool progressive(){
@@ -180,6 +181,21 @@ struct SceneLayer : Interface {
     std::uint64_t serial{};
     unsigned dropped{},detached{};
     unsigned decodedPixels{},outputHeight{};
+    // Authored screen effects are submitted with the UI. Simulation
+    // particles are sampled separately and cannot signal UI completion.
+    unsigned authoredEffects{};
+    struct Counts { unsigned map{},effects{},widgets{}; } last,prefix;
+    bool restarted{};
+    // A refresh can contain the tail of one list and a new one. Require
+    // two HUDs and two authored passes before dropping the older tail.
+    bool repeatedLayout(float height)const{
+        if(!prefix.effects || prefix.effects>=effects.size() || !prefix.widgets ||
+           prefix.widgets>=sprites.size() || dropped || height<=0)return false;
+        if(!map.empty() && (!prefix.map || prefix.map>=map.size()))return false;
+        auto hud=[height](const Widget& q){return q.isHud(height);};
+        auto split=sprites.begin()+prefix.widgets;
+        return std::any_of(sprites.begin(),split,hud) && std::any_of(split,sprites.end(),hud);
+    }
 };
 template<class List> struct FrameMailbox {
     std::mutex lock;
@@ -203,18 +219,27 @@ template<class List> struct FrameMailbox {
         return result;
     }
 };
+// Only sort the simulated billboard range. The producer owns the order
+// of authored overlays and ribbons. Additive quads have a separate pass.
+inline void orderParticles(std::span<LayerQuad> batch){
+    if(std::all_of(batch.begin(),batch.end(),[](const auto& q){return q.additive;}))return;
+    auto end=std::stable_partition(batch.begin(),batch.end(),[](const auto& q){return !q.additive;});
+    std::stable_sort(batch.begin(),end,[](const auto& a,const auto& b){return a.depth<b.depth;});
+}
 struct Particle {
     float origin[3],velocity[3],acceleration[3],tint[4],fade[4];
     float radius,growth,u[2],v[2];
     bool additive=true;
     void sample(float age,const float (&basis)[16],const std::shared_ptr<const Texture>& image,
                 Interface& target)const{
-        if(!image || !(age>=0) || target.effects.size()>=8192)return;
+        if(!image || !(age>=0) || !std::isfinite(age))return;
+        if(target.effects.size()>=8192)return;
         auto& effects=target.effects;
         unsigned color=0;
         for(unsigned k=0;k<4;++k){
             float c=tint[k]+age*fade[k];
-            if(std::isfinite(c))color|=unsigned(std::clamp(c,0.f,255.f))<<(8*k);
+            if(!std::isfinite(c))return;
+            color|=unsigned(std::clamp(c,0.f,255.f))<<(8*k);
         }
         if(!(color>>24))return;
         float xyzw[4];
@@ -391,6 +416,21 @@ struct Frame {
     }
     bool failed{},direct{};
     unsigned detached{},dropped{};
+    enum Coverage : unsigned {hud=1,automap=2,overlays=4};
+    unsigned coverage{};
+    bool gameplay{};
+    bool sameWorld(const Frame& old)const{
+        return gameplay && old.gameplay && direct && old.direct && world && old.world && zone &&
+               !failed && !old.failed && !dropped && !old.dropped && w==old.w && h==old.h &&
+               outputHeight==old.outputHeight && epoch==old.epoch && zone==old.zone;
+    }
+    bool splitAfter(const Frame& old)const{
+        if(!sameWorld(old) || !detached || tick!=old.tick+1)return false;
+        // Missing a single optional layer is legal. Hold only a concurrent
+        // loss. The retained tick cannot match again on the next refresh.
+        constexpr unsigned pair=hud|overlays;
+        return (old.coverage&pair)==pair && !(coverage&pair);
+    }
     using Range=engine::presentation::Range;
     std::uint64_t zone{},tick{},epoch{};
     std::vector<Range> motion;
@@ -405,7 +445,7 @@ struct Frame {
     std::unordered_map<std::uint64_t,unsigned> offsets;
     void clear(){
         hazeTint=sprites=interfaceStart=0;w=h=outputHeight=sky=world=actors=0;failed=direct=gpuLight=false;detached=dropped=0;
-        motion.clear();zone=tick=epoch=0;
+        motion.clear();coverage=0;gameplay=false;zone=tick=epoch=0;
         queue.elements.clear();vertices.clear();texels.clear();offsets.clear();edges.clear();
     }
     unsigned bind(std::uint64_t key,render::Image image){
@@ -436,7 +476,10 @@ struct Frame {
         interfaceStart=unsigned(vertices.size());
         std::unordered_map<const Texture*,unsigned> images;
         auto layer=[&](const LayerQuad& q,bool map){
-            if(!q.image || vertices.size()+6>vertexLimit)return;
+            if(!q.image || !q.image->width || !q.image->height || !std::isfinite(q.depth))return;
+            for(auto& p:q.p)if(!std::isfinite(p.x) || !std::isfinite(p.y) ||
+                !std::isfinite(p.z) || !std::isfinite(p.u) || !std::isfinite(p.v))return;
+            if(vertices.size()+6>vertexLimit){++dropped;return;}
             if(map){
                 float x=q.p[0].x+w,y=q.p[0].y+h;
                 if(x<w*1.2f || x>2*w || y<0 || y>h)return;
@@ -455,7 +498,7 @@ struct Frame {
         // Reserve room for HUD and effects before adding optional edge work.
         auto reserve=6ull*(list.water.size()+list.effects.size()+list.map.size()+list.sprites.size());
         if(vertices.size()+reserve+3ull*edges.size()>vertexLimit){
-            for(auto& e:edges)for(unsigned i=0;i<3;i++)vertices[e.first+i].texture|=0x40000000u;
+            for(auto& e:edges)for(unsigned i=0;i<3;i++)vertices[e.first+i].texture|=engine::render::gpu::Surface::singlePass;
             edges.clear();
         }
         std::stable_sort(edges.begin(),edges.end(),[](auto a,auto b){return a.depth<b.depth;});
@@ -530,7 +573,7 @@ struct Frame {
                        const Actor& actor,const unsigned (&slots)[3]){
         if(failed || !w || !h)return;
         if(vertices.size()+3>vertexLimit){failed=true;return;}
-        if((tex&0x80000000u)){
+        if(engine::render::gpu::Surface::needsEdge(tex)){
             float z=(tri.p[0].screen.z+tri.p[1].screen.z+tri.p[2].screen.z)/(3.f*65535);
             if(std::isfinite(z))edges.push_back({std::clamp(z,0.f,1.f),unsigned(vertices.size())});
         }

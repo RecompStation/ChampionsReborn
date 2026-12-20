@@ -944,7 +944,9 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
         unsigned model=pool.model(p);
         if(!model || std::find(actorRoots,actorRoots+models.poses,p)!=actorRoots+models.poses)continue;
         float local[12];
-        if(!characterRoot(p,local))continue;
+        // A live pool record can temporarily lack a renderable transform.
+        // Retain its identity without submitting stale geometry.
+        if(!characterRoot(p,local)){entities.retain(p,model);continue;}
         // Keep the simulation lifetime independent of frustum membership.
         actorIdentity(p,model);
         ++visited;
@@ -1509,6 +1511,9 @@ inline void sceneEffects(unsigned desc){
         pages+=pool.count;
         particles(pool,atlas);
     }
+    auto& layer=ui::source.pending;
+    if(layer.effects.size()>layer.authoredEffects)
+        champions::display::orderParticles(std::span(layer.effects).subspan(layer.authoredEffects));
     std::shared_ptr<ui::Texture> ribbon;
     unsigned active=0;
     for(unsigned i=0;i<64;++i){
@@ -1707,6 +1712,12 @@ inline bool consumeRecord(Cpu& c,bool pal){
     c.r[2].d[0]=0;
     c.budget-=7;
     if(index>=2048)return true;
+    auto& layer=ui::source.pending;
+    // Widget construction can precede its first link. Use the counts at
+    // the previous link so the new run keeps its leading sprites.
+    if(detached && bank!=layer.bank)layer.prefix=layer.last;
+    layer.bank=bank;
+    layer.last={unsigned(layer.map.size()),unsigned(layer.effects.size()),unsigned(layer.sprites.size())};
     unsigned entry=counter-65536+bank*32768+index*16;
     unsigned texture=c.r[6].w[0];
     c.budget-=12;
@@ -1804,7 +1815,7 @@ inline void snapshot(unsigned records,const char* edition){
     in.viewHeight=desc?(pal?256:224):0;
     if(mesh::nativeFrame){
         if(visual::nativeStartup)motionReads.begin(desc?ld32(desc):0,frame_count(),restoreSerial,motionClips);
-        entities.begin(desc?ld32(desc):0,frame_count());
+        entities.begin(desc?ld32(desc):0,frame_count(),restoreSerial);
         using champions::EntityKind;
         const bool inventory=ui::source.pending.turntable(float(in.viewWidth),float(in.viewHeight));
         const bool fading=desc && inventoryTransition.observe(Roster::from(pal?0x450ac0:0x44f1c0));
@@ -1840,9 +1851,21 @@ inline void snapshot(unsigned records,const char* edition){
         ui::source.pending.outputHeight=desc?(pal?509:447):0;
         ui::source.pending.detached=detached;
         detached=0;
-        linkedPane=false;
         shape.caller=0;shape.ready.clear();
         run.glyphs.clear();layout.caller=0;
+        auto& layer=ui::source.pending;
+        const auto prefix=layer.prefix;
+        if(!inventory && !linkedPane && !layer.primeInventory && layer.repeatedLayout(float(in.viewHeight))){
+            if(os::env("RTA_FRAME_AUDIT")=="1")
+                std::fprintf(stderr,"[layout-restart] tick=%llu map=%u/%zu effects=%u/%zu widgets=%u/%zu\n",
+                    (unsigned long long)frame_count(),prefix.map,layer.map.size(),prefix.effects,layer.effects.size(),prefix.widgets,layer.sprites.size());
+            layer.map.erase(layer.map.begin(),layer.map.begin()+prefix.map);
+            layer.effects.erase(layer.effects.begin(),layer.effects.begin()+prefix.effects);
+            layer.sprites.erase(layer.sprites.begin(),layer.sprites.begin()+prefix.widgets);
+            layer.restarted=true;
+        }
+        linkedPane=false;
+        ui::source.pending.authoredEffects=unsigned(ui::source.pending.effects.size());
         if(!inventory)sceneEffects(desc);
         if(stats && frame_count()%300==0)
             std::fprintf(stderr,"[native-art] images=%zu hits=%u resident=%zu\n",

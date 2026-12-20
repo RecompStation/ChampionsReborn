@@ -67,10 +67,11 @@ public:
                 auto image=assets.image(d.material);
                 auto [addr,fresh]=textures.try_emplace(assets.materials[d.material].texture,unsigned(atlas.size()));
                 if(fresh){
-                    if(image.w>65535 || image.h>65535 || atlas.size()+1+image.rgba.size()>wordLimit)return {};
+                    if(image.w>65535 || image.h>16383 || atlas.size()+1+image.rgba.size()>wordLimit)return {};
                     atlas.push_back(image.w|(image.h<<16));
                     for(auto pixel:image.rgba)atlas.push_back(std::bit_cast<unsigned>(pixel));
                 }
+                if(!d.mesh || d.mesh->points.size()!=d.mesh->texels.size())return {};
                 auto& mesh=*d.mesh;
                 if(mesh.indices.empty() || mesh.indices.size()%3 || v.size()+mesh.indices.size()>vertexLimit)return {};
                 auto first=unsigned(v.size());

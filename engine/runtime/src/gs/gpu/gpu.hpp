@@ -41,7 +41,7 @@ bool renderBetweenTicks(unsigned epoch);
 bool ownsPicture();
 bool nativeOutput(DisplaySource& src);
 bool beginModels(unsigned w,unsigned h);
-void drawInterface(const ui::List& list,unsigned w,unsigned h);
+void drawInterface(ui::List& list,unsigned w,unsigned h,std::uint64_t tick,unsigned epoch);
 void planNativeFrame(unsigned w,unsigned h,const champions::lighting::Frame& lighting,const bridge::PlayerStatus (&status)[4]);
 void finishTerrain(const champions::lighting::Frame& lighting);
 void beginOpaque(const State& state,const champions::lighting::Frame& lighting);

@@ -196,6 +196,12 @@ static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unuse
 #ifdef PS2_GPU
     auto list=mesh::nativeFrame?ui::exchange.take(input?input->interfaceId:0):ui::List{};
     bool isolated=mesh::terrainPass=="native-only";
+    static const bool audit=os::env("RTA_FRAME_AUDIT")=="1";
+    if(audit && isolated)
+        std::fprintf(stderr,"[frame-audit] tick=%llu epoch=%u area=%llx serial=%llu detached=%u widgets=%zu map=%zu effects=%zu water=%zu dropped=%u inventory=%d movie=%d\n",
+            static_cast<unsigned long long>(frame),epoch,static_cast<unsigned long long>(input?input->area:0),
+            static_cast<unsigned long long>(list.serial),list.detached,list.sprites.size(),list.map.size(),
+            list.effects.size(),list.water.size(),list.dropped,int(list.originalInventory),int(list.scriptedVideo));
     primeInventory=isolated && list.primeInventory && !list.originalInventory;
     seedInventory=primeInventory && list.seedInventory;
     bool enabled=mesh::nativeFrame && input && gpu::mode()!=gpu::Mode::off && (visual::flags()&visual::renderer);
@@ -272,7 +278,7 @@ static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unuse
             else assets.draw(terrain.files,list.models,emit,unsigned(frame),sceneStats);
         }
         if(enabled && isolated)
-            gpu::drawInterface(list,input->viewWidth,input->viewHeight);
+            gpu::drawInterface(list,input->viewWidth,input->viewHeight,frame,epoch);
         if(isolated)gpu::sealNativeFrame(frame,epoch);
     }
 #endif

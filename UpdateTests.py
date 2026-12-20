@@ -74,6 +74,19 @@ class Updates(unittest.TestCase):
                 self.assertEqual(windows.read(config.name), config.read_bytes())
                 self.assertEqual(windows.read(config.name), linux.extractfile("Champions-Reborn/"+config.name).read())
 
+    def test_shared_engine_payload(self):
+        # The two installers must both support a clean compile without
+        # relying on an older installation to supply missing headers.
+        headers = (ROOT/"engine/runtime/include").rglob("*.hpp")
+        paths = [p.relative_to(ROOT).as_posix() for p in headers]
+        paths += ["engine/tests/renderer.cpp", "engine/tests/frame_audit.py"]
+        with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as win, tarfile.open(ROOT/updates.ASSET) as linux:
+            for name in paths:
+                expected = (ROOT/name).read_bytes()
+                self.assertEqual(win.read(name), expected, name)
+                self.assertEqual(linux.extractfile("Champions-Reborn/"+name).read(),
+                                 expected.replace(b"\r\n", b"\n") if name.endswith(".py") else expected, name)
+
     def test_windows(self):
         with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as z:
             for path in ["VERSION","Launcher/Updates.cs","ChampionsReborn.exe","Build-RTA.ps1"]:

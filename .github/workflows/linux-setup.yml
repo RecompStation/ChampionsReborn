@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['Linux/**', 'engine/runtime/**', 'engine/host/**', 'engine/CMakeLists.txt', 'engine/tests/native_pipeline.cpp', 'engine/tests/scheduler.cpp', 'engine/tests/read_ahead.cpp', 'engine/tests/music.cpp', 'engine/tests/environmental_return.cpp', 'engine/tests/dialogue.cpp', 'engine/tests/media_clock.cpp', 'engine/tests/scene_submission.cpp', 'release-files.txt', '.github/workflows/linux-setup.yml']
+    paths: ['Linux/**', 'engine/runtime/**', 'engine/host/**', 'engine/CMakeLists.txt', 'engine/tests/renderer.cpp', 'engine/tests/frame_audit.py', 'engine/tests/native_pipeline.cpp', 'engine/tests/scheduler.cpp', 'engine/tests/read_ahead.cpp', 'engine/tests/music.cpp', 'engine/tests/environmental_return.cpp', 'engine/tests/dialogue.cpp', 'engine/tests/media_clock.cpp', 'engine/tests/scene_submission.cpp', 'release-files.txt', '.github/workflows/linux-setup.yml']
 permissions:
   contents: read
 jobs:
@@ -42,6 +42,9 @@ jobs:
           ninja -C build/check -j3 ps2padtest champions_mpeg
           "$CXX" -std=c++20 -Iruntime/include tests/native_pipeline.cpp -o build/native_pipeline
           build/native_pipeline
+          "$CXX" -std=c++20 -Iruntime/include tests/renderer.cpp -o build/renderer
+          build/renderer
+          python3 tests/frame_audit.py --self-test
           "$CXX" -std=c++20 -Iruntime/include tests/scheduler.cpp -o build/scheduler
           build/scheduler
           "$CXX" -std=c++20 -pthread -Iruntime/include tests/read_ahead.cpp -o build/read_ahead

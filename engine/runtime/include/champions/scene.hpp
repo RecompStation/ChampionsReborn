@@ -130,10 +130,10 @@ struct EntitySet {
     using Key=std::uint64_t;
     struct Item {Key model,identity,last;};
     std::unordered_map<Key,Item> items;
-    Key serial{},area{},tick{};
-    void begin(Key zone,Key frame){
-        if(zone!=area || frame!=tick+1)items.clear();
-        tick=frame;area=zone;
+    Key serial{},area{},tick{},epoch{};
+    void begin(Key zone,Key frame,Key generation=0){
+        if(zone!=area || frame!=tick+1 || epoch!=generation)items.clear();
+        tick=frame;area=zone;epoch=generation;
     }
     // A pool can recycle an occupied slot between two render observations,
     // even for an identical model. The next observation must mint a new ID.

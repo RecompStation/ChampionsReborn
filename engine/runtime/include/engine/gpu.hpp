@@ -331,8 +331,21 @@ inline constexpr auto resolve=R"WGSL(
 fn bounded(p:vec2i) -> vec2i {
     return clamp(p,vec2i(0),vec2i(textureDimensions(colorTarget))-1);
 }
+// Smooth highlight extraction in the scene's display-referred colour space.
+// Include saturated emissive sources without lighting every bright midtone.
 fn bright(rgb:vec3f) -> vec3f {
-    return rgb*smoothstep(0.63,0.97,max(rgb.x,max(rgb.y,rgb.z)));
+    let energy=mix(dot(rgb,vec3f(0.2126,0.7152,0.0722)),max(rgb.x,max(rgb.y,rgb.z)),0.65);
+    return rgb*smoothstep(0.56,0.96,energy);
+}
+fn gradeScene(rgb:vec3f)->vec3f {
+    let y=dot(rgb,vec3f(0.2126,0.7152,0.0722));
+    let mid=4.0*y*(1.0-y);
+    let chroma=rgb-vec3f(y);
+    // Lift low midtones slightly, taper saturation at the gamut boundary.
+    let spread=max(rgb.x,max(rgb.y,rgb.z))-min(rgb.x,min(rgb.y,rgb.z));
+    let tone=y+mid*(0.016+0.075*(y-0.45));
+    let tint=mix(vec3f(-0.009,0.0,0.014),vec3f(0.017,0.004,-0.012),smoothstep(0.2,0.8,y));
+    return clamp(vec3f(tone)+chroma*(1.0+0.14*mid*(1.0-spread))+mid*tint,vec3f(0),vec3f(1));
 }
 // Estimate the view-space face slope from reverse depth. Use the
 // shallower one-sided difference at silhouettes to avoid lighting across
@@ -346,9 +359,6 @@ fn slope(p:vec2i,d:vec2i,z:f32)->f32 {
     let p=vec2i(pos.xy);
     let bits=outputInfo.samples.x;
     let z=textureLoad(worldDepth,p,0);
-    let size=max(1,i32(outputInfo.width/640u));
-    let directions=array<vec2i,4>(vec2i(1,0),vec2i(0,1),vec2i(1,1),vec2i(1,-1));
-    let taps=select(4u,2u,(bits&32768u)!=0u);
     var rgb=textureLoad(colorTarget,p,0).rgb;
     if(z>0 && (bits&2u)!=0u){
         let dims=vec2f(textureDimensions(colorTarget));
@@ -357,28 +367,42 @@ fn slope(p:vec2i,d:vec2i,z:f32)->f32 {
         let diffuse=dot(normalize(face),vec3f(0.46,0.64,0.61));
         rgb*=clamp(128.0+20.0*(diffuse-0.52),106.0,140.0)/128.0;
     }
-    if(z>0 && (bits&8u)!=0u){
-        let luma=dot(rgb,vec3f(0.2126,0.7152,0.0722));
-        rgb=clamp((rgb-luma)*1.05+vec3f(luma*1.035+1.0/255.0),vec3f(0),vec3f(1));
-    }
-    var glow=vec3f(0);
-    var darkness=0.0;
-    for(var i=0u;i<taps;i++){
-        let d=directions[i]*size;
-        if((bits&64u)!=0u && z>0){
-            let a=textureLoad(worldDepth,bounded(p+d*3),0)-z;
-            let b=textureLoad(worldDepth,bounded(p-d*3),0)-z;
-            let r=max(0.0001,z*0.07);
-            darkness+=clamp((a+b)/r,0.0,1.0)*(1.0-smoothstep(r*2,r*5,max(abs(a),abs(b))));
+    // Opposing samples cancel projected slopes. Rotate successive rings to
+    // avoid axial streaks and keep the pattern fixed between refreshes.
+    let rays=array<vec2f,12>(
+        vec2f(1,0),vec2f(0,1),vec2f(0.71,0.71),vec2f(-0.71,0.71),
+        vec2f(0.92,0.38),vec2f(-0.38,0.92),vec2f(0.38,0.92),vec2f(-0.92,0.38),
+        vec2f(0.98,0.20),vec2f(-0.20,0.98),vec2f(0.56,0.83),vec2f(-0.83,0.56));
+    let cheap=(bits&32768u)!=0u;
+    let aoOn=z>0 && (bits&64u)!=0u;
+    let bloomOn=(bits&128u)!=0u;
+    if(aoOn || bloomOn){
+        let scale=max(0.75,f32(outputInfo.height)/448.0);
+        var glow=vec3f(0);
+        var darkness=0.0;
+        let stepCount=select(4u,2u,cheap);
+        for(var i=0u;i<3u*stepCount;i++){
+            let ring=i/stepCount;
+            let axis=rays[ring*4u+i%stepCount];
+            let weight=vec3f(0.46,0.34,0.20)[ring]/f32(stepCount);
+            if(aoOn){
+                let d=vec2i(round(axis*scale*vec3f(1.6,4.0,9.0)[ring]));
+                let a=textureLoad(worldDepth,bounded(p+d),0);
+                let b=textureLoad(worldDepth,bounded(p-d),0);
+                let dz=(vec2f(a,b)-vec2f(z))/max(z,0.00001);
+                let fade=1.0-smoothstep(0.055,0.18,max(abs(dz.x),abs(dz.y)));
+                darkness+=weight*fade*smoothstep(0.0015,0.032,dz.x+dz.y);
+            }
+            if(bloomOn){
+                let d=vec2i(round(axis*scale*vec3f(1.6,4.8,10.5)[ring]));
+                glow+=weight*0.5*(bright(textureLoad(colorTarget,bounded(p+d),0).rgb)
+                                 +bright(textureLoad(colorTarget,bounded(p-d),0).rgb));
+            }
         }
-        if((bits&128u)!=0u){
-            glow+=bright(textureLoad(colorTarget,bounded(p+d*2),0).rgb);
-            glow+=bright(textureLoad(colorTarget,bounded(p-d*2),0).rgb);
-            glow+=0.5*bright(textureLoad(colorTarget,bounded(p+d*5),0).rgb);
-            glow+=0.5*bright(textureLoad(colorTarget,bounded(p-d*5),0).rgb);
-        }
+        rgb*=1.0-0.42*darkness;
+        rgb+=0.38*glow*(vec3f(1)-rgb);
     }
-    rgb=rgb*(1.0-darkness*(0.35/f32(taps)))+glow*(0.065/f32(taps));
+    if(z>0 && (bits&8u)!=0u){rgb=gradeScene(rgb);}
     if((bits&256u)!=0u && z>0){
         let scale=bitcast<f32>(outputInfo.samples.y);
         let bias=bitcast<f32>(outputInfo.samples.z);

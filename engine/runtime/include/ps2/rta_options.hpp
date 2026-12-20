@@ -867,14 +867,14 @@ struct RtaOptions {
                 row(resetRow,resetDone?"Defaults Restored":"Reset all Visual settings");
             }else if(page==8){
                 toggle(visual::smooth,"Anti-aliasing");
-                toggle(visual::grade,"Colour boost");
+                toggle(visual::grade,native?"Colour grading":"Colour boost");
                 toggle(visual::textures,"HD packs (restart)");
                 if(native)toggle(visual::anisotropic,"Anisotropic filtering");
             }else if(page==9){
                 row(-1,bits&visual::dynamic?"Lighting: Dynamic":bits&visual::lighting?"Lighting: Enhanced":"Lighting: Original");
                 row(-1,bits&(visual::castShadows|visual::gpuShadows)?"Shadows: Enhanced":"Shadows: Original");
-                toggle(visual::occlusion,"Ambient occlusion");
-                toggle(visual::bloom,"Bloom");
+                toggle(visual::occlusion,native?"Multi-scale occlusion":"Ambient occlusion");
+                toggle(visual::bloom,native?"Soft bloom":"Bloom");
                 toggle(visual::reflections,"Reflections");
                 toggle(visual::haze,"Distance haze");
                 toggle(visual::mist,"Ground mist");

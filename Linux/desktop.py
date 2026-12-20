@@ -194,6 +194,9 @@ class Desktop:
 
     def refresh_mode(self):
         native=self.render_mode.current()==1
+        self.visual_boxes[8].configure(text="Colour grading" if native else "Colour boost")
+        self.visual_boxes[64].configure(text="Ambient occlusion (multi-scale)" if native else "Ambient occlusion")
+        self.visual_boxes[128].configure(text="Soft bloom" if native else "Bloom")
         for flag in (1,512,4,131072):
             self.visual_boxes[flag].configure(state="normal" if native==(flag==131072) else "disabled")
 

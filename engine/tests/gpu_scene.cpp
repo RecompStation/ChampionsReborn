@@ -172,6 +172,15 @@ int main(int argc,char** argv){
         check(bool(packet),"prepare");
         return packet;
     };
+    // A shallow depth step should darken only the receiving surface.
+    add(place(.65f,.15f,.21f,.18f,.2f),{0,160,0,255});
+    auto flat=render(*prepare());
+    for(unsigned quality:{0u,unsigned(gpu::economy)}){
+        auto shaded=render(*prepare(gpu::ao|quality));
+        check(delta(flat,shaded)>20,"contact occlusion");
+        check(flat[72*W+83]==shaded[72*W+83] && flat[14*W+128]==shaded[14*W+128],"flat or UI occlusion");
+    }
+    items.pop_back();surfaces.pop_back();materials.pop_back();pixels.pop_back();
     materials[0].width=2;
     auto bad=scene.freeze<Vertex>(items,camera);
     check(!Packet::compile(*bad,{1,materials,{}},surfaces,l),"missing textures");
@@ -189,7 +198,7 @@ int main(int argc,char** argv){
     probe(115,72,{10,30,180,255});probe(141,72,{100,80,50,255});
     probe(160,56,{50,120,50,255});
     probe(38,16,{40,80,255,255});probe(54,14,{240,200,20,255});
-    for(unsigned bit:{gpu::bloom,gpu::dynamicLight,gpu::shadows,gpu::reflection}){
+    for(unsigned bit:{gpu::colourBoost,gpu::bloom,gpu::dynamicLight,gpu::shadows,gpu::reflection}){
         auto image=render(*prepare(bit));
         auto n=delta(base,image);
         std::printf("effect %u changed %u pixels\n",bit,n);

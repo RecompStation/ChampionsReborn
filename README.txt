@@ -61,6 +61,14 @@ shadow map and Hybrid uses the CPU scene map. Contact shadows remains a
 separate Hybrid option under Advanced. Reset on the main Visual page
 restores Hybrid and the defaults.
 
+Native mode upgrades the existing switches without changing saved preferences.
+Image quality > Colour grading adjusts midtone contrast, saturation and tint.
+Lighting and effects > Multi-scale occlusion (Ambient occlusion in the launcher)
+adds contact shading at three distances. Soft bloom spreads light around bright
+highlights. Effects quality Low halves the sampling directions for both.
+These filters run before the foreground UI. Hybrid retains its original effects.
+Restart the game when changing rendering modes.
+
 The game still handles effects, menus and gameplay timing.
 
 Under Visual, select an example or type an asset key and choose Preview

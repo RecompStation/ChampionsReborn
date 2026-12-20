@@ -457,6 +457,10 @@ partial class Champions : Form, IMessageFilter {
             checks[flag]=box;
         }
         void RefreshMode(){
+            bool native=mode.SelectedIndex==1;
+            checks[8].Text=native?"Colour grading":"Colour boost";
+            checks[64].Text=native?"Ambient occlusion (multi-scale)":"Ambient occlusion";
+            checks[128].Text=native?"Soft bloom":"Bloom";
             checks[1].Enabled=checks[512].Enabled=checks[4].Enabled=mode.SelectedIndex==0;
             checks[131072].Enabled=mode.SelectedIndex==1;
         }

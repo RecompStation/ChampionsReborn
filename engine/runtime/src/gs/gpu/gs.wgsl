@@ -1350,6 +1350,12 @@ fn visual_contact(s: Setup, x: i32, y: i32, z: u32) -> f32 {
     return 1.0-valid*shade*0.035;
 }
 
+fn adjustWorld(rgb:vec3f,levels:u32)->vec3f {
+    let y=dot(rgb,vec3f(0.2126,0.7152,0.0722));
+    let boosted=clamp(rgb+(rgb-vec3f(y))*(0.10*f32(levels&3u)),vec3f(0),vec3f(1));
+    // S-curve with fixed black, midpoint and white. Midpoint slope increases 10% per step.
+    return boosted+boosted*(1.0-boosted)*(boosted-0.5)*(0.4*f32((levels>>2u)&3u));
+}
 fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr, material_bits: u32, light: f32, surface: u32) {
     let ux = u32(x);
     let uy = u32(y);
@@ -1480,9 +1486,8 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr, material_bits: u32, light: f
         b = i32(clamp(f32(b)*factor+0.5,0.0,255.0));
     }
     if ((material_bits&0x200u)!=0u) {
-        let rgb = vec3<f32>(f32(r), f32(g), f32(b));
-        let luma = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-        let graded = clamp((rgb-vec3<f32>(luma))*1.05 + vec3<f32>(luma*1.035+1.0), vec3<f32>(0.0), vec3<f32>(255.0));
+        let rgb = vec3f(f32(r), f32(g), f32(b));
+        let graded = adjustWorld(rgb/255.0,prm(17u))*255.0+0.5;
         r = i32(graded.x);
         g = i32(graded.y);
         b = i32(graded.z);

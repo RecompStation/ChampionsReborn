@@ -142,9 +142,14 @@ Use **Visual** in the launcher or **Options > Visual** in the title and pause me
 - **Effects quality** changes the cost of enabled effects. Low reduces shadow
   resolution, reflection steps and fullscreen filter work.
 - **Image quality** includes Anti-aliasing (formerly Edge smoothing), Colour
-  boost, HD texture packs and, in Reborn Renderer mode, Anisotropic filtering. The
+  boost, Contrast, HD texture packs and, in Reborn Renderer mode, Anisotropic filtering. The
   latter builds mipmaps for opaque terrain and takes up to four samples.
   Anti-aliasing runs during presentation. Reborn High also smooths depth edges before drawing the HUD.
+- **Colour boost** increases saturation. **Contrast** increases the separation
+  of light and dark midtones while keeping black and white fixed. Each has
+  Off, Low, Medium and High. The old On setting starts at Low without the
+  old brightness or tint adjustment. Both controls default to Off and apply
+  live under Options → Visual → Image quality in both renderers.
 - **Lighting and effects** groups Lighting, Shadows, Ambient Occlusion, Bloom,
   Reflections and Distance haze. Enhanced lighting selects the
   previous World lighting effect. Dynamic selects the local light option.

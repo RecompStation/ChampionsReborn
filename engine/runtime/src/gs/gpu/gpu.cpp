@@ -3466,7 +3466,7 @@ void flush_batch() {
         }
     }
     const std::uint32_t param = push_params({tile_offset, prim_offset, setup_offset, lists.tiles, list_offset, snapshot_lo, snapshot_hi, snapshot_stride, snapshot_run, mip_offset,
-                                             alias_list, alias_serial, alias_x, alias_y, alias_w, alias_h, g_live ? 0u : visual::flags() & visual::post});
+                                             alias_list, alias_serial, alias_x, alias_y, alias_w, alias_h, g_live ? 0u : visual::flags() & visual::post, visual::tone()});
     note_raster(prims, lists.tiles, lists.total, snapshot);
     if (stat::g_on) {
         stat::batch(prims, kWhyName[g_why]);

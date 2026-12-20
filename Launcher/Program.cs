@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true,int GraphicsApi=0,int RenderHz=0);
+record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true,int GraphicsApi=0,int RenderHz=0,int Tone=-1);
 partial class Champions : Form, IMessageFilter {
     static readonly string home=AppContext.BaseDirectory, engine=Path.Combine(home,"engine"),
         disc=Path.Combine(home,"disc.path"),
@@ -126,6 +126,9 @@ partial class Champions : Form, IMessageFilter {
                    DisplayUpdate("[rta-full] 0",online) is not {Full:false,ProfileName:"Test One"})return 10;
                 if(DisplayUpdate("[rta-hz] 144",sample) is not {RenderHz:144} ||
                    DisplayUpdate("[rta-hz] 61",sample)!=null)return 19;
+                if(ToneLevels(new Settings(Visual:8))!=1 || ToneLevels(new Settings(Visual:16))!=0 ||
+                   DisplayUpdate("[rta-tone] 15",sample) is not {Tone:15} ||
+                   DisplayUpdate("[rta-tone] 16",sample)!=null)return 19;
                 if(DisplayUpdate("[rta-api] 2",sample) is not {GraphicsApi:2} ||
                    DisplayUpdate("[rta-api] 3",sample)!=null)return 18;
                 if(DisplayUpdate("[rta-visual] 65535",sample) is not {Visual:65535} ||
@@ -409,6 +412,8 @@ partial class Champions : Form, IMessageFilter {
         if(parts.Length>=2 && int.TryParse(parts[1],out int value)){
             if(parts[0]=="[rta-hz]" && parts.Length==2 && RenderRates.Contains(value))
                 return current with{RenderHz=value};
+            if(parts[0]=="[rta-tone]" && parts.Length==2 && value is >=0 and <=15)
+                return current with{Tone=value};
             if(parts[0]=="[rta-api]" && parts.Length==2 && value is >=0 and <=2)
                 return current with{GraphicsApi=value};
             if(parts[0]=="[rta-visual]" && parts.Length==2 && value is >=0 and <=VisualMask)
@@ -533,6 +538,7 @@ partial class Champions : Form, IMessageFilter {
             File.WriteAllLines(keys+".tmp",lines);File.Move(keys+".tmp",keys,true);
     }
     const int NativeMode=1<<16, VisualMask=int.MaxValue;
+    static int ToneLevels(Settings s)=>s.Tone is >=0 and <=15?s.Tone:(VisualFlags(s)>>3)&1;
     static int VisualFlags(Settings s){
         if(s.Visual is >=0 and <=VisualMask)return s.Visual;
         if(s.NativeMesh)return 17;
@@ -566,16 +572,25 @@ partial class Champions : Form, IMessageFilter {
         var quality=Choice("Effects quality",0,220,["High","Low"],(flags&32768)!=0?1:0);
         var lighting=Choice("Lighting",245,220,["Original","Enhanced","Dynamic"],(flags&2048)!=0?2:flags>>1&1);
         var shadows=Choice("Shadows",490,220,["Original","Enhanced"],(flags&(4096|262144))!=0?1:0);
+        var tone=ToneLevels(settings);
+        ComboBox Level(string label,int x,int value){
+            var box=Add(page,new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList},x,93,343,28);
+            foreach(var level in new[]{"Off","Low","Medium","High"})box.Items.Add(label+": "+level);
+            box.SelectedIndex=value;
+            return box;
+        }
+        var boost=Level("Colour boost",0,tone&3);
+        var contrast=Level("Contrast",367,tone>>2);
         (int flag,string label)[] options=[
             (16,"Anti-aliasing"),(131072,"Anisotropic filtering (Reborn Renderer)"),
-            (8,"Colour boost"),(32,"HD texture packs (restart)"),
+            (32,"HD texture packs (restart)"),
             (64,"Ambient Occlusion"),(128,"Bloom"),(8192,"Reflections"),(256,"Distance haze"),
             (1024,"Native animation"),
             (1,"Native character meshes (Original)"),(512,"Enhanced geometry"),(4,"Contact shadows (Original)")];
         var checks=new Dictionary<int,CheckBox>();
         for(int i=0;i<options.Length;i++){
             var (flag,label)=options[i];
-            var box=Add(page,new BrassCheck(),(i%2)*367,96+(i/2)*25,360,25,label);
+            var box=Add(page,new BrassCheck(),(i%2)*367,121+(i/2)*25,360,25,label);
             box.Checked=(flags&flag)!=0;
             checks[flag]=box;
         }
@@ -597,7 +612,6 @@ partial class Champions : Form, IMessageFilter {
         filter.SelectedIndex=((flags>>21)&3)==3?2:(flags>>19)&1;
         void RefreshMode(){
             bool native=mode.SelectedIndex==1;
-            checks[8].Text=native?"Colour grading":"Colour boost";
             checks[128].Text=native?"Soft bloom":"Bloom";
             checks[1].Visible=checks[512].Visible=checks[4].Visible=!native;
             zoom.Visible=filter.Visible=native;
@@ -617,6 +631,7 @@ partial class Champions : Form, IMessageFilter {
         Btn(actionsBar,0,2,186,"Apply visual",()=>{
             int bits=mode.SelectedIndex==1?NativeMode:0;
             foreach(var (flag,box) in checks)if(box.Checked)bits|=flag;
+            if(boost.SelectedIndex>0)bits|=8;
             bits|=zoom.SelectedIndex<<23;
             bits|=filter.SelectedIndex switch {
                 1=>(1<<19)|(2<<21)|(1<<20),
@@ -627,15 +642,15 @@ partial class Champions : Form, IMessageFilter {
             if(shadows.SelectedIndex==1)bits|=4096;
             bits|=lighting.SelectedIndex switch{1=>2,2=>2048|(flags&2),_=>0};
             flags=bits;
-            Save(settings with{Visual=bits,GraphicsApi=api.SelectedIndex,NativeMesh=false,FullContent=full.Checked});
+            Save(settings with{Visual=bits,Tone=boost.SelectedIndex|(contrast.SelectedIndex<<2),GraphicsApi=api.SelectedIndex,NativeMesh=false,FullContent=full.Checked});
         },true);
         Btn(actionsBar,195,2,200,"Reset defaults",()=>{
             mode.SelectedIndex=api.SelectedIndex=0;
             flags=16;
-            zoom.SelectedIndex=filter.SelectedIndex=quality.SelectedIndex=lighting.SelectedIndex=shadows.SelectedIndex=0;
+            boost.SelectedIndex=contrast.SelectedIndex=zoom.SelectedIndex=filter.SelectedIndex=quality.SelectedIndex=lighting.SelectedIndex=shadows.SelectedIndex=0;
             foreach(var (flag,box) in checks)box.Checked=flag==16;
             full.Checked=false;
-            Save(settings with{Visual=16,GraphicsApi=0,NativeMesh=false,FullContent=false});
+            Save(settings with{Visual=16,Tone=0,GraphicsApi=0,NativeMesh=false,FullContent=false});
         });
         Btn(actionsBar,405,2,275,"Open Textures folder",()=>{
             var folder=Directory.CreateDirectory(Path.Combine(saveRoot,"Textures"));
@@ -764,6 +779,7 @@ partial class Champions : Form, IMessageFilter {
         p.Environment["RTA_TEXT"]="1";
         int visual=VisualFlags(settings);
         p.Environment["RTA_VISUAL"]=visual.ToString();
+        p.Environment["RTA_TONE"]=ToneLevels(settings).ToString();
         p.Environment["RTA_RENDER_HZ"]=(RenderRates.Contains(settings.RenderHz)?settings.RenderHz:0).ToString();
         p.Environment["RTA_GRAPHICS_API"]=settings.GraphicsApi switch {1=>"1",2=>"2",_=>"0"};
         p.Environment.TryAdd("RTA_UI_DIR",Path.Combine(saveRoot,"Textures","UI"));

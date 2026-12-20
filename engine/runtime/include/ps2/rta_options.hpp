@@ -155,7 +155,7 @@ struct RtaOptions {
                 if(modes[i].w==960 && modes[i].h==720)mode=int(i);
             scale=1;aspect=full=0;rateIndex=0;applied=false;
         }
-        if(page==7){visual::set(visual::defaults);visual::setApi(visual::automatic);}
+        if(page==7){visual::setTone(0);visual::set(visual::defaults);visual::setApi(visual::automatic);}
         if(page==5){
             confirmCampaign=false;room::chatButton=4;room::resetChat=true;room::profileName="Player";saveOnline();
         }
@@ -877,7 +877,9 @@ struct RtaOptions {
                 row(resetRow,resetDone?"Defaults Restored":"Reset all Visual settings");
             }else if(page==8){
                 toggle(visual::smooth,"Anti-aliasing");
-                toggle(visual::grade,native?"Colour grading":"Colour boost");
+                constexpr const char* levels[]={"Off","Low","Medium","High"};
+                row(-1,std::string("Colour boost: ")+levels[visual::tone()&3]);
+                row(-1,std::string("Contrast: ")+levels[visual::tone()>>2]);
                 toggle(visual::textures,"HD packs (restart)");
                 if(native)toggle(visual::anisotropic,"Anisotropic filtering");
             }else if(page==9){
@@ -1063,7 +1065,14 @@ struct RtaOptions {
             consume=yes|0xc0a000;
         } else if(page>=7 && page<=10 && ((press&yes) || (repeat&0xc0a000))){
             auto bits=visual::requested();
-            if(page==10 && (bits&visual::nativeMode) && index>0){
+            if(page==8 && (index==1 || index==2)){
+                unsigned shift=index==1?0:2;
+                unsigned levels=visual::tone();
+                unsigned next=((levels>>shift)+((repeat&0x408000)?3:1))&3;
+                levels=(levels&~(3u<<shift))|(next<<shift);
+                visual::setTone(levels);
+                bits=(bits&~visual::grade)|((levels&3)?unsigned(visual::grade):0u);
+            }else if(page==10 && (bits&visual::nativeMode) && index>0){
                 if(index==3 || index==4){
                     const unsigned count=index==4?6:3;
                     const auto level=index==3?visual::uiQuality(bits):(bits>>23)&7;
@@ -1088,7 +1097,7 @@ struct RtaOptions {
             }else{
                 constexpr unsigned switches[][7]={
                     {visual::nativeMode,visual::economy},
-                    {visual::smooth,visual::grade,visual::textures,visual::anisotropic},
+                    {visual::smooth,0,0,visual::textures,visual::anisotropic},
                     {0,0,visual::occlusion,visual::bloom,visual::reflections,visual::haze,visual::water},
                     {visual::animation,visual::meshes,visual::renderer,visual::shadows}};
                 bits^=switches[page-7][index];

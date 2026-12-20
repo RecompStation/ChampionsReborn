@@ -77,11 +77,28 @@ inline unsigned initial(){
 // The scene hooks and GPU queues select their protocol once at startup.
 // Keep the requested mode separate so live adjustments cannot split a frame.
 inline const unsigned startup=initial();
+// The legacy mask has no room for two more levels. Keep its grade bit
+// as the persisted boost toggle for older launchers.
+inline std::atomic<unsigned> toneSettings{[](){
+    const auto value=os::env("RTA_TONE");
+    unsigned n=0;
+    auto end=value.data()+value.size();
+    auto parsed=std::from_chars(value.data(),end,n);
+    if(parsed.ec==std::errc{} && parsed.ptr==end && n<16)return n;
+    return unsigned(bool(startup&grade));
+}()};
+inline unsigned tone(){return toneSettings.load(std::memory_order_relaxed);}
+inline void setTone(unsigned levels){
+    toneSettings.store(levels&15u,std::memory_order_relaxed);
+    std::fprintf(stderr,"[rta-tone] %u\n",levels&15u);
+    std::fflush(stderr);
+}
 inline const bool nativeStartup=(startup&nativeMode)!=0;
 inline std::atomic<unsigned> settings{startup};
 inline unsigned requested(){return settings.load(std::memory_order_relaxed);}
 inline unsigned flags(){
-    auto bits=requested()&~nativeMode;
+    auto bits=requested()&~(nativeMode|grade);
+    if(tone())bits|=grade; // Both adjustments use the same world mask.
     // Both legacy shadow flags represent the enhanced preset. Use the
     // active backend until a requested renderer change takes effect.
     if(bits&gpuShadows)bits|=castShadows;

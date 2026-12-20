@@ -470,6 +470,20 @@ int main(int argc,char** argv){
     probe(115,72,{10,30,180,255});probe(141,72,{100,80,50,255});
     probe(160,56,{50,120,50,255});
     probe(38,16,{40,80,255,255});probe(54,14,{240,200,20,255});
+    for(unsigned shift:{0u,2u}){
+        int previous=0;
+        for(unsigned step=1;step<=3;step++){
+            auto packet=prepare(gpu::colourBoost);
+            auto batch=packet->plan(cache);
+            batch.tone=step<<shift;
+            check(renderer.draw(batch,cache,W,H,host.target),"tone draw");
+            auto image=host.read();
+            auto pixel=image[72*W+20];
+            int strength=shift?255-pixel[1]:pixel[0]-pixel[1];
+            check(strength>previous && image[14*W+128]==base[14*W+128],"tone levels and foreground");
+            previous=strength;
+        }
+    }
     for(unsigned bit:{gpu::colourBoost,gpu::bloom,gpu::dynamicLight,gpu::shadows,gpu::reflection}){
         auto image=render(*prepare(bit));
         auto n=delta(base,image);

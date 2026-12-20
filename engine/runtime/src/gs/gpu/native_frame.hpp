@@ -19,7 +19,7 @@ static constexpr auto statusShader=R"WGSL(
 struct Status { hp:f32, mp:f32, level:u32, activeSlot:u32 }
 struct Output {
     width:u32, height:u32, start:u32, overlay:u32, samples:vec4u,
-    players: array<Status,4>, gain:f32
+    players: array<Status,4>, gain:f32, tone:u32
 }
 // A small native status panel in each occupied corner. Layout is in
 // logical pixels independent of the device scale and PAL field height.
@@ -72,6 +72,7 @@ static void draw(const Frame& f,unsigned w,unsigned h,unsigned at,bool overlay,b
         f.sprites?f.panelStart:end,f.sprites?f.foreground:end,
         f.direct && f.world?visual::flags():0u,f.scale,f.bias,f.hazeTint};
     batch.presentationGain=f.presentationGain;
+    batch.tone=visual::tone();
     static const bool compact=os::env("RTA_VK_GEOMETRY")!="0";
     device.compactVertices=compact && visual::activeApi.load()==visual::vulkan;
     static const bool reuse=os::env("RTA_VK_ATLAS_REUSE")!="0";

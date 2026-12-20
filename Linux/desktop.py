@@ -288,6 +288,9 @@ class Desktop:
         self.render_mode.current(int(bool(flags&self.app.NATIVE_MODE)))
         self.graphics_api.current(self.app.graphics_api(self.data))
         self.visual_flags=flags
+        tone=self.app.tone_settings(self.data,flags)
+        self.boost.current(tone&3)
+        self.contrast.current(tone>>2)
         self.hud_scale.current(((flags>>23)&7)%6)
         self.ui_quality.current(2 if (flags>>21)&3==3 else (flags>>19)&1)
         self.quality.current(int(bool(flags&32768)))
@@ -303,7 +306,6 @@ class Desktop:
             self.rate_row.pack(fill="x")
         else:
             self.rate_row.pack_forget()
-        self.visual_boxes[8].configure(text="Colour grading" if native else "Colour boost")
         self.visual_boxes[128].configure(text="Soft bloom" if native else "Bloom")
         for widget in self.hybrid_rows+self.native_rows:
             widget.pack_forget()
@@ -332,8 +334,12 @@ class Desktop:
         self.quality=choice("Effects quality",("High","Low"))
         self.lighting=choice("Lighting",("Original","Enhanced","Dynamic"))
         self.shadows=choice("Shadows",("Original","Enhanced"))
+        row=self.row(p)
+        levels=("Off","Low","Medium","High")
+        self.boost=choice("Colour boost",levels)
+        self.contrast=choice("Contrast",levels)
         options=[(16,"Anti-aliasing"),(131072,"Anisotropic filtering (Reborn Renderer)"),
-                 (8,"Colour boost"),(32,"HD texture packs (restart)"),
+                 (32,"HD texture packs (restart)"),
                  (64,"Ambient Occlusion"),(128,"Bloom"),(8192,"Reflections"),(256,"Distance haze"),
                  (1024,"Native animation")]
         hybrid_options=[(1,"Native character meshes (Original)"),(512,"Enhanced geometry"),(4,"Contact shadows (Original)")]
@@ -369,6 +375,10 @@ class Desktop:
         ttk.Label(p,text=str(self.data/"Textures"),wraplength=680).pack(anchor="w")
         def apply():
             bits=sum(flag for flag,v in self.visual.items() if v.get())
+            tone=self.boost.current()|(self.contrast.current()<<2)
+            if self.boost.current():
+                bits|=8
+            (self.data/"tone.txt").write_text(str(tone))
             bits|=self.hud_scale.current()<<23
             bits|=(0,(1<<19)|(2<<21)|(1<<20),(1<<19)|(3<<21)|(1<<28))[self.ui_quality.current()]
             bits|=self.quality.current()*32768 | self.shadows.current()*4096
@@ -387,7 +397,7 @@ class Desktop:
             self.render_mode.current(0)
             self.graphics_api.current(0)
             self.refresh_mode()
-            for box in (self.quality,self.lighting,self.shadows,self.hud_scale,self.ui_quality):
+            for box in (self.boost,self.contrast,self.quality,self.lighting,self.shadows,self.hud_scale,self.ui_quality):
                 box.current(0)
             for flag,var in self.visual.items():
                 var.set(flag==16)

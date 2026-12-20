@@ -742,7 +742,7 @@ fn traceSurface(origin:vec3f,dir:vec3f,rough:f32)->vec4f {
 inline constexpr auto standardOutput=R"WGSL(
 struct Output {
     width:u32, height:u32, start:u32, overlay:u32, samples:vec4u,
-    extension: array<vec4u,4>, gain:f32
+    extension: array<vec4u,4>, gain:f32, tone:u32
 }
 fn hud(pos:vec2u, base:vec4f)->vec4f {return base;}
 )WGSL";
@@ -767,14 +767,11 @@ fn bright(rgb:vec3f) -> vec3f {
     return rgb*smoothstep(0.56,0.96,energy);
 }
 fn gradeScene(rgb:vec3f)->vec3f {
+    let levels=outputInfo.tone;
     let y=dot(rgb,vec3f(0.2126,0.7152,0.0722));
-    let mid=4.0*y*(1.0-y);
-    let chroma=rgb-vec3f(y);
-    // Lift low midtones slightly, taper saturation at the gamut boundary.
-    let spread=max(rgb.x,max(rgb.y,rgb.z))-min(rgb.x,min(rgb.y,rgb.z));
-    let tone=y+mid*(0.016+0.075*(y-0.45));
-    let tint=mix(vec3f(-0.009,0.0,0.014),vec3f(0.017,0.004,-0.012),smoothstep(0.2,0.8,y));
-    return clamp(vec3f(tone)+chroma*(1.0+0.14*mid*(1.0-spread))+mid*tint,vec3f(0),vec3f(1));
+    let boosted=clamp(rgb+(rgb-vec3f(y))*(0.10*f32(levels&3u)),vec3f(0),vec3f(1));
+    // S-curve with fixed black, midpoint and white. Midpoint slope increases 10% per step.
+    return boosted+boosted*(1.0-boosted)*(boosted-0.5)*(0.4*f32((levels>>2u)&3u));
 }
 // Estimate the view-space face slope from reverse depth. Use the
 // shallower one-sided difference at silhouettes to avoid lighting across
@@ -1333,6 +1330,7 @@ struct Device {
         uploadedSerial=atlasSerial;
         auto atlasMs=cpu();
         info[24]=std::bit_cast<unsigned>(f.presentationGain);
+        info[25]=f.tone;
         std::copy(f.extension.begin(),f.extension.end(),info+8);
         wgpuQueueWriteBuffer(g_queue,params,0,info,sizeof info);
         WGPUBindGroupEntry entries[4]={WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT};

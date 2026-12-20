@@ -54,7 +54,7 @@ partial class Champions : Form, IMessageFilter {
     static readonly Color ink=Color.FromArgb(12,19,28), gold=Color.FromArgb(242,207,147), slate=Color.FromArgb(48,41,39);
     readonly Panel page=new GlassPanel();
     readonly Label status=new();
-    readonly ComboBox height=new(),scale=new(),aspect=new();
+    readonly BrassCombo height=new(),scale=new(),aspect=new();
     static readonly (int W,int H)[][] sizes=[
         [(640,480),(960,720),(1280,960),(1440,1080),(1920,1440),(2880,2160)],
         [(960,540),(1280,720),(1600,900),(1920,1080),(2560,1440),(3840,2160)],
@@ -64,8 +64,8 @@ partial class Champions : Form, IMessageFilter {
     static readonly (int W,int H)[] resolutions=sizes.SelectMany(row=>row)
         .Concat([(3840,1080),(5120,1440),(7680,2160)]).OrderBy(p=>p.Item1).ThenBy(p=>p.Item2).ToArray();
     static readonly string[] ratios=["4:3","16:9","16:10","21:9","32:9"];
-    readonly CheckBox full=new();
-    readonly ComboBox[] pads=Enumerable.Range(0,8).Select(_=>new ComboBox()).ToArray();
+    readonly BrassCheck full=new();
+    readonly ComboBox[] pads=Enumerable.Range(0,8).Select(_=>new BrassCombo()).ToArray();
     readonly Dictionary<string,Button> bindings=new();
     Button? recording;
     string previous="";
@@ -128,8 +128,8 @@ partial class Champions : Form, IMessageFilter {
                    DisplayUpdate("[rta-api] 3",sample)!=null)return 18;
                 if(DisplayUpdate("[rta-visual] 65535",sample) is not {Visual:65535} ||
                    DisplayUpdate("[rta-visual] 65536",sample) is not {Visual:NativeMode} ||
-                   DisplayUpdate("[rta-visual] 1073741823",sample) is not {Visual:VisualMask} ||
-                   DisplayUpdate("[rta-visual] 1073741824",sample)!=null)return 11;
+                   DisplayUpdate("[rta-visual] 2147483647",sample) is not {Visual:VisualMask} ||
+                   DisplayUpdate("[rta-visual] 2147483648",sample)!=null)return 11;
                 foreach(int i in new[]{0,1,2,4,5,6}){
                     form.ShowPage(i);
                     if(i==2){
@@ -155,9 +155,46 @@ partial class Champions : Form, IMessageFilter {
                         }
                         form.aspect.SelectedIndex=1;
                     }
+                    void CheckEdges(){
+                        foreach(var panel in new[]{form.page,form.actionsBar}){
+                            var controls=panel.Controls.Cast<Control>().Where(c=>c.Visible).ToArray();
+                            foreach(var field in controls.Where(c=>c is ComboBox or TextBox or Button))
+                                if(field.Left<0 || field.Right>panel.ClientSize.Width ||
+                                   controls.Any(c=>c!=field && c.Bounds.IntersectsWith(field.Bounds)))
+                                    throw new InvalidOperationException($"Overlapping field on page {i} at {field.Location}");
+                        }
+                    }
+                    void CheckRepaint(){
+                        int invalidations=0;
+                        void Count(object? sender,InvalidateEventArgs e)=>invalidations++;
+                        var icons=form.actionsBar.Controls.OfType<BrassCombo>().FirstOrDefault();
+                        if(icons!=null)icons.Invalidated+=Count;
+                        form.redraw();
+                        if(icons!=null)icons.Invalidated-=Count;
+                        if(invalidations!=0)throw new InvalidOperationException("Animation repainted the icon selector.");
+                        var frame=(Bitmap)form.BackgroundImage!;
+                        foreach(var box in form.page.Controls.OfType<BrassCheck>().Where(c=>c.Visible)){
+                            using var image=new Bitmap(box.Width,box.Height);
+                            box.DrawToBitmap(image,box.ClientRectangle);
+                            var origin=form.PointToClient(box.PointToScreen(Point.Empty));
+                            for(int x=box.Width/3;x<box.Width;x+=11){
+                                if(origin.Y+1>=frame.Height)continue;
+                                if(image.GetPixel(x,1)!=frame.GetPixel(origin.X+x,origin.Y+1))
+                                    throw new InvalidOperationException("Incorrect background on "+box.Text);
+                            }
+                        }
+                    }
+                    CheckRepaint();
                     if(form.optionsOpen){
+                        foreach(var combo in form.page.Controls.OfType<BrassCombo>().Where(c=>c.Visible)){
+                            combo.Refresh();
+                            combo.Invalidate();
+                            combo.Update();
+                        }
+                        CheckEdges();
                         if(form.categories.Count(b=>b.Visible)!=4 || !form.actionsBar.Visible)return 15;
                         form.rail.MoveTo(int.MaxValue);
+                        CheckRepaint();
                         if(form.page.Controls.Cast<Control>().Any(c=>c.Bottom+form.page.Top>form.viewport.Height))return 16;
                         form.rail.MoveTo(0);
                     }
@@ -171,6 +208,8 @@ partial class Champions : Form, IMessageFilter {
                             mode.SelectedIndex=choice;
                             Application.DoEvents();
                             var scaleBox=form.page.Controls.OfType<ComboBox>().Single(c=>c.Items.Contains("UI scale: 150%"));
+                            CheckEdges();
+                            CheckRepaint();
                             if(scaleBox.Visible!=(choice==1))return 17;
                             form.DrawToBitmap(shot,form.Bounds with { X=0,Y=0 });
                             shot.Save($"visual-{choice}.png");
@@ -223,11 +262,11 @@ partial class Champions : Form, IMessageFilter {
                 };
             }
         }
-        if(c is Label or CheckBox)c.BackColor=Color.Transparent;
+        if(c is Label)c.BackColor=Color.Transparent;
         c.SetBounds(D(x),D(y),D(w),D(h)); c.Text=text;parent.Controls.Add(c);return c;
     }
-    Label TextAt(Control parent,int x,int y,int w,string text,int size=10,bool accent=false)=>
-        Add(parent,new Label{UseMnemonic=false,TextAlign=size>=15?ContentAlignment.MiddleLeft:ContentAlignment.TopLeft,Font=new Font(accent && size>=11?"Georgia":"Segoe UI",size,accent?FontStyle.Bold:FontStyle.Regular),ForeColor=accent?gold:ForeColor,AutoEllipsis=true},x,y,w,30,text);
+    Label TextAt(Control parent,int x,int y,int w,string text,int size=10,bool accent=false,int labelHeight=30)=>
+        Add(parent,new Label{UseMnemonic=false,TextAlign=size>=15?ContentAlignment.MiddleLeft:ContentAlignment.TopLeft,Font=new Font(accent && size>=11?"Georgia":"Segoe UI",size,accent?FontStyle.Bold:FontStyle.Regular),ForeColor=accent?gold:ForeColor,AutoEllipsis=true},x,y,w,labelHeight,text);
     Button Btn(Control parent,int x,int y,int w,string name,Action fn,bool accent=false){
         var b=Add(parent,new MenuButton{Font=new Font("Georgia",parent==this?9.5f:10,FontStyle.Bold),FlatStyle=FlatStyle.Flat,BackColor=accent?gold:slate,ForeColor=accent?ink:Color.White,Cursor=Cursors.Hand},x,y,w,38,name);
         b.Click+=(_,_)=>{try{fn();}catch(Exception e){Error(e);}};return b;
@@ -251,11 +290,11 @@ partial class Champions : Form, IMessageFilter {
         page.BackColor=Color.Transparent;
         scene=StartupScene(settings);
         StartScene();
-        Btn(this,30,68+extra,194,"Play",()=>ShowPage(0)).Tag=0;
-        Btn(this,232,68+extra,194,"Options",()=>ShowPage(lastOption)).Tag=3;
-        Btn(this,434,68+extra,194,"Themes",()=>ShowPage(6)).Tag=6;
+        Btn(this,30,68+extra,112,"Play",()=>ShowPage(0)).Tag=0;
+        Btn(this,150,68+extra,112,"Options",()=>ShowPage(lastOption)).Tag=3;
+        Btn(this,270,68+extra,112,"Themes",()=>ShowPage(6)).Tag=6;
         Add(this,new Label{Font=new Font("Segoe UI",10,FontStyle.Bold),ForeColor=gold,
-            TextAlign=ContentAlignment.MiddleCenter},634,65+extra,144,44,"RecompEngine\n"+LocalTag(home));
+            TextAlign=ContentAlignment.MiddleCenter},386,65+extra,123,44,"RecompEngine\n"+LocalTag(home));
         foreach(var (id,title) in new[]{(1,"Display"),(2,"Controls"),(4,"Online"),(5,"Visuals")}){
             var category=Btn(this,30+categories.Count*188,126+extra,182,title,()=>ShowPage(id));
             category.Tag=id;
@@ -460,10 +499,10 @@ partial class Champions : Form, IMessageFilter {
         int i=0;
         foreach(var (name,value) in map){
             if((name=="chat")!=online)continue;
-            int x=i/9*246,y=online?152:38+i%9*32;
-            TextAt(page,x,y,88,online?"Chat key":name.Replace('_',' '),9);
+            int x=i/9*246,y=online?152:36+i%9*30;
+            TextAt(page,x,y,74,online?"Chat key":name.Replace('_',' '),9,labelHeight:26);
             var b=bindings[name]=Add(page,new MenuButton{Font=new Font("Segoe UI",9),FlatStyle=FlatStyle.Flat,
-                AutoEllipsis=true,UseMnemonic=false,Cursor=Cursors.Hand,BackColor=slate,ForeColor=Color.White},x+79,y,159,29,value);
+                AutoEllipsis=true,UseMnemonic=false,Cursor=Cursors.Hand,BackColor=slate,ForeColor=Color.White},x+79,y,159,28,value);
             b.FlatAppearance.BorderColor=Color.FromArgb(130,99,66);
             b.Click+=(_,_)=>BeginCapture(b,false);
             b.MouseDown+=(_,e)=>{
@@ -481,7 +520,7 @@ partial class Champions : Form, IMessageFilter {
             }
             File.WriteAllLines(keys+".tmp",lines);File.Move(keys+".tmp",keys,true);
     }
-    const int NativeMode=1<<16, VisualMask=(1<<30)-1;
+    const int NativeMode=1<<16, VisualMask=int.MaxValue;
     static int VisualFlags(Settings s){
         if(s.Visual is >=0 and <=VisualMask)return s.Visual;
         if(s.NativeMesh)return 17;
@@ -495,19 +534,19 @@ partial class Champions : Form, IMessageFilter {
         return 16;
     }
     void VisualPage(){
-        TextAt(page,0,4,158,"Rendering Mode",12,true);
-        var mode=Add(page,new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},159,1,197,32);
+        TextAt(page,0,4,154,"Rendering Mode",12,true);
+        var mode=Add(page,new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList},159,1,197,32);
         mode.Items.AddRange(["Original","Reborn Renderer"]);
         mode.SelectedIndex=(VisualFlags(settings)&NativeMode)!=0?1:0;
-        TextAt(page,367,4,136,"Graphics API",12,true);
-        var api=Add(page,new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},505,1,223,32);
+        TextAt(page,367,4,132,"Graphics API",12,true);
+        var api=Add(page,new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList},505,1,223,32);
         api.Items.AddRange(["Automatic","Vulkan","Direct3D 12"]);
         api.SelectedIndex=settings.GraphicsApi is >=0 and <=2?settings.GraphicsApi:0;
         TextAt(page,490,246,238,"Mode and API apply next launch.",9);
         int flags=VisualFlags(settings);
         ComboBox Choice(string label,int x,int width,string[] choices,int value){
-            TextAt(page,x,37,width,label);
-            var box=Add(page,new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},x,60,width,30);
+            TextAt(page,x,35,width,label,labelHeight:21);
+            var box=Add(page,new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList},x,60,width,30);
             box.Items.AddRange(choices);
             box.SelectedIndex=value;
             return box;
@@ -524,23 +563,24 @@ partial class Champions : Form, IMessageFilter {
         var checks=new Dictionary<int,CheckBox>();
         for(int i=0;i<options.Length;i++){
             var (flag,label)=options[i];
-            var box=Add(page,new CheckBox(),(i%2)*367,96+(i/2)*25,360,25,label);
+            var box=Add(page,new BrassCheck(),(i%2)*367,96+(i/2)*25,360,25,label);
             box.Checked=(flags&flag)!=0;
             checks[flag]=box;
         }
         // Native controls occupy the two rows reserved for Enhanced geometry.
         void NativeCheck(int flag,int x,int width,string label){
-            var box=Add(page,new CheckBox(),x,221,width,25,label);
+            var box=Add(page,new BrassCheck(),x,221,width,25,label);
             box.Checked=(flags&flag)!=0;
             checks[flag]=box;
         }
         NativeCheck(1<<26,0,177,"Normal mapping");
         NativeCheck(1<<27,177,190,"Surface materials");
-        NativeCheck(1<<29,367,260,"HD UI textures");
-        var zoom=Add(page,new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},0,246,220,28);
+        NativeCheck(1<<29,367,161,"HD UI textures");
+        NativeCheck(1<<30,528,200,"Enhanced water");
+        var zoom=Add(page,new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList},0,249,220,28);
         zoom.Items.AddRange(["UI scale: 100%","UI scale: 110%","UI scale: 125%","UI scale: 150%","UI scale: 75%","UI scale: 90%"]);
         zoom.SelectedIndex=((flags>>23)&7)%6;
-        var filter=Add(page,new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList},245,246,220,28);
+        var filter=Add(page,new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList},245,249,220,28);
         filter.Items.AddRange(["UI quality: Original","UI quality: Enhanced","UI quality: HD"]);
         filter.SelectedIndex=((flags>>21)&3)==3?2:(flags>>19)&1;
         void RefreshMode(){
@@ -554,13 +594,13 @@ partial class Champions : Form, IMessageFilter {
         }
         mode.SelectedIndexChanged+=(_,_)=>RefreshMode();
         RefreshMode();
-        var asset=Add(page,new ComboBox{DropDownStyle=ComboBoxStyle.DropDown},0,318,465,32);
+        var asset=Add(page,new BrassCombo{DropDownStyle=ComboBoxStyle.DropDown},0,318,465,32);
         asset.Items.AddRange(["world/hub","world/blood1","world/airarena","barrel.lmp/barrel",
             "ant.lmp/ant@ant.lmp/attack1","wcache/bow/1","eqcache/bm_lethbody/11@ragnar2.lmp/b_idlea"]);
         asset.SelectedIndex=0;
         Btn(page,480,314,200,"Preview asset",async ()=>await PreviewAsset(asset.Text)).Enabled=
             profile!=null && Unchanged(verified,iso) && File.Exists(Path.Combine(engine,@"tools\portable\python\python.exe"));
-        var full=Add(page,new CheckBox(),0,273,710,25,"Cache large textures on rebuild (requires 10 GiB free)");
+        var full=Add(page,new BrassCheck(),0,278,710,25,"Cache large textures on rebuild (requires 10 GiB free)");
         full.Checked=settings.FullContent;
         Btn(actionsBar,0,2,186,"Apply visual",()=>{
             int bits=mode.SelectedIndex==1?NativeMode:0;
@@ -612,10 +652,10 @@ partial class Champions : Form, IMessageFilter {
         BindingFields(true);
         TextAt(page,0,195,740,"Click to replace the chat key, right-click to add, middle-click to clear.",10);
         TextAt(page,340,152,154,"Controller chat",9);
-        var chatPad=new ComboBox();
+        var chatPad=new BrassCombo();
         Choice(chatPad,500,152,210,new[]{"Off","Select + A","Select + B","Select + X","Select + Y",
             "Select + LB","Select + RB","Select + LS","Select + RS"},settings.ChatPad);
-        var confirm=new ComboBox();
+        var confirm=new BrassCombo();
         TextAt(page,0,250,315,"Confirm campaign downloads",11);
         Choice(confirm,340,250,150,new[]{"Off","On"},settings.ConfirmCampaignDownloads?1:0);
         Btn(actionsBar,0,2,190,"Apply online",()=>{
@@ -632,12 +672,12 @@ partial class Champions : Form, IMessageFilter {
         BindingFields(false);
         string[] labels={"A / Cross","B / Circle","X / Square","Y / Triangle","LB / L1","RB / R1","LS / L3","RS / R3"};
         for(int i=0;i<8;i++){
-            TextAt(page,508,38+i*32,101,labels[i],9);
-            Choice(pads[i],610,38+i*32,132,actions,settings.Pad[i]-'0');
+            TextAt(page,508,36+i*30,96,labels[i],9);
+            Choice(pads[i],610,36+i*30,132,actions,settings.Pad[i]-'0');
         }
         TextAt(page,0,328,748,"Click to replace, right-click to add, middle-click to clear. Assign each controller action once.",9);
-        var glyphs=new ComboBox();
-        TextAt(actionsBar,410,6,155,"Button icons",10);
+        var glyphs=new BrassCombo();
+        TextAt(actionsBar,410,6,148,"Button icons",10);
         Choice(glyphs,565,5,177,["PlayStation","Xbox"],settings.XboxGlyphs?1:0,actionsBar);
         Btn(actionsBar,0,2,190,"Apply controls",()=>{
             string pad=string.Concat(pads.Select(p=>p.SelectedIndex));
@@ -775,14 +815,19 @@ partial class Champions {
                 BackgroundImage=new Bitmap(ClientSize.Width,ClientSize.Height,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
                 old?.Dispose();
             }
-            using var g=Graphics.FromImage(BackgroundImage);
-            DrawScene(g);
+            using(var g=Graphics.FromImage(BackgroundImage))DrawScene(g);
             Invalidate();
-            if(actionsBar.Visible)actionsBar.Invalidate(true);
             viewport.Invalidate();
-            page.Invalidate();
-            foreach(Control c in page.Controls)
-                if(c.BackColor.A<255)c.Invalidate();
+            // Leave native inputs alone during animation. Invalidate(true)
+            // would repaint the Button icons combo on every frame.
+            void RefreshPanel(Panel panel){
+                panel.Invalidate();
+                foreach(Control child in panel.Controls)
+                    if(child.Visible && (child is BrassCheck || child.BackColor.A<255))
+                        child.Invalidate();
+            }
+            RefreshPanel(page);
+            if(actionsBar.Visible)RefreshPanel(actionsBar);
             status.Invalidate();
         }
         redraw=Render;
@@ -816,17 +861,17 @@ partial class Champions {
         DrawParticles(g);
         g.TranslateTransform(0,-offset);
         using var trim=new Pen(Color.FromArgb(210,212,170,102));
-        void PanelFrame(float y,float height){
+        void PanelFrame(float y,float height,int width=778){
             using var paint=new System.Drawing.Drawing2D.LinearGradientBrush(new RectangleF(15,y,780,height),Color.FromArgb(185,12,9,13),Color.FromArgb(onThemes && height>100?8:142,12,9,13),0f);
-            g.FillRectangle(paint,16,y,778,height);
-            g.DrawRectangle(Pens.Black,15,y-1,780,height+2);
-            g.DrawRectangle(trim,16,y,778,height);
-            g.DrawRectangle(Pens.DarkGoldenrod,19,y+3,772,height-6);
-            foreach(int x in new[]{16,794})
+            g.FillRectangle(paint,16,y,width,height);
+            g.DrawRectangle(Pens.Black,15,y-1,width+2,height+2);
+            g.DrawRectangle(trim,16,y,width,height);
+            g.DrawRectangle(Pens.DarkGoldenrod,19,y+3,width-6,height-6);
+            foreach(int x in new[]{16,16+width})
                 foreach(float cy in new[]{y,y+height})
                     g.FillPolygon(Brushes.BurlyWood,new PointF[]{new(x-4,cy),new(x,cy-4),new(x+4,cy),new(x,cy+4)});
         }
-        PanelFrame(header,50);
+        PanelFrame(header,50,502);
         PanelFrame(header+57,437);
         if(optionsOpen)g.DrawLine(trim,30,header+430,777,header+430);
         if(onThemes && painting!=null){
@@ -891,7 +936,7 @@ partial class Champions {
                 status.Text=namesOfThemes[index]+" selected.";
             },scene==index);
         }
-        var shuffle=Add(page,new CheckBox{Checked=settings.ShuffleThemes},10,384,292,32,"Randomise theme on startup");
+        var shuffle=Add(page,new BrassCheck{Checked=settings.ShuffleThemes},10,384,292,32,"Randomise theme on startup");
         shuffle.CheckedChanged+=(_,_)=>{
             if(shuffle.Checked==settings.ShuffleThemes)return;
             try{
@@ -903,7 +948,7 @@ partial class Champions {
                 status.Text=settings.ShuffleThemes?"A random theme will be chosen at each launch.":namesOfThemes[scene]+" selected.";
             }catch(Exception e){shuffle.Checked=settings.ShuffleThemes;Error(e);}
         };
-        var characters=Add(page,new CheckBox{Checked=settings.ShowCharacters},10,349,285,32,"Show characters");
+        var characters=Add(page,new BrassCheck{Checked=settings.ShowCharacters},10,349,285,32,"Show characters");
         characters.CheckedChanged+=(_,_)=>{
             if(characters.Checked==settings.ShowCharacters)return;
             try{
@@ -933,20 +978,24 @@ partial class Champions {
             }
             return;
         }
-        // Fit each silhouette between the window edge and the navigation bar.
-        float header=ClientSize.Height*810f/ClientSize.Width-548;
+        // Size the figure against the whole window. Leave the right of the tab row
+        // open for tall headgear, with a safety limit for short displays.
+        float height=ClientSize.Height*810f/ClientSize.Width;
+        float header=height-548;
         float offset=(header-162)/2;
-        var (center,crown,extent)=scene switch{
-            0=>(.30f,.042f,.208f),
-            1=>(.44f,.150f,.374f),
-            2=>(.48f,.023f,.196f),
-            3=>(.42f,.086f,.224f),
-            4=>(.34f,.009f,.355f),
-            _=>(.40f,0f,.161f)
+        var (center,crown,chin,scale)=scene switch{
+            0=>(.30f,.042f,.208f,1f),
+            1=>(.44f,.150f,.374f,1.10f),
+            2=>(.48f,.023f,.196f,1f),
+            3=>(.42f,.086f,.224f,1.05f),
+            4=>(.34f,.009f,.355f,1f),
+            _=>(.40f,0f,.161f,1f)
         };
-        float size=Math.Min(710,(header-22)/(extent-crown));
-        float left=575-size*center-6*drift;
-        float top=10-offset-size*crown-3*tilt;
+        // Use the extra space below the spikes on Fear, keeping the face above the frame.
+        float margin=scene==4?4:10;
+        float size=Math.Min(height*scale,(header+(scene==4?52:38))/(chin-crown));
+        float left=602-size*center-6*drift;
+        float top=margin-offset-size*crown-3*tilt;
         g.Clear(ink);
         g.DrawImage(painting,left,top,size,size);
         using var upper=new System.Drawing.Drawing2D.LinearGradientBrush(new RectangleF(0,top-1,810,10),ink,Color.Transparent,90f);
@@ -1110,6 +1159,106 @@ partial class Champions {
                 int cy=y+h/2+k*Width;
                 g.FillPolygon(Brushes.Maroon,new Point[]{new(x,cy-5),new(x+4,cy),new(x,cy+5),new(x-4,cy)});
             }
+        }
+    }
+}
+
+partial class Champions {
+    static readonly Color brass=Color.FromArgb(181,137,79);
+    static readonly Color garnet=Color.FromArgb(110,34,27);
+
+    sealed class BrassCheck : CheckBox {
+        bool hover;
+        public BrassCheck(){
+            SetStyle(ControlStyles.UserPaint|ControlStyles.Opaque|ControlStyles.AllPaintingInWmPaint,true);
+            FlatStyle=FlatStyle.Flat;
+            DoubleBuffered=true;
+            Cursor=Cursors.Hand;
+        }
+        protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);hover=true;Invalidate();}
+        protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hover=false;Invalidate();}
+        protected override void OnCheckedChanged(EventArgs e){Invalidate();base.OnCheckedChanged(e);}
+        protected override void OnPaint(PaintEventArgs e){
+            var g=e.Graphics;
+            float d=DeviceDpi/96f;
+            // A custom CheckBox skips the built-in background painter. Always
+            // initialise its buffer from the current scene, including scroll offset.
+            g.Clear(ink);
+            if(FindForm() is Champions form && form.BackgroundImage is Bitmap frame){
+                var source=ClientRectangle;
+                for(Control? c=this;c!=null && c!=form;c=c.Parent)
+                    source.Offset(c.Location);
+                g.DrawImage(frame,ClientRectangle,source,GraphicsUnit.Pixel);
+            }
+            int side=(int)Math.Round(15*d);
+            var box=new Rectangle(1,(Height-side)/2,side,side);
+            var rim=!Enabled?Color.DimGray:hover||Focused?Color.LemonChiffon:Checked?gold:brass;
+            using var edge=new Pen(rim,d);
+            using var fill=new System.Drawing.Drawing2D.LinearGradientBrush(box,
+                Checked && Enabled?garnet:slate,ink,90f);
+            g.FillRectangle(fill,box);
+            g.DrawRectangle(edge,box);
+            if(Checked){
+                g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using var tick=new Pen(Enabled?gold:Color.DarkGray,2.1f*d);
+                g.DrawLines(tick,new PointF[]{
+                    new(box.Left+3*d,box.Top+8*d),new(box.Left+6*d,box.Top+11*d),
+                    new(box.Left+12*d,box.Top+4*d)});
+            }
+            var label=new Rectangle((int)(22*d),0,Width-(int)(22*d),Height);
+            TextRenderer.DrawText(g,Text,Font,label,!Enabled?Color.DarkGray:hover?gold:ForeColor,
+                TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPadding|
+                TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+            if(Focused && ShowFocusCues)ControlPaint.DrawFocusRectangle(g,label,gold,ink);
+        }
+    }
+
+    sealed class BrassCombo : ComboBox {
+        bool hover;
+        protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);hover=true;Invalidate();}
+        protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hover=false;Invalidate();}
+        protected override void OnDropDown(EventArgs e){base.OnDropDown(e);Invalidate();}
+        protected override void OnDropDownClosed(EventArgs e){base.OnDropDownClosed(e);Invalidate();}
+        // WM_PAINT has no caller-owned HDC. WinForms can also change the
+        // message while processing it, so capture print arguments beforehand.
+        protected override void WndProc(ref Message m){
+            const int WM_PAINT=0xF, WM_PRINT=0x317, WM_PRINTCLIENT=0x318;
+            int message=m.Msg;
+            var target=m.WParam;
+            base.WndProc(ref m);
+            if(message is not (WM_PAINT or WM_PRINT or WM_PRINTCLIENT) ||
+                !IsHandleCreated || IsDisposed || Disposing || Width<10 || Height<6)return;
+            if(message==WM_PAINT){
+                using var surface=CreateGraphics();
+                PaintArrow(surface);
+                return;
+            }
+            // Only print messages supply a target. A rejected print context
+            // leaves the standard control drawn by the base class intact.
+            if(target==IntPtr.Zero)return;
+            Graphics print;
+            try{print=Graphics.FromHdc(target);}
+            catch(System.Runtime.InteropServices.ExternalException){return;}
+            catch(ArgumentException){return;}
+            using(print)PaintArrow(print);
+        }
+        void PaintArrow(Graphics g){
+            float d=DeviceDpi/96f;
+            bool hot=Enabled && (hover || ContainsFocus || DroppedDown);
+            int w=Math.Min(Width,(int)Math.Ceiling(20*d));
+            var arrow=new Rectangle(Width-w,0,w,Height);
+            using var fill=new System.Drawing.Drawing2D.LinearGradientBrush(arrow,
+                hot?garnet:Color.FromArgb(81,58,40),ink,90f);
+            g.FillRectangle(fill,arrow);
+            using var rim=new Pen(!Enabled?Color.DimGray:hot?gold:brass,Math.Max(2,(int)Math.Ceiling(d)));
+            rim.Alignment=System.Drawing.Drawing2D.PenAlignment.Inset;
+            g.DrawRectangle(rim,0,0,Width,Height);
+            g.DrawLine(rim,arrow.Left,0,arrow.Left,Height);
+            float x=arrow.Left+w/2f,y=Height/2f,r=4*d;
+            float rise=DroppedDown?-r*.6f:r*.6f;
+            g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var icon=new SolidBrush(!Enabled?Color.Gray:hot?Color.LemonChiffon:gold);
+            g.FillPolygon(icon,new PointF[]{new(x-r,y-rise),new(x+r,y-rise),new(x,y+rise)});
         }
     }
 }

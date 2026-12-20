@@ -1352,9 +1352,9 @@ fn visual_contact(s: Setup, x: i32, y: i32, z: u32) -> f32 {
 
 fn adjustWorld(rgb:vec3f,levels:u32)->vec3f {
     let y=dot(rgb,vec3f(0.2126,0.7152,0.0722));
-    let boosted=clamp(rgb+(rgb-vec3f(y))*(0.10*f32(levels&3u)),vec3f(0),vec3f(1));
+    let boosted=clamp(rgb+(rgb-vec3f(y))*(0.10*f32(levels&7u)),vec3f(0),vec3f(1));
     // S-curve with fixed black, midpoint and white. Midpoint slope increases 10% per step.
-    return boosted+boosted*(1.0-boosted)*(boosted-0.5)*(0.4*f32((levels>>2u)&3u));
+    return boosted+boosted*(1.0-boosted)*(boosted-0.5)*(0.4*f32((levels>>3u)&7u));
 }
 fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr, material_bits: u32, light: f32, surface: u32) {
     let ux = u32(x);

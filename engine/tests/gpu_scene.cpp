@@ -470,9 +470,9 @@ int main(int argc,char** argv){
     probe(115,72,{10,30,180,255});probe(141,72,{100,80,50,255});
     probe(160,56,{50,120,50,255});
     probe(38,16,{40,80,255,255});probe(54,14,{240,200,20,255});
-    for(unsigned shift:{0u,2u}){
+    for(unsigned shift:{0u,3u}){
         int previous=0;
-        for(unsigned step=1;step<=3;step++){
+        for(unsigned step=1;step<=5;step++){
             auto packet=prepare(gpu::colourBoost);
             auto batch=packet->plan(cache);
             batch.tone=step<<shift;

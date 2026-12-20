@@ -77,20 +77,25 @@ inline unsigned initial(){
 // The scene hooks and GPU queues select their protocol once at startup.
 // Keep the requested mode separate so live adjustments cannot split a frame.
 inline const unsigned startup=initial();
-// The legacy mask has no room for two more levels. Keep its grade bit
-// as the persisted boost toggle for older launchers.
+// Bit 6 distinguishes two three-bit levels from legacy two-bit pairs on disk.
+constexpr unsigned decodeTone(unsigned value,unsigned fallback){
+    if(value<16)return (value&3u)|((value>>2)<<3);
+    return value>=64 && value<=109 && (value&7u)<=5 ? value-64 : fallback;
+}
+static_assert(decodeTone(15,0)==27 && decodeTone(109,0)==45 && decodeTone(70,1)==1);
 inline std::atomic<unsigned> toneSettings{[](){
     const auto value=os::env("RTA_TONE");
     unsigned n=0;
     auto end=value.data()+value.size();
     auto parsed=std::from_chars(value.data(),end,n);
-    if(parsed.ec==std::errc{} && parsed.ptr==end && n<16)return n;
+    if(parsed.ec==std::errc{} && parsed.ptr==end)return decodeTone(n,unsigned(bool(startup&grade)));
     return unsigned(bool(startup&grade));
 }()};
 inline unsigned tone(){return toneSettings.load(std::memory_order_relaxed);}
 inline void setTone(unsigned levels){
-    toneSettings.store(levels&15u,std::memory_order_relaxed);
-    std::fprintf(stderr,"[rta-tone] %u\n",levels&15u);
+    if((levels&7u)>5 || (levels>>3)>5)return;
+    toneSettings.store(levels,std::memory_order_relaxed);
+    std::fprintf(stderr,"[rta-tone] %u\n",64u+levels);
     std::fflush(stderr);
 }
 inline const bool nativeStartup=(startup&nativeMode)!=0;

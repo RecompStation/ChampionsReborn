@@ -66,10 +66,14 @@ def graphics_api(data):
     except (OSError,UnicodeError):
         return 0
 
+def valid_tone(value):
+    # Legacy two-bit pairs or two three-bit levels marked with bit 6.
+    return 0<=value<=15 or (64<=value<=109 and (value&7)<=5)
+
 def tone_settings(data,flags):
     try:
         tone=int((data/"tone.txt").read_text().strip())
-        if 0<=tone<16:
+        if valid_tone(tone):
             return tone
     except (OSError,ValueError):
         pass
@@ -341,8 +345,8 @@ def run(options, number):
             hz_line=re.fullmatch(r"\[rta-hz\] (0|90|120|144|165|240)",line.strip())
             if hz_line:
                 (data/"render-hz.txt").write_text(hz_line[1])
-            tone_line=re.fullmatch(r"\[rta-tone\] ([0-9]|1[0-5])",line.strip())
-            if tone_line:
+            tone_line=re.fullmatch(r"\[rta-tone\] ([0-9]{1,3})",line.strip())
+            if tone_line and valid_tone(int(tone_line[1])):
                 (data/"tone.txt").write_text(tone_line[1])
             api_line=re.fullmatch(r"\[rta-api\] ([01])",line.strip())
             if api_line:

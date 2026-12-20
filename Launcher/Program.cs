@@ -52,7 +52,6 @@ partial class Champions : Form, IMessageFilter {
         }
     }
     static readonly Color ink=Color.FromArgb(12,19,28), gold=Color.FromArgb(242,207,147), slate=Color.FromArgb(48,41,39);
-    readonly Panel page=new GlassPanel();
     readonly Label status=new();
     readonly BrassCombo height=new(),scale=new(),aspect=new();
     static readonly (int W,int H)[][] sizes=[
@@ -66,11 +65,10 @@ partial class Champions : Form, IMessageFilter {
     static readonly string[] ratios=["4:3","16:9","16:10","21:9","32:9"];
     readonly BrassCheck full=new();
     readonly ComboBox[] pads=Enumerable.Range(0,8).Select(_=>new BrassCombo()).ToArray();
-    readonly Dictionary<string,Button> bindings=new();
     Button? recording;
     string previous="";
     bool append;
-    readonly GlassPanel viewport=new(),actionsBar=new();
+    readonly GlassPanel viewport=new();
     readonly ScrollRail rail=new();
     readonly List<Button> categories=new();
     int lastOption=1;
@@ -116,6 +114,44 @@ partial class Champions : Form, IMessageFilter {
                 if(sample is not {WidthPx:3840,HeightPx:2160,Aspect:1,Scale:3,Full:true} ||
                     sample.Pad!=form.settings.Pad || DisplayUpdate("[rta-display] -1 0 4 0",sample)!=null)return 8;
                 form.Opacity=0;form.ShowInTaskbar=false;form.Show();
+                foreach(var control in form.PrepareTabs())_=control.Handle;
+                if(args.Contains("--tab-timing")){
+                    Application.DoEvents();
+                    var results=new List<string>{"pass,page,build,paint"};
+                    for(int pass=0;pass<7;pass++){
+                        foreach(int id in new[]{1,2,4,5,1,6,0}){
+                            var timer=Stopwatch.StartNew();
+                            form.ShowPage(id);
+                            double build=timer.Elapsed.TotalMilliseconds;
+                            Application.DoEvents();
+                            double paint=timer.Elapsed.TotalMilliseconds-build;
+                            results.Add(FormattableString.Invariant($"{pass},{id},{build:F2},{paint:F2}"));
+                        }
+                    }
+                    File.WriteAllLines("tab-timing.csv",results);
+                    return 0;
+                }
+                // Switching away discards edits without destroying an unchanged page.
+                form.ShowPage(2);
+                var cross=form.bindings["cross"];
+                var oldKey=cross.Text;
+                cross.Text="test";
+                form.ShowPage(4);
+                if(!form.bindings.ContainsKey("chat") || form.bindings.ContainsKey("cross"))return 20;
+                form.ShowPage(2);
+                if(form.bindings["cross"]!=cross || cross.Text!=oldKey)return 21;
+                form.ShowPage(5);
+                var contrastChoice=form.page.Controls.OfType<ComboBox>().Single(c=>c.Items.Contains("Contrast Level: Level 5"));
+                int savedLevel=contrastChoice.SelectedIndex;
+                contrastChoice.SelectedIndex=(savedLevel+1)%6;
+                form.ShowPage(1);
+                form.ShowPage(5);
+                if(contrastChoice.IsDisposed || contrastChoice.SelectedIndex!=savedLevel)return 22;
+                var savedSettings=form.settings;
+                form.settings=savedSettings with{Tone=64|(((savedLevel+1)%6)<<3)};
+                form.ShowPage(5);
+                if(!contrastChoice.IsDisposed || form.page.Controls.OfType<ComboBox>().Single(c=>c.Items.Contains("Contrast Level: Level 5")).SelectedIndex!=(savedLevel+1)%6)return 23;
+                form.settings=savedSettings;
                 var online=DisplayUpdate("[rta-online] 6 Test One",sample);
                 if(online is not {ProfileName:"Test One",ChatPad:6,Scale:3,Full:true} ||
                    DisplayUpdate("[rta-online] 9 Invalid",sample)!=null ||
@@ -128,7 +164,9 @@ partial class Champions : Form, IMessageFilter {
                    DisplayUpdate("[rta-hz] 61",sample)!=null)return 19;
                 if(ToneLevels(new Settings(Visual:8))!=1 || ToneLevels(new Settings(Visual:16))!=0 ||
                    DisplayUpdate("[rta-tone] 15",sample) is not {Tone:15} ||
-                   DisplayUpdate("[rta-tone] 16",sample)!=null)return 19;
+                   ToneLevels(new Settings(Tone:15))!=27 || ToneLevels(new Settings(Tone:109))!=45 ||
+                   DisplayUpdate("[rta-tone] 109",sample) is not {Tone:109} ||
+                   DisplayUpdate("[rta-tone] 70",sample)!=null || DisplayUpdate("[rta-tone] 16",sample)!=null)return 19;
                 if(DisplayUpdate("[rta-api] 2",sample) is not {GraphicsApi:2} ||
                    DisplayUpdate("[rta-api] 3",sample)!=null)return 18;
                 if(DisplayUpdate("[rta-visual] 65535",sample) is not {Visual:65535} ||
@@ -241,7 +279,7 @@ partial class Champions : Form, IMessageFilter {
                 }
                 return form.Ready() ? 0:1;
             }
-            form.Shown+=async (_,_)=>await form.StartLauncher(args);
+            form.Shown+=async (_,_)=>{form.WarmTabs();await form.StartLauncher(args);};
             Application.Run(form);
             return 0;
         }catch(Exception e){if(args.Contains("--check")) File.WriteAllText("check-error.log",e.ToString());else MessageBox.Show(e.Message,"Champions");return 1;}
@@ -292,7 +330,7 @@ partial class Champions : Form, IMessageFilter {
         if(File.Exists(prefs)) settings=JsonSerializer.Deserialize<Settings>(File.ReadAllText(prefs))??new();
         RestoreProfile();
         DoubleBuffered=true;
-        page.BackColor=Color.Transparent;
+        tabs.Add(0,activeView);
         scene=StartupScene(settings);
         StartScene();
         Btn(this,30,68+extra,112,"Play",()=>ShowPage(0)).Tag=0;
@@ -309,7 +347,6 @@ partial class Champions : Form, IMessageFilter {
         Add(this,viewport,30,122+extra,752,425);
         Add(viewport,page,0,0,752,425);
         Add(this,rail,775,178+extra,14,308);
-        actionsBar.BackColor=Color.Transparent;
         Add(this,actionsBar,30,499+extra,748,43);
         rail.Scrolled=value=>page.Top=-value;
 
@@ -324,17 +361,105 @@ partial class Champions : Form, IMessageFilter {
         }
         ShowPage(0);
     }
+    // Keep one control tree per tab, owned and disposed by the form.
+    sealed class TabView {
+        public readonly GlassPanel Body=new(){BackColor=Color.Transparent,Visible=false};
+        public readonly GlassPanel Actions=new(){BackColor=Color.Transparent,Visible=false};
+        public readonly Dictionary<string,Button> Bindings=new();
+        public object? Source;
+        public readonly List<Action> Restore=new();
+        public void Remember(){
+            foreach(Control c in Body.Controls.Cast<Control>().Concat(Actions.Controls.Cast<Control>())){
+                if(c is ComboBox list){
+                    int index=list.SelectedIndex;
+                    Restore.Add(()=>{if(list.SelectedIndex!=index)list.SelectedIndex=index;});
+                }else if(c is CheckBox check){
+                    bool value=check.Checked;
+                    Restore.Add(()=>check.Checked=value);
+                }else if(c is TextBox || c is Button button && Bindings.ContainsValue(button)){
+                    string value=c.Text;
+                    Restore.Add(()=>{if(c.Text!=value)c.Text=value;});
+                }
+            }
+        }
+    }
+    readonly Dictionary<int,TabView> tabs=new();
+    TabView activeView=new();
+    Panel page=>activeView.Body;
+    GlassPanel actionsBar=>activeView.Actions;
+    Dictionary<string,Button> bindings=>activeView.Bindings;
+    bool switching;
     void ShowPage(int n){
+        switching=true;
+        SuspendLayout();
+        viewport.SuspendLayout();
+        try{SwitchTab(n);}
+        finally{
+            viewport.ResumeLayout(false);
+            ResumeLayout(false);
+            switching=false;
+        }
+    }
+    TabView ViewFor(int n){
+        if(tabs.TryGetValue(n,out var view))return view;
+        view=new TabView();
+        Add(viewport,view.Body,0,0,752,425);
+        Controls.Add(view.Actions);
+        view.Actions.Bounds=tabs[0].Actions.Bounds;
+        tabs.Add(n,view);
+        return view;
+    }
+    // Construct the hidden panels on the UI thread. Yield between groups
+    // of native handles so input and painting take priority.
+    IEnumerable<Control> PrepareTabs(){
+        foreach(int n in new[]{1,5,2,4}){
+            if(tabs.ContainsKey(n))continue;
+            var previousView=activeView;
+            var view=ViewFor(n);
+            try{
+                activeView=view;
+                Populate(n);
+            }catch(Exception e) when(e is IOException or UnauthorizedAccessException){
+                // Locked settings can be retried when the page is opened.
+                continue;
+            }finally{activeView=previousView;}
+            foreach(var control in view.Body.Controls.Cast<Control>().Concat(view.Actions.Controls.Cast<Control>()).ToArray())
+                yield return control;
+        }
+    }
+    void WarmTabs(){
+        var pending=PrepareTabs().GetEnumerator();
+        var timer=new System.Windows.Forms.Timer{Interval=16};
+        timer.Tick+=(_,_)=>{
+            if(busy || switching || WindowState!=FormWindowState.Normal)return;
+            var slice=Stopwatch.StartNew();
+            do{
+                if(!pending.MoveNext()){
+                    timer.Stop();
+                    pending.Dispose();
+                    return;
+                }
+                var c=pending.Current;
+                if(!c.IsDisposed && !c.IsHandleCreated)_=c.Handle;
+            }while(slice.ElapsedMilliseconds<5);
+        };
+        Disposed+=(_,_)=>{timer.Dispose();pending.Dispose();};
+        timer.Start();
+    }
+    void SwitchTab(int n){
+        EndCapture();
+        bool wasOptions=optionsOpen;
+        bool wasThemes=onThemes;
+        bool hadStatus=!string.IsNullOrWhiteSpace(status.Text);
+        page.Visible=actionsBar.Visible=false;
         onThemes=n==6;
         optionsOpen=n is 1 or 2 or 4 or 5;
         if(optionsOpen)lastOption=n;
         int D(int v)=>(int)Math.Round(v*DeviceDpi/96d);
         viewport.SetBounds(D(30),status.Top-D(optionsOpen?380:436),D(optionsOpen?745:752),D(optionsOpen?308:425));
+        activeView=ViewFor(n);
         page.Top=0;
         rail.Visible=false;
-        actionsBar.Visible=optionsOpen;
-        foreach(Control c in actionsBar.Controls.Cast<Control>().ToArray())c.Dispose();
-        EndCapture();
         foreach(var tab in Controls.OfType<Button>()){
             bool sub=categories.Contains(tab);
             if(sub)tab.Visible=optionsOpen;
@@ -343,12 +468,54 @@ partial class Champions : Form, IMessageFilter {
             tab.BackColor=active?Color.FromArgb(105,28,25):Color.FromArgb(34,28,26);
             tab.FlatAppearance.BorderColor=active?gold:Color.FromArgb(105,81,54);
         }
+        status.Text="";
+        Populate(n);
+        if(n==0 && !Ready())status.Text=instance==1?"Choose your ISO, then select Build game.":"Build this ISO in the first launcher, then reopen this window.";
+        if(wasOptions!=optionsOpen || wasThemes!=onThemes || hadStatus || status.Text.Length!=0)redraw();
+        page.Visible=true;
+        actionsBar.Visible=optionsOpen;
+        if(optionsOpen){
+            int content=page.Controls.Cast<Control>().Max(c=>c.Bottom)+D(10);
+            rail.Configure(content,viewport.Height);
+            rail.Visible=rail.Maximum>0;
+        }
+    }
+    // Only rebuild when inputs used by this particular page have changed.
+    object PageSource(int n)=>n switch {
+        0=>(DeviceDpi,iso,profile,Ready(),File.Exists(iso),File.Exists(exe),File.Exists(automatic),Ready()&&Snapshots().Any()),
+        1=>(DeviceDpi,settings.Aspect,settings.WidthPx,settings.HeightPx,settings.Scale,settings.Full,settings.RenderHz,VisualFlags(settings)&NativeMode),
+        2=>(DeviceDpi,settings.Pad,settings.XboxGlyphs,File.GetLastWriteTimeUtc(keys)),
+        4=>(DeviceDpi,settings.ProfileName,settings.ChatPad,settings.ConfirmCampaignDownloads,File.GetLastWriteTimeUtc(keys)),
+        5=>(DeviceDpi,VisualFlags(settings),ToneLevels(settings),settings.GraphicsApi,settings.FullContent,profile!=null && Unchanged(verified,iso),File.Exists(Path.Combine(engine,@"tools\portable\python\python.exe"))),
+        6=>(DeviceDpi,scene,settings.ShowCharacters,settings.ShuffleThemes),
+        _=>throw new ArgumentOutOfRangeException(nameof(n))
+    };
+    void Populate(int n){
+        var source=PageSource(n);
+        if(Equals(activeView.Source,source)){
+            // Match the previous discard-on-navigation behavior.
+            foreach(var restore in activeView.Restore)restore();
+        }else{
+            activeView.Source=null;
+            activeView.Restore.Clear();
+            page.SuspendLayout();
+            actionsBar.SuspendLayout();
+            try{
+                BuildPage(n);
+                if(n is 1 or 2 or 4 or 5)activeView.Remember();
+                activeView.Source=source;
+            }finally{
+                page.ResumeLayout(false);
+                actionsBar.ResumeLayout(false);
+            }
+        }
+    }
+    void BuildPage(int n){
+        foreach(Control c in actionsBar.Controls.Cast<Control>().ToArray())c.Dispose();
         foreach(Control child in page.Controls.Cast<Control>().ToArray()){
             page.Controls.Remove(child);
             if(child!=height&&child!=aspect&&child!=scale&&child!=full&&!pads.Contains(child))child.Dispose();
         }
-        status.Text="";
-        redraw();
         if(n==0){
             TextAt(page,0,10,740,(Ready()?"Ready to play":"Set up your game")+suffix,15,true);
             TextAt(page,0,60,740,profile==null?"ISO: "+Supported:$"ISO: {profile.label}  /  {profile.video}",11,true);
@@ -364,7 +531,6 @@ partial class Champions : Form, IMessageFilter {
             TextAt(page,0,294,746,"F1   Controls      F5   Quick save      F8   Quick load      F11   Fullscreen",10,true);
             Btn(page,0,354,218,"Play",async ()=>await Run(null),true).Enabled=Ready();
             Btn(page,230,354,218,"Resume latest",async ()=>await Run("newest")).Enabled=Ready()&&Snapshots().Any();
-            status.Text=Ready()?"":instance==1?"Choose your ISO, then select Build game.":"Build this ISO in the first launcher, then reopen this window.";
         }else if(n==1){
             TextAt(page,0,8,700,"Display",15,true);
             TextAt(page,0,69,230,"Aspect ratio",11,true);
@@ -387,10 +553,7 @@ partial class Champions : Form, IMessageFilter {
         else if(n==4) OnlinePage();
         else if(n==5) VisualPage();
         else if(n==6) ThemePage();
-        if(optionsOpen){
-            int content=page.Controls.Cast<Control>().Max(c=>c.Bottom)+D(10);
-            rail.Configure(content,viewport.Height);
-            rail.Visible=rail.Maximum>0;
+        if(n is 1 or 2 or 4 or 5){
             foreach(Control child in page.Controls){
                 child.Enter-=RevealSetting;
                 child.Enter+=RevealSetting;
@@ -412,7 +575,7 @@ partial class Champions : Form, IMessageFilter {
         if(parts.Length>=2 && int.TryParse(parts[1],out int value)){
             if(parts[0]=="[rta-hz]" && parts.Length==2 && RenderRates.Contains(value))
                 return current with{RenderHz=value};
-            if(parts[0]=="[rta-tone]" && parts.Length==2 && value is >=0 and <=15)
+            if(parts[0]=="[rta-tone]" && parts.Length==2 && ValidTone(value))
                 return current with{Tone=value};
             if(parts[0]=="[rta-api]" && parts.Length==2 && value is >=0 and <=2)
                 return current with{GraphicsApi=value};
@@ -538,7 +701,12 @@ partial class Champions : Form, IMessageFilter {
             File.WriteAllLines(keys+".tmp",lines);File.Move(keys+".tmp",keys,true);
     }
     const int NativeMode=1<<16, VisualMask=int.MaxValue;
-    static int ToneLevels(Settings s)=>s.Tone is >=0 and <=15?s.Tone:(VisualFlags(s)>>3)&1;
+    static bool ValidTone(int value)=>value is >=0 and <=15 || (value is >=64 and <=109 && (value&7)<=5);
+    static int ToneLevels(Settings s){
+        if(!ValidTone(s.Tone))return (VisualFlags(s)>>3)&1;
+        // Bit 6 marks three-bit fields. Older profiles packed two bits per setting.
+        return s.Tone<16 ? (s.Tone&3)|((s.Tone>>2)<<3) : s.Tone-64;
+    }
     static int VisualFlags(Settings s){
         if(s.Visual is >=0 and <=VisualMask)return s.Visual;
         if(s.NativeMesh)return 17;
@@ -575,12 +743,12 @@ partial class Champions : Form, IMessageFilter {
         var tone=ToneLevels(settings);
         ComboBox Level(string label,int x,int value){
             var box=Add(page,new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList},x,93,343,28);
-            foreach(var level in new[]{"Off","Low","Medium","High"})box.Items.Add(label+": "+level);
+            foreach(var level in new[]{"Off","Level 1","Level 2","Level 3","Level 4","Level 5"})box.Items.Add(label+": "+level);
             box.SelectedIndex=value;
             return box;
         }
-        var boost=Level("Colour boost",0,tone&3);
-        var contrast=Level("Contrast",367,tone>>2);
+        var boost=Level("Color Boost Level",0,tone&7);
+        var contrast=Level("Contrast Level",367,tone>>3);
         (int flag,string label)[] options=[
             (16,"Anti-aliasing"),(131072,"Anisotropic filtering (Reborn Renderer)"),
             (32,"HD texture packs (restart)"),
@@ -642,7 +810,7 @@ partial class Champions : Form, IMessageFilter {
             if(shadows.SelectedIndex==1)bits|=4096;
             bits|=lighting.SelectedIndex switch{1=>2,2=>2048|(flags&2),_=>0};
             flags=bits;
-            Save(settings with{Visual=bits,Tone=boost.SelectedIndex|(contrast.SelectedIndex<<2),GraphicsApi=api.SelectedIndex,NativeMesh=false,FullContent=full.Checked});
+            Save(settings with{Visual=bits,Tone=64|boost.SelectedIndex|(contrast.SelectedIndex<<3),GraphicsApi=api.SelectedIndex,NativeMesh=false,FullContent=full.Checked});
         },true);
         Btn(actionsBar,195,2,200,"Reset defaults",()=>{
             mode.SelectedIndex=api.SelectedIndex=0;
@@ -779,7 +947,7 @@ partial class Champions : Form, IMessageFilter {
         p.Environment["RTA_TEXT"]="1";
         int visual=VisualFlags(settings);
         p.Environment["RTA_VISUAL"]=visual.ToString();
-        p.Environment["RTA_TONE"]=ToneLevels(settings).ToString();
+        p.Environment["RTA_TONE"]=(64+ToneLevels(settings)).ToString();
         p.Environment["RTA_RENDER_HZ"]=(RenderRates.Contains(settings.RenderHz)?settings.RenderHz:0).ToString();
         p.Environment["RTA_GRAPHICS_API"]=settings.GraphicsApi switch {1=>"1",2=>"2",_=>"0"};
         p.Environment.TryAdd("RTA_UI_DIR",Path.Combine(saveRoot,"Textures","UI"));
@@ -827,6 +995,15 @@ partial class Champions : Form, IMessageFilter {
 partial class Champions {
     sealed class GlassPanel : Panel {
         public GlassPanel(){ DoubleBuffered=true; }
+        protected override void OnPaintBackground(PaintEventArgs e){
+            if(FindForm() is not Champions form || form.BackgroundImage is not Bitmap frame){
+                base.OnPaintBackground(e);
+                return;
+            }
+            var source=e.ClipRectangle;
+            for(Control? c=this;c!=form && c!=null;c=c.Parent)source.Offset(c.Location);
+            e.Graphics.DrawImage(frame,e.ClipRectangle,source,GraphicsUnit.Pixel);
+        }
     }
     float drift,tilt,phase;
     protected override void OnPaintBackground(PaintEventArgs e){
@@ -867,7 +1044,7 @@ partial class Champions {
             phase=(phase+.45f)%180;
             Render();
         };
-        status.TextChanged+=(_,_)=>Render();
+        status.TextChanged+=(_,_)=>{if(!switching)Render();};
         ClientSizeChanged+=(_,_)=>Render();
         Disposed+=(_,_)=>{clock.Dispose();DisposePainting();BackgroundImage?.Dispose();};
         Render();

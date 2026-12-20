@@ -289,8 +289,9 @@ class Desktop:
         self.graphics_api.current(self.app.graphics_api(self.data))
         self.visual_flags=flags
         tone=self.app.tone_settings(self.data,flags)
-        self.boost.current(tone&3)
-        self.contrast.current(tone>>2)
+        tone=((tone&3)|((tone>>2)<<3)) if tone<16 else tone-64
+        self.boost.current(tone&7)
+        self.contrast.current(tone>>3)
         self.hud_scale.current(((flags>>23)&7)%6)
         self.ui_quality.current(2 if (flags>>21)&3==3 else (flags>>19)&1)
         self.quality.current(int(bool(flags&32768)))
@@ -335,9 +336,9 @@ class Desktop:
         self.lighting=choice("Lighting",("Original","Enhanced","Dynamic"))
         self.shadows=choice("Shadows",("Original","Enhanced"))
         row=self.row(p)
-        levels=("Off","Low","Medium","High")
-        self.boost=choice("Colour boost",levels)
-        self.contrast=choice("Contrast",levels)
+        levels=("Off","Level 1","Level 2","Level 3","Level 4","Level 5")
+        self.boost=choice("Color Boost Level",levels)
+        self.contrast=choice("Contrast Level",levels)
         options=[(16,"Anti-aliasing"),(131072,"Anisotropic filtering (Reborn Renderer)"),
                  (32,"HD texture packs (restart)"),
                  (64,"Ambient Occlusion"),(128,"Bloom"),(8192,"Reflections"),(256,"Distance haze"),
@@ -375,7 +376,7 @@ class Desktop:
         ttk.Label(p,text=str(self.data/"Textures"),wraplength=680).pack(anchor="w")
         def apply():
             bits=sum(flag for flag,v in self.visual.items() if v.get())
-            tone=self.boost.current()|(self.contrast.current()<<2)
+            tone=64|self.boost.current()|(self.contrast.current()<<3)
             if self.boost.current():
                 bits|=8
             (self.data/"tone.txt").write_text(str(tone))

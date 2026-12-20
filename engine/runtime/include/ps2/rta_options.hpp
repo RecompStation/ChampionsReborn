@@ -877,9 +877,9 @@ struct RtaOptions {
                 row(resetRow,resetDone?"Defaults Restored":"Reset all Visual settings");
             }else if(page==8){
                 toggle(visual::smooth,"Anti-aliasing");
-                constexpr const char* levels[]={"Off","Low","Medium","High"};
-                row(-1,std::string("Colour boost: ")+levels[visual::tone()&3]);
-                row(-1,std::string("Contrast: ")+levels[visual::tone()>>2]);
+                constexpr const char* levels[]={"Off","Level 1","Level 2","Level 3","Level 4","Level 5"};
+                row(-1,std::string("Color Boost Level: ")+levels[visual::tone()&7]);
+                row(-1,std::string("Contrast Level: ")+levels[visual::tone()>>3]);
                 toggle(visual::textures,"HD packs (restart)");
                 if(native)toggle(visual::anisotropic,"Anisotropic filtering");
             }else if(page==9){
@@ -1066,12 +1066,12 @@ struct RtaOptions {
         } else if(page>=7 && page<=10 && ((press&yes) || (repeat&0xc0a000))){
             auto bits=visual::requested();
             if(page==8 && (index==1 || index==2)){
-                unsigned shift=index==1?0:2;
+                unsigned shift=index==1?0:3;
                 unsigned levels=visual::tone();
-                unsigned next=((levels>>shift)+((repeat&0x408000)?3:1))&3;
-                levels=(levels&~(3u<<shift))|(next<<shift);
+                unsigned next=(((levels>>shift)&7u)+((repeat&0x408000)?5u:1u))%6u;
+                levels=(levels&~(7u<<shift))|(next<<shift);
                 visual::setTone(levels);
-                bits=(bits&~visual::grade)|((levels&3)?unsigned(visual::grade):0u);
+                bits=(bits&~visual::grade)|((levels&7)?unsigned(visual::grade):0u);
             }else if(page==10 && (bits&visual::nativeMode) && index>0){
                 if(index==3 || index==4){
                     const unsigned count=index==4?6:3;

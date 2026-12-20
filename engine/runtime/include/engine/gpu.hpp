@@ -769,9 +769,9 @@ fn bright(rgb:vec3f) -> vec3f {
 fn gradeScene(rgb:vec3f)->vec3f {
     let levels=outputInfo.tone;
     let y=dot(rgb,vec3f(0.2126,0.7152,0.0722));
-    let boosted=clamp(rgb+(rgb-vec3f(y))*(0.10*f32(levels&3u)),vec3f(0),vec3f(1));
+    let boosted=clamp(rgb+(rgb-vec3f(y))*(0.10*f32(levels&7u)),vec3f(0),vec3f(1));
     // S-curve with fixed black, midpoint and white. Midpoint slope increases 10% per step.
-    return boosted+boosted*(1.0-boosted)*(boosted-0.5)*(0.4*f32((levels>>2u)&3u));
+    return boosted+boosted*(1.0-boosted)*(boosted-0.5)*(0.4*f32((levels>>3u)&7u));
 }
 // Estimate the view-space face slope from reverse depth. Use the
 // shallower one-sided difference at silhouettes to avoid lighting across

@@ -374,6 +374,9 @@ int main(int argc,char** argv){
         const auto unlit=gpu::Surface::unlitRipple;
         const auto key=72*W+83;
         auto authored=pool(gpu::water,.5f,0,unlit);
+        auto basic=pool(0,.5f,0,gpu::Surface::ripple|gpu::Surface::vertexOpacity);
+        check(basic[key]==authored[key] && basic[key]!=pool(0,.5f,0)[key],
+              "basic RGB ripple uses vertex opacity without changing masked surfaces");
         check(authored[key]==pool(gpu::water|gpu::surfaces|gpu::reflection,.215f,.45f,unlit)[key],
               "non-transmitting ripple keeps authored colour");
         check(authored[key]!=pool(gpu::water,.5f,0)[key],"water still transmits");

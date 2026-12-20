@@ -931,6 +931,33 @@ The launcher sets RTA_VISUAL using the following bit values. Legacy RTA_NATIVE_M
 | 16384 | Reserved | Cleared on load and settings changes |
 | 32768 | Low-cost scene effects | Reduce shadow, reflection and lighting work |
 
+### Blood1 pool seams and menu colours
+
+WORLD advances along X by 80-byte rows and Y by 16-bit columns. Reading
+those axes in reverse disconnected adjacent patches. In a US 2.00 Blood1
+checkpoint at tick 2040, 245 of 310 paired edge heights disagreed before
+the change and zero disagreed afterwards. Four neighbouring gradient
+samples differed in the supplied guard data. No smoothing or changes to
+simulation state. Enhanced water still adds transmission and reflections.
+Basic sprite shading now honours vertex opacity on tagged RGB-only ripples.
+The standalone GPU and rta_live tests cover opacity and two-axis joins.
+
+The generated font hooks capture the starting colour at US 18019C or EU
+1806D4, as well as subsequent inline changes. Previously a new run could
+inherit grey from the previous label. Main menu navigation through Credits
+restores green on earlier rows. No menu item names or colours are hardcoded.
+
+Windows captures used scripted input, US Vulkan and EU D3D12 menus and
+both APIs for Blood1 on each edition. EU Blood1 used a US slot payload in
+a disposable EU profile. US tick 2000 D3D12 and EU tick 4000 Vulkan
+submitted 11700 and 9000 water quads respectively with either setting.
+The dry EU hub at tick 4040 was byte-identical across water settings.
+Physical pointer hover and Linux runtime were not exercised.
+
+### Optimization pause point
+
+Resume after the lossless geometry pass below. Prioritize frame pacing and 1% lows alongside EU audio stretching, then revisit texture atlas transfers. Keep the same Blood1 and hub controls.
+
 ### Lossless Vulkan geometry uploads
 
 The Reborn Vulkan path packs vertex streams of at least 1 MiB on the
@@ -1373,7 +1400,7 @@ or user progress are needed in either distribution archive.
 The game adapter resolves the WORLD material at descriptor minus 0xd54
 (USA 2.00 0x44f074, EU 1.01 0x450974). The texture pointer at +152
 identifies a 64x64 RGB-only image in the tested Blood1 pool. The vertex
-blend byte supplies coverage for those maps in Enhanced water. Other maps
+blend byte supplies coverage for those maps in both basic and Enhanced water. Other maps
 retain sampled alpha. The adapter forwards the existing 32-row simulation
 via projected depth and per-corner UV gradients, without a second clock.
 

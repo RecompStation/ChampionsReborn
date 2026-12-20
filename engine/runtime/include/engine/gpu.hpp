@@ -528,6 +528,7 @@ fn filtered(p:Raster) -> vec4f {
 }
 @fragment fn sprite(p:Raster) -> @location(0) vec4f {
     let color=clamp(filtered(p),vec4f(0),vec4f(1));
+    if((p.image&0x42000000u)==0x42000000u){return vec4f(color.rgb,clamp(p.color.a,0.0,1.0));}
     if ((p.image&0x80000000u)!=0u) {
         if (color.a>=cutoutThreshold || color.a<=0.001) { discard; }
         return vec4f(color.rgb,color.a*(255.0/128.0));

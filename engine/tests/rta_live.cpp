@@ -278,6 +278,31 @@ int main(){
     atlas->width=60;atlas->height=160;
     ps2::ui::Source source;
     {
+        // Adjacent WORLD cells share their last/first row on X and
+        // last/first column on Y, including the guard sample for UVs.
+        ps2::ui::Source pool;
+        auto add=[&](unsigned x,unsigned y){
+            std::array<std::uint8_t,2560> rows{};
+            for(unsigned i=0;i<32;++i)for(unsigned j=0;j<32;++j){
+                auto h=3*(x+i)+2*(y+j);
+                rows[80*i+16+2*j]=h&255;
+                rows[80*i+17+2*j]=h>>8;
+            }
+            float m[16]={0,0,0x1p54f,0,1,0,0,0,0,1,0,0,float(x*4),float(y*4),0x1p54f,1};
+            pool.surface(rows,m,0x40808080,atlas);
+        };
+        add(0,0);add(30,0);add(0,30);
+        auto& cells=pool.pending.water;
+        assert(cells.size()==2700);
+        auto match=[](const auto& a,const auto& b){
+            assert(a.x==b.x && a.y==b.y && a.z==b.z && a.u==b.u && a.v==b.v);
+        };
+        for(unsigned i=0;i<30;++i)for(unsigned j=0;j<2;++j){
+            match(cells[30*i+29].p[2+j],cells[900+30*i].p[j]);
+            match(cells[870+i].p[2*j],cells[1800+i].p[2*j+1]);
+        }
+    }
+    {
         std::vector<std::uint8_t> payload(32768);
         auto verify=[&](unsigned dims){
             std::uint64_t expected=dims;

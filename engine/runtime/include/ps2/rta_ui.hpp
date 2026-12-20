@@ -208,7 +208,9 @@ struct Source : champions::display::Resources<std::uint64_t,std::shared_ptr<Text
         if(!image || rows.size()!=32*80 || pending.water.size()+900>32768)return;
         for(auto v:m)if(!std::isfinite(v))return;
         auto height=[&](unsigned x,unsigned y){
-            auto at=y*80+16+2*x;
+            // WORLD advances one row along world X. The column at
+            // offset 30 meets column zero of the next cell along Y.
+            auto at=x*80+16+2*y;
             return float(std::int16_t(rows[at]|rows[at+1]<<8))/16;
         };
         LayerQuad::Corner points[31][31]{};

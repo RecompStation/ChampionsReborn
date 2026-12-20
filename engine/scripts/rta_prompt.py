@@ -105,6 +105,8 @@ def layout_value(name, instruction, snippet):
         prefix = ""
     path.write_text(prefix+src[:at]+marker+"    ps2::scene::"+render(snippet)+";\n"+src[at:])
 
+# A new font run carries its own initial colour before any inline changes.
+layout_value("sceneInitialInk","st32((c.r[9].w[0]), c.r[25].w[0]);","ink(c.r[25].w[0],0x@sceneTextEnd)")
 layout_value("sceneInk","st32((c.r[9].w[0]), c.r[24].w[0]);","ink(c.r[24].w[0],0x@sceneTextEnd)")
 dest,reg = (19,8) if profile["video"]=="PAL" else (12,7)
 layout_value("sceneScissor",f"st64((c.r[{dest}].w[0]), c.r[{reg}].d[0]);",f"scissor(c.r[{reg}].d[0])")

@@ -1144,7 +1144,9 @@ inline void placements(unsigned desc,unsigned width,unsigned height){
         }
         ++inside;
         if(flags&128){
-            waterSurface(p,desc==0x44fdc8?0x44f074:0x450984,view);
+            // Both editions place the ripple material 0xd54 bytes before
+            // the WORLD descriptor. Its texture pointer is at byte 152.
+            waterSurface(p,desc-0xd54,view);
             continue;
         }
         unsigned ref=ld32(p);

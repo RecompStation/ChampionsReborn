@@ -6,7 +6,7 @@ namespace engine::render::gpu {
 // Basis vectors reconstruct the world from reverse depth in the fragment pass.
 struct Lighting {
     using Triple=std::array<float,3>;
-    struct Point {Triple position,color;float radius;};
+    struct Point {Triple position,color;float radius;bool shadow=false;};
     struct Sample {float depth;unsigned color;};
     float scale{},bias{};
     Triple eye{},right{},down{},forward{},sun{},focus{},origin{},x{},y{},z{},ambient{},direct{};
@@ -27,6 +27,9 @@ struct Lighting {
         vec(23,origin);vec(26,x);vec(29,y);vec(32,z);vec(35,ambient);vec(38,direct);
         for(unsigned i=0;i<points.size();i++){
             auto& p=points[i];unsigned k=48+8*i;
+            // Ordered by producer priority. Only one downward cone per frame.
+            if(!out[41] && p.shadow && p.radius>1 && std::isfinite(p.radius) &&
+               (flags&dynamicLight) && (flags&gpuShadows) && !(flags&economy))out[41]=k;
             vec(k,p.position);put(k+3,1.f/std::max(.001f,p.radius*p.radius));vec(k+4,p.color);
         }
         for(unsigned i=0;i<samples.size();i++){

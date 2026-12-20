@@ -144,13 +144,13 @@ Use **Visual** in the launcher or **Options > Visual** in the title and pause me
 - **Image quality** includes Anti-aliasing (formerly Edge smoothing), Colour
   boost, HD texture packs and, in Reborn Renderer mode, Anisotropic filtering. The
   latter builds mipmaps for opaque terrain and takes up to four samples.
-  Anti-aliasing runs during window presentation, after raw frame captures.
+  Anti-aliasing runs during presentation. Reborn High also smooths depth edges before drawing the HUD.
 - **Lighting and effects** groups Lighting, Shadows, Ambient Occlusion, Bloom,
   Reflections and Distance haze. Enhanced lighting selects the
   previous World lighting effect. Dynamic selects the local light option.
   Existing combined lighting settings persist until you change Lighting.
 - **Shadows** accepts either legacy Cast shadows or GPU shadows as Enhanced.
-  Reborn Renderer uses a directional GPU shadow map (1024 x 1024 on High or 512 x 512
+  Reborn Renderer uses a directional GPU shadow map (2048 x 2048 on High or 512 x 512
   on Low). Original uses the CPU scene map. Both work independently of Lighting.
   Casters outside the submitted scene can be missing.
 - **Advanced** keeps Native animation available. Original also offers Native
@@ -172,6 +172,43 @@ in Visual and select **Apply visual** to use the independent renderer on the nex
 launch. No other switches are required. In **Options > Visual**, confirm the
 mode or press left or right to change it. Restart the game when prompted.
 The **Enhanced geometry** setting applies only to Original mode.
+
+With Reborn Renderer selected, open Display > Frame rate in the launcher
+or in game. Choose Original timing (default) or a target of 90, 120, 144,
+165 or 240 FPS and apply the change. Restart the game for it to take effect.
+Higher targets interpolate supported camera and character motion. Gameplay
+keeps its original timing. Actual frame rates depend on hardware and scene.
+
+In Reborn Renderer, enable **PBR materials** in Visual settings (Advanced
+in game) for richer highlights on supported surfaces. This reuses the old
+Surface materials preference. Normal mapping and Reflections remain separate.
+Try Dynamic lighting with Enhanced shadows and High Effects quality for a
+2048 x 2048 directional map and one 512 x 512 local shadow where a stable
+light qualifies. Low uses a 512 x 512 directional map and skips local shadows.
+Both disc editions work without an extra material pack.
+Enhanced water keeps the original lava map colour and ripple motion without
+applying clear-water refraction or shoreline foam to that map.
+
+For smoother silhouettes in Reborn, enable **Anti-aliasing** with **Effects
+quality** set to High. Low keeps presentation smoothing only. **Anisotropic
+filtering** reduces shimmer on eligible terrain at either quality level.
+Turn it off separately to reduce texture sampling cost.
+
+For softer fire particles and local volumetric light, select **Dynamic**
+under Lighting and turn on **Distance haze** in Reborn Renderer. High
+integrates up to eight nearby lights per pixel, Low up to two. The effect
+is intentionally subtle and depends on the scene. Turn Distance haze off
+to keep dynamic surface lighting alone. Existing profiles with both options
+enabled get the new effect automatically.
+
+In Reborn Renderer, **Reflections** adds screen-space reflections on supported
+glossy surfaces, keeping the environment estimate when rays leave the view.
+**Enhanced water** uses the game's ripple grid for highlights, refraction,
+depth-dependent colour and soft edges. Enable both to reflect nearby objects
+in water. **Effects quality** on High adds foam on disturbed shallow edges.
+Low skips foam and reduces reflection sampling. Both switches are in the
+launcher Visuals page and under **Visual > Lighting and effects** in game.
+Water requires a supported ripple surface. Painted water and movies are unchanged.
 
 Enhanced geometry streams level geometry from your ISO and uses disc textures
 for matching terrain and worn equipment. Dynamic lighting reads each level's

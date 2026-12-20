@@ -281,7 +281,7 @@ struct Draw {
     // The camera and the disc strip suffice for unambiguous fixed-point
     // positions. Preserve the reference path at rounding boundaries and
     // outside the supported coordinate range.
-    bool projectStrip(bool homogeneous=false){
+    bool projectStrip(bool homogeneous=false,bool depthOnly=false){
         independent=kind!=3 || instance!=0;
         for(unsigned i=0;i<projected.slots;++i){
             const auto& v=projected.clip[i];
@@ -289,9 +289,11 @@ struct Draw {
                 // The GPU clips each triangle in homogeneous space. Screen
                 // coordinates are only auxiliary samples for light probes.
                 for(unsigned j=0;j<4;j++)if(!std::isfinite(v[j]))return false;
-                for(unsigned j=0;j<3;j++){
+                // Direct actor triangles use clip-space XY. Only depth
+                // contributes to the auxiliary edge ordering.
+                for(unsigned j=depthOnly?2:0;j<3;j++){
                     double q=v[3]>0?double(v[j])/v[3]:0;
-                    coords[i][j]=unsigned(std::clamp(j==2?std::ldexp(q,-46):32768.+16.*q,0.,65535.));
+                    coords[i][j]=unsigned(std::clamp(j==2?q*0x1p-46:32768.+16.*q,0.,65535.));
                 }
                 continue;
             }
@@ -424,7 +426,7 @@ struct ActorBatch {
                     // The disc stores reverse depth in bits 46..61. Its
                     // fixed-point XY conversion adds four fractional bits to
                     // the legacy samples, never to hardware clip coordinates.
-                    v.clip[k]=k==2?std::ldexp(clip[k],-46):clip[k];
+                    v.clip[k]=k==2?clip[k]*0x1p-46f:clip[k];
                 }
             }
             v.x=pose.coords[i][0];v.y=pose.coords[i][1];v.z=pose.coords[i][2];

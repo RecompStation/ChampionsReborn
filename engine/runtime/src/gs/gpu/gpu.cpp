@@ -2099,6 +2099,8 @@ void loadFinishes(){
         if(!(fields>>name>>m.roughness>>m.specular>>m.metallic>>m.strength) ||
            name.size()!=16 || name.find_first_not_of("0123456789abcdefABCDEF")!=std::string::npos ||
            std::max({m.roughness,m.specular,m.metallic,m.strength})>255)continue;
+        fields>>std::ws;
+        if(!fields.eof() && fields.peek()!='#' && (!(fields>>m.emission) || m.emission>255))continue;
         std::uint64_t key=std::stoull(name,nullptr,16);
         auto file=path/(name+".png");
         std::vector<unsigned> pixels;
@@ -5866,6 +5868,7 @@ void sealNativeFrame(std::uint64_t tick,unsigned epoch){
     }
     native_frame::history.prepare(native_frame::completed,f,native_frame::now(),native_frame::refresh(),g_options.pal);
     std::swap(native_frame::building,native_frame::completed);
+    ++native_frame::serial;
     native_frame::building.clear();
 }
 static Context clearTarget{};
@@ -7662,19 +7665,35 @@ bool present(const DisplaySource &src) {
     static const bool weave_off = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
     const bool blend = !(mesh::nativeFrame && (directPicture() || native_frame::completed.direct || native_frame::completed.world || native_frame::completed.actors || native_frame::completed.sky || native_frame::completed.sprites)) && src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !weave_off;
     const std::uint32_t param = display_params(src, current);
-    push_display(src, current, param,true);
-    const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
-    const float aspect = ps2::display_aspect();
-    const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
-    const std::uint32_t blit[8] = {src.width * g_scale, src.height * g_scale, current, previous, blend ? 1u : 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), blitOptions()};
-    post::drain();  // the last picture is presented before this one's acquire
-    std::memcpy(post::g_blit, blit, sizeof blit);  // written by the next submit (its job with the submit thread), before the frame's other writes
-    post::g_blit_pending = true;
-    ++g_field;
-    g_have_previous = true;
-    g_last_width = src.width;
-    g_last_height = src.height;
-    if (log.on) log.lap(log.flush);
+    auto prepare=[&]{
+        push_display(src, current, param,true);
+        const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
+        const float aspect = ps2::display_aspect();
+        const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
+        const std::uint32_t blit[8] = {src.width * g_scale, src.height * g_scale, current, previous, blend ? 1u : 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), blitOptions()};
+        post::drain();  // protect the shared blit parameters
+        std::memcpy(post::g_blit, blit, sizeof blit);  // written by the next submit (its job with the submit thread), before the frame's other writes
+        post::g_blit_pending = true;
+        ++g_field;
+        g_have_previous = true;
+        g_last_width = src.width;
+        g_last_height = src.height;
+        if (log.on) log.lap(log.flush);
+    };
+    // On Windows Vulkan Immediate, acquiring after the offscreen scene
+    // submission stalls behind that work. Drain the preceding presentation
+    // first. Even failed acquisitions must advance the field exactly once.
+#ifdef _WIN32
+    static const bool early=os::env("RTA_VK_EARLY")!="0";
+    const auto& frame=native_frame::completed;
+    const bool acquireFirst=early && mesh::nativeFrame && frame.direct && !frame.failed &&
+        !frame.vertices.empty() && !g_live && g_present_mode==WGPUPresentMode_Immediate &&
+        visual::activeApi.load()==visual::vulkan;
+#else
+    constexpr bool acquireFirst=false;
+#endif
+    if(acquireFirst)post::drain();
+    else prepare();
     static FakeStatus fake;
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
     const auto acquire_from = PresentLog::Clock::now();
@@ -7689,6 +7708,7 @@ bool present(const DisplaySource &src) {
     ps2::hitch::enter_present_stage(nullptr);
     const double acquire_ms = std::chrono::duration<double, std::milli>(PresentLog::Clock::now() - acquire_from).count();
     if (log.on) log.lap(log.acquire);
+    if(acquireFirst)prepare();
     const bool reconfigure = note_acquire(st.status, acquire_ms);
     if (st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal && st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
         if (st.texture) wgpuTextureRelease(st.texture);

@@ -100,8 +100,11 @@ int main(int argc,char** argv){
         b.motion.front().key++;reject();b.motion.front().key--;
         b.vertices[0].u=1;reject();b.vertices[0].u=0;
         b.vertices[0].x=.8f;reject();
-        b.panelStart=3;
-        b.vertices[3].texture=0x20000000u;
+        // Layout operates on full menu quads after the map range.
+        b.mapEnd=b.panelStart=3;
+        b.vertices.resize(3);
+        for(unsigned corner:{0u,1u,2u,0u,2u,3u})
+            b.vertices.push_back({corner==0 || corner==3?.25f:-.25f,corner<2?.1f:-.1f,0,1,0,0,0,0x20000000u});
         b.layoutInterface(80,true);
         assert(b.vertices[0].x==.8f && std::abs(b.vertices[3].x-.2f)<.001f);
         assert(b.vertices[3].texture==0x22000000u);
@@ -277,6 +280,16 @@ int main(int argc,char** argv){
                 assert(q.bottom==expected);
             };
             check(end-1);
+            // Main-menu highlight: tinted modulation and a possible
+            // second overlapping scanline after field reconstruction.
+            fill.color=0x300000ff;
+            for(auto& tile:borders)tile.color=fill.color;
+            check(end-1);
+            ++fill.bottom;
+            check(end-1);
+            fill.label=true;check(end+1);fill.label=false;
+            ++fill.bottom;check(end+2);
+            fill.bottom=end;
             borders.back().layer=1;check(end);
             borders.back().layer=0;borders.back().color=0x20000000;check(end);
             borders.pop_back();check(end);

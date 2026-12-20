@@ -166,7 +166,14 @@ class Desktop:
             self.choices.append(box)
         self.full=tk.BooleanVar(value=bool(f))
         ttk.Checkbutton(p,text="Borderless fullscreen",variable=self.full).pack(anchor="w",pady=10)
+        self.rate_row=ttk.Frame(p)
+        ttk.Label(self.rate_row,text="Frame rate (next launch)").pack(side="left")
+        self.rate=ttk.Combobox(self.rate_row,width=18,state="readonly",
+            values=["Original timing" if not hz else f"{hz} FPS" for hz in self.app.RENDER_RATES])
+        self.rate.current(self.app.RENDER_RATES.index(self.app.render_hz(self.data)))
+        self.rate.pack(side="left",padx=8)
         def apply():
+            (self.data/"render-hz.txt").write_text(str(self.app.RENDER_RATES[self.rate.current()]))
             m,a,s=[box.current() for box in self.choices]
             (self.data/"display.txt").write_text(f"{m} {a} {s+1} {int(self.full.get())}")
             self.status.set("Display settings saved")
@@ -174,6 +181,7 @@ class Desktop:
             for box,index in zip(self.choices,(2,1,1)):
                 box.current(index)
             self.full.set(False)
+            self.rate.current(0)
             apply()
         row=self.row(p)
         self.button(row,"Apply display",apply,True)
@@ -197,6 +205,10 @@ class Desktop:
 
     def refresh_mode(self):
         native=self.render_mode.current()==1
+        if native:
+            self.rate_row.pack(fill="x")
+        else:
+            self.rate_row.pack_forget()
         self.visual_boxes[8].configure(text="Colour grading" if native else "Colour boost")
         self.visual_boxes[128].configure(text="Soft bloom" if native else "Bloom")
         for widget in self.hybrid_rows+self.native_rows:

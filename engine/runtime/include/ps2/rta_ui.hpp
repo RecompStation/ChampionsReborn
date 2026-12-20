@@ -143,12 +143,35 @@ struct Source : champions::display::Resources<std::uint64_t,std::shared_ptr<Text
             art.emplace(key,Art{image});
         }
     }
+    // Resident data may be rewritten in place. Match the entire payload,
+    // including the palette, before skipping the serial hash.
+    struct RecentPayload {
+        unsigned dims{};
+        std::uint64_t key{};
+        std::vector<std::uint8_t> copy;
+    };
+    std::array<RecentPayload,4> recent{};
+    unsigned nextPayload{};
+    std::uint64_t payloadKey(Bytes bytes,unsigned dims){
+        const bool cache=bytes.size()>=256 && bytes.size()<=65536;
+        if(cache)for(auto& entry:recent)
+            if(entry.dims==dims && entry.copy.size()==bytes.size() &&
+               !std::memcmp(entry.copy.data(),bytes.data(),bytes.size()))return entry.key;
+        std::uint64_t key=dims;
+        for(auto b:bytes)key=(key^b)*1099511628211ull;
+        if(cache){
+            auto& entry=recent[nextPayload++%recent.size()];
+            entry.copy.assign(bytes.begin(),bytes.end());
+            entry.dims=dims;
+            entry.key=key;
+        }
+        return key;
+    }
     std::shared_ptr<Texture> decode(Bytes bytes,unsigned dims){
         if(bytes.empty() || bytes.size()>1048576 || !(dims&65535) || !(dims>>16) ||
            (dims&65535)>1024 || (dims>>16)>1024)return {};
         bytes=payload(bytes);
-        std::uint64_t key=dims;
-        for(auto b:bytes)key=(key^b)*1099511628211ull;
+        const auto key=payloadKey(bytes,dims);
         if(auto value=find(key))return *value;
         if(!art.empty()){
             if(auto hit=knownArt.find(key);hit!=knownArt.end()){

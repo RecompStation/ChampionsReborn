@@ -4,6 +4,7 @@ namespace native_frame {
 using namespace champions;
 using namespace champions::display;
 static Frame building,completed;
+static std::uint64_t serial{};
 static MotionHistory history;
 static unsigned refresh(){
     static const int requested=std::atoi(os::env("RTA_RENDER_HZ").c_str());
@@ -58,6 +59,10 @@ static void draw(const Frame& f,unsigned w,unsigned h,unsigned at,bool overlay,b
     device.g_queue=g_queue;
     device.output=statusShader;
     device.displayFormat=g_surface_format;
+    static const bool profile=os::env("RTA_PASS_PROFILE")=="1";
+    static const bool trace=os::env("RTA_PACING_TRACE")=="1";
+    if(profile && g_timestamps && !device.timestampNs)device.timestampNs=wgpuQueueGetTimestampPeriod(g_queue);
+    const auto before=profile?now():0;
     device.stats=os::env("RTA_ENGINE_STATS")=="1";
     device.cull=os::env("RTA_GPU_CULL")!="0";
     unsigned end=unsigned(f.vertices.size());
@@ -66,14 +71,25 @@ static void draw(const Frame& f,unsigned w,unsigned h,unsigned at,bool overlay,b
         layers?f.interfaceStart:end,layers?f.glowStart:end,
         f.sprites?f.panelStart:end,f.sprites?f.foreground:end,
         f.direct && f.world?visual::flags():0u,f.scale,f.bias,f.hazeTint};
+    static const bool compact=os::env("RTA_VK_GEOMETRY")!="0";
+    device.compactVertices=compact && visual::activeApi.load()==visual::vulkan;
+    static const bool reuse=os::env("RTA_VK_ATLAS_REUSE")!="0";
+    if(reuse && visual::activeApi.load()==visual::vulkan)batch.offsets=&f.offsets;
     // Use the snapshot's lighting mode even if the menu changed mid-frame.
+    if(!f.gpuLight)batch.flags&=~unsigned(engine::render::gpu::reflection|engine::render::gpu::water|engine::render::gpu::dynamicLight);
     batch.flags&=~unsigned(engine::render::gpu::gpuShadows);
     if(f.gpuLight && !f.texels.empty())batch.flags|=f.texels[0]&engine::render::gpu::gpuShadows;
     static_assert(sizeof f.status==sizeof batch.extension);
     std::memcpy(batch.extension.data(),f.status,sizeof f.status);
     static const SceneQueue empty;
     resident.plan(history.fraction<1?empty:f.queue,batch.interfaceStart,f.w,f.h);
-    device.draw(batch,resident,w,h,g_scratch,at,overlay,!f.sprites,
-                window && f.direct && !overlay && (visual::uiQuality(visual::flags()) || (visual::flags()&(visual::scalable|visual::uiPack))));
+    const auto planned=profile?now():0;
+    bool submitted=device.draw(batch,resident,w,h,g_scratch,at,overlay,!f.sprites,
+                window && f.direct && !overlay && (visual::uiQuality(visual::flags()) || (visual::flags()&(visual::scalable|visual::uiPack))),serial);
+    if(profile)std::fprintf(stderr,"[cpu-scene] %llu %llu %zu %zu %u %u\n",
+        (unsigned long long)(planned-before),(unsigned long long)(now()-planned),
+        batch.vertices.size(),resident.draws.size(),w,h);
+    if(trace && submitted && window)std::fprintf(stderr,"[scene-sample] %u %llu %.8f %u\n",
+        unsigned(f.epoch),(unsigned long long)f.tick,history.fraction,unsigned(history.rate));
 }
 }

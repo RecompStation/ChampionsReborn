@@ -51,6 +51,15 @@ def reserve_instance():
 NATIVE_MODE=1<<16
 VISUAL_MASK=(1<<31)-1
 
+RENDER_RATES=(0,90,120,144,165,240)
+
+def render_hz(data):
+    try:
+        hz=int((data/"render-hz.txt").read_text().strip())
+        return hz if hz in RENDER_RATES else 0
+    except (ValueError,OSError):
+        return 0
+
 def graphics_api(data):
     try:
         return int((data/"graphics-api.txt").read_text().strip()=="1")
@@ -241,6 +250,7 @@ def run(options, number):
              RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",RTA_INSTANCE=str(number),PS2_WINDOW_TITLE="Champions - Return to Arms"+suffix+(" (temporary saves)" if number>1 else ""))
     visual=visual_settings(data)
     env["RTA_VISUAL"]=str(visual)
+    env["RTA_RENDER_HZ"]=str(render_hz(data))
     env["RTA_GRAPHICS_API"]=str(graphics_api(data))
     if env.get("RTA_TERRAIN_PASS")=="native-only":
         del env["RTA_TERRAIN_PASS"]
@@ -318,6 +328,9 @@ def run(options, number):
                         log.write(line)
                 except OSError:
                     pass
+            hz_line=re.fullmatch(r"\[rta-hz\] (0|90|120|144|165|240)",line.strip())
+            if hz_line:
+                (data/"render-hz.txt").write_text(hz_line[1])
             api_line=re.fullmatch(r"\[rta-api\] ([01])",line.strip())
             if api_line:
                 (data/"graphics-api.txt").write_text(api_line[1])

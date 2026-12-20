@@ -44,9 +44,9 @@ enum Feature : unsigned {
     dynamic=2048, castShadows=4096, reflections=8192, mist=16384, economy=32768, nativeMode=65536,
     anisotropic=131072, gpuShadows=262144,
     displayUI=1u<<19, enhancedText=1u<<20, filterMask=3u<<21, zoomMask=7u<<23,
-    detail=1u<<26, surfaces=1u<<27, scalable=1u<<28, uiPack=1u<<29,
-    nativeExtras=scalable|uiPack|displayUI|enhancedText|filterMask|zoomMask|detail|surfaces,
-    enhanced=dynamic|castShadows|reflections|mist|detail|surfaces
+    detail=1u<<26, surfaces=1u<<27, scalable=1u<<28, uiPack=1u<<29, water=1u<<30,
+    nativeExtras=water|scalable|uiPack|displayUI|enhancedText|filterMask|zoomMask|detail|surfaces,
+    enhanced=water|dynamic|castShadows|reflections|mist|detail|surfaces
 };
 inline constexpr unsigned uiQuality(unsigned bits){
     return (bits&filterMask)==filterMask?2u:unsigned(bool(bits&displayUI));

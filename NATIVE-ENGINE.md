@@ -926,9 +926,477 @@ The launcher sets RTA_VISUAL using the following bit values. Legacy RTA_NATIVE_M
 | 1024 | Native animation | Decode motion curves and skin validated character strips |
 | 2048 | Dynamic lighting | Directional and local lighting on eligible geometry |
 | 4096 | Cast shadows | Project visible geometry into a directional shadow map |
-| 8192 | Reflections | Approximate reflections on tagged models |
+| 8192 | Reflections | Environment estimate plus Reborn screen-space hits on supported glossy surfaces |
+| 1073741824 | Enhanced water | Reborn ripple shading, depth-aware absorption, refraction and soft shoreline |
 | 16384 | Reserved | Cleared on load and settings changes |
 | 32768 | Low-cost scene effects | Reduce shadow, reflection and lighting work |
+
+### Lossless Vulkan geometry uploads
+
+The Reborn Vulkan path packs vertex streams of at least 1 MiB on the
+existing range workers. Blocks of 8192 vertices use separate 16-bit
+indices for position and attributes. Zero keeps the same 16 bytes from
+the previous draw. A dictionary hit requires an exact byte comparison.
+The GPU restores the original words before visibility, shadow and colour
+passes in the same command encoder. There is no readback or new CPU wait.
+The previous CPU mirror is invalidated when geometry storage grows.
+
+Small batches use the existing page mirror. Packed updates at or above
+90% of the raw size use a direct write. The additional GPU buffer grows
+on demand up to 27 MiB. CPU packing uses up to 27 MiB of active scratch
+plus vector capacity. Set RTA_VK_GEOMETRY=0 before launch to disable.
+Original remains the default. D3D12 keeps the existing upload path.
+
+On Windows RX 7900 XT, separate RTA_PASS_PROFILE=1 high runs after eight
+warmup draws gave the following medians. Host time includes packing.
+The byte columns compare the full vertex array with the bytes actually
+sent by the new path. Older builds could already skip unchanged pages.
+
+| Route | Host ms before / after | Full / sent MiB | GPU unpack ms |
+| --- | ---: | ---: | ---: |
+| US 2.00 Blood1 | 2.822 / 1.268 | 5.99 / 2.13 | 0.0109 |
+| EU 1.01 hub | 1.203 / 0.424 | 2.50 / 0.66 | 0.0022 |
+
+Moving Windows replays used the same checkpoint, axis sequence, 3840x2160
+client, 4x scale and 120 Hz target on both builds. Vulkan Immediate.
+Medians of 210-tick trials excluding the first 40 updates. FPS counts
+advancing scene samples accepted at presentation, including interpolation.
+The p95 column measures present intervals. Physical scanout was not measured.
+
+| Vulkan route | Pairs | FPS before / after | p95 ms before / after |
+| --- | ---: | ---: | ---: |
+| US Blood1 high | 5 | 64.65 / 79.39 | 22.89 / 21.02 |
+| US effects off | 2 | 115.37 / 115.55 | 13.64 / 13.68 |
+| EU hub high | 3 | 114.26 / 115.99 | 16.02 / 16.29 |
+| EU effects off | 2 | 119.49 / 119.52 | 10.92 / 11.07 |
+
+US high present 1% low rose from 30.92 to 38.26 FPS. Median hitches
+above 33.33 ms fell from one to zero. The EU hub's small throughput
+gain came with slightly longer p95 intervals. D3D12 high controls (one
+pair each) were 91.14 / 91.49 US and 116.30 / 117.68 EU.
+
+Longer Vulkan high pairs (1950 US and 1650 EU ticks, 80 warmup)
+gave 101.50 / 109.44 US and 116.44 / 116.60 EU with zero measured
+hitches. Logged stretched audio seconds were 0.96 / 0.45 US and
+2.98 / 3.42 EU. One pair cannot establish causality. No listening test.
+EU off short 1% low fell from 70.47 to 66.23 FPS.
+
+All 36 interactive runs matched simulation ticks within each comparison
+with no failed presents or unclassified returns. Separate deterministic
+32-tick runs matched 30/30 byte-exact images across both APIs, editions,
+high and off, plus Original US Vulkan and EU D3D12. The standalone
+gpu_scene fixture checks full vertex readback across partial blocks,
+unchanged draws, shrinking, growth and direct/packed transitions.
+Evidence is local under engine/build/Geometry-evidence. Linux and Steam
+Deck runtime performance remain unverified.
+
+### Vulkan uploads and presentation after the CPU follow-up
+
+A high-quality US Blood1 trace showed far more time spent uploading geometry
+and the texture atlas than in queue submission. Repeated mapped staging,
+non-temporal stores, worker copies and varying swap-chain latency did not
+produce reliable improvements and were dropped. The presentation mode, frame
+latency, shader inputs, scene order and simulation settings are unchanged.
+
+* The Reborn Vulkan adapter passes optional texture offsets to the shared
+  renderer. AtlasReuse sorts sections by destination and checks the complete
+  previous byte range, including appended mip and material data. A key match
+  alone is insufficient. At least 512 KiB must move in an atlas of 1 MiB or
+  larger. More than 2048 entries or 128 copy commands uses ordinary page
+  uploads. Unchanged scene serials skip the operation.
+* GPU copies execute before drawing, in the same command encoder. Host writes
+  fill disjoint gaps. Two buffers keep the previous source intact and avoid a
+  CPU fence. The extra buffer grows on demand up to the 64 MiB atlas limit.
+  RTA_VK_ATLAS_REUSE=0 disables this path at launch.
+* Windows Vulkan Immediate acquires the next surface texture before submitting
+  a valid direct scene, after draining the previous presentation. A failed
+  acquisition still advances the field and follows existing recovery logic.
+  Other presentation modes, Linux and Original retain their acquisition order.
+  Set RTA_VK_EARLY=0 at launch for the original order.
+* With RTA_PASS_PROFILE=1 and timestamp support, [cpu-gpu] reports host ms
+  for geometry, atlas, setup, encoding and submission followed by GPU copy
+  count. In a paired final diagnostic, median atlas time fell from 4.24 to
+  1.87 ms after eight warmup samples. Geometry still took about 2.85 ms.
+  Across three early and three late acquisition runs, steady per-second
+  acquire averages were 0.36–0.43 versus 0.94–1.47 ms.
+
+Same short replay settings as P12 below. Windows RX 7900 XT, 3840x2160 client,
+4x internal scale and target 120. Paired medians against the preceding build,
+advancing scene samples per second. The last column measures present intervals.
+
+| Vulkan route | Pairs | Before | After | p95 ms before / after |
+| --- | ---: | ---: | ---: | ---: |
+| US 2.00 Blood1 high | 5 | 48.66 | 60.21 | 29.71 / 23.08 |
+| US effects off | 2 | 107.30 | 114.06 | 16.71 / 14.06 |
+| EU 1.01 hub high | 3 | 101.97 | 114.64 | 22.12 / 16.47 |
+| EU effects off | 2 | 119.78 | 119.78 | 15.30 / 11.53 |
+
+US high 1% low improved from 29.75 to 37.53 FPS and simulation from 49.84
+to 58.72 updates/s. US off 1% low fell from 46.06 to 43.13 despite higher
+throughput. These samples are short and do not establish sustained minima.
+Audio stretching still occurs. No listening test or physical scanout measurement.
+
+One longer Vulkan high pair per disc (P12 warmup and movement) gave US
+83.22 to 97.38 and EU 107.92 to 116.93 advancing samples/s. US logged
+6.91 to 1.71 seconds of stretched audio. One short D3D12 control pair per
+scene and preset gave US high 85.73 to 86.12 and EU high 115.11 to 113.65.
+One EU candidate interval exceeded 33.33 ms. Two additional EU high pairs
+with an 80-tick warmup had no such intervals in the measured windows.
+
+All 40 timed runs matched their respective tick and cycle traces, with no
+failed presents. The P12 image matrix matched all 30 frames byte for byte,
+including the two Original controls. Separate US Vulkan tests injected
+Timeout or Outdated every 31 acquisitions. Each recovered from six missed
+pictures with unchanged tick and cycle traces. The asset-free GPU scene
+also checks device bytes across swaps, changed content with the same key
+and repeated draws. Metrics are in engine/build/Vulkan-evidence. Linux and
+Steam Deck runtime, other drivers and physical display latency are unverified.
+
+### CPU follow-up to P12
+
+The direct Reborn path assembles strips in their destination vector and keeps
+the depth sample and finite checks while skipping unused fixed-point XY.
+Lighting projects each corner once and prepares triangle coverage on the
+existing bounded worker pool above 2048 corners (inclusive). Scratch space
+covers up to 1024 strips per chunk. Texture lookup can evict earlier images,
+so lookup, budget consumption and both layers of depth writes stay in order.
+The scalar and parallel cases use the same projection and raster math.
+
+Using the short P12 procedure below with the previous local build as baseline,
+three diagnostic pairs in Blood1 gave median CPU preparation 1.70 to 1.36 ms
+and lighting 3.15 to 2.69 ms (median of run medians after two initial samples).
+A separate 38-run Windows comparison with profiling off used five alternating
+pairs for US high Vulkan and two for every other combination. Medians below
+are advancing scene samples/s. Small differences can be run variation.
+
+| Route | High before / after | Off before / after | High p95 ms before / after |
+| --- | ---: | ---: | ---: |
+| US 2.00 Blood1 Vulkan | 46.09 / 47.62 | 103.80 / 107.58 | 30.39 / 29.62 |
+| US 2.00 Blood1 D3D12 | 79.90 / 84.80 | 116.39 / 116.31 | 20.82 / 19.57 |
+| EU 1.01 hub Vulkan | 98.66 / 100.20 | 119.82 / 119.58 | 21.71 / 22.57 |
+| EU 1.01 hub D3D12 | 114.81 / 115.51 | 119.95 / 119.90 | 15.93 / 15.06 |
+
+All matched tick and cycle traces, zero failed presents. US high Vulkan still
+falls short of 60 with 48.77 simulation updates/s and audio stretching.
+The EU Vulkan high p95 increased despite the average gain. No physical display
+or listening test. These short runs do not replace sustained testing.
+
+30 deterministic frame comparisons repeated the P12 capture matrix with exact
+byte matches, including Original controls. The rta_live test compares both
+map layers and remaining budget against ordered scalar casting with invalid
+clips, masked sheets, strip restarts and scratch reuse. Linux/Deck runtime
+and physical controller testing remain outstanding. Local metrics and hashes
+are in engine/build/CPU-lighting-evidence.
+
+### P1-P12 high refresh and performance
+
+Reborn Renderer has an optional Display > Frame rate target on the launchers
+and in game, applied on the next launch. Original timing remains the default.
+The game clock, checkpoint data, save format, ISO lookup, rendering quality
+and Original fallback stay intact. The renderer interpolates only supported
+motion. A higher target costs CPU and GPU time and does not accelerate game logic.
+
+* Measurement. Follow the O1 replay procedure with --interactive before the
+  argument separator, a real --window, PS2_SCALE=4, 3840x2160 client,
+  RTA_RENDER_HZ=120 and RTA_VISUAL=1550532056 (high built-in effects and HD UI,
+  no replacement packs) or 65536 (Reborn with enhancements off). For short
+  pairs start at 1800 US or 3800 EU, run 210 ticks with 40 warmup, then
+  compare identical update and cycle traces per profile. Alternate ly 0 and
+  255 beginning at start+10 every 120 ticks for 110 ticks, ending at the
+  frame limit. For sustained runs use 1950 US or 1650 EU ticks, 80 warmup
+  and omit any input starting in the final 110 ticks. Keep save paths isolated.
+  RTA_PACING_TRACE=1 and PS2_PRESENT_LOG=1 match advancing scene timestamps to
+  successful presents. These are host submissions, without physical scanout
+  or a unique-pixel guarantee. Capture runs disable high refresh.
+* Diagnosis. RTA_PASS_PROFILE=1 enables CPU phase logs and, where available,
+  asynchronous GPU timestamps every eighth draw. Keep it off for benchmarks.
+  In the US water-heavy sample the median lighting section took 7.88 ms
+  against 0.82 ms GPU world and 0.46 ms GPU post. The optimized lighting
+  section measured 4.11 ms in a diagnostic run. Water work now overlaps
+  terrain preparation, so individual section reductions are not frame savings.
+* Implementation. Reuse at most three workers, with inline fallback, to
+  process independent water quads and large buffer pages. Keep the original
+  corner order and avoid shading two unused vertices per water quad. Keep
+  upload order, texture residency and all quality settings. Reuse the atlas
+  for repeated draws of one published scene, skip a redundant zero-weight
+  mip sample, use a flat interpolation index and copy immutable vertex data
+  once per pair. Preserve invalidation, unsupported pose fallback and draw
+  order. No reduction of shadow, reflection, alpha or UI quality.
+
+Windows RX 7900 XT at 120 Hz. Five alternating pairs per short case against
+the instrumented pre-optimization build, medians in advancing samples/s.
+
+| Scene and backend | High before / after | Off before / after |
+| --- | ---: | ---: |
+| US 2.00 Blood1 Vulkan | 39.83 / 48.70 | 101.50 / 111.03 |
+| EU 1.01 hub D3D12 | 115.27 / 116.27 | 119.92 / 119.97 |
+
+All 40 short runs matched their respective update traces with no failed
+presents. The US high Vulkan p95 went from 34.05 to 29.61 ms, median count
+over 33.33 ms from 12 to 1. Simulation averaged only 49.88 updates/s in the
+median optimized run here. This stretch still misses 60. Additional short
+single-pair smoke checks used 1440p 3x US D3D12 and 1080p 2x EU Vulkan.
+
+One sustained run per combination, 31-33 measured seconds per run.
+Each cell pairs high / off. Low 1% uses the mean of the slowest 1% of intervals.
+
+| Route | Advancing/s | Low 1% | p95 ms | Updates/s |
+| --- | ---: | ---: | ---: | ---: |
+| US Vulkan | 83.23 / 118.82 | 34.48 / 56.95 | 23.85 / 14.34 | 58.20 / 59.66 |
+| US D3D12 | 110.18 / 119.79 | 47.66 / 70.51 | 17.04 / 11.69 | 59.93 / 59.97 |
+| EU Vulkan | 108.25 / 119.99 | 41.30 / 58.51 | 20.06 / 14.64 | 50.00 / 49.74 |
+| EU D3D12 | 116.54 / 120.00 | 52.82 / 80.69 | 14.50 / 10.64 | 50.01 / 50.01 |
+
+No failed presents or measured intervals over 33.33 ms in those longer runs.
+Each process logged a dry audio queue once, including startup. US high Vulkan
+stretched 5.85 s of audio. No listening test. The sustained averages clear
+60/90 on these routes, with no sustained minimum guarantee. The routes differ
+by scene as well as edition. Do not infer a regional speed difference.
+
+Against unmodified executables, 30 deterministic frame exports at +5, +17 and
++30 matched byte for byte with identical tick and cycle traces on both APIs
+and editions (high 4x and off 1x, plus Original US Vulkan and EU D3D12 at 1x).
+Two scripted local multiplayer routes (US Vulkan and EU D3D12) matched all
+20 US and 22 EU captures, six inventory transitions per edition and final
+cycle counts after 14202 and 16202 frames respectively. These used isolated
+profiles, scripted controls and 1x captures, without hardware input testing.
+Windows launcher --check passed both discs. Linux/Deck coverage is syntax and
+package verification only. Physical refresh, other GPUs, external packs,
+full campaign coverage and dedicated VRAM usage remain unverified.
+
+### O1-O12 performance pass
+
+The reference was the local Windows build immediately before this pass. Original
+remains the default and fallback. No changes to visual settings, shader math,
+game rules, disc conversion, saves, timing or audio.
+
+* O1. Use `engine/tests/performance_replay.py` with two matching ps2run builds
+  and a disposable checkpoint. The runner alternates launch order, isolates
+  writes, rejects different tick/cycle traces or failed presents, and records
+  JSON per run. From engine, set RTA_VISUAL=1275280856, RTA_ASPECT=16:9,
+  PS2_SCALE=1, RTA_WIDTH=1280, RTA_HEIGHT=720, RTA_RENDER_HZ=0 and
+  PS2_GPU_BACKEND=vulkan or dx12. An example invocation is
+  `python tests/performance_replay.py OLD NEW --logs NEW_FOLDER --pairs 5 --warmup 40 -- --disc ISO --game-dir games/rta --load-state STATE --frames 1950 --widescreen --axis 1810:ly:0:122 --window`.
+  Use an isolated Blood1 frame 1800 checkpoint. For EU use games/rta-eu-101,
+  hub 3800, axis 3810 and stop at 3950. Keep the same API within each pair.
+* O2-O4 and O10. In engine/streams.hpp retain one flat list of instance
+  records, preserving submission order and ordinary draw gaps. Pack only
+  declared pose matrices after validating weighted joint indices, even on
+  geometry cache hits. In engine/gpu.hpp reuse device attachment views until
+  replacement, release them on resize or teardown, and write the same 96
+  uniform bytes in one queue operation. No pose reuse between animation ticks.
+* O5-O8 audit. Keep anisotropic taps, shadow resolution, transparency order,
+  synchronization, recompiled blocks and original transfers intact. The
+  Blood1 pilot reported 2733 imported content hits and zero misses. That
+  measures coverage only. No isolated evidence justified changing first-frame
+  residency, the bounded 256-record/8 MiB prefetch, or the translation policy.
+  The aggregate flush measurement includes multiple stages and cannot isolate
+  GPU execution or prove a shader bottleneck.
+* O9. In ps2/rta_terrain.hpp reuse 128 directly indexed projected corners for
+  one plan only. Tags disambiguate aliases. Rebuild camera-space corners for
+  near clipping or unrepresentable projections. Preserve light modulation,
+  rounding, ordering and triangle IDs. A transform-only trial regressed on
+  both maps and was discarded.
+* O11. In ps2/rta_ui.hpp remember up to four payloads of 256 to 65536 bytes
+  each. Reuse the hash only on equal dimensions, length and every byte,
+  including palette data. Always consult current resource ownership. Larger
+  uploads use the old path. No evidence justified changing input or mixing.
+* O12. Five alternating pairs of CPU tests with the same optimized compiler
+  settings gave these median times for the entire loop in milliseconds.
+
+| Isolated operation | Before | After |
+| --- | ---: | ---: |
+| 300 plans, 711 synthetic two-bone rigs with draw gaps | 136.958 | 20.997 |
+| 2000 repeated 32 KiB UI lookups, four alternating payloads | 52.889 | 2.993 |
+| 300 Blood1 terrain plans, 1190 triangles, US import | 11.310 | 10.143 |
+| 300 hub terrain plans, 2396 triangles, US import | 20.234 | 15.713 |
+
+The CPU tests isolate reuse-heavy work. A UI cache miss can cost an extra
+comparison and copy. In the actual enhanced first frame the pose upload fell
+from 273520 to 249392 bytes in Blood1 and 38656 to 25152 in the hub on both
+APIs. These figures describe the pose buffer alone.
+
+Windows ps2run on RX 7900 XT, Immediate presentation, five pairs per route,
+150 ticks per run with 40 warmup ticks. Each number in ms is the median of
+the five run statistics. Hitches count intervals above 33.33 ms across all
+five runs. These are surface-return intervals, including pacing and host
+work. They do not measure panel scanout or individual GPU passes.
+
+| Route and build | Mean | p50 | p95 | p99 | Hitches |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| US 2.00 Blood1 Vulkan before | 24.938 | 21.573 | 34.216 | 35.220 | 61 |
+| US 2.00 Blood1 Vulkan after | 24.294 | 21.104 | 33.913 | 34.881 | 44 |
+| EU 1.01 hub D3D12 before | 19.893 | 19.869 | 25.322 | 26.582 | 0 |
+| EU 1.01 hub D3D12 after | 19.908 | 19.867 | 25.242 | 26.369 | 0 |
+
+Tick/cycle traces matched within each route. Zero failed presents and logged
+audio underruns. Blood1 still has hitches. The hub mean was essentially flat.
+Treat the small Blood1 gain as scene-specific. A discarded intermediate build
+also tested within normal run variation. Compare each route with itself only.
+
+36 distinct paired captures were byte-identical at +5, +17 and +30 ticks.
+Enhanced Reborn covered both editions on Vulkan 1x and D3D12 2x, plus US
+Vulkan and EU D3D12 at 4x. Also checked US menu on both APIs and basic Reborn
+and Original gameplay on US Vulkan and EU D3D12 at 1x. Scale refers to game
+buffers. These were separate capture runs, with matching frame audits and
+seals where available. No physical display, high-refresh interpolation,
+multiplayer soak or exhaustive campaign coverage. Linux/Deck packaging only.
+Local evidence in engine/build/O12-evidence includes isolated benchmark
+sources, raw CPU timings, replay summaries and pixel hashes. No checkpoints
+or user progress are needed in either distribution archive.
+
+### E environmental review
+
+1. Checked both disc editions for environmental settings and archived textures.
+2. FIRE3 and FIRE4 select w_lava2.lmp. Both specify waterColor=128,128,128,128.
+   BOSSGOOD, ENDBAD and HUB2 also contain this waterenv.lmp. FIRE1 and
+   FIRE2 select green water despite their names.
+3. The Champions adapter recognizes the decoded 64-square RGB-only lava2.tex
+   by ContentKey 640b5178b1819090. Only the ripple layer can opt in. Other
+   bindings, replacements with different keys and original rendering stay
+   on their previous paths. No new asset files are required.
+4. Enhanced water honours the engine unlitRipple mode. Keep sampled colour,
+   WORLD opacity, animated UVs and depth testing. Bypass background
+   transmission, foam and water lighting. No added light, timer or particles.
+5. Blood1 and FIRE1 use decoded key 011556fb9460485a. Keep W refraction,
+   M lighting, V atmosphere and T spatial filtering. No verified wetness
+   mask was identified for other surfaces.
+6. WATG2C contains weather=1 and INNOVAT1 contains wind=1. Those settings
+   alone do not establish visual rules. No new weather, accumulation,
+   foliage simulation or physics. Temporal prerequisites remain below.
+7. Production GPU fixture on Windows D3D12 and Vulkan, both disc imports.
+   Decode the embedded TEX, submit a controlled ripple via Frame::appendInterface
+   with UV (32,32), colour 0x80808080 and depth 0.5 over green vs blue floors.
+   At (160,72) in the 256x144 scene the lava RGB changed from (123,99,20)
+   vs (123,38,87) before to (177,45,14) on both floors. Water retained
+   (40,104,38) vs (40,42,105). This verifies material handling on synthetic
+   geometry, not a live lava scene or an original-console pixel match.
+8. The asset-free gpu_scene regression varies depth, ripple, reflections
+   and PBR. Linux/Steam Deck gameplay and live lava levels remain unverified.
+
+### T1-T8 spatial image quality and temporal readiness
+
+1. Matched Windows ps2run --disc checkpoints, US 1800 Blood1 and EU 3800
+   hub. Hold ly at 0 starting tick +10 for 122 ticks. Sample +70 through
+   +128 every two ticks at scale 1. Visual flags 1275280856 (requested,
+   before renderer normalization). No user progress writes.
+2. The existing presentation filter remains. Reborn High adds a shared
+   scene pass when Anti-aliasing is enabled. Raw dumps include this step
+   but exclude the final window filter.
+3. At two or more strong depth breaks, blend up to 28% towards neighbours
+   across the breaks with a contrast gate. Do not edit alpha or depth.
+   This affects composited scene colour including particles at silhouettes.
+   HUD comes later. No new persistent textures beyond the existing post pair.
+4. Eligible opaque terrain uses principal footprint axes for anisotropy.
+   Smooth the offset near isotropy and bias trilinear LOD by up to 0.38.
+   Cutout alpha, mip generation and material metadata are unchanged.
+5. Low skips the new spatial pass. Anisotropy remains independent with
+   up to four trilinear taps. Disable it separately to save texture reads.
+6. Defer temporal accumulation. MotionHistory pairs selected vertex ranges
+   for presentation, without per-pixel previous object transforms, reprojection,
+   visibility rejection or validated colour history invalidation. Require
+   camera cuts, restore, resize and scene reset tests and moving ghost checks.
+7. Motion measurements across 29 frame pairs. RMS of the change in green
+   minus its four-neighbour mean, in 8-bit values. This also measures real
+   movement and detail, not pure aliasing. Before / new filtering only / both:
+   US actor region 18.582 / 18.566 / 16.025, distant floor 2.636 / 2.417 /
+   2.415. EU hub foliage 7.460 / 7.365 / 7.312, terrain 5.528 / 4.439 /
+   4.439, cliff 7.305 / 7.132 / 5.040. Results rounded identically for
+   both enabled on Windows Vulkan and D3D12. Both routes had matching
+   frame logs and cycles. Original and both-off controls matched baseline
+   pixels at +70 and +80. The standalone fixture covers HUD, glow, Low,
+   repeat and reset. No full-display or interactive performance claim.
+8. Local Windows and Linux setup packages. Linux/Deck runtime untested.
+
+### V1-V10 local volumetric light and particle intersections
+
+1. Capture Blood1 fire, save point, moving water and the EU hub control.
+2. Use Champions' existing projection, additive layer and ranked light list.
+   No new emitter recognition, particle replacement or ISO data is required.
+3. The shared atmosphere shader integrates quadratic density along a view ray
+   through a sphere per light. No noise, history or new texture allocation.
+4. Truncate the segment at the opaque reverse depth and camera. Skip sky.
+   This only models camera visibility. Hidden light sources behind thin
+   walls can still contribute where their volume extends through the wall.
+5. Dynamic lighting plus Distance haze opts Reborn into the effect. The
+   existing High/Low settings cap integration at eight/two light sources.
+6. Fade glow sprites near opaque intersections in view space. Without a
+   water/reflection pass, reopen the pass with read-only depth for the fade.
+7. Preserve the existing cutout test, blend order and authored sprite timing.
+8. Composite panels and HUD after the scene. In the asset-free GPU scene
+   verify empty, concealed and visible volumes, Low cutoff, repeated frames,
+   foreground isolation, additive contact and reset.
+9. Scripted Windows ps2run --disc through both backends on both imports.
+   Blood1 used US slot data copied into an isolated EU profile. At US 1810
+   and EU 3910, 4580 and 3889 pixels changed against pre-V baselines.
+   Health, map and prompt sample regions matched. All 250 frame audits and
+   seals per route matched, including US holds at 1848, 1861 and 1870.
+   M10 reference images with haze off matched at US 1810 and EU hub 3810.
+10. Local packages include the shared shader. No interactive frame-time,
+    physical Steam Deck, Linux runtime or full-campaign validation.
+
+### M1-M10 materials and lighting
+
+- M1. Windows game traces yielded 77 material keys on US 2.00 Blood1 and
+  84 on EU 1.01 hub. Blood1 has warm particle lights without explicit fire
+  fixtures. Region-specific offsets are not used as material identifiers.
+- M2-M4. RecompEngine Finish and GPU submission carry roughness, specular
+  strength, metallic fraction, normal strength and optional emission. Existing
+  five-column materials.tsv rows default to zero emission. The PBR materials
+  preference retains the Surface materials bit. The opaque shader approximates
+  linear input with squared albedo, partitions diffuse and specular energy
+  using GGX, Smith and Schlick, and keeps authored lighting. Metal requires
+  explicit material data. Emission does not spawn lights.
+- M5-M7. Limited Sobel gradients support generated detail. Reflections use
+  roughness and metallic response. Enhanced water supports dielectric Fresnel
+  and dynamic highlights. Local lights fade smoothly at their range limit.
+  Original rendering and unsupported materials keep their existing paths.
+- M8-M9. Enhanced shadows filter directional depth using blocker distance
+  and bias for closer contact. High uses 2048 square depth (16 MiB), Low
+  512 (1 MiB). High with dynamic lighting can render one additional downward
+  512 square perspective map (1 MiB), limited to submitted casters. Champions
+  prioritizes fixtures and tracks stable warm emitters over eight ticks
+  within 0.125 units. Low skips this pass and caps lights at four versus
+  sixteen on High. This is partial local coverage, not a point-light cube map.
+- M10. Scripted Windows game runs used disposable profiles on both APIs
+  and both editions. US Blood1 and EU Blood1 selected a local light. The EU
+  Blood1 test used a copied US campaign payload. EU hub skipped local shadows.
+  Original and default Reborn matched their respective prior captures exactly
+  on US Blood1 and EU hub. Enhanced output differed in 269658 and 190014
+  pixels respectively with unchanged simulation cycle counts. Also exercised
+  in-game settings and optional emission rows. The standalone GPU scene checks
+  local shadow changes, Low exclusion, teardown and HUD isolation. Frame
+  dumps do not measure interactive performance or Linux/Steam Deck behavior.
+
+### W1-W10 water and reflections
+
+The game adapter resolves the WORLD material at descriptor minus 0xd54
+(USA 2.00 0x44f074, EU 1.01 0x450974). The texture pointer at +152
+identifies a 64x64 RGB-only image in the tested Blood1 pool. The vertex
+blend byte supplies coverage for those maps in Enhanced water. Other maps
+retain sampled alpha. The adapter forwards the existing 32-row simulation
+via projected depth and per-corner UV gradients, without a second clock.
+
+The shared GPU pass retains opaque colour and reverse depth. With Reflections
+it captures mapped normals and specular weight in RGBA8, then projects
+camera-space rays using the frame basis. High/Low take at most 20/9 steps
+and three bisections. Depth rejection, edge fading and the existing
+environment estimate handle misses. The receiver mask follows the existing
+gloss hint or explicit metallic finishes. Opaque scenery can appear in a
+reflection without becoming reflective itself. Water samples immutable
+colour and read-only depth during the ordered translucent pass, before glow,
+post and foreground. No feedback from the UI, other translucent layers or
+previous frames. The scratch colour target is shared with post. Water alone
+skips normal capture and the trace pass. Unknown lighting frames use the
+existing path.
+
+Regression checks live in engine/tests/gpu_scene.cpp and rta_live.cpp.
+On Windows, replaying a 240-tick forward walk in Blood1 changed 82,749
+US Vulkan and 46,160 EU D3D12 pixels at the final capture with water alone
+compared with the same settings without water. The EU pool test used a
+US slot payload in a disposable EU profile. The regular EU hub has no
+ripple quads. These are image differences, not performance measurements.
+Linux runtime and later campaign liquids remain unverified.
 
 ## Phase 4 world post-processing
 

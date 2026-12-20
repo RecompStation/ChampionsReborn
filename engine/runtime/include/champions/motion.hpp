@@ -21,7 +21,7 @@ struct MotionHistory : engine::presentation::Clock {
         begin(now,hz,platform::TickRate::video(pal));
     }
     const std::vector<Vtx>& sample(const Frame& frame){
-        return geometry.sample(frame.vertices,fraction);
+        return geometry.sample(frame.vertices,fraction,true);
     }
 };
 }

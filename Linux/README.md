@@ -124,6 +124,12 @@ launch. No other switches are required. In **Options > Visual**, confirm the
 mode or press left or right to change it. Restart the game when prompted.
 The **Enhanced geometry** setting applies only to Original mode.
 
+With Reborn Renderer selected, open Display > Frame rate in the launcher
+or in game. Choose Original timing (default) or a target of 90, 120, 144,
+165 or 240 FPS and apply the change. Restart the game for it to take effect.
+Higher targets interpolate supported camera and character motion. Gameplay
+keeps its original timing. Actual frame rates depend on hardware and scene.
+
 In Reborn Renderer, enable **PBR materials** in Visual settings (Advanced
 in game) for richer highlights on supported surfaces. This reuses the old
 Surface materials preference. Normal mapping and Reflections remain separate.
@@ -131,6 +137,20 @@ Try Dynamic lighting with Enhanced shadows and High Effects quality for a
 2048 x 2048 directional map and one 512 x 512 local shadow where a stable
 light qualifies. Low uses a 512 x 512 directional map and skips local shadows.
 Both disc editions work without an extra material pack.
+Enhanced water keeps the original lava map colour and ripple motion without
+applying clear-water refraction or shoreline foam to that map.
+
+For smoother silhouettes in Reborn, enable **Anti-aliasing** with **Effects
+quality** set to High. Low keeps presentation smoothing only. **Anisotropic
+filtering** reduces shimmer on eligible terrain at either quality level.
+Turn it off separately to reduce texture sampling cost.
+
+For softer fire particles and local volumetric light, select **Dynamic**
+under Lighting and turn on **Distance haze** in Reborn Renderer. High
+integrates up to eight nearby lights per pixel, Low up to two. The effect
+is intentionally subtle and depends on the scene. Turn Distance haze off
+to keep dynamic surface lighting alone. Existing profiles with both options
+enabled get the new effect automatically.
 
 In Reborn Renderer, **Reflections** adds screen-space reflections on supported
 glossy surfaces, keeping the environment estimate when rays leave the view.

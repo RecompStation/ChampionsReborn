@@ -4,6 +4,17 @@
 int main(){
     using namespace champions;
     using namespace champions::lighting;
+    StationaryLights tracker;
+    auto observe=[&](unsigned tick,unsigned zone,unsigned epoch){
+        Light lights[]={{{1,2,3},{90,60,12},48},{{float(tick),8,2},{90,60,12},48}};
+        tracker.select(lights,zone,tick,epoch,{});
+        assert(!lights[1].shadow);
+        return lights[0].shadow;
+    };
+    for(unsigned t=1;t<8;t++)assert(!observe(t,1,0));
+    assert(observe(8,1,0) && !observe(9,1,1));
+    for(unsigned t=10;t<16;t++)assert(!observe(t,1,1));
+    assert(observe(16,1,1) && !observe(17,2,1));
     Flame flame;
     for(int i=0;i<60;i++)assert(flame.observe(false,true)==1);
     for(int i=0;i<12;i++)assert(flame.observe(true,true)==1);

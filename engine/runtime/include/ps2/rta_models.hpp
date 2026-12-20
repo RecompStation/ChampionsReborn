@@ -429,13 +429,21 @@ struct ModelAssets {
                     draw.bind(strip,reinterpret_cast<const Byte*>(rig->bones),256,piece.count,strip.program,
                               nullptr,nullptr,imported?imported->points.data():nullptr);
                 }
-                ResidentBatch batch{};
+                // The direct renderer keeps the strips through lighting and
+                // colour submission. Build into that storage once. Immediate
+                // callers still consume a single local strip.
+                constexpr bool retained=std::is_same_v<Emit,std::vector<ResidentBatch>*>;
+                auto allocate=[&]() -> decltype(auto) {
+                    if constexpr(retained)return emit->emplace_back();
+                    else return ResidentBatch{};
+                };
+                auto&& batch=allocate();
                 const bool rigid=native && data.entity[last].rigidScenery && !data.pose[last].count;
                 const auto& entity=data.entity[last];
                 const bool attached=native && entry->exactEquipment && !data.pose[last].count &&
                     entity.kind==champions::EntityKind::equipment && entity.parent<last &&
                     entity.socket.valid(data.pose[entity.parent].count);
-                if(draw.kind && draw.projectStrip(true) && batch.assemble(strip,draw,piece.count,bank,piece.mesh.get(),
+                if(draw.kind && draw.projectStrip(true,retained && mesh::nativeFrame) && batch.assemble(strip,draw,piece.count,bank,piece.mesh.get(),
                         packet?packet->material:(rigid || attached)?piece.source:champions::none)){
                     if(packet && packet->pose){
                         if(packet->parent==Handle{})++skinned;
@@ -462,7 +470,10 @@ struct ModelAssets {
                         imported->points.resize(batch.count);
                         for(unsigned j=2;j<batch.count;j++)if(!batch.corners[j].restart)
                             imported->indices.insert(imported->indices.end(),{j-2+(j&1),j-1-(j&1),j});
-                        if(!finishMesh(*imported,strip))continue;
+                        if(!finishMesh(*imported,strip)){
+                            if constexpr(retained)emit->pop_back();
+                            continue;
+                        }
                         piece.mesh=imported;
                         piece.key=batch.key;
                     }
@@ -482,9 +493,11 @@ struct ModelAssets {
                         batch.geometry=key.value;
                     }
                     if(native && !batch.sky)batch.instance={piece.mesh,packet && packet->pose?packet->pose:rig};
-                    emit(batch);
+                    if constexpr(!retained)emit(batch);
                     ++issued;
-                }else if(stats && frame%100==0){
+                }else{
+                    if constexpr(retained)emit->pop_back();
+                    if(!stats || frame%100!=0)continue;
                     std::fprintf(stderr,"[model-miss] part=%u pose=%u bones=%u kind=%u program=%x slots=%u key=%llx\n",
                         i,last,data.pose[last].count,draw.kind,strip.program,strip.slots,
                         static_cast<unsigned long long>(strip.location));

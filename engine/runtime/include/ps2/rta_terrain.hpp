@@ -651,6 +651,17 @@ struct Terrain : champions::display::MaterialLibrary {
         std::stable_sort(visible.begin(),visible.end(),[&](Id a,Id b){
             return world.meshes[a].material<world.meshes[b].material;
         });
+        // Adjacent strip triangles share vertices. Scope reuse to this camera
+        // and light sample. Colliding indices simply recompute the corner.
+        const float nearZ=std::max(.1f,depthScale/(65535.f-depthBias));
+        auto project=[&](auto& p){
+            float z=depthScale/p.z+depthBias;
+            p={std::floor(16*w*view.fx*p.x/p.z)/16+w,std::floor(16*h*view.fy*p.y/p.z)/16+h,
+               std::min(65535.f,std::floor(z))};
+            return p.finite() && p.z>=1 && std::abs(p.x)<32768 && std::abs(p.y)<32768;
+        };
+        std::array<Id,128> tags{};
+        std::array<champions::render::Corner,128> prepared;
         for(auto i:visible){
             auto& m=world.meshes[i];
             auto mat=world.materials[m.material];
@@ -660,33 +671,43 @@ struct Terrain : champions::display::MaterialLibrary {
             }
             for(Id j=m.first;j<m.first+m.count;j+=3){
                 champions::render::Corner corners[3],clip[4];
-                for(int k=0;k<3;k++){
-                    auto& v=world.vertices[world.indices[j+k]];
-                    corners[k]={view.pose.inverseRigid(v.position),v.u,v.v,terrainColor(v),255};
-                }
-                // Clip to representable 16-bit reverse depth before division.
-                float nearZ=std::max(.1f,depthScale/(65535.f-depthBias));
-                unsigned n=0;
-                for(int k=0;k<3;k++){
-                    auto a=corners[k],b=corners[(k+1)%3];
-                    bool in=a.screen.z>=nearZ;
-                    if(in)clip[n++]=a;
-                    if(in==(b.screen.z>=nearZ))continue;
-                    float f=(nearZ-a.screen.z)/(b.screen.z-a.screen.z);
-                    a.screen=a.screen+(b.screen-a.screen)*f;
-                    a.screen.z=nearZ;
-                    a.u+=f*(b.u-a.u);a.v+=f*(b.v-a.v);
-                    for(int ch=0;ch<4;ch++)
-                        a.color[ch]=std::uint8_t(std::clamp(a.color[ch]+f*(b.color[ch]-a.color[ch])+.5f,0.f,255.f));
-                    clip[n++]=a;
-                }
+                // Only reuse projected vertices for fully inside triangles.
+                // A near-plane crossing must interpolate in camera space.
+                unsigned n=3;
                 bool valid=true;
-                for(unsigned k=0;k<n;k++){
-                    auto& p=clip[k].screen;
-                    float z=depthScale/p.z+depthBias;
-                    p={std::floor(16*w*view.fx*p.x/p.z)/16+w,std::floor(16*h*view.fy*p.y/p.z)/16+h,
-                       std::min(65535.f,std::floor(z))};
-                    valid&=p.finite() && p.z>=1 && std::abs(p.x)<32768 && std::abs(p.y)<32768;
+                for(int k=0;k<3;k++){
+                    const Id id=world.indices[j+k],slot=id%tags.size();
+                    if(tags[slot]!=id+1){
+                        auto& v=world.vertices[id];
+                        auto& corner=prepared[slot];
+                        corner={view.pose.inverseRigid(v.position),v.u,v.v,terrainColor(v),255};
+                        tags[slot]=0;
+                        if(!(corner.screen.z>=nearZ)){n=0;break;}
+                        if(!project(corner.screen)){n=0;break;}
+                        tags[slot]=id+1;
+                    }
+                    clip[k]=prepared[slot];
+                }
+                if(!n){
+                    for(int k=0;k<3;k++){
+                        auto& v=world.vertices[world.indices[j+k]];
+                        corners[k]={view.pose.inverseRigid(v.position),v.u,v.v,terrainColor(v),255};
+                    }
+                    n=0;
+                    for(int k=0;k<3;k++){
+                        auto a=corners[k],b=corners[(k+1)%3];
+                        bool in=a.screen.z>=nearZ;
+                        if(in)clip[n++]=a;
+                        if(in==(b.screen.z>=nearZ))continue;
+                        float f=(nearZ-a.screen.z)/(b.screen.z-a.screen.z);
+                        a.screen=a.screen+(b.screen-a.screen)*f;
+                        a.screen.z=nearZ;
+                        a.u+=f*(b.u-a.u);a.v+=f*(b.v-a.v);
+                        for(int ch=0;ch<4;ch++)
+                            a.color[ch]=std::uint8_t(std::clamp(a.color[ch]+f*(b.color[ch]-a.color[ch])+.5f,0.f,255.f));
+                        clip[n++]=a;
+                    }
+                    for(unsigned k=0;k<n;k++)valid&=project(clip[k].screen);
                 }
                 if(!valid)continue;
                 for(unsigned k=2;k<n;k++){

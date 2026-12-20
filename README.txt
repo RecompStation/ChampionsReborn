@@ -47,6 +47,12 @@ the compatibility renderer. To try the experimental Reborn Renderer, select it
 under Visual > Rendering Mode, apply the change and restart. Native animation
 adds foot placement and tail motion on supported rigs.
 
+With Reborn Renderer selected, open Display > Frame rate in the launcher
+or in game. Choose Original timing (default) or a target of 90, 120, 144,
+165 or 240 FPS and apply the change. Restart the game for it to take effect.
+Higher targets interpolate supported camera and character motion. Gameplay
+keeps its original timing. Actual frame rates depend on hardware and scene.
+
 Keep your ISO available. The compact asset cache uses about 444 MiB per
 edition and streams large textures from the ISO. With less than 2 GiB free,
 a new compact import is skipped. For a larger cache of roughly 6 GiB per
@@ -96,16 +102,26 @@ during play. Existing profiles start with these enhancements off.
   HD UI textures also selects display output for foreground
   graphics, even when UI quality is Original.
 * Normal mapping derives small surface slopes from eligible opaque textures
-  at load time, caching them in memory until eviction. Surface materials
-  adds roughness and specular response. Dynamic lighting is recommended.
+  at load time, caching them in memory until eviction. PBR materials
+  enables roughness, metallic and specular shading on supported surfaces. Dynamic lighting is recommended.
   Effects quality Low reduces normal sampling cost. Use the original switches
   to turn either enhancement off independently.
+
+Reborn High adds depth-aware smoothing before the HUD when Anti-aliasing
+is on. Low retains presentation smoothing. Anisotropic filtering is
+independent and filters eligible terrain on both quality settings.
+
+In Reborn Renderer, select Dynamic lighting and enable Distance haze
+for local volumetric light and softer additive particle intersections.
+Low Effects quality limits scattering to two lights, High to eight.
 
 Optional material packs use the Textures folder with HD texture packs enabled.
 Run with RTA_MATERIAL_TRACE=1 and read the [material] lines for decoded texture
 keys and sizes. Create materials.tsv with one whitespace-separated row per key.
 The columns are the 16-digit hex key, roughness, specular strength, metallic
-fraction and normal strength. Each property is an integer from 0 to 255.
+fraction and normal strength. An optional sixth column sets emission
+(default 0). Each property is an integer from 0 to 255. Emission makes
+the surface self-lit without creating a new light source.
 Example row (replace the key with one from your log)
 
 0123456789abcdef 180 75 0 120

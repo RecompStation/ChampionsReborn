@@ -1,3 +1,4 @@
+#include <chrono>
 #include "gs.hpp"
 #include "ps2/rta_scene.hpp"
 #include "ps2/rta_terrain.hpp"
@@ -64,8 +65,8 @@ static void seedBackdrop(const State& s){
 }
 // The direct pass must not consult the submitted-triangle scene. Build its
 // lighting inputs from the same simulation snapshot as the colour pass.
-static void illuminate(const bridge::Input& in,ui::List& list,
-                       std::span<const live::ResidentBatch> batches,std::uint64_t revision){
+static void illuminate(const bridge::Input& in,ui::List& list,champions::display::Effects& effects,
+                       std::span<const live::ResidentBatch> batches,std::uint64_t revision,std::uint64_t frame,unsigned epoch){
     using namespace champions;
     auto& terrain=live::terrain;
     auto& f=native.lightingFrame;
@@ -87,9 +88,19 @@ static void illuminate(const bridge::Input& in,ui::List& list,
     f.build(snapshot,in.lens.scale,in.lens.bias,{-.48f,-.37f,.78f},(shadows && !(flags&visual::gpuShadows)) || reflections,
             flags&visual::economy,&terrain.world,terrain.images,revision,terrain.sky);
     if(!f.ready)return;
-    auto casts=display::Effects{lights,shadows,reflections,mist}.illuminate(f,w,h,in.lens.x,
+    effects={lights,shadows,reflections,mist};
+    auto casts=effects.illuminate(f,w,h,in.lens.x,
         list,terrain.fixtures,terrain.flames,batches,[&](Id id){return terrain.surface(id);});
     static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
+    static champions::lighting::StationaryLights stable;
+    if(lights && (flags&visual::gpuShadows) && !(flags&visual::economy))
+        stable.select({f.points,f.count},in.area,frame,epoch,f.focus);
+    if(stats && (list.serial==10 || list.serial%100==0)){
+        unsigned selected=0;
+        for(unsigned i=0;i<f.count;i++)selected+=f.points[i].shadow;
+        std::fprintf(stderr,"[native-emitters] fixtures=%zu candidates=%u active=%u\n",
+                     terrain.fixtures.size(),selected,f.count);
+    }
     if(stats && list.serial%100==0)
         std::fprintf(stderr,"[native-light] sources=%u casters=%u water=%zu map=%zu\n",
                      f.count,casts,list.water.size(),f.map.samples.size());
@@ -99,6 +110,15 @@ static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unuse
 #ifdef PS2_GPU
     if(mesh::nativeFrame && mesh::terrainPass!="native-only")gpu::sealNativeFrame();
 #endif
+    static const bool profile=os::env("RTA_PASS_PROFILE")=="1";
+    using Timer=std::chrono::steady_clock;
+    auto last=profile?Timer::now():Timer::time_point{};
+    auto mark=[&](const char* stage){
+        if(!profile)return;
+        auto time=Timer::now();
+        std::fprintf(stderr,"[cpu-pass] %s %.4f ms\n",stage,std::chrono::duration<double,std::milli>(time-last).count());
+        last=time;
+    };
     bool direct=mesh::terrainPass=="native-only";
     bool ready=input && native.scene && native.scene->frame+1==frame && native.complete(*input);
     static const bool sceneStats=os::env("RTA_ENGINE_STATS")=="1";
@@ -209,6 +229,7 @@ static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unuse
     static std::vector<live::ResidentBatch> batches;
     batches.clear();
     if(old!=terrain.level)assets.reset();
+    champions::display::Effects effects{};
     if(enabled && isolated){
         // Observe the simulation root without feeding visual surface hits
         // into gameplay. Render geometry can omit walkable invisible floors.
@@ -238,16 +259,26 @@ static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unuse
         }
         if(list.models.parts){
             if(!terrain.files.attempted)terrain.files.open(g_options.game_dir,g_options.disc_path,false);
-            assets.draw(terrain.files,list.models,[](const live::ResidentBatch& b){batches.push_back(b);},unsigned(frame),sceneStats);
+            assets.draw(terrain.files,list.models,&batches,unsigned(frame),sceneStats);
         }
-        illuminate(*input,list,batches,revision);
+        mark("prepare");
+        illuminate(*input,list,effects,batches,revision,frame,epoch);
+        mark("lights");
     }else
 #endif
     native.effects(ready?input:nullptr,active?&terrain.world:nullptr,terrain.images,revision,active?terrain.sky:champions::lighting::Environment{});
 #ifdef PS2_GPU
-    if(enabled && !list.originalInventory && terrain.depthScale && !(isolated && list.turntable(input->viewWidth,input->viewHeight)))
-        gpu::planNativeFrame(input->viewWidth,input->viewHeight,native.lightingFrame,input->status);
+    // Water writes only its own quad colours. Terrain preparation reads the
+    // same immutable light map and owns a separate vertex stream.
+    auto build=[&]{
+        if(enabled && !list.originalInventory && terrain.depthScale && !(isolated && list.turntable(input->viewWidth,input->viewHeight)))
+            gpu::planNativeFrame(input->viewWidth,input->viewHeight,native.lightingFrame,input->status);
+    };
+    if(enabled && isolated && native.lightingFrame.ready && input->lens.x>0 && !list.water.empty())
+        effects.waterPass(native.lightingFrame,float(input->viewWidth),float(input->viewHeight),list,build);
+    else build();
 #endif
+    mark("terrain");
     if(ready && scene::target && native.scene->frame==scene::target){
         if(!champions::writeGlb(*native.scene,scene::output(".glb")))
             std::fprintf(stderr,"[scene] failed to export native scene\n");
@@ -279,7 +310,9 @@ static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unuse
         }
         if(enabled && isolated)
             gpu::drawInterface(list,input->viewWidth,input->viewHeight,frame,epoch);
+        mark("objects");
         if(isolated)gpu::sealNativeFrame(frame,epoch);
+        mark("seal");
     }
 #endif
 }

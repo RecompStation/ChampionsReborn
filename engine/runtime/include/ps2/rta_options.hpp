@@ -25,6 +25,8 @@ struct RtaOptions {
     struct Mode { int w,h; };
     std::vector<Mode> modes;
     int mode=0, aspect=0, scale=1, full=0;
+    static constexpr unsigned rates[]={0,90,120,144,165,240};
+    unsigned rateIndex{},savedRate{};
     int savedMode=0, savedAspect=0, savedScale=1, savedFull=0;
     bool applied=false, resetDone=false;
     static constexpr int resetRow=-2, assignRow=-3, glyphRow=-4;
@@ -92,6 +94,8 @@ struct RtaOptions {
         }
     }
     RtaOptions(){
+        for(unsigned i=1;i<std::size(rates);++i)
+            if(std::to_string(rates[i])==env("RTA_RENDER_HZ"))rateIndex=i;
         std::string name=env("RTA_PROFILE_NAME");
         if(!name.empty() && name.size()<=10 && name.front()!=' ' && name.back()!=' ' &&
            name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-")==std::string::npos)
@@ -115,10 +119,12 @@ struct RtaOptions {
         remember();
     }
     void remember(){
-        savedMode=mode;savedAspect=aspect;savedScale=scale;savedFull=full;
+        savedRate=rateIndex;savedMode=mode;savedAspect=aspect;savedScale=scale;savedFull=full;
     }
     void apply(){
         remember();applied=true;
+        if(visual::requested()&visual::nativeMode)
+            std::fprintf(stderr,"[rta-hz] %u\n",rates[rateIndex]);
         // The renderer reallocates its buffers at the next presentation boundary.
         ps2::set_video_scale(static_cast<unsigned>(scale));
         auto [w,h]=modes[mode];
@@ -146,7 +152,7 @@ struct RtaOptions {
             mode=0;
             for(unsigned i=0;i<modes.size();++i)
                 if(modes[i].w==960 && modes[i].h==720)mode=int(i);
-            scale=1;aspect=full=0;applied=false;
+            scale=1;aspect=full=0;rateIndex=0;applied=false;
         }
         if(page==7){visual::set(visual::defaults);visual::setApi(visual::automatic);}
         if(page==5){
@@ -829,6 +835,8 @@ struct RtaOptions {
             row(-1,"Resolution: "+std::to_string(w)+" x "+std::to_string(h));
             row(-1,"Internal Resolution: "+std::to_string(scale)+"x"+(int(ps2::video_scale())!=scale?(applied?" (next launch)":" (pending)"):""));
             row(-1,full?"Borderless Fullscreen: On":"Borderless Fullscreen: Off");
+            if(visual::requested()&visual::nativeMode)
+                row(-9,std::string("Frame rate: ")+(rateIndex?std::to_string(rates[rateIndex])+" FPS":"Original timing")+" (next launch)");
             row(-1,applied?"Display Applied":"Apply Display");
             break;
         }
@@ -873,16 +881,18 @@ struct RtaOptions {
                 if(native)toggle(visual::anisotropic,"Anisotropic filtering");
             }else if(page==9){
                 row(-1,bits&visual::dynamic?"Lighting: Dynamic":bits&visual::lighting?"Lighting: Enhanced":"Lighting: Original");
-                row(-1,bits&(visual::castShadows|visual::gpuShadows)?"Shadows: Enhanced":"Shadows: Original");
+                row(-1,!(bits&(visual::castShadows|visual::gpuShadows))?"Shadows: Original":
+                       native && !(bits&visual::economy)?"Shadows: Enhanced (2K)":"Shadows: Enhanced");
                 toggle(visual::occlusion,"Ambient Occlusion");
                 toggle(visual::bloom,native?"Soft bloom":"Bloom");
                 toggle(visual::reflections,"Reflections");
                 toggle(visual::haze,"Distance haze");
+                if(native)toggle(visual::water,"Enhanced water");
             }else{
                 toggle(visual::animation,"Native animation");
                 if(native){
                     toggle(visual::detail,"Normal mapping");
-                    toggle(visual::surfaces,"Surface materials");
+                    toggle(visual::surfaces,"PBR materials");
                     row(-1,std::string("UI quality: ")+std::array{"Original","Enhanced","HD"}[visual::uiQuality(bits)]);
                     row(-1,"UI scale: "+std::to_string(visual::zoom(bits))+"%");
                     toggle(visual::uiPack,"HD UI textures");
@@ -1026,7 +1036,7 @@ struct RtaOptions {
         } else if(!page && (press&yes)){
             page=index==5?7:index+1;cursor=0;consume=yes;
             if(page==2){
-                mode=savedMode;aspect=savedAspect;scale=savedScale;full=savedFull;
+                rateIndex=savedRate;mode=savedMode;aspect=savedAspect;scale=savedScale;full=savedFull;
                 applied=false;
             }
         } else if(id==-5 && (press&yes)){
@@ -1075,10 +1085,10 @@ struct RtaOptions {
                 const auto mask=visual::castShadows|visual::gpuShadows;
                 bits=bits&mask?bits&~mask:bits|visual::castShadows;
             }else{
-                constexpr unsigned switches[][6]={
+                constexpr unsigned switches[][7]={
                     {visual::nativeMode,visual::economy},
                     {visual::smooth,visual::grade,visual::textures,visual::anisotropic},
-                    {0,0,visual::occlusion,visual::bloom,visual::reflections,visual::haze},
+                    {0,0,visual::occlusion,visual::bloom,visual::reflections,visual::haze,visual::water},
                     {visual::animation,visual::meshes,visual::renderer,visual::shadows}};
                 bits^=switches[page-7][index];
             }
@@ -1094,7 +1104,8 @@ struct RtaOptions {
                 if(index==2)mode=(mode+delta+n)%n;
                 if(index==3)scale=1+(scale-1+delta+4)%4;
                 if(index==4)full=!full;
-                if(index==5 && consume)apply();
+                if(id==-9)rateIndex=(int(rateIndex)+delta+int(std::size(rates)))%std::size(rates);
+                else if(index>=5 && consume)apply();
             }
         }
         if(consume){

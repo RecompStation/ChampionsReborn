@@ -1,6 +1,7 @@
 #pragma once
 #include "render.hpp"
 #include <unordered_set>
+#include <span>
 
 namespace champions::lighting {
 // A directional depth map shared by shadows and coarse reflection rays.
@@ -35,16 +36,31 @@ struct Map {
     void cast(Vec a,Vec b,Vec c,Vec color,render::Image texture={},
               const Vertex* va=nullptr,const Vertex* vb=nullptr,const Vertex* vc=nullptr,bool cutout=false){
         a=project(a);b=project(b);c=project(c);
-        if(!budget || !a.finite() || !b.finite() || !c.finite())return;
-        auto edge=[this](float v){return int(std::clamp(v,0.f,float(side)));};
-        int x0=edge(std::min({a.x,b.x,c.x})),x1=edge(std::max({a.x,b.x,c.x})+1);
-        int y0=edge(std::min({a.y,b.y,c.y})),y1=edge(std::max({a.y,b.y,c.y})+1);
-        if(x1<=x0 || y1<=y0)return;
+        auto bounds=coverage(a,b,c);
+        if(bounds.cost && bounds.cost<=budget)
+            raster(a,b,c,bounds,color,texture,va,vb,vc,cutout);
+    }
+    struct Coverage {
+        unsigned cost;
+        float det;
+        std::uint16_t x0,x1,y0,y1;
+    };
+    Coverage coverage(Vec a,Vec b,Vec c)const noexcept{
+        if(!a.finite() || !b.finite() || !c.finite())return {};
+        auto edge=[this](float v){return std::uint16_t(std::clamp(v,0.f,float(side)));};
+        auto x0=edge(std::min({a.x,b.x,c.x})),x1=edge(std::max({a.x,b.x,c.x})+1);
+        auto y0=edge(std::min({a.y,b.y,c.y})),y1=edge(std::max({a.y,b.y,c.y})+1);
+        if(x1<=x0 || y1<=y0)return {};
         Vec d=b-a,e=c-a;
         float det=d.x*e.y-d.y*e.x;
-        unsigned cost=(x1-x0)*(y1-y0);
-        if(cost>budget || !(std::abs(det)>.001f))return;
+        if(!(std::abs(det)>.001f))return {};
+        return {unsigned((x1-x0)*(y1-y0)),det,x0,x1,y0,y1};
+    }
+    void raster(Vec a,Vec b,Vec c,Coverage bounds,Vec color,render::Image texture,
+                const Vertex* va,const Vertex* vb,const Vertex* vc,bool cutout){
+        auto [cost,det,x0,x1,y0,y1]=bounds;
         budget-=cost;
+        Vec d=b-a,e=c-a;
         for(int y=y0;y<y1;++y)for(int x=x0;x<x1;++x){
             float u=x+.5f-a.x,v=y+.5f-a.y;
             float s=(u*e.y-v*e.x)/det,t=(d.x*v-d.y*u)/det;
@@ -120,7 +136,43 @@ struct Map {
         return horizon+(zenith-horizon)*std::clamp(.5f+.5f*ray.z,0.f,1.f);
     }
 };
-struct Light {Vec position,color;float radius;};
+struct Light {Vec position,color;float radius;bool shadow=false;};
+// Some levels only describe their stationary lights through repeated
+// additive emitters. Match world positions, independent of particle order.
+struct StationaryLights {
+    struct Candidate {Vec position;unsigned age;};
+    std::array<Candidate,16> last{};
+    unsigned count{},epoch{};
+    std::uint64_t tick{},area{};
+    void select(std::span<Light> sources,std::uint64_t zone,std::uint64_t frame,unsigned generation,Vec focus){
+        if(area!=zone || epoch!=generation || frame!=tick+1)count=0;
+        tick=frame;area=zone;epoch=generation;
+        std::array<Candidate,16> next{};
+        unsigned used=0;
+        Light* best=nullptr;
+        float distance=0;
+        for(auto& light:sources){
+            if(light.shadow){count=0;return;} // authored fixture has priority
+            if(used==next.size() || light.radius<32 || light.color.x<48 ||
+               light.color.x<light.color.z*1.4f || light.color.y<=light.color.z)continue;
+            Candidate sample{light.position,1};
+            for(unsigned i=0;i<count;i++){
+                auto d=light.position-last[i].position;
+                if(d.dot(d)<0.015625f){
+                    sample={last[i].position,std::min(8u,last[i].age+1)};
+                    break;
+                }
+            }
+            next[used++]=sample;
+            auto diff=focus-light.position;
+            if(sample.age>=8 && (!best || diff.dot(diff)<distance)){
+                best=&light;distance=diff.dot(diff);
+            }
+        }
+        if(best)best->shadow=true;
+        last=next;count=used;
+    }
+};
 // Learn flame activity only from a sustained cluster. Isolated spell
 // impacts must not turn a static prop into a switchable light.
 struct Flame {
@@ -286,7 +338,7 @@ struct Frame {
         return result.finite();
     }
     void shade(render::Triangle& t,float w,float h,bool glossy,bool lights,bool shadows,bool reflections,bool mist,
-               const Vec* world=nullptr,bool water=false)const{
+               const Vec* world=nullptr,bool water=false,int firstCorner=0)const{
         if(!ready)return;
         Vec p[3];
         for(int i=0;i<3;++i){
@@ -313,7 +365,7 @@ struct Frame {
             }
             shine=(map.reflect(center+normal*2,ray,horizon,zenith)-Vec{90,90,90})*(water?.14f+.55f*std::pow(1.f-std::clamp(normal.dot(view),0.f,1.f),5.f):.09f+.18f*(1-normal.dot(view)));
         }
-        for(int i=0;i<3;++i){
+        for(int i=firstCorner;i<3;++i){
             auto& col=t.p[i].color;
             float visibility=shadows && mapped?map.visibility(p[i]):1;
             float gain=(lights?.86f+.26f*diffuse:1.f)*(1-.32f*(1-visibility));

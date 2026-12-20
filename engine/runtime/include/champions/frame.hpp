@@ -4,6 +4,7 @@
 #include <mutex>
 #include "instances.hpp"
 #include "engine/presentation.hpp"
+#include "engine/ranges.hpp"
 #include "engine/submission.hpp"
 #include "lighting.hpp"
 #include <bit>
@@ -115,16 +116,18 @@ struct Interface {
         }
         return true;
     }
-    // The original scissor includes its last scanline. After reconstructing
-    // both fields, a clipped panel fill can share that row with the bottom
-    // border. Trim only when matching tiles cover both seams end to end.
+    // Inclusive field scissors can overlap the lower border by one or
+    // two progressive rows. Selection panels also use tinted modulation.
+    // Require contiguous coverage at both seams, including the end caps.
     static void clipPanelFill(Widget& fill, std::span<const Widget> preceding,
                               float w, float h) {
-        if(fill.label || (fill.color&0xffffff) || !fill.color || fill.color>>24>=128 ||
+        if(fill.label || !(fill.color>>24) || (fill.color>>24)>=128 ||
            fill.y+h>=fill.bottom-1.f || fill.Y+h<=fill.bottom)return;
         const float left=std::max(fill.x+w,float(fill.left));
         const float right=std::min(fill.X+w,float(fill.right));
-        float upper=right,lower=right;
+        if(left>=right)return;
+        float upper=right;
+        float lower[2]={right,right};
         // The panel builder emits each horizontal strip left to right.
         // Bound the lookback even for large or malformed sprite lists.
         for(unsigned n=0;n<128 && !preceding.empty();++n){
@@ -136,8 +139,13 @@ struct Interface {
             float t=std::max(tile.y+h,float(tile.top)),b=std::min(tile.Y+h,float(tile.bottom));
             if(l>=r || t>=b)continue;
             if(b==fill.y+h && r>=upper)upper=std::min(upper,l);
-            if(t==fill.bottom-1.f && b>fill.bottom && r>=lower)lower=std::min(lower,l);
-            if(upper<=left && lower<=left){--fill.bottom;return;}
+            for(unsigned rows=1;rows<=2;++rows){
+                const float seam=float(fill.bottom)-rows;
+                if(seam<=fill.y+h)break;
+                auto& covered=lower[rows-1];
+                if(t==seam && b>fill.bottom && r>=covered)covered=std::min(covered,l);
+                if(upper<=left && covered<=left){fill.bottom-=rows;return;}
+            }
         }
     }
     // Hover draws a coloured icon followed by a dense grid of
@@ -318,35 +326,78 @@ struct Effects {
                 float intensity=flames[id].observe(burning,seen);
                 if(!intensity)continue;
                 light.color=light.color*intensity;
+                light.shadow=flames[id].tracked && seen;
                 f.add(light);
                 if(f.count>=(f.map.economy?2u:8u))break;
             }
         }
         const unsigned fixed=f.count;
         for(unsigned i=0;i<sparkCount;i++)f.transient(sparks[i],fixed);
+        if(!(shadows || reflections) || batches.empty() || !f.map.budget)return 0;
+        // Only geometry is independent. Material resolution can evict earlier
+        // textures, and overlapping writes and the map budget are ordered.
+        struct Corner { Vec position; lighting::Map::Coverage bounds; bool valid; };
+        static thread_local std::vector<Corner> scratch;
+        static thread_local std::vector<unsigned> offsets;
+        constexpr auto capacity=std::extent_v<decltype(batches[0].corners)>;
         unsigned casts=0;
-        if(shadows || reflections)for(auto& b:batches){
-            if(b.sky || !f.map.budget)continue;
-            auto surface=material(b.material);
-            auto image=surface.image;
-            bool masked=surface.masked && !b.opaqueSkin;
-            constexpr auto capacity=std::extent_v<decltype(b.corners)>;
-            if(b.count>capacity)continue;
-            champions::Vertex tex[capacity]{};
-            Vec p[capacity];
-            bool valid[capacity]{};
-            for(unsigned i=0;i<b.count;i++){
-                valid[i]=f.fromClip(b.corners[i].clip,w,h,p[i]);
-                if(image.w && image.h){
-                    tex[i].u=std::min(.999999f,b.corners[i].texU(image.w));
-                    tex[i].v=std::min(.999999f,b.corners[i].texV(image.h));
+        for(std::size_t first=0;first<batches.size() && f.map.budget;){
+            auto strips=batches.subspan(first,std::min<std::size_t>(1024,batches.size()-first));
+            first+=strips.size();
+            offsets.resize(strips.size());
+            unsigned size=0;
+            for(unsigned k=0;k<strips.size();++k){
+                offsets[k]=size;
+                if(!strips[k].sky && strips[k].count<=capacity)size+=strips[k].count;
+            }
+            scratch.resize(size);
+            // Capture the submitting thread's storage, never worker TLS.
+            auto* points=scratch.data();
+            auto* starts=offsets.data();
+            auto prepare=[&](std::size_t k) noexcept {
+                auto& b=strips[k];
+                if(b.sky || b.count>capacity || !b.count)return;
+                auto* p=points+starts[k];
+                for(unsigned i=0;i<b.count;i++){
+                    Vec world;
+                    p[i].valid=f.fromClip(b.corners[i].clip,w,h,world);
+                    if(!p[i].valid)continue;
+                    p[i].position=f.map.project(world);
+                    if(i>=2 && !b.corners[i].restart && p[i-1].valid && p[i-2].valid)
+                        p[i].bounds=f.map.coverage(p[i-2].position,p[i-1].position,p[i].position);
                 }
-                if(i<2 || b.corners[i].restart || !valid[i] || !valid[i-1] || !valid[i-2])continue;
-                f.map.cast(p[i-2],p[i-1],p[i],{96,90,85},image,&tex[i-2],&tex[i-1],&tex[i],masked);
-                ++casts;
+            };
+            if(size>=2048)engine::sharedRanges().run(strips.size(),prepare,8);
+            else for(unsigned k=0;k<strips.size();++k)prepare(k);
+            for(unsigned k=0;k<strips.size() && f.map.budget;++k){
+                auto& b=strips[k];
+                if(b.sky)continue;
+                auto surface=material(b.material);
+                if(b.count>capacity || b.count<3)continue;
+                auto image=surface.image;
+                bool masked=surface.masked && !b.opaqueSkin;
+                auto* p=points+starts[k];
+                champions::Vertex tex[capacity]{};
+                for(unsigned i=0;i<b.count;i++){
+                    if(!p[i].valid)continue;
+                    if(image.w && image.h){
+                        tex[i].u=std::min(.999999f,b.corners[i].texU(image.w));
+                        tex[i].v=std::min(.999999f,b.corners[i].texV(image.h));
+                    }
+                    if(i<2 || b.corners[i].restart || !p[i-1].valid || !p[i-2].valid)continue;
+                    ++casts;
+                    auto bounds=p[i].bounds;
+                    if(!bounds.cost || bounds.cost>f.map.budget)continue;
+                    f.map.raster(p[i-2].position,p[i-1].position,p[i].position,bounds,
+                                 {96,90,85},image,&tex[i-2],&tex[i-1],&tex[i],masked);
+                }
             }
         }
-        for(auto& q:list.water){
+        return casts;
+    }
+    template<class Build> void waterPass(const lighting::Frame& f,float w,float h,Interface& list,Build build)const{
+        auto shadeWater=[&](std::size_t index) noexcept {
+            auto& q=list.water[index];
             Vec pos[4];
             bool visible=true;
             for(unsigned k=0;k<4;k++){
@@ -356,15 +407,20 @@ struct Effects {
                 pos[k]=f.camera.unproject({v.x/w,v.y/h,f.scale/z});
                 if(!pos[k].finite()){visible=false;break;}
             }
-            if(!visible)continue;
+            if(!visible)return;
             for(unsigned start=0;start<2;start++){
                 render::Triangle tri{};
                 for(unsigned i=0;i<3;i++)tri.p[i].color=std::bit_cast<std::array<std::uint8_t,4>>(q.p[start+i].color);
-                f.shade(tri,w,h,true,lights,shadows,reflections,mist,pos+start,true);
+                f.shade(tri,w,h,true,lights,shadows,reflections,mist,pos+start,true,start?2:0);
                 for(unsigned i=start?2:0;i<3;i++)q.p[start+i].color=std::bit_cast<unsigned>(tri.p[i].color);
             }
+        };
+        if(list.water.size()>=1024){
+            engine::sharedRanges().overlap(list.water.size(),shadeWater,build);
+        }else{
+            for(std::size_t i=0;i<list.water.size();++i)shadeWater(i);
+            build();
         }
-        return casts;
     }
 };
 // Window-only scheduling. Never delay simulation to synthesize a frame.
@@ -409,7 +465,7 @@ struct Frame {
         if(light.sky.valid()){data.ambient=vec(light.sky.ambient);data.direct=vec(light.sky.direct);}
         for(unsigned i=0;i<std::min(light.count,map.economy?4u:16u);i++){
             auto& p=light.points[i];
-            data.points.push_back({vec(p.position),vec(p.color),p.radius});
+            data.points.push_back({vec(p.position),vec(p.color),p.radius,p.shadow});
         }
         gpuLight=data.pack(texels,flags,map.samples,[](const auto& s){
             auto byte=[](float c){return unsigned(std::clamp(c,0.f,255.f));};
@@ -571,7 +627,7 @@ struct Frame {
     void appendInterface(const Interface& list,const UiImages* replacements=nullptr){
         interfaceStart=unsigned(vertices.size());
         std::unordered_map<const Texture*,unsigned> images;
-        auto layer=[&](const LayerQuad& q,bool map){
+        auto layer=[&](const LayerQuad& q,bool map,unsigned tag=0){
             if(!q.image || !q.image->width || !q.image->height || !std::isfinite(q.depth))return;
             for(auto& p:q.p)if(!std::isfinite(p.x) || !std::isfinite(p.y) ||
                 !std::isfinite(p.z) || !std::isfinite(p.u) || !std::isfinite(p.v))return;
@@ -581,11 +637,24 @@ struct Frame {
                 if(x<w*1.2f || x>2*w || y<0 || y>h)return;
             }
             auto [it,fresh]=images.emplace(q.image.get(),0);
-            if(fresh)it->second=bind(0xc0000000u+unsigned(images.size()),q.image->image());
+            if(fresh){
+                it->second=bind(0xc0000000u+unsigned(images.size()),q.image->image());
+                // The WORLD blend byte supplies coverage for RGB-only ripple
+                // maps. Leave all authored masks and other sprite uses intact.
+                if(tag && std::none_of(q.image->rgba.begin(),q.image->rgba.end(),[](auto& c){return c[3]!=0;})){
+                    using Binding=engine::render::gpu::Surface;
+                    // W_LAVA2.LMP / lava2.tex on both discs. A WORLD ripple
+                    // grid alone does not imply a transmitting water surface.
+                    const bool lava=q.image->width==64 && q.image->height==64 &&
+                        engine::render::ContentKey::texture(q.image->image())==0x640b5178b1819090ull;
+                    it->second|=lava?Binding::unlitRipple:Binding::vertexOpacity;
+                }
+            }
+            auto binding=tag?(it->second|tag):(it->second&0xffffffu);
             if(failed)return;
             for(unsigned slot:{0u,1u,2u,2u,1u,3u}){
                 const auto& p=q.p[slot];
-                vertices.push_back({p.x/w,-p.y/h,p.z?p.z:q.depth,1,p.u/q.image->width,p.v/q.image->height,p.color,it->second});
+                vertices.push_back({p.x/w,-p.y/h,p.z?p.z:q.depth,1,p.u/q.image->width,p.v/q.image->height,p.color,binding});
             }
             ++sprites;
         };
@@ -608,7 +677,7 @@ struct Frame {
                 }
             }
         };
-        for(auto& q:list.water){blendUntil(q.depth);layer(q,false);}
+        for(auto& q:list.water){blendUntil(q.depth);layer(q,false,engine::render::gpu::Surface::ripple);}
         blendUntil(1.f);
         for(auto& q:list.effects)if(!q.additive)layer(q,false);
         glowStart=unsigned(vertices.size());
@@ -646,7 +715,7 @@ struct Frame {
                 float v=sample(q.v,q.V,(d-y)/(Y-y),q.image->height);
                 // Label coverage has a dedicated sampling rule. Keep the original
                 // glyph advances, hit regions and clipping rectangle.
-                vertices.push_back({a/w-1,1-d/h,1,1,u,v,q.color,it->second|(fields && page==q.image.get()?0x01000000u:0u)|(direct && q.label?0x20000000u:0u)});
+                vertices.push_back({a/w-1,1-d/h,1,1,u,v,q.color,(it->second&0xffffffu)|(fields && page==q.image.get()?0x01000000u:0u)|(direct && q.label?0x20000000u:0u)});
             };
             vertex(l,t);vertex(r,t);vertex(r,b);
             vertex(l,t);vertex(r,b);vertex(l,b);

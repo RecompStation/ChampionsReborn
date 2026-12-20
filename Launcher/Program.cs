@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true,int GraphicsApi=0);
+record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true,int GraphicsApi=0,int RenderHz=0);
 partial class Champions : Form, IMessageFilter {
     static readonly string home=AppContext.BaseDirectory, engine=Path.Combine(home,"engine"),
         disc=Path.Combine(home,"disc.path"),
@@ -124,6 +124,8 @@ partial class Champions : Form, IMessageFilter {
                    DisplayUpdate("[rta-confirm-campaign] 2",online)!=null ||
                    DisplayUpdate("[rta-scale] 2",online) is not {Scale:1,ChatPad:6} ||
                    DisplayUpdate("[rta-full] 0",online) is not {Full:false,ProfileName:"Test One"})return 10;
+                if(DisplayUpdate("[rta-hz] 144",sample) is not {RenderHz:144} ||
+                   DisplayUpdate("[rta-hz] 61",sample)!=null)return 19;
                 if(DisplayUpdate("[rta-api] 2",sample) is not {GraphicsApi:2} ||
                    DisplayUpdate("[rta-api] 3",sample)!=null)return 18;
                 if(DisplayUpdate("[rta-visual] 65535",sample) is not {Visual:65535} ||
@@ -369,8 +371,15 @@ partial class Champions : Form, IMessageFilter {
             Choice(aspect,0,103,225,ratios,settings.Aspect);
             Choice(scale,500,103,225,["1\u00D7   Original","2\u00D7","3\u00D7","4\u00D7"],settings.Scale);
             Add(page,full,0,166,650,34,"Borderless fullscreen at desktop resolution");full.Checked=settings.Full;
+            var rate=new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList};
+            int selected=Math.Max(0,Array.IndexOf(RenderRates,settings.RenderHz));
+            if((VisualFlags(settings)&NativeMode)!=0){
+                TextAt(page,0,205,220,"Frame rate",11,true);
+                Choice(rate,227,202,225,RenderRates.Select(hz=>hz==0?"Original timing":$"{hz} FPS").ToArray(),selected);
+                TextAt(page,465,205,263,"Applies on next launch",10);
+            }else rate.Dispose();
             TextAt(page,0,244,738,"Aspect ratio shapes the picture inside the window. Black bars fill unused space.");
-            Btn(actionsBar,0,2,192,"Apply display",()=>Save(settings with{Aspect=aspect.SelectedIndex,Full=full.Checked,WidthPx=resolutions[height.SelectedIndex].W,HeightPx=resolutions[height.SelectedIndex].H,Scale=scale.SelectedIndex}),true);
+            Btn(actionsBar,0,2,192,"Apply display",()=>Save(settings with{Aspect=aspect.SelectedIndex,Full=full.Checked,RenderHz=rate.IsDisposed?settings.RenderHz:RenderRates[rate.SelectedIndex],WidthPx=resolutions[height.SelectedIndex].W,HeightPx=resolutions[height.SelectedIndex].H,Scale=scale.SelectedIndex}),true);
         }else if(n==2) ControlsPage();
         else if(n==4) OnlinePage();
         else if(n==5) VisualPage();
@@ -394,9 +403,12 @@ partial class Champions : Form, IMessageFilter {
         string folder=Path.Combine(saves,"states");
         return Directory.Exists(folder)?Directory.GetFiles(folder,"quick_*.state").OrderByDescending(File.GetLastWriteTimeUtc):[];
     }
+    static readonly int[] RenderRates=[0,90,120,144,165,240];
     static Settings? DisplayUpdate(string message,Settings current){
         var parts=message.Split(' ',3);
         if(parts.Length>=2 && int.TryParse(parts[1],out int value)){
+            if(parts[0]=="[rta-hz]" && parts.Length==2 && RenderRates.Contains(value))
+                return current with{RenderHz=value};
             if(parts[0]=="[rta-api]" && parts.Length==2 && value is >=0 and <=2)
                 return current with{GraphicsApi=value};
             if(parts[0]=="[rta-visual]" && parts.Length==2 && value is >=0 and <=VisualMask)
@@ -752,6 +764,7 @@ partial class Champions : Form, IMessageFilter {
         p.Environment["RTA_TEXT"]="1";
         int visual=VisualFlags(settings);
         p.Environment["RTA_VISUAL"]=visual.ToString();
+        p.Environment["RTA_RENDER_HZ"]=(RenderRates.Contains(settings.RenderHz)?settings.RenderHz:0).ToString();
         p.Environment["RTA_GRAPHICS_API"]=settings.GraphicsApi switch {1=>"1",2=>"2",_=>"0"};
         p.Environment.TryAdd("RTA_UI_DIR",Path.Combine(saveRoot,"Textures","UI"));
         if(p.Environment.TryGetValue("RTA_TERRAIN_PASS",out var pass) && pass=="native-only")

@@ -244,6 +244,7 @@ engine/runtime/include/engine/gpu.hpp
 engine/runtime/include/engine/media_clock.hpp
 engine/runtime/include/engine/music.hpp
 engine/runtime/include/engine/presentation.hpp
+engine/runtime/include/engine/ranges.hpp
 engine/runtime/include/engine/read_ahead.hpp
 engine/runtime/include/engine/spatial_audio.hpp
 engine/runtime/include/engine/streams.hpp

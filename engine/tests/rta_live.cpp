@@ -139,7 +139,64 @@ static void actorSubmission(){
     assert(!mask.read(100,4,101,next) && !mask.read(100,4,2148,next));
 }
 
+// Compare ordered strip casting with the scalar triangle path across
+// worker grains, scratch reuse, invalid clips and an exhausted budget.
+static void orderedCasters(){
+    using namespace champions;
+    using Batch=ps2::live::ActorBatch;
+    std::vector<Batch> strips(1100);
+    Scene scene;
+    scene.camera.fx=scene.camera.fy=1;
+    lighting::Frame frame;
+    display::Interface ui;
+    display::Effects fx{false,true,false,false};
+    std::array<engine::render::Pixel,2> pixels{{{210,45,11,128},{20,32,80,0}}};
+    render::Image image{2,1,pixels};
+    for(unsigned pass=0;pass<3;++pass){
+        frame.build(scene,100,0,{0,0,1},true,pass==1);
+        if(pass==2)frame.map.budget=100;
+        auto expected=frame.map;
+        unsigned count=0,lookups=0;
+        for(unsigned k=0;k<strips.size();++k){
+            auto& b=strips[k];
+            b.material=k;b.count=4;b.sky=k%29==0;
+            Vec pos[4];Vertex tex[4]{};
+            bool valid[4];
+            for(unsigned j=0;j<4;j++){
+                auto& v=b.corners[j];
+                v.clip[0]=float(k%13)+float(j%2)-6;
+                v.clip[1]=float(k%17)+float(j/2)-8;
+                v.clip[2]=12+float((k+pass)%7);
+                v.clip[3]=(j==0 && k%9==pass)?0.f:1.f;
+                v.u=(j%2)*24;
+                tex[j].u=v.texU(2);
+                v.restart=j==3 && k%11==pass;
+                valid[j]=frame.fromClip(v.clip,1,1,pos[j]);
+            }
+            if(b.sky || !expected.budget)continue;
+            ++lookups;
+            for(unsigned j=2;j<4;j++){
+                if(b.corners[j].restart || !valid[j] || !valid[j-1] || !valid[j-2])continue;
+                expected.cast(pos[j-2],pos[j-1],pos[j],{},image,&tex[j-2],&tex[j-1],&tex[j],true);
+                ++count;
+            }
+        }
+        unsigned issued=0;
+        auto casts=fx.illuminate(frame,1,1,1,ui,{},{},std::span<const Batch>(strips),[&](Id id){
+            assert(id%29!=0);
+            ++issued;
+            return display::Surface{image,true};
+        });
+        assert(issued==lookups && casts==count && frame.map.budget==expected.budget);
+        auto equal=[](const auto& a,const auto& b){
+            return a.size()==b.size() && (a.empty() || !std::memcmp(a.data(),b.data(),a.size()*sizeof(a[0])));
+        };
+        assert(equal(frame.map.samples,expected.samples) && equal(frame.map.lower,expected.lower));
+    }
+}
+
 int main(){
+    orderedCasters();
     actorSubmission();
     retargetAdapter();
     using namespace ps2::live;
@@ -210,12 +267,34 @@ int main(){
     crossing.projected.clip[0][3]=2;
     crossing.projected.clip[0][2]=0x1p61f;
     assert(crossing.projectStrip(true) && crossing.coords[0][2]==16384);
+    crossing.coords[0][0]=123;
+    assert(crossing.projectStrip(true,true) && crossing.coords[0][2]==16384 && crossing.coords[0][0]==123);
+    crossing.projected.clip[0][0]=INFINITY;
+    assert(!crossing.projectStrip(true,true));
     // One map cell. The bottom right byte pair carries the atlas address.
     std::vector<std::uint8_t> rows(864);
     rows[434]=3;rows[435]=0x84;
     auto atlas=std::make_shared<ps2::ui::Texture>();
     atlas->width=60;atlas->height=160;
     ps2::ui::Source source;
+    {
+        std::vector<std::uint8_t> payload(32768);
+        auto verify=[&](unsigned dims){
+            std::uint64_t expected=dims;
+            for(auto b:payload)expected=(expected^b)*1099511628211ull;
+            assert(source.payloadKey(payload,dims)==expected);
+        };
+        for(unsigned i=0;i<8;++i){
+            payload.back()=i;
+            verify(128u<<16|256);
+            verify(128u<<16|256);
+            verify(256u<<16|128);
+        }
+        payload.back()=0;
+        verify(128u<<16|256);
+        payload.resize(65537);
+        verify(128u<<16|256);
+    }
     source.mapRows(rows,atlas,215,2,0,0,1,0,0,1);
     assert(source.pending.map.empty());
     source.mapRows(rows,atlas,0,2,0,0,1,0,0,1);
@@ -243,6 +322,29 @@ int main(){
     }
     auto sorted=ps2::ui::exchange.take(ps2::ui::exchange.publish(source.pending));
     assert(sorted.water.size()==3 && sorted.water[0].depth==.1f && sorted.water[2].depth==.7f);
+    {
+        using Material=engine::render::gpu::Surface;
+        auto rgb=std::make_shared<ps2::ui::Texture>();
+        rgb->width=rgb->height=1;
+        rgb->rgba.push_back({40,50,60,0});
+        auto mask=std::make_shared<ps2::ui::Texture>(*rgb);
+        mask->rgba[0][3]=127;
+        champions::display::Interface list;
+        ps2::ui::LayerQuad patch{};
+        patch.depth=.5f;patch.image=rgb;
+        list.water.push_back(patch);
+        list.effects.push_back(patch);
+        patch.image=mask;
+        list.water.push_back(patch);
+        champions::display::Frame frame;
+        frame.w=320;frame.h=224;
+        frame.appendInterface(list);
+        assert(frame.vertices.size()==18);
+        auto bits=Material::ripple|Material::vertexOpacity;
+        assert((frame.vertices[0].texture&bits)==bits);
+        assert((frame.vertices[6].texture&bits)==Material::ripple);
+        assert(!(frame.vertices[12].texture&bits));
+    }
     source.pending.map=std::move(sorted.map);
     std::array<std::uint8_t,32> upload{};
     upload[0]=1;upload[7]=0x08;
@@ -293,6 +395,21 @@ int main(){
     assert(batch.groups.size()==1 && batch.triangles.size()==2);
     assert(batch.triangles.front().p[0].u==.5f);
     assert(batch.triangles.front().p[0].screen.z==99);
+    // Two unrelated vertices with the same scratch slot must retain
+    // distinct attributes. A later camera must reproject both of them.
+    auto last=batch.world.vertices.back();
+    last.u=.75f;
+    batch.world.vertices.resize(129);
+    batch.world.vertices[128]=last;
+    batch.world.indices.back()=128;
+    batch.view.pose.origin.z=5;
+    batch.plan(320,112);
+    assert(batch.triangles.size()==2);
+    assert(batch.triangles.front().p[0].u==.5f && batch.triangles.back().p[2].u==.75f);
+    assert(batch.triangles.front().p[0].screen.z==199);
+    batch.view.pose.origin.z=0;
+    batch.world.vertices.resize(4);
+    batch.world.indices.back()=3;
     batch.images[0]={};
     batch.plan(320,112);
     assert(batch.groups.empty() && batch.triangles.empty());

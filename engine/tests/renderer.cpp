@@ -63,6 +63,29 @@ int main(){
     words.resize(device.size(),8);
     atlas.sync(words,upload);
     assert(words==device);
+    // Exercise the parallel mirror, fragmented writes, odd tail and shrink.
+    words.resize(300*atlas.page+7,2);
+    device.resize(words.size());
+    atlas.sync(words,upload);
+    for(unsigned i=0;i<300;i+=2)words[i*atlas.page]++;
+    words.back()++;
+    writes=0;
+    atlas.sync(words,upload);
+    assert(writes<=32 && device==words);
+    assert(atlas.sync(words,upload)==words.size());
+    words.resize(260*atlas.page+3);
+    device.resize(words.size());
+    words.back()++;
+    atlas.sync(words,upload);
+    assert(device==words);
+    std::vector<unsigned> visits(9000);
+    bool caught=false;
+    try{
+        engine::sharedRanges().overlap(visits.size(),[&](size_t i) noexcept {visits[i]++;},[]{throw 42;});
+    }catch(int e){caught=e==42;}
+    assert(caught && std::all_of(visits.begin(),visits.end(),[](auto v){return v==1;}));
+    engine::sharedRanges().run(visits.size(),[&](size_t i) noexcept {visits[i]++;});
+    assert(std::all_of(visits.begin(),visits.end(),[](auto v){return v==2;}));
     auto rig=std::make_shared<Rig>();
     rig->count=2;
     auto& m=rig->bones[0];
@@ -102,6 +125,7 @@ int main(){
     assert(gpu.draws.size()==5 && gpu.stream.size()==3);
     assert(gpu.draws[1].instances==2 && gpu.draws[3].instances==1);
     auto at=gpu.draws[1].start;
+    assert(at==4*rig->count && gpu.data.size()==at+3);
     assert(gpu.data[at][1]==3 && gpu.data[at+1][1]==6);
     assert(gpu.data[at][0]==gpu.data[at+1][0]);
     gpu.uploaded=96;

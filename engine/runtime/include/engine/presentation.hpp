@@ -2,7 +2,8 @@
 #include "timing.hpp"
 #include <cmath>
 #include <span>
-#include <unordered_map>
+#include <bit>
+#include <algorithm>
 #include <vector>
 
 namespace engine::presentation {
@@ -61,25 +62,35 @@ template<class Vertex> class History {
     std::vector<Point> positions;
     std::vector<Vertex> sampled;
     std::vector<Match> matches;
-    struct Entry {const Range* prior{};unsigned count{};};
+    // Frame-local indices, never pointers into the previous snapshot.
+    struct Entry {Time key{};std::size_t index{};unsigned count{};};
+    std::vector<Entry> slots;
+    bool copied{};
 public:
-    void clear(){matches.clear();}
+    void clear(){matches.clear();copied=false;}
     bool pair(Stamp before,Stamp after,std::span<const Vertex> old,std::span<const Range> from,
               std::span<const Vertex> current,std::span<const Range> to){
         clear();
         if(!after.follows(before) || from.empty() || to.empty())return false;
-        std::unordered_map<Time,Entry> entries;
-        entries.reserve(from.size());
-        for(auto& r:from){
-            auto [it,fresh]=entries.try_emplace(r.key,Entry{&r});
-            if(!fresh)it->second.prior=nullptr;
+        if(from.size()>1048576)return false;
+        slots.assign(std::bit_ceil(from.size()*2),Entry{});
+        const auto shift=64-std::countr_zero(slots.size());
+        auto find=[&](Time key)->Entry&{
+            auto i=((key^(key>>32))*0x9e3779b97f4a7c15ull)>>shift;
+            while(slots[i].index && slots[i].key!=key)i=(i+1)&(slots.size()-1);
+            return slots[i];
+        };
+        for(std::size_t i=0;i<from.size();++i){
+            auto& e=find(from[i].key);
+            if(e.index)e.index=from.size()+1;
+            else e={from[i].key,i+1,0};
         }
-        for(auto& r:to)if(auto it=entries.find(r.key);it!=entries.end())++it->second.count;
+        for(auto& r:to){auto& e=find(r.key);if(e.index)++e.count;}
         positions.resize(current.size());
         for(auto& r:to){
-            auto it=entries.find(r.key);
-            if(it==entries.end() || !it->second.prior || it->second.count!=1 || !r.count)continue;
-            auto& src=*it->second.prior;
+            auto& entry=find(r.key);
+            if(!entry.index || entry.index>from.size() || entry.count!=1 || !r.count)continue;
+            auto& src=from[entry.index-1];
             if(src.count!=r.count || src.first>old.size() || r.count>old.size()-src.first ||
                r.first>current.size() || r.count>current.size()-r.first)continue;
             bool valid=true;
@@ -99,14 +110,16 @@ public:
         }
         return !matches.empty();
     }
-    const std::vector<Vertex>& sample(const std::vector<Vertex>& current,float fraction){
+    const std::vector<Vertex>& sample(const std::vector<Vertex>& current,float fraction,bool immutable=false){
         if(fraction>=1 || matches.empty() || current.size()<positions.size())return current;
-        sampled=current;
+        if(!immutable || !copied || sampled.size()!=current.size())sampled=current;
+        copied=immutable;
         for(auto r:matches)for(unsigned i=r.first;i<r.first+r.count;i++){
             auto& a=positions[i];
             auto& b=sampled[i];
-            b.x=std::lerp(a.x,b.x,fraction);b.y=std::lerp(a.y,b.y,fraction);
-            b.z=std::lerp(a.z,b.z,fraction);b.w=std::lerp(a.w,b.w,fraction);
+            const auto& c=current[i];
+            b.x=std::lerp(a.x,c.x,fraction);b.y=std::lerp(a.y,c.y,fraction);
+            b.z=std::lerp(a.z,c.z,fraction);b.w=std::lerp(a.w,c.w,fraction);
         }
         return sampled;
     }

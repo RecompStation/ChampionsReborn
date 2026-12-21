@@ -86,6 +86,7 @@ engine/runtime/include/ps2/disc_bundle.hpp
 engine/runtime/include/ps2/ee_live.hpp
 engine/runtime/include/ps2/ee_live_abi.hpp
 engine/runtime/include/ps2/fpu.hpp
+engine/runtime/include/ps2/fps.hpp
 engine/runtime/include/ps2/generated.hpp
 engine/runtime/include/ps2/hide_home.hpp
 engine/runtime/include/ps2/hitch.hpp

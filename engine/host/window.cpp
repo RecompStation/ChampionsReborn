@@ -56,6 +56,7 @@
 #include "ps2/crash.hpp"
 #include "ps2/hitch.hpp"
 #include "ps2/os.hpp"
+#include "ps2/fps.hpp"
 #include "ps2/video.hpp"
 #include "champions/platform.hpp"
 #include "ps2/rta_visual.hpp"
@@ -1274,6 +1275,37 @@ void menu_paint(bool show_again = true) {
 }
 
 // the SDL renderer: the panel on top of the game's picture, in window pixels (the game's picture is drawn with a logical size)
+void present_sdl() {
+    static ps2::fps::Meter meter;
+    if(!ps2::fps::enabled().load()){
+        meter.active=false;
+        SDL_RenderPresent(g_renderer);
+        return;
+    }
+    meter.update(true,ps2::fps::Meter::Clock::now());
+    int w,h;
+    SDL_RenderGetLogicalSize(g_renderer,&w,&h);
+    const int scale=ps2::fps::scale(h);
+    SDL_Rect panel{w-(ps2::fps::width+5)*scale,h-(ps2::fps::height+5)*scale,
+                   ps2::fps::width*scale,ps2::fps::height*scale};
+    SDL_BlendMode mode;
+    Uint8 r,g,b,a;
+    SDL_GetRenderDrawColor(g_renderer,&r,&g,&b,&a);
+    SDL_GetRenderDrawBlendMode(g_renderer,&mode);
+    SDL_SetRenderDrawBlendMode(g_renderer,SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(g_renderer,0,0,0,160);
+    SDL_RenderFillRect(g_renderer,&panel);
+    SDL_SetRenderDrawColor(g_renderer,255,255,255,255);
+    ps2::fps::glyphs(meter.value,[&](int x,int y){
+        SDL_Rect dot{panel.x+x*scale,panel.y+y*scale,scale,scale};
+        SDL_RenderFillRect(g_renderer,&dot);
+    });
+    SDL_SetRenderDrawColor(g_renderer,r,g,b,a);
+    SDL_SetRenderDrawBlendMode(g_renderer,mode);
+    SDL_RenderPresent(g_renderer);
+    meter.frames.fetch_add(1,std::memory_order_relaxed);
+}
+
 void draw_menu_sdl() {
     if (!g_overlay_on || !g_menu_texture) return;
     int lw = 0, lh = 0;
@@ -1297,7 +1329,7 @@ void menu_show_again() {
     SDL_RenderClear(g_renderer);
     SDL_RenderCopy(g_renderer, g_texture, nullptr, nullptr);
     draw_menu_sdl();
-    SDL_RenderPresent(g_renderer);
+    present_sdl();
 }
 
 void open_menu(const char *why) {
@@ -1833,7 +1865,7 @@ void show_pixels(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h) {
     SDL_RenderClear(g_renderer);
     SDL_RenderCopy(g_renderer, g_texture, nullptr, nullptr);
     draw_menu_sdl();
-    SDL_RenderPresent(g_renderer);
+    present_sdl();
 }
 
 void present() {

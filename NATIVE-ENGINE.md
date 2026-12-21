@@ -1019,6 +1019,15 @@ Final paired logs are under engine/build/o20/r2perf*. The next investigation is 
 incomplete HUD and automap submissions on held Blood1 ticks. Do not
 interpolate across broken pairs to meet the outstanding 1% low goals.
 
+### Optimization handoff after O20
+
+Resume with the held Blood1 ticks above. Trace the HUD and automap layers
+from submission through detachment before changing the frame scheduler.
+Keep the complete-frame safeguards. Recheck 1% lows on the same paired
+routes with the FPS counter off. The optional Display counter counts
+successful presentations including interpolation over half-second windows,
+not simulation ticks or monitor scanout.
+
 ### Directional shadow extent
 
 Champions provides the focus. The shared GPU shader moved from a fixed

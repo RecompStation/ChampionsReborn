@@ -494,7 +494,6 @@ struct RtaOptions {
             st32(sp,0);
             invoke(0x17fbb8,{x,y,w,h,6,0x80808080,0,0});
         };
-        panel(19,128,356,252);panel(387,128,234,252);
         // US import browser 0x221338: headpic.lmp, indexed by appearance,
         // not class. Draw sprites before entering the font batch.
         const unsigned players=std::min(4u,unsigned(room::joined()));
@@ -503,20 +502,33 @@ struct RtaOptions {
             return j<players && card[0]>=1 && card[0]<=7 && card[2]<12;
         };
         bool portrait[4]{};
+        std::string titles[4],details[4];
+        const unsigned body=ld32(0x4f7104);
+        auto width=[&](const std::string& line){
+            sandbox.writeText(buf,line.c_str());
+            return std::min(288u,invoke(0x181bf8,{body,buf,1000000}));
+        };
         for(unsigned j=0;j<players;++j){
             if(!selected(j))continue;
+            const auto& card=s.cards[j];
+            titles[j]=(room::lobbyNames[j].empty()?"P"+std::to_string(j+1):room::lobbyNames[j])+" - Ready";
+            details[j]="L"+std::to_string(card[1])+" "+sandbox.races[card[2]]+" "+sandbox.jobs[card[0]-1];
             unsigned name=ld32(0x4f8eb0+4*s.cards[j][2]);
             if(!name)continue;
             unsigned tex=invoke(0x17365c,{0x53fa80,name});
             if(!tex || tex>0x1fffffc || ld16(tex)!=100 || ld16(tex+2)!=100)continue;
-            c.f[12]=std::bit_cast<unsigned>(32.f);
-            c.f[13]=std::bit_cast<unsigned>(237.f+35.f*j);
-            c.f[14]=c.f[15]=std::bit_cast<unsigned>(.30f);
-            // The panel covers sprites in its own ordering bucket (6).
-            // Submit with the foreground labels so the head is visible.
+            // Centre the head and both labels together using the game's font metrics.
+            const unsigned x=217-(std::max(width(titles[j]),width(details[j]))+1)/2-40;
+            const unsigned y=235+35*j;
+            panel(x+1,y+4,32,26);
+            c.f[12]=std::bit_cast<unsigned>(float(x+4));
+            c.f[13]=std::bit_cast<unsigned>(float(y+4));
+            c.f[14]=c.f[15]=std::bit_cast<unsigned>(.26f);
             invoke(0x17fb18,{tex,7,0x80808080});
             portrait[j]=true;
         }
+        // The game walks each ordering bucket in reverse submission order.
+        panel(19,128,356,252);panel(387,128,234,252);
         unsigned font=caller.r[9].w[0];
         constexpr unsigned gold=0x804ba3d6, ivory=0x80cde1ee, muted=0x808f9b9c, green=0x8077d794;
         invoke(0x1800b8,{font,7,ivory,~0u});
@@ -530,6 +542,10 @@ struct RtaOptions {
         invoke(0x180500,{});
         font=ld32(0x4f7104); // Import browser body font.
         invoke(0x1800b8,{font,7,ivory,~0u});
+        if(s.soloStart==2){
+            text(504,164,gold,"No server reply");
+            text(504,181,ivory,"Solo closes room");
+        }
         text(197,169,ivory,"Room Code: "+std::to_string(room::code()));
         text(197,189,ivory,std::string("Mode: ")+lobbyModes[s.mode]);
         // The save screen uses one-based difficulty, with zero mapped to Adventurous.
@@ -542,9 +558,9 @@ struct RtaOptions {
             const auto &card=s.cards[j];
             std::string name=room::lobbyNames[j].empty()?"P"+std::to_string(j+1):room::lobbyNames[j];
             if(selected(j)){
-                unsigned x=portrait[j]?215:197;
-                text(x,y-8,green,name+" - Ready");
-                text(x,y+8,ivory,"L"+std::to_string(card[1])+" "+sandbox.races[card[2]]+" "+sandbox.jobs[card[0]-1]);
+                unsigned x=portrait[j]?217:197;
+                text(x,y-8,green,titles[j]);
+                text(x,y+8,ivory,details[j]);
                 continue;
             }
             std::string state=card[3]?"Creating Character":"Waiting";
@@ -609,7 +625,8 @@ struct RtaOptions {
             else if(phase==room::connecting)row(-1,"Connecting...");
             else if(room::lobbyState.active){
                 auto &s=room::lobbyState;
-                if(room::seat()==1)row(-1,s.locked || s.committed?"Starting...":"Start Game");
+                if(room::seat()==1)row(-1,s.locked || s.committed?"Starting...":
+                    s.soloStart==2?"Start Solo (Offline)":s.soloStart==1?"Starting online...":"Start Game");
                 row(-1,badHero?"Retry Import":"Import Character");
                 row(-1,"Create Character");
                 if(room::seat()==1)row(-1,"Select Mode");

@@ -263,6 +263,8 @@ The host can use Select Mode to switch between New Campaign, Load Campaign,
 Arena Co-op and Arena Competitive. Competitive requires at least two players.
 Start Game is available when everyone in the room has a character.
 On an updated room service the host can start alone and stay online.
+If a solo start gets no reply after two seconds, choose Start Solo (Offline)
+to close the room and continue alone. Waiting keeps the room open.
 Starting locks the roster, so wait for any guests before starting.
 Confirm the selected mode together and follow the game's setup screens.
 

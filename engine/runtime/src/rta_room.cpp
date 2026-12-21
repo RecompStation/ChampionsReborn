@@ -4300,9 +4300,12 @@ void stage(bool start){
 
     }
 
-    if(!callLauncher(14,start && hosting && s.ready(),0,message) ||
+    const unsigned action=start && hosting && s.ready()?(s.soloStart==2 && occupied==1?2:1):0;
+    if(!callLauncher(14,action,0,message) ||
        message[1]>3 || message[0]>3){fail();return;}
     if(message[0]==3)return;
+    if(action==2 && message[0]==2)std::fprintf(stderr,"[room] local solo start confirmed\n");
+    s.soloStart=hosting && occupied==1 && message[0]==0?message[30]:0;
     if(!hosting)s.mode=message[1];
     if(message[0]==2 && s.mode!=message[1]){fail();return;}
     s.locked=message[0]!=0;

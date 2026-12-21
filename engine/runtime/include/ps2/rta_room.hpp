@@ -108,6 +108,8 @@ inline void receiveName(unsigned char *sample,unsigned seat){
 struct Lobby {
     bool active=false, creating=false, importing=false, committed=false, locked=false;
     unsigned mode=0, newDifficulty=1;
+    // Launcher response for a host-only start (0 idle, 1 awaiting server, 2 offer local play).
+    unsigned soloStart=0;
     unsigned unlocked() const;
     bool campaignReady() const;
     unsigned char cards[4][7]{};

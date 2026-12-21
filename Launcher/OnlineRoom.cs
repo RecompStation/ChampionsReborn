@@ -111,8 +111,11 @@ sealed partial class OnlineRoom : IDisposable
                         Volatile.Write(ref names[slot],name);
                         break;
                     case "COUNT":
-                        joined=int.Parse(fields[1]);
-                        if(joined<1 || joined>players)throw new InvalidDataException();
+                        lock(gate){
+                            joined=int.Parse(fields[1]);
+                            if(joined<1 || joined>players)throw new InvalidDataException();
+                            soloDeadline=0;
+                        }
                         break;
                     case "ROSTER":{
                         if(!staging || live || fields.Length!=2)throw new InvalidDataException();
@@ -121,6 +124,7 @@ sealed partial class OnlineRoom : IDisposable
                         for(int j=1;j<29;j+=7)
                             if(data[j]>7 || data[j+2]>=12 || (data[j]!=0 && data[j+1]==0))throw new InvalidDataException();
                         lock(gate){
+                            soloDeadline=0;
                             data.CopyTo(snapshot,0);
                             pending=0;
                             rosterSeen=true;
@@ -130,7 +134,7 @@ sealed partial class OnlineRoom : IDisposable
                     case "PREPARE":
                         if(!staging || live || fields.Length!=2 || !int.TryParse(fields[1],out int id) || id<=0)
                             throw new InvalidDataException();
-                        lock(gate)pending=id;
+                        lock(gate){pending=id;soloDeadline=0;}
                         break;
                     case "LINK":
                         IPEndPoint.TryParse(fields[2], out var endpoint);
@@ -350,7 +354,27 @@ sealed partial class OnlineRoom : IDisposable
     byte[]? published;
     int pending,accepted;
     bool rosterSeen;
-    long connectedAt;
+    long connectedAt, soloDeadline;
+    // Earlier character servers silently ignore a one-seat start. Never
+    // abandon the room on timeout alone. Require a second, explicit choice
+    // and check membership and the exact advertised card again under gate.
+    bool CanStartSolo(byte[] command) =>
+        !Failed && !live && rosterSeen && pending==0 && seat==0 && joined==1 &&
+        snapshot[0]<3 && snapshot[1]!=0 && command.AsSpan(8,8).SequenceEqual(snapshot.AsSpan(0,8));
+
+    internal OnlineRoom? ConfirmOffline(byte[] command)
+    {
+        lock(gate){
+            if(command[1]!=2 || !CanStartSolo(command) || soloDeadline==0 ||
+               Environment.TickCount64<soloDeadline)return null;
+            soloDeadline=0;
+            var local=new OnlineRoom(true,localCheckpoints){
+                players=1,joined=1,live=true,rosterSeen=true
+            };
+            snapshot.CopyTo(local.snapshot,0);
+            return local;
+        }
+    }
     internal async Task Stage(byte[] command,byte[] reply)
     {
         if(Failed || command[8]>3)throw new IOException("Lobby unavailable");
@@ -364,6 +388,7 @@ sealed partial class OnlineRoom : IDisposable
             var card=command[8..16];
             if(seat!=0)card[0]=0;
             if(!live && (published==null || !card.SequenceEqual(published))){
+                soloDeadline=0;
                 published=card;
                 outgoing=[2,..card];
             }else if(!live && pending!=0 && accepted!=pending &&
@@ -372,10 +397,16 @@ sealed partial class OnlineRoom : IDisposable
                 accepted=pending;
                 outgoing=[3,..BitConverter.GetBytes(pending)];
             }else if(!live && pending==0 && seat==0 && command[1]==1){
-                outgoing=[1,(byte)joined,..snapshot];
+                if(soloDeadline==0){
+                    outgoing=[1,(byte)joined,..snapshot];
+                    if(CanStartSolo(command))soloDeadline=Environment.TickCount64+2000;
+                }
             }
             reply[0]=(byte)(live?2:pending!=0 && accepted==pending?1:0);
             snapshot.CopyTo(reply,1);
+            reply[30]=0;
+            if(soloDeadline!=0 && CanStartSolo(command))
+                reply[30]=(byte)(Environment.TickCount64<soloDeadline?1:2);
         }
         if(outgoing!=null)await Send(outgoing);
     }
@@ -1422,6 +1453,11 @@ sealed class GameLink : IDisposable
                             await pipe.WriteAsync(decision);
                             continue;
                         case 14:
+                            if(command[1]==2 && room!.ConfirmOffline(command) is OnlineRoom local){
+                                room.Dispose();
+                                room=local;
+                                CurrentCode=0;
+                            }
                             await room!.Stage(command,reply);
                             await pipe.WriteAsync(reply);
                             continue;

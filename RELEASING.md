@@ -23,7 +23,7 @@ Both packagers include rooms.url.txt when present. Before an official release, p
 
 ## Publish on GitHub
 
-1. Once the repository is public, open [Draft a new release](https://github.com/RecompStation/ChampionsReborn/releases/new). Choose a new tag matching VERSION with a lowercase v, such as v0.1.0. Target the tested commit on main.
+1. For every version bump and release, create an annotated Git tag on the tested main commit. Run `$tag = "v" + (Get-Content VERSION -Raw).Trim()`, then `git tag -a $tag -m "Champions Reborn $tag" HEAD` and `git push origin "refs/tags/$tag"`. Verify the remote tag resolves to the tested commit with `git ls-remote origin "refs/tags/$tag^{}"`. Never move an existing release tag. Draft the GitHub release using that exact tag.
 2. Enter a title and release notes. Mention any save compatibility changes and remind online players to use matching versions.
 3. Attach both files with their exact names. Windows uses **Champions-Setup.zip** and Linux uses **Champions-Setup-Linux.tar.gz**. Keep Champions-Rooms.zip private to the operator. The automatic GitHub source downloads do not replace the two setup packages.
 4. Leave pre-release unchecked, select Set as latest release and publish once both uploads are complete. A draft can wait until you are ready. Check the latest public release link above in a signed-out browser. Confirm tag_name, both asset names and their sha256 digests against the build output.

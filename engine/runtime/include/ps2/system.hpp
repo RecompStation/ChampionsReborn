@@ -72,7 +72,7 @@ struct Options {
     std::function<void()> on_memcard_saved;
     std::string save_state_path;
     std::uint64_t save_state_frame = 0;
-    // for the keys of a window run (F5, F8, F9; docs/play-keys.md)
+    // for the keys of a window run (F9; docs/play-keys.md)
     bool disc_program = false;                            // boots from SYSTEM.CNF in --disc; also written to input recordings
     std::string program_path;                                  // the game's program, set by the host
     std::string game_dir;                                      // --game-dir or the game folder found by the host; caches and build inputs
@@ -208,10 +208,9 @@ bool memory_card_image(std::vector<std::uint8_t> &out, bool wait);
 // 2 when the card was busy, 3 when the copy could not be written. It prints nothing.
 int save_memory_card_after_crash(const char **where);
 
-// --- Keys of a window run (docs/play-keys.md): F5 quick save, F8 quick load, F9 problem report ---
-enum class QuickKey { save, load, report };
+// --- Keys of a window run (docs/play-keys.md): F9 problem report ---
 // Asks for it; any thread may call this. The emulation does the work at the next frame boundary.
-void quick_request(QuickKey key);
+void request_report();
 // What the player should be told. kind: 0 working on it, 1 saved, 2 loaded, 3 report written, 4 trouble. Returns the newest message
 // that was not taken yet.
 struct QuickNotice {
@@ -224,8 +223,6 @@ bool quick_notice(QuickNotice &notice);
 void quick_watchdog();
 // The folder for "states", "reports" or "logs": next to the memory card file (else next to the program), or --quick-dir.
 std::string quick_folder(const char *kind);
-// The newest quick save, "" when there is none (--load-state newest).
-std::string quick_newest_state();
 
 // --- Recording and replaying of the controller ports (docs/replay.md) ---
 // Pads: the host (window, web, tests) tells the pad state through the set_pad_* functions above; the emulation takes it over at the

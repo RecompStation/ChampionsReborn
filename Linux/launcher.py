@@ -182,8 +182,6 @@ def main():
     parser.add_argument("--rebuild", action="store_true", help="Rebuild changed game files")
     parser.add_argument("--clean-rebuild", action="store_true", help="Start a fresh game build without cached objects")
     parser.add_argument("--build-only", action="store_true")
-    parser.add_argument("--resume", action="store_true")
-    parser.add_argument("--snapshot", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--play", action="store_true", help="Skip the graphical launcher")
     parser.add_argument("--choose", action="store_true")
     parser.add_argument("--offline", action="store_true")
@@ -307,12 +305,6 @@ def run(options, number):
          "--game-dir","games/"+game,"--quick-dir",str(saves),"--no-record","--memcard",str(session/"session")]
     if aspect:
         cmd.append("--widescreen")
-    if options.snapshot:
-        if options.snapshot.parent != saves/"states" or not options.snapshot.is_file():
-            raise ValueError("Quick save unavailable for this edition.")
-        cmd.extend(["--load-state",str(options.snapshot)])
-    elif options.resume:
-        cmd.extend(["--load-state","newest"])
     url = ROOT / "rooms.url.txt"
     if ROOT.parent.name == ".updates" and (ROOT.parent.parent / "rooms.url.txt").is_file():
         url = ROOT.parent.parent / "rooms.url.txt"

@@ -91,7 +91,6 @@ class Desktop:
         self.visual_page()
         self.controls_page()
         self.online_page()
-        self.saves_page()
         self.theme_page()
         self.refresh()
         self.show("Play")
@@ -118,7 +117,7 @@ class Desktop:
             self.root.focus_set()
         self.current=name
         for key,b in self.nav.items():
-            active=key==name or (key=="Options" and options) or (key=="Play" and name=="Saves")
+            active=key==name or (key=="Options" and options)
             b.configure(style="Selected.TButton" if active else "TButton")
             if key in self.categories:
                 if options:
@@ -145,21 +144,16 @@ class Desktop:
             view.yview_moveto((view.canvasy(0)+(top if top<0 else bottom))/height)
 
     def page(self,name,title):
-        if name=="Saves":
-            page=ttk.Frame(self.canvas,padding=10)
-            self.canvas.create_window(30,self.header+70,window=page,width=750,height=410,anchor="nw",tags=name)
-            self.pages[name]=None
-        else:
-            view=tk.Canvas(self.canvas,bg=BG,highlightthickness=0,yscrollincrement=12)
-            self.pages[name]=view
-            scroll=ttk.Scrollbar(self.canvas,orient="vertical",command=view.yview)
-            self.canvas.create_window(30,self.header+114,anchor="nw",window=view,width=740,height=308,tags=name)
-            self.canvas.create_window(772,self.header+114,anchor="nw",window=scroll,width=14,height=308,tags=name)
-            view.configure(yscrollcommand=scroll.set)
-            page=ttk.Frame(view,padding=(8,4))
-            self.action_rows[page]=name
-            view.create_window(0,0,anchor="nw",window=page,width=740)
-            page.bind("<Configure>",lambda e:view.configure(scrollregion=view.bbox("all")))
+        view=tk.Canvas(self.canvas,bg=BG,highlightthickness=0,yscrollincrement=12)
+        self.pages[name]=view
+        scroll=ttk.Scrollbar(self.canvas,orient="vertical",command=view.yview)
+        self.canvas.create_window(30,self.header+114,anchor="nw",window=view,width=740,height=308,tags=name)
+        self.canvas.create_window(772,self.header+114,anchor="nw",window=scroll,width=14,height=308,tags=name)
+        view.configure(yscrollcommand=scroll.set)
+        page=ttk.Frame(view,padding=(8,4))
+        self.action_rows[page]=name
+        view.create_window(0,0,anchor="nw",window=page,width=740)
+        page.bind("<Configure>",lambda e:view.configure(scrollregion=view.bbox("all")))
         ttk.Label(page,text=title,foreground=GOLD,font=(SERIF,-18,"bold")).pack(anchor="w",pady=(0,8))
         return page
 
@@ -239,12 +233,11 @@ class Desktop:
         for y,text in ((283,"Rebuild reuses unchanged files. Clean rebuild starts a fresh build from your ISO."
                          if self.number==1 else "Temporary saves in this instance. Use the first window to save permanently."),
                        (313,"Keep the ISO available. Choose ISO to switch editions."),
-                       (366,"F1   Controls      F5   Quick save      F8   Quick load      F11   Fullscreen")):
+                       (366,"F11   Fullscreen")):
             c.create_text(30,self.header+y,text=text,anchor="w",tags="Play",fill=GOLD if y==366 else INK,
                           font=("DejaVu Sans",-14,"bold" if y==366 else "normal"))
         action("Play",self.launch,0,354,189,True)
-        self.resume=action("Resume latest",lambda:self.launch("--resume"),200,354,183)
-        action("Quick saves",lambda:self.show("Saves"),394,354,150)
+        action("Open save folder",lambda:subprocess.Popen(["xdg-open",str(self.folder if self.folder.exists() else self.data)]),200,354,205)
 
     def display_page(self):
         p=self.page("Display","Display settings")
@@ -518,21 +511,6 @@ class Desktop:
         self.glyphs.current(int(self.app.glyph_settings(self.data)=="xbox"))
         self.glyphs.pack(side="left")
 
-    def saves_page(self):
-        p=self.page("Saves","Quick saves")
-        self.list=tk.Listbox(p,bg=PANEL,fg=INK,selectbackground=GOLD,selectforeground=BG,
-            height=7,relief="flat",font=("DejaVu Sans",-14),exportselection=False)
-        self.list.pack(fill="both",expand=True)
-        ttk.Label(p,text="In-game progress is stored separately for each disc edition.").pack(anchor="w",pady=10)
-        row=self.row(p)
-        def load():
-            selected=self.list.curselection()
-            if selected:
-                self.launch("--snapshot",str(self.states[selected[0]]))
-        self.button(row,"Back",lambda:self.show("Play"))
-        self.load=self.button(row,"Load selected",load,True)
-        self.button(row,"Open save folder",lambda:subprocess.Popen(["xdg-open",str(self.folder if self.folder.exists() else self.data)]))
-
     def refresh(self):
         path=Path(self.path.get()).expanduser()
         profile=None
@@ -548,17 +526,6 @@ class Desktop:
         self.disc_label.set("ISO: "+profile["label"]+"   ·   Verification runs when you press Play" if profile else "Choose a supported USA v2.00 or Europe v1.01 ISO.")
         suffix=Path("Profiles")/profile["id"] if profile and profile["game"]!="rta" else Path()
         self.folder=self.app.SAVES/suffix
-        self.states=sorted((self.data/"Saves"/suffix/"states").glob("quick_*.state"),
-                           key=lambda f:f.stat().st_mtime_ns,reverse=True) if profile else []
-        self.list.delete(0,"end")
-        for state in self.states:
-            self.list.insert("end",state.name)
-        if self.states:
-            self.list.selection_set(0)
-        else:
-            self.list.insert("end","No quick saves found")
-        for b in (self.load,self.resume):
-            b.configure(state="normal" if self.states and not self.busy else "disabled")
 
     def launch(self,*args):
         if self.busy:

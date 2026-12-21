@@ -96,7 +96,6 @@ engine/runtime/include/ps2/mmi.hpp
 engine/runtime/include/ps2/os.hpp
 engine/runtime/include/ps2/pace.hpp
 engine/runtime/include/ps2/state.hpp
-engine/runtime/include/ps2/state_request.hpp
 engine/runtime/include/ps2/system.hpp
 engine/runtime/include/ps2/video.hpp
 engine/runtime/include/ps2/vu.hpp

@@ -188,7 +188,11 @@ partial class Champions : Form, IMessageFilter {
                             return form.PreFilterMessage(ref msg);
                         }
                         b.PerformClick();
-                        if(!SendScan(63)||form.recording!=b||!SendScan(16)||b.Text!="Q")return 5;
+                        if(!SendScan(63)||b.Text!="F5")return 5;
+                        b.PerformClick();
+                        if(!SendScan(66)||b.Text!="F8")return 5;
+                        b.PerformClick();
+                        if(!SendScan(59)||form.recording!=b||!SendScan(16)||b.Text!="Q")return 5;
                         form.BeginCapture(b,true);
                         if(!SendScan(0x11c)||b.Text!="Q, Keypad Enter")return 6;
                         b.PerformClick();form.EndCapture();
@@ -487,7 +491,7 @@ partial class Champions : Form, IMessageFilter {
     }
     // Only rebuild when inputs used by this particular page have changed.
     object PageSource(int n)=>n switch {
-        0=>(DeviceDpi,iso,profile,Ready(),File.Exists(iso),File.Exists(exe),File.Exists(automatic),Ready()&&Snapshots().Any()),
+        0=>(DeviceDpi,iso,profile,Ready(),File.Exists(iso),File.Exists(exe),File.Exists(automatic)),
         1=>(DeviceDpi,settings.Aspect,settings.WidthPx,settings.HeightPx,settings.Scale,settings.Full,settings.ShowFps,settings.RenderHz,VisualFlags(settings)&NativeMode),
         2=>(DeviceDpi,settings.Pad,settings.XboxGlyphs,File.GetLastWriteTimeUtc(keys)),
         4=>(DeviceDpi,settings.ProfileName,settings.ChatPad,settings.ConfirmCampaignDownloads,File.GetLastWriteTimeUtc(keys)),
@@ -533,9 +537,8 @@ partial class Champions : Form, IMessageFilter {
             TextAt(page,0,240,750,profile is { Enhanced:false }
                 ?"Experimental: original menus and local play only. Saves are separate."
                 :"Keep the ISO available. Choose ISO to switch editions.");
-            TextAt(page,0,294,746,"F1   Controls      F5   Quick save      F8   Quick load      F11   Fullscreen",10,true);
-            Btn(page,0,354,218,"Play",async ()=>await Run(null),true).Enabled=Ready();
-            Btn(page,230,354,218,"Resume latest",async ()=>await Run("newest")).Enabled=Ready()&&Snapshots().Any();
+            TextAt(page,0,294,746,"F11   Fullscreen",10,true);
+            Btn(page,0,354,218,"Play",async ()=>await Run(),true).Enabled=Ready();
         }else if(n==1){
             TextAt(page,0,8,700,"Display",15,true);
             TextAt(page,0,69,230,"Aspect ratio",11,true);
@@ -571,10 +574,6 @@ partial class Champions : Form, IMessageFilter {
         if(!optionsOpen || sender is not Control c)return;
         if(c.Top<rail.Value)rail.MoveTo(c.Top);
         else if(c.Bottom>rail.Value+viewport.Height)rail.MoveTo(c.Bottom-viewport.Height+4);
-    }
-    IEnumerable<string> Snapshots(){
-        string folder=Path.Combine(saves,"states");
-        return Directory.Exists(folder)?Directory.GetFiles(folder,"quick_*.state").OrderByDescending(File.GetLastWriteTimeUtc):[];
     }
     static readonly int[] RenderRates=[0,90,120,144,165,240];
     static Settings? DisplayUpdate(string message,Settings current){
@@ -666,7 +665,7 @@ partial class Champions : Form, IMessageFilter {
         if(m.Msg is 0x100 or 0x104){ // WM_KEYDOWN / WM_SYSKEYDOWN, before Tab and Enter navigation
             if((m.LParam.ToInt64() & (1L<<30))!=0)return true;
             var key=KeyName((int)(m.LParam.ToInt64()>>16)&511);
-            if(key is null or "F1" or "F2" or "F5" or "F8" or "F9" or "F11")
+            if(key is null or "F1" or "F2" or "F9" or "F11")
                 status.Text="That key is reserved or unsupported. Try another key or click away to cancel.";
             else EndCapture(key);
             return true;
@@ -936,16 +935,14 @@ partial class Champions : Form, IMessageFilter {
         proc.Start();proc.BeginOutputReadLine();proc.BeginErrorReadLine();await proc.WaitForExitAsync();
         if(proc.ExitCode!=0)throw new Exception("Build failed. See launcher-build.log in the launcher folder.");
     }
-    Task Run(string? state)=>Work(async ()=>{
+    Task Run()=>Work(async ()=>{
         using var guard=UseBuild(false);
         if(!Ready())throw new Exception("Choose a disc and build the game first.");
-        if(state=="newest"&&!Snapshots().Any())state=null;
         var p=new ProcessStartInfo(exe){WorkingDirectory=engine,UseShellExecute=false,CreateNoWindow=true};
         var progress=Directory.CreateDirectory(Path.Combine(progressRoot,"Progress")).FullName;
         var session=instance==1 ? progress : Directory.CreateDirectory(saves).FullName;
         p.Environment["RTA_READONLY"]=instance==1?"0":"1";
         foreach(var arg in new[]{"--disc",iso,settings.Full?"--fullscreen":"--window","--game-dir",Path.Combine(engine,"games",profile!.game),"--quick-dir",saves,"--no-record","--memcard",Path.Combine(session,"session")})p.ArgumentList.Add(arg);
-        if(state!=null){p.ArgumentList.Add("--load-state");p.ArgumentList.Add(state);}
         p.Environment["RTA_SAVES"]=progress;p.Environment["PS2_KEYS"]=keys;
         p.Environment["RTA_ASPECT"]=ratios[settings.Aspect];
         p.Environment["RTA_MODES"]=string.Join(",",resolutions.Select(r=>$"{r.W}x{r.H}"));
@@ -998,7 +995,7 @@ partial class Champions : Form, IMessageFilter {
             }
             if(e.Data is string line && (line.Contains("[rta] Save folder")||line.Contains("[mc] cannot write"))&&!saveError){
                 saveError=true;
-                BeginInvoke(()=>MessageBox.Show("Game saves are unavailable. Press F5 for a snapshot before quitting. Check folder permissions and available space.","Champions",MessageBoxButtons.OK,MessageBoxIcon.Warning));
+                BeginInvoke(()=>MessageBox.Show("Game saves are unavailable. Check folder permissions and available space.","Champions",MessageBoxButtons.OK,MessageBoxIcon.Warning));
             }
         };
         proc.BeginErrorReadLine();

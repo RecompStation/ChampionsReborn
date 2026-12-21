@@ -118,7 +118,7 @@ int usage() {
                  "              [--disc image.iso] [--memcard card.ps2] [--pal | --ntsc] [--trace-syscalls] [--trace-io] [--trace-threads]\n"
                  "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n] [--frame-at n]...\n"
                  "              [--press frame:[p1:|p2:|p3:|p4:]button[+button][:frames]]... [--window] [--fullscreen]\n"
-                 "              [--save-state frame:file] [--load-state file|newest] [--quick-dir dir] [--widescreen] [--patches file]\n"
+                 "              [--save-state frame:file] [--load-state file] [--quick-dir dir] [--widescreen] [--patches file]\n"
                  "              [--record file] [--no-record] [--replay file [--replay-continue]] [--rtc seconds] [--game-dir dir]\n");
     return 2;
 }
@@ -636,7 +636,7 @@ static std::vector<std::pair<std::string, std::string>> ps2_environment() {
     return found;
 }
 
-// The switch file: switches.txt in the game's folder, next to keys.ini and the quick saves, holds PS2_* switches,
+// The switch file: switches.txt in the game's folder, next to keys.ini, holds PS2_* switches,
 // one `PS2_NAME=value` per line (host/switch_file.cpp reads it). A tester who types `set PS2_...` in a Command Prompt and then starts the
 // game from its shortcut never hands the switch over; a line in this file always reaches the runner. Applied once, before the log starts
 // and before anything reads a switch; a switch already set in the real environment wins over the file. What it did is said in the log
@@ -818,7 +818,7 @@ int main(int argc, char **argv) {
         // in saves/logs (contributed with the single-file pack)
         if (use_self_bundle && !has_max_frames) window_run = true;
         if (!from_disc) ps2::g_options.program_path = argv[1];
-        // The log goes where the quick saves go (the memory card's folder, else the game folder), so the game folder must be known
+        // The log goes in the profile directory (the memory card's folder, else the game folder), so the game folder must be known
         // by now, as it is later. An image-only start has no program path yet: its folder stands in for it, as below.
         ps2::g_options.game_dir = use_self_bundle ? ps2::g_options.quick_dir
                                                   : ps2::os::utf8(find_game_dir(from_disc ? early_disc : argv[1], early_disc, early_game_dir).lexically_normal());
@@ -1050,10 +1050,6 @@ int main(int argc, char **argv) {
         // Segments are in EE RAM and live analysis owns its ELF bytes; release the host boot buffer.
         std::vector<std::uint8_t>().swap(disc_elf);
         ps2::boot(entry, args);
-        if (load_path == "newest") {  // the newest quick save (F5) of this game
-            load_path = ps2::quick_newest_state();
-            if (load_path.empty()) std::fprintf(stderr, "[state] there is no quick save yet: starting from the beginning\n");
-        }
         if (!load_path.empty() && !ps2::load_state(load_path)) return 1;
         ps2::g_options.load_state_path = load_path;
         // A window run records the pad (docs/replay.md) unless PS2_RECORD=0 or --no-record; a replay never records.

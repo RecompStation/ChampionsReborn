@@ -26,7 +26,6 @@
 #include "ps2/os.hpp"
 #include "ps2/pace.hpp"
 #include "ps2/state.hpp"
-#include "ps2/state_request.hpp"
 #include "champions/platform.hpp"
 #include "ps2/system.hpp"
 #include "ps2/video.hpp"
@@ -80,7 +79,7 @@ bool frame_capture_requested(std::uint64_t frame) {
 // (quick_keys.inc) notes what was taken over.
 using champions::platform::PadSample;
 
-// the quick keys F5, F8 and F9 (quick_keys.inc, further down in this file)
+// the quick keys F9 (quick_keys.inc, further down in this file)
 namespace quick {
 // Called by vblank with the pad state the host asked for; a recording notes it, a replay replaces it by the recorded one. `apply` is the
 // set of ports (bit 0 = port 1) that must be given to the game: the ones the host changed, and all of them at the first frame.
@@ -125,10 +124,6 @@ std::uint64_t g_iop_synced = 0;
 bool g_state_request = false;
 bool g_file_state_request = false;  // the request is for --save-state, not (only) for a key
 bool g_resumed = false;
-std::atomic<int> g_state_operation{0};
-std::mutex g_state_mutex;
-std::string g_state_path;
-void (*g_state_complete)(bool, bool) = nullptr;
 
 std::atomic<std::uint32_t> g_video_options{0};
 std::atomic<std::uint32_t> g_video_scale{1};
@@ -549,7 +544,7 @@ void finish_frame() {
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
     if(room::needsCheckpoint() || room::privateSave.needsService())g_state_request=true;
 #endif
-    if (quick::vblank_tick()) g_state_request = true;  // F5, F8 or F9 was pressed: served at the same safe point
+    if (quick::vblank_tick()) g_state_request = true;  // F9 was pressed: served at the same safe point
 }
 
 void vblank() {
@@ -653,7 +648,7 @@ std::uint64_t scheduled_at(int event) {
 bool preempt(Cpu &c) {
     run_due_events();
     refill(c);
-    return g_halted || g_state_request || g_state_operation.load(std::memory_order_relaxed) || kernel::must_unwind();
+    return g_halted || g_state_request || kernel::must_unwind();
 }
 
 void halt(const std::string &reason) {
@@ -667,15 +662,6 @@ namespace vu {
 const std::atomic<bool> *g_stop = &g_halted;  // compiled VU1 loops read the flag itself (vu_ops.hpp)
 }
 const std::string &halt_reason() { return g_halt_reason; }
-
-bool request_state_operation(bool loading, const char *path, void (*complete)(bool, bool)) {
-    std::lock_guard<std::mutex> lock(g_state_mutex);
-    if (g_state_operation.load(std::memory_order_acquire)) return false;
-    g_state_path = path;
-    g_state_complete = complete;
-    g_state_operation.store(loading ? 2 : 1, std::memory_order_release);
-    return true;
-}
 
 void set_video_options(std::uint32_t options) { g_video_options.store(options, std::memory_order_relaxed); }
 std::uint32_t video_options() {
@@ -820,7 +806,7 @@ void machine_state(state::Stream &s) {
 }
 
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
-// Run only after the CPU has unwound, just like quick saves. This snapshot
+// Run only after the CPU has unwound. This snapshot
 // stays local and lives only for the duration of the private menu.
 static void servicePrivateSave(){
     auto& menu=room::privateSave;
@@ -942,11 +928,10 @@ bool replay_begin() { return false; }
 bool replay_active() { return false; }
 int replay_status() { return 0; }
 void record_begin_run() {}
-void quick_request(QuickKey) {}
+void request_report() {}
 bool quick_notice(QuickNotice &) { return false; }
 void quick_watchdog() {}
 std::string quick_folder(const char *) { return {}; }
-std::string quick_newest_state() { return {}; }
 #endif
 
 std::uint64_t frame_count() { return g_frames; }
@@ -1441,18 +1426,6 @@ int run() {
     if (!g_resumed) set_budget(c, kMaxSlice);
     while (!g_halted) {
         core_sample(Who::Emulation);
-        if (const int operation = g_state_operation.load(std::memory_order_acquire)) {
-            // Request fields stay immutable until completion; never serialize
-            // from the browser thread while the emulated CPUs are running.
-            const bool loading = operation == 2;
-            const bool success = loading ? load_state(g_state_path) : save_state(g_state_path);
-            const auto complete = g_state_complete;
-            g_state_operation.store(0, std::memory_order_release);
-            if (complete) complete(loading, success);
-            // A malformed state may have partially replaced machine memory.
-            if (loading && !success) halt("Quick load failed. Reload the player to continue safely.");
-            if (g_halted) break;
-        }
         if (g_state_request) {
             g_state_request = false;
             if (g_file_state_request) {
@@ -1478,11 +1451,11 @@ int run() {
         for (;;) {
             dispatch(c, 0, 0);
             if ((c.pc & kUnwind) || c.budget <= 0 || c.pc == kIdle || c.pc == kHandlerReturn ||
-                g_halted || g_state_request || g_state_operation.load(std::memory_order_relaxed) || kernel::must_unwind())
+                g_halted || g_state_request || kernel::must_unwind())
                 break;
         }
     }
-    quick::finish();  // a quick save or a report that is still being written to the disk
+    quick::finish();  // a report that is still being written to the disk
     kernel::dump();
     iop::dump();
     sif::dump();

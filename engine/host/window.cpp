@@ -150,7 +150,7 @@ void apply_video_options() {
     ps2::set_video_options(static_cast<std::uint32_t>(g_look) | (static_cast<std::uint32_t>(g_overscan) << 8));
 }
 
-// The title shows the speed; for a few seconds after F5, F8 or F9 a message is put in front of it.
+// The title shows the speed; for a few seconds after F9 a message is put in front of it.
 std::string g_speed_title = "ps2-native-recomp";
 std::string g_game_title;  // optional PS2_WINDOW_TITLE, supplied by the launcher
 std::string g_notice_text;
@@ -182,8 +182,6 @@ bool g_scale_locked = false;  // PS2_SCALE was set before the start: keys.ini do
 // The filter of upscaled 2D art (PS2_SHARP_2D: 0 soft, 1 sharp, 2 sharpest), the same way: this run's and keys.ini's for the next start.
 int g_sharp_now = 1, g_sharp_next = 1;
 bool g_sharp_locked = false;
-// A short note drawn over the picture for a moment after the menu is closed ("Saved", "Loaded"): the menu asked for a quick save or load
-bool g_note_wanted = false;  // a save or load was asked by the menu: the next message about it is shown over the picture
 std::string g_note_text;  // not empty while the note is up
 Uint32 g_note_until = 0;
 std::string g_title_version;
@@ -649,8 +647,7 @@ void edit_keys_file() {
 }
 #endif
 
-// F1 (or the help key, H by default): the key card. A message box of the system. The buttons are the quick save and the quick load,
-// for laptops where F5 and F8 need the Fn key.
+// F1 (or the help key, H by default): the key card. A message box of the system.
 //
 // Windows and macOS: the box blocks the window thread while it is open (Windows keeps answering the window's messages inside the box;
 // the game holds: the picture stands, the sound goes quiet, and it goes on where it was when the box closes).
@@ -664,7 +661,7 @@ void edit_keys_file() {
 #define PS2_KEY_CARD_ON_A_THREAD 1
 #endif
 
-enum KeyCardChoice { kCardClose, kCardSave, kCardLoad, kCardEdit };
+enum KeyCardChoice { kCardClose, kCardEdit };
 
 struct KeyCard {
     std::string text;
@@ -677,19 +674,13 @@ struct KeyCard {
 KeyCard &g_card = *new KeyCard;
 Uint32 g_focus_gained_ticks = 0;  // when the window last got the keyboard focus, for the log line when the card opens
 
-void close_menu_if_open(const char *why);
 
 // what happens after the box: the cursor back, the mouse mode again, the button that was chosen
 void key_card_answer(int chosen) {
     SDL_ShowCursor(g_menu.is_open() ? SDL_ENABLE : SDL_DISABLE);
     apply_mouse_mode();
-    if (chosen == kCardSave || chosen == kCardLoad) {
-        close_menu_if_open("a button of the key card");  // the card was opened from the menu, which still holds the game
-        g_note_wanted = true;
-        ps2::quick_request(chosen == kCardSave ? ps2::QuickKey::save : ps2::QuickKey::load);
-    }
 #ifdef _WIN32
-    else if (chosen == kCardEdit) edit_keys_file();
+    if (chosen == kCardEdit) edit_keys_file();
 #endif
 }
 
@@ -713,7 +704,7 @@ void show_key_card(const char *why) {
     reload_keys_if_changed();
     g_card.text = keymap::card_text(g_keys);
     if (!g_keys_path.empty())
-        g_card.text += "\nTo change keys: \"Change keys\" in the quick menu, or edit this file (the game reads it again when you come back):\n" + g_keys_path + "\n";
+        g_card.text += "\nTo change keys, edit this file (the game reads it again when you come back):\n" + g_keys_path + "\n";
     if (g_notice_text == kStartNotice) {
         g_notice_text.clear();
         refresh_title();
@@ -731,13 +722,11 @@ void show_key_card(const char *why) {
     std::thread([] {
         SDL_MessageBoxButtonData buttons[] = {
             {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, kCardClose, "Close"},
-            {0, kCardSave, "Quick save (F5)"},
-            {0, kCardLoad, "Quick load (F8)"},
         };
         SDL_MessageBoxData box{};
         box.flags = SDL_MESSAGEBOX_INFORMATION;
         box.window = nullptr;  // the box is not tied to the game window, whose thread is not the one that waits for it
-        box.title = "Keys (F1)";
+        box.title = "Controls";
         box.message = g_card.text.c_str();
         box.numbuttons = static_cast<int>(std::size(buttons));
         box.buttons = buttons;
@@ -753,8 +742,6 @@ void show_key_card(const char *why) {
 #else
     SDL_MessageBoxButtonData buttons[] = {
         {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, kCardClose, "Close"},
-        {0, kCardSave, "Quick save (F5)"},
-        {0, kCardLoad, "Quick load (F8)"},
 #ifdef _WIN32
         {0, kCardEdit, "Edit keys.ini"},
 #endif
@@ -762,7 +749,7 @@ void show_key_card(const char *why) {
     SDL_MessageBoxData box{};
     box.flags = SDL_MESSAGEBOX_INFORMATION;
     box.window = g_window;
-    box.title = "Keys (F1)";
+    box.title = "Controls";
     box.message = g_card.text.c_str();
     box.numbuttons = static_cast<int>(std::size(buttons));
     box.buttons = buttons;
@@ -1365,7 +1352,6 @@ void close_menu(const char *why) {
     g_menu_hold.store(false, std::memory_order_release);
 }
 
-void close_menu_if_open(const char *why) { close_menu(why); }
 
 void set_notice(const std::string &text) {
     g_notice_text = text;
@@ -1445,15 +1431,6 @@ void menu_command(quickmenu::Command c, int step) {
     switch (c) {
     case Command::none: menu_paint(); return;  // (Quit asked once: the entry shows the question)
     case Command::resume: close_menu("Resume"); return;
-    case Command::save:
-        close_menu("Quick save");
-        g_note_wanted = true;  // the answer ("Saved") is shown over the picture
-        ps2::quick_request(ps2::QuickKey::save);
-        return;
-    case Command::load:
-        close_menu("Quick load");
-        g_note_wanted = true;
-        ps2::quick_request(ps2::QuickKey::load);
         return;
     case Command::look: cycle_look(step); break;
     case Command::scale:
@@ -1580,12 +1557,10 @@ bool menu_event(const SDL_Event &e) {
             break;
         // the program's keys keep working; those that need the game running close the menu first
         case SDL_SCANCODE_F2: if (!e.key.repeat) menu_command(Command::look, 1); break;
-        case SDL_SCANCODE_F5: if (!e.key.repeat) menu_command(Command::save, 1); break;
-        case SDL_SCANCODE_F8: if (!e.key.repeat) menu_command(Command::load, 1); break;
         case SDL_SCANCODE_F9:
             if (!e.key.repeat) {
                 close_menu("F9");
-                ps2::quick_request(ps2::QuickKey::report);
+                ps2::request_report();
             }
             break;
         case SDL_SCANCODE_F11: if (!e.key.repeat) menu_command(Command::fullscreen, 1); break;
@@ -1668,15 +1643,6 @@ void show_notice() {
     if (ps2::quick_notice(n)) {
         g_notice_text = n.text;
         g_notice_until = SDL_GetTicks() + (n.kind == 0 ? 5000u : 6000u);
-        if (g_note_wanted && n.kind > 0) {  // the answer to a save or load that the menu asked for: shown over the picture for a moment
-            g_note_wanted = false;
-            if (!g_menu.is_open()) {
-                g_note_text = n.text;
-                g_note_until = SDL_GetTicks() + 2500;
-                menu_paint(false);
-            }
-        }
-        if (n.kind == 2 && g_pipe) g_pipe->flush();  // the sound from before the load (the tone comes on top of the game's sound, so it stays)
         if (g_beep_on && n.kind > 0) g_beep_request = n.kind;
         refresh_title();
     } else if (!g_notice_text.empty() && static_cast<Sint32>(SDL_GetTicks() - g_notice_until) >= 0) {
@@ -1781,7 +1747,9 @@ void poll() {
             }
         }
         if (!g_menu.is_open() && text_event(e)) continue;
+#ifndef PS2_CHAMPIONS_WINDOW
         if (menu_event(e)) continue;
+#endif
         if (ps2::room::enteringAddress && e.type==SDL_KEYDOWN && !e.key.repeat &&
             e.key.keysym.scancode==SDL_SCANCODE_V && (e.key.keysym.mod & KMOD_CTRL)) {
             char *text=SDL_GetClipboardText();
@@ -1795,15 +1763,13 @@ void poll() {
             continue;
         }
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) toggle_fullscreen();
-        // F1 the quick menu (menu_event), F5 quick save, F8 quick load, F9 "something is wrong here" (the game's own buttons: keys.ini,
+        // F1 the quick menu (menu_event), F9 "something is wrong here" (the game's own buttons: keys.ini,
         // host/keymap.cpp); a help key of the player's own shows the key card at once
         if (e.type == SDL_KEYDOWN && !e.key.repeat) {
             if (is_help_key(e.key.keysym.scancode))
                 show_key_card((std::string("key ") + SDL_GetScancodeName(e.key.keysym.scancode) + " went down").c_str());
             if (e.key.keysym.scancode == SDL_SCANCODE_F2) cycle_look();
-            if (e.key.keysym.scancode == SDL_SCANCODE_F5) ps2::quick_request(ps2::QuickKey::save);
-            else if (e.key.keysym.scancode == SDL_SCANCODE_F8) ps2::quick_request(ps2::QuickKey::load);
-            else if (e.key.keysym.scancode == SDL_SCANCODE_F9) ps2::quick_request(ps2::QuickKey::report);
+            if (e.key.keysym.scancode == SDL_SCANCODE_F9) ps2::request_report();
         }
         if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED && g_gpu_present) {
             int w = 0, h = 0;
@@ -2264,7 +2230,7 @@ void queue_audio(const std::int16_t *samples, std::size_t frames) {
 }
 
 // The sound device asks for its next block (its own thread): the pipe hands over the game's sound, stretched when the game is slow,
-// and the tone for F5, F8 and F9 is mixed on top.
+// and the tone for F9 is mixed on top.
 void audio_callback(void *, Uint8 *stream, int length) {
     static thread_local bool named = false;  // the sound device's own thread
     if (!named) {
@@ -2373,7 +2339,7 @@ bool open_window(bool fullscreen, bool restoring) {
     }
     if (!script.empty()) load_pad_script(script);
     g_keys_path = ps2::os::env("PS2_KEYS");
-    if (g_keys_path.empty()) g_keys_path = ps2::quick_folder("keys.ini");  // next to the memory card, like the quick saves
+    if (g_keys_path.empty()) g_keys_path = ps2::quick_folder("keys.ini");  // next to the memory card
     if (const std::string word = ps2::os::env("PS2_LOOK"); !word.empty()) {
         for (int i = 0; i < keymap::kLookCount; ++i)
             if (word == keymap::look_word(i) || word == std::to_string(i)) g_look = i, g_look_forced = true;
@@ -2511,10 +2477,12 @@ bool open_window(bool fullscreen, bool restoring) {
     for (int i = 0; i < SDL_NumJoysticks(); ++i)
         if (SDL_IsGameController(i)) open_pad(i);
     SDL_ShowCursor(SDL_DISABLE);  // no pointer over the game (the title bar and the window's edge still show it)
+#ifndef PS2_CHAMPIONS_WINDOW
     g_notice_text = kStartNotice;
     std::fprintf(stderr, "[menu] the quick menu: F1%s on the keyboard, hold Select then press Start (or Guide) on a controller\n",
                  g_keys.inputs[keymap::Menu].empty() ? "" : (" or " + keymap::input_name(g_keys.inputs[keymap::Menu][0])).c_str());
     g_notice_until = SDL_GetTicks() + 30000;
+#endif
     refresh_title();
     apply_mouse_mode();
     return true;

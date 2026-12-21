@@ -304,6 +304,12 @@ void join(const std::string &ip);
 void poll();
 void align(unsigned long long frame);
 inline unsigned destinationAddress=0;
+inline bool editionMismatch=false;
+// The runtime is shared. The verified game profile selects addresses locally,
+// including the instruction fingerprints. A peer never selects a layout.
+inline unsigned regional(unsigned us, unsigned eu){
+    return destinationAddress==0x41cfd0 ? eu : us;
+}
 bool needsCheckpoint();
 void checkpoint();
 bool exchangeCharacter(unsigned owner, std::string& record);

@@ -91,8 +91,11 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
             {
                 if (room == null)
                 {
-                    // CR03: a zero room code creates a new room.
-                    if (size != 9 || !buffer.AsSpan(0, 4).SequenceEqual("CR03"u8)) return;
+                    // CR50 requires an edition-aware service. Older servers reject
+                    // it before allocating a seat in a 60 Hz session.
+                    if (size != 9) return;
+                    bool pal = buffer.AsSpan(0,4).SequenceEqual("CR50"u8);
+                    if (pal ? !staging : !buffer.AsSpan(0,4).SequenceEqual("CR03"u8)) return;
                     code = BitConverter.ToInt32(buffer, 4);
                     if (code == 0)
                     {
@@ -101,7 +104,7 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                         do code = profile.Length==0 ? RandomNumberGenerator.GetInt32(10000000,100000000)
                                                    : RandomNumberGenerator.GetInt32(1000,10000); while (rooms.ContainsKey(code));
                         bool flexible = ctx.Request.Headers["X-Champions-Lobby"] == "flex4";
-                        rooms.Add(code, new Party(flexible ? 4 : buffer[8], staging));
+                        rooms.Add(code, new Party(flexible ? 4 : buffer[8], staging, pal));
                     }
                     else {
                         long now=Environment.TickCount64;
@@ -111,6 +114,12 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                     if (!rooms.TryGetValue(code, out var found) || found.Staging!=staging || found.Live || found.People.Count >= found.Capacity){
                         misses[source]=misses.GetValueOrDefault(source)+1;
                         return;
+                    }
+                    if(found.Pal != pal){
+                        misses[source]=misses.GetValueOrDefault(source)+1;
+                        me.Text("EDITION");
+                        // Leave the queue alive until the guest receives the reason.
+                        continue;
                     }
                     room = found;
                     me.Seat = room.People.Count;
@@ -202,8 +211,9 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
 await app.RunAsync();
 await discoveryTask;
 
-sealed class Party(int capacity,bool staging)
+sealed class Party(int capacity,bool staging,bool pal)
 {
+    public readonly bool Pal=pal;
     public bool Staging=staging;
     public int Pending,Serial;
     public readonly byte[] Snapshot=new byte[29];

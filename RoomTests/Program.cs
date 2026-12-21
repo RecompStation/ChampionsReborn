@@ -46,7 +46,7 @@ if(args.Contains("--launcher-modes")){
             env.Clear();
             if(mode=="0")env["RTA_ORIGINAL_LOOP"]="0";
             GameLink.ConfigureRoom(env,game);
-            if(env["RTA_ORIGINAL_LOOP"]!=mode || env["RTA_RELAY_ONLY"]!="1" ||
+            if(env["RTA_US_SIMULATION"]!="1" || env["RTA_ORIGINAL_LOOP"]!=mode || env["RTA_RELAY_ONLY"]!="1" ||
                env["RTA_NO_LOCAL_CHECKPOINT"]!="1" || env["RTA_FRAME_SYNC"]!="1")
                 throw new Exception($"Incorrect room defaults for mode {mode}");
         }
@@ -74,22 +74,40 @@ try
         try { if ((await http.GetStringAsync($"http://127.0.0.1:{testPort}/health")).Contains("Champions")) break; } catch (HttpRequestException) { }
         await Task.Delay(50);
     }
-    if(args.Contains("--editions")){
+    if(args.Contains("--editions") || args.Contains("--legacy-editions")){
+        bool fallback=args.Contains("--legacy-editions");
         foreach(bool pal in new[]{false,true}){
             using var host=new OnlineRoom(true);
             using var guest=new OnlineRoom(true);
             using var match=new OnlineRoom(true);
-            _=host.Run(url,0,4,"Host",true,pal);
+            _=host.Run(url,0,4,"Host",true,pal,fallback);
             await Wait(()=>host.Code>0 && host.Joined==1);
-            await guest.Run(url,host.Code,4,"Other",true,!pal).WaitAsync(TimeSpan.FromSeconds(10));
+            await guest.Run(url,host.Code,4,"Other",true,!pal,fallback).WaitAsync(TimeSpan.FromSeconds(10));
             var status=new byte[33];
             guest.Status(status);
             if(status[0]!=5 || guest.Code!=0 || host.Failed || host.Joined!=1)
                 throw new Exception("Mixed session accepted or disturbed room");
-            _=match.Run(url,host.Code,4,"Match",true,pal);
+            _=match.Run(url,host.Code,4,"Match",true,pal,fallback);
             await Wait(()=>host.Joined==2 && match.Joined==2);
         }
-        Console.WriteLine("Both mismatches rejected before admission and both matching pairs joined");
+        if(fallback){
+            Console.WriteLine("Updated clients retained both native rates on a legacy edition-aware service");
+            return;
+        }
+        foreach(bool pal in new[]{false,true}){
+            using var host=new OnlineRoom(true);
+            using var legacy=new OnlineRoom(true);
+            using var guest=new OnlineRoom(true);
+            _=host.Run(url,0,4,"Host",true,pal,true);
+            await Wait(()=>host.Code>0 && host.Joined==1);
+            await legacy.Run(url,host.Code,4,"Legacy",true,pal).WaitAsync(TimeSpan.FromSeconds(10));
+            var status=new byte[33];
+            legacy.Status(status);
+            if(status[0]!=5 || host.Joined!=1 || host.Failed)throw new Exception("Legacy simulation admitted");
+            _=guest.Run(url,host.Code,4,"Other",true,!pal,true);
+            await Wait(()=>host.Joined==2 && guest.Joined==2);
+        }
+        Console.WriteLine("Legacy editions isolated and both US 2.00 simulation directions joined");
         return;
     }
     if(args.Contains("--solo") && legacyRoom!=null){
@@ -496,7 +514,8 @@ try
                 // Keep guests alive to observe the original disconnect handler.
                 // Leave time for the host to cancel and reopen the disc browser,
                 // then wait for the guest to accept the campaign transfer.
-                int frameLimit=1800+(arena>0?5000:loadCampaign?6200:travel?10500:8400)+1450*(count-2)+(i==0?0:300);
+                // Exercise both initial and rerolled idle speech timers past tick 6000.
+                int frameLimit=1800+(arena>0?5000:loadCampaign?6200:travel?10500:Eu(0)!=Eu(1)?11000:8400)+1450*(count-2)+(i==0?0:300);
                 if (discLoop && i==(importRun!=null?importer:Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1"?saver:args.Contains("--eu-guest")?1:0) && Environment.GetEnvironmentVariable("RTA_DISC_SHOTS")=="1")
                 {
                     artifacts.KeepShots = true;
@@ -640,6 +659,12 @@ try
                 await game.proc.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(6));
                 var log = await game.log;
                 Console.WriteLine(string.Join("\n", log.Split('\n').Where(l => l.StartsWith("[room]"))));
+                if(launcherDefaults && Eu(0)!=Eu(1) &&
+                   (!log.Contains("US 2.00 simulation negotiated") ||
+                    log.Contains("disc checksum mismatch") ||
+                    log.Split('\n').Any(line=>line.Contains("character check mismatch mask ") &&
+                        !line.TrimEnd().EndsWith("mask 0"))))
+                    throw new Exception("Mixed simulation was not negotiated or diverged");
             }
             if(count==1){
                 var host=games[0];
@@ -910,9 +935,14 @@ try
                                !log.Contains("unsupported disc command") &&
                                log.Split("resumed area e48d64ec").Last().Contains("disc checks verified 1800 ")))
                             throw new Exception($"Incomplete online frame on seat {slot+1}");
-                        foreach(int t in new[]{1,2,3,4,300,600,900,1200}){
+                        bool extendedHub=launcherDefaults && Eu(0)!=Eu(1) && count==2 && arena==0 &&
+                            importRun==null && Environment.GetEnvironmentVariable("RTA_DISC_TRAVEL")!="1" &&
+                            Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")!="1";
+                        int[] checkpoints=extendedHub ? [1,2,3,4,300,600,900,1200,6000,7200] : [1,2,3,4,300,600,900,1200];
+                        foreach(int t in checkpoints){
                             string schedulerPrefix=$"[room] disc scheduler return {t} tick {t} -> {t+1} pads {count} ";
-                            string row=log.Split('\n').First(l=>l.StartsWith(schedulerPrefix));
+                            var matches=log.Split('\n').Where(l=>l.StartsWith(schedulerPrefix));
+                            string row=extendedHub ? matches.Last() : matches.First();
                             string check=row.Substring(row.IndexOf("seed "));
                             if(!discChecks.TryAdd(t,check) && discChecks[t]!=check)
                                 throw new Exception($"Online frame {t} diverged on seat {slot+1}");

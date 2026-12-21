@@ -39,9 +39,12 @@ namespace ps2 { bool roomDatagram(Cpu&,bool); bool interpretRoomChecksum(Cpu&); 
 #include <cstdint>
 
 #include <cstdlib>
+#include "champions/room_simulation.hpp"
+
 // LAN uses TCP. Internet rooms use a same-user pipe to the launcher.
 namespace ps2::room {
 namespace {
+bool useUsSimulation=false;
 constexpr unsigned port = 20973;
 #ifdef _WIN32
 constexpr int sendFlags=0;
@@ -691,7 +694,10 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
     std::memcpy(request+4,&code,4);
     // The create/join command has ten unused bytes, split by the room code.
     if(op==1){
-        if(lobbyState.active)request[1]|=128;
+        if(lobbyState.active){
+            request[1]|=128;
+            if(os::env("RTA_US_SIMULATION")=="1")request[1]|=64;
+        }
         for(auto& name:lobbyNames)name.clear();
         for(unsigned i=0;i<profileName.size() && i<10;++i)request[i<2?2+i:6+i]=profileName[i];
     }
@@ -790,7 +796,10 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
     if(op==10){pads[0]=reply[0];return true;}
     if(first){
         nativeProbe::observedCount=0;
-        nativeProbe::discMode=candidate && request[7]==12 && reply[0]==0xe3;
+        useUsSimulation=candidate && request[7]==12 && reply[0]==0xe4;
+        nativeProbe::discMode=useUsSimulation || (candidate && request[7]==12 && reply[0]==0xe3);
+        champions::room::usTiming=false;
+        if(useUsSimulation)std::fprintf(stderr,"[room] US 2.00 simulation negotiated\n");
         // The legacy host-event path is US-only. Never use it as a fallback
         // for a PAL session that failed original-loop negotiation.
         if(!nativeProbe::discMode && (!campaign.empty() ||
@@ -2677,7 +2686,7 @@ struct DiscLoop {
     unsigned char table[4*0x44e0]{};
     unsigned seen=0, comparisons=0, controlHash=0;
     bool reset=false, seeded=false, campaignStarted=false, presenting=false, ending=false;
-    unsigned simulationSeed=0, speaker=4;
+    unsigned simulationSeed=0, speaker=4, closingSeats=0;
     unsigned checkReplies=0, departing=0, announced=0, active=0;
     unsigned short view[4]{}, futureView[4]{};
     struct Checkpoint { unsigned object,key,tick; };
@@ -2721,7 +2730,7 @@ void resetDiscLoop(){
     loop.tick=loop.commands=loop.completed=loop.comparisons=0;
     loop.checkReplies=loop.departing=loop.announced=0;
     loop.ending=loop.reset=loop.collecting=false;
-    loop.speaker=4;
+    loop.speaker=4;loop.closingSeats=0;
     loop.checkpoints.clear();
     loop.latched=false;
     std::memset(loop.tails,0,sizeof loop.tails);
@@ -2965,7 +2974,9 @@ static bool validDiscCommand(unsigned sender,const unsigned char *tail,unsigned 
     if(kind!=4 || speaker>=seats)return false;
     // Each participant produces the one-byte 230304/230090 completion
     // records. Only the initiator may advance pages or make choices.
+    if(useUsSimulation && record[2]==3)return sender<seats && (loop.closingSeats & (1u<<sender));
     if(record[2]==3 || record[2]==4)return sender<seats;
+    if(useUsSimulation && loop.closingSeats!=((1u<<seats)-1))return false;
     return speaker==sender;
 }
 // A BD3F tail is a byte count, not a command count. The original
@@ -3463,8 +3474,13 @@ bool startDiscFrame(Cpu &cpu){
                 if(record[0]==3 && type==6)loop.departing|=1u<<i;
                 if(record[0]==3 && type==4)loop.announced|=1u<<record[3];
                 if(record[0]==ld32(discAddr::dialogChannel())){
-                    if(type==0)loop.speaker=i;
-                    if(type==3)loop.speaker=4;
+                    // Localized speech can finish on different ticks. Only
+                    // release the speaker after all seats have acknowledged.
+                    if(type==0){loop.speaker=i;loop.closingSeats=(1u<<seats)-1;}
+                    if(type==3){
+                        loop.closingSeats&=~(1u<<i);
+                        if(!useUsSimulation || !loop.closingSeats)loop.speaker=4;
+                    }
                 }
                 std::fprintf(stderr,"[room] disc dispatch tick %u P%u channel %u type %u\n",
                              loop.tick,i+1,record[0],type);
@@ -3480,6 +3496,9 @@ bool startDiscFrame(Cpu &cpu){
         }
     }
     loop.latched=false;
+    // Start simulation after the local title/menu sequence. PAL menus,
+    // offline play and save data retain their native representation.
+    if(areaKey && useUsSimulation)champions::room::usTiming=true;
     loop.presenting=false;loop.running=true;loop.consumed=loop.seen=0;
     set32(cpu.r[4],1);set32(cpu.r[31],regional(0x32326c,0x324500u));
     return true;
@@ -4138,6 +4157,7 @@ void close() {
 
     lobbyState={};
     survivor=4;
+    useUsSimulation=champions::room::usTiming=false;
     nativeProbe::discMode=false;
     loop.seeded=loop.campaignStarted=false;
     areaKey=0;
@@ -4752,6 +4772,20 @@ void checkCharacters(){
         set32(cpu.r[31],0x100000);
         call(cpu,regional(0x1bdc98,0x1be9b8u),0);
         if(cpu.pc!=0x100000)return;
+        // The disc checksum includes the record address shifted by the seat
+        // and signed bytes of the 17 equipment pointers. Relocate only those
+        // addresses in the result, leaving the actual character untouched.
+        if(champions::room::usTiming && nativeProbe::profile()==&nativeProbe::eu){
+            const unsigned delta=nativeProbe::eu.record-nativeProbe::usa.record;
+            const unsigned base=nativeProbe::eu.record+0x4c30*i;
+            auto &hash=cpu.r[2].w[0];
+            for(unsigned k=0;k<68;k+=4){
+                const unsigned ptr=ld32(base+17392+k);
+                if(ptr-base>=0x4c30)continue;
+                for(unsigned shift:{8u,16u,24u})
+                    hash+=static_cast<std::int8_t>((ptr-delta)>>shift)-static_cast<std::int8_t>(ptr>>shift);
+            }
+        }
         std::memcpy(hashes+4*i,&cpu.r[2].w[0],4);
     }
     if(seats>1 && callLauncher(10,0,0,hashes) && hashes[0]){

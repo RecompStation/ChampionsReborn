@@ -6,10 +6,12 @@ relay traffic. No game files, save files, ISO or game build belong on the server
 
 ## Edition compatibility
 
-Update the service before distributing the enhanced EU client. The service
-accepts the existing CR03 greeting and a separate CR50 greeting for staged
-European rooms. A different edition receives an EDITION response before
-seat assignment. Older services reject CR50. Direct LAN is separate.
+Update the service before distributing clients that support mixed editions.
+Staged rooms negotiate the WebSocket subprotocol `champions.us200.v1`
+and use the CR60 greeting for US 2.00 simulation on both editions. A proxy
+must pass the WebSocket subprotocol through. Legacy CR03 and CR50 rooms
+still work separately. A profile mismatch returns EDITION before assigning
+a seat. Direct LAN remains separate.
 
 ## Host on a public Linux server
 

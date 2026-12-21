@@ -3,7 +3,7 @@ Champions - Return to Arms | Windows x64 | Experimental build
 
 Use ChampionsReborn.exe for setup, Play, local co-op and Online Multiplayer.
 USA v2.00 and Europe v1.01 both use the original online gameplay loop over the
-room relay. Use the same build and disc edition on every device.
+room relay. Use the same updated build on every device.
 
 Testing multiplayer on one PC
 After building once, open ChampionsReborn.exe up to four times and click Play
@@ -29,7 +29,8 @@ Getting started
    Europe v1.01 (SLES-530.39)
    1DC12152039BA72B32CF43C2D8CDABE726F727F022061B8F389045FFA41689C8
    Both editions use the enhanced menus. Europe is experimental. Custom
-   labels are in English. Use matching editions for online testing.
+   labels are in English. Mixed US 2.00 and EU 1.01 rooms require an
+   updated room service and a rebuilt game on each device.
    Click Rebuild if you previously built the original European menus.
    Choose ISO again to switch. European saves use the
    Profiles/eu-1.01 subfolder inside the usual save directory.

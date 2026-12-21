@@ -24,7 +24,7 @@ The launchers identify the disc by size and SHA-256. The build also checks SYSTE
 | USA v2.00 NTSC | SLUS_209.73 | Existing enhancements and online rooms |
 | Europe v1.01 PAL | SLES_530.39 | Experimental enhancements and online rooms with original language selection |
 
-Use **Choose ISO** on Windows or `./Champions.sh --choose` on Linux to switch. Each disc has a separate build and progress folder. Existing USA saves stay in place. Display and input preferences are shared. Both editions use the shared menu, camera, save prompt and multiplayer modifications. Rebuild existing installations after replacing setup files. Start a fresh session after updating. Custom labels are English. Online players must use the same disc edition. USA and European gameplay run at different tick rates, so the room service keeps their sessions separate.
+Use **Choose ISO** on Windows or `./Champions.sh --choose` on Linux to switch. Each disc has a separate build and progress folder. Existing USA saves stay in place. Display and input preferences are shared. Both editions use the shared menu, camera, save prompt and multiplayer modifications. Rebuild existing installations after replacing setup files. Start a fresh session after updating. Custom labels are English. Updated online rooms can use the same US 2.00 simulation with either disc.
 
 To add another verified revision, add a unique ID and game directory to [the catalog](engine/profiles.json) with the disc and boot hashes, size in bytes, languages and SYSTEM.CNF fields. Start with `patchSet` set to `original`. Never reuse US addresses without verifying the new executable. Test with `python engine/tests/rta_profiles.py` and build locally from the matching disc. Keep disc images and generated game files out of Git.
 
@@ -55,9 +55,9 @@ to each model. Some grips and foot placements may differ between races.
 
 ## Online Multiplayer (experimental)
 
-Use the same build and disc edition on every device. Keep the included `rooms.url.txt` beside the launcher. In **New Game → Online Multiplayer**, the host creates a room and shares the four-digit code privately. Set your lobby name and chat bindings in **Online** in the launcher or **Options > Online** in game. Names are unverified. Guests join with that code. In either edition’s lobby, create a character or use **Import Character** to select a saved one. Only import with trusted players. Each player saves their own character.
+Use the same updated build on every device and rebuild each selected disc. Keep the included `rooms.url.txt` beside the launcher. In **New Game → Online Multiplayer**, the host creates a room and shares the four-digit code privately. Set your lobby name and chat bindings in **Online** in the launcher or **Options > Online** in game. Names are unverified. Guests join with that code. In either edition’s lobby, create a character or use **Import Character** to select a saved one. Only import with trusted players. Each player saves their own character.
 
-Both editions use the original online gameplay loop over the relay by default. European lobbies require the updated room service. If you see **Different game edition**, switch to the host’s edition before joining. Start a fresh session after updating. The separate Direct LAN option supports two players.
+US 2.00 and EU 1.01 players can join the same relay room when the service and both clients support the US 2.00 simulation. Each player uses their own disc, language and save folder. Offline play retains the original edition timing. Older edition-aware servers keep US and EU sessions separate. If you see **Different game edition**, check that everyone has rebuilt and that the service is current. Start a fresh session after updating. The separate Direct LAN option supports two players.
 
 For a new online campaign, have the host import the character whose
 progress you want to follow. Select the same difficulty as before.
@@ -115,6 +115,8 @@ dotnet build Rooms -c Release
 dotnet run --project RoomTests -c Release -- --editions
 dotnet run --project RoomTests -c Release
 ```
+
+For mixed two-player gameplay tests, add either `--eu-host` or `--eu-guest` to the launcher defaults test below. Run both directions in the hub, then repeat with `RTA_DISC_TRAVEL=1` and `RTA_DISC_LOOT=5` for Blood1. The service negotiates `champions.us200.v1` and accepts `CR60` rooms only under that protocol. Setting `RTA_US_SIMULATION=0` before launching selects legacy edition-specific rooms for troubleshooting.
 
 Pass `--large-campaign` to RoomTests to send a full incompressible world
 through four relay seats. For the saved-game test, set `RTA_DISC_IMPORT`

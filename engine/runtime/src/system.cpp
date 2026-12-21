@@ -27,6 +27,7 @@
 #include "ps2/pace.hpp"
 #include "ps2/state.hpp"
 #include "champions/platform.hpp"
+#include "champions/room_simulation.hpp"
 #include "ps2/system.hpp"
 #include "ps2/video.hpp"
 #include "ps2/rta_visual.hpp"
@@ -162,7 +163,7 @@ void refill(Cpu &c) {
 // 24,600,576 cycles. At 60 the pictures ran 0.1 % ahead of the sound the SPU2 makes at 48000 Hz of IOP time, and a film whose
 // pictures a game counts in fields drifted against its own sound stream by about a millisecond a second.
 std::uint64_t frame_cycles(std::uint64_t field) {
-    return champions::platform::TickRate::video(g_options.pal).duration(field,kEeClock);
+    return champions::platform::TickRate::video(champions::room::palClock(g_options.pal)).duration(field,kEeClock);
 }
 
 void dump_frame() {
@@ -555,7 +556,7 @@ void vblank() {
 }
 
 void arm_simulation(std::uint64_t anchor) {
-    if (!simulation.arm(anchor,g_frames,kEeClock,champions::platform::TickRate::video(g_options.pal),nextOrder++))
+    if (!simulation.arm(anchor,g_frames,kEeClock,champions::platform::TickRate::video(champions::room::palClock(g_options.pal)),nextOrder++))
         halt("Invalid simulation deadline");
 }
 
@@ -624,7 +625,11 @@ std::uint64_t rtc_seconds() {
 }
 
 // A line: 625 lines in two PAL fields, 525 in two NTSC ones (15,734 lines a second, the field rate above times 262.5)
-std::uint64_t hblank_cycles() { return g_options.pal ? kEeClock * 2u / (50u * 625u) : kEeClock * 1001u * 2u / (60000u * 525u); }
+std::uint64_t hblank_cycles() {
+    const auto rate=champions::platform::TickRate::video(champions::room::palClock(g_options.pal));
+    const unsigned lines=g_options.pal ? 625u : 525u;
+    return kEeClock * rate.denominator * 2u / (rate.numerator * lines);
+}
 
 void set_budget(Cpu &c, std::int64_t cycles) {
     ++g_slices;

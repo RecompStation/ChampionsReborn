@@ -727,3 +727,8 @@ end=text.index(label('rows'),start)
 block=text[start:end].replace('0u + 100u','0u + 210u').replace('c.r[5].w[0] + 128u','c.r[5].w[0] + 158u')
 text=text[:start]+block+text[end:]
 unit.write_text(save_browser(text))
+
+if profile["game"] == "rta-eu-101":
+    import runpy
+    from pathlib import Path
+    runpy.run_path(str(Path(__file__).with_name("rta_simulation.py")))["apply"](base)

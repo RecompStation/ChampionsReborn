@@ -1,5 +1,7 @@
 """Offline update tests against the actual release archives."""
 import hashlib
+import sys
+import subprocess
 import importlib.util
 from pathlib import Path
 import tarfile
@@ -79,13 +81,54 @@ class Updates(unittest.TestCase):
                 self.assertEqual(windows.read(config.name), config.read_bytes())
                 self.assertEqual(windows.read(config.name), linux.extractfile("Champions-Reborn/"+config.name).read())
 
+    def test_content_integrity(self):
+        sys.path.insert(0,str(ROOT/"engine/scripts"))
+        try:
+            import rta_content as content
+        finally:
+            sys.path.pop(0)
+        reference, expected, loader = content.distribution(ROOT/"Content")
+        with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as win, tarfile.open(ROOT/updates.ASSET) as linux:
+            prefix = "Champions-Reborn/"
+            for names, read, script in (
+                (win.namelist(), win.read, loader),
+                ([p[len(prefix):] for p in linux.getnames()],
+                 lambda path: linux.extractfile(prefix+path).read(), loader.replace(b"\r\n",b"\n"))):
+                self.assertEqual([p for p in names if p.startswith("Content/")],["Content/Reborn.pak"])
+                pack = read("Content/Reborn.pak")
+                self.assertEqual(pack,expected)
+                self.assertEqual(hashlib.sha256(content.decode_pack(pack)).hexdigest(),reference)
+                self.assertEqual(read("engine/scripts/rta_content.py"),script)
+                with tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    runner = root/"loader.py"
+                    runner.write_bytes(script)
+                    binary = root/"test-runtime"
+                    binary.write_bytes(b"RTA_CONTENT_V1")
+                    target = root/"Reborn.pak"
+                    for game in ("rta","rta-eu-101"):
+                        for payload,status in [(pack,"official"),(content.encode_pack(b"1|test.gold,1,2"),"modified"),
+                                               (pack[:-1],None),(None,None)]:
+                            if payload is None:
+                                target.unlink()
+                            else:
+                                target.write_bytes(payload)
+                            result = subprocess.run([sys.executable,"-I","-B",runner,root,game,root/"Progress",binary],
+                                                    capture_output=True,text=True)
+                            if status:
+                                self.assertEqual(result.returncode,0,result.stderr)
+                                self.assertEqual(result.stdout.split()[-1],status)
+                            else:
+                                self.assertNotEqual(result.returncode,0)
+                                self.assertIn("Restore Content/Reborn.pak",result.stderr)
+
     def test_shared_engine_payload(self):
         # The two installers must both support a clean compile without
         # relying on an older installation to supply missing headers.
         headers = (ROOT/"engine/runtime/include").rglob("*.hpp")
         paths = [p.relative_to(ROOT).as_posix() for p in headers]
         paths += ["engine/tests/renderer.cpp", "engine/tests/frame_audit.py",
-                  "Content/Base/manifest.json", "Content/Reborn/manifest.json", "engine/scripts/rta_content.py"]
+                  "engine/scripts/rta_saves.py"]
         with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as win, tarfile.open(ROOT/updates.ASSET) as linux:
             for name in paths:
                 expected = (ROOT/name).read_bytes()

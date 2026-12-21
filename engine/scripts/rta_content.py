@@ -5,6 +5,14 @@ from pathlib import Path
 import re
 import tempfile
 import sys
+import struct
+
+# The packagers stamp player copies. A missing pack must never enable JSON fallback.
+RELEASE_HASH = None
+HEADER = struct.Struct("<4sHH")
+ROW = struct.Struct("<Bhh")
+PACK_LIMIT = HEADER.size + 64 * (ROW.size + 63) + 32
+REPAIR = "Missing or damaged Reborn.pak. Restore Content/Reborn.pak from the same setup archive or reinstall."
 
 GAMES = {'rta': '1DC268', 'rta-eu-101': '1DD008'}
 
@@ -28,11 +36,11 @@ def valid(name):
     return isinstance(name, str) and re.fullmatch('[a-z][a-z0-9_]{0,30}', name)
 
 
-def inputs(root, game):
+def inputs(root, game, *, bundled=False):
     require(game in GAMES, 'Unsupported disc for Reborn gameplay')
     paths = [root/'Base', root/'Reborn']
     expansions = root/'Expansions'
-    if expansions.exists():
+    if not bundled and expansions.exists():
         paths.extend(sorted(p for p in expansions.iterdir() if p.is_dir()))
     require(all(p.name == p.name.lower() for p in paths[2:]), 'Use lowercase expansion folders')
     require(len(paths) <= 32, 'Too many content packs')
@@ -84,11 +92,72 @@ def compile_packs(sources):
     return payload.encode('ascii')
 
 
-def prepare(root, game, progress, binary=None):
+def encode_pack(blob):
+    require(blob.startswith(b'1|'), 'Unknown gameplay format')
+    rows = blob[2:].split(b';') if blob[2:] else []
+    data = bytearray(HEADER.pack(b'CRPK', 1, len(rows)))
+    for row in rows:
+        name, add, points = row.split(b',')
+        data += ROW.pack(len(name), int(add), int(points)) + name
+    # The trailer detects accidental damage. Approval uses the separate build hash.
+    return bytes(data) + hashlib.sha256(data).digest()
+
+
+def decode_pack(raw):
+    require(HEADER.size + 32 <= len(raw) <= PACK_LIMIT, REPAIR)
+    data = raw[:-32]
+    require(hashlib.sha256(data).digest() == raw[-32:], REPAIR)
+    magic, version, count = HEADER.unpack_from(data)
+    require(magic == b'CRPK' and version == 1 and count <= 64, REPAIR)
+    offset, previous, rows = HEADER.size, b'', []
+    for _ in range(count):
+        require(offset + ROW.size <= len(data), REPAIR)
+        length, add, points = ROW.unpack_from(data, offset)
+        offset += ROW.size
+        name = data[offset:offset+length]
+        offset += length
+        require(len(name) == length and previous < name and
+                re.fullmatch(rb'[a-z][a-z0-9_]{0,30}\.[a-z][a-z0-9_]{0,30}', name)
+                and abs(add) <= 10000 and abs(points) <= 10000, REPAIR)
+        rows.append(b'%s,%d,%d' % (name, add, points))
+        previous = name
+    require(offset == len(data), REPAIR)
+    return b'1|' + b';'.join(rows)
+
+
+def distribution(root):
+    # Never promote a local test expansion into a release.
+    blob = compile_packs(inputs(root, 'rta', bundled=True))
+    pack = encode_pack(blob)
+    require(decode_pack(pack) == blob, 'Content round trip failed')
+    digest = hashlib.sha256(blob).hexdigest()
+    source = Path(__file__).read_bytes()
+    marker = b'RELEASE_HASH = ' + b'None'
+    require(source.count(marker) == 1, 'Build releases from development sources')
+    return digest, pack, source.replace(marker, b'RELEASE_HASH = ' + repr(digest).encode())
+
+
+def launch(root, game, progress, binary, build_hash=None):
+    if RELEASE_HASH and build_hash:
+        require(RELEASE_HASH == build_hash, 'Reborn loader and launcher versions differ. Restore the matching setup files.')
+    reference = RELEASE_HASH or build_hash or distribution(root)[0]
+    digest, payload = prepare(root, game, progress, binary, reference=reference)
+    return digest, payload, 'official' if digest == reference else 'modified'
+
+
+def prepare(root, game, progress, binary=None, *, reference=None):
+    require(game in GAMES, 'Unsupported disc for Reborn gameplay')
     if binary:
         import mmap
         with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
             require(image.find(b"RTA_CONTENT_V1") >= 0, 'Rebuild this ISO once for Reborn gameplay.')
+    if RELEASE_HASH is not None:
+        try:
+            with (root/'Reborn.pak').open('rb') as stream:
+                blob = decode_pack(stream.read(PACK_LIMIT+1))
+        except OSError as exc:
+            raise ValueError(REPAIR) from exc
+        return checked(progress, hashlib.sha256(blob).hexdigest(), blob, RELEASE_HASH)
     sources = list(inputs(root,game))
     # Include compiler code in the input key, but only compiled gameplay in
     # session/save identity. Different languages and line endings interoperate.
@@ -105,7 +174,7 @@ def prepare(root, game, progress, binary=None):
             if target.is_file() and target.stat().st_size <= 8192:
                 cached = target.read_bytes()
                 if hashlib.sha256(cached).hexdigest() == digest:
-                    return checked(progress, digest, cached)
+                    return checked(progress, digest, cached, reference)
     blob = compile_packs(sources)
     digest = hashlib.sha256(blob).hexdigest()
     target = cache/(digest+'.bin')
@@ -118,10 +187,12 @@ def prepare(root, game, progress, binary=None):
         marker = Path(tmp)/'current'
         marker.write_bytes((key.hexdigest()+':'+digest).encode())
         marker.replace(index)
-    return checked(progress, digest, blob)
+    return checked(progress, digest, blob, reference)
 
 
-def checked(progress, digest, blob):
+def checked(progress, digest, blob, reference):
+    if reference and digest != reference:
+        progress = progress.parent/'Modified'/digest/'Progress'
     if (progress/'current').exists():
         version = (progress/'current').read_text().strip()
         require(re.fullmatch('[0-9]{19}', version), 'Invalid Reborn save pointer')
@@ -147,6 +218,10 @@ def extension(digest):
 
 if __name__ == '__main__':
     try:
-        print(*prepare(Path(sys.argv[1]),sys.argv[2],Path(sys.argv[3]),Path(sys.argv[4])))
+        if len(sys.argv)==3 and sys.argv[1]=='--fingerprint':
+            print(distribution(Path(sys.argv[2]))[0])
+        else:
+            print(*launch(Path(sys.argv[1]),sys.argv[2],Path(sys.argv[3]),Path(sys.argv[4]),
+                          sys.argv[5] if len(sys.argv)>5 else None))
     except (ValueError, OSError) as exc:
         sys.exit(str(exc))

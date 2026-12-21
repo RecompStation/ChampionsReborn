@@ -80,6 +80,54 @@ class Framework(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.compile()
 
+    def test_distribution(self):
+        self.compile()
+        base = content.distribution(self.root)
+        expansion = self.root/'Expansions'/'local'
+        expansion.mkdir(parents=True)
+        (expansion/'manifest.json').write_text('invalid local test')
+        self.assertEqual(content.distribution(self.root),base)
+        digest, pack, script = base
+        self.assertIn(digest.encode(),script)
+        self.assertEqual(content.decode_pack(pack), b'1|reborn.test,3,500')
+        target = self.root/'Reborn.pak'
+        with patch.object(content,'RELEASE_HASH',digest):
+            for game in content.GAMES:
+                target.write_bytes(pack)
+                self.assertEqual(content.launch(self.root,game,self.progress,None)[2],'official')
+                target.write_bytes(content.encode_pack(b'1|trial.other,1,0'))
+                self.assertEqual(content.launch(self.root,game,self.progress,None)[2],'modified')
+                target.unlink()
+                with self.assertRaisesRegex(ValueError,'Restore'):
+                    content.launch(self.root,game,self.progress,None)
+                for bad in [b'',pack[:-1],pack+b'x',b'X'+pack[1:],bytes(5000)]:
+                    target.write_bytes(bad)
+                    with self.assertRaisesRegex(ValueError,'Restore'):
+                        content.launch(self.root,game,self.progress,None)
+
+    def test_reject_invalid_rows_even_with_valid_trailer(self):
+        for blob in [b'1|test.x,10001,0', b'1|test.x,1,-10001',b'1|bad id,1,0',
+                     b'1|z.x,1,0;a.y,0,0', b'1|a.x,1,0;a.x,1,0']:
+            with self.assertRaises(ValueError):
+                content.decode_pack(content.encode_pack(blob))
+
+    def test_modified_progress(self):
+        official, pack, _ = content.distribution(self.root)
+        with patch.object(content,'RELEASE_HASH',official):
+            target = self.root/'Reborn.pak'
+            target.write_bytes(content.encode_pack(b'1|test.a,7,0'))
+            with patch.dict(os.environ,RTA_CONTENT_HASH=official):
+                original = saves.publish(self.progress,[])
+            digest, _, status = content.launch(self.root,'rta',self.progress,None)
+            self.assertEqual(status,'modified')
+            modified = self.progress.parent/'Modified'/digest/'Progress'
+            with patch.dict(os.environ,RTA_CONTENT_HASH=digest):
+                saves.publish(modified,[])
+            self.assertEqual(content.launch(self.root,'rta',self.progress,None)[2],'modified')
+            target.write_bytes(pack)
+            self.assertEqual(content.launch(self.root,'rta',self.progress,None)[2],'official')
+            self.assertEqual((self.progress/'current').read_text(),original)
+
     def test_order(self):
         rules = self.pack['definitions']
         rules.append(dict(self.rule,id='reborn.abc'))

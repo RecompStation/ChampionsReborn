@@ -640,6 +640,8 @@ class Desktop:
                 line=self.messages.get_nowait()
             except queue.Empty:
                 break
+            if isinstance(line,str) and line.startswith("Modified Reborn content detected."):
+                messagebox.showwarning("Champions Reborn",line,parent=self.root)
             if isinstance(line,int) or line=="Starting game...":
                 if self.build_panel is not None:
                     self.build_panel.destroy()

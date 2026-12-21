@@ -57,6 +57,8 @@ to each model. Some grips and foot placements may differ between races.
 
 Under Options → Online, choose Original or Reborn and apply before launching. Original remains the default and ignores gameplay packs. Reborn applies offline and online, works with either renderer and uses a separate Reborn/Progress directory per disc profile. Build each ISO once with this version. Later manifest edits only require restarting the game.
 
+Player installations load `Content/Reborn.pak` when Reborn gameplay starts. If it is missing or damaged, restore it from the matching setup archive. A valid modified pack runs offline and stores its own saves under `Reborn/Modified/<fingerprint>/Progress`. Restore the standard pack to return to regular Reborn saves and multiplayer. Original gameplay ignores the pack.
+
 Reborn initially uses the original balance. It starts with separate progress and does not automatically import characters. Keep matching packs available when reopening saves. Reborn sessions require an updated room service and the same gameplay fingerprint on every client. Original rooms keep their existing protocol. See the [content roadmap and test pack](CONTENT-ROADMAP.md) for format details and planned import support.
 
 ## Online Multiplayer (experimental)

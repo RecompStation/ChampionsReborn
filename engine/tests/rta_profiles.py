@@ -55,6 +55,39 @@ class Profiles(unittest.TestCase):
         mock.start()
         self.addCleanup(mock.stop)
 
+    def test_linux_modified_offline_only(self):
+        from types import SimpleNamespace
+        import rta_content as content
+        paths = dict(ROOT=self.root,DATA=self.root,SAVES=self.root/'Saves',DISC=self.root/'disc.path',ENGINE=self.root)
+        reference, official, _ = content.distribution(ROOT/'Content')
+        modified = content.encode_pack(b'1|trial.gold,3,500')
+        (self.root/'reborn-gameplay').touch()
+        (self.root/'rooms.url.txt').write_text('wss://example.invalid/rooms')
+        bridge = self.root/'Linux/Bridge'
+        bridge.parent.mkdir()
+        bridge.touch()
+        pack = self.root/'Content/Reborn.pak'
+        pack.parent.mkdir()
+        binary = self.root/'build/native-rta/ps2run'
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(b'RTA_CONTENT_V1')
+        binary.chmod(0o700)
+        with patch.multiple(launcher, **paths), patch('updates.manage',return_value=False), \
+             patch.object(content,'RELEASE_HASH',reference), patch.object(launcher,'detect',return_value=self.profiles['rta']), \
+             patch('subprocess.Popen',side_effect=InterruptedError) as launch, \
+             patch.dict(os.environ,RTA_ROOM_URL='stale',RTA_ROOM_PIPE='stale',RTA_ROOM_CONFIGURED='1'):
+            for payload in [official,modified,modified,official]:
+                pack.write_bytes(payload)
+                opts = SimpleNamespace(iso=self.iso,offline=False,rebuild=False,build_only=False)
+                with self.assertRaises(InterruptedError):
+                    launcher.run(opts,1)
+                env = launch.call_args.kwargs['env']
+                self.assertEqual(launch.call_args.args[0][0],str(bridge if payload==official else binary))
+                self.assertEqual('RTA_ROOM_URL' in env,payload==official)
+                self.assertNotIn('RTA_ROOM_PIPE',env)
+                self.assertNotIn('RTA_ROOM_CONFIGURED',env)
+                self.assertEqual('Modified' in Path(env['RTA_SAVES']).parts,payload==modified)
+
     def test_linux_gameplay_profiles(self):
         from types import SimpleNamespace
         options = SimpleNamespace(iso=self.iso, offline=True, rebuild=False, build_only=False)

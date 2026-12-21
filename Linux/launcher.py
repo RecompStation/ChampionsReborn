@@ -271,7 +271,12 @@ def run(options, number):
     if (data/"reborn-gameplay").is_file() and not options.build_only:
         import rta_content
         shared = shared/"Reborn"
-        content = rta_content.prepare(ROOT/"Content", game, shared/"Progress", binary)
+        digest, payload, status = rta_content.launch(ROOT/"Content", game, shared/"Progress", binary)
+        content = digest, payload
+        if status == "modified":
+            print("Modified Reborn content detected. Playing offline with separate saves.", flush=True)
+            shared = shared/"Modified"/digest
+            options.offline = True
     progress = shared/"Progress"
     saves.mkdir(parents=True,exist_ok=True)
     session = progress if number==1 else saves
@@ -318,6 +323,8 @@ def run(options, number):
         env["PS2_PAD_LOG"]="1"
     env.pop("RTA_ROOM_CONFIGURED",None)
     env.pop("RTA_ROOM_PIPE",None)
+    if options.offline:
+        env.pop("RTA_ROOM_URL",None)
     cmd=[str(binary),"--disc",str(path),"--fullscreen" if full else "--window",
          "--game-dir","games/"+game,"--quick-dir",str(saves),"--no-record","--memcard",str(session/"session")]
     if aspect:

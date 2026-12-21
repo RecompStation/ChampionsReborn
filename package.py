@@ -5,10 +5,15 @@ import subprocess
 import zipfile
 
 root = Path(__file__).resolve().parent
+sys.path.insert(0, str(root/"engine/scripts"))
+import rta_content
+reference, pack, loader = rta_content.distribution(root/"Content")
 files = (root / 'release-files.txt').read_text(encoding='utf-8').splitlines()
 if len(files) != len(set(files)):
     raise ValueError('Duplicate release entry')
 files.append('ChampionsReborn.exe')
+if sys.platform == 'win32':
+    subprocess.run([str(root/'ChampionsReborn.exe'), '--check-content', reference], check=True)
 # Match the Linux package. Never bundle credentials or query tokens.
 config = root / 'rooms.url.txt'
 if config.exists():
@@ -34,9 +39,14 @@ if sys.platform == "win32" and (root/"engine/tools/portable/env.ps1").is_file():
 out = root / 'Champions-Setup.zip'
 with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
     for name in files:
-        z.write(root / name, name)
+        if name == "engine/scripts/rta_content.py":
+            z.writestr(name, loader)
+        else:
+            z.write(root / name, name)
+    z.writestr("Content/Reborn.pak", pack)
     for name, path in components.items():
         z.write(path, name)
+files.append("Content/Reborn.pak")
 files.extend(components)
 with zipfile.ZipFile(out) as z:
     if z.testzip() or z.namelist() != files:

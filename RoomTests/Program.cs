@@ -75,6 +75,18 @@ try
         await Task.Delay(50);
     }
     if(args.Contains("--content")){
+        var rulesEnv = new Dictionary<string,string?>();
+        static string Fingerprint(string blob)=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(blob))).ToLowerInvariant();
+        string reference = Fingerprint("1|");
+        if(!GameLink.ApprovedContent(rulesEnv,reference))throw new Exception("Original blocked");
+        rulesEnv["RTA_CONTENT_HASH"]=reference;
+        rulesEnv["RTA_CONTENT_V1"]="1|";
+        if(!GameLink.ApprovedContent(rulesEnv,reference))throw new Exception("Official content blocked");
+        rulesEnv["RTA_CONTENT_V1"]="1|trial.test,3,500";
+        if(GameLink.ApprovedContent(rulesEnv,reference))throw new Exception("Stale fingerprint accepted");
+        rulesEnv["RTA_CONTENT_HASH"]=Fingerprint("1|trial.test,3,500");
+        if(GameLink.ApprovedContent(rulesEnv,reference))throw new Exception("Modified content accepted");
         foreach(bool pal in new[]{true,false}){
             using var host=new OnlineRoom(true);
             using var guest=new OnlineRoom(true);

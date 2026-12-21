@@ -9,7 +9,9 @@ try {
     $python = if (Test-Path engine/tools/portable/python/python.exe) {
         (Resolve-Path engine/tools/portable/python/python.exe).Path
     } else { 'python' }
-    dotnet publish Launcher/Champions.csproj -c Release -o Launcher/out "-p:Version=$version"
+    $gameplay = & $python -I -B engine/scripts/rta_content.py --fingerprint Content
+    if ($LASTEXITCODE -or $gameplay -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid gameplay reference' }
+    dotnet publish Launcher/Champions.csproj "-p:GameplayHash=$gameplay" -c Release -o Launcher/out "-p:Version=$version"
     if ($LASTEXITCODE) { throw 'Launcher publish failed' }
     Copy-Item Launcher/out/ChampionsReborn.exe ChampionsReborn.exe -Force
     foreach ($script in 'package.py','Linux/package_linux.py','engine/tests/rta_build_cache.py','UpdateTests.py') {

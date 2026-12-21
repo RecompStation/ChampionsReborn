@@ -1441,6 +1441,20 @@ sealed class GameLink : IDisposable
 {
     readonly NamedPipeServerStream pipe;
     readonly string service;
+    internal static readonly string? GameplayHash = typeof(GameLink).Assembly
+        .GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute),false)
+        .Cast<System.Reflection.AssemblyMetadataAttribute>().SingleOrDefault(x=>x.Key=="GameplayHash")?.Value;
+
+    internal static bool ApprovedContent(IDictionary<string,string?> env, string? reference)
+    {
+        bool hasHash=env.TryGetValue("RTA_CONTENT_HASH",out var digest);
+        bool hasData=env.TryGetValue("RTA_CONTENT_V1",out var payload);
+        if(!hasHash && !hasData)return true; // Original
+        if(string.IsNullOrEmpty(payload) || !payload.StartsWith("1|",StringComparison.Ordinal))return false;
+        var actual=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
+        return digest==actual && (reference==null || actual==reference);
+    }
+
     readonly bool pal, usSimulation, relayOnly, localCheckpoints;
     readonly string content;
 
@@ -1460,6 +1474,8 @@ sealed class GameLink : IDisposable
 
     public GameLink(System.Diagnostics.ProcessStartInfo start, string home, string? game = null)
     {
+        if(!ApprovedContent(start.Environment,GameplayHash))
+            throw new InvalidDataException("Modified Reborn content requires offline play.");
         ConfigureRoom(start.Environment,game);
         content=start.Environment.TryGetValue("RTA_CONTENT_HASH",out var digest) ? digest??"" : "";
         pal=game=="rta-eu-101";

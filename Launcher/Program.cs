@@ -82,6 +82,7 @@ partial class Champions : Form, IMessageFilter {
         ["l1"]="Left Shift, Mouse X2",["r1"]="F",["l2"]="Q",["r2"]="R",
         ["start"]="Esc",["select"]="Tab, Backspace",["l3"]="X",["r3"]="C",["chat"]="F6"};
     [STAThread] static int Main(string[] args){
+        if(args.Length==2 && args[0]=="--check-content")return GameLink.GameplayHash==args[1]?0:1;
         ApplicationConfiguration.Initialize();
         var checkFolder=Directory.GetCurrentDirectory();
         try{
@@ -1017,6 +1018,7 @@ partial class Champions : Form, IMessageFilter {
         var progress=Path.Combine(progressRoot,"Progress");
         p.Environment.Remove("RTA_CONTENT_HASH");
         p.Environment.Remove("RTA_CONTENT_V1");
+        bool allowRooms=profile!.Enhanced;
         if(settings.RebornGameplay){
             if(!profile!.Enhanced)throw new Exception("Reborn gameplay requires US 2.00 or EU 1.01.");
             progress=Path.Combine(progressRoot,"Reborn","Progress");
@@ -1024,13 +1026,23 @@ partial class Champions : Form, IMessageFilter {
                 UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
             foreach(var arg in new[]{"-I","-B",Path.Combine(engine,"scripts","rta_content.py"),
                     Path.Combine(home,"Content"),profile.game,progress,exe})compile.ArgumentList.Add(arg);
+            if(GameLink.GameplayHash!=null)compile.ArgumentList.Add(GameLink.GameplayHash);
             using var compiler=Process.Start(compile)!;
             var error=compiler.StandardError.ReadToEndAsync();
             var result=(await compiler.StandardOutput.ReadToEndAsync()).Trim().Split(' ');
             await compiler.WaitForExitAsync();
-            if(compiler.ExitCode!=0 || result.Length!=2)throw new Exception("Reborn gameplay: "+await error);
+            if(compiler.ExitCode!=0 || result.Length!=3)throw new Exception("Reborn gameplay: "+await error);
             p.Environment["RTA_CONTENT_HASH"]=result[0];
             p.Environment["RTA_CONTENT_V1"]=result[1];
+            if(!GameLink.ApprovedContent(p.Environment,null))
+                throw new InvalidDataException("Invalid Reborn gameplay data. Restore the setup files.");
+            if(result[2]=="modified"){
+                if(MessageBox.Show(this,"Modified Reborn content detected. Play offline with separate saves?",
+                    "Champions Reborn",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
+                progress=Path.Combine(progressRoot,"Reborn","Modified",result[0],"Progress");
+                allowRooms=false;
+            }else if(result[2]!="official" || !GameLink.ApprovedContent(p.Environment,GameLink.GameplayHash))
+                throw new InvalidDataException("Reborn content and launcher versions differ. Restore the matching setup files.");
         }
         Directory.CreateDirectory(progress);
         var session=instance==1 ? progress : Directory.CreateDirectory(saves).FullName;
@@ -1070,7 +1082,8 @@ partial class Champions : Form, IMessageFilter {
         bool saveError=false;
         p.Environment.Remove("RTA_ROOM_PIPE");
         p.Environment.Remove("RTA_ROOM_CONFIGURED");
-        using var link=profile.Enhanced ? new GameLink(p,File.Exists(Path.Combine(install,"rooms.url.txt"))?install:home,game:profile.game) : null;
+        if(!allowRooms)p.Environment.Remove("RTA_ROOM_URL");
+        using var link=allowRooms ? new GameLink(p,File.Exists(Path.Combine(install,"rooms.url.txt"))?install:home,game:profile.game) : null;
         using var networkLog=new StreamWriter(Path.Combine(saveRoot,"room.log"),append:true){AutoFlush=true};
         using var proc=Process.Start(p)!;WindowState=FormWindowState.Minimized;
         proc.ErrorDataReceived+=(_,e)=>{

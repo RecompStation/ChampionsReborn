@@ -20,8 +20,6 @@ Launcher/Art/FearHero.png
 Launcher/Art/HateHero.png
 Launcher/Art/Fear.png
 Launcher/Art/Hate.png
-Content/Base/manifest.json
-Content/Reborn/manifest.json
 engine/scripts/rta_content.py
 engine/runtime/include/ps2/content.hpp
 engine/scripts/rta_saves.py

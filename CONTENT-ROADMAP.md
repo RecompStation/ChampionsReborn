@@ -44,7 +44,7 @@ Each row lists stages in order.
 
 ### Testing a pack
 
-Rebuild each game once for framework support. Select Reborn gameplay under Online and apply. A fresh Reborn profile starts with the same balance as Original. The new profile requires an updated room service. For testing with disposable progress, create `Content/Expansions/trial/manifest.json` with this content before the first save.
+Rebuild each game once for framework support. Select Reborn gameplay under Online and apply. A fresh Reborn profile starts with the same balance as Original. The new profile requires an updated room service. In a development checkout, for testing with disposable progress, create `Content/Expansions/trial/manifest.json` with this content before the first save.
 
 ```json
 {
@@ -59,13 +59,13 @@ Rebuild each game once for framework support. Select Reborn gameplay under Onlin
 }
 ```
 
-A pickup of 100 becomes 108. Restart after editing the pack. Gameplay edits require matching peers and matching Reborn progression. Keep the previous pack available to reopen earlier progress. No file distribution occurs through the lobby.
+A pickup of 100 becomes 108. Restart after editing the pack. Development expansions run offline with separate progress per gameplay fingerprint. Keep the previous definitions available to reopen earlier progress. No file distribution occurs through the lobby.
 
 Use `engine/tests/rta_content.py` for compilation and migration, `engine/tests/content.cpp` for modifier arithmetic and `dotnet run --project RoomTests -c Release -- --content` after building Rooms in Release for transfer checks. The first schema carries no custom per-character or item state. Extend the schema and transfer tests before introducing persistent instances.
 
-## Lightweight content integrity (planned)
+## Lightweight content integrity
 
-Complete CI1–CI4 before starting the item framework. Keep the release process automatic across Windows, Linux and Steam Deck. Use the same gameplay rules for US 2.00 and EU 1.01 regardless of renderer.
+CI1–CI4 are implemented. CI5 follows the item, skill and class milestones. Keep the release process automatic across Windows, Linux and Steam Deck. Use the same gameplay rules for US 2.00 and EU 1.01 regardless of renderer.
 
 | Stage | Work |
 | --- | --- |
@@ -75,7 +75,9 @@ Complete CI1–CI4 before starting the item framework. Keep the release process 
 | CI4 | Block modified gameplay content in the standard client before hosting or joining regular multiplayer. Retain F11's peer fingerprint and gameplay version checks. |
 | CI5 | Validate multiplayer character imports against the active definitions. With items, check equipment IDs and modifier ranges. With skills, check rank limits. With classes and progression, check equipment restrictions, levels and obtainable attribute budgets. |
 
-Test clean, modified, missing and corrupt packs, plus valid and out-of-range imports. Keep limits in gameplay definitions so new content inherits the checks. These checks deter casual edits. They cannot prove that a client is unmodified or that a legal item was earned. No signing service or manually maintained server allowlist is planned.
+The portable pack format uses a CRPK header, little-endian version and row count, sorted length-prefixed IDs, signed additive and basis-point values and a SHA-256 trailer for accidental damage. The reference is the existing fingerprint of canonical gameplay data. It is embedded separately in both release loaders and the Windows launcher and Linux bridge. This preserves the F11 save and room identity.
+
+Test clean, modified, missing and corrupt packs. Add valid and out-of-range import tests during CI5. Keep limits in gameplay definitions so new content inherits the checks. These checks deter casual edits. They cannot prove that a client is unmodified or that a legal item was earned. No signing service or manually maintained server allowlist is planned.
 
 ## Character compatibility
 

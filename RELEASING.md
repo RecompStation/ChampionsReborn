@@ -8,6 +8,10 @@ Review the entire repository and its history, including branches and tags, for p
 
 Both packagers include rooms.url.txt when present. Before an official release, place the verified public room address in that file at the repository root and check both archives. Keep the local file out of Git. Windows installations keep their own rooms.url.txt beside the original launcher. The room server and player setup have separate release cycles.
 
+## Gameplay content
+
+Use Release.ps1 to generate the reference and build both setups together. The release compiler includes Content/Base and Content/Reborn and excludes local Content/Expansions. Keep JSON in the checkout. Distribute only Content/Reborn.pak as gameplay data. A gameplay change requires a new matching setup. No per-release hash registry or ISO retranslation is required.
+
 ## Prepare both downloads
 
 1. Set VERSION to a higher three-part number without a v. The first package is 0.1.0. For the next patch use 0.1.1. Update release-files.txt for new runtime dependencies and Linux/package_linux.py for Linux-specific files.

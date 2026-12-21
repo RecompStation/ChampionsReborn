@@ -192,6 +192,9 @@ bool g_overlay_on = false;  // g_menu_picture is laid over the game's picture (t
 std::uint64_t g_script_extra = 0;  // the pad script's clock goes on while the menu is open (the game's frames stand still)
 
 void refresh_title() {
+#ifdef PS2_CHAMPIONS_WINDOW
+    return;  // Keep the caption fixed, including during notices and network sessions.
+#endif
     std::string title = g_speed_title;
     const auto events=ps2::room::nativeEvents.load();
     if(events){
@@ -2026,6 +2029,9 @@ void show_speed() {
         g_scale_now = g_scale_next = g_keys.scale = cur_scale;
         rewrite_keys_file([cur_scale](const std::string &t) { return keymap::with_scale(t, cur_scale); }, "resolution");
     }
+#ifdef PS2_CHAMPIONS_WINDOW
+    return;  // Scale persistence above still runs. FPS is an optional in-game overlay.
+#endif
     if (!start) {
         start = now;
         cpu_start = process_cpu_seconds();
@@ -2398,8 +2404,12 @@ bool open_window(bool fullscreen, bool restoring) {
 #ifdef __APPLE__
     if (!std::getenv("PS2_SDL_RENDERER")) flags |= SDL_WINDOW_METAL;
 #endif
+#ifdef PS2_CHAMPIONS_WINDOW
+    const std::string initial_title = "Champions Reborn";
+#else
     g_game_title = ps2::os::env("PS2_WINDOW_TITLE");
     const std::string initial_title = g_game_title.empty() ? g_speed_title : g_game_title + "   |   " + g_speed_title;
+#endif
     const auto layout = ps2::os::env("RTA_PAD");
     if (layout.size() == 8) {
         const auto original = std::to_array(kPadButtons);

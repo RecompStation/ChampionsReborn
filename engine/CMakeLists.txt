@@ -786,6 +786,14 @@ if(PS2_GENERATED)
 
     add_executable(ps2run host/main.cpp host/crash.cpp host/switch_file.cpp)  # crash.cpp: the lines a crash writes to the log; switch_file.cpp: switches.txt
     target_link_libraries(ps2run PRIVATE ps2game ps2runtime)
+    get_filename_component(PS2_GAME_NAME "${PS2_GENERATED}" NAME)
+    if(PS2_GAME_NAME MATCHES "^rta(-eu-101)?$")
+        set_property(SOURCE host/window.cpp APPEND PROPERTY COMPILE_DEFINITIONS PS2_CHAMPIONS_WINDOW)
+        if(WIN32 AND EXISTS "${CMAKE_SOURCE_DIR}/../Launcher/crest.ico")
+            set_property(SOURCE host/ps2run.rc APPEND PROPERTY COMPILE_DEFINITIONS PS2_CHAMPIONS_WINDOW)
+            set_property(SOURCE host/ps2run.rc APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/../Launcher/crest.ico")
+        endif()
+    endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
         target_sources(ps2run PRIVATE host/profile.cpp)
         target_compile_definitions(ps2run PRIVATE PS2_PROFILE)
@@ -807,7 +815,7 @@ if(PS2_GENERATED)
         else()
             target_link_options(ps2run PRIVATE -Wl,--stack,16777216)
         endif()
-        # The program's icon (host/ps2run.rc: the crab of assets/icon.ico) for Explorer, shortcuts, the taskbar and the window.
+        # The program's icon (host/ps2run.rc) for Explorer, shortcuts, the taskbar and the window.
         # Only when a resource compiler is found (llvm-mingw has llvm-windres as windres) and the icon file is there, so a build
         # without either still makes a working program, just without the icon.
         include(CheckLanguage)

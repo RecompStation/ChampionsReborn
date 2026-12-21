@@ -30,6 +30,9 @@ sealed partial class OnlineRoom : IDisposable
     public int Code => code;
     // Bump for simulation, content or balance changes, independently of VERSION.
     internal const int GameplayVersion=1;
+    string fingerprint="";
+    int ExtensionSize => fingerprint.Length==0 ? 0 : 33;
+    int MaxOffer => MaxCompressed + ExtensionSize;
     public volatile bool EditionMismatch, GameplayMismatch;
     public bool Failed => stop.IsCancellationRequested;
     public OnlineRoom(bool forceRelay = false, bool localCheckpoints = true)
@@ -61,7 +64,7 @@ sealed partial class OnlineRoom : IDisposable
     readonly byte[] rosterNames=new byte[4*15];
     public static bool ValidName(string name) => name.Length is >=1 and <=10 && name.Trim()==name &&
         name.All(c=>char.IsAsciiLetterOrDigit(c) || " _-".Contains(c));
-    public async Task Run(Uri uri, int room, int capacity, string profile="Player",bool staging=false,bool pal=false,bool usSimulation=false, int gameplay=GameplayVersion)
+    public async Task Run(Uri uri, int room, int capacity, string profile="Player",bool staging=false,bool pal=false,bool usSimulation=false, int gameplay=GameplayVersion, string content="")
     {
         try
         {
@@ -81,19 +84,28 @@ sealed partial class OnlineRoom : IDisposable
             ws.Options.SetRequestHeader("X-Champions-Profile", profile);
             const string protocol="champions.us200.v1";
             string rules=$"{protocol}.g{gameplay}";
-            if(gameplay<1 || (gameplay!=1 && !(usSimulation && staging))){
+            if(content.Length!=0){
+                if(content.Length!=64 || content.Any(c=>!"0123456789abcdef".Contains(c))){
+                    GameplayMismatch=true;
+                    return;
+                }
+                fingerprint=content;
+                rules+=".c"+content;
+            }
+            bool strict=gameplay!=1 || content.Length!=0;
+            if(gameplay<1 || (strict && !(usSimulation && staging))){
                 GameplayMismatch=true;
                 return;
             }
             if(usSimulation && staging){
                 ws.Options.AddSubProtocol(rules);
                 // Pre-versioned servers and clients implement only the base rules.
-                if(gameplay==1)ws.Options.AddSubProtocol(protocol);
+                if(!strict)ws.Options.AddSubProtocol(protocol);
             }
             await ws.ConnectAsync(uri, stop.Token);
             // An older service can still run matching, native-rate editions.
             bool versioned=ws.SubProtocol==rules;
-            if(gameplay!=1 && !versioned){GameplayMismatch=true;return;}
+            if(strict && !versioned){GameplayMismatch=true;return;}
             canonicalSimulation=usSimulation && staging && (versioned || ws.SubProtocol==protocol);
             byte[] hello = (canonicalSimulation ? "CR60....."u8 : pal && staging ? "CR50....."u8 : "CR03....."u8).ToArray();
             BitConverter.TryWriteBytes(hello.AsSpan(4), room);
@@ -525,7 +537,7 @@ sealed partial class OnlineRoom : IDisposable
         lock (gate)
         {
             int size = importOwners[0] - 4;
-            if (!receivingCampaign || size <= 0 || size > MaxCompressed) return 0;
+            if (!receivingCampaign || size <= 0 || size > MaxOffer) return 0;
             int done = seat == 0 ? sentCampaign : received;
             // The final poll still has to pass the digest and decode checks.
             return (byte)Math.Min(99, 100 * done / size);
@@ -582,7 +594,7 @@ sealed partial class OnlineRoom : IDisposable
                 field>=0 && field<players && nextOwners[sender]<0)nextOwners[sender]=field;
             return;
         }
-        if (kind == ImportReady && field >= 0 && field <= 4 + MaxCompressed && importOwners[sender] < 0)
+        if (kind == ImportReady && field >= 0 && field <= 4 + MaxOffer && importOwners[sender] < 0)
             importOwners[sender] = field;
         if (kind == ImportData && incoming != null && sender == importing &&
             field == received && received < incoming.Length)
@@ -604,6 +616,12 @@ sealed partial class OnlineRoom : IDisposable
         int purpose = campaign ? 4 + (seat == 0 ? local.Length : 0) : owner;
         if (!live || owner < 0 || owner >= players || (!campaign && local.Length != CharacterBytes))
             throw new IOException("Invalid character import");
+        // Reborn schema 1 has only the ruleset identity. Include it inside
+        // the existing encrypted record and digest barrier for both transfers.
+        if(ExtensionSize!=0){
+            local=[1, ..Convert.FromHexString(fingerprint), ..local];
+            if(campaign && seat==0)purpose+=ExtensionSize;
+        }
         long deadline = Environment.TickCount64 + (campaign ? 90000 : 20000);
         async Task Until(Func<bool> ready)
         {
@@ -643,7 +661,7 @@ sealed partial class OnlineRoom : IDisposable
         int size;
         lock (gate)
         {
-            size = campaign ? importOwners[0] - 4 : CharacterBytes;
+            size = campaign ? importOwners[0] - 4 : CharacterBytes + ExtensionSize;
             if (size < 1 || size > local.Length ||
                 importOwners.Take(players).Skip(campaign ? 1 : 0).Any(x => x != (campaign ? 4 : owner)))
                 throw new IOException("Room members chose incompatible import modes");
@@ -668,6 +686,9 @@ sealed partial class OnlineRoom : IDisposable
                 Array.Resize(ref result, size);
             }
         }
+        if(ExtensionSize!=0 && (result.Length<=ExtensionSize || result[0]!=1 ||
+            !result.AsSpan(1,32).SequenceEqual(Convert.FromHexString(fingerprint))))
+            throw new IOException("Incompatible content extension");
         var digest = SHA256.HashData(result);
         lock (gate) importHashes[seat] = digest;
         await Broadcast(ImportDone, owner, digest);
@@ -684,7 +705,7 @@ sealed partial class OnlineRoom : IDisposable
             received = 0;
             importId++;
         }
-        return result;
+        return ExtensionSize==0 ? result : result[ExtensionSize..];
     }
 
     const int PartyOffer = -9, PartyAck = -10, PartyCommit = -11;
@@ -1421,6 +1442,7 @@ sealed class GameLink : IDisposable
     readonly NamedPipeServerStream pipe;
     readonly string service;
     readonly bool pal, usSimulation, relayOnly, localCheckpoints;
+    readonly string content;
 
     // Configure only this game process. Explicit probe and development
     // launchers select their own capabilities, including Definitive v10.
@@ -1439,6 +1461,7 @@ sealed class GameLink : IDisposable
     public GameLink(System.Diagnostics.ProcessStartInfo start, string home, string? game = null)
     {
         ConfigureRoom(start.Environment,game);
+        content=start.Environment.TryGetValue("RTA_CONTENT_HASH",out var digest) ? digest??"" : "";
         pal=game=="rta-eu-101";
         usSimulation=(pal || game=="rta") && start.Environment.TryGetValue("RTA_US_SIMULATION",out var option) &&
             option=="1" && start.Environment.TryGetValue("RTA_ORIGINAL_LOOP",out var loop) && loop=="1";
@@ -1487,7 +1510,7 @@ sealed class GameLink : IDisposable
                             string profile=Encoding.ASCII.GetString(command,2,2)+Encoding.ASCII.GetString(command,8,8);
                             profile=profile.TrimEnd('\0');
                             _ = room.Run(new Uri(service), BitConverter.ToInt32(command, 4), command[1]&63,
-                                profile.Length==0?"Player":profile,(command[1]&128)!=0,pal,usSimulation && (command[1]&64)!=0);
+                                profile.Length==0?"Player":profile,(command[1]&128)!=0,pal,usSimulation && (command[1]&64)!=0,content:content);
                             break;
                         case 2: break;
                         case 3: _ = room!.Start(); break;

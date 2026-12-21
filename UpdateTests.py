@@ -84,7 +84,8 @@ class Updates(unittest.TestCase):
         # relying on an older installation to supply missing headers.
         headers = (ROOT/"engine/runtime/include").rglob("*.hpp")
         paths = [p.relative_to(ROOT).as_posix() for p in headers]
-        paths += ["engine/tests/renderer.cpp", "engine/tests/frame_audit.py"]
+        paths += ["engine/tests/renderer.cpp", "engine/tests/frame_audit.py",
+                  "Content/Base/manifest.json", "Content/Reborn/manifest.json", "engine/scripts/rta_content.py"]
         with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as win, tarfile.open(ROOT/updates.ASSET) as linux:
             for name in paths:
                 expected = (ROOT/name).read_bytes()

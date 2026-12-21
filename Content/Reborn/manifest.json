@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "id": "reborn",
+  "version": 1,
+  "requires": {
+    "base": 1
+  },
+  "definitions": [],
+  "labels": {}
+}

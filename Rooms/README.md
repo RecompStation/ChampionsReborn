@@ -1,5 +1,11 @@
 # Champions Reborn rooms
 
+Reborn gameplay requests the versioned subprotocol with a final
+`.c<64 lowercase hex digits>` identifying the compiled rules. Match both
+the gameplay version and the entire fingerprint before admitting a guest.
+Original keeps the existing protocol. Upgrade the service before using
+Reborn online. The relay does not install content or interpret saves.
+
 One operator runs the service. Everyone playing uses the same service URL.
 The service handles private codes, UDP endpoint discovery and fallback
 relay traffic. No game files, save files, ISO or game build belong on the server.

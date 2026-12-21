@@ -74,6 +74,45 @@ try
         try { if ((await http.GetStringAsync($"http://127.0.0.1:{testPort}/health")).Contains("Champions")) break; } catch (HttpRequestException) { }
         await Task.Delay(50);
     }
+    if(args.Contains("--content")){
+        foreach(bool pal in new[]{true,false}){
+            using var host=new OnlineRoom(true);
+            using var guest=new OnlineRoom(true);
+            var digest=new string('a',64);
+            _=host.Run(url,0,4,"Host",true,pal,true,content:digest);
+            await Wait(()=>host.Joined==1);
+            foreach(string bad in new[]{"", new string('b',64)}){
+                using var other=new OnlineRoom(true);
+                await other.Run(url,host.Code,4,"Other",true,!pal,true,content:bad).WaitAsync(TimeSpan.FromSeconds(10));
+                if(!other.GameplayMismatch || host.Joined!=1)throw new Exception("Accepted different content");
+            }
+            _=guest.Run(url,host.Code,4,"Guest",true,!pal,true,content:digest);
+            await Wait(()=>guest.Joined==2 && host.Joined==2);
+            var card=new byte[16];
+            card[9]=1; card[10]=42;
+            var status=new byte[33];
+            await guest.Stage(card,status);
+            await host.Stage(card,status);
+            for(int i=0;i<300 && !host.Live;i++){
+                await Task.Delay(10);
+                card[1]=1;
+                await host.Stage(card,status);
+                card[1]=0;
+                await guest.Stage(card,status);
+            }
+            await Wait(()=>guest.Live && host.Live);
+            var world=new byte[OnlineRoom.WorldBytes];
+            var hero=new byte[OnlineRoom.CharacterBytes];
+            new Random(42).NextBytes(world);
+            new Random(43).NextBytes(hero);
+            var copies=await Task.WhenAll(host.Campaign(world),guest.Campaign(new byte[world.Length]));
+            var heroes=await Task.WhenAll(host.Import(1,new byte[hero.Length]),guest.Import(1,hero));
+            if(copies.Any(c=>!c.SequenceEqual(world)) || heroes.Any(h=>!h.SequenceEqual(hero)))
+                throw new Exception("Content extension altered native data");
+        }
+        Console.WriteLine("Mixed content membership and transfer checks passed");
+        return;
+    }
     if(args.Contains("--rules")){
         foreach(int version in new[]{1,2}){
             using var host=new OnlineRoom(true);

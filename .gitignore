@@ -1,6 +1,10 @@
 # Local by default. Permit project sources only in reviewed directories.
 /*
 !/.gitignore
+!/Content/
+/Content/*
+!/Content/Base/
+!/Content/Reborn/
 !/.gitattributes
 !/LICENSE
 !/README.md

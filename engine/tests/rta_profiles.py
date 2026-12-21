@@ -55,6 +55,39 @@ class Profiles(unittest.TestCase):
         mock.start()
         self.addCleanup(mock.stop)
 
+    def test_linux_gameplay_profiles(self):
+        from types import SimpleNamespace
+        options = SimpleNamespace(iso=self.iso, offline=True, rebuild=False, build_only=False)
+        paths = dict(DATA=self.root,SAVES=self.root/'Saves',DISC=self.root/'disc.path',ENGINE=self.root)
+        flag = self.root/'reborn-gameplay'
+        digests = set()
+        roots = set()
+        with patch.multiple(launcher, **paths), patch('updates.manage',return_value=False), \
+             patch('subprocess.Popen',side_effect=InterruptedError) as launch, \
+             patch.dict(os.environ,RTA_CONTENT_HASH='stale',RTA_CONTENT_V1='stale'):
+            for game, data in [('rta',b'US'),('rta-eu-101',b'EU')]:
+                self.iso.write_bytes(data)
+                binary = self.root/'build'/('native-'+game)/'ps2run'
+                binary.parent.mkdir(parents=True)
+                binary.write_bytes(b'RTA_CONTENT_V1')
+                binary.chmod(0o700)
+                with patch.object(launcher,'detect',return_value=self.profiles[game]):
+                    for enabled in (True,False):
+                        if enabled:
+                            flag.touch()
+                        else:
+                            flag.unlink()
+                        with self.assertRaises(InterruptedError):
+                            launcher.run(options,1)
+                        env = launch.call_args.kwargs['env']
+                        self.assertEqual('RTA_CONTENT_HASH' in env,enabled)
+                        self.assertEqual('RTA_CONTENT_V1' in env,enabled)
+                        roots.add(env['RTA_SAVES'])
+                        if enabled:
+                            digests.add(env['RTA_CONTENT_HASH'])
+            self.assertEqual(len(digests),1)
+            self.assertEqual(len(roots),4)
+
     def test_content_not_filename(self):
         self.assertEqual(rp.identify(self.iso)["game"], "rta-eu-101")
         self.iso.write_bytes(b"US")

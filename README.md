@@ -53,6 +53,12 @@ Setup adapts missing weapon stances and skill animations from your disc
 to each model. Some grips and foot placements may differ between races.
 
 
+## Gameplay profiles (experimental)
+
+Under Options → Online, choose Original or Reborn and apply before launching. Original remains the default and ignores gameplay packs. Reborn applies offline and online, works with either renderer and uses a separate Reborn/Progress directory per disc profile. Build each ISO once with this version. Later manifest edits only require restarting the game.
+
+Reborn initially uses the original balance. It starts with separate progress and does not automatically import characters. Keep matching packs available when reopening saves. Reborn sessions require an updated room service and the same gameplay fingerprint on every client. Original rooms keep their existing protocol. See the [content roadmap and test pack](CONTENT-ROADMAP.md) for format details and planned import support.
+
 ## Online Multiplayer (experimental)
 
 Use the same updated build on every device and rebuild each selected disc. Keep the included `rooms.url.txt` beside the launcher. In **New Game → Online Multiplayer**, the host creates a room and shares the four-digit code privately. Set your lobby name and chat bindings in **Online** in the launcher or **Options > Online** in game. Names are unverified. Guests join with that code. In either edition’s lobby, create a character or use **Import Character** to select a saved one. Only import with trusted players. Each player saves their own character.

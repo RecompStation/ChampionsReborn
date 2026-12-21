@@ -267,6 +267,11 @@ def run(options, number):
     if number == 1:
         DISC.write_text(str(path))
     shared = SAVES if game == "rta" else SAVES/"Profiles"/profile["id"]
+    content = None
+    if (data/"reborn-gameplay").is_file() and not options.build_only:
+        import rta_content
+        shared = shared/"Reborn"
+        content = rta_content.prepare(ROOT/"Content", game, shared/"Progress", binary)
     progress = shared/"Progress"
     saves.mkdir(parents=True,exist_ok=True)
     session = progress if number==1 else saves
@@ -282,6 +287,10 @@ def run(options, number):
              RTA_MODES=",".join(MODES),RTA_WIDTH=w,RTA_HEIGHT=h,RTA_ASPECT=RATIOS[aspect],
              RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",RTA_INSTANCE=str(number),PS2_WINDOW_TITLE="Champions - Return to Arms"+suffix+(" (temporary saves)" if number>1 else ""))
     visual=visual_settings(data)
+    env.pop("RTA_CONTENT_HASH",None)
+    env.pop("RTA_CONTENT_V1",None)
+    if content:
+        env["RTA_CONTENT_HASH"], env["RTA_CONTENT_V1"] = content
     env["RTA_VISUAL"]=str(visual)
     env["RTA_SHADOW_QUALITY"]=str(shadow_quality(data))
     env["RTA_GEOMETRY"]=str(geometry_settings(data))

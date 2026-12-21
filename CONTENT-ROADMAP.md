@@ -1,6 +1,6 @@
 # Gameplay and content roadmap
 
-Design proposal for work after v0.2.2. Keep the existing game playable with no content packs installed.
+Framework and future milestones after v0.2.2. Keep the existing game playable with no content packs installed.
 
 ## Boundaries
 
@@ -17,10 +17,84 @@ Each row lists stages in order.
 | Stages | Work |
 | --- | --- |
 | F1–F12 Framework | Audit hooks and limits, gameplay profiles, manifests and dependencies, stable registries, schema validation, deterministic compilation and caching, regional resolution, events, stats and modifiers, extended saves and migration, multiplayer fingerprints and transfers, launcher controls and regression tests. |
+| CC1–CC12 Character compatibility | Implement before custom classes. See below. |
+| CI1–CI4 Content integrity | Complete before I1. Automate pack creation and integrity checks in the release and launch workflows. |
+| CI5 Character sanity checks | Add checks alongside I1–I10, K1–K12 and C1–C12 as definitions become available. Integrate with CC4 and CC10. |
 | I1–I10 Items | Catalogue original IDs, define items, persist instances, apply equipment stats, add affixes, generate rarities, integrate loot and merchants, show icons and tooltips, synchronize trades and drops and pickups, test a collection. |
 | K1–K12 Skills | Audit targeting, register skills, implement costs and cooldowns, damage and healing, timed statuses, passive triggers, projectiles and area effects, animation and particles, rank scaling, trees and hotbar, multiplayer synchronization, test abilities such as Flame Nova. |
 | C1–C12 Classes | Audit dependencies across seven classes and twelve appearances, extend registry, map compatibility classes, adapt creation UI, configure progression, equipment rules, skill trees, stances and animations, icons and descriptions, saves and imports, lobby and gameplay synchronization, deliver a playable class such as Spellblade. |
 | A1–A10 Assets | Icons, textures, weapons, armour, particles, sounds, animations, portraits, validation and cross-platform compilation. Consider editing tools after formats stabilize. |
+
+## Framework v1
+
+| Stage | Implemented boundary |
+| --- | --- |
+| F1 | Five campaign slots, four party members, 0x4bc78-byte world, 0x4c30-byte character. Keep record sizes and existing class tables intact. |
+| F2 | Original is the default. Reborn uses a sibling Reborn/Progress under the same edition and player root. Both work independently of graphics settings. |
+| F3 | Read Base, Reborn and installed Expansions directories. Require exact dependency versions and reject cycles. |
+| F4 | Register unique pack.local IDs. Never use filesystem order as an ID. |
+| F5 | Strict schema 1 manifests. Bounds are 32 packs, 128 KiB each and 64 modifiers total. |
+| F6 | Compile one deterministic, content-addressed registry. Invalidate on compiler or manifest changes. Cosmetic labels stay outside the gameplay digest. |
+| F7 | Bind pickup to the US goldPickup hook and the EU simulation adapter. The US and EU sites are 0x1DC268 and 0x1DD008 respectively. |
+| F8 | Synchronous pickup event on the simulation thread, separate from drawing and frame rate. |
+| F9 | The first supported stat is gold. Apply each modifier in ID order, adding first and then scaling by basis points. Use signed 64-bit math, truncate toward zero and clamp valid positive pickups to 1–99,999,999. |
+| F10 | Numbered generations carry a content.json dependency record. The migration helper copies an Original generation to a new directory. There is no automatic conversion. |
+| F11 | A Reborn room requires the same gameplay version and SHA-256 fingerprint. Campaign and character transfers carry the extension schema byte and 32 digest bytes within the record integrity check. |
+| F12 | Select gameplay under Online on both launchers. Verify package contents, save isolation, mixed-edition negotiation, imports and gameplay. |
+
+### Testing a pack
+
+Rebuild each game once for framework support. Select Reborn gameplay under Online and apply. A fresh Reborn profile starts with the same balance as Original. The new profile requires an updated room service. For testing with disposable progress, create `Content/Expansions/trial/manifest.json` with this content before the first save.
+
+```json
+{
+  "schema": 1,
+  "id": "trial",
+  "version": 1,
+  "requires": {"reborn": 1},
+  "definitions": [
+    {"id": "trial.bonus", "event": "pickup", "stat": "gold", "add": 3, "basisPoints": 500}
+  ],
+  "labels": {"trial.bonus": {"en": "Gold bonus"}}
+}
+```
+
+A pickup of 100 becomes 108. Restart after editing the pack. Gameplay edits require matching peers and matching Reborn progression. Keep the previous pack available to reopen earlier progress. No file distribution occurs through the lobby.
+
+Use `engine/tests/rta_content.py` for compilation and migration, `engine/tests/content.cpp` for modifier arithmetic and `dotnet run --project RoomTests -c Release -- --content` after building Rooms in Release for transfer checks. The first schema carries no custom per-character or item state. Extend the schema and transfer tests before introducing persistent instances.
+
+## Lightweight content integrity (planned)
+
+Complete CI1–CI4 before starting the item framework. Keep the release process automatic across Windows, Linux and Steam Deck. Use the same gameplay rules for US 2.00 and EU 1.01 regardless of renderer.
+
+| Stage | Work |
+| --- | --- |
+| CI1 | Keep JSON for development. Have both release packagers distribute a deterministic binary `Content/Reborn.pak` in place of editable gameplay definitions. |
+| CI2 | Generate the reference fingerprint from the compiled gameplay data during packaging and embed it in the game build independently of the installed pack. |
+| CI3 | Check the installed pack at startup. Offer repair for missing or unreadable data. Warn about valid modified content and allow offline play. |
+| CI4 | Block modified gameplay content in the standard client before hosting or joining regular multiplayer. Retain F11's peer fingerprint and gameplay version checks. |
+| CI5 | Validate multiplayer character imports against the active definitions. With items, check equipment IDs and modifier ranges. With skills, check rank limits. With classes and progression, check equipment restrictions, levels and obtainable attribute budgets. |
+
+Test clean, modified, missing and corrupt packs, plus valid and out-of-range imports. Keep limits in gameplay definitions so new content inherits the checks. These checks deter casual edits. They cannot prove that a client is unmodified or that a legal item was earned. No signing service or manually maintained server allowlist is planned.
+
+## Character compatibility
+
+Campaigns and lobbies select gameplay rules independently of renderer and ISO. Derive eligibility from actual data. Never silently strip items, replace a class or synchronize divergent copies.
+
+| Stage | Work |
+| --- | --- |
+| CC1 | Persistent character identities across profiles and imports |
+| CC2 | Track required packs for classes, skills, gear and progression |
+| CC3 | Register Original and Reborn rulesets, including Classic and Reborn Arena |
+| CC4 | Validate representability and progression limits at load and import |
+| CC5 | Upgrade Original characters into separate Reborn copies |
+| CC6 | Offer a preview and explicit compatible copy for removable incompatibilities. Reject unsupported classes |
+| CC7 | Upgrade campaigns by copy with quests, areas and party intact |
+| CC8 | Select gameplay rules in the lobby before readying |
+| CC9 | Show compatibility, upgrade, conversion or blocked status with reasons |
+| CC10 | Validate and synchronize every character before start |
+| CC11 | Use temporary Classic or Reborn Arena representations. Preserve actual builds and discard match-only changes |
+| CC12 | Test mixed editions, platforms, imports, Arena exit and save recovery |
 
 ## First playable test
 

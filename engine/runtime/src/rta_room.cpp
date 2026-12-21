@@ -22,6 +22,7 @@ static auto GetTickCount64(){
 }
 #endif
 #include "ps2/rta_room.hpp"
+#include "ps2/content.hpp"
 #include "iop/sio2.hpp"
 #include "ps2/system.hpp"
 #include "ps2/generated.hpp"
@@ -2659,7 +2660,20 @@ void pickupGranted(Cpu &cpu){
     }
 }
 
+void contentPickup(Cpu &cpu){
+    static const auto registry=[] {
+        content::Registry r;
+        if(auto blob=std::getenv("RTA_CONTENT_V1"); blob && *blob && !r.load(blob))
+            std::fprintf(stderr,"[content] invalid gameplay registry\n");
+        return r;
+    }();
+    unsigned amount=cpu.r[6].w[0];
+    auto adjusted=registry.apply(content::Event::pickup,content::Stat::gold,amount,99999999);
+    if(amount!=adjusted)set32(cpu.r[6],adjusted);
+}
+
 bool goldPickup(Cpu &cpu){
+    contentPickup(cpu);
     if(inDiscLoop()){trace.gold+=cpu.r[6].w[0];trace.add(cpu.r[4].w[0]);trace.add(cpu.r[6].w[0]);return false;}
     using namespace nativeProbe;
     if(!gold || !managed || !sequence || state!=playing || loadingArea || ld8(usa.online))return false;

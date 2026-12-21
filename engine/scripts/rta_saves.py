@@ -3,6 +3,7 @@ import os, sys, time, json, contextlib, re, shutil, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mcformat as mc
+import rta_content
 
 # Container format only. Guest slot bytes and disc-specific filenames stay intact.
 FORMAT = b'1'
@@ -36,6 +37,7 @@ def load(root, generation=None, *, prefix=False):
                 raise
             return mc.make_card(time.localtime(), items=[], prefix=prefix)
         generation_format(directory)
+        rta_content.validate(directory, os.environ.get("RTA_CONTENT_HASH",""))
         for i, (kind, name, size) in enumerate(json.loads((directory / 'index.json').read_text())):
             if kind == 'folder':
                 items.append((kind, name))
@@ -127,13 +129,34 @@ def sync_folder(path):
                 os.close(fd)
 
 
-def publish(root, items):
+def migrate_original(root, destination, digest):
+    """Explicit one-way copy. Never modify, merge or overwrite progression."""
+    if os.environ.get('RTA_CONTENT_HASH'):
+        raise ValueError("Expected an Original save source")
+    extension = rta_content.extension(digest)
+    version = (root/'current').read_text().strip()
+    if not re.fullmatch('[0-9]{19}', version) or destination.resolve().is_relative_to(root.resolve()):
+        raise ValueError('Invalid migration paths or generation')
+    raw = load(root, version)
+    items = []
+    with contextlib.redirect_stdout(sys.stderr):
+        if mc.check_card('RTA', raw, items) or not items:
+            raise ValueError('Empty or invalid save generation')
+    check_slots(None, items)
+    destination.mkdir(mode=0o700, parents=True, exist_ok=False)
+    return publish(destination, items, migration=extension)
+
+
+def publish(root, items, *, migration=None):
     root.mkdir(parents=True, exist_ok=True)
+    if migration and (root/'current').exists():
+        raise ValueError("Migration requires fresh progression")
     previous = None
     if (root / 'current').exists():
         current = (root / 'current').read_text().strip()
         if not re.fullmatch(r'[0-9]{19}', current):
             raise ValueError('Bad generation')
+        rta_content.validate(root/current, os.environ.get("RTA_CONTENT_HASH",""))
         if generation_format(root / current) == 0:
             # Validate the original before converting on the first successful write.
             # A reset with no surviving generations is still a fresh card.
@@ -152,6 +175,10 @@ def publish(root, items):
                 durable_file(folder / f'{i:03}.sav', data[0])
             manifest.append([kind, name, len(data[0]) if data else 0])
         durable_file(folder / 'index.json', json.dumps(manifest, indent=2).encode())
+        digest = os.environ.get("RTA_CONTENT_HASH")
+        if digest or migration:
+            payload = migration or rta_content.extension(digest)
+            durable_file(folder / 'content.json', json.dumps(payload).encode())
         durable_file(folder / 'format', FORMAT)
         durable_file(stage / 'pointer', version.encode())
         if previous:
@@ -191,6 +218,8 @@ if __name__ == '__main__':
         data = load(root, prefix=True)
         sys.stdout.buffer.write((len(data) // mc.RAW_PAGE).to_bytes(2, 'little'))
         sys.stdout.buffer.write(data)
+    elif sys.argv[1] == 'migrate-copy' and len(sys.argv) == 4:
+        print(migrate_original(root, Path(sys.argv[2]), sys.argv[3]))
     elif sys.argv[1] == 'recover-copy' and len(sys.argv) == 4:
         print(recover_copy(root, sys.argv[2], Path(sys.argv[3])))
     elif sys.argv[1] == 'store-completion':

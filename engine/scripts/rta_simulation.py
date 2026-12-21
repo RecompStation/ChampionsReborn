@@ -347,6 +347,10 @@ def apply(base):
         text = path.read_text()
         prefix = '#include "champions/room_simulation.hpp"\n'
         if text.startswith(prefix):
+            # Upgrade previously patched units without repeating operand patches.
+            old = 'if(ps2::room::inDiscLoop())ps2::room::goldPickup(c);'
+            if old in text and 'ps2::room::contentPickup(c);' not in text:
+                path.write_text(text.replace(old,old+'else ps2::room::contentPickup(c);'))
             continue
         lines = text.splitlines()
         labels = {line[4:-1]: i for i, line in enumerate(lines) if line.startswith("L_00")}
@@ -388,4 +392,6 @@ def apply(base):
             if entry in labels:
                 prefix += '#include "ps2/rta_room.hpp"\n'
                 lines[labels[entry]] += f"\n    if(ps2::room::inDiscLoop())ps2::room::{hook}(c);"
+                if hook == "goldPickup":
+                    lines[labels[entry]] += "else ps2::room::contentPickup(c);"
         path.write_text(prefix+"\n".join(lines)+"\n")

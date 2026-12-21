@@ -741,7 +741,7 @@ struct RtaOptions {
             if(phase==room::transferring)row(-1,room::campaignProgress()
                 ? "Campaign "+std::to_string(room::campaignProgress())+"%" : "Transferring campaign...");
             else if(phase==room::checkingStart)row(-1,"Checking campaign...");
-            else if(phase==room::failed)row(-1,room::gameplayMismatch?"Gameplay version mismatch":room::editionMismatch?"Different game edition":"Room unavailable");
+            else if(phase==room::failed)row(-1,room::gameplayMismatch?"Gameplay or content mismatch":room::editionMismatch?"Different game edition":"Room unavailable");
             else if(phase==room::connecting)row(-1,"Connecting...");
             else if(room::lobbyState.active){
                 auto &s=room::lobbyState;

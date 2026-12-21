@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true,int GraphicsApi=0,int RenderHz=0,int Tone=-1,int Geometry=0,bool ShowFps=false,int ShadowQuality=2);
+record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true,int GraphicsApi=0,int RenderHz=0,int Tone=-1,int Geometry=0,bool ShowFps=false,int ShadowQuality=2,bool RebornGameplay=false);
 partial class Champions : Form, IMessageFilter {
     static readonly string home=AppContext.BaseDirectory, engine=Path.Combine(home,"engine"),
         disc=Path.Combine(home,"disc.path"),
@@ -502,7 +502,7 @@ partial class Champions : Form, IMessageFilter {
         0=>(DeviceDpi,iso,profile,Ready(),File.Exists(iso),File.Exists(exe),File.Exists(automatic)),
         1=>(DeviceDpi,settings.Aspect,settings.WidthPx,settings.HeightPx,settings.Scale,settings.Full,settings.ShowFps,settings.RenderHz,VisualFlags(settings)&NativeMode),
         2=>(DeviceDpi,settings.Pad,settings.XboxGlyphs,File.GetLastWriteTimeUtc(keys)),
-        4=>(DeviceDpi,settings.ProfileName,settings.ChatPad,settings.ConfirmCampaignDownloads,File.GetLastWriteTimeUtc(keys)),
+        4=>(DeviceDpi,settings.ProfileName,settings.ChatPad,settings.ConfirmCampaignDownloads,settings.RebornGameplay,File.GetLastWriteTimeUtc(keys)),
         5=>(DeviceDpi,VisualFlags(settings),ToneLevels(settings),settings.ShadowQuality,settings.Geometry,settings.GraphicsApi,settings.FullContent,profile!=null && Unchanged(verified,iso),File.Exists(Path.Combine(engine,@"tools\portable\python\python.exe"))),
         6=>(DeviceDpi,scene,settings.ShowCharacters,settings.ShuffleThemes),
         _=>throw new ArgumentOutOfRangeException(nameof(n))
@@ -873,8 +873,8 @@ partial class Champions : Form, IMessageFilter {
     });
     void OnlinePage(){
         TextAt(page,0,4,730,"Online settings",15,true);
-        TextAt(page,0,49,170,"Profile name",11);
-        var profile=Add(page,new TextBox{BackColor=slate,ForeColor=Color.White,MaxLength=10},175,48,260,32,settings.ProfileName);
+        TextAt(page,0,49,146,"Profile name",11);
+        var profile=Add(page,new TextBox{BackColor=slate,ForeColor=Color.White,MaxLength=10},152,48,204,32,settings.ProfileName);
         TextAt(page,0,88,740,"Lobby names are unverified. Use 1-10 letters, digits, spaces, underscores or hyphens.",10);
         BindingFields(true);
         TextAt(page,0,195,740,"Click to replace the chat key, right-click to add, middle-click to clear.",10);
@@ -885,13 +885,17 @@ partial class Champions : Form, IMessageFilter {
         var confirm=new BrassCombo();
         TextAt(page,0,250,315,"Confirm campaign downloads",11);
         Choice(confirm,340,250,150,new[]{"Off","On"},settings.ConfirmCampaignDownloads?1:0);
+        var gameplay=new BrassCombo();
+        TextAt(page,375,49,132,"Gameplay",11);
+        Choice(gameplay,510,48,200,new[]{"Original","Reborn"},settings.RebornGameplay?1:0);
+        TextAt(page,0,119,735,"Reborn uses separate saves and requires matching content online.",10);
         Btn(actionsBar,0,2,190,"Apply online",()=>{
             string name=profile.Text.Trim();
             if(!OnlineRoom.ValidName(name))throw new Exception("Enter 1-10 letters (A-Z), digits, spaces, underscores or hyphens.");
             SaveBindings();
-            Save(settings with{ProfileName=name,ChatPad=chatPad.SelectedIndex,ConfirmCampaignDownloads=confirm.SelectedIndex==1});
+            Save(settings with{ProfileName=name,ChatPad=chatPad.SelectedIndex,ConfirmCampaignDownloads=confirm.SelectedIndex==1,RebornGameplay=gameplay.SelectedIndex==1});
         });
-        Btn(actionsBar,200,2,190,"Reset defaults",()=>{profile.Text="Player";chatPad.SelectedIndex=4;confirm.SelectedIndex=0;bindings["chat"].Text=defaults["chat"];});
+        Btn(actionsBar,200,2,190,"Reset defaults",()=>{profile.Text="Player";chatPad.SelectedIndex=4;confirm.SelectedIndex=0;gameplay.SelectedIndex=0;bindings["chat"].Text=defaults["chat"];});
     }
     void ControlsPage(){
         TextAt(page,0,4,460,"Keyboard & mouse",12,true);
@@ -1010,7 +1014,25 @@ partial class Champions : Form, IMessageFilter {
         using var guard=UseBuild(false);
         if(!Ready())throw new Exception("Choose a disc and build the game first.");
         var p=new ProcessStartInfo(exe){WorkingDirectory=engine,UseShellExecute=false,CreateNoWindow=true};
-        var progress=Directory.CreateDirectory(Path.Combine(progressRoot,"Progress")).FullName;
+        var progress=Path.Combine(progressRoot,"Progress");
+        p.Environment.Remove("RTA_CONTENT_HASH");
+        p.Environment.Remove("RTA_CONTENT_V1");
+        if(settings.RebornGameplay){
+            if(!profile!.Enhanced)throw new Exception("Reborn gameplay requires US 2.00 or EU 1.01.");
+            progress=Path.Combine(progressRoot,"Reborn","Progress");
+            var compile=new ProcessStartInfo(Path.Combine(engine,@"tools\portable\python\python.exe")){
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            foreach(var arg in new[]{"-I","-B",Path.Combine(engine,"scripts","rta_content.py"),
+                    Path.Combine(home,"Content"),profile.game,progress,exe})compile.ArgumentList.Add(arg);
+            using var compiler=Process.Start(compile)!;
+            var error=compiler.StandardError.ReadToEndAsync();
+            var result=(await compiler.StandardOutput.ReadToEndAsync()).Trim().Split(' ');
+            await compiler.WaitForExitAsync();
+            if(compiler.ExitCode!=0 || result.Length!=2)throw new Exception("Reborn gameplay: "+await error);
+            p.Environment["RTA_CONTENT_HASH"]=result[0];
+            p.Environment["RTA_CONTENT_V1"]=result[1];
+        }
+        Directory.CreateDirectory(progress);
         var session=instance==1 ? progress : Directory.CreateDirectory(saves).FullName;
         p.Environment["RTA_READONLY"]=instance==1?"0":"1";
         foreach(var arg in new[]{"--disc",iso,settings.Full?"--fullscreen":"--window","--game-dir",Path.Combine(engine,"games",profile!.game),"--quick-dir",saves,"--no-record","--memcard",Path.Combine(session,"session")})p.ArgumentList.Add(arg);

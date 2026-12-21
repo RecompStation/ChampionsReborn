@@ -449,6 +449,8 @@ class Desktop:
                                state="readonly",width=25)
         self.chat.current(self.app.chat_pad(self.data))
         self.chat.pack(side="left")
+        self.reborn=tk.BooleanVar(value=(self.data/"reborn-gameplay").is_file())
+        ttk.Checkbutton(p,text="Reborn gameplay (separate saves, matching content required online)",variable=self.reborn).pack(anchor="w",pady=5)
         self.confirm_campaign=tk.BooleanVar(value=self.app.confirm_campaign(self.data))
         ttk.Checkbutton(p,text="Confirm campaign downloads",variable=self.confirm_campaign).pack(anchor="w",pady=5)
         ttk.Label(p,text="Lobby names are unverified. Use 1-10 letters, digits, spaces, underscores or hyphens.").pack(anchor="w",pady=10)
@@ -459,12 +461,18 @@ class Desktop:
             write_keys(path,{"chat":self.chat_key.get()})
             (self.data/"profile-name.txt").write_text(name)
             (self.data/"chat-pad.txt").write_text(str(self.chat.current()))
+            flag=self.data/"reborn-gameplay"
+            if self.reborn.get():
+                flag.touch()
+            else:
+                flag.unlink(missing_ok=True)
             (self.data/"confirm-campaign.txt").write_text("1" if self.confirm_campaign.get() else "0")
             self.status.set("Online settings saved")
         def reset():
             self.profile.set("Player")
             self.chat_key.set(KEYS["chat"])
             self.chat.current(4)
+            self.reborn.set(False)
             self.confirm_campaign.set(False)
         row=self.actions_row(p)
         self.button(row,"Apply online",apply,True)

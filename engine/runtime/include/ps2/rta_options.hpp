@@ -470,6 +470,56 @@ struct RtaOptions {
     std::string addressText(){
         return std::to_string(ip[0])+"."+std::to_string(ip[1])+"."+std::to_string(ip[2])+"."+std::to_string(ip[3]);
     }
+    std::vector<std::string> saveDetails[5];
+    bool detailsLoaded=false;
+    static unsigned saveExtension(bool choosing){
+        const unsigned mode=ld32(rta_layout::browser);
+        return (mode==4 || (mode==3 && choosing)) && !room::saveAccess.watching()?48u:0u;
+    }
+    void resetSaveDetails(){
+        detailsLoaded=false;
+        for(auto& rows:saveDetails)rows.clear();
+    }
+    static std::string heroStats(unsigned level,unsigned race,unsigned job){
+        return "L"+std::to_string(level)+" "+Sandbox::races[race]+" "+Sandbox::jobs[job];
+    }
+    void drawSaveDetails(const Cpu& caller){
+        const unsigned mode=ld32(rta_layout::browser), row=ld32(rta_layout::slots);
+        if((mode!=3 && mode!=4) || row>=5)return;
+        // Card directory order can differ from physical slot order.
+        char file[33]{};
+        for(unsigned i=0;i<32;++i)file[i]=char(ld8(rta_layout::slotFiles+64*row+i));
+        std::string_view path(file);
+        if(path.size()<6 || path.substr(path.size()-6,5)!="_slot" ||
+           path.back()<'0' || path.back()>'4')return;
+        const unsigned slot=path.back()-'0';
+        if(!detailsLoaded){
+            RtaParty saved;
+            saved.scan();
+            for(const auto& choice:saved.choices){
+                const auto& r=choice.record;
+                if(choice.slot>=5 || r.size()!=RtaParty::stride-14)continue;
+                const unsigned job=(unsigned char)r[0x50],race=(unsigned char)r[0x54],level=(unsigned char)r[0x58];
+                if(job>=7 || race>=12 || !level)continue;
+                const auto name=RtaParty::characterName(r);
+                saveDetails[choice.slot].push_back(name+" - "+heroStats(level,race,job));
+            }
+            detailsLoaded=true;
+        }
+        const auto& rows=saveDetails[slot];
+        if(rows.empty() || rows.size()>4 || rows.size()!=ld16(rta_layout::slotHeaders+112*row+0x6a))return;
+        Cpu c=caller;
+        const unsigned sp=caller.r[29].w[0]-512,buf=sp+64;
+        // Submit in the current font batch so the browser controls the fade.
+        for(unsigned i=0;i<rows.size();++i){
+            sandbox.writeText(buf,rows[i].c_str());
+            set32(c.r[4],320);set32(c.r[5],287+18*i);
+            set32(c.r[6],buf);set32(c.r[7],1000000);
+            set32(c.r[29],sp);set32(c.r[31],0x100000);
+            c.budget=1000000;
+            call(c,rta_layout::centerText,0);
+        }
+    }
     bool paintLobby(Cpu &caller){
         auto &s=room::lobbyState;
         auto phase=room::phase();
@@ -531,7 +581,7 @@ struct RtaOptions {
             if(!selected(j))continue;
             const auto& card=s.cards[j];
             titles[j]=(room::lobbyNames[j].empty()?"P"+std::to_string(j+1):room::lobbyNames[j])+" - Ready";
-            const auto stats="L"+std::to_string(card[1])+" "+sandbox.races[card[2]]+" "+sandbox.jobs[card[0]-1];
+            const auto stats=heroStats(card[1],card[2],card[0]-1);
             std::string hero;
             for(unsigned k=0;k<15;++k){
                 unsigned char ch=room::seat()==j+1 && k<s.character.size()?s.character[k]:s.heroNames[j][k];

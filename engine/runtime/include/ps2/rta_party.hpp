@@ -20,12 +20,19 @@ struct RtaParty {
     static constexpr unsigned image = rta_layout::image, first = 0x320, stride = 0x4c3e, size = 0x4bc78;
     struct Choice {
         std::string label, record;
+        unsigned slot=~0u;
     };
     std::vector<Choice> choices;
     unsigned original[40]{}, pad = 0, player = 0, members = 0, cursor = 0, start = 0;
     unsigned long long last = 0;
     bool active = false, picker = false, pending = false, serializing = false;
     std::string record;
+    static std::string characterName(const std::string& r) {
+        std::string name;
+        for (unsigned k = 0; k < 15 && k < r.size() && r[k]; ++k)
+            name += r[k] >= 32 && r[k] < 127 && r[k] != '%' ? r[k] : '?';
+        return name;
+    }
     void scan(int campaignSlot=-1) {
         choices.clear();
         if (player) {
@@ -70,13 +77,11 @@ struct RtaParty {
             }
             for (unsigned j = 0; j < n; ++j) {
                 auto r = data.substr(first + stride * j + 14, stride - 14);
-                std::string name;
-                for (unsigned k = 0; k < 15 && r[k]; ++k)
-                    name += r[k] >= 32 && r[k] < 127 && r[k] != '%' ? r[k] : '?';
+                const auto name = characterName(r);
                 if (!name.empty())
                     choices.push_back(
                         {"Slot " + std::to_string(slot + 1) + "  P" + std::to_string(j + 1) + "  " + name,
-                         std::move(r)});
+                         std::move(r),slot});
             }
         }
     }

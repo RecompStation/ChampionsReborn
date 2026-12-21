@@ -756,7 +756,21 @@ endif()
 
 if(PS2_GENERATED)
     file(GLOB PS2_UNITS CONFIGURE_DEPENDS "${PS2_GENERATED}/*.cpp")
+    if(RTA_FAST_COMPILE AND NOT EMSCRIPTEN)
+        # Queue large generated units first, retaining the translator's
+        # dispatch boundaries and per-source optimisation fallback.
+        set(ranked "")
+        foreach(unit IN LISTS PS2_UNITS)
+            file(SIZE "${unit}" bytes)
+            list(APPEND ranked "${bytes}:${unit}")
+        endforeach()
+        list(SORT ranked COMPARE NATURAL ORDER DESCENDING)
+        list(TRANSFORM ranked REPLACE "^[0-9]+:" "" OUTPUT_VARIABLE PS2_UNITS)
+    endif()
     add_library(ps2game STATIC ${PS2_UNITS})
+    if(RTA_FAST_COMPILE AND NOT EMSCRIPTEN)
+        target_precompile_headers(ps2game PRIVATE "${CMAKE_SOURCE_DIR}/runtime/include/ps2/generated.hpp")
+    endif()
     # a unit that crashed the compiler is built with lower optimisation (scripts/build_units.sh); no list, no change
     include("${CMAKE_SOURCE_DIR}/cmake/lowopt.cmake")
     ps2_lowopt_apply(ps2game)

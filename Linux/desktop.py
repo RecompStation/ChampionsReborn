@@ -7,6 +7,7 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
@@ -556,6 +557,9 @@ class Desktop:
         for b in self.actions:
             b.configure(state="disabled")
         self.disc.configure(state="disabled")
+        self.build_panel=None
+        self.build_started=time.monotonic()
+        self.bar.configure(mode="indeterminate")
         self.bar.start(16)
         threading.Thread(target=self.worker,args=(args,),daemon=True).start()
         self.root.after(70,self.poll)
@@ -593,12 +597,45 @@ class Desktop:
             self.messages.put(str(exc))
             self.messages.put(1)
 
+    def build_progress(self,percent,detail):
+        if self.build_panel is None:
+            self.bar.stop()
+            self.bar.configure(mode="determinate")
+            self.build_panel=tk.Canvas(self.canvas,bg=PANEL,highlightthickness=0)
+            self.build_panel.place(x=30,y=self.header+60,width=752,height=425)
+            tk.Misc.lift(self.build_panel)
+            self.status.set(f"Build details in {self.log.name}")
+        self.bar.configure(value=percent)
+        c=self.build_panel
+        c.delete("all")
+        def label(x,y,text,color=GOLD,title=False):
+            c.create_text(x,y,text=text,anchor="nw",fill=color,
+                          font=(SERIF,-28,"bold") if title else ("sans",-19))
+        label(34,26,"Building Champions Reborn",title=True)
+        label(622,26,f"{percent}%",title=True)
+        stages=((1,"Verify disc and check build cache"),(10,"Prepare tools and asset index"),
+                (15,"Translate game code"),(22,"Compile engine and game"),(80,"Install game and prepare assets"))
+        for i,(start,name) in enumerate(stages):
+            done=percent>=(stages[i+1][0] if i+1<len(stages) else 100)
+            active=not done and percent>=start
+            color=GOLD if active else INK if done else "#969696"
+            label(34,92+i*41,"Done" if done else "Now" if active else f"{i+1:02}",color)
+            label(130,92+i*41,name,color)
+        c.create_rectangle(36,316,716,324,fill="#324747",outline="")
+        c.create_rectangle(36,316,36+6.8*percent,324,fill=GOLD,outline="")
+        label(34,350,detail)
+        c.create_text(570,350,anchor="nw",fill=INK,font=("sans",-19),tags="elapsed")
+
     def poll(self):
         for _ in range(500):
             try:
                 line=self.messages.get_nowait()
             except queue.Empty:
                 break
+            if isinstance(line,int) or line=="Starting game...":
+                if self.build_panel is not None:
+                    self.build_panel.destroy()
+                    self.build_panel=None
             if isinstance(line,int):
                 self.busy=False
                 self.bar.stop()
@@ -627,9 +664,17 @@ class Desktop:
                     messagebox.showinfo("Champions Reborn","Update installed. Reopen Champions.sh to use it.",parent=self.root)
                     self.root.destroy()
                 return
-            self.status.set(line[:150])
+            match=re.fullmatch(r"\[build-progress\] (\d+)\|\d+\|(.+)",line)
+            if match and int(match[1])<=100:
+                self.build_progress(int(match[1]),match[2])
+                continue
+            if self.build_panel is None or not line.startswith(("[build-time]", "==", "[")):
+                self.status.set(line[:150])
             if line=="Starting game...":
                 self.root.withdraw()
+        if self.build_panel is not None:
+            minutes,seconds=divmod(int(time.monotonic()-self.build_started),60)
+            self.build_panel.itemconfigure("elapsed",text=f"Elapsed {minutes}:{seconds:02}")
         self.root.after(70,self.poll)
 
     def close(self):

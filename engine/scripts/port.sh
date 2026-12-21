@@ -83,6 +83,8 @@ if [[ "$name" = rta || "$name" = rta-* ]] && [ "${RTA_DIRECT:-}" = 1 ]; then
   if [ "${RTA_REUSE:-}" = 1 ]; then
     # rta_build checked the ISO stamp and previously verified profile.
     rta_profile="$name"
+  elif [ -n "${RTA_PROFILE_CACHE:-}" ]; then
+    rta_profile=$("${py[@]}" -I "$here/rta_build.py" "$source_path" --check-cache)
   else
     rta_profile=$("${py[@]}" -I "$here/rta_profile.py" identify "$source_path")
   fi
@@ -91,6 +93,9 @@ if [[ "$name" = rta || "$name" = rta-* ]] && [ "${RTA_DIRECT:-}" = 1 ]; then
   fi
   name="$rta_profile"
 fi
+stage() {
+  if [ -n "${RTA_PROFILE_CACHE:-}" ]; then echo "$1" > "$ROOT/build/launcher-stage"; fi
+}
 game="$ROOT/games/$name"
 generated="$ROOT/generated/$name"
 native="$ROOT/build/native-$name"
@@ -99,6 +104,17 @@ export EMSDK="${EMSDK:-$ROOT/tools/emsdk}"
 [ -e "$source_path" ] || [ -e "$game/disc.iso" ] || { echo "$source_path: no such file" >&2; exit 1; }
 setup=()
 [ "$web" = 1 ] || setup=(--native-only)
+kit=0
+if [ -n "$rta_profile" ] && [ -n "${RTA_COMPONENT_CACHE:-}" ] && [ "${PS2_SHARED_RUNTIME:-1}" != 0 ]; then
+  "$here/setup.sh" --dependencies
+  . "$here/cxx.sh"
+  compiler_info=$("$cxx_bin" --version)
+  if "${py[@]}" -I "$here/rta_components.py" restore "$cxx_all" "$compiler_info"; then
+    kit=1
+    touch "$ROOT/build/launcher-kit"
+    tools="$ROOT/build/kit"
+  fi
+fi
 if { [ "$web" = 1 ] && [ ! -f "$EMSDK/emsdk_env.sh" ]; } || [ ! -x "$tools/eerecomp" ] || [ ! -x "$tools/vurecomp" ]; then "$here/setup.sh" "${setup[@]}"; fi
 # An update can bring a newer translator (the app replaces recomp/ but keeps build/): ninja compiles the tools again when their
 # sources changed, about a second when nothing did. Without this, games built after an update would still use the old translator.
@@ -117,14 +133,32 @@ fi
 
 build_native() {
   . "$here/cxx.sh"
-  shared_runtime
-  config="${cxx_flags[*]} ${runtime_lib:-own runtime}"
+  if [ "$kit" = 1 ]; then
+    runtime_lib="$tools/libps2runtime.a"
+  else
+    stage engine
+    echo "== Building engine"
+    shared_runtime
+    if [ -n "${RTA_COMPONENT_CACHE:-}" ] && [ -n "$runtime_lib" ] && [ -n "${compiler_info:-}" ]; then
+      "${py[@]}" -I "$here/rta_components.py" save "$cxx_all" "$compiler_info" "$runtime_lib" || echo "Component cache unavailable"
+    fi
+  fi
+  local fast=OFF
+  if [ -n "$rta_profile" ] && [ "${RTA_PCH:-1}" = 1 ]; then fast=ON; fi
+  config="${cxx_flags[*]} ${runtime_lib:-own runtime} $fast"
   if [ ! -f "$native/build.ninja" ] || [ "$(cat "$native/.port-config" 2> /dev/null)" != "$config" ]; then
-    cmake -S "$ROOT" -B "$native" -G Ninja -DCMAKE_BUILD_TYPE=$build_type "${cxx_flags[@]}" -DPS2_GENERATED="$generated" -DPS2_RUNTIME_LIB="$runtime_lib" > /dev/null
+    cmake -S "$ROOT" -B "$native" -G Ninja -DCMAKE_BUILD_TYPE=$build_type "${cxx_flags[@]}" -DRTA_FAST_COMPILE="$fast" -DPS2_GENERATED="$generated" -DPS2_RUNTIME_LIB="$runtime_lib" > /dev/null
     echo "$config" > "$native/.port-config"
   fi
   # a unit that crashes the compiler is built again a step lower (scripts/build_units.sh); a real error stops here as before
-  ps2_ninja "$native" ps2run || exit 1
+  stage compile
+  echo "== Compiling game"
+  if ! ps2_ninja "$native" ps2run; then
+    [ "$fast" = ON ] || exit 1
+    echo "Retrying without precompiled headers"
+    cmake -S "$ROOT" -B "$native" -DRTA_FAST_COMPILE=OFF > /dev/null
+    ps2_ninja "$native" ps2run || exit 1
+  fi
 }
 
 if [ "${RTA_REUSE:-}" = 1 ] && [ -n "$rta_profile" ]; then
@@ -263,14 +297,24 @@ translate() {
   fi
 }
 
+stage translate
 echo "== [3/6] machine code to C++"
 touch "$game/entries.txt"
 translate
 
+# Launcher profiles have a verified boot image and no extra patches.
+# Nonstandard inputs or a different upload layout retain full discovery.
+if [ "${RTA_FAST_VU:-}" = 1 ] && [ -n "$rta_profile" ] && [ ! -s "$game/entries.txt" ] &&
+   [ ! -d "$game/programs" ] && [ ! -d "$game/overlays" ] && [ "${#pnach[@]}" = 0 ] &&
+   "${py[@]}" -I "$here/rta_vu.py" "$rta_profile" "$elf" "$game"; then
+  echo "Verified vector programs from disc"
+  explore=0
+fi
 echo "== [4/6] exploring"
 if [ "$explore" = 1 ]; then
   for ((round = 1; round <= rounds; round++)); do
     build_native
+    stage explore
     echo "[port] testing round $round of at most $rounds"
     rm -f "$game/misses.txt" "$game/explore.ps2" "$game/explore_ram.bin"
     programs_before=$(count_programs)

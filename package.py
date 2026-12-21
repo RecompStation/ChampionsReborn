@@ -1,5 +1,7 @@
 from pathlib import Path
 import re
+import sys
+import subprocess
 import zipfile
 
 root = Path(__file__).resolve().parent
@@ -21,10 +23,21 @@ for name in files:
         '.iso', '.ps2', '.elf', '.state', '.sav', '.inputs', '.log', '.path', '.exe', '.dll'
     } or name.startswith(('engine/games/', 'engine/generated/', 'engine/build/', 'engine/tools/portable/'))):
         raise ValueError(name)
+components = {}
+if sys.platform == "win32" and (root/"engine/tools/portable/env.ps1").is_file():
+    subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                    "$ErrorActionPreference='Stop'; . ./engine/tools/portable/env.ps1 -Quiet; "
+                    "& ./engine/tools/portable/python/python.exe -I engine/scripts/rta_components.py package; exit $LASTEXITCODE"],
+                   cwd=root, check=True)
+    for name in ("eerecomp.exe", "vurecomp.exe", "libps2runtime.a", "manifest.json"):
+        components["engine/prebuilt/win32/"+name] = root/"engine/build/package-win32"/name
 out = root / 'Champions-Setup.zip'
 with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
     for name in files:
         z.write(root / name, name)
+    for name, path in components.items():
+        z.write(path, name)
+files.extend(components)
 with zipfile.ZipFile(out) as z:
     if z.testzip() or z.namelist() != files:
         raise RuntimeError('Setup archive verification failed')

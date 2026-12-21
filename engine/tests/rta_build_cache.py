@@ -38,6 +38,40 @@ class Incremental(unittest.TestCase):
             self.assertFalse(cache.content_valid(linked,digest))
             self.assertTrue(cache.content_valid(p,digest))
 
+    def test_bundle(self):
+        import rta_components as kit
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for name in kit.FILES:
+                (folder/name).write_bytes(b"test")
+            bundle = folder/"bundle"
+            kit.store(bundle, "native", folder, folder/kit.LIB)
+            self.assertTrue(kit.valid(bundle, "native"))
+            self.assertFalse(kit.valid(bundle, "other"))
+            (bundle/kit.LIB).write_bytes(b"damage")
+            self.assertFalse(kit.valid(bundle, "native"))
+
+    def test_disc_switch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profiles = [{"size":1, "sha256":letter*64} for letter in "AB"]
+            with patch.object(cache.rta_profile, "identify", side_effect=profiles) as identify, \
+                 patch.object(cache.rta_profile, "catalog", return_value=profiles):
+                for letter in "AB":
+                    (root/letter).write_bytes(letter.encode())
+                for i in (0,1,0,1):
+                    self.assertEqual(cache.select_profile(root/"AB"[i],root,False),profiles[i])
+                self.assertEqual(identify.call_count,2)
+
+    def test_unknown_vu_image(self):
+        import rta_vu
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"elf").write_bytes(b"short")
+            for game in (*rta_vu.OFFSETS,"unknown"):
+                self.assertFalse(rta_vu.recover(game,root/"elf",root))
+            self.assertFalse(list(root.glob("vu*")))
+
     def test_iso_recheck(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

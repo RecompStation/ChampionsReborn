@@ -78,6 +78,12 @@ Use the first window as host. USA v2.00 uses the same relay flow for
 local and remote online sessions.
 Close games before rebuilding.
 
+Build progress shows approximate overall completion, elapsed time and
+a compiler task count with an estimate for the current stage. Native Linux
+packages can include matching translator tools and RecompEngine. Packages
+made on Windows build them locally on Linux. Compatible tools and engine
+builds can be reused between editions. Game data stays separate.
+
 Choose the ISO on first launch. You can also supply it explicitly:
 
     ./Champions.sh "/path/to/your disc.iso"

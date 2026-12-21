@@ -108,6 +108,12 @@ partial class Champions : Form, IMessageFilter {
                 var target=args.SkipWhile(a=>a!="--check").Skip(1).FirstOrDefault()??form.iso;
                 form.Activate(form.InspectDisc(target));
                 form.ShowPage(0);
+                using(var progress=new BuildProgress{Size=new Size(752,425)}){
+                    progress.Report("53|26|Compiling game   107/205   ~18s left in stage");
+                    using var preview=new Bitmap(progress.Width,progress.Height);
+                    progress.DrawToBitmap(preview,progress.ClientRectangle);
+                    preview.Save(Path.Combine(checkFolder,"build-progress.png"));
+                }
                 using var fixture=JsonDocument.Parse("""{"tag_name":"v1.10.0","draft":false,"prerelease":false,"assets":[{"name":"Champions-Setup-Linux.tar.gz"},{"name":"Champions-Setup.zip","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}""");
                 if(SelectRelease(fixture.RootElement,"v1.9.0")?.Tag!="v1.10.0" ||
                     SelectRelease(fixture.RootElement,"v1.10.0")!=null)return 9;
@@ -930,8 +936,55 @@ partial class Champions : Form, IMessageFilter {
         if(!Ready())throw new Exception("Build incomplete. See launcher-build.log.");
         ShowPage(0);status.Text="Build finished. Ready to play.";
     });
+    sealed class BuildProgress : Panel {
+        readonly Stopwatch clock=Stopwatch.StartNew();
+        readonly (int Start,string Name)[] stages={
+            (1,"Verify disc and check build cache"),(10,"Prepare tools and asset index"),
+            (15,"Translate game code"),(22,"Compile engine and game"),(80,"Install game and prepare assets")};
+        int percent;
+        string detail="Preparing build tools...";
+        public BuildProgress(){
+            DoubleBuffered=true;
+            BackColor=ink;
+        }
+        public void Report(string line){
+            var parts=line.Split('|',3);
+            if(parts.Length!=3 || !int.TryParse(parts[0],out int value) || value<percent || value>100)return;
+            percent=value;
+            detail=parts[2];
+            Invalidate();
+        }
+        protected override void OnPaint(PaintEventArgs e){
+            var g=e.Graphics;
+            g.ScaleTransform(Width/752f,Height/425f);
+            using var title=new Font("Georgia",28,FontStyle.Bold,GraphicsUnit.Pixel);
+            using var body=new Font("Segoe UI",19,FontStyle.Regular,GraphicsUnit.Pixel);
+            using var accent=new SolidBrush(gold);
+            g.DrawString("Building Champions Reborn",title,accent,32,26);
+            g.DrawString($"{percent}%",title,accent,622,26);
+            for(int i=0;i<stages.Length;i++){
+                bool done=percent>=(i+1<stages.Length?stages[i+1].Start:100);
+                bool active=!done && percent>=stages[i].Start;
+                var brush=active?accent:done?Brushes.WhiteSmoke:Brushes.DarkGray;
+                g.DrawString(done?"Done":active?"Now":$"{i+1:00}",body,brush,34,92+i*41);
+                g.DrawString(stages[i].Name,body,brush,130,92+i*41);
+            }
+            g.FillRectangle(Brushes.DarkSlateGray,36,316,680,8);
+            g.FillRectangle(accent,36,316,680*percent/100,8);
+            g.DrawString(detail,body,accent,33,350);
+            var t=clock.Elapsed;
+            g.DrawString($"Elapsed {(int)t.TotalMinutes}:{t.Seconds:00}",body,Brushes.WhiteSmoke,570,350);
+        }
+    }
     async Task BuildAt(string folder,bool clean=false){
         status.Text="Preparing build\u2026";
+        int D(int v)=>(int)Math.Round(v*DeviceDpi/96d);
+        using var display=new BuildProgress{Bounds=new Rectangle(D(30),status.Top-D(436),D(752),D(425))};
+        Controls.Add(display);
+        display.BringToFront();
+        using var ticker=new System.Windows.Forms.Timer{Interval=1000};
+        ticker.Tick+=(_,_)=>display.Invalidate();
+        ticker.Start();
         var p=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe")){
             CreateNoWindow=true,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=folder};
         foreach(var arg in new[]{"-NoProfile","-ExecutionPolicy","Bypass","-File",Path.Combine(folder,"Build-RTA.ps1"),"-Iso",iso})p.ArgumentList.Add(arg);
@@ -942,7 +995,12 @@ partial class Champions : Form, IMessageFilter {
         void Record(object sender,DataReceivedEventArgs e){
             if(string.IsNullOrWhiteSpace(e.Data))return;
             lock(log)log.WriteLine(e.Data);
-            BeginInvoke(()=>status.Text=e.Data);
+            const string prefix="[build-progress] ";
+            if(e.Data.StartsWith(prefix,StringComparison.Ordinal))
+                BeginInvoke(()=>{if(!display.IsDisposed){
+                    display.Report(e.Data[prefix.Length..]);
+                    status.Text="Build details are recorded in launcher-build.log";
+                }});
         }
         proc.OutputDataReceived+=Record;proc.ErrorDataReceived+=Record;
         proc.Start();proc.BeginOutputReadLine();proc.BeginErrorReadLine();await proc.WaitForExitAsync();

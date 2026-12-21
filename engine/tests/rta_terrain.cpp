@@ -136,6 +136,16 @@ static void models(ps2::live::Bank& bank){
 int main(int argc,char** argv){
     if(argc<4)return 2;
     ps2::live::Terrain t;
+    // A mesh straddling the far plane must keep its texture, even with
+    // a reversed camera axis. Only reject fully out-of-range bounds.
+    t.depthScale=1000;
+    t.depthBias=-9;
+    t.view.pose.z={-1,0,0};
+    t.view.pose.origin={10,0,0};
+    assert(t.inRange({{-120,0,0},{-90,1,1}}));
+    assert(!t.inRange({{-120,0,0},{-91,1,1}}));
+    t.view={};
+    t.depthScale=t.depthBias=0;
     for(unsigned id=0;id<256;id++){
         t.cache[id].rgba.resize(1);
         t.lastUse[id]=++t.clock;t.residentPixels++;t.cutouts.insert(id);

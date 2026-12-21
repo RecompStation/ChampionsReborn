@@ -87,7 +87,8 @@ static void draw(const Frame& f,unsigned w,unsigned h,unsigned at,bool overlay,b
     if(device.stats && resident.addedVertices && f.tick%25==0)
         std::fprintf(stderr,"[geometry] tick=%llu extra=%u\n",(unsigned long long)f.tick,resident.addedVertices);
     const auto planned=profile?now():0;
-    bool submitted=device.draw(batch,resident,w,h,g_scratch,at,overlay,!f.sprites,
+    // Empty widget lists are intentional during direct-mode camera transitions.
+    bool submitted=device.draw(batch,resident,w,h,g_scratch,at,overlay,!f.direct && !f.sprites,
                 window && f.direct && !overlay && (visual::uiQuality(visual::flags()) || (visual::flags()&(visual::scalable|visual::uiPack))),serial);
     if(profile)std::fprintf(stderr,"[cpu-scene] %llu %llu %zu %zu %u %u\n",
         (unsigned long long)(planned-before),(unsigned long long)(now()-planned),

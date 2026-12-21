@@ -150,24 +150,47 @@ struct Interface {
     }
     // Hover draws a coloured icon followed by a dense grid of
     // displaced silhouettes. Replace only that grid with one shadow.
-    void compactHighlights(){
+    void compactHighlights(bool inventory){
+        // Shop lists have no turntable. Require the complete 10x10
+        // stencil there so ordinary repeated UI sprites stay intact.
+        constexpr unsigned side=10, copies=side*side;
+        if(sprites.size()<(inventory?26u:copies+1))return;
         std::size_t write=0;
         for(std::size_t i=0;i<sprites.size();){
-            auto icon=sprites[i++];
-            sprites[write++]=icon;
+            if(write!=i)sprites[write]=sprites[i];
+            const auto& icon=sprites[write++];
+            ++i;
+            if(!inventory && sprites.size()-i<copies)continue;
             if(icon.label || !icon.image || icon.image->width<=1 || icon.image->height<=1)continue;
+            // The shop clips the stencil one field pixel short of the
+            // item's right edge. All stencil copies must share that clip.
+            const auto right=inventory?icon.right:sprites[i].right;
+            if(right!=icon.right && right+2!=icon.right)continue;
             auto end=i;
             while(end<sprites.size()){
                 auto& s=sprites[end];
                 if(s.label || s.layer!=icon.layer || s.image!=icon.image ||
                    s.X-s.x!=icon.X-icon.x || s.Y-s.y!=icon.Y-icon.y ||
                    std::abs(s.x-icon.x)>16 || std::abs(s.y-icon.y)>16 ||
-                   s.left!=icon.left || s.top!=icon.top || s.right!=icon.right || s.bottom!=icon.bottom)break;
+                   s.left!=icon.left || s.top!=icon.top || s.right!=right || s.bottom!=icon.bottom)break;
+                if(!inventory){
+                    const auto index=end-i;
+                    // PAL rounds some adjacent columns to the same X.
+                    // Compare each row with the first, allowing repeated
+                    // coordinates on either axis after field rounding.
+                    const auto column=index%side;
+                    if(s.x!=sprites[i+column].x || s.y!=sprites[end-column].y ||
+                       (column && s.x<sprites[end-1].x) || (index && s.y<sprites[end-1].y))break;
+                }
                 ++end;
+                if(!inventory && end-i==copies)break;
             }
-            if(end-i<25)continue;
-            icon.x+=2;icon.X+=2;icon.y+=2;icon.Y+=2;icon.color=0x40000000u;
-            sprites[write++]=icon;
+            if(end-i<(inventory?25u:copies))continue;
+            if(!inventory && (sprites[end-1].y==sprites[i].y || sprites[end-1].x==sprites[i].x))continue;
+            auto shadow=icon;
+            shadow.right=right;
+            shadow.x+=2;shadow.X+=2;shadow.y+=2;shadow.Y+=2;shadow.color=0x40000000u;
+            sprites[write++]=std::move(shadow);
             i=end;
         }
         sprites.resize(write);

@@ -3804,6 +3804,28 @@ void query_mapped(WGPUMapAsyncStatus status, WGPUStringView, void *, void *) {
     else g_query_pending = false;
 }
 
+// Headless D3D12 has no swapchain to pace uploads. Concurrent clients can
+// otherwise queue hundreds of draws and retain their staging allocations.
+// The submit worker and inline path are serialized by post::drain().
+#ifdef _WIN32
+struct DrawQueue {
+    WGPUSubmissionIndex pending[8]{};
+    unsigned next = 0;
+} drawQueue;
+#endif
+void submit_draw(WGPUCommandBuffer cmd) {
+#ifdef _WIN32
+    if (!g_surface && visual::activeApi.load() == visual::d3d12) {
+        auto &oldest = drawQueue.pending[drawQueue.next];
+        if (oldest) wgpuDevicePoll(g_device, true, &oldest);
+        oldest = wgpuQueueSubmitForIndex(g_queue, 1, &cmd);
+        drawQueue.next = (drawQueue.next + 1) % std::size(drawQueue.pending);
+        return;
+    }
+#endif
+    wgpuQueueSubmit(g_queue, 1, &cmd);
+}
+
 namespace post {
 // The calls submit() makes after recording, in the same order (upload_data, the parameter records, finish, submit, the timestamps' map,
 // the poll; then present()'s present and releases).
@@ -3817,7 +3839,7 @@ void run(Job &j) {
         wgpuQueueWriteBuffer(g_queue, j.params, 0, j.records.data(), j.records.size() * kParamStride);
     }
     WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(j.enc, nullptr);
-    wgpuQueueSubmit(g_queue, 1, &cmd);
+    submit_draw(cmd);
     wgpuCommandBufferRelease(cmd);
     wgpuCommandEncoderRelease(j.enc);
     if (j.measure) {
@@ -4335,7 +4357,7 @@ void submit(WGPUTextureView present_view = nullptr) {
     const std::uint64_t t_submit = g_live ? hw::live_clock() : 0;
     {
         wt::Scope s(wt::kSubmit);
-        wgpuQueueSubmit(g_queue, 1, &cmd);
+        submit_draw(cmd);
     }
     if (g_live) hw::live_wgpu_time(card_work, t_finish, t_submit, hw::live_clock());
     {
@@ -5473,6 +5495,9 @@ bool init(Mode m) {
     else if (order.size() > 1) std::fprintf(stderr, "[gpu] graphics API: %s (%s could not be used, see above)\n", chosen->name, order[0].name);
     if (g_dx12_compiler) std::fprintf(stderr, "[gpu] Direct3D 12 shader compiler: %s (PS2_DX12_COMPILER=fxc|dxc picks)\n", g_dx12_compiler);
     g_queue = wgpuDeviceGetQueue(g_device);
+#ifdef _WIN32
+    drawQueue = {};
+#endif
 
     if (const std::string spec = os::env("PS2_GPU_PROFILE"); !spec.empty()) {
         char path[512] = {};

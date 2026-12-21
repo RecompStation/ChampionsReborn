@@ -38,8 +38,8 @@ interchange of editions or save conversion is implied.
   Three and four clients matched input digests fb913bc5 and d05ce585
   respectively. The four-process Vulkan run peaked at 2.35 GB combined
   private bytes. A separate D3D12 run was stopped at the 21 GiB safety
-  threshold. This measures headless processes on one machine. It does
-  not establish how much memory a remote session uses per device.
+  threshold before the queue fix below. These figures measure headless
+  processes on one machine.
 * S8. Run engine/tests/native_scene.py --checkpoint-audio with both ISO
   paths. Windows Vulkan matched the uninterrupted stereo PCM suffix
   and final cycle count for USA frame 5000 to 8405 (2,726,752 stereo
@@ -49,6 +49,29 @@ interchange of editions or save conversion is implied.
 * S9–S10. Updated the setup guides and checked Windows launcher startup,
   both archives, the Linux bridge cross-build and all ten updater tests.
   Linux, Steam Deck, public rooms and mixed-device play need runtime QA.
+
+### S7 follow-up on Windows memory use
+
+Four simultaneous D3D12 processes without display surfaces queued up to
+183 pending submissions per client in the reproduction. Private bytes
+passed 7 GiB combined within nine seconds. In gpu.cpp, submit_draw now
+waits for the oldest of eight draw submissions before reusing its slot on
+D3D12 without a surface. Window presentation and Vulkan are unchanged.
+
+To reproduce, run four headless USA hub clients from the same disposable
+checkpoint with separate save directories, PS2_SCALE=1, RTA_VISUAL=16,
+PS2_GPU_BACKEND=d3d12 and PS2_GPU_HW_MEMLOG=100. Check max_inflight and
+combined process private bytes. After the change, all four completed
+2,800 frames with at most eight pending submissions each, peaking at
+2.34 GiB combined. RoomTests --game --launcher-defaults on D3D12 also
+passed with four matching input digests (a3e18585), peak 2.41 GiB combined.
+
+On the RX 7900 XT, single windowed USA Reborn hub runs at 1280×720 and
+1× scale lasted 946 s on D3D12 and 945 s on Vulkan. From minute five to
+exit, private bytes rose about 5 MiB each and dedicated GPU memory held
+at 458 and 589 MiB respectively. RTA_PACING_TRACE with redirected output
+slowed these runs. Use tracing off for performance checks. Separate
+3840×2160, 4× checks covered startup and Blood1 on both APIs.
 
 ## Native UI quality (U1â€“U8)
 

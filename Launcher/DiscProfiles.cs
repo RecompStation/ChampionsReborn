@@ -74,7 +74,6 @@ partial class Champions {
                 Remember(await Task.Run(()=>InspectDisc(iso)));
             });
         }
-        if(args.Contains("--resume") && Ready())await Run("newest");
-        else if(instance==1 && args.Length==0 && File.Exists(automatic) && profile!=null)await CheckUpdate(true);
+        if(instance==1 && args.Length==0 && File.Exists(automatic) && profile!=null)await CheckUpdate(true);
     }
 }

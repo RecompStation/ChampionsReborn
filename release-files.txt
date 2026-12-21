@@ -86,6 +86,7 @@ engine/runtime/include/ps2/disc_bundle.hpp
 engine/runtime/include/ps2/ee_live.hpp
 engine/runtime/include/ps2/ee_live_abi.hpp
 engine/runtime/include/ps2/fpu.hpp
+engine/runtime/include/ps2/fps.hpp
 engine/runtime/include/ps2/generated.hpp
 engine/runtime/include/ps2/hide_home.hpp
 engine/runtime/include/ps2/hitch.hpp
@@ -95,7 +96,6 @@ engine/runtime/include/ps2/mmi.hpp
 engine/runtime/include/ps2/os.hpp
 engine/runtime/include/ps2/pace.hpp
 engine/runtime/include/ps2/state.hpp
-engine/runtime/include/ps2/state_request.hpp
 engine/runtime/include/ps2/system.hpp
 engine/runtime/include/ps2/video.hpp
 engine/runtime/include/ps2/vu.hpp
@@ -391,6 +391,9 @@ engine/tools/ps2_disc_toolkit/profiles.py
 engine/web/shell.html
 engine/profiles.json
 engine/scripts/rta_build.py
+engine/scripts/rta_progress.py
+engine/scripts/rta_vu.py
+engine/scripts/rta_components.py
 engine/scripts/rta_profile.py
 engine/scripts/rta_prompt.py
 engine/scripts/rta_motion.py

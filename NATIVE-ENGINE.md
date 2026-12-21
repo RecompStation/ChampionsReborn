@@ -5,6 +5,74 @@ the default compatibility path) and **Reborn Renderer** (formerly Native,
 experimental). Historical test results and internal identifiers retain the
 earlier terms. The mode bit and saved profiles are unchanged.
 
+## S1–S10 stability checks
+
+Windows local checks use isolated profiles. The managed campaign path is USA
+2.00 only. EU 1.01 remains an experimental separate build. No online
+interchange of editions or save conversion is implied.
+
+* S1–S2. RoomTests --campaign-codec exercises 310,397 compressed bytes
+  and six malformed cases. --large-campaign checks all four relay peers
+  receive the same 310,392-byte random record. This tests transport only.
+  The game removes previous party records before transmission and installs
+  the selected party on load. A guest saved a private hub slot and later hosted
+  it. Both clients matched at tick 600 (811c9dc5, zero combat actors).
+  A second test loaded Blood1 from slot 3 (346e5931, 810 actors). Both
+  checked scheduler seed and checksum as well as world counters.
+* S3. Dropping P2 then importing via P1 in the hub changed the local roster
+  from two to one and back to two on each edition. rta_party.hpp uses the
+  original area reload. Temporary events may reset. Replaying old drops
+  or timers into the reloaded area would risk duplicating rewards.
+* S4–S5. At scale 1, seven paired enhanced-shadow on/off samples of moving
+  local P2 per edition and API showed no broad moving rectangle. This
+  does not cover every wall or remote session. frame_audit.py found no
+  failures across 600 consecutive offscreen frames each for USA Blood1
+  and EU hub on Windows Vulkan and D3D12. Physical display pacing remains
+  a device check.
+* S6–S7. On the USA loopback room, use RoomTests --game --launcher-defaults
+  --party-pair with RTA_DISC_TRAVEL=1 and RTA_DISC_LOOT=5. Isolate
+  lobby Cross retries from the scripted inputs after the area change.
+  Both peers saw 46 hits, four awards, one item, one pickup and eight
+  gold at Blood1 tick 3000 (ea5f623a). The co-op arena had 1,737 actors
+  at tick 600 (8b371671). No later campaign saves were available.
+  Three and four clients matched input digests fb913bc5 and d05ce585
+  respectively. The four-process Vulkan run peaked at 2.35 GB combined
+  private bytes. A separate D3D12 run was stopped at the 21 GiB safety
+  threshold before the queue fix below. These figures measure headless
+  processes on one machine.
+* S8. Run engine/tests/native_scene.py --checkpoint-audio with both ISO
+  paths. Windows Vulkan matched the uninterrupted stereo PCM suffix
+  and final cycle count for USA frame 5000 to 8405 (2,726,752 stereo
+  frames, 41,354,584,223 cycles) and EU 6000 to 9405 (3,268,800 stereo
+  frames, 55,473,019,605 cycles). The historical early drift did not
+  reproduce here. This does not promise arbitrary checkpoint accuracy.
+* S9–S10. Updated the setup guides and checked Windows launcher startup,
+  both archives, the Linux bridge cross-build and all ten updater tests.
+  Linux, Steam Deck, public rooms and mixed-device play need runtime QA.
+
+### S7 follow-up on Windows memory use
+
+Four simultaneous D3D12 processes without display surfaces queued up to
+183 pending submissions per client in the reproduction. Private bytes
+passed 7 GiB combined within nine seconds. In gpu.cpp, submit_draw now
+waits for the oldest of eight draw submissions before reusing its slot on
+D3D12 without a surface. Window presentation and Vulkan are unchanged.
+
+To reproduce, run four headless USA hub clients from the same disposable
+checkpoint with separate save directories, PS2_SCALE=1, RTA_VISUAL=16,
+PS2_GPU_BACKEND=d3d12 and PS2_GPU_HW_MEMLOG=100. Check max_inflight and
+combined process private bytes. After the change, all four completed
+2,800 frames with at most eight pending submissions each, peaking at
+2.34 GiB combined. RoomTests --game --launcher-defaults on D3D12 also
+passed with four matching input digests (a3e18585), peak 2.41 GiB combined.
+
+On the RX 7900 XT, single windowed USA Reborn hub runs at 1280×720 and
+1× scale lasted 946 s on D3D12 and 945 s on Vulkan. From minute five to
+exit, private bytes rose about 5 MiB each and dedicated GPU memory held
+at 458 and 589 MiB respectively. RTA_PACING_TRACE with redirected output
+slowed these runs. Use tracing off for performance checks. Separate
+3840×2160, 4× checks covered startup and Blood1 on both APIs.
+
 ## Native UI quality (U1â€“U8)
 
 UI quality, UI scale and HD UI textures supersede the earlier UI controls.
@@ -954,14 +1022,198 @@ submitted 11700 and 9000 water quads respectively with either setting.
 The dry EU hub at tick 4040 was byte-identical across water settings.
 Physical pointer hover and Linux runtime were not exercised.
 
-### Optimization handoff
+### O11–O20 performance follow-up
 
-O1–O10 complete. Resume with render-thread scheduling and interpolation
-handoffs on US Blood1. Trace skipped ticks, queue arrival, scene build and
-surface timing together. Check the 1% lows against 50 FPS at max (47.79)
-and 60 FPS off (51.14) on Vulkan. Use the EU hub as the control and keep
-the discontinuity guard on scene changes. The one audio underrun at
-checkpoint restore is separate from steady gameplay.
+O11–O13. With RTA_PACING_TRACE=1, performance_replay.py now pairs
+scene-post, start and ready with surface and update times. Build duration
+includes any intervening display work. Blood1 held ticks 1827, 1840,
+1851, 1921, 1944 and 1961 because the detached interface lost multiple
+layers together. Keep this protection and the adjacent-tick rule.
+The renderer now checks the existing display deadline between model
+preparation and lighting. It can sample the last sealed pair while the
+next scene is being prepared, without reading the in-progress vertices.
+Inventory, effect handoffs, changed zones, epochs and backlog inhibit it.
+
+O14–O17. The existing worker pool shares large lighting conversions,
+copies the lower depth layer alongside the main layer and schedules
+terrain in 16-row bands. The coverage budget and triangle order within
+each pixel are unchanged. Keep Vulkan early acquisition. The queue guard
+avoids more GPU work when an additional presentation is waiting. No new
+fence, readback or additional queue depth. In the US max Vulkan trials
+median p95 time from posting to scene start was 4.87 ms. The build
+including presentation work took 12.32 ms at p95. Separate instrumented
+runs measured lights at 4.31 and 4.27 ms p95, too close to claim a large
+lighting speedup.
+
+O16 cache follow-up. The upload ring evicted entries behind its write
+head even when the new span was unused. Only evict overlapping entries
+from the previous lap, retaining current-serial protection. In the 95-tick
+US Vulkan Original capture this reduced GS submissions from 5663 to 93.
+All 36 captures matched the pre-cache-fix build byte for byte. The local
+Vulkan two-client party test (launcher defaults with max Reborn effects,
+1x internal scale) exceeded the 4 GiB aggregate private memory guard on
+v0.2.1. The corrected run peaked at 1,497,821,184 sampled private bytes
+combined and completed with 506 distinct pad frames per client, digest
+02681f85. This is a local relay check, not a live online session.
+
+O18. In a cold US checkpoint replay, the producer stalled for 251 ms
+after delivering about 50 ms of audio. Reborn starts with a 75 ms first
+fill when launching with a checkpoint and stretching enabled. The normal
+restart threshold remains 50 ms. All 12 paired runs went from one
+underrun to zero and reported no drops. This is callback telemetry,
+without a speaker listening test.
+
+O19–O20. Windows RX 7900 XT, same O1–O10 routes and settings. The paired
+baseline is v0.2.1. FPS includes interpolated advancing presentations.
+Vulkan US values are medians of three pairs. Other rows are single pairs.
+
+| Route | FPS before / after | 1% low before / after | p95 ms before / after |
+| --- | ---: | ---: | ---: |
+| Vulkan US max | 105.22 / 115.03 | 46.47 / 51.72 | 16.39 / 15.14 |
+| Vulkan US off | 116.15 / 117.24 | 50.63 / 52.47 | 13.40 / 11.86 |
+| Vulkan EU max | 119.78 / 120.05 | 62.18 / 67.00 | 12.11 / 10.81 |
+| Vulkan EU off | 120.01 / 119.97 | 86.43 / 88.05 | 10.21 / 10.31 |
+| D3D12 US max | 104.94 / 115.77 | 47.74 / 49.51 | 15.97 / 14.25 |
+| D3D12 US off | 116.76 / 116.95 | 53.61 / 52.94 | 13.42 / 10.48 |
+| D3D12 EU max | 120.00 / 120.05 | 61.04 / 71.00 | 12.50 / 11.02 |
+| D3D12 EU off | 120.01 / 120.02 | 78.30 / 86.77 | 10.45 / 10.80 |
+
+All pairs matched tick/cycle sequences with zero failed or unclassified
+presents. Before the shadow change all 36 captures matched byte for byte
+across both editions, APIs and Original, Reborn off and max. After the shader change, all 24
+Original and Reborn-off controls still matched. All 12 max images changed.
+Windows and Linux packages checked. Linux and Deck runtime unmeasured.
+Final paired logs are under engine/build/o20/r2perf*. The next investigation is the
+incomplete HUD and automap submissions on held Blood1 ticks. Do not
+interpolate across broken pairs to meet the outstanding 1% low goals.
+
+### Optimization handoff after O20
+
+Resume with the held Blood1 ticks above. Trace the HUD and automap layers
+from submission through detachment before changing the frame scheduler.
+Keep the complete-frame safeguards. Recheck 1% lows on the same paired
+routes with the FPS counter off. The optional Display counter counts
+successful presentations including interpolation over half-second windows,
+not simulation ticks or monitor scanout.
+
+### Directional shadow extent
+
+Champions provides the focus. The shared GPU shader moved from a fixed
+seven-texel edge blend to independent horizontal and vertical margins
+covering one eighth of the map. This spreads the High fade over roughly
+48 light-space units instead of 1.31. Inner shadows, local lights and
+the Original path retain their previous behavior. The GPU test moves the
+map across a fixed caster and receiver. In Blood1 at ticks 1803, 1830
+and 1865 the shadow-disabled controls were identical on both APIs.
+Relative to shadows off, red-channel darkening at tick 1803 on Vulkan
+at x=1086 and y=520,526,532 fell from 24,39,45 to 2,5,21 respectively.
+These samples check the projection margin near the crystal. They do
+not duplicate the exact wall camera path in Shadow_Plane_Area.mp4.
+
+### CS1–CS10 directional shadows
+
+- CS1–2. The O20 single-map fade could still follow the player. Captured
+  US 2.00 Blood1 from 1800 and EU 1.01 hub from 9300 before changing it.
+  Champions supplies its camera, focus, sun, caster data and quality.
+  The shared engine selects nested light-space squares around the focus,
+  moving the center toward the view axis at subject depth by at most 96 units.
+- CS3–4. Each projection snaps independently to a world-anchored texel grid.
+  A single reverse-Z depth atlas uses a viewport per cascade. Spans are
+  384, 768 and 1536 world units. Low has one 512 tile (1 MiB), Medium
+  has 1024 and 512 tiles (6 MiB), High has 2048, 1024 and 512 (24 MiB).
+  The separate optional local map costs another 1 MiB.
+- CS5–6. Static and animated casters reuse existing geometry, visibility
+  and cutouts. The cascade number travels in the upper instance byte.
+  Receivers adjust depth bias by texel footprint and surface slope.
+  Blend across the outer eighth, reserving three texels for filtering.
+  Only the last map fades to full light. Missing scene casters and
+  the finite outer edge remain possible limitations.
+- CS7–8. Both launchers and Options → Visual → Lighting and effects
+  use the existing Shadows row. Enabled legacy preferences map to Medium.
+  RTA_SHADOW_QUALITY selects 1–3 separately from enablement. Effects Low
+  still skips the local map. Skip unlit static ranges and stop sampling
+  once coverage is complete. High still pays for three caster projections.
+- CS9. The generated GPU fixture measured integrated shadow strength
+  723948 before, across and beyond each internal boundary. It also
+  checked subtexel motion, HUD protection and the last edge. At the
+  three Blood1 samples above, Medium and High both produced 24,39,45
+  on Vulkan and D3D12. This restores coverage near the old edge.
+  The exact video wall route and online multiplayer remain unverified.
+- CS10. Windows RX 7900 XT, 4K window output, 4x scale, 120 Hz target,
+  210 ticks including 40 warmup. Short moving runs below show advancing
+  FPS including interpolated frames. All 12 runs matched baseline
+  tick/cycle sequences with zero failed or unclassified presents.
+
+| Scene and API | Previous | Low | Medium | High | High 1% low |
+|---|---:|---:|---:|---:|---:|
+| US Blood1 Vulkan | 114.85 | 114.21 | 109.40 | 104.02 | 48.28 |
+| US Blood1 D3D12 | 112.75 | 112.30 | 103.34 | 108.33 | 49.71 |
+| EU hub Vulkan | 119.99 | 120.09 | 120.16 | 120.07 | 72.23 |
+| EU hub D3D12 | 120.03 | 120.15 | 119.52 | 120.06 | 78.96 |
+
+The final 60 offscreen captures at offsets 3, 30 and 65 matched the
+candidate build, including 24 byte-identical pre-change Original and
+shadows-off controls. In-game cycling from Medium through High, Original,
+Low and back passed on US Vulkan and EU D3D12. Packages checked locally.
+Linux and Steam Deck runtime remain untested. Resume the O20 HUD and
+automap investigation separately.
+
+### HUD and automap follow-up after CS10
+
+The six O20 holds originate before interface assembly. At Blood1 tick
+1827 the adapter received 32 widgets and no map. Tick 1828 supplied
+16 widgets and 1291 map tiles. At 1944 the map arrived early and 1945
+had no map. The existing split and restart checks still govern the merge.
+Do not infer a complete HUD from a tile count or reuse an old map.
+
+The adapter reserves bounded grid storage, tests all four visibility
+bytes before projection and builds visible tiles in place. Interface
+assembly remembers the last texture binding within a submission and
+computes the four distinct corners for each six-vertex quad. The early
+widget range moves into the completing submission. No cross-frame
+texture cache, interpolation change or new per-level rules.
+
+Windows measurements use the CS10 routes with High shadows, pass profiling
+and frame audits enabled, 210 ticks with 40 warmup. Blood1 on US 2.00
+had four paired trials across Vulkan and D3D12. Median objects pass time
+(including actors and UI) ranged from 1.165–1.216 ms before and
+0.979–1.042 ms after. Advancing FPS including interpolation rose from
+103.38–105.18 to 108.55–110.86. EU 1.01 hub stayed near 120 on both APIs.
+Short-run 1% lows were mixed, including EU Vulkan 79.73 to 73.92.
+All six pairs matched update ticks, cycles and audit records by tick,
+with zero failed or unclassified presents. All 56 offscreen captures
+matched byte for byte across Reborn High, extras off and Original,
+including all six US holds and recoveries on both APIs. Local logs in
+engine/build/hud21. Linux package verified, Linux and Deck runtime untested.
+
+Next measure the producer's display-field boundaries against completed
+UI runs and the presentation deadline. Keep the complete-frame guard
+and never interpolate across a missing tick.
+
+### Frame pacing and split HUD submissions
+
+The US Blood1 producer still splits six layouts over two fields on the
+recorded route. Previously each split built a disposable world and reset
+the display clock. After model and light tracking, check the detached
+layers before expanding water, terrain and actors. For a confirmed split,
+retain the prefix for the next tick only, keyed by scene, epoch and tick.
+Finish sampling the previously sealed pair on its existing clock. A tick
+gap still breaks interpolation and the late completeness guard remains.
+A hidden map or the end of a single effect is legal.
+
+Windows 4K, 4x scale, 120 Hz requested, High shadows, 420 ticks per run
+including 40 warmup. US 2.00 Blood1 median scene-start to scene-ready
+on the six split ticks went from 11.39 to 6.78 ms on Vulkan and 8.59 to
+6.68 ms on D3D12. Advancing FPS went from 116.87 to 117.00 and 112.28
+to 116.62. EU 1.01 hub held near 120 on both APIs. Short-run 1% lows
+varied, including EU D3D12 80.96 to 77.16. No tick or cycle changes.
+All 3641 scene samples referenced sealed ticks with HUD coverage. No
+partial ticks sampled or failed or unclassified presents. Capture audit
+at 1x checked 840 consecutive frames across four runs for health bar,
+brightness and black frames. All 92 paired 4x captures matched exactly,
+including split boundaries, pause transitions, extras off and Original.
+See engine/build/pace22. These checks do not cover every scene, online
+play, physical display output or Linux and Steam Deck runtime.
 
 ### Save and lobby fixes after O10
 

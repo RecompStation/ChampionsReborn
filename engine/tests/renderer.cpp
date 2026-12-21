@@ -195,6 +195,25 @@ int main(){
     assert(frame.vertices[6].color==2 && frame.vertices[12].color==1);
     assert(frame.vertices[6].x==100.f/128-1 && frame.offsets.size()==1);
     assert(frame.vertices[6].u==12.f/80);
+    {
+        // Reverse map order, shared pages, then a page switch and return.
+        Interface grid;
+        auto other=std::make_shared<Texture>(*tex);
+        for(unsigned i=0;i<4;++i){
+            auto& tile=grid.map.emplace_back();
+            tile.image=i==1?other:tex;
+            for(unsigned k=0;k<4;++k)tile.p[k]={48.f,-16.f,0,0,10*i+k};
+        }
+        Frame map;
+        map.w=map.h=128;
+        map.appendInterface(grid);
+        assert(map.mapEnd==24 && map.offsets.size()==2);
+        constexpr unsigned order[]={0,1,2,2,1,3};
+        for(unsigned i=0;i<24;++i){
+            assert(map.vertices[i].color==10*(3-i/6)+order[i%6]);
+            assert((map.vertices[i].texture==map.vertices[0].texture)==(i/6!=2));
+        }
+    }
     using Surface=engine::render::gpu::Surface;
     assert(Surface::needsEdge(Surface::coverage(Surface::Coverage::high)));
     assert(!Surface::needsEdge(Surface::coverage(Surface::Coverage::belowReference)));
@@ -213,6 +232,31 @@ int main(){
     old.world=next.world=old.zone=next.zone=next.detached=1;
     old.tick=100;next.tick=101;
     old.coverage=Frame::hud|Frame::automap|Frame::overlays;
+    {
+        SceneLayer input;
+        input.serial=input.detached=1;
+        old.w=next.w=640;old.h=next.h=224;
+        auto defer=[&]{return old.deferLayers(input,640,224,101,0,1);};
+        assert(defer());
+        input.map.emplace_back();
+        assert(defer());
+        input.authoredEffects=1;
+        assert(!defer());
+        input.map.clear();
+        assert(defer());
+        input.dropped=1;assert(!defer());input.dropped=0;
+        input.outputHeight=509;assert(!defer());input.outputHeight=0;
+        assert(!old.deferLayers(input,640,224,102,0,1));
+        assert(!old.deferLayers(input,640,224,101,1,1));
+        assert(!old.deferLayers(input,640,224,101,0,2));
+        assert(!old.deferLayers(input,512,256,101,0,1));
+        input.sprites.push_back({tex,1,-500,-200,0,0,-420,-160,1,1,0,0,1280,448,0});
+        assert(!defer()); // A hidden automap alone is legal.
+        auto& fade=input.sprites.front();
+        fade.x=-640;fade.y=-224;fade.X=640;fade.Y=224;
+        unsigned mask;
+        assert(!Frame::readLayers(input,640,224,mask) && !defer());
+    }
     for(auto incomplete:{0u,unsigned(Frame::automap),unsigned(Frame::overlays)}){
         next.coverage=incomplete;
         assert(next.splitAfter(old));

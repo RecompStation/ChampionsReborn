@@ -24,7 +24,7 @@ The launchers identify the disc by size and SHA-256. The build also checks SYSTE
 | USA v2.00 NTSC | SLUS_209.73 | Existing enhancements and online rooms |
 | Europe v1.01 PAL | SLES_530.39 | Experimental enhancements and online rooms with original language selection |
 
-Use **Choose ISO** on Windows or `./Champions.sh --choose` on Linux to switch. Each disc has a separate build, progress folder and snapshots. Existing USA saves stay in place. Display and input preferences are shared. Both editions use the shared menu, camera, save prompt and multiplayer modifications. Rebuild existing installations after replacing setup files. Start a fresh session instead of resuming an older snapshot. Custom labels are English. Use matching editions for multiplayer testing. Mixed-edition synchronization is unverified and saves are separate.
+Use **Choose ISO** on Windows or `./Champions.sh --choose` on Linux to switch. Each disc has a separate build and progress folder. Existing USA saves stay in place. Display and input preferences are shared. Both editions use the shared menu, camera, save prompt and multiplayer modifications. Rebuild existing installations after replacing setup files. Start a fresh session after updating. Custom labels are English. Use matching editions for multiplayer testing. Mixed-edition synchronization is unverified and saves are separate.
 
 To add another verified revision, add a unique ID and game directory to [the catalog](engine/profiles.json) with the disc and boot hashes, size in bytes, languages and SYSTEM.CNF fields. Start with `patchSet` set to `original`. Never reuse US addresses without verifying the new executable. Test with `python engine/tests/rta_profiles.py` and build locally from the matching disc. Keep disc images and generated game files out of Git.
 
@@ -99,7 +99,10 @@ The game restores
 the saved world and difficulty with the current party. Loading does
 not install the host's save on guests' devices. Save separately as usual.
 Use a spare slot while testing. Only supported campaign levels appear.
-Large saves (over 64 KiB compressed) can fail to transfer.
+Use the same updated build on every device. Load Campaign on USA v2.00
+supports the full campaign record, including saves over 64 KiB compressed.
+Wait for the transfer and verification to finish before leaving the lobby.
+If the connection fails, rejoin and select the host's save again.
 
 ## Developer checks
 
@@ -111,6 +114,12 @@ From the repository root, build and test the service with the .NET 10 SDK.
 dotnet build Rooms -c Release
 dotnet run --project RoomTests -c Release
 ```
+
+Pass `--large-campaign` to RoomTests to send a full incompressible world
+through four relay seats. For the saved-game test, set `RTA_DISC_IMPORT`
+to a disposable fixture ID and `RTA_TEST_CAMPAIGN_SLOT` to the zero-based
+slot shown first by the save browser. Run RoomTests with
+`--game --launcher-defaults --party-pair --host-import --load-campaign`.
 
 The network tests start a loopback server, exercise two through four seats,
 verify per-frame input order, simulate UDP loss and check relay-only rooms.
@@ -143,8 +152,8 @@ See the [native engine roadmap](NATIVE-ENGINE.md#roadmap) for completed phases, 
 
 Use **Visual** in the launcher or **Options > Visual** in the title and pause menus. Select **Apply visual** in the launcher. In-game changes apply immediately and are saved to the launcher, except that Rendering Mode and HD texture packs take effect on the next start. Anti-aliasing defaults to on. Other effects are opt-in.
 
-- **Effects quality** changes the cost of enabled effects. Low reduces shadow
-  resolution, reflection steps and fullscreen filter work.
+- **Effects quality** changes the cost of enabled effects. Low skips local GPU
+  shadows and reduces reflection steps and fullscreen filter work.
 - **Image quality** includes Anti-aliasing (formerly Edge smoothing), Color Boost Level,
   Contrast Level, HD texture packs and, in Reborn Renderer mode, Anisotropic filtering. The
   latter builds mipmaps for opaque terrain and takes up to four samples.
@@ -158,10 +167,12 @@ Use **Visual** in the launcher or **Options > Visual** in the title and pause me
   Reflections and Distance haze. Enhanced lighting selects the
   previous World lighting effect. Dynamic selects the local light option.
   Existing combined lighting settings persist until you change Lighting.
-- **Shadows** accepts either legacy Cast shadows or GPU shadows as Enhanced.
-  Reborn Renderer uses a directional GPU shadow map (2048 x 2048 on High or 512 x 512
-  on Low). Original uses the CPU scene map. Both work independently of Lighting.
-  Casters outside the submitted scene can be missing.
+- **Shadows** in Reborn Renderer offers Original, Low, Medium and High.
+  Original disables the extra GPU shadows. Low uses one compact map.
+  Medium blends two maps to extend coverage and High uses three for
+  the longest reach. Existing enabled shadow settings start at Medium
+  unless a level has been saved. Original renderer keeps Original and
+  Enhanced. Casters outside the submitted scene can be missing.
 - **Advanced** keeps Native animation available. Original also offers Native
   character meshes, Enhanced geometry and Contact shadows. In the launchers,
   unavailable settings are disabled and retain their values when switching modes.
@@ -199,9 +210,9 @@ keeps its original timing. Actual frame rates depend on hardware and scene.
 In Reborn Renderer, enable **PBR materials** in Visual settings (Advanced
 in game) for richer highlights on supported surfaces. This reuses the old
 Surface materials preference. Normal mapping and Reflections remain separate.
-Try Dynamic lighting with Enhanced shadows and High Effects quality for a
-2048 x 2048 directional map and one 512 x 512 local shadow where a stable
-light qualifies. Low uses a 512 x 512 directional map and skips local shadows.
+Try Medium shadows first. Choose High for more detail near the camera
+and longer shadow coverage. Dynamic lighting with High Effects quality
+can add a 512 x 512 local shadow where a stable light qualifies.
 Both disc editions work without an extra material pack.
 Enhanced water keeps the original lava map colour and ripple motion without
 applying clear-water refraction or shoreline foam to that map.

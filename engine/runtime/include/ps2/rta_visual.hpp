@@ -99,6 +99,18 @@ inline void setTone(unsigned levels){
     std::fflush(stderr);
 }
 inline const bool nativeStartup=(startup&nativeMode)!=0;
+// Both legacy enhanced shadow flags migrate to Medium. The existing
+// flags still own enablement and the Original renderer's binary mode.
+inline std::atomic<unsigned> shadowQuality{[](){
+    auto v=os::env("RTA_SHADOW_QUALITY");
+    return v.size()==1 && v[0]>='1' && v[0]<='3'?unsigned(v[0]-'0'):2u;
+}()};
+inline void setShadowQuality(unsigned level){
+    if(level<1 || level>3)return;
+    shadowQuality.store(level);
+    std::fprintf(stderr,"[rta-shadow-quality] %u\n",level);
+    std::fflush(stderr);
+}
 inline std::atomic<unsigned> geometry{[](){
     auto v=os::env("RTA_GEOMETRY");
     return v.size()==1 && v[0]>='0' && v[0]<='3'?unsigned(v[0]-'0'):0u;

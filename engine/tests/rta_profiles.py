@@ -93,7 +93,7 @@ class Profiles(unittest.TestCase):
         # Only the verified USA layout provides the optional online hooks.
         # A missing shared hook or a new unreviewed exception must still fail.
         online = set("""
-            nativeCommand hostEvents discCollect discStart discCheckpoint discBrowser discBrowserEnd discEnd discCallbacksEnd discPredict discClone discComm
+            nativeCommand hostEvents discCollect discStart discCheckpoint discBrowser discBrowserEnd discEnd discCallbacksEnd discPredict discClone discLastGuest discComm
             directLoot placedReplay placedConstruct groundDestroy placedDestroy localPrompt
             interactionTarget interactionPrompt interactionUse namedDrop itemPickup itemResult
             itemReplay itemAllocate itemConstruct itemLanded embeddedLoot mapLoot lootRoll
@@ -118,6 +118,7 @@ class Profiles(unittest.TestCase):
         self.assertEqual(eu["hooks"].keys() - us["hooks"].keys(), {"partyConfirmation"})
         self.assertEqual(eu["hooks"]["partyConfirmation"], "18D7F0")
         self.assertEqual(eu["hooks"]["prepareLoad"], "18D850")
+        self.assertEqual(us["hooks"]["discLastGuest"], "1DB90C")
         self.assertEqual(us["hooks"]["prepareLoad"], "18D9AC")
         self.assertEqual(us["addresses"].keys(), eu["addresses"].keys())
         self.assertNotEqual(us["addresses"], eu["addresses"])
@@ -147,7 +148,7 @@ class Profiles(unittest.TestCase):
             index.touch()
             for number,game in [(1,"rta"), (2,"rta-eu-101"), (3,"rta"), (1,"rta")]:
                 expected_icons="xbox" if number==1 and launch.called else "playstation"
-                launch.return_value.__enter__.return_value.stderr=["[rta-geometry] 3\n","[rta-geometry] 4\n","[rta-tone] 14\n","[rta-tone] 109\n","[rta-tone] 70\n","[rta-tone] 110\n","[rta-tone] 16\n","[rta-hz] 165\n","[rta-hz] 999\n","[rta-api] 1\n","[rta-api] 2\n","[rta-glyphs] xbox\n","[rta-visual] 2147483647\n","[rta-visual] 2147483648\n"]
+                launch.return_value.__enter__.return_value.stderr=["[rta-shadow-quality] 3\n","[rta-shadow-quality] 0\n","[rta-fps] 1\n","[rta-fps] 2\n","[rta-geometry] 3\n","[rta-geometry] 4\n","[rta-tone] 14\n","[rta-tone] 109\n","[rta-tone] 70\n","[rta-tone] 110\n","[rta-tone] 16\n","[rta-hz] 165\n","[rta-hz] 999\n","[rta-api] 1\n","[rta-api] 2\n","[rta-glyphs] xbox\n","[rta-visual] 2147483647\n","[rta-visual] 2147483648\n"]
                 reserve.return_value = (number, nullcontext())
                 iso = self.root/(game+".iso")
                 iso.write_bytes(b"US" if game=="rta" else b"EU")
@@ -176,8 +177,10 @@ class Profiles(unittest.TestCase):
                 shared = saves if game=="rta" else saves/"Profiles"/"eu-1.01"
                 env = launch.call_args.kwargs["env"]
                 updated=expected_icons=="xbox"
+                self.assertEqual(env["RTA_SHADOW_QUALITY"],"3" if updated else "2")
                 self.assertEqual(env["RTA_GEOMETRY"],"3" if updated else "0")
                 self.assertEqual(env["RTA_TONE"],"109" if updated else "0")
+                self.assertEqual(env["RTA_FPS"],"1" if updated else "0")
                 self.assertEqual(env["RTA_RENDER_HZ"],"165" if updated else "0")
                 self.assertEqual(env["RTA_GRAPHICS_API"],"1" if updated else "0")
                 self.assertEqual(env["RTA_VISUAL"], "2147483647" if updated else "17" if number==1 else "16")

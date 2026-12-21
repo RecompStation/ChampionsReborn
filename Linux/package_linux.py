@@ -1,4 +1,5 @@
-"""Build a source-only setup with Unix permissions and LF scripts."""
+"""Build a Linux setup with Unix permissions and LF scripts."""
+import sys
 import tarfile
 import re
 import io
@@ -20,6 +21,11 @@ package=next(Path(folder)/runtime.lower()/version for folder in assets["packageF
 extra={"Linux/Bridge":root/"Linux/bin/portable/Bridge",
        "Linux/dotnet/LICENSE.TXT":package/"LICENSE.TXT",
        "Linux/dotnet/THIRD-PARTY-NOTICES.TXT":package/"THIRD-PARTY-NOTICES.TXT"}
+if sys.platform == "linux":
+    subprocess.run(["bash", "-ec", "source Linux/tools.sh; prepare_tools; "
+                    "python3 -I engine/scripts/rta_components.py package"], cwd=root, check=True)
+    for name in ("eerecomp", "vurecomp", "libps2runtime.a", "manifest.json"):
+        extra["engine/prebuilt/linux/"+name] = root/"engine/build/package-linux"/name
 names = ["VERSION","Linux/tools.sh","Linux/tools.lock", "Linux/updates.py", "LICENSE", "Launcher/OnlineRoom.cs", "Linux/Bridge.csproj",
          "Linux/Bridge.cs", "Linux/launcher.py", "Linux/desktop.py", "Linux/README.md", "Linux/Champions.sh"]
 names.append("Linux/scenery.py")
@@ -41,7 +47,7 @@ with tarfile.open(archive,"w:gz") as out:
         entry=tarfile.TarInfo("Champions-Reborn/"+name)
         expected.append(entry.name)
         entry.size=len(data)
-        entry.mode=0o755 if name=="Linux/Bridge" else 0o644
+        entry.mode=0o755 if path.name in {"Bridge","eerecomp","vurecomp"} else 0o644
         out.addfile(entry,io.BytesIO(data))
     for name in names:
         path = (root/name).resolve()

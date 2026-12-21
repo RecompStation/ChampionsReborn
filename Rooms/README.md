@@ -90,6 +90,6 @@ The launcher tries direct UDP between peers, with WebSocket relay for
 unreachable pairs. It uses a three-frame input delay and redundant samples.
 A slow peer can stall everyone. The clients do not exchange game memory
 or recover divergent world states. Use fresh characters, keep separate
-test saves, avoid quick loads, and restart if the screens diverge.
+test saves and restart if the screens diverge.
 No mid-session join, online character transfer or reconnection yet.
 

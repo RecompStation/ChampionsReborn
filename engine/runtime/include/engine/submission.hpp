@@ -12,10 +12,12 @@ struct Lighting {
     Triple eye{},right{},down{},forward{},sun{},focus{},origin{},x{},y{},z{},ambient{},direct{};
     std::vector<Point> points;
     unsigned side{};
+    unsigned cascades=1;
     std::vector<Sample> samples;
     bool pack(std::vector<unsigned>& out,unsigned flags)const{
         return pack(out,flags,samples,[](Sample s){return s;});
     }
+    template<bool parallel=false>
     bool pack(std::vector<unsigned>& out,unsigned flags,const auto& samples,auto convert)const{
         if(side>384 || samples.size()!=side*side || points.size()>16 || !out.empty())return false;
         out.resize(176+2*samples.size());
@@ -24,6 +26,28 @@ struct Lighting {
         out[0]=flags;out[1]=side;out[2]=unsigned(points.size());
         put(3,scale);put(4,bias);
         vec(5,eye);vec(8,right);vec(11,down);vec(14,forward);vec(17,sun);vec(20,focus);
+        // Slots 42..46 are reserved for the directional atlas. Center on
+        // the visible axis at subject depth, limited to half the near radius.
+        const unsigned levels=std::clamp(cascades,1u,3u);
+        out[42]=levels;out[43]=256u<<levels;
+        Triple center=focus;
+        if(levels>1){
+            float distance=0;
+            for(unsigned j=0;j<3;j++)distance+=(focus[j]-eye[j])*forward[j];
+            if(distance>0 && std::isfinite(distance)){
+                float length2=0;
+                Triple offset{};
+                for(unsigned j=0;j<3;j++){
+                    offset[j]=eye[j]+distance*forward[j]-focus[j];
+                    length2+=offset[j]*offset[j];
+                }
+                if(std::isfinite(length2)){
+                    float fraction=96.f/std::max(96.f,std::sqrt(length2));
+                    for(unsigned j=0;j<3;j++)center[j]+=offset[j]*fraction;
+                }
+            }
+        }
+        vec(44,center);
         vec(23,origin);vec(26,x);vec(29,y);vec(32,z);vec(35,ambient);vec(38,direct);
         for(unsigned i=0;i<points.size();i++){
             auto& p=points[i];unsigned k=48+8*i;
@@ -32,11 +56,19 @@ struct Lighting {
                (flags&dynamicLight) && (flags&gpuShadows) && !(flags&economy))out[41]=k;
             vec(k,p.position);put(k+3,1.f/std::max(.001f,p.radius*p.radius));vec(k+4,p.color);
         }
-        for(unsigned i=0;i<samples.size();i++){
+        // Only explicitly pure conversions can opt into disjoint worker writes.
+        auto encode=[&](std::size_t i) noexcept(noexcept(convert(samples[i]))){
             auto s=convert(samples[i]);
             put(176+2*i,s.depth);
             out[177+2*i]=s.color;
+        };
+        if constexpr(parallel){
+            if(samples.size()>=65536){
+                sharedRanges().run(samples.size(),encode,4096);
+                return true;
+            }
         }
+        for(std::size_t i=0;i<samples.size();++i)encode(i);
         return true;
     }
 };

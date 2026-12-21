@@ -1,5 +1,7 @@
 """Stable per-installation Ninja trees, independent of staged release folders."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import threading
 from contextlib import contextmanager
 import json
 import os
@@ -14,6 +16,7 @@ import tempfile
 ENGINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ENGINE/"scripts"))
 import rta_profile
+import rta_progress
 
 WINDOWS = os.name == "nt"
 RUNNER = "ps2run.exe" if WINDOWS else "ps2run"
@@ -65,7 +68,7 @@ def inputs(engine):
 
 def translation_changed(changed):
     # The cache driver and run-time save helper are not translator inputs.
-    ignored = {"scripts/rta_build.py", "scripts/rta_index.py", "scripts/rta_saves.py"}
+    ignored = {"scripts/rta_build.py", "scripts/rta_index.py", "scripts/rta_saves.py", "scripts/rta_progress.py", "scripts/rta_components.py"}
     return any(p.startswith(("scripts/", "recomp/", "tools/")) or p == "profiles.json"
                for p in changed - ignored)
 
@@ -108,11 +111,14 @@ def select_profile(iso, cache, clean):
     if not clean:
         known = read_json(record)
         for p in rta_profile.catalog():
-            if known.get("stamp") == stamp and known.get("sha") == p["sha256"] and stat.st_size == p["size"]:
+            if (known.get("stamp") == stamp and known.get("sha") == p["sha256"]
+                    or known.get(p["sha256"]) == stamp) and stat.st_size == p["size"]:
                 return p
     print("Verifying ISO...", flush=True)
     profile = rta_profile.identify(iso)
-    write_json(record, {"stamp":stamp, "sha":profile["sha256"]})
+    records = {k:v for k,v in read_json(record).items() if re.fullmatch("[A-F0-9]{64}", k)}
+    records[profile["sha256"]] = stamp
+    write_json(record, records)
     return profile
 
 
@@ -276,10 +282,13 @@ def import_content(iso, profile, clean=False):
         print("Native content ready (%d MiB)." % (info.st_size >> 20), flush=True)
 
 def build(iso, clean=False):
+    progress = rta_progress.Progress()
+    progress.show(1, "Verifying ISO")
     cache = installation(ENGINE.parent)/".rta-build"/sys.platform
     with cache_session(cache, iso):
         profile = select_profile(iso, cache, clean)
         game = profile["game"]
+        progress.show(6, "Checking build cache")
         files = inputs(ENGINE)
         key = tool_key(files)
         pointer = cache/(game+".json")
@@ -311,7 +320,12 @@ def build(iso, clean=False):
         for path, digest in files.items():
             if copy_changed(ENGINE/path, work/path, digest) or state.get("files", {}).get(path) != digest:
                 changed.add(path)
-        env = dict(os.environ, RTA_DIRECT="1")
+        env = dict(os.environ, RTA_DIRECT="1", RTA_PROFILE_CACHE=str(cache),
+                   RTA_COMPONENTS=str(ENGINE/"prebuilt"/sys.platform),
+                   RTA_COMPONENT_CACHE=str(cache/"components"), PS2_JOBS=rta_progress.jobs())
+        env.setdefault("RTA_FAST_VU", "1")
+        env.pop("RTA_PACKAGE_DIR", None)
+        print("Compiler job limit:", env["PS2_JOBS"], flush=True)
         env.pop("RTA_REUSE", None)
         env.pop("PS2_PORT_STOP", None)
         args = ["bash", "scripts/port.sh", game, iso.as_posix(), "--native-only"]
@@ -322,15 +336,48 @@ def build(iso, clean=False):
             print("Refreshing game translation with cached build files...", flush=True)
         else:
             print("Preparing a full build for "+profile["label"], flush=True)
-        subprocess.run(args, cwd=work, env=env, check=True)
+        progress.show(10, "Preparing tools and asset index")
+        import rta_index
+        folder = ENGINE/"games"/game
+        folder.mkdir(parents=True, exist_ok=True)
+        # Index in the private build tree. Publish only after compilation
+        # succeeds, so a failed build cannot replace the active game index.
+        staging = work/"games"/game
+        staging.mkdir(parents=True, exist_ok=True)
+        target = folder/"native.idx"
+        if not clean and not (staging/"native.idx").exists() and target.is_file():
+            copy_changed(target, staging/"native.idx")
+        (work/"build").mkdir(exist_ok=True)
+        (work/"build/launcher-stage").unlink(missing_ok=True)
+        using_kit = work/"build/launcher-kit"
+        using_kit.unlink(missing_ok=True)
+        stop = threading.Event()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            index = pool.submit(rta_index.index, iso, staging, profile["sha256"])
+            monitor = pool.submit(progress.monitor, work, game, stop)
+            try:
+                subprocess.run(args, cwd=work, env=env, check=True)
+            except subprocess.CalledProcessError:
+                if not using_kit.is_file():
+                    raise
+                print("Build with cached components failed. Retrying with local sources.", flush=True)
+                env.pop("RTA_COMPONENT_CACHE")
+                subprocess.run(args, cwd=work, env=env, check=True)
+            finally:
+                stop.set()
+                monitor.result()
+            progress.show(80, "Finalizing asset index")
+            index.result()
+        progress.show(84, "Installing game files")
         publish(work, ENGINE, profile)
+        copy_changed(staging/"native.idx", target)
         # A conversion failure must not discard a successful compilation.
         write_json(marker, {"profile":profile["sha256"], "files":files, "tools":key,
                             "generated":generated_files(work, game)})
         write_json(pointer, {"dir":work.name})
-        import rta_index
-        rta_index.index(iso, ENGINE/"games"/game, profile["sha256"])
+        progress.show(88, "Preparing game assets")
         import_content(iso, profile, clean)
+        progress.show(100, "Build complete")
         print("Game build ready.", flush=True)
 
 
@@ -338,5 +385,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("iso", type=Path)
     parser.add_argument("--clean", action="store_true")
+    parser.add_argument("--check-cache", action="store_true", help=argparse.SUPPRESS)
     options = parser.parse_args()
+    if options.check_cache:
+        from contextlib import redirect_stdout
+        with redirect_stdout(sys.stderr):
+            selected = select_profile(options.iso.resolve(), Path(os.environ["RTA_PROFILE_CACHE"]), False)
+        print(selected["game"])
+        sys.exit(0)
     build(options.iso.resolve(), options.clean)

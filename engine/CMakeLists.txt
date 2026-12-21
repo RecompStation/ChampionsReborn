@@ -756,7 +756,21 @@ endif()
 
 if(PS2_GENERATED)
     file(GLOB PS2_UNITS CONFIGURE_DEPENDS "${PS2_GENERATED}/*.cpp")
+    if(RTA_FAST_COMPILE AND NOT EMSCRIPTEN)
+        # Queue large generated units first, retaining the translator's
+        # dispatch boundaries and per-source optimisation fallback.
+        set(ranked "")
+        foreach(unit IN LISTS PS2_UNITS)
+            file(SIZE "${unit}" bytes)
+            list(APPEND ranked "${bytes}:${unit}")
+        endforeach()
+        list(SORT ranked COMPARE NATURAL ORDER DESCENDING)
+        list(TRANSFORM ranked REPLACE "^[0-9]+:" "" OUTPUT_VARIABLE PS2_UNITS)
+    endif()
     add_library(ps2game STATIC ${PS2_UNITS})
+    if(RTA_FAST_COMPILE AND NOT EMSCRIPTEN)
+        target_precompile_headers(ps2game PRIVATE "${CMAKE_SOURCE_DIR}/runtime/include/ps2/generated.hpp")
+    endif()
     # a unit that crashed the compiler is built with lower optimisation (scripts/build_units.sh); no list, no change
     include("${CMAKE_SOURCE_DIR}/cmake/lowopt.cmake")
     ps2_lowopt_apply(ps2game)
@@ -777,7 +791,7 @@ if(PS2_GENERATED)
         endif()
         target_link_libraries(ps2web PRIVATE ps2game ps2runtime)
         target_link_options(ps2web PRIVATE --profiling-funcs -sJSPI -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sPTHREAD_POOL_SIZE=2 -sALLOW_TABLE_GROWTH=1 -lidbfs.js -sSTACK_SIZE=16777216 -sENVIRONMENT=web
-            -sEXPORTED_FUNCTIONS=_main,_ps2web_pad,_ps2web_pad_connected,_ps2web_resize,_ps2web_gpu_ms,_ps2web_frames,_ps2web_primitives,_ps2web_audio_ring,_ps2web_audio_queued_ms,_ps2web_idle_ms,_ps2web_vu_interpreted,_ps2web_quick_state,_ps2web_video_options,_ps2web_stream
+            -sEXPORTED_FUNCTIONS=_main,_ps2web_pad,_ps2web_pad_connected,_ps2web_resize,_ps2web_gpu_ms,_ps2web_frames,_ps2web_primitives,_ps2web_audio_ring,_ps2web_audio_queued_ms,_ps2web_idle_ms,_ps2web_vu_interpreted,_ps2web_video_options,_ps2web_stream
             -sEXPORTED_RUNTIME_METHODS=callMain,addRunDependency,removeRunDependency,HEAPU8,ENV
             --shell-file ${CMAKE_SOURCE_DIR}/web/shell.html --preload-file ${PS2_WEB_ELF}@/game/core.elf)
         set_target_properties(ps2web PROPERTIES SUFFIX ".html" LINK_DEPENDS ${CMAKE_SOURCE_DIR}/web/shell.html)
@@ -786,6 +800,14 @@ if(PS2_GENERATED)
 
     add_executable(ps2run host/main.cpp host/crash.cpp host/switch_file.cpp)  # crash.cpp: the lines a crash writes to the log; switch_file.cpp: switches.txt
     target_link_libraries(ps2run PRIVATE ps2game ps2runtime)
+    get_filename_component(PS2_GAME_NAME "${PS2_GENERATED}" NAME)
+    if(PS2_GAME_NAME MATCHES "^rta(-eu-101)?$")
+        set_property(SOURCE host/window.cpp APPEND PROPERTY COMPILE_DEFINITIONS PS2_CHAMPIONS_WINDOW)
+        if(WIN32 AND EXISTS "${CMAKE_SOURCE_DIR}/../Launcher/crest.ico")
+            set_property(SOURCE host/ps2run.rc APPEND PROPERTY COMPILE_DEFINITIONS PS2_CHAMPIONS_WINDOW)
+            set_property(SOURCE host/ps2run.rc APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/../Launcher/crest.ico")
+        endif()
+    endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
         target_sources(ps2run PRIVATE host/profile.cpp)
         target_compile_definitions(ps2run PRIVATE PS2_PROFILE)
@@ -807,7 +829,7 @@ if(PS2_GENERATED)
         else()
             target_link_options(ps2run PRIVATE -Wl,--stack,16777216)
         endif()
-        # The program's icon (host/ps2run.rc: the crab of assets/icon.ico) for Explorer, shortcuts, the taskbar and the window.
+        # The program's icon (host/ps2run.rc) for Explorer, shortcuts, the taskbar and the window.
         # Only when a resource compiler is found (llvm-mingw has llvm-windres as windres) and the icon file is there, so a build
         # without either still makes a working program, just without the icon.
         include(CheckLanguage)

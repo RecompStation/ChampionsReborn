@@ -53,6 +53,12 @@ VISUAL_MASK=(1<<31)-1
 
 RENDER_RATES=(0,90,120,144,165,240)
 
+def show_fps(data):
+    try:
+        return (data/"fps.txt").read_text().strip()=="1"
+    except (OSError,UnicodeError):
+        return False
+
 def render_hz(data):
     try:
         hz=int((data/"render-hz.txt").read_text().strip())
@@ -65,6 +71,13 @@ def graphics_api(data):
         return int((data/"graphics-api.txt").read_text().strip()=="1")
     except (OSError,UnicodeError):
         return 0
+
+def shadow_quality(data):
+    try:
+        level=int((data/"shadow-quality.txt").read_text().strip())
+        return level if 1<=level<=3 else 2
+    except (ValueError,OSError):
+        return 2
 
 def geometry_settings(data):
     try:
@@ -176,8 +189,6 @@ def main():
     parser.add_argument("--rebuild", action="store_true", help="Rebuild changed game files")
     parser.add_argument("--clean-rebuild", action="store_true", help="Start a fresh game build without cached objects")
     parser.add_argument("--build-only", action="store_true")
-    parser.add_argument("--resume", action="store_true")
-    parser.add_argument("--snapshot", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--play", action="store_true", help="Skip the graphical launcher")
     parser.add_argument("--choose", action="store_true")
     parser.add_argument("--offline", action="store_true")
@@ -272,8 +283,10 @@ def run(options, number):
              RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",RTA_INSTANCE=str(number),PS2_WINDOW_TITLE="Champions - Return to Arms"+suffix+(" (temporary saves)" if number>1 else ""))
     visual=visual_settings(data)
     env["RTA_VISUAL"]=str(visual)
+    env["RTA_SHADOW_QUALITY"]=str(shadow_quality(data))
     env["RTA_GEOMETRY"]=str(geometry_settings(data))
     env["RTA_TONE"]=str(tone_settings(data,visual))
+    env["RTA_FPS"]="1" if show_fps(data) else "0"
     env["RTA_RENDER_HZ"]=str(render_hz(data))
     env["RTA_GRAPHICS_API"]=str(graphics_api(data))
     if env.get("RTA_TERRAIN_PASS")=="native-only":
@@ -300,12 +313,6 @@ def run(options, number):
          "--game-dir","games/"+game,"--quick-dir",str(saves),"--no-record","--memcard",str(session/"session")]
     if aspect:
         cmd.append("--widescreen")
-    if options.snapshot:
-        if options.snapshot.parent != saves/"states" or not options.snapshot.is_file():
-            raise ValueError("Quick save unavailable for this edition.")
-        cmd.extend(["--load-state",str(options.snapshot)])
-    elif options.resume:
-        cmd.extend(["--load-state","newest"])
     url = ROOT / "rooms.url.txt"
     if ROOT.parent.name == ".updates" and (ROOT.parent.parent / "rooms.url.txt").is_file():
         url = ROOT.parent.parent / "rooms.url.txt"
@@ -352,9 +359,15 @@ def run(options, number):
                         log.write(line)
                 except OSError:
                     pass
+            fps_line=re.fullmatch(r"\[rta-fps\] ([01])",line.strip())
+            if fps_line:
+                (data/"fps.txt").write_text(fps_line[1])
             hz_line=re.fullmatch(r"\[rta-hz\] (0|90|120|144|165|240)",line.strip())
             if hz_line:
                 (data/"render-hz.txt").write_text(hz_line[1])
+            shadow_line=re.fullmatch(r"\[rta-shadow-quality\] ([1-3])",line.strip())
+            if shadow_line:
+                (data/"shadow-quality.txt").write_text(shadow_line[1])
             geometry_line=re.fullmatch(r"\[rta-geometry\] ([0-3])",line.strip())
             if geometry_line:
                 (data/"geometry.txt").write_text(geometry_line[1])

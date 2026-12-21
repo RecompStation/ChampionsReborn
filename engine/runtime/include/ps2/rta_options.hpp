@@ -6,6 +6,7 @@
 #include "ps2/rta_room.hpp"
 #include "ps2/rta_aspect.hpp"
 #include "ps2/video.hpp"
+#include "ps2/fps.hpp"
 #include "ps2/rta_visual.hpp"
 #include "ps2/generated.hpp"
 #include <bit>
@@ -17,7 +18,9 @@ namespace ps2 {
 struct RtaOptions {
     static constexpr unsigned title=rta_layout::title;
     unsigned table=0, pad=0, cursor=0, page=0, count=0;
-    static constexpr unsigned maxRows=8;
+    // Reborn Display has nine entries including Apply and Reset.
+    // The original menu also needs a separate terminating cursor record.
+    static constexpr unsigned maxRows=9;
     unsigned backup[4*(maxRows+1)]{};
     int ids[maxRows]{};
     std::string labels[maxRows];
@@ -28,6 +31,7 @@ struct RtaOptions {
     int mode=0, aspect=0, scale=1, full=0;
     static constexpr unsigned rates[]={0,90,120,144,165,240};
     unsigned rateIndex{},savedRate{};
+    bool showFps=fps::enabled().load();
     int savedMode=0, savedAspect=0, savedScale=1, savedFull=0;
     bool applied=false, resetDone=false;
     static constexpr int resetRow=-2, assignRow=-3, glyphRow=-4;
@@ -124,6 +128,8 @@ struct RtaOptions {
     }
     void apply(){
         remember();applied=true;
+        fps::enabled().store(showFps);
+        std::fprintf(stderr,"[rta-fps] %d\n",int(showFps));
         if(visual::requested()&visual::nativeMode)
             std::fprintf(stderr,"[rta-hz] %u\n",rates[rateIndex]);
         // The renderer reallocates its buffers at the next presentation boundary.
@@ -136,6 +142,10 @@ struct RtaOptions {
         std::fprintf(stderr,"[rta-display] %d %d %d %d\n",mode,aspect,scale,full);
     }
     void row(int id,std::string label={}){
+        if(count>=maxRows){
+            std::fprintf(stderr,"[options] menu %x page %u exceeded %u rows\n",table,page,maxRows);
+            return;
+        }
         ids[count]=id; labels[count++]=label;
     }
     void resetCategory(){
@@ -153,9 +163,9 @@ struct RtaOptions {
             mode=0;
             for(unsigned i=0;i<modes.size();++i)
                 if(modes[i].w==960 && modes[i].h==720)mode=int(i);
-            scale=1;aspect=full=0;rateIndex=0;applied=false;
+            scale=1;aspect=full=0;rateIndex=0;showFps=false;applied=false;
         }
-        if(page==7){visual::setGeometry(0);visual::setTone(0);visual::set(visual::defaults);visual::setApi(visual::automatic);}
+        if(page==7){visual::setShadowQuality(2);visual::setGeometry(0);visual::setTone(0);visual::set(visual::defaults);visual::setApi(visual::automatic);}
         if(page==5){
             confirmCampaign=false;room::chatButton=4;room::resetChat=true;room::profileName="Player";saveOnline();
         }
@@ -721,7 +731,8 @@ struct RtaOptions {
             row(-1,"Back");
         }else if(screen==waitingRoom){
             auto phase=room::phase();
-            if(phase==room::transferring)row(-1,"Transferring campaign...");
+            if(phase==room::transferring)row(-1,room::campaignProgress()
+                ? "Campaign "+std::to_string(room::campaignProgress())+"%" : "Transferring campaign...");
             else if(phase==room::checkingStart)row(-1,"Checking campaign...");
             else if(phase==room::failed)row(-1,"Room unavailable");
             else if(phase==room::connecting)row(-1,"Connecting...");
@@ -974,6 +985,7 @@ struct RtaOptions {
             row(-1,full?"Borderless Fullscreen: On":"Borderless Fullscreen: Off");
             if(visual::requested()&visual::nativeMode)
                 row(-9,std::string("Frame rate: ")+(rateIndex?std::to_string(rates[rateIndex])+" FPS":"Original timing")+" (next launch)");
+            row(-10,showFps?"FPS Counter: On":"FPS Counter: Off");
             row(-1,applied?"Display Applied":"Apply Display");
             break;
         }
@@ -1021,7 +1033,8 @@ struct RtaOptions {
             }else if(page==9){
                 row(-1,bits&visual::dynamic?"Lighting: Dynamic":bits&visual::lighting?"Lighting: Enhanced":"Lighting: Original");
                 row(-1,!(bits&(visual::castShadows|visual::gpuShadows))?"Shadows: Original":
-                       native && !(bits&visual::economy)?"Shadows: Enhanced (2K)":"Shadows: Enhanced");
+                       !native?"Shadows: Enhanced":visual::shadowQuality.load()==3?"Shadows: High":
+                       visual::shadowQuality.load()==1?"Shadows: Low":"Shadows: Medium");
                 toggle(visual::occlusion,"Ambient Occlusion");
                 toggle(visual::bloom,native?"Soft bloom":"Bloom");
                 toggle(visual::reflections,"Reflections");
@@ -1181,7 +1194,7 @@ struct RtaOptions {
         } else if(!page && (press&yes)){
             page=index==5?7:index+1;cursor=0;consume=yes;
             if(page==2){
-                rateIndex=savedRate;mode=savedMode;aspect=savedAspect;scale=savedScale;full=savedFull;
+                showFps=fps::enabled().load();rateIndex=savedRate;mode=savedMode;aspect=savedAspect;scale=savedScale;full=savedFull;
                 applied=false;
             }
         } else if(id==-5 && (press&yes)){
@@ -1237,7 +1250,12 @@ struct RtaOptions {
                 if(next)bits|=next==2?visual::dynamic:visual::lighting;
             }else if(page==9 && index==1){
                 const auto mask=visual::castShadows|visual::gpuShadows;
-                bits=bits&mask?bits&~mask:bits|visual::castShadows;
+                if(bits&visual::nativeMode){
+                    unsigned level=(bits&mask)?visual::shadowQuality.load():0;
+                    unsigned next=(level+((repeat&0x408000)?3:1))%4;
+                    if(next)visual::setShadowQuality(next);
+                    bits=(bits&~mask)|(next?visual::castShadows:0u);
+                }else bits=bits&mask?bits&~mask:bits|visual::castShadows;
             }else{
                 constexpr unsigned switches[][7]={
                     {visual::nativeMode,visual::economy},
@@ -1259,6 +1277,7 @@ struct RtaOptions {
                 if(index==3)scale=1+(scale-1+delta+4)%4;
                 if(index==4)full=!full;
                 if(id==-9)rateIndex=(int(rateIndex)+delta+int(std::size(rates)))%std::size(rates);
+                else if(id==-10)showFps=!showFps;
                 else if(index>=5 && consume)apply();
             }
         }

@@ -52,7 +52,20 @@ def summary(log, warmup):
                     previous = pending
             pending = None
     duration = (measured[-1][0]-measured[0][0])/1e9
+    # Queue and build spans share the steady clock with surface returns.
+    # Ignore ticks outside the measurement window and incomplete pairs.
+    events = {}
+    for stage, ns, tick in re.findall(r"\[scene-(post|start|ready)\] (\d+) (\d+)", log):
+        if measured[0][0] <= int(ns) <= measured[-1][0]:
+            events.setdefault(int(tick), {})[stage] = int(ns)
+
+    def span(a, b):
+        ms = sorted((e[b]-e[a])/1e6 for e in events.values() if a in e and b in e)
+        return dict(samples=len(ms), p50=statistics.median(ms),
+                    p95=ms[math.ceil(.95*len(ms))-1]) if ms else None
+
     return dict(seconds=duration, advancing=intervals(advancing),
+                queue_ms=span("post", "start"), build_ms=span("start", "ready"),
                 advancing_fps=len(advancing)/duration if duration and advancing else None,
                 unclassified=len(present)-len(advancing),
                 update=intervals([u[0] for u in measured]), present=intervals(present),

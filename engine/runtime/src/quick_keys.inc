@@ -1,10 +1,10 @@
-// The quick keys of a window run: F5 saves a state, F8 loads the newest one, F9 writes a problem report (docs/play-keys.md).
+// The quick keys of a window run: F9 writes a problem report (docs/play-keys.md).
 //
 // This is not a header of its own. system.cpp includes it once, inside namespace ps2, after the machine state code it uses
 // (machine_state, g_frames, g_options); it is kept in a file apart only because system.cpp is long. Everything here that is not
 // in namespace quick is the small public interface declared at the end of ps2/system.hpp.
 //
-// Who does what. The window thread only sets a request (quick_request) and shows the answer (quick_notice). The emulation thread
+// Who does what. The window thread only sets a request (request_report) and shows the answer (quick_notice). The emulation thread
 // does the work at the first frame boundary after the request, the same safe point `--save-state` uses (a request makes vblank
 // ask for it, run() serves it): it serializes the machine into memory, which is the only part that must stand still. The files
 // are written by a worker thread, so a save costs the game the time of the serializing (about a tenth of a second for God of War
@@ -15,9 +15,8 @@ namespace quick {
 namespace fs = std::filesystem;
 using Clock = std::chrono::steady_clock;
 
-constexpr std::size_t kKeepQuick = 20;           // quick saves kept in the states folder
 constexpr std::size_t kReportLines = 300;        // lines of the log in a report
-constexpr unsigned kSave = 1, kLoad = 2, kReport = 4, kHang = 8;  // kHang: only for tests, see test_keys()
+constexpr unsigned kReport = 4, kHang = 8;  // kHang: only for tests, see test_keys()
 constexpr std::int64_t kGiveUpMs = 4000;         // a request the emulation has not answered in this time is dropped (the game hangs)
 
 std::atomic<unsigned> g_requests{0};
@@ -115,7 +114,7 @@ fs::path with_suffix(fs::path p, const char *suffix) {
 // ---- files ----
 
 // The finished file appears in one step (os::replace_file in ps2/os.hpp): the bytes go to "<file>.tmp", are forced to the disk, and
-// the finished file then replaces the target, with a few retries when a virus scanner holds it for a moment. A reader (F8, another
+// the finished file then replaces the target, with a few retries when a virus scanner holds it for a moment. A reader (another
 // program) never sees half a file, and a crash in the middle leaves no broken state behind.
 bool write_whole(const fs::path &target, const void *data, std::size_t size, std::string &why) {
     return os::replace_file(os::utf8(target), data, size, &why);
@@ -193,7 +192,7 @@ Worker &worker() {
 // The machine can only be written out between two interrupt handlers of the game (state.cpp in kernel.cpp says so). A frame boundary
 // is that almost always; when it is not, the key is tried again at the next frame, for a second.
 constexpr int kTries = 60;
-int g_tries[3] = {};
+int g_tries = 0;
 
 enum class Serialized { done, busy, failed };
 
@@ -211,8 +210,8 @@ Serialized serialize(state::Writer &w, std::string &why) {
 }
 
 // true when the key has to be tried again at the next frame
-bool retry_later(unsigned bit, int slot) {
-    if (++g_tries[slot] >= kTries) return false;
+bool retry_later(unsigned bit) {
+    if (++g_tries >= kTries) return false;
     g_requests.fetch_or(bit);
     return true;
 }
@@ -221,7 +220,7 @@ bool retry_later(unsigned bit, int slot) {
 //
 // A window run writes down, for every frame in which the pad state the game gets changes, the state of the port (buttons, the four
 // stick values, the pressure of L2 and R2, plugged in or not), and every kCheckEvery frames a checkpoint: a hash of what the game has
-// done so far. The file is text, one line each, next to the quick save it began from (<state>.inputs). A replay (--replay) gives the
+// done so far. The file is text, one line each, in the recording folder. A replay (--replay) gives the
 // game the same pad states at the same frames, and compares each checkpoint; the first one that differs says where the game went
 // another way. Only the emulation thread touches this; the host's keys reach it through latch_pads in system.cpp, which is what makes
 // a window run the same as a headless one (the game gets the host's state at the frame boundary, not at some moment inside a frame).
@@ -279,13 +278,13 @@ struct Recorder {
     std::FILE *file = nullptr;
     std::string buffer;
     fs::path path;
-    fs::path state;  // the quick save it began from, empty for the power-on
+    fs::path state;  // the checkpoint it began from, empty for the power-on
     PadSample last[4];
     bool first = true;
     std::uint64_t chain = 0;
     std::uint64_t began = 0;
     int unflushed = 0;
-    std::uint64_t last_frame = 0;  // the newest frame in the file (a quick load changes g_frames before the recording ends)
+    std::uint64_t last_frame = 0;  // the newest frame in the file
 };
 Recorder g_rec;
 
@@ -305,13 +304,7 @@ void record_stop() {
     g_rec.file = nullptr;
 }
 
-// Where the memory card of a recording is. The card is part of what the game sees (it reads it at the start and at every save), so a
-// replay needs the card as it was when the recording began: `state` is the copy beside the quick save that the recording began with
-// (F5 writes it, <state>.ps2); `own` is a copy of the card at this moment, written beside the recording (<recording>.ps2) - the start of a
-// run, and a quick load, which leaves the card as it is and so does not go back to the copy beside the state.
-enum class CardAt { own, state };
-
-void record_start(const fs::path &file, const fs::path &state, CardAt card_at) {
+void record_start(const fs::path &file, const fs::path &state) {
     record_stop();
     std::error_code error;
     fs::create_directories(file.parent_path(), error);
@@ -341,17 +334,13 @@ void record_start(const fs::path &file, const fs::path &state, CardAt card_at) {
     g_rec.buffer += "pace " + std::to_string(kernel::pace_every()) + (kernel::pace_sign() == pace::Sign::copy ? " copy" : "") + "\n";
     const char *card_line = "card none\n";
     if (!g_options.memcard_path.empty()) {
-        if (card_at == CardAt::state) {
-            card_line = "card state\n";
-        } else {
-            std::vector<std::uint8_t> card;
-            if (memory_card_image(card, true)) {
-                card_line = "card file\n";
-                worker().post([copy = with_suffix(file, ".ps2"), card = std::move(card)]() {
-                    std::string why;
-                    if (!write_whole(copy, card.data(), card.size(), why)) std::fprintf(stderr, "[replay] the card copy of the recording was not written: %s\n", why.c_str());
-                });
-            }
+        std::vector<std::uint8_t> card;
+        if (memory_card_image(card, true)) {
+            card_line = "card file\n";
+            worker().post([copy = with_suffix(file, ".ps2"), card = std::move(card)]() {
+                std::string why;
+                if (!write_whole(copy, card.data(), card.size(), why)) std::fprintf(stderr, "[replay] the card copy of the recording was not written: %s\n", why.c_str());
+            });
         }
     }
     g_rec.buffer += card_line;
@@ -479,8 +468,7 @@ void prune_runs() {
     }
 }
 
-// The recording of a run begins when the run begins (power-on, or the state --load-state gave); with every quick save and quick load a
-// new one begins (record_for_state). --record names one file and keeps to it.
+// The recording of a run begins when the run begins (power-on, or the state --load-state gave).
 // The game reads the console's clock (sceCdReadClock) and keeps what it reads in memory (Shadow of the Colossus does it in every frame
 // of the shrine), so two runs that read the host's clock go another way within 15 frames, and a recording would never replay. A run
 // that records therefore lets the clock run with the emulated time from here on, and the recording says where it started (`rtc`).
@@ -493,86 +481,15 @@ void pin_rtc() {
 void record_run_start() {
     if (!g_options.record_path.empty() || g_options.auto_record) pin_rtc();
     if (!g_options.record_path.empty()) {
-        record_start(os::path(g_options.record_path), os::path(g_options.load_state_path), CardAt::own);
+        record_start(os::path(g_options.record_path), os::path(g_options.load_state_path));
         return;
     }
     if (!g_options.auto_record) return;
     prune_runs();
-    record_start(states_dir() / ("run_" + stamp() + "_" + frame_text() + ".inputs"), os::path(g_options.load_state_path), CardAt::own);
+    record_start(states_dir() / ("run_" + stamp() + "_" + frame_text() + ".inputs"), os::path(g_options.load_state_path));
 }
 
-// A recording belongs to a state: <state>.inputs. The one before it (the attempt that ended with a quick load) is kept as <state>.prev.inputs.
-void record_for_state(const fs::path &state_file, CardAt card_at) {
-    if (!g_options.auto_record || !g_options.record_path.empty()) return;
-    record_stop();
-    std::error_code error;
-    const fs::path file = with_suffix(state_file, ".inputs");
-    if (fs::exists(file, error)) {
-        fs::rename(file, with_suffix(state_file, ".prev.inputs"), error);
-        worker().drain(10000);  // the card copy of that recording may still be on its way
-        fs::rename(with_suffix(file, ".ps2"), with_suffix(state_file, ".prev.inputs.ps2"), error);
-    }
-    record_start(file, state_file, card_at);
-}
-
-// ---- the quick saves ----
-
-// quick_<date>_<time>_f<frame>.state, oldest first. By the time the file was written, not by its name: the clock of the PC goes back
-// an hour once a year, and the names of that hour would sort before the ones of the hour before.
-std::vector<fs::path> quick_states() {
-    std::vector<std::pair<fs::file_time_type, fs::path>> found;
-    std::error_code error;
-    for (fs::directory_iterator it(states_dir(), error), end; !error && it != end; it.increment(error)) {
-        const std::string name = os::utf8(it->path().filename());
-        if (name.size() <= 12 || name.compare(0, 6, "quick_") != 0 || name.compare(name.size() - 6, 6, ".state") != 0) continue;
-        std::error_code time_error;
-        found.emplace_back(fs::last_write_time(it->path(), time_error), it->path());
-    }
-    std::sort(found.begin(), found.end());
-    std::vector<fs::path> paths;
-    for (auto &entry : found) paths.push_back(std::move(entry.second));
-    return paths;
-}
-
-// keeps the newest kKeepQuick quick saves; each one's card copy goes with it. Also clears the half-written files that a run which
-// was ended in the middle of a write left behind (this runs on the writing thread, so none of them is being written now).
-void prune() {
-    std::vector<fs::path> all = quick_states();
-    std::error_code error;
-    for (std::size_t i = 0; i + kKeepQuick < all.size(); ++i) {
-        fs::remove(all[i], error);
-        fs::remove(with_suffix(all[i], ".ps2"), error);
-        fs::remove(with_suffix(all[i], ".inputs"), error);
-        fs::remove(with_suffix(all[i], ".prev.inputs"), error);
-        fs::remove(with_suffix(all[i], ".inputs.ps2"), error);
-        fs::remove(with_suffix(all[i], ".prev.inputs.ps2"), error);
-    }
-    for (fs::directory_iterator it(states_dir(), error), end; !error && it != end; it.increment(error)) {
-        const std::string name = os::utf8(it->path().filename());
-        std::error_code remove_error;
-        if (name.size() > 4 && name.compare(0, 6, "quick_") == 0 && name.compare(name.size() - 4, 4, ".tmp") == 0) fs::remove(it->path(), remove_error);
-    }
-}
-
-std::string unique_name(const fs::path &dir, const std::string &name) {
-    std::error_code error;
-    std::string candidate = name;
-    for (int n = 2; fs::exists(dir / (candidate + ".state"), error) && n < 100; ++n) candidate = name + "_" + std::to_string(n);
-    return candidate;
-}
-
-// A state file that machine_state can read: right magic and version at the start, the "end" tag at the end. Checked before a load
-// that replaces a running machine, since a file that fails half way would leave nothing to go on with.
-bool looks_like_state(const std::vector<std::uint8_t> &data) {
-    if (data.size() < 12 + 8 + kRamSize || std::memcmp(data.data(), kStateMagic, sizeof kStateMagic) != 0) return false;
-    std::uint32_t version = 0;
-    std::memcpy(&version, data.data() + sizeof kStateMagic, sizeof version);
-    static const char kEnd[8] = {'e', 'n', 'd', 0, 0, 0, 0, 0};
-    // 4: before the HLE replies; every version machine_state() can load is accepted, so quick saves made before an update still load
-    return version >= 4 && version <= kStateVersion && std::memcmp(data.data() + data.size() - 8, kEnd, 8) == 0;
-}
-
-// A state does not hold the memory card, so a quick save has a copy of the card beside it (<state>.ps2). Loading a state never
+// A state does not hold the memory card, so a legacy snapshot may have a copy of the card beside it (<state>.ps2). Loading a state never
 // changes the card: a player who goes back to an older state must keep the saves made since. This says so in the log when the
 // card in use differs from the copy, and returns a short text for the window (empty when they are the same or there is no copy).
 std::string card_note(const fs::path &state_file) {
@@ -585,86 +502,6 @@ std::string card_note(const fs::path &state_file) {
     std::fprintf(stderr, "[state]       The card was not changed, so saves made since then stay on it. To go back to the card of that\n");
     std::fprintf(stderr, "[state]       moment, close the game and copy %s over %s.\n", os::utf8(copy).c_str(), g_options.memcard_path.c_str());
     return "memory card left as it is";
-}
-
-void save() {
-    const fs::path dir = states_dir();
-    std::error_code error;
-    fs::create_directories(dir, error);
-    if (error) {
-        notice(4, "Could not save: no folder " + os::utf8(dir));
-        return;
-    }
-    state::Writer w;
-    std::string why;
-    switch (serialize(w, why)) {
-    case Serialized::busy:
-        if (retry_later(kSave, 0)) return;
-        [[fallthrough]];
-    case Serialized::failed:
-        g_tries[0] = 0;
-        notice(4, "Could not save (F5): " + why);
-        return;
-    case Serialized::done: break;
-    }
-    g_tries[0] = 0;
-    const std::string name = unique_name(dir, "quick_" + stamp() + "_" + frame_text());
-    std::vector<std::uint8_t> card;
-    const bool has_card = os::env("RTA_SAVES").empty() && memory_card_image(card, true);
-    const fs::path file = dir / (name + ".state");
-    record_for_state(file, CardAt::state);  // the pad recording of the time after this save; its card is the copy beside the save
-    worker().post([file, bytes = std::move(w.out), card = std::move(card), has_card]() {
-        std::string why;
-        if (!write_whole(file, bytes.data(), bytes.size(), why)) {
-            notice(4, "Could not save (F5): " + why);
-            return;
-        }
-        if (has_card && !write_whole(with_suffix(file, ".ps2"), card.data(), card.size(), why)) std::fprintf(stderr, "[keys] the card copy was not written: %s\n", why.c_str());
-        prune();
-        std::fprintf(stderr, "[state] quick save %s (%s)\n", os::utf8(file).c_str(), megabytes(bytes.size()).c_str());
-        notice(1, "Saved (F5)");
-    });
-}
-
-// The window thread plays the audio queue, which still holds the sound from before the load; it clears it when it sees the notice.
-void load() {
-    worker().drain(10000);  // a save made a moment ago must be in the folder
-    const std::vector<fs::path> all = quick_states();
-    if (all.empty()) {
-        notice(4, "No quick save yet. Press F5 to make one.");
-        return;
-    }
-    const fs::path file = all.back();
-    std::vector<std::uint8_t> data;
-    if (!read_whole(file, data) || !looks_like_state(data)) {
-        notice(4, "The newest quick save cannot be used: " + os::utf8(file.filename()));
-        return;
-    }
-    // What the machine is now, so a load that fails half way (a bug, not a damaged file: that was checked above) can be undone.
-    state::Writer before;
-    std::string why;
-    if (serialize(before, why) != Serialized::done) before.out.clear();
-    try {
-        state::Reader r(data.data(), data.size());
-        machine_state(r);
-    } catch (const std::exception &e) {
-        std::fprintf(stderr, "[state] quick load failed: %s\n", e.what());
-        try {
-            if (before.out.empty()) throw std::runtime_error("nothing to go back to");
-            state::Reader back(before.out.data(), before.out.size());
-            machine_state(back);
-            notice(4, "Could not load the quick save; the game goes on where it was");
-        } catch (const std::exception &) {
-            halt("a quick load failed and could not be undone");
-            notice(4, "The quick load failed and the game cannot go on");
-        }
-        return;
-    }
-    g_resumed = true;
-    record_for_state(file, CardAt::own);  // a new recording from this state; the card is the one in use now, not the copy beside the state
-    std::fprintf(stderr, "[state] quick load %s (frame %llu)\n", os::utf8(file).c_str(), static_cast<unsigned long long>(g_frames));
-    const std::string note = card_note(file);
-    notice(2, note.empty() ? "Loaded (F8)" : "Loaded (F8) - " + note);
 }
 
 // ---- the picture of a report ----
@@ -866,8 +703,8 @@ void report(bool emergency) {
         state::Writer w;
         std::string why;
         const Serialized result = serialize(w, why);
-        if (result == Serialized::busy && retry_later(kReport, 2)) return;
-        g_tries[2] = 0;
+        if (result == Serialized::busy && retry_later(kReport)) return;
+        g_tries = 0;
         if (result == Serialized::done) {
             state = std::move(w.out);
             has_state = true;
@@ -887,7 +724,7 @@ void report(bool emergency) {
     std::vector<std::uint32_t> pixels;
     std::uint32_t w = 0, h = 0;
     const bool has_picture = take_picture(pixels, w, h, emergency) && w && h;
-    // the pad recording since the last quick save or load (or the start of the run), and the state it began from: with those the
+    // the pad recording since the start of the run, and the state it began from: with those the
     // report can be replayed (docs/replay.md)
     std::string inputs;
     fs::path inputs_state, inputs_card;
@@ -917,7 +754,7 @@ void report(bool emergency) {
         if (has_card) ok = write_whole(dir / "report.state.ps2", card.data(), card.size(), why) && ok;
         if (has_state) ok = write_whole(dir / "report.state", state.data(), state.size(), why) && ok;
         if (!inputs.empty()) {
-            // recording.state.inputs goes with recording.state (the quick save it began from); a recording from the power-on has no state
+            // recording.state.inputs goes with recording.state (the checkpoint it began from); a recording from the power-on has no state
             std::error_code copy_error;
             const bool with_state = !inputs_state.empty() && fs::exists(inputs_state, copy_error);
             if (with_state) {
@@ -942,7 +779,7 @@ struct TestKey {
     bool done = false;  // pressed once only: a load goes back in time and would press it again
 };
 
-// PS2_TEST_KEYS=<frame>:<save|load|report|hang>[,<frame>:<key>...] presses the keys at those frames, for tests without a window. "hang"
+// PS2_TEST_KEYS=<frame>:<report|hang>[,<frame>:<key>...] presses the keys at those frames, for tests without a window. "hang"
 // makes the emulation thread stand still for 12 seconds, to see what the window does when the game hangs. Not for players.
 std::vector<TestKey> &test_keys() {
     static std::vector<TestKey> keys = [] {
@@ -956,7 +793,7 @@ std::vector<TestKey> &test_keys() {
             const std::size_t colon = item.find(':');
             if (colon != std::string::npos) {
                 const std::string what = item.substr(colon + 1);
-                const unsigned bits = what == "save" ? kSave : what == "load" ? kLoad : what == "report" ? kReport : what == "hang" ? kHang : 0u;
+                const unsigned bits = what == "report" ? kReport : what == "hang" ? kHang : 0u;
                 if (bits) list.push_back({std::strtoull(item.c_str(), nullptr, 10), bits});
             }
             at = end + 1;
@@ -995,8 +832,6 @@ void service() {
     if (!want) return;
     const auto start = Clock::now();
     if (want & kReport) report(false);
-    if (want & kSave) save();
-    if (want & kLoad) load();
     std::fprintf(stderr, "[keys] the game stood still for %.0f ms\n", std::chrono::duration<double, std::milli>(Clock::now() - start).count());
 }
 
@@ -1075,23 +910,14 @@ bool replay_begin() {
     return true;
 }
 
-void quick_request(QuickKey key) {
-    unsigned bit = quick::kSave;
-    const char *text = "Saving (F5)...";
-    if (key == QuickKey::load) {
-        bit = quick::kLoad;
-        text = "Loading (F8)...";
-    } else if (key == QuickKey::report) {
-        bit = quick::kReport;
-        text = "Writing a report (F9)...";
-        {
-            std::lock_guard<std::mutex> hold(quick::g_shot_lock);
-            quick::g_shot_done = false;
-        }
-        quick::g_shot_wanted = true;
+void request_report() {
+    {
+        std::lock_guard<std::mutex> hold(quick::g_shot_lock);
+        quick::g_shot_done = false;
     }
-    if (quick::g_requests.fetch_or(bit) == 0) quick::g_asked_at.store(quick::now_ms());
-    quick::notice(0, text);
+    quick::g_shot_wanted = true;
+    if (quick::g_requests.fetch_or(quick::kReport) == 0) quick::g_asked_at.store(quick::now_ms());
+    quick::notice(0, "Writing a report (F9)...");
 }
 
 bool quick_notice(QuickNotice &out) {
@@ -1118,12 +944,6 @@ void quick_watchdog() {
     if (now - quick::g_asked_at.load() < quick::kGiveUpMs) return;
     const unsigned dropped = quick::g_requests.exchange(0);
     if (dropped & quick::kReport) quick::report(true);
-    if (dropped & (quick::kSave | quick::kLoad)) quick::notice(4, "The game does not answer; nothing was saved or loaded");
-}
-
-std::string quick_newest_state() {
-    const std::vector<std::filesystem::path> all = quick::quick_states();
-    return all.empty() ? std::string() : os::utf8(all.back());
 }
 
 std::string quick_folder(const char *kind) { return os::utf8(quick::base_dir() / kind); }

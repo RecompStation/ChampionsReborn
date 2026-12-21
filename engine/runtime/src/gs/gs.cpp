@@ -37,7 +37,10 @@ namespace ps2::vu { extern std::uint32_t g_trace_vu1_pc; void trace_dump(const c
 #include "ps2/rta_ui.hpp"
 #include "ps2/rta_cook.hpp"
 namespace ps2::gs {
+static std::atomic<unsigned> presentationEpoch{};
+static bool sceneBacklogged();
 namespace capture {
+static bool enabled=false;
 static bridge::Builder native;
 struct Actors {
     bridge::Builder replay;
@@ -264,21 +267,31 @@ static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unuse
             assets.draw(terrain.files,list.models,&batches,unsigned(frame),sceneStats);
         }
         mark("prepare");
+        if(!list.originalEffect && !list.originalInventory && !list.scriptedVideo &&
+           !list.opening && !list.primeInventory && !list.dropped && !capture::enabled &&
+           epoch==presentationEpoch.load() && !sceneBacklogged())
+            gpu::serviceSceneDeadline(epoch,frame,input->area);
+        mark("handoff");
         illuminate(*input,list,effects,batches,revision,frame,epoch);
         mark("lights");
     }else
 #endif
     native.effects(ready?input:nullptr,active?&terrain.world:nullptr,terrain.images,revision,active?terrain.sky:champions::lighting::Environment{});
 #ifdef PS2_GPU
+    // Preserve camera, model and light tracking on split fields, but
+    // don't build terrain, water or character vertices for a partial HUD.
+    const bool deferred=enabled && isolated && mesh::nativeFrame && terrain.depthScale &&
+        input->area==terrain.sceneName && !scene::target &&
+        gpu::deferInterface(list,input->viewWidth,input->viewHeight,frame,epoch,input->area);
     // Water writes only its own quad colours. Terrain preparation reads the
     // same immutable light map and owns a separate vertex stream.
     auto build=[&]{
         if(enabled && !list.originalEffect && !list.originalInventory && terrain.depthScale && !(isolated && list.turntable(input->viewWidth,input->viewHeight)))
             gpu::planNativeFrame(input->viewWidth,input->viewHeight,native.lightingFrame,input->status);
     };
-    if(enabled && isolated && (visual::flags()&visual::enhanced) && native.lightingFrame.ready && input->lens.x>0 && !list.water.empty())
+    if(!deferred && enabled && isolated && (visual::flags()&visual::enhanced) && native.lightingFrame.ready && input->lens.x>0 && !list.water.empty())
         effects.waterPass(native.lightingFrame,float(input->viewWidth),float(input->viewHeight),list,build);
-    else build();
+    else if(!deferred)build();
 #endif
     mark("terrain");
     if(ready && scene::target && native.scene->frame==scene::target){
@@ -297,7 +310,7 @@ static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unuse
     if(native.scene || input)champions::scenes.publish(ready?native.scene:nullptr);
     native.begin(frame,(!direct && bridge::enabled()) || (scene::target && scene::target==frame));
 #ifdef PS2_GPU
-    if(mesh::nativeFrame){
+    if(mesh::nativeFrame && !deferred){
         if(enabled && !list.originalEffect && !list.originalInventory && list.models.parts && (terrain.drawn || isolated) &&
            gpu::beginModels(input->viewWidth,input->viewHeight)){
             // Character previews can exist before a WORLD is mounted.
@@ -321,7 +334,6 @@ static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unuse
 // One bounded stream of the submitted GS primitives. Store register bits
 // explicitly (including float bits), never a compiler-dependent struct dump.
 static std::ofstream stream;
-static bool enabled=false;
 static unsigned count=0;
 static constexpr unsigned limit=262144;
 static void boundary(std::uint64_t frame){
@@ -2280,15 +2292,22 @@ void renderActor(const live::ActorBatch& batch){
 
 // Stamp the queued snapshot on the producer. A restore can return to the
 // same map and even the next sequential tick, so frame number alone is unsafe.
-static std::atomic<unsigned> presentationEpoch{};
 void reset_presentation(){++presentationEpoch;}
 static thread_local bool submittedScene=false;
+static void traceScene(const char* event,std::uint64_t frame){
+    static const bool enabled=os::env("RTA_PACING_TRACE")=="1";
+    if(!enabled)return;
+    auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    std::fprintf(stderr,"[scene-%s] %lld %llu\n",event,(long long)ns,(unsigned long long)frame);
+}
 void submit_scene(){
 #ifdef PS2_GPU
     submittedScene=false;
     if(!scene::directModels() || !scene::directDevice.load(std::memory_order_relaxed))return;
     const auto& input=bridge::pending;
     if(queue::active()){
+        traceScene("post",frame_count());
         queue::post(queue::kScene,static_cast<std::uint32_t>(frame_count()),presentationEpoch.load(),&input,sizeof input);
     }else{
         capture::advance(frame_count(),&input,presentationEpoch.load());
@@ -2488,6 +2507,11 @@ bool copy_frame(const DisplayRegs &r, std::vector<std::uint32_t> &rgba, std::uin
 
 std::atomic<std::uint32_t> g_presented{0};
 std::atomic<std::uint32_t> g_posted_presents{0};
+static bool sceneBacklogged(){
+    // Don't spend an extra display slot on the last pair if another
+    // simulation picture is already waiting behind the current build.
+    return g_posted_presents.load()-g_presented.load()>1;
+}
 
 std::atomic<std::uint32_t> g_idle_done{0};
 
@@ -2595,7 +2619,9 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
             if(mesh::worldPass && live::terrain.cleared && gpu_on())
                 gpu::finishTerrain(capture::native.lightingFrame);
 #endif
+            if(h.type==queue::kScene)traceScene("start",h.arg0);
             capture::advance(h.arg0,h.bytes==sizeof input?&input:nullptr,h.arg1);
+            if(h.type==queue::kScene)traceScene("ready",h.arg0);
             trace::frame_start(h.arg0);
             }
 #ifdef PS2_GPU

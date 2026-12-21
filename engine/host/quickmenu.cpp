@@ -107,11 +107,11 @@ constexpr const char *kFont[95] = {
     "..... ..... .#... #.#.# ...#. ..... ..... .....",  // ~
 };
 
-constexpr int kEntries = 11;
-constexpr Command kCommands[kEntries] = {Command::resume,   Command::save,       Command::load, Command::look,        Command::scale,
+constexpr int kEntries = 9;
+constexpr Command kCommands[kEntries] = {Command::resume,   Command::look,        Command::scale,
                                          Command::sharp_2d, Command::overscan,   Command::fullscreen, Command::keys, Command::change_keys, Command::quit};
 // the program's key for the same thing, shown dim at the right end of the entry
-constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "", "F11", "", "", ""};
+constexpr const char *kKeys[kEntries] = {"F1", "F2", "", "", "", "F11", "", "", ""};
 constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
 constexpr int kKeysPageChars = 58;
 
@@ -143,8 +143,6 @@ struct Canvas {
 std::string entry_text(int i, const Values &v, bool quit_armed) {
     switch (kCommands[i]) {
     case Command::resume: return "Resume";
-    case Command::save: return "Quick save";
-    case Command::load: return "Quick load";
     case Command::look: return "Picture look:  < " + v.look + " >";
     case Command::scale: {
         const char *label = v.scale_next == 1 ? "1x (480p)" : v.scale_next == 2 ? "2x (720p)" : v.scale_next == 3 ? "3x (1080p)" : "4x (4K)";
@@ -267,7 +265,7 @@ bool Menu::select_at(int x, int y) {
 
 void Menu::draw_keys(int window_width, int window_height, const Values &values, Picture &out) {
     static const std::string kTitleText = "Change keys - the game waits", kHint = "Enter / click: change a key     Esc / Circle: back",
-                             kFixed = "Not usable: F1 F2 F5 F8 F9 F11 (the program's)", kCapture = "Press a key or mouse button... (Esc: cancel)";
+                             kFixed = "Not usable: F1 F2 F9 F11 (the program's)", kCapture = "Press a key or mouse button... (Esc: cancel)";
     key_rows_ = static_cast<int>(values.key_rows.size());
     fit();
     const int n = key_rows_, shown = std::min(n, kVisibleRows);

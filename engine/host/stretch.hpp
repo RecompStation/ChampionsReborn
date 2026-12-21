@@ -72,6 +72,7 @@ struct PipeConfig {
     double pace_ms = 80.0;        // the emulation waits while more than this is waiting
     double pace_stretch_ms = 120.0;  // minimum recovery headroom; a long recent gap may require more
     double restart_ms = 50.0;     // after running dry: play again once this much is waiting
+    double initial_ms = 0.0;     // optional first fill only, capped by the producer pacing threshold
 };
 
 struct PipeStats {

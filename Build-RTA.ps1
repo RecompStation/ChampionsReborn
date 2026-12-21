@@ -16,7 +16,7 @@ if ((Split-Path (Split-Path $base) -Leaf) -eq '.updates' -and (Split-Path $base 
 $tools = Join-Path $base 'engine\tools\portable'
 # Check the pinned tool markers before sharing the installation toolchain.
 & .\scripts\portable.ps1 -Dir $tools
-. "$tools\env.ps1" -Quiet
+. "$tools\env.ps1" -Quiet -Keep RTA_FULL_CONTENT,PS2_JOBS,RTA_PCH,RTA_FAST_VU,PS2_SHARED_RUNTIME
 $flags = @()
 if ($Clean) { $flags += '--clean' }
 & "$tools\python\python.exe" -I scripts/rta_build.py $Iso @flags

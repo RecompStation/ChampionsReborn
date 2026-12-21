@@ -25,6 +25,7 @@ if [ -z "${EMSDK_PYTHON:-}" ]; then
   esac
 fi
 
+if [ "${1:-}" = "--dependencies" ]; then web=0; fi
 if [ "$web" = 1 ] && [ ! -f "$EMSDK/emsdk_env.sh" ]; then
   echo "== installing the Emscripten SDK $EMSDK_VERSION into $EMSDK"
   mkdir -p "$(dirname "$EMSDK")"
@@ -50,8 +51,9 @@ case "$(uname -s)" in MINGW*|MSYS*)
   fi;;
 esac
 
+[ "${1:-}" != "--dependencies" ] || exit 0
 cxx_tools=1  # the tools get no AVX2 flags
 . "$ROOT/scripts/cxx.sh"
 cmake -S "$ROOT" -B "$ROOT/build/tools" -G Ninja -DCMAKE_BUILD_TYPE=Release "${cxx_flags[@]}" > /dev/null
-ninja -C "$ROOT/build/tools" eerecomp vurecomp
+ninja -C "$ROOT/build/tools" ${PS2_JOBS:+-j$PS2_JOBS} eerecomp vurecomp
 echo "== ready"

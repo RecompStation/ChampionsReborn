@@ -36,6 +36,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -59,9 +60,13 @@ namespace ps2::gs {
 void swizzle_tables(std::vector<std::uint32_t> &out);
 }
 
+#include "ps2/fps.hpp"
 namespace ps2::gs::gpu {
+static fps::Meter fpsMeter;
 // API completion only. The compositor may display, defer or discard this frame.
 static void trace_surface_present(WGPUStatus status) {
+    if(status==WGPUStatus_Success && fps::enabled().load(std::memory_order_relaxed))
+        fpsMeter.frames.fetch_add(1,std::memory_order_relaxed);
     static const bool enabled=os::env("RTA_PACING_TRACE")=="1";
     if(!enabled)return;
     auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -125,7 +130,8 @@ struct Overlay {
     std::uint64_t capacity = 0;  // bytes of `pixels`
     std::uint32_t x = 0, y = 0, width = 0, height = 0;
     bool on = false;
-} g_overlay;
+} g_overlay, fpsPanel;
+void updateFpsPanel();
 std::uint32_t g_field = 0, g_last_width = 0, g_last_height = 0;
 std::uint32_t g_picture_epoch = 0;  // counts what changes the picture without the game drawing: the quick menu's panel, a loaded state, a new swap chain
 bool g_have_previous = false;
@@ -1023,7 +1029,12 @@ bool cache_insert(std::uint64_t key, const std::uint8_t *bytes, std::size_t n, s
             if (!evict_front()) return false;
         g_cache_head = 0;
     }
-    while (!g_cache_ring.empty() && g_cache_ring.front().offset < g_cache_head + words)
+    // Only the unoverwritten tail from the preceding lap can intersect
+    // the new span. Once the oldest entry is behind the head, the entire
+    // live lap ends at or before the head. Evicting it would force a GPU
+    // submission for every new texture, even into unused buffer space.
+    while (!g_cache_ring.empty() && g_cache_ring.front().offset >= g_cache_head &&
+           g_cache_ring.front().offset < g_cache_head + words)
         if (!evict_front()) return false;
     offset = g_cache_head;
     std::uint32_t *to = g_cache_copy.data() + offset;
@@ -3793,6 +3804,28 @@ void query_mapped(WGPUMapAsyncStatus status, WGPUStringView, void *, void *) {
     else g_query_pending = false;
 }
 
+// Headless D3D12 has no swapchain to pace uploads. Concurrent clients can
+// otherwise queue hundreds of draws and retain their staging allocations.
+// The submit worker and inline path are serialized by post::drain().
+#ifdef _WIN32
+struct DrawQueue {
+    WGPUSubmissionIndex pending[8]{};
+    unsigned next = 0;
+} drawQueue;
+#endif
+void submit_draw(WGPUCommandBuffer cmd) {
+#ifdef _WIN32
+    if (!g_surface && visual::activeApi.load() == visual::d3d12) {
+        auto &oldest = drawQueue.pending[drawQueue.next];
+        if (oldest) wgpuDevicePoll(g_device, true, &oldest);
+        oldest = wgpuQueueSubmitForIndex(g_queue, 1, &cmd);
+        drawQueue.next = (drawQueue.next + 1) % std::size(drawQueue.pending);
+        return;
+    }
+#endif
+    wgpuQueueSubmit(g_queue, 1, &cmd);
+}
+
 namespace post {
 // The calls submit() makes after recording, in the same order (upload_data, the parameter records, finish, submit, the timestamps' map,
 // the poll; then present()'s present and releases).
@@ -3806,7 +3839,7 @@ void run(Job &j) {
         wgpuQueueWriteBuffer(g_queue, j.params, 0, j.records.data(), j.records.size() * kParamStride);
     }
     WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(j.enc, nullptr);
-    wgpuQueueSubmit(g_queue, 1, &cmd);
+    submit_draw(cmd);
     wgpuCommandBufferRelease(cmd);
     wgpuCommandEncoderRelease(j.enc);
     if (j.measure) {
@@ -3976,13 +4009,15 @@ void encode_present(WGPUCommandEncoder enc, WGPUTextureView view, const WGPUPass
     wgpuRenderPassEncoderSetBindGroup(rp, 0, g_blit_group, 0, nullptr);
     wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
     if(!pipeline)displayNativeUI(rp);
-    if (!pipeline && g_overlay.on && g_overlay.group && g_surface_width && g_surface_height) {
+    if(!pipeline)updateFpsPanel();
+    for(const Overlay* panel : {&g_overlay,&fpsPanel}){
+        if(pipeline || !panel->on || !panel->group || !g_surface_width || !g_surface_height)continue;
         // the panel's own rectangle, cut to the window (a window made smaller than the panel shows its top left part)
-        const std::uint32_t ox = std::min(g_overlay.x, g_surface_width - 1), oy = std::min(g_overlay.y, g_surface_height - 1);
-        const std::uint32_t ow = std::min(g_overlay.width, g_surface_width - ox), oh = std::min(g_overlay.height, g_surface_height - oy);
+        const std::uint32_t ox = std::min(panel->x, g_surface_width - 1), oy = std::min(panel->y, g_surface_height - 1);
+        const std::uint32_t ow = std::min(panel->width, g_surface_width - ox), oh = std::min(panel->height, g_surface_height - oy);
         wgpuRenderPassEncoderSetViewport(rp, static_cast<float>(ox), static_cast<float>(oy), static_cast<float>(ow), static_cast<float>(oh), 0.0f, 1.0f);
         wgpuRenderPassEncoderSetPipeline(rp, g_overlay.pipeline);
-        wgpuRenderPassEncoderSetBindGroup(rp, 0, g_overlay.group, 0, nullptr);
+        wgpuRenderPassEncoderSetBindGroup(rp, 0, panel->group, 0, nullptr);
         wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
     }
     wgpuRenderPassEncoderEnd(rp);
@@ -4322,7 +4357,7 @@ void submit(WGPUTextureView present_view = nullptr) {
     const std::uint64_t t_submit = g_live ? hw::live_clock() : 0;
     {
         wt::Scope s(wt::kSubmit);
-        wgpuQueueSubmit(g_queue, 1, &cmd);
+        submit_draw(cmd);
     }
     if (g_live) hw::live_wgpu_time(card_work, t_finish, t_submit, hw::live_clock());
     {
@@ -5460,6 +5495,9 @@ bool init(Mode m) {
     else if (order.size() > 1) std::fprintf(stderr, "[gpu] graphics API: %s (%s could not be used, see above)\n", chosen->name, order[0].name);
     if (g_dx12_compiler) std::fprintf(stderr, "[gpu] Direct3D 12 shader compiler: %s (PS2_DX12_COMPILER=fxc|dxc picks)\n", g_dx12_compiler);
     g_queue = wgpuDeviceGetQueue(g_device);
+#ifdef _WIN32
+    drawQueue = {};
+#endif
 
     if (const std::string spec = os::env("PS2_GPU_PROFILE"); !spec.empty()) {
         char path[512] = {};
@@ -5749,14 +5787,37 @@ static bool directPicture(){
 static unsigned blitOptions(){
     return ps2::video_options() | (directPicture() && native_frame::completed.world ? 0x10000u : 0u);
 }
+// Keep only the early map and widgets. Effects belong to their own
+// simulation snapshot. Never carry the prefix across a restore or gap.
+struct PendingLayout {
+    champions::display::Interface ui;
+    engine::presentation::Stamp stamp{};
+    void take(ui::List& list,std::uint64_t tick,unsigned epoch,std::uint64_t area){
+        stamp={area,tick,epoch};
+        ui.map=std::move(list.map);
+        ui.sprites=std::move(list.sprites);
+    }
+};
+static PendingLayout partial;
+bool deferInterface(ui::List& list,unsigned w,unsigned h,std::uint64_t tick,unsigned epoch,std::uint64_t area){
+    const auto& last=native_frame::completed;
+    if(g_live || !directPicture() || openingInventory || !w || !h || list.originalInventory ||
+       list.originalEffect || list.scriptedVideo || list.opening || list.seedInventory || list.primeInventory ||
+       !last.deferLayers(list,w,h,tick,epoch,area))return false;
+    partial.take(list,tick,epoch,area);
+    // No new snapshot. The display clock may still finish the previous
+    // sealed pair. MotionHistory rejects the gap on the next complete tick.
+    static const bool audit=os::env("RTA_FRAME_AUDIT")=="1";
+    if(audit)std::fprintf(stderr,"[layout-defer] tick=%llu previous=%llu widgets=%zu map=%zu\n",
+        (unsigned long long)tick,(unsigned long long)last.tick,partial.ui.sprites.size(),partial.ui.map.size());
+    return true;
+}
 void drawInterface(ui::List& list,unsigned w,unsigned h,std::uint64_t tick,unsigned epoch){
     if(g_live || !w || !h)return;
     auto& f=native_frame::building;
     f.w=w;f.h=h;
-    // A refresh may divide one layout across two snapshots. Keep only
-    // the early map and prompt, never duplicate the simulation particles.
-    static champions::display::Interface partial;
-    auto early=std::move(partial);
+    const auto prefix=partial.stamp;
+    auto early=std::move(partial.ui);
     partial={};
     if(scriptedVideo!=list.scriptedVideo){
         scriptedVideo=list.scriptedVideo;
@@ -5797,34 +5858,26 @@ void drawInterface(ui::List& list,unsigned w,unsigned h,std::uint64_t tick,unsig
         return;
     }
     if(f.direct && !list.serial)f.failed=true;
-    if(f.direct && f.world && !list.primeInventory && !list.turntable(float(w),float(h))){
-        f.gameplay=true;
-        if(!list.map.empty())f.coverage|=native_frame::Frame::automap;
-        if(list.authoredEffects)f.coverage|=native_frame::Frame::overlays;
-        for(auto& q:list.sprites){
-            if(q.label || !q.image)continue;
-            // Do not hold through fullscreen fades or replacement panels.
-            if(q.X-q.x>=1.8f*w && q.Y-q.y>=1.7f*h){f.gameplay=false;break;}
-            if(q.isHud(float(h)))f.coverage|=native_frame::Frame::hud;
-        }
-    }
+    if(f.direct && f.world && !list.primeInventory)f.gameplay=native_frame::Frame::readLayers(list,w,h,f.coverage);
     f.detached=list.detached;
     f.dropped=list.dropped;
     f.outputHeight=list.outputHeight;
     f.tick=tick;f.epoch=epoch;
     auto& old=native_frame::completed;
     if(f.splitAfter(old)){
-        partial.map=std::move(list.map);
-        partial.sprites=std::move(list.sprites);
+        partial.take(list,tick,epoch,f.zone);
         return;
     }
-    if(!list.restarted && f.sameWorld(old) && tick==old.tick+2 && (f.coverage&native_frame::Frame::hud)){
+    const engine::presentation::Stamp current{f.zone,tick,epoch};
+    if(!list.restarted && current.follows(prefix) && f.sameWorld(old) &&
+       tick==old.tick+2 && (f.coverage&native_frame::Frame::hud)){
         if(list.map.empty() && !early.map.empty()){
             list.map=std::move(early.map);
             f.coverage|=native_frame::Frame::automap;
         }
         if(!early.sprites.empty() && list.sprites.size()+early.sprites.size()<=8192)
-            list.sprites.insert(list.sprites.begin(),early.sprites.begin(),early.sprites.end());
+            list.sprites.insert(list.sprites.begin(),std::make_move_iterator(early.sprites.begin()),
+                                    std::make_move_iterator(early.sprites.end()));
     }
     uiPack.submit(f,list,visual::flags()&visual::uiPack);
     static const int scale=std::atoi(os::env("RTA_HUD_PERCENT").c_str());
@@ -5853,6 +5906,14 @@ bool renderBetweenTicks(unsigned epoch){
     DisplaySource src{};
     if(!nativeOutput(src) || !presentationDue(epoch))return false;
     return present(src);
+}
+// A scene build can occupy most of a display interval. Only sample the
+// already sealed pair, before the next scene starts writing GPU resources.
+void serviceSceneDeadline(unsigned epoch,std::uint64_t tick,std::uint64_t zone){
+    const auto& last=native_frame::completed;
+    if(!hasPresentationHistory() || !last.gameplay || !zone || last.zone!=zone ||
+       last.epoch!=epoch || last.tick+1!=tick || !last.direct)return;
+    renderBetweenTicks(epoch);
 }
 bool ownsPicture(){
     const auto& f=native_frame::building;
@@ -6236,7 +6297,7 @@ void planNativeFrame(unsigned w,unsigned h,const champions::lighting::Frame& lig
     std::memcpy(f.status,status,sizeof f.status);
     auto flags=visual::flags();
     if(mesh::terrainPass=="native-only" && ((flags&(visual::enhanced|visual::lighting)) || visual::geometryLevel()))
-        f.packLighting(lighting,flags);
+        f.packLighting(lighting,flags,visual::shadowQuality.load());
     if(!f.gpuLight && lighting.ready && (flags&visual::enhanced))
         for(auto& tri:t.triangles)
             lighting.shade(tri,float(w),float(h),false,flags&visual::dynamic,flags&visual::castShadows,false,flags&visual::mist);
@@ -7885,6 +7946,59 @@ bool make_overlay_pipeline() {
 
 }  // namespace
 
+namespace {
+void uploadPanel(Overlay& panel,const std::uint32_t *rgba,std::uint32_t width,std::uint32_t height,std::uint32_t x,std::uint32_t y){
+    const std::uint64_t bytes = static_cast<std::uint64_t>(width) * height * 4;
+    if (bytes > panel.capacity) {
+        if (panel.group) wgpuBindGroupRelease(panel.group);
+        if (panel.pixels) wgpuBufferRelease(panel.pixels);
+        panel.capacity = &panel == &g_overlay ? std::max<std::uint64_t>(bytes, 1u << 20) : bytes;
+        panel.pixels = make_buffer(panel.capacity, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
+        WGPUBindGroupEntry be[2] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
+        be[0].binding = 0;
+        be[0].buffer = panel.pixels;
+        be[0].size = WGPU_WHOLE_SIZE;
+        be[1].binding = 1;
+        be[1].buffer = panel.rect;
+        be[1].size = 16;
+        WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+        bd.layout = g_overlay.layout;
+        bd.entryCount = 2;
+        bd.entries = be;
+        panel.group = wgpuDeviceCreateBindGroup(g_device, &bd);
+    }
+    wgpuQueueWriteBuffer(g_queue, panel.pixels, 0, rgba, bytes);
+    const std::uint32_t rect[4] = {x, y, width, height};
+    wgpuQueueWriteBuffer(g_queue, panel.rect, 0, rect, sizeof rect);
+    panel.x = x;
+    panel.y = y;
+    panel.width = width;
+    panel.height = height;
+    panel.on = panel.group != nullptr;
+}
+
+void updateFpsPanel(){
+    if(!fps::enabled().load(std::memory_order_relaxed)){
+        fpsPanel.on=false;
+        fpsMeter.active=false;
+        return;
+    }
+    const unsigned scale=fps::scale(g_surface_height);
+    const unsigned w=fps::width*scale,h=fps::height*scale,pad=5*scale;
+    if(g_surface_width<w+pad || g_surface_height<h+pad){fpsPanel.on=false;return;}
+    const unsigned x=g_surface_width-w-pad,y=g_surface_height-h-pad;
+    if(!fpsMeter.update(true,fps::Meter::Clock::now()) && fpsPanel.on &&
+       fpsPanel.x==x && fpsPanel.y==y && fpsPanel.width==w)return;
+    if(!g_overlay.pipeline && !make_overlay_pipeline())return;
+    if(!fpsPanel.rect)fpsPanel.rect=make_buffer(16,WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
+    std::vector<std::uint32_t> pixels(w*h,0xa0000000u);
+    fps::glyphs(fpsMeter.value,[&](int col,int row){
+        for(unsigned j=0;j<scale;j++)for(unsigned i=0;i<scale;i++)
+            pixels[(row*scale+j)*w+col*scale+i]=0xffffffffu;
+    });
+    uploadPanel(fpsPanel,pixels.data(),w,h,x,y);
+}
+}
 void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t x, std::uint32_t y) {
     post::drain();
     if (!rgba || !width || !height || !g_surface) {
@@ -7893,34 +8007,8 @@ void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t h
         return;
     }
     if (!g_overlay.pipeline && !make_overlay_pipeline()) return;
-    const std::uint64_t bytes = static_cast<std::uint64_t>(width) * height * 4;
-    if (bytes > g_overlay.capacity) {
-        if (g_overlay.group) wgpuBindGroupRelease(g_overlay.group);
-        if (g_overlay.pixels) wgpuBufferRelease(g_overlay.pixels);
-        g_overlay.capacity = std::max<std::uint64_t>(bytes, 1u << 20);
-        g_overlay.pixels = make_buffer(g_overlay.capacity, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
-        WGPUBindGroupEntry be[2] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
-        be[0].binding = 0;
-        be[0].buffer = g_overlay.pixels;
-        be[0].size = WGPU_WHOLE_SIZE;
-        be[1].binding = 1;
-        be[1].buffer = g_overlay.rect;
-        be[1].size = 16;
-        WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
-        bd.layout = g_overlay.layout;
-        bd.entryCount = 2;
-        bd.entries = be;
-        g_overlay.group = wgpuDeviceCreateBindGroup(g_device, &bd);
-    }
     ++g_picture_epoch;
-    wgpuQueueWriteBuffer(g_queue, g_overlay.pixels, 0, rgba, bytes);
-    const std::uint32_t rect[4] = {x, y, width, height};
-    wgpuQueueWriteBuffer(g_queue, g_overlay.rect, 0, rect, sizeof rect);
-    g_overlay.x = x;
-    g_overlay.y = y;
-    g_overlay.width = width;
-    g_overlay.height = height;
-    g_overlay.on = g_overlay.group != nullptr;
+    uploadPanel(g_overlay,rgba,width,height,x,y);
 }
 
 bool present_again() {

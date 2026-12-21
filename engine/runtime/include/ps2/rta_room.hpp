@@ -18,6 +18,7 @@ bool validCampaign(const std::string &data);
 inline std::string campaign;
 enum Phase { idle, waiting, connecting, approve, aligning, playing, failed, checkingStart, needTrust, transferring, staging };
 Phase phase();
+unsigned campaignProgress();
 std::string address();
 inline std::atomic<bool> enteringCode{false};
 // SDL produces text on the window thread. Consume edits in order on the game thread.

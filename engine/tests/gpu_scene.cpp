@@ -582,6 +582,40 @@ int main(int argc,char** argv){
         auto projected=render(*prepare(gpu::gpuShadows));
         auto plain=render(*prepare());
         check(delta(plain,projected)>20 && projected[14*W+128]==plain[14*W+128],"GPU shadow pass");
+        // Move the projection across the same receiver without moving the
+        // camera, light direction, caster or geometry. The shadow must
+        // soften before the edge and disappear outside the projection.
+        auto darkness=[&](const auto& picture){
+            std::uint64_t total=0;
+            for(unsigned i=0;i<plain.size();++i)
+                for(unsigned j=0;j<3;++j)
+                    total+=std::abs(int(plain[i][j])-int(picture[i][j]));
+            return total;
+        };
+        l.focus[0]=168;
+        auto edge=render(*prepare(gpu::gpuShadows));
+        check(darkness(edge)>0 && darkness(edge)<darkness(projected),"soft shadow extent");
+        l.focus[0]=220;
+        check(render(*prepare(gpu::gpuShadows))==plain,"outside shadow extent");
+        for(unsigned levels:{2u,3u}){
+            l.cascades=levels;
+            auto sample=[&](float x){
+                l.focus[0]=x;
+                auto picture=render(*prepare(gpu::gpuShadows));
+                check(picture[14*W+128]==plain[14*W+128],"cascades leave interface alone");
+                return darkness(picture);
+            };
+            auto core=sample(0);
+            check(core>0 && sample(.01f)==core,"stable subtexel focus");
+            for(unsigned boundary=1;boundary<levels;++boundary){
+                float edge=192.f*float(1u<<(boundary-1));
+                auto a=sample(edge-1),b=sample(edge+1),c=sample(edge+28);
+                std::printf("cascade %u/%u crossing %llu %llu %llu\n",boundary,levels,
+                            (unsigned long long)a,(unsigned long long)b,(unsigned long long)c);
+                check(a && b && c && std::max(a,b)<2*std::min(a,b),"continuous shadow crossing");
+            }
+            check(!sample(float(192u<<(levels-1))+40),"last cascade ends");
+        }
         surfaces[4].lit=false;l=saved;
     }
     {

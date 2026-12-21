@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true,int GraphicsApi=0,int RenderHz=0,int Tone=-1,int Geometry=0);
+record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true,int GraphicsApi=0,int RenderHz=0,int Tone=-1,int Geometry=0,bool ShowFps=false,int ShadowQuality=2);
 partial class Champions : Form, IMessageFilter {
     static readonly string home=AppContext.BaseDirectory, engine=Path.Combine(home,"engine"),
         disc=Path.Combine(home,"disc.path"),
@@ -108,6 +108,12 @@ partial class Champions : Form, IMessageFilter {
                 var target=args.SkipWhile(a=>a!="--check").Skip(1).FirstOrDefault()??form.iso;
                 form.Activate(form.InspectDisc(target));
                 form.ShowPage(0);
+                using(var progress=new BuildProgress{Size=new Size(752,425)}){
+                    progress.Report("53|26|Compiling game   107/205   ~18s left in stage");
+                    using var preview=new Bitmap(progress.Width,progress.Height);
+                    progress.DrawToBitmap(preview,progress.ClientRectangle);
+                    preview.Save(Path.Combine(checkFolder,"build-progress.png"));
+                }
                 using var fixture=JsonDocument.Parse("""{"tag_name":"v1.10.0","draft":false,"prerelease":false,"assets":[{"name":"Champions-Setup-Linux.tar.gz"},{"name":"Champions-Setup.zip","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}""");
                 if(SelectRelease(fixture.RootElement,"v1.9.0")?.Tag!="v1.10.0" ||
                     SelectRelease(fixture.RootElement,"v1.10.0")!=null)return 9;
@@ -161,11 +167,15 @@ partial class Champions : Form, IMessageFilter {
                    DisplayUpdate("[rta-confirm-campaign] 2",online)!=null ||
                    DisplayUpdate("[rta-scale] 2",online) is not {Scale:1,ChatPad:6} ||
                    DisplayUpdate("[rta-full] 0",online) is not {Full:false,ProfileName:"Test One"})return 10;
-                if(DisplayUpdate("[rta-hz] 144",sample) is not {RenderHz:144} ||
+                if(DisplayUpdate("[rta-fps] 1",sample) is not {ShowFps:true} ||
+                   DisplayUpdate("[rta-fps] 2",sample)!=null ||
+                   DisplayUpdate("[rta-hz] 144",sample) is not {RenderHz:144} ||
                    DisplayUpdate("[rta-hz] 61",sample)!=null)return 19;
                 if(ToneLevels(new Settings(Visual:8))!=1 || ToneLevels(new Settings(Visual:16))!=0 ||
                    DisplayUpdate("[rta-tone] 15",sample) is not {Tone:15} ||
                    ToneLevels(new Settings(Tone:15))!=27 || ToneLevels(new Settings(Tone:109))!=45 ||
+                   DisplayUpdate("[rta-shadow-quality] 3",sample) is not {ShadowQuality:3} ||
+                   DisplayUpdate("[rta-shadow-quality] 4",sample)!=null ||
                    DisplayUpdate("[rta-geometry] 3",sample) is not {Geometry:3} ||
                    DisplayUpdate("[rta-geometry] 4",sample)!=null ||
                    DisplayUpdate("[rta-tone] 109",sample) is not {Tone:109} ||
@@ -186,7 +196,11 @@ partial class Champions : Form, IMessageFilter {
                             return form.PreFilterMessage(ref msg);
                         }
                         b.PerformClick();
-                        if(!SendScan(63)||form.recording!=b||!SendScan(16)||b.Text!="Q")return 5;
+                        if(!SendScan(63)||b.Text!="F5")return 5;
+                        b.PerformClick();
+                        if(!SendScan(66)||b.Text!="F8")return 5;
+                        b.PerformClick();
+                        if(!SendScan(59)||form.recording!=b||!SendScan(16)||b.Text!="Q")return 5;
                         form.BeginCapture(b,true);
                         if(!SendScan(0x11c)||b.Text!="Q, Keypad Enter")return 6;
                         b.PerformClick();form.EndCapture();
@@ -485,11 +499,11 @@ partial class Champions : Form, IMessageFilter {
     }
     // Only rebuild when inputs used by this particular page have changed.
     object PageSource(int n)=>n switch {
-        0=>(DeviceDpi,iso,profile,Ready(),File.Exists(iso),File.Exists(exe),File.Exists(automatic),Ready()&&Snapshots().Any()),
-        1=>(DeviceDpi,settings.Aspect,settings.WidthPx,settings.HeightPx,settings.Scale,settings.Full,settings.RenderHz,VisualFlags(settings)&NativeMode),
+        0=>(DeviceDpi,iso,profile,Ready(),File.Exists(iso),File.Exists(exe),File.Exists(automatic)),
+        1=>(DeviceDpi,settings.Aspect,settings.WidthPx,settings.HeightPx,settings.Scale,settings.Full,settings.ShowFps,settings.RenderHz,VisualFlags(settings)&NativeMode),
         2=>(DeviceDpi,settings.Pad,settings.XboxGlyphs,File.GetLastWriteTimeUtc(keys)),
         4=>(DeviceDpi,settings.ProfileName,settings.ChatPad,settings.ConfirmCampaignDownloads,File.GetLastWriteTimeUtc(keys)),
-        5=>(DeviceDpi,VisualFlags(settings),ToneLevels(settings),settings.Geometry,settings.GraphicsApi,settings.FullContent,profile!=null && Unchanged(verified,iso),File.Exists(Path.Combine(engine,@"tools\portable\python\python.exe"))),
+        5=>(DeviceDpi,VisualFlags(settings),ToneLevels(settings),settings.ShadowQuality,settings.Geometry,settings.GraphicsApi,settings.FullContent,profile!=null && Unchanged(verified,iso),File.Exists(Path.Combine(engine,@"tools\portable\python\python.exe"))),
         6=>(DeviceDpi,scene,settings.ShowCharacters,settings.ShuffleThemes),
         _=>throw new ArgumentOutOfRangeException(nameof(n))
     };
@@ -531,9 +545,8 @@ partial class Champions : Form, IMessageFilter {
             TextAt(page,0,240,750,profile is { Enhanced:false }
                 ?"Experimental: original menus and local play only. Saves are separate."
                 :"Keep the ISO available. Choose ISO to switch editions.");
-            TextAt(page,0,294,746,"F1   Controls      F5   Quick save      F8   Quick load      F11   Fullscreen",10,true);
-            Btn(page,0,354,218,"Play",async ()=>await Run(null),true).Enabled=Ready();
-            Btn(page,230,354,218,"Resume latest",async ()=>await Run("newest")).Enabled=Ready()&&Snapshots().Any();
+            TextAt(page,0,294,746,"F11   Fullscreen",10,true);
+            Btn(page,0,354,218,"Play",async ()=>await Run(),true).Enabled=Ready();
         }else if(n==1){
             TextAt(page,0,8,700,"Display",15,true);
             TextAt(page,0,69,230,"Aspect ratio",11,true);
@@ -542,7 +555,9 @@ partial class Champions : Form, IMessageFilter {
             Choice(height,250,103,225,resolutions.Select(p=>$"{p.W} \u00D7 {p.H}").ToArray(),Array.IndexOf(resolutions,(settings.WidthPx,settings.HeightPx)));
             Choice(aspect,0,103,225,ratios,settings.Aspect);
             Choice(scale,500,103,225,["1\u00D7   Original","2\u00D7","3\u00D7","4\u00D7"],settings.Scale);
-            Add(page,full,0,166,650,34,"Borderless fullscreen at desktop resolution");full.Checked=settings.Full;
+            Add(page,full,0,166,490,34,"Borderless fullscreen at desktop resolution");full.Checked=settings.Full;
+            var fps=Add(page,new BrassCheck(),500,166,225,34,"FPS Counter");
+            fps.Checked=settings.ShowFps;
             var rate=new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList};
             int selected=Math.Max(0,Array.IndexOf(RenderRates,settings.RenderHz));
             if((VisualFlags(settings)&NativeMode)!=0){
@@ -551,7 +566,7 @@ partial class Champions : Form, IMessageFilter {
                 TextAt(page,465,205,263,"Applies on next launch",10);
             }else rate.Dispose();
             TextAt(page,0,244,738,"Aspect ratio shapes the picture inside the window. Black bars fill unused space.");
-            Btn(actionsBar,0,2,192,"Apply display",()=>Save(settings with{Aspect=aspect.SelectedIndex,Full=full.Checked,RenderHz=rate.IsDisposed?settings.RenderHz:RenderRates[rate.SelectedIndex],WidthPx=resolutions[height.SelectedIndex].W,HeightPx=resolutions[height.SelectedIndex].H,Scale=scale.SelectedIndex}),true);
+            Btn(actionsBar,0,2,192,"Apply display",()=>Save(settings with{Aspect=aspect.SelectedIndex,Full=full.Checked,ShowFps=fps.Checked,RenderHz=rate.IsDisposed?settings.RenderHz:RenderRates[rate.SelectedIndex],WidthPx=resolutions[height.SelectedIndex].W,HeightPx=resolutions[height.SelectedIndex].H,Scale=scale.SelectedIndex}),true);
         }else if(n==2) ControlsPage();
         else if(n==4) OnlinePage();
         else if(n==5) VisualPage();
@@ -568,16 +583,16 @@ partial class Champions : Form, IMessageFilter {
         if(c.Top<rail.Value)rail.MoveTo(c.Top);
         else if(c.Bottom>rail.Value+viewport.Height)rail.MoveTo(c.Bottom-viewport.Height+4);
     }
-    IEnumerable<string> Snapshots(){
-        string folder=Path.Combine(saves,"states");
-        return Directory.Exists(folder)?Directory.GetFiles(folder,"quick_*.state").OrderByDescending(File.GetLastWriteTimeUtc):[];
-    }
     static readonly int[] RenderRates=[0,90,120,144,165,240];
     static Settings? DisplayUpdate(string message,Settings current){
         var parts=message.Split(' ',3);
         if(parts.Length>=2 && int.TryParse(parts[1],out int value)){
+            if(parts[0]=="[rta-fps]" && parts.Length==2 && value is 0 or 1)
+                return current with{ShowFps=value==1};
             if(parts[0]=="[rta-hz]" && parts.Length==2 && RenderRates.Contains(value))
                 return current with{RenderHz=value};
+            if(parts[0]=="[rta-shadow-quality]" && parts.Length==2 && value is >=1 and <=3)
+                return current with{ShadowQuality=value};
             if(parts[0]=="[rta-geometry]" && parts.Length==2 && value is >=0 and <=3)
                 return current with{Geometry=value};
             if(parts[0]=="[rta-tone]" && parts.Length==2 && ValidTone(value))
@@ -660,7 +675,7 @@ partial class Champions : Form, IMessageFilter {
         if(m.Msg is 0x100 or 0x104){ // WM_KEYDOWN / WM_SYSKEYDOWN, before Tab and Enter navigation
             if((m.LParam.ToInt64() & (1L<<30))!=0)return true;
             var key=KeyName((int)(m.LParam.ToInt64()>>16)&511);
-            if(key is null or "F1" or "F2" or "F5" or "F8" or "F9" or "F11")
+            if(key is null or "F1" or "F2" or "F9" or "F11")
                 status.Text="That key is reserved or unsupported. Try another key or click away to cancel.";
             else EndCapture(key);
             return true;
@@ -744,6 +759,7 @@ partial class Champions : Form, IMessageFilter {
         }
         var quality=Choice("Effects quality",0,220,["High","Low"],(flags&32768)!=0?1:0);
         var lighting=Choice("Lighting",245,220,["Original","Enhanced","Dynamic"],(flags&2048)!=0?2:flags>>1&1);
+        int shadowLevel=settings.ShadowQuality is >=1 and <=3?settings.ShadowQuality:2;
         var shadows=Choice("Shadows",490,220,["Original","Enhanced"],(flags&(4096|262144))!=0?1:0);
         var tone=ToneLevels(settings);
         ComboBox Level(string label,int x,int value){
@@ -788,6 +804,13 @@ partial class Champions : Form, IMessageFilter {
         geometry.SelectedIndex=settings.Geometry is >=0 and <=3?settings.Geometry:0;
         void RefreshMode(){
             bool native=mode.SelectedIndex==1;
+            if(native!=(shadows.Items.Count==4)){
+                bool enabled=shadows.SelectedIndex>0;
+                if(!native && enabled)shadowLevel=shadows.SelectedIndex;
+                shadows.Items.Clear();
+                shadows.Items.AddRange(native?["Original","Low","Medium","High"]:new object[]{"Original","Enhanced"});
+                shadows.SelectedIndex=enabled?(native?shadowLevel:1):0;
+            }
             checks[128].Text=native?"Soft bloom":"Bloom";
             checks[1].Visible=checks[512].Visible=checks[4].Visible=!native;
             zoom.Visible=filter.Visible=geometry.Visible=native;
@@ -815,10 +838,11 @@ partial class Champions : Form, IMessageFilter {
                 _=>0
             };
             if(quality.SelectedIndex==1)bits|=32768;
-            if(shadows.SelectedIndex==1)bits|=4096;
+            if(shadows.SelectedIndex>0)bits|=4096;
+            if(mode.SelectedIndex==1 && shadows.SelectedIndex>0)shadowLevel=shadows.SelectedIndex;
             bits|=lighting.SelectedIndex switch{1=>2,2=>2048|(flags&2),_=>0};
             flags=bits;
-            Save(settings with{Visual=bits,Geometry=geometry.SelectedIndex,Tone=64|boost.SelectedIndex|(contrast.SelectedIndex<<3),GraphicsApi=api.SelectedIndex,NativeMesh=false,FullContent=full.Checked});
+            Save(settings with{Visual=bits,ShadowQuality=shadowLevel,Geometry=geometry.SelectedIndex,Tone=64|boost.SelectedIndex|(contrast.SelectedIndex<<3),GraphicsApi=api.SelectedIndex,NativeMesh=false,FullContent=full.Checked});
         },true);
         Btn(actionsBar,195,2,200,"Reset defaults",()=>{
             mode.SelectedIndex=api.SelectedIndex=0;
@@ -826,7 +850,7 @@ partial class Champions : Form, IMessageFilter {
             geometry.SelectedIndex=boost.SelectedIndex=contrast.SelectedIndex=zoom.SelectedIndex=filter.SelectedIndex=quality.SelectedIndex=lighting.SelectedIndex=shadows.SelectedIndex=0;
             foreach(var (flag,box) in checks)box.Checked=flag==16;
             full.Checked=false;
-            Save(settings with{Visual=16,Geometry=0,Tone=0,GraphicsApi=0,NativeMesh=false,FullContent=false});
+            Save(settings with{Visual=16,ShadowQuality=2,Geometry=0,Tone=0,GraphicsApi=0,NativeMesh=false,FullContent=false});
         });
         Btn(actionsBar,405,2,275,"Open Textures folder",()=>{
             var folder=Directory.CreateDirectory(Path.Combine(saveRoot,"Textures"));
@@ -912,8 +936,55 @@ partial class Champions : Form, IMessageFilter {
         if(!Ready())throw new Exception("Build incomplete. See launcher-build.log.");
         ShowPage(0);status.Text="Build finished. Ready to play.";
     });
+    sealed class BuildProgress : Panel {
+        readonly Stopwatch clock=Stopwatch.StartNew();
+        readonly (int Start,string Name)[] stages={
+            (1,"Verify disc and check build cache"),(10,"Prepare tools and asset index"),
+            (15,"Translate game code"),(22,"Compile engine and game"),(80,"Install game and prepare assets")};
+        int percent;
+        string detail="Preparing build tools...";
+        public BuildProgress(){
+            DoubleBuffered=true;
+            BackColor=ink;
+        }
+        public void Report(string line){
+            var parts=line.Split('|',3);
+            if(parts.Length!=3 || !int.TryParse(parts[0],out int value) || value<percent || value>100)return;
+            percent=value;
+            detail=parts[2];
+            Invalidate();
+        }
+        protected override void OnPaint(PaintEventArgs e){
+            var g=e.Graphics;
+            g.ScaleTransform(Width/752f,Height/425f);
+            using var title=new Font("Georgia",28,FontStyle.Bold,GraphicsUnit.Pixel);
+            using var body=new Font("Segoe UI",19,FontStyle.Regular,GraphicsUnit.Pixel);
+            using var accent=new SolidBrush(gold);
+            g.DrawString("Building Champions Reborn",title,accent,32,26);
+            g.DrawString($"{percent}%",title,accent,622,26);
+            for(int i=0;i<stages.Length;i++){
+                bool done=percent>=(i+1<stages.Length?stages[i+1].Start:100);
+                bool active=!done && percent>=stages[i].Start;
+                var brush=active?accent:done?Brushes.WhiteSmoke:Brushes.DarkGray;
+                g.DrawString(done?"Done":active?"Now":$"{i+1:00}",body,brush,34,92+i*41);
+                g.DrawString(stages[i].Name,body,brush,130,92+i*41);
+            }
+            g.FillRectangle(Brushes.DarkSlateGray,36,316,680,8);
+            g.FillRectangle(accent,36,316,680*percent/100,8);
+            g.DrawString(detail,body,accent,33,350);
+            var t=clock.Elapsed;
+            g.DrawString($"Elapsed {(int)t.TotalMinutes}:{t.Seconds:00}",body,Brushes.WhiteSmoke,570,350);
+        }
+    }
     async Task BuildAt(string folder,bool clean=false){
         status.Text="Preparing build\u2026";
+        int D(int v)=>(int)Math.Round(v*DeviceDpi/96d);
+        using var display=new BuildProgress{Bounds=new Rectangle(D(30),status.Top-D(436),D(752),D(425))};
+        Controls.Add(display);
+        display.BringToFront();
+        using var ticker=new System.Windows.Forms.Timer{Interval=1000};
+        ticker.Tick+=(_,_)=>display.Invalidate();
+        ticker.Start();
         var p=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe")){
             CreateNoWindow=true,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=folder};
         foreach(var arg in new[]{"-NoProfile","-ExecutionPolicy","Bypass","-File",Path.Combine(folder,"Build-RTA.ps1"),"-Iso",iso})p.ArgumentList.Add(arg);
@@ -924,22 +995,25 @@ partial class Champions : Form, IMessageFilter {
         void Record(object sender,DataReceivedEventArgs e){
             if(string.IsNullOrWhiteSpace(e.Data))return;
             lock(log)log.WriteLine(e.Data);
-            BeginInvoke(()=>status.Text=e.Data);
+            const string prefix="[build-progress] ";
+            if(e.Data.StartsWith(prefix,StringComparison.Ordinal))
+                BeginInvoke(()=>{if(!display.IsDisposed){
+                    display.Report(e.Data[prefix.Length..]);
+                    status.Text="Build details are recorded in launcher-build.log";
+                }});
         }
         proc.OutputDataReceived+=Record;proc.ErrorDataReceived+=Record;
         proc.Start();proc.BeginOutputReadLine();proc.BeginErrorReadLine();await proc.WaitForExitAsync();
         if(proc.ExitCode!=0)throw new Exception("Build failed. See launcher-build.log in the launcher folder.");
     }
-    Task Run(string? state)=>Work(async ()=>{
+    Task Run()=>Work(async ()=>{
         using var guard=UseBuild(false);
         if(!Ready())throw new Exception("Choose a disc and build the game first.");
-        if(state=="newest"&&!Snapshots().Any())state=null;
         var p=new ProcessStartInfo(exe){WorkingDirectory=engine,UseShellExecute=false,CreateNoWindow=true};
         var progress=Directory.CreateDirectory(Path.Combine(progressRoot,"Progress")).FullName;
         var session=instance==1 ? progress : Directory.CreateDirectory(saves).FullName;
         p.Environment["RTA_READONLY"]=instance==1?"0":"1";
         foreach(var arg in new[]{"--disc",iso,settings.Full?"--fullscreen":"--window","--game-dir",Path.Combine(engine,"games",profile!.game),"--quick-dir",saves,"--no-record","--memcard",Path.Combine(session,"session")})p.ArgumentList.Add(arg);
-        if(state!=null){p.ArgumentList.Add("--load-state");p.ArgumentList.Add(state);}
         p.Environment["RTA_SAVES"]=progress;p.Environment["PS2_KEYS"]=keys;
         p.Environment["RTA_ASPECT"]=ratios[settings.Aspect];
         p.Environment["RTA_MODES"]=string.Join(",",resolutions.Select(r=>$"{r.W}x{r.H}"));
@@ -955,8 +1029,10 @@ partial class Champions : Form, IMessageFilter {
         p.Environment["RTA_TEXT"]="1";
         int visual=VisualFlags(settings);
         p.Environment["RTA_VISUAL"]=visual.ToString();
+        p.Environment["RTA_SHADOW_QUALITY"]=(settings.ShadowQuality is >=1 and <=3?settings.ShadowQuality:2).ToString();
         p.Environment["RTA_GEOMETRY"]=settings.Geometry.ToString();
         p.Environment["RTA_TONE"]=(64+ToneLevels(settings)).ToString();
+        p.Environment["RTA_FPS"]=settings.ShowFps?"1":"0";
         p.Environment["RTA_RENDER_HZ"]=(RenderRates.Contains(settings.RenderHz)?settings.RenderHz:0).ToString();
         p.Environment["RTA_GRAPHICS_API"]=settings.GraphicsApi switch {1=>"1",2=>"2",_=>"0"};
         p.Environment.TryAdd("RTA_UI_DIR",Path.Combine(saveRoot,"Textures","UI"));
@@ -991,7 +1067,7 @@ partial class Champions : Form, IMessageFilter {
             }
             if(e.Data is string line && (line.Contains("[rta] Save folder")||line.Contains("[mc] cannot write"))&&!saveError){
                 saveError=true;
-                BeginInvoke(()=>MessageBox.Show("Game saves are unavailable. Press F5 for a snapshot before quitting. Check folder permissions and available space.","Champions",MessageBoxButtons.OK,MessageBoxIcon.Warning));
+                BeginInvoke(()=>MessageBox.Show("Game saves are unavailable. Check folder permissions and available space.","Champions",MessageBoxButtons.OK,MessageBoxIcon.Warning));
             }
         };
         proc.BeginErrorReadLine();

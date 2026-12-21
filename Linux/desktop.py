@@ -7,6 +7,7 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
@@ -91,7 +92,6 @@ class Desktop:
         self.visual_page()
         self.controls_page()
         self.online_page()
-        self.saves_page()
         self.theme_page()
         self.refresh()
         self.show("Play")
@@ -118,7 +118,7 @@ class Desktop:
             self.root.focus_set()
         self.current=name
         for key,b in self.nav.items():
-            active=key==name or (key=="Options" and options) or (key=="Play" and name=="Saves")
+            active=key==name or (key=="Options" and options)
             b.configure(style="Selected.TButton" if active else "TButton")
             if key in self.categories:
                 if options:
@@ -145,21 +145,16 @@ class Desktop:
             view.yview_moveto((view.canvasy(0)+(top if top<0 else bottom))/height)
 
     def page(self,name,title):
-        if name=="Saves":
-            page=ttk.Frame(self.canvas,padding=10)
-            self.canvas.create_window(30,self.header+70,window=page,width=750,height=410,anchor="nw",tags=name)
-            self.pages[name]=None
-        else:
-            view=tk.Canvas(self.canvas,bg=BG,highlightthickness=0,yscrollincrement=12)
-            self.pages[name]=view
-            scroll=ttk.Scrollbar(self.canvas,orient="vertical",command=view.yview)
-            self.canvas.create_window(30,self.header+114,anchor="nw",window=view,width=740,height=308,tags=name)
-            self.canvas.create_window(772,self.header+114,anchor="nw",window=scroll,width=14,height=308,tags=name)
-            view.configure(yscrollcommand=scroll.set)
-            page=ttk.Frame(view,padding=(8,4))
-            self.action_rows[page]=name
-            view.create_window(0,0,anchor="nw",window=page,width=740)
-            page.bind("<Configure>",lambda e:view.configure(scrollregion=view.bbox("all")))
+        view=tk.Canvas(self.canvas,bg=BG,highlightthickness=0,yscrollincrement=12)
+        self.pages[name]=view
+        scroll=ttk.Scrollbar(self.canvas,orient="vertical",command=view.yview)
+        self.canvas.create_window(30,self.header+114,anchor="nw",window=view,width=740,height=308,tags=name)
+        self.canvas.create_window(772,self.header+114,anchor="nw",window=scroll,width=14,height=308,tags=name)
+        view.configure(yscrollcommand=scroll.set)
+        page=ttk.Frame(view,padding=(8,4))
+        self.action_rows[page]=name
+        view.create_window(0,0,anchor="nw",window=page,width=740)
+        page.bind("<Configure>",lambda e:view.configure(scrollregion=view.bbox("all")))
         ttk.Label(page,text=title,foreground=GOLD,font=(SERIF,-18,"bold")).pack(anchor="w",pady=(0,8))
         return page
 
@@ -239,12 +234,11 @@ class Desktop:
         for y,text in ((283,"Rebuild reuses unchanged files. Clean rebuild starts a fresh build from your ISO."
                          if self.number==1 else "Temporary saves in this instance. Use the first window to save permanently."),
                        (313,"Keep the ISO available. Choose ISO to switch editions."),
-                       (366,"F1   Controls      F5   Quick save      F8   Quick load      F11   Fullscreen")):
+                       (366,"F11   Fullscreen")):
             c.create_text(30,self.header+y,text=text,anchor="w",tags="Play",fill=GOLD if y==366 else INK,
                           font=("DejaVu Sans",-14,"bold" if y==366 else "normal"))
         action("Play",self.launch,0,354,189,True)
-        self.resume=action("Resume latest",lambda:self.launch("--resume"),200,354,183)
-        action("Quick saves",lambda:self.show("Saves"),394,354,150)
+        action("Open save folder",lambda:subprocess.Popen(["xdg-open",str(self.folder if self.folder.exists() else self.data)]),200,354,205)
 
     def display_page(self):
         p=self.page("Display","Display settings")
@@ -260,6 +254,8 @@ class Desktop:
             self.choices.append(box)
         self.full=tk.BooleanVar(value=bool(f))
         ttk.Checkbutton(p,text="Borderless fullscreen",variable=self.full).pack(anchor="w",pady=10)
+        self.fps=tk.BooleanVar(value=self.app.show_fps(self.data))
+        ttk.Checkbutton(p,text="FPS Counter",variable=self.fps).pack(anchor="w",pady=4)
         self.rate_row=ttk.Frame(p)
         ttk.Label(self.rate_row,text="Frame rate (next launch)").pack(side="left")
         self.rate=ttk.Combobox(self.rate_row,width=18,state="readonly",
@@ -267,6 +263,7 @@ class Desktop:
         self.rate.current(self.app.RENDER_RATES.index(self.app.render_hz(self.data)))
         self.rate.pack(side="left",padx=8)
         def apply():
+            (self.data/"fps.txt").write_text(str(int(self.fps.get())))
             (self.data/"render-hz.txt").write_text(str(self.app.RENDER_RATES[self.rate.current()]))
             m,a,s=[box.current() for box in self.choices]
             (self.data/"display.txt").write_text(f"{m} {a} {s+1} {int(self.full.get())}")
@@ -275,6 +272,7 @@ class Desktop:
             for box,index in zip(self.choices,(2,1,1)):
                 box.current(index)
             self.full.set(False)
+            self.fps.set(False)
             self.rate.current(0)
             apply()
         row=self.actions_row(p)
@@ -297,6 +295,8 @@ class Desktop:
         self.ui_quality.current(2 if (flags>>21)&3==3 else (flags>>19)&1)
         self.quality.current(int(bool(flags&32768)))
         self.lighting.current(2 if flags&2048 else (flags>>1)&1)
+        self.shadow_level=self.app.shadow_quality(self.data)
+        self.shadows.configure(values=("Original","Enhanced"))
         self.shadows.current(int(bool(flags&(4096|262144))))
         for flag,var in self.visual.items():
             var.set(bool(flags&flag))
@@ -308,6 +308,12 @@ class Desktop:
             self.rate_row.pack(fill="x")
         else:
             self.rate_row.pack_forget()
+        if native != (len(self.shadows["values"])==4):
+            enabled=self.shadows.current()>0
+            if not native and enabled:
+                self.shadow_level=self.shadows.current()
+            self.shadows.configure(values=("Original","Low","Medium","High") if native else ("Original","Enhanced"))
+            self.shadows.current((self.shadow_level if native else 1) if enabled else 0)
         self.visual_boxes[128].configure(text="Soft bloom" if native else "Bloom")
         for widget in self.hybrid_rows+self.native_rows:
             widget.pack_forget()
@@ -387,7 +393,12 @@ class Desktop:
             (self.data/"tone.txt").write_text(str(tone))
             bits|=self.hud_scale.current()<<23
             bits|=(0,(1<<19)|(2<<21)|(1<<20),(1<<19)|(3<<21)|(1<<28))[self.ui_quality.current()]
-            bits|=self.quality.current()*32768 | self.shadows.current()*4096
+            bits|=self.quality.current()*32768
+            if self.shadows.current()>0:
+                bits|=4096
+                if self.render_mode.current()==1:
+                    self.shadow_level=self.shadows.current()
+            (self.data/"shadow-quality.txt").write_text(str(self.shadow_level))
             bits|=(0,2,2048|(self.visual_flags&2))[self.lighting.current()]
             self.visual_flags=bits
             if self.render_mode.current()==1:
@@ -403,6 +414,7 @@ class Desktop:
             self.render_mode.current(0)
             self.graphics_api.current(0)
             self.refresh_mode()
+            self.shadow_level=2
             for box in (self.geometry_quality,self.boost,self.contrast,self.quality,self.lighting,self.shadows,self.hud_scale,self.ui_quality):
                 box.current(0)
             for flag,var in self.visual.items():
@@ -514,21 +526,6 @@ class Desktop:
         self.glyphs.current(int(self.app.glyph_settings(self.data)=="xbox"))
         self.glyphs.pack(side="left")
 
-    def saves_page(self):
-        p=self.page("Saves","Quick saves")
-        self.list=tk.Listbox(p,bg=PANEL,fg=INK,selectbackground=GOLD,selectforeground=BG,
-            height=7,relief="flat",font=("DejaVu Sans",-14),exportselection=False)
-        self.list.pack(fill="both",expand=True)
-        ttk.Label(p,text="In-game progress is stored separately for each disc edition.").pack(anchor="w",pady=10)
-        row=self.row(p)
-        def load():
-            selected=self.list.curselection()
-            if selected:
-                self.launch("--snapshot",str(self.states[selected[0]]))
-        self.button(row,"Back",lambda:self.show("Play"))
-        self.load=self.button(row,"Load selected",load,True)
-        self.button(row,"Open save folder",lambda:subprocess.Popen(["xdg-open",str(self.folder if self.folder.exists() else self.data)]))
-
     def refresh(self):
         path=Path(self.path.get()).expanduser()
         profile=None
@@ -544,17 +541,6 @@ class Desktop:
         self.disc_label.set("ISO: "+profile["label"]+"   ·   Verification runs when you press Play" if profile else "Choose a supported USA v2.00 or Europe v1.01 ISO.")
         suffix=Path("Profiles")/profile["id"] if profile and profile["game"]!="rta" else Path()
         self.folder=self.app.SAVES/suffix
-        self.states=sorted((self.data/"Saves"/suffix/"states").glob("quick_*.state"),
-                           key=lambda f:f.stat().st_mtime_ns,reverse=True) if profile else []
-        self.list.delete(0,"end")
-        for state in self.states:
-            self.list.insert("end",state.name)
-        if self.states:
-            self.list.selection_set(0)
-        else:
-            self.list.insert("end","No quick saves found")
-        for b in (self.load,self.resume):
-            b.configure(state="normal" if self.states and not self.busy else "disabled")
 
     def launch(self,*args):
         if self.busy:
@@ -571,6 +557,9 @@ class Desktop:
         for b in self.actions:
             b.configure(state="disabled")
         self.disc.configure(state="disabled")
+        self.build_panel=None
+        self.build_started=time.monotonic()
+        self.bar.configure(mode="indeterminate")
         self.bar.start(16)
         threading.Thread(target=self.worker,args=(args,),daemon=True).start()
         self.root.after(70,self.poll)
@@ -608,12 +597,45 @@ class Desktop:
             self.messages.put(str(exc))
             self.messages.put(1)
 
+    def build_progress(self,percent,detail):
+        if self.build_panel is None:
+            self.bar.stop()
+            self.bar.configure(mode="determinate")
+            self.build_panel=tk.Canvas(self.canvas,bg=PANEL,highlightthickness=0)
+            self.build_panel.place(x=30,y=self.header+60,width=752,height=425)
+            tk.Misc.lift(self.build_panel)
+            self.status.set(f"Build details in {self.log.name}")
+        self.bar.configure(value=percent)
+        c=self.build_panel
+        c.delete("all")
+        def label(x,y,text,color=GOLD,title=False):
+            c.create_text(x,y,text=text,anchor="nw",fill=color,
+                          font=(SERIF,-28,"bold") if title else ("sans",-19))
+        label(34,26,"Building Champions Reborn",title=True)
+        label(622,26,f"{percent}%",title=True)
+        stages=((1,"Verify disc and check build cache"),(10,"Prepare tools and asset index"),
+                (15,"Translate game code"),(22,"Compile engine and game"),(80,"Install game and prepare assets"))
+        for i,(start,name) in enumerate(stages):
+            done=percent>=(stages[i+1][0] if i+1<len(stages) else 100)
+            active=not done and percent>=start
+            color=GOLD if active else INK if done else "#969696"
+            label(34,92+i*41,"Done" if done else "Now" if active else f"{i+1:02}",color)
+            label(130,92+i*41,name,color)
+        c.create_rectangle(36,316,716,324,fill="#324747",outline="")
+        c.create_rectangle(36,316,36+6.8*percent,324,fill=GOLD,outline="")
+        label(34,350,detail)
+        c.create_text(570,350,anchor="nw",fill=INK,font=("sans",-19),tags="elapsed")
+
     def poll(self):
         for _ in range(500):
             try:
                 line=self.messages.get_nowait()
             except queue.Empty:
                 break
+            if isinstance(line,int) or line=="Starting game...":
+                if self.build_panel is not None:
+                    self.build_panel.destroy()
+                    self.build_panel=None
             if isinstance(line,int):
                 self.busy=False
                 self.bar.stop()
@@ -642,9 +664,17 @@ class Desktop:
                     messagebox.showinfo("Champions Reborn","Update installed. Reopen Champions.sh to use it.",parent=self.root)
                     self.root.destroy()
                 return
-            self.status.set(line[:150])
+            match=re.fullmatch(r"\[build-progress\] (\d+)\|\d+\|(.+)",line)
+            if match and int(match[1])<=100:
+                self.build_progress(int(match[1]),match[2])
+                continue
+            if self.build_panel is None or not line.startswith(("[build-time]", "==", "[")):
+                self.status.set(line[:150])
             if line=="Starting game...":
                 self.root.withdraw()
+        if self.build_panel is not None:
+            minutes,seconds=divmod(int(time.monotonic()-self.build_started),60)
+            self.build_panel.itemconfigure("elapsed",text=f"Elapsed {minutes}:{seconds:02}")
         self.root.after(70,self.poll)
 
     def close(self):

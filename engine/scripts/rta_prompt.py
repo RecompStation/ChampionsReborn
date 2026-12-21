@@ -37,6 +37,7 @@ def label(name):
 save = profile["saveId"]
 header = "#pragma once\nnamespace ps2::rta_layout {\n"
 header += f'inline constexpr char edition[]="{profile["id"]}";\n'
+header += f'inline constexpr bool pal={"true" if profile["video"]=="PAL" else "false"};\n'
 for name, value in addresses.items():
     header += f"inline constexpr unsigned {name}=0x{value}u;\n"
 header += f'inline constexpr char slotPattern[] = R"( "/{save}/{save}_slot%u)";\n}}\n'

@@ -573,11 +573,15 @@ struct RtaOptions {
         };
         unsigned tiles[std::size(trim)]{};
         bool checked=false,framed=false;
+        // lobbyIcon converts the origin from menu units, but its scales
+        // multiply raw texture pixels in the edition's framebuffer.
+        constexpr float scaleX=rta_layout::pal ? 512.f/640.f : 1.f;
+        constexpr float scaleY=rta_layout::pal ? 512.f/448.f : 1.f;
         auto sprite=[&](unsigned tex,unsigned x,unsigned y,unsigned w,unsigned h,unsigned layer){
             c.f[12]=std::bit_cast<unsigned>(float(x));
             c.f[13]=std::bit_cast<unsigned>(float(y));
-            c.f[14]=std::bit_cast<unsigned>(float(w)/ld16(tex));
-            c.f[15]=std::bit_cast<unsigned>(float(h)/ld16(tex+2));
+            c.f[14]=std::bit_cast<unsigned>(float(w)*scaleX/ld16(tex));
+            c.f[15]=std::bit_cast<unsigned>(float(h)*scaleY/ld16(tex+2));
             invoke(rta_layout::lobbyIcon,{tex,layer,0x80808080});
         };
         bool portrait[4]{};
@@ -607,7 +611,8 @@ struct RtaOptions {
             unsigned name=ld32(rta_layout::portraitNames+4*s.cards[j][2]);
             if(!name)continue;
             unsigned tex=invoke(rta_layout::portraitLookup,{rta_layout::portraitArchive,name});
-            if(!tex || tex>0x1fffffc || ld16(tex)!=100 || ld16(tex+2)!=100)continue;
+            if(!tex || tex>0x1fffffc || ld16(tex)!=(rta_layout::pal?80:100) ||
+               ld16(tex+2)!=(rta_layout::pal?114:100))continue;
             // Centre the head and both labels together using the game's font metrics.
             const unsigned x=217-(std::min(288u,std::max(width(titles[j]),width(details[j])))+1)/2-40;
             const unsigned y=235+35*j;
@@ -647,7 +652,9 @@ struct RtaOptions {
         auto text=[&](unsigned x,unsigned y,unsigned color,const std::string &str){
             sandbox.writeText(buf,str.substr(0,90).c_str());
             invoke(rta_layout::lobbyColor,{color,~0u,0});
-            invoke(rta_layout::lobbyText,{x,y,buf,1000000});
+            // Panels and labels share the 640-wide menu space. The PAL
+            // raw font routine takes 512-wide framebuffer coordinates.
+            invoke(rta_layout::centerText,{x,y,buf,1000000});
         };
         text(197,142,gold,"Lobby Info");
         text(504,142,gold,"Lobby Options");

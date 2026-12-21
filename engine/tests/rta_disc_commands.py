@@ -69,6 +69,8 @@ def inspect(profile):
     assert word(hooks["sandboxResist"]) == 0x8e6843d8
     assert word(hooks["sandboxAttack"]+4) == 0x46160034
     assert word(hooks["sandboxTraits"]+48) == 0x27a60010
+    # The lobby must use the same menu-space centering as the character sheet.
+    assert int(profile["addresses"]["centerText"], 16) == hooks["centerText"]
     # Draw the passive after the native centered level and class line.
     assert word(hooks["passiveSheet"]-8) == 0x0c000000 | (hooks["centerText"] >> 2)
     assert word(hooks["passiveSheet"]-4) == 0x2692008f

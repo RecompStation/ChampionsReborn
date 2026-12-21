@@ -33,23 +33,25 @@ if(args.Contains("--campaign-codec")){
 }
 if(args.Contains("--launcher-modes")){
     var env = new Dictionary<string,string?>();
-    GameLink.ConfigureRoom(env,false);
-    if(env.Count!=0)throw new Exception("Changed non-US defaults");
-    foreach(string flag in new[]{"RTA_NATIVE_LIVE","RTA_NATIVE_PROBE","RTA_PARTY_V1"}){
-        env.Clear();
-        env[flag]=flag=="RTA_NATIVE_PROBE"?"save":flag=="RTA_PARTY_V1"?"0":"1";
-        GameLink.ConfigureRoom(env,true);
-        if(env.Count!=1)throw new Exception($"Overrode {flag}");
+    GameLink.ConfigureRoom(env,"unknown");
+    if(env.Count!=0)throw new Exception("Changed unsupported profile defaults");
+    foreach(var game in new[]{"rta","rta-eu-101"}){
+        foreach(string flag in new[]{"RTA_NATIVE_LIVE","RTA_NATIVE_PROBE","RTA_PARTY_V1"}){
+            env.Clear();
+            env[flag]=flag=="RTA_NATIVE_PROBE"?"save":flag=="RTA_PARTY_V1"?"0":"1";
+            GameLink.ConfigureRoom(env,game);
+            if(env.Count!=1)throw new Exception($"Overrode {flag}");
+        }
+        foreach(string mode in new[]{"0","1"}){
+            env.Clear();
+            if(mode=="0")env["RTA_ORIGINAL_LOOP"]="0";
+            GameLink.ConfigureRoom(env,game);
+            if(env["RTA_US_SIMULATION"]!="1" || env["RTA_ORIGINAL_LOOP"]!=mode || env["RTA_RELAY_ONLY"]!="1" ||
+               env["RTA_NO_LOCAL_CHECKPOINT"]!="1" || env["RTA_FRAME_SYNC"]!="1")
+                throw new Exception($"Incorrect room defaults for mode {mode}");
+        }
     }
-    foreach(string mode in new[]{"0","1"}){
-        env.Clear();
-        if(mode=="0")env["RTA_ORIGINAL_LOOP"]="0";
-        GameLink.ConfigureRoom(env,true);
-        if(env["RTA_ORIGINAL_LOOP"]!=mode || env["RTA_RELAY_ONLY"]!="1" ||
-           env["RTA_NO_LOCAL_CHECKPOINT"]!="1" || env["RTA_FRAME_SYNC"]!="1")
-            throw new Exception($"Incorrect room defaults for mode {mode}");
-    }
-    Console.WriteLine("US default, Definitive, legacy, probe and non-US settings verified");
+    Console.WriteLine("US and EU defaults, legacy, probe and unsupported settings verified");
     return;
 }
 int testPort = Random.Shared.Next(22074, 32000);
@@ -71,6 +73,42 @@ try
     {
         try { if ((await http.GetStringAsync($"http://127.0.0.1:{testPort}/health")).Contains("Champions")) break; } catch (HttpRequestException) { }
         await Task.Delay(50);
+    }
+    if(args.Contains("--editions") || args.Contains("--legacy-editions")){
+        bool fallback=args.Contains("--legacy-editions");
+        foreach(bool pal in new[]{false,true}){
+            using var host=new OnlineRoom(true);
+            using var guest=new OnlineRoom(true);
+            using var match=new OnlineRoom(true);
+            _=host.Run(url,0,4,"Host",true,pal,fallback);
+            await Wait(()=>host.Code>0 && host.Joined==1);
+            await guest.Run(url,host.Code,4,"Other",true,!pal,fallback).WaitAsync(TimeSpan.FromSeconds(10));
+            var status=new byte[33];
+            guest.Status(status);
+            if(status[0]!=5 || guest.Code!=0 || host.Failed || host.Joined!=1)
+                throw new Exception("Mixed session accepted or disturbed room");
+            _=match.Run(url,host.Code,4,"Match",true,pal,fallback);
+            await Wait(()=>host.Joined==2 && match.Joined==2);
+        }
+        if(fallback){
+            Console.WriteLine("Updated clients retained both native rates on a legacy edition-aware service");
+            return;
+        }
+        foreach(bool pal in new[]{false,true}){
+            using var host=new OnlineRoom(true);
+            using var legacy=new OnlineRoom(true);
+            using var guest=new OnlineRoom(true);
+            _=host.Run(url,0,4,"Host",true,pal,true);
+            await Wait(()=>host.Code>0 && host.Joined==1);
+            await legacy.Run(url,host.Code,4,"Legacy",true,pal).WaitAsync(TimeSpan.FromSeconds(10));
+            var status=new byte[33];
+            legacy.Status(status);
+            if(status[0]!=5 || host.Joined!=1 || host.Failed)throw new Exception("Legacy simulation admitted");
+            _=guest.Run(url,host.Code,4,"Other",true,!pal,true);
+            await Wait(()=>host.Joined==2 && guest.Joined==2);
+        }
+        Console.WriteLine("Legacy editions isolated and both US 2.00 simulation directions joined");
+        return;
     }
     if(args.Contains("--solo") && legacyRoom!=null){
         using var host=new OnlineRoom(true);
@@ -360,35 +398,51 @@ try
         var testRoot = "games/rta/room-tests/" + Path.GetFileNameWithoutExtension(state);
         var saves = Directory.CreateDirectory(Path.Combine(engine, testRoot)).FullName;
         using var artifacts = new GameTestArtifacts(saves, Path.Combine(engine, state), args.Contains("--keep-artifacts"));
-        var start = new ProcessStartInfo(Path.Combine(engine, runner))
-        {
-            WorkingDirectory = engine,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            Arguments = $"--disc games/rta/disc.iso --game-dir games/rta --no-record --press 300:start --press 600:down --save-state 750:{state} --frames 760 --memcard {testRoot}/start"
-        };
-        start.Environment["RTA_SAVES"] = saves;
-        start.Environment["PS2_SCALE"] = "1";
-        // The initial save-folder setup consumes the scripted title inputs.
-        // Warm up only the isolated test directory, then capture on a normal boot.
-        if (!File.Exists(Path.Combine(saves, "current")))
-        {
-            start.RedirectStandardError = true;
-            var argsWithSnapshot = start.Arguments;
-            start.Arguments = start.Arguments.Replace("--press 600:down", "--press 600:cross")
-                .Replace($"--save-state 750:{state}", "");
-            using var warmup = Process.Start(start)!;
-            var warmupLog = await warmup.StandardError.ReadToEndAsync();
-            await warmup.WaitForExitAsync();
-            start.RedirectStandardError = false;
-            if (warmup.ExitCode != 0 || !File.Exists(Path.Combine(saves, "current")))
-                throw new Exception($"Could not initialize the isolated saves ({warmup.ExitCode}) {warmupLog}");
-            start.Arguments = argsWithSnapshot;
+        bool Eu(int seat) => args.Contains(seat==0 ? "--eu-host" : "--eu-guest");
+        string Runner(bool eu) => eu ? Environment.GetEnvironmentVariable("RTA_TEST_EU_RUNNER") ?? "build/native-rta-eu-101/ps2run.exe" : runner;
+        string Snapshot(bool eu) => eu ? testRoot+"/eu.state" : state;
+        string Disc(bool eu){
+            if(!eu)return "--disc games/rta/disc.iso --game-dir games/rta";
+            var iso=Environment.GetEnvironmentVariable("RTA_TEST_EU_DISC") ??
+                Directory.GetFiles(Path.Combine(root,"isos"),"*Europe*.iso").Single();
+            return $"--disc \"{iso}\" --game-dir games/rta-eu-101";
         }
-        using (var setup = Process.Start(start)!)
-        {
-            await setup.WaitForExitAsync();
-            if (setup.ExitCode != 0 || !File.Exists(Path.Combine(engine, state))) throw new Exception("Missing local lobby state");
+        foreach(bool eu in Enumerable.Range(0,count).Select(Eu).Distinct()){
+            string setupRoot=eu ? Directory.CreateDirectory(Path.Combine(saves,"pal")).FullName : saves;
+            string boot=eu ? "--press 250:cross --press 500:start --press 800:start --press 980:down" : "--press 300:start --press 600:down";
+            int snapshotFrame=eu ? 1050 : 750;
+            var start = new ProcessStartInfo(Path.Combine(engine, Runner(eu)))
+            {
+                WorkingDirectory = engine,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                Arguments = $"{Disc(eu)} --no-record {boot} --save-state {snapshotFrame}:{Snapshot(eu)} --frames {snapshotFrame+10} --memcard {testRoot}/start"
+            };
+            start.Environment["RTA_SAVES"] = setupRoot;
+            start.Environment["PS2_SCALE"] = "1";
+            // The initial save-folder setup consumes the scripted title inputs.
+            // Warm up only the isolated test directory, then capture on a normal boot.
+            if (!File.Exists(Path.Combine(setupRoot, "current")))
+            {
+                start.RedirectStandardError = true;
+                var argsWithSnapshot = start.Arguments;
+                start.Arguments = eu ? start.Arguments.Replace(boot,"--press 250:cross --press 500:start --press 750:cross --press 995:cross --press 1100:cross")
+                    .Replace("--frames 1060","--frames 1215").Replace($"--save-state {snapshotFrame}:{Snapshot(eu)}","")
+                    : start.Arguments.Replace("--press 600:down", "--press 600:cross")
+                    .Replace($"--save-state 750:{Snapshot(eu)}", "");
+                using var warmup = Process.Start(start)!;
+                var warmupLog = await warmup.StandardError.ReadToEndAsync();
+                await warmup.WaitForExitAsync();
+                start.RedirectStandardError = false;
+                if (warmup.ExitCode != 0 || !File.Exists(Path.Combine(setupRoot, "current")))
+                    throw new Exception($"Could not initialize the isolated saves ({warmup.ExitCode}) {warmupLog}");
+                start.Arguments = argsWithSnapshot;
+            }
+            using (var setup = Process.Start(start)!)
+            {
+                await setup.WaitForExitAsync();
+                if (setup.ExitCode != 0 || !File.Exists(Path.Combine(engine, Snapshot(eu)))) throw new Exception("Missing local lobby state");
+            }
         }
         var games = new List<(Process proc, GameLink link, Task<string> log)>();
         Environment.SetEnvironmentVariable("RTA_ROOM_URL", url.ToString());
@@ -438,14 +492,18 @@ try
                     }
                     if(i==0)for(int k=0;k<54;k++)keys+=$" --press {(arena>0 || !loadCampaign?3800:3100)+100*k}:cross";
                 }
-                var p = new ProcessStartInfo(Path.Combine(engine, runner))
+                // PAL returns from the naming screen earlier. A spare confirmation
+                // on a guest would immediately re-open the import browser.
+                if(Eu(i) && i!=0)keys=keys.Replace(" --press 2760:cross","");
+                var p = new ProcessStartInfo(Path.Combine(engine, Runner(Eu(i))))
                 {
                     WorkingDirectory = engine,
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     RedirectStandardError = true,
-                    Arguments = $"--disc games/rta/disc.iso --game-dir games/rta --no-record --load-state {state} --press 800:cross {keys} --memcard {testRoot}/seat{i} --frames 4500"
+                    Arguments = $"{Disc(Eu(i))} --no-record --load-state {Snapshot(Eu(i))} --press 800:cross {keys} --memcard {testRoot}/seat{i} --frames 4500"
                 };
+                if(Eu(i))p.Arguments=System.Text.RegularExpressions.Regex.Replace(p.Arguments,@"--press (\d+):",m=>$"--press {int.Parse(m.Groups[1].Value)+300}:");
                 bool discLoop=frameTest && originalLoop;
                 // Shift the approach relative to the enemy attack cycle.
                 bool chestRoute=int.TryParse(Environment.GetEnvironmentVariable("RTA_DISC_LOOT"),out var shift) && shift!=0;
@@ -456,8 +514,9 @@ try
                 // Keep guests alive to observe the original disconnect handler.
                 // Leave time for the host to cancel and reopen the disc browser,
                 // then wait for the guest to accept the campaign transfer.
-                int frameLimit=1800+(arena>0?5000:loadCampaign?6200:travel?10500:8400)+1450*(count-2)+(i==0?0:300);
-                if (discLoop && i==(importRun!=null?importer:Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1"?saver:0) && Environment.GetEnvironmentVariable("RTA_DISC_SHOTS")=="1")
+                // Exercise both initial and rerolled idle speech timers past tick 6000.
+                int frameLimit=1800+(arena>0?5000:loadCampaign?6200:travel?10500:Eu(0)!=Eu(1)?11000:8400)+1450*(count-2)+(i==0?0:300);
+                if (discLoop && i==(importRun!=null?importer:Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1"?saver:args.Contains("--eu-guest")?1:0) && Environment.GetEnvironmentVariable("RTA_DISC_SHOTS")=="1")
                 {
                     artifacts.KeepShots = true;
                     var shots = $"{testRoot}/frames{i}";
@@ -469,6 +528,7 @@ try
                 if(pair && !discLoop && Environment.GetEnvironmentVariable("RTA_NATIVE_GAMEPLAY")=="1")
                     p.Environment["RTA_EVENT_FIXTURE"]="1";
                 if(frameTest) p.Environment["RTA_FRAME_TEST"]="1";
+                if(Eu(i))p.Arguments=p.Arguments.Replace($"--frames {frameLimit}",$"--frames {frameLimit+300}");
                 p.Environment["RTA_SAVES"] = pair || frameTest ? Directory.CreateDirectory(Path.Combine(saves, $"peer{i}")).FullName : saves;
                 // Each peer has a unique temporary root in the browser test.
                 bool browserTest=discLoop && Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1";
@@ -477,6 +537,7 @@ try
                     // isolated peer its own copy of that empty, formatted generation.
                     bool importing=importRun!=null && i==importer;
                     string source=importing?Path.Combine(engine,"games/rta/room-tests","lobby-"+importRun,"peer1"):saves;
+                    if(!importing && Eu(i))source=Path.Combine(saves,"pal");
                     string version=File.ReadAllText(Path.Combine(source,"current")).Trim();
                     if(!ulong.TryParse(version,out _))throw new Exception("Bad test generation");
                     string peer=Path.Combine(saves,$"peer{i}");
@@ -503,7 +564,7 @@ try
                 p.Environment["RTA_INSTANCE"] = (i+1).ToString();
                 p.Environment["PS2_SCALE"] = "1";
                 if (i != 0) p.Environment["RTA_ROOM_CODE"] = games[0].link.CurrentCode.ToString();
-                var link = new GameLink(p, root, usa:launcherDefaults);
+                var link = new GameLink(p, root, game:launcherDefaults ? (Eu(i)?"rta-eu-101":"rta") : null);
                 int lastTick=0,area=0;
                 if(discLoop) link.TestButtons = (seat, wire) => {
                     int frame=BitConverter.ToInt32(wire,4);
@@ -598,6 +659,12 @@ try
                 await game.proc.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(6));
                 var log = await game.log;
                 Console.WriteLine(string.Join("\n", log.Split('\n').Where(l => l.StartsWith("[room]"))));
+                if(launcherDefaults && Eu(0)!=Eu(1) &&
+                   (!log.Contains("US 2.00 simulation negotiated") ||
+                    log.Contains("disc checksum mismatch") ||
+                    log.Split('\n').Any(line=>line.Contains("character check mismatch mask ") &&
+                        !line.TrimEnd().EndsWith("mask 0"))))
+                    throw new Exception("Mixed simulation was not negotiated or diverged");
             }
             if(count==1){
                 var host=games[0];
@@ -868,9 +935,14 @@ try
                                !log.Contains("unsupported disc command") &&
                                log.Split("resumed area e48d64ec").Last().Contains("disc checks verified 1800 ")))
                             throw new Exception($"Incomplete online frame on seat {slot+1}");
-                        foreach(int t in new[]{1,2,3,4,300,600,900,1200}){
+                        bool extendedHub=launcherDefaults && Eu(0)!=Eu(1) && count==2 && arena==0 &&
+                            importRun==null && Environment.GetEnvironmentVariable("RTA_DISC_TRAVEL")!="1" &&
+                            Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")!="1";
+                        int[] checkpoints=extendedHub ? [1,2,3,4,300,600,900,1200,6000,7200] : [1,2,3,4,300,600,900,1200];
+                        foreach(int t in checkpoints){
                             string schedulerPrefix=$"[room] disc scheduler return {t} tick {t} -> {t+1} pads {count} ";
-                            string row=log.Split('\n').First(l=>l.StartsWith(schedulerPrefix));
+                            var matches=log.Split('\n').Where(l=>l.StartsWith(schedulerPrefix));
+                            string row=extendedHub ? matches.Last() : matches.First();
                             string check=row.Substring(row.IndexOf("seed "));
                             if(!discChecks.TryAdd(t,check) && discChecks[t]!=check)
                                 throw new Exception($"Online frame {t} diverged on seat {slot+1}");
@@ -1275,6 +1347,7 @@ sealed class GameTestArtifacts(string root, string state, bool keep) : IDisposab
         try
         {
             File.Delete(state);
+            File.Delete(Path.Combine(root,"eu.state"));
             if (keep || KeepShots) Console.WriteLine($"Test artifacts in {root}");
             if (keep || !Directory.Exists(root) || File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint)) return;
             // Only this run's GUID directory belongs to us. Imports read older runs.

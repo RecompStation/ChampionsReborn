@@ -186,7 +186,7 @@ struct RtaOptions {
     // Both disc layouts put the four player counts after the two lobby
     // records and their terminator. The solo mode table omits versus.
     static constexpr unsigned players=rta_layout::difficulty+3*16;
-    static constexpr unsigned campaignLevels=0x4f6e38;
+    static constexpr unsigned campaignLevels=rta_layout::difficulty+0x80;
     static constexpr unsigned partyModes=rta_layout::nextMenu, soloModes=partyModes+4*16;
     // A native selection record contains one model index and four stats.
     // Only lend the class byte to the allocator while it reads its floors.
@@ -396,7 +396,7 @@ struct RtaOptions {
     static constexpr const char *levels[]={"Adventurous","Adventurous","Courageous","Champion"};
     unsigned difficultyCount=0;
     static constexpr const char* lobbyModes[]={"New Campaign","Load Campaign","Arena Co-op","Arena Competitive"};
-    static bool enhanced(){return RtaParty::image==0x895580 && room::supportsCampaign();}
+    static bool enhanced(){return room::supportsCampaign();}
     static std::string heroName(const std::string &row){
         std::string name;
         for(unsigned char c:row){
@@ -422,11 +422,11 @@ struct RtaOptions {
         pickingCampaign=false;
         // Resolve the filename from the card directory entry (offset 32),
         // never assume a displayed row number is the physical save slot.
-        unsigned row=ld32(0x88d3b0);
+        unsigned row=ld32(rta_layout::slots);
         screen=invalidWorld;selection=0;
         if(row>=5)return true;
         char file[33]{};
-        for(unsigned i=0;i<32;++i)file[i]=char(ld8(0x88d060+64*row+i));
+        for(unsigned i=0;i<32;++i)file[i]=char(ld8(rta_layout::slotFiles+64*row+i));
         std::string name(file);
         auto mark=name.rfind("_slot");
         if(mark==std::string::npos || mark+6!=name.size() || name.back()<'0' || name.back()>'4')return true;
@@ -552,7 +552,7 @@ struct RtaOptions {
         };
         auto panel=[&](unsigned x,unsigned y,unsigned w,unsigned h){
             st32(sp,0);
-            invoke(0x17fbb8,{x,y,w,h,6,0x80808080,0,0});
+            invoke(rta_layout::lobbyPanel,{x,y,w,h,6,0x80808080,0,0});
         };
         // US import browser 0x221338: headpic.lmp, indexed by appearance,
         // not class. Draw sprites before entering the font batch.
@@ -573,19 +573,23 @@ struct RtaOptions {
         };
         unsigned tiles[std::size(trim)]{};
         bool checked=false,framed=false;
+        // lobbyIcon converts the origin from menu units, but its scales
+        // multiply raw texture pixels in the edition's framebuffer.
+        constexpr float scaleX=rta_layout::pal ? 512.f/640.f : 1.f;
+        constexpr float scaleY=rta_layout::pal ? 512.f/448.f : 1.f;
         auto sprite=[&](unsigned tex,unsigned x,unsigned y,unsigned w,unsigned h,unsigned layer){
             c.f[12]=std::bit_cast<unsigned>(float(x));
             c.f[13]=std::bit_cast<unsigned>(float(y));
-            c.f[14]=std::bit_cast<unsigned>(float(w)/ld16(tex));
-            c.f[15]=std::bit_cast<unsigned>(float(h)/ld16(tex+2));
-            invoke(0x17fb18,{tex,layer,0x80808080});
+            c.f[14]=std::bit_cast<unsigned>(float(w)*scaleX/ld16(tex));
+            c.f[15]=std::bit_cast<unsigned>(float(h)*scaleY/ld16(tex+2));
+            invoke(rta_layout::lobbyIcon,{tex,layer,0x80808080});
         };
         bool portrait[4]{};
         std::string titles[4],details[4];
-        const unsigned body=ld32(0x4f7104);
+        const unsigned body=ld32(rta_layout::fonts+4);
         auto width=[&](const std::string& line){
             sandbox.writeText(buf,line.c_str());
-            return invoke(0x181bf8,{body,buf,1000000});
+            return invoke(rta_layout::lobbyMeasure,{body,buf,1000000});
         };
         for(unsigned j=0;j<players;++j){
             if(!selected(j))continue;
@@ -604,23 +608,24 @@ struct RtaOptions {
                 while(!hero.empty() && width(hero+"... - "+stats)>288)hero.pop_back();
                 details[j]=hero.empty()?stats:hero+"... - "+stats;
             }
-            unsigned name=ld32(0x4f8eb0+4*s.cards[j][2]);
+            unsigned name=ld32(rta_layout::portraitNames+4*s.cards[j][2]);
             if(!name)continue;
-            unsigned tex=invoke(0x17365c,{0x53fa80,name});
-            if(!tex || tex>0x1fffffc || ld16(tex)!=100 || ld16(tex+2)!=100)continue;
+            unsigned tex=invoke(rta_layout::portraitLookup,{rta_layout::portraitArchive,name});
+            if(!tex || tex>0x1fffffc || ld16(tex)!=(rta_layout::pal?80:100) ||
+               ld16(tex+2)!=(rta_layout::pal?114:100))continue;
             // Centre the head and both labels together using the game's font metrics.
             const unsigned x=217-(std::min(288u,std::max(width(titles[j]),width(details[j])))+1)/2-40;
             const unsigned y=235+35*j;
             if(!checked){
                 checked=true;
-                const unsigned archive=invoke(0x173558,{0x534090});
+                const unsigned archive=invoke(rta_layout::frameArchive,{rta_layout::frameName});
                 framed=archive!=0;
                 for(unsigned k=0;framed && k<std::size(trim);++k){
                     // Archive names are narrow strings, unlike menu text.
                     const char* name=trim[k].name;
                     unsigned dest=buf;
                     do { st8(dest++,*name); } while(*name++);
-                    const unsigned entry=invoke(0x171de4,{archive,buf});
+                    const unsigned entry=invoke(rta_layout::frameLookup,{archive,buf});
                     const unsigned t=tiles[k]=entry && entry<=0x1fffff8?ld32(entry+4):0;
                     framed=t && t<=0x1fffffc && ld16(t) && ld16(t+2);
                 }
@@ -643,17 +648,19 @@ struct RtaOptions {
         panel(19,128,356,252);panel(387,128,234,252);
         unsigned font=caller.r[9].w[0];
         constexpr unsigned gold=0x804ba3d6, ivory=0x80cde1ee, muted=0x808f9b9c, green=0x8077d794;
-        invoke(0x1800b8,{font,7,ivory,~0u});
+        invoke(rta_layout::lobbyFont,{font,7,ivory,~0u});
         auto text=[&](unsigned x,unsigned y,unsigned color,const std::string &str){
             sandbox.writeText(buf,str.substr(0,90).c_str());
-            invoke(0x1802e0,{color,~0u,0});
-            invoke(0x181ca0,{x,y,buf,1000000});
+            invoke(rta_layout::lobbyColor,{color,~0u,0});
+            // Panels and labels share the 640-wide menu space. The PAL
+            // raw font routine takes 512-wide framebuffer coordinates.
+            invoke(rta_layout::centerText,{x,y,buf,1000000});
         };
         text(197,142,gold,"Lobby Info");
         text(504,142,gold,"Lobby Options");
-        invoke(0x180500,{});
-        font=ld32(0x4f7104); // Import browser body font.
-        invoke(0x1800b8,{font,7,ivory,~0u});
+        invoke(rta_layout::lobbyFlush,{});
+        font=ld32(rta_layout::fonts+4); // Import browser body font.
+        invoke(rta_layout::lobbyFont,{font,7,ivory,~0u});
         if(s.soloStart==2){
             text(504,164,gold,"No server reply");
             text(504,181,ivory,"Solo closes room");
@@ -678,26 +685,26 @@ struct RtaOptions {
             std::string state=card[3]?"Creating Character":"Waiting";
             auto line=name+" - "+state;
             sandbox.writeText(buf,line.c_str());
-            if(invoke(0x181bf8,{font,buf,1000000})>328){
+            if(invoke(rta_layout::lobbyMeasure,{font,buf,1000000})>328){
                 text(197,y-8,ivory,name);
                 text(197,y+8,ivory,state);
             }else text(197,y,ivory,line);
         }
-        invoke(0x180500,{});
-        invoke(0x1800b8,{caller.r[9].w[0],7,ivory,~0u});
+        invoke(rta_layout::lobbyFlush,{});
+        invoke(rta_layout::lobbyFont,{caller.r[9].w[0],7,ivory,~0u});
         for(unsigned j=0;j<count;++j){
             unsigned y=261+26*j-13*(count-1);
             bool disabled=j==0 && room::seat()==1 && !s.ready();
             text(504,y,disabled?muted:j==selection?gold:ivory,
                  j==selection?"> "+labels[j]+" <":labels[j]);
         }
-        invoke(0x180500,{});
+        invoke(rta_layout::lobbyFlush,{});
         return true;
     }
     void roomMenu(unsigned input){
         table=gameType;pad=input;count=0;
         if(screen==lobby){
-            // Keep the original US Internet Game records, order and localized labels.
+            // Keep the original Internet Game records, order and localized labels.
             row(-1);row(-1);
             row(-1,"Direct LAN");
             row(-1,"Back");
@@ -734,7 +741,7 @@ struct RtaOptions {
             if(phase==room::transferring)row(-1,room::campaignProgress()
                 ? "Campaign "+std::to_string(room::campaignProgress())+"%" : "Transferring campaign...");
             else if(phase==room::checkingStart)row(-1,"Checking campaign...");
-            else if(phase==room::failed)row(-1,"Room unavailable");
+            else if(phase==room::failed)row(-1,room::editionMismatch?"Different game edition":"Room unavailable");
             else if(phase==room::connecting)row(-1,"Connecting...");
             else if(room::lobbyState.active){
                 auto &s=room::lobbyState;

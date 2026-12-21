@@ -39,9 +39,12 @@ namespace ps2 { bool roomDatagram(Cpu&,bool); bool interpretRoomChecksum(Cpu&); 
 #include <cstdint>
 
 #include <cstdlib>
+#include "champions/room_simulation.hpp"
+
 // LAN uses TCP. Internet rooms use a same-user pipe to the launcher.
 namespace ps2::room {
 namespace {
+bool useUsSimulation=false;
 constexpr unsigned port = 20973;
 #ifdef _WIN32
 constexpr int sendFlags=0;
@@ -86,9 +89,34 @@ struct Cleanup {
 } cleanup;
 unsigned localTick=0;
 bool checkpointDue=false;
-// Opt-in diagnostic only. Execute the verified game's queue writer and one
-// registered player command on the emulation thread, never a peer-supplied
-// address. Restore every touched region before returning to the game or IPC.
+// Shared runtime, separate disc layouts. Only trusted local profile data
+// selects these fields. The wire carries seat numbers and item indices.
+namespace discAddr {
+inline unsigned tick(){return regional(0x4027ac,0x4040ac);}
+inline unsigned inventoryChannel(){return regional(0x866d18,0x869718);}
+inline unsigned players(){return regional(0x4d8ae0,0x4da3e0);}
+inline unsigned inventoryCases(){return regional(0x537cc0,0x539fb0);}
+inline unsigned seed(){return regional(0x404464,0x405d64);}
+inline unsigned browser(){return regional(0x88d3a0,0x88fda0);}
+inline unsigned session(){return regional(0x402790,0x404090);}
+inline unsigned difficulty(){return regional(0x4f719c,0x4f8a9c);}
+inline unsigned stock(){return regional(0x866e78,0x869878);}
+inline unsigned merchantChannel(){return regional(0x86a6a0,0x86d0a0);}
+inline unsigned dialogChannel(){return regional(0x8e2e94,0x8e5894);}
+inline unsigned testGem(){return regional(0x3fd050,0x3fe950);}
+inline unsigned versus(){return regional(0x4f711c,0x4f8a1c);}
+inline unsigned arena(){return regional(0x4f7120,0x4f8a20);}
+inline unsigned arenaState(){return regional(0x4f7124,0x4f8a24);}
+inline unsigned epoch(){return regional(0x4027cc,0x4040cc);}
+inline unsigned inventoryHandler(){return regional(0x1bfdb0,0x1c0ac0);}
+inline unsigned pads(){return regional(0x41bfd8,0x41d8d8);}
+inline unsigned actor(){return regional(0x4027bc,0x4040bc);}
+inline unsigned config(){return regional(0x402a30,0x404330);}
+inline unsigned levels(){return regional(0x53d6b8,0x53fbc8);}
+inline unsigned levelsEnd(){return regional(0x53da70,0x53ff80);}
+inline unsigned party(){return regional(0x4d8af0,0x4da3f0);}
+}
+
 namespace nativeProbe {
 struct Layout {
     unsigned producer, online, count, records, table, selector, handler, cases, record;
@@ -102,6 +130,7 @@ const Layout* profile(){
     if(destinationAddress==0x41cfd0)return &eu;
     return nullptr;
 }
+const Layout& layout(){return profile()==&eu ? eu : usa;}
 bool enabled(){
     static const auto mode=os::env("RTA_NATIVE_PROBE");
     return (mode=="1" || mode=="save") && profile() && !ld8(profile()->online);
@@ -127,7 +156,7 @@ struct Predictor {
 struct Session {
     unsigned short camera=0, rawView[4]{};
     bool captureCamera(){
-        unsigned object=ld32(0x4f8450);
+        unsigned object=ld32(regional(0x4f8450,0x4f9d50u));
         camera=0;
         if(object<0x100000 || object>0x1ffff96 || (object&3))return true;
         constexpr unsigned fp=0x1ffb000;
@@ -135,10 +164,10 @@ struct Session {
         Cpu c{};
         c.budget=1000;
         set32(c.r[30],fp);set32(c.r[29],fp);
-        set32(c.r[4],object);set32(c.r[16],0x4f8450);
-        set32(c.r[31],0x13346c);
-        call(c,0x207450,0);
-        if(c.pc!=0x13346c || !interpretRoomSlice(c,0x13346c,0x1334a0,0x4428ee72,0))return false;
+        set32(c.r[4],object);set32(c.r[16],regional(0x4f8450,0x4f9d50u));
+        set32(c.r[31],regional(0x13346c,0x13347cu));
+        call(c,regional(0x207450,0x208120u),0);
+        if(c.pc!=regional(0x13346c,0x13347cu) || !interpretRoomSlice(c,regional(0x13346c,0x13347cu),regional(0x1334a0,0x1334b0u),0x4428ee72,0))return false;
         camera=ld16(fp+0x13e8);
         return true;
     }
@@ -151,12 +180,12 @@ struct Session {
         if(seats<1 || seats>4 || localSeat>=seats)return false;
         // 13E6B0 initializes both the global codec and the per-peer
         // histories. Only borrow these rows during room negotiation.
-        Preserve<320> globalHistory(0x5bf6f8);
-        constexpr unsigned config=0x402a30;
+        Preserve<320> globalHistory(regional(0x5bf6f8,0x5c20f8u));
+        const unsigned config=discAddr::config();
         Preserve<0x13c> cfg(config);
-        Preserve<4> count(usa.count);
-        Preserve<4*0x44e0> rows(usa.records);
-        std::memset(g_ram+usa.records,0,sizeof rows.bytes);
+        Preserve<4> count(layout().count);
+        Preserve<4*0x44e0> rows(layout().records);
+        std::memset(g_ram+layout().records,0,sizeof rows.bytes);
         st8(config+7,seats);st8(config+9,localSeat);
         for(unsigned i=0;i<seats;++i){
             for(unsigned j=0;j<4;++j)st8(config+0x10b+i*4+j,j==3?i+1:0);
@@ -164,15 +193,15 @@ struct Session {
         }
         Cpu cpu{};
         set32(cpu.r[3],0x400000);
-        if(!interpretRoomSlice(cpu,0x1375e0,0x13767c,0x6478e913,0) || ld32(usa.count)!=seats)return false;
+        if(!interpretRoomSlice(cpu,regional(0x1375e0,0x1375f0u),regional(0x13767c,0x13768cu),regional(0x6478e913,0xe9d85e13u),0) || ld32(layout().count)!=seats)return false;
         for(unsigned i=0;i<seats;++i){
-            unsigned row=usa.records+i*0x44e0;
+            unsigned row=layout().records+i*0x44e0;
             if(ld32(row)!=i+1 || ld32(row+4)!=0x100+i || ld8(row+0x44d4)!=(i==localSeat))return false;
             std::memcpy(roster[i],g_ram+row,8);
         }
         if(!initHistory())return false;
         for(unsigned i=0;i<seats;++i){
-            unsigned base=usa.records+i*0x44e0+16;
+            unsigned base=layout().records+i*0x44e0+16;
             for(unsigned k=0;k<4;++k)
                 if(ld32(base+16*k+8)!=0x43000000)return false;
             std::memcpy(incoming[i].bytes,g_ram+base,76);
@@ -183,7 +212,7 @@ struct Session {
         for(unsigned i=0;i<seats;++i){
             Cpu query{};query.budget=256;
             set32(query.r[4],i);set32(query.r[31],0x100000);
-            call(query,0x13e150,0);
+            call(query,regional(0x13e150,0x13e198u),0);
             if(query.pc!=0x100000 || query.r[2].w[0]>1){localMask=0;break;}
             localMask|=query.r[2].w[0]<<i;
         }
@@ -197,7 +226,7 @@ struct Session {
         Preserve<512> stack(sp-512);
         Cpu init{};init.budget=10000;
         set32(init.r[29],sp);set32(init.r[31],0x100000);
-        call(init,0x13e6b0,0);
+        call(init,regional(0x13e6b0,0x13e6c8u),0);
         return init.pc==0x100000;
     }
     // Called only with temporary rows installed. The original update loop
@@ -205,17 +234,17 @@ struct Session {
     bool ready(unsigned frame){
         constexpr unsigned sp=0x1ffc000;
         Preserve<9320> stack(sp);
-        st32(0x4027ac,frame);st32(sp+5072,0);
+        st32(discAddr::tick(),frame);st32(sp+5072,0);
         Cpu c{};
-        set32(c.r[30],sp);set32(c.r[10],0x400000);set32(c.r[12],usa.count);
-        set32(c.r[13],seats);set32(c.r[14],1);set32(c.r[18],usa.records);
-        return interpretRoomSlice(c,0x1342e0,0x134380,0xfad68d4c,0) && ld32(sp+5072)==1;
+        set32(c.r[30],sp);set32(c.r[10],0x400000);set32(c.r[12],layout().count);
+        set32(c.r[13],seats);set32(c.r[14],1);set32(c.r[18],layout().records);
+        return interpretRoomSlice(c,regional(0x1342e0,0x1342f0u),regional(0x134380,0x134390u),regional(0xfad68d4c,0xd908524cu),0) && ld32(sp+5072)==1;
     }
     bool sample(unsigned id,unsigned frame,Predictor& history,unsigned char *wire,unsigned char *pad,bool send,unsigned char *tail=nullptr,const unsigned short *heading=nullptr,unsigned char *encoder=nullptr){
         constexpr unsigned stack=0x1fff000,data=stack+32;
         Preserve<0x2100> scratch(stack-8192);
         std::memset(g_ram+stack-8192,0,0x2100);
-        unsigned row=usa.records+id*0x44e0,peer=id?0:1;
+        unsigned row=layout().records+id*0x44e0,peer=id?0:1;
         unsigned slot=row+0xac+(frame&255)*24;
         // A lone host has no remote decoder. Keep the normal online frame
         // number, command tail and input delay, with uncompressed pad bytes.
@@ -238,9 +267,9 @@ struct Session {
             return true;
         }
         auto prepare=[&](bool build){
-            st32(0x4027ac,frame-1);st32(0x4027cc,frame-1);
+            st32(discAddr::tick(),frame-1);st32(discAddr::epoch(),frame-1);
             for(unsigned i=0;i<seats;++i){
-                unsigned base=usa.records+i*0x44e0;
+                unsigned base=layout().records+i*0x44e0;
                 st8(base+0x44d4,i==(build?id:peer));
                 st32(base+92,frame);st32(base+0x44bc,frame-1);
             }
@@ -255,7 +284,7 @@ struct Session {
             unsigned prior=history.axis(k);
             unsigned index=history.bytes[16*((k+2)%4)];
             if(index>8)return false;
-            unsigned step=ld16(0x402860+index*2);
+            unsigned step=ld16(regional(0x402860,0x404160u)+index*2);
             if(!step)return false;
             if(send)wire[34]|=(pad[k+2]+step<=prior?1:pad[k+2]>=prior+step?2:0)<<(k*2);
             unsigned dir=(wire[34]>>(k*2))&3;
@@ -317,13 +346,13 @@ struct Session {
         return true;
     }
     bool process(unsigned char *wire,unsigned char *pads,bool send,unsigned char (*tails)[tailBytes]=nullptr){
-        Preserve<4*0x44e0> rows(usa.records);
-        Preserve<4> endpoint(usa.table-4);
-        Preserve<1> online(usa.online);
-        Preserve<0x24> counters(0x4027ac);
-        std::memset(g_ram+usa.records,0,sizeof rows.bytes);
-        st8(usa.online,1);st32(usa.count,seats);
-        for(unsigned i=0;i<seats;++i)std::memcpy(g_ram+usa.records+i*0x44e0,roster[i],8);
+        Preserve<4*0x44e0> rows(layout().records);
+        Preserve<4> endpoint(layout().table-4);
+        Preserve<1> online(layout().online);
+        Preserve<0x24> counters(discAddr::tick());
+        std::memset(g_ram+layout().records,0,sizeof rows.bytes);
+        st8(layout().online,1);st32(layout().count,seats);
+        for(unsigned i=0;i<seats;++i)std::memcpy(g_ram+layout().records+i*0x44e0,roster[i],8);
         if(send)return sample(localSeat,++sent,outgoing,wire,pads,true,tails?tails[localSeat]:nullptr,tails?&camera:nullptr);
         const unsigned char neutral[]={0,0,128,128,128,128,255,255};
         if(sent<=3){
@@ -336,11 +365,11 @@ struct Session {
             if(packet[35]==1){
                 // A peer already entered the loader. Its predictor is retired
                 // until the next committed area, just like its pad stream.
-                st32(usa.records+i*0x44e0+0xac+(played&255)*24,played);
+                st32(layout().records+i*0x44e0+0xac+(played&255)*24,played);
                 std::memcpy(pads+8*i,neutral,8);
             }else if(packet[35] || !sample(i,played,incoming[i],packet,pads+8*i,false,tails?tails[i]:nullptr,tails?&rawView[i]:nullptr))return false;
         }
-        for(unsigned i=0;i<seats;++i)st8(usa.records+i*0x44e0+0x44d4,i==localSeat);
+        for(unsigned i=0;i<seats;++i)st8(layout().records+i*0x44e0+0x44d4,i==localSeat);
         return ready(played);
     }
 } session;
@@ -352,12 +381,12 @@ bool pickupPressed[4]{};
 bool controllerReady(){
     if(!session.begin())return false;
     unsigned char packet[36]{},sample[8]{},decoded[8]{};
-    Preserve<4*0x44e0> rows(usa.records);
-    Preserve<4> endpoint(usa.table-4);
-    Preserve<1> online(usa.online);
-    Preserve<0x24> counters(0x4027ac);
-    std::memset(g_ram+usa.records,0,sizeof rows.bytes);
-    st8(usa.online,1);st32(usa.count,seats);
+    Preserve<4*0x44e0> rows(layout().records);
+    Preserve<4> endpoint(layout().table-4);
+    Preserve<1> online(layout().online);
+    Preserve<0x24> counters(discAddr::tick());
+    std::memset(g_ram+layout().records,0,sizeof rows.bytes);
+    st8(layout().online,1);st32(layout().count,seats);
     if(session.ready(1))return false;
     const unsigned samples=os::env("RTA_FRAME_TEST")=="1"?270:12;
     unsigned seed=17;
@@ -383,23 +412,23 @@ bool controllerReady(){
         }
     }
     if(!session.ready(samples))return false;
-    st32(usa.records+(seats-1)*0x44e0+0xac+(samples&255)*24,samples-1);
+    st32(layout().records+(seats-1)*0x44e0+0xac+(samples&255)*24,samples-1);
     return !session.ready(samples);
 }
 
 // Each event has its own one-frame command ring. The party layer supplies
 // ordering, area and tick. The separate pad stream owns analog history.
 bool codec(unsigned char *wire,unsigned char *record,bool build){
-    constexpr unsigned row=usa.records, stack=0x1fff000, data=stack+32;
+    const unsigned row=layout().records, stack=0x1fff000, data=stack+32;
     constexpr unsigned char header[]={0x3f,0xbd,0,0,1,0,0,0,0x30,1,1,0xff,0,0,
         0x42,8,0x84,0x10,0x5a,0x1a,0,0x50,0,0x50,255,255,255,255,0};
     unsigned n=build?record[1]+2:wire[29];
     if(n<3 || n>52 || (!build && (std::memcmp(wire,header,29) || wire[31]+2!=n || wire[30]>=16)))return false;
     Preserve<0x2100> scratch(stack-8192);
     Preserve<2*0x44e0> rows(row);
-    Preserve<4> endpoint(usa.table-4);
-    Preserve<1> online(usa.online);
-    Preserve<0x24> counters(0x4027ac);
+    Preserve<4> endpoint(layout().table-4);
+    Preserve<1> online(layout().online);
+    Preserve<0x24> counters(discAddr::tick());
     std::memset(g_ram+stack-8192,0,0x2100);
     std::memset(g_ram+row,0,2*0x44e0);
     for(unsigned j=0;j<2;++j){
@@ -411,7 +440,7 @@ bool codec(unsigned char *wire,unsigned char *record,bool build){
             st32(base+0x18+16*k,0x43000000);
         }
     }
-    st8(usa.online,1);st32(usa.count,2);st32(0x4027ac,0);st32(0x4027cc,0);
+    st8(layout().online,1);st32(layout().count,2);st32(discAddr::tick(),0);st32(discAddr::epoch(),0);
     Cpu cpu{};
     set32(cpu.r[29],stack);set32(cpu.r[31],0x100000);
     if(build){
@@ -461,7 +490,7 @@ void swapPadOrder(unsigned char* pad){
     std::swap(pad[3],pad[5]);
 }
 bool packPad(unsigned char* pad){
-    constexpr unsigned raw=0x7cbc00, output=0x1ffdf00;
+    const unsigned raw=regional(0x7cbc00,0x7ce600u), output=0x1ffdf00;
     Preserve<18> report(raw);
     Preserve<8> encoded(output);
     st8(raw+2,~pad[0]);st8(raw+3,~pad[1]);
@@ -469,7 +498,7 @@ bool packPad(unsigned char* pad){
     std::memcpy(g_ram+raw+16,pad+6,2);
     Cpu cpu{};
     set32(cpu.r[17],output);
-    if(!interpretRoomSlice(cpu,0x174374,0x1743ec,0x10c493aa,0))return false;
+    if(!interpretRoomSlice(cpu,regional(0x174374,0x174658u),regional(0x1743ec,0x1746d0u),regional(0x10c493aa,0x622275aau),0))return false;
     std::memcpy(pad,g_ram+output,8);
     return true;
 }
@@ -567,13 +596,14 @@ bool run(unsigned char* wire,bool receive,unsigned player=0,bool session=false,E
     if(!saveExit)return ld8(field)==seats && !ld8(field+1);
     const unsigned flags=ld32(actor+12);
     const bool cleared=flags==((result?result->flags:0x00c00001u)&~0x00800000u) && ld8(record+0x4bc8)==10 &&
-        ld32(timer)==60 && ld32(timer+4)==240 && ld32(timer+8)==0;
+        ld32(timer)==(pal?50u:60u) && ld32(timer+4)==240 && ld32(timer+8)==0;
     if(cleared && result)*result={flags,ld8(record+0x4bc8)};
     if(cleared)std::fprintf(stderr,"[room] native save exit verified\n");
     return cleared;
 }
 bool ready(){
-    if(os::env("RTA_NATIVE_LIVE")!="1" || profile()!=&usa || ld8(usa.online))return false;
+    if(os::env("RTA_NATIVE_LIVE")!="1" || !profile() || ld8(layout().online))return false;
+    if(profile()==&eu && !supportsCampaign())return false;
     unsigned char test[6]{};
     return run(test,false,localSeat,true) && run(test,true,localSeat,true);
 }
@@ -583,7 +613,7 @@ bool ready(){
 void encode(unsigned char* sample){
     if(!live || std::memcmp(sample,"RTASAV",6) || sample[6]!=localSeat)return;
     unsigned char record[6]{};
-    if(!ld8(usa.online) && run(record,false,localSeat,true)){
+    if(!ld8(layout().online) && run(record,false,localSeat,true)){
         std::memcpy(sample,record,6);
         sample[6]=0xd4;
     }
@@ -664,7 +694,10 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
     std::memcpy(request+4,&code,4);
     // The create/join command has ten unused bytes, split by the room code.
     if(op==1){
-        if(lobbyState.active)request[1]|=128;
+        if(lobbyState.active){
+            request[1]|=128;
+            if(os::env("RTA_US_SIMULATION")=="1")request[1]|=64;
+        }
         for(auto& name:lobbyNames)name.clear();
         for(unsigned i=0;i<profileName.size() && i<10;++i)request[i<2?2+i:6+i]=profileName[i];
     }
@@ -763,8 +796,14 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
     if(op==10){pads[0]=reply[0];return true;}
     if(first){
         nativeProbe::observedCount=0;
-        nativeProbe::discMode=candidate && request[7]==12 && reply[0]==0xe3;
-        if(!campaign.empty() && !nativeProbe::discMode)return false;
+        useUsSimulation=candidate && request[7]==12 && reply[0]==0xe4;
+        nativeProbe::discMode=useUsSimulation || (candidate && request[7]==12 && reply[0]==0xe3);
+        champions::room::usTiming=false;
+        if(useUsSimulation)std::fprintf(stderr,"[room] US 2.00 simulation negotiated\n");
+        // The legacy host-event path is US-only. Never use it as a fallback
+        // for a PAL session that failed original-loop negotiation.
+        if(!nativeProbe::discMode && (!campaign.empty() ||
+            (nativeProbe::profile()==&nativeProbe::eu && lobbyState.active)))return false;
         if(request[7]==12)std::fprintf(stderr,"[room] disc loop %s\n",nativeProbe::discMode?"negotiated":"unavailable, using fallback");
         nativeProbe::intent=(candidate && request[7]>=10 && reply[0]==0xe2);
         nativeProbe::items=nativeProbe::intent || (candidate && request[7]>=7 && reply[0]==0xdf);
@@ -816,6 +855,7 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
     }
     if(op==5 || op==6 || op==7 || op==8 || op==9)return true;
     if(pads){std::memcpy(pads,reply,32);return true;}
+    if(reply[0]==5){editionMismatch=true;return false;}
     if(reply[0]==1){state=connecting;return true;}
     if(reply[0]!=2 && reply[0]!=3)return false;
     seats=reply[1];localSeat=reply[2];occupied=reply[3];
@@ -964,7 +1004,7 @@ static bool discCharacter(std::string& record,bool encode){
         std::memcpy(g_ram+image,record.data(),bytes);
         st8(image+bytes,0);
         set32(c.r[2],image);
-        if(!interpretRoomSlice(c,0x1be0fc,0x1be19c,0x8ac20641,0))return false;
+        if(!interpretRoomSlice(c,regional(0x1be0fc,0x1bee1cu),regional(0x1be19c,0x1beebcu),0x8ac20641,0))return false;
         length=c.r[8].w[0]-stream;
         if(length<=4 || length>bytes)return false;
         std::memcpy(record.data(),g_ram+stream,length);
@@ -985,7 +1025,7 @@ static bool discCharacter(std::string& record,bool encode){
         if(record.find_first_not_of(char(0),length)!=std::string::npos)return false;
         std::memcpy(g_ram+stream,record.data(),bytes);
         set32(c.r[16],image);set32(c.r[17],stream+4);
-        if(!interpretRoomSlice(c,0x1bfa74,0x1bfabc,0x0e16bf31,0) ||
+        if(!interpretRoomSlice(c,regional(0x1bfa74,0x1c078cu),regional(0x1bfabc,0x1c07d4u),regional(0x0e16bf31,0x22ac3871u),0) ||
            c.r[16].w[0]!=image+bytes || c.r[17].w[0]!=stream+length)return false;
         std::memcpy(record.data(),g_ram+image,bytes);
     }
@@ -1008,20 +1048,21 @@ bool supportsCampaign(){
 }
 bool openCampaignBrowser(){
     // Same mode-4 slot browser and title flag as the USA Load Game handler.
-    if(!supportsCampaign() || (state!=idle && !(lobbyState.active && hosting)) || ld32(0x88d3a0)!=0xffffffffu ||
-       ld32(0x88d3c8) || ld32(0x88d3c0))return false;
+    if(!supportsCampaign() || (state!=idle && !(lobbyState.active && hosting)) || ld32(discAddr::browser())!=0xffffffffu ||
+       ld32(regional(0x88d3c8,0x88fdc8u)) || ld32(regional(0x88d3c0,0x88fdc0u)))return false;
     constexpr unsigned top=0x1fff000;
     nativeProbe::Preserve<4096> stack(top-4096);
     Cpu c{};c.budget=100000;
     set32(c.r[29],top);set32(c.r[31],0x100000);
     set32(c.r[4],0);set32(c.r[5],1);
-    call(c,0x2176e0,0);
-    return c.pc==0x100000 && ld32(0x88d3a0)==4;
+    call(c,regional(0x2176e0,0x218310u),0);
+    return c.pc==0x100000 && ld32(discAddr::browser())==4;
 }
 unsigned joined(){return occupied;}
 unsigned code(){return invitation;}
 void openRoom(unsigned players,unsigned code,bool lobby){
     close();
+    editionMismatch=false;
     lobbyState.active=lobby;
     hosting=code==0;managed=true;
     if(!callLauncher(1,players,code))fail();
@@ -1029,16 +1070,16 @@ void openRoom(unsigned players,unsigned code,bool lobby){
 std::string address() { return endpoint; }
 // Called at the original command boundary before its local handler dispatch.
 // Never take a target address, object reference or level name from the wire.
-// Only the USA v2.00 catalog supplies a travel string to the handler.
+// Only the local disc catalog supplies a travel string to the handler.
 // Reject paths, prefixes and unknown destinations even from the host.
 static unsigned catalogLevel(const unsigned char *name,unsigned size){
     if(size<2 || size>9 || name[size-1] || std::memchr(name,0,size-1))return 0;
-    for(unsigned at=0x53d6b8;at<0x53da70;at+=8)
+    for(unsigned at=discAddr::levels();at<discAddr::levelsEnd();at+=8)
         if(!std::memcmp(g_ram+at,name,size))return at;
     return 0;
 }
 
-// USA v2.00 full level image. Only accept a simple catalog destination.
+// Shared full level image. Only accept a simple catalog destination.
 // The remaining opaque level script state still requires a trusted host.
 static constexpr unsigned firstPlayer=0x320, playerStride=0x4c3e;
 bool validCampaign(const std::string &data){
@@ -1067,11 +1108,11 @@ bool validCampaign(const std::string &data){
 // never a command, pointer or string to execute on the host.
 static bool travelRecord(unsigned key,unsigned char *packet){
     using namespace nativeProbe;
-    const unsigned channel=ld32(usa.selector);
-    if(!key || channel>=16 || ld32(usa.table+4*channel)!=usa.handler ||
-       ld32(usa.cases+28)!=0x1d9004)return false;
+    const unsigned channel=ld32(layout().selector);
+    if(!key || channel>=16 || ld32(layout().table+4*channel)!=layout().handler ||
+       ld32(layout().cases+28)!=regional(0x1d9004,0x1d9d14u))return false;
     unsigned found=0,size=0;
-    for(unsigned at=0x53d6b8;at<0x53da70;at+=8){
+    for(unsigned at=discAddr::levels();at<discAddr::levelsEnd();at+=8){
         unsigned hash=2166136261u,n=0;
         while(n<8 && ld8(at+n)){
             const unsigned b=ld8(at+n);
@@ -1095,7 +1136,7 @@ static bool travelRecord(unsigned key,unsigned char *packet){
 // item indices plus an identity check. Never dispatch a remote pointer.
 static unsigned merchantItem(unsigned group,unsigned index){
     if(group>=3 || index>=64)return 0;
-    unsigned list=0x866e78+group*4616;
+    unsigned list=discAddr::stock()+group*4616;
     unsigned count=ld32(list+4608);
     if(count>64 || index>=count)return 0;
     unsigned address=list+72*index, definition=ld32(address);
@@ -1103,12 +1144,19 @@ static unsigned merchantItem(unsigned group,unsigned index){
 }
 static unsigned itemDigest(unsigned address){
     unsigned hash=2166136261u;
-    for(unsigned i=0;i<72;++i)hash=(hash^ld8(address+i))*16777619u;
+    // The first word is a pointer into the local 607-entry definition table.
+    // Use the US wire representation so existing US peers agree as well.
+    unsigned definition=ld32(address);
+    const unsigned base=regional(0x3f7650,0x3f8f50);
+    if(definition-base<607*64 && (definition-base)%64==0)
+        definition=0x3f7650+(definition-base);
+    for(unsigned i=0;i<4;++i)hash=(hash^((definition>>(8*i))&255))*16777619u;
+    for(unsigned i=4;i<72;++i)hash=(hash^ld8(address+i))*16777619u;
     return hash;
 }
 static bool encodeMerchant(unsigned char *packet,unsigned local){
-    if(local<0x866e78)return false;
-    const auto offset=local-0x866e78;
+    if(local<discAddr::stock())return false;
+    const auto offset=local-discAddr::stock();
     unsigned group=offset/4616, index=(offset%4616)/72;
     if(merchantItem(group,index)!=local)return false;
     packet[4]=static_cast<unsigned char>(group);
@@ -1347,14 +1395,14 @@ static unsigned hashItem(unsigned index,const unsigned char *p){
     return hash?hash:1;
 }
 static unsigned descriptorKey(unsigned desc){
-    unsigned offset=ld32(desc)-0x3f7650;
+    unsigned offset=ld32(desc)-regional(0x3f7650,0x3f8f50);
     if(offset>=607*64 || (offset&63))return 0;
     return hashItem(offset/64,g_ram+desc);
 }
 static unsigned itemKey(unsigned obj){
     if(obj<0x100000 || obj>0x2000000-580 || (obj&3))return 0;
     unsigned table=ld32(obj+72);
-    if(table!=0x511ba8 && table!=0x511c38)return 0;
+    if(table!=regional(0x511ba8,0x513de8) && table!=regional(0x511c38,0x513e78))return 0;
     return descriptorKey(obj+328);
 }
 
@@ -1561,14 +1609,14 @@ static unsigned hostCategory(const unsigned char *packet){
         }
         return goldEvent;
     }
-    const unsigned handler=ld32(nativeProbe::usa.table+4*channel);
-    if(channel==ld32(0x866d18) && handler==0x1bfdb0 && packet[3]<seats){
+    const unsigned handler=ld32(nativeProbe::layout().table+4*channel);
+    if(channel==ld32(discAddr::inventoryChannel()) && handler==discAddr::inventoryHandler() && packet[3]<seats){
         if(length==3 && (type==5 || type==9))return 64;
         if(length==4 && type==6 && packet[4]<8 && !packet[5])return 64;
     }
-    if(channel==ld32(0x86a6a0) && handler==0x1c5d28 && type==0 && length==8 &&
+    if(channel==ld32(discAddr::merchantChannel()) && handler==regional(0x1c5d28,0x1c6a20u) && type==0 && length==8 &&
        packet[3]<seats && resolveMerchant(packet))return 128;
-    if(channel==ld32(0x8e2e94) && handler==0x22ee2c){
+    if(channel==ld32(discAddr::dialogChannel()) && handler==regional(0x22ee2c,0x230104u)){
         if(!type && length>=24){
             const unsigned n=packet[3], tail=(n+5)&~3u;
             if(!n || tail+20!=length || packet[2+tail]>=seats || packet[2+tail+3])return 0;
@@ -1587,8 +1635,8 @@ static unsigned hostCategory(const unsigned char *packet){
         if((length==1 && (type==1 || type==3 || type==4)) ||
            (length==2 && type==2 && (packet[3]==1 || packet[3]==255)))return 4;
     }
-    if(channel==ld32(nativeProbe::usa.selector) && handler==nativeProbe::usa.handler &&
-       type==7 && ld32(nativeProbe::usa.cases+28)==0x1d9004 &&
+    if(channel==ld32(nativeProbe::layout().selector) && handler==nativeProbe::layout().handler &&
+       type==7 && ld32(nativeProbe::layout().cases+28)==regional(0x1d9004,0x1d9d14u) &&
        catalogLevel(packet+3,length-1))return 8;
     return 0;
 }
@@ -2638,7 +2686,7 @@ struct DiscLoop {
     unsigned char table[4*0x44e0]{};
     unsigned seen=0, comparisons=0, controlHash=0;
     bool reset=false, seeded=false, campaignStarted=false, presenting=false, ending=false;
-    unsigned simulationSeed=0, speaker=4;
+    unsigned simulationSeed=0, speaker=4, closingSeats=0;
     unsigned checkReplies=0, departing=0, announced=0, active=0;
     unsigned short view[4]{}, futureView[4]{};
     struct Checkpoint { unsigned object,key,tick; };
@@ -2656,19 +2704,19 @@ unsigned disconnectDiscRoster(){
     if(loop.running || !loop.tick || seats<1 || seats>4 || localSeat>=seats)return 4;
     constexpr unsigned top=0x1fff000;
     Preserve<4096> stack(top-4096);
-    Preserve<4*0x44e0> rows(usa.records);
-    Preserve<0x50> globals(0x402790);
-    std::memcpy(g_ram+usa.records,loop.table,sizeof loop.table);
-    st32(usa.count,seats);
-    st8(usa.online,1);
-    st8(0x4027d8,0);
+    Preserve<4*0x44e0> rows(layout().records);
+    Preserve<0x50> globals(discAddr::session());
+    std::memcpy(g_ram+layout().records,loop.table,sizeof loop.table);
+    st32(layout().count,seats);
+    st8(layout().online,1);
+    st8(regional(0x4027d8,0x4040d8u),0);
     Cpu c{};c.budget=100000;
     set32(c.r[29],top);set32(c.r[31],0x100000);
-    call(c,0x13def8,0);
-    if(c.pc!=0x100000 || !ld8(0x4027d8))return 4;
+    call(c,regional(0x13def8,0x13df40u),0);
+    if(c.pc!=0x100000 || !ld8(regional(0x4027d8,0x4040d8u)))return 4;
     unsigned remaining=0;
     for(unsigned i=0;i<seats;++i)
-        if(!ld8(usa.records+i*0x44e0+0x44d5))remaining|=1u<<i;
+        if(!ld8(layout().records+i*0x44e0+0x44d5))remaining|=1u<<i;
     if(remaining!=session.localMask || remaining!=(1u<<localSeat))return 4;
     std::fprintf(stderr,"[room] disc disconnect retained P%u\n",localSeat+1);
     return localSeat;
@@ -2682,7 +2730,7 @@ void resetDiscLoop(){
     loop.tick=loop.commands=loop.completed=loop.comparisons=0;
     loop.checkReplies=loop.departing=loop.announced=0;
     loop.ending=loop.reset=loop.collecting=false;
-    loop.speaker=4;
+    loop.speaker=4;loop.closingSeats=0;
     loop.checkpoints.clear();
     loop.latched=false;
     std::memset(loop.tails,0,sizeof loop.tails);
@@ -2695,7 +2743,7 @@ bool loopExperiment(){
 // 28CB90 constructs the checkpoint. Observe its actual 28CDD0 update
 // rather than accepting an address from another player's memory.
 static unsigned checkpointKey(unsigned obj){
-    if(obj<0x100000 || obj>0x2000000-0x200 || (obj&3) || ld32(obj+72)!=0x50dc78)return 0;
+    if(obj<0x100000 || obj>0x2000000-0x200 || (obj&3) || ld32(obj+72)!=regional(0x50dc78,0x50feb8u))return 0;
     unsigned hash=areaKey;
     for(unsigned i=16;i<28;++i)hash=(hash^ld8(obj+i))*16777619u;
     return hash;
@@ -2727,7 +2775,7 @@ static unsigned resolveCheckpoint(unsigned value,bool sending){
 // 1C4310 trusts the bag and item indices, so validate before dispatch.
 static unsigned discItem(unsigned owner,unsigned bag,unsigned slot){
     if(owner>=seats || owner>=4 || bag>=3 || slot>=64)return 0;
-    const unsigned base=nativeProbe::usa.record+owner*0x4c30+0x130+bag*0x1208;
+    const unsigned base=nativeProbe::layout().record+owner*0x4c30+0x130+bag*0x1208;
     const unsigned count=ld32(base+0x1200);
     if(count>64 || slot>=count)return 0;
     const unsigned item=base+slot*72, def=ld32(item);
@@ -2743,7 +2791,7 @@ static unsigned discEquipment(unsigned owner,const unsigned char *record,bool se
     unsigned value;
     std::memcpy(&value,record+6,4);
     if(sending){
-        const unsigned base=nativeProbe::usa.record+owner*0x4c30+0x130;
+        const unsigned base=nativeProbe::layout().record+owner*0x4c30+0x130;
         if(value<base)return 0;
         unsigned offset=value-base, bag=offset/0x1208, slot=offset%0x1208/72;
         if(discItem(owner,bag,slot)!=value)return 0;
@@ -2759,7 +2807,7 @@ static bool discInventoryCell(unsigned sender,const unsigned char *record){
     if(record[1]!=13 || record[3]!=sender || record[13]>=4 || record[14]>2)return false;
     unsigned slot;
     std::memcpy(&slot,record+6,4);
-    const unsigned actor=ld32(nativeProbe::usa.record+sender*0x4c30+0x43d8);
+    const unsigned actor=ld32(nativeProbe::layout().record+sender*0x4c30+0x43d8);
     return actor>=0x100000 && actor<=0x1fffb80 && !(actor&3) &&
            (record[4] | record[5]<<8)<9 && (record[10] | record[11]<<8)<75 &&
            discItem(sender,record[12],slot);
@@ -2770,14 +2818,14 @@ static bool discInventoryCell(unsigned sender,const unsigned char *record){
 static bool discAbility(unsigned seat,unsigned kind,unsigned low,unsigned high){
     if(kind==1){
         if(high || !low || low>=102)return false;
-        const unsigned object=ld32(0x41b170+4*low);
-        return object==(low<=98?0x6e1470+104*low:
-                        low==99?0x6e3dc8u:low==100?0x6e3f50u:0x6e3fb8u);
+        const unsigned object=ld32(regional(0x41b170,0x41ca70u)+4*low);
+        return object==(low<=98?regional(0x6e1470,0x6e3e70u)+104*low:
+                        low==99?regional(0x6e3dc8u,0x6e67c8u):low==100?regional(0x6e3f50u,0x6e6950u):regional(0x6e3fb8u,0x6e69b8u));
     }
-    const unsigned cls=ld32(nativeProbe::usa.record+seat*0x4c30+0x50);
+    const unsigned cls=ld32(nativeProbe::layout().record+seat*0x4c30+0x50);
     if(kind || cls>=8 || !(low|high))return false;
     for(unsigned i=0;i<48;++i){
-        const unsigned entry=0x4ef538+cls*0xa88+i*56;
+        const unsigned entry=regional(0x4ef538,0x4f0e38u)+cls*0xa88+i*56;
         if(ld32(entry)==low && ld32(entry+4)==high)return true;
     }
     return false;
@@ -2786,34 +2834,34 @@ static bool discAbility(unsigned seat,unsigned kind,unsigned low,unsigned high){
 // local flags change for this query. The wire sender supplies no rows.
 static bool discAuthority(unsigned sender,unsigned leaving=4){
     using namespace nativeProbe;
-    Preserve<4*0x44e0> rows(usa.records);
-    Preserve<4> count(usa.count),party(0x4d8ae0);
-    Preserve<1> online(usa.online);
-    st8(usa.online,1);st32(usa.count,seats);
+    Preserve<4*0x44e0> rows(layout().records);
+    Preserve<4> count(layout().count),party(discAddr::players());
+    Preserve<1> online(layout().online);
+    st8(layout().online,1);st32(layout().count,seats);
     // 13DECC elects immediately after retiring the target. In a pair
     // both ends can be winding down by the time the acknowledgement
     // arrives. Query the sender's roster at emission, before its own exit.
     const bool closingPair=seats==2 && leaving<2 && loop.departing==3;
-    if(closingPair)st32(0x4d8ae0,seats);
+    if(closingPair)st32(discAddr::players(),seats);
     for(unsigned i=0;i<seats;++i){
-        unsigned flags=usa.records+i*0x44e0+0x44d4;
+        unsigned flags=layout().records+i*0x44e0+0x44d4;
         st8(flags,i==sender);
         st8(flags+1,i==leaving || (!closingPair && loop.table[i*0x44e0+0x44d5]));
     }
     Cpu c{};c.budget=256;
     set32(c.r[31],0x100000);
-    call(c,0x13d668,0);
+    call(c,regional(0x13d668,0x13d6b0u),0);
     return c.pc==0x100000 && c.r[2].w[0]==1;
 }
 static bool validDiscCommand(unsigned sender,const unsigned char *tail,unsigned speaker=loop.speaker){
     const auto *record=tail+2;
     if(sender>=seats || tail[0] || tail[1]<2 || tail[1]>nativeProbe::commandBytes || record[1]+2!=tail[1] ||
        record[0]>=16)return false;
-    const unsigned handler=ld32(nativeProbe::usa.table+4*record[0]);
-    if(!record[1])return record[0]==ld32(0x83d1c8) && handler==0x198f64;
+    const unsigned handler=ld32(nativeProbe::layout().table+4*record[0]);
+    if(!record[1])return record[0]==ld32(regional(0x83d1c8,0x83fbc8u)) && handler==regional(0x198f64,0x19983cu);
     // 31DA74 writes the length, submitted cursor, 13E268 seat and
     // terminated keyboard text. Never interpret remote formatting codes.
-    if(record[0]==ld32(0x8e8ed8) && handler==0x31d82c){
+    if(record[0]==ld32(regional(0x8e8ed8,0x8eb8d8u)) && handler==regional(0x31d82c,0x31e9acu)){
         const unsigned n=record[2];
         if(!n || n>121 || record[1]!=n+5 || record[3]!=255 ||
            record[4]!=sender || record[5+n])return false;
@@ -2823,25 +2871,25 @@ static bool validDiscCommand(unsigned sender,const unsigned char *tail,unsigned 
     }
     if(tail[1]>52)return false;
     // 31F1C8 / 31F204 change only the originating participant's bit.
-    if(record[0]==ld32(0x505b14) && handler==0x31f354)
+    if(record[0]==ld32(regional(0x505b14,0x507cecu)) && handler==regional(0x31f354,0x3205d4u))
         return record[1]==1 && (record[2]&0x7f)==sender;
-    if(record[0]==ld32(0x86aa60) && handler==0x1e01b0)
+    if(record[0]==ld32(regional(0x86aa60,0x86d460u)) && handler==regional(0x1e01b0,0x1e0f7cu))
         return (record[1]==1 && !record[2]) ||
                (record[1]==2 && record[2]==1 && record[3]==sender);
     // Only the seat that owns the row can issue its inventory changes.
-    if(record[0]==ld32(0x866d18) && handler==0x1bfdb0){
+    if(record[0]==ld32(discAddr::inventoryChannel()) && handler==discAddr::inventoryHandler()){
         // 1C00B8 -> 1C5628 writes the menu pane first, then the
         // living local player chosen by 1C5B48 and the level-up flag.
         if(record[2]==4)
             return record[1]==4 && record[3]<2 && record[4]==sender && record[5]<=1 &&
-                   ld32(0x537cc0+16)==0x1bfe80;
+                   ld32(discAddr::inventoryCases()+16)==regional(0x1bfe80,0x1c0b90u);
         if(record[2]==1 || record[2]==2)
-            return ld32(0x537cc0+record[2]*4)==(record[2]==1?0x1bfe38u:0x1bfe60u) &&
+            return ld32(discAddr::inventoryCases()+record[2]*4)==(record[2]==1?regional(0x1bfe38u,0x1c0b48u):regional(0x1bfe60u,0x1c0b70u)) &&
                    discEquipment(sender,record,false);
         if(record[1]<3 || record[3]!=sender)return false;
-        if(record[2]==0 && ld32(0x537cc0)==0x1bfde8)
+        if(record[2]==0 && ld32(discAddr::inventoryCases())==regional(0x1bfde8,0x1c0af8u))
             return discInventoryCell(sender,record);
-        if(record[2]==7 && record[1]==8 && !record[5] && ld32(0x537cc0+28)==0x1bfef8){
+        if(record[2]==7 && record[1]==8 && !record[5] && ld32(discAddr::inventoryCases()+28)==regional(0x1bfef8,0x1c0c08u)){
             unsigned id;
             std::memcpy(&id,record+6,4);
             return discAbility(sender,record[4],id,id>>31?~0u:0u);
@@ -2849,49 +2897,49 @@ static bool validDiscCommand(unsigned sender,const unsigned char *tail,unsigned 
         // 1C55E0 -> 1BFF78 forwards four signed shorts to 1B9CB8.
         // Only accept the two potion forms observed at 1A5998/1A59F0.
         if(record[2]==10){
-            const auto actor=ld32(nativeProbe::usa.record+sender*0x4c30+0x43d8);
+            const auto actor=ld32(nativeProbe::layout().record+sender*0x4c30+0x43d8);
             return record[1]==10 && record[4]<=1 && !record[5] && !record[6] && !record[7] &&
                    !record[8] && !record[9] && record[10]==255 && record[11]==255 &&
-                   ld32(0x537cc0+40)==0x1bff78 && actor>=0x100000 && actor<=0x1fffb80 &&
+                   ld32(discAddr::inventoryCases()+40)==regional(0x1bff78,0x1c0c88u) && actor>=0x100000 && actor<=0x1fffb80 &&
                    !(actor&3) && ld32(actor+0x3c8)==sender;
         }
         if(hostCategory(record)!=64)return false;
         switch(record[2]){
-            case 5:return ld32(0x537cc0+5*4)==0x1bfea8;
-            case 6:return ld32(0x537cc0+6*4)==0x1bfed8;
-            case 9:return ld32(0x537cc0+9*4)==0x1bff50;
+            case 5:return ld32(discAddr::inventoryCases()+5*4)==regional(0x1bfea8,0x1c0bb8u);
+            case 6:return ld32(discAddr::inventoryCases()+6*4)==regional(0x1bfed8,0x1c0be8u);
+            case 9:return ld32(discAddr::inventoryCases()+9*4)==regional(0x1bff50,0x1c0c60u);
             default:return false;
         }
     }
-    if(record[0]==ld32(0x86a6a0) && handler==0x1c5d28){
+    if(record[0]==ld32(discAddr::merchantChannel()) && handler==regional(0x1c5d28,0x1c6a20u)){
         if(record[2]==1)return record[14]==1 && discInventoryCell(sender,record);
         return record[1]==8 && record[3]==sender && hostCategory(record)==128;
     }
     // Never dispatch a wire-supplied function, pointer or unchecked channel.
     // Player subtype 2 is also produced on entering/leaving dialogue.
     // Bind the flag update to its owner, including when P2 initiates it.
-    if(record[0]==3 && record[0]==ld32(nativeProbe::usa.selector) &&
-       handler==nativeProbe::usa.handler){
-        const auto cases=nativeProbe::usa.cases;
+    if(record[0]==3 && record[0]==ld32(nativeProbe::layout().selector) &&
+       handler==nativeProbe::layout().handler){
+        const auto cases=nativeProbe::layout().cases;
         switch(record[2]){
             case 0: // 1DDC9C assigns one of the two quick slots.
                 return record[1]==4 && record[3]==sender && record[4]<2 &&
-                       record[5]<8 && ld32(cases)==0x1d8cf0;
+                       record[5]<8 && ld32(cases)==regional(0x1d8cf0,0x1d9a00u);
             case 1:{ // 1DE3EC -> 1DE61C, eight assignable slots
                 if(record[1]!=16 || record[3]!=sender || record[4]>=8 || record[5] ||
-                   ld32(cases+4)!=0x1d8d10)return false;
+                   ld32(cases+4)!=regional(0x1d8d10,0x1d9a20u))return false;
                 unsigned fields[3];
                 std::memcpy(fields,record+6,sizeof fields);
                 return discAbility(sender,fields[0],fields[1],fields[2]);
             }
             case 2:
                 return record[1]==4 && record[3]==sender && record[4]<=2 &&
-                       ld32(cases+8)==0x1d8d50;
+                       ld32(cases+8)==regional(0x1d8d50,0x1d9a60u);
             case 3:
-                return record[1]==2 && record[3]==sender && ld32(cases+12)==0x1d8df4;
+                return record[1]==2 && record[3]==sender && ld32(cases+12)==regional(0x1d8df4,0x1d9b04u);
             case 5:{ // 1DE1A0 -> 1D8F00 -> 28CDC4 sets checkpoint +CC
                 if(record[1]!=8 || record[3]!=5 || record[4]!=5 || record[5]!=5 ||
-                   ld32(cases+20)!=0x1d8f00)return false;
+                   ld32(cases+20)!=regional(0x1d8f00,0x1d9c10u))return false;
                 unsigned key;
                 std::memcpy(&key,record+6,4);
                 return resolveCheckpoint(key,false)!=0;
@@ -2901,32 +2949,34 @@ static bool validDiscCommand(unsigned sender,const unsigned char *tail,unsigned 
                 // host leaves a pair, the other player sends this too.
                 return record[1]==2 && record[3]<seats && sender!=record[3] &&
                        (loop.departing & (1u<<record[3])) &&
-                       discAuthority(sender,record[3]) && ld32(cases+16)==0x1d8e40;
+                       discAuthority(sender,record[3]) && ld32(cases+16)==regional(0x1d8e40,0x1d9b50u);
             case 6: // 1DE1E0 requests departure for the local seat only.
-                return record[1]==2 && record[3]==sender && ld32(cases+24)==0x1d8f5c;
+                return record[1]==2 && record[3]==sender && ld32(cases+24)==regional(0x1d8f5c,0x1d9c6cu);
             case 7:return !sender && hostCategory(record)==8;
-            case 8:return !sender && record[1]==1 && ld32(cases+32)==0x1d9064;
-            case 9:return record[1]==1 && ld32(cases+36)==0x1d908c && discAuthority(sender);
+            case 8:return !sender && record[1]==1 && ld32(cases+32)==regional(0x1d9064,0x1d9d74u);
+            case 9:return record[1]==1 && ld32(cases+36)==regional(0x1d908c,0x1d9d9cu) && discAuthority(sender);
             // 1DE46C sends the two 1BDC98 character checksums for the
             // local row. 1D90A4 uses the signed seat as an array index.
             case 10:return record[1]==12 && record[3]==sender && !record[4] && !record[5] &&
-                           ld32(cases+40)==0x1d90a4;
+                           ld32(cases+40)==regional(0x1d90a4,0x1d9db4u);
             // Both producers compare the local index with the owner
             // assigned by 232040 (default 0 at 1E6208).
-            case 12:return record[1]==1 && sender==ld8(0x4f7148) && ld32(cases+48)==0x1d921c;
+            case 12:return record[1]==1 && sender==ld8(regional(0x4f7148,0x4f8a48u)) && ld32(cases+48)==regional(0x1d921c,0x1d9f2cu);
             case 13: // 1DDCC4 uses the same eight-entry table.
                 return record[1]==3 && record[3]==sender && record[4]<8 &&
-                       ld32(cases+52)==0x1d8d38;
+                       ld32(cases+52)==regional(0x1d8d38,0x1d9a48u);
             default:return false;
         }
     }
-    if(record[0]!=ld32(0x8e2e94))return false;
+    if(record[0]!=ld32(discAddr::dialogChannel()))return false;
     unsigned kind=hostCategory(record);
     if(kind==2)return record[2+((record[3]+5)&~3u)]==sender;
     if(kind!=4 || speaker>=seats)return false;
     // Each participant produces the one-byte 230304/230090 completion
     // records. Only the initiator may advance pages or make choices.
+    if(useUsSimulation && record[2]==3)return sender<seats && (loop.closingSeats & (1u<<sender));
     if(record[2]==3 || record[2]==4)return sender<seats;
+    if(useUsSimulation && loop.closingSeats!=((1u<<seats)-1))return false;
     return speaker==sender;
 }
 // A BD3F tail is a byte count, not a command count. The original
@@ -2938,8 +2988,8 @@ enum class DiscStage { send, validate, dispatch };
 // together. Resolve both references locally before 1CEEB8 copies text.
 static bool discUpgrade(unsigned sender,unsigned char *record,unsigned left,DiscStage stage){
     if(left<33 || sender>=seats || record[3]!=sender || record[4] || record[5] ||
-       ld32(nativeProbe::usa.table+4*record[0])!=0x1bfdb0 ||
-       ld32(0x537cc0+32)!=0x1bff20)return false;
+       ld32(nativeProbe::layout().table+4*record[0])!=discAddr::inventoryHandler() ||
+       ld32(discAddr::inventoryCases()+32)!=regional(0x1bff20,0x1c0c30u))return false;
     const auto consume=record+18;
     if(consume[0]!=record[0] || consume[2] || consume[14]!=2 ||
        !discInventoryCell(sender,consume))return false;
@@ -2955,13 +3005,13 @@ static bool discUpgrade(unsigned sender,unsigned char *record,unsigned left,Disc
     if(name<0x100000 || name>0x1ffffc0)return false;
     unsigned row=0;
     for(;row<123;++row){
-        unsigned key=ld32(0x4f42a8+12*row);
+        unsigned key=ld32(regional(0x4f42a8,0x4f5ba8u)+12*row);
         if(key<0x100000 || key>0x1ffffc0)return false;
         if(!std::strncmp(reinterpret_cast<const char*>(g_ram+name),
                          reinterpret_cast<const char*>(g_ram+key),64))break;
     }
     if(row==123)return false;
-    const unsigned text=ld32(0x4f42ac+12*row+4*bag);
+    const unsigned text=ld32(regional(0x4f42ac,0x4f5bacu)+12*row+4*bag);
     if(!text)return false;
     const bool sending=stage==DiscStage::send;
     if(effect!=(sending?text:row))return false;
@@ -2987,9 +3037,9 @@ static bool discBatch(unsigned sender,unsigned char *tail,DiscStage stage,unsign
         auto record=tail+2+offset;
         unsigned size=record[1]+2;
         if(size>left)return false;
-        const bool equipment=size==10 && record[0]==ld32(0x866d18) &&
+        const bool equipment=size==10 && record[0]==ld32(discAddr::inventoryChannel()) &&
                              (record[2]==1 || record[2]==2);
-        const bool merchant=size==10 && record[0]==ld32(0x86a6a0) && !record[2];
+        const bool merchant=size==10 && record[0]==ld32(discAddr::merchantChannel()) && !record[2];
         const bool checkpoint=size==10 && record[0]==3 && record[2]==5;
         if(stage==DiscStage::send){
             if(checkpoint){
@@ -3010,7 +3060,7 @@ static bool discBatch(unsigned sender,unsigned char *tail,DiscStage stage,unsign
         }
         unsigned char single[nativeProbe::tailBytes]={0,static_cast<unsigned char>(size)};
         std::memcpy(single+2,record,size);
-        const bool upgrade=size==18 && record[0]<16 && record[0]==ld32(0x866d18) && record[2]==8;
+        const bool upgrade=size==18 && record[0]<16 && record[0]==ld32(discAddr::inventoryChannel()) && record[2]==8;
         if(upgrade?!discUpgrade(sender,record,left,stage):!validDiscCommand(sender,single,speaker)){
             std::fprintf(stderr,"[room] unsupported disc command P%u channel %u size %u type %u\n",
                          sender+1,record[0],record[1],single[4]);
@@ -3027,7 +3077,7 @@ static bool discBatch(unsigned sender,unsigned char *tail,DiscStage stage,unsign
                 *pending&=~(1u<<sender);
             }
         }
-        if(record[0]==ld32(0x8e2e94) && record[1]){
+        if(record[0]==ld32(discAddr::dialogChannel()) && record[1]){
             if(record[2]==0)speaker=sender;
             if(record[2]==3)speaker=4;
         }
@@ -3062,7 +3112,7 @@ static bool collectDiscCommand(){
         if(count<2)return false;
         unsigned size=ring[(first+1)&8191]+2;
         if(size>count || size>nativeProbe::commandBytes)return false;
-        const bool upgrade=size==18 && ring[first]==ld32(0x866d18) && ring[(first+2)&8191]==8;
+        const bool upgrade=size==18 && ring[first]==ld32(discAddr::inventoryChannel()) && ring[(first+2)&8191]==8;
         if(tail[1]+size+(upgrade?15:0)>nativeProbe::commandBytes)break;
         for(unsigned j=0;j<size;++j)tail[2+tail[1]+j]=ring[(first+j)&8191];
         tail[1]+=size;
@@ -3150,18 +3200,18 @@ static bool discExchange(unsigned char *pads){
 // roster until the actual return PC, across any number of host calls.
 static void enterDiscUI(){
     using namespace nativeProbe;
-    std::memcpy(loop.rows,g_ram+usa.records,sizeof loop.rows);
-    std::memcpy(loop.saved,g_ram+0x402790,sizeof loop.saved);
-    std::memcpy(g_ram+usa.records,loop.table,sizeof loop.table);
-    st32(usa.count,seats);
-    st32(0x4027ac,loop.tick);
-    st8(usa.online,1);
+    std::memcpy(loop.rows,g_ram+layout().records,sizeof loop.rows);
+    std::memcpy(loop.saved,g_ram+discAddr::session(),sizeof loop.saved);
+    std::memcpy(g_ram+layout().records,loop.table,sizeof loop.table);
+    st32(layout().count,seats);
+    st32(discAddr::tick(),loop.tick);
+    st8(layout().online,1);
 }
 static void leaveDiscUI(){
     using namespace nativeProbe;
-    std::memcpy(loop.table,g_ram+usa.records,sizeof loop.table);
-    std::memcpy(g_ram+usa.records,loop.rows,sizeof loop.rows);
-    std::memcpy(g_ram+0x402790,loop.saved,sizeof loop.saved);
+    std::memcpy(loop.table,g_ram+layout().records,sizeof loop.table);
+    std::memcpy(g_ram+layout().records,loop.rows,sizeof loop.rows);
+    std::memcpy(g_ram+discAddr::session(),loop.saved,sizeof loop.saved);
 }
 // 323284 invokes the second 19E798 pass (mask 1) after prediction.
 // It owns UI producers including 1C56A8. Keep 13E1F0 and 1DE0DC
@@ -3178,7 +3228,7 @@ void endDiscCallbacks(){
 }
 void beginDiscBrowser(){
     if(!loopExperiment() || !loop.tick || loop.running || discBrowserActive ||
-       ld32(0x88d3a0)!=3 || ld8(0x4f923c)!=localSeat)return;
+       ld32(discAddr::browser())!=3 || ld8(regional(0x4f923c,0x4fab3cu))!=localSeat)return;
     if(!loop.callbacks)enterDiscUI();
     discBrowserActive=true;
 }
@@ -3190,17 +3240,17 @@ void endDiscBrowser(){
 bool inDiscLoop(){return loop.running;}
 bool skipDiscPrediction(){return loop.running && !loop.pending;}
 void collectDiscFrame(){
-    loop.collecting=loopExperiment() && !loop.running && !ld8(nativeProbe::usa.online);
+    loop.collecting=loopExperiment() && !loop.running && !ld8(nativeProbe::layout().online);
     if(!loop.collecting)return;
     // The inverse also happens after a slow display frame. Two EE steps
     // may run before vblank. Fetch the next sample before 174A10 reads it.
     if(loop.tick && !loop.latched)latch_pads_now();
     loop.mask=0;
-    std::memcpy(loop.oldPads,g_ram+0x41bfd8,sizeof loop.oldPads);
+    std::memcpy(loop.oldPads,g_ram+discAddr::pads(),sizeof loop.oldPads);
 }
 void observeDiscPad(Cpu &cpu){
     // The paired test leaves both sticks centred after dialogue.
-    if(loop.running && loop.tick==1860 && cpu.r[31].w[0]==0x132b64 &&
+    if(loop.running && loop.tick==1860 && cpu.r[31].w[0]==regional(0x132b64,0x132b74u) &&
        areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_VIEW")=="1"){
         unsigned src=cpu.r[5].w[0];
         // Check the original dead zone, including its float rounding.
@@ -3212,13 +3262,13 @@ void observeDiscPad(Cpu &cpu){
             st32(dst,~0u);st32(dst+4,~0u);
             set32(stick.r[4],ld8(src+k));set32(stick.r[5],ld8(src+k+1));
             set32(stick.r[6],dst);set32(stick.r[7],dst+4);set32(stick.r[31],0x100000);
-            call(stick,0x174ce0,0);
+            call(stick,regional(0x174ce0,0x174fc4u),0);
             neutral &= stick.pc==0x100000 && !ld32(dst) && !ld32(dst+4);
         }
         std::fprintf(stderr,"[room] predicted sticks neutral=%u %02x %02x %02x %02x view %04x\n",
                      neutral,ld8(src+2),ld8(src+3),ld8(src+4),ld8(src+5),loop.view[localSeat]);
     }
-    if(loop.running && cpu.r[31].w[0]==0x13ac8c){
+    if(loop.running && cpu.r[31].w[0]==regional(0x13ac8c,0x13ac9cu)){
         static const bool checkControls=os::env("RTA_FRAME_TEST")=="1";
         if(checkControls && areaKey==0xe48d64ec && loop.tick<=1200){
             unsigned p=cpu.r[5].w[0];
@@ -3227,12 +3277,12 @@ void observeDiscPad(Cpu &cpu){
                 std::fprintf(stderr,"[room] confirmed controls %08x\n",loop.controlHash);
         }
         ++loop.consumed;
-        const unsigned offset=cpu.r[4].w[0]-0x41bfd8;
+        const unsigned offset=cpu.r[4].w[0]-discAddr::pads();
         if(offset<352 && offset%88==0)loop.seen|=1u<<(offset/88);
         return;
     }
-    if(!loop.collecting || cpu.r[31].w[0]!=0x174bc8)return;
-    unsigned offset=cpu.r[4].w[0]-0x41bfd8, src=cpu.r[5].w[0];
+    if(!loop.collecting || cpu.r[31].w[0]!=regional(0x174bc8,0x174eacu))return;
+    unsigned offset=cpu.r[4].w[0]-discAddr::pads(), src=cpu.r[5].w[0];
     if(offset>=352 || offset%88 || src<0x100000 || src>0x2000000-8)return;
     const unsigned index=offset/88;
     auto input=loop.input[index];
@@ -3249,24 +3299,24 @@ void observeDiscPad(Cpu &cpu){
 // against the restored character, including its real 13E540 timers.
 static bool applyDiscSaveExit(unsigned player,const unsigned char *record){
     using namespace nativeProbe;
-    if(player>=seats || player>=4 || ld32(usa.selector)!=3 ||
-       ld32(usa.table+12)!=usa.handler || ld32(usa.cases+8)!=0x1d8d50)return false;
+    if(player>=seats || player>=4 || ld32(layout().selector)!=3 ||
+       ld32(layout().table+12)!=layout().handler || ld32(layout().cases+8)!=regional(0x1d8d50,0x1d9a60u))return false;
     const unsigned char expected[]={3,4,2,static_cast<unsigned char>(player),0,0};
     if(std::memcmp(expected,record,sizeof expected))return false;
-    const unsigned base=usa.record+player*0x4c30;
+    const unsigned base=layout().record+player*0x4c30;
     unsigned actor=ld32(base+0x43d8);
     if(actor<0x100000 || actor>0x01fffff0 || (actor&3))return false;
     constexpr unsigned stack=0x1fff000, ring=stack+64;
     Preserve<1152> scratch(stack-1024);
-    Preserve<1> online(usa.online);
-    st8(usa.online,1);
+    Preserve<1> online(layout().online);
+    st8(layout().online,1);
     std::memcpy(g_ram+ring,expected,sizeof expected);
     Cpu c{};c.budget=10000;
     set32(c.r[29],stack);set32(c.r[31],0x100000);
     set32(c.r[17],0);set32(c.r[18],ring-0x24a0);
-    set32(c.r[19],sizeof expected);set32(c.r[20],stack+16);set32(c.r[21],usa.table);
-    const unsigned timer=0x5d0bc8+12*player;
-    return interpretRoomSlice(c,0x13acc0,0x13ad44,0x2d17eb26,usa.handler) &&
+    set32(c.r[19],sizeof expected);set32(c.r[20],stack+16);set32(c.r[21],layout().table);
+    const unsigned timer=regional(0x5d0bc8,0x5d35c8u)+12*player;
+    return interpretRoomSlice(c,regional(0x13acc0,0x13acd0u),regional(0x13ad44,0x13ad54u),0x2d17eb26,layout().handler) &&
            !c.r[19].w[0] && !(ld32(actor+12)&0x00800000u) && ld8(base+0x4bc8)==10 &&
            ld32(timer+4)==240 && !ld32(timer+8);
 }
@@ -3275,7 +3325,7 @@ bool startDiscFrame(Cpu &cpu){
     using namespace nativeProbe;
     if(!loop.collecting)return false;
     loop.collecting=false;
-    if(!loopExperiment() || !session.played || ld8(usa.online))return false;
+    if(!loopExperiment() || !session.played || ld8(layout().online))return false;
     if(session.localMask!=(1u<<localSeat) || loop.mask!=15){
         if(loop.tick){
             std::fprintf(stderr,"[room] disc scheduler invalid roster %x pads %x\n",session.localMask,loop.mask);
@@ -3296,46 +3346,46 @@ bool startDiscFrame(Cpu &cpu){
     }
     loop.checkReplies=pending;
     if(!loop.tick){
-        Preserve<4*0x44e0> rows(usa.records);
-        Preserve<0xd0> network(0x402790);
-        Preserve<0x50> socketState(0x5d0bc0);
-        Preserve<0xb0> serviceState(0x5d1450);
-        Preserve<0x13c> cfg(0x402a30);
+        Preserve<4*0x44e0> rows(layout().records);
+        Preserve<0xd0> network(discAddr::session());
+        Preserve<0x50> socketState(regional(0x5d0bc0,0x5d35c0u));
+        Preserve<0xb0> serviceState(regional(0x5d1450,0x5d3e50u));
+        Preserve<0x13c> cfg(discAddr::config());
         Preserve<1024> startupStack(0x1fff000-1024);
         Cpu startup{}; startup.budget=100000;
         set32(startup.r[29],0x1fff000);
         // 1397A0 resets the online clock, histories and queues. Stop
         // before opening the retired platform sockets at 139D9C.
-        if(!loop.seeded && !interpretRoomSlice(startup,0x1397a0,0x139d9c,0x3897aa86,0)){
+        if(!loop.seeded && !interpretRoomSlice(startup,regional(0x1397a0,0x1397b0u),regional(0x139d9c,0x139dacu),regional(0x3897aa86,0x66c198c6u),0)){
             std::fprintf(stderr,"[room] disc session reset failed\n");fail();return false;
         }
-        std::memset(g_ram+usa.records,0,sizeof loop.table);
-        st8(0x402a37,seats);st8(0x402a39,localSeat);
+        std::memset(g_ram+layout().records,0,sizeof loop.table);
+        st8(regional(0x402a37,0x404337u),seats);st8(regional(0x402a39,0x404339u),localSeat);
         for(unsigned i=0;i<seats;++i){
-            for(unsigned j=0;j<4;++j)st8(0x402b3b+i*4+j,session.roster[i][3-j]);
-            std::memcpy(g_ram+0x402b5c+i*4,session.roster[i]+4,4);
+            for(unsigned j=0;j<4;++j)st8(regional(0x402b3b,0x40443bu)+i*4+j,session.roster[i][3-j]);
+            std::memcpy(g_ram+regional(0x402b5c,0x40445cu)+i*4,session.roster[i]+4,4);
         }
         Cpu roster{};set32(roster.r[3],0x400000);
-        if(!interpretRoomSlice(roster,0x1375e0,0x1376a4,0x3c2bd268,0) ||
-           ld32(usa.count)!=seats || !session.initHistory()){fail();return false;}
+        if(!interpretRoomSlice(roster,regional(0x1375e0,0x1375f0u),regional(0x1376a4,0x1376b4u),regional(0x3c2bd268,0x61b19768u),0) ||
+           ld32(layout().count)!=seats || !session.initHistory()){fail();return false;}
         // Run the complete session initializer, including 184E2C and
         // the prediction epoch. Keep the network clocks scoped to the loop.
         if(!loop.seeded){
             constexpr unsigned top=0x1fff000;
             Preserve<256> stack(top-256);
-            Preserve<0x50> globals(0x402790);
-            Preserve<1> mode(0x44f090);
+            Preserve<0x50> globals(discAddr::session());
+            Preserve<1> mode(regional(0x44f090,0x450990u));
             Cpu init{};init.budget=1000;
             set32(init.r[29],top);set32(init.r[31],0x100000);
-            call(init,0x13dce0,0);
-            loop.epoch=ld32(0x4027cc);
-            loop.predictionStart=ld32(0x4027d4);
-            if(init.pc!=0x100000 || ld32(0x4027a4)!=loop.epoch ||
+            call(init,regional(0x13dce0,0x13dd28u),0);
+            loop.epoch=ld32(discAddr::epoch());
+            loop.predictionStart=ld32(regional(0x4027d4,0x4040d4u));
+            if(init.pc!=0x100000 || ld32(regional(0x4027a4,0x4040a4u))!=loop.epoch ||
                loop.predictionStart!=loop.epoch-10u){fail();return false;}
             loop.seeded=true;
             std::fprintf(stderr,"[room] disc clock initialized epoch %u\n",loop.epoch);
         }
-        std::memcpy(loop.table,g_ram+usa.records,sizeof loop.table);
+        std::memcpy(loop.table,g_ram+layout().records,sizeof loop.table);
         for(unsigned i=0;i<seats;++i){
             const auto row=loop.table+i*0x44e0;
             if(std::memcmp(row,session.roster[i],8) || row[0x44d4]!=(i==localSeat) || row[0x44c0]!=1){
@@ -3344,11 +3394,11 @@ bool startDiscFrame(Cpu &cpu){
         }
         std::fprintf(stderr,"[room] disc session roster initialized %u P%u\n",seats,localSeat+1);
         trace={};
-        loop.simulationSeed=ld32(dropSeed);
+        loop.simulationSeed=ld32(discAddr::seed());
         // The disc HUD (31E060) skips sender -2. Zero-filled slots
         // otherwise appear as eight empty messages from player one.
         for(unsigned i=0;i<8;++i){
-            const unsigned row=0x8e8ac8+126*i;
+            const unsigned row=regional(0x8e8ac8,0x8eb4c8u)+126*i;
             if(!ld8(row))st8(row+2,0xfe);
         }
         loop.controlHash=2166136261u;
@@ -3358,13 +3408,13 @@ bool startDiscFrame(Cpu &cpu){
     // 139E88 repacks only the local player. Remote records must pass
     // through 13B5D0 after stripping the launcher's private menu markers.
     {
-        Preserve<4*0x44e0> rows(usa.records);
-        Preserve<0x50> globals(0x402790);
-        Preserve<1> online(usa.online);
-        st32(usa.count,seats);st8(usa.online,1);
-        std::memset(g_ram+usa.records,0,sizeof loop.rows);
+        Preserve<4*0x44e0> rows(layout().records);
+        Preserve<0x50> globals(discAddr::session());
+        Preserve<1> online(layout().online);
+        st32(layout().count,seats);st8(layout().online,1);
+        std::memset(g_ram+layout().records,0,sizeof loop.rows);
         for(unsigned i=0;i<seats;++i)
-            std::memcpy(g_ram+usa.records+i*0x44e0,session.roster[i],8);
+            std::memcpy(g_ram+layout().records+i*0x44e0,session.roster[i],8);
         for(unsigned i=0;i<seats;++i){
             if(i==localSeat || loop.table[i*0x44e0+0x44d5])continue;
             auto state=loop.table+i*0x44e0+16;
@@ -3374,42 +3424,42 @@ bool startDiscFrame(Cpu &cpu){
                 fail();return false;
             }
             std::memcpy(state,history.bytes,sizeof history.bytes);
-            unsigned slot=usa.records+i*0x44e0+0xac+(loop.tick&255)*24;
+            unsigned slot=layout().records+i*0x44e0+0xac+(loop.tick&255)*24;
             // BD3F carries buttons and sticks. Keep the pressure bytes
             // that 17421C collected separately in the relay envelope.
             std::memcpy(loop.input[i],g_ram+slot+4,6);
             loop.view[i]=ld16(slot+12);
         }
     }
-    std::memcpy(loop.rows,g_ram+usa.records,sizeof loop.rows);
-    std::memcpy(loop.saved,g_ram+0x402790,sizeof loop.saved);
-    std::memcpy(g_ram+usa.records,loop.table,sizeof loop.table);
-    std::memcpy(g_ram+0x41bfd8,loop.oldPads,sizeof loop.oldPads);
-    st32(usa.count,seats);
+    std::memcpy(loop.rows,g_ram+layout().records,sizeof loop.rows);
+    std::memcpy(loop.saved,g_ram+discAddr::session(),sizeof loop.saved);
+    std::memcpy(g_ram+layout().records,loop.table,sizeof loop.table);
+    std::memcpy(g_ram+discAddr::pads(),loop.oldPads,sizeof loop.oldPads);
+    st32(layout().count,seats);
     // Presentation continues after 131D88 (particles, audio and HUD).
     // Resume from this machine's last confirmed simulation state.
-    st32(dropSeed,loop.simulationSeed);
-    st32(0x4027ac,loop.tick);
-    st32(0x4027cc,loop.epoch);
-    st32(0x4027d4,loop.predictionStart);
+    st32(discAddr::seed(),loop.simulationSeed);
+    st32(discAddr::tick(),loop.tick);
+    st32(discAddr::epoch(),loop.epoch);
+    st32(regional(0x4027d4,0x4040d4u),loop.predictionStart);
     // 13B330 releases the previous actor before 13B540 clones its
     // replacement. 131D88 advances only the pending local input window.
     static const bool predict=os::env("RTA_DISC_PREDICT")!="0";
     loop.pending=predict && !loop.ending && session.sent-session.played==3 ? 3 : 0;
-    st32(0x4027bc,loop.actor);
-    if(loop.actor)st32(0x44fdcc,loop.cursor);
-    st32(0x4027a4,loop.tick+1+loop.pending);
+    st32(discAddr::actor(),loop.actor);
+    if(loop.actor)st32(regional(0x44fdcc,0x4516ccu),loop.cursor);
+    st32(regional(0x4027a4,0x4040a4u),loop.tick+1+loop.pending);
     for(unsigned k=1;k<=loop.pending;++k){
-        unsigned at=usa.records+localSeat*0x44e0+0xac+((loop.tick+k)&255)*24;
+        unsigned at=layout().records+localSeat*0x44e0+0xac+((loop.tick+k)&255)*24;
         std::memset(g_ram+at,0,24);
         st32(at,loop.tick+k);
         std::memcpy(g_ram+at+4,loop.future[(session.played+k)&3],8);
         st32(at+12,int(short(loop.futureView[(session.played+k)&3])));
     }
-    st8(usa.online,1);
+    st8(layout().online,1);
     loop.active=0;
     for(unsigned i=0;i<seats;++i){
-        unsigned row=usa.records+i*0x44e0;
+        unsigned row=layout().records+i*0x44e0;
         if(!ld8(row+0x44d5))loop.active|=1u<<i;
         unsigned slot=row+0xac+(loop.tick&255)*24;
         std::memset(g_ram+slot,0,24);
@@ -3423,9 +3473,14 @@ bool startDiscFrame(Cpu &cpu){
                 unsigned type=record[1]?record[2]:256;
                 if(record[0]==3 && type==6)loop.departing|=1u<<i;
                 if(record[0]==3 && type==4)loop.announced|=1u<<record[3];
-                if(record[0]==ld32(0x8e2e94)){
-                    if(type==0)loop.speaker=i;
-                    if(type==3)loop.speaker=4;
+                if(record[0]==ld32(discAddr::dialogChannel())){
+                    // Localized speech can finish on different ticks. Only
+                    // release the speaker after all seats have acknowledged.
+                    if(type==0){loop.speaker=i;loop.closingSeats=(1u<<seats)-1;}
+                    if(type==3){
+                        loop.closingSeats&=~(1u<<i);
+                        if(!useUsSimulation || !loop.closingSeats)loop.speaker=4;
+                    }
                 }
                 std::fprintf(stderr,"[room] disc dispatch tick %u P%u channel %u type %u\n",
                              loop.tick,i+1,record[0],type);
@@ -3441,8 +3496,11 @@ bool startDiscFrame(Cpu &cpu){
         }
     }
     loop.latched=false;
+    // Start simulation after the local title/menu sequence. PAL menus,
+    // offline play and save data retain their native representation.
+    if(areaKey && useUsSimulation)champions::room::usTiming=true;
     loop.presenting=false;loop.running=true;loop.consumed=loop.seen=0;
-    set32(cpu.r[4],1);set32(cpu.r[31],0x32326c);
+    set32(cpu.r[4],1);set32(cpu.r[31],regional(0x32326c,0x324500u));
     return true;
 }
 // 13444C follows the scheduler with an online presentation pass.
@@ -3450,25 +3508,25 @@ bool startDiscFrame(Cpu &cpu){
 // exists when all controller records have already been confirmed.
 bool presentDiscFrame(Cpu &cpu){
     if(!loop.running || loop.presenting || loop.reset)return false;
-    if(ld32(0x4027bc) && (++loop.predictions<=3 || loop.predictions%300==0))
+    if(ld32(discAddr::actor()) && (++loop.predictions<=3 || loop.predictions%300==0))
         std::fprintf(stderr,"[room] disc prediction P%u tick %u cursor %u horizon %u actor %x previous %x\n",
-                     localSeat+1,loop.tick,ld32(0x44fdcc),ld32(0x4027a4),ld32(0x4027bc),loop.actor);
+                     localSeat+1,loop.tick,ld32(regional(0x44fdcc,0x4516ccu)),ld32(regional(0x4027a4,0x4040a4u)),ld32(discAddr::actor()),loop.actor);
     // Keep camera effects out of the next confirmed simulation tick.
-    loop.simulationSeed=ld32(dropSeed);
+    loop.simulationSeed=ld32(discAddr::seed());
     loop.presenting=true;
-    set32(cpu.r[4],0);set32(cpu.r[31],0x32326c);
+    set32(cpu.r[4],0);set32(cpu.r[31],regional(0x32326c,0x324500u));
     return true;
 }
 void finishDiscFrame(){
     if(!loop.running)return;
     using namespace nativeProbe;
-    if(!loop.presenting)loop.simulationSeed=ld32(dropSeed);
-    else st32(dropSeed,loop.simulationSeed);
+    if(!loop.presenting)loop.simulationSeed=ld32(discAddr::seed());
+    else st32(discAddr::seed(),loop.simulationSeed);
     if(!loop.reset && loop.tick==32 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1"){
         for(unsigned bag=0;bag<3;++bag){
             const unsigned item=discItem(localSeat,bag,0);
             if(!item)continue;
-            unsigned char tail[54]={0,10,static_cast<unsigned char>(ld32(0x866d18)),8,1,0,
+            unsigned char tail[54]={0,10,static_cast<unsigned char>(ld32(discAddr::inventoryChannel())),8,1,0,
                                     static_cast<unsigned char>(localSeat),0};
             std::memcpy(tail+8,&item,4);
             const unsigned token=discEquipment(localSeat,tail+2,true);
@@ -3478,7 +3536,7 @@ void finishDiscFrame(){
                        discEquipment(localSeat,tail+2,false)==item;
             tail[11]^=1;
             valid=valid && !validDiscCommand(localSeat,tail);
-            unsigned char sale[54]={0,15,static_cast<unsigned char>(ld32(0x86a6a0)),13,1,
+            unsigned char sale[54]={0,15,static_cast<unsigned char>(ld32(discAddr::merchantChannel())),13,1,
                                     static_cast<unsigned char>(localSeat)};
             sale[14]=bag; sale[16]=1;
             valid=valid && validDiscCommand(localSeat,sale);
@@ -3493,11 +3551,11 @@ void finishDiscFrame(){
         }
         // Exercise the restored actor and timer layout without changing
         // the subsequent gameplay or opening either machine's card.
-        const unsigned base=usa.record+localSeat*0x4c30, actor=ld32(base+0x43d8);
+        const unsigned base=layout().record+localSeat*0x4c30, actor=ld32(base+0x43d8);
         if(actor>=0x100000 && actor<=0x01fffff0 && !(actor&3)){
             Preserve<4> flags(actor+12);
             Preserve<1> delay(base+0x4bc8);
-            Preserve<12> timer(0x5d0bc8+12*localSeat);
+            Preserve<12> timer(regional(0x5d0bc8,0x5d35c8u)+12*localSeat);
             unsigned char command[]={3,4,2,static_cast<unsigned char>(localSeat),0,0};
             st32(actor+12,ld32(actor+12)|0x00800000u);
             if(!applyDiscSaveExit((localSeat+1)%seats,command) && applyDiscSaveExit(localSeat,command))
@@ -3515,17 +3573,17 @@ void finishDiscFrame(){
         for(unsigned repeat=0;repeat<2;++repeat){
             set32(inventory.r[31],0x100000);
             set32(inventory.r[4],localSeat);
-            set32(inventory.r[5],ld8(usa.record+localSeat*0x4c30+0x58));
-            call(inventory,0x1c55a8,0);
+            set32(inventory.r[5],ld8(layout().record+localSeat*0x4c30+0x58));
+            call(inventory,regional(0x1c55a8,0x1c62a0u),0);
             if(inventory.pc!=0x100000){loop.reset=true;break;}
         }
     }
     const bool testChat=areaKey==0xe48d64ec && (loop.tick==94 || loop.tick==100) &&
                         os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_CHAT")=="1";
     if(!loop.reset && !loop.ending && !discBrowserActive && !(loop.departing & (1u<<localSeat)) &&
-       seats>=1 && localSeat<seats && ld32(0x8e8ed8)<16 && ld32(usa.table+4*ld32(0x8e8ed8))==0x31d82c){
+       seats>=1 && localSeat<seats && ld32(regional(0x8e8ed8,0x8eb8d8u))<16 && ld32(layout().table+4*ld32(regional(0x8e8ed8,0x8eb8d8u)))==regional(0x31d82c,0x31e9acu)){
         onlineChat.available=true;
-        constexpr unsigned top=0x1fff000, draft=0x8e8a40, line=0x8e8ac8;
+        const unsigned top=0x1fff000, draft=regional(0x8e8a40,0x8eb440u), line=regional(0x8e8ac8,0x8eb4c8u);
         if(testChat && loop.tick==94 && localSeat==1){
             std::string sample;
             for(unsigned j=0;j<121;++j)sample+=char('A'+j%26);
@@ -3540,7 +3598,7 @@ void finishDiscFrame(){
             st8(draft,n+1);st8(draft+1,n);st8(draft+2,localSeat);
             for(unsigned j=0;j<n;++j)st8(draft+3+j,message[j]);
             st8(draft+3+n,32);st8(draft+4+n,0);
-            call(c,0x31da74,0);
+            call(c,regional(0x31da74,0x31ebf4u),0);
             if(c.pc!=0x100000)loop.reset=true;
         }
         if(testChat && loop.tick==100 && ld8(line)==121 && ld8(line+2)==1){
@@ -3556,7 +3614,7 @@ void finishDiscFrame(){
         Cpu c{};c.budget=100000;
         set32(c.r[29],top);set32(c.r[31],0x100000);set32(c.r[4],localSeat);
         set32(c.r[5],localSeat&1);set32(c.r[8],~0u);
-        call(c,0x1c55e0,0);
+        call(c,regional(0x1c55e0,0x1c62d8u),0);
         if(c.pc!=0x100000)loop.reset=true;
     }
     if(!loop.reset && loop.tick==36 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1"){
@@ -3565,7 +3623,7 @@ void finishDiscFrame(){
         Preserve<1024> objects(a);
         Preserve<1152> scratch(stack-1024);
         std::memset(g_ram+a,0,1024);
-        st32(a+72,0x50dc78);st32(b+72,0x50dc78);
+        st32(a+72,regional(0x50dc78,0x50feb8u));st32(b+72,regional(0x50dc78,0x50feb8u));
         const auto saved=loop.checkpoints;
         loop.checkpoints={{a,checkpointKey(a),loop.tick}};
         unsigned char packet[54]={0,10,3,8,5,5,5,5};
@@ -3582,14 +3640,14 @@ void finishDiscFrame(){
             Cpu c{};c.budget=10000;
             set32(c.r[29],stack);set32(c.r[31],0x100000);
             set32(c.r[17],0);set32(c.r[18],ring-0x24a0);
-            set32(c.r[19],10);set32(c.r[20],stack+16);set32(c.r[21],usa.table);
-            if(interpretRoomSlice(c,0x13acc0,0x13ad44,0x2d17eb26,usa.handler) &&
+            set32(c.r[19],10);set32(c.r[20],stack+16);set32(c.r[21],layout().table);
+            if(interpretRoomSlice(c,regional(0x13acc0,0x13acd0u),regional(0x13ad44,0x13ad54u),0x2d17eb26,layout().handler) &&
                !c.r[19].w[0] && ld32(b+0xcc)==1 && !ld32(a+0xcc))
                 std::fprintf(stderr,"[room] disc checkpoint activation verified P%u\n",localSeat+1);
         }
     }
     if(!loop.reset && loop.tick==38 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1"){
-        const unsigned bag=usa.record+localSeat*0x4c30+0x130;
+        const unsigned bag=layout().record+localSeat*0x4c30+0x130;
         constexpr unsigned def=0x1ffdf00;
         Preserve<128> defs(def);
         Preserve<144> items(bag);
@@ -3598,9 +3656,9 @@ void finishDiscFrame(){
         std::memset(g_ram+bag,0,144);
         st32(bag+0x1200,2);
         st32(bag,def);st32(bag+72,def+64);
-        st32(def,ld32(0x4f42a8));st8(bag+72+0x22,1);st8(bag+72+0x21,255);
-        const unsigned target=bag+72,effect=ld32(0x4f42ac);
-        const auto channel=static_cast<unsigned char>(ld32(0x866d18));
+        st32(def,ld32(regional(0x4f42a8,0x4f5ba8u)));st8(bag+72+0x22,1);st8(bag+72+0x21,255);
+        const unsigned target=bag+72,effect=ld32(regional(0x4f42ac,0x4f5bacu));
+        const auto channel=static_cast<unsigned char>(ld32(discAddr::inventoryChannel()));
         unsigned char pair[54]={0,33,channel,16,8,static_cast<unsigned char>(localSeat)};
         std::memcpy(pair+12,&effect,4);std::memcpy(pair+16,&target,4);
         pair[20]=channel;pair[21]=13;pair[23]=localSeat;pair[34]=2;
@@ -3616,33 +3674,33 @@ void finishDiscFrame(){
             std::fprintf(stderr,"[room] disc upgrade references verified P%u\n",localSeat+1);
     }
     if(!loop.reset && loop.tick==40 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1"){
-        unsigned char skill[54]={0,10,static_cast<unsigned char>(ld32(0x866d18)),8,7,
+        unsigned char skill[54]={0,10,static_cast<unsigned char>(ld32(discAddr::inventoryChannel())),8,7,
                                  static_cast<unsigned char>(localSeat),1,0,1};
         bool valid=validDiscCommand(localSeat,skill) && !validDiscCommand((localSeat+1)%seats,skill);
         skill[8]=102;
         valid=valid && !validDiscCommand(localSeat,skill);
         skill[8]=0;
         valid=valid && !validDiscCommand(localSeat,skill);
-        const unsigned cls=ld32(usa.record+localSeat*0x4c30+0x50);
-        const unsigned id=cls<8?ld32(0x4ef538+cls*0xa88):0;
+        const unsigned cls=ld32(layout().record+localSeat*0x4c30+0x50);
+        const unsigned id=cls<8?ld32(regional(0x4ef538,0x4f0e38u)+cls*0xa88):0;
         skill[6]=0;
         std::memcpy(skill+8,&id,4);
         if(valid && validDiscCommand(localSeat,skill)){
             if(os::env("RTA_DISC_SKILLS")=="1")
-                for(unsigned i=0;i<seats;++i)st32(usa.record+i*0x4c30+0xe8,1);
+                for(unsigned i=0;i<seats;++i)st32(layout().record+i*0x4c30+0xe8,1);
             constexpr unsigned top=0x1fff000;
             Preserve<1024> scratch(top-1024);
             Cpu c{};
             c.budget=10000;
             set32(c.r[29],top);set32(c.r[31],0x100000);
             set32(c.r[4],localSeat);set32(c.r[5],0);set32(c.r[6],id);
-            call(c,0x1c57b8,0);
+            call(c,regional(0x1c57b8,0x1c64b0u),0);
             if(c.pc==0x100000)std::fprintf(stderr,"[room] disc skill producer verified P%u\n",localSeat+1);
         }
     }
     if(loop.tick==50 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_SKILLS")=="1"){
         for(unsigned i=0;i<seats;++i){
-            unsigned row=usa.record+i*0x4c30;
+            unsigned row=layout().record+i*0x4c30;
             std::fprintf(stderr,"[room] disc skill P%u remaining %u rank %u\n",i+1,ld32(row+0xe8),ld8(row+0xef));
         }
     }
@@ -3652,22 +3710,22 @@ void finishDiscFrame(){
         Preserve<1024> scratch(top-1024);
         Cpu c{};
         c.budget=10000;
-        const unsigned cls=ld32(usa.record+localSeat*0x4c30+0x50);
+        const unsigned cls=ld32(layout().record+localSeat*0x4c30+0x50);
         set32(c.r[29],top);set32(c.r[31],0x100000);
         set32(c.r[4],localSeat);set32(c.r[5],7);set32(c.r[6],0);
-        set32(c.r[7],cls<8?ld32(0x4ef538+cls*0xa88):0);
-        call(c,0x1de3ec,0);
+        set32(c.r[7],cls<8?ld32(regional(0x4ef538,0x4f0e38u)+cls*0xa88):0);
+        call(c,regional(0x1de3ec,0x1df194u),0);
     }
     // The retired lobby normally drives gameMiscSync. Run its original
     // reply, cadence and election block while the room owns the roster.
     static const bool checkTest=os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_SUMS")=="1";
-    const bool reply=(loop.checkReplies & (1u<<localSeat)) && ld32(0x4f7138);
-    const bool service=!loop.departing && !loop.checkReplies && !ld32(0x4f7134) && !ld32(0x4f7138);
+    const bool reply=(loop.checkReplies & (1u<<localSeat)) && ld32(regional(0x4f7138,0x4f8a38u));
+    const bool service=!loop.departing && !loop.checkReplies && !ld32(regional(0x4f7134,0x4f8a34u)) && !ld32(regional(0x4f7138,0x4f8a38u));
     bool checkFailed=false;
     if(((loop.tick==1900 && areaKey==0xe48d64ec) || (loop.tick==3010 && areaKey==0xc4baac02)) &&
        os::env("RTA_FRAME_TEST")=="1" &&
        os::env("RTA_DISC_EXIT")=="1" && localSeat==(os::env("RTA_DISC_HOST_EXIT")=="1"?0u:1u))
-        st16(0x4f6948,30); // 18D110 after confirming Exit Multiplayer
+        st16(regional(0x4f6948,0x4f8248u),30); // 18D110 after confirming Exit Multiplayer
     if(!loop.reset && (reply || service)){
         constexpr unsigned top=0x1fff000;
         Preserve<8192> scratch(top-8192);
@@ -3675,48 +3733,48 @@ void finishDiscFrame(){
         set32(c.r[29],top);set32(c.r[31],0x100000);
         // The original session mode selects the 4F7134 flag consumed
         // by 1EC5D8. Keep temporary lobby state scoped like the roster.
-        Preserve<4> connected(0x4f7134);
-        Preserve<1> config(0x402a38);
+        Preserve<4> connected(regional(0x4f7134,0x4f8a34u));
+        Preserve<1> config(regional(0x402a38,0x404338u));
         // Positive gate fixture only. Normal gameplay uses the character
         // fields verbatim. Keep the fixture outside combat and card I/O.
-        Preserve<1> p0(0x4dd70c),p1(0x4e233c),p2(0x4e6f6c),p3(0x4ebb9c);
-        Preserve<4> mode(0x506160);
+        Preserve<1> p0(regional(0x4dd70c,0x4df00cu)),p1(regional(0x4e233c,0x4e3c3cu)),p2(regional(0x4e6f6c,0x4e886cu)),p3(regional(0x4ebb9c,0x4ed49cu));
+        Preserve<4> mode(regional(0x506160,0x508338u));
         if(checkTest && areaKey==0xe48d64ec && loop.tick<=1050){
-            st32(0x506160,1);
-            for(unsigned i=0;i<seats;++i)st8(0x4dd70c+i*0x4c30,2);
+            st32(regional(0x506160,0x508338u),1);
+            for(unsigned i=0;i<seats;++i)st8(regional(0x4dd70c,0x4df00cu)+i*0x4c30,2);
         }
-        set32(c.r[16],0x506160);set32(c.r[17],0x4f0000);
-        checkFailed=!interpretRoomSlice(c,0x1e2244,0x1e2260,0xa4dcc6d6,0) ||
+        set32(c.r[16],regional(0x506160,0x508338u));set32(c.r[17],0x4f0000);
+        checkFailed=!interpretRoomSlice(c,regional(0x1e2244,0x1e300cu),regional(0x1e2260,0x1e3028u),regional(0xa4dcc6d6,0x75b23707u),0) ||
                     !interpretRoomCharacterChecks(c);
-        if(loop.tick==60 || (loop.tick%240==60 && ld32(0x88d3a0)==3))
+        if(loop.tick==60 || (loop.tick%240==60 && ld32(discAddr::browser())==3))
             std::fprintf(stderr,"[room] disc check gate %u mode %x flags %x/%x state %x/%x\n",
-                loop.tick,ld32(0x88d3a0),ld32(0x41b510),ld8(0x4f85c5),
-                ld8(0x4dd70c)&31,ld8(0x4e233c)&31);
+                loop.tick,ld32(discAddr::browser()),ld32(regional(0x41b510,0x41ce10u)),ld8(regional(0x4f85c5,0x4f9ec5u)),
+                ld8(regional(0x4dd70c,0x4df00cu))&31,ld8(regional(0x4e233c,0x4e3c3cu))&31);
     }
-    if(checkTest && loop.tick<=1050 && !loop.checkReplies && ld8(0x86aaa8)==seats && loop.tick%240==90)
+    if(checkTest && loop.tick<=1050 && !loop.checkReplies && ld8(regional(0x86aaa8,0x86d4a8u))==seats && loop.tick%240==90)
         std::fprintf(stderr,"[room] disc sums %u received %u error %u\n",
-                     loop.tick,seats,ld32(0x4f7144));
+                     loop.tick,seats,ld32(regional(0x4f7144,0x4f8a44u)));
     if(!loop.reset && seats==2 && areaKey==0xe48d64ec && loop.tick>=1300 && loop.tick<=1700 &&
        loop.tick%10==0 && os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_DROP")=="1"){
-        constexpr unsigned top=0x1fff000,stock=0x866e78+2*0x1208;
+        const unsigned top=0x1fff000,stock=discAddr::stock()+2*0x1208;
         Preserve<4096> scratch(top-4096);
         Cpu c{}; c.budget=100000;
         set32(c.r[29],top);set32(c.r[31],0x100000);set32(c.r[4],1);
-        unsigned n=ld32(usa.record+0x4c30+0x130+2*0x1208+0x1200);
+        unsigned n=ld32(layout().record+0x4c30+0x130+2*0x1208+0x1200);
         if(loop.tick==1300){
             std::memset(g_ram+stock,0,72);
-            st16(stock+4,1);st32(stock,0x3fd050);st8(stock+33,255);
+            st16(stock+4,1);st32(stock,discAddr::testGem());st8(stock+33,255);
             for(unsigned i=0;i<4;++i)st16(stock+36+8*i,65535);
             st32(stock+0x1200,1);
             set32(c.r[5],stock);
-            if(localSeat==1)call(c,0x1c5f78,0);
+            if(localSeat==1)call(c,regional(0x1c5f78,0x1c6c98u),0);
         }
-        if(loop.tick==1320 && localSeat==1 && n && discItem(1,2,n-1) && ld32(discItem(1,2,n-1))==0x3fd050){
+        if(loop.tick==1320 && localSeat==1 && n && discItem(1,2,n-1) && ld32(discItem(1,2,n-1))==discAddr::testGem()){
             set32(c.r[5],n-1);set32(c.r[6],2);set32(c.r[7],8);set32(c.r[8],74);set32(c.r[9],1);
-            call(c,0x1c59d0,0);
+            call(c,regional(0x1c59d0,0x1c66c8u),0);
         }
         if(loop.tick==1310 || loop.tick==1330 || loop.tick==1700)for(unsigned i=0;i<2;++i){
-            unsigned player=usa.record+i*0x4c30;
+            unsigned player=layout().record+i*0x4c30;
             unsigned count=ld32(player+0x130+2*0x1208+0x1200);
             unsigned item=count?discItem(i,2,count-1):0;
             std::fprintf(stderr,"[room] disc drop %u P%u count %u last %x pickups %u\n",
@@ -3727,15 +3785,15 @@ void finishDiscFrame(){
     // Only the game changes the character's inventory and balance.
     if(!loop.reset && areaKey==0xe48d64ec && (loop.tick==55 || loop.tick==65 || loop.tick==75 || loop.tick==85 || loop.tick==95) &&
        os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_UPGRADE")=="1"){
-        const unsigned player=usa.record+0x4c30, bagBase=player+0x130+2*0x1208;
+        const unsigned player=layout().record+0x4c30, bagBase=player+0x130+2*0x1208;
         const unsigned count=ld32(bagBase+0x1200), target=discItem(1,0,0);
-        constexpr unsigned top=0x1fff000,stock=0x866e78+2*0x1208;
+        const unsigned top=0x1fff000,stock=discAddr::stock()+2*0x1208;
         Preserve<1024> scratch(top-1024);
         auto send=[](unsigned pc,unsigned a,unsigned b,unsigned d,unsigned e){
             Cpu c{};c.budget=100000;
             set32(c.r[29],0x1fff000);set32(c.r[31],0x100000);
             set32(c.r[4],a);set32(c.r[5],b);set32(c.r[6],d);set32(c.r[7],e);
-            set32(c.r[8],74);set32(c.r[9],1);set32(c.r[10],pc==0x1d1330?1:2);
+            set32(c.r[8],74);set32(c.r[9],1);set32(c.r[10],pc==regional(0x1d1330,0x1d2080u)?1:2);
             call(c,pc,0);
         };
         if(target)std::fprintf(stderr,"[room] disc shop P2 tick %u gold %u count %u effects %x %x %x %x digest %x\n",
@@ -3744,17 +3802,17 @@ void finishDiscFrame(){
             if(loop.tick==55)st32(player+0xe4,1500);
             std::memset(g_ram+stock,0,72);
             st16(stock+4,1);
-            st32(stock,0x3fd050);st8(stock+33,255);
+            st32(stock,discAddr::testGem());st8(stock+33,255);
             for(unsigned i=0;i<4;++i)st16(stock+36+8*i,65535);
             st32(stock+0x1200,1);
-            if(localSeat==1)send(0x1c5f78,1,stock,0,0);
+            if(localSeat==1)send(regional(0x1c5f78,0x1c6c98u),1,stock,0,0);
         }
         unsigned gem=count?discItem(1,2,count-1):0;
-        if(loop.tick==85 && localSeat==1 && gem && ld32(gem)==0x3fd050)
-            send(0x1d1330,1,count-1,2,8);
-        if(loop.tick==65 && localSeat==1 && target && gem && ld32(gem)==0x3fd050){
-            send(0x1c5738,1,0,ld32(0x4f42ac+12*30),target);
-            send(0x1c59d0,1,count-1,2,8);
+        if(loop.tick==85 && localSeat==1 && gem && ld32(gem)==discAddr::testGem())
+            send(regional(0x1d1330,0x1d2080u),1,count-1,2,8);
+        if(loop.tick==65 && localSeat==1 && target && gem && ld32(gem)==discAddr::testGem()){
+            send(regional(0x1c5738,0x1c6430u),1,0,ld32(regional(0x4f42ac,0x4f5bacu)+12*30),target);
+            send(regional(0x1c59d0,0x1c66c8u),1,count-1,2,8);
         }
     }
     if(!loop.reset && areaKey==0xe48d64ec && loop.tick>=1100 && loop.tick<=1700 &&
@@ -3764,14 +3822,14 @@ void finishDiscFrame(){
             Preserve<4096> scratch(top-4096);
             Cpu c{};c.budget=200000;
             set32(c.r[29],top);set32(c.r[31],0x100000);set32(c.r[4],os::env("RTA_DISC_HOST_SAVE")=="1"?0:1);
-            call(c,0x2175b4,0);
+            call(c,regional(0x2175b4,0x2181e4u),0);
         }
         std::fprintf(stderr,"[room] disc browser tick %u mode %d owner %u stage %u online %u\n",
-                     loop.tick,int(ld32(0x88d3a0)),ld8(0x4f923c),privateSave.stage,ld8(usa.online));
+                     loop.tick,int(ld32(discAddr::browser())),ld8(regional(0x4f923c,0x4fab3cu)),privateSave.stage,ld8(layout().online));
     }
     if(!loop.reset && areaKey==0xe48d64ec && loop.tick==1600 &&
        os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_PANE")=="1"){
-        unsigned char pane[]={0,6,static_cast<unsigned char>(ld32(0x866d18)),4,4,0,1,0};
+        unsigned char pane[]={0,6,static_cast<unsigned char>(ld32(discAddr::inventoryChannel())),4,4,0,1,0};
         if(validDiscCommand(1,pane) && !validDiscCommand(0,pane)){
             pane[5]=2;
             if(!validDiscCommand(1,pane))
@@ -3784,17 +3842,17 @@ void finishDiscFrame(){
             Cpu c{};c.budget=200000;
             set32(c.r[29],top);set32(c.r[31],0x100000);set32(c.r[4],0);
             set32(c.r[5],localSeat);set32(c.r[6],0);
-            call(c,0x1c5628,0);
+            call(c,regional(0x1c5628,0x1c6320u),0);
         }
     }
     if(!loop.reset && areaKey==0xe48d64ec && (loop.tick==1601 || loop.tick==1610) &&
        os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_PANE")=="1")
         std::fprintf(stderr,"[room] disc pane %u owner %d state %d\n",loop.tick,
-                     int(ld32(0x4f4074)),int(ld32(0x4f408c)));
+                     int(ld32(regional(0x4f4074,0x4f5974u))),int(ld32(regional(0x4f408c,0x4f598cu))));
     if(!loop.reset && areaKey==0xe48d64ec && loop.tick>=1150 && loop.tick<=1700 &&
        loop.tick%50==0 && os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_MENU")=="1")
         std::fprintf(stderr,"[room] disc menu %u owners %d %d active %u pause %u\n",loop.tick,
-                     int(ld32(0x4f4074)),int(ld32(0x4f40e8)),ld32(0x4f3f48),ld32(0x41b4f4));
+                     int(ld32(regional(0x4f4074,0x4f5974u))),int(ld32(regional(0x4f40e8,0x4f59e8u))),ld32(regional(0x4f3f48,0x4f5848u)),ld32(regional(0x41b4f4,0x41cdf4u)));
     // Ask the disc to activate the real hub checkpoint from P2.
     if(!loop.reset && loop.tick==80 && localSeat==1 && areaKey==0xe48d64ec &&
        os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_CHECKPOINT")=="1"){
@@ -3806,7 +3864,7 @@ void finishDiscFrame(){
             c.budget=10000;
             set32(c.r[29],top);set32(c.r[31],0x100000);
             set32(c.r[4],entry.object);
-            call(c,0x1de1a0,0);
+            call(c,regional(0x1de1a0,0x1def48u),0);
             break;
         }
     }
@@ -3826,12 +3884,12 @@ void finishDiscFrame(){
             Preserve<512> scratch(top-512);
             Cpu travel{};travel.budget=100000;
             set32(travel.r[4],name);set32(travel.r[29],top);set32(travel.r[31],0x100000);
-            call(travel,0x1d9250,0);
+            call(travel,regional(0x1d9250,0x1d9f60u),0);
             std::fprintf(stderr,"[room] disc travel producer returned %x\n",travel.pc);
         }
     }
-    unsigned after=ld32(0x4027ac);
-    unsigned ring=usa.records+localSeat*0x44e0+6316+12*(after&255);
+    unsigned after=ld32(discAddr::tick());
+    unsigned ring=layout().records+localSeat*0x44e0+6316+12*(after&255);
     const bool invalid=!loop.reset && (checkFailed || loop.seen!=loop.active || loop.consumed!=unsigned(std::popcount(loop.active)) ||
                        after!=loop.tick+1 || ld32(ring)!=after);
     if(invalid)
@@ -3839,23 +3897,23 @@ void finishDiscFrame(){
                      loop.tick,after,ld32(ring),loop.seen,loop.consumed);
     if(++loop.completed<=4 || loop.completed%300==0 || after!=loop.tick+1)
         std::fprintf(stderr,"[room] disc scheduler return %u tick %u -> %u pads %u commands %u seed %08x checksum %08x\n",
-                     loop.completed,loop.tick,after,loop.consumed,loop.commands,ld32(0x404464),ld32(ring+8));
+                     loop.completed,loop.tick,after,loop.consumed,loop.commands,ld32(discAddr::seed()),ld32(ring+8));
     if(loop.completed%300==0)trace.print(loop.completed);
-    loop.actor=ld32(0x4027bc);
-    loop.cursor=ld32(0x44fdcc);
+    loop.actor=ld32(discAddr::actor());
+    loop.cursor=ld32(regional(0x44fdcc,0x4516ccu));
     loop.tick=after;
-    std::memcpy(loop.table,g_ram+usa.records,sizeof loop.table);
-    std::memcpy(g_ram+usa.records,loop.rows,sizeof loop.rows);
-    std::memcpy(g_ram+0x402790,loop.saved,sizeof loop.saved);
+    std::memcpy(loop.table,g_ram+layout().records,sizeof loop.table);
+    std::memcpy(g_ram+layout().records,loop.rows,sizeof loop.rows);
+    std::memcpy(g_ram+discAddr::session(),loop.saved,sizeof loop.saved);
     loop.running=false;
     // 13DE68 retires the remote rows before the last player's longer
     // 1DBE14 countdown expires. Both 1DE16C announcements must have
     // passed the disc dispatcher before the pair stops waiting on BD3F.
     if(!invalid && !loop.reset && !loop.ending && seats==2 && loop.departing==3 &&
-       loop.announced==3 && loop.active==(1u<<localSeat) && ld16(0x4f6948)){
+       loop.announced==3 && loop.active==(1u<<localSeat) && ld16(regional(0x4f6948,0x4f8248u))){
         loop.ending=true;
         std::fprintf(stderr,"[room] disc last peer retired P%u countdown %u tick %u\n",
-                     localSeat+1,ld16(0x4f6948),after);
+                     localSeat+1,ld16(regional(0x4f6948,0x4f8248u)),after);
     }
     if(loop.reset)resetDiscLoop();
     else if(invalid)fail(); // Restore the borrowed game globals before disconnecting.
@@ -3867,7 +3925,7 @@ bool dispatchHostEvents(Cpu &cpu){
     using namespace nativeProbe;
     if(!hostEvents || !sequence || drained==sequence || !managed ||
        state!=playing || loadingArea || privateSave.owner!=4 || importSignal.owner!=4 ||
-       ld8(usa.online))return false;
+       ld8(layout().online))return false;
     drained=sequence;
     for(unsigned i=0;localSeat && i<16;++i){
         unsigned char packet[55]{};
@@ -3944,58 +4002,58 @@ bool dispatchHostEvents(Cpu &cpu){
 bool nativeCommand(unsigned channel,unsigned address,unsigned length,unsigned caller){
     if(loop.running && ++loop.commands<=8)std::fprintf(stderr,"[room] disc command %u channel %u length %u caller %x\n",sequence,channel,length,caller);
     using namespace nativeProbe;
-    if(discMode || !gameplay || !managed || state!=playing || loadingArea || ld8(usa.online) ||
+    if(discMode || !gameplay || !managed || state!=playing || loadingArea || ld8(layout().online) ||
        channel>=16 || !length || length>53 || address<0x100000 || address>0x02000000-64 ||
        privateSave.owner!=4 || importSignal.owner!=4)return false;
-    const unsigned handler=ld32(usa.table+4*channel);
+    const unsigned handler=ld32(layout().table+4*channel);
     const unsigned type=ld8(address);
     unsigned category=0;
     bool localReference=false;
-    if(extended && handler==0x1bfdb0 && channel==ld32(0x866d18)){
+    if(extended && handler==discAddr::inventoryHandler() && channel==ld32(discAddr::inventoryChannel())){
         // Each entry is a verified return PC, subtype and record length.
         struct Inventory {unsigned pc,type,size;};
-        constexpr Inventory producers[]={
-            {0x1c0480,9,3},{0x1c181c,9,3},{0x1c33b8,1,8},
-            {0x1c559c,5,3},{0x1c55d4,9,3},{0x1c5618,10,10},
-            {0x1c5658,4,4},{0x1c5770,8,16},{0x1c57ac,6,4},
-            {0x1c57f4,7,8},{0x1c5830,1,8},{0x1c5870,2,8},{0x1c5a0c,0,13}
+        const Inventory producers[]={
+            {regional(0x1c0480,0x1c1198u),9,3},{regional(0x1c181c,0x1c252cu),9,3},{regional(0x1c33b8,0x1c40d0u),1,8},
+            {regional(0x1c559c,0x1c6294u),5,3},{regional(0x1c55d4,0x1c62ccu),9,3},{regional(0x1c5618,0x1c6310u),10,10},
+            {regional(0x1c5658,0x1c6350u),4,4},{regional(0x1c5770,0x1c6468u),8,16},{regional(0x1c57ac,0x1c64a4u),6,4},
+            {regional(0x1c57f4,0x1c64ecu),7,8},{regional(0x1c5830,0x1c6528u),1,8},{regional(0x1c5870,0x1c6568u),2,8},{regional(0x1c5a0c,0x1c6704u),0,13}
         };
         for(auto entry:producers)
             if(caller==entry.pc && type==entry.type && length==entry.size)category=64;
-        if(caller==0x1c5294 && type==9 && length==3)category=64;
+        if(caller==regional(0x1c5294,0x1c5f8cu) && type==9 && length==3)category=64;
         localReference=type==0 || type==1 || type==2 || type==7;
-    }else if(extended && handler==0x1c5d28 && channel==ld32(0x86a6a0)){
-        if((type==0 && length==8 && caller==0x1c603c) ||
-           (type==1 && length==13 && (caller==0x1ce528 || caller==0x1d1370))){
+    }else if(extended && handler==regional(0x1c5d28,0x1c6a20u) && channel==ld32(discAddr::merchantChannel())){
+        if((type==0 && length==8 && caller==regional(0x1c603c,0x1c6d5cu)) ||
+           (type==1 && length==13 && (caller==regional(0x1ce528,0x1cf260u) || caller==regional(0x1d1370,0x1d20c0u)))){
             category=128;
             localReference=type==0;
         }
-    }else if(extended && handler==usa.handler && channel==ld32(usa.selector) &&
-             ((caller==0x1de098 && type==0 && length==4) ||
-              (caller==0x1de0d0 && type==13 && length==3) ||
-              (caller==0x1de160 && type==3 && length==2) ||
-              (caller==0x1de194 && type==4 && length==2) ||
-              (caller==0x1de248 && type==6 && length==2) ||
-              (caller==0x1de280 && type==8 && length==1) ||
-              (caller==0x1de460 && type==9 && length==1) ||
-              (caller==0x1de610 && type==12 && length==1))){
+    }else if(extended && handler==layout().handler && channel==ld32(layout().selector) &&
+             ((caller==regional(0x1de098,0x1dee40u) && type==0 && length==4) ||
+              (caller==regional(0x1de0d0,0x1dee78u) && type==13 && length==3) ||
+              (caller==regional(0x1de160,0x1def08u) && type==3 && length==2) ||
+              (caller==regional(0x1de194,0x1def3cu) && type==4 && length==2) ||
+              (caller==regional(0x1de248,0x1deff0u) && type==6 && length==2) ||
+              (caller==regional(0x1de280,0x1df028u) && type==8 && length==1) ||
+              (caller==regional(0x1de460,0x1df208u) && type==9 && length==1) ||
+              (caller==regional(0x1de610,0x1df3b8u) && type==12 && length==1))){
         category=256;
-    }else if(handler==0x22ee2c && channel==ld32(0x8e2e94)){
-        if(caller==0x22fb9c && type==0)category=2;
-        else if((caller==0x2303f8 && type==1 && length==1) ||
-                ((caller==0x230398 || caller==0x2303cc) && type==2 && length==2 &&
+    }else if(handler==regional(0x22ee2c,0x230104u) && channel==ld32(discAddr::dialogChannel())){
+        if(caller==regional(0x22fb9c,0x230e74u) && type==0)category=2;
+        else if((caller==regional(0x2303f8,0x2316d0u) && type==1 && length==1) ||
+                ((caller==regional(0x230398,0x231670u) || caller==regional(0x2303cc,0x2316a4u)) && type==2 && length==2 &&
                  (ld8(address+1)==1 || ld8(address+1)==255)) ||
-                ((caller==0x230090 || caller==0x230304) && (type==3 || type==4) && length==1))
+                ((caller==regional(0x230090,0x231368u) || caller==regional(0x230304,0x2315dcu)) && (type==3 || type==4) && length==1))
             category=4;
-    }else if(handler==usa.handler && channel==ld32(usa.selector) &&
-             caller==0x1de5dc && type==11 && length==4){
+    }else if(handler==layout().handler && channel==ld32(layout().selector) &&
+             caller==regional(0x1de5dc,0x1df384u) && type==11 && length==4){
         // The local producer counts only its four-byte header. Include the
         // trailing destination through its terminator for comparison.
         while(length<53 && ld8(address+length))++length;
         if(length==53 || length==4)return false;
         // The online producer at 1D9250 uses subtype 7 and one header
         // byte instead of four. Only a local destination can authorize it.
-        if(ld32(usa.cases+7*4)!=0x1d9004)return false;
+        if(ld32(layout().cases+7*4)!=regional(0x1d9004,0x1d9d14u))return false;
         length-=2;
         category=8;
     }
@@ -4044,8 +4102,8 @@ bool nativeCommand(unsigned channel,unsigned address,unsigned length,unsigned ca
     set32(cpu.r[18],ring-0x24a0);
     set32(cpu.r[19],length+2);
     set32(cpu.r[20],data);
-    set32(cpu.r[21],usa.table);
-    if(!interpretRoomSlice(cpu,0x13acc0,0x13ad24,0x20bf3a9d,0) ||
+    set32(cpu.r[21],layout().table);
+    if(!interpretRoomSlice(cpu,regional(0x13acc0,0x13acd0u),regional(0x13ad24,0x13ad34u),0x20bf3a9d,0) ||
        cpu.r[3].w[0]!=handler || cpu.r[16].w[0]!=length ||
        std::memcmp(g_ram+data,packet+2,length)){
         nativeEvents.fetch_or(16);return false;
@@ -4053,7 +4111,7 @@ bool nativeCommand(unsigned channel,unsigned address,unsigned length,unsigned ca
     std::memcpy(g_ram+address,g_ram+data,length);
     // Local 18CB80 also clears this byte. The online handler at 1D9004
     // shares the other transition writes and reads a terminated string.
-    if(category==8)st8(0x44f208,0);
+    if(category==8)st8(regional(0x44f208,0x450b08u),0);
     nativeEvents.fetch_or(category);
     std::fprintf(stderr,"[room] native gameplay input %u channel %u command %u\n",sequence,channel,wireType);
     return false;
@@ -4073,8 +4131,8 @@ void finishNativeSave(){
         }else std::fprintf(stderr,"[room] disc save exit rejected P%u\n",player+1);
         return;
     }
-    if(player>=seats || !privateSave.command[0] || ld8(usa.online))return;
-    const unsigned record=usa.record+player*0x4c30;
+    if(player>=seats || !privateSave.command[0] || ld8(layout().online))return;
+    const unsigned record=layout().record+player*0x4c30;
     const unsigned actor=ld32(record+0x43d8);
     if(actor<0x100000 || actor>0x01fffff0 || (actor&3))return;
     ExitResult result{ld32(actor+12),0};
@@ -4090,7 +4148,7 @@ void finishNativeSave(){
 
 static int previousReload=-1;
 static void endReload(){
-    if(previousReload>=0)st8(0x4f8f28,previousReload);
+    if(previousReload>=0)st8(regional(0x4f8f28,0x4fa828u),previousReload);
     previousReload=-1;
 }
 void close() {
@@ -4099,6 +4157,7 @@ void close() {
 
     lobbyState={};
     survivor=4;
+    useUsSimulation=champions::room::usTiming=false;
     nativeProbe::discMode=false;
     loop.seeded=loop.campaignStarted=false;
     areaKey=0;
@@ -4228,7 +4287,7 @@ unsigned Lobby::unlocked() const{
     // Original difficulty check at 1E1A88. The online campaign config
     // and card validator currently support through Champion.
     unsigned limit=0;
-    return menuCall(0x1ec448,0,&limit)?std::min(limit,3u):0;
+    return menuCall(regional(0x1ec448,0x1ed1c0u),0,&limit)?std::min(limit,3u):0;
 }
 bool Lobby::campaignReady() const{
     // Keep both peers on the same confirmed tick through pad discovery
@@ -4240,20 +4299,20 @@ bool Lobby::campaignReady() const{
 }
 bool Lobby::openImport(){
     if(!active || locked || creating || importing || state==playing ||
-       ld32(0x88d3a0)!=0xffffffffu || ld32(0x88d3c8) || ld32(0x88d3c0))return false;
+       ld32(discAddr::browser())!=0xffffffffu || ld32(regional(0x88d3c8,0x88fdc8u)) || ld32(regional(0x88d3c0,0x88fdc0u)))return false;
     // Same entry as the character creator at 2261E0, using the local pad.
-    st32(0x4f711c,0);st32(0x4f7120,0);st32(0x4f7124,0);
-    importing=menuCall(0x2180b4) && ld32(0x88d3a0)==9;
+    st32(discAddr::versus(),0);st32(discAddr::arena(),0);st32(discAddr::arenaState(),0);
+    importing=menuCall(regional(0x2180b4,0x218ce0u)) && ld32(discAddr::browser())==9;
     return importing;
 }
 bool Lobby::create(){
     if(!active || locked || creating || state==playing)return false;
-    st32(0x4d8ae0,1);st32(0x4f711c,0);st32(0x4f7120,0);st32(0x4f7124,0);
-    st32(0x4f719c,1);
+    st32(discAddr::players(),1);st32(discAddr::versus(),0);st32(discAddr::arena(),0);st32(discAddr::arenaState(),0);
+    st32(discAddr::difficulty(),1);
     creating=true;
     stage(false);
     if(state==failed)return false;
-    if(!menuCall(0x1e3ba0)){creating=false;return false;}
+    if(!menuCall(regional(0x1e3ba0,0x1e4964u))){creating=false;return false;}
     return true;
 }
 bool Lobby::finishCreation(bool cancelled){
@@ -4261,18 +4320,18 @@ bool Lobby::finishCreation(bool cancelled){
     if(!cancelled){
         // The local game normally materializes new characters at 321024.
         // Do that now and use the card writer to remove live pointers.
-        bool ok=menuCall(0x2247ec) && menuCall(0x216c80) &&
-            select(std::string(reinterpret_cast<char*>(g_ram+0x879ec0),0x4c30));
+        bool ok=menuCall(regional(0x2247ec,0x225998u)) && menuCall(regional(0x216c80,0x2178b0u)) &&
+            select(std::string(reinterpret_cast<char*>(g_ram+regional(0x879ec0,0x87c8c0u)),0x4c30));
         std::fprintf(stderr,"[room] lobby creation %s\n",ok?"ready":"rejected");
     }
-    st32(0x4f6b78,1);st32(0x4f6b7c,0x4f6bf8);
-    st8(0x4fdc70,0);
+    st32(regional(0x4f6b78,0x4f8478u),1);st32(regional(0x4f6b7c,0x4f847cu),regional(0x4f6bf8,0x4f84f8u));
+    st8(regional(0x4fdc70,0x4ff570u),0);
     return true;
 }
 bool Lobby::launch(){
     // The title validates against each console's local unlocks. The room
     // uses the host's checked choice, even on a guest with a fresh card.
-    if(mode<=1)st32(0x4f719c,mode==1?(unsigned char)campaign[0x6c]:newDifficulty);
+    if(mode<=1)st32(discAddr::difficulty(),mode==1?(unsigned char)campaign[0x6c]:newDifficulty);
     committed=false;
     if(!active || !nativeProbe::discMode || seats<1 || seats>4){fail();return false;}
     std::string rows[4];
@@ -4283,17 +4342,17 @@ bool Lobby::launch(){
            rows[i][0x50]+1!=cards[i][0] || (unsigned char)rows[i][0x58]!=cards[i][1] ||
            rows[i][0x54]!=cards[i][2]){fail();return false;}
     }
-    st32(0x4d8ae0,seats);
+    st32(discAddr::players(),seats);
     for(unsigned i=0;i<seats;++i){
-        unsigned base=0x4d8af0+i*0x4c30;
+        unsigned base=discAddr::party()+i*0x4c30;
         std::memcpy(g_ram+base,rows[i].data(),0x4c30);
         if(ld32(base+0xac)==0)st32(base+0xac,ld32(base+0xb0));
-        if(!menuCall(0x216ea8,i)){fail();return false;}
+        if(!menuCall(regional(0x216ea8,0x217ad8u),i)){fail();return false;}
         st8(base+0x4c24,mode==3?i:0);
-        if(!menuCall(0x1be1d8,i)){fail();return false;}
+        if(!menuCall(regional(0x1be1d8,0x1beef8u),i)){fail();return false;}
     }
     // Continue at the original successful end of character selection.
-    st8(0x8e2c01,0);st32(0x4fbbd8,0);
+    st8(regional(0x8e2c01,0x8e5601u),0);st32(regional(0x4fbbd8,0x4fd4d8u),0);
     std::fprintf(stderr,"[room] lobby installed %u characters mode %u\n",seats,mode);
     return true;
 }
@@ -4448,7 +4507,7 @@ bool exchange(unsigned char *local, unsigned char *remote) {
     return true;
 }
 static bool loadDiscCampaign(unsigned sp){
-    constexpr unsigned image=0x895580;
+    const unsigned image=regional(0x895580,0x897f80u);
     if(!validCampaign(campaign))return false;
     auto invoke=[&](unsigned entry,unsigned arg){
         Cpu c{};c.budget=4000000;
@@ -4458,24 +4517,24 @@ static bool loadDiscCampaign(unsigned sp){
     };
     // Use the card writer's pointer fixups on each newly selected character.
     for(unsigned i=0;i<seats;++i){
-        if(!invoke(0x216c80,i))return false;
+        if(!invoke(regional(0x216c80,0x2178b0u),i))return false;
         auto row=campaign.data()+firstPlayer+i*playerStride;
         if(i>=unsigned((unsigned char)campaign[0x6a]))std::memcpy(row,campaign.data()+firstPlayer,14);
-        std::memcpy(row+14,g_ram+0x879ec0+i*0x4c30,0x4c30);
+        std::memcpy(row+14,g_ram+regional(0x879ec0,0x87c8c0u)+i*0x4c30,0x4c30);
     }
     // Discard any unused rows even if a sender left stale records there.
     std::memset(campaign.data()+firstPlayer+seats*playerStride,0,(4-seats)*playerStride);
     std::memcpy(g_ram+image,campaign.data(),campaign.size());
     st16(image+0x6a,seats);st32(image+0x31c,seats);
     // Follow the reload branch of 2195A8 without mounting a guest card.
-    previousReload=ld8(0x4f8f28);
-    st8(0x4f8f28,1);
-    st32(0x41b4f8,0);st8(0x4d8a08,1);st8(0x4039c0,1);
-    if(!invoke(0x221d60,0) || ld32(0x4d8ae0)!=seats ||
-       ld32(0x4f719c)!=ld32(image+0x6c) ||
+    previousReload=ld8(regional(0x4f8f28,0x4fa828u));
+    st8(regional(0x4f8f28,0x4fa828u),1);
+    st32(regional(0x41b4f8,0x41cdf8u),0);st8(regional(0x4d8a08,0x4da308u),1);st8(regional(0x4039c0,0x4052c0u),1);
+    if(!invoke(regional(0x221d60,0x222edcu),0) || ld32(discAddr::players())!=seats ||
+       ld32(discAddr::difficulty())!=ld32(image+0x6c) ||
        std::strncmp(reinterpret_cast<const char*>(g_ram+destinationAddress),campaign.c_str(),9))return false;
     std::fprintf(stderr,"[room] disc restored campaign %s difficulty %u players %u\n",
-                 campaign.c_str(),ld32(0x4f719c),seats);
+                 campaign.c_str(),ld32(discAddr::difficulty()),seats);
     campaign.clear();
     return true;
 }
@@ -4485,12 +4544,12 @@ static bool loadDiscCampaign(unsigned sp){
 void campaignComplete(){
     if(state!=playing || !nativeProbe::discMode || !loop.campaignStarted ||
        !saveAccess.network || localSeat>=seats || seats<1 || seats>4 ||
-       ld32(0x4f711c) || ld32(0x4f7120) || ld32(0x4f7124))return;
-    unsigned difficulty=ld32(0x4f719c);
+       ld32(discAddr::versus()) || ld32(discAddr::arena()) || ld32(discAddr::arenaState()))return;
+    unsigned difficulty=ld32(discAddr::difficulty());
     if(difficulty<1 || difficulty>3)return;
     unsigned bit=4u<<difficulty;
-    if(!(ld32(0x4f8f38)&bit))return;
-    if(iop::sio2::record_completion(bit,g_ram+0x4f8f38))
+    if(!(ld32(regional(0x4f8f38,0x4fa838u))&bit))return;
+    if(iop::sio2::record_completion(bit,g_ram+regional(0x4f8f38,0x4fa838u)))
         std::fprintf(stderr,"[room] P%u campaign difficulty %u completion queued for local save\n",localSeat+1,difficulty);
 }
 // 1E18EC selects Play Missions, Arena Co-op or Arena Versus. The
@@ -4499,38 +4558,38 @@ static bool startDiscCampaign(){
     using namespace nativeProbe;
     if(!loopExperiment() || loop.campaignStarted || !loop.seeded)return campaign.empty();
     loop.campaignStarted=true;
-    const unsigned versus=ld32(0x4f711c), arena=ld32(0x4f7120);
-    if(ld32(0x4d8ae0)!=seats || ld32(0x4f7124) || versus>arena || arena>1 || (arena && !campaign.empty()))return campaign.empty();
+    const unsigned versus=ld32(discAddr::versus()), arena=ld32(discAddr::arena());
+    if(ld32(discAddr::players())!=seats || ld32(discAddr::arenaState()) || versus>arena || arena>1 || (arena && !campaign.empty()))return campaign.empty();
     auto hub=[](){return !std::memcmp(g_ram+destinationAddress,"hub",4) ||
                          !std::memcmp(g_ram+destinationAddress,"hub2",5);};
     if(!arena && !hub())return campaign.empty();
-    const unsigned difficulty=ld32(0x4f719c);
+    const unsigned difficulty=ld32(discAddr::difficulty());
     if(difficulty>3)return false;
-    constexpr unsigned top=0x1fff000, config=0x402a30, launch=0x402b90;
+    const unsigned top=0x1fff000, config=discAddr::config(), launch=regional(0x402b90,0x404490u);
     Preserve<4096> stack(top-4096);
     Preserve<8> settings(config);
     Preserve<4> header(launch+0xa0), selection(launch+0xf4);
-    Preserve<1> online(usa.online);
-    st8(usa.online,1);
-    st8(config+2,difficulty);st8(config+5,ld8(0x4f8408));st8(config+7,seats);
+    Preserve<1> online(layout().online);
+    st8(layout().online,1);
+    st8(config+2,difficulty);st8(config+5,ld8(regional(0x4f8408,0x4f9d08u)));st8(config+7,seats);
     auto run=[&](unsigned mode){
         // The menu has already selected the progress index via 1E204C.
         // Reuse it instead of querying the local card a second time.
-        unsigned index=ld32(0x4f7110);
-        if((mode==2 && index>=10) || (mode==1 && !ld16(0x503886)))return false;
+        unsigned index=ld32(regional(0x4f7110,0x4f8a10u));
+        if((mode==2 && index>=10) || (mode==1 && !ld16(regional(0x503886,0x505186u))))return false;
         st32(launch+0xf4,index);
         st8(config+3,mode);
         Cpu c{};c.budget=100000;
         set32(c.r[29],top);set32(c.r[5],config);set32(c.r[16],launch);
-        if(!interpretRoomSlice(c,0x135408,0x135424,0x8fad4b72,0) ||
-           !interpretRoomSlice(c,0x137464,0x1375a4,0xe678207b,0) ||
-           ld32(0x4f719c)!=difficulty || ld32(0x4f711c)!=(mode==2) ||
-           ld32(0x4f7120)!=(mode!=0) || ld32(0x4f7124))return false;
+        if(!interpretRoomSlice(c,regional(0x135408,0x135418u),regional(0x135424,0x135434u),0x8fad4b72,0) ||
+           !interpretRoomSlice(c,regional(0x137464,0x137474u),regional(0x1375a4,0x1375b4u),regional(0xe678207b,0x2e19aec5u),0) ||
+           ld32(discAddr::difficulty())!=difficulty || ld32(discAddr::versus())!=(mode==2) ||
+           ld32(discAddr::arena())!=(mode!=0) || ld32(discAddr::arenaState()))return false;
         if(!mode)return hub();
         // 304BC8 uses seven co-op maps or ten progress-selected maps.
         for(unsigned i=0;i<(mode==1?7u:10u);++i){
-            unsigned name=ld32((mode==1?0x503798:0x5037b8)+4*i);
-            if(name>=0x551c60 && name<=0x551cd0 &&
+            unsigned name=ld32((mode==1?regional(0x503798,0x505098u):regional(0x5037b8,0x5050b8u))+4*i);
+            if(name>=regional(0x551c60,0x5541d0u) && name<=regional(0x551cd0,0x554240u) &&
                !std::strncmp(reinterpret_cast<const char*>(g_ram+destinationAddress),
                              reinterpret_cast<const char*>(g_ram+name),16))return true;
         }
@@ -4546,7 +4605,7 @@ static bool startDiscCampaign(){
         Preserve<0x8400> launchFrame(top-0x8400);
         Cpu init{};init.budget=2000000;
         set32(init.r[29],sp);set32(init.r[2],seats);
-        if(!interpretRoomSlice(init,0x1375a4,0x1375e0,0x64a15b2d,0))return false;
+        if(!interpretRoomSlice(init,regional(0x1375a4,0x1375b4u),regional(0x1375e0,0x1375f0u),regional(0x64a15b2d,0xa068f487u),0))return false;
         if(!campaign.empty())return loadDiscCampaign(sp);
         auto reportProgress=[&](){
             // Query the disc's own Available, Complete and alignment predicates.
@@ -4560,11 +4619,11 @@ static bool startDiscCampaign(){
             };
             unsigned available=0,complete=0;
             for(unsigned i=0;i<13;++i){
-                unsigned a=query(0x1bf698,i),b=query(0x1bf730,i);
+                unsigned a=query(regional(0x1bf698,0x1c03b0u),i),b=query(regional(0x1bf730,0x1c0448u),i);
                 if(a>1 || b>1)return false;
                 available|=a<<i;complete|=b<<i;
             }
-            unsigned chosen=query(0x1bf960),evil=query(0x1bf8d8);
+            unsigned chosen=query(regional(0x1bf960,0x1c0678u)),evil=query(regional(0x1bf8d8,0x1c05f0u));
             if(chosen==~0u || evil==~0u)return false;
             std::fprintf(stderr,"[room] disc leader difficulty %u alignment %s available %04x complete %04x\n",
                 difficulty,!chosen?"neither":evil?"evil":"good",available,complete);
@@ -4575,18 +4634,18 @@ static bool startDiscCampaign(){
     }
     if(os::env("RTA_FRAME_TEST")=="1" && !arena){
         Preserve<0x51> destination(destinationAddress);
-        Preserve<0x18> modes(0x4f7110);
+        Preserve<0x18> modes(regional(0x4f7110,0x4f8a10u));
         if(!run(1))return false;
         for(unsigned i=0;i<10;++i){
-            st32(0x4f7110,i);
+            st32(regional(0x4f7110,0x4f8a10u),i);
             if(!run(2) || std::strcmp(reinterpret_cast<const char*>(g_ram+destinationAddress),
-                                      reinterpret_cast<const char*>(g_ram+ld32(0x5037b8+4*i))))return false;
+                                      reinterpret_cast<const char*>(g_ram+ld32(regional(0x5037b8,0x5050b8u)+4*i))))return false;
         }
         std::fprintf(stderr,"[room] disc arena co-op and 10 versus launches verified\n");
         // Exercise the original mission script handlers on temporary
         // progress only. The script sets availability and completion separately.
         auto missionTest=[&](){
-            const unsigned first=0x4dd6af+13*difficulty;
+            const unsigned first=regional(0x4dd6af,0x4defafu)+13*difficulty;
             Preserve<13> p1(first),p2(first+0x4c30),p3(first+2*0x4c30),p4(first+3*0x4c30);
             constexpr unsigned args=top-512;
             auto script=[&](unsigned address,unsigned value=0,unsigned mission=1){
@@ -4606,27 +4665,27 @@ static bool startDiscCampaign(){
             // Give P2 a different unlock to check the gateway follows P1.
             for(unsigned j=0;j<4;++j)std::memset(g_ram+first+j*0x4c30,0,13);
             st8(first+0x4c30+2,1);
-            if(script(0x1420d0,1) || script(0x1420fc)!=1 || script(0x142084)!=0 ||
-               script(0x1420a4) || script(0x142084)!=1 || script(0x1420fc)!=1)return false;
+            if(script(regional(0x1420d0,0x1420e4u),1) || script(regional(0x1420fc,0x142110u))!=1 || script(regional(0x142084,0x142098u))!=0 ||
+               script(regional(0x1420a4,0x1420b8u)) || script(regional(0x142084,0x142098u))!=1 || script(regional(0x1420fc,0x142110u))!=1)return false;
             for(unsigned j=0;j<seats;++j)if(ld8(first+1+j*0x4c30)!=3)return false;
-            if(gateway(0x2310d4,1)!=0 || gateway(0x2314c8,0)!=0)return false;
-            if(script(0x1420d0,1,2) || script(0x142084,0,2)!=0)return false;
-            return gateway(0x2310d4,1)==1 && gateway(0x231078,1)==1 &&
-                   gateway(0x2310a8,1)==1 && gateway(0x2314c8,0)==1;
+            if(gateway(regional(0x2310d4,0x2323acu),1)!=0 || gateway(regional(0x2314c8,0x2327a0u),0)!=0)return false;
+            if(script(regional(0x1420d0,0x1420e4u),1,2) || script(regional(0x142084,0x142098u),0,2)!=0)return false;
+            return gateway(regional(0x2310d4,0x2323acu),1)==1 && gateway(regional(0x231078,0x232350u),1)==1 &&
+                   gateway(regional(0x2310a8,0x232380u),1)==1 && gateway(regional(0x2314c8,0x2327a0u),0)==1;
         };
         if(!missionTest())return false;
         std::fprintf(stderr,"[room] disc mission availability and completion verified\n");
         // Exercise both routes with temporary leader progress. No save
         // game is required and the actual load destination is unchanged.
-        Preserve<2> flags(0x4dd70a);
-        Preserve<1> mission(0x4dd6b0+13*difficulty);
+        Preserve<2> flags(regional(0x4dd70a,0x4df00au));
+        Preserve<1> mission(regional(0x4dd6b0,0x4defb0u)+13*difficulty);
         for(unsigned side=0;side<2;++side)for(unsigned route=0;route<2;++route){
-            st8(0x4dd70b,1u<<difficulty);st8(0x4dd70a,side<<difficulty);
-            st8(0x4dd6b0+13*difficulty,route<<1);
+            st8(regional(0x4dd70b,0x4df00bu),1u<<difficulty);st8(regional(0x4dd70a,0x4df00au),side<<difficulty);
+            st8(regional(0x4dd6b0,0x4defb0u)+13*difficulty,route<<1);
             Cpu probe{};probe.budget=10000;
             set32(probe.r[29],top);set32(probe.r[31],0x100000);
-            call(probe,0x1ec300,0);
-            if(probe.pc!=0x100000 || probe.r[2].w[0]!=0x53d6b8+8*(side && route))return false;
+            call(probe,regional(0x1ec300,0x1ed078u),0);
+            if(probe.pc!=0x100000 || probe.r[2].w[0]!=discAddr::levels()+8*(side && route))return false;
         }
         std::fprintf(stderr,"[room] disc campaign hub and hub2 verified\n");
     }
@@ -4682,19 +4741,19 @@ void finishArea() {
 // Run only its arithmetic, never the peer error or disconnect paths.
 static bool worldCheck(unsigned &digest){
     constexpr unsigned scratch=0x1ffdf00;
-    unsigned count=ld32(0x4d8ae0);
+    unsigned count=ld32(discAddr::players());
     if(count!=seats || count<1 || count>4)return false;
     for(unsigned i=0;i<count;++i){
-        unsigned actor=ld32(nativeProbe::usa.record+0x4c30*i+17368);
+        unsigned actor=ld32(nativeProbe::layout().record+0x4c30*i+17368);
         if(actor && (actor<0x100000 || actor>0x2000000-28 || (actor&3)))return false;
     }
     nativeProbe::Preserve<12> temp(scratch);
-    nativeProbe::Preserve<4> counter(0x4027ac);
+    nativeProbe::Preserve<4> counter(discAddr::tick());
     Cpu c{};
-    if(!interpretRoomSlice(c,0x13af44,0x13af74,0x6344ecb8,0))return false;
+    if(!interpretRoomSlice(c,regional(0x13af44,0x13af54u),regional(0x13af74,0x13af84u),regional(0x6344ecb8,0xe6ac59b8u),0))return false;
     st32(scratch+8,c.r[7].w[0]);
     set32(c.r[16],scratch);set32(c.r[21],0x4e0000);
-    if(!interpretRoomSlice(c,0x13afa8,0x13b020,0xb196e250,0))return false;
+    if(!interpretRoomSlice(c,regional(0x13afa8,0x13afb8u),regional(0x13b020,0x13b030u),regional(0xb196e250,0xefdec750u),0))return false;
     digest=ld32(scratch+8);
     return true;
 }
@@ -4703,16 +4762,30 @@ void checkCharacters(){
     unsigned digest;
     if(nativeProbe::intent && worldCheck(digest))
         std::fprintf(stderr,"[room] native world check input %u seed %08x digest %08x\n",
-                     sequence,ld32(dropSeed),digest);
+                     sequence,ld32(discAddr::seed()),digest);
     unsigned char hashes[16]{};
     for(unsigned i=0;i<seats;++i){
         Cpu cpu{};
         cpu.budget=100000;
         set32(cpu.r[4],i);
-        set32(cpu.r[5],nativeProbe::usa.record+0x4c30*i);
+        set32(cpu.r[5],nativeProbe::layout().record+0x4c30*i);
         set32(cpu.r[31],0x100000);
-        call(cpu,0x1bdc98,0);
+        call(cpu,regional(0x1bdc98,0x1be9b8u),0);
         if(cpu.pc!=0x100000)return;
+        // The disc checksum includes the record address shifted by the seat
+        // and signed bytes of the 17 equipment pointers. Relocate only those
+        // addresses in the result, leaving the actual character untouched.
+        if(champions::room::usTiming && nativeProbe::profile()==&nativeProbe::eu){
+            const unsigned delta=nativeProbe::eu.record-nativeProbe::usa.record;
+            const unsigned base=nativeProbe::eu.record+0x4c30*i;
+            auto &hash=cpu.r[2].w[0];
+            for(unsigned k=0;k<68;k+=4){
+                const unsigned ptr=ld32(base+17392+k);
+                if(ptr-base>=0x4c30)continue;
+                for(unsigned shift:{8u,16u,24u})
+                    hash+=static_cast<std::int8_t>((ptr-delta)>>shift)-static_cast<std::int8_t>(ptr>>shift);
+            }
+        }
         std::memcpy(hashes+4*i,&cpu.r[2].w[0],4);
     }
     if(seats>1 && callLauncher(10,0,0,hashes) && hashes[0]){
@@ -4722,18 +4795,18 @@ void checkCharacters(){
     }
 }
 static bool testWorldCheck(unsigned obj){
-    constexpr unsigned first=nativeProbe::usa.record+17368;
-    nativeProbe::Preserve<4> count(0x4d8ae0),a(first),b(first+0x4c30),
+    const unsigned first=nativeProbe::layout().record+17368;
+    nativeProbe::Preserve<4> count(discAddr::players()),a(first),b(first+0x4c30),
         c(first+2*0x4c30),d(first+3*0x4c30);
     nativeProbe::Preserve<12> xyz(obj+16);
-    st32(0x4d8ae0,seats);
+    st32(discAddr::players(),seats);
     st32(obj+16,0x40a00000);st32(obj+20,0xc0000000);st32(obj+24,0x40400000);
     for(unsigned i=0;i<seats;++i)st32(first+0x4c30*i,obj);
-    unsigned before=ld32(0x4027ac),digest=0;
-    bool ok=worldCheck(digest) && ld32(0x4027ac)==before &&
-        digest==ld32(dropSeed)+ld32(0x4027c0)+6*seats;
+    unsigned before=ld32(discAddr::tick()),digest=0;
+    bool ok=worldCheck(digest) && ld32(discAddr::tick())==before &&
+        digest==ld32(discAddr::seed())+ld32(regional(0x4027c0,0x4040c0u))+6*seats;
     std::fprintf(stderr,"[room] native world arithmetic %u mask %x digest %08x expected %08x\n",
-        unsigned(ok),nativeProbe::session.localMask,digest,ld32(dropSeed)+ld32(0x4027c0)+6*seats);
+        unsigned(ok),nativeProbe::session.localMask,digest,ld32(discAddr::seed())+ld32(regional(0x4027c0,0x4040c0u))+6*seats);
     return ok;
 }
 

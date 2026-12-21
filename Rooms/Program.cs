@@ -53,7 +53,9 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
     if(Environment.GetEnvironmentVariable("ROOM_TRUST_GATEWAY")=="1" &&
        IPAddress.TryParse(ctx.Request.Headers["X-Champions-IP"].ToString(),out var remote))
         source=remote.ToString();
-    using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
+    const string usProtocol = "champions.us200.v1";
+    bool usSimulation = staging && ctx.WebSockets.WebSocketRequestedProtocols.Contains(usProtocol);
+    using var socket = await ctx.WebSockets.AcceptWebSocketAsync(usSimulation ? usProtocol : null);
     using var stop = CancellationTokenSource.CreateLinkedTokenSource(stopping, ctx.RequestAborted);
     var me = new Player(stop){Name=profile, HeroNames=staging && ctx.Request.Headers["X-Champions-Hero-Names"]=="1"};
     var ct = stop.Token;
@@ -91,8 +93,15 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
             {
                 if (room == null)
                 {
-                    // CR03: a zero room code creates a new room.
-                    if (size != 9 || !buffer.AsSpan(0, 4).SequenceEqual("CR03"u8)) return;
+                    // CR50 requires an edition-aware service. Older servers reject
+                    // it before allocating a seat in a 60 Hz session.
+                    if (size != 9) return;
+                    // CR60 requires the US 2.00 simulation contract on every seat.
+                    // Keep legacy builds isolated even when the ISO is the same.
+                    var simulation = buffer.AsSpan(0,4).SequenceEqual("CR60"u8) ? Simulation.Us200 :
+                        buffer.AsSpan(0,4).SequenceEqual("CR50"u8) ? Simulation.LegacyPal : Simulation.Legacy;
+                    if (usSimulation != (simulation == Simulation.Us200)) return;
+                    if (simulation != Simulation.Legacy ? !staging : !buffer.AsSpan(0,4).SequenceEqual("CR03"u8)) return;
                     code = BitConverter.ToInt32(buffer, 4);
                     if (code == 0)
                     {
@@ -101,7 +110,7 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                         do code = profile.Length==0 ? RandomNumberGenerator.GetInt32(10000000,100000000)
                                                    : RandomNumberGenerator.GetInt32(1000,10000); while (rooms.ContainsKey(code));
                         bool flexible = ctx.Request.Headers["X-Champions-Lobby"] == "flex4";
-                        rooms.Add(code, new Party(flexible ? 4 : buffer[8], staging));
+                        rooms.Add(code, new Party(flexible ? 4 : buffer[8], staging, simulation));
                     }
                     else {
                         long now=Environment.TickCount64;
@@ -111,6 +120,12 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                     if (!rooms.TryGetValue(code, out var found) || found.Staging!=staging || found.Live || found.People.Count >= found.Capacity){
                         misses[source]=misses.GetValueOrDefault(source)+1;
                         return;
+                    }
+                    if(found.Profile != simulation){
+                        misses[source]=misses.GetValueOrDefault(source)+1;
+                        me.Text("EDITION");
+                        // Leave the queue alive until the guest receives the reason.
+                        continue;
                     }
                     room = found;
                     me.Seat = room.People.Count;
@@ -202,8 +217,10 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
 await app.RunAsync();
 await discoveryTask;
 
-sealed class Party(int capacity,bool staging)
+enum Simulation { Legacy, LegacyPal, Us200 }
+sealed class Party(int capacity,bool staging,Simulation simulation)
 {
+    public readonly Simulation Profile=simulation;
     public bool Staging=staging;
     public int Pending,Serial;
     public readonly byte[] Snapshot=new byte[29];

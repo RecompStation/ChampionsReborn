@@ -21,12 +21,14 @@ sealed partial class OnlineRoom : IDisposable
     UdpClient? udp;
     volatile int code, seat, players, joined;
     volatile bool live;
+    bool canonicalSimulation;
     int tick;
     public int Direct => links.Count(p => p?.Direct == true);
     public int Seat => seat;
     public int Joined => joined;
     public bool Live => live;
     public int Code => code;
+    public volatile bool EditionMismatch;
     public bool Failed => stop.IsCancellationRequested;
     public OnlineRoom(bool forceRelay = false, bool localCheckpoints = true)
     {
@@ -57,7 +59,7 @@ sealed partial class OnlineRoom : IDisposable
     readonly byte[] rosterNames=new byte[4*15];
     public static bool ValidName(string name) => name.Length is >=1 and <=10 && name.Trim()==name &&
         name.All(c=>char.IsAsciiLetterOrDigit(c) || " _-".Contains(c));
-    public async Task Run(Uri uri, int room, int capacity, string profile="Player",bool staging=false)
+    public async Task Run(Uri uri, int room, int capacity, string profile="Player",bool staging=false,bool pal=false,bool usSimulation=false)
     {
         try
         {
@@ -75,8 +77,12 @@ sealed partial class OnlineRoom : IDisposable
             if (flexible) ws.Options.SetRequestHeader("X-Champions-Lobby", "flex4");
             if(!ValidName(profile))throw new InvalidDataException();
             ws.Options.SetRequestHeader("X-Champions-Profile", profile);
+            const string protocol="champions.us200.v1";
+            if(usSimulation && staging)ws.Options.AddSubProtocol(protocol);
             await ws.ConnectAsync(uri, stop.Token);
-            byte[] hello = "CR03....."u8.ToArray();
+            // An older service can still run matching, native-rate editions.
+            canonicalSimulation=usSimulation && staging && ws.SubProtocol==protocol;
+            byte[] hello = (canonicalSimulation ? "CR60....."u8 : pal && staging ? "CR50....."u8 : "CR03....."u8).ToArray();
             BitConverter.TryWriteBytes(hello.AsSpan(4), room);
             hello[8] = (byte)(flexible ? 2 : capacity);
             await Send(hello);
@@ -103,6 +109,9 @@ sealed partial class OnlineRoom : IDisposable
                 var fields = Encoding.ASCII.GetString(buffer, 0, n).Split(' ');
                 switch (fields[0])
                 {
+                    case "EDITION":
+                        EditionMismatch=true;
+                        return;
                     case "HELLO":
                         heroNames=staging && fields.Length==7 && fields[6]=="HERO15";
                         seat = int.Parse(fields[2]); players = int.Parse(fields[3]);
@@ -878,8 +887,10 @@ sealed partial class OnlineRoom : IDisposable
         wantsIntent = wantsItems && command[7] is 10 or 11 or 12;
         wantsDisc = wantsIntent && command[7]==12;
         await Sample(command[8..16], reply);
+        if(canonicalSimulation && !discLoop)throw new InvalidDataException("US simulation requires lockstep");
         if (liveCommitted && tick == 1 && reply.AsSpan(0,8).SequenceEqual(Neutral))
-            reply[0] = discLoop ? (byte)0xe3 : pickupIntent ? (byte)0xe2 : items ? (byte)0xdf : worldLoot ? (byte)0xde : drops ? (byte)0xdd : combat ? (byte)0xdc : loot ? (byte)0xdb : gold ? (byte)0xda : controllers ? (byte)0xd9 : datagrams ? (byte)0xd8 : hostEvents ? (byte)0xd7 : extended ? (byte)0xd6 : gameplay ? (byte)0xd5 : (byte)0xd4;
+            reply[0] = discLoop ? (canonicalSimulation ? (byte)0xe4 : (byte)0xe3) :
+                pickupIntent ? (byte)0xe2 : items ? (byte)0xdf : worldLoot ? (byte)0xde : drops ? (byte)0xdd : combat ? (byte)0xdc : loot ? (byte)0xdb : gold ? (byte)0xda : controllers ? (byte)0xd9 : datagrams ? (byte)0xd8 : hostEvents ? (byte)0xd7 : extended ? (byte)0xd6 : gameplay ? (byte)0xd5 : (byte)0xd4;
     }
     internal async Task FirstSampleProbe(byte[] command, byte[] reply)
     {
@@ -1357,7 +1368,7 @@ sealed partial class OnlineRoom : IDisposable
             if(links[seat==0?i:0] is Link link)
                 HMACSHA256.HashData(link.Key,"champions-local-v1"u8).AsSpan(0,7).CopyTo(reply.AsSpan(9+7*(i-1)));
         }
-        reply[0] = (byte)(Failed ? 4 : started ? 3 : code != 0 ? 2 : 1);
+        reply[0] = (byte)(EditionMismatch ? 5 : Failed ? 4 : started ? 3 : code != 0 ? 2 : 1);
         reply[1] = (byte)players; reply[2] = (byte)seat; reply[3] = (byte)joined;
         BitConverter.TryWriteBytes(reply.AsSpan(4), code); reply[8] = (byte)Direct;
         // Before GO, the local rendezvous bytes are free. Rotate one name per poll.
@@ -1382,25 +1393,28 @@ sealed class GameLink : IDisposable
 {
     readonly NamedPipeServerStream pipe;
     readonly string service;
-    readonly bool relayOnly, localCheckpoints;
+    readonly bool pal, usSimulation, relayOnly, localCheckpoints;
 
     // Configure only this game process. Explicit probe and development
     // launchers select their own capabilities, including Definitive v10.
-    internal static void ConfigureRoom(IDictionary<string,string?> env, bool usa)
+    internal static void ConfigureRoom(IDictionary<string,string?> env, string? game)
     {
-        if(!usa || env.ContainsKey("RTA_NATIVE_LIVE") || env.ContainsKey("RTA_NATIVE_PROBE") ||
+        if(game is not ("rta" or "rta-eu-101") || env.ContainsKey("RTA_NATIVE_LIVE") || env.ContainsKey("RTA_NATIVE_PROBE") ||
            env.TryGetValue("RTA_PARTY_V1", out var party) && party=="0")return;
         // Each earlier capability is a prerequisite for v12 negotiation.
         // Compatible peers dispatch game commands without host-event patches.
         foreach(var key in new[]{"RTA_NATIVE_LIVE","RTA_NATIVE_GAMEPLAY","RTA_NATIVE_EXTENDED",
                                  "RTA_HOST_EVENTS","RTA_DATAGRAMS","RTA_FRAME_SYNC","RTA_ORIGINAL_LOOP",
-                                 "RTA_RELAY_ONLY","RTA_NO_LOCAL_CHECKPOINT"})
+                                 "RTA_RELAY_ONLY","RTA_NO_LOCAL_CHECKPOINT","RTA_US_SIMULATION"})
             env.TryAdd(key,"1");
     }
 
-    public GameLink(System.Diagnostics.ProcessStartInfo start, string home, bool usa = false)
+    public GameLink(System.Diagnostics.ProcessStartInfo start, string home, string? game = null)
     {
-        ConfigureRoom(start.Environment,usa);
+        ConfigureRoom(start.Environment,game);
+        pal=game=="rta-eu-101";
+        usSimulation=(pal || game=="rta") && start.Environment.TryGetValue("RTA_US_SIMULATION",out var option) &&
+            option=="1" && start.Environment.TryGetValue("RTA_ORIGINAL_LOOP",out var loop) && loop=="1";
         relayOnly=start.Environment.TryGetValue("RTA_RELAY_ONLY",out var relay) && relay=="1";
         localCheckpoints=!start.Environment.TryGetValue("RTA_NO_LOCAL_CHECKPOINT",out var skip) || skip!="1";
         var path = Path.Combine(home, "rooms.url.txt");
@@ -1445,8 +1459,8 @@ sealed class GameLink : IDisposable
                             room = new OnlineRoom(relayOnly,localCheckpoints);
                             string profile=Encoding.ASCII.GetString(command,2,2)+Encoding.ASCII.GetString(command,8,8);
                             profile=profile.TrimEnd('\0');
-                            _ = room.Run(new Uri(service), BitConverter.ToInt32(command, 4), command[1]&127,
-                                profile.Length==0?"Player":profile,(command[1]&128)!=0);
+                            _ = room.Run(new Uri(service), BitConverter.ToInt32(command, 4), command[1]&63,
+                                profile.Length==0?"Player":profile,(command[1]&128)!=0,pal,usSimulation && (command[1]&64)!=0);
                             break;
                         case 2: break;
                         case 3: _ = room!.Start(); break;

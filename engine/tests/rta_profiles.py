@@ -90,18 +90,18 @@ class Profiles(unittest.TestCase):
 
     def test_profile_layouts(self):
         us, eu = self.profiles["rta"], self.profiles["rta-eu-101"]
-        # Only the verified USA layout provides the optional online hooks.
+        # Only the verified USA layout provides the legacy event replay hooks.
         # A missing shared hook or a new unreviewed exception must still fail.
         online = set("""
-            nativeCommand hostEvents discCollect discStart discCheckpoint discBrowser discBrowserEnd discEnd discCallbacksEnd discPredict discClone discLastGuest discComm
             directLoot placedReplay placedConstruct groundDestroy placedDestroy localPrompt
             interactionTarget interactionPrompt interactionUse namedDrop itemPickup itemResult
             itemReplay itemAllocate itemConstruct itemLanded embeddedLoot mapLoot lootRoll
             placedItem placedPickup groundItem pickupGranted goldPickup combatExperience enemyUpdate
             enemyTarget enemyDamage enemyCredit playerDamage playerHealth
-            campaignPick campaignComplete lobbyPaint lobbyImport lobbyCreate lobbyCancel lobbyFinish
         """.split())
         required = set("""
+            nativeCommand hostEvents discCollect discStart discCheckpoint discBrowser discBrowserEnd discEnd discCallbacksEnd discPredict discClone discLastGuest discComm
+            campaignPick campaignComplete lobbyPaint lobbyImport lobbyCreate lobbyCancel lobbyFinish
             poseStart poseDone curveStep curveCommit sceneProjection sceneView
             sceneMap sceneIcon scenePanel sceneClip sceneQuad sceneIconEnd
             scenePanelEnd sceneClipEnd sceneInk sceneScissor sceneGlyphA sceneGlyphB

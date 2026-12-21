@@ -24,7 +24,7 @@ The launchers identify the disc by size and SHA-256. The build also checks SYSTE
 | USA v2.00 NTSC | SLUS_209.73 | Existing enhancements and online rooms |
 | Europe v1.01 PAL | SLES_530.39 | Experimental enhancements and online rooms with original language selection |
 
-Use **Choose ISO** on Windows or `./Champions.sh --choose` on Linux to switch. Each disc has a separate build and progress folder. Existing USA saves stay in place. Display and input preferences are shared. Both editions use the shared menu, camera, save prompt and multiplayer modifications. Rebuild existing installations after replacing setup files. Start a fresh session after updating. Custom labels are English. Use matching editions for multiplayer testing. Mixed-edition synchronization is unverified and saves are separate.
+Use **Choose ISO** on Windows or `./Champions.sh --choose` on Linux to switch. Each disc has a separate build and progress folder. Existing USA saves stay in place. Display and input preferences are shared. Both editions use the shared menu, camera, save prompt and multiplayer modifications. Rebuild existing installations after replacing setup files. Start a fresh session after updating. Custom labels are English. Updated online rooms can use the same US 2.00 simulation with either disc.
 
 To add another verified revision, add a unique ID and game directory to [the catalog](engine/profiles.json) with the disc and boot hashes, size in bytes, languages and SYSTEM.CNF fields. Start with `patchSet` set to `original`. Never reuse US addresses without verifying the new executable. Test with `python engine/tests/rta_profiles.py` and build locally from the matching disc. Keep disc images and generated game files out of Git.
 
@@ -55,17 +55,17 @@ to each model. Some grips and foot placements may differ between races.
 
 ## Online Multiplayer (experimental)
 
-Use the same build and disc edition on every device. Keep the included `rooms.url.txt` beside the launcher. In **New Game → Online Multiplayer**, the host creates a room and shares the four-digit code privately. Set your lobby name and chat bindings in **Online** in the launcher or **Options > Online** in game. Names are unverified. Guests join with that code. In the USA v2.00 lobby, create a character or use **Import Character** to select a saved one. Only import with trusted players. Each player saves their own character.
+Use the same updated build on every device and rebuild each selected disc. Keep the included `rooms.url.txt` beside the launcher. In **New Game → Online Multiplayer**, the host creates a room and shares the four-digit code privately. Set your lobby name and chat bindings in **Online** in the launcher or **Options > Online** in game. Names are unverified. Guests join with that code. In either edition’s lobby, create a character or use **Import Character** to select a saved one. Only import with trusted players. Each player saves their own character.
 
-USA v2.00 uses the original online gameplay loop over the relay by default. European builds keep their existing room settings. Start a fresh session after updating. The separate Direct LAN option supports two players.
+US 2.00 and EU 1.01 players can join the same relay room when the service and both clients support the US 2.00 simulation. Each player uses their own disc, language and save folder. Offline play retains the original edition timing. Older edition-aware servers keep US and EU sessions separate. If you see **Different game edition**, check that everyone has rebuilt and that the service is current. Start a fresh session after updating. The separate Direct LAN option supports two players.
 
-For a new USA v2.00 online campaign, have the host import the character whose
+For a new online campaign, have the host import the character whose
 progress you want to follow. Select the same difficulty as before.
 The game starts at a hub and uses the host character's mission unlocks
 at the Planar Gateway. Choosing a side and completing a mission are
 separate milestones. Import does not resume a mid-level checkpoint.
 
-USA v2.00 online rooms use the updated room service. All players need
+Online rooms use the updated room service. All players need
 the same build. Join Existing Game works for every mode. In the lobby,
 use Lobby Options to create a character or open the original Import
 Character screen. Lobby Info shows the room code, mode, campaign difficulty
@@ -99,21 +99,24 @@ The game restores
 the saved world and difficulty with the current party. Loading does
 not install the host's save on guests' devices. Save separately as usual.
 Use a spare slot while testing. Only supported campaign levels appear.
-Use the same updated build on every device. Load Campaign on USA v2.00
+Use the same updated build on every device. Load Campaign on both editions
 supports the full campaign record, including saves over 64 KiB compressed.
 Wait for the transfer and verification to finish before leaving the lobby.
 If the connection fails, rejoin and select the host's save again.
 
 ## Developer checks
 
-The launcher negotiates capabilities with all peers. Look for `disc loop negotiated` in `room.log` on USA v2.00. To diagnose a regression using the previous protocol, set `RTA_ORIGINAL_LOOP=0` on all devices before opening the same launcher. Clear the variable to restore defaults. Keep legacy party settings consistent across peers. Operators can [self-host the room service](Rooms/README.md).
+The launcher negotiates capabilities with all peers. Look for `disc loop negotiated` in `room.log`. To diagnose a USA v2.00 regression using the previous protocol, set `RTA_ORIGINAL_LOOP=0` on all devices before opening the same launcher. Clear the variable to restore defaults. Keep legacy party settings consistent across peers. Operators can [self-host the room service](Rooms/README.md).
 
 From the repository root, build and test the service with the .NET 10 SDK.
 
 ```powershell
 dotnet build Rooms -c Release
+dotnet run --project RoomTests -c Release -- --editions
 dotnet run --project RoomTests -c Release
 ```
+
+For mixed two-player gameplay tests, add either `--eu-host` or `--eu-guest` to the launcher defaults test below. Run both directions in the hub, then repeat with `RTA_DISC_TRAVEL=1` and `RTA_DISC_LOOT=5` for Blood1. The service negotiates `champions.us200.v1` and accepts `CR60` rooms only under that protocol. Setting `RTA_US_SIMULATION=0` before launching selects legacy edition-specific rooms for troubleshooting.
 
 Pass `--large-campaign` to RoomTests to send a full incompressible world
 through four relay seats. For the saved-game test, set `RTA_DISC_IMPORT`
@@ -123,7 +126,7 @@ slot shown first by the save browser. Run RoomTests with
 
 The network tests start a loopback server, exercise two through four seats,
 verify per-frame input order, simulate UDP loss and check relay-only rooms.
-Run `dotnet run --project RoomTests -c Release -- --launcher-modes` to check launcher defaults. For a two-player test with the same defaults, use `dotnet run --project RoomTests -c Release -- --game --party-pair --launcher-defaults` after building the Windows game with a local `engine/games/rta/disc.iso`. The four-process `--game` regression test remains available. These tests use isolated saves under `engine/games/rta/room-tests`.
+Run `dotnet run --project RoomTests -c Release -- --launcher-modes` to check launcher defaults. For a two-player test with the same defaults, use `dotnet run --project RoomTests -c Release -- --game --party-pair --launcher-defaults` after building the Windows game with a local `engine/games/rta/disc.iso`. For an EU pair, append `--eu-host --eu-guest` and set `RTA_TEST_EU_DISC` to the European ISO path, or keep one matching European ISO under `isos/`. The four-process `--game` regression test remains available. These tests use isolated saves under `engine/games/rta/room-tests`.
 
 Game tests remove their own temporary files on exit, including on failure. For a host import check, set `RTA_DISC_IMPORT` to the 32-character ID of a retained guest save fixture with a single character in slot 1 and append `--host-import` to the two-player command. It checks both peers against the saved alignment and mission flags at difficulty index 1. Guest import fixtures and screenshots requested with `RTA_DISC_SHOTS=1` remain available. Pass `--keep-artifacts` to retain the full run folder for debugging.
 

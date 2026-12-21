@@ -303,9 +303,34 @@ int main(int argc,char** argv){
             hover.sprites.push_back(shadow);
         }
         hover.sprites.push_back(odd);hover.sprites.back().layer=3;
-        hover.compactHighlights();
+        hover.compactHighlights(true);
         assert(hover.sprites.size()==3 && hover.sprites.back().layer==3);
         assert(hover.sprites[1].color==0x40000000u);
+        // Shop hover has alternating interlaced rows, without a turntable.
+        for(int field:{0,1}){
+            display::Interface shop;
+            auto icon=even;
+            icon.layer=5;icon.right=1280;icon.color=0x80808080;
+            shop.sprites.push_back(icon);
+            for(int row=0;row<10;row++)for(int col=0;col<10;col++){
+                auto copy=icon;copy.right=1278;
+                int x=height==224?2*col-10:2*((4*col+3)/5)-8;
+                int y=2*((row+field)/2)-4-2*field;
+                copy.x+=x;copy.X+=x;copy.y+=y;copy.Y+=y;
+                copy.v+=4*(row%2);copy.V+=4*(row%2);
+                shop.sprites.push_back(copy);
+            }
+            auto broken=shop;
+            broken.sprites[45].label=true;
+            broken.compactHighlights(false);
+            assert(broken.sprites.size()==101);
+            shop.sprites.push_back(odd);
+            shop.compactHighlights(false);
+            assert(shop.sprites.size()==3 && shop.sprites[0].color==icon.color);
+            assert(shop.sprites[1].x==icon.x+2 && shop.sprites[1].color==0x40000000u);
+            assert(shop.sprites[1].right==1278 && shop.sprites[0].right==1280);
+            assert(shop.sprites.back().layer==odd.layer);
+        }
         display::Interface ui;
         float h=float(height);
         ui.sprites.push_back({image,0,-640,-h,0,0,0,h,8,8,0,0,1280,2*height});

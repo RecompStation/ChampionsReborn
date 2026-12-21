@@ -2,8 +2,8 @@ Champions - Return to Arms | Windows x64 | Experimental build
 =============================================================
 
 Use ChampionsReborn.exe for setup, Play, local co-op and Online Multiplayer.
-USA v2.00 automatically uses the original online gameplay loop over the
-room relay. Use the same build and disc edition on every device.
+USA v2.00 and Europe v1.01 both use the original online gameplay loop over the
+room relay. Use the same updated build on every device.
 
 Testing multiplayer on one PC
 After building once, open ChampionsReborn.exe up to four times and click Play
@@ -29,7 +29,8 @@ Getting started
    Europe v1.01 (SLES-530.39)
    1DC12152039BA72B32CF43C2D8CDABE726F727F022061B8F389045FFA41689C8
    Both editions use the enhanced menus. Europe is experimental. Custom
-   labels are in English. Use matching editions for online testing.
+   labels are in English. Mixed US 2.00 and EU 1.01 rooms require an
+   updated room service and a rebuilt game on each device.
    Click Rebuild if you previously built the original European menus.
    Choose ISO again to switch. European saves use the
    Profiles/eu-1.01 subfolder inside the usual save directory.
@@ -222,7 +223,7 @@ the file with your operator's copy and restart the launcher.
 3. Guests choose Join Existing Game. Type four digits or paste with Ctrl+V.
    Use Backspace to correct a digit and Enter to join. On a controller,
    select pairs with Up/Down, change them with Left/Right and select Join.
-4. Choose characters in the USA v2.00 lobby. Start Game locks the roster.
+4. Choose characters in the lobby. Start Game locks the roster.
 5. Use the first controller or keyboard on each PC. Return to the title
    or close the game to end the room. Leaving ends the session for all.
 
@@ -245,15 +246,16 @@ character or start a new one. Import shares the selected character with
 the room. Each player saves their character separately at a checkpoint.
 Extra windows on one PC still use temporary saves. After updating, start
 a fresh online session.
-European rooms may use direct UDP, which can expose peer network addresses.
+Europe v1.01 requires the updated room service with CR50 support.
+US and European players must use separate rooms.
 
-For a new USA v2.00 online campaign, have the host import the character whose
+For a new online campaign, have the host import the character whose
 progress you want to follow. Select the same difficulty as before.
 The game starts at a hub and uses the host character's mission unlocks
 at the Planar Gateway. Choosing a side and completing a mission are
 separate milestones. Import does not resume a mid-level checkpoint.
 
-USA v2.00 online rooms use the updated room service. All players need
+Online rooms use the updated room service. All players need
 the same build. Join Existing Game works for every mode. In the lobby,
 use Lobby Options to create a character or open the original Import
 Character screen. Lobby Info shows the room code, mode, saved difficulty
@@ -279,7 +281,7 @@ The game restores
 the saved world and difficulty with the current party. Loading does
 not install the host's save on guests' devices. Save separately as usual.
 Use a spare slot while testing. Only supported campaign levels appear.
-Use the same updated build on every device. Load Campaign on USA v2.00
+Use the same updated build on every device. Load Campaign on either edition
 supports the full campaign record, including saves over 64 KiB compressed.
 Wait for the transfer and verification to finish before leaving the lobby.
 If the connection fails, rejoin and select the host's save again.

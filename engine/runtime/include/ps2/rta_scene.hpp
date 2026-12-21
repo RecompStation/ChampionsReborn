@@ -1720,6 +1720,25 @@ struct InventoryTransition {
     }
 };
 inline InventoryTransition inventoryTransition;
+// The disc also sets its freeze flag for the pause menu. Only follow it
+// directly out of a HUD-free movie in the same world and restore epoch.
+struct CinematicReturn {
+    std::uint64_t epoch{},last{},first{};
+    unsigned world{};
+    bool movie{},blank{};
+    bool observe(unsigned current,bool cinematic,bool frozen){
+        const auto now=frame_count();
+        const bool follows=current && current==world && epoch==restoreSerial && now==last+1;
+        if(follows && movie && frozen)first=now;
+        blank=follows && frozen && (movie || blank) && now-first<90;
+        movie=cinematic && !frozen;
+        world=current;
+        last=now;
+        epoch=restoreSerial;
+        return blank;
+    }
+};
+inline CinematicReturn cinematicReturn;
 // Preserve the caller's allocation and writable return address. Native
 // rendering has already consumed its inputs before this compatibility stub.
 inline bool consumeRecord(Cpu& c,bool pal){
@@ -1737,9 +1756,7 @@ inline bool consumeRecord(Cpu& c,bool pal){
     // handshake (USA 3224d8, PAL 3236e4). Keep both banks linked.
     if(!detached && (!ld32(roster.world) || ld8(pal?0x508268:0x506094)==1))linkedEffect=true;
     if(!detached && !linkedEffect && valid(ld32(roster.world),56)){
-        unsigned gain=ld32(roster.world-60);
-        linkedEffect=(gain<128 && gain==ld32(roster.world-56) && gain==ld32(roster.world-52))
-                     || gateBeam(pal?0x450ac0:0x44f1c0);
+        linkedEffect=gateBeam(pal?0x450ac0:0x44f1c0);
     }
     if(linkedEffect)return false;
     if(bank>1)return false;
@@ -1861,6 +1878,21 @@ inline void snapshot(unsigned records,const char* edition){
         // under the disc's rising RGB gain.
         const bool returning=fading && !inventory && !ld32(roster.pane+0x4994) && !detached;
         uiLayer.worldGain=inventoryTransition.presentedGain(roster,returning);
+        // With no active pane the disc blanks the display while a skipped
+        // cinematic resets the camera. Apply its subsequent uniform fade
+        // to the same native frame instead of switching renderers mid-load.
+        const unsigned activeWorld=desc && !fading && !inventory && !linkedEffect &&
+            valid(ld32(roster.world),56)?ld32(roster.world):0;
+        const bool blank=cinematicReturn.observe(activeWorld,
+            !detached && uiLayer.sprites.empty() && uiLayer.map.empty(),
+            activeWorld && ld32(roster.pane)==~0u && ld32(roster.pane+0x4994)==1);
+        if(activeWorld){
+            unsigned gain=ld32(roster.world-60);
+            if(blank)
+                uiLayer.worldGain=0;
+            else if(gain<128 && gain==ld32(roster.world-56) && gain==ld32(roster.world-52))
+                uiLayer.worldGain=gain;
+        }
         uiLayer.opening=fading && !inventory && ld32(roster.pane)<4 && !detached;
         // Never seed from stale world pixels on an unsolicited menu or restore.
         ui::source.pending.seedInventory=fading && age==0 && bridge::inventoryFields && !detached;
@@ -1868,7 +1900,6 @@ inline void snapshot(unsigned records,const char* edition){
         if(bridge::inventoryFields)--bridge::inventoryFields;
         ui::source.pending.originalInventory=((fading && !returning && age>=InventoryTransition::fields) || (inventory && linkedPane)) && !detached &&
             directModels() && directDevice.load(std::memory_order_relaxed);
-        if(inventory && !ui::source.pending.originalInventory)ui::source.pending.compactHighlights();
         rosterActors(desc,inventory);
         if(!inventory){
             auto start=models.poses;
@@ -1906,6 +1937,8 @@ inline void snapshot(unsigned records,const char* edition){
             layer.sprites.erase(layer.sprites.begin(),layer.sprites.begin()+prefix.widgets);
             layer.restarted=true;
         }
+        // Resolve split-list offsets before removing any highlight copies.
+        if(!layer.originalInventory)layer.compactHighlights(inventory);
         layer.originalEffect=linkedEffect && !layer.detached && !layer.originalInventory;
         linkedEffect=false;
         linkedPane=false;

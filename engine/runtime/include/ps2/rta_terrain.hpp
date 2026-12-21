@@ -446,17 +446,30 @@ struct Terrain : champions::display::MaterialLibrary {
         // Never snap to a roof outside the normal IK adjustment range.
         return collision.nearbyHeight(toe.x,toe.y,base,4*scale);
     }
+    // Projection below rejects depth values below one. A low dialogue
+    // camera can see across the entire level in XY. Avoid reserving the
+    // terrain cache for meshes entirely beyond its depth range.
+    bool inRange(const champions::Bounds& box)const{
+        if(depthScale<=0 || depthBias>=1)return true;
+        const auto& z=view.pose.z;
+        auto nearest=box.corner((z.x<0?1:0)|(z.y<0?2:0)|(z.z<0?4:0));
+        return z.dot(nearest-view.pose.origin)<=depthScale/(1.f-depthBias)+.01f;
+    }
     unsigned prepare(Vec center,const champions::Camera* view=nullptr,unsigned limit=12){
+        // Preview cameras have no matching disc depth parameters.
+        auto onScreen=[&](const champions::Bounds& box){
+            return view && (view!=&this->view || inRange(box)) && view->visible(box,{});
+        };
         needed.assign(maps.size(),0);
         spatial.query(world.meshes,[&](auto& box){
             auto lo=box.lo-center,hi=box.hi-center;
             return (lo.x<360 && lo.y<360 && lo.z<360 && hi.x>-360 && hi.y>-360 && hi.z>-360)
-                || (view && view->visible(box,{}));
+                || onScreen(box);
         },nearby);
         for(auto index:nearby){
             auto& m=world.meshes[index];
             if(needed[m.material]==2)continue;
-            if(view && view->visible(m.bounds,{}))needed[m.material]=2;
+            if(onScreen(m.bounds))needed[m.material]=2;
             else
                 needed[m.material]=1;
         }
@@ -645,7 +658,7 @@ struct Terrain : champions::display::MaterialLibrary {
         drawn=false;cleared=false;
         groups.clear();visible.clear();triangles.clear();triangleIds.clear();words=0;
         if(!w || !h || !depthScale || !view.valid())return;
-        spatial.query(world.meshes,[&](auto& box){return view.visible(box,{});},visible);
+        spatial.query(world.meshes,[&](auto& box){return inRange(box) && view.visible(box,{});},visible);
         const auto bound=bindings();
         for(auto i:visible)if(!bound.resident(world.meshes[i].material)){visible.clear();return;}
         std::stable_sort(visible.begin(),visible.end(),[&](Id a,Id b){

@@ -37,6 +37,7 @@ def label(name):
 save = profile["saveId"]
 header = "#pragma once\nnamespace ps2::rta_layout {\n"
 header += f'inline constexpr char edition[]="{profile["id"]}";\n'
+header += f'inline constexpr bool pal={"true" if profile["video"]=="PAL" else "false"};\n'
 for name, value in addresses.items():
     header += f"inline constexpr unsigned {name}=0x{value}u;\n"
 header += f'inline constexpr char slotPattern[] = R"( "/{save}/{save}_slot%u)";\n}}\n'
@@ -308,12 +309,12 @@ if "discStart" in hooks:
         ("discBrowserEnd", "ps2::room::endDiscBrowser();"),
         ("discCheckpoint", "ps2::room::discCheckpoint(c.r[4].w[0]);"),
         ("discCollect", "ps2::room::collectDiscFrame();"),
-        ("discStart", "if (ps2::room::startDiscFrame(c)) { call(c,0x139e88,depth+1); if(c.pc!=0x32326c) return; goto L_0032326C; }"),
-        ("discEnd", "if (ps2::room::presentDiscFrame(c)) { call(c,0x131d88,depth+1); if(c.pc!=0x32326c) return; } ps2::room::finishDiscFrame(); ps2::room::beginDiscCallbacks();"),
+        ("discStart", "if (ps2::room::startDiscFrame(c)) { call(c,0x@discUpdate,depth+1); if(c.pc!=0x@discEnd) return; goto L_@discEnd; }"),
+        ("discEnd", "if (ps2::room::presentDiscFrame(c)) { call(c,0x@discPresent,depth+1); if(c.pc!=0x@discEnd) return; } ps2::room::finishDiscFrame(); ps2::room::beginDiscCallbacks();"),
         ("discCallbacksEnd", "ps2::room::endDiscCallbacks();"),
         # The confirmed scheduler restores its pad history before this
         # optional speculative actor allocation. Require a pending local sample.
-        ("discClone", "if (ps2::room::skipDiscPrediction()) goto L_0013B59C;"),
+        ("discClone", "if (ps2::room::skipDiscPrediction()) goto L_00@discResume;"),
         # 13DD88 reports no remote rows for a host-only roster. Suppress
         # only the automatic 240-frame exit, never the player's Exit command.
         ("discLastGuest", "if (ps2::room::size()==1 && ps2::room::phase()==ps2::room::playing) set32(c.r[2],0);"),
@@ -338,7 +339,7 @@ if "campaignPick" in hooks:
         // Run the creator's original setup before completing its first update.
         // Its exit path releases the resources allocated by 2245B8.
         set32(c.r[4],room::lobbyState.launch()?0:1);
-        call(c,0x22a360,depth+1);
+        call(c,0x@lobbyFinish,depth+1);
         return;
     }""","rta_room")
     inject("lobbyFinish", """    if(room::lobbyState.creating && room::lobbyState.finishCreation(c.r[4].w[0]!=0))
@@ -727,3 +728,8 @@ end=text.index(label('rows'),start)
 block=text[start:end].replace('0u + 100u','0u + 210u').replace('c.r[5].w[0] + 128u','c.r[5].w[0] + 158u')
 text=text[:start]+block+text[end:]
 unit.write_text(save_browser(text))
+
+if profile["game"] == "rta-eu-101":
+    import runpy
+    from pathlib import Path
+    runpy.run_path(str(Path(__file__).with_name("rta_simulation.py")))["apply"](base)

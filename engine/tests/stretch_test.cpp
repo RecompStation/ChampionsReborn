@@ -423,6 +423,22 @@ void report(const char *name, const SimResult &r) {
 }  // namespace
 
 int simulation_main() {
+    // A 50 Hz game doing only 3 ms of work per frame must forget an
+    // isolated load even when most of each refresh is a deliberate wait.
+    {
+        Sim sim(PipeConfig{}, 512);
+        for (int i = 0; i < 180; ++i) {
+            const double start = sim.t;
+            if (i == 60) sim.t += 0.19;
+            for (int j = 0; j < 30; ++j) sim.push32(sim.t + 0.0001);
+            sim.pipe.frame(sim.t, true);
+            const double wait = std::max(0.0, start + 0.020 - sim.t);
+            sim.pipe.note_wait(wait);
+            sim.t += wait;
+            sim.device_until(sim.t);
+            if (i >= 115) check(sim.pipe.tempo() == 1.0, "clock-paced PAL recovery");
+        }
+    }
     std::printf("\nthe pipe in virtual time (a pretend game, a pretend device)\n");
     PipeConfig on;
     {

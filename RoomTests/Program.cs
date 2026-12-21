@@ -29,11 +29,12 @@ if(args.Contains("--launcher-modes")){
 }
 int testPort = Random.Shared.Next(22074, 32000);
 var url = new Uri($"ws://127.0.0.1:{testPort}/rooms");
+var legacyRoom=Environment.GetEnvironmentVariable("RTA_TEST_LEGACY_ROOM_DLL");
 var config = new ProcessStartInfo("dotnet")
 {
     UseShellExecute = false,
     CreateNoWindow = true,
-    Arguments = $"Rooms/bin/Release/net10.0/Rooms.dll --urls http://127.0.0.1:{testPort}"
+    ArgumentList = { legacyRoom ?? "Rooms/bin/Release/net10.0/Rooms.dll", "--urls", $"http://127.0.0.1:{testPort}" }
 };
 config.Environment["ROOM_UDP_PORT"] = testPort.ToString();
 config.Environment["Logging__LogLevel__Default"] = "Warning";
@@ -46,6 +47,66 @@ try
         try { if ((await http.GetStringAsync($"http://127.0.0.1:{testPort}/health")).Contains("Champions")) break; } catch (HttpRequestException) { }
         await Task.Delay(50);
     }
+    if(args.Contains("--solo") && legacyRoom!=null){
+        using var host=new OnlineRoom(true);
+        using var guest=new OnlineRoom(true);
+        _=host.Run(url,0,4,"Host",true);
+        await Wait(()=>host.Code!=0 && host.Joined==1);
+        var cmd=new byte[16];
+        cmd[9]=cmd[10]=1;
+        var status=new byte[33];
+        for(int i=0;i<500 && status[30]!=2;i++){
+            await host.Stage(cmd,status);
+            cmd[1]=(byte)(status[2]==1?1:0);
+            await Task.Delay(10);
+        }
+        if(status[30]!=2 || host.ConfirmOffline(cmd)!=null)
+            throw new Exception("Expected an explicit offline choice");
+        cmd[1]=2;
+        cmd[9]=2;
+        if(host.ConfirmOffline(cmd)!=null)throw new Exception("Accepted changed character");
+        cmd[9]=1;
+        _=guest.Run(url,host.Code,0,"Guest",true);
+        await Wait(()=>host.Joined==2 && guest.Joined==2);
+        if(host.ConfirmOffline(cmd)!=null)throw new Exception("Solo start after guest joined");
+        await host.Stage(cmd,status);
+        if(status[30]!=0)throw new Exception("Stale offline prompt");
+        Console.WriteLine("Legacy host confirmation and guest join verified");
+        return;
+    }
+    if(args.Contains("--solo")){
+        foreach(bool staging in new[]{true,false}){
+            using var host=new OnlineRoom(true);
+            _=host.Run(url,0,4,"Host",staging);
+            await Wait(()=>host.Code!=0 && host.Joined==1);
+            if(staging){
+                var cmd=new byte[16];
+                cmd[9]=cmd[10]=1;
+                cmd[13]=2;
+                var status=new byte[33];
+                for(int i=0;i<250 && !host.Live;i++){
+                    await host.Stage(cmd,status);
+                    cmd[1]=(byte)(status[2]==1 && status[0]==0?1:0);
+                    await Task.Delay(10);
+                }
+            }else await host.Start();
+            await Wait(()=>host.Live);
+            var offer=new byte[16];
+            offer.AsSpan(2,5).Fill(1);offer[7]=12;
+            var reply=new byte[32];
+            await host.FirstLiveSample(offer,reply);
+            var id=host.SessionId;
+            if(reply[0]!=0xe3 || id==Guid.Empty)throw new Exception("Missing online session");
+            var hero=new byte[0x4c30];hero[0]=42;
+            if(!(await host.Import(0,hero)).SequenceEqual(hero))throw new Exception("Hero mismatch");
+            await host.BeginArea(1);
+            await host.FinishArea(1);
+            if(!host.Live || host.Failed || host.Joined!=1 || host.SessionId!=id)
+                throw new Exception("Host lost its online session");
+            Console.WriteLine($"One-player online session retained across travel, staging={staging}");
+        }
+        return;
+    }
     if(args.Contains("--roster")){
         if(args.Contains("--service"))url=new Uri(File.ReadAllText("rooms.url.txt").Trim());
         using var host=new OnlineRoom(true);
@@ -55,12 +116,20 @@ try
         await Wait(()=>host.Code!=0);
         _=guest.Run(url,host.Code,0,"Guest",true);
         await Wait(()=>host.Joined==2 && guest.Joined==2);
+        bool checkNames=args.Contains("--names");
+        var hostView=new byte[60];
+        var guestView=new byte[60];
+        string guestName="Sir O'Neil";
         async Task<byte[]> Update(OnlineRoom peer,int mode,int hero,bool start=false){
             var command=new byte[16];
             command[1]=(byte)(start?1:0);command[8]=(byte)mode;
             command[9]=(byte)hero;command[10]=1;
             var reply=new byte[33];
-            await peer.Stage(command,reply);
+            if(checkNames && peer!=late){
+                var label=new byte[15];
+                System.Text.Encoding.ASCII.GetBytes(peer==host?"Hero":guestName,label);
+                await peer.Stage(command,reply,label,peer==host?hostView:guestView);
+            }else await peer.Stage(command,reply);
             return reply;
         }
         async Task Until(Func<Task<bool>> check){
@@ -73,6 +142,18 @@ try
                 var b=await Update(guest,3,7);
                 return a[9]==7 && b[2]==1 && b[1]==mode;
             });
+        }
+        if(checkNames){
+            foreach(string label in new[]{"Sir O'Neil","FifteenLettersX","A"}){
+                guestName=label;
+                await Until(async ()=>{
+                    await Update(guest,0,7);
+                    await Update(host,0,1);
+                    return System.Text.Encoding.ASCII.GetString(hostView,15,15).TrimEnd('\0')==label &&
+                        System.Text.Encoding.ASCII.GetString(guestView,0,15).TrimEnd('\0')=="Hero";
+                });
+            }
+            Console.WriteLine("Character names, same-class changes and shorter replacements verified");
         }
         await Update(host,0,1,true);
         await Until(async ()=>(await Update(host,0,1))[0]==1);
@@ -225,7 +306,7 @@ try
         bool frameTest = launcherDefaults || Environment.GetEnvironmentVariable("RTA_FRAME_SYNC")=="1";
         bool originalLoop = launcherDefaults || Environment.GetEnvironmentVariable("RTA_ORIGINAL_LOOP")=="1";
         if (pair && Environment.GetEnvironmentVariable("RTA_PARTY_V1") == "0") throw new InvalidOperationException("Pair ownership test requires party mode");
-        int count = pair ? 2 : frameTest && args.Contains("--party-trio") ? 3 : 4;
+        int count = args.Contains("--host-only") ? 1 : pair ? 2 : frameTest && args.Contains("--party-trio") ? 3 : 4;
         var root = Directory.GetCurrentDirectory();
         var runner = Environment.GetEnvironmentVariable("RTA_TEST_RUNNER") ?? "build/native-rta/ps2run.exe";
         var engine = Path.Combine(root, "engine");
@@ -243,8 +324,8 @@ try
                 throw new Exception("Host import requires launcher defaults and a standalone import fixture");
         }
         bool cancelImport=importRun!=null && Environment.GetEnvironmentVariable("RTA_DISC_IMPORT_CANCEL")=="1";
-        if(importRun!=null && (!pair || !Guid.TryParseExact(importRun,"N",out _)))
-            throw new Exception("Expected an isolated paired run ID for import");
+        if(importRun!=null && ((!pair && !(count==1 && importer==0)) || !Guid.TryParseExact(importRun,"N",out _)))
+            throw new Exception("Expected an isolated run ID for import");
 
         int saver=Environment.GetEnvironmentVariable("RTA_DISC_HOST_SAVE")=="1"?0:1;
         var state = "lobby-" + Guid.NewGuid().ToString("N") + ".state";
@@ -264,13 +345,16 @@ try
         // Warm up only the isolated test directory, then capture on a normal boot.
         if (!File.Exists(Path.Combine(saves, "current")))
         {
+            start.RedirectStandardError = true;
             var argsWithSnapshot = start.Arguments;
             start.Arguments = start.Arguments.Replace("--press 600:down", "--press 600:cross")
                 .Replace($"--save-state 750:{state}", "");
             using var warmup = Process.Start(start)!;
+            var warmupLog = await warmup.StandardError.ReadToEndAsync();
             await warmup.WaitForExitAsync();
+            start.RedirectStandardError = false;
             if (warmup.ExitCode != 0 || !File.Exists(Path.Combine(saves, "current")))
-                throw new Exception("Could not initialize the isolated saves");
+                throw new Exception($"Could not initialize the isolated saves ({warmup.ExitCode}) {warmupLog}");
             start.Arguments = argsWithSnapshot;
         }
         using (var setup = Process.Start(start)!)
@@ -485,6 +569,20 @@ try
                 await game.proc.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(6));
                 var log = await game.log;
                 Console.WriteLine(string.Join("\n", log.Split('\n').Where(l => l.StartsWith("[room]"))));
+            }
+            if(count==1){
+                var host=games[0];
+                var log=await host.log;
+                if(host.proc.ExitCode!=0 || host.link.TestSession==Guid.Empty ||
+                   !log.Contains("lobby installed 1 characters") || !log.Contains("resumed area ") ||
+                   !log.Contains("disc scheduler return 600 ") || log.Contains("connection ended"))
+                    throw new Exception("One-player campaign failed");
+                if(loadCampaign && (expectedLoad==null || !log.Contains(expectedLoad)))
+                    throw new Exception("Solo campaign did not restore the selected world");
+                if(log.Contains("local solo start confirmed")!=(legacyRoom!=null))
+                    throw new Exception("Unexpected solo start path");
+                Console.WriteLine(legacyRoom==null?"Online host-only campaign verified":"Confirmed offline fallback verified");
+                return;
             }
             string talker=Environment.GetEnvironmentVariable("RTA_DISC_GUEST")=="1"?"P2":"P1";
             string? worldTrace=null, confirmedControls=null, leaderDialogue=null;

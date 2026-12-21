@@ -824,7 +824,7 @@ static bool can_chat(){
 static bool text_event(const SDL_Event &e){
     using namespace ps2::room;
     if(e.type==SDL_KEYUP)textHeld[e.key.keysym.scancode]=false;
-    if(e.type==SDL_WINDOWEVENT && e.window.event==SDL_WINDOWEVENT_FOCUS_LOST){
+    if(e.type==SDL_WINDOWEVENT && e.window.event==SDL_WINDOWEVENT_FOCUS_LOST && e.window.windowID==SDL_GetWindowID(g_window)){
         cancel_chat();
         std::memset(textHeld,0,sizeof(textHeld));
     }
@@ -875,7 +875,7 @@ static bool text_event(const SDL_Event &e){
             if(sc==SDL_SCANCODE_BACKSPACE && !chatDraft.empty())chatDraft.pop_back();
             if(!e.key.repeat && sc==SDL_SCANCODE_ESCAPE)cancel_chat();
             if(!e.key.repeat && (sc==SDL_SCANCODE_RETURN || sc==SDL_SCANCODE_KP_ENTER)){
-                if(chatDraft.find_first_not_of(' ')==std::string::npos || onlineChat.submit(chatDraft))
+                if(can_chat() && onlineChat.submit(chatDraft))
                     cancel_chat();
             }
             return true;
@@ -1700,7 +1700,11 @@ void poll() {
     take_key_card_answer();
     const bool wasChatting=chatting;
     const auto previousDraft=chatDraft;
-    if(chatting && (!can_chat() || g_menu.is_open()))cancel_chat();
+    // Allow the disc handler to become ready again after a brief interruption.
+    static Uint32 lastChatReady=0;
+    const Uint32 chatNow=SDL_GetTicks();
+    if(!chatting || can_chat())lastChatReady=chatNow;
+    if(chatting && (g_menu.is_open() || chatNow-lastChatReady>=500))cancel_chat();
     if(ps2::room::resetChat.exchange(false)){
         g_keys.inputs[keymap::Chat]={SDL_SCANCODE_F6};
         write_key_lines({keymap::Chat});
@@ -1893,7 +1897,7 @@ void pace() {
     if (no_limit()) return;
     static bool stuck = false;  // the device took no sound for a second; the clock paces the game until it takes some again
     if (g_audio && !audio_paced() && !stuck) {
-        g_pipe->frame(audio_seconds());
+        g_pipe->frame(audio_seconds(), ps2::visual::nativeStartup);
         const double started = audio_seconds();
         const double frequency = static_cast<double>(SDL_GetPerformanceFrequency());
         const double steer = std::clamp((g_pipe->queued_ms() - kSteerMs) / kSteerMs * 0.02, -0.01, 0.01);

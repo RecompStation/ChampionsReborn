@@ -51,6 +51,17 @@ int main(){
     assert(f.map.visibility({0,0,0})==1 && f.map.visibility({30,0,0})==0);
     update({1,0,1});
     assert(f.map.visibility({30,0,0})>0);
+    {
+        auto duo=scene;
+        duo.nodes.push_back({Kind::player,0});
+        duo.nodes.back().local.origin={10,0,240};
+        Frame shared;
+        for(float x:{-120.f,120.f}){
+            duo.nodes[2].local.origin={x,0,240};
+            shared.build(duo,1000,0,{0,0,1},false,true,nullptr,{},0,{},true);
+            assert(shared.focus.x==0 && shared.focus.z==240);
+        }
+    }
     render::Triangle tri{};
     for(int i=0;i<3;++i){
         tri.p[i].screen={float(i==1?120:80),float(i==2?120:80),100};
@@ -90,6 +101,35 @@ int main(){
     f.build(scene,1000,0,{0,0,1},true,false,&level,{&palette,1},1);
     assert(f.map.visibility({0,0,0})==0);
     assert(f.map.samples[192*384+192].color.x==166);
+    // Rebuild a multi-band map with overlapping roofs, depth ties and
+    // an exhausted budget. Compare every surface against serial casting.
+    for(bool low:{false,true}){
+        Map serial;
+        serial.begin({},{0,0,1},low);
+        Scene roofs=level;
+        roofs.vertices.clear();
+        roofs.indices.clear();
+        Frame parallel;
+        for(unsigned i=0;i<32;++i){
+            float z=float((i*3)%7)*3;
+            Vertex a{{-180,-175,z}},b{{181,-178,z+1}},c{{1,180,z+2}};
+            serial.cast(a.position,b.position,c.position,{},palette,&a,&b,&c);
+            for(auto v:{a,b,c}){
+                roofs.indices.push_back(unsigned(roofs.vertices.size()));
+                roofs.vertices.push_back(v);
+                roofs.meshes[0].bounds.add(v.position);
+            }
+        }
+        roofs.meshes[0].count=unsigned(roofs.indices.size());
+        parallel.build(scene,1000,0,{0,0,1},true,low,&roofs,{&palette,1},1);
+        auto equal=[](const Map::Sample& a,const Map::Sample& b){
+            return a.z==b.z && a.color.x==b.color.x && a.color.y==b.color.y && a.color.z==b.color.z;
+        };
+        const auto& terrain=parallel.terrain;
+        assert(terrain.budget==serial.budget);
+        assert(std::equal(serial.samples.begin(),serial.samples.end(),terrain.samples.begin(),terrain.samples.end(),equal));
+        assert(std::equal(serial.lower.begin(),serial.lower.end(),terrain.lower.begin(),terrain.lower.end(),equal));
+    }
     Vertex uv{};
     auto roof=[&](float height,bool cutout){
         f.map.cast({-10,-10,height},{10,-10,height},{0,10,height},{},palette,&uv,&uv,&uv,cutout);

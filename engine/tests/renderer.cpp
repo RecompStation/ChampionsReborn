@@ -213,11 +213,13 @@ int main(){
     old.world=next.world=old.zone=next.zone=next.detached=1;
     old.tick=100;next.tick=101;
     old.coverage=Frame::hud|Frame::automap|Frame::overlays;
-    for(auto incomplete:{0u,unsigned(Frame::automap)}){
+    for(auto incomplete:{0u,unsigned(Frame::automap),unsigned(Frame::overlays)}){
         next.coverage=incomplete;
         assert(next.splitAfter(old));
     }
     next.coverage=Frame::hud|Frame::overlays;assert(!next.splitAfter(old));
+    next.coverage=Frame::overlays;old.coverage=Frame::hud|Frame::overlays;
+    assert(!next.splitAfter(old));
     next.coverage=0;next.epoch=1;assert(!next.splitAfter(old));
     next.epoch=0;next.zone=2;assert(!next.splitAfter(old));
     next.zone=1;next.tick=102;assert(!next.splitAfter(old));

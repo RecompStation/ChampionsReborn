@@ -77,11 +77,44 @@ inline unsigned initial(){
 // The scene hooks and GPU queues select their protocol once at startup.
 // Keep the requested mode separate so live adjustments cannot split a frame.
 inline const unsigned startup=initial();
+// Bit 6 distinguishes two three-bit levels from legacy two-bit pairs on disk.
+constexpr unsigned decodeTone(unsigned value,unsigned fallback){
+    if(value<16)return (value&3u)|((value>>2)<<3);
+    return value>=64 && value<=109 && (value&7u)<=5 ? value-64 : fallback;
+}
+static_assert(decodeTone(15,0)==27 && decodeTone(109,0)==45 && decodeTone(70,1)==1);
+inline std::atomic<unsigned> toneSettings{[](){
+    const auto value=os::env("RTA_TONE");
+    unsigned n=0;
+    auto end=value.data()+value.size();
+    auto parsed=std::from_chars(value.data(),end,n);
+    if(parsed.ec==std::errc{} && parsed.ptr==end)return decodeTone(n,unsigned(bool(startup&grade)));
+    return unsigned(bool(startup&grade));
+}()};
+inline unsigned tone(){return toneSettings.load(std::memory_order_relaxed);}
+inline void setTone(unsigned levels){
+    if((levels&7u)>5 || (levels>>3)>5)return;
+    toneSettings.store(levels,std::memory_order_relaxed);
+    std::fprintf(stderr,"[rta-tone] %u\n",64u+levels);
+    std::fflush(stderr);
+}
 inline const bool nativeStartup=(startup&nativeMode)!=0;
+inline std::atomic<unsigned> geometry{[](){
+    auto v=os::env("RTA_GEOMETRY");
+    return v.size()==1 && v[0]>='0' && v[0]<='3'?unsigned(v[0]-'0'):0u;
+}()};
+inline unsigned geometryLevel(){return nativeStartup?geometry.load():0u;}
+inline void setGeometry(unsigned value){
+    if(value>3)return;
+    geometry.store(value);
+    std::fprintf(stderr,"[rta-geometry] %u\n",value);
+    std::fflush(stderr);
+}
 inline std::atomic<unsigned> settings{startup};
 inline unsigned requested(){return settings.load(std::memory_order_relaxed);}
 inline unsigned flags(){
-    auto bits=requested()&~nativeMode;
+    auto bits=requested()&~(nativeMode|grade);
+    if(tone())bits|=grade; // Both adjustments use the same world mask.
     // Both legacy shadow flags represent the enhanced preset. Use the
     // active backend until a requested renderer change takes effect.
     if(bits&gpuShadows)bits|=castShadows;

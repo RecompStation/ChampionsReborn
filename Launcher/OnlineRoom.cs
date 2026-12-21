@@ -53,6 +53,8 @@ sealed partial class OnlineRoom : IDisposable
     }
     readonly string[] names = new string[4];
     int nextName;
+    bool heroNames;
+    readonly byte[] rosterNames=new byte[4*15];
     public static bool ValidName(string name) => name.Length is >=1 and <=10 && name.Trim()==name &&
         name.All(c=>char.IsAsciiLetterOrDigit(c) || " _-".Contains(c));
     public async Task Run(Uri uri, int room, int capacity, string profile="Player",bool staging=false)
@@ -66,7 +68,10 @@ sealed partial class OnlineRoom : IDisposable
             // Older servers require every seat to be filled. They ignore the
             // extension and see a two-seat request, so a pair can still start.
             bool flexible = room == 0 && capacity == 4;
-            if(staging)ws.Options.SetRequestHeader("X-Champions-Characters","1");
+            if(staging){
+                ws.Options.SetRequestHeader("X-Champions-Characters","1");
+                ws.Options.SetRequestHeader("X-Champions-Hero-Names","1");
+            }
             if (flexible) ws.Options.SetRequestHeader("X-Champions-Lobby", "flex4");
             if(!ValidName(profile))throw new InvalidDataException();
             ws.Options.SetRequestHeader("X-Champions-Profile", profile);
@@ -99,6 +104,7 @@ sealed partial class OnlineRoom : IDisposable
                 switch (fields[0])
                 {
                     case "HELLO":
+                        heroNames=staging && fields.Length==7 && fields[6]=="HERO15";
                         seat = int.Parse(fields[2]); players = int.Parse(fields[3]);
                         if (players is < 2 or > 4 || seat < 0 || seat >= players) throw new InvalidDataException();
                         connectedAt=Environment.TickCount64;code = int.Parse(fields[1]);
@@ -111,17 +117,22 @@ sealed partial class OnlineRoom : IDisposable
                         Volatile.Write(ref names[slot],name);
                         break;
                     case "COUNT":
-                        joined=int.Parse(fields[1]);
-                        if(joined<1 || joined>players)throw new InvalidDataException();
+                        lock(gate){
+                            joined=int.Parse(fields[1]);
+                            if(joined<1 || joined>players)throw new InvalidDataException();
+                            soloDeadline=0;
+                        }
                         break;
                     case "ROSTER":{
                         if(!staging || live || fields.Length!=2)throw new InvalidDataException();
                         var data=Convert.FromHexString(fields[1]);
-                        if(data.Length!=29 || data[0]>3)throw new InvalidDataException();
+                        if(data.Length!=(heroNames?89:29) || data[0]>3)throw new InvalidDataException();
                         for(int j=1;j<29;j+=7)
                             if(data[j]>7 || data[j+2]>=12 || (data[j]!=0 && data[j+1]==0))throw new InvalidDataException();
                         lock(gate){
-                            data.CopyTo(snapshot,0);
+                            soloDeadline=0;
+                            Array.Copy(data,snapshot,29);
+                            if(heroNames)Array.Copy(data,29,rosterNames,0,60);
                             pending=0;
                             rosterSeen=true;
                         }
@@ -130,14 +141,14 @@ sealed partial class OnlineRoom : IDisposable
                     case "PREPARE":
                         if(!staging || live || fields.Length!=2 || !int.TryParse(fields[1],out int id) || id<=0)
                             throw new InvalidDataException();
-                        lock(gate)pending=id;
+                        lock(gate){pending=id;soloDeadline=0;}
                         break;
                     case "LINK":
                         IPEndPoint.TryParse(fields[2], out var endpoint);
                         links[int.Parse(fields[1])] = new Link(Convert.FromHexString(fields[3]), endpoint);
                         break;
                     case "GO":
-                        if (joined < 2 || joined > players || seat >= joined) throw new InvalidDataException();
+                        if (joined < 1 || joined > players || seat >= joined) throw new InvalidDataException();
                         players = joined;
                         for (int i = 0; i < links.Length; i++)
                             if ((links[i] != null) != (i < players && i != seat)) throw new InvalidDataException();
@@ -350,8 +361,28 @@ sealed partial class OnlineRoom : IDisposable
     byte[]? published;
     int pending,accepted;
     bool rosterSeen;
-    long connectedAt;
-    internal async Task Stage(byte[] command,byte[] reply)
+    long connectedAt, soloDeadline;
+    // Earlier character servers silently ignore a one-seat start. Never
+    // abandon the room on timeout alone. Require a second, explicit choice
+    // and check membership and the exact advertised card again under gate.
+    bool CanStartSolo(byte[] command) =>
+        !Failed && !live && rosterSeen && pending==0 && seat==0 && joined==1 &&
+        snapshot[0]<3 && snapshot[1]!=0 && command.AsSpan(8,8).SequenceEqual(snapshot.AsSpan(0,8));
+
+    internal OnlineRoom? ConfirmOffline(byte[] command)
+    {
+        lock(gate){
+            if(command[1]!=2 || !CanStartSolo(command) || soloDeadline==0 ||
+               Environment.TickCount64<soloDeadline)return null;
+            soloDeadline=0;
+            var local=new OnlineRoom(true,localCheckpoints){
+                players=1,joined=1,live=true,rosterSeen=true
+            };
+            snapshot.CopyTo(local.snapshot,0);
+            return local;
+        }
+    }
+    internal async Task Stage(byte[] command,byte[] reply,byte[]? hero=null,byte[]? namesOut=null)
     {
         if(Failed || command[8]>3)throw new IOException("Lobby unavailable");
         byte[]? outgoing=null;
@@ -363,19 +394,28 @@ sealed partial class OnlineRoom : IDisposable
             }
             var card=command[8..16];
             if(seat!=0)card[0]=0;
-            if(!live && (published==null || !card.SequenceEqual(published))){
-                published=card;
-                outgoing=[2,..card];
+            byte[] listing=heroNames && hero!=null?[..card,..hero]:card;
+            if(!live && (published==null || !listing.SequenceEqual(published))){
+                soloDeadline=0;
+                published=listing;
+                outgoing=[2,..listing];
             }else if(!live && pending!=0 && accepted!=pending &&
                     card.AsSpan(1).SequenceEqual(snapshot.AsSpan(1+7*seat,7)) &&
                     (seat!=0 || card[0]==snapshot[0])){
                 accepted=pending;
                 outgoing=[3,..BitConverter.GetBytes(pending)];
             }else if(!live && pending==0 && seat==0 && command[1]==1){
-                outgoing=[1,(byte)joined,..snapshot];
+                if(soloDeadline==0){
+                    outgoing=[1,(byte)joined,..snapshot];
+                    if(CanStartSolo(command))soloDeadline=Environment.TickCount64+2000;
+                }
             }
             reply[0]=(byte)(live?2:pending!=0 && accepted==pending?1:0);
             snapshot.CopyTo(reply,1);
+            if(namesOut!=null)rosterNames.CopyTo(namesOut,0);
+            reply[30]=0;
+            if(soloDeadline!=0 && CanStartSolo(command))
+                reply[30]=(byte)(Environment.TickCount64<soloDeadline?1:2);
         }
         if(outgoing!=null)await Send(outgoing);
     }
@@ -1360,6 +1400,7 @@ sealed class GameLink : IDisposable
         {
             await pipe.WaitForConnectionAsync();
             byte[] command = new byte[16], reply = new byte[33];
+            byte[] heroName=new byte[15], lobbyNames=new byte[60];
             while (pipe.IsConnected)
             {
                 await pipe.ReadExactlyAsync(command);
@@ -1422,8 +1463,19 @@ sealed class GameLink : IDisposable
                             await pipe.WriteAsync(decision);
                             continue;
                         case 14:
-                            await room!.Stage(command,reply);
+                            // Negotiate on the first fixed-size reply so older runners
+                            // and launchers never see an unexpected pipe payload.
+                            bool withNames=command[2]==1;
+                            if(withNames)await pipe.ReadExactlyAsync(heroName);
+                            if(command[1]==2 && room!.ConfirmOffline(command) is OnlineRoom local){
+                                room.Dispose();
+                                room=local;
+                                CurrentCode=0;
+                            }
+                            await room!.Stage(command,reply,withNames?heroName:null,lobbyNames);
+                            reply[31]=1;
                             await pipe.WriteAsync(reply);
+                            if(withNames)await pipe.WriteAsync(lobbyNames);
                             continue;
                         case 12:
                             var world = new byte[OnlineRoom.WorldBytes];

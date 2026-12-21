@@ -1,5 +1,6 @@
 #pragma once
 #include "timing.hpp"
+#include "ranges.hpp"
 #include <cmath>
 #include <span>
 #include <bit>
@@ -65,7 +66,7 @@ template<class Vertex> class History {
     // Frame-local indices, never pointers into the previous snapshot.
     struct Entry {Time key{};std::size_t index{};unsigned count{};};
     std::vector<Entry> slots;
-    bool copied{};
+    bool copied{},ordered{};
 public:
     void clear(){matches.clear();copied=false;}
     bool pair(Stamp before,Stamp after,std::span<const Vertex> old,std::span<const Range> from,
@@ -87,6 +88,7 @@ public:
         }
         for(auto& r:to){auto& e=find(r.key);if(e.index)++e.count;}
         positions.resize(current.size());
+        ordered=true;
         for(auto& r:to){
             auto& entry=find(r.key);
             if(!entry.index || entry.index>from.size() || entry.count!=1 || !r.count)continue;
@@ -106,7 +108,10 @@ public:
                    a.w>2*b.w || b.w>2*a.w){valid=false;break;}
                 positions[r.first+j]={a.x,a.y,a.z,a.w};
             }
-            if(valid)matches.push_back({r.first,r.count});
+            if(valid){
+                if(!matches.empty() && r.first<matches.back().first+matches.back().count)ordered=false;
+                matches.push_back({r.first,r.count});
+            }
         }
         return !matches.empty();
     }
@@ -114,13 +119,20 @@ public:
         if(fraction>=1 || matches.empty() || current.size()<positions.size())return current;
         if(!immutable || !copied || sampled.size()!=current.size())sampled=current;
         copied=immutable;
-        for(auto r:matches)for(unsigned i=r.first;i<r.first+r.count;i++){
-            auto& a=positions[i];
-            auto& b=sampled[i];
-            const auto& c=current[i];
-            b.x=std::lerp(a.x,c.x,fraction);b.y=std::lerp(a.y,c.y,fraction);
-            b.z=std::lerp(a.z,c.z,fraction);b.w=std::lerp(a.w,c.w,fraction);
-        }
+        // Only disjoint spans may update sampled positions concurrently.
+        auto interpolate=[&](std::size_t j) noexcept {
+            auto r=matches[j];
+            for(unsigned i=r.first;i<r.first+r.count;i++){
+                auto& a=positions[i];
+                auto& b=sampled[i];
+                const auto& c=current[i];
+                b.x=std::lerp(a.x,c.x,fraction);b.y=std::lerp(a.y,c.y,fraction);
+                b.z=std::lerp(a.z,c.z,fraction);b.w=std::lerp(a.w,c.w,fraction);
+            }
+        };
+        if(ordered && matches.size()>=64 && current.size()>=32768)
+            sharedRanges().run(matches.size(),interpolate,8);
+        else for(std::size_t j=0;j<matches.size();++j)interpolate(j);
         return sampled;
     }
 };

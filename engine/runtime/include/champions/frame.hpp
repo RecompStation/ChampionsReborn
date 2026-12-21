@@ -473,6 +473,7 @@ struct Frame {
         });
     }
     bool failed{},direct{};
+    float presentationGain=1;
     unsigned detached{},dropped{};
     enum Coverage : unsigned {hud=1,automap=2,overlays=4};
     unsigned coverage{};
@@ -486,8 +487,9 @@ struct Frame {
         if(!sameWorld(old) || !detached || tick!=old.tick+1)return false;
         // Missing a single optional layer is legal. Hold only a concurrent
         // loss. The retained tick cannot match again on the next refresh.
-        constexpr unsigned pair=hud|overlays;
-        return (old.coverage&pair)==pair && !(coverage&pair);
+        // A partial effects list can arrive before both the HUD and map.
+        const unsigned lost=old.coverage & ~coverage;
+        return (lost&hud) && (lost&(automap|overlays));
     }
     using Range=engine::presentation::Range;
     std::uint64_t zone{},tick{},epoch{};
@@ -502,6 +504,7 @@ struct Frame {
     std::vector<unsigned> texels;
     std::unordered_map<std::uint64_t,unsigned> offsets;
     void clear(){
+        presentationGain=1;
         hazeTint=sprites=interfaceStart=0;w=h=outputHeight=sky=world=actors=0;failed=direct=gpuLight=false;detached=dropped=0;
         motion.clear();mapEnd=0;coverage=0;gameplay=false;zone=tick=epoch=0;
         queue.elements.clear();vertices.clear();texels.clear();offsets.clear();edges.clear();

@@ -98,8 +98,14 @@ Saves, snapshots and preferences live in ~/.local/share/ChampionsReborn
 Choose PlayStation (default) or Xbox under Controls > Button icons in the launcher and select Apply controls. You can also save your controller preference in Options > Controls > Button Icons in game. Press a bound keyboard key or mouse button to show keycaps for each action's first binding (a spacebar for Space, an up arrow for Shift and a highlighted mouse button for clicks). Use the controller again to restore your chosen icons. Prompts follow local input and leave bindings unchanged.
 
 In Visual, choose native meshes, world lighting, contact shadows, colour
-boost and edge smoothing, then select Apply visual. Options > Visual in
+boost, contrast and edge smoothing, then select Apply visual. Color Boost Level
+and Contrast Level each offer Off and levels 1–5 in 10% steps up to 50%. Options > Visual in
 the game updates the same settings. F2 also changes edge smoothing.
+
+Reborn Renderer also offers **Geometry smoothing** under Visual in the launcher
+and Options > Visual > Advanced in game. Off is the default. Low, Medium and
+High progressively raise the detail limit on nearby animated bodies.
+The renderer reduces detail at a distance. Start with Low on handhelds.
 
 Open Options > Visual > More visual settings in game or Visual in the launcher.
 Ambient Occlusion darkens creases, Bloom adds glow around bright surfaces

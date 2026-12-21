@@ -5,7 +5,7 @@ the default compatibility path) and **Reborn Renderer** (formerly Native,
 experimental). Historical test results and internal identifiers retain the
 earlier terms. The mode bit and saved profiles are unchanged.
 
-## Native UI quality (U1–U8)
+## Native UI quality (U1â€“U8)
 
 UI quality, UI scale and HD UI textures supersede the earlier UI controls.
 Original, Enhanced and HD select original, enhanced and scalable text,
@@ -18,14 +18,14 @@ normalizes legacy smooth/sharp selections. Hybrid masks the Native bits.
   captures exercise filtering and layout but exclude that final scaling.
   The original inventory turntable, item tooltip, scripted movies and
   fallback screens stay together on their existing path.
-- U2–U4. Scalable uses a local signed-distance approximation based on the
+- U2â€“U4. Scalable uses a local signed-distance approximation based on the
   interpolated atlas coverage and screen derivatives. Cubic reconstruction
   uses premultiplied samples to avoid transparent colour bleed. There is
   no Unicode guess or installed font requirement. The glyph key is the
   decoded page plus the original UV rectangle. Disc language, icon remaps,
   placement, clipping, depth and advance remain authored. The technique
   improves magnification but cannot replace missing source contours.
-- U5–U7. Scale after progressive reconstruction and clipping. HUD groups
+- U5â€“U7. Scale after progressive reconstruction and clipping. HUD groups
   and the map use their original anchors. A non-gameplay foreground fits
   as one group inside the viewport, excluding full-screen quads. Keep
   original input coordinates and inventory ownership. RTA_HUD_PERCENT
@@ -49,7 +49,7 @@ normalizes legacy smooth/sharp selections. Hybrid masks the Native bits.
   used 1920x1080 and 2560x1080 respectively. No Linux gameplay or physical
   display measurement is implied.
 
-## Native UI and surface detail (G1–G8)
+## Native UI and surface detail (G1â€“G8)
 
 - G1/G2. The production WebGPU device can retain the foreground range for
   the host display pass. The world stays at internal resolution. Bind groups
@@ -83,7 +83,7 @@ normalizes legacy smooth/sharp selections. Hybrid masks the Native bits.
   HUD scale 125% as the checkpoint notice appears. The fixed --health
   sampling rectangle in frame_audit.py assumes 100% scale.
 
-## Rendering stability checks (R1–R8)
+## Rendering stability checks (R1â€“R8)
 
 1. Set `RTA_FRAME_AUDIT=1` to trace input and completed frame coverage. Use
    consecutive P6 captures from `--frames-dir` and capture stderr. Run
@@ -147,7 +147,7 @@ Updated against the `native-engine` working tree, including the native coverage 
 | 7 | Decode animation curves, evaluate skeletons and skin meshes | Supported live branches and standalone rigs. Gameplay still schedules and blends actions |
 | 8 | Import models, equipment, animation and static level scenery from the ISO and render with an independent camera | Standalone preview. Dynamic scene population, scripts and gameplay effects are outside this milestone |
 
-### Reusable renderer, Phases 13–20
+### Reusable renderer, Phases 13â€“20
 
 Use **Visual > Rendering Mode > Native (Experimental)** and restart the game. Hybrid remains the default. The supported inputs are USA v2.00 and Europe v1.01. Each installation builds its own asset index from the selected ISO. The renderer never needs an asset from the other edition.
 
@@ -160,11 +160,11 @@ Use **Visual > Rendering Mode > Native (Experimental)** and restart the game. Hy
 | 17 | `Surface` supplies one masked-material decision for actor colour and shadow casting. `Effects` collects moving lights, static fixtures, casters and reflective water using the shared lighting frame. | The game adapter supplies environment and surface data. Phase 24 moves fragment lighting to the GPU. The CPU prepares shadow and reflection samples. |
 | 18 | The animation library composes attachments. `Particle` evaluates motion, colour, radius, glow and light emission. | The adapter supplies the selected action, local grip, particle parameters and clock. Game hit timing is unchanged. |
 | 19 | `Interface` carries pixel-space widgets and effect layers. The renderer clips, orders and composites them, including preview backdrops and modal text. | The translated game supplies text and layout operands. The adapter converts the fixed-point coordinates and texture offsets. |
-| 20 | Direct frames supply their own progressive output to window presentation, screenshots and asynchronous capture. Atlas uploads compare disjoint 16 KiB pages, with at most 32 writes per frame. | The adapter supplies the visible 640 × 447 or 512 × 509 area. The host still supplies timing, the device and the window. Blank startup fields can precede the first scene. |
+| 20 | Direct frames supply their own progressive output to window presentation, screenshots and asynchronous capture. Atlas uploads compare disjoint 16 KiB pages, with at most 32 writes per frame. | The adapter supplies the visible 640 Ã— 447 or 512 Ã— 509 area. The host still supplies timing, the device and the window. Blank startup fields can precede the first scene. |
 
 The native renderer can draw the tested scenes without a game model packet, original overlay or framebuffer. The game still runs its simulation and UI producers. Its submission allocator maintains the return values expected by translated code. Removing those callers would require replacing parts of the game itself. The diagnostic overlay and Hybrid still use compatibility routines. Unrecognized object layouts and untested scripted scenes may still be missing.
 
-### Native engine work in progress, Phases 29–36
+### Native engine work in progress, Phases 29â€“36
 
 Native (Experimental) still uses the translated game for simulation. The following changes share portable code between Windows and Linux. Hybrid remains the default.
 
@@ -178,7 +178,7 @@ Native (Experimental) still uses the translated game for simulation. The followi
 
 The standalone native_pipeline test covers both field layouts, portrait projection, highlight reduction, masked animation, stacked surfaces, controller packets, audio and PAL/NTSC timing. The native scene effects route opens the inventory from a hub snapshot and compares two successive fields with their corresponding Hybrid captures. It also compares imported and disc assets, GPU visibility and atlas reuse. These checks cannot establish campaign-wide parity or verify Steam Deck behaviour.
 
-#### Stage A • Shared terrain queries
+#### Stage A â€¢ Shared terrain queries
 
 This first slice spans Phases 29, 34 and 36. USA 2.00 supplies the initial behaviour reference. Both supported imports feed the same data contract. The phase checklist below remains in force.
 
@@ -191,7 +191,7 @@ Run `python engine/tests/native_terrain.py <rta_terrain executable> <USA ISO> <E
 
 Windows D3D12 validation matched all 111 level signatures. With disposable progress, Native reached the hub on USA 2.00 (9 sampled presentations) and Europe 1.01 (10). Replaying the recorded radius queries against their respective imported fields produced zero differences across 15,650 US and 14,239 European calls. No Linux or Steam Deck run, full campaign comparison or multiplayer check was performed for this slice.
 
-#### Stage A • Shared terrain materials and textures
+#### Stage A â€¢ Shared terrain materials and textures
 
 The scene identity is the imported level name key. The adapter assigns dense texture slots in authored WORLD placement order before visibility or streaming decisions. A slot is stable within the matching level on the two verified imports. It is neither a persistent save ID nor guaranteed to survive reordering the source level. The compatibility adapter keeps the bank location, byte count, texture entry and original placement used by the Hybrid cache. Physical source addresses are still used to identify repeated references during import, locate packed content and look up optional replacement files.
 
@@ -201,17 +201,17 @@ A missing packed terrain image falls back to decoding the original disc bank. If
 
 Validation on Windows D3D12 used USA 2.00 as reference. The two-disc native_terrain test compared mesh assignments, material properties and decoded RGBA signatures across 111 levels and 157,820 material slots per edition. All matched. Separate Native launches through ps2run matched their pre-change captures byte for byte (nine USA and ten European images). With the content pack disabled, hub replays also matched Native on both editions. Hybrid rendered a nonblank hub on each. These are selected gameplay frames and full asset checks, not a visual walkthrough of every level. No Linux runtime or distribution package was tested in this slice.
 
-#### Stage A — Static scenery meshes and texture bindings
+#### Stage A â€” Static scenery meshes and texture bindings
 
 Both imports now build the same immutable indexed mesh representation from converted content or the original archive. Native rigid scenery uses decoded geometry, triangle indices and texel-space UVs for mesh identity. Texture identity includes dimensions and decoded RGBA pixels. Enable `RTA_ENGINE_STATS=1` to log distinct visible `[scenery]` pairs. Regional addresses and archive offsets stay in the adapter.
 
 Champions still resolves source assets, material variants, placement transforms and visibility. Unmatched variants retain the archive material. The shared binding path covers rigid placements and stationary props without an active action, skeleton or physics. Animated objects, pickups, characters, equipment, sky, water and effects retain their existing paths. Hybrid remains the default and fallback.
 
-Windows D3D12 game runs matched each edition’s pre-change captures byte for byte (USA 2.00, 9 frames including hub frame 8400 and Europe 1.01, 10 frames including hub frame 9400). All 70 distinct US mesh/texture pairs appeared in Europe. Europe showed 24 additional pairs late in the hub run. Visible sets differed, so this does not establish full regional parity. With `RTA_CONTENT=0`, intro frames 1000 and 2000 and each restored hub frame matched the corresponding reference. All 47 intro pairs and the 23 US and 24 European hub pairs appeared in the respective converted runs. Hybrid hub replays produced visible output. These checks cover sampled placement and archive fallback. Inventory isolation, all material variants and Linux runtime remain unverified in this pass.
+Windows D3D12 game runs matched each editionâ€™s pre-change captures byte for byte (USA 2.00, 9 frames including hub frame 8400 and Europe 1.01, 10 frames including hub frame 9400). All 70 distinct US mesh/texture pairs appeared in Europe. Europe showed 24 additional pairs late in the hub run. Visible sets differed, so this does not establish full regional parity. With `RTA_CONTENT=0`, intro frames 1000 and 2000 and each restored hub frame matched the corresponding reference. All 47 intro pairs and the 23 US and 24 European hub pairs appeared in the respective converted runs. Hybrid hub replays produced visible output. These checks cover sampled placement and archive fallback. Inventory isolation, all material variants and Linux runtime remain unverified in this pass.
 
-#### Stage A — Rigid equipment and attachment points
+#### Stage A â€” Rigid equipment and attachment points
 
-The shared Socket stores a joint index and local transform and composes them with a sampled bone and parent pose. The Champions adapter chooses the item, slot, visibility mask and grip, decodes the joint and resolves the edition’s model and texture pair. Only exact paired rigid children with a valid parent socket in Native use decoded mesh and texture identities, cached material lookup and mesh UVs. Motion tracking includes the socket transform and joint to distinguish identical items on different hands. Unmatched archive variants, skinned outfits, unsocketed parts and Hybrid retain the previous binding paths. RTA_ENGINE_STATS=1 reports visible [socket] pairs.
+The shared Socket stores a joint index and local transform and composes them with a sampled bone and parent pose. The Champions adapter chooses the item, slot, visibility mask and grip, decodes the joint and resolves the editionâ€™s model and texture pair. Only exact paired rigid children with a valid parent socket in Native use decoded mesh and texture identities, cached material lookup and mesh UVs. Motion tracking includes the socket transform and joint to distinguish identical items on different hands. Unmatched archive variants, skinned outfits, unsocketed parts and Hybrid retain the previous binding paths. RTA_ENGINE_STATS=1 reports visible [socket] pairs.
 
 Windows D3D12, pre-change vs rebuilt ps2run on the same disc and route, with disposable progress and cards
 
@@ -220,11 +220,11 @@ Windows D3D12, pre-change vs rebuilt ps2run on the same disc and route, with dis
 - Direct archive and Hybrid each matched their own pre-change hub replays on both editions. Direct archive matched converted replay. Restored Ranger frames differed from uninterrupted runs, so compare like-for-like captures.
 - The renderer fixture checks a mirrored local grip and invalid sockets. Dual-wield gameplay, save-import previews and Linux runtime remain unverified.
 
-#### Stage A — Retargeted animation and missing bow sockets
+#### Stage A â€” Retargeted animation and missing bow sockets
 
-The Iksar Ranger's stance header at 0x9e7e0 was below the scene adapter’s 1 MiB minimum. The ordinary address check remains intact. For a player’s private bank, the Champions adapter checks the slot, bank marker, model/class, exact generated entry, relocated offsets and backing data. It passes immutable, relative clip bytes to the existing Rig sampler. Event slots remain simulation-owned. Invalid private headers are rejected. Authored clip selection and decoding are unchanged.
+The Iksar Ranger's stance header at 0x9e7e0 was below the scene adapterâ€™s 1 MiB minimum. The ordinary address check remains intact. For a playerâ€™s private bank, the Champions adapter checks the slot, bank marker, model/class, exact generated entry, relocated offsets and backing data. It passes immutable, relative clip bytes to the existing Rig sampler. Event slots remain simulation-owned. Invalid private headers are rejected. Authored clip selection and decoding are unchanged.
 
-For roster bows without a slot override, only an entirely empty socket 5 can use the hand joint, translation and imported rotation used by Champions. The reusable Socket receives a validated local transform. Existing sockets remain authoritative. The renderer does not patch the simulation’s animation bank.
+For roster bows without a slot override, only an entirely empty socket 5 can use the hand joint, translation and imported rotation used by Champions. The reusable Socket receives a validated local transform. Existing sockets remain authoritative. The renderer does not patch the simulationâ€™s animation bank.
 
 Windows D3D12 on USA 2.00 and Europe 1.01, using disposable profiles
 
@@ -241,11 +241,11 @@ Windows D3D12, USA 2.00 and Europe 1.01, disposable hub checkpoints at 8300 and 
 
 The transition starts before either panel is ready. On both discs the accepted pane and the transition flag at pane + 0x4994 precede the active pointer. Select requests background drawing only. The game retains menu authority. During handoff the original feedback pass would otherwise darken a stale display field. Seed its first zero-weight resolve with the freshly rendered field, then use the original blend sequence. On close the flag outlives the pane. Keep the original world draw enabled during the world RGB ramp (descriptor minus 60, 56 and 52 bytes) and drain both display fields. Scope the transition to its world and restore epoch.
 
-Paired Windows D3D12 runs from the same per-edition checkpoints matched all 1,005 field numbers, parities, pane states and display buffer selections. With Select at +20, the mean RGB channel value over the opening backdrop differed from Hybrid by at most 0.20 US and 0.02 EU on a 0–255 scale at +24 through +42. The background is from the next available field, so edge pixels need not match. Both reached black at +43. Each subsequent sampled capture through +818 US or +807 EU matched Hybrid exactly, including every closing field from +750. Native resumed its own prior world rendering at +819 US or +808 EU. Hybrid and omitted settings each matched all 155 reference captures per edition. The world is darker in Native both before and after the menu. These measurements cover the captured output, not physical panel presentation.
+Paired Windows D3D12 runs from the same per-edition checkpoints matched all 1,005 field numbers, parities, pane states and display buffer selections. With Select at +20, the mean RGB channel value over the opening backdrop differed from Hybrid by at most 0.20 US and 0.02 EU on a 0â€“255 scale at +24 through +42. The background is from the next available field, so edge pixels need not match. Both reached black at +43. Each subsequent sampled capture through +818 US or +807 EU matched Hybrid exactly, including every closing field from +750. Native resumed its own prior world rendering at +819 US or +808 EU. Hybrid and omitted settings each matched all 155 reference captures per edition. The world is darker in Native both before and after the menu. These measurements cover the captured output, not physical panel presentation.
 
 The Ranger test compares successive opening and closing fields and four panel frames with Hybrid including a right-stick turn. The inventory portion of the effects test checks each of two successive fields against its own reference. These are scripted game captures, not physical input or monitor tests.
 
-#### Stage A — Native inventory and character previews (earlier independent path)
+#### Stage A â€” Native inventory and character previews (earlier independent path)
 
 The reusable preview inputs in `engine/preview.hpp` carry a joint palette, camera matrix, light and separate playback clock. The Champions adapter selects an ISO-derived neutral idle for a single inventory portrait. The clock advances at 30 clip samples per second independently of the active gameplay action. A missing or incompatible idle falls back to the existing actor sampler. Preview meshes and their rigid children use the same view-space light and skip world lighting and motion tracking. Character creation retains the original selection actors, scripted transitions and camera, with its own presentation palette and light. Multi-character inventory keeps the previous path.
 
@@ -257,9 +257,9 @@ Windows D3D12 on USA 2.00 and Europe 1.01 with disposable Iksar and Wood Elf Ran
 - Replayed inventory entry, short sword and bow unequip routes, and return to gameplay. All 24 sampled Native world frames and 28 Hybrid control frames matched the respective pre-change references byte for byte. Inspected both rigs with bows and after removal. The original Ranger regression checked advancing portrait time before the parity handoff.
 - Standalone renderer, native pipeline, live adapter and Python scene tests passed. Imported-save portraits, other rigs, split inventories, online play and Linux runtime remain unverified. The release list includes the header. No setup packages were published.
 
-#### Stage A — Selection transitions and equipped imports
+#### Stage A â€” Selection transitions and equipped imports
 
-The selection carousel and animated scenery exhausted the frame’s joint storage. During the Wood Elf transition the previous capture reached 1,022 of 1,024 joints and skipped two animation samples per affected frame. The model frame now reserves space for five overlapping 64-joint preview rigs alongside the unchanged world budget. Producers and renderer validate against the same storage bounds. The normal authored action sampler now completes the transition. No frozen pose, previous outfit or substitute clip is needed.
+The selection carousel and animated scenery exhausted the frameâ€™s joint storage. During the Wood Elf transition the previous capture reached 1,022 of 1,024 joints and skipped two animation samples per affected frame. The model frame now reserves space for five overlapping 64-joint preview rigs alongside the unchanged world budget. Producers and renderer validate against the same storage bounds. The normal authored action sampler now completes the transition. No frozen pose, previous outfit or substitute clip is needed.
 
 Windows D3D12 on USA 2.00 and Europe 1.01
 
@@ -267,23 +267,23 @@ Windows D3D12 on USA 2.00 and Europe 1.01
 - Disposable copies of matching Progress generations went through Import Character in the game. The US run switched from an equipped Barbarian Shaman to an Iksar Warrior (four to six outfit parts). The EU profile had a single saved character. The EU run returned from the equipped Iksar Shaman to creation, switched to Wood Elf and reimported the Iksar. Original progress files remained unchanged. First-slot Native captures matched their corresponding pre-change images, including 21 US and 32 EU samples across the import routes.
 - The standalone live adapter fixture also fills both budgets and rejects out-of-range palette reads. Linux, multiple distinct EU save slots, multiplayer inventory and all outfit combinations remain unverified.
 
-### Local inventory ownership (Phases 29–36)
+### Local inventory ownership (Phases 29â€“36)
 
 Champions uses one shared inventory turntable. The adapter reads the accepted pane owner (USA 2.00 `0x4f4074`, Europe 1.01 `0x4f5974`) separately from the pause owner and physical controller. It checks party size and the live roster for diagnostics. The following camera and clock details apply to the independent fallback path. The portrait camera is rebuilt in character space for that pose. On close the full world roster returns. Ambiguous multi-player requests retain the previous world-pose fallback. The reusable preview code receives no disc addresses or seat rules.
 
 On Windows D3D12, P1 Iksar and P2 Vah Shir opened and closed inventories, switched owners and changed P2 equipment on both imports. Hybrid and Native both granted simultaneous Select to P1, with a second request during P1 inventory leaving the owner unchanged. Native retains its own framing, lighting and idle. Single-player opening, idle and return captures matched the prior Native build on each disc.
 
-Run `engine/tests/native_scene.py --native-inventory <ISO>` after building. The headless host accepts `--press 140:p2:select:5` for scripted pads 1–4. The test creates temporary characters and checks owner/model sequence, single portrait submission and both actors returning. Visual equipment and simultaneous-input comparisons were separate game runs. Fixtures cover invalid owners, four slots and separate clocks for matching models.
+Run `engine/tests/native_scene.py --native-inventory <ISO>` after building. The headless host accepts `--press 140:p2:select:5` for scripted pads 1â€“4. The test creates temporary characters and checks owner/model sequence, single portrait submission and both actors returning. Visual equipment and simultaneous-input comparisons were separate game runs. Fixtures cover invalid owners, four slots and separate clocks for matching models.
 
 #### Reassignment and party changes
 
-On Windows D3D12, use two Iksars with different kits (Ranger and Shaman). In pause → Options → Controls → Assign controllers, assign the second pad first. Open and close each inventory, drop P2 from their pause menu, check the remaining Ranger, then import another Iksar from P1's pause menu. Open the reoccupied P2 inventory and switch back to P1. Expect one panel, the Ranger's bow kit only on P1 and the imported loadout on P2. Native portrait traces should follow slots 0, 1, 0, 1, 0. Test with isolated Progress copies and a disposable card.
+On Windows D3D12, use two Iksars with different kits (Ranger and Shaman). In pause â†’ Options â†’ Controls â†’ Assign controllers, assign the second pad first. Open and close each inventory, drop P2 from their pause menu, check the remaining Ranger, then import another Iksar from P1's pause menu. Open the reoccupied P2 inventory and switch back to P1. Expect one panel, the Ranger's bow kit only on P1 and the imported loadout on P2. Native portrait traces should follow slots 0, 1, 0, 1, 0. Test with isolated Progress copies and a disposable card.
 
 The combined route passed on USA 2.00 and Europe 1.01 in both Native and Hybrid with scripted SDL virtual controllers, using a disposable two-player checkpoint and copied Progress. USA imported an Iksar Warrior, EU an Iksar Shaman. The cancellation check below passed on EU in both modes. Physical controllers, Linux and larger parties remain untested.
 
 The EU pause flow confirms a pending seat change before entering Load Game. The adapter now prepares the party reload on return from the load initializer (0x18D850), clearing the pending request on No at 0x18D7F0. The previous 0x18E19C hook followed the save initializer. Check cancellation by declining P2 drop-out, choosing Load Game from the same pause menu and accepting the load warning. The ordinary browser must open with two members and no party reload. USA retains its existing flow.
 
-#### Shared scene submission (Phases 29–30)
+#### Shared scene submission (Phases 29â€“30)
 
 `engine/scene.hpp` owns a small transform hierarchy. A handle is local to a scene and its generation survives slot recycling and clear. Hiding a draw leaves the entity alive. Despawning a parent removes its subtree. Reparenting preserves the local transform and rejects cycles. Freeze combines column-major local matrices with the world-to-clip camera in submission order. A read-only snapshot retains sealed meshes, material indices, clip transforms and a light value. Producers must leave sealed meshes immutable. The consumer must keep the corresponding material and texture table alive and unchanged through rendering.
 
@@ -328,12 +328,12 @@ Windows regression used the existing unmodified game executables and the disposa
 
 The standalone SDL disc player uses the original bounded stereo VAG stream. At the start of each callback it publishes the previous buffer's end through an atomic cursor. This approximates consumption at the SDL boundary. It cannot measure the speaker. The host converts MPEG picture indices using the declared rate, retains the decoder's borrowed picture until presentation or expiry, and polls events between pulls. With no audio device it runs on host time. It holds the final image through the longer audio tail with a bounded drain wait. The player still requires both disc assets. The shared seek and pause controls are exercised by the fixture. No interactive seek, decoder repositioning or new game controls were added.
 
-The asset-free Windows C++20 test `engine/tests/media_clock.cpp` fed generated PCM through StereoWindows and used variable 17–50 ms frame durations, irregular polls and a 173 ms video stall. It presented 300 eligible frames, expired four and measured a maximum 7 ms difference from the synthetic audio cursor in that sequence. It also checked pause, forward and backward seeks, stale generations, missing audio, regressing host time and convergence from both sides after discontinuities. Hardware latency remains unmeasured.
+The asset-free Windows C++20 test `engine/tests/media_clock.cpp` fed generated PCM through StereoWindows and used variable 17â€“50 ms frame durations, irregular polls and a 173 ms video stall. It presented 300 eligible frames, expired four and measured a maximum 7 ms difference from the synthetic audio cursor in that sequence. It also checked pause, forward and backward seeks, stale generations, missing audio, regressing host time and convergence from both sides after discontinuities. Hardware latency remains unmeasured.
 
 
-Windows USA 2.00 and EU 1.01 each decoded all 350 changing pictures at 640×448, 30000/1001 Hz and 654472 stereo frames. In the final SDL dummy run each submitted 348 pictures, skipped two expired pictures and reached the full audio cursor in a 14.22 s process run. With the audio driver deliberately unavailable each submitted 348, expired two and reported a zero cursor. Skip counts depend on host timing.
+Windows USA 2.00 and EU 1.01 each decoded all 350 changing pictures at 640Ã—448, 30000/1001 Hz and 654472 stereo frames. In the final SDL dummy run each submitted 348 pictures, skipped two expired pictures and reached the full audio cursor in a 14.22 s process run. With the audio driver deliberately unavailable each submitted 348, expired two and reported a zero cursor. Skip counts depend on host timing.
 
-Separate scripted game entry checks used disposable profiles with Native and Hybrid. USA full intro (serials 510–1044) and Start skip (510–801) had 16 and seven distinct sampled nonblank movie pictures respectively, matching Hybrid. EU displayed static logos with no IPU output at this trigger despite having the disc asset. All 294 sampled images and six WAVs matched their respective pre-change hashes. Native and Hybrid PCM matched for each route. These runs exercise original game scheduling and fallback. The independent clock runs in the standalone player only. Replacing scripted playback requires verified cue, skip and audio handoff parity. Physical display, speaker sync and Linux/Steam Deck playback remain unverified.
+Separate scripted game entry checks used disposable profiles with Native and Hybrid. USA full intro (serials 510â€“1044) and Start skip (510â€“801) had 16 and seven distinct sampled nonblank movie pictures respectively, matching Hybrid. EU displayed static logos with no IPU output at this trigger despite having the disc asset. All 294 sampled images and six WAVs matched their respective pre-change hashes. Native and Hybrid PCM matched for each route. These runs exercise original game scheduling and fallback. The independent clock runs in the standalone player only. Replacing scripted playback requires verified cue, skip and audio handoff parity. Physical display, speaker sync and Linux/Steam Deck playback remain unverified.
 
 #### Dialogue scheduling (Phase 32, standalone)
 
@@ -404,7 +404,7 @@ Windows D3D12 scripted ps2run.exe hub routes used three threads, disposable prof
 
 Both continuous Native mixes and cycle counts matched the pre-change original decoder control (RTA_PREPARED_MUSIC=0). Default Hybrid matched its own pre-change mix and cycles with neither prepared source active. Restoring the pre-change hub checkpoints at ticks 8340 / 9340 reproduced the last 52,064 / 62,400 stereo frames exactly without menu playback.
 
-Earlier checkpoints at 5000 / 6000 replayed the switch. Both the prepared replay and the hub-disabled replay (RTA_HUB_MUSIC=0) matched the same checkpoint with all preparation disabled, including all 2,726,752 / 3,268,800 stereo frames and final cycles. Those earlier restores differed from uninterrupted play even with preparation off (USA +106 cycles, Europe −114 cycles and differing audio samples on both). The cause remains unresolved. Do not infer general checkpoint determinism.
+Earlier checkpoints at 5000 / 6000 replayed the switch. Both the prepared replay and the hub-disabled replay (RTA_HUB_MUSIC=0) matched the same checkpoint with all preparation disabled, including all 2,726,752 / 3,268,800 stereo frames and final cycles. Those earlier restores differed from uninterrupted play even with preparation off (USA +106 cycles, Europe âˆ’114 cycles and differing audio samples on both). The cause remains unresolved. Do not infer general checkpoint determinism.
 
 The standalone test checks an externally committed change across two generated stereo sources, a bad offset, cancellation and pending-state restore. Audio comparisons are pre-device PCM, with no listening or Linux hardware check. Original driver transfers, cue selection, envelopes and routing remain. Next shared capability to pursue is bounded background decoding with sample-timed publication and cancellation so whole cues need not stay resident.
 
@@ -418,8 +418,8 @@ The generated C++ test covers failure of the second lane, size limits, pending c
 
 | Edition | Menu stop | Prepared blocks per lane | Resume through restart | Prepared blocks per lane after restore | Hub stop |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| USA 2.00 | 3800 | 40,238 | 3600–8300 | 67,084 | 8405 |
-| Europe 1.01 | 4800 | 41,958 | 4600–8600 | 68,444 | 9405 |
+| USA 2.00 | 3800 | 40,238 | 3600â€“8300 | 67,084 | 8405 |
+| Europe 1.01 | 4800 | 41,958 | 4600â€“8600 | 68,444 | 9405 |
 
 On each disc the Native and default Hybrid menu runs matched their respective pre-change WAVs and final cycles. Disabling preparation matched the Native baseline with zero prepared blocks. Restoring a pre-change checkpoint reproduced the precise remaining 200 ticks of audio. Longer runs from those checkpoints matched preparation-disabled playback through a driver restart of the same cue. Both lanes acquired mid-track and reacquired at the first page, with 60 legacy refills per lane over each longer run. The prepared reader follows the driver's restart. It does not impose a loop length.
 
@@ -444,9 +444,9 @@ All four WAV files matched their baselines byte for byte and final guest cycle c
 
 The shared scheduling milestone passes on the tested Windows route. This is a check of application cadence and deterministic simulation. Physical scanout, compositor drops, input latency, sustained play, interactive restores and Linux/Deck pacing remain unmeasured.
 
-Both Windows ps2run.exe builds ran with --window, --load-state, --no-record, isolated save, card and quick-state paths, three threads, D3D12 and a 1280×720 client on a Ryzen 7 9800X3D and RX 7900 XT. SDL reported 7680×2160 at 120 Hz. WebGPU selected Mailbox with default frame latency in every run. FIFO and Immediate were offered but untested. No capture or synchronous playback. Hybrid used RTA_VISUAL=16 and Native 65552. RTA_RENDER_HZ was 0 or 120 as indicated.
+Both Windows ps2run.exe builds ran with --window, --load-state, --no-record, isolated save, card and quick-state paths, three threads, D3D12 and a 1280Ã—720 client on a Ryzen 7 9800X3D and RX 7900 XT. SDL reported 7680Ã—2160 at 120 Hz. WebGPU selected Mailbox with default frame latency in every run. FIFO and Immediate were offered but untested. No capture or synchronous playback. Hybrid used RTA_VISUAL=16 and Native 65552. RTA_RENDER_HZ was 0 or 120 as indicated.
 
-For each mode and edition, replay the hub from tick 8340 (USA) or 9340 (Europe) for 520 ticks. Alternate left stick X between 0 and 255 for eight 50-tick segments starting at offset 100. Use RTA_PACING_TRACE=1 for steady-clock nanoseconds at update entry and on return from wgpuSurfacePresent (last field 1 means success). PS2_PRESENT_LOG=1 supplies window waits. PS2_TRACK recorded the actor's XYZ changes. Logging adds overhead. Pool intervals within the inclusive time bounds of updates +100 through +500 from two runs, without bridging runs. Hz is interval count over summed time. Tails use nearest rank. Hitches count gaps over 33⅓ ms.
+For each mode and edition, replay the hub from tick 8340 (USA) or 9340 (Europe) for 520 ticks. Alternate left stick X between 0 and 255 for eight 50-tick segments starting at offset 100. Use RTA_PACING_TRACE=1 for steady-clock nanoseconds at update entry and on return from wgpuSurfacePresent (last field 1 means success). PS2_PRESENT_LOG=1 supplies window waits. PS2_TRACK recorded the actor's XYZ changes. Logging adds overhead. Pool intervals within the inclusive time bounds of updates +100 through +500 from two runs, without bridging runs. Hz is interval count over summed time. Tails use nearest rank. Hitches count gaps over 33â…“ ms.
 
 | Edition / mode | Update Hz | Update p50 / p99 ms | Present returns/s | Return intervals | Return p50 / p95 / p99 / max ms | Hitches |
 | --- | ---: | ---: | ---: | ---: | --- | ---: |
@@ -457,9 +457,9 @@ For each mode and edition, replay the hub from tick 8340 (USA) or 9340 (Europe) 
 | Europe Native | 50.06 | 19.98 / 20.80 | 50.06 | 798 | 19.98 / 22.38 / 24.42 / 30.68 | 0 |
 | Europe Native 120 | 50.07 | 19.97 / 20.49 | 119.42 | 1906 | 8.32 / 12.44 / 15.05 / 20.57 | 0 |
 
-Each edition matched all 520 tick/cycle pairs and the full position change sequence across its six runs. Final cycles were 43,593,236,702 for USA and 58,156,712,914 for Europe. All present calls reported success. Each 120 Hz pair still had ten gaps over 16⅔ ms. Mailbox can discard intermediate pictures.
+Each edition matched all 520 tick/cycle pairs and the full position change sequence across its six runs. Final cycles were 43,593,236,702 for USA and 58,156,712,914 for Europe. All present calls reported success. Each 120 Hz pair still had ten gaps over 16â…” ms. Mailbox can discard intermediate pictures.
 
-Hybrid fell behind in wall time. In USA Hybrid the median interior one-second log sample showed 997–998 ms of window rendering and 12.28–13.64 ms per tick waiting for the window across repeats. Native reported zero median window wait. This points to Hybrid rendering pressure. The runs did not isolate a specific driver or shader cost or reproduce a shared deadline defect. Hybrid remains the default and fallback.
+Hybrid fell behind in wall time. In USA Hybrid the median interior one-second log sample showed 997â€“998 ms of window rendering and 12.28â€“13.64 ms per tick waiting for the window across repeats. Native reported zero median window wait. This points to Hybrid rendering pressure. The runs did not isolate a specific driver or shader cost or reproduce a shared deadline defect. Hybrid remains the default and fallback.
 
 #### Independent presentation deadlines (Phase 31)
 
@@ -479,13 +479,13 @@ In Native mode with the game snapshot adapter registered, the runtime includes t
 
 Windows scripted checks used isolated profiles and each import's pre-change captures. USA 2.00 matched 42/42 Native frames through tick 8405 and 9/9 Hybrid through tick 1805. Europe 1.01 matched 47/47 Native through tick 9405 and 14/14 Hybrid through tick 2805. Final cycle counts and serialized clock and event fields were identical in each pair. Whole state files differed. Pre-change and new checkpoints resumed to the same target image and final cycle in all eight runs, using the default setting for Hybrid replays. No interactive pacing, multiplayer or Linux runtime measurements were made.
 
-#### Hub material parity — translucent panel seams
+#### Hub material parity â€” translucent panel seams
 
 Windows D3D12 ps2run.exe replayed each edition's own disposable Hybrid hub checkpoint (native_scene.py creation route, 8300 US or 9300 EU). Keep the camera untouched, set RTA_VISUAL to 0 or 65536 and compare PS2_SCALE 1 and 3 separately. USA uses 8330:ly:255:110 and 8330:lx:84:110 through frame 8510. Europe uses 9330:ly:178:135, 9330:lx:0:135, 9465:ly:255:134 and 9465:lx:185:134 through 9720.
 
-Firiona was visible in both renderers. Temporary traces at 8500 and 9700 showed the same 1023×304 body sheet (176718 zero, 134180 intermediate and 94 full alpha texels), opaque surface with depth writes and no cutout, 40/40 parts and 806/806 batches across the scene. No character rule changed. The translucent black prompt fill extended one logical row into its lower border after field reconstruction. Both used 64/128 alpha. The Champions widget adapter now clips that last row only when contiguous matching borders cover the full fill width at both seams. Other materials retain their previous path.
+Firiona was visible in both renderers. Temporary traces at 8500 and 9700 showed the same 1023Ã—304 body sheet (176718 zero, 134180 intermediate and 94 full alpha texels), opaque surface with depth writes and no cutout, 40/40 parts and 806/806 batches across the scene. No character rule changed. The translucent black prompt fill extended one logical row into its lower border after field reconstruction. Both used 64/128 alpha. The Champions widget adapter now clips that last row only when contiguous matching borders cover the full fill width at both seams. Other materials retain their previous path.
 
-At 3×, 1419 US and 1105 EU pixels changed in the talk prompt at those frames. All differences were on the seam. The portal message in the European approach also benefited. At 1× each seam changed only one row. All 12 sampled 3× Hybrid frames matched before and after, and omitted settings matched explicit defaults. WAVs and final cycle counts matched each mode's own control. native_pipeline covers both field phases and incomplete borders. The production GPU standalone test supplies the cutout control. This does not verify every actor or effects-enabled scene.
+At 3Ã—, 1419 US and 1105 EU pixels changed in the talk prompt at those frames. All differences were on the seam. The portal message in the European approach also benefited. At 1Ã— each seam changed only one row. All 12 sampled 3Ã— Hybrid frames matched before and after, and omitted settings matched explicit defaults. WAVs and final cycle counts matched each mode's own control. native_pipeline covers both field phases and incomplete borders. The production GPU standalone test supplies the cutout control. This does not verify every actor or effects-enabled scene.
 
 #### Shared production GPU submission (Phase 30)
 
@@ -526,7 +526,7 @@ The headless game entry point ran from boot through creation into the hub with d
 
 Next engine-only step within Phase 30 is a shared producer of light-space depth and environment samples from snapshot geometry. Move an occluder in the standalone scene and require the shadow and reflected region to move without supplying a prefilled light map.
 
-#### Animated scene submission (Phases 29–30)
+#### Animated scene submission (Phases 29â€“30)
 
 The shared scene accepts immutable evaluated poses with up to 64 object-to-clip matrices, matching the resident vertex format. These matrices already include the view and parent transform. The weighted vertex stage and GPU instance consume the same palette. A snapshot owns its pose and records the parent handle even if the live hierarchy is later destroyed. An owner can reconcile its managed children by slot and asset ID. Replacing the asset invalidates the old child. Duplicate slots are rejected. A hidden actor retains its last pose and children when the producer keeps its ID live and omits roster reconciliation.
 
@@ -534,16 +534,16 @@ Champions continues to sample animations, resolve grip sockets, determine visibi
 
 * The standalone test animates two generated characters, checks blended vertex displacement, hides one owner, replaces the other's gear, recycles slots, clears the scene and replays an old snapshot. The adapter fixture in `rta_live.cpp` checks a synthetic roster with a cold cache, mismatched equipment, hidden owner and replacement identity.
 * Windows D3D12 Native scripted startup, selection, appearance and hub matched the preceding scenery build byte-for-byte at 42 USA 2.00 and 47 Europe 1.01 capture points. Both last hub samples recorded 595 skinned draws, 8 grip draws and zero prepared-pose fallbacks. Earlier samples included ordinary draws. This comparison is against each edition's own baseline. Separate Windows Hybrid smoke runs reached the hub on both imports without reporting shared actor or scenery draws.
-#### Lifecycle across area changes (Phases 29–30)
+#### Lifecycle across area changes (Phases 29â€“30)
 
 The enhanced profiles notify the adapter at the successful pool allocation return and the free-list insertion entry. In Native, either boundary invalidates the source identity and its paired effect before the next observation. This also covers a release and allocation in one simulation interval. No allocator return value, guest memory or gameplay decision is changed. The shared scene exposes synchronous spawn, hidden, shown and despawn events containing only local generation-checked handles and their parents. Hiding an owner suppresses its managed children without removing them. Previously frozen frames keep their original contents.
 
 Run `python engine/tests/native_scene.py --native-lifecycle <USA.iso> <Europe.iso>` against built imports. It creates disposable profiles, enters the hub, opens and closes inventory, then exits via the pause menu to repopulate the intro. `RTA_LIFECYCLE=1` enables the diagnostic event stream. Pool indices, adapter IDs and render generations are separate values.
 
-* Windows USA 2.00 and Europe 1.01 both released intro objects, recycled their slots for hub actors and retained actor ID 218 and render generation 123 in slot 3 across inventory. On return to the intro each recorded 13 same-slot, same-model actor replacements. Slots 62–64 had sampled render handles on both visits. In slot 62 the ID changed from 97 to 348 and the generation from 2 to 155. These numbers are examples from the scripted runs, never constants in the checks.
+* Windows USA 2.00 and Europe 1.01 both released intro objects, recycled their slots for hub actors and retained actor ID 218 and render generation 123 in slot 3 across inventory. On return to the intro each recorded 13 same-slot, same-model actor replacements. Slots 62â€“64 had sampled render handles on both visits. In slot 62 the ID changed from 97 to 348 and the generation from 2 to 155. These numbers are examples from the scripted runs, never constants in the checks.
 * Native pre-change comparisons through the hub and inventory matched exactly at all 45 USA and 50 Europe captures. The return leg is an event check. Same-interval reuse was tested with synthetic inputs. A combat death and respawn was not demonstrated.
 
-#### Transient scene entities (Phases 29–30)
+#### Transient scene entities (Phases 29â€“30)
 
 The shared scene reconciles a registry of opaque lifetime IDs against separate sorted live and visible lists. Retiring one ID leaves adjacent owners intact. Snapshots keep mesh references even after replacement. They still require the consumer to retain the corresponding material table. Rigid roots can supply a final clip transform for externally evaluated motion. The fixture exercises reuse of a middle slot, visibility changes, stable neighbors and replay after producer references are gone.
 
@@ -559,14 +559,14 @@ Only the US 2.00 and Europe 1.01 profiles have been exercised here. Do not use t
 
 | Phase | Implemented and retained | Open work before sign-off |
 | --- | --- | --- |
-| 29 • Native data and entities | Scene handles track placed scenery, observed animated actors, managed grip children and verified transient objects independently of draw order. GameSnapshot, ModelFrame and EntitySet carry view, player status, actor poses, children, owner and lifetime. The adapter reads simulation pools. Portable headers have a regression check for direct guest access. | Pool notifications separate observed lifetimes on both imports. Sparse pool coverage includes barrel breakage and projectile recycling. Verify combat actor respawn. Replace heuristic NPC and enemy roles with verified types. Extend coverage to pickups, other projectile and destructible families, lights, effects and cameras. |
-| 30 • Scene and rendering | Cached rigid placements, supported skinned pieces and exact grip pairs use shared immutable scene snapshots. Scene and interface data share a serial-numbered mailbox. Direct scene construction, portable visibility checks, material resolution, attachments, particle expansion, terrain streaming and projection use native code. The direct path suppresses duplicate draws and reports missing batches and packet reads. | Camera sources, action inputs, UI commands and some material bindings come from the game adapter. Prove coverage for scripted scenes, transitions, split ownership and other areas before retiring command generation or fallback paths. |
-| 31 • Loop and timing | Shared fractional 50 and 60000/1001 simulation cycle budgets and presentation deadlines, bounded catch-up, background terrain and Native animation reads, independent presentations and optional clip-space camera and animation interpolation. | Native simulation deadlines now run outside the guest event queue. Guest interrupts and snapshot publication remain at the update safe point. Opt-in Native window presentation now uses independent deadlines. Move other blocking reads off the update path. Vertex interpolation adds up to one tick of visual delay and is not skeletal interpolation. |
-| 32 • Audio and video | Native VAG decoding, bounded worker decoding and shared playback for two stereo cues with driver-timed transitions, bounded shared voice allocation and mixing for one effect, spatial routing, environmental return and dialogue scheduling (fixtures only), live fixed and swept voice mixing and wet/dry stereo routing, SDL output, independent MPEG-2 playback and shared media clock. | The sound driver still schedules music, environmental sounds, dialogue, effects, positional gains and voices. Verify track sync and frame presentation before replacing IPU playback. SPU2 still supplies envelopes, routing controls and effects. |
-| 33 • Input, files and saves | One latched sample per pad transaction, host controller hotplug, Steam Input through virtual pads, keyboard, mouse, native files, asynchronous terrain, durable generation publication, validation and recovery copies. | The game still uses SIO2, CDVD and memory card protocols. Verify real device reconnects and game save round trips on Linux before removing adapters. |
-| 34 • Animation and collision | Native sampling and masked blending, root locks, foot placement, attachments, tail motion, ground, radius and finite segment queries. The disc height grid supplies bounded fallback foot placement when no render triangle is available. Unverified rigs retain authored motion. | The game selects animation states and applies root movement. Verify native state transitions and movement, projectile and environment queries against the game before connecting results to gameplay. Cloth, hair and optional death physics require verified rigs. |
-| 35 • UI | Atomic clipped glyph runs, shared widget and panel layers, portrait isolation, field reconstruction, hover grouping, glyph filtering, HUD safe area and contrast controls. | Original layout data and bitmap fonts remain. Replace screen construction with scalable text and native inventory grids, tooltips, creation, HUD, lobby and save screens. Verify ultrawide anchoring and accessibility with the original controls. |
-| 36 • Runtime audit | See checks below. Retain shared services while Hybrid and game logic use them. | Complete live service tracing, retire callbacks proven unused, measure GPU execution times and memory over longer campaigns, and run the Linux package and cross-device checks. |
+| 29 â€¢ Native data and entities | Scene handles track placed scenery, observed animated actors, managed grip children and verified transient objects independently of draw order. GameSnapshot, ModelFrame and EntitySet carry view, player status, actor poses, children, owner and lifetime. The adapter reads simulation pools. Portable headers have a regression check for direct guest access. | Pool notifications separate observed lifetimes on both imports. Sparse pool coverage includes barrel breakage and projectile recycling. Verify combat actor respawn. Replace heuristic NPC and enemy roles with verified types. Extend coverage to pickups, other projectile and destructible families, lights, effects and cameras. |
+| 30 â€¢ Scene and rendering | Cached rigid placements, supported skinned pieces and exact grip pairs use shared immutable scene snapshots. Scene and interface data share a serial-numbered mailbox. Direct scene construction, portable visibility checks, material resolution, attachments, particle expansion, terrain streaming and projection use native code. The direct path suppresses duplicate draws and reports missing batches and packet reads. | Camera sources, action inputs, UI commands and some material bindings come from the game adapter. Prove coverage for scripted scenes, transitions, split ownership and other areas before retiring command generation or fallback paths. |
+| 31 â€¢ Loop and timing | Shared fractional 50 and 60000/1001 simulation cycle budgets and presentation deadlines, bounded catch-up, background terrain and Native animation reads, independent presentations and optional clip-space camera and animation interpolation. | Native simulation deadlines now run outside the guest event queue. Guest interrupts and snapshot publication remain at the update safe point. Opt-in Native window presentation now uses independent deadlines. Move other blocking reads off the update path. Vertex interpolation adds up to one tick of visual delay and is not skeletal interpolation. |
+| 32 â€¢ Audio and video | Native VAG decoding, bounded worker decoding and shared playback for two stereo cues with driver-timed transitions, bounded shared voice allocation and mixing for one effect, spatial routing, environmental return and dialogue scheduling (fixtures only), live fixed and swept voice mixing and wet/dry stereo routing, SDL output, independent MPEG-2 playback and shared media clock. | The sound driver still schedules music, environmental sounds, dialogue, effects, positional gains and voices. Verify track sync and frame presentation before replacing IPU playback. SPU2 still supplies envelopes, routing controls and effects. |
+| 33 â€¢ Input, files and saves | One latched sample per pad transaction, host controller hotplug, Steam Input through virtual pads, keyboard, mouse, native files, asynchronous terrain, durable generation publication, validation and recovery copies. | The game still uses SIO2, CDVD and memory card protocols. Verify real device reconnects and game save round trips on Linux before removing adapters. |
+| 34 â€¢ Animation and collision | Native sampling and masked blending, root locks, foot placement, attachments, tail motion, ground, radius and finite segment queries. The disc height grid supplies bounded fallback foot placement when no render triangle is available. Unverified rigs retain authored motion. | The game selects animation states and applies root movement. Verify native state transitions and movement, projectile and environment queries against the game before connecting results to gameplay. Cloth, hair and optional death physics require verified rigs. |
+| 35 â€¢ UI | Atomic clipped glyph runs, shared widget and panel layers, portrait isolation, field reconstruction, hover grouping, glyph filtering, HUD safe area and contrast controls. | Original layout data and bitmap fonts remain. Replace screen construction with scalable text and native inventory grids, tooltips, creation, HUD, lobby and save screens. Verify ultrawide anchoring and accessibility with the original controls. |
+| 36 â€¢ Runtime audit | See checks below. Retain shared services while Hybrid and game logic use them. | Complete live service tracing, retire callbacks proven unused, measure GPU execution times and memory over longer campaigns, and run the Linux package and cross-device checks. |
 
 #### Windows validation for the scene and service changes
 
@@ -580,10 +580,10 @@ The radius replay matched 15,650 US and 14,239 European hub calls. A separate fi
 
 * The game adapter in `runtime/include/ps2/rta_scene.hpp` reads game memory. Dispatch, EE memory, kernel events, VBlank and IOP synchronization in `runtime/src/system.cpp` still drive execution. VU, VIF, DMAC and GS paths remain for shared state, diagnostic capture and Hybrid. Skipping a draw does not establish that the producer can be deleted.
 * IOP CPU, kernel, SIF, file services, CDVD, memory card filesystem, SIO2 and SPU2 remain reachable. IPU and IOP state are serialized. Preserve that state until migration and rollback tests pass. No original saves or media are included in the packages.
-* In Native mode, `RTA_RENDER_HZ=120` opts into extra interactive presentations. The default keeps current-frame latency. Captures and synchronous replays remain on simulation frames. `RTA_HUD_PERCENT=85` scales the in-world widget group around screen centre (75–100). `RTA_TEXT_CONTRAST=1` increases label coverage. These are process environment settings.
+* In Native mode, `RTA_RENDER_HZ=120` opts into extra interactive presentations. The default keeps current-frame latency. Captures and synchronous replays remain on simulation frames. `RTA_HUD_PERCENT=85` scales the in-world widget group around screen centre (75â€“100). `RTA_TEXT_CONTRAST=1` increases label coverage. These are process environment settings.
 * For recovery, set `RTA_SAVES` to the source Progress folder and run `python engine/scripts/rta_saves.py recover-copy GENERATION NEW_DIRECTORY`. Use a retained 19-digit generation, an absent destination outside Progress and the matching edition. No pointer in the source is changed. This checks filesystem and slot structure, not mission validity.
 * Run `python engine/tests/native_scene.py` for portable header and fixture checks. Use `--native-effects` with a supported built ISO for live checks. Run `python engine/tests/native_video.py ISO` for decoder and dummy device checks. The Linux smoke workflow also compiles the decoder and runs native_pipeline without a game disc.
-* With `RTA_ENGINE_STATS=1` and `PS2_PRESENT_LOG=1`, short 960×540 Windows D3D12 hub runs reached about 120 presents per second on both profiles. At 200 simulation frames they reported 192 extra US and 271 extra European presentations, with zero incomplete frames. Process peak working sets were 587 and 581 MiB, CPU time 6.73 and 6.70 seconds including startup. Presentation submission is a host measurement. GPU execution and display refresh were not measured. Dummy audio reported one startup underrun per run.
+* With `RTA_ENGINE_STATS=1` and `PS2_PRESENT_LOG=1`, short 960Ã—540 Windows D3D12 hub runs reached about 120 presents per second on both profiles. At 200 simulation frames they reported 192 extra US and 271 extra European presentations, with zero incomplete frames. Process peak working sets were 587 and 581 MiB, CPU time 6.73 and 6.70 seconds including startup. Presentation submission is a host measurement. GPU execution and display refresh were not measured. Dummy audio reported one startup underrun per run.
 * Windows also passed Vulkan import and Hybrid checks, US Blood1 (34 parts, 493 batches), 111 terrain levels per disc and loopback room tests for readiness, late joining and controller streams. Linux execution, physical audio sync, hardware hotplug, multi-user inventory and a full connected campaign remain unverified.
 
 #### Disc movie playback
@@ -601,22 +601,22 @@ Run the built game executable with `--play-disc-movie "path/to/disc.iso"` for in
 
 The decoder returns planar YUV frames in display order, with timing derived from the sequence header. It currently accepts the progressive, macroblock-aligned geometry used by the game. The disc adapter reads BG/DATA/PORKO.SMG and the separate stereo VAG stream by name. The player assumes 48 kHz for that headerless track and holds the last frame through the remaining audio. Confirm timing by ear before replacing any scripted sequence. The standalone command leaves the normal boot path and user saves alone.
 
-### Native engine work, Phases 21–28
+### Native engine work, Phases 21â€“28
 
 Use Native (Experimental) after a restart. Keep the selected ISO available. The engine shares the translated game's simulation, save format and menu decisions. Hybrid remains the default.
 
 | Phase | Implemented | Boundary |
 |---|---|---|
-| 21 • Content | The build writes an edition-specific, versioned native.pack with deduplicated geometry, materials, texture data, animation tracks and rigs. Matching builds reuse it. The loader checks records and can read from the ISO on a miss. | Compact imports leave large textures on disc. Gameplay and scripts still use the ISO. |
-| 22 • World | Generation-aware scene identities, palette reuse, spatial queries for visible scenery and nearby textures, and level resets. | The game supplies entity lifetimes, equipment and action state. |
-| 23 • Graphics work | Native frames bypass redundant primitive assembly and take models from scene data. The hub route requires no recurring VU1 strip draws. | Translated rendering callers, guest-visible writes, interface commands and compatibility paths still exist. |
-| 24 • GPU | Resident geometry, instancing, incremental buffer and texture uploads, and fragment shading for lights, shadows, reflections and mist. | A GPU pass rejects fully offscreen skinned instances before skinning. Spatial visibility queries and lighting map preparation still run on the CPU. |
-| 25 • Motion | Imported poses, two-link foot placement on supported ground, and secondary motion on verified Iksar and Vah Shir tails with Native animation enabled. | Unconfirmed rigs, hair, rigid equipment, cloth and deaths retain authored motion. Changes affect presentation only. |
-| 26 • Interface | Native composition and scaling of interface layers, including sharper glyph edges. | The game supplies menu content, navigation, interactions and save decisions. |
-| 27 • Platform | Bounded asynchronous terrain reads, local asset files and existing host input, audio output, window and storage services. | Original sound and movie processing and kernel services still run. |
-| 28 • Presentation | Scene submission before the guest display interrupt and a presentation clock that can discard superseded frames. | Simulation still drives scene production. No extra frame of input delay for interpolation. |
+| 21 â€¢ Content | The build writes an edition-specific, versioned native.pack with deduplicated geometry, materials, texture data, animation tracks and rigs. Matching builds reuse it. The loader checks records and can read from the ISO on a miss. | Compact imports leave large textures on disc. Gameplay and scripts still use the ISO. |
+| 22 â€¢ World | Generation-aware scene identities, palette reuse, spatial queries for visible scenery and nearby textures, and level resets. | The game supplies entity lifetimes, equipment and action state. |
+| 23 â€¢ Graphics work | Native frames bypass redundant primitive assembly and take models from scene data. The hub route requires no recurring VU1 strip draws. | Translated rendering callers, guest-visible writes, interface commands and compatibility paths still exist. |
+| 24 â€¢ GPU | Resident geometry, instancing, incremental buffer and texture uploads, and fragment shading for lights, shadows, reflections and mist. | A GPU pass rejects fully offscreen skinned instances before skinning. Spatial visibility queries and lighting map preparation still run on the CPU. |
+| 25 â€¢ Motion | Imported poses, two-link foot placement on supported ground, and secondary motion on verified Iksar and Vah Shir tails with Native animation enabled. | Unconfirmed rigs, hair, rigid equipment, cloth and deaths retain authored motion. Changes affect presentation only. |
+| 26 â€¢ Interface | Native composition and scaling of interface layers, including sharper glyph edges. | The game supplies menu content, navigation, interactions and save decisions. |
+| 27 â€¢ Platform | Bounded asynchronous terrain reads, local asset files and existing host input, audio output, window and storage services. | Original sound and movie processing and kernel services still run. |
+| 28 â€¢ Presentation | Scene submission before the guest display interrupt and a presentation clock that can discard superseded frames. | Simulation still drives scene production. No extra frame of input delay for interpolation. |
 
-For local texture overrides place raw RGBA bytes in `engine/games/<game>/overrides/<decimal TEX byte offset>.rgba` using the source dimensions and game alpha range 0–128. Restart after changing files. Offsets can differ by edition. Set `RTA_CONTENT=0` for a disc comparison or `RTA_GPU_CULL=0` to compare the skinned pass without GPU rejection.
+For local texture overrides place raw RGBA bytes in `engine/games/<game>/overrides/<decimal TEX byte offset>.rgba` using the source dimensions and game alpha range 0â€“128. Restart after changing files. Offsets can differ by edition. Set `RTA_CONTENT=0` for a disc comparison or `RTA_GPU_CULL=0` to compare the skinned pass without GPU rejection.
 
 Run `engine/tests/native_clips.py <native_pipeline executable> --all <ISO files>` to compare decoded animation samples. The native scene effects check also compares imported and streamed frames if the library is installed and there is no override directory.
 
@@ -630,9 +630,9 @@ In one 100-frame Windows Vulkan hub replay, atlas bytes uploaded fell from 754,7
 
 ### Original integration milestones and open coverage checks
 
-All four phases have working components. Each still has open completion checks. The order reflects dependencies. Phase 9 is the requirement for independently drawing the live 3D world. Phases 10–12 enhance it. Individual graphics features can be developed earlier, and optional enhancements do not block renderer independence.
+All four phases have working components. Each still has open completion checks. The order reflects dependencies. Phase 9 is the requirement for independently drawing the live 3D world. Phases 10â€“12 enhance it. Individual graphics features can be developed earlier, and optional enhancements do not block renderer independence.
 
-#### Phase 9 — Live integration
+#### Phase 9 â€” Live integration
 
 1. Load level geometry, textures and models through the runtime with bounded memory use. Reuse the Phase 8 decoders. Own resource lifetimes across loads, restarts and travel.
 2. Bind the gameplay camera and stable object identities to the scene. Update players, equipment, poses, enemies, pickups, breakables and scripted changes as they appear, move and disappear.
@@ -645,7 +645,7 @@ Enter the hub, travel to a combat area, change equipment, fight, collect loot, s
 
 ##### Hybrid integration checkpoint
 
-With **Visual → Hybrid geometry** enabled, the runtime replaces positions, depth and primary texture coordinates on matching strips. Set `RTA_LIVE=0` for the prior geometry path. The four scene effects also activate native rendering for supported triangles.
+With **Visual â†’ Hybrid geometry** enabled, the runtime replaces positions, depth and primary texture coordinates on matching strips. Set `RTA_LIVE=0` for the prior geometry path. The four scene effects also activate native rendering for supported triangles.
 
 - The build creates an edition-local `games/<profile>/native.idx` with the verified ISO digest, strip locations, terrain placements, lighting and equipment signatures. It uses the Phase 8 readers and rebuilds the index on version, digest or length mismatch. The setup archives exclude generated indexes and game data.
 - The vector thread decodes immutable positions, normals, scatter, weights, seams and UVs from disc. It matches the first edge, checks the whole input shape and resolves repeated terrain by extent and translation. The GLB mesh extras include the placement identifier. The index caps each table at a million records. The strip cache holds at most 8,192 entries. Each lookup examines up to 16 candidates. The terrain texture cache retains one bank of up to 8 MiB and clears at 1,024 entries or four million decoded pixels, with up to one additional texture before clearing.
@@ -726,7 +726,7 @@ python engine/tests/native_scene.py --native-indoor "<USA ISO>" "<USA Progress f
 
 The terrain test checks indexed levels, supported base model sections and shared palette bindings. On both tested editions it visited 111 levels, 5,528 sections and 571 bindings per disc. This is an asset test. It does not execute all scripts. The effects test compares isolated and consecutive presentations at the same frame and checks that disabling effects restores the baseline. `[native-upload]` reports atlas bytes requested and reused. These counters do not measure FPS. `[native-art]` reports the disc image count, hits and resident cache entries. The indoor recording expects Blood1 in slot two and uses a temporary copy of Progress. It exercises the loading screen, script props, equipment and particles. Never distribute the game data or test saves.
 
-#### Phase 10 — Dynamic lighting and materials
+#### Phase 10 â€” Dynamic lighting and materials
 
 Native mode reads primary and character lighting and the placement of Torch, Firepot and Campfire objects from the current ISO. Gear uses the character lighting records. Fixture colours, height offsets and radii are engine defaults. Nearby fixtures take at most half the local light budget. Active particle pools supply transient lights based on age, position, colour and brightness. The renderer ranks these lights within the remaining budget and tests local light visibility on terrain and actors. This heuristic can miss spells or light particles that should remain unlit. After 12 consecutive observations of a warm emitter nearby, a fixture fades between 24 and 48 observed frames without its flame. Off-camera frames and saturated emitter lists do not advance this timer. Fixtures with no identifiable particle source keep the authored light. Bright neutral bursts can illuminate surfaces, while dim, neutral smoke is rejected. Diffuse response uses surface colour and specular highlights retain the light colour.
 
@@ -738,7 +738,7 @@ Use world-space lights and normals, map game events such as torches and spells t
 
 Moving a light or actor changes nearby surfaces correctly. Rotating the camera does not rotate a fixed world light. Spell lights expire, and switching the feature off restores the baseline.
 
-#### Phase 11 — Dynamic shadows and reflections
+#### Phase 11 â€” Dynamic shadows and reflections
 
 Native mode uses a 384 by 384 light-space depth map with a second surface for local-light and reflection queries under overhangs. Low-cost mode stores one surface at 192 by 192. Skinned casters use the same ISO texture as the colour pass. Mixed transparent and solid alpha selects a cutout, while uniformly zero alpha remains opaque. This is a heuristic. Opaque texels write depth. The renderer blends fractional edges with water in reverse-depth order when space permits. The full shadow filter weights fractional texel coverage. Reflection rays test the depth interval travelled at each step and choose the first crossing of the two stored surfaces. More than two overlapping surfaces, translucency and off-map reflections still need visual verification. Water uses the simulation height field and a view-dependent Fresnel weight. Reflection rays that leave the map use the level lighting to tint the horizon and sky.
 
@@ -750,7 +750,7 @@ Implement and test two separate features. Render light-dependent shadows from st
 
 A moving actor casts a shadow onto other geometry, light movement changes it, and a reflective surface responds to camera movement. Check offscreen cases, transitions, quality settings and frame cost.
 
-#### Phase 12 — Environmental effects and polish
+#### Phase 12 â€” Environmental effects and polish
 
 Native mode draws the sky, world, ripples and particles before compositing the HUD. Depth-based ambient occlusion, bloom and distance haze run on native targets. Distance haze uses a tint from the active world lighting when available. Low-cost scene effects reduces filter taps, uses a 192 by 192 shadow map, six to twelve reflection steps and at most four local lights. It does not enable any effect on its own.
 
@@ -805,9 +805,9 @@ A USA blood1 save also exercised the terrain projection fallback during combat. 
 
 - For every live milestone, test Windows and Linux, including Steam Deck where available, with USA v2.00 and Europe v1.01. Verify both launchers, ISO imports, visual settings, saves and online play. Record untested combinations explicitly. Windows Vulkan testing does not cover Linux execution.
 - Keep profile checks and local ISO extraction. Other pressings need profile validation. Do not distribute game assets.
-- Rendering independence and a fully independent game engine have different finish lines. The original executable still owns simulation, scripts, action timing and other gameplay systems. Replacing those systems, the remaining guest runtime and platform services would require a separate migration plan after auditing their dependencies. Phases 9–12 do not promise that migration.
+- Rendering independence and a fully independent game engine have different finish lines. The original executable still owns simulation, scripts, action timing and other gameplay systems. Replacing those systems, the remaining guest runtime and platform services would require a separate migration plan after auditing their dependencies. Phases 9â€“12 do not promise that migration.
 
-## Phase 1 — Capture and asset inspection
+## Phase 1 â€” Capture and asset inspection
 
 Phase 1 records a single frame for offline inspection. No game assets are needed in the repository. Scene capture defaults to off and requires no network service.
 
@@ -954,9 +954,89 @@ submitted 11700 and 9000 water quads respectively with either setting.
 The dry EU hub at tick 4040 was byte-identical across water settings.
 Physical pointer hover and Linux runtime were not exercised.
 
-### Optimization pause point
+### Optimization handoff
 
-Resume after the lossless geometry pass below. Prioritize frame pacing and 1% lows alongside EU audio stretching, then revisit texture atlas transfers. Keep the same Blood1 and hub controls.
+O1–O10 complete. Resume with render-thread scheduling and interpolation
+handoffs on US Blood1. Trace skipped ticks, queue arrival, scene build and
+surface timing together. Check the 1% lows against 50 FPS at max (47.79)
+and 60 FPS off (51.14) on Vulkan. Use the EU hub as the control and keep
+the discontinuity guard on scene changes. The one audio underrun at
+checkpoint restore is separate from steady gameplay.
+
+### Save and lobby fixes after O10
+
+The folder card loads once at startup. The bridge sends the page count and
+a complete prefix, restoring only erased trailing pages as FF. The original
+full-card helper command remains available. Saving uses one immutable
+snapshot after the usual 50 quiet ticks. Publication and validation run on
+a worker. Explicit flushes drain the worker and any newer edits. Keep the
+game's prompts and scene load timing. Windows invokes the bundled helper
+directly with CREATE_NO_WINDOW.
+
+Windows disposable tests under engine/build/save-lobby used the timed
+dirty-card hook. The median longest update near the flush went from
+339 to 18 ms on US and 335 to 21 ms on EU (three pairs each). Median
+standalone helper load times including process startup went from 91 to
+55 ms US and 78 to 48 ms EU (nine trials per case). A locked current pointer
+kept the prior generation and the retry committed. Checked a US Blood1
+crystal overwrite and reload and an EU hub load. In a four-row local US
+lobby fixture the background covered layer 6 portraits. Layer 7 showed all
+four in Original and Reborn. Live online verification remains open.
+
+### O1–O10 follow-up after character smoothing
+
+O1–O3. Windows RX 7900 XT, 3840x2160 client, 4x internal scale, widescreen,
+120 Hz presentation target. Replayed 210 ticks from US Blood1 1800 and EU
+hub 9300 with disposable profiles, walking out and back then rotating.
+RTA_VISUAL=1550794239, RTA_TONE=109 and RTA_GEOMETRY=3 for max, 65536 and
+geometry 0 for off. Compare to local pre-pass binaries. Exclude 40 updates.
+FPS counts advancing presentations including interpolation. The 1% low
+and p95 measure present intervals, without measuring physical scanout.
+Medians of paired runs. D3D12 is a single control per configuration.
+
+| Route | Pairs | FPS before / after | 1% low before / after | p95 ms before / after |
+| --- | ---: | ---: | ---: | ---: |
+| Vulkan Immediate US max | 3 | 87.99 / 103.59 | 38.22 / 47.79 | 20.61 / 16.04 |
+| Vulkan US off | 2 | 116.21 / 116.19 | 50.56 / 51.14 | 13.54 / 13.45 |
+| Vulkan EU max | 3 | 119.23 / 119.81 | 52.61 / 67.45 | 13.12 / 12.53 |
+| Vulkan EU off | 2 | 120.11 / 120.10 | 80.90 / 88.59 | 10.59 / 10.25 |
+| D3D12 Mailbox US max | 1 | 100.80 / 108.39 | 40.55 / 49.07 | 19.12 / 15.80 |
+| D3D12 US off | 1 | 116.49 / 116.87 | 51.61 / 52.03 | 11.32 / 10.86 |
+| D3D12 EU max | 1 | 119.04 / 119.73 | 56.55 / 72.40 | 12.80 / 12.02 |
+| D3D12 EU off | 1 | 119.74 / 120.07 | 86.75 / 87.17 | 10.43 / 10.65 |
+
+All 14 pairs had identical tick/cycle sequences. No failed or unclassified
+presents or measured intervals over 33.33 ms. Blood1 still misses the
+50 max and 60 off stretch goals for 1% lows. Investigate scene handoffs
+where successive samples skip a tick before changing interpolation rules.
+One RTA_VK_EARLY=0 US max control gave 103.51 FPS and 43.96 low. Retain
+early acquisition. Profiled CPU submission was about 0.09 ms median.
+
+O4. Reborn clock pacing ages the longest recent stall using elapsed time
+while producer speed and stall duration still exclude deliberate waits.
+On the 800-tick Vulkan EU max pair, 80 warmup, advancing FPS went from
+119.18 to 119.94 and 1% low from 56.66 to 68.60. All 800 tick/cycle pairs
+matched. Logged time under stretch fell from 4.61 to 0.49 s. Both runs
+underran once at restore (9303, about 150 ms), then no further underruns
+or dropped samples. No listening test. Original retains active-time aging.
+
+O5–O9. Reuse the range workers for large moved atlas comparisons and
+mirror copies, disjoint interpolation and 32-row terrain lighting bands.
+Preserve exact atlas checks, serial coverage budget and per-pixel order,
+including lower surfaces. Skip sorted patch work and repeated page lookups.
+Reuse scratch for jobs, bands and the first 32 pose offsets. In separate
+diagnostic runs the US lights p95 went from 8.98 to 4.51 ms, EU 5.57 to
+2.92. US median atlas host time went from 0.96 to 0.71 ms and sampling
+plus residency planning from 0.79 to 0.52 ms. Diagnostic baselines used
+the earlier high preset (1550532056). The timing differences include
+multiple changes. GPU world/post medians at max were 0.818/0.447 ms US and
+0.422/0.294 ms EU. No shader quality changes or new synchronization.
+
+O10. 36 byte-exact comparisons across both APIs, editions and Original,
+max and off, plus 16 matching dialogue frames at max from 8700/9800.
+Standalone scheduler, scene_lighting, native_pipeline, scene_submission,
+gpu_scene and stretch_test passed. Local logs under engine/build/opt-follow.
+Windows and Linux packages verified. Linux and Deck runtime unmeasured.
 
 ### Lossless Vulkan geometry uploads
 
@@ -1045,7 +1125,7 @@ latency, shader inputs, scene order and simulation settings are unchanged.
   count. In a paired final diagnostic, median atlas time fell from 4.24 to
   1.87 ms after eight warmup samples. Geometry still took about 2.85 ms.
   Across three early and three late acquisition runs, steady per-second
-  acquire averages were 0.36–0.43 versus 0.94–1.47 ms.
+  acquire averages were 0.36â€“0.43 versus 0.94â€“1.47 ms.
 
 Same short replay settings as P12 below. Windows RX 7900 XT, 3840x2160 client,
 4x internal scale and target 120. Paired medians against the preceding build,
@@ -1443,7 +1523,7 @@ The C++20 scene graph in `engine/runtime/include/champions/scene.hpp` owns its g
 
 Acquire a read-only snapshot with `auto view = champions::scenes.acquire();`. Check for null. Copy it with `champions::Scene edit = *view;` to move, hide, reparent or instance geometry independently. The changes affect that copy only. Parent indices precede the child. Each surface references indexed geometry, a local pivot, bounds and a material. Material texture IDs and node indices are frame-local. The strip key on a validated character group is a fingerprint of the source positions, not an actor ID. Player and observed enemy nodes expose separate slot and position information. A mesh is never attached to a player by proximity.
 
-Use `edit.visit(camera, callback)` for conservative frustum culling and `edit.pick(origin, direction)` for nearest triangle selection. World coordinates use game units and Z up. Camera space has X right, Y down and positive Z forward. Projected X and Y span −1 to 1 across the viewport. The GLB writer rotates the world to glTF Y up and transforms the camera along with it. Test the graph without the game by compiling `engine/tests/scene_graph.cpp` as C++20 with `engine/runtime/include` on the include path.
+Use `edit.visit(camera, callback)` for conservative frustum culling and `edit.pick(origin, direction)` for nearest triangle selection. World coordinates use game units and Z up. Camera space has X right, Y down and positive Z forward. Projected X and Y span âˆ’1 to 1 across the viewport. The GLB writer rotates the world to glTF Y up and transforms the camera along with it. Test the graph without the game by compiling `engine/tests/scene_graph.cpp` as C++20 with `engine/runtime/include` on the include path.
 
 ### Export and verification
 
@@ -1509,3 +1589,63 @@ python engine/tests/native_assets.py --all-worlds "/path/to/disc.iso"
 The Python importer walks disc extents and reads GOB, LMP and equipment cache pairs without fixed sector addresses. It scans all VIF substreams for 0x42, 0x44, 0x46 and 0x48 strips. World records provide packet ranges, texture banks, quarter-unit translations and either signed axis permutations or fixed-point rotations. Non-mesh entries and surfaces with no colour binding are excluded. The little-endian CAR1 stream passes bounded texture payloads, indexed geometry, skin weights and an optional ANM to champions/assets.hpp. This local, transient format is internal to the importer.
 
 The C++ library decodes tiled TEX uploads, palettes and sparse Huffman-coded world texture tiles. It samples the independent rig and builds a regular native scene. The viewer uses the native depth buffer, camera and textured rasterizer. The main game continues to use the hybrid pipeline. Preview lighting is directional, animation runs at 30 frames per second and textures use nearest sampling. Eight effect meshes on the tested US disc have palette-only placeholders and appear untextured. The preview does not execute scripts or simulate NPCs, sky, weather, particles, transparency passes or gameplay. No original art is included in setup packages.
+
+### GS1â€“GS8 â€” optional PN geometry smoothing
+
+- GS1. Use the hub conversation with Firiona as the close camera and the player
+  entering the hub as the distant control. Compare the same animation tick.
+  Windows checkpoints used here were US 8700 and EU 9800, with samples at
+  offsets 10, 30, 50 and 75. Use disposable profiles.
+- GS2â€“3. Streams::Residency groups eligible strips by evaluated palette.
+  A shared edge needs two occurrences with identical position, joints,
+  weights and packed normals. UVs stay local to each triangle. Open edges,
+  non-manifold edges, missing normals and authored splits stay straight.
+  A bounded cache of 16 ordered page sequences resets with the resident mesh
+  store. The shader evaluates a damped cubic PN surface with interpolated
+  authored normals. Strongly divergent normals suppress bending.
+- GS4â€“6. Subdivision follows skinning and uses sampled presentation positions
+  when available. Original rig, animation, gameplay and collision data remain
+  authoritative. The adapter opts in unmasked character body strips only.
+  Separate attachments, cutouts, rigid props and previews with dedicated
+  lighting retain their original geometry. Shadows and material passes share
+  the vertex evaluation. There is no hardware tessellation requirement.
+  The projected height of the submitted pose controls curvature and rate.
+  Curvature fades in from 9% to 28% of screen height. The shared limit is
+  240,000 additional vertex invocations per geometry pass, with rate reduction
+  or fallback for later poses. This budget does not include repeated shadow passes.
+- GS7. RTA_GEOMETRY and [rta-geometry] use 0/1/2/3 for Off/Low/Medium/High.
+  Kept separate from the legacy visual bit mask. Original ignores the setting.
+- GS8. Windows ps2run tested US 2.00 and EU 1.01 on Vulkan and D3D12.
+  Before the shading follow-up, US Vulkan dialogue added 44,334 / 118,224 / 221,670 submitted vertices
+  on Low / Medium / High at tick 8750. No added vertices at the distant
+  8350 control. US Original and Reborn Off matched prior captures exactly.
+  Standalone GPU tests cover a split UV diagonal, hard normals, rate selection
+  and sampled poses. Scripted 1280x894 US dialogue, 28 warmed submissions:
+  median CPU scene preparation plus submission in ms (Off / High) was
+  1.766 / 1.704 Vulkan and 1.487 / 1.582 D3D12. Only three GPU timestamp
+  samples per run were available. These timings do not establish interactive
+  FPS. Linux and Steam Deck runtime performance remains unverified.
+
+
+#### Character shading follow-up
+
+World Lighting used the depth slope even on smoothly shaded animated
+surfaces. A uniform-colour diagnostic showed the same facets. The opaque
+pass now marks those pixels in intermediate alpha after cutout testing.
+The atmosphere pass uses this weight for depth relief and restores full
+opacity before HUD composition. Both direct and reflection paths have a
+GPU regression in engine/tests/gpu_scene.cpp.
+
+Solid three- and four-word body strips now share the finish and curvature
+policy. Masked images keep their coverage rules. Front-facing edges get
+less displacement to protect close-fitting trim. In the US conversation
+at 8750, High now submits 218,352 extra vertices within the same budget.
+The adapter also checks for conflicting strip normals on loaded NPC and
+actor meshes. It requires matching source material, position, skin binding
+and UV, and checks each incident face before replacing a suspect normal.
+
+Windows US 2.00 and EU 1.01 Vulkan and D3D12 runs used the four dialogue
+samples above, Geometry High and Off, and High with World Lighting off.
+Repeating High with disposable save folders active matched all 16 captures.
+Original US Vulkan matched its prior frame at 8750 with the same text mode.
+No Linux or Steam Deck runtime measurements for this follow-up.

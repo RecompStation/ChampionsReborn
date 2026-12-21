@@ -17,9 +17,10 @@ namespace ps2 {
 struct RtaOptions {
     static constexpr unsigned title=rta_layout::title;
     unsigned table=0, pad=0, cursor=0, page=0, count=0;
-    unsigned backup[32]{};
-    int ids[7]{};
-    std::string labels[7];
+    static constexpr unsigned maxRows=8;
+    unsigned backup[4*(maxRows+1)]{};
+    int ids[maxRows]{};
+    std::string labels[maxRows];
     unsigned long long last=0;
     unsigned owner=0;
     struct Mode { int w,h; };
@@ -154,7 +155,7 @@ struct RtaOptions {
                 if(modes[i].w==960 && modes[i].h==720)mode=int(i);
             scale=1;aspect=full=0;rateIndex=0;applied=false;
         }
-        if(page==7){visual::set(visual::defaults);visual::setApi(visual::automatic);}
+        if(page==7){visual::setGeometry(0);visual::setTone(0);visual::set(visual::defaults);visual::setApi(visual::automatic);}
         if(page==5){
             confirmCampaign=false;room::chatButton=4;room::resetChat=true;room::profileName="Player";saveOnline();
         }
@@ -469,6 +470,56 @@ struct RtaOptions {
     std::string addressText(){
         return std::to_string(ip[0])+"."+std::to_string(ip[1])+"."+std::to_string(ip[2])+"."+std::to_string(ip[3]);
     }
+    std::vector<std::string> saveDetails[5];
+    bool detailsLoaded=false;
+    static unsigned saveExtension(bool choosing){
+        const unsigned mode=ld32(rta_layout::browser);
+        return (mode==4 || (mode==3 && choosing)) && !room::saveAccess.watching()?48u:0u;
+    }
+    void resetSaveDetails(){
+        detailsLoaded=false;
+        for(auto& rows:saveDetails)rows.clear();
+    }
+    static std::string heroStats(unsigned level,unsigned race,unsigned job){
+        return "L"+std::to_string(level)+" "+Sandbox::races[race]+" "+Sandbox::jobs[job];
+    }
+    void drawSaveDetails(const Cpu& caller){
+        const unsigned mode=ld32(rta_layout::browser), row=ld32(rta_layout::slots);
+        if((mode!=3 && mode!=4) || row>=5)return;
+        // Card directory order can differ from physical slot order.
+        char file[33]{};
+        for(unsigned i=0;i<32;++i)file[i]=char(ld8(rta_layout::slotFiles+64*row+i));
+        std::string_view path(file);
+        if(path.size()<6 || path.substr(path.size()-6,5)!="_slot" ||
+           path.back()<'0' || path.back()>'4')return;
+        const unsigned slot=path.back()-'0';
+        if(!detailsLoaded){
+            RtaParty saved;
+            saved.scan();
+            for(const auto& choice:saved.choices){
+                const auto& r=choice.record;
+                if(choice.slot>=5 || r.size()!=RtaParty::stride-14)continue;
+                const unsigned job=(unsigned char)r[0x50],race=(unsigned char)r[0x54],level=(unsigned char)r[0x58];
+                if(job>=7 || race>=12 || !level)continue;
+                const auto name=RtaParty::characterName(r);
+                saveDetails[choice.slot].push_back(name+" - "+heroStats(level,race,job));
+            }
+            detailsLoaded=true;
+        }
+        const auto& rows=saveDetails[slot];
+        if(rows.empty() || rows.size()>4 || rows.size()!=ld16(rta_layout::slotHeaders+112*row+0x6a))return;
+        Cpu c=caller;
+        const unsigned sp=caller.r[29].w[0]-512,buf=sp+64;
+        // Submit in the current font batch so the browser controls the fade.
+        for(unsigned i=0;i<rows.size();++i){
+            sandbox.writeText(buf,rows[i].c_str());
+            set32(c.r[4],320);set32(c.r[5],287+18*i);
+            set32(c.r[6],buf);set32(c.r[7],1000000);
+            set32(c.r[29],sp);set32(c.r[31],0x100000);
+            c.budget=1000000;
+            call(c,rta_layout::centerText,0);
+        }
+    }
     bool paintLobby(Cpu &caller){
         auto &s=room::lobbyState;
         auto phase=room::phase();
@@ -493,6 +544,92 @@ struct RtaOptions {
             st32(sp,0);
             invoke(0x17fbb8,{x,y,w,h,6,0x80808080,0,0});
         };
+        // US import browser 0x221338: headpic.lmp, indexed by appearance,
+        // not class. Draw sprites before entering the font batch.
+        const unsigned players=std::min(4u,unsigned(room::joined()));
+        auto selected=[&](unsigned j){
+            const auto &card=s.cards[j];
+            return j<players && card[0]>=1 && card[0]<=7 && card[2]<12;
+        };
+        // The import browser (0x221330) draws a hollow tile frame with
+        // fixed-size corners. Scale its eight interfac.lmp pieces for a
+        // 34px row so the corners don't overlap and obscure the face.
+        struct Trim { const char* name; unsigned dx,dy,w,h; };
+        constexpr Trim trim[]={
+            {"tiletopleft.tex",0,0,8,8}, {"tiletopright.tex",26,0,8,8},
+            {"tilebotleft.tex",0,26,8,8}, {"tilebotright.tex",26,26,8,8},
+            {"tileleft.tex",0,8,8,18}, {"tileright.tex",26,8,8,18},
+            {"tiletop.tex",8,0,18,8}, {"tilebot.tex",8,26,18,8}
+        };
+        unsigned tiles[std::size(trim)]{};
+        bool checked=false,framed=false;
+        auto sprite=[&](unsigned tex,unsigned x,unsigned y,unsigned w,unsigned h,unsigned layer){
+            c.f[12]=std::bit_cast<unsigned>(float(x));
+            c.f[13]=std::bit_cast<unsigned>(float(y));
+            c.f[14]=std::bit_cast<unsigned>(float(w)/ld16(tex));
+            c.f[15]=std::bit_cast<unsigned>(float(h)/ld16(tex+2));
+            invoke(0x17fb18,{tex,layer,0x80808080});
+        };
+        bool portrait[4]{};
+        std::string titles[4],details[4];
+        const unsigned body=ld32(0x4f7104);
+        auto width=[&](const std::string& line){
+            sandbox.writeText(buf,line.c_str());
+            return invoke(0x181bf8,{body,buf,1000000});
+        };
+        for(unsigned j=0;j<players;++j){
+            if(!selected(j))continue;
+            const auto& card=s.cards[j];
+            titles[j]=(room::lobbyNames[j].empty()?"P"+std::to_string(j+1):room::lobbyNames[j])+" - Ready";
+            const auto stats=heroStats(card[1],card[2],card[0]-1);
+            std::string hero;
+            for(unsigned k=0;k<15;++k){
+                unsigned char ch=room::seat()==j+1 && k<s.character.size()?s.character[k]:s.heroNames[j][k];
+                if(!ch)break;
+                hero+=ch>=32 && ch<127 && ch!='%'?char(ch):'?';
+            }
+            details[j]=hero.empty()?stats:hero+" - "+stats;
+            // Reserve the portrait gutter and keep the class visible on long rows.
+            if(width(details[j])>288){
+                while(!hero.empty() && width(hero+"... - "+stats)>288)hero.pop_back();
+                details[j]=hero.empty()?stats:hero+"... - "+stats;
+            }
+            unsigned name=ld32(0x4f8eb0+4*s.cards[j][2]);
+            if(!name)continue;
+            unsigned tex=invoke(0x17365c,{0x53fa80,name});
+            if(!tex || tex>0x1fffffc || ld16(tex)!=100 || ld16(tex+2)!=100)continue;
+            // Centre the head and both labels together using the game's font metrics.
+            const unsigned x=217-(std::min(288u,std::max(width(titles[j]),width(details[j])))+1)/2-40;
+            const unsigned y=235+35*j;
+            if(!checked){
+                checked=true;
+                const unsigned archive=invoke(0x173558,{0x534090});
+                framed=archive!=0;
+                for(unsigned k=0;framed && k<std::size(trim);++k){
+                    // Archive names are narrow strings, unlike menu text.
+                    const char* name=trim[k].name;
+                    unsigned dest=buf;
+                    do { st8(dest++,*name); } while(*name++);
+                    const unsigned entry=invoke(0x171de4,{archive,buf});
+                    const unsigned t=tiles[k]=entry && entry<=0x1fffff8?ld32(entry+4):0;
+                    framed=t && t<=0x1fffffc && ld16(t) && ld16(t+2);
+                }
+            }
+            if(framed){
+                // The top and bottom tiles contain a second strip halfway
+                // down. Cover it with the inset portrait on the next layer.
+                for(unsigned k=0;k<std::size(trim);++k){
+                    const auto& part=trim[k];
+                    sprite(tiles[k],x+part.dx,y+part.dy,part.w,part.h,6);
+                }
+                sprite(tex,x+2,y+2,30,30,7);
+            }else{
+                panel(x+1,y+4,32,26);
+                sprite(tex,x+4,y+4,26,26,7);
+            }
+            portrait[j]=true;
+        }
+        // The game walks each ordering bucket in reverse submission order.
         panel(19,128,356,252);panel(387,128,234,252);
         unsigned font=caller.r[9].w[0];
         constexpr unsigned gold=0x804ba3d6, ivory=0x80cde1ee, muted=0x808f9b9c, green=0x8077d794;
@@ -507,6 +644,10 @@ struct RtaOptions {
         invoke(0x180500,{});
         font=ld32(0x4f7104); // Import browser body font.
         invoke(0x1800b8,{font,7,ivory,~0u});
+        if(s.soloStart==2){
+            text(504,164,gold,"No server reply");
+            text(504,181,ivory,"Solo closes room");
+        }
         text(197,169,ivory,"Room Code: "+std::to_string(room::code()));
         text(197,189,ivory,std::string("Mode: ")+lobbyModes[s.mode]);
         // The save screen uses one-based difficulty, with zero mapped to Adventurous.
@@ -514,28 +655,23 @@ struct RtaOptions {
         if(s.mode<=1 && difficulty && difficulty<=4)
             text(197,209,ivory,std::string("Difficulty: ")+levels[difficulty-1]);
         for(unsigned j=0;j<4;++j){
-            auto &card=s.cards[j];
-            std::string line=room::lobbyNames[j].empty()?"P"+std::to_string(j+1):room::lobbyNames[j];
-            const auto profileLength=line.size();
-            unsigned color=muted;
-            if(j>=room::joined())line="Open";
-            else if(card[0] && card[0]<=7 && card[2]<12){
-                line+=" - L"+std::to_string(card[1])+" "+sandbox.races[card[2]]+" "+sandbox.jobs[card[0]-1]+" - Ready";
-                color=green;
-            }else{
-                line+=card[3]?" - Creating Character":" - Waiting";
-                color=ivory;
-            }
-            unsigned y=241+35*j;
-            sandbox.writeText(buf,line.c_str());
-            // Measure in the native font. Wide profile names can overflow even
-            // before a character is ready, and names may contain " - ".
-            if(j<room::joined() && invoke(0x181bf8,{font,buf,1000000})>328){
-                text(197,y-8,color,line.substr(0,profileLength));
-                text(197,y+8,color,line.substr(profileLength+3));
+            const unsigned y=241+35*j;
+            if(j>=players){text(197,y,muted,"Open");continue;}
+            const auto &card=s.cards[j];
+            std::string name=room::lobbyNames[j].empty()?"P"+std::to_string(j+1):room::lobbyNames[j];
+            if(selected(j)){
+                unsigned x=portrait[j]?217:197;
+                text(x,y-8,green,titles[j]);
+                text(x,y+8,ivory,details[j]);
                 continue;
             }
-            text(197,y,color,line);
+            std::string state=card[3]?"Creating Character":"Waiting";
+            auto line=name+" - "+state;
+            sandbox.writeText(buf,line.c_str());
+            if(invoke(0x181bf8,{font,buf,1000000})>328){
+                text(197,y-8,ivory,name);
+                text(197,y+8,ivory,state);
+            }else text(197,y,ivory,line);
         }
         invoke(0x180500,{});
         invoke(0x1800b8,{caller.r[9].w[0],7,ivory,~0u});
@@ -591,7 +727,8 @@ struct RtaOptions {
             else if(phase==room::connecting)row(-1,"Connecting...");
             else if(room::lobbyState.active){
                 auto &s=room::lobbyState;
-                if(room::seat()==1)row(-1,s.locked || s.committed?"Starting...":"Start Game");
+                if(room::seat()==1)row(-1,s.locked || s.committed?"Starting...":
+                    s.soloStart==2?"Start Solo (Offline)":s.soloStart==1?"Starting online...":"Start Game");
                 row(-1,badHero?"Retry Import":"Import Character");
                 row(-1,"Create Character");
                 if(room::seat()==1)row(-1,"Select Mode");
@@ -748,15 +885,15 @@ struct RtaOptions {
             }
         }else if(screen==session || screen==waitingRoom){
             auto before=room::phase();
+
             if(before!=room::failed && before!=room::staging)room::poll();
-            if(s.active)room::stage(yes && i==0 && before==room::approve && s.ready());
+            if(s.active)room::stage(yes && i==0 && before==room::approve && room::phase()==before && s.ready());
             if(room::phase()==room::needTrust && room::campaign.empty()){
                 if(confirmCampaign)show(trustHost);
                 else room::campaign.assign(RtaParty::size,0);
             }
             if(!s.active && before==room::approve && yes && i==0)room::acceptGuest();
             if(room::phase()==room::playing){
-                // Continue at the campaign selector with one seat per peer.
                 st32(rta_layout::count,room::size());st32(rta_layout::state,4);
                 st32(rta_layout::menu,rta_layout::nextMenu);st32(rta_layout::cursor,0);
                 heroes.choices.clear();badHero=false;show(normal);
@@ -876,7 +1013,9 @@ struct RtaOptions {
                 row(resetRow,resetDone?"Defaults Restored":"Reset all Visual settings");
             }else if(page==8){
                 toggle(visual::smooth,"Anti-aliasing");
-                toggle(visual::grade,native?"Colour grading":"Colour boost");
+                constexpr const char* levels[]={"Off","Level 1","Level 2","Level 3","Level 4","Level 5"};
+                row(-1,std::string("Color Boost Level: ")+levels[visual::tone()&7]);
+                row(-1,std::string("Contrast Level: ")+levels[visual::tone()>>3]);
                 toggle(visual::textures,"HD packs (restart)");
                 if(native)toggle(visual::anisotropic,"Anisotropic filtering");
             }else if(page==9){
@@ -896,6 +1035,7 @@ struct RtaOptions {
                     row(-1,std::string("UI quality: ")+std::array{"Original","Enhanced","HD"}[visual::uiQuality(bits)]);
                     row(-1,"UI scale: "+std::to_string(visual::zoom(bits))+"%");
                     toggle(visual::uiPack,"HD UI textures");
+                    row(-1,std::string("Geometry smoothing: ")+std::array{"Off","Low","Medium","High"}[visual::geometry.load()]);
                 }else{
                     toggle(visual::meshes,"Native character meshes");
                     toggle(visual::renderer,"Enhanced geometry");
@@ -935,6 +1075,11 @@ struct RtaOptions {
         st32(table+16*count+4,cursor*257);
     }
     void label(unsigned entry,unsigned dest){
+        // The local import picker temporarily reuses the pause table.
+        if(entry==RtaParty::pause+8*16 && !(rta_party.active && rta_party.picker)){
+            sandbox.writeText(dest,"Quit to Main Menu");
+            return;
+        }
         if(rta_party.active){rta_party.label(entry,dest);return;}
         unsigned i=(entry-table)/16;
         std::string_view text;
@@ -1062,7 +1207,14 @@ struct RtaOptions {
             consume=yes|0xc0a000;
         } else if(page>=7 && page<=10 && ((press&yes) || (repeat&0xc0a000))){
             auto bits=visual::requested();
-            if(page==10 && (bits&visual::nativeMode) && index>0){
+            if(page==8 && (index==1 || index==2)){
+                unsigned shift=index==1?0:3;
+                unsigned levels=visual::tone();
+                unsigned next=(((levels>>shift)&7u)+((repeat&0x408000)?5u:1u))%6u;
+                levels=(levels&~(7u<<shift))|(next<<shift);
+                visual::setTone(levels);
+                bits=(bits&~visual::grade)|((levels&7)?unsigned(visual::grade):0u);
+            }else if(page==10 && (bits&visual::nativeMode) && index>0){
                 if(index==3 || index==4){
                     const unsigned count=index==4?6:3;
                     const auto level=index==3?visual::uiQuality(bits):(bits>>23)&7;
@@ -1070,6 +1222,8 @@ struct RtaOptions {
                     if(index==4)bits=(bits&~visual::zoomMask)|(next<<23);
                     if(index==3)bits=(bits&~(visual::displayUI|visual::filterMask))|
                         (next?visual::displayUI|(next==2?visual::filterMask:2u<<21):0);
+                }else if(index==6){
+                    visual::setGeometry((visual::geometry.load()+((repeat&0x408000)?3:1))%4);
                 }else if(index==5){
                     bits^=visual::uiPack;
                 }else{
@@ -1087,7 +1241,7 @@ struct RtaOptions {
             }else{
                 constexpr unsigned switches[][7]={
                     {visual::nativeMode,visual::economy},
-                    {visual::smooth,visual::grade,visual::textures,visual::anisotropic},
+                    {visual::smooth,0,0,visual::textures,visual::anisotropic},
                     {0,0,visual::occlusion,visual::bloom,visual::reflections,visual::haze,visual::water},
                     {visual::animation,visual::meshes,visual::renderer,visual::shadows}};
                 bits^=switches[page-7][index];

@@ -55,7 +55,7 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
         source=remote.ToString();
     using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
     using var stop = CancellationTokenSource.CreateLinkedTokenSource(stopping, ctx.RequestAborted);
-    var me = new Player(stop){Name=profile};
+    var me = new Player(stop){Name=profile, HeroNames=staging && ctx.Request.Headers["X-Champions-Hero-Names"]=="1"};
     var ct = stop.Token;
     Party? room = null;
     int code = 0;
@@ -117,7 +117,7 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                     room.People.Add(me);
                     tokens.Add(me.Token, me);
                     stop.CancelAfter(TimeSpan.FromMinutes(10));
-                    me.Text($"HELLO {code} {me.Seat} {room.Capacity} {me.Token} {udpPort}");
+                    me.Text($"HELLO {code} {me.Seat} {room.Capacity} {me.Token} {udpPort}"+(me.HeroNames?" HERO15":""));
                     foreach (var p in room.People){
                         if(p.Name.Length>0)
                             foreach(var q in room.People)
@@ -129,7 +129,11 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                 else if (!room.Live)
                 {
                     if(room.Staging){
-                        if(size==9 && buffer[0]==2){
+                        if((size==9 || (size==24 && me.HeroNames)) && buffer[0]==2){
+                            if(size==24)for(int i=9;i<size;i++)
+                                if(buffer[i]>126 || buffer[i]==37 || (buffer[i]!=0 && buffer[i]<32))return;
+                            Array.Clear(room.Names,15*me.Seat,15);
+                            if(size==24 && buffer[2]!=0)Array.Copy(buffer,9,room.Names,15*me.Seat,15);
                             if(buffer[1]>3 || buffer[2]>7 || buffer[4]>=12 ||
                                (buffer[2]!=0 && buffer[3]==0))return;
                             if(me.Seat==0)room.Snapshot[0]=buffer[1];
@@ -138,7 +142,7 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                             continue;
                         }
                         if(size==31 && buffer[0]==1 && me.Seat==0){
-                            if(room.People.Count>=2 && buffer[1]==room.People.Count &&
+                            if((room.People.Count>=2 || room.Snapshot[0]!=3) && buffer[1]==room.People.Count &&
                                room.People.All(p=>room.Snapshot[1+7*p.Seat]!=0) &&
                                buffer.AsSpan(2,29).SequenceEqual(room.Snapshot)){
                                 room.Pending=++room.Serial;
@@ -150,7 +154,7 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                         if(room.Pending==0 || BitConverter.ToInt32(buffer,1)!=room.Pending)continue;
                         me.Accepted=room.Pending;
                         if(room.People.Any(p=>p.Accepted!=room.Pending))continue;
-                    }else if (size != 1 || buffer[0] != 1 || me.Seat != 0 || room.People.Count < 2) return;
+                    }else if (size != 1 || buffer[0] != 1 || me.Seat != 0) return;
                     // Freeze membership under gate before publishing links or routing packets.
                     room.Capacity = room.People.Count;
                     room.Live = true;
@@ -203,9 +207,11 @@ sealed class Party(int capacity,bool staging)
     public bool Staging=staging;
     public int Pending,Serial;
     public readonly byte[] Snapshot=new byte[29];
+    public readonly byte[] Names=new byte[4*15];
     public void Publish(){
         Pending=0;
-        foreach(var p in People)p.Text("ROSTER "+Convert.ToHexString(Snapshot));
+        var roster="ROSTER "+Convert.ToHexString(Snapshot);
+        foreach(var p in People)p.Text(p.HeroNames?roster+Convert.ToHexString(Names):roster);
     }
     public int Capacity = capacity;
     public bool Live;
@@ -214,6 +220,7 @@ sealed class Party(int capacity,bool staging)
 sealed class Player(CancellationTokenSource stop)
 {
     public CancellationTokenSource Stop = stop;
+    public bool HeroNames;
     public string Name = "";
     public string Token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
     public int Seat,Accepted;

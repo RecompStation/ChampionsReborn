@@ -354,7 +354,7 @@ struct ActorBatch {
     champions::Vec lightOrigin{};
     unsigned socketJoint=~0u;
     engine::render::PreviewLight previewLight{};
-    bool sky{},opaqueSkin{},inverseCoverage{};
+    bool sky{},opaqueSkin{},inverseCoverage{},bodySheet{};
     Corner corners[84]{};
     // Cull only when every vertex is outside the same homogeneous plane.
     // Offscreen casters remain available to the light and reflection maps.

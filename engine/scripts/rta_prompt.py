@@ -314,6 +314,9 @@ if "discStart" in hooks:
         # The confirmed scheduler restores its pad history before this
         # optional speculative actor allocation. Require a pending local sample.
         ("discClone", "if (ps2::room::skipDiscPrediction()) goto L_0013B59C;"),
+        # 13DD88 reports no remote rows for a host-only roster. Suppress
+        # only the automatic 240-frame exit, never the player's Exit command.
+        ("discLastGuest", "if (ps2::room::size()==1 && ps2::room::phase()==ps2::room::playing) set32(c.r[2],0);"),
         ("discComm", "if (ps2::room::inDiscLoop()) { c.pc=c.r[31].w[0]; return; }"),
     ):
         inject(name, "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n    "+body+"\n#endif", "rta_room")
@@ -571,6 +574,11 @@ inject('notice', '''
         previous=now;
         if (now-start>=60 && ld32(timer)==8u) st32(timer,0xfffffff0u);
     }''')
+# Only the return from the difficulty draw has the matching link register.
+# Other branches here include the overwrite prompt and the empty selection.
+inject("init", "    rta_options.resetSaveDetails();", "rta_options")
+inject("saveDetails", """    if(c.r[31].w[0]==0x@saveDetails && !room::saveAccess.watching())
+        rta_options.drawSaveDetails(c);""", "rta_options")
 unit = source("footer")
 # Also update previously generated two-step menus on incremental builds.
 # Skip the highlight only during Yes/No. E510 resumes the panel background.
@@ -595,6 +603,21 @@ inject("emptyLoad", """    {
     }""")
 
 def save_browser(text):
+    # The outer window is centered. Move its center down half the extra
+    # height so the slots, highlight, and all original hit targets stay put.
+    extra = "rta_options.saveExtension(rtaChoosingSlot)"
+    for anchor, old, new in [
+        ("footerText", "set32(c.r[5], 0u + 320u);", f"set32(c.r[5], 320u + {extra});"),
+        ("background", "set32(c.r[9], 0u + 196u);", f"set32(c.r[9], 196u + {extra});"),
+        ("background", "st32((c.r[29].w[0]), 0u);", f"st32((c.r[29].w[0]), {extra}/2);"),
+    ]:
+        start = text.index(label(anchor)+"\n")
+        end = text.index(label("confirm")+"\n",start) if anchor=="footerText" else text.index("c.budget -=", text.index("0u + 569u", start))
+        block = text[start:end]
+        if new not in block:
+            if block.count(old)!=1:
+                raise SystemExit("Unexpected save browser layout at "+anchor)
+            text=text[:start]+block.replace(old,new)+text[end:]
     # The browser reads its pad index separately from the pause menu owner.
     # Apply this to incremental builds too, without moving any original labels.
     marker = "// RTA private browser"

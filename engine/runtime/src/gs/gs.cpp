@@ -75,19 +75,21 @@ static void illuminate(const bridge::Input& in,ui::List& list,champions::display
     bool reflections=flags&visual::reflections,mist=flags&visual::mist;
     float w=float(in.viewWidth),h=float(in.viewHeight);
     f.ready=false;
-    if(!(flags&visual::enhanced) || !terrain.depthScale || !w || !h)return;
+    // Skin normals need the projection basis even with only depth relief enabled.
+    if((!(flags&(visual::enhanced|visual::lighting)) && !visual::geometryLevel()) || !terrain.depthScale || !w || !h)return;
     Scene snapshot;
     snapshot.camera={in.camera,in.lens.x/w,in.lens.y/h};
+    unsigned slots=0;
     for(unsigned i=0;i<in.count && i<std::size(in.actors);i++){
         auto& a=in.actors[i];
-        if(a.slot>=4 || !a.position.finite())continue;
+        if(a.slot>=4 || !a.position.finite() || (slots&(1u<<a.slot)))continue;
+        slots|=1u<<a.slot;
         snapshot.nodes.push_back({Kind::player});
         snapshot.nodes.back().local.origin=a.position;
-        break;
     }
     f.build(snapshot,in.lens.scale,in.lens.bias,{-.48f,-.37f,.78f},(shadows && !(flags&visual::gpuShadows)) || reflections,
-            flags&visual::economy,&terrain.world,terrain.images,revision,terrain.sky);
-    if(!f.ready)return;
+            flags&visual::economy,&terrain.world,terrain.images,revision,terrain.sky,flags&visual::renderer);
+    if(!f.ready || !(flags&visual::enhanced))return;
     effects={lights,shadows,reflections,mist};
     auto casts=effects.illuminate(f,w,h,in.lens.x,
         list,terrain.fixtures,terrain.flames,batches,[&](Id id){return terrain.surface(id);});
@@ -271,10 +273,10 @@ static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unuse
     // Water writes only its own quad colours. Terrain preparation reads the
     // same immutable light map and owns a separate vertex stream.
     auto build=[&]{
-        if(enabled && !list.originalInventory && terrain.depthScale && !(isolated && list.turntable(input->viewWidth,input->viewHeight)))
+        if(enabled && !list.originalEffect && !list.originalInventory && terrain.depthScale && !(isolated && list.turntable(input->viewWidth,input->viewHeight)))
             gpu::planNativeFrame(input->viewWidth,input->viewHeight,native.lightingFrame,input->status);
     };
-    if(enabled && isolated && native.lightingFrame.ready && input->lens.x>0 && !list.water.empty())
+    if(enabled && isolated && (visual::flags()&visual::enhanced) && native.lightingFrame.ready && input->lens.x>0 && !list.water.empty())
         effects.waterPass(native.lightingFrame,float(input->viewWidth),float(input->viewHeight),list,build);
     else build();
 #endif
@@ -296,7 +298,7 @@ static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unuse
     native.begin(frame,(!direct && bridge::enabled()) || (scene::target && scene::target==frame));
 #ifdef PS2_GPU
     if(mesh::nativeFrame){
-        if(enabled && !list.originalInventory && list.models.parts && (terrain.drawn || isolated) &&
+        if(enabled && !list.originalEffect && !list.originalInventory && list.models.parts && (terrain.drawn || isolated) &&
            gpu::beginModels(input->viewWidth,input->viewHeight)){
             // Character previews can exist before a WORLD is mounted.
             if(!terrain.files.attempted)terrain.files.open(g_options.game_dir,g_options.disc_path,false);
@@ -311,7 +313,7 @@ static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unuse
         if(enabled && isolated)
             gpu::drawInterface(list,input->viewWidth,input->viewHeight,frame,epoch);
         mark("objects");
-        if(isolated)gpu::sealNativeFrame(frame,epoch);
+        if(isolated)gpu::sealNativeFrame(frame,epoch,input?input->area:0);
         mark("seal");
     }
 #endif
@@ -1235,9 +1237,12 @@ void transfer(const State &s, std::uint64_t dir) {
                 const auto& ctx=s.ctx[0];
                 // Context 0 blended sprite, (source - destination) * FIX +
                 // destination, resolving a 16-bit surface to 32-bit colour.
-                if(capture::seedInventory && (s.prim&0x27f)==0x56 && (ctx.alpha&0xff000000ffull)==0x64 &&
-                   ((ctx.tex0>>20)&63)==2 && ((ctx.frame>>24)&63)==0)
-                    capture::seedBackdrop(s);
+                if((s.prim&0x27f)==0x56 && (ctx.alpha&0xff)==0x64 &&
+                   ((ctx.tex0>>20)&63)==2 && ((ctx.frame>>24)&63)==0){
+                    gpu::inventoryFeedback(unsigned(ctx.alpha>>32)&255);
+                    if(capture::seedInventory && !(ctx.alpha&0xff00000000ull))capture::seedBackdrop(s);
+                    else gpu::draw(s,s.queue,needed);
+                }
                 else gpu::draw(s,s.queue,needed);
             }
 #endif

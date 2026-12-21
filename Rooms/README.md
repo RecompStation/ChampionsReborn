@@ -37,8 +37,11 @@ curl -fsS https://rooms.example.org/health
 Choose Online Multiplayer > Host New Game. Share the
 four-digit code privately. The lobby has four slots including the host.
 Guests choose Join Existing Game, paste the code with Ctrl+V or adjust
-digit pairs with the D-pad, then select Join. The host chooses Start Game
-as soon as at least one guest has joined. Starting locks the roster.
+digit pairs with the D-pad, then select Join. The host can start alone
+and stay online with the updated server and client. Competitive Arena
+requires at least two players. Starting locks the roster.
+If an older character lobby ignores a solo start for two seconds, the host
+can confirm Start Solo (Offline) to leave the room and play locally.
 Each computer supplies one player. Updated hosts fall back to two slots on
 older services. Update the server and all clients for flexible lobbies.
 Direct LAN is the separate two-player IP mode and needs no service.
@@ -63,7 +66,9 @@ endpoint only. To verify play, join with multiple clients and review the
 The USA v2.00 launcher requests the character lobby with
 `X-Champions-Characters: 1`. Update the service before distributing the
 launcher. Legacy clients continue to use separate rooms on the same service.
-The service sees lobby profile names, class, level, race and mode. Character
+The service sees lobby profile names, class, level, race and mode. Updated
+character lobbies also share the selected character name (up to 15 display
+characters) with the service and other updated players in the room. Character
 records and campaign data use the encrypted relay after GO. Joining or
 changing a selection cancels a pending start. Every seat must acknowledge
 the current roster before the service freezes membership.

@@ -105,7 +105,7 @@ public:
     // ---- emulation thread. `now` is seconds on one steady clock, the same one render() gets.
     void push(const std::int16_t *lr, std::size_t frames, double now);
     // Once per video frame, before the wait for the sound: how fast the game runs is measured between these.
-    void frame(double now);
+    void frame(double now, bool clock_paced = false);
     // Seconds the emulation spent waiting for the sound (that is not slowness of the game).
     void note_wait(double seconds) { wait_since_ += seconds; }
     // Sound waiting, in milliseconds of game time (what the title bar shows).
@@ -143,7 +143,7 @@ private:
 
     // emulation thread only
     struct Mark {
-        double alive;
+        double alive, wall;
         std::uint64_t pushed;
     };
     std::vector<Mark> marks_;

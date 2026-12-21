@@ -1,5 +1,6 @@
 #pragma once
 #include "render.hpp"
+#include "engine/ranges.hpp"
 #include <unordered_set>
 #include <span>
 
@@ -58,8 +59,12 @@ struct Map {
     }
     void raster(Vec a,Vec b,Vec c,Coverage bounds,Vec color,render::Image texture,
                 const Vertex* va,const Vertex* vb,const Vertex* vc,bool cutout){
+        budget-=bounds.cost;
+        rasterRows(a,b,c,bounds,color,texture,va,vb,vc,cutout);
+    }
+    void rasterRows(Vec a,Vec b,Vec c,Coverage bounds,Vec color,render::Image texture,
+                    const Vertex* va,const Vertex* vb,const Vertex* vc,bool cutout){
         auto [cost,det,x0,x1,y0,y1]=bounds;
-        budget-=cost;
         Vec d=b-a,e=c-a;
         for(int y=y0;y<y1;++y)for(int x=x0;x<x1;++x){
             float u=x+.5f-a.x,v=y+.5f-a.y;
@@ -225,7 +230,7 @@ struct Frame {
     std::unordered_set<Id> staticInstances;
     std::uint64_t revision=0;
     void build(const Scene& scene,float depthScale,float depthBias,Vec direction,bool needMap,bool low=false,
-               const Scene* world=nullptr,std::span<const render::Image> images={},std::uint64_t version=0,Environment environment={}){
+               const Scene* world=nullptr,std::span<const render::Image> images={},std::uint64_t version=0,Environment environment={},bool followView=false){
         count=0;
         camera=scene.camera;
         scale=depthScale;bias=depthBias;
@@ -234,7 +239,20 @@ struct Frame {
         ready=camera.valid() && scale>0 && sun.finite();
         if(!ready)return;
         focus=camera.pose.point({0,0,320});
-        for(auto& node:scene.nodes)if(node.kind==Kind::player){focus=node.local.origin;break;}
+        unsigned players=0;
+        float heights=0;
+        for(auto& node:scene.nodes)if(node.kind==Kind::player){
+            if(!players)focus=node.local.origin;
+            heights+=node.local.origin.z;
+            ++players;
+        }
+        // In co-op slot zero can be remote. Anchor the map to the visible
+        // ground so walking across a stationary view cannot drag its edge.
+        if(followView && players>1){
+            auto& pose=camera.pose;
+            float depth=std::abs(pose.z.z)>.1f?(heights/players-pose.origin.z)/pose.z.z:0;
+            focus=pose.point({0,0,depth>0 && depth<1024?depth:320.f});
+        }
         map.economy=low;
         if(!needMap){
             if(!map.samples.empty() || revision){
@@ -252,6 +270,37 @@ struct Frame {
                 revision=version;
                 tileCenter=focus;
                 staticInstances.clear();
+                // Select in original order (including the shared coverage
+                // budget), then own disjoint rows. Each pixel sees exactly
+                // the same sequence of depth ties and second surfaces.
+                struct Job { Vec a,b,c; Map::Coverage bounds; Id first,material; };
+                constexpr unsigned rows=32;
+                struct Scratch {
+                    std::vector<Job> jobs;
+                    std::array<std::vector<unsigned>,384/rows> bands;
+                };
+                static thread_local Scratch scratch;
+                auto& jobs=scratch.jobs;
+                auto& bands=scratch.bands;
+                jobs.clear();
+                for(auto& band:bands)band.clear();
+                auto flush=[&]{
+                    if(jobs.empty())return;
+                    engine::sharedRanges().run(terrain.side/rows,[&](std::size_t band) noexcept {
+                        unsigned lo=unsigned(band)*rows;
+                        for(unsigned index:bands[band]){
+                            auto& job=jobs[index];
+                            auto bounds=job.bounds;
+                            bounds.y0=std::max<unsigned>(lo,bounds.y0);
+                            bounds.y1=std::min<unsigned>(lo+rows,bounds.y1);
+                            auto idx=world->indices.data()+job.first;
+                            terrain.rasterRows(job.a,job.b,job.c,bounds,{},images[job.material],
+                                &world->vertices[idx[0]],&world->vertices[idx[1]],&world->vertices[idx[2]],false);
+                        }
+                    },1);
+                    jobs.clear();
+                    for(auto& band:bands)band.clear();
+                };
                 for(auto& m:world->meshes){
                     if(!terrain.budget)break;
                     if(m.material>=images.size() || !images[m.material].w)continue;
@@ -262,9 +311,17 @@ struct Frame {
                         auto& a=world->vertices[world->indices[j]];
                         auto& b=world->vertices[world->indices[j+1]];
                         auto& c=world->vertices[world->indices[j+2]];
-                        terrain.cast(a.position,b.position,c.position,{},images[m.material],&a,&b,&c);
+                        auto p=terrain.project(a.position),q=terrain.project(b.position),r=terrain.project(c.position);
+                        auto bounds=terrain.coverage(p,q,r);
+                        if(!bounds.cost || bounds.cost>terrain.budget)continue;
+                        terrain.budget-=bounds.cost;
+                        for(unsigned band=bounds.y0/rows;band*rows<bounds.y1;++band)
+                            bands[band].push_back(unsigned(jobs.size()));
+                        jobs.push_back({p,q,r,bounds,j,m.material});
+                        if(jobs.size()==16384)flush();
                     }
                 }
+                flush();
             }
             map=terrain;
             map.budget=map.side*map.side*12;

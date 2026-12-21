@@ -258,7 +258,7 @@ void SoundPipe::push(const std::int16_t *lr, std::size_t frames, double now) {
     dropped_ += frames - took;
 }
 
-void SoundPipe::frame(double now) {
+void SoundPipe::frame(double now, bool clock_paced) {
     const double dt = pace_frame_time_ < 0.0 ? 0.0 : std::max(0.0, now - pace_frame_time_);
     pace_frame_time_ = now;
     // Keep room to replenish audio while playback is stretched. Once tempo
@@ -277,7 +277,7 @@ void SoundPipe::frame(double now) {
     double alive = alive_;
     if (last_push_t_ >= 0.0 && now - last_push_t_ < kStall) alive += std::max(0.0, now - last_push_t_ - wait_since_);
     const std::size_t size = marks_.size();
-    marks_[marks_next_] = {alive, pushed_};
+    marks_[marks_next_] = {alive, now, pushed_};
     marks_next_ = (marks_next_ + 1) % size;
     marks_count_ = std::min(marks_count_ + 1, size);
     const auto back = [&](std::size_t k) -> const Mark & { return marks_[(marks_next_ + size - 1 - k) % size]; };  // 0 is the newest
@@ -290,7 +290,12 @@ void SoundPipe::frame(double now) {
     const double rate = measured >= 0.0 ? measured : 1.0;  // unknown until a few frames have gone by
     rate_.store(std::max(0.02, std::min(8.0, rate)), std::memory_order_relaxed);
     double longest = 0.0;
-    for (std::size_t k = 1; k < marks_count_ && alive - back(k).alive < kGapWindow; ++k) longest = std::max(longest, back(k - 1).alive - back(k).alive);
+    // A clock-paced producer can sleep through most of a refresh. Age
+    // isolated stalls in real seconds, still measuring only actual work.
+    for (std::size_t k = 1; k < marks_count_; ++k) {
+        if ((clock_paced ? now - back(k).wall : alive - back(k).alive) >= kGapWindow) break;
+        longest = std::max(longest, back(k - 1).alive - back(k).alive);
+    }
     frame_gap_.store(longest, std::memory_order_relaxed);
 }
 

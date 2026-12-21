@@ -66,6 +66,28 @@ def graphics_api(data):
     except (OSError,UnicodeError):
         return 0
 
+def geometry_settings(data):
+    try:
+        value=(data/"geometry.txt").read_text().strip()
+        if value in ("0","1","2","3"):
+            return int(value)
+    except OSError:
+        pass
+    return 0
+
+def valid_tone(value):
+    # Legacy two-bit pairs or two three-bit levels marked with bit 6.
+    return 0<=value<=15 or (64<=value<=109 and (value&7)<=5)
+
+def tone_settings(data,flags):
+    try:
+        tone=int((data/"tone.txt").read_text().strip())
+        if valid_tone(tone):
+            return tone
+    except (OSError,ValueError):
+        pass
+    return (flags>>3)&1
+
 def visual_settings(data):
     try:
         bits=int((data/"visual.txt").read_text().strip())
@@ -250,6 +272,8 @@ def run(options, number):
              RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",RTA_INSTANCE=str(number),PS2_WINDOW_TITLE="Champions - Return to Arms"+suffix+(" (temporary saves)" if number>1 else ""))
     visual=visual_settings(data)
     env["RTA_VISUAL"]=str(visual)
+    env["RTA_GEOMETRY"]=str(geometry_settings(data))
+    env["RTA_TONE"]=str(tone_settings(data,visual))
     env["RTA_RENDER_HZ"]=str(render_hz(data))
     env["RTA_GRAPHICS_API"]=str(graphics_api(data))
     if env.get("RTA_TERRAIN_PASS")=="native-only":
@@ -331,6 +355,12 @@ def run(options, number):
             hz_line=re.fullmatch(r"\[rta-hz\] (0|90|120|144|165|240)",line.strip())
             if hz_line:
                 (data/"render-hz.txt").write_text(hz_line[1])
+            geometry_line=re.fullmatch(r"\[rta-geometry\] ([0-3])",line.strip())
+            if geometry_line:
+                (data/"geometry.txt").write_text(geometry_line[1])
+            tone_line=re.fullmatch(r"\[rta-tone\] ([0-9]{1,3})",line.strip())
+            if tone_line and valid_tone(int(tone_line[1])):
+                (data/"tone.txt").write_text(tone_line[1])
             api_line=re.fullmatch(r"\[rta-api\] ([01])",line.strip())
             if api_line:
                 (data/"graphics-api.txt").write_text(api_line[1])

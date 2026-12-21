@@ -19,7 +19,8 @@ struct Raster {
     @location(0) uv: vec2f,
     @location(1) color: vec4f,
     @location(2) @interpolate(flat) image: u32,
-    @location(3) world:vec3f
+    @location(3) world:vec3f,
+    @location(4) smoothNormal:vec3f
 }
 @group(0) @binding(0) var<storage,read> vertices: array<Vertex>;
 @group(0) @binding(1) var<storage,read> pixels: array<u32>;
@@ -28,13 +29,13 @@ struct Raster {
 }
 fn staticVertex(i:u32)->Raster {
     let p=vertices[i];
-    return Raster(p.pos,p.uv,unpack4x8unorm(p.color)*(255.0/128.0),p.image,worldPoint(p.pos,p.image));
+    return Raster(p.pos,p.uv,unpack4x8unorm(p.color)*(255.0/128.0),p.image,worldPoint(p.pos,p.image),vec3f(0));
 }
 struct SourcePoint {
     position:vec4f,
     joints:u32,
     weights:u32,
-    padding:vec2u
+    normal:vec2u
 }
 @group(0) @binding(2) var<storage,read> points:array<SourcePoint>;
 @group(0) @binding(3) var<storage,read> instances:array<vec4u>;
@@ -47,6 +48,7 @@ var<workgroup> outside:atomic<u32>;
                                           @builtin(local_invocation_index) lane:u32){
     let index=arrayLength(&candidates)-1u-group.x;
     let entry=candidates[index];
+    // A curved patch can extend outside its original control hull.
     if(lane==0u){atomicStore(&outside,15u);}
     workgroupBarrier();
     var mask=15u;
@@ -61,26 +63,108 @@ var<workgroup> outside:atomic<u32>;
     atomicAnd(&outside,mask);
     storageBarrier();
     workgroupBarrier();
-    if(lane==0u && atomicLoad(&outside)!=0u){candidates[index].w=0u;}
+    if(lane==0u && atomicLoad(&outside)!=0u && ((entry.z>>24u)&3u)==0u){candidates[index].w=0u;}
 }
 @vertex fn skin(@builtin(vertex_index) i:u32,@builtin(instance_index) instance:u32) -> Raster {
     return skinnedVertex(i,instance);
 }
+// Cubic PN triangles in posed space. One bit per directed edge identifies
+// manifold neighbours with identical source positions, normals and bindings.
+fn pnWeights(index:u32,rate:u32)->vec3f {
+    let tri=index/3u;
+    let row=u32(sqrt(f32(tri)));
+    let column=tri-row*row;
+    let corner=index%3u;
+    let flip=(column&1u)!=0u;
+    let r=row+select(0u,1u,corner==1u || (corner==2u && !flip));
+    let c=column/2u+select(0u,1u,corner==2u || (corner==1u && flip));
+    return vec3f(f32(rate-r),f32(r-c),f32(c))/f32(rate);
+}
+fn pnEdge(info:vec4u,i:u32,a:Raster,b:Raster,u:f32,v:f32,uvw:f32)->vec3f {
+    let bit=info.z+i;
+    let word=instances[info.y+bit/128u][(bit/32u)%4u];
+    if((word&(1u<<(bit%32u)))==0u){return vec3f(0);}
+    let n=a.smoothNormal;
+    let m=b.smoothNormal;
+    let d=a.pos-b.pos;
+    let edge=triple(8u)*d.x-triple(11u)*d.y+triple(14u)*d.w;
+    // Reject folded edges. Bound the displacement on coarse silhouettes.
+    // Limit displacement on front-facing surfaces where small offsets can
+    // push the body through close-fitting trim. Use only edge endpoints so
+    // both incident triangles always evaluate the same curve.
+    let deltaEye=triple(5u)-0.5*(a.world+b.world);
+    let view=deltaEye*inverseSqrt(max(dot(deltaEye,deltaEye),1e-12));
+    let facing=max(abs(dot(n,view)),abs(dot(m,view)));
+    let bend=smoothstep(0.35,0.8,dot(n,m))*bitcast<f32>(info.w)*0.7*
+             (1.0-0.97*smoothstep(0.12,0.55,facing));
+    let ab=n*dot(edge,n);
+    let ba=-m*dot(edge,m);
+    // The PN centre control is the corner centroid plus one quarter
+    // of the sum of the six cubic boundary control displacements.
+    return bend*(u*v*(u*ab+v*ba)+0.5*uvw*(ab+ba));
+}
 fn skinnedVertex(i:u32,instance:u32)->Raster {
-    let entry=instances[instance];
-    if(entry.w==0u){return Raster(vec4f(2,2,2,1),vec2f(0),vec4f(0),0u,vec3f(0));}
+    var entry=instances[instance];
+    if(entry.w==0u){return Raster(vec4f(2,2,2,1),vec2f(0),vec4f(0),0u,vec3f(0),vec3f(0));}
+    let rate=1u+((entry.z>>24u)&3u);
+    if(rate==1u){return poseVertex(i,entry);}
+    let info=instances[entry.x];
+    entry.x=info.x;
+    entry.z &= 0x80ffffffu;
+    let start=entry.z&0xffffffu;
+    let size=3u*rate*rate;
+    let local=i-start;
+    let base=3u*(local/size);
+    let w=pnWeights(local%size,rate);
+    let a=poseVertex(start+base,entry);
+    let b=poseVertex(start+base+1u,entry);
+    let c=poseVertex(start+base+2u,entry);
+    let xyz=w.x*w.y*w.z;
+    let offsetPN=pnEdge(info,base,a,b,w.x,w.y,xyz)+pnEdge(info,base+1u,b,c,w.y,w.z,xyz)+
+             pnEdge(info,base+2u,c,a,w.z,w.x,xyz);
+    let right=triple(8u);
+    let down=triple(11u);
+    let depth=dot(offsetPN,triple(14u));
+    let delta=vec4f(dot(offsetPN,right)/max(dot(right,right),1e-12),
+        -dot(offsetPN,down)/max(dot(down,down),1e-12),depth*scalar(4u)/65535.0,depth);
+    let pos=a.pos*w.x+b.pos*w.y+c.pos*w.z+delta;
+    return Raster(pos,a.uv*w.x+b.uv*w.y+c.uv*w.z,a.color*w.x+b.color*w.y+c.color*w.z,
+        a.image,worldPoint(pos,a.image),a.smoothNormal*w.x+b.smoothNormal*w.y+c.smoothNormal*w.z);
+}
+fn poseVertex(i:u32,entry:vec4u)->Raster {
     let src=points[i];
     var clip=vec4f(0);
+    var axes:array<vec4f,3>;
     for(var shift=0u;shift<32u;shift+=8u){
         let weight=(src.weights>>shift)&255u;
         if(weight==0u){continue;}
         let row=entry.x+4u*((src.joints>>shift)&63u);
         for(var j=0u;j<4u;j++){
-            clip+=bitcast<vec4f>(instances[row+j])*(src.position[j]*f32(weight));
+            let column=bitcast<vec4f>(instances[row+j]);
+            clip+=column*(src.position[j]*f32(weight));
+            if(j<3u){axes[j]+=column*f32(weight);}
         }
     }
-    let p=vertices[entry.y+(i-entry.z)];
-    return Raster(clip,p.uv,unpack4x8unorm(p.color)*(255.0/128.0),p.image,worldPoint(clip,p.image));
+    let p=vertices[entry.y+(i-(entry.z&0x7fffffffu))];
+    // Intermediate presentations already have interpolated clip positions.
+    if((entry.z&0x80000000u)!=0u){clip=p.pos;}
+    var smoothNormal=vec3f(0);
+    if((p.image&0x10000000u)!=0u && any(src.normal!=vec2u(0))){
+        let local=vec3f(unpack2x16snorm(src.normal.x),unpack2x16snorm(src.normal.y).x);
+        // Undo perspective scaling before taking the inverse transpose of
+        // the blended linear transform. Translation never affects normals.
+        let basis=mat3x3f(triple(8u),-triple(11u),triple(14u));
+        let a=basis*axes[0].xyw;
+        let b=basis*axes[1].xyw;
+        let c=basis*axes[2].xyw;
+        let bc=cross(b,c);
+        let det=dot(a,bc);
+        let dir=mat3x3f(bc,cross(c,a),cross(a,b))*local;
+        if(abs(det)>1e-12 && dot(dir,dir)>1e-18){
+            smoothNormal=normalize(dir)*sign(det);
+        }
+    }
+    return Raster(clip,p.uv,unpack4x8unorm(p.color)*(255.0/128.0),p.image,worldPoint(clip,p.image),smoothNormal);
 }
 fn fetch(image:u32, dims:vec2u, p:vec2i) -> vec4f {
     let base=image&0x00ffffffu;
@@ -182,16 +266,20 @@ fn localVisibility(world:vec3f,k:u32)->f32 {
     let fade=smoothstep(0.01,0.12,min(edge.x,edge.y))*smoothstep(0.5,2.0,z);
     if(fade<=0){return 1;}
     let dims=vec2i(textureDimensions(localDepth));
-    let at=vec2i(uv*vec2f(dims));
+    let pos=uv*vec2f(dims);
+    let at=vec2i(pos);
+    // Continuous tent weights avoid stepping a whole row at texel boundaries.
+    let phase=fract(pos);
     let referenceDepth=0.5/max(0.5,z-0.14-0.007*z);
     var litCount=0.0;
     for(var y=-1;y<=1;y++){
         for(var x=-1;x<=1;x++){
             let depth=textureLoad(localDepth,clamp(at+vec2i(x,y),vec2i(0),dims-1),0);
-            litCount+=select(0.0,1.0,referenceDepth>=depth);
+            let w=1.5-abs(vec2f(f32(x),f32(y))+0.5-phase);
+            litCount+=select(0.0,w.x*w.y,referenceDepth>=depth);
         }
     }
-    return mix(1.0,litCount/9,fade*0.85);
+    return mix(1.0,litCount/4,fade*0.85);
 }
 var<private> receiver:vec4f;
 fn lit(p:Raster,albedo:vec3f,dims:vec2u)->vec4f {
@@ -210,7 +298,10 @@ fn lit(p:Raster,albedo:vec3f,dims:vec2u)->vec4f {
     let extra=base+1u+dims.x*dims.y;
     let mapped=(pixels[base]&0x40000000u)!=0u;
     let finishOn=(flags&134217728u)!=0u;
-    let flat=normal;
+    if(dot(p.smoothNormal,p.smoothNormal)>1e-6){
+        normal=normalize(p.smoothNormal);
+    }
+    let baseNormal=normal;
     var finish=select(vec4f(0.8,0.2,0,0),vec4f(0.36,0.68,0,0),glossy);
     if(mapped){finish=unpack4x8unorm(pixels[extra]);}
     let determinant=du.x*dv.y-du.y*dv.x;
@@ -224,14 +315,19 @@ fn lit(p:Raster,albedo:vec3f,dims:vec2u)->vec4f {
             grad=mix(mix(grad,slopePair(start,dims,at+vec2i(1,0)),f.x),
                      mix(slopePair(start,dims,at+vec2i(0,1)),slopePair(start,dims,at+vec2i(1)),f.x),f.y);
         }
-        let t=dx*dv.y-dy*du.y;
-        let b=dy*du.x-dx*dv.x;
+        // Project the texture gradients into the interpolated tangent plane.
+        let tangent=dx*dv.y-dy*du.y;
+        let bitangent=dy*du.x-dx*du.x;
+        let t=tangent-baseNormal*dot(tangent,baseNormal);
+        let b=bitangent-baseNormal*dot(bitangent,baseNormal);
         let strength=finish.w*sign(determinant)*(1.0-smoothstep(1.0,4.0,footprint));
-        normal=normalize(flat+(t*grad.x*inverseSqrt(max(dot(t,t),1e-20))+
+        normal=normalize(baseNormal+(t*grad.x*inverseSqrt(max(dot(t,t),1e-20))+
                                b*grad.y*inverseSqrt(max(dot(b,b),1e-20)))*strength);
     }
     var vis=1.0;
-    if((flags&262144u)!=0u){vis=gpuVisibility(p.world,flat);}
+    // Keep receiver bias continuous across a curved surface. Use the
+    // unperturbed vertex normal so texture relief cannot ripple the shadow.
+    if((flags&262144u)!=0u){vis=gpuVisibility(p.world,baseNormal);}
     else if((flags&4096u)!=0u && pixels[1]>0u){vis=visibility(lightSpace(p.world));}
     let sun=triple(17u);
     let dynamic=(flags&2048u)!=0u;
@@ -254,7 +350,10 @@ fn lit(p:Raster,albedo:vec3f,dims:vec2u)->vec4f {
         energy+=directBRDF(normal,eye,sun,baseColour,f0,finish)*vis*tint*select(0.45,0.92,dynamic);
         var ambient=vec3f(0.37);
         if(reflective && pixels[1]>0u){ambient=environment(p.world+normal*2,reflect(-eye,normal))/255;}
-        energy+=ambient*ambient*mix(f,f0,finish.x)*(1-0.7*finish.x);
+        // Keep the environment response proportional to the painted
+        // illumination on rough dielectrics, especially in dark interiors.
+        let ambientGain=mix(clamp(baked,vec3f(0),vec3f(1)),vec3f(1),finish.z);
+        energy+=ambientGain*ambient*ambient*mix(f,f0,finish.x)*(1-0.7*finish.x);
         if(dynamic){
             for(var i=0u;i<pixels[2];i++){
                 let k=48u+8u*i;
@@ -269,11 +368,13 @@ fn lit(p:Raster,albedo:vec3f,dims:vec2u)->vec4f {
         // Soft shoulder for bright highlights before display-space bloom.
         let excess=max(energy-0.72,vec3f(0));
         energy=min(energy,vec3f(0.72))+excess/(1+excess/0.28);
-        return vec4f(sqrt(max(energy,vec3f(0))),p.color.a);
+        let shaded=sqrt(max(energy,vec3f(0)));
+        let painted=albedo*p.color.rgb*mix(0.68,1.0,vis);
+        return vec4f(mix(shaded,painted,0.45*finish.x*(1-finish.z)),p.color.a);
     }
     var rgb=p.color.rgb*mix(0.68,1.0,vis);
     if(!dynamic){
-        rgb*=1.0+0.55*dot(normal-flat,sun)*vis;
+        rgb*=1.0+0.55*dot(normal-baseNormal,sun)*vis;
     }else{
         let lambert=max(0.0,dot(normal,sun));
         let tint=triple(35u)+triple(38u)*lambert*vis;
@@ -415,8 +516,12 @@ fn gpuVisibility(world:vec3f,n:vec3f)->f32 {
     let edge=min(border.x,border.y);
     if(edge<3){return 1;}
     let high=size>512;
-    let slope=1-abs(dot(n,triple(17u)));
-    let bias=select(1.6,0.32+0.88*slope,high);
+    // Compare against the receiver plane at each sample. A single
+    // depth for all neighbours self-shadows steep walls in a lattice.
+    let nz=dot(n,triple(32u));
+    let slope=1-abs(nz);
+    let bias=select(1.6,0.48+1.2*slope,high);
+    let plane=-vec2f(dot(n,normalize(triple(26u))),dot(n,normalize(triple(29u))))*sign(nz)/max(abs(nz),0.1);
     let z=0.5+(q.z+bias)/4096;
     let center=vec2i(uv);
     // A short blocker search keeps nearby contacts crisp and widens
@@ -436,9 +541,14 @@ fn gpuVisibility(world:vec3f,n:vec3f)->f32 {
         for(var x=-1;x<=1;x++){
             let offset=vec2i(round(vec2f(f32(x),f32(y))*radius));
             let delta=abs(vec2f(offset)+0.5-fract(uv))/radius;
-            let weight=select(1.0,(1.5-delta.x)*(1.5-delta.y),high);
+            let weight=(1.5-delta.x)*(1.5-delta.y);
             let sampleZ=textureLoad(sunDepth,center+offset,0);
-            result+=select(0.0,weight,z>=sampleZ);
+            let displacement=vec2f(offset)+0.5-fract(uv);
+            // Economy projects the same basis at half scale. Each depth
+            // texel therefore spans twice the light-space distance.
+            let span=select(768.0,384.0,high)/size;
+            let correction=clamp(dot(plane,displacement)*span,0.0,select(12.0,3.0,high));
+            result+=select(0.0,weight,z+correction/4096>=sampleZ);
             weights+=weight;
         }
     }
@@ -521,10 +631,19 @@ fn filtered(p:Raster) -> vec4f {
     }
     return result;
 }
+// The opaque target has no coverage alpha after the material test.
+// Reserve its alpha for the depth-relief weight until atmosphere restores
+// opacity. Blended layers use source alpha and retain their own coverage.
+fn reliefWeight(p:Raster)->f32 {
+    if((p.image&0x10000000u)!=0u && (pixels[0]&2u)!=0u && dot(p.smoothNormal,p.smoothNormal)>1e-6){
+        return 0.0;
+    }
+    return 1.0;
+}
 @fragment fn fs(p:Raster) -> @location(0) vec4f {
     let color=filtered(p);
     if(rejected(p,color.a)){discard;}
-    return vec4f(color.rgb,1);
+    return vec4f(color.rgb,reliefWeight(p));
 }
 @fragment fn sprite(p:Raster) -> @location(0) vec4f {
     let color=clamp(filtered(p),vec4f(0),vec4f(1));
@@ -544,7 +663,7 @@ struct Receiver {
 @fragment fn capture(p:Raster)->Receiver {
     let c=filtered(p);
     if(rejected(p,c.a)){discard;}
-    return Receiver(vec4f(c.rgb,1),receiver);
+    return Receiver(vec4f(c.rgb,reliefWeight(p)),receiver);
 }
 @fragment fn backdrop(p:Raster)->Receiver {
     return Receiver(clamp(filtered(p),vec4f(0),vec4f(1)),vec4f(0));
@@ -724,7 +843,7 @@ fn traceSurface(origin:vec3f,dir:vec3f,rough:f32)->vec4f {
 inline constexpr auto standardOutput=R"WGSL(
 struct Output {
     width:u32, height:u32, start:u32, overlay:u32, samples:vec4u,
-    extension: array<vec4u,4>
+    extension: array<vec4u,4>, gain:f32, tone:u32
 }
 fn hud(pos:vec2u, base:vec4f)->vec4f {return base;}
 )WGSL";
@@ -749,14 +868,11 @@ fn bright(rgb:vec3f) -> vec3f {
     return rgb*smoothstep(0.56,0.96,energy);
 }
 fn gradeScene(rgb:vec3f)->vec3f {
+    let levels=outputInfo.tone;
     let y=dot(rgb,vec3f(0.2126,0.7152,0.0722));
-    let mid=4.0*y*(1.0-y);
-    let chroma=rgb-vec3f(y);
-    // Lift low midtones slightly, taper saturation at the gamut boundary.
-    let spread=max(rgb.x,max(rgb.y,rgb.z))-min(rgb.x,min(rgb.y,rgb.z));
-    let tone=y+mid*(0.016+0.075*(y-0.45));
-    let tint=mix(vec3f(-0.009,0.0,0.014),vec3f(0.017,0.004,-0.012),smoothstep(0.2,0.8,y));
-    return clamp(vec3f(tone)+chroma*(1.0+0.14*mid*(1.0-spread))+mid*tint,vec3f(0),vec3f(1));
+    let boosted=clamp(rgb+(rgb-vec3f(y))*(0.10*f32(levels&7u)),vec3f(0),vec3f(1));
+    // S-curve with fixed black, midpoint and white. Midpoint slope increases 10% per step.
+    return boosted+boosted*(1.0-boosted)*(boosted-0.5)*(0.4*f32((levels>>3u)&7u));
 }
 // Estimate the view-space face slope from reverse depth. Use the
 // shallower one-sided difference at silhouettes to avoid lighting across
@@ -827,14 +943,15 @@ fn softenSteps(p:vec2i,z:f32,base:vec3f)->vec3f {
     let p=vec2i(pos.xy);
     let bits=outputInfo.samples.x;
     let z=textureLoad(worldDepth,p,0);
-    var rgb=textureLoad(colorTarget,p,0).rgb;
+    let scene=textureLoad(colorTarget,p,0);
+    var rgb=scene.rgb;
     if((bits&16u)!=0u){rgb=softenSteps(p,z,rgb);}
-    if(z>0 && (bits&2u)!=0u){
+    if(z>0 && (bits&2u)!=0u && scene.a>0){
         let dims=vec2f(textureDimensions(colorTarget));
         let gradient=vec2f(slope(p,vec2i(1,0),z),slope(p,vec2i(0,1),z))*dims;
         let face=vec3f(gradient.x*0.75,gradient.y,z-dot(pos.xy/dims-0.5,gradient));
         let diffuse=dot(normalize(face),vec3f(0.46,0.64,0.61));
-        rgb*=clamp(128.0+20.0*(diffuse-0.52),106.0,140.0)/128.0;
+        rgb*=mix(1.0,clamp(128.0+20.0*(diffuse-0.52),106.0,140.0)/128.0,scene.a);
     }
     // Opposing samples cancel projected slopes. Rotate successive rings to
     // avoid axial streaks and keep the pattern fixed between refreshes.
@@ -898,7 +1015,7 @@ fn softenSteps(p:vec2i,z:f32,base:vec3f)->vec3f {
     }
     var color=textureLoad(colorTarget,vec2i(p.xy),0);
     if(outputInfo.overlay==0u){color=hud(p.xy,color);}
-    screen[index]=pack4x8unorm(color);
+    screen[index]=pack4x8unorm(vec4f(color.rgb*outputInfo.gain,color.a));
 }
 )WGSL";
 // Integer copies preserve the exact vertex bit patterns. Keep this
@@ -1092,7 +1209,16 @@ struct Device {
             };
             for(auto c:reuse.copies){gap(c.to);next=c.to+c.count;}
             gap(unsigned(words.size()));
-            atlasMirror.prior=words;
+            auto& prior=atlasMirror.prior;
+            if(words.size()<1048576)prior=words;
+            else{
+                prior.resize(words.size());
+                constexpr std::size_t chunk=32768;
+                sharedRanges().run((words.size()+chunk-1)/chunk,[&](std::size_t i) noexcept {
+                    auto at=i*chunk;
+                    std::memcpy(prior.data()+at,words.data()+at,4*std::min(chunk,words.size()-at));
+                },1);
+            }
         }else{
             if(4*words.size()>atlasBytes)atlasMirror.prior.clear();
             reserve(atlas,atlasBytes,4*words.size(),wordLimit*4,true);
@@ -1220,7 +1346,7 @@ struct Device {
         cs.compute.entryPoint=view("rejectInstances");
         visibility=wgpuDeviceCreateComputePipeline(g_device,&cs);
         wgpuShaderModuleRelease(module);
-        params=make_buffer(96,WGPUBufferUsage_Uniform|WGPUBufferUsage_CopyDst);
+        params=make_buffer(112,WGPUBufferUsage_Uniform|WGPUBufferUsage_CopyDst);
     }
     template<class Residency>
     bool draw(const Batch& f,Residency& resident,unsigned w,unsigned h,WGPUBuffer g_scratch,
@@ -1263,7 +1389,7 @@ struct Device {
         // Ping-pong the existing post target. No third colour allocation
         // when both reflection and atmosphere run, even after live toggles.
         auto filteredView=filter?(screens?cv:viewFor(filteredColor)):nullptr;
-        unsigned info[24]={w,h,at,overlay?1u:(extension?0u:2u),flags,
+        unsigned info[28]={w,h,at,overlay?1u:(extension?0u:2u),flags,
                          std::bit_cast<unsigned>(f.scale),std::bit_cast<unsigned>(f.bias),f.hazeTint};
         auto bytes=f.vertices.size()*sizeof(Vtx),images=f.texels.size()*4;
         if(bytes>geometryBytes)geometryMirror.prior.clear();
@@ -1314,6 +1440,8 @@ struct Device {
             uploadAtlas(f.texels,f.offsets);
         uploadedSerial=atlasSerial;
         auto atlasMs=cpu();
+        info[24]=std::bit_cast<unsigned>(f.presentationGain);
+        info[25]=f.tone;
         std::copy(f.extension.begin(),f.extension.end(),info+8);
         wgpuQueueWriteBuffer(g_queue,params,0,info,sizeof info);
         WGPUBindGroupEntry entries[4]={WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT};
@@ -1412,7 +1540,7 @@ struct Device {
         auto sceneFX=f.glowStart>f.interfaceStart?overlayGroup(blend):nullptr;
         auto glowFX=f.panelStart>f.glowStart?overlayGroup(glow):nullptr;
         auto rearGroup=f.foreground>f.panelStart?overlayGroup(rear):nullptr;
-        if(deferUI && displayPipeline && f.vertices.size()>f.foreground){
+        if(deferUI && f.presentationGain==1 && displayPipeline && f.vertices.size()>f.foreground){
             displayFirst=f.foreground;
             displayCount=unsigned(f.vertices.size())-displayFirst;
             displayGroup=overlayGroup(displayPipeline);
@@ -1437,7 +1565,7 @@ struct Device {
         }
         entries[0].textureView=filter?filteredView:sceneView;
         entries[1].buffer=g_scratch;entries[1].size=WGPU_WHOLE_SIZE;
-        entries[2].binding=2;entries[2].buffer=params;entries[2].size=96;
+        entries[2].binding=2;entries[2].buffer=params;entries[2].size=112;
         bg.layout=wgpuComputePipelineGetBindGroupLayout(compose,0);
         bg.entryCount=3;
         auto outputGroup=wgpuDeviceCreateBindGroup(g_device,&bg);

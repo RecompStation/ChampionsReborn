@@ -161,7 +161,7 @@ struct Builder {
         lightingFrame.ready=false;
         if(in && (flags&visual::enhanced)){
             lightingFrame.build(*scene,in->lens.scale,in->lens.bias,{-.48f,-.37f,.78f},
-                (flags&visual::reflections) || ((flags&visual::castShadows) && !(flags&visual::gpuShadows)),flags&visual::economy,terrain,images,revision,sky);
+                (flags&visual::reflections) || ((flags&visual::castShadows) && !(flags&visual::gpuShadows)),flags&visual::economy,terrain,images,revision,sky,flags&visual::renderer);
             for(unsigned j=0;j<emitterCount;++j){
                 auto light=emitters[j];
                 light.position=lightingFrame.position(light.position,float(halfW),float(halfH));

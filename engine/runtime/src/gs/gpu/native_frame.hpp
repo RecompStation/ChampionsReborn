@@ -19,7 +19,7 @@ static constexpr auto statusShader=R"WGSL(
 struct Status { hp:f32, mp:f32, level:u32, activeSlot:u32 }
 struct Output {
     width:u32, height:u32, start:u32, overlay:u32, samples:vec4u,
-    players: array<Status,4>
+    players: array<Status,4>, gain:f32, tone:u32
 }
 // A small native status panel in each occupied corner. Layout is in
 // logical pixels independent of the device scale and PAL field height.
@@ -71,6 +71,8 @@ static void draw(const Frame& f,unsigned w,unsigned h,unsigned at,bool overlay,b
         layers?f.interfaceStart:end,layers?f.glowStart:end,
         f.sprites?f.panelStart:end,f.sprites?f.foreground:end,
         f.direct && f.world?visual::flags():0u,f.scale,f.bias,f.hazeTint};
+    batch.presentationGain=f.presentationGain;
+    batch.tone=visual::tone();
     static const bool compact=os::env("RTA_VK_GEOMETRY")!="0";
     device.compactVertices=compact && visual::activeApi.load()==visual::vulkan;
     static const bool reuse=os::env("RTA_VK_ATLAS_REUSE")!="0";
@@ -81,8 +83,9 @@ static void draw(const Frame& f,unsigned w,unsigned h,unsigned at,bool overlay,b
     if(f.gpuLight && !f.texels.empty())batch.flags|=f.texels[0]&engine::render::gpu::gpuShadows;
     static_assert(sizeof f.status==sizeof batch.extension);
     std::memcpy(batch.extension.data(),f.status,sizeof f.status);
-    static const SceneQueue empty;
-    resident.plan(history.fraction<1?empty:f.queue,batch.interfaceStart,f.w,f.h);
+    resident.plan(f.queue,batch.interfaceStart,f.w,f.h,history.fraction<1,batch.vertices,visual::geometryLevel());
+    if(device.stats && resident.addedVertices && f.tick%25==0)
+        std::fprintf(stderr,"[geometry] tick=%llu extra=%u\n",(unsigned long long)f.tick,resident.addedVertices);
     const auto planned=profile?now():0;
     bool submitted=device.draw(batch,resident,w,h,g_scratch,at,overlay,!f.sprites,
                 window && f.direct && !overlay && (visual::uiQuality(visual::flags()) || (visual::flags()&(visual::scalable|visual::uiPack))),serial);

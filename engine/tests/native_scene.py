@@ -259,7 +259,7 @@ def check_ranger(iso,profile,folder):
           "--press",f"{frame+420}:circle:5","--frame-every","100"]
     # Same absolute field numbers for each renderer. Include both parities,
     # the first fully black field, and the return from the menu to the hub.
-    opening=range(24,68)
+    opening=range(21,68)
     closing=range(420,489 if game=="rta" else 478)
     for offset in (*opening,*closing):
         args.extend(["--frame-at",str(frame+offset)])
@@ -280,20 +280,32 @@ def check_ranger(iso,profile,folder):
     subprocess.run(args[:-1]+[reference],cwd=ENGINE,
                    env=dict(os.environ,RTA_SAVES=str(folder),RTA_VISUAL="16"),
                    stdout=subprocess.PIPE,stderr=subprocess.STDOUT,check=True,timeout=240)
+    fadeOut,fadeIn=[],[]
+    closingBlack=False
     for offset in (*opening,100,200,300,400,*closing):
         name=f"frame_{frame+offset:05}.ppm"
         a=(folder/name).read_bytes()
         b=(reference/name).read_bytes()
-        if offset<43:
-            # The backdrop is resolved from a fresh world field. Compare
-            # the fade against the corresponding reference field even when
-            # the interlaced source edges differ by a scanline.
+        if offset in closing and not closingBlack and not any(b.split(b"\n",3)[3]):
+            assert a==b,name
+            closingBlack=True
+        if offset<=43 or closingBlack:
+            # Reborn retains its own lighting on both sides of the panel.
+            # Check the actual fade, including the full world and black end,
+            # while keeping byte equality for the original animated menu.
             x,y=(image.split(b"\n",3)[3] for image in (a,b))
-            assert len(x)==len(y)>0 and abs(sum(x)-sum(y))<len(x),name
+            assert len(x)==len(y)>0,name
+            (fadeOut if offset<=43 else fadeIn).append(sum(x)/len(x))
+            if offset==43:
+                assert not any(y) and max(x)<=1,name
+            if closingBlack and min(max(x),max(y))==0:
+                assert max(max(x),max(y))<=8,name
         else:
             assert a==b,name
-        if offset==43:
-            assert not any(b.split(b"\n",3)[3]),name
+    assert closingBlack
+    for levels in (fadeOut,fadeIn[::-1]):
+        assert levels[0]>10 and levels[-1]<6
+        assert all(-.5<=a-b<=levels[0]*.2 for a,b in zip(levels,levels[1:])),levels
     print(profile["id"],"Iksar Ranger hub and inventory submission verified")
 
 

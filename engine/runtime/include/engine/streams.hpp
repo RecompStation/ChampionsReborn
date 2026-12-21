@@ -139,6 +139,8 @@ struct Batch {
     unsigned hazeTint{};
     std::array<unsigned,16> extension{};
     const AtlasOffsets* offsets{};
+    float presentationGain=1;
+    unsigned tone=1; // Saturation in bits 0-2, contrast in bits 3-5.
     bool valid()const{
         return !vertices.empty() && vertices.size()<=vertexLimit && !texels.empty() &&
             texels.size()<=wordLimit && interfaceStart<=glowStart && glowStart<=panelStart &&
@@ -250,6 +252,8 @@ struct AtlasReuse {
     AtlasOffsets previous;
     std::vector<std::pair<unsigned,std::uint64_t>> sorted;
     std::vector<Span> copies;
+    std::vector<unsigned> sources;
+    std::vector<unsigned char> identical;
     std::size_t plan(const AtlasOffsets& offsets,const std::vector<unsigned>& old,
                      const std::vector<unsigned>& words){
         copies.clear();
@@ -263,15 +267,30 @@ struct AtlasReuse {
         }
         if(!shifted)return 0;
         std::sort(sorted.begin(),sorted.end());
-        unsigned moved=0,total=0;
+        auto length=[&](unsigned i){
+            return (i+1<sorted.size()?sorted[i+1].first:unsigned(words.size()))-sorted[i].first;
+        };
+        sources.resize(sorted.size());
+        identical.resize(sorted.size());
+        unsigned potential=0;
         for(unsigned i=0;i<sorted.size();i++){
             auto [to,key]=sorted[i];
-            unsigned end=i+1<sorted.size()?sorted[i+1].first:unsigned(words.size());
             auto it=previous.find(key);
-            if(it==previous.end() || end==to)continue;
-            unsigned from=it->second,n=end-to;
-            if(from>old.size() || n>old.size()-from ||
-               std::memcmp(old.data()+from,words.data()+to,n*sizeof(unsigned)))continue;
+            sources[i]=it==previous.end()?~0u:it->second;
+            if(it!=previous.end() && it->second!=to)potential+=length(i);
+        }
+        if(potential<131072)return 0;
+        auto compare=[&](std::size_t i) noexcept {
+            auto from=sources[i],n=length(unsigned(i));
+            identical[i]=n && from<=old.size() && n<=old.size()-from &&
+                !std::memcmp(old.data()+from,words.data()+sorted[i].first,n*sizeof(unsigned));
+        };
+        if(words.size()>=1048576)sharedRanges().run(sorted.size(),compare,4);
+        else for(unsigned i=0;i<sorted.size();i++)compare(i);
+        unsigned moved=0,total=0;
+        for(unsigned i=0;i<sorted.size();i++){
+            if(!identical[i])continue;
+            unsigned to=sorted[i].first,from=sources[i],n=length(i);
             if(from!=to)moved+=n;
             total+=n;
             if(!copies.empty() && copies.back().from+copies.back().count==from &&
@@ -292,19 +311,32 @@ struct Instance {
     std::shared_ptr<const Rig> pose;
 };
 struct SceneQueue {
-    struct Component {Instance model;unsigned first;};
+    struct Component {Instance model;unsigned first;bool curved;};
     std::vector<Component> elements;
-    void submit(const Instance& model,unsigned first,unsigned end){
+    void submit(const Instance& model,unsigned first,unsigned end,bool curved=false){
         if(!model.mesh || !model.pose || first>=end || first%3 || end%3 ||
            model.mesh->indices.size()!=end-first)return;
-        elements.push_back({model,first});
+        elements.push_back({model,first,curved});
     }
 };
 // Immutable triangle data is resident across frames. Hold a strong reference
 // for each key so unloading an archive can never alias a reused address.
 struct Residency {
-    struct Vertex {std::array<float,4> point;unsigned joints,weights,pad[2];};
+    struct Vertex {std::array<float,4> point;unsigned joints,weights,normalXY,normalZ;};
     static_assert(sizeof(Vertex)==32);
+    // Preserve split vertex normals (including authored creases) without
+    // increasing the resident vertex stride. Zero selects geometric shading.
+    static Vertex residentVertex(const Influence& p){
+        Vertex v{p.point,p.joints,p.weights,0,0};
+        const auto& n=p.normal;
+        const float len=std::sqrt(n.x*n.x+n.y*n.y+n.z*n.z);
+        if(len>1e-8f && std::isfinite(len)){
+            auto pack=[&](float x){return unsigned(std::lround(x/len*32767.f))&65535u;};
+            v.normalXY=pack(n.x)|(pack(n.y)<<16);
+            v.normalZ=pack(n.z);
+        }
+        return v;
+    }
     struct Page {std::shared_ptr<const Geometry> owner;unsigned offset,bones;};
     std::unordered_map<const Geometry*,Page> pages;
     std::vector<Vertex> stream;
@@ -316,13 +348,136 @@ struct Residency {
     // never scene owners or pointers into the producer's storage.
     std::vector<Word> records;
     unsigned uploaded{},instanceCount{};
-    void reset(){stream.clear();pages.clear();uploaded=0;}
-    void plan(const SceneQueue& queue,unsigned stop,auto convert){
+    void reset(){
+        stream.clear();pages.clear();uploaded=0;
+        for(auto& cache:topologies)cache.pages.clear();
+    }
+    // Match across strips of the same pose, ignoring UV splits. A boundary,
+    // hard seam or non-manifold edge stays linear on both sides.
+    struct Patch {unsigned record,draw;};
+    std::vector<Patch> patches;
+    // Small per-frame palette list. Repeated strips usually use the
+    // immediately preceding pose. Retain storage but never own a rig.
+    std::vector<std::pair<const Rig*,unsigned>> palettes;
+    unsigned addedVertices{};
+    // Pages never move before reset. Match the entire ordered sequence so
+    // armour changes, culling and slot reuse cannot inherit another seam map.
+    struct Topology {std::vector<unsigned> pages;std::vector<Word> masks;};
+    std::array<Topology,16> topologies;
+    unsigned nextTopology{};
+    std::vector<unsigned> signature;
+    const std::vector<Word>& patchMasks(unsigned begin,unsigned end,unsigned total){
+        signature.clear();
+        for(unsigned j=begin;j<end;j++)
+            signature.push_back(records[patches[j].record][2]&0x7fffffffu);
+        for(auto& cached:topologies)if(cached.pages==signature)return cached.masks;
+        // Each endpoint includes the skin binding and authored normal.
+        // Equal positions with different weights can separate in motion.
+        struct Hash {
+            size_t operator()(const Vertex& v)const{
+                size_t h=0;
+                for(auto n:std::bit_cast<std::array<unsigned,8>>(v))h=(h^n)*16777619u;
+                return h;
+            }
+        };
+        struct Equal {
+            bool operator()(const Vertex& a,const Vertex& b)const{return !std::memcmp(&a,&b,sizeof a);}
+        };
+        std::unordered_map<Vertex,unsigned,Hash,Equal> ids;
+        struct Edge {unsigned first,second,count;};
+        std::unordered_map<std::uint64_t,Edge> edges;
+        ids.reserve(total);edges.reserve(total);
+        unsigned cursor=0;
+        for(unsigned j=begin;j<end;j++){
+            auto r=records[patches[j].record];
+            unsigned src=r[2]&0x7fffffffu;
+            for(unsigned i=0;i<r[3];i+=3){
+                unsigned id[3];
+                bool valid=true;
+                for(unsigned k=0;k<3;k++){
+                    auto& v=stream[src+i+k];
+                    valid&=(v.normalXY|v.normalZ)!=0;
+                    id[k]=ids.try_emplace(v,unsigned(ids.size())).first->second;
+                }
+                if(!valid || id[0]==id[1] || id[1]==id[2] || id[2]==id[0])continue;
+                for(unsigned k=0;k<3;k++){
+                    unsigned a=id[k],b=id[(k+1)%3];
+                    auto& e=edges[(std::uint64_t(std::min(a,b))<<32)|std::max(a,b)];
+                    if(!e.count)e.first=cursor+i+k;
+                    else e.second=cursor+i+k;
+                    ++e.count;
+                }
+            }
+            cursor+=r[3];
+        }
+        std::vector<Word> masks((total+127)/128);
+        unsigned paired=0;
+        for(auto& [key,e]:edges)if(e.count==2){
+            for(unsigned i:{e.first,e.second})masks[i/128][(i/32)%4]|=1u<<(i%32);
+            ++paired;
+        }
+        auto& cached=topologies[nextTopology++%topologies.size()];
+        cached.pages=signature;
+        if(!paired)masks.clear();
+        cached.masks=std::move(masks);
+        return cached.masks;
+    }
+    void refine(std::span<const Vtx> vertices,unsigned quality){
+        if(!quality || quality>3 || vertices.empty())return;
+        // Group by palette, retaining deterministic submission order.
+        auto byPose=[&](Patch a,Patch b){return records[a.record][0]<records[b.record][0];};
+        if(!std::is_sorted(patches.begin(),patches.end(),byPose))
+            std::stable_sort(patches.begin(),patches.end(),byPose);
+        constexpr unsigned budget=240000;
+        for(unsigned begin=0,end;begin<patches.size();begin=end){
+            auto palette=records[patches[begin].record][0];
+            unsigned total=0;
+            float lo=2,hi=-2;
+            bool safe=true;
+            for(end=begin;end<patches.size();++end){
+                auto r=records[patches[end].record];
+                if(r[0]!=palette)break;
+                total+=r[3];
+                if(r[1]+r[3]>vertices.size()){safe=false;continue;}
+                for(auto& v:vertices.subspan(r[1],r[3])){
+                    if(!(v.w>0.001f) || !std::isfinite(v.y/v.w)){safe=false;break;}
+                    lo=std::min(lo,v.y/v.w);hi=std::max(hi,v.y/v.w);
+                }
+            }
+            // Fade in above 9% of the viewport. One tessellation rate for
+            // the entire pose avoids cracks when two strips differ in size.
+            float t=std::clamp((hi-lo-.18f)/.38f,0.f,1.f);
+            // Cap the requested rate for smaller projections. The cubic
+            // surface stays the same when only the sample density changes.
+            unsigned rate=std::min(quality+1,t<.5f?2u:t<.85f?3u:4u);
+            if(!safe || t<=0 || total>budget/3)continue;
+            while(rate>1 && total*(rate*rate-1)>budget-addedVertices)--rate;
+            if(rate<2)continue;
+            const auto& masks=patchMasks(begin,end,total);
+            if(masks.empty())continue;
+            unsigned start=unsigned(data.size());
+            data.insert(data.end(),masks.begin(),masks.end());
+            unsigned cursor=0;
+            for(unsigned j=begin;j<end;j++){
+                auto patch=patches[j];
+                auto& r=records[patch.record];
+                r[0]=unsigned(data.size());
+                data.push_back({palette,start,cursor,std::bit_cast<unsigned>(t*t*(3-2*t))});
+                r[2]|=(rate-1)<<24;
+                draws[patch.draw].count*=rate*rate;
+                cursor+=r[3];
+            }
+            addedVertices+=total*(rate*rate-1);
+        }
+    }
+    void plan(const SceneQueue& queue,unsigned stop,auto convert,bool sampled=false,
+              std::span<const Vtx> vertices={},unsigned quality=0){
+        patches.clear();palettes.clear();addedVertices=0;
+        std::unordered_map<const Rig*,unsigned> overflow;
         draws.clear();data.clear();records.clear();instanceCount=0;
         if(!stop)return;
         unsigned cursor=0;
         if(stream.size()+stop>2*1024*1024)reset();
-        std::unordered_map<const Rig*,unsigned> palettes;
         const Geometry* previousMesh=nullptr;
         records.reserve(queue.elements.size());
         auto ordinary=[&](unsigned end){
@@ -335,13 +490,26 @@ struct Residency {
             auto& mesh=item.model.mesh;
             const auto& rig=item.model.pose;
             if(!mesh || !rig || mesh->indices.empty() || mesh->indices.size()>stop)continue;
-            if(!palettes.contains(rig.get()) && !rig->valid())continue;
+            auto pose=std::find_if(palettes.rbegin(),palettes.rend(),
+                [&](auto& p){return p.first==rig.get();});
+            constexpr unsigned smallLimit=32;
+            unsigned palette=unsigned(data.size());
+            bool fresh=pose==palettes.rend();
+            if(!fresh)palette=pose->second;
+            else if(palettes.size()==smallLimit){
+                if(auto it=overflow.find(rig.get());it!=overflow.end()){
+                    fresh=false;
+                    palette=it->second;
+                }
+            }
+            if(fresh && !rig->valid())continue;
             auto count=unsigned(mesh->indices.size());
             if(item.first%3 || count%3 || item.first<cursor || item.first>=stop || count>stop-item.first)continue;
             // A cached mesh can return with a shorter palette. Never read
             // through that palette into the following instance's matrices.
             unsigned bones=0;
-            if(auto it=pages.find(mesh.get());it!=pages.end())bones=it->second.bones;
+            auto page=pages.find(mesh.get());
+            if(page!=pages.end())bones=page->second.bones;
             else for(auto slot:mesh->indices){
                 if(slot>=mesh->points.size()){bones=65;break;}
                 auto& vertex=mesh->points[slot];
@@ -353,12 +521,16 @@ struct Residency {
             if(bones>rig->count)continue; // retain the ordinary CPU-projected triangles
             ordinary(item.first);
             cursor=item.first+count;
-            auto [page,add]=pages.try_emplace(mesh.get(),Page{mesh,unsigned(stream.size()),bones});
+            bool add=page==pages.end();
+            if(add)page=pages.emplace(mesh.get(),Page{mesh,unsigned(stream.size()),bones}).first;
             if(add)for(unsigned slot:mesh->indices){
                 auto& p=mesh->points[slot];
-                stream.push_back({p.point,p.joints,p.weights,{}});
+                stream.push_back(residentVertex(p));
             }
-            auto [pose,fresh]=palettes.try_emplace(item.model.pose.get(),unsigned(data.size()));
+            if(fresh){
+                if(palettes.size()<smallLimit)palettes.emplace_back(rig.get(),palette);
+                else overflow.emplace(rig.get(),palette);
+            }
             // The validation above covers every joint with nonzero weight.
             // Unused rows must not be converted or uploaded.
             if(fresh)for(unsigned bone=0;bone<rig->count;++bone)for(unsigned j=0;j<16;j+=4){
@@ -367,14 +539,22 @@ struct Residency {
             }
             // Instance adjacent submissions only. A-B-A must stay in that
             // order when A and B touch the same reverse-depth sample.
-            if(previousMesh!=mesh.get()){
+            bool curved=item.curved && quality && !vertices.empty();
+            if(curved || previousMesh!=mesh.get()){
                 previousMesh=mesh.get();
                 draws.push_back({page->second.offset,count,0,1});
             }
+            if(curved){
+                patches.push_back({unsigned(records.size()),unsigned(draws.size()-1)});
+                previousMesh=nullptr;
+            }
             ++draws.back().instances;
-            records.push_back({pose->second,item.first,page->second.offset,count});
+            // The resident stream is bounded to 2M vertices. Flag the offset
+            // when history provides positions but the pose still drives lighting.
+            records.push_back({palette,item.first,page->second.offset|(sampled?0x80000000u:0u),count});
         }
         ordinary(stop);
+        if(!patches.empty())refine(vertices,quality);
         for(auto& draw:draws)if(draw.start){
             draw.start=unsigned(data.size())+instanceCount;
             instanceCount+=draw.instances;

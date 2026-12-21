@@ -34,7 +34,8 @@ extern Mode g_current_mode;  // set by init(); read through mode() on every shap
 inline Mode mode() { return g_current_mode; }
 bool init(Mode m);
 bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champions::display::Instance* instance=nullptr);
-void sealNativeFrame(std::uint64_t tick=0,unsigned epoch=0);
+void inventoryFeedback(unsigned weight);
+void sealNativeFrame(std::uint64_t tick=0,unsigned epoch=0,std::uint64_t area=0);
 bool hasPresentationHistory();
 bool presentationDue(unsigned epoch);
 bool renderBetweenTicks(unsigned epoch);

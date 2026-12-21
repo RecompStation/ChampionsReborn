@@ -73,7 +73,11 @@ when applicable, and each player's status. Selecting a new character
 clears readiness until you finish.
 The host can use Select Mode to switch between New Campaign, Load Campaign,
 Arena Co-op and Arena Competitive. Competitive requires at least two players.
-Start Game becomes available when two to four players have characters.
+Start Game is available when everyone in the room has a character.
+On an updated room service the host can start alone and stay online.
+If a solo start gets no reply after two seconds, choose Start Solo (Offline)
+to close the room and continue alone. Waiting keeps the room open.
+Starting locks the roster, so wait for any guests before starting.
 For New Campaign, the host can use Select Difficulty to choose an unlocked
 difficulty up to Champion. Adventurous is the default. Load Campaign uses
 the difficulty stored in the save. Start Game takes the party directly into
@@ -141,10 +145,15 @@ Use **Visual** in the launcher or **Options > Visual** in the title and pause me
 
 - **Effects quality** changes the cost of enabled effects. Low reduces shadow
   resolution, reflection steps and fullscreen filter work.
-- **Image quality** includes Anti-aliasing (formerly Edge smoothing), Colour
-  boost, HD texture packs and, in Reborn Renderer mode, Anisotropic filtering. The
+- **Image quality** includes Anti-aliasing (formerly Edge smoothing), Color Boost Level,
+  Contrast Level, HD texture packs and, in Reborn Renderer mode, Anisotropic filtering. The
   latter builds mipmaps for opaque terrain and takes up to four samples.
   Anti-aliasing runs during presentation. Reborn High also smooths depth edges before drawing the HUD.
+- **Color Boost Level** increases saturation. **Contrast Level** increases
+  contrast around the midpoint while keeping black and white fixed. Levels
+  1–5 add 10%, 20%, 30%, 40% or 50% respectively. Existing Low, Medium and
+  High settings map to levels 1–3. Both controls default to Off and apply
+  live under Options → Visual → Image quality in both renderers.
 - **Lighting and effects** groups Lighting, Shadows, Ambient Occlusion, Bloom,
   Reflections and Distance haze. Enhanced lighting selects the
   previous World lighting effect. Dynamic selects the local light option.
@@ -156,6 +165,14 @@ Use **Visual** in the launcher or **Options > Visual** in the title and pause me
 - **Advanced** keeps Native animation available. Original also offers Native
   character meshes, Enhanced geometry and Contact shadows. In the launchers,
   unavailable settings are disabled and retain their values when switching modes.
+
+**Geometry smoothing** is available with Reborn Renderer in the launcher's
+Visual settings and under Options → Visual → Advanced in game. It defaults
+to Off. Low, Medium and High allow up to 4, 9 and 16 triangles per source
+triangle on supported animated bodies. Try Low first on slower GPUs.
+The effect is most visible during close-up dialogue. Distant characters use
+less detail, and separate weapons, equipment, scenery and HUD geometry stay
+unchanged. No texture packs or ISO changes are required.
 
 **Reset all Visual settings** on the main Visual page restores Original and the defaults.
 

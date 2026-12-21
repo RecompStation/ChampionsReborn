@@ -855,6 +855,7 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
     }
     if(op==5 || op==6 || op==7 || op==8 || op==9)return true;
     if(pads){std::memcpy(pads,reply,32);return true;}
+    if(reply[0]==6){gameplayMismatch=true;return false;}
     if(reply[0]==5){editionMismatch=true;return false;}
     if(reply[0]==1){state=connecting;return true;}
     if(reply[0]!=2 && reply[0]!=3)return false;
@@ -1062,7 +1063,8 @@ unsigned joined(){return occupied;}
 unsigned code(){return invitation;}
 void openRoom(unsigned players,unsigned code,bool lobby){
     close();
-    editionMismatch=false;
+    syncFailed=false;
+    editionMismatch=gameplayMismatch=false;
     lobbyState.active=lobby;
     hosting=code==0;managed=true;
     if(!callLauncher(1,players,code))fail();
@@ -3151,7 +3153,11 @@ static bool discExchange(unsigned char *pads){
         // A retiring peer stops consuming the other rows. Continue
         // comparing the players who are still simulating together.
         if(loop.departing & ((1u<<i)|(1u<<localSeat)))continue;
-        if(tick>loop.tick || loop.tick-tick>=256)return false;
+        if(tick>loop.tick || loop.tick-tick>=256){
+            syncFailed=true;
+            std::fprintf(stderr,"[room] checksum outside history P%u tick %u current %u area %08x\n",i+1,tick,loop.tick,areaKey);
+            return false;
+        }
         auto entry=local+12*(tick&255);
         // Only feed locally indexed data to the verified comparison.
         // Keep remote bytes out of live player rows and the command queue.
@@ -3162,7 +3168,8 @@ static bool discExchange(unsigned char *pads){
         // The game skips unmatched ring slots. A relayed record must
         // actually match the local epoch before it can count as verified.
         if(ld32(scratch)!=tick){
-            std::fprintf(stderr,"[room] disc checksum stale P%u tick %u\n",i+1,tick);
+            syncFailed=true;
+            std::fprintf(stderr,"[room] disc checksum stale P%u tick %u recorded %u area %08x\n",i+1,tick,ld32(scratch),areaKey);
             return false;
         }
         auto compare=[&](){
@@ -3183,8 +3190,9 @@ static bool discExchange(unsigned char *pads){
         }
         if(!compare())return false;
         if(ld8(scratch+31)){
-            std::fprintf(stderr,"[room] disc checksum mismatch P%u tick %u local %08x remote %08x\n",
-                         i+1,tick,ld32(scratch+8),ld32(scratch+20));
+            syncFailed=true;
+            std::fprintf(stderr,"[room] disc checksum mismatch P%u tick %u local %08x remote %08x area %08x seat %u input %u\n",
+                         i+1,tick,ld32(scratch+8),ld32(scratch+20),areaKey,localSeat+1,sequence);
             return false;
         }
         if(++loop.comparisons%300==0)
@@ -4789,7 +4797,10 @@ void checkCharacters(){
         std::memcpy(hashes+4*i,&cpu.r[2].w[0],4);
     }
     if(seats>1 && callLauncher(10,0,0,hashes) && hashes[0]){
-        if(hashes[0]>1)nativeEvents.fetch_or(512);
+        if(hashes[0]>1){
+            std::fprintf(stderr,"[room] divergent character mask %u tick %u area %08x input %u\n",hashes[0]>>1,loop.tick,areaKey,sequence);
+            nativeEvents.fetch_or(512);
+        }
         else nativeEvents.fetch_and(~512u);
         std::fprintf(stderr,"[room] character check mismatch mask %u\n",hashes[0]>>1);
     }

@@ -4,6 +4,21 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mcformat as mc
 
+# Container format only. Guest slot bytes and disc-specific filenames stay intact.
+FORMAT = b'1'
+BACKUP = 'before-v1'
+
+
+def generation_format(directory):
+    try:
+        with (directory / 'format').open('rb') as stream:
+            if stream.read(2) != FORMAT:
+                raise ValueError('Unsupported save format. Update Champions Reborn before loading or saving.')
+    except FileNotFoundError:
+        return 0  # original unversioned index.json
+    return 1
+
+
 def load(root, generation=None, *, prefix=False):
     index = root / 'current'
     items = []
@@ -20,6 +35,7 @@ def load(root, generation=None, *, prefix=False):
             if generation is not None or any(p.name.isdigit() for p in root.iterdir()):
                 raise
             return mc.make_card(time.localtime(), items=[], prefix=prefix)
+        generation_format(directory)
         for i, (kind, name, size) in enumerate(json.loads((directory / 'index.json').read_text())):
             if kind == 'folder':
                 items.append((kind, name))
@@ -113,6 +129,17 @@ def sync_folder(path):
 
 def publish(root, items):
     root.mkdir(parents=True, exist_ok=True)
+    previous = None
+    if (root / 'current').exists():
+        current = (root / 'current').read_text().strip()
+        if not re.fullmatch(r'[0-9]{19}', current):
+            raise ValueError('Bad generation')
+        if generation_format(root / current) == 0:
+            # Validate the original before converting on the first successful write.
+            # A reset with no surviving generations is still a fresh card.
+            load(root, prefix=True)
+            if (root / current).is_dir():
+                previous = current
     version = str(time.time_ns())
     # A failed write must never leave a partial numbered generation.
     with tempfile.TemporaryDirectory(prefix=".saving-", dir=root) as temp:
@@ -125,7 +152,11 @@ def publish(root, items):
                 durable_file(folder / f'{i:03}.sav', data[0])
             manifest.append([kind, name, len(data[0]) if data else 0])
         durable_file(folder / 'index.json', json.dumps(manifest, indent=2).encode())
+        durable_file(folder / 'format', FORMAT)
         durable_file(stage / 'pointer', version.encode())
+        if previous:
+            durable_file(stage / BACKUP, previous.encode())
+            (stage / BACKUP).replace(root / BACKUP)
         sync_folder(folder)
         folder.rename(root / version)
         sync_folder(root)
@@ -145,7 +176,10 @@ def store(root, raw, completion=None):
     check_slots(root, items)
     version = publish(root, items)
     older = sorted(p for p in root.iterdir() if re.fullmatch(r'[0-9]{19}',p.name) and p.name != version and (p/'index.json').is_file())
+    pinned = (root / BACKUP).read_text().strip() if (root / BACKUP).is_file() else None
     for p in older[:-9]:
+        if p.name == pinned:
+            continue
         if not p.is_symlink() and (os.name != 'nt' or not p.is_junction()):
             shutil.rmtree(p, ignore_errors=True)
 

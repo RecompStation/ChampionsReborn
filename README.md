@@ -59,6 +59,8 @@ Use the same updated build on every device and rebuild each selected disc. Keep 
 
 US 2.00 and EU 1.01 players can join the same relay room when the service and both clients support the US 2.00 simulation. Each player uses their own disc, language and save folder. Offline play retains the original edition timing. Older edition-aware servers keep US and EU sessions separate. If you see **Different game edition**, check that everyone has rebuilt and that the service is current. Start a fresh session after updating. The separate Direct LAN option supports two players.
 
+**Gameplay version mismatch** means the room uses different gameplay rules. Install matching gameplay updates, rebuild each local disc and start a fresh room. Graphics settings can differ. In an updated lobby a guest can leave and a replacement can join before Start Game. Once play begins, a disconnect ends the online session. If you see a sync warning, return to the title screen and rejoin from your last good save before saving again.
+
 For a new online campaign, have the host import the character whose
 progress you want to follow. Select the same difficulty as before.
 The game starts at a hub and uses the host character's mission unlocks
@@ -104,6 +106,10 @@ supports the full campaign record, including saves over 64 KiB compressed.
 Wait for the transfer and verification to finish before leaving the lobby.
 If the connection fails, rejoin and select the host's save again.
 
+### Save compatibility
+
+Opening an old save leaves it unchanged. On the next successful save the game adds a format marker to the new generation and keeps the last unversioned generation outside the rolling backup limit. The file `before-v1` in the progress directory contains that generation number. Use `recover-copy` with this number and a new destination to inspect a recovery copy. A newer or invalid format is rejected. Keep an external backup before downgrading, since older builds do not understand the marker.
+
 ## Developer checks
 
 The launcher negotiates capabilities with all peers. Look for `disc loop negotiated` in `room.log`. To diagnose a USA v2.00 regression using the previous protocol, set `RTA_ORIGINAL_LOOP=0` on all devices before opening the same launcher. Clear the variable to restore defaults. Keep legacy party settings consistent across peers. Operators can [self-host the room service](Rooms/README.md).
@@ -112,11 +118,12 @@ From the repository root, build and test the service with the .NET 10 SDK.
 
 ```powershell
 dotnet build Rooms -c Release
+dotnet run --project RoomTests -c Release -- --rules
 dotnet run --project RoomTests -c Release -- --editions
 dotnet run --project RoomTests -c Release
 ```
 
-For mixed two-player gameplay tests, add either `--eu-host` or `--eu-guest` to the launcher defaults test below. Run both directions in the hub, then repeat with `RTA_DISC_TRAVEL=1` and `RTA_DISC_LOOT=5` for Blood1. The service negotiates `champions.us200.v1` and accepts `CR60` rooms only under that protocol. Setting `RTA_US_SIMULATION=0` before launching selects legacy edition-specific rooms for troubleshooting.
+For mixed two-player gameplay tests, add either `--eu-host` or `--eu-guest` to the launcher defaults test below. Run both directions in the hub, then repeat with `RTA_DISC_TRAVEL=1` and `RTA_DISC_LOOT=5` for Blood1. The updated service negotiates `champions.us200.v1.g1` and accepts `CR60` rooms only under that protocol. Setting `RTA_US_SIMULATION=0` before launching selects legacy edition-specific rooms for troubleshooting.
 
 Pass `--large-campaign` to RoomTests to send a full incompressible world
 through four relay seats. For the saved-game test, set `RTA_DISC_IMPORT`

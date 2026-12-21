@@ -1810,10 +1810,23 @@ void poll() {
             std::fprintf(stderr, "[party] moved controller %u to seat %u\n", seat + 1, last + 1);
         }
     }
-    if (ps2::room::disconnected.exchange(false))
-        set_notice(ps2::room::areaFailed.exchange(false) ?
-            "Area sync failed - return to title and reconnect" :
-            "Peer disconnected - return to the title screen");
+    // The Champions caption is fixed, so use the in-game notice layer.
+    static bool warnedCharacter=false;
+    bool mismatch=(ps2::room::nativeEvents.load() & 512u)!=0;
+    if (ps2::room::disconnected.exchange(false)) {
+        bool area=ps2::room::areaFailed.exchange(false);
+        g_note_text=ps2::room::syncFailed.exchange(false) ?
+            "Out of sync - rejoin before saving" :
+            area ? "Area sync failed - rejoin from title" :
+                   "Room closed - rejoin from title";
+        g_note_until=SDL_GetTicks()+6500;
+        if(!g_menu.is_open())menu_paint(false);
+    } else if(mismatch && !warnedCharacter){
+        g_note_text="Character mismatch - rejoin before saving";
+        g_note_until=SDL_GetTicks()+6500;
+        if(!g_menu.is_open())menu_paint(false);
+    }
+    warnedCharacter=mismatch;
     pollAssignment();
     for (int port = 0; port < 4; ++port) poll_port(port);
     if(wasChatting!=chatting || previousDraft!=chatDraft)menu_paint(false);

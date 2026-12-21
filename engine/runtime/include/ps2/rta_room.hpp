@@ -11,6 +11,7 @@ struct Cpu;
 
 namespace room {
 inline std::atomic<bool> enteringAddress{false}, disconnected{false};
+inline std::atomic<bool> syncFailed{false};
 inline std::atomic<unsigned> pastedIP{0};
 bool supportsCampaign();
 bool openCampaignBrowser();
@@ -304,7 +305,7 @@ void join(const std::string &ip);
 void poll();
 void align(unsigned long long frame);
 inline unsigned destinationAddress=0;
-inline bool editionMismatch=false;
+inline bool editionMismatch=false, gameplayMismatch=false;
 // The runtime is shared. The verified game profile selects addresses locally,
 // including the instruction fingerprints. A peer never selects a layout.
 inline unsigned regional(unsigned us, unsigned eu){

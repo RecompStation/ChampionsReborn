@@ -7,11 +7,19 @@ relay traffic. No game files, save files, ISO or game build belong on the server
 ## Edition compatibility
 
 Update the service before distributing clients that support mixed editions.
-Staged rooms negotiate the WebSocket subprotocol `champions.us200.v1`
+Staged rooms negotiate the WebSocket subprotocol `champions.us200.v1.g1`
 and use the CR60 greeting for US 2.00 simulation on both editions. A proxy
 must pass the WebSocket subprotocol through. Legacy CR03 and CR50 rooms
 still work separately. A profile mismatch returns EDITION before assigning
 a seat. Direct LAN remains separate.
+
+The g1 suffix identifies the gameplay rules. Bump OnlineRoom.GameplayVersion
+for incompatible balance, content or simulation changes independently of
+the launcher version and save format. Only gameplay version 1 can fall back
+to the original us200.v1 protocol or an edition-specific service. A mismatch
+returns GAMEPLAY to updated peers before joining. The launcher declares
+compatibility. Locally modified files are not inspected.
+Run the RoomTests --rules and --editions checks before rollout.
 
 ## Host on a public Linux server
 
@@ -93,7 +101,11 @@ Updated clients send a self-selected lobby name. Older hosts still get eight dig
 Anyone with the room code can take an open seat. Do not publish codes.
 Limit access and monitor bandwidth if hosting beyond a group of friends.
 The service limits room count and message rates. An unused lobby expires
-after ten minutes. Any participant disconnect ends the room.
+after ten minutes. The host closing the room or any disconnect during
+play ends the session. In a staged lobby with a versioned host, a guest
+leaving cancels pending starts and frees the seat. Remaining seats shift
+down with their cards, names and portraits. If a legacy guest would need
+to change seats, the room closes to prevent assigning the wrong hero.
 
 The launcher tries direct UDP between peers, with WebSocket relay for
 unreachable pairs. It uses a three-frame input delay and redundant samples.

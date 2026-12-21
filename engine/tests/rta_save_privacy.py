@@ -49,6 +49,7 @@ PrivateSave privateSave;
 bool live=true;
 unsigned localSeat;
 struct { unsigned online; } usa;
+const auto& layout(){return usa;}
 unsigned ld8(unsigned){return 0;}
 bool run(unsigned char* bytes,bool,unsigned player,bool){
     unsigned char command[]={3,4,2,(unsigned char)player,0,0};
@@ -104,9 +105,15 @@ namespace nativeProbe { bool discMode=true; }
 struct {bool campaignStarted=true;} loop;
 unsigned localSeat=0,seats=4,difficulty=1,arena=0;
 unsigned char g_ram[0x500000]{};
+bool pal=false;
+unsigned regional(unsigned us,unsigned eu){return pal?eu:us;}
+namespace discAddr {
+""" + '\n'.join(line for line in room_src.splitlines() if line.startswith(
+    ("inline unsigned difficulty()", "inline unsigned versus()", "inline unsigned arena()", "inline unsigned arenaState()"))) + """
+}
 unsigned ld32(unsigned p){
-    if(p==0x4f719c)return difficulty;
-    if(p==0x4f8f38)return g_ram[p];
+    if(p==regional(0x4f719c,0x4f8a9c))return difficulty;
+    if(p==regional(0x4f8f38,0x4fa838))return g_ram[p];
     return arena;
 }
 """ + room_src[room_src.index("void campaignComplete()"):room_src.index("static bool startDiscCampaign()")] + """
@@ -115,7 +122,7 @@ void verify(){
     for(localSeat=0;localSeat<4;++localSeat){
         saveAccess.enter(localSeat,seats);
         c.completion[0]=0;
-        difficulty=1;g_ram[0x4f8f38]=8;
+        difficulty=1;g_ram[regional(0x4f8f38,0x4fa838)]=8;
         os::readonly=true;campaignComplete();os::readonly=false;
         arena=1;campaignComplete();arena=0;
         loop.campaignStarted=false;campaignComplete();loop.campaignStarted=true;
@@ -125,14 +132,14 @@ void verify(){
         difficulty=1;campaignComplete();
         assert(c.dirty && c.completion[0]==8 && saveAccess.temporary());
         c.dirty=false;campaignComplete();assert(!c.dirty);
-        difficulty=2;g_ram[0x4f8f38]=24;campaignComplete();
+        difficulty=2;g_ram[regional(0x4f8f38,0x4fa838)]=24;campaignComplete();
         assert(c.dirty && c.completion[0]==24 && saveAccess.temporary());
         c.dirty=false;saveAccess.leave();
     }
 }
 }
 int main(){
-    completion_test::verify();
+    for(bool pal:{false,true}){completion_test::pal=pal;completion_test::verify();}
     cache_test::verify();
     auto &s=ps2::room::saveAccess;
     auto &c=g_card;

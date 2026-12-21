@@ -35,6 +35,34 @@ class ProgressReset(unittest.TestCase):
             rta_saves.recover_copy(source, good, self.root / "bad")
         self.assertFalse((self.root / "bad").exists())
 
+    def test_legacy_migration_and_retention(self):
+        raw = rta_saves.load(self.root)
+        rta_saves.store(self.root, raw)
+        old = self.pointer.read_text()
+        source = self.root / old
+        (source / 'format').unlink()
+        original = {p.name:p.read_bytes() for p in source.iterdir()}
+        card = rta_saves.load(self.root)
+        self.assertFalse((self.root / 'before-v1').exists())
+        for _ in range(11):
+            rta_saves.store(self.root, card)
+        self.assertEqual((self.root / 'before-v1').read_text(), old)
+        self.assertEqual((self.root / self.pointer.read_text() / 'format').read_bytes(), b'1')
+        self.assertEqual(original, {p.name:p.read_bytes() for p in source.iterdir()})
+        self.assertEqual(len(rta_saves.load(self.root, old)), len(card))
+
+    def test_newer_format_blocks_read_and_write(self):
+        raw = rta_saves.load(self.root)
+        rta_saves.store(self.root, raw)
+        current = self.pointer.read_text()
+        for marker in (b'2', b'', b'10'):
+            (self.root / current / 'format').write_bytes(marker)
+            with self.assertRaisesRegex(ValueError, 'Unsupported save format'):
+                rta_saves.load(self.root, prefix=True)
+            with self.assertRaisesRegex(ValueError, 'Unsupported save format'):
+                rta_saves.store(self.root, raw)
+            self.assertEqual(current, self.pointer.read_text())
+
     def test_reset_and_save_again(self):
         raw = rta_saves.load(self.root)
         self.assertEqual(len(raw), 8650752)

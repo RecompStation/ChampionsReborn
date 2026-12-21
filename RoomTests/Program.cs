@@ -74,6 +74,54 @@ try
         try { if ((await http.GetStringAsync($"http://127.0.0.1:{testPort}/health")).Contains("Champions")) break; } catch (HttpRequestException) { }
         await Task.Delay(50);
     }
+    if(args.Contains("--rules")){
+        foreach(int version in new[]{1,2}){
+            using var host=new OnlineRoom(true);
+            using var wrong=new OnlineRoom(true);
+            using var first=new OnlineRoom(true);
+            using var last=new OnlineRoom(true);
+            using var replacement=new OnlineRoom(true);
+            _=host.Run(url,0,4,"Host",true,false,true,version);
+            await Wait(()=>host.Joined==1);
+            await wrong.Run(url,host.Code,4,"Mismatch",true,true,true,3-version).WaitAsync(TimeSpan.FromSeconds(10));
+            var status=new byte[33];
+            wrong.Status(status);
+            if(status[0]!=6 || wrong.Code!=0 || host.Joined!=1 || host.Failed)
+                throw new Exception("Gameplay mismatch was not isolated");
+            _=first.Run(url,host.Code,4,"First",true,true,true,version);
+            await Wait(()=>first.Joined==2);
+            _=last.Run(url,host.Code,4,"Last",true,false,true,version);
+            await Wait(()=>last.Joined==3);
+            var card=new byte[16];
+            card[9]=1; card[10]=42;
+            await last.Stage(card,status);
+            await Wait(()=>host.Joined==3);
+            for(int i=0;i<200 && status[17]!=42;i++){
+                await Task.Delay(10);
+                await host.Stage(new byte[16],status);
+            }
+            if(status[17]!=42)throw new Exception("Missing slot three");
+            first.Dispose();
+            await Wait(()=>host.Joined==2 && last.Seat==1 && last.Joined==2);
+            _=replacement.Run(url,host.Code,4,"New",true,true,true,version);
+            await Wait(()=>replacement.Seat==2 && host.Joined==3);
+            await host.Stage(new byte[16],status);
+            if(status[10]!=42 || status[17]!=0)throw new Exception("Stale lobby character");
+            foreach(var player in new[]{host,last,replacement})await player.Stage(card,status);
+            for(int i=0;i<300 && !host.Live;i++){
+                await Task.Delay(10);
+                foreach(var player in new[]{host,last,replacement}){
+                    card[1]=(byte)(player==host?1:0);
+                    await player.Stage(card,status);
+                }
+            }
+            await Wait(()=>host.Live && replacement.Live && last.Live);
+            host.Dispose();
+            await Wait(()=>replacement.Failed && last.Failed);
+        }
+        Console.WriteLine("Gameplay mismatch, middle guest departure, replacement, start and host loss verified");
+        return;
+    }
     if(args.Contains("--editions") || args.Contains("--legacy-editions")){
         bool fallback=args.Contains("--legacy-editions");
         foreach(bool pal in new[]{false,true}){

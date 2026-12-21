@@ -54,10 +54,19 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
        IPAddress.TryParse(ctx.Request.Headers["X-Champions-IP"].ToString(),out var remote))
         source=remote.ToString();
     const string usProtocol = "champions.us200.v1";
-    bool usSimulation = staging && ctx.WebSockets.WebSocketRequestedProtocols.Contains(usProtocol);
-    using var socket = await ctx.WebSockets.AcceptWebSocketAsync(usSimulation ? usProtocol : null);
+    const string prefix = usProtocol + ".g";
+    var offered=ctx.WebSockets.WebSocketRequestedProtocols;
+    string? rules=staging ? offered.FirstOrDefault(s=>s.StartsWith(prefix,StringComparison.Ordinal)) : null;
+    int gameplay=1;
+    if(rules!=null && (!int.TryParse(rules.AsSpan(prefix.Length),out gameplay) ||
+                       gameplay<1 || rules!=prefix+gameplay)){
+        ctx.Response.StatusCode=400;
+        return;
+    }
+    bool usSimulation = staging && (rules!=null || offered.Contains(usProtocol));
+    using var socket = await ctx.WebSockets.AcceptWebSocketAsync(rules ?? (usSimulation ? usProtocol : null));
     using var stop = CancellationTokenSource.CreateLinkedTokenSource(stopping, ctx.RequestAborted);
-    var me = new Player(stop){Name=profile, HeroNames=staging && ctx.Request.Headers["X-Champions-Hero-Names"]=="1"};
+    var me = new Player(stop){Versioned=rules!=null, Name=profile, HeroNames=staging && ctx.Request.Headers["X-Champions-Hero-Names"]=="1"};
     var ct = stop.Token;
     Party? room = null;
     int code = 0;
@@ -110,7 +119,7 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                         do code = profile.Length==0 ? RandomNumberGenerator.GetInt32(10000000,100000000)
                                                    : RandomNumberGenerator.GetInt32(1000,10000); while (rooms.ContainsKey(code));
                         bool flexible = ctx.Request.Headers["X-Champions-Lobby"] == "flex4";
-                        rooms.Add(code, new Party(flexible ? 4 : buffer[8], staging, simulation));
+                        rooms.Add(code, new Party(flexible ? 4 : buffer[8], staging, simulation, gameplay));
                     }
                     else {
                         long now=Environment.TickCount64;
@@ -121,9 +130,9 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                         misses[source]=misses.GetValueOrDefault(source)+1;
                         return;
                     }
-                    if(found.Profile != simulation){
+                    if(found.Profile != simulation || found.Gameplay!=gameplay){
                         misses[source]=misses.GetValueOrDefault(source)+1;
-                        me.Text("EDITION");
+                        me.Text(found.Profile==simulation && me.Versioned ? "GAMEPLAY" : "EDITION");
                         // Leave the queue alive until the guest receives the reason.
                         continue;
                     }
@@ -206,8 +215,11 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
         {
             if (room != null && rooms.TryGetValue(code, out var current) && current == room)
             {
-                rooms.Remove(code);
-                foreach (var p in room.People) { tokens.Remove(p.Token); p.Stop.Cancel(); }
+                tokens.Remove(me.Token);
+                if(!room.RemoveGuest(me)){
+                    rooms.Remove(code);
+                    foreach (var p in room.People) { tokens.Remove(p.Token); p.Stop.Cancel(); }
+                }
             }
         }
         stop.Cancel();
@@ -218,9 +230,33 @@ await app.RunAsync();
 await discoveryTask;
 
 enum Simulation { Legacy, LegacyPal, Us200 }
-sealed class Party(int capacity,bool staging,Simulation simulation)
+sealed class Party(int capacity,bool staging,Simulation simulation,int gameplay)
 {
     public readonly Simulation Profile=simulation;
+    public readonly int Gameplay=gameplay;
+    // Under gate, before GO only. Live controller slots are immutable.
+    public bool RemoveGuest(Player guest){
+        if(Live || !Staging || guest.Seat==0 || !People[0].Versioned ||
+           People.Skip(guest.Seat+1).Any(p=>!p.Versioned))return false;
+        int slot=guest.Seat;
+        People.RemoveAt(slot);
+        for(int i=slot;i<People.Count;i++){
+            Array.Copy(Snapshot,1+7*(i+1),Snapshot,1+7*i,7);
+            Array.Copy(Names,15*(i+1),Names,15*i,15);
+            People[i].Seat=i;
+            People[i].Text($"SEAT {i}");
+        }
+        Array.Clear(Snapshot,1+7*People.Count,7);
+        Array.Clear(Names,15*People.Count,15);
+        foreach(var p in People){
+            p.Accepted=0;
+            foreach(var q in People.Skip(slot))
+                if(p.Name.Length>0 && q.Name.Length>0)p.Text($"NAME {q.Seat} {q.Name}");
+            p.Text($"COUNT {People.Count}");
+        }
+        Publish();
+        return true;
+    }
     public bool Staging=staging;
     public int Pending,Serial;
     public readonly byte[] Snapshot=new byte[29];
@@ -237,7 +273,7 @@ sealed class Party(int capacity,bool staging,Simulation simulation)
 sealed class Player(CancellationTokenSource stop)
 {
     public CancellationTokenSource Stop = stop;
-    public bool HeroNames;
+    public bool HeroNames,Versioned;
     public string Name = "";
     public string Token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
     public int Seat,Accepted;

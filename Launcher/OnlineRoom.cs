@@ -28,7 +28,9 @@ sealed partial class OnlineRoom : IDisposable
     public int Joined => joined;
     public bool Live => live;
     public int Code => code;
-    public volatile bool EditionMismatch;
+    // Bump for simulation, content or balance changes, independently of VERSION.
+    internal const int GameplayVersion=1;
+    public volatile bool EditionMismatch, GameplayMismatch;
     public bool Failed => stop.IsCancellationRequested;
     public OnlineRoom(bool forceRelay = false, bool localCheckpoints = true)
     {
@@ -59,7 +61,7 @@ sealed partial class OnlineRoom : IDisposable
     readonly byte[] rosterNames=new byte[4*15];
     public static bool ValidName(string name) => name.Length is >=1 and <=10 && name.Trim()==name &&
         name.All(c=>char.IsAsciiLetterOrDigit(c) || " _-".Contains(c));
-    public async Task Run(Uri uri, int room, int capacity, string profile="Player",bool staging=false,bool pal=false,bool usSimulation=false)
+    public async Task Run(Uri uri, int room, int capacity, string profile="Player",bool staging=false,bool pal=false,bool usSimulation=false, int gameplay=GameplayVersion)
     {
         try
         {
@@ -78,10 +80,21 @@ sealed partial class OnlineRoom : IDisposable
             if(!ValidName(profile))throw new InvalidDataException();
             ws.Options.SetRequestHeader("X-Champions-Profile", profile);
             const string protocol="champions.us200.v1";
-            if(usSimulation && staging)ws.Options.AddSubProtocol(protocol);
+            string rules=$"{protocol}.g{gameplay}";
+            if(gameplay<1 || (gameplay!=1 && !(usSimulation && staging))){
+                GameplayMismatch=true;
+                return;
+            }
+            if(usSimulation && staging){
+                ws.Options.AddSubProtocol(rules);
+                // Pre-versioned servers and clients implement only the base rules.
+                if(gameplay==1)ws.Options.AddSubProtocol(protocol);
+            }
             await ws.ConnectAsync(uri, stop.Token);
             // An older service can still run matching, native-rate editions.
-            canonicalSimulation=usSimulation && staging && ws.SubProtocol==protocol;
+            bool versioned=ws.SubProtocol==rules;
+            if(gameplay!=1 && !versioned){GameplayMismatch=true;return;}
+            canonicalSimulation=usSimulation && staging && (versioned || ws.SubProtocol==protocol);
             byte[] hello = (canonicalSimulation ? "CR60....."u8 : pal && staging ? "CR50....."u8 : "CR03....."u8).ToArray();
             BitConverter.TryWriteBytes(hello.AsSpan(4), room);
             hello[8] = (byte)(flexible ? 2 : capacity);
@@ -109,6 +122,20 @@ sealed partial class OnlineRoom : IDisposable
                 var fields = Encoding.ASCII.GetString(buffer, 0, n).Split(' ');
                 switch (fields[0])
                 {
+                    case "GAMEPLAY":
+                        GameplayMismatch=true;
+                        return;
+                    case "SEAT":
+                        if(!versioned || live || seat==0 || fields.Length!=2 ||
+                           !int.TryParse(fields[1],out int nextSeat) || nextSeat<1 || nextSeat>=seat)
+                            throw new InvalidDataException();
+                        lock(gate){
+                            seat=nextSeat;
+                            pending=accepted=0;
+                            rosterSeen=false;
+                            connectedAt=Environment.TickCount64;
+                        }
+                        break;
                     case "EDITION":
                         EditionMismatch=true;
                         return;
@@ -1368,7 +1395,7 @@ sealed partial class OnlineRoom : IDisposable
             if(links[seat==0?i:0] is Link link)
                 HMACSHA256.HashData(link.Key,"champions-local-v1"u8).AsSpan(0,7).CopyTo(reply.AsSpan(9+7*(i-1)));
         }
-        reply[0] = (byte)(EditionMismatch ? 5 : Failed ? 4 : started ? 3 : code != 0 ? 2 : 1);
+        reply[0] = (byte)(GameplayMismatch ? 6 : EditionMismatch ? 5 : Failed ? 4 : started ? 3 : code != 0 ? 2 : 1);
         reply[1] = (byte)players; reply[2] = (byte)seat; reply[3] = (byte)joined;
         BitConverter.TryWriteBytes(reply.AsSpan(4), code); reply[8] = (byte)Direct;
         // Before GO, the local rendezvous bytes are free. Rotate one name per poll.

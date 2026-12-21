@@ -49,6 +49,12 @@ struct RtaParty {
             version.find_first_not_of("0123456789") != std::string::npos)
             return;
         path /= version;
+        // Match rta_saves.py for the import browser and save detail panel.
+        std::error_code ec;
+        if(std::filesystem::exists(path / "format",ec)){
+            std::ifstream marker(path / "format",std::ios::binary);
+            if(marker.get()!='1' || marker.get()!=std::char_traits<char>::eof() || marker.bad())return;
+        }else if(ec)return;
         std::ifstream manifest(path / "index.json");
         std::string line;
         unsigned index = 0;

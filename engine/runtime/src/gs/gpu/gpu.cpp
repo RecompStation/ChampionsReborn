@@ -1023,7 +1023,12 @@ bool cache_insert(std::uint64_t key, const std::uint8_t *bytes, std::size_t n, s
             if (!evict_front()) return false;
         g_cache_head = 0;
     }
-    while (!g_cache_ring.empty() && g_cache_ring.front().offset < g_cache_head + words)
+    // Only the unoverwritten tail from the preceding lap can intersect
+    // the new span. Once the oldest entry is behind the head, the entire
+    // live lap ends at or before the head. Evicting it would force a GPU
+    // submission for every new texture, even into unused buffer space.
+    while (!g_cache_ring.empty() && g_cache_ring.front().offset >= g_cache_head &&
+           g_cache_ring.front().offset < g_cache_head + words)
         if (!evict_front()) return false;
     offset = g_cache_head;
     std::uint32_t *to = g_cache_copy.data() + offset;
@@ -5853,6 +5858,14 @@ bool renderBetweenTicks(unsigned epoch){
     DisplaySource src{};
     if(!nativeOutput(src) || !presentationDue(epoch))return false;
     return present(src);
+}
+// A scene build can occupy most of a display interval. Only sample the
+// already sealed pair, before the next scene starts writing GPU resources.
+void serviceSceneDeadline(unsigned epoch,std::uint64_t tick,std::uint64_t zone){
+    const auto& last=native_frame::completed;
+    if(!hasPresentationHistory() || !last.gameplay || !zone || last.zone!=zone ||
+       last.epoch!=epoch || last.tick+1!=tick || !last.direct)return;
+    renderBetweenTicks(epoch);
 }
 bool ownsPicture(){
     const auto& f=native_frame::building;

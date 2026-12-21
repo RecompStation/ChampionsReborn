@@ -274,7 +274,7 @@ struct Frame {
                 // budget), then own disjoint rows. Each pixel sees exactly
                 // the same sequence of depth ties and second surfaces.
                 struct Job { Vec a,b,c; Map::Coverage bounds; Id first,material; };
-                constexpr unsigned rows=32;
+                constexpr unsigned rows=16;
                 struct Scratch {
                     std::vector<Job> jobs;
                     std::array<std::vector<unsigned>,384/rows> bands;
@@ -323,7 +323,17 @@ struct Frame {
                 }
                 flush();
             }
-            map=terrain;
+            // Copy the two independent depth layers concurrently. Dynamic
+            // rasterization below still observes the original triangle order.
+            if(!terrain.lower.empty()){
+                map.side=terrain.side;
+                map.basis=terrain.basis;
+                map.economy=terrain.economy;
+                map.lower.resize(terrain.lower.size());
+                engine::sharedRanges().overlap(1,[&](std::size_t) noexcept {
+                    std::copy(terrain.lower.begin(),terrain.lower.end(),map.lower.begin());
+                },[&]{map.samples=terrain.samples;},1);
+            }else map=terrain;
             map.budget=map.side*map.side*12;
         }else{
             revision=0;

@@ -467,7 +467,7 @@ struct Frame {
             auto& p=light.points[i];
             data.points.push_back({vec(p.position),vec(p.color),p.radius,p.shadow});
         }
-        gpuLight=data.pack(texels,flags,map.samples,[](const auto& s){
+        gpuLight=data.pack<true>(texels,flags,map.samples,[](const auto& s) noexcept {
             auto byte=[](float c){return unsigned(std::clamp(c,0.f,255.f));};
             return Lighting::Sample{s.z,byte(s.color.x)|(byte(s.color.y)<<8)|(byte(s.color.z)<<16)};
         });

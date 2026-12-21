@@ -39,6 +39,7 @@ void sealNativeFrame(std::uint64_t tick=0,unsigned epoch=0,std::uint64_t area=0)
 bool hasPresentationHistory();
 bool presentationDue(unsigned epoch);
 bool renderBetweenTicks(unsigned epoch);
+void serviceSceneDeadline(unsigned epoch,std::uint64_t tick,std::uint64_t zone);
 bool ownsPicture();
 bool nativeOutput(DisplaySource& src);
 bool beginModels(unsigned w,unsigned h);

@@ -1001,7 +1001,7 @@ int main(int argc, char **argv) {
     // The window says which game runs: PS2_WINDOW_TITLE when a launcher sets it, else the disc's serial.
     if (window && ps2::os::env("PS2_WINDOW_TITLE").empty())
         if (const std::string serial = disc_serial(program_location); !serial.empty()) ps2::os::set_env("PS2_WINDOW_TITLE", serial);
-    if (window && !open_window(fullscreen)) return 1;
+    if (window && !open_window(fullscreen, !load_path.empty())) return 1;
     if (window) ps2::crash::enter_thread(ps2::crash::Thread::Gpu);  // this thread shows the pictures from now on
 #endif
     // Vector programs the build does not know are compiled in the background while the game runs (docs/vu-live.md). On in a window,

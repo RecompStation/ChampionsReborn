@@ -954,14 +954,84 @@ submitted 11700 and 9000 water quads respectively with either setting.
 The dry EU hub at tick 4040 was byte-identical across water settings.
 Physical pointer hover and Linux runtime were not exercised.
 
-### Optimization handoff
+### O11–O20 performance follow-up
 
-O1–O10 complete. Resume with render-thread scheduling and interpolation
-handoffs on US Blood1. Trace skipped ticks, queue arrival, scene build and
-surface timing together. Check the 1% lows against 50 FPS at max (47.79)
-and 60 FPS off (51.14) on Vulkan. Use the EU hub as the control and keep
-the discontinuity guard on scene changes. The one audio underrun at
-checkpoint restore is separate from steady gameplay.
+O11–O13. With RTA_PACING_TRACE=1, performance_replay.py now pairs
+scene-post, start and ready with surface and update times. Build duration
+includes any intervening display work. Blood1 held ticks 1827, 1840,
+1851, 1921, 1944 and 1961 because the detached interface lost multiple
+layers together. Keep this protection and the adjacent-tick rule.
+The renderer now checks the existing display deadline between model
+preparation and lighting. It can sample the last sealed pair while the
+next scene is being prepared, without reading the in-progress vertices.
+Inventory, effect handoffs, changed zones, epochs and backlog inhibit it.
+
+O14–O17. The existing worker pool shares large lighting conversions,
+copies the lower depth layer alongside the main layer and schedules
+terrain in 16-row bands. The coverage budget and triangle order within
+each pixel are unchanged. Keep Vulkan early acquisition. The queue guard
+avoids more GPU work when an additional presentation is waiting. No new
+fence, readback or additional queue depth. In the US max Vulkan trials
+median p95 time from posting to scene start was 4.87 ms. The build
+including presentation work took 12.32 ms at p95. Separate instrumented
+runs measured lights at 4.31 and 4.27 ms p95, too close to claim a large
+lighting speedup.
+
+O16 cache follow-up. The upload ring evicted entries behind its write
+head even when the new span was unused. Only evict overlapping entries
+from the previous lap, retaining current-serial protection. In the 95-tick
+US Vulkan Original capture this reduced GS submissions from 5663 to 93.
+All 36 captures matched the pre-cache-fix build byte for byte. The local
+Vulkan two-client party test (launcher defaults with max Reborn effects,
+1x internal scale) exceeded the 4 GiB aggregate private memory guard on
+v0.2.1. The corrected run peaked at 1,497,821,184 sampled private bytes
+combined and completed with 506 distinct pad frames per client, digest
+02681f85. This is a local relay check, not a live online session.
+
+O18. In a cold US checkpoint replay, the producer stalled for 251 ms
+after delivering about 50 ms of audio. Reborn starts with a 75 ms first
+fill when launching with a checkpoint and stretching enabled. The normal
+restart threshold remains 50 ms. All 12 paired runs went from one
+underrun to zero and reported no drops. This is callback telemetry,
+without a speaker listening test.
+
+O19–O20. Windows RX 7900 XT, same O1–O10 routes and settings. The paired
+baseline is v0.2.1. FPS includes interpolated advancing presentations.
+Vulkan US values are medians of three pairs. Other rows are single pairs.
+
+| Route | FPS before / after | 1% low before / after | p95 ms before / after |
+| --- | ---: | ---: | ---: |
+| Vulkan US max | 105.22 / 115.03 | 46.47 / 51.72 | 16.39 / 15.14 |
+| Vulkan US off | 116.15 / 117.24 | 50.63 / 52.47 | 13.40 / 11.86 |
+| Vulkan EU max | 119.78 / 120.05 | 62.18 / 67.00 | 12.11 / 10.81 |
+| Vulkan EU off | 120.01 / 119.97 | 86.43 / 88.05 | 10.21 / 10.31 |
+| D3D12 US max | 104.94 / 115.77 | 47.74 / 49.51 | 15.97 / 14.25 |
+| D3D12 US off | 116.76 / 116.95 | 53.61 / 52.94 | 13.42 / 10.48 |
+| D3D12 EU max | 120.00 / 120.05 | 61.04 / 71.00 | 12.50 / 11.02 |
+| D3D12 EU off | 120.01 / 120.02 | 78.30 / 86.77 | 10.45 / 10.80 |
+
+All pairs matched tick/cycle sequences with zero failed or unclassified
+presents. Before the shadow change all 36 captures matched byte for byte
+across both editions, APIs and Original, Reborn off and max. After the shader change, all 24
+Original and Reborn-off controls still matched. All 12 max images changed.
+Windows and Linux packages checked. Linux and Deck runtime unmeasured.
+Final paired logs are under engine/build/o20/r2perf*. The next investigation is the
+incomplete HUD and automap submissions on held Blood1 ticks. Do not
+interpolate across broken pairs to meet the outstanding 1% low goals.
+
+### Directional shadow extent
+
+Champions provides the focus. The shared GPU shader moved from a fixed
+seven-texel edge blend to independent horizontal and vertical margins
+covering one eighth of the map. This spreads the High fade over roughly
+48 light-space units instead of 1.31. Inner shadows, local lights and
+the Original path retain their previous behavior. The GPU test moves the
+map across a fixed caster and receiver. In Blood1 at ticks 1803, 1830
+and 1865 the shadow-disabled controls were identical on both APIs.
+Relative to shadows off, red-channel darkening at tick 1803 on Vulkan
+at x=1086 and y=520,526,532 fell from 24,39,45 to 2,5,21 respectively.
+These samples check the projection margin near the crystal. They do
+not duplicate the exact wall camera path in Shadow_Plane_Area.mp4.
 
 ### Save and lobby fixes after O10
 

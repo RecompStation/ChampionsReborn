@@ -2312,7 +2312,7 @@ void while_window_answers(const std::function<void()> &work) {
     helper.join();
 }
 
-bool open_window(bool fullscreen) {
+bool open_window(bool fullscreen, bool restoring) {
 #ifdef _WIN32
     // Preset sizes and the GPU surface use physical pixels, including on scaled desktops.
     SDL_SetHintWithPriority(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2", SDL_HINT_OVERRIDE);
@@ -2432,6 +2432,10 @@ bool open_window(bool fullscreen) {
     static ps2sound::PipeConfig config;
     const std::string stretch = ps2::os::env("PS2_AUDIO_STRETCH"), stretch_max = ps2::os::env("PS2_AUDIO_STRETCH_MAX");
     config.stretch = stretch != "0";
+    // The first three restored fields can arrive before scene and pipeline
+    // setup stalls the producer. Prime past that burst only on a cold restore.
+    if (ps2::visual::nativeStartup && restoring)
+        config.initial_ms = 75.0;
     if (const double limit = std::atof(stretch_max.c_str()); limit >= 1.5 && limit <= 20.0) config.max_ratio = limit;
     static ps2sound::SoundPipe pipe(config);
     g_pipe = &pipe;

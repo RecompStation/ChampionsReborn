@@ -552,7 +552,11 @@ fn gpuVisibility(world:vec3f,n:vec3f)->f32 {
             weights+=weight;
         }
     }
-    return mix(1.0,result/weights,smoothstep(3.0,10.0,edge));
+    // Keep the kernel guard in texels, but blend across a fraction of
+    // the projection. A seven-texel transition at 2048 was only 1.31
+    // world units, exposing a moving rectangular edge on shadowed walls.
+    let margin=smoothstep(vec2f(3.0),vec2f(size*0.125),border);
+    return mix(1.0,result/weights,margin.x*margin.y);
 }
 // Reconstruct a smooth implicit outline from an atlas without needing a
 // character code. Both the ink and the outer silhouette have contours.

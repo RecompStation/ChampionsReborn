@@ -423,6 +423,20 @@ void report(const char *name, const SimResult &r) {
 }  // namespace
 
 int simulation_main() {
+    // Reborn checkpoint: the first three fields precede a cold GPU stall.
+    for (auto block : {512u, 1024u}) {
+        PipeConfig cfg;
+        cfg.initial_ms = 75;
+        Sim sim(cfg, block);
+        for (int i=0; i<76; ++i) sim.push32(sim.t + 0.0001);
+        sim.device_until(0.26);
+        check(sim.pipe.stats().played == 0, "keep restore burst queued");
+        sim.t = 0.26;
+        for (int i=0; i<50; ++i) sim.push32(sim.t + 0.0001);
+        sim.device_until(0.29);
+        auto stats = sim.pipe.stats();
+        check(stats.played && !stats.dry && !stats.dropped, "start once after restore");
+    }
     // A 50 Hz game doing only 3 ms of work per frame must forget an
     // isolated load even when most of each refresh is a deliberate wait.
     {

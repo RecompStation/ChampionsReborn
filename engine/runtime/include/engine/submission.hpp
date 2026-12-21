@@ -16,6 +16,7 @@ struct Lighting {
     bool pack(std::vector<unsigned>& out,unsigned flags)const{
         return pack(out,flags,samples,[](Sample s){return s;});
     }
+    template<bool parallel=false>
     bool pack(std::vector<unsigned>& out,unsigned flags,const auto& samples,auto convert)const{
         if(side>384 || samples.size()!=side*side || points.size()>16 || !out.empty())return false;
         out.resize(176+2*samples.size());
@@ -32,11 +33,19 @@ struct Lighting {
                (flags&dynamicLight) && (flags&gpuShadows) && !(flags&economy))out[41]=k;
             vec(k,p.position);put(k+3,1.f/std::max(.001f,p.radius*p.radius));vec(k+4,p.color);
         }
-        for(unsigned i=0;i<samples.size();i++){
+        // Only explicitly pure conversions can opt into disjoint worker writes.
+        auto encode=[&](std::size_t i) noexcept(noexcept(convert(samples[i]))){
             auto s=convert(samples[i]);
             put(176+2*i,s.depth);
             out[177+2*i]=s.color;
+        };
+        if constexpr(parallel){
+            if(samples.size()>=65536){
+                sharedRanges().run(samples.size(),encode,4096);
+                return true;
+            }
         }
+        for(std::size_t i=0;i<samples.size();++i)encode(i);
         return true;
     }
 };

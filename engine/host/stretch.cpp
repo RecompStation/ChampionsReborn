@@ -344,7 +344,9 @@ void SoundPipe::render(std::int16_t *out, std::size_t frames, double now, void (
     if (!config_.stretch) {
         made = stretcher_.pull(out, frames, 1.0);
     } else {
-        if (starved_ && waiting_ms >= config_.restart_ms) {
+        const double start_ms = playing_ ? config_.restart_ms :
+            std::max(config_.restart_ms, std::min(config_.initial_ms, config_.pace_ms));
+        if (starved_ && waiting_ms >= start_ms) {
             starved_ = false;
             if (playing_) fade_in_ = true;
         }

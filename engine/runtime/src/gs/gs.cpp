@@ -278,15 +278,20 @@ static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unuse
 #endif
     native.effects(ready?input:nullptr,active?&terrain.world:nullptr,terrain.images,revision,active?terrain.sky:champions::lighting::Environment{});
 #ifdef PS2_GPU
+    // Preserve camera, model and light tracking on split fields, but
+    // don't build terrain, water or character vertices for a partial HUD.
+    const bool deferred=enabled && isolated && mesh::nativeFrame && terrain.depthScale &&
+        input->area==terrain.sceneName && !scene::target &&
+        gpu::deferInterface(list,input->viewWidth,input->viewHeight,frame,epoch,input->area);
     // Water writes only its own quad colours. Terrain preparation reads the
     // same immutable light map and owns a separate vertex stream.
     auto build=[&]{
         if(enabled && !list.originalEffect && !list.originalInventory && terrain.depthScale && !(isolated && list.turntable(input->viewWidth,input->viewHeight)))
             gpu::planNativeFrame(input->viewWidth,input->viewHeight,native.lightingFrame,input->status);
     };
-    if(enabled && isolated && (visual::flags()&visual::enhanced) && native.lightingFrame.ready && input->lens.x>0 && !list.water.empty())
+    if(!deferred && enabled && isolated && (visual::flags()&visual::enhanced) && native.lightingFrame.ready && input->lens.x>0 && !list.water.empty())
         effects.waterPass(native.lightingFrame,float(input->viewWidth),float(input->viewHeight),list,build);
-    else build();
+    else if(!deferred)build();
 #endif
     mark("terrain");
     if(ready && scene::target && native.scene->frame==scene::target){
@@ -305,7 +310,7 @@ static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unuse
     if(native.scene || input)champions::scenes.publish(ready?native.scene:nullptr);
     native.begin(frame,(!direct && bridge::enabled()) || (scene::target && scene::target==frame));
 #ifdef PS2_GPU
-    if(mesh::nativeFrame){
+    if(mesh::nativeFrame && !deferred){
         if(enabled && !list.originalEffect && !list.originalInventory && list.models.parts && (terrain.drawn || isolated) &&
            gpu::beginModels(input->viewWidth,input->viewHeight)){
             // Character previews can exist before a WORLD is mounted.

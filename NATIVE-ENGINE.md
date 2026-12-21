@@ -1090,6 +1090,63 @@ Low and back passed on US Vulkan and EU D3D12. Packages checked locally.
 Linux and Steam Deck runtime remain untested. Resume the O20 HUD and
 automap investigation separately.
 
+### HUD and automap follow-up after CS10
+
+The six O20 holds originate before interface assembly. At Blood1 tick
+1827 the adapter received 32 widgets and no map. Tick 1828 supplied
+16 widgets and 1291 map tiles. At 1944 the map arrived early and 1945
+had no map. The existing split and restart checks still govern the merge.
+Do not infer a complete HUD from a tile count or reuse an old map.
+
+The adapter reserves bounded grid storage, tests all four visibility
+bytes before projection and builds visible tiles in place. Interface
+assembly remembers the last texture binding within a submission and
+computes the four distinct corners for each six-vertex quad. The early
+widget range moves into the completing submission. No cross-frame
+texture cache, interpolation change or new per-level rules.
+
+Windows measurements use the CS10 routes with High shadows, pass profiling
+and frame audits enabled, 210 ticks with 40 warmup. Blood1 on US 2.00
+had four paired trials across Vulkan and D3D12. Median objects pass time
+(including actors and UI) ranged from 1.165–1.216 ms before and
+0.979–1.042 ms after. Advancing FPS including interpolation rose from
+103.38–105.18 to 108.55–110.86. EU 1.01 hub stayed near 120 on both APIs.
+Short-run 1% lows were mixed, including EU Vulkan 79.73 to 73.92.
+All six pairs matched update ticks, cycles and audit records by tick,
+with zero failed or unclassified presents. All 56 offscreen captures
+matched byte for byte across Reborn High, extras off and Original,
+including all six US holds and recoveries on both APIs. Local logs in
+engine/build/hud21. Linux package verified, Linux and Deck runtime untested.
+
+Next measure the producer's display-field boundaries against completed
+UI runs and the presentation deadline. Keep the complete-frame guard
+and never interpolate across a missing tick.
+
+### Frame pacing and split HUD submissions
+
+The US Blood1 producer still splits six layouts over two fields on the
+recorded route. Previously each split built a disposable world and reset
+the display clock. After model and light tracking, check the detached
+layers before expanding water, terrain and actors. For a confirmed split,
+retain the prefix for the next tick only, keyed by scene, epoch and tick.
+Finish sampling the previously sealed pair on its existing clock. A tick
+gap still breaks interpolation and the late completeness guard remains.
+A hidden map or the end of a single effect is legal.
+
+Windows 4K, 4x scale, 120 Hz requested, High shadows, 420 ticks per run
+including 40 warmup. US 2.00 Blood1 median scene-start to scene-ready
+on the six split ticks went from 11.39 to 6.78 ms on Vulkan and 8.59 to
+6.68 ms on D3D12. Advancing FPS went from 116.87 to 117.00 and 112.28
+to 116.62. EU 1.01 hub held near 120 on both APIs. Short-run 1% lows
+varied, including EU D3D12 80.96 to 77.16. No tick or cycle changes.
+All 3641 scene samples referenced sealed ticks with HUD coverage. No
+partial ticks sampled or failed or unclassified presents. Capture audit
+at 1x checked 840 consecutive frames across four runs for health bar,
+brightness and black frames. All 92 paired 4x captures matched exactly,
+including split boundaries, pause transitions, extras off and Original.
+See engine/build/pace22. These checks do not cover every scene, online
+play, physical display output or Linux and Steam Deck runtime.
+
 ### Save and lobby fixes after O10
 
 The folder card loads once at startup. The bridge sends the page count and

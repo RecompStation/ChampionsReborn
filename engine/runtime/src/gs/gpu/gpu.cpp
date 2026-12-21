@@ -36,6 +36,7 @@
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -5761,14 +5762,37 @@ static bool directPicture(){
 static unsigned blitOptions(){
     return ps2::video_options() | (directPicture() && native_frame::completed.world ? 0x10000u : 0u);
 }
+// Keep only the early map and widgets. Effects belong to their own
+// simulation snapshot. Never carry the prefix across a restore or gap.
+struct PendingLayout {
+    champions::display::Interface ui;
+    engine::presentation::Stamp stamp{};
+    void take(ui::List& list,std::uint64_t tick,unsigned epoch,std::uint64_t area){
+        stamp={area,tick,epoch};
+        ui.map=std::move(list.map);
+        ui.sprites=std::move(list.sprites);
+    }
+};
+static PendingLayout partial;
+bool deferInterface(ui::List& list,unsigned w,unsigned h,std::uint64_t tick,unsigned epoch,std::uint64_t area){
+    const auto& last=native_frame::completed;
+    if(g_live || !directPicture() || openingInventory || !w || !h || list.originalInventory ||
+       list.originalEffect || list.scriptedVideo || list.opening || list.seedInventory || list.primeInventory ||
+       !last.deferLayers(list,w,h,tick,epoch,area))return false;
+    partial.take(list,tick,epoch,area);
+    // No new snapshot. The display clock may still finish the previous
+    // sealed pair. MotionHistory rejects the gap on the next complete tick.
+    static const bool audit=os::env("RTA_FRAME_AUDIT")=="1";
+    if(audit)std::fprintf(stderr,"[layout-defer] tick=%llu previous=%llu widgets=%zu map=%zu\n",
+        (unsigned long long)tick,(unsigned long long)last.tick,partial.ui.sprites.size(),partial.ui.map.size());
+    return true;
+}
 void drawInterface(ui::List& list,unsigned w,unsigned h,std::uint64_t tick,unsigned epoch){
     if(g_live || !w || !h)return;
     auto& f=native_frame::building;
     f.w=w;f.h=h;
-    // A refresh may divide one layout across two snapshots. Keep only
-    // the early map and prompt, never duplicate the simulation particles.
-    static champions::display::Interface partial;
-    auto early=std::move(partial);
+    const auto prefix=partial.stamp;
+    auto early=std::move(partial.ui);
     partial={};
     if(scriptedVideo!=list.scriptedVideo){
         scriptedVideo=list.scriptedVideo;
@@ -5809,34 +5833,26 @@ void drawInterface(ui::List& list,unsigned w,unsigned h,std::uint64_t tick,unsig
         return;
     }
     if(f.direct && !list.serial)f.failed=true;
-    if(f.direct && f.world && !list.primeInventory && !list.turntable(float(w),float(h))){
-        f.gameplay=true;
-        if(!list.map.empty())f.coverage|=native_frame::Frame::automap;
-        if(list.authoredEffects)f.coverage|=native_frame::Frame::overlays;
-        for(auto& q:list.sprites){
-            if(q.label || !q.image)continue;
-            // Do not hold through fullscreen fades or replacement panels.
-            if(q.X-q.x>=1.8f*w && q.Y-q.y>=1.7f*h){f.gameplay=false;break;}
-            if(q.isHud(float(h)))f.coverage|=native_frame::Frame::hud;
-        }
-    }
+    if(f.direct && f.world && !list.primeInventory)f.gameplay=native_frame::Frame::readLayers(list,w,h,f.coverage);
     f.detached=list.detached;
     f.dropped=list.dropped;
     f.outputHeight=list.outputHeight;
     f.tick=tick;f.epoch=epoch;
     auto& old=native_frame::completed;
     if(f.splitAfter(old)){
-        partial.map=std::move(list.map);
-        partial.sprites=std::move(list.sprites);
+        partial.take(list,tick,epoch,f.zone);
         return;
     }
-    if(!list.restarted && f.sameWorld(old) && tick==old.tick+2 && (f.coverage&native_frame::Frame::hud)){
+    const engine::presentation::Stamp current{f.zone,tick,epoch};
+    if(!list.restarted && current.follows(prefix) && f.sameWorld(old) &&
+       tick==old.tick+2 && (f.coverage&native_frame::Frame::hud)){
         if(list.map.empty() && !early.map.empty()){
             list.map=std::move(early.map);
             f.coverage|=native_frame::Frame::automap;
         }
         if(!early.sprites.empty() && list.sprites.size()+early.sprites.size()<=8192)
-            list.sprites.insert(list.sprites.begin(),early.sprites.begin(),early.sprites.end());
+            list.sprites.insert(list.sprites.begin(),std::make_move_iterator(early.sprites.begin()),
+                                    std::make_move_iterator(early.sprites.end()));
     }
     uiPack.submit(f,list,visual::flags()&visual::uiPack);
     static const int scale=std::atoi(os::env("RTA_HUD_PERCENT").c_str());

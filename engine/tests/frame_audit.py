@@ -47,13 +47,23 @@ def scan(folder, box, reference=None):
 def audit(log):
     count = 0
     previous_hold = None
+    epoch = None
+    withheld = set()
     for line in log.open(errors="replace"):
-        if "[frame-seal]" in line:
+        if "[scene-sample]" in line:
+            sample_epoch, sample_tick = map(int, line.split("[scene-sample]", 1)[1].split()[:2])
+            if (sample_epoch, sample_tick) in withheld:
+                yield sample_tick, "partial layout presented"
+        deferred = "[layout-defer]" in line
+        if deferred or "[frame-seal]" in line:
             fields = dict(re.findall(r"(\w+)=(\w+)", line))
             tick = int(fields["tick"])
-            if fields["failed"] != "0":
+            if not deferred and fields["failed"] != "0":
                 yield tick, "failed snapshot"
-            if fields["hold"] == "1":
+            if deferred or fields["hold"] == "1":
+                withheld.add((epoch, tick))
+                if deferred and int(fields["previous"]) != tick-1:
+                    yield tick, "nonadjacent layout defer"
                 if tick == previous_hold:
                     yield tick, "consecutive holds"
                 previous_hold = tick + 1
@@ -61,6 +71,11 @@ def audit(log):
             continue
         fields = dict(re.findall(r"(\w+)=(\w+)", line))
         count += 1
+        generation = int(fields.get("epoch", 0))
+        if generation != epoch:
+            previous_hold = None
+            epoch = generation
+            withheld.clear()
         if fields["dropped"] != "0" or fields["serial"] == "0":
             yield int(fields["tick"]), "incomplete input"
     if not count:
@@ -90,6 +105,13 @@ if __name__ == "__main__":
                            "[frame-seal] tick=1 failed=0 hold=1\n"
                            "[frame-seal] tick=2 failed=0 hold=1\n")
             assert list(audit(log)) == [(2, "consecutive holds")]
+            log.write_text("[frame-audit] tick=5 epoch=1 serial=2 dropped=0\n"
+                           "[layout-defer] tick=5 previous=4 widgets=12 map=0\n"
+                           "[scene-sample] 1 4 1.0 0\n"
+                           "[scene-sample] 1 5 0.5 120\n"
+                           "[frame-audit] tick=5 epoch=2 serial=3 dropped=0\n"
+                           "[scene-sample] 2 5 1.0 0\n")
+            assert list(audit(log)) == [(5, "partial layout presented")]
         print("frame audit passed")
         raise SystemExit(0)
     if not args.folder:

@@ -484,13 +484,40 @@ struct Frame {
                !failed && !old.failed && !dropped && !old.dropped && w==old.w && h==old.h &&
                outputHeight==old.outputHeight && epoch==old.epoch && zone==old.zone;
     }
+    static bool readLayers(const SceneLayer& list,unsigned width,unsigned height,unsigned& mask){
+        mask=0;
+        if(list.turntable(float(width),float(height)))return false;
+        if(!list.map.empty())mask|=automap;
+        if(list.authoredEffects)mask|=overlays;
+        for(const auto& q:list.sprites){
+            if(q.label || !q.image)continue;
+            // Fullscreen fades and replacement panels own their own timing.
+            if(q.X-q.x>=1.8f*width && q.Y-q.y>=1.7f*height)return false;
+            if(q.isHud(float(height)))mask|=hud;
+        }
+        return true;
+    }
+    bool missingLayers(unsigned incoming)const{
+        const unsigned lost=coverage & ~incoming;
+        return (lost&hud) && (lost&(automap|overlays));
+    }
+    // Check the detached list before expanding the current world. The
+    // previous frame must be a complete, immediately adjacent gameplay frame.
+    bool deferLayers(const SceneLayer& list,unsigned width,unsigned height,
+                     std::uint64_t next,unsigned generation,std::uint64_t area)const{
+        if(!list.serial || !list.detached || list.dropped ||
+           (!list.map.empty() && list.authoredEffects))return false;
+        if(!direct || !gameplay || !world || !zone || failed || dropped || tick+1!=next ||
+           epoch!=generation || zone!=area || width!=w || height!=h || outputHeight!=list.outputHeight)return false;
+        unsigned incoming;
+        return readLayers(list,width,height,incoming) && missingLayers(incoming);
+    }
     bool splitAfter(const Frame& old)const{
         if(!sameWorld(old) || !detached || tick!=old.tick+1)return false;
         // Missing a single optional layer is legal. Hold only a concurrent
         // loss. The retained tick cannot match again on the next refresh.
         // A partial effects list can arrive before both the HUD and map.
-        const unsigned lost=old.coverage & ~coverage;
-        return (lost&hud) && (lost&(automap|overlays));
+        return old.missingLayers(coverage);
     }
     using Range=engine::presentation::Range;
     std::uint64_t zone{},tick{},epoch{};
@@ -631,6 +658,10 @@ struct Frame {
     void appendInterface(const Interface& list,const UiImages* replacements=nullptr){
         interfaceStart=unsigned(vertices.size());
         std::unordered_map<const Texture*,unsigned> images;
+        // Consecutive tiles usually share one page. Cache only within
+        // this submission, before applying the per-draw surface flags.
+        const Texture* lastPage=nullptr;
+        unsigned lastBinding=0;
         auto layer=[&](const LayerQuad& q,bool map,unsigned tag=0){
             if(!q.image || !q.image->width || !q.image->height || !std::isfinite(q.depth))return;
             for(auto& p:q.p)if(!std::isfinite(p.x) || !std::isfinite(p.y) ||
@@ -640,26 +671,31 @@ struct Frame {
                 float x=q.p[0].x+w,y=q.p[0].y+h;
                 if(x<w*1.2f || x>2*w || y<0 || y>h)return;
             }
-            auto [it,fresh]=images.emplace(q.image.get(),0);
-            if(fresh){
-                it->second=bind(0xc0000000u+unsigned(images.size()),q.image->image());
-                // The WORLD blend byte supplies coverage for RGB-only ripple
-                // maps. Leave all authored masks and other sprite uses intact.
-                if(tag && std::none_of(q.image->rgba.begin(),q.image->rgba.end(),[](auto& c){return c[3]!=0;})){
-                    using Binding=engine::render::gpu::Surface;
-                    // W_LAVA2.LMP / lava2.tex on both discs. A WORLD ripple
-                    // grid alone does not imply a transmitting water surface.
-                    const bool lava=q.image->width==64 && q.image->height==64 &&
-                        engine::render::ContentKey::texture(q.image->image())==0x640b5178b1819090ull;
-                    it->second|=lava?Binding::unlitRipple:Binding::vertexOpacity;
+            if(lastPage!=q.image.get()){
+                auto [it,fresh]=images.try_emplace(q.image.get(),0);
+                if(fresh){
+                    it->second=bind(0xc0000000u+unsigned(images.size()),q.image->image());
+                    // The WORLD blend byte supplies coverage for RGB-only ripple
+                    // maps. Leave all authored masks and other sprite uses intact.
+                    if(tag && std::none_of(q.image->rgba.begin(),q.image->rgba.end(),[](auto& c){return c[3]!=0;})){
+                        using Binding=engine::render::gpu::Surface;
+                        // W_LAVA2.LMP / lava2.tex on both discs. A WORLD ripple
+                        // grid alone does not imply a transmitting water surface.
+                        const bool lava=q.image->width==64 && q.image->height==64 &&
+                            engine::render::ContentKey::texture(q.image->image())==0x640b5178b1819090ull;
+                        it->second|=lava?Binding::unlitRipple:Binding::vertexOpacity;
+                    }
                 }
+                lastPage=q.image.get();
+                lastBinding=it->second;
             }
-            auto binding=tag?(it->second|tag):(it->second&0xffffffu);
+            auto binding=tag?(lastBinding|tag):(lastBinding&0xffffffu);
             if(failed)return;
-            for(unsigned slot:{0u,1u,2u,2u,1u,3u}){
-                const auto& p=q.p[slot];
-                vertices.push_back({p.x/w,-p.y/h,p.z?p.z:q.depth,1,p.u/q.image->width,p.v/q.image->height,p.color,binding});
-            }
+            auto vertex=[&](const LayerQuad::Corner& p){
+                return Vtx{p.x/w,-p.y/h,p.z?p.z:q.depth,1,p.u/q.image->width,p.v/q.image->height,p.color,binding};
+            };
+            const auto b=vertex(q.p[1]),c=vertex(q.p[2]);
+            vertices.insert(vertices.end(),{vertex(q.p[0]),b,c,c,b,vertex(q.p[3])});
             ++sprites;
         };
         // Fractional coverage is blended after opaque depth writes.
@@ -704,7 +740,7 @@ struct Frame {
             if(l>=r || t>=b)return;
             const Texture* page=q.image.get();
             if(replacements && replacements->contains(page))page=replacements->at(page);
-            auto [it,fresh]=images.emplace(page,0);
+            auto [it,fresh]=images.try_emplace(page,0);
             if(fresh)it->second=bind(0xc0000000u+unsigned(images.size()),page->image());
             if(failed)return;
             auto vertex=[&](float a,float d){
@@ -719,10 +755,10 @@ struct Frame {
                 float v=sample(q.v,q.V,(d-y)/(Y-y),q.image->height);
                 // Label coverage has a dedicated sampling rule. Keep the original
                 // glyph advances, hit regions and clipping rectangle.
-                vertices.push_back({a/w-1,1-d/h,1,1,u,v,q.color,(it->second&0xffffffu)|(fields && page==q.image.get()?0x01000000u:0u)|(direct && q.label?0x20000000u:0u)});
+                return Vtx{a/w-1,1-d/h,1,1,u,v,q.color,(it->second&0xffffffu)|(fields && page==q.image.get()?0x01000000u:0u)|(direct && q.label?0x20000000u:0u)};
             };
-            vertex(l,t);vertex(r,t);vertex(r,b);
-            vertex(l,t);vertex(r,b);vertex(l,b);
+            const auto tl=vertex(l,t),br=vertex(r,b);
+            vertices.insert(vertices.end(),{tl,vertex(r,t),br,tl,br,vertex(l,b)});
             ++sprites;
         };
         // Layout depth belongs to the UI. Bucket by its eight logical

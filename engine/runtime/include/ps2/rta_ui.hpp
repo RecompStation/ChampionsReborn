@@ -238,21 +238,30 @@ struct Source : champions::display::Resources<std::uint64_t,std::shared_ptr<Text
         if(!image || image->width<10 || image->height<10 || left>=216 || n>216-left)return;
         if(!(std::abs(ox)<8192 && std::abs(oy)<8192 && std::abs(ux)+std::abs(uy)<256 &&
              std::abs(vx)+std::abs(vy)<256))return;
-        for(unsigned row=1;row<bytes.size()/432;++row){
+        const auto rows=bytes.size()/432;
+        if(rows<2 || n<2)return;
+        // One contiguous allocation for the visible grid, bounded even
+        // when multiple strips arrive before the display field closes.
+        auto& map=pending.map;
+        const auto needed=map.size()+(rows-1)*(n-1);
+        if(needed>map.capacity())
+            map.reserve(std::min<std::size_t>(8192,std::max(needed,2*map.capacity())));
+        for(unsigned row=1;row<rows;++row){
             unsigned line=432*row+2*left,last=line-432;
             for(unsigned i=0;i+1<n;i++){
-                if(pending.map.size()>=8192)return;
-                LayerQuad q{};q.image=image;
+                if(map.size()>=8192)return;
                 // The atlas is a grid of ten-texel cells. Low terrain
                 // bits select the edge, upper bits orient the tile.
                 unsigned cell=line+2*(i+1);
                 unsigned code=bytes[cell],col=code&31,tile=bytes[cell+1]&15;
                 if(col>=image->width/10 || tile>=image->height/10)continue;
-                unsigned visible=0;
+                unsigned first=last+2*i+1;
+                if(!(bytes[first]|bytes[first+2]|bytes[cell-1]|bytes[cell+1]))continue;
+                auto& q=map.emplace_back();
+                q.image=image;
                 for(unsigned k=0;k<4;++k){
                     unsigned x=i+(k&1),y=row-1+(k>>1);
                     unsigned a=bytes[(k<2?last:line)+2*x+1];
-                    visible|=a;
                     // Eight rotations/reflections in the map header, in strip order.
                     unsigned slot=(k>>1)+2*(k&1);
                     unsigned corner=slot;
@@ -263,7 +272,6 @@ struct Source : champions::display::Resources<std::uint64_t,std::shared_ptr<Text
                         float(col*10)+.5f+9.f*((corner>>1)&1),float(tile*10)+.5f+9.f*(corner&1),
                         0x00808080u|(a<<24)};
                 }
-                if(visible)pending.map.push_back(q);
             }
         }
     }

@@ -320,6 +320,26 @@ int main(){
         payload.resize(65537);
         verify(128u<<16|256);
     }
+    {
+        // An undiscovered tile has four clear corners. Any one corner
+        // must still reveal the tile, including at the right grid edge.
+        ps2::ui::Source strip;
+        std::vector<std::uint8_t> grid(864);
+        strip.mapRows(grid,atlas,214,2,0,0,1,0,0,1);
+        assert(strip.pending.map.empty());
+        for(unsigned k=0;k<4;k++){
+            auto& alpha=grid[429+2*(k&1)+432*(k>>1)];
+            alpha=128;
+            strip.mapRows(grid,atlas,214,2,0,0,1,0,0,1);
+            assert(strip.pending.map.size()==k+1);
+            assert(strip.pending.map.back().p[k].color==0x80808080u);
+            alpha=0;
+        }
+        strip.pending.map.resize(8191);
+        grid[3]=128;
+        strip.mapRows(grid,atlas,0,3,0,0,1,0,0,1);
+        assert(strip.pending.map.size()==8192);
+    }
     source.mapRows(rows,atlas,215,2,0,0,1,0,0,1);
     assert(source.pending.map.empty());
     source.mapRows(rows,atlas,0,2,0,0,1,0,0,1);

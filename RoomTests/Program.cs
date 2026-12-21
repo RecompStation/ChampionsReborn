@@ -116,12 +116,20 @@ try
         await Wait(()=>host.Code!=0);
         _=guest.Run(url,host.Code,0,"Guest",true);
         await Wait(()=>host.Joined==2 && guest.Joined==2);
+        bool checkNames=args.Contains("--names");
+        var hostView=new byte[60];
+        var guestView=new byte[60];
+        string guestName="Sir O'Neil";
         async Task<byte[]> Update(OnlineRoom peer,int mode,int hero,bool start=false){
             var command=new byte[16];
             command[1]=(byte)(start?1:0);command[8]=(byte)mode;
             command[9]=(byte)hero;command[10]=1;
             var reply=new byte[33];
-            await peer.Stage(command,reply);
+            if(checkNames && peer!=late){
+                var label=new byte[15];
+                System.Text.Encoding.ASCII.GetBytes(peer==host?"Hero":guestName,label);
+                await peer.Stage(command,reply,label,peer==host?hostView:guestView);
+            }else await peer.Stage(command,reply);
             return reply;
         }
         async Task Until(Func<Task<bool>> check){
@@ -134,6 +142,18 @@ try
                 var b=await Update(guest,3,7);
                 return a[9]==7 && b[2]==1 && b[1]==mode;
             });
+        }
+        if(checkNames){
+            foreach(string label in new[]{"Sir O'Neil","FifteenLettersX","A"}){
+                guestName=label;
+                await Until(async ()=>{
+                    await Update(guest,0,7);
+                    await Update(host,0,1);
+                    return System.Text.Encoding.ASCII.GetString(hostView,15,15).TrimEnd('\0')==label &&
+                        System.Text.Encoding.ASCII.GetString(guestView,0,15).TrimEnd('\0')=="Hero";
+                });
+            }
+            Console.WriteLine("Character names, same-class changes and shorter replacements verified");
         }
         await Update(host,0,1,true);
         await Until(async ()=>(await Update(host,0,1))[0]==1);

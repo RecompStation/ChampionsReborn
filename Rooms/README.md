@@ -66,7 +66,9 @@ endpoint only. To verify play, join with multiple clients and review the
 The USA v2.00 launcher requests the character lobby with
 `X-Champions-Characters: 1`. Update the service before distributing the
 launcher. Legacy clients continue to use separate rooms on the same service.
-The service sees lobby profile names, class, level, race and mode. Character
+The service sees lobby profile names, class, level, race and mode. Updated
+character lobbies also share the selected character name (up to 15 display
+characters) with the service and other updated players in the room. Character
 records and campaign data use the encrypted relay after GO. Joining or
 changing a selection cancels a pending start. Every seat must acknowledge
 the current roster before the service freezes membership.

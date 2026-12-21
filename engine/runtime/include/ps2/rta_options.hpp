@@ -501,30 +501,82 @@ struct RtaOptions {
             const auto &card=s.cards[j];
             return j<players && card[0]>=1 && card[0]<=7 && card[2]<12;
         };
+        // The import browser (0x221330) draws a hollow tile frame with
+        // fixed-size corners. Scale its eight interfac.lmp pieces for a
+        // 34px row so the corners don't overlap and obscure the face.
+        struct Trim { const char* name; unsigned dx,dy,w,h; };
+        constexpr Trim trim[]={
+            {"tiletopleft.tex",0,0,8,8}, {"tiletopright.tex",26,0,8,8},
+            {"tilebotleft.tex",0,26,8,8}, {"tilebotright.tex",26,26,8,8},
+            {"tileleft.tex",0,8,8,18}, {"tileright.tex",26,8,8,18},
+            {"tiletop.tex",8,0,18,8}, {"tilebot.tex",8,26,18,8}
+        };
+        unsigned tiles[std::size(trim)]{};
+        bool checked=false,framed=false;
+        auto sprite=[&](unsigned tex,unsigned x,unsigned y,unsigned w,unsigned h,unsigned layer){
+            c.f[12]=std::bit_cast<unsigned>(float(x));
+            c.f[13]=std::bit_cast<unsigned>(float(y));
+            c.f[14]=std::bit_cast<unsigned>(float(w)/ld16(tex));
+            c.f[15]=std::bit_cast<unsigned>(float(h)/ld16(tex+2));
+            invoke(0x17fb18,{tex,layer,0x80808080});
+        };
         bool portrait[4]{};
         std::string titles[4],details[4];
         const unsigned body=ld32(0x4f7104);
         auto width=[&](const std::string& line){
             sandbox.writeText(buf,line.c_str());
-            return std::min(288u,invoke(0x181bf8,{body,buf,1000000}));
+            return invoke(0x181bf8,{body,buf,1000000});
         };
         for(unsigned j=0;j<players;++j){
             if(!selected(j))continue;
             const auto& card=s.cards[j];
             titles[j]=(room::lobbyNames[j].empty()?"P"+std::to_string(j+1):room::lobbyNames[j])+" - Ready";
-            details[j]="L"+std::to_string(card[1])+" "+sandbox.races[card[2]]+" "+sandbox.jobs[card[0]-1];
+            const auto stats="L"+std::to_string(card[1])+" "+sandbox.races[card[2]]+" "+sandbox.jobs[card[0]-1];
+            std::string hero;
+            for(unsigned k=0;k<15;++k){
+                unsigned char ch=room::seat()==j+1 && k<s.character.size()?s.character[k]:s.heroNames[j][k];
+                if(!ch)break;
+                hero+=ch>=32 && ch<127 && ch!='%'?char(ch):'?';
+            }
+            details[j]=hero.empty()?stats:hero+" - "+stats;
+            // Reserve the portrait gutter and keep the class visible on long rows.
+            if(width(details[j])>288){
+                while(!hero.empty() && width(hero+"... - "+stats)>288)hero.pop_back();
+                details[j]=hero.empty()?stats:hero+"... - "+stats;
+            }
             unsigned name=ld32(0x4f8eb0+4*s.cards[j][2]);
             if(!name)continue;
             unsigned tex=invoke(0x17365c,{0x53fa80,name});
             if(!tex || tex>0x1fffffc || ld16(tex)!=100 || ld16(tex+2)!=100)continue;
             // Centre the head and both labels together using the game's font metrics.
-            const unsigned x=217-(std::max(width(titles[j]),width(details[j]))+1)/2-40;
+            const unsigned x=217-(std::min(288u,std::max(width(titles[j]),width(details[j])))+1)/2-40;
             const unsigned y=235+35*j;
-            panel(x+1,y+4,32,26);
-            c.f[12]=std::bit_cast<unsigned>(float(x+4));
-            c.f[13]=std::bit_cast<unsigned>(float(y+4));
-            c.f[14]=c.f[15]=std::bit_cast<unsigned>(.26f);
-            invoke(0x17fb18,{tex,7,0x80808080});
+            if(!checked){
+                checked=true;
+                const unsigned archive=invoke(0x173558,{0x534090});
+                framed=archive!=0;
+                for(unsigned k=0;framed && k<std::size(trim);++k){
+                    // Archive names are narrow strings, unlike menu text.
+                    const char* name=trim[k].name;
+                    unsigned dest=buf;
+                    do { st8(dest++,*name); } while(*name++);
+                    const unsigned entry=invoke(0x171de4,{archive,buf});
+                    const unsigned t=tiles[k]=entry && entry<=0x1fffff8?ld32(entry+4):0;
+                    framed=t && t<=0x1fffffc && ld16(t) && ld16(t+2);
+                }
+            }
+            if(framed){
+                // The top and bottom tiles contain a second strip halfway
+                // down. Cover it with the inset portrait on the next layer.
+                for(unsigned k=0;k<std::size(trim);++k){
+                    const auto& part=trim[k];
+                    sprite(tiles[k],x+part.dx,y+part.dy,part.w,part.h,6);
+                }
+                sprite(tex,x+2,y+2,30,30,7);
+            }else{
+                panel(x+1,y+4,32,26);
+                sprite(tex,x+4,y+4,26,26,7);
+            }
             portrait[j]=true;
         }
         // The game walks each ordering bucket in reverse submission order.
@@ -973,6 +1025,11 @@ struct RtaOptions {
         st32(table+16*count+4,cursor*257);
     }
     void label(unsigned entry,unsigned dest){
+        // The local import picker temporarily reuses the pause table.
+        if(entry==RtaParty::pause+8*16 && !(rta_party.active && rta_party.picker)){
+            sandbox.writeText(dest,"Quit to Main Menu");
+            return;
+        }
         if(rta_party.active){rta_party.label(entry,dest);return;}
         unsigned i=(entry-table)/16;
         std::string_view text;

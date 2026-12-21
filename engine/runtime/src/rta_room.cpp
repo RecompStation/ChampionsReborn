@@ -668,6 +668,13 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
         for(unsigned i=0;i<profileName.size() && i<10;++i)request[i<2?2+i:6+i]=profileName[i];
     }
     if((op==4 || op==14) && pads)std::memcpy(request+8,pads,8);
+    unsigned char hero[15]{};
+    if(op==14 && lobbyState.nameBridge){
+        request[2]=1;
+        const auto& row=lobbyState.character;
+        for(unsigned i=0;i<sizeof hero && i<row.size() && row[i];++i)
+            hero[i]=row[i]>=32 && row[i]<127 && row[i]!='%'?row[i]:'?';
+    }
     const bool first=op==4 && !sequence;
     const bool candidate=first && nativeProbe::ready();
     if(candidate){
@@ -721,12 +728,15 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
 #endif
     const unsigned frameSize=n==nativeProbe::discStride?nativeProbe::discStride:36;
     if(!transfer(true,request,sizeof(request)) ||
+       (op==14 && request[2] && !transfer(true,hero,sizeof hero)) ||
        (op==11 && !transfer(true,pads,frameSize)) ||
        (op==10 && !transfer(true,pads,16)) ||
        (op==9 && !transfer(true,pads,n==4 || n==5?82:55)) ||
        (op==12 && !transfer(true,pads,0x4bc78)) ||
        (op==8 && !transfer(true,pads,0x4c30)) ||
        !transfer(false,reply,sizeof(reply)) ||
+       (op==14 && request[2] && !reply[32] &&
+        !transfer(false,lobbyState.heroNames[0],sizeof lobbyState.heroNames)) ||
        (op==11 && !reply[32] && !transfer(false,pads,4*frameSize)) ||
        (op==9 && !reply[32] && !transfer(false,pads,n==4 || n==5?82:55)) ||
        (op==13 && !reply[32] && reply[0]==1 && !transfer(false,pads,0x4bc78)) ||
@@ -4303,6 +4313,7 @@ void stage(bool start){
     const unsigned action=start && hosting && s.ready()?(s.soloStart==2 && occupied==1?2:1):0;
     if(!callLauncher(14,action,0,message) ||
        message[1]>3 || message[0]>3){fail();return;}
+    s.nameBridge=message[31]==1;
     if(message[0]==3)return;
     if(action==2 && message[0]==2)std::fprintf(stderr,"[room] local solo start confirmed\n");
     s.soloStart=hosting && occupied==1 && message[0]==0?message[30]:0;

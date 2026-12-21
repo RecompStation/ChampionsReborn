@@ -5,6 +5,51 @@ the default compatibility path) and **Reborn Renderer** (formerly Native,
 experimental). Historical test results and internal identifiers retain the
 earlier terms. The mode bit and saved profiles are unchanged.
 
+## S1–S10 stability checks
+
+Windows local checks use isolated profiles. The managed campaign path is USA
+2.00 only. EU 1.01 remains an experimental separate build. No online
+interchange of editions or save conversion is implied.
+
+* S1–S2. RoomTests --campaign-codec exercises 310,397 compressed bytes
+  and six malformed cases. --large-campaign checks all four relay peers
+  receive the same 310,392-byte random record. This tests transport only.
+  The game removes previous party records before transmission and installs
+  the selected party on load. A guest saved a private hub slot and later hosted
+  it. Both clients matched at tick 600 (811c9dc5, zero combat actors).
+  A second test loaded Blood1 from slot 3 (346e5931, 810 actors). Both
+  checked scheduler seed and checksum as well as world counters.
+* S3. Dropping P2 then importing via P1 in the hub changed the local roster
+  from two to one and back to two on each edition. rta_party.hpp uses the
+  original area reload. Temporary events may reset. Replaying old drops
+  or timers into the reloaded area would risk duplicating rewards.
+* S4–S5. At scale 1, seven paired enhanced-shadow on/off samples of moving
+  local P2 per edition and API showed no broad moving rectangle. This
+  does not cover every wall or remote session. frame_audit.py found no
+  failures across 600 consecutive offscreen frames each for USA Blood1
+  and EU hub on Windows Vulkan and D3D12. Physical display pacing remains
+  a device check.
+* S6–S7. On the USA loopback room, use RoomTests --game --launcher-defaults
+  --party-pair with RTA_DISC_TRAVEL=1 and RTA_DISC_LOOT=5. Isolate
+  lobby Cross retries from the scripted inputs after the area change.
+  Both peers saw 46 hits, four awards, one item, one pickup and eight
+  gold at Blood1 tick 3000 (ea5f623a). The co-op arena had 1,737 actors
+  at tick 600 (8b371671). No later campaign saves were available.
+  Three and four clients matched input digests fb913bc5 and d05ce585
+  respectively. The four-process Vulkan run peaked at 2.35 GB combined
+  private bytes. A separate D3D12 run was stopped at the 21 GiB safety
+  threshold. This measures headless processes on one machine. It does
+  not establish how much memory a remote session uses per device.
+* S8. Run engine/tests/native_scene.py --checkpoint-audio with both ISO
+  paths. Windows Vulkan matched the uninterrupted stereo PCM suffix
+  and final cycle count for USA frame 5000 to 8405 (2,726,752 stereo
+  frames, 41,354,584,223 cycles) and EU 6000 to 9405 (3,268,800 stereo
+  frames, 55,473,019,605 cycles). The historical early drift did not
+  reproduce here. This does not promise arbitrary checkpoint accuracy.
+* S9–S10. Updated the setup guides and checked Windows launcher startup,
+  both archives, the Linux bridge cross-build and all ten updater tests.
+  Linux, Steam Deck, public rooms and mixed-device play need runtime QA.
+
 ## Native UI quality (U1â€“U8)
 
 UI quality, UI scale and HD UI textures supersede the earlier UI controls.

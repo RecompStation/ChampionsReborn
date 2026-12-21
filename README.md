@@ -24,7 +24,7 @@ The launchers identify the disc by size and SHA-256. The build also checks SYSTE
 | USA v2.00 NTSC | SLUS_209.73 | Existing enhancements and online rooms |
 | Europe v1.01 PAL | SLES_530.39 | Experimental enhancements and online rooms with original language selection |
 
-Use **Choose ISO** on Windows or `./Champions.sh --choose` on Linux to switch. Each disc has a separate build and progress folder. Existing USA saves stay in place. Display and input preferences are shared. Both editions use the shared menu, camera, save prompt and multiplayer modifications. Rebuild existing installations after replacing setup files. Start a fresh session instead of resuming an older snapshot. Custom labels are English. Use matching editions for multiplayer testing. Mixed-edition synchronization is unverified and saves are separate.
+Use **Choose ISO** on Windows or `./Champions.sh --choose` on Linux to switch. Each disc has a separate build and progress folder. Existing USA saves stay in place. Display and input preferences are shared. Both editions use the shared menu, camera, save prompt and multiplayer modifications. Rebuild existing installations after replacing setup files. Start a fresh session after updating. Custom labels are English. Use matching editions for multiplayer testing. Mixed-edition synchronization is unverified and saves are separate.
 
 To add another verified revision, add a unique ID and game directory to [the catalog](engine/profiles.json) with the disc and boot hashes, size in bytes, languages and SYSTEM.CNF fields. Start with `patchSet` set to `original`. Never reuse US addresses without verifying the new executable. Test with `python engine/tests/rta_profiles.py` and build locally from the matching disc. Keep disc images and generated game files out of Git.
 
@@ -99,7 +99,10 @@ The game restores
 the saved world and difficulty with the current party. Loading does
 not install the host's save on guests' devices. Save separately as usual.
 Use a spare slot while testing. Only supported campaign levels appear.
-Large saves (over 64 KiB compressed) can fail to transfer.
+Use the same updated build on every device. Load Campaign on USA v2.00
+supports the full campaign record, including saves over 64 KiB compressed.
+Wait for the transfer and verification to finish before leaving the lobby.
+If the connection fails, rejoin and select the host's save again.
 
 ## Developer checks
 
@@ -111,6 +114,12 @@ From the repository root, build and test the service with the .NET 10 SDK.
 dotnet build Rooms -c Release
 dotnet run --project RoomTests -c Release
 ```
+
+Pass `--large-campaign` to RoomTests to send a full incompressible world
+through four relay seats. For the saved-game test, set `RTA_DISC_IMPORT`
+to a disposable fixture ID and `RTA_TEST_CAMPAIGN_SLOT` to the zero-based
+slot shown first by the save browser. Run RoomTests with
+`--game --launcher-defaults --party-pair --host-import --load-campaign`.
 
 The network tests start a loopback server, exercise two through four seats,
 verify per-frame input order, simulate UDP loss and check relay-only rooms.

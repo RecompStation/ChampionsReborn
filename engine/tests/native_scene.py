@@ -84,7 +84,7 @@ class SceneTests(unittest.TestCase):
         self.assertFalse(meta["bindings"][1]["candidates"])
 
 
-def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecycle=False):
+def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecycle=False,checkpoint=False):
     game = profile["game"]
     usa = game=="rta"
     frame = 8400 if usa else (9400 if hub else 4100)
@@ -139,9 +139,38 @@ def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecy
                RTA_NATIVE_MESH="1",RTA_SAVES=str(folder))
     if lifecycle:
         env["RTA_LIFECYCLE"]="1"
+    if checkpoint:
+        # Save before the title-to-hub music switch. Replay with the same
+        # absolute input timestamps and compare raw pre-device samples.
+        cut = 5000 if usa else 6000
+        state = folder/"early.state"
+        args[args.index("--save-state")+1] = f"{cut}:{state}"
+        args[args.index("--frame-every")+1] = "99999"
+        args.extend(["--quick-dir",folder])
+        env.update(PS2_NO_LOG_COPY="1",PS2_KEYS=str(folder/"keys.ini"),
+                   PS2_DUMP_AUDIO=str(folder/"continuous.wav"))
     with (folder/"run.log").open("wb") as log:
         subprocess.run(args,cwd=ENGINE,env=env,stdout=log,stderr=subprocess.STDOUT,
                        check=True,timeout=600)
+    if checkpoint:
+        i = args.index("--save-state")
+        args[i:i+2] = ["--load-state",state]
+        env["PS2_DUMP_AUDIO"] = str(folder/"resume.wav")
+        with (folder/"resume.log").open("wb") as log:
+            subprocess.run(args,cwd=ENGINE,env=env,stdout=log,stderr=subprocess.STDOUT,
+                           check=True,timeout=600)
+        def cycles(name):
+            text = (folder/name).read_text(errors="replace")
+            return int(re.search(rf"stopped after {frame+5} frames, (\d+) cycles",text)[1])
+        import wave
+        def samples(name):
+            with wave.open(str(folder/name),"rb") as wav:
+                assert (wav.getnchannels(),wav.getsampwidth(),wav.getframerate()) == (2,2,48000)
+                return wav.readframes(wav.getnframes())
+        resumed = samples("resume.wav")
+        assert len(resumed)>4*48000 and samples("continuous.wav").endswith(resumed)
+        assert cycles("run.log")==cycles("resume.log")
+        print(game,cut,cycles("resume.log"),"cycles,",len(resumed)//4,"matching stereo frames")
     return folder/f"scene-{frame}.json"
 
 
@@ -875,7 +904,7 @@ def live(iso):
 if __name__=="__main__":
     if len(sys.argv)==1:
         unittest.main()
-    elif sys.argv[1] in ("--native-route","--native-effects","--native-ranger","--native-selection","--native-inventory","--native-lifecycle"):
+    elif sys.argv[1] in ("--checkpoint-audio","--native-route","--native-effects","--native-ranger","--native-selection","--native-inventory","--native-lifecycle"):
         if len(sys.argv)<3:
             sys.exit("Pass at least one built ISO path after the test switch")
         # Launch through the persisted selector, with only default smoothing enabled.
@@ -887,6 +916,9 @@ if __name__=="__main__":
             profile=rta_profile.identify(iso)
             with tempfile.TemporaryDirectory() as tmp:
                 folder=Path(tmp)
+                if sys.argv[1]=="--checkpoint-audio":
+                    capture(iso,profile,folder,False,hub=True,checkpoint=True)
+                    continue
                 if sys.argv[1]=="--native-lifecycle":
                     capture(iso,profile,folder,False,hub=True,ranger=True,lifecycle=True)
                     slots,reused=check_lifecycle((folder/"run.log").read_text(errors="replace"),

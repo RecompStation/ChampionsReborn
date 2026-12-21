@@ -50,6 +50,7 @@ constexpr int sendFlags=MSG_NOSIGNAL;
 #endif
 SOCKET listener = INVALID_SOCKET, peer = INVALID_SOCKET;
 Phase state = idle;
+static unsigned transferPercent = 0;
 bool hosting = false;
 std::string endpoint;
 unsigned long long deadline = 0;
@@ -752,7 +753,7 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
     if(reply[32])return false;
     if(op==11 || op==12)return true;
     if(op==13){
-        if(reply[0]==0)return true;
+        if(reply[0]==0){transferPercent=reply[1];return true;}
         if(reply[0]!=1 || !validCampaign(campaign))return false;
         if(lobbyState.committed && lobbyState.cards[0][4]!=1+(unsigned char)campaign[0x6c])return false;
         std::fprintf(stderr,"[room] validated campaign received %s\n",campaign.c_str());
@@ -945,6 +946,7 @@ void checkpoint(){
     }
 }
 Phase phase() { return state; }
+unsigned campaignProgress() { return transferPercent; }
 unsigned size(){return seats;}
 unsigned seat(){return localSeat+1;}
 unsigned retainedSlot(unsigned fallback){return survivor<4 ? survivor : fallback;}
@@ -4358,6 +4360,7 @@ void poll() {
                 std::memset(row+14,0,playerStride-14);
             }
             if(!callLauncher(12,0,0,reinterpret_cast<unsigned char*>(campaign.data()))){fail();return;}
+            transferPercent=0;
             state=transferring;
         }
         return;

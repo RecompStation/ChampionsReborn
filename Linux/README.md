@@ -278,7 +278,10 @@ The game restores
 the saved world and difficulty with the current party. Loading does
 not install the host's save on guests' devices. Save separately as usual.
 Use a spare slot while testing. Only supported campaign levels appear.
-Large saves (over 64 KiB compressed) can fail to transfer.
+Use the same updated build on every device. Load Campaign on USA v2.00
+supports the full campaign record, including saves over 64 KiB compressed.
+Wait for the transfer and verification to finish before leaving the lobby.
+If the connection fails, rejoin and select the host's save again.
 
 ## Updates
 

@@ -731,7 +731,8 @@ struct RtaOptions {
             row(-1,"Back");
         }else if(screen==waitingRoom){
             auto phase=room::phase();
-            if(phase==room::transferring)row(-1,"Transferring campaign...");
+            if(phase==room::transferring)row(-1,room::campaignProgress()
+                ? "Campaign "+std::to_string(room::campaignProgress())+"%" : "Transferring campaign...");
             else if(phase==room::checkingStart)row(-1,"Checking campaign...");
             else if(phase==room::failed)row(-1,"Room unavailable");
             else if(phase==room::connecting)row(-1,"Connecting...");

@@ -31,7 +31,7 @@ Getting started
    Both editions use the enhanced menus. Europe is experimental. Custom
    labels are in English. Use matching editions for online testing.
    Click Rebuild if you previously built the original European menus.
-   Choose ISO again to switch. European saves and snapshots use the
+   Choose ISO again to switch. European saves use the
    Profiles/eu-1.01 subfolder inside the usual save directory.
 4. Click Build game. Allow several minutes. Internet access is needed for
    build tools and libraries. The game is compiled locally. Your disc stays
@@ -39,7 +39,7 @@ Getting started
    If the build fails, check launcher-build.log. Do not move the build
    folder or run two builds at once. For a new location, extract afresh.
 5. Click Play to start normally. For saved progress choose Load Saved Game
-   from the title screen. Resume latest uses the latest F5 snapshot instead.
+   from the title screen.
 
 Visual settings
 RecompEngine offers two rendering modes. Original is the default and keeps
@@ -168,7 +168,7 @@ Ultrawide uses the chosen resolution's exact ratio, including 3440x1440,
 for 16:9 or 5120x2160 for ultrawide. F11 toggles desktop fullscreen.
 Wider views expand the gameplay camera. Enhanced and HD UI quality keep the HUD
 groups in proportion beyond 16:9. Movies and original menus may stretch.
-Use Play rather than an old snapshot if the camera retains its previous size.
+Restart the game if the camera retains its previous size.
 Projection and inventory adjustments are based on No.47 and Switz0018's
 work at https://github.com/PCSX2/pcsx2_patches/blob/main/patches/SLUS-20973_4028A55F.pnach
 The 1x to 4x setting changes internal resolution. Try 1x first.
@@ -185,7 +185,7 @@ to keep each action assigned once. All controllers use the same layout.
 Click a binding and press a key, or use a mouse button or wheel over
 the highlighted button. Click elsewhere to cancel. Right-click a binding
 to add another input or middle-click to clear it. Select Apply controls
-to save. F1 opens more bindings in game. Esc is Start by default.
+to save. Esc is Start by default.
 The original PS2 prompts remain. Controller menu navigation uses default buttons.
 
 Local play
@@ -244,7 +244,7 @@ Use trusted peers. Choose Import Character to use a local
 character or start a new one. Import shares the selected character with
 the room. Each player saves their character separately at a checkpoint.
 Extra windows on one PC still use temporary saves. After updating, start
-a fresh online session and avoid loading snapshots during play.
+a fresh online session.
 European rooms may use direct UDP, which can expose peer network addresses.
 
 For a new USA v2.00 online campaign, have the host import the character whose
@@ -279,7 +279,10 @@ The game restores
 the saved world and difficulty with the current party. Loading does
 not install the host's save on guests' devices. Save separately as usual.
 Use a spare slot while testing. Only supported campaign levels appear.
-Large saves (over 64 KiB compressed) can fail to transfer.
+Use the same updated build on every device. Load Campaign on USA v2.00
+supports the full campaign record, including saves over 64 KiB compressed.
+Wait for the transfer and verification to finish before leaving the lobby.
+If the connection fails, rejoin and select the host's save again.
 
 Direct LAN remains available for two PCs without a room service. Choose
 Host LAN Game or Join LAN Game. Guests paste a private IP with Ctrl+V.
@@ -320,10 +323,7 @@ Progress contains individual game files, grouped by write, and the current
 version pointer. The latest ten generations are retained. Back up the entire
 Progress folder with the game closed. Do not rename individual files.
 The compatibility interface still has the original card capacity.
-F5 creates a snapshot in states. F8 loads the latest. Up to 20 are kept.
-Snapshots can have an outdated slot list and may not work across versions.
-For normal progress use Play and Load Saved Game after a fresh start.
-An older snapshot may overwrite newer progress if you save over a slot.
+Use Play and choose Load Saved Game from the title screen to resume.
 Use the same Windows account for each session.
 
 Sharing

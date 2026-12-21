@@ -480,7 +480,21 @@ sealed partial class OnlineRoom : IDisposable
     }
 
     internal const int WorldBytes = 0x4bc78;
-    const int MaxCompressed = 65536;
+    // The fixed-size world can be incompressible. Bound both the offer and
+    // the receiver by Brotli's worst case for this exact save format.
+    internal static readonly int MaxCompressed = System.IO.Compression.BrotliEncoder.GetMaxCompressedLength(WorldBytes);
+    int sentCampaign;
+    internal byte CampaignProgress()
+    {
+        lock (gate)
+        {
+            int size = importOwners[0] - 4;
+            if (!receivingCampaign || size <= 0 || size > MaxCompressed) return 0;
+            int done = seat == 0 ? sentCampaign : received;
+            // The final poll still has to pass the digest and decode checks.
+            return (byte)Math.Min(99, 100 * done / size);
+        }
+    }
     // A host advertises 4 + compressed length. Only explicitly consenting
     // guests announce 4. Normal imports use the distinct seat IDs 0..3.
     internal async Task<byte[]> Campaign(byte[] world)
@@ -490,13 +504,23 @@ sealed partial class OnlineRoom : IDisposable
         if (seat == 0)
         {
             if (!System.IO.Compression.BrotliEncoder.TryCompress(world, block, out int length, 5, 20))
-                throw new IOException("Campaign exceeds experimental transfer limit");
+                throw new IOException("Unable to compress campaign");
             Array.Resize(ref block, length);
         }
-        var compressed = await TransferRecord(0, block, true);
+        var restored = DecodeCampaign(await TransferRecord(0, block, true));
+        if (seat == 0 && !world.SequenceEqual(restored))
+            throw new IOException("Campaign round trip failed");
+        return restored;
+    }
+
+    internal static byte[] DecodeCampaign(ReadOnlySpan<byte> compressed)
+    {
+        if (compressed.IsEmpty || compressed.Length > MaxCompressed)
+            throw new IOException("Invalid campaign length");
         byte[] restored = new byte[WorldBytes];
-        if (!System.IO.Compression.BrotliDecoder.TryDecompress(compressed, restored, out int written) ||
-            written != WorldBytes || (seat == 0 && !world.SequenceEqual(restored)))
+        using var decoder = new System.IO.Compression.BrotliDecoder();
+        if (decoder.Decompress(compressed, restored, out int consumed, out int written) != System.Buffers.OperationStatus.Done ||
+            consumed != compressed.Length || written != WorldBytes)
             throw new IOException("Invalid campaign data");
         return restored;
     }
@@ -550,7 +574,7 @@ sealed partial class OnlineRoom : IDisposable
             for (;;)
             {
                 lock (gate) if (ready()) return;
-                if (Environment.TickCount64 >= deadline) throw new IOException("Character import timed out");
+                if (Environment.TickCount64 >= deadline) throw new IOException(campaign ? "Campaign transfer timed out" : "Character import timed out");
                 await Task.Delay(5, stop.Token);
             }
         }
@@ -565,16 +589,21 @@ sealed partial class OnlineRoom : IDisposable
             for (int i=0; i<players; ++i)
                 if (i != seat) await Send(Encode(i, packet));
         }
-        var result = seat == owner ? local : new byte[local.Length];
+        // Campaign allocates its own guest buffer. Character imports must
+        // still leave the caller's local character untouched.
+        var result = seat == owner || campaign ? local : new byte[local.Length];
         lock (gate)
         {
             receivingCampaign = campaign;
+            sentCampaign = 0;
             importing = owner;
             importOwners[seat] = purpose;
             incoming = seat == owner ? null : result;
         }
         await Broadcast(ImportReady, purpose, ReadOnlyMemory<byte>.Empty);
         await Until(() => importOwners.Take(players).All(x => x >= 0));
+        // A late consent must leave time for the full paced four-seat transfer.
+        if (campaign) deadline = Environment.TickCount64 + 90000;
         int size;
         lock (gate)
         {
@@ -588,6 +617,7 @@ sealed partial class OnlineRoom : IDisposable
             for (int offset=0; offset<size; offset+=Chunk)
             {
                 await Broadcast(ImportData, offset, local.AsMemory(offset, Math.Min(Chunk, size-offset)));
+                if (campaign) lock (gate) sentCampaign = Math.Min(size, offset + Chunk);
                 // Leave headroom under the room service's 600 packets/second.
                 if (offset / Chunk % 10 == 9) await Task.Delay(28 * (players-1), stop.Token);
             }
@@ -609,7 +639,7 @@ sealed partial class OnlineRoom : IDisposable
         lock (gate)
         {
             if (importHashes.Take(players).Any(x => !digest.SequenceEqual(x!)))
-                throw new IOException("Character digest mismatch");
+                throw new IOException(campaign ? "Campaign digest mismatch" : "Character digest mismatch");
             nextOwners.CopyTo(importOwners,0);
             Array.Fill(nextOwners,-1);
             Array.Clear(importHashes);
@@ -1488,6 +1518,7 @@ sealed class GameLink : IDisposable
                         case 13:
                             if(transfer==null)throw new IOException("Campaign transfer missing");
                             if(!transfer.IsCompleted){
+                                reply[1]=room!.CampaignProgress();
                                 await pipe.WriteAsync(reply);
                                 continue;
                             }

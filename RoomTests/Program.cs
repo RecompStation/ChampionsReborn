@@ -6,6 +6,31 @@ static async Task Wait(Func<bool> done)
     for (int i = 0; i < 1500; i++) { if (done()) return; await Task.Delay(20); }
     throw new TimeoutException();
 }
+// Exercise size boundaries without starting a room or reading any saves.
+if(args.Contains("--campaign-codec")){
+    byte[] Encode(byte[] source){
+        var data = new byte[System.IO.Compression.BrotliEncoder.GetMaxCompressedLength(source.Length)];
+        if(!System.IO.Compression.BrotliEncoder.TryCompress(source,data,out int size,5,20))
+            throw new Exception("Compression failed");
+        return data[..size];
+    }
+    var original = new byte[OnlineRoom.WorldBytes];
+    new Random(42).NextBytes(original);
+    var packed = Encode(original);
+    if(packed.Length<=65536 || !OnlineRoom.DecodeCampaign(packed).SequenceEqual(original))
+        throw new Exception("Large campaign changed");
+    foreach(byte[] invalid in new byte[][]{
+        [], packed[..^1], [.. Encode(new byte[original.Length]),0],
+        Encode(new byte[original.Length-1]), Encode(new byte[original.Length+1]),
+        new byte[OnlineRoom.MaxCompressed+1]
+    }){
+        try { OnlineRoom.DecodeCampaign(invalid); }
+        catch(IOException){ continue; }
+        throw new Exception("Accepted invalid campaign");
+    }
+    Console.WriteLine($"Campaign codec verified {packed.Length} bytes and rejected six malformed records");
+    return;
+}
 if(args.Contains("--launcher-modes")){
     var env = new Dictionary<string,string?>();
     GameLink.ConfigureRoom(env,false);
@@ -313,6 +338,9 @@ try
         // Recreate a clean pre-lobby test state from the user's local build.
         string? importRun=Environment.GetEnvironmentVariable("RTA_DISC_IMPORT");
         bool loadCampaign=args.Contains("--load-campaign");
+        // Row zero is the most recent save, not necessarily slot zero.
+        int campaignSlot=int.Parse(Environment.GetEnvironmentVariable("RTA_TEST_CAMPAIGN_SLOT")??"0");
+        if(campaignSlot is <0 or >4)throw new ArgumentOutOfRangeException(nameof(campaignSlot));
         int arena=args.Contains("--competitive")?3:args.Contains("--co-op")?2:0;
         string? expectedLoad=null;
         int importer=args.Contains("--host-import") ? 0 : 1;
@@ -420,7 +448,8 @@ try
                 };
                 bool discLoop=frameTest && originalLoop;
                 // Shift the approach relative to the enemy attack cycle.
-                int approach=int.TryParse(Environment.GetEnvironmentVariable("RTA_DISC_LOOT"),out var shift)?shift:0;
+                bool chestRoute=int.TryParse(Environment.GetEnvironmentVariable("RTA_DISC_LOOT"),out var shift) && shift!=0;
+                int approach=chestRoute?shift:5;
                 int speaker=Environment.GetEnvironmentVariable("RTA_DISC_GUEST")=="1"?1:0;
                 bool travel=discLoop && Environment.GetEnvironmentVariable("RTA_DISC_TRAVEL")=="1";
                 // Capturing screenshots must not change which peer exits first.
@@ -457,10 +486,10 @@ try
                     if(importing && importer==0){
                         using var index=System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(generationPath,"index.json")));
                         int file=index.RootElement.EnumerateArray().Select((row,n)=>(name:row[1].GetString(),n))
-                            .Single(entry=>entry.name?.EndsWith("_slot0")==true).n;
+                            .Single(entry=>entry.name?.EndsWith($"_slot{campaignSlot}")==true).n;
                         var data=File.ReadAllBytes(Path.Combine(generationPath,$"{file:D3}.sav"));
                         if(data.Length!=0x4bc78 || BitConverter.ToUInt16(data,0x68)!=0x4c30 ||
-                           BitConverter.ToUInt32(data,0x31c)!=1)throw new Exception("Expected one saved host character in slot 1");
+                           BitConverter.ToUInt32(data,0x31c)!=1)throw new Exception("Expected one saved host character in the selected slot");
                         var level=System.Text.Encoding.ASCII.GetString(data,0,Array.IndexOf(data,(byte)0));
                         expectedLoad=$"disc restored campaign {level} difficulty {BitConverter.ToInt32(data,0x6c)} players {count}";
                         leader=data[0x32e..(0x32e+0x4c30)];
@@ -482,23 +511,23 @@ try
                     lastTick=frame;
                     if(area>0){
                         if(travel){
+                            // The lobby retries Cross until all seats are ready.
+                            // Do not mix those host-only presses into the scripted encounter.
+                            wire[12]=wire[13]=0;
                             if(area==2 && frame>=120 && frame<126)wire[13]=8;
                             if(area==2 && frame>=240+approach && frame<390+approach)wire[29]=145;
-                            if(area==2 && approach!=0){
+                            if(area==2){
                                 // Approach the chest to the right of the checkpoint.
                                 if(frame>=310+approach && frame<395+approach)wire[28]=96;
                                 if(frame>=230 && frame%25<6 && (seat==0 || frame<365))wire[12]=64;
-                                if(frame>=875 && frame<1100 && seat==0)wire[12]=frame%20<8?(byte)128:(byte)0;
+                                if(chestRoute && frame>=875 && frame<1100 && seat==0)wire[12]=frame%20<8?(byte)128:(byte)0;
                                 if(frame>=380 && seat==1){
                                     if(frame%16<6)wire[12]=128;
                                     if(frame>=475 && frame<515)wire[28]=148;
                                     if(frame>=515 && frame<595)wire[28]=108;
                                     if(frame>=595 && frame<635)wire[28]=148;
                                 }
-                                return;
                             }
-                            if(area==2 && frame>=400 && frame%100>=45 && frame%100<51)wire[12]=128;
-                            if(area==2 && frame>=230 && frame%25<6)wire[12]=64;
                             return;
                         }
                         if(Environment.GetEnvironmentVariable("RTA_DISC_DROP")=="1"){
@@ -586,6 +615,17 @@ try
             }
             string talker=Environment.GetEnvironmentVariable("RTA_DISC_GUEST")=="1"?"P2":"P1";
             string? worldTrace=null, confirmedControls=null, leaderDialogue=null;
+            string VerifyWorld(string areaLog)
+            {
+                // The hub has no combat actors. Compare counters and RNG even there.
+                var lines=areaLog.Split('\n');
+                var trace=lines.First(l=>l.StartsWith("[room] disc world 600 "));
+                var scheduler=lines.First(l=>l.StartsWith("[room] disc scheduler return 600 "));
+                var signature=trace+scheduler[scheduler.IndexOf(" seed ",StringComparison.Ordinal)..];
+                worldTrace??=signature;
+                if(signature!=worldTrace)throw new Exception("Loaded worlds differ");
+                return trace;
+            }
             bool firstMissionDone=leader!=null && (leader[0x4bcd]&2)!=0;
             string resumedHub=firstMissionDone && (leader![0x4c1a]&leader[0x4c1b]&2)!=0
                 ? "resumed area a895c97a" : "resumed area e48d64ec";
@@ -606,11 +646,12 @@ try
                            !log.Contains("disc campaign launch ") || log.Contains("disc campaign launch hub") ||
                            !log.Contains("resumed area ") || !log.Contains("disc checks verified 600 tick") ||
                            log.Contains("disc checksum mismatch"))throw new Exception($"Arena start failed P{slot+1}");
+                        Console.WriteLine($"Verified P{slot+1} arena, {VerifyWorld(log)}");
                         completed++;
                         continue;
                     }
                     if(loadCampaign){
-                        if(slot==0 && !log.Contains("campaign browser row 0 slot 0"))throw new Exception("Missing host slot selection");
+                        if(slot==0 && !log.Contains($"campaign browser row 0 slot {campaignSlot}"))throw new Exception("Missing host slot selection");
                         if(slot==0 && args.Contains("--switch-mode") && log.Split("lobby character selected").Length!=3)
                             throw new Exception("Missing manual character import");
                         int resume=log.IndexOf("resumed area ",StringComparison.Ordinal);
@@ -621,9 +662,9 @@ try
                            log.Contains("disc checksum mismatch") || log.Contains("unsupported disc") ||
                            log.Contains("campaign launch failed"))
                             throw new Exception($"Incomplete campaign restore P{slot+1}");
-                        var trace=log[resume..].Split('\n').First(l=>l.StartsWith("[room] disc world 600 "));
-                        worldTrace??=trace;
-                        if(trace!=worldTrace || trace.Contains("actors 0 "))throw new Exception("Loaded worlds differ");
+                        var trace=VerifyWorld(log[resume..]);
+                        if(trace.Contains("actors 0 ") && !expectedLoad.StartsWith("disc restored campaign hub "))
+                            throw new Exception("Campaign combat fixture has no actors");
                         Console.WriteLine($"Verified P{slot+1} {expectedLoad}, {trace}");
                         completed++;
                         continue;
@@ -758,8 +799,8 @@ try
                             var samples=battle.Split('\n').Where(l=>l.StartsWith("[room] disc world ")).Take(10).ToArray();
                             string? world=samples.Length==10?samples[9]:null;
                             bool loot=int.TryParse(Environment.GetEnvironmentVariable("RTA_DISC_LOOT"),out int offset) && offset!=0;
-                            // The chest route opens a container without killing the
-                            // enemy. The combat route must also exercise XP awards.
+                            // Both routes use the same approach. Check the pickup
+                            // for the chest route and XP awards for combat.
                             if(world==null || world.Contains(" hits 0 ") || world.Contains(" gold 0 ") ||
                                (loot ? world.Contains(" items 0 ") || world.Contains(" pickups 0 ") : world.Contains(" awards 0 ")) ||
                                !battle.Contains("disc checks verified 3000 "))
@@ -935,7 +976,7 @@ try
                 var expected = game.proc == games[0].proc ? "published local checkpoint at 32" : "restored host checkpoint at 32";
                 if (log.Contains("synchronized 300 inputs, 4 players") && log.Contains(expected)) completed++;
             }
-            if(frameTest && !loadCampaign && completed==count) Console.WriteLine($"Verified {count} relay seats with matching controller digest {controllerDigest}");
+            if(frameTest && controllerDigest!=null && completed==count) Console.WriteLine($"Verified {count} relay seats with matching controller digest {controllerDigest}");
             if (completed != count) throw new Exception(frameTest ? $"Native controller test passed for {completed}/{count} players" : pair ? "Pair ownership test failed" : "Not all games reached 300 input frames");
         }
         finally
@@ -982,9 +1023,17 @@ try
             if (paths != (n - relay) * (n - relay - 1)) throw new Exception("Bad route count " + paths);
             // Same relay path as character import, with independent consent.
             var world = new byte[OnlineRoom.WorldBytes];
-            new Random(42).NextBytes(world.AsSpan(0, 15173));
-            var copies = await Task.WhenAll(peers.Select((peer,i) =>
+            // Keep ordinary transfers in the default smoke test. Exercise
+            // the worst case with all four clients on the WebSocket relay.
+            bool large = args.Contains("--large-campaign") && relay==4;
+            new Random(42).NextBytes(world.AsSpan(0, large ? world.Length : 15173));
+            var delivery = Task.WhenAll(peers.Select((peer,i) =>
                 peer.Campaign(i==0 ? world : new byte[world.Length])));
+            if(large){
+                await Wait(()=>peers.All(p=>p.CampaignProgress()>0));
+                Console.WriteLine($"Four-seat campaign progress observed for {world.Length} random bytes");
+            }
+            var copies = await delivery.WaitAsync(TimeSpan.FromSeconds(100));
             if (copies.Any(copy=>!copy.SequenceEqual(world)))throw new Exception("Campaign changed in transit");
             foreach (int owner in new[] {n-1, 0})
             {

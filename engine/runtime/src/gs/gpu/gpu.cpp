@@ -6256,7 +6256,7 @@ void planNativeFrame(unsigned w,unsigned h,const champions::lighting::Frame& lig
     std::memcpy(f.status,status,sizeof f.status);
     auto flags=visual::flags();
     if(mesh::terrainPass=="native-only" && ((flags&(visual::enhanced|visual::lighting)) || visual::geometryLevel()))
-        f.packLighting(lighting,flags);
+        f.packLighting(lighting,flags,visual::shadowQuality.load());
     if(!f.gpuLight && lighting.ready && (flags&visual::enhanced))
         for(auto& tri:t.triangles)
             lighting.shade(tri,float(w),float(h),false,flags&visual::dynamic,flags&visual::castShadows,false,flags&visual::mist);

@@ -110,12 +110,13 @@ The renderer reduces detail at a distance. Start with Low on handhelds.
 Open Options > Visual > More visual settings in game or Visual in the launcher.
 Ambient Occlusion darkens creases, Bloom adds glow around bright surfaces
 and Distance haze softens distant scenery. All three are off by default.
-Select **Scene effects** on that page for **Dynamic lighting**, **Cast shadows**,
-and **Reflections**. In the launcher these are on the Visual
-tab. All three are experimental and off by default. Each uses the native
-triangle renderer when needed and can increase CPU and memory use.
-**Low-cost scene effects** reduces shadow resolution, reflection steps and
-the number of lights when those effects are enabled. It is off by default.
+Select **Lighting and effects** for Lighting, Shadows and Reflections.
+These settings are also on the Visual tab in the launcher. Reborn Renderer
+offers Original (no additional GPU shadows), Low (one map), Medium (two
+blended maps) and High (three blended maps). Existing enabled shadows
+start at Medium. Original renderer retains Original and Enhanced.
+Low Effects quality skips local GPU shadows and reduces reflection steps
+and the number of lights.
 Reflections are approximate. Reborn Renderer mode also applies them to supported
 water surfaces. Low-cost mode reduces the work of the native fullscreen filters.
 **Reset all Visual settings** on the Scene effects page resets every Visual option.
@@ -151,9 +152,9 @@ keeps its original timing. Actual frame rates depend on hardware and scene.
 In Reborn Renderer, enable **PBR materials** in Visual settings (Advanced
 in game) for richer highlights on supported surfaces. This reuses the old
 Surface materials preference. Normal mapping and Reflections remain separate.
-Try Dynamic lighting with Enhanced shadows and High Effects quality for a
-2048 x 2048 directional map and one 512 x 512 local shadow where a stable
-light qualifies. Low uses a 512 x 512 directional map and skips local shadows.
+Try Medium shadows first. Choose High for more detail near the camera
+and longer shadow coverage. Dynamic lighting with High Effects quality
+can add a 512 x 512 local shadow where a stable light qualifies.
 Both disc editions work without an extra material pack.
 Enhanced water keeps the original lava map colour and ripple motion without
 applying clear-water refraction or shoreline foam to that map.

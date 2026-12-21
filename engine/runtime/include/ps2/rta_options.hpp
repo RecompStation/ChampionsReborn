@@ -165,7 +165,7 @@ struct RtaOptions {
                 if(modes[i].w==960 && modes[i].h==720)mode=int(i);
             scale=1;aspect=full=0;rateIndex=0;showFps=false;applied=false;
         }
-        if(page==7){visual::setGeometry(0);visual::setTone(0);visual::set(visual::defaults);visual::setApi(visual::automatic);}
+        if(page==7){visual::setShadowQuality(2);visual::setGeometry(0);visual::setTone(0);visual::set(visual::defaults);visual::setApi(visual::automatic);}
         if(page==5){
             confirmCampaign=false;room::chatButton=4;room::resetChat=true;room::profileName="Player";saveOnline();
         }
@@ -1032,7 +1032,8 @@ struct RtaOptions {
             }else if(page==9){
                 row(-1,bits&visual::dynamic?"Lighting: Dynamic":bits&visual::lighting?"Lighting: Enhanced":"Lighting: Original");
                 row(-1,!(bits&(visual::castShadows|visual::gpuShadows))?"Shadows: Original":
-                       native && !(bits&visual::economy)?"Shadows: Enhanced (2K)":"Shadows: Enhanced");
+                       !native?"Shadows: Enhanced":visual::shadowQuality.load()==3?"Shadows: High":
+                       visual::shadowQuality.load()==1?"Shadows: Low":"Shadows: Medium");
                 toggle(visual::occlusion,"Ambient Occlusion");
                 toggle(visual::bloom,native?"Soft bloom":"Bloom");
                 toggle(visual::reflections,"Reflections");
@@ -1248,7 +1249,12 @@ struct RtaOptions {
                 if(next)bits|=next==2?visual::dynamic:visual::lighting;
             }else if(page==9 && index==1){
                 const auto mask=visual::castShadows|visual::gpuShadows;
-                bits=bits&mask?bits&~mask:bits|visual::castShadows;
+                if(bits&visual::nativeMode){
+                    unsigned level=(bits&mask)?visual::shadowQuality.load():0;
+                    unsigned next=(level+((repeat&0x408000)?3:1))%4;
+                    if(next)visual::setShadowQuality(next);
+                    bits=(bits&~mask)|(next?visual::castShadows:0u);
+                }else bits=bits&mask?bits&~mask:bits|visual::castShadows;
             }else{
                 constexpr unsigned switches[][7]={
                     {visual::nativeMode,visual::economy},

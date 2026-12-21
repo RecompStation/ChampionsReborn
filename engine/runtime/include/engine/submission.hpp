@@ -12,6 +12,7 @@ struct Lighting {
     Triple eye{},right{},down{},forward{},sun{},focus{},origin{},x{},y{},z{},ambient{},direct{};
     std::vector<Point> points;
     unsigned side{};
+    unsigned cascades=1;
     std::vector<Sample> samples;
     bool pack(std::vector<unsigned>& out,unsigned flags)const{
         return pack(out,flags,samples,[](Sample s){return s;});
@@ -25,6 +26,28 @@ struct Lighting {
         out[0]=flags;out[1]=side;out[2]=unsigned(points.size());
         put(3,scale);put(4,bias);
         vec(5,eye);vec(8,right);vec(11,down);vec(14,forward);vec(17,sun);vec(20,focus);
+        // Slots 42..46 are reserved for the directional atlas. Center on
+        // the visible axis at subject depth, limited to half the near radius.
+        const unsigned levels=std::clamp(cascades,1u,3u);
+        out[42]=levels;out[43]=256u<<levels;
+        Triple center=focus;
+        if(levels>1){
+            float distance=0;
+            for(unsigned j=0;j<3;j++)distance+=(focus[j]-eye[j])*forward[j];
+            if(distance>0 && std::isfinite(distance)){
+                float length2=0;
+                Triple offset{};
+                for(unsigned j=0;j<3;j++){
+                    offset[j]=eye[j]+distance*forward[j]-focus[j];
+                    length2+=offset[j]*offset[j];
+                }
+                if(std::isfinite(length2)){
+                    float fraction=96.f/std::max(96.f,std::sqrt(length2));
+                    for(unsigned j=0;j<3;j++)center[j]+=offset[j]*fraction;
+                }
+            }
+        }
+        vec(44,center);
         vec(23,origin);vec(26,x);vec(29,y);vec(32,z);vec(35,ambient);vec(38,direct);
         for(unsigned i=0;i<points.size();i++){
             auto& p=points[i];unsigned k=48+8*i;

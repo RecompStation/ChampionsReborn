@@ -294,6 +294,8 @@ class Desktop:
         self.ui_quality.current(2 if (flags>>21)&3==3 else (flags>>19)&1)
         self.quality.current(int(bool(flags&32768)))
         self.lighting.current(2 if flags&2048 else (flags>>1)&1)
+        self.shadow_level=self.app.shadow_quality(self.data)
+        self.shadows.configure(values=("Original","Enhanced"))
         self.shadows.current(int(bool(flags&(4096|262144))))
         for flag,var in self.visual.items():
             var.set(bool(flags&flag))
@@ -305,6 +307,12 @@ class Desktop:
             self.rate_row.pack(fill="x")
         else:
             self.rate_row.pack_forget()
+        if native != (len(self.shadows["values"])==4):
+            enabled=self.shadows.current()>0
+            if not native and enabled:
+                self.shadow_level=self.shadows.current()
+            self.shadows.configure(values=("Original","Low","Medium","High") if native else ("Original","Enhanced"))
+            self.shadows.current((self.shadow_level if native else 1) if enabled else 0)
         self.visual_boxes[128].configure(text="Soft bloom" if native else "Bloom")
         for widget in self.hybrid_rows+self.native_rows:
             widget.pack_forget()
@@ -384,7 +392,12 @@ class Desktop:
             (self.data/"tone.txt").write_text(str(tone))
             bits|=self.hud_scale.current()<<23
             bits|=(0,(1<<19)|(2<<21)|(1<<20),(1<<19)|(3<<21)|(1<<28))[self.ui_quality.current()]
-            bits|=self.quality.current()*32768 | self.shadows.current()*4096
+            bits|=self.quality.current()*32768
+            if self.shadows.current()>0:
+                bits|=4096
+                if self.render_mode.current()==1:
+                    self.shadow_level=self.shadows.current()
+            (self.data/"shadow-quality.txt").write_text(str(self.shadow_level))
             bits|=(0,2,2048|(self.visual_flags&2))[self.lighting.current()]
             self.visual_flags=bits
             if self.render_mode.current()==1:
@@ -400,6 +413,7 @@ class Desktop:
             self.render_mode.current(0)
             self.graphics_api.current(0)
             self.refresh_mode()
+            self.shadow_level=2
             for box in (self.geometry_quality,self.boost,self.contrast,self.quality,self.lighting,self.shadows,self.hud_scale,self.ui_quality):
                 box.current(0)
             for flag,var in self.visual.items():

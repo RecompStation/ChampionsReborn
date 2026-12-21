@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true,int GraphicsApi=0,int RenderHz=0,int Tone=-1,int Geometry=0,bool ShowFps=false);
+record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true,int GraphicsApi=0,int RenderHz=0,int Tone=-1,int Geometry=0,bool ShowFps=false,int ShadowQuality=2);
 partial class Champions : Form, IMessageFilter {
     static readonly string home=AppContext.BaseDirectory, engine=Path.Combine(home,"engine"),
         disc=Path.Combine(home,"disc.path"),
@@ -168,6 +168,8 @@ partial class Champions : Form, IMessageFilter {
                 if(ToneLevels(new Settings(Visual:8))!=1 || ToneLevels(new Settings(Visual:16))!=0 ||
                    DisplayUpdate("[rta-tone] 15",sample) is not {Tone:15} ||
                    ToneLevels(new Settings(Tone:15))!=27 || ToneLevels(new Settings(Tone:109))!=45 ||
+                   DisplayUpdate("[rta-shadow-quality] 3",sample) is not {ShadowQuality:3} ||
+                   DisplayUpdate("[rta-shadow-quality] 4",sample)!=null ||
                    DisplayUpdate("[rta-geometry] 3",sample) is not {Geometry:3} ||
                    DisplayUpdate("[rta-geometry] 4",sample)!=null ||
                    DisplayUpdate("[rta-tone] 109",sample) is not {Tone:109} ||
@@ -495,7 +497,7 @@ partial class Champions : Form, IMessageFilter {
         1=>(DeviceDpi,settings.Aspect,settings.WidthPx,settings.HeightPx,settings.Scale,settings.Full,settings.ShowFps,settings.RenderHz,VisualFlags(settings)&NativeMode),
         2=>(DeviceDpi,settings.Pad,settings.XboxGlyphs,File.GetLastWriteTimeUtc(keys)),
         4=>(DeviceDpi,settings.ProfileName,settings.ChatPad,settings.ConfirmCampaignDownloads,File.GetLastWriteTimeUtc(keys)),
-        5=>(DeviceDpi,VisualFlags(settings),ToneLevels(settings),settings.Geometry,settings.GraphicsApi,settings.FullContent,profile!=null && Unchanged(verified,iso),File.Exists(Path.Combine(engine,@"tools\portable\python\python.exe"))),
+        5=>(DeviceDpi,VisualFlags(settings),ToneLevels(settings),settings.ShadowQuality,settings.Geometry,settings.GraphicsApi,settings.FullContent,profile!=null && Unchanged(verified,iso),File.Exists(Path.Combine(engine,@"tools\portable\python\python.exe"))),
         6=>(DeviceDpi,scene,settings.ShowCharacters,settings.ShuffleThemes),
         _=>throw new ArgumentOutOfRangeException(nameof(n))
     };
@@ -583,6 +585,8 @@ partial class Champions : Form, IMessageFilter {
                 return current with{ShowFps=value==1};
             if(parts[0]=="[rta-hz]" && parts.Length==2 && RenderRates.Contains(value))
                 return current with{RenderHz=value};
+            if(parts[0]=="[rta-shadow-quality]" && parts.Length==2 && value is >=1 and <=3)
+                return current with{ShadowQuality=value};
             if(parts[0]=="[rta-geometry]" && parts.Length==2 && value is >=0 and <=3)
                 return current with{Geometry=value};
             if(parts[0]=="[rta-tone]" && parts.Length==2 && ValidTone(value))
@@ -749,6 +753,7 @@ partial class Champions : Form, IMessageFilter {
         }
         var quality=Choice("Effects quality",0,220,["High","Low"],(flags&32768)!=0?1:0);
         var lighting=Choice("Lighting",245,220,["Original","Enhanced","Dynamic"],(flags&2048)!=0?2:flags>>1&1);
+        int shadowLevel=settings.ShadowQuality is >=1 and <=3?settings.ShadowQuality:2;
         var shadows=Choice("Shadows",490,220,["Original","Enhanced"],(flags&(4096|262144))!=0?1:0);
         var tone=ToneLevels(settings);
         ComboBox Level(string label,int x,int value){
@@ -793,6 +798,13 @@ partial class Champions : Form, IMessageFilter {
         geometry.SelectedIndex=settings.Geometry is >=0 and <=3?settings.Geometry:0;
         void RefreshMode(){
             bool native=mode.SelectedIndex==1;
+            if(native!=(shadows.Items.Count==4)){
+                bool enabled=shadows.SelectedIndex>0;
+                if(!native && enabled)shadowLevel=shadows.SelectedIndex;
+                shadows.Items.Clear();
+                shadows.Items.AddRange(native?["Original","Low","Medium","High"]:new object[]{"Original","Enhanced"});
+                shadows.SelectedIndex=enabled?(native?shadowLevel:1):0;
+            }
             checks[128].Text=native?"Soft bloom":"Bloom";
             checks[1].Visible=checks[512].Visible=checks[4].Visible=!native;
             zoom.Visible=filter.Visible=geometry.Visible=native;
@@ -820,10 +832,11 @@ partial class Champions : Form, IMessageFilter {
                 _=>0
             };
             if(quality.SelectedIndex==1)bits|=32768;
-            if(shadows.SelectedIndex==1)bits|=4096;
+            if(shadows.SelectedIndex>0)bits|=4096;
+            if(mode.SelectedIndex==1 && shadows.SelectedIndex>0)shadowLevel=shadows.SelectedIndex;
             bits|=lighting.SelectedIndex switch{1=>2,2=>2048|(flags&2),_=>0};
             flags=bits;
-            Save(settings with{Visual=bits,Geometry=geometry.SelectedIndex,Tone=64|boost.SelectedIndex|(contrast.SelectedIndex<<3),GraphicsApi=api.SelectedIndex,NativeMesh=false,FullContent=full.Checked});
+            Save(settings with{Visual=bits,ShadowQuality=shadowLevel,Geometry=geometry.SelectedIndex,Tone=64|boost.SelectedIndex|(contrast.SelectedIndex<<3),GraphicsApi=api.SelectedIndex,NativeMesh=false,FullContent=full.Checked});
         },true);
         Btn(actionsBar,195,2,200,"Reset defaults",()=>{
             mode.SelectedIndex=api.SelectedIndex=0;
@@ -831,7 +844,7 @@ partial class Champions : Form, IMessageFilter {
             geometry.SelectedIndex=boost.SelectedIndex=contrast.SelectedIndex=zoom.SelectedIndex=filter.SelectedIndex=quality.SelectedIndex=lighting.SelectedIndex=shadows.SelectedIndex=0;
             foreach(var (flag,box) in checks)box.Checked=flag==16;
             full.Checked=false;
-            Save(settings with{Visual=16,Geometry=0,Tone=0,GraphicsApi=0,NativeMesh=false,FullContent=false});
+            Save(settings with{Visual=16,ShadowQuality=2,Geometry=0,Tone=0,GraphicsApi=0,NativeMesh=false,FullContent=false});
         });
         Btn(actionsBar,405,2,275,"Open Textures folder",()=>{
             var folder=Directory.CreateDirectory(Path.Combine(saveRoot,"Textures"));
@@ -958,6 +971,7 @@ partial class Champions : Form, IMessageFilter {
         p.Environment["RTA_TEXT"]="1";
         int visual=VisualFlags(settings);
         p.Environment["RTA_VISUAL"]=visual.ToString();
+        p.Environment["RTA_SHADOW_QUALITY"]=(settings.ShadowQuality is >=1 and <=3?settings.ShadowQuality:2).ToString();
         p.Environment["RTA_GEOMETRY"]=settings.Geometry.ToString();
         p.Environment["RTA_TONE"]=(64+ToneLevels(settings)).ToString();
         p.Environment["RTA_FPS"]=settings.ShowFps?"1":"0";

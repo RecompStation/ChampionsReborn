@@ -143,8 +143,8 @@ See the [native engine roadmap](NATIVE-ENGINE.md#roadmap) for completed phases, 
 
 Use **Visual** in the launcher or **Options > Visual** in the title and pause menus. Select **Apply visual** in the launcher. In-game changes apply immediately and are saved to the launcher, except that Rendering Mode and HD texture packs take effect on the next start. Anti-aliasing defaults to on. Other effects are opt-in.
 
-- **Effects quality** changes the cost of enabled effects. Low reduces shadow
-  resolution, reflection steps and fullscreen filter work.
+- **Effects quality** changes the cost of enabled effects. Low skips local GPU
+  shadows and reduces reflection steps and fullscreen filter work.
 - **Image quality** includes Anti-aliasing (formerly Edge smoothing), Color Boost Level,
   Contrast Level, HD texture packs and, in Reborn Renderer mode, Anisotropic filtering. The
   latter builds mipmaps for opaque terrain and takes up to four samples.
@@ -158,10 +158,12 @@ Use **Visual** in the launcher or **Options > Visual** in the title and pause me
   Reflections and Distance haze. Enhanced lighting selects the
   previous World lighting effect. Dynamic selects the local light option.
   Existing combined lighting settings persist until you change Lighting.
-- **Shadows** accepts either legacy Cast shadows or GPU shadows as Enhanced.
-  Reborn Renderer uses a directional GPU shadow map (2048 x 2048 on High or 512 x 512
-  on Low). Original uses the CPU scene map. Both work independently of Lighting.
-  Casters outside the submitted scene can be missing.
+- **Shadows** in Reborn Renderer offers Original, Low, Medium and High.
+  Original disables the extra GPU shadows. Low uses one compact map.
+  Medium blends two maps to extend coverage and High uses three for
+  the longest reach. Existing enabled shadow settings start at Medium
+  unless a level has been saved. Original renderer keeps Original and
+  Enhanced. Casters outside the submitted scene can be missing.
 - **Advanced** keeps Native animation available. Original also offers Native
   character meshes, Enhanced geometry and Contact shadows. In the launchers,
   unavailable settings are disabled and retain their values when switching modes.
@@ -199,9 +201,9 @@ keeps its original timing. Actual frame rates depend on hardware and scene.
 In Reborn Renderer, enable **PBR materials** in Visual settings (Advanced
 in game) for richer highlights on supported surfaces. This reuses the old
 Surface materials preference. Normal mapping and Reflections remain separate.
-Try Dynamic lighting with Enhanced shadows and High Effects quality for a
-2048 x 2048 directional map and one 512 x 512 local shadow where a stable
-light qualifies. Low uses a 512 x 512 directional map and skips local shadows.
+Try Medium shadows first. Choose High for more detail near the camera
+and longer shadow coverage. Dynamic lighting with High Effects quality
+can add a 512 x 512 local shadow where a stable light qualifies.
 Both disc editions work without an extra material pack.
 Enhanced water keeps the original lava map colour and ripple motion without
 applying clear-water refraction or shoreline foam to that map.

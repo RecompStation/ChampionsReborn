@@ -447,13 +447,14 @@ struct Frame {
     float scale{},bias{};
     unsigned hazeTint{};
     bool gpuLight{};
-    void packLighting(const lighting::Frame& light,unsigned flags){
+    void packLighting(const lighting::Frame& light,unsigned flags,unsigned cascades){
         if(!light.ready || !texels.empty() || !light.camera.valid())return;
         auto& map=light.map;
         unsigned side=map.samples.empty()?0u:unsigned(map.side);
         if(side>384 || map.samples.size()!=side*side)return;
         using Lighting=engine::render::gpu::Lighting;
         Lighting data;
+        data.cascades=cascades;
         auto vec=[](Vec v){return Lighting::Triple{v.x,v.y,v.z};};
         data.side=side;data.scale=light.scale;data.bias=light.bias;
         auto& cam=light.camera;

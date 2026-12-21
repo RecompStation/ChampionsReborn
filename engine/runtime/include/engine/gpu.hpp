@@ -464,24 +464,39 @@ fn rejected(p:Raster,a:f32)->bool {
     return ((image&0x04000000u)!=0u && a>=127.0/255.0) ||
            ((image&0x80000000u)!=0u && a<select(cutoutThreshold,0.25,(image&0x40000000u)!=0u));
 }
-fn shadowCoord(world:vec3f)->vec3f {
-    // Snap the light-space center to a texel to avoid shimmering in motion.
-    let scale=select(2048.0,512.0,(pixels[0]&32768u)!=0u)/384;
-    let center=lightSpace(triple(20u));
-    return lightSpace(world)-vec3f(round(center.xy*scale)/scale,center.z);
+// Directional atlas: square near tile on the left, smaller tiles
+// stacked down the right. Snap in absolute light space, since the
+// environment map's moving origin is not a stable quantization grid.
+fn cascadeSide(level:u32)->f32 {
+    return f32(pixels[43]>>level);
 }
-fn projectCaster(p:Raster)->Raster {
+fn cascadeSpan(level:u32)->f32 {
+    return f32(384u<<level);
+}
+fn shadowCoord(world:vec3f,level:u32)->vec3f {
+    let center=triple(44u);
+    let relative=world-center;
+    let scale=cascadeSide(level)/cascadeSpan(level);
+    let x=normalize(triple(26u));
+    let y=normalize(triple(29u));
+    let origin=vec2f(dot(center,x),dot(center,y));
+    let xy=vec2f(dot(world,x),dot(world,y))-round(origin*scale)/scale;
+    return vec3f(xy,dot(relative,triple(32u)));
+}
+fn projectCaster(p:Raster,level:u32)->Raster {
     var out=p;
-    let q=shadowCoord(p.world);
-    out.pos=vec4f(q.x/192,-q.y/192,0.5+q.z/4096,1);
+    let q=shadowCoord(p.world,level);
+    out.pos=vec4f(q.xy*vec2f(2,-2)/cascadeSpan(level),0.5+q.z/4096,1);
     if((p.image&0x10000000u)==0u || p.pos.w<=0){out.pos=vec4f(2,2,2,1);}
     return out;
 }
-@vertex fn castStatic(@builtin(vertex_index) i:u32)->Raster {
-    return projectCaster(staticVertex(i));
+// Indexed instance records occupy the low 24 bits. The draw supplies
+// the projection in the high byte, without duplicating skin or pose data.
+@vertex fn castStatic(@builtin(vertex_index) i:u32,@builtin(instance_index) id:u32)->Raster {
+    return projectCaster(staticVertex(i),id>>24u);
 }
 @vertex fn castSkin(@builtin(vertex_index) i:u32,@builtin(instance_index) id:u32)->Raster {
-    return projectCaster(skinnedVertex(i,id));
+    return projectCaster(skinnedVertex(i,id&0xffffffu),id>>24u);
 }
 // One bounded reverse-Z perspective map below the selected local light.
 fn projectLocal(p:Raster)->Raster {
@@ -508,22 +523,19 @@ fn projectLocal(p:Raster)->Raster {
 }
 @group(0) @binding(4) var sunDepth:texture_depth_2d;
 @group(0) @binding(8) var localDepth:texture_depth_2d;
-fn gpuVisibility(world:vec3f,n:vec3f)->f32 {
-    let q=shadowCoord(world);
-    let size=f32(textureDimensions(sunDepth).x);
-    let uv=(q.xy/384+0.5)*size;
-    let border=min(uv,vec2f(size)-uv);
-    let edge=min(border.x,border.y);
-    if(edge<3){return 1;}
-    let high=size>512;
+fn cascadeVisibility(q:vec3f,n:vec3f,level:u32,uv:vec2f)->f32 {
+    let size=cascadeSide(level);
+    let span=cascadeSpan(level)/size;
+    let high=level==0u && size>512;
     // Compare against the receiver plane at each sample. A single
     // depth for all neighbours self-shadows steep walls in a lattice.
     let nz=dot(n,triple(32u));
     let slope=1-abs(nz);
-    let bias=select(1.6,0.48+1.2*slope,high);
+    let bias=min(4.0,(0.48+1.2*slope)*max(1.0,span/0.375));
     let plane=-vec2f(dot(n,normalize(triple(26u))),dot(n,normalize(triple(29u))))*sign(nz)/max(abs(nz),0.1);
     let z=0.5+(q.z+bias)/4096;
-    let center=vec2i(uv);
+    let origin=vec2i(i32(pixels[43]),select(0,i32(pixels[43]/2u),level==2u));
+    let center=vec2i(uv)+select(vec2i(0),origin,level>0u);
     // A short blocker search keeps nearby contacts crisp and widens
     // the filtered penumbra with separation in light space.
     var radius=1.0;
@@ -544,19 +556,31 @@ fn gpuVisibility(world:vec3f,n:vec3f)->f32 {
             let weight=(1.5-delta.x)*(1.5-delta.y);
             let sampleZ=textureLoad(sunDepth,center+offset,0);
             let displacement=vec2f(offset)+0.5-fract(uv);
-            // Economy projects the same basis at half scale. Each depth
-            // texel therefore spans twice the light-space distance.
-            let span=select(768.0,384.0,high)/size;
             let correction=clamp(dot(plane,displacement)*span,0.0,select(12.0,3.0,high));
             result+=select(0.0,weight,z+correction/4096>=sampleZ);
             weights+=weight;
         }
     }
-    // Keep the kernel guard in texels, but blend across a fraction of
-    // the projection. A seven-texel transition at 2048 was only 1.31
-    // world units, exposing a moving rectangular edge on shadowed walls.
-    let margin=smoothstep(vec2f(3.0),vec2f(size*0.125),border);
-    return mix(1.0,result/weights,margin.x*margin.y);
+    return result/weights;
+}
+fn gpuVisibility(world:vec3f,n:vec3f)->f32 {
+    var visibilityLeft=1.0;
+    var result=0.0;
+    for(var level=0u;level<min(3u,pixels[42]);level++){
+        let size=cascadeSide(level);
+        let q=shadowCoord(world,level);
+        let uv=(q.xy/cascadeSpan(level)+0.5)*size;
+        let border=min(uv,vec2f(size)-uv);
+        // Keep all filter taps inside their tile. Only sample a second
+        // cascade in the overlap. The final tile fades to unshadowed.
+        let edge=min(border.x,border.y);
+        if(edge<=3.0){continue;}
+        let weight=visibilityLeft*smoothstep(3.0,size*0.125,edge);
+        result+=weight*cascadeVisibility(q,n,level,uv);
+        visibilityLeft-=weight;
+        if(visibilityLeft<=0.0){break;}
+    }
+    return result+visibilityLeft;
 }
 // Reconstruct a smooth implicit outline from an atlas without needing a
 // character code. Both the ink and the outer silhouette have contours.
@@ -1358,6 +1382,10 @@ struct Device {
         clearDisplay();
         if(!g_device || !g_queue || !g_scratch || !w || !h || !f.valid() ||
            uint64_t(w)*h+at>wgpuBufferGetSize(g_scratch)/4)return false;
+        bool cast=(f.flags&gpuShadows) && f.texels.size()>=176 && (f.texels[0]&gpuShadows);
+        unsigned levels=cast?f.texels[42]:1;
+        unsigned side=cast?f.texels[43]:1;
+        if(cast && (levels<1 || levels>3 || side!=(256u<<levels)))return false;
         init();resize(w,h);
         auto cv=attachment(0,color);
         auto dv=attachment(1,depth);
@@ -1453,15 +1481,13 @@ struct Device {
         entries[1].binding=1;entries[1].buffer=atlas;entries[1].size=images;
         WGPUBindGroupDescriptor bg=WGPU_BIND_GROUP_DESCRIPTOR_INIT;
         // Automatic layouts include the sampled depth view only on receivers.
-        bool cast=(flags&gpuShadows) && f.texels.size()>=176 && (f.texels[0]&gpuShadows);
-        unsigned side=cast?((f.texels[0]&economy)?512:2048):1;
         bool local=cast && f.texels[41]!=0;
-        auto shadowView=[&](WGPUTexture& map,unsigned size){
+        auto shadowView=[&](WGPUTexture& map,unsigned size,unsigned height){
             if(!map || wgpuTextureGetWidth(map)!=size){
                 dropView(&map==&sunMap?4:5);
                 if(map)wgpuTextureRelease(map);
                 WGPUTextureDescriptor desc=WGPU_TEXTURE_DESCRIPTOR_INIT;
-                desc.size={size,size,1};
+                desc.size={size,height,1};
                 desc.dimension=WGPUTextureDimension_2D;
                 desc.format=WGPUTextureFormat_Depth32Float;
                 desc.usage=WGPUTextureUsage_RenderAttachment|WGPUTextureUsage_TextureBinding;
@@ -1469,12 +1495,13 @@ struct Device {
             }
             return attachment(&map==&sunMap?4:5,map);
         };
-        auto sunView=shadowView(sunMap,side);
-        auto localView=shadowView(localMap,local || (localMap && wgpuTextureGetWidth(localMap)>1)?512:1);
+        auto sunView=shadowView(sunMap,levels>1?side+side/2:side,side);
+        auto localSide=local || (localMap && wgpuTextureGetWidth(localMap)>1)?512u:1u;
+        auto localView=shadowView(localMap,localSide,localSide);
         if(stats && cast){
             static unsigned samples=0;
-            if(samples++%120==0)std::fprintf(stderr,"[lighting] sun=%u local=%u lights=%u flags=%u\n",
-                side,f.texels[41],f.texels[2],f.texels[0]);
+            if(samples++%120==0)std::fprintf(stderr,"[lighting] sun=%u cascades=%u local=%u lights=%u flags=%u\n",
+                side,levels,f.texels[41],f.texels[2],f.texels[0]);
         }
         bg.entryCount=2;bg.entries=entries;
         auto overlayGroup=[&](WGPURenderPipeline pipeline){
@@ -1628,14 +1655,23 @@ struct Device {
             desc.timestampWrites=mark(target==sunView?"sun":"local");
             auto pass=wgpuCommandEncoderBeginRenderPass(enc,&desc);
             int bound=-1;
+            const bool sun=target==sunView;
             for(auto& r:resident.draws){
                 int skin=r.start!=0;
+                if(!skin && std::none_of(f.vertices.begin()+r.first,f.vertices.begin()+r.first+r.count,
+                    [](const auto& v){return (v.texture&0x10000000u)!=0;}))continue;
                 if(skin!=bound){
                     wgpuRenderPassEncoderSetPipeline(pass,skin?moving:fixed);
                     wgpuRenderPassEncoderSetBindGroup(pass,0,skin?animatedGroup:rigid,0,nullptr);
                     bound=skin;
                 }
-                wgpuRenderPassEncoderDraw(pass,r.count,r.instances,r.first,r.start);
+                for(unsigned level=0;level<(sun?levels:1u);++level){
+                    if(sun && levels>1){
+                        const float extent=float(side>>level);
+                        wgpuRenderPassEncoderSetViewport(pass,level?float(side):0.f,level==2?float(side/2):0.f,extent,extent,0,1);
+                    }
+                    wgpuRenderPassEncoderDraw(pass,r.count,r.instances,r.first,r.start|(level<<24));
+                }
             }
             wgpuRenderPassEncoderEnd(pass);wgpuRenderPassEncoderRelease(pass);
             wgpuBindGroupRelease(rigid);

@@ -1042,6 +1042,54 @@ at x=1086 and y=520,526,532 fell from 24,39,45 to 2,5,21 respectively.
 These samples check the projection margin near the crystal. They do
 not duplicate the exact wall camera path in Shadow_Plane_Area.mp4.
 
+### CS1–CS10 directional shadows
+
+- CS1–2. The O20 single-map fade could still follow the player. Captured
+  US 2.00 Blood1 from 1800 and EU 1.01 hub from 9300 before changing it.
+  Champions supplies its camera, focus, sun, caster data and quality.
+  The shared engine selects nested light-space squares around the focus,
+  moving the center toward the view axis at subject depth by at most 96 units.
+- CS3–4. Each projection snaps independently to a world-anchored texel grid.
+  A single reverse-Z depth atlas uses a viewport per cascade. Spans are
+  384, 768 and 1536 world units. Low has one 512 tile (1 MiB), Medium
+  has 1024 and 512 tiles (6 MiB), High has 2048, 1024 and 512 (24 MiB).
+  The separate optional local map costs another 1 MiB.
+- CS5–6. Static and animated casters reuse existing geometry, visibility
+  and cutouts. The cascade number travels in the upper instance byte.
+  Receivers adjust depth bias by texel footprint and surface slope.
+  Blend across the outer eighth, reserving three texels for filtering.
+  Only the last map fades to full light. Missing scene casters and
+  the finite outer edge remain possible limitations.
+- CS7–8. Both launchers and Options → Visual → Lighting and effects
+  use the existing Shadows row. Enabled legacy preferences map to Medium.
+  RTA_SHADOW_QUALITY selects 1–3 separately from enablement. Effects Low
+  still skips the local map. Skip unlit static ranges and stop sampling
+  once coverage is complete. High still pays for three caster projections.
+- CS9. The generated GPU fixture measured integrated shadow strength
+  723948 before, across and beyond each internal boundary. It also
+  checked subtexel motion, HUD protection and the last edge. At the
+  three Blood1 samples above, Medium and High both produced 24,39,45
+  on Vulkan and D3D12. This restores coverage near the old edge.
+  The exact video wall route and online multiplayer remain unverified.
+- CS10. Windows RX 7900 XT, 4K window output, 4x scale, 120 Hz target,
+  210 ticks including 40 warmup. Short moving runs below show advancing
+  FPS including interpolated frames. All 12 runs matched baseline
+  tick/cycle sequences with zero failed or unclassified presents.
+
+| Scene and API | Previous | Low | Medium | High | High 1% low |
+|---|---:|---:|---:|---:|---:|
+| US Blood1 Vulkan | 114.85 | 114.21 | 109.40 | 104.02 | 48.28 |
+| US Blood1 D3D12 | 112.75 | 112.30 | 103.34 | 108.33 | 49.71 |
+| EU hub Vulkan | 119.99 | 120.09 | 120.16 | 120.07 | 72.23 |
+| EU hub D3D12 | 120.03 | 120.15 | 119.52 | 120.06 | 78.96 |
+
+The final 60 offscreen captures at offsets 3, 30 and 65 matched the
+candidate build, including 24 byte-identical pre-change Original and
+shadows-off controls. In-game cycling from Medium through High, Original,
+Low and back passed on US Vulkan and EU D3D12. Packages checked locally.
+Linux and Steam Deck runtime remain untested. Resume the O20 HUD and
+automap investigation separately.
+
 ### Save and lobby fixes after O10
 
 The folder card loads once at startup. The bridge sends the page count and

@@ -72,6 +72,13 @@ def graphics_api(data):
     except (OSError,UnicodeError):
         return 0
 
+def shadow_quality(data):
+    try:
+        level=int((data/"shadow-quality.txt").read_text().strip())
+        return level if 1<=level<=3 else 2
+    except (ValueError,OSError):
+        return 2
+
 def geometry_settings(data):
     try:
         value=(data/"geometry.txt").read_text().strip()
@@ -276,6 +283,7 @@ def run(options, number):
              RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",RTA_INSTANCE=str(number),PS2_WINDOW_TITLE="Champions - Return to Arms"+suffix+(" (temporary saves)" if number>1 else ""))
     visual=visual_settings(data)
     env["RTA_VISUAL"]=str(visual)
+    env["RTA_SHADOW_QUALITY"]=str(shadow_quality(data))
     env["RTA_GEOMETRY"]=str(geometry_settings(data))
     env["RTA_TONE"]=str(tone_settings(data,visual))
     env["RTA_FPS"]="1" if show_fps(data) else "0"
@@ -357,6 +365,9 @@ def run(options, number):
             hz_line=re.fullmatch(r"\[rta-hz\] (0|90|120|144|165|240)",line.strip())
             if hz_line:
                 (data/"render-hz.txt").write_text(hz_line[1])
+            shadow_line=re.fullmatch(r"\[rta-shadow-quality\] ([1-3])",line.strip())
+            if shadow_line:
+                (data/"shadow-quality.txt").write_text(shadow_line[1])
             geometry_line=re.fullmatch(r"\[rta-geometry\] ([0-3])",line.strip())
             if geometry_line:
                 (data/"geometry.txt").write_text(geometry_line[1])

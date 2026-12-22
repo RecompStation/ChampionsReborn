@@ -188,6 +188,105 @@ class Framework(unittest.TestCase):
         for index in range(563,606):
             self.assertIsNone(content.family(index))
 
+    def test_weapon_stats_and_element(self):
+        weapon=dict(id='reborn.blade',type='weapon',base='shortsword',rarity='rare',
+                    lootBP=0,shopBP=0,effects=dict(strength=3,damage=8),requirements=dict(level=4))
+        self.pack['definitions']=[weapon]
+        self.pack['merchants']=dict(hub=[dict(item='reborn.blade',chance=100,quantity=1)])
+        plain=self.compile()[1]
+        for name,code in content.ELEMENTS.items():
+            self.pack['definitions']=[dict(weapon,element=name,min=2,max=5)]
+            mixed=self.compile()[1]
+            self.assertEqual(mixed.split('|')[2],plain.split('|')[2]+f',{code},2,5')
+            self.assertEqual(content.decode_pack(content.encode_pack(mixed.encode())),mixed.encode())
+        for bad in [dict(min=0),dict(max=1),dict(max=51),dict(min=True),dict(element='none'),
+                    dict(type='shield',base='shield1'),dict(requirements=dict(level=1,strength=2))]:
+            self.pack['definitions']=[{**weapon,'element':'fire','min':2,'max':5,**bad}]
+            with self.assertRaises(ValueError):
+                self.compile()
+
+    def test_armor_classes(self):
+        item=dict(id='reborn.mail',type='armor',base='chainmail1',rarity='rare',
+                  lootBP=100,shopBP=0,requirements={'level':10})
+        self.pack['definitions']=[item]
+        legacy=self.compile()[1]
+        for mask in (1,17,64,127):
+            item['classMask']=mask
+            blob=self.compile()[1]
+            self.assertEqual(blob.split('|')[2],legacy.split('|')[2]+','+str(mask))
+            self.assertEqual(content.decode_pack(content.encode_pack(blob.encode())),blob.encode())
+        for mask in (0,128,-1,True,'1',None):
+            item['classMask']=mask
+            with self.assertRaises(ValueError):
+                self.compile()
+        item['classMask']=1
+        item['requirements']['class']=3
+        with self.assertRaises(ValueError):
+            self.compile()
+        del item['requirements']['class']
+        item.update(type='jewelry',base='ring')
+        with self.assertRaises(ValueError):
+            self.compile()
+
+    def test_named_gear(self):
+        item=dict(id='reborn.blade',type='weapon',base='shortsword',rarity='rare',
+                  lootBP=0,shopBP=0,classMask=17,element='cold',min=1,max=3,effects=dict(strength=4))
+        self.pack['definitions']=[item]
+        self.pack['merchants']=dict(hub=[dict(item=item['id'],chance=100,quantity=1)])
+        plain=self.compile()[1]
+        for title in ("Knight's Watch, Mk II","Ice | Fire; II","a"*40):
+            item['displayName']=title
+            self.assertEqual(self.compile()[1],plain)
+            blob=content.compile_packs(content.inputs(self.root,'rta')).decode()
+            self.assertEqual(blob,plain.replace(item['id'],item['id']+'.'+title.encode().hex()))
+            self.assertEqual(content.decode_pack(content.encode_pack(blob.encode())),blob.encode())
+        for invalid in ('','abc\n','a'*41,True,'  '):
+            item['displayName']=invalid
+            with self.assertRaises(ValueError):
+                self.compile()
+
+    def test_display_name_reuses_progress(self):
+        item=dict(id='reborn.sword',type='weapon',base='shortsword',rarity='rare',
+                  classMask=127,lootBP=0,shopBP=0,effects=dict(strength=4))
+        self.pack['definitions']=[item,dict(item,id='reborn.axe')]
+        self.pack['merchants']=dict(hub=[dict(item=item['id'],chance=100,quantity=1)])
+        digest,payload=self.compile()
+        with patch.dict(os.environ,RTA_CONTENT_HASH=digest):
+            generation=saves.publish(self.progress,[])
+        def launch(game='rta'):
+            return content.launch(self.root,game,self.progress,None,digest,with_names=True)
+        for title in ("The First Sword","The Second Sword",None):
+            if title:
+                item['displayName']=title
+            else:
+                del item['displayName']
+            self.manifest.write_text(json.dumps(self.pack))
+            names='-,'+title.encode().hex() if title else ''
+            expected=(digest,payload,'official',names)
+            self.assertEqual(launch(),expected)
+            self.assertEqual(launch('rta-eu-101'),expected)  # warm cache
+            reference,pack,_=content.distribution(self.root)
+            self.assertEqual(reference,digest)
+            (self.root/'Reborn.pak').write_bytes(pack)
+            with patch.object(content,'RELEASE_HASH',digest):
+                self.assertEqual(launch(),expected)
+            self.assertEqual((self.progress/'current').read_text(),generation)
+        item['classMask']=17
+        self.manifest.write_text(json.dumps(self.pack))
+        changed,_,status,_=launch()
+        self.assertNotEqual(changed,digest)
+        self.assertEqual(status,'modified')
+        modified=self.progress.parent/'Modified'/changed/'Progress'
+        with patch.dict(os.environ,RTA_CONTENT_HASH=changed):
+            saved=saves.publish(modified,[])
+        item['displayName']="New Blade"
+        self.manifest.write_text(json.dumps(self.pack))
+        self.assertEqual(launch()[0],changed)
+        self.assertEqual((modified/'current').read_text(),saved)
+        item['effects']=dict(strength=5)
+        self.manifest.write_text(json.dumps(self.pack))
+        self.assertNotEqual(launch()[0],changed)
+
     def test_enhancements(self):
         for indices in (range(330,414),range(470,529)):
             self.pack['definitions']=[dict(id=f'reborn.gem_{i}',base=content.BASES[i],

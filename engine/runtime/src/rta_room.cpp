@@ -1094,7 +1094,9 @@ static const items::Collection &itemCollection(){
         const char *env=std::getenv("RTA_CONTENT_V1");
         std::string_view data=env?env:"";
         auto start=data.find('|',2);
-        if(start!=data.npos && !result.load(data.substr(start+1)))
+        const char *names=std::getenv("RTA_ITEM_NAMES");
+        if(start!=data.npos && !result.load(data.substr(start+1),names?names:"") &&
+           !result.load(data.substr(start+1)))
             std::fprintf(stderr,"[RTA_ITEMS_V1] invalid weapon registry\n");
         return result;
     }();
@@ -2799,6 +2801,17 @@ static const items::Variant *namedWeapon(unsigned desc){
     return items::supportedBase(base) ? collection.identify(base,g_ram+desc) : nullptr;
 }
 
+// After the native class/cloth check, before the level and attribute checks.
+// Leave untagged equipment and packs without an explicit mask on the original path.
+void rebornArmorClasses(Cpu &cpu){
+    auto v=namedWeapon(cpu.r[19].w[0]);
+    if(!v || !v->classMask)return;
+    unsigned hero=cpu.r[20].w[0],offset=hero-discAddr::party();
+    if(offset>=4*19504 || offset%19504)return;
+    unsigned job=ld32(hero+0x50);
+    set32(cpu.r[17],job<7 && (v->classMask & (1u<<job)) ? 0 : 1);
+}
+
 // The disc checks only the catalogue and flags when merging stacks.
 bool rebornSeparateStack(Cpu &cpu){
     if(itemCollection().empty())return false;
@@ -2809,21 +2822,86 @@ bool rebornSeparateStack(Cpu &cpu){
     return itemCollection().separate(base,g_ram+a,g_ram+b);
 }
 
+static items::Collection::Gear equippedItems(unsigned hero){
+    items::Collection::Gear gear{};
+    for(unsigned i=0;i<gear.size();++i){
+        unsigned item=ld32(hero+0x43f0+i*4);
+        if(item)gear[i]=namedWeapon(item);
+    }
+    return gear;
+}
+
 // At entry to the first derived-attribute iteration the disc has already
 // reset the working stats and applied equipment. Never write the saved base.
 void rebornSets(Cpu &cpu){
     if(cpu.r[6].w[0] || !itemCollection().hasSets())return;
     unsigned hero=cpu.r[16].w[0],offset=hero-discAddr::party();
     if(offset>=4*19504 || offset%19504)return;
-    std::array<const items::Variant*,17> gear{};
-    for(unsigned i=0;i<gear.size();++i){
-        unsigned item=ld32(hero+0x43f0+i*4);
-        if(item)gear[i]=namedWeapon(item);
-    }
+    auto gear=equippedItems(hero);
     items::Collection::bonuses(gear,[&](unsigned stat,unsigned amount){
         unsigned addr=hero+144+(stat-7)*4;
         st32(addr,ld32(addr)+amount);
     });
+}
+
+// Append to the disc's stat text batch before it closes and sizes the background.
+void rebornSetTooltip(Cpu &cpu){
+    if(cpu.r[17].w[0]!=43)return; // last iteration of the disc's modifier loop
+    auto &collection=itemCollection();
+    if(!collection.hasSets())return;
+    unsigned sp=cpu.r[29].w[0];
+    if(sp<0x1000 || sp>0x2000000-0x890)return;
+    auto piece=namedWeapon(ld32(sp+0x7dc));
+    unsigned seat=ld32(sp+0x7d0);
+    if(!piece || !piece->group || seat>=4)return;
+    auto gear=equippedItems(discAddr::party()+seat*19504);
+    unsigned count=items::Collection::worn(gear,piece->group);
+    bool active=count>=piece->pieces;
+    unsigned x=cpu.r[22].w[0]+cpu.r[23].w[0], y=ld32(sp+0x7d8)+ld32(sp+0x7fc);
+    unsigned lines=regional(0x86a690,0x86d090)+4*seat;
+    unsigned buffer=sp+0x40;
+    nativeProbe::Preserve<128> scratch(buffer);
+    auto draw=[&](std::string text,unsigned color){
+        Cpu c=cpu;
+        auto invoke=[&](unsigned pc,unsigned a,unsigned b,unsigned d,unsigned e){
+            set32(c.r[4],a);set32(c.r[5],b);set32(c.r[6],d);set32(c.r[7],e);
+            set32(c.r[31],0x100000);
+            call(c,pc,0);
+            return c.r[2].w[0];
+        };
+        auto measure=[&](){
+            unsigned p=buffer;
+            for(char ch:text){st16(p,ch);p+=2;}
+            st16(p,0);
+            return invoke(regional(0x181bf8,0x182368),ld32(regional(0x4f7104,0x4f8a04)),buffer,1000000,0);
+        };
+        unsigned width=measure();
+        while(width>ld32(sp+0x7f4) && text.size()>4){
+            text.resize(text.size()-1);
+            text.replace(text.size()-3,3,"...");
+            width=measure();
+        }
+        invoke(regional(0x1802e0,0x180818),color,~0u,0,0);
+        invoke(regional(0x181ca0,0x182450),x,y,buffer,1000000);
+        y+=20;
+        st32(lines,ld32(lines)+1);
+    };
+    // The disc font doubles RGB channels. Values above 0x80 clip to white.
+    constexpr unsigned green=0x803a8036,grey=0x80444444,gold=0x80286880;
+    static constexpr const char *stats[]={"Strength","Intelligence","Dexterity","Stamina"};
+    std::vector<std::pair<const items::Variant*,bool>> members;
+    collection.setMembers(*piece,gear,[&](auto &v,bool worn){members.emplace_back(&v,worn);});
+    const unsigned perPage=5, pages=(unsigned(members.size())+perPage-1)/perPage;
+    unsigned page=(frame_count()/240)%pages;
+    std::string header="Set: "+std::to_string(count)+"/"+std::to_string(members.size());
+    if(pages>1)header+="  ("+std::to_string(page+1)+"/"+std::to_string(pages)+")";
+    else header+=" equipped";
+    draw(header,gold);
+    draw(std::to_string(piece->pieces)+" pcs: +"+std::to_string(piece->amount)+" "+stats[piece->stat-7],active?green:grey);
+    for(unsigned i=page*perPage;i<members.size() && i<(page+1)*perPage;++i){
+        auto [v,worn]=members[i];
+        draw(v->title,worn?green:grey);
+    }
 }
 
 // The shop and inventory share this title draw. Use the native text color
@@ -2831,6 +2909,11 @@ void rebornSets(Cpu &cpu){
 void rebornTitleColor(Cpu &cpu){
     auto v=namedWeapon(cpu.r[18].w[0]);
     if(!v)return;
+    // Reserve space for the set rows when the tooltip opens below the cursor.
+    if(v->group && int(cpu.r[30].w[0])>120){
+        set32(cpu.r[30],120);
+        set32(cpu.r[5],120);
+    }
     Cpu color=cpu;
     set32(color.r[4],v->nameColor());
     set32(color.r[5],~0u);

@@ -194,10 +194,23 @@ def stack_size(i):
     return 40 if 414<=i<=433 else 1
 
 
+EXTENDED_WIDTHS = (21,22,24,25)  # standard, optional element triple, optional trailing class mask
+CLASS_GEAR = ('armor','weapon','shield')
+
+
 def advanced(rule, sets):
     fields = {'id','base','rarity','type','lootBP','shopBP'}
     uid = rule['id']
-    require(set(rule)-{'effects','requirements','price','lootAreas','set'}==fields and
+    extra = ()
+    if 'element' in rule:
+        fields.update(('element','min','max'))
+        require(rule.get('type')=='weapon' and isinstance(rule['element'],str)
+                and rule['element'] in ELEMENTS, f'Invalid weapon element for {uid}')
+        extra = (ELEMENTS[rule['element']],rule.get('min'),rule.get('max'))
+    if 'classMask' in rule:
+        require(rule.get('type') in CLASS_GEAR, f'Only equippable gear supports classMask for {uid}')
+        extra += (rule['classMask'],)
+    require(set(rule)-{'effects','requirements','price','lootAreas','set','classMask'}==fields and
             isinstance(rule['base'],str) and rule['base'] in BASES and isinstance(rule['rarity'],str), f'Invalid item {uid}')
     base = BASES.index(rule['base'])
     require(family(base)==rule['type'], f'Wrong item family for {uid}')
@@ -210,7 +223,7 @@ def advanced(rule, sets):
                 require(number(v,0,6), 'Expected native class ID 0 through 6')
                 v += 1  # The disc reserves zero for unrestricted gear.
             slots.append((mapping[k],v))
-    if family(base) in ('consumable','enhancement') and not slots:
+    if (family(base) in ('consumable','enhancement','weapon') or 'classMask' in rule) and not slots:
         slots.append((14,1))
     require(1<=len(slots)<=4, f'Expected one to four modifiers or requirements for {uid}')
     areas = rule.get('lootAreas',[])
@@ -225,11 +238,22 @@ def advanced(rule, sets):
     tag = int.from_bytes(hashlib.sha256(uid.encode()).digest()[:2],'little')
     return (base, TIERS.get(rule['rarity']), rule['lootBP'], rule['shopBP'],
             price+1 if 'price' in rule else 0, tag, *bonus, *keys, *([0]*(3-len(keys))),
-            *(x for pair in sorted(slots)+[(65535,0)]*(4-len(slots)) for x in pair))
+            *(x for pair in sorted(slots)+[(65535,0)]*(4-len(slots)) for x in pair),
+            *extra)
 
 
 def check_extended(uid, values, groups):
     base,tier,loot,shop,price,tag,group,pieces,stat,amount,*tail = values
+    if len(values) in (22,25):
+        mask=tail.pop()
+        require(family(base) in CLASS_GEAR and number(mask,1,127) and 19 not in tail[3:11:2],
+                f'Expected gear classMask 1–127 without a separate class requirement for {uid}')
+    if len(values) in (24,25):
+        element,low,high=tail[-3:]
+        del tail[-3:]
+        require(family(base)=='weapon' and element in ELEMENTS.values() and
+                number(low,1,50) and number(high,low,50), f'Invalid weapon damage range for {uid}')
+        require(tail[-2]==65535, f'Elemental damage needs one of the four modifier slots for {uid}')
     require(family(base) and number(tier,1,6) and number(price,0,MAX_PRICE+1)
             and tag and tag==int.from_bytes(hashlib.sha256(uid.encode()).digest()[:2],'little')
             and (tier!=6 or group), f'Invalid item identity or rarity for {uid}')
@@ -259,14 +283,14 @@ def check_extended(uid, values, groups):
         require(not group and tail[3:6]==[14,1,65535], 'Enhancement effects are defined by the base')
 
 
-def weapon_rows(items):
+def weapon_rows(items, names=None):
     seen, totals, result, groups = set(), {}, [], {}
     require(len(items)<=96, 'Too many items')
     for uid, values in sorted(items.items()):
         base,tier,loot,shop = values[:4]
         require(re.fullmatch(r'[a-z][a-z0-9_]{0,30}\.[a-z][a-z0-9_]{0,23}',uid)
                 and number(base,0,len(BASES)-1) and family(base) and number(loot,0,10000) and number(shop,0,10000), f'Invalid item {uid}')
-        if len(values)==21:
+        if len(values) in EXTENDED_WIDTHS:
             check_extended(uid,values,groups)
             signature = ('tag',values[5])
         else:
@@ -284,7 +308,14 @@ def weapon_rows(items):
         a,b = totals.get(base,(0,0))
         require(max(a+loot,b+shop)<=10000, f'Roll weights exceed 100% for {uid}')
         totals[base] = a+loot,b+shop
-        result.append(','.join([uid,*map(str,values)]))
+        # Keep the ID (and its save tag and sort order) independent of the displayed text.
+        key=uid
+        if names and uid in names:
+            title=names[uid]
+            require(isinstance(title,str) and title==title.strip() and re.fullmatch(r'[ -~]{1,40}',title),
+                    f'Expected 1–40 printable ASCII characters for the display name of {uid}')
+            key+='.'+title.encode('ascii').hex()
+        result.append(','.join([key,*map(str,values)]))
     require(all(g[3]>=g[0] for g in groups.values()), 'Set has too few distinct pieces')
     return ('|'+';'.join(result)).encode('ascii') if result else b''
 
@@ -312,6 +343,7 @@ def merchant_rows(offers, items):
 
 def compile_packs(sources):
     packs, rules, items, set_keys = {}, {}, {}, set()
+    names = {}
     for name, data in sources:
         pack = json.loads(data.decode('utf-8-sig'), object_pairs_hook=unique)
         require(type(pack) is dict and set(pack)-{'merchants','sets'} == {'id','schema','version','requires','definitions','labels'}
@@ -332,6 +364,10 @@ def compile_packs(sources):
             set_keys.add(group)
             sets[name] = (group,info['pieces'],STATS.get(info['stat']),info['amount'])
         for rule in pack['definitions']:
+            if type(rule) is dict and 'type' in rule and 'displayName' in rule:
+                rule=rule.copy()
+                require(isinstance(rule.get('id'),str),'Invalid item ID')
+                names[rule['id']]=rule.pop('displayName')
             if type(rule) is dict and 'type' in rule and 'damage' not in rule:
                 uid = rule.get('id')
                 require(isinstance(uid,str) and uid.startswith(key+'.') and uid not in items and uid not in rules,
@@ -359,7 +395,7 @@ def compile_packs(sources):
                     f'Unsupported event or modifier in {uid}')
             rules[uid] = rule
         for group,_,_,_ in sets.values():
-            require(any(len(v)==21 and v[6]==group for v in items.values()), 'Unused item set')
+            require(any(len(v) in EXTENDED_WIDTHS and v[6]==group for v in items.values()), 'Unused item set')
         for uid, labels in pack['labels'].items():
             require(uid.startswith(key+'.') and uid in rules and type(labels) is dict and 'en' in labels
                     and all(valid(lang) and isinstance(label,str) and 0<len(label)<=128 for lang,label in labels.items()),
@@ -396,7 +432,7 @@ def compile_packs(sources):
                         f'Invalid merchant chance or quantity for {uid}')
                 units=entry.get('stackSize',stack_size(items[uid][0]))
                 offers.append((SHOPS.index(area),indices[uid],entry['chance'],entry['quantity'],units))
-    blob = payload.encode('ascii') + weapon_rows(items) + merchant_rows(sorted(offers),items)
+    blob = payload.encode('ascii') + weapon_rows(items,names) + merchant_rows(sorted(offers),items)
 
     require(len(blob)<=PACK_LIMIT, 'Content exceeds launch limit')
     return blob
@@ -411,7 +447,7 @@ def encode_pack(blob):
     priced = any(row.count(b',')==9 for row in weapons.split(b';'))
     # Older elemental-only packs have a one-byte base ID. Use the existing
     # wide format for high IDs without changing earlier pack fingerprints.
-    wide = any(row.count(b',')==21 or int(row.split(b',',2)[1])>255
+    wide = any(row.count(b',') in EXTENDED_WIDTHS or int(row.split(b',',2)[1])>255
                for row in weapons.split(b';') if row)
     version = 5 if wide else 4 if priced else 3 if offers else 2 if weapons else 1
     if any(row.count(b',')==4 for row in offers.split(b';')):
@@ -460,7 +496,7 @@ def decode_pack(raw):
                 and abs(add) <= 10000 and abs(points) <= 10000, REPAIR)
         rows.append(b'%s,%d,%d' % (name, add, points))
         previous = name
-    items = {}
+    items, names = {}, {}
     if version>=2:
         require(offset<len(data) and 1<=data[offset]<=96, REPAIR)
         previous = ''
@@ -471,14 +507,18 @@ def decode_pack(raw):
             if version>=5:
                 size,n = data[offset:offset+2]
                 offset += 2
-                require(n in (8,9,21) and offset+n*4+size<=len(data), REPAIR)
+                require(n in (8,9,*EXTENDED_WIDTHS) and offset+n*4+size<=len(data), REPAIR)
                 values = struct.unpack_from('<'+'I'*n,data,offset)
                 offset += n*4
             else:
                 size,*values = WEAPON.unpack_from(data,offset)
                 offset += WEAPON.size
             name = data[offset:offset+size].decode('ascii',errors='replace')
-            require(name>previous and all(row.split(b',')[0]!=data[offset:offset+size] for row in rows), REPAIR)
+            if name.count('.')==2:
+                name,hex_title=name.rsplit('.',1)
+                require(re.fullmatch(r'(?:[0-9a-f]{2}){1,40}',hex_title),REPAIR)
+                names[name]=bytes.fromhex(hex_title).decode('ascii',errors='replace')
+            require(name>previous and all(row.split(b',')[0]!=name.encode('ascii') for row in rows), REPAIR)
             previous = name
             offset += size
             if version==4:
@@ -497,7 +537,31 @@ def decode_pack(raw):
         merchants = merchant_rows(fmt.iter_unpack(data[offset:]),items)
     else:
         require(offset == len(data), REPAIR)
-    return b'1|' + b';'.join(rows) + weapon_rows(items) + merchants
+    return b'1|' + b';'.join(rows) + weapon_rows(items,names) + merchants
+
+
+def split_names(blob):
+    """Keep presentation in the pack, but send only gameplay to save and room checks."""
+    parts = blob.split(b'|')
+    if len(parts)<3:
+        return blob, ''
+    rows = parts[2].split(b';')
+    names = []
+    for i,row in enumerate(rows):
+        key,sep,values = row.partition(b',')
+        if key.count(b'.')==2:
+            uid,title = key.rsplit(b'.',1)
+            require(sep and re.fullmatch(rb'(?:[0-9a-f]{2}){1,40}',title), 'Invalid item name')
+            rows[i] = uid+sep+values
+            names.append(title.decode('ascii'))
+        else:
+            names.append('-')
+    parts[2] = b';'.join(rows)
+    return b'|'.join(parts), ','.join(names) if any(n!='-' for n in names) else ''
+
+
+def gameplay_hash(blob):
+    return hashlib.sha256(split_names(blob)[0]).hexdigest()
 
 
 def distribution(root):
@@ -505,7 +569,7 @@ def distribution(root):
     blob = compile_packs(inputs(root, 'rta', bundled=True))
     pack = encode_pack(blob)
     require(decode_pack(pack) == blob, 'Content round trip failed')
-    digest = hashlib.sha256(blob).hexdigest()
+    digest = gameplay_hash(blob)
     source = Path(__file__).read_bytes()
     marker = b'RELEASE_HASH = ' + b'None'
     require(source.count(marker) == 1, 'Build releases from development sources')
@@ -556,7 +620,7 @@ def repair(root, build_hash=None):
             extras = [p for p in expansions.iterdir() if p.is_dir()]
             for path in extras:
                 safe(path)
-    digest = hashlib.sha256(blob).hexdigest()
+    digest = gameplay_hash(blob)
     require((not RELEASE_HASH or digest == RELEASE_HASH) and (not build_hash or digest == build_hash),
             'The repair copy does not match this launcher. Restore the matching setup files.')
     for path, data in list(changes.items()):
@@ -612,15 +676,16 @@ def repair(root, build_hash=None):
     return 'Content packs repaired.' + (f'\nBackup saved in {backup}' if backup else '')
 
 
-def launch(root, game, progress, binary, build_hash=None):
+def launch(root, game, progress, binary, build_hash=None, *, with_names=False):
     if RELEASE_HASH and build_hash:
         require(RELEASE_HASH == build_hash, 'Reborn loader and launcher versions differ. Restore the matching setup files.')
     reference = RELEASE_HASH or build_hash or distribution(root)[0]
-    digest, payload = prepare(root, game, progress, binary, reference=reference)
-    return digest, payload, 'official' if digest == reference else 'modified'
+    digest, payload, names = prepare(root, game, progress, binary, reference=reference,with_names=True)
+    result = digest, payload, 'official' if digest == reference else 'modified'
+    return (*result,names) if with_names else result
 
 
-def prepare(root, game, progress, binary=None, *, reference=None):
+def prepare(root, game, progress, binary=None, *, reference=None, with_names=False):
     require(game in GAMES, 'Unsupported disc for Reborn gameplay')
     if binary:
         import mmap
@@ -632,7 +697,7 @@ def prepare(root, game, progress, binary=None, *, reference=None):
                 blob = decode_pack(stream.read(PACK_LIMIT+1))
         except OSError as exc:
             raise ValueError(REPAIR) from exc
-        return checked(progress, hashlib.sha256(blob).hexdigest(), blob, RELEASE_HASH)
+        return checked(progress, blob, RELEASE_HASH, with_names)
     sources = list(inputs(root,game))
     # Include compiler code in the input key, but only compiled gameplay in
     # session/save identity. Different languages and line endings interoperate.
@@ -649,7 +714,7 @@ def prepare(root, game, progress, binary=None, *, reference=None):
             if target.is_file() and target.stat().st_size <= PACK_LIMIT:
                 cached = target.read_bytes()
                 if hashlib.sha256(cached).hexdigest() == digest:
-                    return checked(progress, digest, cached, reference)
+                    return checked(progress, cached, reference, with_names)
     blob = compile_packs(sources)
     digest = hashlib.sha256(blob).hexdigest()
     target = cache/(digest+'.bin')
@@ -662,10 +727,13 @@ def prepare(root, game, progress, binary=None, *, reference=None):
         marker = Path(tmp)/'current'
         marker.write_bytes((key.hexdigest()+':'+digest).encode())
         marker.replace(index)
-    return checked(progress, digest, blob, reference)
+    return checked(progress, blob, reference, with_names)
 
 
-def checked(progress, digest, blob, reference):
+def checked(progress, blob, reference, with_names):
+    # Cache integrity covers the complete artifact. Save identity covers only gameplay.
+    blob,names=split_names(blob)
+    digest=hashlib.sha256(blob).hexdigest()
     if reference and digest != reference:
         progress = progress.parent/'Modified'/digest/'Progress'
     if (progress/'current').exists():
@@ -673,7 +741,8 @@ def checked(progress, digest, blob, reference):
         require(re.fullmatch('[0-9]{19}', version), 'Invalid Reborn save pointer')
         validate(progress/version, digest)
     require(len(blob)<=PACK_LIMIT and re.fullmatch(rb'1\|[a-z0-9_,.;-]*(?:\|[a-z0-9_,.;]+(?:\|[0-9,;]+)?)?', blob), 'Invalid gameplay cache')
-    return digest, blob.decode('ascii')
+    result=digest, blob.decode('ascii')
+    return (*result,names) if with_names else result
 
 
 def validate(directory, digest):
@@ -706,7 +775,8 @@ if __name__ == '__main__':
         elif len(sys.argv)==3 and sys.argv[1]=='--fingerprint':
             print(distribution(Path(sys.argv[2]))[0])
         else:
-            print(*launch(Path(sys.argv[1]),sys.argv[2],Path(sys.argv[3]),Path(sys.argv[4]),
-                          sys.argv[5] if len(sys.argv)>5 else None))
+            result=launch(Path(sys.argv[1]),sys.argv[2],Path(sys.argv[3]),Path(sys.argv[4]),
+                          sys.argv[5] if len(sys.argv)>5 else None,with_names=True)
+            print(*result if result[3] else result[:3])
     except (ValueError, OSError) as exc:
         sys.exit(str(exc))

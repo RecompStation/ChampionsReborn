@@ -271,7 +271,7 @@ def run(options, number):
         return 0
     import rta_content
     shared = shared/"Reborn"
-    digest, payload, status = rta_content.launch(ROOT/"Content", game, shared/"Progress", binary)
+    digest, payload, status, names = rta_content.launch(ROOT/"Content", game, shared/"Progress", binary,with_names=True)
     if status == "modified":
         print("Modified Reborn content detected. Playing offline with separate saves.", flush=True)
         shared = shared/"Modified"/digest
@@ -290,6 +290,7 @@ def run(options, number):
              RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",RTA_INSTANCE=str(number),PS2_WINDOW_TITLE="Champions - Return to Arms"+suffix+(" (temporary saves)" if number>1 else ""))
     visual=visual_settings(data)
     env["RTA_CONTENT_HASH"], env["RTA_CONTENT_V1"] = digest, payload
+    env["RTA_ITEM_NAMES"] = names
     env["RTA_VISUAL"]=str(visual)
     env["RTA_SHADOW_QUALITY"]=str(shadow_quality(data))
     env["RTA_GEOMETRY"]=str(geometry_settings(data))

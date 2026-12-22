@@ -20,27 +20,61 @@ public partial class Editor
     }
     internal static JsonObject MakeItem(string id,string type,string basis)
     {
-        var item=new JsonObject{["id"]=id,["type"]=type=="elemental weapon"?"weapon":type,["base"]=basis,
+        var item=new JsonObject{["id"]=id,["type"]=type,["base"]=basis,
             ["rarity"]="rare",["lootBP"]=0,["shopBP"]=0};
-        if(type=="elemental weapon"){
-            item["damage"]=1;item["element"]="fire";item["min"]=1;item["max"]=2;item["lootBP"]=100;
-        }else if(type!="enhancement")item["requirements"]=new JsonObject{["level"]=1};
+        if(type!="enhancement" && type!="weapon")item["requirements"]=new JsonObject{["level"]=1};
+        if(HasClassFlags(type))item["classMask"]=127;
         return item;
     }
+    JsonObject NewItem(string id,string kind)=>MakeItem(id,kind,
+        kind=="armor"?"leatherarmor1":Bases(kind)[0]);
+
     void AddItem(JsonObject? source=null)
     {
-        var types=catalog["bases"]!.AsObject().Select(x=>x.Key).Append("elemental weapon");
+        var types=catalog["bases"]!.AsObject().Select(x=>x.Key);
         var type=Choice(types,"weapon");
         var key=Ask(source==null?"Add item":"Duplicate item","Item ID   /   "+Id+".",source==null?"new_item":"copy_item",
             source==null?Field("Family",type):Text("Shop offers stay on the original item."));
         if(key==null)return;
         string id=Qualified(key);
         var kind=(string)type.SelectedItem;
-        var item=source?.DeepClone().AsObject()??MakeItem(id,kind,Bases(kind=="elemental weapon"?"weapon":kind)[0]);
+        var item=source?.DeepClone().AsObject()??NewItem(id,kind);
         item["id"]=id;
+        UpgradeWeapon(item);
         Definitions.Add(item);
         Navigate("Items",id);
-        if(source?["damage"]!=null)Message("Change the base or elemental damage values to give this copy a unique weapon signature.");
+    }
+    static void UpgradeWeapon(JsonObject item)
+    {
+        // Leave legacy saves and pack identities alone until an edit needs the extended format.
+        if(item["damage"] is not JsonNode damage)return;
+        item.Remove("damage");
+        item["effects"]??=new JsonObject();
+        item["effects"]!["damage"]=damage;
+    }
+    static int SlotCount(JsonObject item)=>(item["effects"]?.AsObject().Count??0)
+        +(item["requirements"]?.AsObject().Count??0)+(item["damage"]!=null?1:0)+(item["element"]!=null?1:0);
+
+    void WeaponFields(StackPanel panel,JsonObject item)
+    {
+        bool active=item["element"]!=null;
+        var select=Choice(Keys("elements").Prepend("None"),item["element"]?.ToString()??"None",value=>{
+            if(value=="None"){
+                UpgradeWeapon(item);
+                item.Remove("element");item.Remove("min");item.Remove("max");
+            }else{
+                item["element"]=value;
+                item["min"]??=1;item["max"]??=2;
+            }
+            Refresh(false);
+        });
+        select.IsEnabled=active || SlotCount(item)<4;
+        var element=Field("Element",select);
+        if(active)Line(panel,element,Number(item,"min","Minimum  /  1–50"),Number(item,"max","Maximum  /  1–50"));
+        else Line(panel,element);
+        if(item["damage"]!=null)Line(panel,Number(item,"damage","Damage bonus  /  1–50"));
+        panel.Children.Add(Text($"{SlotCount(item)} of 4 slots used by effects, requirements and elemental damage."+
+            (select.IsEnabled?"":" Remove an entry to add an element."),13));
     }
     static string Bonus(string raw)
     {
@@ -72,19 +106,33 @@ public partial class Editor
         }
         panel.Children.Add(Text($"Base level {details["level"]}    ·    Weight {details["weight"]}    ·    Base value {details["value"]}",13,"#49676D"));
     }
+    static bool HasClassFlags(string type)=>type is "weapon" or "shield" or "armor";
+    static string ItemTitle(JsonObject item)=>item["displayName"]?.ToString()??
+        string.Join(" ",item["id"]!.ToString().Split('.').Last().Split('_').Select(Pretty));
+    void RenameItem(JsonObject item,string name)
+    {
+        if(name.Length>40 || name.Any(c=>c<' ' || c>'~'))
+            throw new InvalidDataException("Use up to 40 printable ASCII characters. Spaces are allowed.");
+        if(name=="")item.Remove("displayName");
+        else if(name!=ItemTitle(item))item["displayName"]=name;
+        Navigate("Items",item["id"]!.ToString());
+    }
     void ItemForm(JsonObject item)
     {
         string id=selected,type=item["type"]!.ToString();
         bool legacy=item.ContainsKey("damage"),potion=type=="consumable",enhancement=type=="enhancement";
         string basis=item["base"]?.ToString()??"";
-        Preview.SetItem(basis,Pretty(id));
-        Heading(Pretty(id),Btn("Rename",()=>{
-            var name=Ask("Rename item","Short ID   /   "+Id+".",id.Split('.').Last());
-            if(name==null || Id+"."+name==id)return;
-            string key=Qualified(name);
-            Pack.Ref(doc,id,key);
-            item["id"]=key;Navigate("Items",key);
-        }),Btn("Duplicate",()=>AddItem(item)),Btn("Remove",()=>{
+        Preview.SetItem(basis,ItemTitle(item));
+        Heading(ItemTitle(item));
+        Hint(id+"    /    "+type);
+        var actions=new WrapPanel{Margin=new Thickness(0,8,0,0)};
+        actions.Children.Add(Btn("Rename",()=>{
+            var name=Ask("Rename item","Display name  /  up to 40 ASCII characters",ItemTitle(item),
+                Text("Spaces are allowed. Clear the field to use the name from the ID. Renaming keeps the same ID, shop links and save folder.",13));
+            if(name!=null)RenameItem(item,name);
+        }));
+        actions.Children.Add(Btn("Duplicate",()=>AddItem(item)));
+        actions.Children.Add(Btn("Remove",()=>{
             if(!Confirm("Remove "+id+" and its offers in this manifest?"))return;
             foreach(var pair in doc["merchants"]?.AsObject()??new JsonObject()){
                 var offers=pair.Value!.AsArray();
@@ -92,16 +140,29 @@ public partial class Editor
             }
             Definitions.Remove(item);Navigate("Items");
         }));
-        Hint(id+"    /    "+(legacy?"elemental weapon":type)+"    ·    Keep IDs stable for existing saves.");
+        actions.Children.Add(Btn("Change ID",()=>{
+            var name=Ask("Change item ID","Short ID   /   "+Id+".",id.Split('.').Last(),
+                Text("Keep IDs stable for existing saves. Only references in this manifest will be updated.",13));
+            if(name==null || Id+"."+name==id)return;
+            string key=Qualified(name);
+            Pack.Ref(doc,id,key);
+            item["id"]=key;Navigate("Items",key);
+        }));
+        Form.Children.Add(actions);
         var info=Card("Item details");
         if(StackSize(type)>1)
             info.Children.Add(Text($"Shop stacks default to {StackSize(type)} units. Adjust the amount in Shops.",13));
         if(type=="throwable potion")
             info.Children.Add(Text("Sold individually in the weapon bag. Matching potions can stack in inventory.",13));
-        var bases=Bases(type);
         var tiers=Keys("tiers").Where(t=>t!="set"||(!legacy && !potion && !enhancement));
-        Line(info,Pick(item,"base","Base item",bases,()=>Refresh(false)),
-            Pick(item,"rarity","Rarity",tiers,()=>Refresh(false)));
+        var rarity=Pick(item,"rarity","Rarity",tiers,()=>Refresh(false));
+        if(type=="armor"){
+            ArmorFields(info,item,basis);
+            Line(info,Field("Can equip",ClassFlags(item)),rarity);
+        }else{
+            Line(info,Pick(item,"base","Base item",Bases(type),()=>Refresh(false)),rarity);
+            if(HasClassFlags(type))Line(info,Field("Can equip",ClassFlags(item)));
+        }
         var summary=Text("",13,"#49676D");
         summary.Margin=new Thickness(0,9,0,0);
         void Rates(){
@@ -114,18 +175,15 @@ public partial class Editor
             Number(item,"shopBP","Shop weight  /  0–10000",false,Rates),
             Number(item,"price","Price  /  blank for native",true,Rates));
         info.Children.Add(summary);Rates();
-        if(legacy){
-            var element=Card("Weapon damage");
-            Line(element,Number(item,"damage","Bonus  /  1–50"),Pick(item,"element","Element",Keys("elements")),
-                Number(item,"min","Minimum  /  1–50"),Number(item,"max","Maximum  /  1–50"));
-        }else{
-            if(enhancement)EnhancementForm(item,basis);
-            else {
-                var mods=Card("Effects and requirements");
-                mods.Children.Add(Text(potion?"Consumables support a level requirement only.":"Up to four entries combined. Effects 1–50, requirements 1–255, class 0–6.",13));
-                if(!potion)Modifiers(mods,item,"effects",Keys("stats"));
-                Modifiers(mods,item,"requirements",potion?new[]{"level"}:Keys("requirements"));
-            }
+        if(enhancement)EnhancementForm(item,basis);
+        else {
+            var mods=Card(type=="weapon"?"Weapon damage, stats and requirements":"Effects and requirements");
+            if(type=="weapon")WeaponFields(mods,item);
+            mods.Children.Add(Text(potion?"Consumables support a level requirement only.":(type=="weapon"?"":"Up to four entries combined. ")+"Effects 1–50, requirements 1–255."+(HasClassFlags(type)?"":" Class 0–6."),13));
+            if(!potion)Modifiers(mods,item,"effects",Keys("stats"));
+            Modifiers(mods,item,"requirements",potion?new[]{"level"}:Keys("requirements").Where(k=>!HasClassFlags(type) || k!="class").ToArray());
+        }
+        if(!legacy){
             var routes=Card(enhancement?"Loot areas":"Loot and equipment");
             var areas=new TextBox{Text=string.Join(", ",item["lootAreas"]?.AsArray().Select(x=>x!.ToString())??Array.Empty<string>())};
             areas.TextChanged+=(_,_)=>{
@@ -150,8 +208,9 @@ public partial class Editor
     void Modifiers(StackPanel body,JsonObject item,string section,string[] all)
     {
         var map=item[section]?.AsObject()??new JsonObject();
-        var free=all.Where(k=>!map.ContainsKey(k)).ToArray();
+        var free=all.Where(k=>!map.ContainsKey(k) && !(k=="damage" && item["damage"]!=null)).ToArray();
         foreach(string key in map.Select(p=>p.Key).ToArray()){
+            if(key=="class" && HasClassFlags(item["type"]!.ToString()))continue;
             Line(body,Field(section=="effects"?"Effect":"Requirement",Choice(free.Prepend(key),key,next=>{
                 var value=map[key];map.Remove(key);map[next]=value;Refresh(false);
             })),Number(map,key,"Value"),Field(" ",Btn("Remove",()=>{
@@ -162,10 +221,11 @@ public partial class Editor
         var options=Choice(free,free[0]);
         var add=Btn(section=="effects"?"+ Add effect":"+ Add requirement",()=>{
             if(item[section]==null)item[section]=map;
+            UpgradeWeapon(item);
             string k=(string)options.SelectedItem;
             map[k]=k=="class"?0:1;Refresh(false);
         });
-        add.IsEnabled=(item["effects"]?.AsObject().Count??0)+(item["requirements"]?.AsObject().Count??0)<4;
+        add.IsEnabled=SlotCount(item)<4;
         Line(body,Field(section=="effects"?"Available effects":"Available requirements",options),Field(" ",add));
     }
 }

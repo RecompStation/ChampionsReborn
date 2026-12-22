@@ -205,13 +205,13 @@ public partial class Editor : Window
         bool exists=File.Exists(target);
         if(same && !exists)throw new IOException("The original file was moved. Save a new copy.");
         var before=same?original:exists?File.ReadAllBytes(target):null;
-        if((exists || expansion) && !Confirm((exists?"Replace this manifest and keep a dated backup?":"Install this local expansion?")+
-            "\n\n"+target+"\n\nGameplay changes may require separate saves and offline play. Restart the development game to test."))return;
+        if(!same && (exists || expansion) &&
+           !Confirm((exists?"Replace this other manifest without a backup?":"Install this local expansion?")+"\n\n"+target))return;
         Pack.Write(target,json,before);
         original=File.ReadAllBytes(target); path=target; saved=doc.ToJsonString();
         history.Clear();last=saved;
         catalog=Pack.Compiler("catalogue");
-        Changed(); Message("Saved and validated"+(exists?"   ·   Backup beside manifest":""));
+        Changed(); Message("Saved and validated");
     }
     void Navigate(string name,string key="")
     {
@@ -241,8 +241,9 @@ public partial class Editor : Window
             foreach(var item in Items){
                 string key=item["id"]!.ToString();
                 var detail=$"{item["rarity"]}   ·   {item["base"]}";
-                if((key+" "+detail+" "+item["type"]).Contains(Search.Text,StringComparison.OrdinalIgnoreCase))
-                    Row(key,Pretty(key),detail);
+                var title=ItemTitle(item);
+                if((key+" "+title+" "+detail+" "+item["type"]).Contains(Search.Text,StringComparison.OrdinalIgnoreCase))
+                    Row(key,title,detail);
             }
             AddPanel.Children.Add(Btn("+   Add item",()=>AddItem(),true));
         }else if(page=="Shops"){

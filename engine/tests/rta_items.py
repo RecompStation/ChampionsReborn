@@ -95,9 +95,10 @@ if __name__=='__main__':
     sources.append(('vanguard',(ROOT/'examples/vanguard/manifest.json').read_bytes()))
     payload = content.compile_packs(sources)
     pack = content.encode_pack(payload)
-    digest = content.hashlib.sha256(payload).hexdigest()
-    blob = content.decode_pack(pack).decode('ascii')
-    os.environ.update(RTA_CONTENT_HASH=digest,RTA_CONTENT_V1=blob)
+    digest = content.gameplay_hash(payload)
+    gameplay,names = content.split_names(content.decode_pack(pack))
+    blob = gameplay.decode('ascii')
+    os.environ.update(RTA_CONTENT_HASH=digest,RTA_CONTENT_V1=blob,RTA_ITEM_NAMES=names)
     for european in (False,True):
         run = uuid.uuid4().hex
         with tempfile.TemporaryDirectory(dir=root) as staging:

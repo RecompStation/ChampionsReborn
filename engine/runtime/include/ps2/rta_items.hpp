@@ -43,6 +43,7 @@ struct Variant {
     std::array<Word,16> effects{};
     unsigned group{},pieces{},stat{},amount{};
     std::array<unsigned,3> areas{};
+    unsigned classMask{}; // zero preserves the native rules in earlier packs
     unsigned bag() const {return weaponBaseId(base) || projectile(base)?0u:((base>=307 && base<=329) || enhancement(base)?2u:1u);}
     bool potion() const {return (base>=307 && base<=324) || base==329;}
     bool advanced() const {return effects[3]==extendedSignature;}
@@ -64,15 +65,21 @@ class Collection {
             auto field=row.substr(0,comma);
             auto limit=field.data()+field.size();
             auto parsed=std::from_chars(field.data(),limit,v);
-            if(parsed.ec!=std::errc{} || parsed.ptr!=limit || (N!=21 && v>10000))return false;
+            if(parsed.ec!=std::errc{} || parsed.ptr!=limit || (N<21 && v>10000))return false;
             if(comma!=row.npos)row.remove_prefix(comma+1);
         }
         return true;
     }
+    template<std::size_t N>
     static bool extended(std::string_view fields,Variant &v){
-        std::array<unsigned,21> a{};
+        std::array<unsigned,N> a{};
         if(!numbers(fields,a))return false;
         auto b=a[0];
+        if constexpr(N==22 || N==25){
+            bool gear=weaponBaseId(b) || (b>=127 && b<=306) || (b>=434 && b<=469) || (b>=529 && b<=548);
+            if(!gear || !a.back() || a.back()>127)return false;
+            v.classMask=a.back();
+        }
         if(!supportedBase(b) || !a[1] || a[1]>6 ||
            a[2]>10000 || a[3]>10000 || a[4]>10000000 || !a[5] || a[5]>65535)return false;
         v.base=b; v.tier=a[1]; v.loot=a[2]; v.shop=a[3]; v.price=int(a[4])-1;
@@ -88,6 +95,7 @@ class Collection {
         if(enhancement(b) && a[14]!=1)return false;
         for(unsigned i=0;i<4;++i){
             auto k=a[13+2*i], n=a[14+2*i];
+            if(v.classMask && k==19)return false;
             if(k==65535){
                 if(!i || n)return false;
             }else if((i && k<=a[11+2*i]) || (k>20 && k!=29 && k!=30 && k!=35) ||
@@ -95,17 +103,29 @@ class Collection {
             v.effects[4*i]=Word(k);
             v.effects[4*i+1]=Word(n);
         }
+        if constexpr(N==24 || N==25){
+            // Leave the first modifier's spare words available for the item identity.
+            if(!weaponBaseId(b) || a[21]<21 || a[21]>24 || !a[22] || a[22]>a[23] ||
+               a[23]>50 || v.effects[12]!=65535)return false;
+            unsigned slot=4;
+            while(v.effects[slot]!=65535)slot+=4;
+            v.effects[slot]=Word(a[21]);
+            v.effects[slot+1]=Word(a[22]);
+            v.effects[slot+2]=Word(a[23]);
+        }
         v.effects[2]=Word(a[5]);
         v.effects[3]=extendedSignature;
         return true;
     }
 public:
-    bool load(std::string_view rows) {
+    bool load(std::string_view rows,std::string_view names={}) {
         std::vector<Variant> next;
         auto divider=rows.find('|');
         auto stock=divider==rows.npos?std::string_view{}:rows.substr(divider+1);
         if(divider!=rows.npos && stock.empty())return false;
         rows=rows.substr(0,divider);
+        if(!names.empty() && (names.front()==',' || names.back()==',' || names.find(",,")!=names.npos ||
+           std::count(names.begin(),names.end(),',')!=std::count(rows.begin(),rows.end(),';')))return false;
         std::string_view previous;
         while(!rows.empty()){
             auto end=rows.find(';');
@@ -121,15 +141,30 @@ public:
             std::array<unsigned,8> values{};
             auto fields=row.substr(comma+1);
             std::string title;
-            for(char c:id.substr(dot+1)){
+            // Local presentation data follows the canonical item order. It cannot change item fields.
+            auto sep=names.find(',');
+            auto hex=names.substr(0,sep);
+            names=sep==names.npos?std::string_view{}:names.substr(sep+1);
+            if(!hex.empty() && hex!="-"){
+                if(hex.size()>80 || hex.size()%2)return false;
+                for(;!hex.empty();hex.remove_prefix(2)){
+                    unsigned ch=0;
+                    auto result=std::from_chars(hex.data(),hex.data()+2,ch,16);
+                    if(result.ec!=std::errc{} || result.ptr!=hex.data()+2 || ch<32 || ch>126)return false;
+                    title+=char(ch);
+                }
+                if(title.front()==' ' || title.back()==' ')return false;
+            }else for(char c:id.substr(dot+1)){
                 if(c=='_')c=' ';
                 if((title.empty() || title.back()==' ') && c>='a' && c<='z')c-=32;
                 title+=c;
             }
-            if(std::count(fields.begin(),fields.end(),',')==20){
+            auto commas=std::count(fields.begin(),fields.end(),',');
+            if(commas==20 || commas==21 || commas==23 || commas==24){
                 Variant v{};
                 v.title=title;
-                if(!extended(fields,v))return false;
+                if(!(commas==20?extended<21>(fields,v):commas==21?extended<22>(fields,v):
+                     commas==23?extended<24>(fields,v):extended<25>(fields,v)))return false;
                 unsigned loot=v.loot,shop=v.shop;
                 for(auto &other:next){
                     if(other.advanced() && v.effects[2]==other.effects[2])return false;
@@ -239,19 +274,25 @@ public:
         const auto *v=identify(base,a);
         return !v || v!=identify(base,b);
     }
+    using Gear=std::array<const Variant*,17>;
+    static unsigned worn(const Gear &gear,unsigned group){
+        unsigned count=0;
+        for(auto it=gear.begin();it!=gear.end();++it)
+            if(*it && (*it)->group==group && std::find(gear.begin(),it,*it)==it)++count;
+        return count;
+    }
+    template<class Visit>
+    void setMembers(const Variant &piece,const Gear &gear,Visit visit) const {
+        if(piece.group)for(auto &v:variants)if(v.group==piece.group)
+            visit(v,std::find(gear.begin(),gear.end(),&v)!=gear.end());
+    }
     template<class Apply>
-    static void bonuses(const std::array<const Variant*,17> &gear,Apply apply){
+    static void bonuses(const Gear &gear,Apply apply){
         for(unsigned i=0;i<gear.size();++i){
             auto v=gear[i];
             if(!v || !v->group)continue;
-            unsigned distinct=0;
-            for(unsigned j=0;j<gear.size();++j){
-                auto w=gear[j];
-                if(!w || w->group!=v->group)continue;
-                if(j<i)break;
-                if(std::find(gear.begin(),gear.begin()+j,w)==gear.begin()+j)++distinct;
-            }
-            if(distinct>=v->pieces)apply(v->stat,v->amount);
+            if(std::any_of(gear.begin(),gear.begin()+i,[&](auto w){return w && w->group==v->group;}))continue;
+            if(worn(gear,v->group)>=v->pieces)apply(v->stat,v->amount);
         }
     }
     // Preserve the disc's requirements, sockets, model variation, flags and price inputs.
@@ -282,6 +323,7 @@ public:
                     for(unsigned i=36;i<68;i+=8){
                         unsigned k=p[i]+256u*p[i+1];
                         if(k<14 || k>19)continue;
+                        if(k==19 && v.classMask)continue;
                         unsigned n=p[i+2]+256u*p[i+3],j=0;
                         while(j<16 && v.effects[j]!=k)j+=4;
                         if(j==16 || (k==19 ? v.effects[j+1]!=n : v.effects[j+1]<n))return false;

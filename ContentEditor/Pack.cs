@@ -113,7 +113,7 @@ internal static class Pack
             else {
                 if(!File.ReadAllBytes(path).SequenceEqual(previous))
                     throw new IOException("This file changed on disk. Reopen it or save a separate copy.");
-                File.Replace(temp,path,path+"."+DateTime.Now.ToString("yyyyMMdd-HHmmss-ffff")+".bak");
+                File.Replace(temp,path,null);
             }
         } finally { if(File.Exists(temp)) File.Delete(temp); }
     }

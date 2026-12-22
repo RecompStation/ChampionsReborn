@@ -297,8 +297,8 @@ if "rebornStack" in hooks:
     }
 #endif""","rta_room")
 
-for hook in ("rebornSets", "rebornItemRoll", "rebornItemName", "rebornMerchant",
-             "rebornTitleColor", "rebornTooltipPrice", "rebornCanBuy", "rebornCharge", "rebornSale"):
+for hook in ("rebornSets", "rebornArmorClasses", "rebornItemRoll", "rebornItemName", "rebornMerchant",
+             "rebornTitleColor", "rebornSetTooltip", "rebornTooltipPrice", "rebornCanBuy", "rebornCharge", "rebornSale"):
     if hook in hooks:
         inject(hook, f"""#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
     ps2::room::{hook}(c);

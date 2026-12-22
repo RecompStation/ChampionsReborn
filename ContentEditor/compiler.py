@@ -1,5 +1,4 @@
 """Small stdin/stdout adapter to the checkout's content compiler."""
-import hashlib
 import json
 from pathlib import Path
 import sys
@@ -23,6 +22,22 @@ def enhancement_properties():
     return {}
 
 
+def armor_tiers():
+    # Keep both stat bases per appearance. Circlets have their own 12 helmet models.
+    slots = ('Chest','Boots','Gloves','Helmet','Leggings','Circlet')
+    result = {}
+    for family,(title,standard,cloth) in enumerate([
+            ('Leather',235,175),('Chain',259,195),('Plate',283,215),('Champion',529,450)],1):
+        width = 5 if family==4 else 6
+        for grade in range(4):
+            for index,slot in enumerate(slots[:width]):
+                info = dict(slot=slot,tier=f'{title} {grade+1}',cloth=f'Cloth {family} · {grade+1}')
+                result[c.BASES[standard+grade*width+index]] = dict(info,source='standard')
+                if index<5:
+                    result[c.BASES[cloth+grade*5+index]] = dict(info,source='cloth')
+    return result
+
+
 def catalogue():
     bases = {}
     for i, key in enumerate(c.BASES):
@@ -40,7 +55,7 @@ def catalogue():
             except (ValueError, KeyError, TypeError):
                 pass  # Validation reports malformed installed packs separately.
     stacks = {c.family(i):c.stack_size(i) for i in range(len(c.BASES)) if c.stack_size(i)>1}
-    return dict(bases=bases, stacks=stacks, enhancements=enhancement_properties(),
+    return dict(bases=bases, stacks=stacks, enhancements=enhancement_properties(),armor=armor_tiers(),
                 shops=c.SHOPS, stats=list(c.STATS), tiers=list(c.TIERS),
                 requirements=list(c.REQUIRE), elements=list(c.ELEMENTS), packs=packs)
 
@@ -56,7 +71,7 @@ def validate(data):
     c.require(len(sources) <= 32, 'Too many content packs')
     blob = c.compile_packs(sources.items())
     c.require(c.decode_pack(c.encode_pack(blob)) == blob, 'Gameplay pack round trip failed')
-    return dict(hash=hashlib.sha256(blob).hexdigest(), size=len(blob))
+    return dict(hash=c.gameplay_hash(blob), size=len(blob))
 
 
 if __name__ == '__main__':

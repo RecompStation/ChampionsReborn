@@ -37,6 +37,41 @@ public partial class Editor
         boxes[2].Text="0";
         Check(Items.First()["price"]!.GetValue<int>()==0 && Dirty,"Free price did not apply");
         Undo();Check(!Dirty && Items.First()["price"]==null,"Native price not restored");
+        var originalId=Items.First()["id"]!.ToString();
+        RenameItem(Items.First(),"Warden's Blade, Mk II");
+        Check(Items.First()["id"]!.ToString()==originalId && ItemTitle(Items.First())=="Warden's Blade, Mk II" &&
+            doc["merchants"]!["hub"]![0]!["item"]!.ToString()==originalId,"Renaming changed item identity");
+        Validate();
+        Search.Text="Blade, Mk";
+        Check(Records.Items.Count==1 && selected==originalId,"Display name search failed");
+        Search.Clear();
+        Undo();
+        Check(!Dirty,"Display name undo failed");
+        void ToggleJob(JsonObject gear,int index){
+            var flag=(MenuItem)ClassFlags(gear).ContextMenu.Items[index];
+            flag.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        }
+        ToggleJob(Items.First(),5);
+        Check(Items.First()["classMask"]!.GetValue<int>()==16 &&
+            Items.First()["effects"]!["damage"]!.GetValue<int>()==8,"Lost elemental weapon bonus");
+        Validate();Undo();
+        Control[] WeaponControls()=>Form.Children.OfType<Border>().Select(b=>(StackPanel)b.Child)
+            .SelectMany(card=>card.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>())
+            .SelectMany(row=>row.Children.OfType<StackPanel>())
+            .SelectMany(field=>field.Children.OfType<Control>()).ToArray();
+        ComboBox Element()=>WeaponControls().OfType<ComboBox>().Single(box=>box.Items.Contains("shock"));
+        Element().SelectedItem="None";
+        Check(Items.First()["element"]==null && Items.First()["min"]==null &&
+            Items.First()["effects"]!["damage"]!.GetValue<int>()==8,"Lost physical damage");
+        Validate();Undo();
+        Check(!Dirty && Items.First()["damage"]!=null,"Legacy weapon undo failed");
+        WeaponControls().OfType<ComboBox>().Single(box=>box.Items.Contains("health")).SelectedItem="strength";
+        WeaponControls().OfType<Button>().Single(b=>b.Content.ToString()=="+ Add effect")
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(Items.First()["effects"]!["strength"]!.GetValue<int>()==1 &&
+            Items.First()["element"]!.ToString()=="fire" && Items.First()["max"]!.GetValue<int>()==5,
+            "Adding stats lost fire damage");
+        Validate();Snapshot("weapon");Undo();
         Search.Text="briar";
         Check(Records.Items.Count==1 && selected=="reborn.briar","Search mismatch");
         Search.Clear();
@@ -58,11 +93,16 @@ public partial class Editor
             doc["merchants"]!["hub"]![0]!["item"]!.ToString()=="sample.dawnstrike" &&
             doc["definitions"]![1]!["set"]!.ToString()=="sample.warden","Rename left stale references");
         doc=Pack.New("demo_pack");
-        foreach(string kind in new[]{"weapon","elemental weapon","shield","armor","jewelry","consumable",
+        foreach(string kind in new[]{"weapon","shield","armor","jewelry","consumable",
                 "ammunition","throwing weapon","throwable potion","enhancement"}){
-            string basis=Bases(kind=="elemental weapon"?"weapon":kind)[0];
-            var test=MakeItem("demo_pack.trial",kind,basis);
-            Definitions.Add(test);Validate();Definitions.Clear();
+            var test=NewItem("demo_pack.trial",kind);
+            Definitions.Add(test);
+            if(kind is "weapon" or "shield" or "armor"){
+                Check(test["classMask"]!.GetValue<int>()==127,"Expected All on new gear");
+                ToggleJob(test,1);ToggleJob(test,5);
+                Check(test["classMask"]!.GetValue<int>()==17,"Expected Warrior and Wizard");
+            }
+            Validate();Definitions.Clear();
         }
         Check(Bases("enhancement").Length==143,"Incomplete enhancement catalogue");
         Definitions.Add(MakeItem("demo_pack.eye","enhancement","fireeye"));
@@ -96,22 +136,42 @@ public partial class Editor
         Validate();
         Snapshot("projectiles");
         doc=Pack.New("demo_pack");
-        var item=MakeItem("demo_pack.example","armor","cloth1armor1");
+        var item=NewItem("demo_pack.example","armor");
+        Check(item["base"]!.ToString()=="leatherarmor1","Expected standard chest armor");
         Definitions.Add(item);
         Navigate("Items");
+        Check(item["classMask"]!.GetValue<int>()==127,"New armor must allow all classes");
+        var tiers=Form.Children.OfType<Border>().Select(b=>(StackPanel)b.Child)
+            .SelectMany(card=>card.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>())
+            .SelectMany(row=>row.Children.OfType<StackPanel>())
+            .SelectMany(field=>field.Children.OfType<ComboBox>())
+            .Single(box=>box.Items.Contains("Champion 4"));
+        Check(tiers.Items.Count==16,"Missing armor tiers");
+        tiers.SelectedItem="Champion 4";
+        Check(item["base"]!.ToString()=="champbody4","Tier lost standard base");
+        ToggleJob(item,1);ToggleJob(item,5);
+        RenameItem(item,"Knight's Guard");
+        Check(item["classMask"]!.GetValue<int>()==17,"Expected Warrior and Wizard");
+        Refresh(false);
+        Snapshot("armor");
         AddOffer("hub2","demo_pack.example");Validate();
         Undo();
         Check(doc["merchants"]!["hub2"]==null,"Undo failed");
         AddOffer("hub2","demo_pack.example");
-        item=Items.Single();
+        Definitions.Add(MakeItem("demo_pack.original","armor","cloth4armor1"));
         var dest=Path.Combine(folder,"manifest.json");
         Pack.Write(dest,Pack.Print(doc),null);
         var bytes=File.ReadAllBytes(dest);
-        item["price"]=0;
-        Pack.Write(dest,Pack.Print(doc),bytes);
+        Open(dest);
+        Items.First()["price"]=0;
+        Save(false);
+        Items.First()["displayName"]="Updated Guard";
+        Save(false);
+        Check(!Dirty && path==dest,"Save did not update the open manifest");
         Check(Pack.Read(dest).ToJsonString()==doc.ToJsonString(),"Round trip failed");
-        Check(File.ReadAllBytes(Directory.GetFiles(folder,"*.bak").Single()).SequenceEqual(bytes),"Backup mismatch");
+        Check(!Directory.EnumerateFiles(folder,"*.bak").Any(),"Unexpected manifest backup");
         try{Pack.Write(dest,"wrong",bytes);throw new Exception("Concurrent edit not detected");}catch(IOException){}
+        Check(Pack.Read(dest).ToJsonString()==doc.ToJsonString(),"Stale write overwrote the manifest");
         doc["merchants"]!["hub2"]![0]!["chance"]=101;
         try{Validate();throw new Exception("Invalid offer passed");}catch(InvalidDataException){}
         File.WriteAllText(Path.Combine(folder,"passed.txt"),"Passed");

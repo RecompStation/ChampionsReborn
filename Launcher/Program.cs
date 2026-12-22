@@ -1056,7 +1056,9 @@ partial class Champions : Form, IMessageFilter {
             var error=compiler.StandardError.ReadToEndAsync();
             var result=(await compiler.StandardOutput.ReadToEndAsync()).Trim().Split(' ');
             await compiler.WaitForExitAsync();
-            if(compiler.ExitCode!=0 || result.Length!=3)throw new Exception("Reborn gameplay: "+await error);
+            if(compiler.ExitCode!=0 || result.Length is not (3 or 4))throw new Exception("Reborn gameplay: "+await error);
+            p.Environment.Remove("RTA_ITEM_NAMES");
+            if(result.Length==4)p.Environment["RTA_ITEM_NAMES"]=result[3];
             p.Environment["RTA_CONTENT_HASH"]=result[0];
             p.Environment["RTA_CONTENT_V1"]=result[1];
             if(!GameLink.ApprovedContent(p.Environment,null))

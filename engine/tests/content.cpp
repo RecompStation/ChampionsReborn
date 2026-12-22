@@ -3,6 +3,21 @@
 #include <cassert>
 using namespace ps2::room::items;
 static void weapons(){
+    Collection mixed;
+    std::string blade="demo.blade,15,2,10000,0,0,44,0,0,0,0,0,0,0,7,3,14,4,35,8,65535,0";
+    assert(mixed.load(blade+",21,2,5"));
+    std::array<Byte,stride> item{};
+    for(unsigned i=36;i<68;i+=8)item[i]=item[i+1]=255;
+    assert(mixed.roll(15,item.data(),false,0));
+    auto variant=mixed.identify(15,item.data());
+    assert(variant && variant->advanced());
+    assert(item[36]==7 && item[38]==3 && item[44]==14 && item[46]==4);
+    assert(item[52]==35 && item[54]==8 && item[60]==21 && item[62]==2 && item[64]==5);
+    assert(!mixed.load(blade+",21,5,2"));
+    assert(!mixed.load(blade+",25,2,5"));
+    assert(mixed.load(blade));
+    assert(!mixed.identify(15,item.data()));
+    assert(mixed.load("demo.bow,15,2,10000,0,0,44,0,0,0,0,0,0,0,35,8,65535,0,65535,0,65535,0,24,1,9"));
     Collection c;
     constexpr auto rows="reborn.emberfang,15,2,3000,2500,8,21,2,5;reborn.sunbrand,15,3,1000,0,9,24,2,6";
     assert(c.load(rows));
@@ -159,6 +174,17 @@ static void equipment(){
     a[62]^=1;
     assert(!c.identify(176,a.data()));
     std::array<const Variant*,17> gear{boots,boots};
+    auto checkSet=[&](unsigned count,bool coat){
+        unsigned members=0;
+        assert(Collection::worn(gear,boots->group)==count);
+        c.setMembers(*boots,gear,[&](const Variant &v,bool equipped){
+            ++members;
+            if(v.title=="Boots")assert(equipped);
+            else assert(v.title=="Coat" && equipped==coat);
+        });
+        assert(members==2);
+    };
+    checkSet(1,false);
     unsigned bonus=0;
     auto apply=[&](unsigned stat,unsigned n){assert(stat==10);bonus+=n;};
     Collection::bonuses(gear,apply);
@@ -167,9 +193,11 @@ static void equipment(){
     assert(c.restock(0,0,1,append)==0);
     assert(c.restock(0,2,1,append,1)==4);
     assert(c.restock(0,4,1,append,2)==5 && gear[4]->potion());
+    checkSet(2,true);
     Collection::bonuses(gear,apply);
     assert(bonus==6);
     gear[3]=nullptr;
+    checkSet(1,false);
     Collection::bonuses(gear,apply);
     assert(bonus==6);
 }

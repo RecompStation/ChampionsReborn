@@ -17,10 +17,11 @@ public partial class Editor
         editor.Open(Pack.At("examples/vanguard/manifest.json"));
         editor.Show();
         await editor.Dispatcher.InvokeAsync(()=>{},System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        ComboBox BasePicker()=>editor.Form.Children.OfType<Border>().Select(b=>(StackPanel)b.Child)
+        ComboBox[] Pickers()=>editor.Form.Children.OfType<Border>().Select(b=>(StackPanel)b.Child)
             .SelectMany(card=>card.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>())
             .SelectMany(row=>row.Children.OfType<StackPanel>())
-            .SelectMany(field=>field.Children.OfType<ComboBox>()).First();
+            .SelectMany(field=>field.Children.OfType<ComboBox>()).ToArray();
+        ComboBox BasePicker()=>Pickers().First();
         await editor.Preview.Expect("warmace");
         if(BasePicker().Items.Count!=135) throw new Exception("Weapon catalogue size");
         BasePicker().SelectedItem="deathbow";
@@ -36,9 +37,10 @@ public partial class Editor
         editor.Undo();
         editor.Records.SelectedIndex=2;
         await editor.Preview.Expect("cloth1armor1");
-        if(BasePicker().Items.Count!=172) throw new Exception("Armor catalogue size");
-        foreach(var key in new[]{"chainmail1","cloth4armor1","champbody4","champleggings4"}) {
-            BasePicker().SelectedItem=key;
+        if(Pickers().Any(box=>box.Items.Contains("cloth1armor1")))throw new Exception("Armor base picker visible");
+        foreach(var (choice,key) in new[]{("Chain 1","cloth2armor1"),("Champion 4","cloth4armor4"),
+                                        ("Leggings","cloth1leggings1"),("Circlet","circlet11")}) {
+            Pickers().Single(box=>box.Items.Contains(choice)).SelectedItem=choice;
             await editor.Preview.Expect(key);
             editor.Validate();
             editor.Undo();

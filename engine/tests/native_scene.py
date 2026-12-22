@@ -144,7 +144,8 @@ def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecy
     if shop:
         import rta_content
         digest,pack,_ = rta_content.distribution(ENGINE.parent/"Content")
-        env.update(RTA_CONTENT_HASH=digest,RTA_CONTENT_V1=rta_content.decode_pack(pack).decode(),
+        gameplay,titles=rta_content.split_names(rta_content.decode_pack(pack))
+        env.update(RTA_CONTENT_HASH=digest,RTA_CONTENT_V1=gameplay.decode(),RTA_ITEM_NAMES=titles,
                    PS2_NO_LOG_COPY="1",PS2_KEYS=str(folder/"keys.ini"))
         # First conversation, enter Firiona's shop, buy tab, then hover the sword.
         args[args.index("--save-state")+1]=f"{frame}:{folder/'shop.state'}"

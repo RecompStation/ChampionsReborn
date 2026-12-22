@@ -10,13 +10,53 @@ For armor, weapons and shields, switch between **Equipped** and **Item only**. *
 
 The game and editor select armor by the wearer's race and body model, independent of class. **Equivalent armor** matches Erudite cloth 1/2/3/4 to leather/chain/plate/Champion for other races by slot and tier. For example, `cloth4armor1` and `champbody1` show the same chest model on a given character. Each base keeps its own stats and equip requirements. The game chooses its own variant.
 
-To find the 40 Cloth 4 and Champion bases, choose **Armor** and type `cloth4` or `champ` in the base selector. Each family has four tiers of chest armor, boots, gloves, helmets and leggings.
+The editor lists 135 weapons and 64 shields. The fourth-tier shields are at the end of the shield list. The disc assigns `rshield4` the same model as `gshield2`.
 
-The editor lists 135 weapons and 64 shields. Both weapon forms include the 14 bases from `warfan` through `goreaxe`. The fourth-tier shields are at the end of the shield list. The disc assigns `rshield4` the same model as `gshield2`.
+## Item names
+
+Use **Rename** to set the in-game display name for any item. The optional `displayName` accepts
+up to 40 printable ASCII characters, including spaces and punctuation. Clear it to restore the name
+derived from the ID. **Change ID** edits the technical identifier and updates references within the current manifest.
+Keep IDs stable once a save uses them. Save the same manifest and relaunch to see a new name on existing items.
+Display names are local and do not change the gameplay fingerprint or save folder. Changes to IDs, class
+flags, stats and shop rules still count as gameplay changes.
+
+## Weapon stats
+
+Choose **weapon** and open **Weapon damage, stats and requirements**. New weapons default to **None**.
+Choose a stat such as strength or damage under **Available effects**, click **+ Add effect**, then set its value.
+Fire, cold, poison and shock each use one of four slots for their minimum and maximum damage.
+Selecting **None** removes the elemental range and keeps the physical bonus and stats.
+Older elemental weapons retain their original format until you add a modifier, remove the element or duplicate the weapon.
+Rebuild the runner before playing with combined elemental damage and stats.
 
 Weapons and shields use the character's attachment points and idle pose. Missing stances use the sandbox motion transfer. Where a bow or polearm grip is absent, the preview uses the character's hand position with the corresponding Barbarian grip orientation. Placement may differ during gameplay.
 
 Drag to rotate, scroll to zoom, right-drag to pan and double-click to reset. The camera stays in place when comparing variants and characters.
+
+## Armor tiers and classes
+
+Choose **Armor slot** and **Visual tier** for one of 16 styles per main slot. Circlets have 12.
+New armor starts at Leather 1 on the chest and uses standard bases. Opening or duplicating
+existing armor keeps its saved base. Choose Champion 1–4 for the matching Erudite Cloth 4 styles.
+The editor shows the corresponding Erudite cloth and other races' styles together.
+Changing the tier selects the matching original base, including its native stats and loot source.
+It preserves the cloth or standard base family where available. Rarity remains independent.
+
+**Can equip** defaults to **All** on new armor, weapons and shields. Choose individual classes to limit it. Selecting
+**All** or clearing the last individual check restores all seven. Level and attribute requirements still apply.
+Older entries show **Original class rules** until you choose a flag. That choice replaces any old single-class requirement.
+The optional manifest field `classMask` uses bits 0–6 for Warrior, Cleric, Shadow Knight, Ranger, Wizard,
+Berserker and Shaman respectively. For example, 17 allows Warrior and Wizard, and 127 allows all.
+Omit it to keep native restrictions. The mask uses no modifier slot.
+
+## In-game set tooltips
+
+Hover over a set item in your inventory or a shop to see how many distinct pieces your character
+has equipped, the number required for the bonus and the stat it grants. Equipped pieces and active
+bonuses appear green. Missing pieces and inactive bonuses appear grey. Sets with more than five
+pieces cycle through pages while you hover. Membership comes from the assigned set, so choosing
+the same rarity or a similar name does not link unrelated items.
 
 ## Enhancements
 
@@ -40,12 +80,12 @@ In a manifest, use `quantity` for stock slots and optional `stackSize` for units
 ## Make a test pack
 
 1. Choose **New** and enter a lowercase ID such as `trial_gear`. The new pack depends on Reborn. To work with an existing pack instead, choose **Open** or **Pack** and select an example or installed expansion.
-2. Choose **Items → Add item**. Select a family and short ID. Use **elemental weapon** for the original damage and element fields, or **weapon** for the advanced effects and requirements. The compiler supplies the base lists. Keep IDs stable once a save uses them.
+2. Choose **Items → Add item**. Select a family and short ID. The compiler supplies the base lists. Keep IDs stable once a save uses them.
 3. Set the price to 0 for free stock or leave it blank for native pricing. A weight of 100 means 1%. Advanced items may use zero for both weights when testing through a fixed shop offer. Each advanced item can have up to four effects and requirements combined. Consumables support a level requirement only.
 4. For a guaranteed test offer, choose **Add to shop**, set chance to 100 and quantity to 1. Use **Shops** to edit offers in the four engine locations. Capacity includes other installed packs. Offers roll on fresh stock. Duplicate offers from another pack are rejected.
 5. Use **Sets** to add a bonus and assign enough distinct pieces. The Set rarity requires membership. Detaching a Set-rarity piece changes its rarity to Rare.
 6. Choose **Validate pack**. The compiler checks the draft in place of the installed pack with the same ID, or alongside installed content for a new ID. Validation includes a binary pack round trip.
-7. **Save as** writes a JSON copy, **Save** updates the open file, and **Save as expansion** targets `Content/Expansions/<id>/manifest.json`. A confirmed replacement creates a dated .bak file beside the original. Undo history resets on opening or saving. Keep draft copies outside Content. Editing the built-in Reborn manifest changes the source for future builds.
+7. **Save** or **Ctrl+S** validates and updates the open manifest without a prompt or backup. If another app changed the file, reopen it or save a separate copy. **Save as** writes a JSON copy and **Save as expansion** targets `Content/Expansions/<id>/manifest.json`. Replacing a different file requires confirmation. Undo history resets on opening or saving. Keep draft copies outside Content. Editing the built-in Reborn manifest changes the source for future builds.
 8. Restart the development game with disposable progress. Modified gameplay uses separate offline saves. Move the whole test expansion folder outside Content/Expansions to disable it. Restore the exact manifest to return to that gameplay fingerprint. Packaged releases use compiled content.
 
 The editor preserves existing pickup modifiers and their labels without exposing them as items. Skills and new shop locations need engine support before the editor can offer them.

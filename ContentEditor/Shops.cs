@@ -76,7 +76,8 @@ public partial class Editor
         foreach(var node in offers){
             var offer=node!.AsObject();
             string id=offer["item"]?.ToString()??"";
-            var card=Card(id);
+            var local=Items.FirstOrDefault(x=>x["id"]!.ToString()==id);
+            var card=Card(local==null?id:ItemTitle(local)+"  ·  "+id);
             int max=StackSize(OfferFamily(id));
             var picker=Choice(available.Prepend(id),id,next=>{
                 offer["item"]=next;

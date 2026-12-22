@@ -267,24 +267,21 @@ def run(options, number):
     if number == 1:
         DISC.write_text(str(path))
     shared = SAVES if game == "rta" else SAVES/"Profiles"/profile["id"]
-    content = None
-    if (data/"reborn-gameplay").is_file() and not options.build_only:
-        import rta_content
-        shared = shared/"Reborn"
-        digest, payload, status = rta_content.launch(ROOT/"Content", game, shared/"Progress", binary)
-        content = digest, payload
-        if status == "modified":
-            print("Modified Reborn content detected. Playing offline with separate saves.", flush=True)
-            shared = shared/"Modified"/digest
-            options.offline = True
+    if options.build_only:
+        return 0
+    import rta_content
+    shared = shared/"Reborn"
+    digest, payload, status = rta_content.launch(ROOT/"Content", game, shared/"Progress", binary)
+    if status == "modified":
+        print("Modified Reborn content detected. Playing offline with separate saves.", flush=True)
+        shared = shared/"Modified"/digest
+        options.offline = True
     progress = shared/"Progress"
     saves.mkdir(parents=True,exist_ok=True)
     session = progress if number==1 else saves
     if number!=1:
         print("Shared progress is read-only here. Save permanently in the first window.")
     progress.mkdir(parents=True, exist_ok=True)
-    if options.build_only:
-        return 0
     settings = data / "display.txt"
     mode,aspect,scale,full = display_settings(data)
     w,h=MODES[mode].split("x")
@@ -292,10 +289,7 @@ def run(options, number):
              RTA_MODES=",".join(MODES),RTA_WIDTH=w,RTA_HEIGHT=h,RTA_ASPECT=RATIOS[aspect],
              RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",RTA_INSTANCE=str(number),PS2_WINDOW_TITLE="Champions - Return to Arms"+suffix+(" (temporary saves)" if number>1 else ""))
     visual=visual_settings(data)
-    env.pop("RTA_CONTENT_HASH",None)
-    env.pop("RTA_CONTENT_V1",None)
-    if content:
-        env["RTA_CONTENT_HASH"], env["RTA_CONTENT_V1"] = content
+    env["RTA_CONTENT_HASH"], env["RTA_CONTENT_V1"] = digest, payload
     env["RTA_VISUAL"]=str(visual)
     env["RTA_SHADOW_QUALITY"]=str(shadow_quality(data))
     env["RTA_GEOMETRY"]=str(geometry_settings(data))

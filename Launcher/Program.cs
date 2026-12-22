@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true,int GraphicsApi=0,int RenderHz=0,int Tone=-1,int Geometry=0,bool ShowFps=false,int ShadowQuality=2,bool RebornGameplay=false);
+record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true,int GraphicsApi=0,int RenderHz=0,int Tone=-1,int Geometry=0,bool ShowFps=false,int ShadowQuality=2);
 partial class Champions : Form, IMessageFilter {
     static readonly string home=AppContext.BaseDirectory, engine=Path.Combine(home,"engine"),
         disc=Path.Combine(home,"disc.path"),
@@ -505,7 +505,7 @@ partial class Champions : Form, IMessageFilter {
         2=>(DeviceDpi,settings.Pad,settings.XboxGlyphs,File.GetLastWriteTimeUtc(keys)),
         4=>(DeviceDpi,settings.ProfileName,settings.ChatPad,settings.ConfirmCampaignDownloads,File.GetLastWriteTimeUtc(keys)),
         5=>(DeviceDpi,VisualFlags(settings),ToneLevels(settings),settings.ShadowQuality,settings.Geometry,settings.GraphicsApi,settings.FullContent,profile!=null && Unchanged(verified,iso),File.Exists(Path.Combine(engine,@"tools\portable\python\python.exe"))),
-        7=>(DeviceDpi,settings.RebornGameplay),
+        7=>DeviceDpi,
         6=>(DeviceDpi,scene,settings.ShowCharacters,settings.ShuffleThemes),
         _=>throw new ArgumentOutOfRangeException(nameof(n))
     };
@@ -876,15 +876,11 @@ partial class Champions : Form, IMessageFilter {
     });
     void GameplayPage(){
         TextAt(page,0,4,730,"Gameplay settings",15,true);
-        TextAt(page,0,52,275,"Gameplay mode",11);
-        var mode=new BrassCombo();
-        Choice(mode,285,50,225,new[]{"Original","Reborn"},settings.RebornGameplay?1:0);
-        TextAt(page,0,106,735,"Original uses your existing characters and campaigns.",11);
-        TextAt(page,0,147,735,"Reborn adds new equipment and keeps its own saves.",11);
-        TextAt(page,0,188,735,"Online play requires matching official content. Modified packs run offline.",10);
-        TextAt(page,0,229,735,"Applies on the next launch, independently of the renderer.",10);
-        Btn(actionsBar,0,2,200,"Apply gameplay",()=>Save(settings with{RebornGameplay=mode.SelectedIndex==1}),true);
-        Btn(actionsBar,215,2,255,"Repair content packs",async ()=>await RepairContent()).Enabled=instance==1;
+        TextAt(page,0,52,735,"Reborn content packs",13,true);
+        TextAt(page,0,100,735,"Online play requires matching official packs.",11);
+        TextAt(page,0,141,735,"Modified packs run offline with separate saves.",11);
+        TextAt(page,0,205,735,"Repair restores the bundled packs and backs up local changes.",10);
+        Btn(actionsBar,0,2,255,"Repair content packs",async ()=>await RepairContent()).Enabled=instance==1;
     }
     Task RepairContent()=>Work(async ()=>{
         var python=Path.Combine(engine,@"tools\portable\python\python.exe");
@@ -1047,13 +1043,10 @@ partial class Champions : Form, IMessageFilter {
         using var guard=UseBuild(false);
         if(!Ready())throw new Exception("Choose a disc and build the game first.");
         var p=new ProcessStartInfo(exe){WorkingDirectory=engine,UseShellExecute=false,CreateNoWindow=true};
-        var progress=Path.Combine(progressRoot,"Progress");
-        p.Environment.Remove("RTA_CONTENT_HASH");
-        p.Environment.Remove("RTA_CONTENT_V1");
+        var progress=Path.Combine(progressRoot,"Reborn","Progress");
         bool allowRooms=profile!.Enhanced;
-        if(settings.RebornGameplay){
+        {
             if(!profile!.Enhanced)throw new Exception("Reborn gameplay requires US 2.00 or EU 1.01.");
-            progress=Path.Combine(progressRoot,"Reborn","Progress");
             var compile=new ProcessStartInfo(Path.Combine(engine,@"tools\portable\python\python.exe")){
                 UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
             foreach(var arg in new[]{"-I","-B",Path.Combine(engine,"scripts","rta_content.py"),

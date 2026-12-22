@@ -13,9 +13,9 @@
 !/.gitattributes
 !/LICENSE
 !/README.md
-!/NATIVE-ENGINE.md
 !/README.txt
 !/Build-RTA.ps1
+!/Test-RTA.ps1
 !/package.py
 !/VERSION
 !/Release.ps1
@@ -74,6 +74,11 @@
 .git-local/
 .archive/
 .private/
+.rta-build/
+.updates/
+.build.lock
+ContentCache/
+room-tests/
 **/games/
 **/generated/
 **/build/
@@ -110,6 +115,11 @@ SCES*
 *.ps2
 *.mcd
 *.mc2
+*.psu
+*.psx
+*.max
+*.cbs
+*.xps
 *.sav
 *.state
 *.sstate
@@ -117,6 +127,8 @@ SCES*
 *.dmp
 *.raw
 *.ppm
+*.pgm
+*.pcm
 *.png
 *.jpg
 *.jpeg
@@ -149,9 +161,11 @@ SCES*
 keys.ini
 settings.json
 
-# Local reverse-engineering notes and diagnostics
+# Private project documentation and development notes
+/Internal/
+
+# Local diagnostics
 /engine/scripts/probe_online.py
-ONLINE-RESEARCH.md
 # Per-installation data, multiplayer checkpoints and private credentials
 rooms.url.txt
 disc.path.json

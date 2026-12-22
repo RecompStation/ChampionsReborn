@@ -437,25 +437,12 @@ class Desktop:
 
     def gameplay_page(self):
         p=self.page("Gameplay","Gameplay settings")
-        flag=self.data/"reborn-gameplay"
-        row=self.row(p)
-        ttk.Label(row,text="Gameplay mode",width=22).pack(side="left")
-        mode=ttk.Combobox(row,values=("Original","Reborn"),state="readonly",width=22)
-        mode.current(int(flag.is_file()))
-        mode.pack(side="left")
-        for label in ("Original uses your existing characters and campaigns.",
-                      "Reborn adds new equipment and keeps its own saves.",
-                      "Online play requires matching official content. Modified packs run offline.",
-                      "Applies on the next launch, independently of the renderer."):
+        for label in ("Reborn content packs",
+                      "Online play requires matching official packs.",
+                      "Modified packs run offline with separate saves.",
+                      "Repair restores the bundled packs and backs up local changes."):
             ttk.Label(p,text=label,wraplength=680).pack(anchor="w",pady=8)
-        def apply():
-            if mode.current()==1:
-                flag.touch()
-            else:
-                flag.unlink(missing_ok=True)
-            self.status.set("Gameplay settings saved")
         actions=self.actions_row(p)
-        self.button(actions,"Apply gameplay",apply,True)
         self.button(actions,"Repair content packs",self.repair_content)
 
     def repair_content(self):

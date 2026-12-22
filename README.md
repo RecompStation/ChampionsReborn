@@ -53,13 +53,13 @@ Setup adapts missing weapon stances and skill animations from your disc
 to each model. Some grips and foot placements may differ between races.
 
 
-## Gameplay profiles (experimental)
+## Reborn gameplay
 
-Under Options → Gameplay, choose Original or Reborn and apply before launching. Original remains the default and ignores gameplay packs. Reborn applies offline and online, works with either renderer and uses a separate Reborn/Progress directory per disc profile. Build each ISO once with this version. Later manifest edits only require restarting the game.
+Both supported editions use Reborn with any graphics preset. Each edition keeps its own Reborn/Progress directory. Legacy progress stays untouched. Build each ISO once with this version. Later manifest edits only require restarting the game.
 
-Player installations load `Content/Reborn.pak` when Reborn gameplay starts. To restore the installed version offline, choose **Options → Gameplay → Repair content packs**. The launcher keeps changed files in a dated folder under `Content Backups` next to the launcher and leaves saves alone. In a Git checkout, repair restores the committed Base and Reborn manifests and moves local expansion folders into that backup. Move a test folder back to `Content/Expansions` to enable it again. A valid modified pack runs offline and stores its own saves under `Reborn/Modified/<fingerprint>/Progress`. Restore the standard pack to return to regular Reborn saves and multiplayer. Original gameplay ignores the pack.
+Player installations load `Content/Reborn.pak` when Reborn gameplay starts. To restore the installed version offline, choose **Options → Gameplay → Repair content packs**. The launcher keeps changed files in a dated folder under `Content Backups` next to the launcher and leaves saves alone. In a Git checkout, repair restores the committed Base and Reborn manifests and moves local expansion folders into that backup. Move a test folder back to `Content/Expansions` to enable it again. A valid modified pack runs offline and stores its own saves under `Reborn/Modified/<fingerprint>/Progress`. Restore the standard pack to return to regular Reborn saves and multiplayer.
 
-Reborn adds six named weapons to eligible loot and merchant rolls. Firiona also stocks one extra Emberfang whenever the hub generates fresh weapon stock. Look for Briar, Rimewood, Emberfang, Frostbite, Stormcleaver and Sunbrand. Each uses an existing weapon model and icon with its own damage bonus and elemental effect. It starts with separate progress and does not automatically import characters. Keep matching packs available when reopening saves. Reborn sessions require an updated room service and the same gameplay fingerprint on every client. Original rooms keep their existing protocol. See the [content roadmap and test pack](CONTENT-ROADMAP.md) for format details and planned import support.
+Reborn adds six named weapons to eligible loot and merchant rolls. Firiona also stocks one extra Emberfang whenever the hub generates fresh weapon stock. Look for Briar, Rimewood, Emberfang, Frostbite, Stormcleaver and Sunbrand. Each uses an existing weapon model and icon with its own damage bonus and elemental effect. It starts with separate progress and does not automatically import characters. Keep matching packs available when reopening saves. Reborn sessions require an updated room service and the same gameplay fingerprint on every client. See the [Reborn manifest](Content/Reborn/manifest.json) and [Vanguard example](examples/vanguard/manifest.json) for the content format.
 
 ## Online Multiplayer (experimental)
 
@@ -168,8 +168,6 @@ edition, enable Cache large textures on rebuild in the launcher, apply the
 visual settings and rebuild with at least 10 GiB free. To return to compact
 storage, clear that option, apply and rebuild.
 
-See the [native engine roadmap](NATIVE-ENGINE.md#roadmap) for completed phases, remaining work and verification criteria. Phase 8 provides independent asset previews. Phase 9 adds an opt-in [native gameplay renderer](NATIVE-ENGINE.md#independent-gameplay-frames) for the supported disc profiles. RecompEngine defaults to Original rendering.
-
 Use **Visual** in the launcher or **Options > Visual** in the title and pause menus. Select **Apply visual** in the launcher. In-game changes apply immediately and are saved to the launcher, except that Rendering Mode and HD texture packs take effect on the next start. Anti-aliasing defaults to on. Other effects are opt-in.
 
 - **Effects quality** changes the cost of enabled effects. Low skips local GPU
@@ -272,5 +270,3 @@ asset. Try world/hub or ant.lmp/ant@ant.lmp/attack1. This loads directly
 from the selected ISO. Left drag to orbit, right drag to pan, scroll to
 zoom, Space to pause animation, R to reset and Escape to close. The
 preview builds on demand and large levels can take a while to load.
-
-See [hybrid rendering, scene capture and asset inspection](NATIVE-ENGINE.md) for the optional developer tools, supported disc profiles and rendering comparison tests.

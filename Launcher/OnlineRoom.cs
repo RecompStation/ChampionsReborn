@@ -1449,7 +1449,7 @@ sealed class GameLink : IDisposable
     {
         bool hasHash=env.TryGetValue("RTA_CONTENT_HASH",out var digest);
         bool hasData=env.TryGetValue("RTA_CONTENT_V1",out var payload);
-        if(!hasHash && !hasData)return true; // Original
+        if(!hasHash && !hasData)return reference==null; // Only unstamped development tools
         if(string.IsNullOrEmpty(payload) || !payload.StartsWith("1|",StringComparison.Ordinal))return false;
         var actual=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
         return digest==actual && (reference==null || actual==reference);

@@ -1,4 +1,4 @@
-"""Compile bounded declarative gameplay packs. Original never reads packs."""
+"""Compile bounded declarative gameplay packs for Reborn."""
 import hashlib
 import json
 from pathlib import Path

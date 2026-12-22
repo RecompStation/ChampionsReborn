@@ -13,6 +13,32 @@ import rta_profile as rp
 
 
 class Profiles(unittest.TestCase):
+    def test_arena_deadlines(self):
+        import rta_simulation as sim
+        for unit, block in ((0x5b, "26E184"), (0x69, "2A4754")):
+            text = (f"L_00{block}:\n" + "instruction\n"*5 +
+                    "set32(c.r[2], c.r[2].w[0] + 33u);\n"
+                    "st32((c.r[17].w[0] + 244u), c.r[2].w[0]);\n")
+            result = sim.arena_deadlines(text, unit)
+            self.assertIn("usTiming ? 40u : 33u", result)
+            self.assertEqual(sim.arena_deadlines(result, unit), result)
+            self.assertEqual(sim.arena_deadlines(text, 0), text)
+            with self.assertRaises(ValueError):
+                sim.arena_deadlines(text.replace("244u", "248u"), unit)
+
+    def test_arena_wave_clock(self):
+        import rta_simulation as sim
+        text = ("L_00307208:\n" + "instruction\n"*11 +
+                "set32(c.r[4], 0u + 150u);\n" +
+                "L_00306D2C:\n" + "instruction\n"*18 +
+                "c.r[2].d[0] = c.r[2].sd[0] < 51ll ? 1ull : 0ull;\n")
+        patched = sim.arena_deadlines(text, 0x81)
+        self.assertIn("usTiming ? 180u : 150u", patched)
+        self.assertIn("usTiming ? 61ll : 51ll", patched)
+        self.assertEqual(sim.arena_deadlines(patched, 0x81), patched)
+        with self.assertRaises(ValueError):
+            sim.arena_deadlines(text.replace("51ll", "50ll"), 0x81)
+
     def test_graphics_api(self):
         self.assertEqual(launcher.graphics_api(self.root),0)
         for saved,want in [("1",1),("2",0),("0",0),("invalid",0)]:
@@ -61,18 +87,11 @@ class Profiles(unittest.TestCase):
         with patch.dict(sys.modules,tkinter=tk,scenery=scenery):
             import desktop
             view = MagicMock(data=self.root)
-            flag = self.root/'reborn-gameplay'
-            for initial in (0,1):
-                desktop.Desktop.gameplay_page(view)
-                view.page.assert_called_with("Gameplay","Gameplay settings")
-                choice = tk.ttk.Combobox.return_value
-                choice.current.assert_called_with(initial)
-                self.assertEqual(flag.exists(),bool(initial))
-                choice.current.return_value = 1-initial
-                actions = {call.args[1]: call.args[2] for call in view.button.call_args_list}
-                self.assertIs(actions["Repair content packs"], view.repair_content)
-                actions["Apply gameplay"]()
-                self.assertEqual(flag.exists(),not initial)
+            desktop.Desktop.gameplay_page(view)
+            view.page.assert_called_with("Gameplay","Gameplay settings")
+            tk.ttk.Combobox.assert_not_called()
+            actions = {call.args[1]: call.args[2] for call in view.button.call_args_list}
+            self.assertEqual(actions,{"Repair content packs":view.repair_content})
 
     def test_linux_modified_offline_only(self):
         from types import SimpleNamespace
@@ -80,7 +99,6 @@ class Profiles(unittest.TestCase):
         paths = dict(ROOT=self.root,DATA=self.root,SAVES=self.root/'Saves',DISC=self.root/'disc.path',ENGINE=self.root)
         reference, official, _ = content.distribution(ROOT/'Content')
         modified = content.encode_pack(b'1|trial.gold,3,500')
-        (self.root/'reborn-gameplay').touch()
         (self.root/'rooms.url.txt').write_text('wss://example.invalid/rooms')
         bridge = self.root/'Linux/Bridge'
         bridge.parent.mkdir()
@@ -132,13 +150,12 @@ class Profiles(unittest.TestCase):
                         with self.assertRaises(InterruptedError):
                             launcher.run(options,1)
                         env = launch.call_args.kwargs['env']
-                        self.assertEqual('RTA_CONTENT_HASH' in env,enabled)
-                        self.assertEqual('RTA_CONTENT_V1' in env,enabled)
+                        self.assertEqual(len(env['RTA_CONTENT_HASH']),64)
+                        self.assertTrue(env['RTA_CONTENT_V1'].startswith('1|'))
                         roots.add(env['RTA_SAVES'])
-                        if enabled:
-                            digests.add(env['RTA_CONTENT_HASH'])
+                        digests.add(env['RTA_CONTENT_HASH'])
             self.assertEqual(len(digests),1)
-            self.assertEqual(len(roots),4)
+            self.assertEqual(len(roots),2)
 
     def test_content_not_filename(self):
         self.assertEqual(rp.identify(self.iso)["game"], "rta-eu-101")
@@ -227,6 +244,9 @@ class Profiles(unittest.TestCase):
              patch("subprocess.run") as build, \
              patch("subprocess.Popen") as launch:
             launch.return_value.__enter__.return_value.wait.return_value = 0
+            import shutil
+            for pack in ('Base','Reborn'):
+                shutil.copytree(ROOT/'Content'/pack,self.root/'Content'/pack)
             (self.root/"native-mesh").touch()
             (self.root/"Textures").mkdir()
             index=self.root/"Textures"/"textures_index.tsv"
@@ -240,6 +260,7 @@ class Profiles(unittest.TestCase):
                 binary = self.root/"build"/("native-"+game)/"ps2run"
                 binary.parent.mkdir(parents=True, exist_ok=True)
                 binary.touch(mode=0o755)
+                binary.write_bytes(b"RTA_CONTENT_V1 RTA_SHOPS_V3")
                 folder = saves if number==1 else self.root/"Instances"/str(number)/"Saves"
                 if game!="rta":
                     folder = folder/"Profiles"/"eu-1.01"
@@ -259,7 +280,7 @@ class Profiles(unittest.TestCase):
                     self.assertEqual(cmd[:3], ["dotnet",str(self.root/"Linux/bin/Release/net10.0/Bridge.dll"),str(binary)])
                 self.assertEqual(cmd[cmd.index("--game-dir")+1], "games/"+game)
                 self.assertEqual(cmd[cmd.index("--quick-dir")+1], str(folder))
-                shared = saves if game=="rta" else saves/"Profiles"/"eu-1.01"
+                shared = (saves if game=="rta" else saves/"Profiles"/"eu-1.01")/"Reborn"
                 env = launch.call_args.kwargs["env"]
                 updated=expected_icons=="xbox"
                 self.assertEqual(env["RTA_SHADOW_QUALITY"],"3" if updated else "2")

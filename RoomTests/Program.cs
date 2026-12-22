@@ -79,7 +79,7 @@ try
         static string Fingerprint(string blob)=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(blob))).ToLowerInvariant();
         string reference = Fingerprint("1|");
-        if(!GameLink.ApprovedContent(rulesEnv,reference))throw new Exception("Original blocked");
+        if(GameLink.ApprovedContent(rulesEnv,reference))throw new Exception("Missing pack accepted");
         rulesEnv["RTA_CONTENT_HASH"]=reference;
         rulesEnv["RTA_CONTENT_V1"]="1|";
         if(!GameLink.ApprovedContent(rulesEnv,reference))throw new Exception("Official content blocked");

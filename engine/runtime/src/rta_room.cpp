@@ -800,7 +800,9 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
         nativeProbe::observedCount=0;
         useUsSimulation=candidate && request[7]==12 && reply[0]==0xe4;
         nativeProbe::discMode=useUsSimulation || (candidate && request[7]==12 && reply[0]==0xe3);
-        champions::room::usTiming=false;
+        // Arena actors cache rates and AI deadlines before the first area
+        // tick. The simulation choice only becomes known at negotiation.
+        champions::room::usTiming=useUsSimulation && lobbyState.committed && lobbyState.mode>=2;
         if(useUsSimulation)std::fprintf(stderr,"[room] US 2.00 simulation negotiated\n");
         // The legacy host-event path is US-only. Never use it as a fallback
         // for a PAL session that failed original-loop negotiation.

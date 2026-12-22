@@ -21,6 +21,7 @@ Each row lists stages in order.
 | CI1–CI4 Content integrity | Complete before I1. Automate pack creation and integrity checks in the release and launch workflows. |
 | CI5 Character sanity checks | Add checks alongside I1–I10, K1–K12 and C1–C12 as definitions become available. Integrate with CC4 and CC10. |
 | I1–I10 Items | Catalogue original IDs, define items, persist instances, apply equipment stats, add affixes, generate rarities, integrate loot and merchants, show icons and tooltips, synchronize trades and drops and pickups, test a collection. |
+| I11–I20 Advanced items | Expand the registry, equipment, consumables, requirements, sets, loot and shop rules. Verify persistence and multiplayer. |
 | K1–K12 Skills | Audit targeting, register skills, implement costs and cooldowns, damage and healing, timed statuses, passive triggers, projectiles and area effects, animation and particles, rank scaling, trees and hotbar, multiplayer synchronization, test abilities such as Flame Nova. |
 | C1–C12 Classes | Audit dependencies across seven classes and twelve appearances, extend registry, map compatibility classes, adapt creation UI, configure progression, equipment rules, skill trees, stances and animations, icons and descriptions, saves and imports, lobby and gameplay synchronization, deliver a playable class such as Spellblade. |
 | A1–A10 Assets | Icons, textures, weapons, armour, particles, sounds, animations, portraits, validation and cross-platform compilation. Consider editing tools after formats stabilize. |
@@ -115,7 +116,7 @@ Campaigns and lobbies select gameplay rules independently of renderer and ISO. D
 
 The previous empty Reborn generation can be opened with this first collection. The next successful save records the collection fingerprint in a new generation. Original saves remain separate. Future changes to an effect tuple need an explicit migration.
 
-## Adding weapons to merchant stock
+## Adding items to merchant stock
 
 Edit the top-level `merchants` object in [Content/Reborn/manifest.json](Content/Reborn/manifest.json). For example, to keep Emberfang and add a 25% chance of two Briars, use this list for Firiona in the hub.
 
@@ -126,8 +127,8 @@ Edit the top-level `merchants` object in [Content/Reborn/manifest.json](Content/
 ]
 ```
 
-- Use an existing Reborn weapon ID from this pack or a declared dependency. Each ID can appear once per area. The supported area keys are `hub`, `hub2`, `islgnome` and `stobonus`. An empty list adds nothing.
-- Each entry gets one percentage check (integer 1 through 100) per fresh stock generation. A success adds the specified number of individual weapons. The total configured quantity per area across packs cannot exceed four. Full lists keep their original items and skip excess copies.
+- Use an existing Reborn item ID from this pack or a declared dependency. Each ID can appear once per area. The supported area keys are `hub`, `hub2`, `islgnome` and `stobonus`. An empty list adds nothing.
+- Each entry gets one percentage check (integer 1 through 100) per fresh stock generation. A success adds the specified number of individual items. The total configured quantity per area across packs cannot exceed four per bag. Full lists keep their original items and skip excess copies.
 - The game rolls ordinary stock first, then adds extras before sorting by price. Opening the same stock again does not add more copies. A weapon's independent `shopBP` roll can produce additional copies. Set it to zero to offer that weapon only through configured entries in shops. Loot uses `lootBP` separately.
 - Rebuild both setup packages with `./Release.ps1` after editing the source manifest. Both clients need the same gameplay fingerprint for multiplayer. Rebuild an older ISO runner once if prompted. Original gameplay ignores these additions. The shipped merchant update accepts the prior official collection saves. Custom configurations need separate progress.
 
@@ -137,6 +138,35 @@ To make Emberfang free, add `"price": 0,` directly below `"rarity": "rare",` in 
 
 The override sets the final purchase price. Resale pays one tenth of that amount, rounded down. A free weapon sells for zero. The game still sorts by its original valuation. Price changes alter the gameplay fingerprint, so test with separate progress and matching content. Restart the development game after edits. Packaged installations use the compiled pack.
 
+## I11 through I20 — Advanced items
+
+| Stage | Goal |
+| --- | --- |
+| I11 | Expand registry capacity and supported weapon families |
+| I12 | Custom armour and shields |
+| I13 | Rings, amulets and jewellery |
+| I14 | Custom potions and consumables |
+| I15 | Expanded stat modifiers and equipment bonuses |
+| I16 | Configurable level, attribute and class requirements |
+| I17 | Legendary, unique and set rarities |
+| I18 | Equipment sets and set bonuses |
+| I19 | Advanced loot tables and merchant inventories |
+| I20 | Persistence, multiplayer validation and expanded test collection |
+
+### Authoring and testing advanced items
+
+[The Vanguard example](examples/vanguard/manifest.json) adds seven items to Firiona's hub shop for zero gold. For a local development test copy the folder to `Content/Expansions/vanguard`, select Reborn gameplay, restart and enter a new hub. Modified content uses isolated progress. Remove that copy to return to the previous fingerprint. The example is excluded from official packs. For a coordinated build, merge the definitions, sets and offers into the Reborn manifest, changing the namespace and references from `vanguard.` to `reborn.`. Both peers must use the same approved data.
+
+- **I11–I14.** Up to 96 items share a registry. Use the exact key in [BASES](engine/scripts/rta_content.py). Supported families are `weapon` (121 bases excluding ammunition), `shield` (48), `armor` (132), `jewelry` (ring, amulet, earring, choker) and `consumable` (18 healing and rejuvenation tiers plus recall). The base supplies the model, icon, equip slot, native use and stacking behavior. Potions support a level requirement, defaulting to 1. No new scripts execute on use.
+- **I15–I16.** Use one to four slots total across `effects` and `requirements`. Each effect takes an integer from 1 to 50. Choose `strength`, `intelligence`, `dexterity`, `stamina`, `health`, `mana`, `healthRegen`, `manaRegen`, `armor`, `damage`, `attackSpeed`, `critical`, `stunResistance`, `fireResist`, `coldResist`, `poisonResist`, `diseaseResist` or `magicResist`. Requirements accept the four attributes or `level` from 1 to 255, and a single `class` from 0 to 6. Original base restrictions still apply. Legacy elemental weapons keep their existing format.
+- **I17–I18.** Additional rarity colors are `legendary` (orange), `unique` (gold) and `set` (teal). Unique denotes rarity only. Reference a pack-local set with `"set": "vanguard.warden"`. Each set grants one attribute bonus of 1–50 at a threshold of 2–17 distinct equipped definitions. Duplicate rings and repeated slot references count once. The disc rebuilds working stats from base values before applying bonuses. The example grants six Stamina with any two Warden pieces.
+- **I19.** Use optional `lootAreas` with up to three distinct internal level keys to restrict an advanced roll. Omit it for all eligible areas. Dawnstrike uses `["blood1"]`. Weights across a base still share a 10,000 basis point budget per channel. A blocked roll leaves the native item intact. Advanced rolls replace random modifiers and skip candidates with stronger or unrepresented native requirements. Both weights can be zero for merchant-only advanced items. Each shop can add up to four units per bag. Jewelry and consumables share a bag.
+- **I20.** CRPK v5 encodes mixed legacy and advanced rows. Older packs retain the v1–v4 encoding. Advanced identities use reserved argument words in the first effect. The compiler rejects tag collisions. Renaming or changing gameplay definitions changes the fingerprint. Use `engine/tests/rta_content.py`, `engine/tests/content.cpp` and the two-client `engine/tests/rta_items.py` fixture to check the registry, card and network paths.
+
+### I20 verification
+
+Windows local relay tests passed with US 2.00 hosting EU 1.01 and vice versa. Both peers matched the 13 imported definitions, eight hub offers, the Warden bonus (Stamina 28 to 34), boots (Dexterity 24 to 26) and the Emberfang drop and pickup. A subsequent spear stacking adjustment was checked separately with a fresh EU hub visit and a temporary ninth offer. The Windows and Linux archives contain the same implementation. Linux and Steam Deck runtime, individual potion use, later-area drops and a full purchase and resale cycle remain manual checks.
+
 ## First playable test
 
-Emberfang uses the shortsword model, a native damage increase of 8 and 2 to 5 fire damage. The two-client collection test imports all six weapons from a temporary card, validates the name buffer and item codec, then checks that Emberfang transfers from guest to host through a drop and pickup. Follow up with a manual equip and damage comparison, a full merchant purchase and resale cycle, and a Linux or Steam Deck gameplay session.
+Emberfang uses the shortsword model, a native damage increase of 8 and 2 to 5 fire damage. The two-client collection test imports the six original test weapons and seven Vanguard items from a temporary card, validates the name buffer and item codec, then checks that Emberfang transfers from guest to host through a drop and pickup. Follow up with a manual equip and damage comparison, a full merchant purchase and resale cycle, and a Linux or Steam Deck gameplay session.

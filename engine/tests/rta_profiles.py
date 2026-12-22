@@ -87,7 +87,7 @@ class Profiles(unittest.TestCase):
         pack.parent.mkdir()
         binary = self.root/'build/native-rta/ps2run'
         binary.parent.mkdir(parents=True)
-        binary.write_bytes(b'RTA_CONTENT_V1 RTA_ITEMS_V1 RTA_SHOPS_V2')
+        binary.write_bytes(b'RTA_CONTENT_V1 RTA_ITEMS_V1 RTA_SHOPS_V3')
         binary.chmod(0o700)
         with patch.multiple(launcher, **paths), patch('updates.manage',return_value=False), \
              patch.object(content,'RELEASE_HASH',reference), patch.object(launcher,'detect',return_value=self.profiles['rta']), \
@@ -119,7 +119,7 @@ class Profiles(unittest.TestCase):
                 self.iso.write_bytes(data)
                 binary = self.root/'build'/('native-'+game)/'ps2run'
                 binary.parent.mkdir(parents=True)
-                binary.write_bytes(b'RTA_CONTENT_V1 RTA_ITEMS_V1 RTA_SHOPS_V2')
+                binary.write_bytes(b'RTA_CONTENT_V1 RTA_ITEMS_V1 RTA_SHOPS_V3')
                 binary.chmod(0o700)
                 with patch.object(launcher,'detect',return_value=self.profiles[game]):
                     for enabled in (True,False):

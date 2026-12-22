@@ -211,6 +211,8 @@ void pickupGranted(Cpu &cpu);
 void trackItem(unsigned object);
 bool itemPickup(Cpu &cpu);
 void rebornMerchant(Cpu &cpu);
+void rebornSets(Cpu &cpu);
+bool rebornSeparateStack(Cpu &cpu);
 void rebornItemRoll(Cpu &cpu);
 void rebornItemName(Cpu &cpu);
 void rebornTitleColor(Cpu &cpu);

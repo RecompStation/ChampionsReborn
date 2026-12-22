@@ -87,9 +87,42 @@ static void weapons(){
     original[44]=2; original[52]=3;
     assert(!c.roll(15,original.data(),false,0));
 }
+static void equipment(){
+    Collection c;
+    assert(c.load("v.boots,176,6,10000,0,1,3,12,2,10,6,123,0,0,9,2,14,1,65535,0,65535,0;"
+                  "v.coat,175,6,0,0,0,8,12,2,10,6,0,0,0,5,12,14,1,65535,0,65535,0;"
+                  "v.tonic,308,2,0,0,1,9,0,0,0,0,0,0,0,14,1,65535,0,65535,0,65535,0"
+                  "|0,0,100,1;0,1,100,1;0,2,100,1"));
+    std::array<Byte,stride> a{};
+    for(unsigned i=36;i<68;i+=8)a[i]=a[i+1]=255;
+    assert(!c.roll(176,a.data(),false,0,122));
+    auto restricted=a;
+    restricted[36]=14;restricted[37]=0;restricted[38]=4;
+    assert(!c.roll(176,restricted.data(),false,0,123));
+    assert(c.roll(176,a.data(),false,0,123));
+    auto boots=c.identify(176,a.data());
+    assert(boots && boots->price==0 && c.hasSets());
+    a[62]^=1;
+    assert(!c.identify(176,a.data()));
+    std::array<const Variant*,17> gear{boots,boots};
+    unsigned bonus=0;
+    auto apply=[&](unsigned stat,unsigned n){assert(stat==10);bonus+=n;};
+    Collection::bonuses(gear,apply);
+    assert(!bonus);
+    auto append=[&](unsigned slot,const Variant &v){gear[slot]=&v;return true;};
+    assert(c.restock(0,0,1,append)==0);
+    assert(c.restock(0,2,1,append,1)==4);
+    assert(c.restock(0,4,1,append,2)==5 && gear[4]->potion());
+    Collection::bonuses(gear,apply);
+    assert(bonus==6);
+    gear[3]=nullptr;
+    Collection::bonuses(gear,apply);
+    assert(bonus==6);
+}
 using namespace ps2::content;
 int main(){
     weapons();
+    equipment();
     Registry rules;
     auto pickup=[&](unsigned n){return rules.apply(Event::pickup,Stat::gold,n,99999999);};
     assert(rules.load("1|") && pickup(100)==100);

@@ -1,0 +1,168 @@
+{
+  "schema": 1,
+  "id": "vanguard",
+  "version": 1,
+  "requires": {
+    "reborn": 1
+  },
+  "sets": {
+    "vanguard.warden": {
+      "pieces": 2,
+      "stat": "stamina",
+      "amount": 6
+    }
+  },
+  "definitions": [
+    {
+      "id": "vanguard.dawnstrike",
+      "type": "weapon",
+      "base": "warmace",
+      "rarity": "legendary",
+      "lootBP": 2000,
+      "shopBP": 500,
+      "price": 0,
+      "effects": {
+        "damage": 9,
+        "strength": 3
+      },
+      "requirements": {
+        "level": 1,
+        "strength": 5
+      },
+      "lootAreas": [
+        "blood1"
+      ]
+    },
+    {
+      "id": "vanguard.wardens_guard",
+      "type": "shield",
+      "base": "shield1",
+      "rarity": "set",
+      "lootBP": 2000,
+      "shopBP": 500,
+      "price": 0,
+      "effects": {
+        "armor": 6
+      },
+      "requirements": {
+        "level": 1
+      },
+      "set": "vanguard.warden"
+    },
+    {
+      "id": "vanguard.wardens_coat",
+      "type": "armor",
+      "base": "cloth1armor1",
+      "rarity": "set",
+      "lootBP": 2000,
+      "shopBP": 500,
+      "price": 0,
+      "effects": {
+        "health": 12
+      },
+      "requirements": {
+        "level": 1
+      },
+      "set": "vanguard.warden"
+    },
+    {
+      "id": "vanguard.brightstone",
+      "type": "jewelry",
+      "base": "ring",
+      "rarity": "unique",
+      "lootBP": 2000,
+      "shopBP": 500,
+      "price": 0,
+      "effects": {
+        "intelligence": 2,
+        "mana": 10
+      },
+      "requirements": {
+        "level": 1
+      }
+    },
+    {
+      "id": "vanguard.moon_charm",
+      "type": "jewelry",
+      "base": "amulet",
+      "rarity": "epic",
+      "lootBP": 2000,
+      "shopBP": 500,
+      "price": 0,
+      "effects": {
+        "magicResist": 8
+      },
+      "requirements": {
+        "level": 1
+      }
+    },
+    {
+      "id": "vanguard.rose_tonic",
+      "type": "consumable",
+      "base": "smallhealpotion",
+      "rarity": "rare",
+      "lootBP": 2000,
+      "shopBP": 500,
+      "price": 0,
+      "requirements": {
+        "level": 1
+      }
+    },
+    {
+      "id": "vanguard.wardens_boots",
+      "type": "armor",
+      "base": "cloth1boots1",
+      "rarity": "set",
+      "lootBP": 2000,
+      "shopBP": 500,
+      "price": 0,
+      "effects": {
+        "dexterity": 2
+      },
+      "requirements": {
+        "level": 1
+      },
+      "set": "vanguard.warden"
+    }
+  ],
+  "labels": {},
+  "merchants": {
+    "hub": [
+      {
+        "item": "vanguard.dawnstrike",
+        "chance": 100,
+        "quantity": 1
+      },
+      {
+        "item": "vanguard.wardens_guard",
+        "chance": 100,
+        "quantity": 1
+      },
+      {
+        "item": "vanguard.wardens_coat",
+        "chance": 100,
+        "quantity": 1
+      },
+      {
+        "item": "vanguard.brightstone",
+        "chance": 100,
+        "quantity": 1
+      },
+      {
+        "item": "vanguard.moon_charm",
+        "chance": 100,
+        "quantity": 1
+      },
+      {
+        "item": "vanguard.rose_tonic",
+        "chance": 100,
+        "quantity": 1
+      },
+      {
+        "item": "vanguard.wardens_boots",
+        "chance": 100,
+        "quantity": 1
+      }
+    ]
+  }
+}

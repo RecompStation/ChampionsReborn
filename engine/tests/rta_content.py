@@ -26,6 +26,11 @@ class Framework(unittest.TestCase):
             shutil.copytree(ROOT/'Content'/pack, self.root/pack)
         self.manifest = self.root/'Reborn/manifest.json'
         self.pack = json.loads(self.manifest.read_bytes())
+        # Pin legacy migration tests to the published merchant fingerprint.
+        for item in self.pack['definitions']:
+            if item['id']=='reborn.emberfang':
+                item['rarity']='rare'
+        self.manifest.write_text(json.dumps(self.pack))
         self.rule = dict(id='reborn.test',event='pickup',stat='gold',add=3,basisPoints=500)
         self.pack.pop('merchants',None)
         self.pack['definitions'] = [self.rule]
@@ -158,12 +163,60 @@ class Framework(unittest.TestCase):
             data,position=catalogue_image(path)
             keys=[]
             for i in range(607):
+                if content.family(i):
+                    self.assertEqual(data[position(base+i*64+29)],int(i>=127)+int(i>=307))
+                    self.assertEqual(struct.unpack_from('<H',data,position(base+i*64+12))[0],
+                                     40 if 61<=i<=68 else 1)
                 address=struct.unpack_from('<I',data,position(base+i*64))[0]
                 p=position(address)
                 keys.append(data[p:p+128].split(bytes(1))[0])
-            self.assertEqual(keys[:45],[key.encode() for key in content.WEAPONS])
+            self.assertEqual(keys[:330],[key.encode() for key in content.BASES])
             tables.append(keys)
         self.assertEqual(*tables)
+
+    def test_item_capacity(self):
+        self.pack['definitions'] = [dict(id=f'reborn.row_{i}',type='weapon',base='spear',
+            rarity='legendary',lootBP=50,shopBP=50,effects=dict(damage=10)) for i in range(96)]
+        _,blob = self.compile()
+        self.assertEqual(content.decode_pack(content.encode_pack(blob.encode())),blob.encode())
+        self.pack['definitions'].append(dict(self.pack['definitions'][0],id='reborn.overflow'))
+        with self.assertRaises(ValueError):
+            self.compile()
+
+    def test_vanguard(self):
+        demo = json.loads((ROOT/'examples/vanguard/manifest.json').read_bytes())
+        folder = self.root/'Expansions/vanguard'
+        folder.mkdir(parents=True)
+        def build(game='rta'):
+            (folder/'manifest.json').write_text(json.dumps(demo))
+            return content.compile_packs(content.inputs(self.root,game))
+        data = build()
+        self.assertEqual(data,build('rta-eu-101'))
+        self.assertEqual(len(data.split(b'|')[2].split(b';')),13)
+        encoded = content.encode_pack(data)
+        self.assertEqual(encoded[4],5)
+        self.assertEqual(content.decode_pack(encoded),data)
+        for n in range(len(encoded)-32):
+            prefix = encoded[:n]
+            # Truncation on a complete offer boundary can still be a valid pack.
+            if n>=len(encoded)-32-8*4 and (len(encoded)-32-n)%4==0:
+                continue
+            with self.assertRaises(ValueError):
+                content.decode_pack(prefix+content.hashlib.sha256(prefix).digest())
+        demo['definitions'].reverse()
+        self.assertEqual(build(),data)
+        boots = demo['definitions'][0]
+        for bad in [dict(base='ring'),dict(effects={'damage':51}),dict(requirements={'class':7}),
+                    dict(requirements={'class':False}),dict(lootAreas=['hub','hub']),
+                    dict(set='vanguard.missing'),dict(effects={'health':1,'mana':1,'armor':1,'damage':1})]:
+            demo['definitions'][0] = dict(boots,**bad)
+            with self.assertRaises(ValueError):
+                build()
+        demo['definitions'][0] = dict(boots,requirements={'class':0})
+        self.assertIn(b',19,1,65535,0',build())
+        demo['sets']['vanguard.warden']['pieces']=4
+        with self.assertRaises(ValueError):
+            build()
 
     def test_no_disc_retranslation(self):
         import rta_build

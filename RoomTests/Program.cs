@@ -771,11 +771,19 @@ try
                     throw new Exception("Mixed simulation was not negotiated or diverged");
                 if(args.Contains("--item-collection")){
                     foreach(var weapon in new[]{"Briar","Emberfang","Frostbite",
-                                                "Rimewood","Stormcleaver","Sunbrand"})
+                                                "Rimewood","Stormcleaver","Sunbrand",
+                                                "Brightstone","Dawnstrike","Moon Charm","Rose Tonic",
+                                                "Wardens Boots","Wardens Coat","Wardens Guard"})
                         if(!log.Contains($"disc weapon P2 {weapon} verified"))
                             throw new Exception($"Missing or damaged imported weapon {weapon}");
-                    var stock=log.Split('\n').Where(line=>line.StartsWith("[room] disc shop verified Emberfang")).ToArray();
-                    if(stock.Length==0 || !log.Contains("disc shop RTA_SHOPS_V2 hub weapon stock "))
+                    if(!log.Contains("disc guest equipment stamina 28 -> 34 dexterity 24 -> 26"))
+                        throw new Exception("Missing imported Warden bonus or boot stat");
+                    var stock=log.Split('\n').Where(line=>line.StartsWith("[room] disc shop verified ")).ToArray();
+                    foreach(var title in new[]{"Emberfang","Brightstone","Dawnstrike","Moon Charm","Rose Tonic",
+                                               "Wardens Boots","Wardens Coat","Wardens Guard"})
+                        if(!stock.Any(line=>line.StartsWith($"[room] disc shop verified {title} slot ")))
+                            throw new Exception($"Missing shop offer {title}");
+                    if(stock.Length==0 || !log.Contains("disc shop RTA_SHOPS_V3 hub weapon stock "))
                         throw new Exception("Missing hub shop offer");
                     var signature=string.Join("\n",stock);
                     merchantDigest??=signature;

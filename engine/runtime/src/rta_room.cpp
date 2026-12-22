@@ -1101,17 +1101,20 @@ static const items::Collection &itemCollection(){
 
 static bool validWeapons(const unsigned char *hero){
     // The card writer converts catalogue pointers to indices. Validate the active
-    // weapon bag only, never stale descriptors past its count or unused effect bytes.
-    const auto *bag=hero+0x130;
-    unsigned count;
-    std::memcpy(&count,bag+0x1200,4);
-    if(count>64)return false;
-    for(unsigned i=0;i<count;++i){
-        auto p=bag+i*items::stride;
-        if(!items::Collection::marked(p))continue;
-        unsigned base;
-        std::memcpy(&base,p,4);
-        if(!itemCollection().identify(base,p))return false;
+    // bags only, never stale descriptors past their count.
+    for(unsigned group=0;group<(itemCollection().empty()?1u:3u);++group){
+        const auto *bag=hero+0x130+group*0x1208;
+        unsigned count;
+        std::memcpy(&count,bag+0x1200,4);
+        if(count>64)return false;
+        for(unsigned i=0;i<count;++i){
+            auto p=bag+i*items::stride;
+            if(!items::Collection::marked(p))continue;
+            unsigned base;
+            std::memcpy(&base,p,4);
+            auto v=itemCollection().identify(base,p);
+            if(!v || v->bag()!=group)return false;
+        }
     }
     return true;
 }
@@ -1428,7 +1431,7 @@ static unsigned hashItem(unsigned index,const unsigned char *p){
         hash=(hash^p[i])*16777619u;
     }
     if(items::Collection::marked(p) && !itemCollection().empty())
-        for(unsigned i=36;i<52;++i)hash=(hash^p[i])*16777619u;
+        for(unsigned i=36;i<(p[42]==(items::extendedSignature&255)?68u:52u);++i)hash=(hash^p[i])*16777619u;
     return hash?hash:1;
 }
 static unsigned descriptorKey(unsigned desc){
@@ -2712,32 +2715,34 @@ void rebornMerchant(Cpu &){
     unsigned area=0;
     while(area<4 && std::strncmp(level,areas[area].data(),areas[area].size()+1))++area;
     if(area==4)return;
-    const unsigned stock=discAddr::stock(), count=ld32(stock+4608);
-    if(count>=64)return;
-    auto append=[&](unsigned slot,const items::Variant &v){
-        const unsigned def=regional(0x3f7650,0x3f8f50)+64*v.base;
-        if(ld8(def+29)!=0 || ld16(def+12)!=1)return false;
-        // Same defaults as the disc item parser, with model variation zero.
-        // Zero padding as well, since both peers hash the complete descriptor.
-        const unsigned item=stock+slot*items::stride;
-        std::memset(g_ram+item,0,items::stride);
-        st32(item,def);
-        st16(item+4,1);
-        // Bits 11..15 hold a variant count in the catalogue but a zero-based
-        // index on an instance. Copying the count selects a missing icon and
-        // the shop grid drops the weapon when measuring its footprint.
-        st64(item+8,ld64(def+40) & ~(31ull<<11));
-        st16(item+32,65535);
-        st16(item+34,slot);
-        std::memcpy(g_ram+item+36,v.effects.data(),16);
-        st16(item+52,65535);
-        st16(item+60,65535);
-        return true;
-    };
-    const unsigned total=collection.restock(area,count,ld32(discAddr::seed()),append);
-    if(total!=count)st32(stock+4608,total);
-    if(os::env("RTA_FRAME_TEST")=="1")
-        std::fprintf(stderr,"[room] disc shop RTA_SHOPS_V2 %s weapon stock %u -> %u\n",level,count,total);
+    for(unsigned group=0;group<3;++group){
+        const unsigned stock=discAddr::stock()+group*4616, count=ld32(stock+4608);
+        if(count>=64)continue;
+        auto append=[&](unsigned slot,const items::Variant &v){
+            const unsigned def=regional(0x3f7650,0x3f8f50)+64*v.base;
+            // Spears use a 40-unit stack on both discs. Sell one per offer.
+            const bool spear=v.base>=61 && v.base<=68;
+            if(ld8(def+29)!=group || ld16(def+12)!=(spear?40:1))return false;
+            // Same defaults as the disc item parser, with model variation zero.
+            // Zero padding as well, since both peers hash the complete descriptor.
+            const unsigned item=stock+slot*items::stride;
+            std::memset(g_ram+item,0,items::stride);
+            st32(item,def);
+            st16(item+4,1);
+            // Bits 11..15 hold a variant count in the catalogue but a zero-based
+            // index on an instance. Copying the count selects a missing icon and
+            // the shop grid drops the weapon when measuring its footprint.
+            st64(item+8,v.potion()?ld64(def+40):ld64(def+40) & ~(31ull<<11));
+            st16(item+32,65535);
+            st16(item+34,slot);
+            std::memcpy(g_ram+item+36,v.effects.data(),32);
+            return true;
+        };
+        const unsigned total=collection.restock(area,count,ld32(discAddr::seed()),append,group);
+        if(total!=count)st32(stock+4608,total);
+        if(!group && os::env("RTA_FRAME_TEST")=="1")
+            std::fprintf(stderr,"[room] disc shop RTA_SHOPS_V3 %s weapon stock %u -> %u\n",level,count,total);
+    }
 }
 
 void rebornItemRoll(Cpu &cpu){
@@ -2752,14 +2757,44 @@ void rebornItemRoll(Cpu &cpu){
     if(!shop && caller!=regional(0x1017fc,0x101830) && caller!=regional(0x23bf88,0x23d190) &&
        caller!=regional(0x292f74,0x2940ec))return;
     unsigned desc=ld32(sp+592), base=weaponBase(desc);
-    if(base<=44)collection.roll(base,g_ram+desc,shop,ld32(discAddr::seed()));
+    if(base>329)return;
+    unsigned area=2166136261u;
+    auto level=g_ram+regional(0x41b721,0x41d021);
+    for(unsigned i=0;i<32 && level[i];++i)area=(area^level[i])*16777619u;
+    collection.roll(base,g_ram+desc,shop,ld32(discAddr::seed()),area);
 }
 
 static const items::Variant *namedWeapon(unsigned desc){
     auto &collection=itemCollection();
     if(collection.empty())return nullptr;
     auto base=weaponBase(desc);
-    return base<=44 ? collection.identify(base,g_ram+desc) : nullptr;
+    return base<=329 ? collection.identify(base,g_ram+desc) : nullptr;
+}
+
+// The disc checks only the catalogue and flags when merging stacks.
+bool rebornSeparateStack(Cpu &cpu){
+    if(itemCollection().empty())return false;
+    unsigned a=cpu.r[17].w[0],b=cpu.r[19].w[0];
+    unsigned base=weaponBase(a);
+    if(!((base>=61 && base<=68) || (base>=307 && base<=329)) || base!=weaponBase(b))return false;
+    return namedWeapon(a)!=namedWeapon(b);
+}
+
+// At entry to the first derived-attribute iteration the disc has already
+// reset the working stats and applied equipment. Never write the saved base.
+void rebornSets(Cpu &cpu){
+    if(cpu.r[6].w[0] || !itemCollection().hasSets())return;
+    unsigned hero=cpu.r[16].w[0],offset=hero-discAddr::party();
+    if(offset>=4*19504 || offset%19504)return;
+    std::array<const items::Variant*,17> gear{};
+    for(unsigned i=0;i<gear.size();++i){
+        unsigned item=ld32(hero+0x43f0+i*4);
+        if(item)gear[i]=namedWeapon(item);
+    }
+    items::Collection::bonuses(gear,[&](unsigned stat,unsigned amount){
+        unsigned addr=hero+144+(stat-7)*4;
+        st32(addr,ld32(addr)+amount);
+    });
 }
 
 // The shop and inventory share this title draw. Use the native text color
@@ -2804,7 +2839,7 @@ void rebornItemName(Cpu &cpu){
     if(collection.empty())return;
     unsigned desc=cpu.r[19].w[0], base=weaponBase(desc);
     auto dest=cpu.r[2].w[0];
-    if(base>44 || dest!=regional(0x564420,0x566e20))return;
+    if(base>329 || dest!=regional(0x564420,0x566e20))return;
     // Replace only the UTF-16 name buffer. The game draws the native icon and stat lines.
     if(auto v=collection.identify(base,g_ram+desc)){
         for(char c:v->title){st16(dest,c);dest+=2;}
@@ -3698,8 +3733,8 @@ void finishDiscFrame(){
     else st32(discAddr::seed(),loop.simulationSeed);
     if(!loop.reset && loop.tick==32 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1"){
         if(!itemCollection().empty() && os::env("RTA_TEST_WEAPONS")=="1"){
-            for(unsigned i=0;i<64;++i){
-                unsigned item=merchantItem(0,i);
+            for(unsigned bag=0;bag<3;++bag)for(unsigned i=0;i<64;++i){
+                unsigned item=merchantItem(bag,i);
                 if(!item)break;
                 auto v=itemCollection().identify(weaponBase(item),g_ram+item);
                 unsigned char packet[10]{};
@@ -3707,7 +3742,11 @@ void finishDiscFrame(){
                     std::fprintf(stderr,"[room] disc shop verified %s slot %u digest %x\n",
                                  v->title.c_str(),i,itemDigest(item));
             }
-            // Round-trip imported weapons on scratch memory. No player writes.
+            // The disposable guest equips two set pieces on the imported card.
+            auto guest=discAddr::party()+0x4c30;
+            std::fprintf(stderr,"[room] disc guest equipment stamina %u -> %u dexterity %u -> %u\n",
+                         ld32(guest+132),ld32(guest+156),ld32(guest+128),ld32(guest+152));
+            // Round-trip imported items on scratch memory. No player writes.
             constexpr unsigned top=0x1fff000;
             Preserve<16384> scratch(top-16384);
             Preserve<512> label(regional(0x564420,0x566e20));
@@ -3737,8 +3776,8 @@ void finishDiscFrame(){
             }
             std::fprintf(stderr,"[room] disc weapon rolls %s native %u eligible bases %u loot %u shop %u\n",
                          hits[0] && hits[1]?"verified":"failed",generated,candidates,hits[0],hits[1]);
-            for(unsigned owner=0;owner<seats;++owner)for(unsigned slot=0;slot<64;++slot){
-                auto item=discItem(owner,0,slot);
+            for(unsigned owner=0;owner<seats;++owner)for(unsigned bag=0;bag<3;++bag)for(unsigned slot=0;slot<64;++slot){
+                auto item=discItem(owner,bag,slot);
                 if(!item)break;
                 auto v=itemCollection().identify(weaponBase(item),g_ram+item);
                 if(!v)continue;

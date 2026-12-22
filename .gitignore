@@ -1,6 +1,11 @@
 # Local by default. Permit project sources only in reviewed directories.
 /*
 !/.gitignore
+!/examples/
+/examples/*
+!/examples/vanguard/
+/examples/vanguard/*
+!/examples/vanguard/manifest.json
 !/Content/
 /Content/*
 !/Content/Base/

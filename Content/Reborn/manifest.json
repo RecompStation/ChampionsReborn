@@ -18,7 +18,7 @@
       "id": "reborn.emberfang",
       "type": "weapon",
       "base": "shortsword",
-      "rarity": "rare",
+      "rarity": "epic",
       "lootBP": 3000,
       "shopBP": 2500,
       "damage": 8,

@@ -46,18 +46,37 @@ def prepare(source, target, european, blob):
             # Populate the isolated copy only. The first weapon remains equipped.
             bag = 0x32e + 0x130
             rows = blob.split('|')[2].split(';')
-            for slot,row in enumerate(rows):
+            counts = [0]+[struct.unpack_from('<I',data,bag+group*4616+4608)[0] for group in (1,2)]
+            for row in rows:
                 index,_,_,_,damage,element,low,high = map(int,row.split(',')[1:9])
-                p = bag+slot*72
+                group = int(index>=127)+int(index>=307)
+                slot = counts[group]
+                if slot>=64:
+                    raise ValueError('Fixture bag full')
+                counts[group]+=1
+                # The fixture already equips a coat and boots. Point those two
+                # equipment references at the new pieces in the disposable copy.
+                equipment = {'vanguard.wardens_coat':4, 'vanguard.wardens_boots':10}
+                uid = row.split(',')[0]
+                if uid in equipment:
+                    struct.pack_into('<I',data,0x32e+0x43f0+4*equipment[uid],1000+slot)
+                p = bag+group*4616+slot*72
                 data[p:p+72] = bytes(72)
                 struct.pack_into('<IH',data,p,index,1)
                 at = position(base+64*index+40)
                 # Use the first model, not the catalogue's model count.
                 flags = struct.unpack_from('<Q',image,at)[0] & ~(31 << 11)
                 struct.pack_into('<Q',data,p+8,flags)
+                if row.count(',')==21:
+                    fields = list(map(int,row.split(',')[1:]))
+                    effects = [v for k,n in zip(fields[13::2],fields[14::2]) for v in (k,n,0,0)]
+                    effects[2:4] = [fields[5],0x5243]
+                    struct.pack_into('<BBH16H',data,p+32,255,255,slot,*effects)
+                    continue
                 struct.pack_into('<BBH16H',data,p+32,255,255,slot,35,damage,0,0x5242,
                                  element,low,high,0,14,1,0,0,65535,0,0,0)
-            struct.pack_into('<I',data,bag+4608,len(rows))
+            for group,count in enumerate(counts):
+                struct.pack_into('<I',data,bag+group*4616+4608,count)
         entries.append((kind,name,bytes(data)))
     saves.publish(target,entries)
     saves.load(target)
@@ -72,7 +91,11 @@ if __name__=='__main__':
     generation = (peer/'current').read_text().strip()
     if not re.fullmatch('[0-9]{19}',generation):
         raise ValueError('Invalid fixture pointer')
-    digest,pack,_ = content.distribution(ROOT/'Content')
+    sources = list(content.inputs(ROOT/'Content','rta',bundled=True))
+    sources.append(('vanguard',(ROOT/'examples/vanguard/manifest.json').read_bytes()))
+    payload = content.compile_packs(sources)
+    pack = content.encode_pack(payload)
+    digest = content.hashlib.sha256(payload).hexdigest()
     blob = content.decode_pack(pack).decode('ascii')
     os.environ.update(RTA_CONTENT_HASH=digest,RTA_CONTENT_V1=blob)
     for european in (False,True):

@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <cstring>
@@ -12,21 +13,34 @@ using Word = std::uint16_t;
 using Byte = unsigned char;
 constexpr unsigned stride=72, count=607;
 constexpr Word signature=0x5242; // unused third argument of damageincrease
+constexpr Word extendedSignature=0x5243;
 struct Variant {
     std::string title;
     unsigned base, loot, shop, tier;
     int price; // -1 uses the native valuation
     // PS2 packed ABGR. Rare uses the game's magic item blue.
     unsigned nameColor() const {
+        if(tier==4)return 0x800e4280u;
+        if(tier==5)return 0x80116b80u;
+        if(tier==6)return 0x806b780eu;
         return tier==1 ? 0x80286822u : tier==2 ? 0x805c2913u : 0x80743364u;
     }
-    std::array<Word,8> effects;
+    std::array<Word,16> effects{};
+    unsigned group{},pieces{},stat{},amount{};
+    std::array<unsigned,3> areas{};
+    unsigned bag() const {return unsigned(base>=127)+unsigned(base>=307);}
+    bool potion() const {return (base>=307 && base<=324) || base==329;}
+    bool advanced() const {return effects[3]==extendedSignature;}
+    bool allowed(unsigned area) const {
+        return !areas[0] || (area && (area==areas[0] || area==areas[1] || area==areas[2]));
+    }
 };
 
 class Collection {
     struct Offer {unsigned area,index,chance,quantity;};
     std::vector<Variant> variants;
     std::vector<Offer> offers;
+    bool sets=false;
     template<std::size_t N>
     static bool numbers(std::string_view row,std::array<unsigned,N> &values){
         for(auto &v:values){
@@ -35,9 +49,38 @@ class Collection {
             auto field=row.substr(0,comma);
             auto limit=field.data()+field.size();
             auto parsed=std::from_chars(field.data(),limit,v);
-            if(parsed.ec!=std::errc{} || parsed.ptr!=limit || v>10000)return false;
+            if(parsed.ec!=std::errc{} || parsed.ptr!=limit || (N!=21 && v>10000))return false;
             if(comma!=row.npos)row.remove_prefix(comma+1);
         }
+        return true;
+    }
+    static bool extended(std::string_view fields,Variant &v){
+        std::array<unsigned,21> a{};
+        if(!numbers(fields,a))return false;
+        auto b=a[0];
+        if(b==10 || (b>121 && b<127) || b>329 || !a[1] || a[1]>6 ||
+           a[2]>10000 || a[3]>10000 || a[4]>10000000 || !a[5] || a[5]>65535)return false;
+        v.base=b; v.tier=a[1]; v.loot=a[2]; v.shop=a[3]; v.price=int(a[4])-1;
+        v.group=a[6]; v.pieces=a[7]; v.stat=a[8]; v.amount=a[9];
+        if(v.group){
+            if(v.pieces<2 || v.pieces>17 || v.stat<7 || v.stat>10 || !v.amount || v.amount>50)return false;
+        }else if(v.pieces || v.stat || v.amount || v.tier==6)return false;
+        for(unsigned i=0;i<3;++i){
+            v.areas[i]=a[10+i];
+            if(v.areas[i] && (!v.loot || (i && (!v.areas[i-1] || v.areas[i-1]>=v.areas[i]))))return false;
+        }
+        if(v.potion() && (v.group || a[13]!=14 || a[15]!=65535))return false;
+        for(unsigned i=0;i<4;++i){
+            auto k=a[13+2*i], n=a[14+2*i];
+            if(k==65535){
+                if(!i || n)return false;
+            }else if((i && k<=a[11+2*i]) || (k>20 && k!=29 && k!=30 && k!=35) ||
+                     (k==19 ? (!n || n>7) : (!n || n>((k>=14 && k<=18)?255u:50u))))return false;
+            v.effects[4*i]=Word(k);
+            v.effects[4*i+1]=Word(n);
+        }
+        v.effects[2]=Word(a[5]);
+        v.effects[3]=extendedSignature;
         return true;
     }
 public:
@@ -54,56 +97,72 @@ public:
             auto comma=row.find(',');
             auto id=row.substr(0,comma);
             auto dot=id.find('.');
-            if(next.size()>=32 || comma==row.npos || dot<1 || dot>31 || id<=previous ||
+            if(next.size()>=96 || comma==row.npos || dot<1 || dot>31 || id<=previous ||
                id.size()-dot<2 || id.size()-dot>25 ||
                id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_.")!=id.npos ||
                id.find('.',dot+1)!=id.npos)return false;
             previous=id;
             std::array<unsigned,8> values{};
             auto fields=row.substr(comma+1);
-            int price=-1;
-            if(!numbers(fields,values)){
-                auto split=fields.rfind(',');
-                if(split==fields.npos || !numbers(fields.substr(0,split),values))return false;
-                auto cost=fields.substr(split+1);
-                unsigned amount=0;
-                auto end=cost.data()+cost.size();
-                auto parsed=std::from_chars(cost.data(),end,amount);
-                if(parsed.ec!=std::errc{} || parsed.ptr!=end || amount>9999999)return false;
-                price=int(amount);
-            }
-            auto [base,tier,loot,shop,damage,element,low,high]=values;
-            if(base>44 || base==10 || tier<1 || tier>3 || !(loot||shop) ||
-               damage<1 || damage>50 || element<21 || element>24 ||
-               low<1 || low>high || high>50)return false;
-            auto lootTotal=loot, shopTotal=shop;
-            for(auto &v:next)if(v.base==base){
-                if(v.effects[1]==damage && v.effects[4]==element &&
-                   v.effects[5]==low && v.effects[6]==high)return false;
-                lootTotal+=v.loot;
-                shopTotal+=v.shop;
-            }
-            if(lootTotal>10000 || shopTotal>10000)return false;
             std::string title;
             for(char c:id.substr(dot+1)){
                 if(c=='_')c=' ';
                 if((title.empty() || title.back()==' ') && c>='a' && c<='z')c-=32;
                 title+=c;
             }
-            next.push_back({title,base,loot,shop,tier,price,{35,Word(damage),0,signature,Word(element),Word(low),Word(high),0}});
+            if(std::count(fields.begin(),fields.end(),',')==20){
+                Variant v{};
+                v.title=title;
+                if(!extended(fields,v))return false;
+                unsigned loot=v.loot,shop=v.shop;
+                for(auto &other:next){
+                    if(other.advanced() && v.effects[2]==other.effects[2])return false;
+                    if(v.group && v.group==other.group && (v.stat!=other.stat || v.amount!=other.amount || v.pieces!=other.pieces))return false;
+                    if(other.base==v.base){loot+=other.loot;shop+=other.shop;}
+                }
+                if(loot>10000 || shop>10000)return false;
+                next.push_back(v);
+            }else{
+                int price=-1;
+                if(!numbers(fields,values)){
+                    auto split=fields.rfind(',');
+                    if(split==fields.npos || !numbers(fields.substr(0,split),values))return false;
+                    auto cost=fields.substr(split+1);
+                    unsigned amount=0;
+                    auto end=cost.data()+cost.size();
+                    auto parsed=std::from_chars(cost.data(),end,amount);
+                    if(parsed.ec!=std::errc{} || parsed.ptr!=end || amount>9999999)return false;
+                    price=int(amount);
+                }
+                auto [base,tier,loot,shop,damage,element,low,high]=values;
+                if(base>121 || base==10 || tier<1 || tier>5 || !(loot||shop) ||
+                   damage<1 || damage>50 || element<21 || element>24 ||
+                   low<1 || low>high || high>50)return false;
+                auto lootTotal=loot, shopTotal=shop;
+                for(auto &v:next)if(v.base==base){
+                    if(!v.advanced() && v.effects[1]==damage && v.effects[4]==element &&
+                       v.effects[5]==low && v.effects[6]==high)return false;
+                    lootTotal+=v.loot;
+                    shopTotal+=v.shop;
+                }
+                if(lootTotal>10000 || shopTotal>10000)return false;
+                next.push_back({title,base,loot,shop,tier,price,{35,Word(damage),0,signature,Word(element),Word(low),Word(high),0,65535,0,0,0,65535,0,0,0}});
+            }
             if(end==rows.npos)break;
             rows.remove_prefix(end+1);
             if(rows.empty())return false;
         }
         std::vector<Offer> additions;
-        unsigned totals[4]{};
+        for(auto &v:next)if(v.group && std::count_if(next.begin(),next.end(),
+            [&](const Variant &w){return w.group==v.group;})<v.pieces)return false;
+        unsigned totals[4][3]{};
         while(!stock.empty()){
             auto end=stock.find(';');
             std::array<unsigned,4> values{};
             if(!numbers(stock.substr(0,end),values))return false;
             auto [area,index,chance,quantity]=values;
             if(area>=4 || index>=next.size() || !chance || chance>100 ||
-               !quantity || (totals[area]+=quantity)>4)return false;
+               !quantity || (totals[area][next[index].bag()]+=quantity)>4)return false;
             if(!additions.empty()){
                 const auto &last=additions.back();
                 if(area<last.area || (area==last.area && index<=last.index))return false;
@@ -115,16 +174,19 @@ public:
         }
         offers.swap(additions);
         variants.swap(next);
+        sets=std::any_of(variants.begin(),variants.end(),[](auto &v){return v.group!=0;});
         return true;
     }
+    bool hasSets() const {return sets;}
     bool hasOffers() const {return !offers.empty();}
     // One chance check per offer, with quantity applied only on success.
     // Do not advance the disc's random state or evict any existing entries.
     template<class Append>
-    unsigned restock(unsigned area,unsigned used,std::uint32_t seed,Append append) const {
+    unsigned restock(unsigned area,unsigned used,std::uint32_t seed,Append append,unsigned bag=0) const {
         for(auto offer:offers){
             if(offer.area!=area || used>=64)continue;
             auto &v=variants[offer.index];
+            if(v.bag()!=bag)continue;
             std::uint32_t ticket=seed^(v.base*0x9e3779b9u)^(offer.index*0x85ebca6bu);
             ticket^=ticket>>16;ticket*=0x7feb352du;ticket^=ticket>>15;
             if(ticket%100>=offer.chance)continue;
@@ -139,17 +201,32 @@ public:
     static bool marked(const Byte *p){
         Word tag;
         std::memcpy(&tag,p+42,2);
-        return tag==signature && p[36]==35 && !p[37];
+        return (tag==signature && p[36]==35 && !p[37]) || (tag==extendedSignature && p[36]<=35 && !p[37]);
     }
     const Variant *identify(unsigned base,const Byte *p) const {
         if(marked(p))for(auto &v:variants)
-            if(v.base==base && !std::memcmp(p+36,v.effects.data(),16))return &v;
+            if(v.base==base && !std::memcmp(p+36,v.effects.data(),v.advanced()?32:16))return &v;
         return nullptr;
+    }
+    template<class Apply>
+    static void bonuses(const std::array<const Variant*,17> &gear,Apply apply){
+        for(unsigned i=0;i<gear.size();++i){
+            auto v=gear[i];
+            if(!v || !v->group)continue;
+            unsigned distinct=0;
+            for(unsigned j=0;j<gear.size();++j){
+                auto w=gear[j];
+                if(!w || w->group!=v->group)continue;
+                if(j<i)break;
+                if(std::find(gear.begin(),gear.begin()+j,w)==gear.begin()+j)++distinct;
+            }
+            if(distinct>=v->pieces)apply(v->stat,v->amount);
+        }
     }
     // Preserve the disc's requirements, sockets, model variation, flags and price inputs.
     // Native level restrictions also occupy effect slots. Keep their relative order.
-    bool roll(unsigned base,Byte *p,bool merchant,std::uint32_t seed) const {
-        if(base>44 || marked(p))return false;
+    bool roll(unsigned base,Byte *p,bool merchant,std::uint32_t seed,unsigned area=0) const {
+        if(base>329 || marked(p))return false;
         std::array<Word,8> kept{65535,0,0,0,65535,0,0,0};
         unsigned used=0;
         for(unsigned i=36;i<68;i+=8){
@@ -157,7 +234,7 @@ public:
             // This is a fresh generator candidate, never owned gear. The named
             // roll supplies its own damage pair in place of random damage affixes.
             if(effect==65535 || effect==35 || (effect>=21 && effect<=24))continue;
-            if(used==2)return false;
+            if(used==2){++used;break;}
             std::memcpy(kept.data()+4*used++,p+i,8);
         }
         // Mix the post-roll disc seed without advancing the shared random sequence.
@@ -168,6 +245,20 @@ public:
         for(auto &v:variants)if(v.base==base){
             unsigned weight=merchant?v.shop:v.loot;
             if(ticket<weight){
+                if(!merchant && !v.allowed(area))return false;
+                if(v.advanced()){
+                    // Never lower an existing restriction on a fresh native roll.
+                    for(unsigned i=36;i<68;i+=8){
+                        unsigned k=p[i]+256u*p[i+1];
+                        if(k<14 || k>19)continue;
+                        unsigned n=p[i+2]+256u*p[i+3],j=0;
+                        while(j<16 && v.effects[j]!=k)j+=4;
+                        if(j==16 || (k==19 ? v.effects[j+1]!=n : v.effects[j+1]<n))return false;
+                    }
+                    std::memcpy(p+36,v.effects.data(),32);
+                    return true;
+                }
+                if(used>2)return false;
                 std::memcpy(p+36,v.effects.data(),16);
                 std::memcpy(p+52,kept.data(),16);
                 return true;

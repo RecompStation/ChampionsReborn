@@ -289,7 +289,15 @@ if "lootRoll" in hooks:
     ):
         inject(name, "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n    "+body+"\n#endif", "rta_room")
 
-for hook in ("rebornItemRoll", "rebornItemName", "rebornMerchant",
+if "rebornStack" in hooks:
+    inject("rebornStack", """#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    if(ps2::room::rebornSeparateStack(c)){
+        set32(c.r[21],c.r[21].w[0]+1);
+        goto L_@rebornStackNext;
+    }
+#endif""","rta_room")
+
+for hook in ("rebornSets", "rebornItemRoll", "rebornItemName", "rebornMerchant",
              "rebornTitleColor", "rebornTooltipPrice", "rebornCanBuy", "rebornCharge", "rebornSale"):
     if hook in hooks:
         inject(hook, f"""#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))

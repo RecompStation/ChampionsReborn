@@ -18,14 +18,53 @@ NATIVE_PRICE = 0xffffffff
 SHOPS = ("hub","hub2","islgnome","stobonus")
 OFFER = struct.Struct("<BBBB")
 MAX_EXTRAS = 4
-PACK_LIMIT = HEADER.size + 64 * (ROW.size + 63) + 32 + 1 + 32 * (WEAPON.size + PRICE.size + 56) + len(SHOPS)*MAX_EXTRAS*OFFER.size
-TIERS = {'uncommon':1, 'rare':2, 'epic':3}
+PACK_LIMIT = 24000
+TIERS = {'uncommon':1, 'rare':2, 'epic':3, 'legendary':4, 'unique':5, 'set':6}
 ELEMENTS = {'fire':21, 'cold':22, 'poison':23, 'shock':24}
-# Only the first 45 catalogue entries are supported here. Index 10 is ammunition.
-WEAPONS = ('shortbow longbow compbow darkwoodbow huntersbow recurvebow trueshotbow greatbow battlebow warbow '
-           'arrows dagger dirk kris blade shortsword lightsword gladiussword longsword rapier scimitar shamshir '
-           'falchion sword heavysword claymore broadsword flamberge bastardsword greatsword warsword twohandedsword '
-           'cleaver hatchet handaxe lightaxe axe longaxe twinaxe largeaxe heavyaxe broadaxe battleaxe waraxe greataxe').split()
+# Shared catalogue keys, in disc order. Ammo and thrown bottles stay reserved.
+BASES = """
+shortbow longbow compbow darkwoodbow huntersbow recurvebow trueshotbow greatbow battlebow warbow
+arrows dagger dirk kris blade shortsword lightsword gladiussword longsword rapier scimitar shamshir
+falchion sword heavysword claymore broadsword flamberge bastardsword greatsword warsword
+twohandedsword cleaver hatchet handaxe lightaxe axe longaxe twinaxe largeaxe heavyaxe broadaxe
+battleaxe waraxe greataxe minotauraxe shorthalberd halberd greathalberd warhalberd shortbardiche
+bardiche greatbardiche warbardiche shortvoulge voulge giantvoulge smallpoleaxe poleaxe warpoleaxe
+warscythe shortspear smallspear lightspear spear longspear heavyspear greatspear warspear shortclub
+club spikedclub greatclub warclub shortmace mace dblmace twohandedmace greatmace maul warmace
+greatmaul northmanmace shortmorningstar lightmorningstar morningstar heavymorningstar
+largemorningstar greatmorningstar warmorningstar shortpick pick militarypick warpick greatpick
+battlepick shorthammer hammer twohandedhammer gianthammer battlehammer warhammer lightrod rod warrod
+heavyrod grandrod scepter grandscepter warscepter battlescepter shortstaff quarterstaff staff
+darkwoodstaff longstaff greatstaff battlestaff wardstaff warstaff diremace diresword firepotion
+explodingpotion nukepotion infernopotion gaspotion shield1 shield2 shield3 donkeyshield1
+donkeyshield2 donkeyshield3 cshield1 cshield2 cshield3 dshield1 dshield2 dshield3 eshield1 eshield2
+eshield3 fshield1 fshield2 fshield3 gshield1 gshield2 gshield3 hshield1 hshield2 hshield3 ishield1
+ishield2 ishield3 jshield1 jshield2 jshield3 kshield1 kshield2 kshield3 lshield1 lshield2 lshield3
+mshield1 mshield2 mshield3 oshield1 oshield2 oshield3 pshield1 pshield2 pshield3 rshield1 rshield2
+rshield3 cloth1armor1 cloth1boots1 cloth1gloves1 cloth1helmet1 cloth1leggings1 cloth1armor2
+cloth1boots2 cloth1gloves2 cloth1helmet2 cloth1leggings2 cloth1armor3 cloth1boots3 cloth1gloves3
+cloth1helmet3 cloth1leggings3 cloth1armor4 cloth1boots4 cloth1gloves4 cloth1helmet4 cloth1leggings4
+cloth2armor1 cloth2boots1 cloth2gloves1 cloth2helmet1 cloth2leggings1 cloth2armor2 cloth2boots2
+cloth2gloves2 cloth2helmet2 cloth2leggings2 cloth2armor3 cloth2boots3 cloth2gloves3 cloth2helmet3
+cloth2leggings3 cloth2armor4 cloth2boots4 cloth2gloves4 cloth2helmet4 cloth2leggings4 cloth3armor1
+cloth3boots1 cloth3gloves1 cloth3helmet1 cloth3leggings1 cloth3armor2 cloth3boots2 cloth3gloves2
+cloth3helmet2 cloth3leggings2 cloth3armor3 cloth3boots3 cloth3gloves3 cloth3helmet3 cloth3leggings3
+cloth3armor4 cloth3boots4 cloth3gloves4 cloth3helmet4 cloth3leggings4 leatherarmor1 leatherboots1
+leathergloves1 leatherhelmet1 leatherleggings1 circlet11 leatherarmor2 leatherboots2 leathergloves2
+leatherhelmet2 leatherleggings2 circlet12 leatherarmor3 leatherboots3 leathergloves3 leatherhelmet3
+leatherleggings3 circlet13 leatherarmor4 leatherboots4 leathergloves4 leatherhelmet4
+leatherleggings4 circlet14 chainmail1 chainboots1 chaingloves1 chainhelmet1 chainleggings1 circlet21
+chainmail2 chainboots2 chaingloves2 chainhelmet2 chainleggings2 circlet22 chainmail3 chainboots3
+chaingloves3 chainhelmet3 chainleggings3 circlet23 chainmail4 chainboots4 chaingloves4 chainhelmet4
+chainleggings4 circlet24 platemail1 plateboots1 plategloves1 platehelmet1 plateleggings1 circlet31
+platemail2 plateboots2 plategloves2 platehelmet2 plateleggings2 circlet32 platemail3 plateboots3
+plategloves3 platehelmet3 plateleggings3 circlet33 platemail4 plateboots4 plategloves4 platehelmet4
+plateleggings4 circlet34 leshealingpotion smallhealpotion minorhealpotion healingpotion
+largehealpotion greathealpotion exhealingpotion gianthealpotion fullhealpotion lesrejuvpotion
+smallrejuvpotion minorrejuvpotion rejuvpotion largerejuvpotion greatrejuvpotion exrejuvpotion
+giantrejuvpotion fullrejuvpotion ring amulet earring choker recallpotion
+""".split()
+WEAPONS = BASES[:122]
 REPAIR = "Missing or damaged Reborn.pak. Restore Content/Reborn.pak from the same setup archive or reinstall."
 
 GAMES = {'rta': '1DC268', 'rta-eu-101': '1DD008'}
@@ -64,49 +103,149 @@ def inputs(root, game, *, bundled=False):
         yield folder.name, path.read_bytes()
 
 
+STATS = dict(zip("fireResist coldResist poisonResist diseaseResist magicResist health mana strength intelligence dexterity stamina healthRegen manaRegen armor".split(), range(14)))
+STATS.update(attackSpeed=20, critical=29, stunResistance=30, damage=35)
+REQUIRE = dict(zip("level strength intelligence dexterity stamina class".split(), range(14,20)))
+
+
+def area_key(name):
+    require(valid(name), 'Invalid loot area')
+    result = 2166136261
+    for byte in name.encode('ascii'):
+        result = ((result ^ byte)*16777619) & 0xffffffff
+    require(result, 'Reserved area key')
+    return result
+
+
+def family(i):
+    if 0<=i<=121 and i!=10:
+        return 'weapon'
+    if 127<=i<=174:
+        return 'shield'
+    if 175<=i<=306:
+        return 'armor'
+    if 325<=i<=328:
+        return 'jewelry'
+    if 307<=i<=324 or i==329:
+        return 'consumable'
+
+
+def advanced(rule, sets):
+    fields = {'id','base','rarity','type','lootBP','shopBP'}
+    uid = rule['id']
+    require(set(rule)-{'effects','requirements','price','lootAreas','set'}==fields and
+            rule['base'] in BASES and isinstance(rule['rarity'],str), f'Invalid item {uid}')
+    base = BASES.index(rule['base'])
+    require(family(base)==rule['type'], f'Wrong item family for {uid}')
+    slots = []
+    for key, mapping in [('effects',STATS),('requirements',REQUIRE)]:
+        obj = rule.get(key,{})
+        require(type(obj) is dict and set(obj)<=mapping.keys(), f'Invalid {key} for {uid}')
+        for k,v in obj.items():
+            if k=='class':
+                require(number(v,0,6), 'Expected native class ID 0 through 6')
+                v += 1  # The disc reserves zero for unrestricted gear.
+            slots.append((mapping[k],v))
+    if family(base)=='consumable' and not slots:
+        slots.append((14,1))
+    require(1<=len(slots)<=4, f'Expected one to four modifiers or requirements for {uid}')
+    areas = rule.get('lootAreas',[])
+    require(type(areas) is list and len(areas)<=3, f'Invalid lootAreas for {uid}')
+    keys = sorted(map(area_key,areas))
+    price = rule.get('price',0)
+    require(number(price,0,MAX_PRICE), f'Invalid price for {uid}')
+    bonus = (0,0,0,0)
+    if 'set' in rule:
+        require(isinstance(rule['set'],str) and rule['set'] in sets, f'Unknown set for {uid}')
+        bonus = sets[rule['set']]
+    tag = int.from_bytes(hashlib.sha256(uid.encode()).digest()[:2],'little')
+    return (base, TIERS.get(rule['rarity']), rule['lootBP'], rule['shopBP'],
+            price+1 if 'price' in rule else 0, tag, *bonus, *keys, *([0]*(3-len(keys))),
+            *(x for pair in sorted(slots)+[(65535,0)]*(4-len(slots)) for x in pair))
+
+
+def check_extended(uid, values, groups):
+    base,tier,loot,shop,price,tag,group,pieces,stat,amount,*tail = values
+    require(family(base) and number(tier,1,6) and number(price,0,MAX_PRICE+1)
+            and tag and tag==int.from_bytes(hashlib.sha256(uid.encode()).digest()[:2],'little')
+            and (tier!=6 or group), f'Invalid item identity or rarity for {uid}')
+    if group:
+        require(number(group,1,0xffffffff) and number(pieces,2,17) and number(stat,7,10)
+                and number(amount,1,50), f'Invalid set bonus for {uid}')
+        record = groups.setdefault(group,[pieces,stat,amount,0])
+        require(record[:3]==[pieces,stat,amount], 'Conflicting set bonuses')
+        record[3]+=1
+    else:
+        require(not (pieces or stat or amount), 'Missing set')
+    areas = [k for k in tail[:3] if k]
+    require(tail[:3]==sorted(set(areas))+[0]*(3-len(areas)) and (not areas or loot),
+            f'Invalid area filter for {uid}')
+    previous = -1
+    for k,v in zip(tail[3::2],tail[4::2]):
+        if k==65535:
+            require(previous>=0 and not v, 'Invalid empty modifier')
+        else:
+            require(k>previous and (k in STATS.values() or k in REQUIRE.values())
+                    and (number(v,1,7) if k==19 else number(v,1,255 if 14<=k<=18 else 50)),
+                    f'Invalid item modifier for {uid}')
+        previous=k
+    if family(base)=='consumable':
+        require(not group and tail[3]==14 and tail[5]==65535, 'Potions support level only')
+
+
 def weapon_rows(items):
-    seen, totals, result = set(), {}, []
-    require(len(items)<=32, 'Too many weapons')
+    seen, totals, result, groups = set(), {}, [], {}
+    require(len(items)<=96, 'Too many items')
     for uid, values in sorted(items.items()):
-        base, tier, loot, shop, damage, element, low, high, *prices = values
-        require(not prices or (len(prices)==1 and number(prices[0],0,MAX_PRICE)),
-                f'Invalid price for {uid}, expected integer gold from 0 to {MAX_PRICE}')
-        require(re.fullmatch(r'[a-z][a-z0-9_]{0,30}\.[a-z][a-z0-9_]{0,23}', uid)
-                and number(base,0,44) and base!=10 and number(tier,1,3)
-                and number(loot,0,10000) and number(shop,0,10000) and (loot or shop)
-                and number(damage,1,50) and number(element,21,24)
-                and number(low,1,50) and number(high,low,50), f'Invalid weapon {uid}')
-        signature = base, damage, element, low, high
+        base,tier,loot,shop = values[:4]
+        require(re.fullmatch(r'[a-z][a-z0-9_]{0,30}\.[a-z][a-z0-9_]{0,23}',uid)
+                and number(base,0,329) and number(loot,0,10000) and number(shop,0,10000), f'Invalid item {uid}')
+        if len(values)==21:
+            check_extended(uid,values,groups)
+            signature = ('tag',values[5])
+        else:
+            base, tier, loot, shop, damage, element, low, high, *prices = values
+            require(not prices or (len(prices)==1 and number(prices[0],0,MAX_PRICE)),
+                    f'Invalid price for {uid}, expected integer gold from 0 to {MAX_PRICE}')
+            require(re.fullmatch(r'[a-z][a-z0-9_]{0,30}\.[a-z][a-z0-9_]{0,23}', uid)
+                    and number(base,0,121) and base!=10 and number(tier,1,5)
+                    and number(loot,0,10000) and number(shop,0,10000) and (loot or shop)
+                    and number(damage,1,50) and number(element,21,24)
+                    and number(low,1,50) and number(high,low,50), f'Invalid weapon {uid}')
+            signature = base, damage, element, low, high
         require(signature not in seen, f'Duplicate weapon effects for {uid}')
         seen.add(signature)
         a,b = totals.get(base,(0,0))
         require(max(a+loot,b+shop)<=10000, f'Roll weights exceed 100% for {uid}')
         totals[base] = a+loot,b+shop
         result.append(','.join([uid,*map(str,values)]))
+    require(all(g[3]>=g[0] for g in groups.values()), 'Set has too few distinct pieces')
     return ('|'+';'.join(result)).encode('ascii') if result else b''
 
 
-def merchant_rows(offers, item_count):
+def merchant_rows(offers, items):
     # Weapon indices address the canonical sorted registry only within this pack.
-    totals = [0]*len(SHOPS)
+    bases = [items[k][0] for k in sorted(items)]
+    totals = [0]*(3*len(SHOPS))
     previous = (-1,-1)
     rows = []
     for shop,index,chance,quantity in offers:
-        require(number(shop,0,len(SHOPS)-1) and number(index,0,item_count-1)
+        require(number(shop,0,len(SHOPS)-1) and number(index,0,len(bases)-1)
                 and number(chance,1,100) and number(quantity,1,MAX_EXTRAS)
                 and (shop,index)>previous, 'Invalid or duplicate merchant offer')
-        totals[shop] += quantity
-        require(totals[shop]<=MAX_EXTRAS, f'Too many extra weapons for {SHOPS[shop]}')
+        bag = shop*3 + (bases[index]>=127) + (bases[index]>=307)
+        totals[bag] += quantity
+        require(totals[bag]<=MAX_EXTRAS, f'Too many extra items for {SHOPS[shop]}')
         previous = shop,index
         rows.append(f'{shop},{index},{chance},{quantity}')
     return ('|'+';'.join(rows)).encode('ascii') if rows else b''
 
 
 def compile_packs(sources):
-    packs, rules, items = {}, {}, {}
+    packs, rules, items, set_keys = {}, {}, {}, set()
     for name, data in sources:
         pack = json.loads(data.decode('utf-8-sig'), object_pairs_hook=unique)
-        require(type(pack) is dict and set(pack)-{'merchants'} == {'id','schema','version','requires','definitions','labels'}
+        require(type(pack) is dict and set(pack)-{'merchants','sets'} == {'id','schema','version','requires','definitions','labels'}
                 and number(pack['schema'], 1, 1), f'Invalid manifest schema in {name}')
         key = pack['id']
         require(valid(key) and key == name.lower() and key not in packs
@@ -114,7 +253,22 @@ def compile_packs(sources):
         require(type(pack['requires']) is dict and type(pack['definitions']) is list
                 and type(pack['labels']) is dict, f'Invalid fields in {key}')
         packs[key] = pack
+        sets = {}
+        require(type(pack.get('sets',{})) is dict, 'Invalid sets')
+        for name,info in pack.get('sets',{}).items():
+            require(name.startswith(key+'.') and valid(name[len(key)+1:]) and type(info) is dict
+                    and set(info)=={'pieces','stat','amount'} and isinstance(info['stat'],str), 'Invalid set')
+            group = int.from_bytes(hashlib.sha256(name.encode()).digest()[:4],'little')
+            require(group and group not in set_keys, 'Set identity collision')
+            set_keys.add(group)
+            sets[name] = (group,info['pieces'],STATS.get(info['stat']),info['amount'])
         for rule in pack['definitions']:
+            if type(rule) is dict and 'type' in rule and 'damage' not in rule:
+                uid = rule.get('id')
+                require(isinstance(uid,str) and uid.startswith(key+'.') and uid not in items and uid not in rules,
+                        'Invalid or duplicate item')
+                items[uid] = advanced(rule,sets)
+                continue
             if type(rule) is dict and rule.get('type')=='weapon':
                 require(set(rule)-{'price'}=={'id','type','base','rarity','lootBP','shopBP','damage','element','min','max'},
                         'Invalid weapon schema')
@@ -135,6 +289,8 @@ def compile_packs(sources):
                     and number(rule['add'], -10000, 10000) and number(rule['basisPoints'], -10000, 10000),
                     f'Unsupported event or modifier in {uid}')
             rules[uid] = rule
+        for group,_,_,_ in sets.values():
+            require(any(len(v)==21 and v[6]==group for v in items.values()), 'Unused item set')
         for uid, labels in pack['labels'].items():
             require(uid.startswith(key+'.') and uid in rules and type(labels) is dict and 'en' in labels
                     and all(valid(lang) and isinstance(label,str) and 0<len(label)<=128 for lang,label in labels.items()),
@@ -170,7 +326,10 @@ def compile_packs(sources):
                 require(number(entry['chance'],1,100) and number(entry['quantity'],1,MAX_EXTRAS),
                         f'Invalid merchant chance or quantity for {uid}')
                 offers.append((SHOPS.index(area),indices[uid],entry['chance'],entry['quantity']))
-    return payload.encode('ascii') + weapon_rows(items) + merchant_rows(sorted(offers),len(items))
+    blob = payload.encode('ascii') + weapon_rows(items) + merchant_rows(sorted(offers),items)
+
+    require(len(blob)<=PACK_LIMIT, 'Content exceeds launch limit')
+    return blob
 
 
 def encode_pack(blob):
@@ -180,7 +339,7 @@ def encode_pack(blob):
     rows = modifiers.split(b';') if modifiers else []
     # Keep existing unpriced content byte-identical, including its save fingerprint.
     priced = any(row.count(b',')==9 for row in weapons.split(b';'))
-    version = 4 if priced else 3 if offers else 2 if weapons else 1
+    version = 5 if any(row.count(b',')==21 for row in weapons.split(b';')) else 4 if priced else 3 if offers else 2 if weapons else 1
     data = bytearray(HEADER.pack(b'CRPK', version, len(rows)))
     for row in rows:
         name, add, points = row.split(b',')
@@ -190,6 +349,9 @@ def encode_pack(blob):
         data.append(len(entries))
         for entry in entries:
             name,*values = entry.split(b',')
+            if version==5:
+                data += struct.pack('<BB'+'I'*len(values),len(name),len(values),*map(int,values))+name
+                continue
             data += WEAPON.pack(len(name),*map(int,values[:8])) + name
             if priced:
                 data += PRICE.pack(int(values[8]) if len(values)==9 else NATIVE_PRICE)
@@ -205,7 +367,7 @@ def decode_pack(raw):
     data = raw[:-32]
     require(hashlib.sha256(data).digest() == raw[-32:], REPAIR)
     magic, version, count = HEADER.unpack_from(data)
-    require(magic == b'CRPK' and version in (1,2,3,4) and count <= 64, REPAIR)
+    require(magic == b'CRPK' and version in (1,2,3,4,5) and count <= 64, REPAIR)
     offset, previous, rows = HEADER.size, b'', []
     for _ in range(count):
         require(offset + ROW.size <= len(data), REPAIR)
@@ -220,14 +382,21 @@ def decode_pack(raw):
         previous = name
     items = {}
     if version>=2:
-        require(offset<len(data) and 1<=data[offset]<=32, REPAIR)
+        require(offset<len(data) and 1<=data[offset]<=96, REPAIR)
         previous = ''
         length = data[offset]
         offset += 1
         for _ in range(length):
             require(offset+WEAPON.size<=len(data), REPAIR)
-            size,*values = WEAPON.unpack_from(data,offset)
-            offset += WEAPON.size
+            if version==5:
+                size,n = data[offset:offset+2]
+                offset += 2
+                require(n in (8,9,21) and offset+n*4+size<=len(data), REPAIR)
+                values = struct.unpack_from('<'+'I'*n,data,offset)
+                offset += n*4
+            else:
+                size,*values = WEAPON.unpack_from(data,offset)
+                offset += WEAPON.size
             name = data[offset:offset+size].decode('ascii',errors='replace')
             require(name>previous and all(row.split(b',')[0]!=data[offset:offset+size] for row in rows), REPAIR)
             previous = name
@@ -242,9 +411,9 @@ def decode_pack(raw):
     merchants = b''
     if version==4:
         require(any(len(values)==9 for values in items.values()), REPAIR)
-    if version==3 or (version==4 and offset<len(data)):
+    if version==3 or (version>=4 and offset<len(data)):
         require(offset<len(data) and (len(data)-offset)%OFFER.size==0, REPAIR)
-        merchants = merchant_rows(OFFER.iter_unpack(data[offset:]),len(items))
+        merchants = merchant_rows(OFFER.iter_unpack(data[offset:]),items)
     else:
         require(offset == len(data), REPAIR)
     return b'1|' + b';'.join(rows) + weapon_rows(items) + merchants
@@ -275,7 +444,7 @@ def prepare(root, game, progress, binary=None, *, reference=None):
     if binary:
         import mmap
         with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
-            require(image.find(b"RTA_CONTENT_V1") >= 0 and image.find(b"RTA_SHOPS_V2") >= 0, 'Rebuild this ISO once for Reborn gameplay.')
+            require(image.find(b"RTA_CONTENT_V1") >= 0 and image.find(b"RTA_SHOPS_V3") >= 0, 'Rebuild this ISO once for Reborn gameplay.')
     if RELEASE_HASH is not None:
         try:
             with (root/'Reborn.pak').open('rb') as stream:
@@ -296,7 +465,7 @@ def prepare(root, game, progress, binary=None, *, reference=None):
         source, _, digest = index.read_bytes().decode('ascii',errors='replace').partition(':')
         if source == key.hexdigest() and re.fullmatch('[a-f0-9]{64}', digest):
             target = cache/(digest+'.bin')
-            if target.is_file() and target.stat().st_size <= 8192:
+            if target.is_file() and target.stat().st_size <= PACK_LIMIT:
                 cached = target.read_bytes()
                 if hashlib.sha256(cached).hexdigest() == digest:
                     return checked(progress, digest, cached, reference)
@@ -322,7 +491,7 @@ def checked(progress, digest, blob, reference):
         version = (progress/'current').read_text().strip()
         require(re.fullmatch('[0-9]{19}', version), 'Invalid Reborn save pointer')
         validate(progress/version, digest)
-    require(re.fullmatch(rb'1\|[a-z0-9_,.;-]*(?:\|[a-z0-9_,.;]+(?:\|[0-9,;]+)?)?', blob), 'Invalid gameplay cache')
+    require(len(blob)<=PACK_LIMIT and re.fullmatch(rb'1\|[a-z0-9_,.;-]*(?:\|[a-z0-9_,.;]+(?:\|[0-9,;]+)?)?', blob), 'Invalid gameplay cache')
     return digest, blob.decode('ascii')
 
 

@@ -1,0 +1,51 @@
+"""Small stdin/stdout adapter to the checkout's content compiler."""
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root / 'engine/scripts'))
+import rta_content as c
+
+
+def catalogue():
+    bases = {}
+    for i, key in enumerate(c.BASES):
+        family = c.family(i)
+        if family:
+            bases.setdefault(family, []).append(key)
+    packs = {}
+    content = root / 'Content'
+    for path in [content/'Base', content/'Reborn', *(content/'Expansions').glob('*')]:
+        if path.is_dir() and (path/'manifest.json').is_file():
+            try:
+                info = json.loads((path/'manifest.json').read_bytes())
+                items = {x['id']: x['type'] for x in info['definitions'] if 'type' in x}
+                packs[path.name.lower()] = dict(items=items, merchants=info.get('merchants', {}))
+            except (ValueError, KeyError, TypeError):
+                pass  # Validation reports malformed installed packs separately.
+    return dict(bases=bases, shops=c.SHOPS, stats=list(c.STATS), tiers=list(c.TIERS),
+                requirements=list(c.REQUIRE), elements=list(c.ELEMENTS), packs=packs)
+
+
+def validate(data):
+    pack = json.loads(data.decode('utf-8-sig'), object_pairs_hook=c.unique)
+    key = pack['id']
+    c.require(c.valid(key), 'Use a lowercase pack ID, starting with a letter (31 characters max).')
+    c.require(len(data) <= 131072, 'Manifest exceeds 128 KiB.')
+    sources = dict(c.inputs(root / 'Content', 'rta'))
+    names = [name for name in sources if name.lower() == key]
+    sources[names[0] if names else key] = data
+    c.require(len(sources) <= 32, 'Too many content packs')
+    blob = c.compile_packs(sources.items())
+    c.require(c.decode_pack(c.encode_pack(blob)) == blob, 'Gameplay pack round trip failed')
+    return dict(hash=hashlib.sha256(blob).hexdigest(), size=len(blob))
+
+
+if __name__ == '__main__':
+    try:
+        result = catalogue() if sys.argv[1] == 'catalogue' else validate(sys.stdin.buffer.read())
+    except Exception as exc:
+        result = {'error': str(exc) or type(exc).__name__}
+    print(json.dumps(result))

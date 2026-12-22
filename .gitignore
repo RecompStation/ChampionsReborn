@@ -21,6 +21,14 @@
 !/Release.ps1
 !/RELEASING.md
 !/UpdateTests.py
+!/ContentEditor/
+/ContentEditor/*
+!/ContentEditor/*.cs
+!/ContentEditor/*.cpp
+!/ContentEditor/*.xaml
+!/ContentEditor/*.csproj
+!/ContentEditor/*.py
+!/ContentEditor/README.md
 !/Linux/
 /Linux/*
 !/Linux/*.py

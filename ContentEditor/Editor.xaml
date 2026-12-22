@@ -82,6 +82,7 @@
      <TextBlock x:Name="PackStatus" Margin="7,0,0,2" Foreground="#ECC48A" FontSize="12" FontWeight="SemiBold"/>
      <TextBlock x:Name="PackName" FontSize="19" Foreground="White" Margin="7,0,0,10" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
      <UniformGrid x:Name="Nav" Columns="2" Rows="2"/>
+     <StackPanel x:Name="PackActions"/>
      <Border Height="1" Background="#465960" Margin="4,15"/>
      <TextBlock x:Name="ListTitle" Foreground="#E9BA73" FontWeight="Bold" Margin="6,0,0,10" FontSize="12"/>
      <TextBox x:Name="Search" Margin="3,0,3,9" ToolTip="Filter by item ID, base, family or rarity"/>

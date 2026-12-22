@@ -182,6 +182,49 @@ public partial class Editor : Window
         if(Is($"Expansions/{Id}"))return "Testing";
         return "Draft";
     }
+    void ShowPackActions()
+    {
+        PackActions.Children.Clear();
+        var status=LocationOfPack();
+        Button action;
+        if(status is "Testing" or "Official"){
+            if(page=="Pack")return; // The distribution card already has this action.
+            action=DistributionButton(status);
+        }else{
+            var testing=catalog["packs"]!.AsObject().Select(p=>p.Key)
+                .Where(key=>File.Exists(Pack.At($"Content/Expansions/{key}/manifest.json")))
+                .OrderBy(key=>key).ToArray();
+            if(testing.Length==0)return;
+            void Review(string key){
+                if(!Discard())return;
+                Open(Pack.At($"Content/Expansions/{key}/manifest.json"));
+                Navigate("Pack");
+            }
+            if(testing.Length==1){
+                var label="Open "+testing[0]+" (testing)";
+                action=Btn(label,()=>Review(testing[0]));
+                action.Content=new TextBlock{Text=label,TextTrimming=TextTrimming.CharacterEllipsis};
+            }else{
+                var menu=new ContextMenu();
+                foreach(var key in testing){
+                    var entry=new MenuItem{Header=key};
+                    entry.Click+=(_,_)=>Run(()=>Review(key));
+                    menu.Items.Add(entry);
+                }
+                action=Btn("Open testing pack...",()=>menu.IsOpen=true);
+                menu.PlacementTarget=action;
+            }
+            action.ToolTip="Open an installed testing pack to review it and promote it to official.";
+        }
+        action.Margin=new Thickness(3,7,3,0);
+        action.Padding=new Thickness(6,7,6,7);
+        PackActions.Children.Add(action);
+    }
+    Button DistributionButton(string status)
+    {
+        bool promote=status=="Testing";
+        return Btn(promote?"Promote to official":"Move to testing",()=>MovePack(promote),promote);
+    }
     void MovePack(bool promote)
     {
         if(Dirty)throw new InvalidDataException("Save your changes before moving this pack.");
@@ -245,7 +288,7 @@ public partial class Editor : Window
         original=File.ReadAllBytes(target); path=target; saved=doc.ToJsonString();
         history.Clear();last=saved;
         catalog=Pack.Compiler("catalogue");
-        if(page=="Pack")Refresh(false);else Changed();
+        if(page=="Pack")Refresh(false);else {ShowPackActions();Changed();}
         Message("Saved and validated");
     }
     void Navigate(string name,string key="")
@@ -294,6 +337,7 @@ public partial class Editor : Window
         selected=match?.Tag.ToString()??"";
         if(match!=null)Records.ScrollIntoView(match);
         updating=false;
+        ShowPackActions();
         Changed(); Draw(reset);
     }
     void Draw(bool reset=true)

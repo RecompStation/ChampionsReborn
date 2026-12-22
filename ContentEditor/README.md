@@ -5,7 +5,10 @@ Open `RebornEditor.exe` in the checkout. This Windows x64 desktop tool runs inde
 ## Move a pack into a release
 
 1. Use **Save as expansion** to install a draft in `Content/Expansions/<id>`. Test it locally.
-2. Open the installed manifest, save edits and choose **Pack > Promote to official**.
+2. From the default Reborn screen, click **Open vanguard (testing)** or select your expansion
+   from **Open testing pack** if several are installed. This opens the installed pack on the
+   **Pack** tab. Save edits and choose **Promote to official**. The same button appears in
+   the sidebar on Items, Shops and Sets. Example files under `examples` are separate drafts.
    The editor validates the release without local test dependencies, then moves the folder
    to `Content/Official/<id>`. It keeps the pack ID and refuses to overwrite an existing folder.
 3. Check the sidebar status. **Official** means the pack is included in the next build.

@@ -193,12 +193,13 @@ public partial class Editor
         release.Children.Add(Text(status switch {
             "Testing"=>"This expansion runs locally. Promote it to include it in the next release.",
             "Official"=>"Included in the next release. Moving it to testing removes it from the official build.",
-            "Built-in"=>"Base and Reborn are always included in releases.",
+            "Built-in"=>"Base and Reborn are always included. Open a testing pack from the sidebar to see Promote to official.",
+            _ when File.Exists(Pack.At($"Content/Expansions/{Id}/manifest.json"))=>
+                "This is a separate copy. Open the installed testing pack from the sidebar to promote it.",
             _=>"Save as expansion first, then promote the installed copy here."
         },13));
         if(status is "Testing" or "Official"){
-            bool promote=status=="Testing";
-            var move=Btn(promote?"Promote to official":"Move to testing",()=>MovePack(promote),promote);
+            var move=DistributionButton(status);
             move.HorizontalAlignment=HorizontalAlignment.Left;
             move.Margin=new Thickness(0,10,0,0);
             release.Children.Add(move);

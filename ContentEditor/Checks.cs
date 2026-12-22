@@ -29,6 +29,13 @@ public partial class Editor
         Validate();
         Check(!Dirty && Items.Count()==6,"Reborn did not load");
         Snapshot("reborn");
+        if(PackActions.Children.OfType<Button>().SingleOrDefault()?.Content is TextBlock){
+            PackActions.Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(page=="Pack" && LocationOfPack()=="Testing","Testing shortcut did not open the installed pack");
+            Snapshot("installed");
+            Navigate("Items");Snapshot("installed-items");
+            Open(Pack.At("Content/Reborn/manifest.json"));
+        }
         // Drive the actual form controls, including numeric conversions and live selection.
         var boxes=Form.Children.OfType<Border>().Select(b=>(StackPanel)b.Child)
             .SelectMany(card=>card.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>())
@@ -100,6 +107,11 @@ public partial class Editor
         string draftPath=path;
         path=Pack.At("Content/Expansions/vanguard/manifest.json");Navigate("Pack");
         Check(PackStatus.Text=="Testing","Expansion status");Snapshot("promotion");
+        foreach(string section in new[]{"Items","Shops","Sets"}){
+            Navigate(section);
+            Check(PackActions.Children.OfType<Button>().Single().Content.ToString()=="Promote to official",
+                "Missing promotion on "+section);
+        }
         path=Pack.At("Content/Official/vanguard/manifest.json");Navigate("Pack");
         Check(PackStatus.Text=="Official","Official status");Snapshot("demotion");
         path=draftPath;

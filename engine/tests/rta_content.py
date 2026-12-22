@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT/'engine/tests'))
 sys.path.insert(0, str(ROOT/'engine/scripts'))
 import rta_content as content
 import rta_saves as saves
@@ -50,6 +51,71 @@ class Framework(unittest.TestCase):
         self.assertNotEqual(self.compile()[0],digest)
         with self.assertRaises(ValueError):
             self.compile('unknown')
+
+    def test_weapons(self):
+        source = json.loads(self.manifest.read_bytes())
+        self.pack = source
+        digest, blob = self.compile()
+        self.assertIn('reborn.emberfang,15,2,3000,2500,8,21,2,5',blob)
+        self.assertEqual(len(blob.split('|')[2].split(';')),6)
+        source['definitions'].reverse()
+        self.assertEqual(self.compile('rta-eu-101'),(digest,blob))
+        self.assertEqual(content.decode_pack(content.encode_pack(blob.encode())),blob.encode())
+        old = content.hashlib.sha256(b'1|').hexdigest()
+        with patch.dict(os.environ,RTA_CONTENT_HASH=old):
+            generation = saves.publish(self.progress,[])
+        with patch.dict(os.environ,RTA_CONTENT_HASH=digest):
+            saves.load(self.progress)
+            saves.publish(self.progress,[])
+        content.validate(self.progress/generation,old)
+        item = source['definitions'][0]
+        for bad in [dict(base='arrows'),dict(rarity='unknown'),dict(shopBP=True),
+                    dict(max=51),dict(min=0),dict(element='unknown'),dict(damage=-1)]:
+            source['definitions'][0] = dict(item,**bad)
+            with self.assertRaises(ValueError):
+                self.compile()
+        source['definitions'][0] = item
+        for changes in [{},dict(damage=2,lootBP=10000)]:
+            source['definitions'].append(dict(item,id='reborn.other',**changes))
+            with self.assertRaises(ValueError):
+                self.compile()
+            source['definitions'].pop()
+
+    def test_combined_pack_and_binary_limits(self):
+        source = json.loads(self.manifest.read_bytes())
+        source['definitions'].append(self.rule)
+        self.pack = source
+        digest,blob = self.compile()
+        self.assertTrue(blob.startswith('1|reborn.test,3,500|reborn.briar,'))
+        packed = content.encode_pack(blob.encode())
+        self.assertEqual(content.decode_pack(packed),blob.encode())
+        # A recomputed trailer cannot make an invalid affix or truncated row valid.
+        data = packed[:-32]
+        for broken in (data[:-1],data+b'x',data.replace(b'reborn.briar',b'reborn..riar')):
+            with self.assertRaises(ValueError):
+                content.decode_pack(broken+content.hashlib.sha256(broken).digest())
+        binary = self.path/'old-runner'
+        binary.write_bytes(b'RTA_CONTENT_V1')
+        with self.assertRaisesRegex(ValueError,'Rebuild'):
+            content.prepare(self.root,'rta',self.progress,binary)
+
+    def test_local_catalogues(self):
+        import struct
+        from rta_items import catalogue_image
+        tables=[]
+        for disc,base in [('rta/disc/SLUS_209.73',0x3f7650),('rta-eu-101/disc/SLES_530.39',0x3f8f50)]:
+            path=ROOT/'engine/games'/disc
+            if not path.exists():
+                self.skipTest('Requires local builds of both supported discs')
+            data,position=catalogue_image(path)
+            keys=[]
+            for i in range(607):
+                address=struct.unpack_from('<I',data,position(base+i*64))[0]
+                p=position(address)
+                keys.append(data[p:p+128].split(bytes(1))[0])
+            self.assertEqual(keys[:45],[key.encode() for key in content.WEAPONS])
+            tables.append(keys)
+        self.assertEqual(*tables)
 
     def test_no_disc_retranslation(self):
         import rta_build

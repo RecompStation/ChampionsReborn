@@ -55,11 +55,11 @@ to each model. Some grips and foot placements may differ between races.
 
 ## Gameplay profiles (experimental)
 
-Under Options → Online, choose Original or Reborn and apply before launching. Original remains the default and ignores gameplay packs. Reborn applies offline and online, works with either renderer and uses a separate Reborn/Progress directory per disc profile. Build each ISO once with this version. Later manifest edits only require restarting the game.
+Under Options → Gameplay, choose Original or Reborn and apply before launching. Original remains the default and ignores gameplay packs. Reborn applies offline and online, works with either renderer and uses a separate Reborn/Progress directory per disc profile. Build each ISO once with this version. Later manifest edits only require restarting the game.
 
 Player installations load `Content/Reborn.pak` when Reborn gameplay starts. If it is missing or damaged, restore it from the matching setup archive. A valid modified pack runs offline and stores its own saves under `Reborn/Modified/<fingerprint>/Progress`. Restore the standard pack to return to regular Reborn saves and multiplayer. Original gameplay ignores the pack.
 
-Reborn initially uses the original balance. It starts with separate progress and does not automatically import characters. Keep matching packs available when reopening saves. Reborn sessions require an updated room service and the same gameplay fingerprint on every client. Original rooms keep their existing protocol. See the [content roadmap and test pack](CONTENT-ROADMAP.md) for format details and planned import support.
+Reborn adds six named weapons to eligible loot and merchant rolls. Look for Briar, Rimewood, Emberfang, Frostbite, Stormcleaver and Sunbrand. Each uses an existing weapon model and icon with its own damage bonus and elemental effect. It starts with separate progress and does not automatically import characters. Keep matching packs available when reopening saves. Reborn sessions require an updated room service and the same gameplay fingerprint on every client. Original rooms keep their existing protocol. See the [content roadmap and test pack](CONTENT-ROADMAP.md) for format details and planned import support.
 
 ## Online Multiplayer (experimental)
 
@@ -142,6 +142,8 @@ slot shown first by the save browser. Run RoomTests with
 The network tests start a loopback server, exercise two through four seats,
 verify per-frame input order, simulate UDP loss and check relay-only rooms.
 Run `dotnet run --project RoomTests -c Release -- --launcher-modes` to check launcher defaults. For a two-player test with the same defaults, use `dotnet run --project RoomTests -c Release -- --game --party-pair --launcher-defaults` after building the Windows game with a local `engine/games/rta/disc.iso`. For an EU pair, append `--eu-host --eu-guest` and set `RTA_TEST_EU_DISC` to the European ISO path, or keep one matching European ISO under `isos/`. The four-process `--game` regression test remains available. These tests use isolated saves under `engine/games/rta/room-tests`.
+
+For the Reborn weapon collection, run `python engine/tests/rta_items.py <fixture>` with the ID of a disposable US hub guest save from the browser test. This prepares separate guest copies for both host directions, verifies names and drop records, samples native loot and merchant rolls and checks that Emberfang changes hands after the guest drops it.
 
 Game tests remove their own temporary files on exit, including on failure. For a host import check, set `RTA_DISC_IMPORT` to the 32-character ID of a retained guest save fixture with a single character in slot 1 and append `--host-import` to the two-player command. It checks both peers against the saved alignment and mission flags at difficulty index 1. Guest import fixtures and screenshots requested with `RTA_DISC_SHOTS=1` remain available. Pass `--keep-artifacts` to retain the full run folder for debugging.
 

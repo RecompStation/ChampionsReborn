@@ -289,6 +289,12 @@ if "lootRoll" in hooks:
     ):
         inject(name, "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n    "+body+"\n#endif", "rta_room")
 
+for hook in ("rebornItemRoll", "rebornItemName"):
+    if hook in hooks:
+        inject(hook, f"""#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    ps2::room::{hook}(c);
+#endif""", "rta_room")
+
 if "goldPickup" in hooks:
     inject("goldPickup", """#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
     if (ps2::room::goldPickup(c)) { c.pc=c.r[31].w[0]; return; }

@@ -40,11 +40,11 @@ Each row lists stages in order.
 | F9 | The first supported stat is gold. Apply each modifier in ID order, adding first and then scaling by basis points. Use signed 64-bit math, truncate toward zero and clamp valid positive pickups to 1–99,999,999. |
 | F10 | Numbered generations carry a content.json dependency record. The migration helper copies an Original generation to a new directory. There is no automatic conversion. |
 | F11 | A Reborn room requires the same gameplay version and SHA-256 fingerprint. Campaign and character transfers carry the extension schema byte and 32 digest bytes within the record integrity check. |
-| F12 | Select gameplay under Online on both launchers. Verify package contents, save isolation, mixed-edition negotiation, imports and gameplay. |
+| F12 | Select gameplay in its own Gameplay tab on both launchers. Verify package contents, save isolation, mixed-edition negotiation, imports and gameplay. |
 
 ### Testing a pack
 
-Rebuild each game once for framework support. Select Reborn gameplay under Online and apply. A fresh Reborn profile starts with the same balance as Original. The new profile requires an updated room service. In a development checkout, for testing with disposable progress, create `Content/Expansions/trial/manifest.json` with this content before the first save.
+Rebuild each game once for framework support. Choose Reborn under Options > Gameplay and apply. Reborn includes the first six weapon variants. The new profile requires an updated room service. In a development checkout, for testing with disposable progress, create `Content/Expansions/trial/manifest.json` with this content before the first save.
 
 ```json
 {
@@ -61,7 +61,7 @@ Rebuild each game once for framework support. Select Reborn gameplay under Onlin
 
 A pickup of 100 becomes 108. Restart after editing the pack. Development expansions run offline with separate progress per gameplay fingerprint. Keep the previous definitions available to reopen earlier progress. No file distribution occurs through the lobby.
 
-Use `engine/tests/rta_content.py` for compilation and migration, `engine/tests/content.cpp` for modifier arithmetic and `dotnet run --project RoomTests -c Release -- --content` after building Rooms in Release for transfer checks. The first schema carries no custom per-character or item state. Extend the schema and transfer tests before introducing persistent instances.
+Use `engine/tests/rta_content.py` for compilation and migration, `engine/tests/content.cpp` for modifier arithmetic and `dotnet run --project RoomTests -c Release -- --content` after building Rooms in Release for transfer checks. CRPK v2 appends a bounded weapon section. Older modifier-only CRPK v1 packs remain readable. This collection fits inside the disc equipment record, so the character and campaign wire sizes stay unchanged.
 
 ## Lightweight content integrity
 
@@ -98,6 +98,23 @@ Campaigns and lobbies select gameplay rules independently of renderer and ISO. D
 | CC11 | Use temporary Classic or Reborn Arena representations. Preserve actual builds and discard match-only changes |
 | CC12 | Test mixed editions, platforms, imports, Arena exit and save recovery |
 
+## I1 through I10 - first playable collection
+
+| Stage | Implemented scope |
+|---|---|
+| I1 | Compare all 607 catalogue keys from local US 2.00 and EU 1.01 builds. Author by base key. The first family covers 44 bows, blades and axes. |
+| I2 | Compile up to 32 namespaced weapon definitions, sorted by ID. The part after the dot supplies the title, with underscores separating words. |
+| I3 | Persist identity in the existing 72-byte item. The lookup key combines the stable base, a marker in the third unused damage argument and the two authored effects. Pack identity guards the save. |
+| I4 | Use native damage increase so the equipment system handles equipping, swapping and removal. |
+| I5 | Add a passive fire, cold, shock or poison damage range. Replace random damage affixes on a fresh roll. Keep requirements and other effects. Skip candidates without room for both effects. |
+| I6 | Uncommon, rare and epic definitions have their own integer weights. Sample the current simulation seed without consuming another random number. |
+| I7 | Apply lootBP and shopBP independently to eligible rolls of that base. 100 basis points equals 1%. No changes to quest grants or existing gear. |
+| I8 | Show the name and rarity in the native title buffer. Keep the original model, icon and stat lines. |
+| I9 | Carry effects in the existing inventory, sale, transfer, drop and pickup records. Validate marked weapons in imported heroes, transferred campaigns and decoded drops. |
+| I10 | Exercise the collection with portable registry tests and the Windows two-client import fixture. Check both host directions. Linux and Steam Deck gameplay still need a runtime check. |
+
+The previous empty Reborn generation can be opened with this first collection. The next successful save records the collection fingerprint in a new generation. Original saves remain separate. Future changes to an effect tuple need an explicit migration.
+
 ## First playable test
 
-Build Emberfang using an existing sword model, a stat modifier, a passive and a tooltip. Verify equip, save, reload, import and transfer on both editions with each hosting. Compare simulation outcomes across Windows and Linux, reject mismatched packs safely and confirm switching back to Original leaves original characters intact.
+Emberfang uses the shortsword model, a native damage increase of 8 and 2 to 5 fire damage. The two-client collection test imports all six weapons from a temporary card, validates the name buffer and item codec, then checks that Emberfang transfers from guest to host through a drop and pickup. Follow up with a manual equip and damage comparison, a full merchant purchase and resale cycle, and a Linux or Steam Deck gameplay session.

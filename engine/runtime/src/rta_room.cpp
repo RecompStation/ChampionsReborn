@@ -23,6 +23,7 @@ static auto GetTickCount64(){
 #endif
 #include "ps2/rta_room.hpp"
 #include "ps2/content.hpp"
+#include "ps2/rta_items.hpp"
 #include "iop/sio2.hpp"
 #include "ps2/system.hpp"
 #include "ps2/generated.hpp"
@@ -1085,6 +1086,35 @@ static unsigned catalogLevel(const unsigned char *name,unsigned size){
 // Shared full level image. Only accept a simple catalog destination.
 // The remaining opaque level script state still requires a trusted host.
 static constexpr unsigned firstPlayer=0x320, playerStride=0x4c3e;
+static const items::Collection &itemCollection(){
+    static const auto collection=[]{
+        items::Collection result;
+        const char *env=std::getenv("RTA_CONTENT_V1");
+        std::string_view data=env?env:"";
+        auto start=data.find('|',2);
+        if(start!=data.npos && !result.load(data.substr(start+1)))
+            std::fprintf(stderr,"[RTA_ITEMS_V1] invalid weapon registry\n");
+        return result;
+    }();
+    return collection;
+}
+
+static bool validWeapons(const unsigned char *hero){
+    // The card writer converts catalogue pointers to indices. Validate the active
+    // weapon bag only, never stale descriptors past its count or unused effect bytes.
+    const auto *bag=hero+0x130;
+    unsigned count;
+    std::memcpy(&count,bag+0x1200,4);
+    if(count>64)return false;
+    for(unsigned i=0;i<count;++i){
+        auto p=bag+i*items::stride;
+        if(!items::Collection::marked(p))continue;
+        unsigned base;
+        std::memcpy(&base,p,4);
+        if(!itemCollection().identify(base,p))return false;
+    }
+    return true;
+}
 bool validCampaign(const std::string &data){
     if(data.size()!=0x4bc78)return false;
     auto p=reinterpret_cast<const unsigned char*>(data.data());
@@ -1095,6 +1125,8 @@ bool validCampaign(const std::string &data){
        !std::memcmp(p,"pvp",3) || !std::memcmp(p,"comp",4) ||
        word(0x68)!=0x4c30 || n<1 || n>4 || word(0x31c)!=n || word(0x31e) ||
        word(0x6c)>3 || word(0x6e))return false;
+    for(unsigned i=0;i<n;++i)
+        if(!validWeapons(p+firstPlayer+i*playerStride+14))return false;
     for(unsigned i=0;i<n;++i)for(unsigned j=0;j<3;++j){
         float coord;
         std::memcpy(&coord,p+firstPlayer+i*playerStride+2+j*4,4);
@@ -1246,7 +1278,7 @@ static bool dropPosition(const unsigned char *bytes){
 }
 static unsigned catalogName(unsigned i){
     if(i>=607)return 0;
-    unsigned name=ld32(0x3f7650+64*i);
+    unsigned name=ld32(regional(0x3f7650,0x3f8f50)+64*i);
     return name>=0x100000 && name<=0x2000000-128 && ld8(name) &&
         std::memchr(g_ram+name,0,128)?name:0;
 }
@@ -1395,6 +1427,8 @@ static unsigned hashItem(unsigned index,const unsigned char *p){
         if(i==6 || i==7)continue;
         hash=(hash^p[i])*16777619u;
     }
+    if(items::Collection::marked(p) && !itemCollection().empty())
+        for(unsigned i=36;i<52;++i)hash=(hash^p[i])*16777619u;
     return hash?hash:1;
 }
 static unsigned descriptorKey(unsigned desc){
@@ -1652,14 +1686,15 @@ constexpr unsigned padEntry=0x174410, eventFrame=352, frameTag=0x52544145;
 // initialized fields cross the wire. Never copy stack padding or pointers.
 static unsigned catalogWord(unsigned word,bool restore){
     // Both leaf routines operate on just the first descriptor word.
-    unsigned fallback=restore?0x3f7650+word*64:(word-0x3f7650)/64;
+    unsigned base=regional(0x3f7650,0x3f8f50);
+    unsigned fallback=restore?base+word*64:(word-base)/64;
     if(!nativeProbe::intent)return fallback;
     constexpr unsigned scratch=0x1ffdf00;
     nativeProbe::Preserve<4> saved(scratch);
     st32(scratch,word);
     Cpu codec{};codec.budget=128;
     set32(codec.r[4],scratch);set32(codec.r[31],0x100000);
-    call(codec,restore?0x107ec0:0x107ea4,0);
+    call(codec,restore?regional(0x107ec0,0x107ee8):regional(0x107ea4,0x107ecc),0);
     return codec.pc==0x100000 && ld32(scratch)==fallback?ld32(scratch):fallback;
 }
 static bool encodeItem(unsigned desc,unsigned char *out){
@@ -1678,12 +1713,13 @@ static bool decodeItem(unsigned char *in){
     unsigned index;
     std::memcpy(&index,in,4);
     if(!catalogName(index))return false;
+    if(items::Collection::marked(in) && !itemCollection().identify(index,in))return false;
     unsigned def=catalogWord(index,true);
     if(ld8(def+29)>2 || in[6] || in[7] || in[34] || in[35])return false;
     // 1083F8 indexes the 134 models by base plus optional variant.
     unsigned model=ld16(def+52);
     if(in[12]&16)model+=(in[9]>>3)&31;
-    if(model>=134 || !ld32(0x3e9ce0+16*model))return false;
+    if(model>=134 || !ld32(regional(0x3e9ce0,0x3eb5e0)+16*model))return false;
     for(unsigned i=36;i<68;i+=8){
         unsigned slot=in[i]+256u*in[i+1];
         if(slot!=65535 && slot>=607)return false;
@@ -1921,7 +1957,7 @@ static void sendItem(unsigned obj,unsigned desc,unsigned pos,unsigned char comma
     unsigned key=descriptorKey(desc);
     if(quantity<=65535){
         std::memcpy(drop.descriptor+4,&quantity,2);
-        key=hashItem((ld32(desc)-0x3f7650)/64,drop.descriptor);
+        key=hashItem((ld32(desc)-regional(0x3f7650,0x3f8f50))/64,drop.descriptor);
     }
     remember({obj,sequence,drop.id,key});
     for(unsigned char part=0;part<2;++part){
@@ -2660,10 +2696,44 @@ void pickupGranted(Cpu &cpu){
     }
 }
 
+static unsigned weaponBase(unsigned desc){
+    if(desc<0x100000 || desc>0x2000000-items::stride || (desc&3))return items::count;
+    auto offset=ld32(desc)-regional(0x3f7650,0x3f8f50);
+    return offset%64 ? items::count : offset/64;
+}
+
+void rebornItemRoll(Cpu &cpu){
+    auto &collection=itemCollection();
+    if(collection.empty())return;
+    // Success epilogue of the disc generator. Exclude scripted grants and starters.
+    auto sp=cpu.r[29].w[0];
+    if(sp<0x100000 || sp>0x2000000-768)return;
+    auto caller=ld32(sp+760);
+    bool shop=caller==regional(0x1c7dec,0x1c8b04) || caller==regional(0x1c8034,0x1c8d4c) ||
+              caller==regional(0x1c83f0,0x1c9108);
+    if(!shop && caller!=regional(0x1017fc,0x101830) && caller!=regional(0x23bf88,0x23d190) &&
+       caller!=regional(0x292f74,0x2940ec))return;
+    unsigned desc=ld32(sp+592), base=weaponBase(desc);
+    if(base<=44)collection.roll(base,g_ram+desc,shop,ld32(discAddr::seed()));
+}
+
+void rebornItemName(Cpu &cpu){
+    auto &collection=itemCollection();
+    if(collection.empty())return;
+    unsigned desc=cpu.r[19].w[0], base=weaponBase(desc);
+    auto dest=cpu.r[2].w[0];
+    if(base>44 || dest!=regional(0x564420,0x566e20))return;
+    // Replace only the UTF-16 name buffer. The game draws the native icon and stat lines.
+    if(auto v=collection.identify(base,g_ram+desc)){
+        for(char c:v->title){st16(dest,c);dest+=2;}
+        st16(dest,0);
+    }
+}
+
 void contentPickup(Cpu &cpu){
     static const auto registry=[] {
         content::Registry r;
-        if(auto blob=std::getenv("RTA_CONTENT_V1"); blob && *blob && !r.load(blob))
+        if(auto blob=std::getenv("RTA_CONTENT_V1"); blob && *blob && !r.load(std::string_view(blob).substr(0,std::string_view(blob).find('|',2))))
             std::fprintf(stderr,"[content] invalid gameplay registry\n");
         return r;
     }();
@@ -3545,6 +3615,55 @@ void finishDiscFrame(){
     if(!loop.presenting)loop.simulationSeed=ld32(discAddr::seed());
     else st32(discAddr::seed(),loop.simulationSeed);
     if(!loop.reset && loop.tick==32 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1"){
+        if(!itemCollection().empty() && os::env("RTA_TEST_WEAPONS")=="1"){
+            // Round-trip imported weapons on scratch memory. No player writes.
+            constexpr unsigned top=0x1fff000;
+            Preserve<16384> scratch(top-16384);
+            Preserve<512> label(regional(0x564420,0x566e20));
+            Preserve<4> rng(discAddr::seed());
+            // Sample actual generator results in scratch storage. Replay both
+            // caller contexts at the success hook without touching the party.
+            unsigned hits[2]{}, generated=0, candidates=0;
+            constexpr unsigned desc=top-128, sp=top-1024;
+            st32(discAddr::seed(),12345);
+            for(unsigned trial=0;trial<512;++trial){
+                Cpu c{};c.budget=2000000;
+                set32(c.r[29],sp); set32(c.r[31],0x100000);
+                set32(c.r[4],desc); set32(c.r[5],500+(trial%16)*500); // item value budget, not level
+                set32(c.r[6],0);set32(c.r[7],~0u);set32(c.r[8],2+trial%7);
+                call(c,regional(0x104ca4,0x104cd4),0);
+                if(c.pc!=0x100000 || c.r[2].w[0]!=1)continue;
+                ++generated;
+                unsigned base=weaponBase(desc);
+                if(base==0 || base==11 || base==15 || base==18 || base==32 || base==33)++candidates;
+                for(unsigned shop=0;shop<2;++shop){
+                    Preserve<72> original(desc);
+                    st32(sp+592,desc);
+                    st32(sp+760,shop?regional(0x1c7dec,0x1c8b04):regional(0x1017fc,0x101830));
+                    rebornItemRoll(c);
+                    if(itemCollection().identify(weaponBase(desc),g_ram+desc))++hits[shop];
+                }
+            }
+            std::fprintf(stderr,"[room] disc weapon rolls %s native %u eligible bases %u loot %u shop %u\n",
+                         hits[0] && hits[1]?"verified":"failed",generated,candidates,hits[0],hits[1]);
+            for(unsigned owner=0;owner<seats;++owner)for(unsigned slot=0;slot<64;++slot){
+                auto item=discItem(owner,0,slot);
+                if(!item)break;
+                auto v=itemCollection().identify(weaponBase(item),g_ram+item);
+                if(!v)continue;
+                unsigned char wire[72];
+                bool valid=encodeItem(item,wire) && decodeItem(wire) &&
+                    itemCollection().identify(weaponBase(item),wire)==v;
+                Cpu c{};c.budget=1000000;
+                set32(c.r[29],top);set32(c.r[31],0x100000);
+                set32(c.r[4],item);set32(c.r[5],1);
+                call(c,regional(0x101e48,0x101e7c),0);
+                valid=valid && c.pc==0x100000 && c.r[2].w[0]==regional(0x564420,0x566e20);
+                for(unsigned i=0;valid && i<=v->title.size();++i)
+                    valid=ld16(c.r[2].w[0]+i*2)==unsigned(v->title[i]);
+                std::fprintf(stderr,"[room] disc weapon P%u %s %s\n",owner+1,v->title.c_str(),valid?"verified":"failed");
+            }
+        }
         for(unsigned bag=0;bag<3;++bag){
             const unsigned item=discItem(localSeat,bag,0);
             if(!item)continue;
@@ -3801,6 +3920,31 @@ void finishDiscFrame(){
             unsigned item=count?discItem(i,2,count-1):0;
             std::fprintf(stderr,"[room] disc drop %u P%u count %u last %x pickups %u\n",
                 loop.tick,i+1,count,item?ld32(item):0,trace.pickups);
+        }
+    }
+    // Drop the second imported weapon using the guest's own inventory command.
+    // The host must pick it up through ordinary synchronized controller inputs.
+    if(!loop.reset && seats==2 && areaKey==0xe48d64ec && (loop.tick==1320 || loop.tick==1700) &&
+       os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_TEST_WEAPONS")=="1"){
+        if(loop.tick==1320 && localSeat==1){
+            const auto item=discItem(1,0,1);
+            if(item && itemCollection().identify(weaponBase(item),g_ram+item)){
+                constexpr unsigned top=0x1fff000;
+                Preserve<4096> stack(top-4096);
+                Cpu c{};c.budget=100000;
+                set32(c.r[29],top);set32(c.r[31],0x100000);
+                set32(c.r[4],1);set32(c.r[5],1);set32(c.r[6],0);
+                set32(c.r[7],8);set32(c.r[8],74);set32(c.r[9],1);
+                call(c,regional(0x1c59d0,0x1c66c8u),0);
+            }
+        }
+        if(loop.tick==1700)for(unsigned owner=0;owner<2;++owner){
+            for(unsigned slot=0;slot<64;++slot){
+                auto item=discItem(owner,0,slot);
+                if(!item)break;
+                if(auto v=itemCollection().identify(weaponBase(item),g_ram+item))
+                    std::fprintf(stderr,"[room] disc weapon after pickup P%u %s\n",owner+1,v->title.c_str());
+            }
         }
     }
     // Stock one real Flawed Soul Gem for the isolated P2 shop route.
@@ -4286,7 +4430,8 @@ static bool validHero(const std::string &s){
     unsigned job,race;
     std::memcpy(&job,s.data()+0x50,4);
     std::memcpy(&race,s.data()+0x54,4);
-    return n && n<32 && s.find('%')>=n && job<7 && race<12 && s[0x58]!=0;
+    return n && n<32 && s.find('%')>=n && job<7 && race<12 && s[0x58]!=0 &&
+           validWeapons(reinterpret_cast<const unsigned char*>(s.data()));
 }
 bool Lobby::select(std::string row){
     if(!validHero(row))return false;

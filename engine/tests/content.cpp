@@ -1,7 +1,58 @@
 #include "ps2/content.hpp"
+#include "ps2/rta_items.hpp"
 #include <cassert>
+using namespace ps2::room::items;
+static void weapons(){
+    Collection c;
+    constexpr auto rows="reborn.emberfang,15,2,3000,2500,8,21,2,5;reborn.sunbrand,15,3,1000,0,9,24,2,6";
+    assert(c.load(rows));
+    assert(!c.load("reborn.x,10,1,1,1,1,21,1,1"));
+    assert(!c.load("reborn.x,1,1,1,1,1,21,2,1"));
+    assert(!c.load("a.x,1,1,1,1,1,21,1,1;a.y,1,2,2,2,1,21,1,1"));
+    std::array<Byte,stride> original{};
+    original[4]=1;
+    original[36]=14; original[38]=4;
+    for(unsigned i=44;i<68;i+=8)original[i]=original[i+1]=255;
+    for(bool shop:{true,false}){
+        unsigned hits=0,epic=0;
+        for(unsigned seed=0;seed<10000;seed++){
+            auto us=original,eu=original;
+            us[0]=80; eu[0]=81;
+            bool hit=c.roll(15,us.data(),shop,seed);
+            assert(c.roll(15,eu.data(),shop,seed)==hit);
+            assert(!std::memcmp(us.data()+4,eu.data()+4,68));
+            if(!hit)continue;
+            ++hits;
+            auto saved=us;
+            saved[0]=15;
+            auto v=c.identify(15,saved.data());
+            assert(v && !c.identify(16,saved.data()));
+            if(v->title=="Sunbrand (Epic)")++epic;
+            else assert(v->title=="Emberfang (Rare)");
+            assert(saved[52]==14 && saved[54]==4);
+            assert(!c.roll(15,saved.data(),shop,seed));
+            saved[38]++;
+            assert(!c.identify(15,saved.data()));
+        }
+        assert(shop?(hits>2200 && hits<2800 && !epic):(hits>3700 && hits<4300 && epic>800));
+    }
+    auto candidate=original;
+    candidate[44]=35;candidate[45]=0;
+    candidate[46]=231;candidate[47]=255;
+    candidate[52]=24;candidate[53]=0;
+    candidate[60]=13;candidate[61]=0;
+    Collection certain;
+    assert(certain.load("reborn.emberfang,15,2,10000,10000,8,21,2,5"));
+    assert(certain.roll(15,candidate.data(),true,1));
+    assert(candidate[36]==35 && candidate[38]==8 && candidate[44]==21);
+    assert(candidate[52]==14 && candidate[60]==13);
+    assert(!certain.roll(15,candidate.data(),true,1));
+    original[44]=2; original[52]=3;
+    assert(!c.roll(15,original.data(),false,0));
+}
 using namespace ps2::content;
 int main(){
+    weapons();
     Registry rules;
     auto pickup=[&](unsigned n){return rules.apply(Event::pickup,Stat::gold,n,99999999);};
     assert(rules.load("1|") && pickup(100)==100);

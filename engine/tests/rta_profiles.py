@@ -55,6 +55,23 @@ class Profiles(unittest.TestCase):
         mock.start()
         self.addCleanup(mock.stop)
 
+    def test_linux_gameplay_tab(self):
+        from unittest.mock import MagicMock
+        tk,scenery = MagicMock(),MagicMock()
+        with patch.dict(sys.modules,tkinter=tk,scenery=scenery):
+            import desktop
+            view = MagicMock(data=self.root)
+            flag = self.root/'reborn-gameplay'
+            for initial in (0,1):
+                desktop.Desktop.gameplay_page(view)
+                view.page.assert_called_with("Gameplay","Gameplay settings")
+                choice = tk.ttk.Combobox.return_value
+                choice.current.assert_called_with(initial)
+                self.assertEqual(flag.exists(),bool(initial))
+                choice.current.return_value = 1-initial
+                view.button.call_args.args[2]()
+                self.assertEqual(flag.exists(),not initial)
+
     def test_linux_modified_offline_only(self):
         from types import SimpleNamespace
         import rta_content as content
@@ -70,7 +87,7 @@ class Profiles(unittest.TestCase):
         pack.parent.mkdir()
         binary = self.root/'build/native-rta/ps2run'
         binary.parent.mkdir(parents=True)
-        binary.write_bytes(b'RTA_CONTENT_V1')
+        binary.write_bytes(b'RTA_CONTENT_V1 RTA_ITEMS_V1')
         binary.chmod(0o700)
         with patch.multiple(launcher, **paths), patch('updates.manage',return_value=False), \
              patch.object(content,'RELEASE_HASH',reference), patch.object(launcher,'detect',return_value=self.profiles['rta']), \
@@ -102,7 +119,7 @@ class Profiles(unittest.TestCase):
                 self.iso.write_bytes(data)
                 binary = self.root/'build'/('native-'+game)/'ps2run'
                 binary.parent.mkdir(parents=True)
-                binary.write_bytes(b'RTA_CONTENT_V1')
+                binary.write_bytes(b'RTA_CONTENT_V1 RTA_ITEMS_V1')
                 binary.chmod(0o700)
                 with patch.object(launcher,'detect',return_value=self.profiles[game]):
                     for enabled in (True,False):

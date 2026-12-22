@@ -615,6 +615,10 @@ try
                 // then wait for the guest to accept the campaign transfer.
                 // Exercise both initial and rerolled idle speech timers past tick 6000.
                 int frameLimit=1800+(arena>0?5000:loadCampaign?6200:travel?10500:Eu(0)!=Eu(1)?11000:8400)+1450*(count-2)+(i==0?0:300);
+                if(args.Contains("--item-collection"))frameLimit=8000;
+                // A saved guest skips creation and can otherwise hit its frame limit
+                // before the host. Keep the guest alive for the disconnect assertion.
+                if(importRun!=null && importer==1 && i==1 && !cancelImport)frameLimit+=2000;
                 if (discLoop && i==(importRun!=null?importer:Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1"?saver:args.Contains("--eu-guest")?1:0) && Environment.GetEnvironmentVariable("RTA_DISC_SHOTS")=="1")
                 {
                     artifacts.KeepShots = true;
@@ -627,6 +631,7 @@ try
                 if(pair && !discLoop && Environment.GetEnvironmentVariable("RTA_NATIVE_GAMEPLAY")=="1")
                     p.Environment["RTA_EVENT_FIXTURE"]="1";
                 if(frameTest) p.Environment["RTA_FRAME_TEST"]="1";
+                if(args.Contains("--item-collection"))p.Environment["RTA_TEST_WEAPONS"]="1";
                 if(Eu(i))p.Arguments=p.Arguments.Replace($"--frames {frameLimit}",$"--frames {frameLimit+300}");
                 p.Environment["RTA_SAVES"] = pair || frameTest ? Directory.CreateDirectory(Path.Combine(saves, $"peer{i}")).FullName : saves;
                 // Each peer has a unique temporary root in the browser test.
@@ -690,7 +695,7 @@ try
                             }
                             return;
                         }
-                        if(Environment.GetEnvironmentVariable("RTA_DISC_DROP")=="1"){
+                        if(args.Contains("--item-collection") || Environment.GetEnvironmentVariable("RTA_DISC_DROP")=="1"){
                             if(seat==1)return;
                             // Walk back from Firiona to the guest's side of the platform.
                             if(frame>=1120 && frame<1190){wire[28]=152;wire[29]=83;}
@@ -739,7 +744,7 @@ try
                     {
                         output.AppendLine(line);
                         if(line.Contains("lobby ") || line.Contains("campaign browser") || line.Contains("halt"))Console.WriteLine(line);
-                        if(discLoop && (line.Contains("disc browser") || line.Contains("private save") || line.Contains("disc shop") || line.Contains("unsupported disc") || line.Contains("disc checksum mismatch") ||
+                        if(discLoop && (line.Contains("disc weapon rolls") || line.Contains("disc browser") || line.Contains("private save") || line.Contains("disc shop") || line.Contains("unsupported disc") || line.Contains("disc checksum mismatch") ||
                            line.Contains("controller error") || line.Contains("disc scheduler invalid")))
                             Console.WriteLine($"[P{link.TestSlot+1}] {line}");
                     }
@@ -764,6 +769,17 @@ try
                     log.Split('\n').Any(line=>line.Contains("character check mismatch mask ") &&
                         !line.TrimEnd().EndsWith("mask 0"))))
                     throw new Exception("Mixed simulation was not negotiated or diverged");
+                if(args.Contains("--item-collection")){
+                    foreach(var weapon in new[]{"Briar (Uncommon)","Emberfang (Rare)","Frostbite (Rare)",
+                                                "Rimewood (Uncommon)","Stormcleaver (Epic)","Sunbrand (Epic)"})
+                        if(!log.Contains($"disc weapon P2 {weapon} verified"))
+                            throw new Exception($"Missing or damaged imported weapon {weapon}");
+                    if(!log.Contains("disc weapon after pickup P1 Emberfang (Rare)") ||
+                       log.Contains("disc weapon after pickup P2 Emberfang (Rare)"))
+                        throw new Exception("Emberfang did not transfer from guest to host");
+                    if(!log.Contains("disc weapon rolls verified"))
+                        throw new Exception("Missing merchant or loot variants");
+                }
             }
             if(count==1){
                 var host=games[0];

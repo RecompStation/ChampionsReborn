@@ -127,7 +127,7 @@ partial class Champions : Form, IMessageFilter {
                     Application.DoEvents();
                     var results=new List<string>{"pass,page,build,paint"};
                     for(int pass=0;pass<7;pass++){
-                        foreach(int id in new[]{1,2,4,5,1,6,0}){
+                        foreach(int id in new[]{1,2,4,7,5,1,6,0}){
                             var timer=Stopwatch.StartNew();
                             form.ShowPage(id);
                             double build=timer.Elapsed.TotalMilliseconds;
@@ -187,7 +187,7 @@ partial class Champions : Form, IMessageFilter {
                    DisplayUpdate("[rta-visual] 65536",sample) is not {Visual:NativeMode} ||
                    DisplayUpdate("[rta-visual] 2147483647",sample) is not {Visual:VisualMask} ||
                    DisplayUpdate("[rta-visual] 2147483648",sample)!=null)return 11;
-                foreach(int i in new[]{0,1,2,4,5,6}){
+                foreach(int i in new[]{0,1,2,4,7,5,6}){
                     form.ShowPage(i);
                     if(i==2){
                         var b=form.bindings["cross"];
@@ -253,7 +253,7 @@ partial class Champions : Form, IMessageFilter {
                             combo.Update();
                         }
                         CheckEdges();
-                        if(form.categories.Count(b=>b.Visible)!=4 || !form.actionsBar.Visible)return 15;
+                        if(form.categories.Count(b=>b.Visible)!=5 || !form.actionsBar.Visible)return 15;
                         form.rail.MoveTo(int.MaxValue);
                         CheckRepaint();
                         if(form.page.Controls.Cast<Control>().Any(c=>c.Bottom+form.page.Top>form.viewport.Height))return 16;
@@ -356,8 +356,8 @@ partial class Champions : Form, IMessageFilter {
         Btn(this,270,68+extra,112,"Themes",()=>ShowPage(6)).Tag=6;
         Add(this,new Label{Font=new Font("Segoe UI",10,FontStyle.Bold),ForeColor=gold,
             TextAlign=ContentAlignment.MiddleCenter},386,65+extra,123,44,"RecompEngine\n"+LocalTag(home));
-        foreach(var (id,title) in new[]{(1,"Display"),(2,"Controls"),(4,"Online"),(5,"Visuals")}){
-            var category=Btn(this,30+categories.Count*188,126+extra,182,title,()=>ShowPage(id));
+        foreach(var (id,title) in new[]{(1,"Display"),(2,"Controls"),(4,"Online"),(7,"Gameplay"),(5,"Visuals")}){
+            var category=Btn(this,30+categories.Count*150,126+extra,145,title,()=>ShowPage(id));
             category.Tag=id;
             categories.Add(category);
         }
@@ -430,7 +430,7 @@ partial class Champions : Form, IMessageFilter {
     // Construct the hidden panels on the UI thread. Yield between groups
     // of native handles so input and painting take priority.
     IEnumerable<Control> PrepareTabs(){
-        foreach(int n in new[]{1,5,2,4}){
+        foreach(int n in new[]{1,5,2,4,7}){
             if(tabs.ContainsKey(n))continue;
             var previousView=activeView;
             var view=ViewFor(n);
@@ -471,7 +471,7 @@ partial class Champions : Form, IMessageFilter {
         bool hadStatus=!string.IsNullOrWhiteSpace(status.Text);
         page.Visible=actionsBar.Visible=false;
         onThemes=n==6;
-        optionsOpen=n is 1 or 2 or 4 or 5;
+        optionsOpen=n is 1 or 2 or 4 or 5 or 7;
         if(optionsOpen)lastOption=n;
         int D(int v)=>(int)Math.Round(v*DeviceDpi/96d);
         viewport.SetBounds(D(30),status.Top-D(optionsOpen?380:436),D(optionsOpen?745:752),D(optionsOpen?308:425));
@@ -503,8 +503,9 @@ partial class Champions : Form, IMessageFilter {
         0=>(DeviceDpi,iso,profile,Ready(),File.Exists(iso),File.Exists(exe),File.Exists(automatic)),
         1=>(DeviceDpi,settings.Aspect,settings.WidthPx,settings.HeightPx,settings.Scale,settings.Full,settings.ShowFps,settings.RenderHz,VisualFlags(settings)&NativeMode),
         2=>(DeviceDpi,settings.Pad,settings.XboxGlyphs,File.GetLastWriteTimeUtc(keys)),
-        4=>(DeviceDpi,settings.ProfileName,settings.ChatPad,settings.ConfirmCampaignDownloads,settings.RebornGameplay,File.GetLastWriteTimeUtc(keys)),
+        4=>(DeviceDpi,settings.ProfileName,settings.ChatPad,settings.ConfirmCampaignDownloads,File.GetLastWriteTimeUtc(keys)),
         5=>(DeviceDpi,VisualFlags(settings),ToneLevels(settings),settings.ShadowQuality,settings.Geometry,settings.GraphicsApi,settings.FullContent,profile!=null && Unchanged(verified,iso),File.Exists(Path.Combine(engine,@"tools\portable\python\python.exe"))),
+        7=>(DeviceDpi,settings.RebornGameplay),
         6=>(DeviceDpi,scene,settings.ShowCharacters,settings.ShuffleThemes),
         _=>throw new ArgumentOutOfRangeException(nameof(n))
     };
@@ -520,7 +521,7 @@ partial class Champions : Form, IMessageFilter {
             actionsBar.SuspendLayout();
             try{
                 BuildPage(n);
-                if(n is 1 or 2 or 4 or 5)activeView.Remember();
+                if(n is 1 or 2 or 4 or 5 or 7)activeView.Remember();
                 activeView.Source=source;
             }finally{
                 page.ResumeLayout(false);
@@ -572,7 +573,8 @@ partial class Champions : Form, IMessageFilter {
         else if(n==4) OnlinePage();
         else if(n==5) VisualPage();
         else if(n==6) ThemePage();
-        if(n is 1 or 2 or 4 or 5){
+        else if(n==7) GameplayPage();
+        if(n is 1 or 2 or 4 or 5 or 7){
             foreach(Control child in page.Controls){
                 child.Enter-=RevealSetting;
                 child.Enter+=RevealSetting;
@@ -872,6 +874,17 @@ partial class Champions : Form, IMessageFilter {
         if(preview.ExitCode!=0)throw new InvalidOperationException(log.Trim());
         status.Text="Preview closed.";
     });
+    void GameplayPage(){
+        TextAt(page,0,4,730,"Gameplay settings",15,true);
+        TextAt(page,0,52,275,"Gameplay mode",11);
+        var mode=new BrassCombo();
+        Choice(mode,285,50,225,new[]{"Original","Reborn"},settings.RebornGameplay?1:0);
+        TextAt(page,0,106,735,"Original uses your existing characters and campaigns.",11);
+        TextAt(page,0,147,735,"Reborn adds new equipment and keeps its own saves.",11);
+        TextAt(page,0,188,735,"Online play requires matching official content. Modified packs run offline.",10);
+        TextAt(page,0,229,735,"Applies on the next launch, independently of the renderer.",10);
+        Btn(actionsBar,0,2,200,"Apply gameplay",()=>Save(settings with{RebornGameplay=mode.SelectedIndex==1}),true);
+    }
     void OnlinePage(){
         TextAt(page,0,4,730,"Online settings",15,true);
         TextAt(page,0,49,146,"Profile name",11);
@@ -886,17 +899,13 @@ partial class Champions : Form, IMessageFilter {
         var confirm=new BrassCombo();
         TextAt(page,0,250,315,"Confirm campaign downloads",11);
         Choice(confirm,340,250,150,new[]{"Off","On"},settings.ConfirmCampaignDownloads?1:0);
-        var gameplay=new BrassCombo();
-        TextAt(page,375,49,132,"Gameplay",11);
-        Choice(gameplay,510,48,200,new[]{"Original","Reborn"},settings.RebornGameplay?1:0);
-        TextAt(page,0,119,735,"Reborn uses separate saves and requires matching content online.",10);
         Btn(actionsBar,0,2,190,"Apply online",()=>{
             string name=profile.Text.Trim();
             if(!OnlineRoom.ValidName(name))throw new Exception("Enter 1-10 letters (A-Z), digits, spaces, underscores or hyphens.");
             SaveBindings();
-            Save(settings with{ProfileName=name,ChatPad=chatPad.SelectedIndex,ConfirmCampaignDownloads=confirm.SelectedIndex==1,RebornGameplay=gameplay.SelectedIndex==1});
+            Save(settings with{ProfileName=name,ChatPad=chatPad.SelectedIndex,ConfirmCampaignDownloads=confirm.SelectedIndex==1});
         });
-        Btn(actionsBar,200,2,190,"Reset defaults",()=>{profile.Text="Player";chatPad.SelectedIndex=4;confirm.SelectedIndex=0;gameplay.SelectedIndex=0;bindings["chat"].Text=defaults["chat"];});
+        Btn(actionsBar,200,2,190,"Reset defaults",()=>{profile.Text="Player";chatPad.SelectedIndex=4;confirm.SelectedIndex=0;bindings["chat"].Text=defaults["chat"];});
     }
     void ControlsPage(){
         TextAt(page,0,4,460,"Keyboard & mouse",12,true);

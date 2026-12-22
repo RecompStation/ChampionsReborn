@@ -11,7 +11,15 @@ import struct
 RELEASE_HASH = None
 HEADER = struct.Struct("<4sHH")
 ROW = struct.Struct("<Bhh")
-PACK_LIMIT = HEADER.size + 64 * (ROW.size + 63) + 32
+WEAPON = struct.Struct("<BBBHHBBBB")
+PACK_LIMIT = HEADER.size + 64 * (ROW.size + 63) + 32 + 1 + 32 * (WEAPON.size + 56)
+TIERS = {'uncommon':1, 'rare':2, 'epic':3}
+ELEMENTS = {'fire':21, 'cold':22, 'poison':23, 'shock':24}
+# Only the first 45 catalogue entries are supported here. Index 10 is ammunition.
+WEAPONS = ('shortbow longbow compbow darkwoodbow huntersbow recurvebow trueshotbow greatbow battlebow warbow '
+           'arrows dagger dirk kris blade shortsword lightsword gladiussword longsword rapier scimitar shamshir '
+           'falchion sword heavysword claymore broadsword flamberge bastardsword greatsword warsword twohandedsword '
+           'cleaver hatchet handaxe lightaxe axe longaxe twinaxe largeaxe heavyaxe broadaxe battleaxe waraxe greataxe').split()
 REPAIR = "Missing or damaged Reborn.pak. Restore Content/Reborn.pak from the same setup archive or reinstall."
 
 GAMES = {'rta': '1DC268', 'rta-eu-101': '1DD008'}
@@ -50,8 +58,28 @@ def inputs(root, game, *, bundled=False):
         yield folder.name, path.read_bytes()
 
 
+def weapon_rows(items):
+    seen, totals, result = set(), {}, []
+    require(len(items)<=32, 'Too many weapons')
+    for uid, values in sorted(items.items()):
+        base, tier, loot, shop, damage, element, low, high = values
+        require(re.fullmatch(r'[a-z][a-z0-9_]{0,30}\.[a-z][a-z0-9_]{0,23}', uid)
+                and number(base,0,44) and base!=10 and number(tier,1,3)
+                and number(loot,0,10000) and number(shop,0,10000) and (loot or shop)
+                and number(damage,1,50) and number(element,21,24)
+                and number(low,1,50) and number(high,low,50), f'Invalid weapon {uid}')
+        signature = base, damage, element, low, high
+        require(signature not in seen, f'Duplicate weapon effects for {uid}')
+        seen.add(signature)
+        a,b = totals.get(base,(0,0))
+        require(max(a+loot,b+shop)<=10000, f'Roll weights exceed 100% for {uid}')
+        totals[base] = a+loot,b+shop
+        result.append(','.join([uid,*map(str,values)]))
+    return ('|'+';'.join(result)).encode('ascii') if result else b''
+
+
 def compile_packs(sources):
-    packs, rules = {}, {}
+    packs, rules, items = {}, {}, {}
     for name, data in sources:
         pack = json.loads(data.decode('utf-8-sig'), object_pairs_hook=unique)
         require(type(pack) is dict and set(pack) == {'id','schema','version','requires','definitions','labels'}
@@ -63,10 +91,20 @@ def compile_packs(sources):
                 and type(pack['labels']) is dict, f'Invalid fields in {key}')
         packs[key] = pack
         for rule in pack['definitions']:
+            if type(rule) is dict and rule.get('type')=='weapon':
+                require(set(rule)=={'id','type','base','rarity','lootBP','shopBP','damage','element','min','max'},
+                        'Invalid weapon schema')
+                uid = rule['id']
+                require(isinstance(uid,str) and uid.startswith(key+'.') and uid not in items and uid not in rules
+                        and rule['base'] in WEAPONS and isinstance(rule['rarity'],str) and isinstance(rule['element'],str),
+                        'Invalid or duplicate weapon')
+                items[uid] = (WEAPONS.index(rule['base']), TIERS.get(rule['rarity']), rule['lootBP'],rule['shopBP'],
+                              rule['damage'], ELEMENTS.get(rule['element']), rule['min'],rule['max'])
+                continue
             require(type(rule) is dict and set(rule) == {'id','event','stat','add','basisPoints'}, 'Invalid modifier schema')
             uid = rule['id']
             require(isinstance(uid,str) and uid.startswith(key+'.') and valid(uid[len(key)+1:])
-                    and uid not in rules and len(rules)<64, f'Invalid or duplicate modifier {uid}')
+                    and uid not in rules and uid not in items and len(rules)<64, f'Invalid or duplicate modifier {uid}')
             require(rule['event']=='pickup' and rule['stat']=='gold'
                     and number(rule['add'], -10000, 10000) and number(rule['basisPoints'], -10000, 10000),
                     f'Unsupported event or modifier in {uid}')
@@ -87,18 +125,25 @@ def compile_packs(sources):
         done.add(key)
     for key in packs:
         verify(key, set())
-    # Wire version 1 defines pickup.gold only. Sorted IDs define evaluation order.
+    # Retain the original modifier section and append sorted weapon definitions when present.
     payload = '1|' + ';'.join(f"{uid},{r['add']},{r['basisPoints']}" for uid,r in sorted(rules.items()))
-    return payload.encode('ascii')
+    return payload.encode('ascii') + weapon_rows(items)
 
 
 def encode_pack(blob):
     require(blob.startswith(b'1|'), 'Unknown gameplay format')
-    rows = blob[2:].split(b';') if blob[2:] else []
-    data = bytearray(HEADER.pack(b'CRPK', 1, len(rows)))
+    modifiers, _, weapons = blob[2:].partition(b'|')
+    rows = modifiers.split(b';') if modifiers else []
+    data = bytearray(HEADER.pack(b'CRPK', 2 if weapons else 1, len(rows)))
     for row in rows:
         name, add, points = row.split(b',')
         data += ROW.pack(len(name), int(add), int(points)) + name
+    if weapons:
+        entries = weapons.split(b';')
+        data.append(len(entries))
+        for entry in entries:
+            name,*values = entry.split(b',')
+            data += WEAPON.pack(len(name),*map(int,values)) + name
     # The trailer detects accidental damage. Approval uses the separate build hash.
     return bytes(data) + hashlib.sha256(data).digest()
 
@@ -108,7 +153,7 @@ def decode_pack(raw):
     data = raw[:-32]
     require(hashlib.sha256(data).digest() == raw[-32:], REPAIR)
     magic, version, count = HEADER.unpack_from(data)
-    require(magic == b'CRPK' and version == 1 and count <= 64, REPAIR)
+    require(magic == b'CRPK' and version in (1,2) and count <= 64, REPAIR)
     offset, previous, rows = HEADER.size, b'', []
     for _ in range(count):
         require(offset + ROW.size <= len(data), REPAIR)
@@ -121,8 +166,23 @@ def decode_pack(raw):
                 and abs(add) <= 10000 and abs(points) <= 10000, REPAIR)
         rows.append(b'%s,%d,%d' % (name, add, points))
         previous = name
+    items = {}
+    if version==2:
+        require(offset<len(data) and 1<=data[offset]<=32, REPAIR)
+        previous = ''
+        length = data[offset]
+        offset += 1
+        for _ in range(length):
+            require(offset+WEAPON.size<=len(data), REPAIR)
+            size,*values = WEAPON.unpack_from(data,offset)
+            offset += WEAPON.size
+            name = data[offset:offset+size].decode('ascii',errors='replace')
+            require(name>previous and all(row.split(b',')[0]!=data[offset:offset+size] for row in rows), REPAIR)
+            items[name] = values
+            previous = name
+            offset += size
     require(offset == len(data), REPAIR)
-    return b'1|' + b';'.join(rows)
+    return b'1|' + b';'.join(rows) + weapon_rows(items)
 
 
 def distribution(root):
@@ -150,7 +210,7 @@ def prepare(root, game, progress, binary=None, *, reference=None):
     if binary:
         import mmap
         with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
-            require(image.find(b"RTA_CONTENT_V1") >= 0, 'Rebuild this ISO once for Reborn gameplay.')
+            require(image.find(b"RTA_CONTENT_V1") >= 0 and image.find(b"RTA_ITEMS_V1") >= 0, 'Rebuild this ISO once for Reborn gameplay.')
     if RELEASE_HASH is not None:
         try:
             with (root/'Reborn.pak').open('rb') as stream:
@@ -197,7 +257,7 @@ def checked(progress, digest, blob, reference):
         version = (progress/'current').read_text().strip()
         require(re.fullmatch('[0-9]{19}', version), 'Invalid Reborn save pointer')
         validate(progress/version, digest)
-    require(re.fullmatch(rb'1\|[a-z0-9_,.;-]*', blob), 'Invalid gameplay cache')
+    require(re.fullmatch(rb'1\|[a-z0-9_,.;-]*(?:\|[a-z0-9_,.;]+)?', blob), 'Invalid gameplay cache')
     return digest, blob.decode('ascii')
 
 
@@ -207,6 +267,10 @@ def validate(directory, digest):
         return
     require(digest and path.is_file() and path.stat().st_size<=256, 'Missing Reborn gameplay data')
     payload = json.loads(path.read_bytes(), object_pairs_hook=unique)
+    # The first item release accepts the empty framework generation. The next
+    # atomic save stamps the new identity. Never accept this for arbitrary mods.
+    if digest == 'd675daba0a4bebcf35cbc047a9aea417cdcf755ca475fa97a1b80ea4ccd011a7' and payload == extension(hashlib.sha256(b'1|').hexdigest()):
+        return
     require(type(payload) is dict and number(payload.get("schema"),1,1) and payload==extension(digest),
             'Different Reborn gameplay data. Restore the matching content packs before playing.')
 

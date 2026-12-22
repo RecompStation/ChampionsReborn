@@ -81,7 +81,7 @@ class Desktop:
             b = ttk.Button(c,text=name,command=lambda page=name:self.show(page))
             b.place(x=30+i*120,y=h+6,width=112,height=38)
             self.nav[name] = b
-        self.categories = ("Display","Controls","Online","Visuals")
+        self.categories = ("Display","Controls","Online","Gameplay","Visuals")
         for name in self.categories:
             self.nav[name] = ttk.Button(c,text=name,command=lambda page=name:self.show(page))
         self.path = tk.StringVar(value=app.DISC.read_text().strip() if app.DISC.exists() else "")
@@ -92,6 +92,7 @@ class Desktop:
         self.visual_page()
         self.controls_page()
         self.online_page()
+        self.gameplay_page()
         self.theme_page()
         self.refresh()
         self.show("Play")
@@ -122,7 +123,7 @@ class Desktop:
             b.configure(style="Selected.TButton" if active else "TButton")
             if key in self.categories:
                 if options:
-                    b.place(x=30+188*self.categories.index(key),y=self.header+64,width=182,height=38)
+                    b.place(x=30+150*self.categories.index(key),y=self.header+64,width=145,height=38)
                 else:
                     b.place_forget()
         for key in self.pages:
@@ -434,6 +435,27 @@ class Desktop:
                 self.start(["--asset-preview",str(Path(self.path.get()).expanduser().resolve()),asset.get()])
         self.button(row,"Preview asset",preview)
 
+    def gameplay_page(self):
+        p=self.page("Gameplay","Gameplay settings")
+        flag=self.data/"reborn-gameplay"
+        row=self.row(p)
+        ttk.Label(row,text="Gameplay mode",width=22).pack(side="left")
+        mode=ttk.Combobox(row,values=("Original","Reborn"),state="readonly",width=22)
+        mode.current(int(flag.is_file()))
+        mode.pack(side="left")
+        for label in ("Original uses your existing characters and campaigns.",
+                      "Reborn adds new equipment and keeps its own saves.",
+                      "Online play requires matching official content. Modified packs run offline.",
+                      "Applies on the next launch, independently of the renderer."):
+            ttk.Label(p,text=label,wraplength=680).pack(anchor="w",pady=8)
+        def apply():
+            if mode.current()==1:
+                flag.touch()
+            else:
+                flag.unlink(missing_ok=True)
+            self.status.set("Gameplay settings saved")
+        self.button(self.actions_row(p),"Apply gameplay",apply,True)
+
     def online_page(self):
         p=self.page("Online","Online settings")
         path=self.data/"keys.ini"
@@ -449,8 +471,6 @@ class Desktop:
                                state="readonly",width=25)
         self.chat.current(self.app.chat_pad(self.data))
         self.chat.pack(side="left")
-        self.reborn=tk.BooleanVar(value=(self.data/"reborn-gameplay").is_file())
-        ttk.Checkbutton(p,text="Reborn gameplay (separate saves, matching content required online)",variable=self.reborn).pack(anchor="w",pady=5)
         self.confirm_campaign=tk.BooleanVar(value=self.app.confirm_campaign(self.data))
         ttk.Checkbutton(p,text="Confirm campaign downloads",variable=self.confirm_campaign).pack(anchor="w",pady=5)
         ttk.Label(p,text="Lobby names are unverified. Use 1-10 letters, digits, spaces, underscores or hyphens.").pack(anchor="w",pady=10)
@@ -461,18 +481,12 @@ class Desktop:
             write_keys(path,{"chat":self.chat_key.get()})
             (self.data/"profile-name.txt").write_text(name)
             (self.data/"chat-pad.txt").write_text(str(self.chat.current()))
-            flag=self.data/"reborn-gameplay"
-            if self.reborn.get():
-                flag.touch()
-            else:
-                flag.unlink(missing_ok=True)
             (self.data/"confirm-campaign.txt").write_text("1" if self.confirm_campaign.get() else "0")
             self.status.set("Online settings saved")
         def reset():
             self.profile.set("Player")
             self.chat_key.set(KEYS["chat"])
             self.chat.current(4)
-            self.reborn.set(False)
             self.confirm_campaign.set(False)
         row=self.actions_row(p)
         self.button(row,"Apply online",apply,True)

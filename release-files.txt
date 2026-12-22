@@ -22,6 +22,7 @@ Launcher/Art/Fear.png
 Launcher/Art/Hate.png
 engine/scripts/rta_content.py
 engine/runtime/include/ps2/content.hpp
+engine/runtime/include/ps2/rta_items.hpp
 engine/scripts/rta_saves.py
 engine/.gitattributes
 engine/.gitignore

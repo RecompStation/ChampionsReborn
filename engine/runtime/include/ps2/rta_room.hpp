@@ -210,6 +210,8 @@ bool lootRoll(Cpu &cpu);
 void pickupGranted(Cpu &cpu);
 void trackItem(unsigned object);
 bool itemPickup(Cpu &cpu);
+void rebornItemRoll(Cpu &cpu);
+void rebornItemName(Cpu &cpu);
 void contentPickup(Cpu &cpu);
 bool goldPickup(Cpu &cpu);
 bool dispatchHostEvents(Cpu &cpu);

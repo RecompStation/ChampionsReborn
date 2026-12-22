@@ -102,6 +102,20 @@ internal static class Pack
                 }
         doc["id"]=id;
     }
+    public static void MoveFolder(string manifest,string target,byte[] original)
+    {
+        string source=Path.GetDirectoryName(manifest)!;
+        string parent=Path.GetDirectoryName(target)!;
+        Directory.CreateDirectory(parent);
+        foreach(string path in new[]{manifest,source,Path.GetDirectoryName(source)!,parent})
+            if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)
+                throw new IOException("Cannot move linked pack paths.");
+        if(Directory.Exists(target) || File.Exists(target))
+            throw new IOException("A folder or file already exists at the destination.");
+        if(!File.ReadAllBytes(manifest).SequenceEqual(original))
+            throw new IOException("The manifest changed on disk. Reopen it before moving.");
+        Directory.Move(source,target);
+    }
     public static void Write(string path, string json, byte[]? previous)
     {
         string dir=Path.GetDirectoryName(path)!;

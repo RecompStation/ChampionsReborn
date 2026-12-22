@@ -91,7 +91,8 @@ if __name__=='__main__':
     generation = (peer/'current').read_text().strip()
     if not re.fullmatch('[0-9]{19}',generation):
         raise ValueError('Invalid fixture pointer')
-    sources = list(content.inputs(ROOT/'Content','rta',bundled=True))
+    # This fixture supplies its own Vanguard definitions and fixed inventory slots.
+    sources = list(content.inputs(ROOT/'Content','rta',bundled=True))[:2]
     sources.append(('vanguard',(ROOT/'examples/vanguard/manifest.json').read_bytes()))
     payload = content.compile_packs(sources)
     pack = content.encode_pack(payload)

@@ -10,7 +10,28 @@ Both packagers include rooms.url.txt when present. Before an official release, p
 
 ## Gameplay content
 
-Use Release.ps1 to generate the reference and build both setups together. The release compiler includes Content/Base and Content/Reborn and excludes local Content/Expansions. Keep JSON in the checkout. Distribute only Content/Reborn.pak as gameplay data. A gameplay change requires a new matching setup. No per-release hash registry or ISO retranslation is required.
+For local testing, run `./Build-Launcher.ps1` once to install the development launcher at the
+project root. It reads the current official content on each game start. `Release.ps1` publishes
+a separate Windows launcher to `Launcher/release` and packages that copy with the matching
+fingerprint. Running a release build leaves the development executable in place.
+
+Use the editor's **Pack** tab to promote tested expansions. The release compiler combines
+`Content/Base`, `Content/Reborn` and each `Content/Official/<id>/manifest.json` into one
+`Content/Reborn.pak`. It excludes `Content/Expansions`. Commit official manifests and review
+their dependencies. Both setups must come from the same build. Players need the new setup
+for gameplay changes. They can reuse their existing ISO build.
+
+After both packages pass, `Release.ps1` records the official gameplay in
+`Content/Official/history.json`. Include this file in the release commit so future builds
+can recognise earlier versions, including skipped releases. Keep its previous entries.
+Only compatible fingerprints are embedded in the player loader. The source manifests
+and history file stay in the checkout.
+
+An upgrade requires every previous item ID, base and stored modifier signature to remain
+available. New items, shop changes and display names are safe for this check. Removing or
+renaming an ID, changing its base or changing saved effects can prevent an older save from
+loading. Test representative saves before publishing. The next successful save records
+the current version. Keep backups before updating if you may need to roll back.
 
 ## Prepare both downloads
 

@@ -82,6 +82,7 @@ partial class Champions : Form, IMessageFilter {
         ["l1"]="Left Shift, Mouse X2",["r1"]="F",["l2"]="Q",["r2"]="R",
         ["start"]="Esc",["select"]="Tab, Backspace",["l3"]="X",["r3"]="C",["chat"]="F6"};
     [STAThread] static int Main(string[] args){
+        if(args.Length==1 && args[0]=="--check-development")return GameLink.GameplayHash==null?0:1;
         if(args.Length==2 && args[0]=="--check-content")return GameLink.GameplayHash==args[1]?0:1;
         ApplicationConfiguration.Initialize();
         var checkFolder=Directory.GetCurrentDirectory();

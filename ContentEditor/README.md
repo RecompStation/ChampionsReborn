@@ -2,6 +2,22 @@
 
 Open `RebornEditor.exe` in the checkout. This Windows x64 desktop tool runs independently of the launcher. It needs .NET 10 Desktop Runtime, the checkout's Content and engine folders, and the existing portable Python or Python 3 on PATH. Keep `ContentEditor/compiler.py` in place. The editor does not require an ISO or running game.
 
+## Move a pack into a release
+
+1. Use **Save as expansion** to install a draft in `Content/Expansions/<id>`. Test it locally.
+2. Open the installed manifest, save edits and choose **Pack > Promote to official**.
+   The editor validates the release without local test dependencies, then moves the folder
+   to `Content/Official/<id>`. It keeps the pack ID and refuses to overwrite an existing folder.
+3. Check the sidebar status. **Official** means the pack is included in the next build.
+   The development launcher reads official sources at each game start. Save edits and relaunch
+   the game to test them. The launcher window can stay open. No release build is needed.
+   Other testing packs can still make your local session modified. Follow [the release guide](../RELEASING.md)
+   to build and publish both setups.
+
+Use **Pack > Move to testing** to remove an official source from future builds. Move dependent
+packs back first. Removing items can make older saves incompatible. Base and Reborn are fixed
+sources. Save upgrades apply to compatible official progress only. Testing saves stay separate.
+
 ## Preview an item
 
 The preview stays beside the **Items** form and updates automatically when you select an item, change its base or undo an edit. It reads the launcher's disc.path or you can use **ISO…** for this session only. Previewing requires your local US 2.00 or EU 1.01 disc and the matching launcher build. Keep the published helper in `ContentEditor/out`. Regular editing works without a disc.

@@ -28,6 +28,14 @@ Use **Choose ISO** on Windows or `./Champions.sh --choose` on Linux to switch. E
 
 To add another verified revision, add a unique ID and game directory to [the catalog](engine/profiles.json) with the disc and boot hashes, size in bytes, languages and SYSTEM.CNF fields. Start with `patchSet` set to `original`. Never reuse US addresses without verifying the new executable. Test with `python engine/tests/rta_profiles.py` and build locally from the matching disc. Keep disc images and generated game files out of Git.
 
+## Windows development launcher
+
+Run `./Build-Launcher.ps1` once in PowerShell with the .NET 10 SDK to create the checkout's
+`ChampionsReborn.exe`. Repeat after launcher source changes. On each game start it computes the
+official gameplay fingerprint from Base, Reborn and `Content/Official`. Save edits and start a
+new game session to pick them up. Gameplay changes in `Content/Expansions` still use separate
+offline progress. Multiplayer peers need matching gameplay fingerprints.
+
 ## Build and publish both setup packages
 
 Run ` .\Release.ps1 ` in PowerShell with the .NET 10 SDK and Python 3. See the [release checklist](RELEASING.md) for versioning, testing, GitHub publishing and rollback.
@@ -57,7 +65,9 @@ to each model. Some grips and foot placements may differ between races.
 
 Both supported editions use Reborn with any graphics preset. Each edition keeps its own Reborn/Progress directory. Legacy progress stays untouched. Build each ISO once with this version. Later manifest edits only require restarting the game.
 
-Player installations load `Content/Reborn.pak` when Reborn gameplay starts. To restore the installed version offline, choose **Options → Gameplay → Repair content packs**. The launcher keeps changed files in a dated folder under `Content Backups` next to the launcher and leaves saves alone. In a Git checkout, repair restores the committed Base and Reborn manifests and moves local expansion folders into that backup. Move a test folder back to `Content/Expansions` to enable it again. A valid modified pack runs offline and stores its own saves under `Reborn/Modified/<fingerprint>/Progress`. Restore the standard pack to return to regular Reborn saves and multiplayer.
+Player installations load `Content/Reborn.pak` when Reborn gameplay starts. To restore the installed version offline, choose **Options → Gameplay → Repair content packs**. The launcher keeps changed files in a dated folder under `Content Backups` next to the launcher and leaves saves alone. In a Git checkout, repair restores the committed Base, Reborn and Official manifests and moves local expansions and uncommitted extra official pack folders into that backup. Move a test folder back to `Content/Expansions` to enable it again. A valid modified pack runs offline and stores its own saves under `Reborn/Modified/<fingerprint>/Progress`. Restore the standard pack to return to regular Reborn saves and multiplayer.
+
+Compatible official updates keep your existing Reborn progress. The next successful save records the new gameplay version. Local testing saves remain separate. Pack authors can use [the content editor](ContentEditor/README.md) to promote an expansion for the next release.
 
 Reborn adds six named weapons to eligible loot and merchant rolls. Firiona also stocks one extra Emberfang whenever the hub generates fresh weapon stock. Look for Briar, Rimewood, Emberfang, Frostbite, Stormcleaver and Sunbrand. Each uses an existing weapon model and icon with its own damage bonus and elemental effect. It starts with separate progress and does not automatically import characters. Keep matching packs available when reopening saves. Reborn sessions require an updated room service and the same gameplay fingerprint on every client. See the [Reborn manifest](Content/Reborn/manifest.json) and [Vanguard example](examples/vanguard/manifest.json) for the content format.
 

@@ -96,6 +96,24 @@ public partial class Editor
         RemoveBonus(set,set);
         Check(set["pieces"]!.ToString()=="3" && !set.ContainsKey("additionalBonuses"),"Bonus removal failed");
         Navigate("Pack");Snapshot("pack");
+        Check(LocationOfPack()=="Draft","Example unexpectedly marked official");
+        string draftPath=path;
+        path=Pack.At("Content/Expansions/vanguard/manifest.json");Navigate("Pack");
+        Check(PackStatus.Text=="Testing","Expansion status");Snapshot("promotion");
+        path=Pack.At("Content/Official/vanguard/manifest.json");Navigate("Pack");
+        Check(PackStatus.Text=="Official","Official status");Snapshot("demotion");
+        path=draftPath;
+        string testing=Path.Combine(folder,"Expansions","sample"),official=Path.Combine(folder,"Official","sample");
+        Directory.CreateDirectory(testing);
+        string manifest=Path.Combine(testing,"manifest.json");
+        File.Copy(path,manifest);
+        var source=File.ReadAllBytes(manifest);
+        try{Pack.MoveFolder(manifest,official,Array.Empty<byte>());throw new Exception("Stale move succeeded");}
+        catch(IOException){}
+        Pack.MoveFolder(manifest,official,source);
+        Check(!Directory.Exists(testing),"Duplicate testing folder");
+        Pack.MoveFolder(Path.Combine(official,"manifest.json"),testing,source);
+        Check(File.ReadAllBytes(manifest).SequenceEqual(source),"Moved manifest changed");
         Pack.RenamePack(doc,"sample");
         Check(doc["sets"]!["sample.warden"]!=null &&
             doc["merchants"]!["hub"]![0]!["item"]!.ToString()=="sample.dawnstrike" &&

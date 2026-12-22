@@ -98,7 +98,7 @@ class Updates(unittest.TestCase):
                 self.assertEqual([p for p in names if p.startswith("Content/")],["Content/Reborn.pak"])
                 pack = read("Content/Reborn.pak")
                 self.assertEqual(pack,expected)
-                self.assertEqual(hashlib.sha256(content.decode_pack(pack)).hexdigest(),reference)
+                self.assertEqual(content.gameplay_hash(content.decode_pack(pack)),reference)
                 self.assertEqual(read("engine/scripts/rta_content.py"),script)
                 with tempfile.TemporaryDirectory() as directory:
                     root = Path(directory)
@@ -118,7 +118,10 @@ class Updates(unittest.TestCase):
                                                     capture_output=True,text=True)
                             if status:
                                 self.assertEqual(result.returncode,0,result.stderr)
-                                self.assertEqual(result.stdout.split()[-1],status)
+                                self.assertEqual(result.stdout.split()[2],status)
+                                if status=='official':
+                                    gameplay,names=content.split_names(content.decode_pack(pack))
+                                    self.assertEqual(result.stdout.split(),[reference,gameplay.decode(),status]+([names] if names else []))
                             else:
                                 self.assertNotEqual(result.returncode,0)
                                 self.assertIn("Repair content packs",result.stderr)
@@ -142,7 +145,8 @@ class Updates(unittest.TestCase):
 
     def test_windows(self):
         with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as z:
-            for path in ["VERSION","Launcher/Updates.cs","ChampionsReborn.exe","Build-RTA.ps1"]:
+            self.assertEqual(z.read("ChampionsReborn.exe"),(ROOT/"Launcher/release/ChampionsReborn.exe").read_bytes())
+            for path in ["VERSION","Launcher/Updates.cs","Build-RTA.ps1"]:
                 self.assertEqual(z.read(path),(ROOT/path).read_bytes())
 
     def test_linux_rebuild_commands(self):

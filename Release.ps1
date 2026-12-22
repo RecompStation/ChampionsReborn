@@ -11,13 +11,14 @@ try {
     } else { 'python' }
     $gameplay = & $python -I -B engine/scripts/rta_content.py --fingerprint Content
     if ($LASTEXITCODE -or $gameplay -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid gameplay reference' }
-    dotnet publish Launcher/Champions.csproj "-p:GameplayHash=$gameplay" -c Release -o Launcher/out "-p:Version=$version"
+    dotnet publish Launcher/Champions.csproj "-p:GameplayHash=$gameplay" -c Release -o Launcher/release "-p:Version=$version"
     if ($LASTEXITCODE) { throw 'Launcher publish failed' }
-    Copy-Item Launcher/out/ChampionsReborn.exe ChampionsReborn.exe -Force
     foreach ($script in 'package.py','Linux/package_linux.py','engine/tests/rta_build_cache.py','UpdateTests.py') {
         & $python $script
         if ($LASTEXITCODE) { throw "$script failed" }
     }
+    & $python -I -B engine/scripts/rta_content.py --record-release Content $gameplay
+    if ($LASTEXITCODE) { throw 'Could not record official save compatibility' }
     Write-Host "For GitHub release v$version upload only these two assets"
     Get-FileHash Champions-Setup.zip,Champions-Setup-Linux.tar.gz | Format-List Path,Hash
 } finally { Pop-Location }

@@ -46,7 +46,7 @@ def catalogue():
             bases.setdefault(family, []).append(key)
     packs = {}
     content = root / 'Content'
-    for path in [content/'Base', content/'Reborn', *(content/'Expansions').glob('*')]:
+    for path in [content/'Base', content/'Reborn', *(content/'Official').glob('*'), *(content/'Expansions').glob('*')]:
         if path.is_dir() and (path/'manifest.json').is_file():
             try:
                 info = json.loads((path/'manifest.json').read_bytes())
@@ -60,23 +60,47 @@ def catalogue():
                 requirements=list(c.REQUIRE), elements=list(c.ELEMENTS), packs=packs)
 
 
-def validate(data):
+def check_build(sources):
+    c.require(len(sources) <= 32, 'Too many content packs')
+    blob = c.compile_packs(sources.items())
+    c.require(c.decode_pack(c.encode_pack(blob)) == blob, 'Gameplay pack round trip failed')
+    return blob
+
+
+def validate(data, action='validate', content=None):
+    content=content or root/'Content'
     pack = json.loads(data.decode('utf-8-sig'), object_pairs_hook=c.unique)
     key = pack['id']
     c.require(c.valid(key), 'Use a lowercase pack ID, starting with a letter (31 characters max).')
     c.require(len(data) <= 131072, 'Manifest exceeds 128 KiB.')
-    sources = dict(c.inputs(root / 'Content', 'rta'))
+    sources = dict(c.inputs(content,'rta'))
     names = [name for name in sources if name.lower() == key]
     sources[names[0] if names else key] = data
-    c.require(len(sources) <= 32, 'Too many content packs')
-    blob = c.compile_packs(sources.items())
-    c.require(c.decode_pack(c.encode_pack(blob)) == blob, 'Gameplay pack round trip failed')
-    return dict(hash=c.gameplay_hash(blob), size=len(blob))
+    blob=check_build(sources)
+    bundled=dict(c.inputs(content,'rta',bundled=True))
+    installed=next((name for name in bundled if name.lower()==key),None)
+    result=dict(hash=c.gameplay_hash(blob), size=len(blob))
+    if action in ('promote','demote'):
+        c.require(key not in ('base','reborn') and len(names)==1 and
+                  (installed is None)==(action=='promote'), 'Pack location changed. Reopen the manifest.')
+        before=check_build(bundled)
+        if action=='promote':
+            bundled[key]=data
+        else:
+            del bundled[key]
+        after=check_build(bundled)
+        def identities(payload):
+            return c.saved_items(c.split_names(payload)[0].decode('ascii'))
+        result['compatible']=identities(before).items()<=identities(after).items()
+    elif installed:
+        bundled[installed]=data
+        check_build(bundled)  # Official sources cannot depend on local tests.
+    return result
 
 
 if __name__ == '__main__':
     try:
-        result = catalogue() if sys.argv[1] == 'catalogue' else validate(sys.stdin.buffer.read())
+        result = catalogue() if sys.argv[1] == 'catalogue' else validate(sys.stdin.buffer.read(),sys.argv[1])
     except Exception as exc:
         result = {'error': str(exc) or type(exc).__name__}
     print(json.dumps(result))

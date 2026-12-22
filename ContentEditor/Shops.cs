@@ -188,6 +188,21 @@ public partial class Editor
     {
         Heading("Manifest");
         Hint("Schema 1   /   Dependencies must match installed versions. Renaming changes local item and set IDs.");
+        var status=LocationOfPack();
+        var release=Card("Distribution   /   "+status);
+        release.Children.Add(Text(status switch {
+            "Testing"=>"This expansion runs locally. Promote it to include it in the next release.",
+            "Official"=>"Included in the next release. Moving it to testing removes it from the official build.",
+            "Built-in"=>"Base and Reborn are always included in releases.",
+            _=>"Save as expansion first, then promote the installed copy here."
+        },13));
+        if(status is "Testing" or "Official"){
+            bool promote=status=="Testing";
+            var move=Btn(promote?"Promote to official":"Move to testing",()=>MovePack(promote),promote);
+            move.HorizontalAlignment=HorizontalAlignment.Left;
+            move.Margin=new Thickness(0,10,0,0);
+            release.Children.Add(move);
+        }
         var details=Card("Pack identity");
         Line(details,Field("Pack ID",Btn(Id+"   ·   Rename",()=>{
             var next=Ask("Rename pack","Pack ID",Id);
@@ -223,7 +238,10 @@ public partial class Editor
         Shortcut("Reborn   /   official source","Content/Reborn/manifest.json");
         Shortcut("Vanguard   /   example","examples/vanguard/manifest.json");
         foreach(string key in catalog["packs"]!.AsObject().Select(p=>p.Key))
-            if(key is not ("base" or "reborn"))Shortcut(key+"   /   installed expansion",$"Content/Expansions/{key}/manifest.json");
+            if(key is not ("base" or "reborn")){
+                Shortcut(key+"   /   official",$"Content/Official/{key}/manifest.json");
+                Shortcut(key+"   /   testing",$"Content/Expansions/{key}/manifest.json");
+            }
         files.Children.Add(Text("Use Save as to make a working copy. Save as expansion writes to Content/Expansions/<id>/manifest.json. Modified packs use separate offline progress.",13));
         int preserved=Definitions.Count-Items.Count();
         if(preserved>0)files.Children.Add(Text($"{preserved} event modifiers preserved with their labels. These entries are read-only here."));

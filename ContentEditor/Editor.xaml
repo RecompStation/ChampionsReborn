@@ -79,6 +79,7 @@
   <Border x:Name="Sidebar" DockPanel.Dock="Left" Width="250" Background="#20343D" Padding="12,18">
    <DockPanel>
     <StackPanel DockPanel.Dock="Top">
+     <TextBlock x:Name="PackStatus" Margin="7,0,0,2" Foreground="#ECC48A" FontSize="12" FontWeight="SemiBold"/>
      <TextBlock x:Name="PackName" FontSize="19" Foreground="White" Margin="7,0,0,10" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
      <UniformGrid x:Name="Nav" Columns="2" Rows="2"/>
      <Border Height="1" Background="#465960" Margin="4,15"/>

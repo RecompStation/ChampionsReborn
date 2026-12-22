@@ -495,6 +495,127 @@ class Framework(unittest.TestCase):
             self.assertEqual(backup.read_bytes(), b"test")
             self.assertFalse(self.progress.exists())
 
+    def test_official_promotion_and_repair(self):
+        import runpy
+        validate=runpy.run_path(str(ROOT/'ContentEditor/compiler.py'))['validate']
+        base=content.distribution(self.root)[0]
+        trial=self.root/'Expansions/vanguard'
+        trial.mkdir(parents=True)
+        data=(ROOT/'examples/vanguard/manifest.json').read_bytes()
+        (trial/'manifest.json').write_bytes(data)
+        self.assertEqual(content.launch(self.root,'rta',self.progress,None)[2],'modified')
+        self.assertEqual(content.distribution(self.root)[0],base)
+        self.assertTrue(validate(data,'promote',self.root)['compatible'])
+        official=self.root/'Official/vanguard'
+        official.parent.mkdir()
+        trial.rename(official)
+        digest,pack,loader=content.distribution(self.root)
+        self.assertNotEqual(digest,base)
+        self.assertIn(b'vanguard.wardens_coat',content.decode_pack(pack))
+        for game in content.GAMES:
+            self.assertEqual(content.launch(self.root,game,self.progress,None)[::2],(digest,'official'))
+        self.assertFalse(validate(data,'demote',self.root)['compatible'])
+        extra=self.root/'Expansions/dependent'
+        extra.mkdir()
+        dependency=json.dumps(dict(schema=1,id='dependent',version=1,requires={'vanguard':1},
+                                   labels={},definitions=[])).encode()
+        (extra/'manifest.json').write_bytes(dependency)
+        extra.rename(self.root/'Official/dependent')
+        with self.assertRaisesRegex(ValueError,'requires vanguard'):
+            validate(data,'demote',self.root)
+        (self.root/'Official/dependent').rename(extra)
+        rows=list(content.inputs(self.root,'rta',bundled=True))
+        official.rename(trial)
+        with self.assertRaisesRegex(ValueError,'requires vanguard'):
+            validate(dependency,'promote',self.root)
+        with patch.object(content,'committed_manifests',return_value=rows):
+            content.repair(self.root,digest)
+        self.assertEqual((official/'manifest.json').read_bytes(),data)
+        self.assertFalse(trial.exists())
+        self.assertEqual(content.distribution(self.root)[1],pack)
+
+    def test_official_save_upgrades(self):
+        original=content.distribution(self.root)[0]
+        content.record_release(self.root,original)
+        with patch.dict(os.environ,RTA_CONTENT_HASH=original):
+            generation=saves.publish(self.progress,[('folder','/RTA'),('file','/RTA/data',b'hero')])
+        official=self.root/'Official/vanguard'
+        official.mkdir()
+        shutil.copyfile(ROOT/'examples/vanguard/manifest.json',official/'manifest.json')
+        upgraded,pack,script=content.distribution(self.root)
+        self.assertEqual(content.launch(self.root,'rta',self.progress,None)[2],'official')
+        self.assertEqual((self.progress/'current').read_text(),generation)
+        loader={'__name__':'packaged'}
+        exec(compile(script,'rta_content.py','exec'),loader)
+        self.assertIn(original,loader['SAVE_UPGRADES'])
+        (self.root/'Reborn.pak').write_bytes(pack)
+        self.assertEqual(loader['launch'](self.root,'rta',self.progress,None)[0],upgraded)
+        with patch.dict(os.environ,RTA_CONTENT_HASH=upgraded),patch.object(saves,'rta_content',type('Loader',(),loader)):
+            saves.load(self.progress)
+            latest=saves.publish(self.progress,[('folder','/RTA'),('file','/RTA/data',b'hero')])
+        self.assertEqual((self.progress/latest/'001.sav').read_bytes(),b'hero')
+        content.validate(self.progress/latest,upgraded)
+        content.validate(self.progress/generation,original)
+        with self.assertRaises(ValueError):
+            loader['validate'](self.progress/latest,original)
+        with self.assertRaises(ValueError):
+            content.record_release(self.root,original)
+        content.record_release(self.root,upgraded)
+        self.assertEqual(content.distribution(self.root)[2],script)
+        # Adding another pack keeps both releases eligible, even if one was skipped.
+        more=self.root/'Official/extra'
+        more.mkdir()
+        (more/'manifest.json').write_text(json.dumps(dict(schema=1,id='extra',version=1,requires={},
+            labels={},definitions=[dict(self.rule,id='extra.gold')])))
+        current=content.compile_packs(content.inputs(self.root,'rta',bundled=True))
+        self.assertEqual(set(content.compatible_releases(self.root,current)),{original,upgraded})
+        broken=json.loads(self.manifest.read_bytes())
+        broken['definitions'][0]['damage']+=1
+        self.manifest.write_text(json.dumps(broken))
+        with self.assertRaisesRegex(ValueError,'Different Reborn gameplay'):
+            content.launch(self.root,'rta',self.progress,None)
+
+    def test_development_launcher_refreshes_official_content(self):
+        # Use one checkout and cache throughout, with no release build between edits.
+        folder=self.root/'Official/trial'
+        folder.mkdir(parents=True)
+        manifest=folder/'manifest.json'
+        rule=dict(self.rule,id='trial.gold')
+        def update():
+            manifest.write_text(json.dumps(dict(schema=1,id='trial',version=1,requires={},
+                                                 labels={},definitions=[rule])))
+        update()
+        first,_,status=content.launch(self.root,'rta',self.progress,None)
+        self.assertEqual(status,'official')
+        rule['add']+=1
+        update()
+        for game in content.GAMES:
+            current,_,status=content.launch(self.root,game,self.progress,None)
+            self.assertEqual(status,'official')
+            self.assertNotEqual(first,current)
+            self.assertEqual(content.launch(self.root,game,self.progress,None,first)[2],'modified')
+        (self.root/'Expansions').mkdir()
+        folder.rename(self.root/'Expansions/trial')
+        self.assertEqual(content.launch(self.root,'rta',self.progress,None)[2],'modified')
+
+    def test_local_official_cache(self):
+        old=content.launch(self.root,'rta',self.progress,None)[0]
+        with patch.dict(os.environ,RTA_CONTENT_HASH=old):
+            generation=saves.publish(self.progress,[])
+        trial=self.root/'Expansions/vanguard'
+        trial.mkdir(parents=True)
+        shutil.copyfile(ROOT/'examples/vanguard/manifest.json',trial/'manifest.json')
+        modified=content.launch(self.root,'rta',self.progress,None)[0]
+        self.assertFalse((self.progress.parent/'ContentCache'/('official-'+modified+'.bin')).exists())
+        (self.root/'Official').mkdir()
+        trial.rename(self.root/'Official/vanguard')
+        self.assertEqual(content.launch(self.root,'rta',self.progress,None)[2],'official')
+        self.assertEqual((self.progress/'current').read_text(),generation)
+        isolated=self.progress.parent/'Modified'/modified/'Progress'/generation
+        shutil.copytree(self.progress/generation,isolated)
+        with self.assertRaises(ValueError):
+            content.validate(isolated,modified,content_root=self.root)
+
     def test_distribution(self):
         self.compile()
         base = content.distribution(self.root)

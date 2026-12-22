@@ -133,6 +133,7 @@ public partial class Editor : Window
         }
         undo.IsEnabled=history.Count>0;
         Title=(Dirty?"●  ":"")+Id+"  /  Reborn Content Editor";
+        PackStatus.Text=LocationOfPack();
         PackName.Text=Id+"   ·   v"+doc["version"];
         FileLabel.Text=path==""?"New manifest   /   not saved":path;
         FileLabel.ToolTip=FileLabel.Text;
@@ -173,6 +174,33 @@ public partial class Editor : Window
         history.Clear();last="";
         Navigate("Items");
     }
+    string LocationOfPack()
+    {
+        bool Is(string folder)=>string.Equals(path,Pack.At($"Content/{folder}/manifest.json"),StringComparison.OrdinalIgnoreCase);
+        if(Is("Base") || Is("Reborn"))return "Built-in";
+        if(Is($"Official/{Id}"))return "Official";
+        if(Is($"Expansions/{Id}"))return "Testing";
+        return "Draft";
+    }
+    void MovePack(bool promote)
+    {
+        if(Dirty)throw new InvalidDataException("Save your changes before moving this pack.");
+        Pack.CheckId(Id);
+        if(LocationOfPack()!=(promote?"Testing":"Official") || Id is "base" or "reborn")
+            throw new InvalidDataException("Open the installed manifest before moving it.");
+        var result=Pack.Compiler(promote?"promote":"demote",Pack.Print(doc));
+        string destination=promote?"Official":"Expansions";
+        string target=Pack.At($"Content/{destination}/{Id}");
+        string message=promote?"Include "+Id+" in future official builds?":"Move "+Id+" to local testing and exclude it from future builds?";
+        if(!result["compatible"]!.GetValue<bool>())
+            message+="\n\nRemoving items can prevent saves from the current official version from loading.";
+        if(!Confirm(message+"\n\nThe entire pack folder will move to "+target))return;
+        Pack.MoveFolder(path,target,original!);
+        path=Path.Combine(target,"manifest.json");
+        catalog=Pack.Compiler("catalogue");
+        Navigate("Pack");
+        Message(promote?"Official source moved. Build a new release to distribute it.":"Moved to local testing.");
+    }
     void Validate()
     {
         var result=Pack.Compiler("validate",Pack.Print(doc));
@@ -196,6 +224,12 @@ public partial class Editor : Window
         if(!Path.GetExtension(target).Equals(".json",StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Save manifests as .json files.");
         string relative=Path.GetRelativePath(Pack.At("Content"),target).Replace('\\','/');
+        if(relative.StartsWith("Official/",StringComparison.OrdinalIgnoreCase) &&
+           (!string.Equals(path,target,StringComparison.OrdinalIgnoreCase) || LocationOfPack()!="Official"))
+            throw new InvalidDataException("Save as an expansion first, then use Promote to official on the Pack tab.");
+        if(relative.StartsWith("Expansions/",StringComparison.OrdinalIgnoreCase) &&
+           Directory.Exists(Pack.At($"Content/Official/{Id}")))
+            throw new InvalidDataException("This ID is official. Use Move to testing on the Pack tab.");
         if(relative.StartsWith("Expansions/",StringComparison.OrdinalIgnoreCase) && relative!=$"Expansions/{Id}/manifest.json")
             throw new InvalidDataException("Use Save as expansion to match the folder and pack ID.");
         if((relative.Equals("Base/manifest.json",StringComparison.OrdinalIgnoreCase) && Id!="base") ||
@@ -211,7 +245,8 @@ public partial class Editor : Window
         original=File.ReadAllBytes(target); path=target; saved=doc.ToJsonString();
         history.Clear();last=saved;
         catalog=Pack.Compiler("catalogue");
-        Changed(); Message("Saved and validated");
+        if(page=="Pack")Refresh(false);else Changed();
+        Message("Saved and validated");
     }
     void Navigate(string name,string key="")
     {

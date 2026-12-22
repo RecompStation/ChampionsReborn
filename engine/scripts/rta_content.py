@@ -10,6 +10,7 @@ import struct
 # The packagers stamp player copies. A missing pack must never enable JSON fallback.
 RELEASE_HASH = None
 REPAIR_PACK = None
+SAVE_UPGRADES = ()
 HEADER = struct.Struct("<4sHH")
 ROW = struct.Struct("<Bhh")
 WEAPON = struct.Struct("<BBBHHBBBB")
@@ -131,16 +132,24 @@ def valid(name):
     return isinstance(name, str) and re.fullmatch('[a-z][a-z0-9_]{0,30}', name)
 
 
+def linked(path):
+    return path.is_symlink() or getattr(path,'is_junction',lambda:False)()
+
+
 def inputs(root, game, *, bundled=False):
     require(game in GAMES, 'Unsupported disc for Reborn gameplay')
     paths = [root/'Base', root/'Reborn']
-    expansions = root/'Expansions'
-    if not bundled and expansions.exists():
-        paths.extend(sorted(p for p in expansions.iterdir() if p.is_dir()))
+    for section in (['Official'] if bundled else ['Official','Expansions']):
+        folder=root/section
+        if folder.exists():
+            require(folder.is_dir() and not linked(folder), 'Invalid pack directory')
+            paths.extend(sorted(p for p in folder.iterdir() if p.is_dir()))
     require(all(p.name == p.name.lower() for p in paths[2:]), 'Use lowercase expansion folders')
     require(len(paths) <= 32, 'Too many content packs')
     for folder in paths:
         path = folder/'manifest.json'
+        require(not linked(folder) and not path.is_symlink(),
+                f'Invalid manifest path in {folder.name}')
         require(path.stat().st_size <= 131072, 'Oversized manifest')
         yield folder.name, path.read_bytes()
 
@@ -603,6 +612,60 @@ def gameplay_hash(blob):
     return hashlib.sha256(split_names(blob)[0]).hexdigest()
 
 
+def saved_items(gameplay):
+    """Match the base and modifier words used by Collection::identify on disk."""
+    items={}
+    parts=gameplay.split('|')
+    if len(parts)>2:
+        row=parts[2]
+        for entry in row.split(';'):
+            uid,*fields=entry.split(',')
+            values=list(map(int,fields))
+            if len(values) in (8,9):
+                identity=('weapon',values[0],*values[4:8])
+            else:
+                # Advanced equipment also saves the item tag and optional elemental damage.
+                element=values[21:24] if len(values)>=24 else [0,0,0]
+                identity=('advanced',values[0],values[5],*values[13:21],*element)
+            items[uid]=identity
+    return items
+
+
+def release_history(root):
+    path=root/'Official/history.json'
+    if not path.exists():
+        return {}
+    history=json.loads(path.read_bytes(),object_pairs_hook=unique)
+    require(type(history) is dict, 'Invalid official gameplay history')
+    for digest,gameplay in history.items():
+        require(isinstance(gameplay,str) and gameplay.startswith('1|') and
+                hashlib.sha256(gameplay.encode()).hexdigest()==digest, 'Invalid official gameplay history')
+    return history
+
+
+def compatible_releases(root,blob):
+    current=split_names(blob)[0].decode('ascii')
+    items=saved_items(current)
+    return tuple(sorted(key for key,old in release_history(root).items()
+                        if old!=current and saved_items(old).items()<=items.items()))
+
+
+def record_release(root,expected):
+    # Called after both packages pass. Only bundled sources enter the release lineage.
+    blob=compile_packs(inputs(root,'rta',bundled=True))
+    require(gameplay_hash(blob)==expected,'Gameplay changed during packaging. Rebuild both setups.')
+    history=release_history(root)
+    if expected in history:
+        return
+    history[expected]=split_names(blob)[0].decode('ascii')
+    folder=root/'Official'
+    folder.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        staged=Path(tmp)/'history.json'
+        staged.write_bytes((json.dumps(history,indent=2,sort_keys=True)+'\n').encode())
+        staged.replace(folder/'history.json')
+
+
 def distribution(root):
     # Never promote a local test expansion into a release.
     blob = compile_packs(inputs(root, 'rta', bundled=True))
@@ -613,6 +676,9 @@ def distribution(root):
     marker = b'RELEASE_HASH = ' + b'None'
     require(source.count(marker) == 1, 'Build releases from development sources')
     loader = source.replace(marker, b'RELEASE_HASH = ' + repr(digest).encode())
+    upgrades=b'SAVE_UPGRADES = '+b'()'
+    require(loader.count(upgrades)==1, 'Missing upgrade marker')
+    loader=loader.replace(upgrades,b'SAVE_UPGRADES = '+repr(compatible_releases(root,blob)).encode())
     # Keep the recovery copy in the versioned loader, outside editable Content.
     recovery = b'REPAIR_PACK = ' + b'None'
     require(loader.count(recovery) == 1, 'Missing repair marker')
@@ -622,13 +688,21 @@ def distribution(root):
 def committed_manifests(root):
     import subprocess
     require((root.parent/'.git').exists(), 'Repair needs the original checkout or matching setup files.')
-    rows = []
-    for name in ('Base', 'Reborn'):
-        result = subprocess.run(['git', 'show', f'HEAD:Content/{name}/manifest.json'],
-                                cwd=root.parent, capture_output=True,
+    def git(*args):
+        result = subprocess.run(['git', *args], cwd=root.parent, capture_output=True,
                                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         require(result.returncode == 0, 'Could not read the committed gameplay manifests.')
-        rows.append((name, result.stdout))
+        return result.stdout
+    names=['Base','Reborn']
+    for path in git('ls-tree','-r','--name-only','-z','HEAD','--','Content/Official').split(b'\0'):
+        if path.endswith(b'/manifest.json'):
+            parts=path.decode().split('/')
+            require(len(parts)==4 and valid(parts[2]),'Invalid committed official pack path')
+            names.append(parts[2])
+    rows=[]
+    for name in names:
+        folder=name if name in ('Base','Reborn') else 'Official/'+name
+        rows.append((name,git('show',f'HEAD:Content/{folder}/manifest.json')))
     return rows
 
 
@@ -638,7 +712,7 @@ def repair(root, build_hash=None):
     import time
     backups = root.parent/'Content Backups'
     def safe(path):
-        require(not path.is_symlink() and not getattr(path, 'is_junction', lambda: False)(),
+        require(not linked(path),
                 f'Cannot repair through a link: {path}')
     safe(root)
     safe(backups)
@@ -650,15 +724,19 @@ def repair(root, build_hash=None):
     else:
         rows = committed_manifests(root)
         blob = compile_packs(rows)
+        official=root/'Official'
+        safe(official)
         for name, data in rows:
-            safe(root/name)
-            changes[root/name/'manifest.json'] = data
-        expansions = root/'Expansions'
-        safe(expansions)
-        if expansions.exists():
-            extras = [p for p in expansions.iterdir() if p.is_dir()]
-            for path in extras:
-                safe(path)
+            folder=root/name if name in ('Base','Reborn') else official/name
+            safe(folder)
+            changes[folder/'manifest.json'] = data
+        for parent in (root/'Expansions',official):
+            safe(parent)
+            if parent.exists():
+                for path in parent.iterdir():
+                    if path.is_dir() and path/'manifest.json' not in changes:
+                        safe(path)
+                        extras.append(path)
     digest = gameplay_hash(blob)
     require((not RELEASE_HASH or digest == RELEASE_HASH) and (not build_hash or digest == build_hash),
             'The repair copy does not match this launcher. Restore the matching setup files.')
@@ -690,7 +768,7 @@ def repair(root, build_hash=None):
         staged = Path(tmp)/'replacement'
         try:
             for path, data in changes.items():
-                path.parent.mkdir(exist_ok=True)
+                path.parent.mkdir(parents=True,exist_ok=True)
                 staged.write_bytes(data)
                 staged.replace(path)
                 installed.append(path)
@@ -720,6 +798,15 @@ def launch(root, game, progress, binary, build_hash=None, *, with_names=False):
         require(RELEASE_HASH == build_hash, 'Reborn loader and launcher versions differ. Restore the matching setup files.')
     reference = RELEASE_HASH or build_hash or distribution(root)[0]
     digest, payload, names = prepare(root, game, progress, binary, reference=reference,with_names=True)
+    if RELEASE_HASH is None and digest==reference:
+        # Remember local official launches between releases. Never record test expansions.
+        cache=progress.parent/'ContentCache'
+        target=cache/('official-'+digest+'.bin')
+        if not target.exists():
+            with tempfile.TemporaryDirectory(dir=cache) as tmp:
+                staged=Path(tmp)/'official'
+                staged.write_bytes(payload.encode('ascii'))
+                staged.replace(target)
     result = digest, payload, 'official' if digest == reference else 'modified'
     return (*result,names) if with_names else result
 
@@ -753,7 +840,7 @@ def prepare(root, game, progress, binary=None, *, reference=None, with_names=Fal
             if target.is_file() and target.stat().st_size <= PACK_LIMIT:
                 cached = target.read_bytes()
                 if hashlib.sha256(cached).hexdigest() == digest:
-                    return checked(progress, cached, reference, with_names)
+                    return checked(progress, cached, reference, with_names,root)
     blob = compile_packs(sources)
     digest = hashlib.sha256(blob).hexdigest()
     target = cache/(digest+'.bin')
@@ -766,10 +853,10 @@ def prepare(root, game, progress, binary=None, *, reference=None, with_names=Fal
         marker = Path(tmp)/'current'
         marker.write_bytes((key.hexdigest()+':'+digest).encode())
         marker.replace(index)
-    return checked(progress, blob, reference, with_names)
+    return checked(progress, blob, reference, with_names,root)
 
 
-def checked(progress, blob, reference, with_names):
+def checked(progress, blob, reference, with_names,root=None):
     # Cache integrity covers the complete artifact. Save identity covers only gameplay.
     blob,names=split_names(blob)
     digest=hashlib.sha256(blob).hexdigest()
@@ -778,28 +865,46 @@ def checked(progress, blob, reference, with_names):
     if (progress/'current').exists():
         version = (progress/'current').read_text().strip()
         require(re.fullmatch('[0-9]{19}', version), 'Invalid Reborn save pointer')
-        validate(progress/version, digest)
+        validate(progress/version, digest,content_root=root)
     require(len(blob)<=PACK_LIMIT and re.fullmatch(rb'1\|[a-z0-9_,.;-]*(?:\|[a-z0-9_,.;]+(?:\|[0-9,;]+)?)?', blob), 'Invalid gameplay cache')
     result=digest, blob.decode('ascii')
     return (*result,names) if with_names else result
 
 
-def validate(directory, digest):
+def validate(directory, digest, *, content_root=None):
     path = directory/'content.json'
     if not digest and not path.exists():
         return
     require(digest and path.is_file() and path.stat().st_size<=256, 'Missing Reborn gameplay data')
     payload = json.loads(path.read_bytes(), object_pairs_hook=unique)
-    # Both official upgrades retain the preceding weapon identities. Only the
-    # next successful save stamps the new fingerprint. Mods stay isolated.
+    require(type(payload) is dict and number(payload.get('schema'),1,1)
+            and isinstance(payload.get('gameplay'),str) and payload==extension(payload['gameplay']),
+            'Invalid Reborn gameplay data.')
+    previous=payload['gameplay']
+    if previous==digest:
+        return
+    mismatch='Different Reborn gameplay data. Restore the matching content packs before playing.'
+    require(directory.parent.parent.parent.name.casefold()!='modified',mismatch)
+    # Preserve upgrades for the two releases predating the history file.
     weapons = 'd675daba0a4bebcf35cbc047a9aea417cdcf755ca475fa97a1b80ea4ccd011a7'
     merchants = '64013d484d1dfa2dbfc4650427ed7e7e6e771ae5e6c12190773e71b2861b4d8e'
-    if digest in (weapons, merchants) and payload == extension(hashlib.sha256(b'1|').hexdigest()):
+    if digest in (weapons, merchants) and previous==hashlib.sha256(b'1|').hexdigest():
         return
-    if digest == merchants and payload == extension(weapons):
+    if digest==merchants and previous==weapons:
         return
-    require(type(payload) is dict and number(payload.get("schema"),1,1) and payload==extension(digest),
-            'Different Reborn gameplay data. Restore the matching content packs before playing.')
+    if RELEASE_HASH is not None:
+        require(digest==RELEASE_HASH and previous in SAVE_UPGRADES,mismatch)
+        return
+    root=content_root or Path(__file__).resolve().parents[2]/'Content'
+    official=compile_packs(inputs(root,'rta',bundled=True))
+    require(gameplay_hash(official)==digest,mismatch)
+    if previous in compatible_releases(root,official):
+        return
+    cached=directory.parent.parent/'ContentCache'/('official-'+previous+'.bin')
+    require(cached.is_file() and cached.stat().st_size<=PACK_LIMIT,mismatch)
+    old=cached.read_bytes()
+    require(hashlib.sha256(old).hexdigest()==previous and
+            saved_items(old.decode('ascii')).items()<=saved_items(split_names(official)[0].decode('ascii')).items(),mismatch)
 
 
 def extension(digest):
@@ -811,6 +916,8 @@ if __name__ == '__main__':
     try:
         if len(sys.argv) in (3,4) and sys.argv[1]=='--repair':
             print(repair(Path(sys.argv[2]), sys.argv[3] if len(sys.argv)==4 else None))
+        elif len(sys.argv)==4 and sys.argv[1]=='--record-release':
+            record_release(Path(sys.argv[2]),sys.argv[3])
         elif len(sys.argv)==3 and sys.argv[1]=='--fingerprint':
             print(distribution(Path(sys.argv[2]))[0])
         else:

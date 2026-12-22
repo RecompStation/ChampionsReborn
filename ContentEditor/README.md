@@ -50,12 +50,25 @@ The optional manifest field `classMask` uses bits 0–6 for Warrior, Cleric, Sha
 Berserker and Shaman respectively. For example, 17 allows Warrior and Wizard, and 127 allows all.
 Omit it to keep native restrictions. The mask uses no modifier slot.
 
-## In-game set tooltips
+## Equipment sets
+
+In **Sets**, select **Rename** to give the set a display name (up to 40 printable ASCII
+characters). Clear it to use the name derived from its ID. **Change ID** edits the identifier
+and linked items. Display names alone preserve the save folder.
+
+Use **+ Add bonus** for another unlock. Each row requires 2 to 17 distinct pieces and grants
+1 to 50 points of Strength, Intelligence, Dexterity or Stamina. A threshold can grant several
+different attributes. For example, equipping a third piece can add 8 Strength while retaining
+6 Stamina from the two-piece bonus. Duplicate copies count once. Assign enough members for
+the highest threshold. Changing bonuses changes gameplay and can select a separate save folder.
+
+Existing sets keep their first bonus. The optional manifest fields are `displayName` and
+`additionalBonuses`, an array of objects with `pieces`, `stat` and `amount`.
 
 Hover over a set item in your inventory or a shop to see how many distinct pieces your character
-has equipped, the number required for the bonus and the stat it grants. Equipped pieces and active
-bonuses appear green. Missing pieces and inactive bonuses appear grey. Sets with more than five
-pieces cycle through pages while you hover. Membership comes from the assigned set, so choosing
+has equipped, the set name and each bonus threshold. Equipped pieces and active
+bonuses appear green. Missing pieces and inactive bonuses appear grey. Lists with more than five
+bonus and member rows combined cycle through pages while you hover. Membership comes from the assigned set, so choosing
 the same rarity or a similar name does not link unrelated items.
 
 ## Enhancements

@@ -109,14 +109,43 @@ public partial class Editor
         doc["sets"]![id]=new JsonObject{["pieces"]=2,["stat"]="stamina",["amount"]=1};
         Navigate("Sets",id);
     }
+    string SetTitle(string id)=>doc["sets"]![id]!["displayName"]?.ToString()??
+        string.Join(" ",id.Split('.').Last().Split('_').Select(s=>s.Length==0?"":Pretty(s))).Trim();
+    static readonly string[] BonusStats={"strength","intelligence","dexterity","stamina"};
+    static void AddBonus(JsonObject set)
+    {
+        var extra=(set["additionalBonuses"]??=new JsonArray()).AsArray();
+        var rows=extra.Prepend(set).ToArray();
+        var choices=from n in Enumerable.Range(2,16)
+                    from stat in BonusStats
+                    where !rows.Any(b=>b!["pieces"]?.ToString()==n.ToString() && b["stat"]?.ToString()==stat)
+                    orderby rows.Any(b=>b!["pieces"]?.ToString()==n.ToString()),n
+                    select new JsonObject{["pieces"]=n,["stat"]=stat,["amount"]=1};
+        extra.Add(choices.FirstOrDefault()??throw new InvalidDataException("All bonus slots are used."));
+    }
+    static void RemoveBonus(JsonObject set,JsonObject row)
+    {
+        var extra=set["additionalBonuses"]!.AsArray();
+        if(row==set){
+            foreach(string key in new[]{"pieces","stat","amount"})set[key]=extra[0]![key]!.DeepClone();
+            extra.RemoveAt(0);
+        }else extra.Remove(row);
+        if(extra.Count==0)set.Remove("additionalBonuses");
+    }
     void SetForm()
     {
         string id=selected;
         var sets=doc["sets"]!.AsObject();
         var bonus=sets[id]!.AsObject();
         var members=Items.Where(i=>i["set"]?.ToString()==id).ToList();
-        Heading(Pretty(id),Btn("Rename",()=>{
-            var name=Ask("Rename set","Short ID   /   "+Id+".",id.Split('.').Last());
+        Heading(SetTitle(id),Btn("Rename",()=>{
+            var name=Ask("Rename set","Display name  /  up to 40 ASCII characters",SetTitle(id),
+                Text("Clear the field to use the name from the ID. Renaming keeps item links and the save folder.",13));
+            if(name==null)return;
+            SetDisplayName(bonus,name,SetTitle(id));
+            Navigate("Sets",id);
+        }),Btn("Change ID",()=>{
+            var name=Ask("Change set ID","Short ID   /   "+Id+".",id.Split('.').Last());
             if(name==null || Id+"."+name==id)return;
             string next=Qualified(name,true);
             sets.Remove(id);sets.Add(next,bonus);Pack.Ref(doc,id,next);Navigate("Sets",next);
@@ -124,15 +153,24 @@ public partial class Editor
             if(members.Count>0)throw new InvalidDataException("Detach the items before removing this set.");
             if(Confirm("Remove "+id+"?")){sets.Remove(id);Navigate("Sets");}
         }));
-        Hint(id+"   /   Assign different pieces to unlock the bonus.");
-        var config=Card("Set bonus");
-        Line(config,Number(bonus,"pieces","Pieces needed  /  2–17"),
-            Pick(bonus,"stat","Attribute",new[]{"strength","intelligence","dexterity","stamina"}),
-            Number(bonus,"amount","Bonus  /  1–50"));
+        Hint(id+"   /   Each bonus stays active when you equip more distinct pieces.");
+        var config=Card("Set bonuses");
+        var rows=(bonus["additionalBonuses"]?.AsArray()??new JsonArray()).Prepend(bonus).ToArray();
+        foreach(var node in rows){
+            var row=node!.AsObject();
+            var remove=Btn("Remove",()=>{RemoveBonus(bonus,row);Refresh(false);});
+            remove.IsEnabled=rows.Length>1;
+            Line(config,Number(row,"pieces","Pieces  /  2-17"),
+                Pick(row,"stat","Attribute",BonusStats),
+                Number(row,"amount","Bonus  /  1-50"),Field(" ",remove));
+        }
+        var add=Btn("+ Add bonus",()=>{AddBonus(bonus);Refresh(false);});
+        add.HorizontalAlignment=HorizontalAlignment.Left;
+        config.Children.Add(add);
         var body=Card("Members   /   "+members.Count);
         foreach(var item in members){
             string key=item["id"]!.ToString();
-            Line(body,Field("Item",Btn(key,()=>Navigate("Items",key))),Field(" ",Btn("Detach",()=>{
+            Line(body,Field("Item",Btn(ItemTitle(item),()=>Navigate("Items",key))),Field(" ",Btn("Detach",()=>{
                 item.Remove("set");
                 if(item["rarity"]?.ToString()=="set")item["rarity"]="rare";
                 Refresh(false);

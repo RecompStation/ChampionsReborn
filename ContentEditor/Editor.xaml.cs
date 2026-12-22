@@ -250,7 +250,7 @@ public partial class Editor : Window
             foreach(string shop in Keys("shops"))
                 Row(shop,shop=="hub"?"Hub  /  Firiona":shop, (doc["merchants"]?[shop]?.AsArray().Count??0)+" offers in this pack");
         }else if(page=="Sets"){
-            foreach(string key in Sets)Row(key,Pretty(key),key);
+            foreach(string key in Sets)Row(key,SetTitle(key),key);
             AddPanel.Children.Add(Btn("+   New set",AddSet,true));
         }else Row("settings","Manifest","Identity and dependencies");
         var match=Records.Items.OfType<ListBoxItem>().FirstOrDefault(x=>(string)x.Tag==selected)

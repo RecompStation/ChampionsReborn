@@ -29,6 +29,10 @@ constexpr bool projectile(unsigned b){
 }
 constexpr Word signature=0x5242; // unused third argument of damageincrease
 constexpr Word extendedSignature=0x5243;
+struct SetBonus {
+    unsigned pieces,stat,amount;
+    bool operator==(const SetBonus &) const = default;
+};
 struct Variant {
     std::string title;
     unsigned base, loot, shop, tier;
@@ -41,7 +45,18 @@ struct Variant {
         return tier==1 ? 0x80286822u : tier==2 ? 0x805c2913u : 0x80743364u;
     }
     std::array<Word,16> effects{};
-    unsigned group{},pieces{},stat{},amount{};
+    unsigned group{};
+    std::string setTitle;
+    std::vector<SetBonus> bonuses;
+    bool addBonus(unsigned n,unsigned k,unsigned value){
+        if(n<2 || n>17 || k<7 || k>10 || !value || value>50)return false;
+        if(!bonuses.empty()){
+            auto last=bonuses.back();
+            if(n<last.pieces || (n==last.pieces && k<=last.stat))return false;
+        }
+        bonuses.push_back({n,k,value});
+        return true;
+    }
     std::array<unsigned,3> areas{};
     unsigned classMask{}; // zero preserves the native rules in earlier packs
     unsigned bag() const {return weaponBaseId(base) || projectile(base)?0u:((base>=307 && base<=329) || enhancement(base)?2u:1u);}
@@ -71,11 +86,11 @@ class Collection {
         return true;
     }
     template<std::size_t N>
-    static bool extended(std::string_view fields,Variant &v){
+    static bool extended(std::string_view fields,Variant &v,bool padded=false){
         std::array<unsigned,N> a{};
         if(!numbers(fields,a))return false;
         auto b=a[0];
-        if constexpr(N==22 || N==25){
+        if constexpr(N==22 || N==25)if(!padded || a.back()){
             bool gear=weaponBaseId(b) || (b>=127 && b<=306) || (b>=434 && b<=469) || (b>=529 && b<=548);
             if(!gear || !a.back() || a.back()>127)return false;
             v.classMask=a.back();
@@ -83,10 +98,10 @@ class Collection {
         if(!supportedBase(b) || !a[1] || a[1]>6 ||
            a[2]>10000 || a[3]>10000 || a[4]>10000000 || !a[5] || a[5]>65535)return false;
         v.base=b; v.tier=a[1]; v.loot=a[2]; v.shop=a[3]; v.price=int(a[4])-1;
-        v.group=a[6]; v.pieces=a[7]; v.stat=a[8]; v.amount=a[9];
+        v.group=a[6];
         if(v.group){
-            if(v.pieces<2 || v.pieces>17 || v.stat<7 || v.stat>10 || !v.amount || v.amount>50)return false;
-        }else if(v.pieces || v.stat || v.amount || v.tier==6)return false;
+            if(!v.addBonus(a[7],a[8],a[9]))return false;
+        }else if(a[7] || a[8] || a[9] || v.tier==6 || padded || !v.setTitle.empty())return false;
         for(unsigned i=0;i<3;++i){
             v.areas[i]=a[10+i];
             if(v.areas[i] && (!v.loot || (i && (!v.areas[i-1] || v.areas[i-1]>=v.areas[i]))))return false;
@@ -103,7 +118,7 @@ class Collection {
             v.effects[4*i]=Word(k);
             v.effects[4*i+1]=Word(n);
         }
-        if constexpr(N==24 || N==25){
+        if constexpr(N==24 || N==25)if(!padded || a[21] || a[22] || a[23]){
             // Leave the first modifier's spare words available for the item identity.
             if(!weaponBaseId(b) || a[21]<21 || a[21]>24 || !a[22] || a[22]>a[23] ||
                a[23]>50 || v.effects[12]!=65535)return false;
@@ -115,6 +130,36 @@ class Collection {
         }
         v.effects[2]=Word(a[5]);
         v.effects[3]=extendedSignature;
+        return true;
+    }
+    static bool decodeTitle(std::string_view hex,std::string &title){
+        if(hex.empty() || hex.size()>80 || hex.size()%2)return false;
+        for(;!hex.empty();hex.remove_prefix(2)){
+            unsigned ch=0;
+            auto result=std::from_chars(hex.data(),hex.data()+2,ch,16);
+            if(result.ec!=std::errc{} || result.ptr!=hex.data()+2 || ch<32 || ch>126)return false;
+            title+=char(ch);
+        }
+        return title.front()!=' ' && title.back()!=' ';
+    }
+    // Additional triples follow the fixed 25-field row, with zeros for absent options.
+    static bool multiBonus(std::string_view fields,Variant &v){
+        auto take=[&](unsigned count){
+            std::size_t pos=0;
+            while(count--){
+                pos=fields.find(',',pos);
+                if(pos==fields.npos)break;
+                ++pos;
+            }
+            auto part=fields.substr(0,pos==fields.npos?pos:pos-1);
+            fields=pos==fields.npos?std::string_view{}:fields.substr(pos);
+            return part;
+        };
+        if(!extended<25>(take(25),v,true))return false;
+        do{
+            std::array<unsigned,3> b{};
+            if(!numbers(take(3),b) || !v.addBonus(b[0],b[1],b[2]))return false;
+        }while(!fields.empty());
         return true;
     }
 public:
@@ -145,30 +190,32 @@ public:
             auto sep=names.find(',');
             auto hex=names.substr(0,sep);
             names=sep==names.npos?std::string_view{}:names.substr(sep+1);
+            std::string setTitle;
+            auto colon=hex.find(':');
+            if(colon!=hex.npos){
+                if(!colon || !decodeTitle(hex.substr(colon+1),setTitle))return false;
+                hex=hex.substr(0,colon);
+            }
             if(!hex.empty() && hex!="-"){
-                if(hex.size()>80 || hex.size()%2)return false;
-                for(;!hex.empty();hex.remove_prefix(2)){
-                    unsigned ch=0;
-                    auto result=std::from_chars(hex.data(),hex.data()+2,ch,16);
-                    if(result.ec!=std::errc{} || result.ptr!=hex.data()+2 || ch<32 || ch>126)return false;
-                    title+=char(ch);
-                }
-                if(title.front()==' ' || title.back()==' ')return false;
+                if(!decodeTitle(hex,title))return false;
             }else for(char c:id.substr(dot+1)){
                 if(c=='_')c=' ';
                 if((title.empty() || title.back()==' ') && c>='a' && c<='z')c-=32;
                 title+=c;
             }
             auto commas=std::count(fields.begin(),fields.end(),',');
-            if(commas==20 || commas==21 || commas==23 || commas==24){
+            if(!setTitle.empty() && commas<20)return false;
+            bool multi=commas>=27 && commas<=213 && commas%3==0;
+            if(commas==20 || commas==21 || commas==23 || commas==24 || multi){
                 Variant v{};
                 v.title=title;
+                v.setTitle=setTitle;
                 if(!(commas==20?extended<21>(fields,v):commas==21?extended<22>(fields,v):
-                     commas==23?extended<24>(fields,v):extended<25>(fields,v)))return false;
+                     commas==23?extended<24>(fields,v):multi?multiBonus(fields,v):extended<25>(fields,v)))return false;
                 unsigned loot=v.loot,shop=v.shop;
                 for(auto &other:next){
                     if(other.advanced() && v.effects[2]==other.effects[2])return false;
-                    if(v.group && v.group==other.group && (v.stat!=other.stat || v.amount!=other.amount || v.pieces!=other.pieces))return false;
+                    if(v.group && v.group==other.group && (v.bonuses!=other.bonuses || v.setTitle!=other.setTitle))return false;
                     if(other.base==v.base){loot+=other.loot;shop+=other.shop;}
                 }
                 if(loot>10000 || shop>10000)return false;
@@ -205,7 +252,7 @@ public:
         }
         std::vector<Offer> additions;
         for(auto &v:next)if(v.group && std::count_if(next.begin(),next.end(),
-            [&](const Variant &w){return w.group==v.group;})<v.pieces)return false;
+            [&](const Variant &w){return w.group==v.group;})<v.bonuses.back().pieces)return false;
         unsigned totals[4][3]{};
         while(!stock.empty()){
             auto end=stock.find(';');
@@ -292,7 +339,8 @@ public:
             auto v=gear[i];
             if(!v || !v->group)continue;
             if(std::any_of(gear.begin(),gear.begin()+i,[&](auto w){return w && w->group==v->group;}))continue;
-            if(worn(gear,v->group)>=v->pieces)apply(v->stat,v->amount);
+            unsigned count=worn(gear,v->group);
+            for(auto b:v->bonuses)if(count>=b.pieces)apply(b.stat,b.amount);
         }
     }
     // Preserve the disc's requirements, sockets, model variation, flags and price inputs.

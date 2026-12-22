@@ -86,7 +86,15 @@ public partial class Editor
         }
         Navigate("Items","vanguard.dawnstrike");Snapshot("advanced");
         Navigate("Shops","hub");Snapshot("shops");
-        Navigate("Sets");Snapshot("sets");
+        Navigate("Sets");
+        var set=doc["sets"]!["vanguard.warden"]!.AsObject();
+        SetDisplayName(set,"Warden's Oath",SetTitle("vanguard.warden"));
+        AddBonus(set);
+        Refresh(false);Validate();Snapshot("sets");
+        Check(SetTitle("vanguard.warden")=="Warden's Oath" &&
+            set["additionalBonuses"]![0]!["pieces"]!.ToString()=="3","Set name or threshold lost");
+        RemoveBonus(set,set);
+        Check(set["pieces"]!.ToString()=="3" && !set.ContainsKey("additionalBonuses"),"Bonus removal failed");
         Navigate("Pack");Snapshot("pack");
         Pack.RenamePack(doc,"sample");
         Check(doc["sets"]!["sample.warden"]!=null &&

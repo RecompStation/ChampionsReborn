@@ -348,6 +348,44 @@ class Framework(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.compile()
 
+    def test_set_names_and_thresholds(self):
+        demo = json.loads((ROOT/'examples/vanguard/manifest.json').read_bytes())
+        folder = self.root/'Expansions/vanguard'
+        folder.mkdir(parents=True)
+        def build():
+            (folder/'manifest.json').write_text(json.dumps(demo))
+            return content.compile_packs(content.inputs(self.root,'rta'))
+        group=demo['sets']['vanguard.warden']
+        old=build()
+        self.assertIn('Warden'.encode().hex(),content.split_names(old)[1])
+        group['displayName']="Warden's Oath"
+        named=build()
+        self.assertNotEqual(old,named)
+        self.assertEqual(content.gameplay_hash(old),content.gameplay_hash(named))
+        member=next(i for i in demo['definitions'] if i.get('set')=='vanguard.warden')
+        member['displayName']="New Name"
+        group['additionalBonuses']=[dict(pieces=3,stat='strength',amount=8),
+                                    dict(pieces=2,stat='dexterity',amount=2)]
+        multi=build()
+        self.assertNotEqual(content.gameplay_hash(old),content.gameplay_hash(multi))
+        self.assertEqual(content.decode_pack(content.encode_pack(multi)),multi)
+        group['additionalBonuses'].reverse()
+        self.assertEqual(multi,build())
+        weapon=demo['definitions'][0]
+        weapon.update(set='vanguard.warden',element='fire',min=2,max=4,classMask=3)
+        del weapon['requirements']['strength']
+        combined=build()
+        self.assertEqual(content.decode_pack(content.encode_pack(combined)),combined)
+        self.assertIn(b',21,2,4,3,2,10,6,3,7,8',combined)
+        del weapon['set']
+        for change in [dict(displayName=' '),dict(displayName='a'*41),
+                       dict(additionalBonuses=[dict(pieces=2,stat='stamina',amount=2)]),
+                       dict(additionalBonuses=[dict(pieces=4,stat='strength',amount=2)]),
+                       dict(additionalBonuses=[dict(pieces=3,stat='strength',amount=True)])]:
+            demo['sets']['vanguard.warden']=dict(group,**change)
+            with self.assertRaises(ValueError):
+                build()
+
     def test_vanguard(self):
         demo = json.loads((ROOT/'examples/vanguard/manifest.json').read_bytes())
         folder = self.root/'Expansions/vanguard'

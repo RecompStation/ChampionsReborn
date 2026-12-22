@@ -200,6 +200,26 @@ static void equipment(){
     checkSet(1,false);
     Collection::bonuses(gear,apply);
     assert(bonus==6);
+
+    std::string rows="v.blade,15,6,0,0,1,2,12,2,10,6,0,0,0,9,2,14,1,65535,0,65535,0,21,1,5,3,3,7,8;"
+                     "v.boots,176,6,0,0,1,3,12,2,10,6,0,0,0,9,2,14,1,65535,0,65535,0,0,0,0,0,3,7,8;"
+                     "v.coat,175,6,0,0,1,8,12,2,10,6,0,0,0,5,12,14,1,65535,0,65535,0,0,0,0,0,3,7,8";
+    assert(!c.load(rows+",3,7,9"));
+    assert(!c.load(rows+"0"));
+    assert(c.load(rows+"|0,0,100,1;0,1,100,1;0,2,100,1","41:4f617468,-:4f617468,-:4f617468"));
+    gear={};
+    assert(c.restock(0,0,1,append)==1);
+    assert(c.restock(0,1,1,append,1)==3);
+    assert(gear[0]->title=="A" && gear[0]->classMask==3 && gear[0]->effects[8]==21);
+    assert(gear[1]->title=="Boots" && gear[1]->setTitle=="Oath");
+    unsigned stamina=0,strength=0;
+    auto gain=[&](unsigned stat,unsigned n){(stat==10?stamina:strength)+=n;};
+    Collection::bonuses(gear,gain);
+    assert(stamina==6 && strength==8);
+    gear[2]=gear[1];
+    stamina=strength=0;
+    Collection::bonuses(gear,gain);
+    assert(stamina==6 && !strength);
 }
 using namespace ps2::content;
 int main(){

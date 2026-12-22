@@ -2856,7 +2856,6 @@ void rebornSetTooltip(Cpu &cpu){
     if(!piece || !piece->group || seat>=4)return;
     auto gear=equippedItems(discAddr::party()+seat*19504);
     unsigned count=items::Collection::worn(gear,piece->group);
-    bool active=count>=piece->pieces;
     unsigned x=cpu.r[22].w[0]+cpu.r[23].w[0], y=ld32(sp+0x7d8)+ld32(sp+0x7fc);
     unsigned lines=regional(0x86a690,0x86d090)+4*seat;
     unsigned buffer=sp+0x40;
@@ -2891,16 +2890,22 @@ void rebornSetTooltip(Cpu &cpu){
     static constexpr const char *stats[]={"Strength","Intelligence","Dexterity","Stamina"};
     std::vector<std::pair<const items::Variant*,bool>> members;
     collection.setMembers(*piece,gear,[&](auto &v,bool worn){members.emplace_back(&v,worn);});
-    const unsigned perPage=5, pages=(unsigned(members.size())+perPage-1)/perPage;
-    unsigned page=(frame_count()/240)%pages;
-    std::string header="Set: "+std::to_string(count)+"/"+std::to_string(members.size());
+    // Keep the title and count visible while longer lists cycle in the remaining space.
+    const unsigned perPage=5, rows=unsigned(piece->bonuses.size()+members.size());
+    unsigned pages=(rows+perPage-1)/perPage, page=(frame_count()/240)%pages;
+    draw(piece->setTitle.empty()?"Set":piece->setTitle,gold);
+    std::string header=std::to_string(count)+"/"+std::to_string(members.size())+" equipped";
     if(pages>1)header+="  ("+std::to_string(page+1)+"/"+std::to_string(pages)+")";
-    else header+=" equipped";
     draw(header,gold);
-    draw(std::to_string(piece->pieces)+" pcs: +"+std::to_string(piece->amount)+" "+stats[piece->stat-7],active?green:grey);
-    for(unsigned i=page*perPage;i<members.size() && i<(page+1)*perPage;++i){
-        auto [v,worn]=members[i];
-        draw(v->title,worn?green:grey);
+    for(unsigned i=page*perPage;i<rows && i<(page+1)*perPage;++i){
+        if(i<piece->bonuses.size()){
+            auto b=piece->bonuses[i];
+            draw(std::to_string(b.pieces)+" pcs: +"+std::to_string(b.amount)+" "+stats[b.stat-7],
+                 count>=b.pieces?green:grey);
+        }else{
+            auto [v,worn]=members[i-piece->bonuses.size()];
+            draw(v->title,worn?green:grey);
+        }
     }
 }
 

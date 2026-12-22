@@ -109,12 +109,16 @@ public partial class Editor
     static bool HasClassFlags(string type)=>type is "weapon" or "shield" or "armor";
     static string ItemTitle(JsonObject item)=>item["displayName"]?.ToString()??
         string.Join(" ",item["id"]!.ToString().Split('.').Last().Split('_').Select(Pretty));
-    void RenameItem(JsonObject item,string name)
+    static void SetDisplayName(JsonObject item,string name,string current)
     {
         if(name.Length>40 || name.Any(c=>c<' ' || c>'~'))
             throw new InvalidDataException("Use up to 40 printable ASCII characters. Spaces are allowed.");
         if(name=="")item.Remove("displayName");
-        else if(name!=ItemTitle(item))item["displayName"]=name;
+        else if(name!=current)item["displayName"]=name;
+    }
+    void RenameItem(JsonObject item,string name)
+    {
+        SetDisplayName(item,name,ItemTitle(item));
         Navigate("Items",item["id"]!.ToString());
     }
     void ItemForm(JsonObject item)
@@ -193,10 +197,15 @@ public partial class Editor
                 Changed();
             };
             var areaField=Field("Area IDs  /  up to 3, comma separated",areas);
-            if(!potion && !enhancement)Line(routes,areaField,Field("Equipment set",Choice(Sets.Prepend("None"),item["set"]?.ToString()??"None",s=>{
-                if(s=="None")item.Remove("set");else item["set"]=s;
-                Changed();
-            })));
+            if(!potion && !enhancement){
+                var ids=Sets.Prepend("None").ToArray();
+                var labels=ids.Select(k=>k=="None"?k:SetTitle(k)+"  /  "+k).ToArray();
+                int index=Array.IndexOf(ids,item["set"]?.ToString()??"None");
+                Line(routes,areaField,Field("Equipment set",Choice(labels,index<0?"":labels[index],s=>{
+                    if(s=="None")item.Remove("set");else item["set"]=ids[Array.IndexOf(labels,s)];
+                    Changed();
+                })));
+            }
             else Line(routes,areaField);
         }
         var quick=Card("Merchant stock");

@@ -2702,6 +2702,44 @@ static unsigned weaponBase(unsigned desc){
     return offset%64 ? items::count : offset/64;
 }
 
+// Both discs finish generating all three lists here, before their price sort.
+// Reopening the trade UI without restocking bypasses this hook.
+void rebornMerchant(Cpu &){
+    const auto &collection=itemCollection();
+    if(!collection.hasOffers())return;
+    constexpr std::string_view areas[]={"hub","hub2","islgnome","stobonus"};
+    auto level=reinterpret_cast<const char*>(g_ram+regional(0x41b721,0x41d021));
+    unsigned area=0;
+    while(area<4 && std::strncmp(level,areas[area].data(),areas[area].size()+1))++area;
+    if(area==4)return;
+    const unsigned stock=discAddr::stock(), count=ld32(stock+4608);
+    if(count>=64)return;
+    auto append=[&](unsigned slot,const items::Variant &v){
+        const unsigned def=regional(0x3f7650,0x3f8f50)+64*v.base;
+        if(ld8(def+29)!=0 || ld16(def+12)!=1)return false;
+        // Same defaults as the disc item parser, with model variation zero.
+        // Zero padding as well, since both peers hash the complete descriptor.
+        const unsigned item=stock+slot*items::stride;
+        std::memset(g_ram+item,0,items::stride);
+        st32(item,def);
+        st16(item+4,1);
+        // Bits 11..15 hold a variant count in the catalogue but a zero-based
+        // index on an instance. Copying the count selects a missing icon and
+        // the shop grid drops the weapon when measuring its footprint.
+        st64(item+8,ld64(def+40) & ~(31ull<<11));
+        st16(item+32,65535);
+        st16(item+34,slot);
+        std::memcpy(g_ram+item+36,v.effects.data(),16);
+        st16(item+52,65535);
+        st16(item+60,65535);
+        return true;
+    };
+    const unsigned total=collection.restock(area,count,ld32(discAddr::seed()),append);
+    if(total!=count)st32(stock+4608,total);
+    if(os::env("RTA_FRAME_TEST")=="1")
+        std::fprintf(stderr,"[room] disc shop RTA_SHOPS_V1 %s weapon stock %u -> %u\n",level,count,total);
+}
+
 void rebornItemRoll(Cpu &cpu){
     auto &collection=itemCollection();
     if(collection.empty())return;
@@ -3616,6 +3654,15 @@ void finishDiscFrame(){
     else st32(discAddr::seed(),loop.simulationSeed);
     if(!loop.reset && loop.tick==32 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1"){
         if(!itemCollection().empty() && os::env("RTA_TEST_WEAPONS")=="1"){
+            for(unsigned i=0;i<64;++i){
+                unsigned item=merchantItem(0,i);
+                if(!item)break;
+                auto v=itemCollection().identify(weaponBase(item),g_ram+item);
+                unsigned char packet[10]{};
+                if(v && encodeMerchant(packet,item) && resolveMerchant(packet)==item)
+                    std::fprintf(stderr,"[room] disc shop verified %s slot %u digest %x\n",
+                                 v->title.c_str(),i,itemDigest(item));
+            }
             // Round-trip imported weapons on scratch memory. No player writes.
             constexpr unsigned top=0x1fff000;
             Preserve<16384> scratch(top-16384);

@@ -19,10 +19,29 @@ struct Variant {
 };
 
 class Collection {
+    struct Offer {unsigned area,index,chance,quantity;};
     std::vector<Variant> variants;
+    std::vector<Offer> offers;
+    template<std::size_t N>
+    static bool numbers(std::string_view row,std::array<unsigned,N> &values){
+        for(auto &v:values){
+            auto comma=row.find(',');
+            if((comma==row.npos)!=(&v==&values.back()))return false;
+            auto field=row.substr(0,comma);
+            auto limit=field.data()+field.size();
+            auto parsed=std::from_chars(field.data(),limit,v);
+            if(parsed.ec!=std::errc{} || parsed.ptr!=limit || v>10000)return false;
+            if(comma!=row.npos)row.remove_prefix(comma+1);
+        }
+        return true;
+    }
 public:
     bool load(std::string_view rows) {
         std::vector<Variant> next;
+        auto divider=rows.find('|');
+        auto stock=divider==rows.npos?std::string_view{}:rows.substr(divider+1);
+        if(divider!=rows.npos && stock.empty())return false;
+        rows=rows.substr(0,divider);
         std::string_view previous;
         while(!rows.empty()){
             auto end=rows.find(';');
@@ -36,15 +55,7 @@ public:
                id.find('.',dot+1)!=id.npos)return false;
             previous=id;
             std::array<unsigned,8> values{};
-            for(auto &v:values){
-                row.remove_prefix(comma+1);
-                comma=row.find(',');
-                if((comma==row.npos)!=(&v==&values.back()))return false;
-                auto field=row.substr(0,comma);
-                auto limit=field.data()+field.size();
-                auto parsed=std::from_chars(field.data(),limit,v);
-                if(parsed.ec!=std::errc{} || parsed.ptr!=limit || v>10000)return false;
-            }
+            if(!numbers(row.substr(comma+1),values))return false;
             auto [base,tier,loot,shop,damage,element,low,high]=values;
             if(base>44 || base==10 || tier<1 || tier>3 || !(loot||shop) ||
                damage<1 || damage>50 || element<21 || element>24 ||
@@ -69,8 +80,45 @@ public:
             rows.remove_prefix(end+1);
             if(rows.empty())return false;
         }
+        std::vector<Offer> additions;
+        unsigned totals[4]{};
+        while(!stock.empty()){
+            auto end=stock.find(';');
+            std::array<unsigned,4> values{};
+            if(!numbers(stock.substr(0,end),values))return false;
+            auto [area,index,chance,quantity]=values;
+            if(area>=4 || index>=next.size() || !chance || chance>100 ||
+               !quantity || (totals[area]+=quantity)>4)return false;
+            if(!additions.empty()){
+                const auto &last=additions.back();
+                if(area<last.area || (area==last.area && index<=last.index))return false;
+            }
+            additions.push_back({area,index,chance,quantity});
+            if(end==stock.npos)break;
+            stock.remove_prefix(end+1);
+            if(stock.empty())return false;
+        }
+        offers.swap(additions);
         variants.swap(next);
         return true;
+    }
+    bool hasOffers() const {return !offers.empty();}
+    // One chance check per offer, with quantity applied only on success.
+    // Do not advance the disc's random state or evict any existing entries.
+    template<class Append>
+    unsigned restock(unsigned area,unsigned used,std::uint32_t seed,Append append) const {
+        for(auto offer:offers){
+            if(offer.area!=area || used>=64)continue;
+            auto &v=variants[offer.index];
+            std::uint32_t ticket=seed^(v.base*0x9e3779b9u)^(offer.index*0x85ebca6bu);
+            ticket^=ticket>>16;ticket*=0x7feb352du;ticket^=ticket>>15;
+            if(ticket%100>=offer.chance)continue;
+            for(unsigned i=0;i<offer.quantity && used<64;++i){
+                if(!append(used,v))break;
+                ++used;
+            }
+        }
+        return used;
     }
     bool empty() const {return variants.empty();}
     static bool marked(const Byte *p){

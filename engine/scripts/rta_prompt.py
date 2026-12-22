@@ -289,7 +289,7 @@ if "lootRoll" in hooks:
     ):
         inject(name, "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n    "+body+"\n#endif", "rta_room")
 
-for hook in ("rebornItemRoll", "rebornItemName"):
+for hook in ("rebornItemRoll", "rebornItemName", "rebornMerchant"):
     if hook in hooks:
         inject(hook, f"""#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
     ps2::room::{hook}(c);

@@ -756,7 +756,7 @@ try
             var completed = 0;
             var verifiedSlots = new HashSet<int>();
             byte[]? importedCharacter = null;
-            string? controllerDigest = null;
+            string? controllerDigest = null, merchantDigest = null;
             var discChecks = new Dictionary<int,string>();
             foreach (var game in games)
             {
@@ -774,6 +774,12 @@ try
                                                 "Rimewood (Uncommon)","Stormcleaver (Epic)","Sunbrand (Epic)"})
                         if(!log.Contains($"disc weapon P2 {weapon} verified"))
                             throw new Exception($"Missing or damaged imported weapon {weapon}");
+                    var stock=log.Split('\n').Where(line=>line.StartsWith("[room] disc shop verified Emberfang (Rare)")).ToArray();
+                    if(stock.Length==0 || !log.Contains("disc shop RTA_SHOPS_V1 hub weapon stock "))
+                        throw new Exception("Missing hub shop offer");
+                    var signature=string.Join("\n",stock);
+                    merchantDigest??=signature;
+                    if(merchantDigest!=signature)throw new Exception("Shop slots or weapon data diverged");
                     if(!log.Contains("disc weapon after pickup P1 Emberfang (Rare)") ||
                        log.Contains("disc weapon after pickup P2 Emberfang (Rare)"))
                         throw new Exception("Emberfang did not transfer from guest to host");

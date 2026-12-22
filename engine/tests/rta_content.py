@@ -27,6 +27,7 @@ class Framework(unittest.TestCase):
         self.manifest = self.root/'Reborn/manifest.json'
         self.pack = json.loads(self.manifest.read_bytes())
         self.rule = dict(id='reborn.test',event='pickup',stat='gold',add=3,basisPoints=500)
+        self.pack.pop('merchants',None)
         self.pack['definitions'] = [self.rule]
         self.enter_env = patch.dict(os.environ, RTA_CONTENT_HASH='')
         self.enter_env.start()
@@ -80,6 +81,36 @@ class Framework(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.compile()
             source['definitions'].pop()
+
+    def test_merchants(self):
+        self.pack = json.loads(self.manifest.read_bytes())
+        digest,blob = self.compile()
+        old = blob.rsplit('|',1)[0].encode()
+        self.assertEqual(content.decode_pack(content.encode_pack(old)),old)
+        with patch.dict(os.environ,RTA_CONTENT_HASH=content.hashlib.sha256(old).hexdigest()):
+            saves.publish(self.progress,[])
+        with patch.dict(os.environ,RTA_CONTENT_HASH=digest):
+            saves.load(self.progress)
+        data = content.encode_pack(blob.encode())[:-32]
+        broken = data[:-1]+b'\x05'
+        with self.assertRaises(ValueError):
+            content.decode_pack(broken+content.hashlib.sha256(broken).digest())
+        first = dict(item='reborn.emberfang',chance=100,quantity=1)
+        second = dict(item='reborn.briar',chance=25,quantity=2)
+        self.pack['merchants'] = dict(hub=[first,second],hub2=[second])
+        self.progress = self.path/'Modified/Progress'
+        combined = self.compile()
+        self.assertNotEqual(combined[0],digest)
+        self.pack['merchants']['hub'].reverse()
+        self.assertEqual(self.compile('rta-eu-101'),combined)
+        for bad in [dict(chance=True),dict(chance=101),dict(chance=0),dict(quantity=0),
+                    dict(quantity=3),dict(item='reborn.unknown'),dict(item='reborn.briar')]:
+            self.pack['merchants'] = dict(hub=[dict(first,**bad),second])
+            with self.assertRaises(ValueError):
+                self.compile()
+        self.pack['merchants'] = dict(unknown=[first])
+        with self.assertRaises(ValueError):
+            self.compile()
 
     def test_combined_pack_and_binary_limits(self):
         source = json.loads(self.manifest.read_bytes())

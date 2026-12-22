@@ -36,6 +36,28 @@ static void weapons(){
         }
         assert(shop?(hits>2200 && hits<2800 && !epic):(hits>3700 && hits<4300 && epic>800));
     }
+    Collection shops;
+    assert(shops.load(std::string(rows)+"|0,0,100,2;1,1,25,1"));
+    for(auto bad:{"4,0,100,1","0,2,100,1","0,0,101,1","0,0,100,0","0,0,100,3;0,1,100,2","0,0,1,1;0,0,1,1"})
+        assert(!shops.load(std::string(rows)+"|"+bad));
+    unsigned written=0;
+    auto add=[&](unsigned slot,const Variant &v){
+        assert(slot==63 && v.title=="Emberfang (Rare)");
+        ++written;
+        return true;
+    };
+    assert(shops.restock(0,63,1,add)==64);
+    assert(shops.restock(0,64,1,add)==64);
+    assert(shops.restock(2,20,1,add)==20 && written==1);
+    auto accept=[](unsigned,const Variant &){return true;};
+    assert(shops.restock(0,20,1,accept)==22);
+    unsigned successes=0;
+    for(unsigned seed=0;seed<10000;++seed){
+        unsigned count=shops.restock(1,20,seed,accept);
+        assert(count==shops.restock(1,20,seed,accept));
+        successes+=count-20;
+    }
+    assert(successes>2200 && successes<2800);
     auto candidate=original;
     candidate[44]=35;candidate[45]=0;
     candidate[46]=231;candidate[47]=255;

@@ -52,7 +52,9 @@ def prepare(source, target, european, blob):
                 data[p:p+72] = bytes(72)
                 struct.pack_into('<IH',data,p,index,1)
                 at = position(base+64*index+40)
-                data[p+8:p+16] = image[at:at+8]
+                # Use the first model, not the catalogue's model count.
+                flags = struct.unpack_from('<Q',image,at)[0] & ~(31 << 11)
+                struct.pack_into('<Q',data,p+8,flags)
                 struct.pack_into('<BBH16H',data,p+32,255,255,slot,35,damage,0,0x5242,
                                  element,low,high,0,14,1,0,0,65535,0,0,0)
             struct.pack_into('<I',data,bag+4608,len(rows))

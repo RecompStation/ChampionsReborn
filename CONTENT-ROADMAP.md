@@ -115,6 +115,22 @@ Campaigns and lobbies select gameplay rules independently of renderer and ISO. D
 
 The previous empty Reborn generation can be opened with this first collection. The next successful save records the collection fingerprint in a new generation. Original saves remain separate. Future changes to an effect tuple need an explicit migration.
 
+## Adding weapons to merchant stock
+
+Edit the top-level `merchants` object in [Content/Reborn/manifest.json](Content/Reborn/manifest.json). For example, to keep Emberfang and add a 25% chance of two Briars, use this list for Firiona in the hub.
+
+```json
+"hub": [
+  { "item": "reborn.emberfang", "chance": 100, "quantity": 1 },
+  { "item": "reborn.briar", "chance": 25, "quantity": 2 }
+]
+```
+
+- Use an existing Reborn weapon ID from this pack or a declared dependency. Each ID can appear once per area. The supported area keys are `hub`, `hub2`, `islgnome` and `stobonus`. An empty list adds nothing.
+- Each entry gets one percentage check (integer 1 through 100) per fresh stock generation. A success adds the specified number of individual weapons. The total configured quantity per area across packs cannot exceed four. Full lists keep their original items and skip excess copies.
+- The game rolls ordinary stock first, then adds extras before sorting by price. Opening the same stock again does not add more copies. A weapon's independent `shopBP` roll can produce additional copies. Set it to zero to offer that weapon only through configured entries in shops. Loot uses `lootBP` separately.
+- Rebuild both setup packages with `./Release.ps1` after editing the source manifest. Both clients need the same gameplay fingerprint for multiplayer. Rebuild an older ISO runner once if prompted. Original gameplay ignores these additions. The shipped merchant update accepts the prior official collection saves. Custom configurations need separate progress.
+
 ## First playable test
 
 Emberfang uses the shortsword model, a native damage increase of 8 and 2 to 5 fire damage. The two-client collection test imports all six weapons from a temporary card, validates the name buffer and item codec, then checks that Emberfang transfers from guest to host through a drop and pickup. Follow up with a manual equip and damage comparison, a full merchant purchase and resale cycle, and a Linux or Steam Deck gameplay session.

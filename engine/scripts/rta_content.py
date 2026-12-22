@@ -12,7 +12,10 @@ RELEASE_HASH = None
 HEADER = struct.Struct("<4sHH")
 ROW = struct.Struct("<Bhh")
 WEAPON = struct.Struct("<BBBHHBBBB")
-PACK_LIMIT = HEADER.size + 64 * (ROW.size + 63) + 32 + 1 + 32 * (WEAPON.size + 56)
+SHOPS = ("hub","hub2","islgnome","stobonus")
+OFFER = struct.Struct("<BBBB")
+MAX_EXTRAS = 4
+PACK_LIMIT = HEADER.size + 64 * (ROW.size + 63) + 32 + 1 + 32 * (WEAPON.size + 56) + len(SHOPS)*MAX_EXTRAS*OFFER.size
 TIERS = {'uncommon':1, 'rare':2, 'epic':3}
 ELEMENTS = {'fire':21, 'cold':22, 'poison':23, 'shock':24}
 # Only the first 45 catalogue entries are supported here. Index 10 is ammunition.
@@ -78,11 +81,27 @@ def weapon_rows(items):
     return ('|'+';'.join(result)).encode('ascii') if result else b''
 
 
+def merchant_rows(offers, item_count):
+    # Weapon indices address the canonical sorted registry only within this pack.
+    totals = [0]*len(SHOPS)
+    previous = (-1,-1)
+    rows = []
+    for shop,index,chance,quantity in offers:
+        require(number(shop,0,len(SHOPS)-1) and number(index,0,item_count-1)
+                and number(chance,1,100) and number(quantity,1,MAX_EXTRAS)
+                and (shop,index)>previous, 'Invalid or duplicate merchant offer')
+        totals[shop] += quantity
+        require(totals[shop]<=MAX_EXTRAS, f'Too many extra weapons for {SHOPS[shop]}')
+        previous = shop,index
+        rows.append(f'{shop},{index},{chance},{quantity}')
+    return ('|'+';'.join(rows)).encode('ascii') if rows else b''
+
+
 def compile_packs(sources):
     packs, rules, items = {}, {}, {}
     for name, data in sources:
         pack = json.loads(data.decode('utf-8-sig'), object_pairs_hook=unique)
-        require(type(pack) is dict and set(pack) == {'id','schema','version','requires','definitions','labels'}
+        require(type(pack) is dict and set(pack)-{'merchants'} == {'id','schema','version','requires','definitions','labels'}
                 and number(pack['schema'], 1, 1), f'Invalid manifest schema in {name}')
         key = pack['id']
         require(valid(key) and key == name.lower() and key not in packs
@@ -127,14 +146,32 @@ def compile_packs(sources):
         verify(key, set())
     # Retain the original modifier section and append sorted weapon definitions when present.
     payload = '1|' + ';'.join(f"{uid},{r['add']},{r['basisPoints']}" for uid,r in sorted(rules.items()))
-    return payload.encode('ascii') + weapon_rows(items)
+    offers = []
+    indices = {uid:i for i,uid in enumerate(sorted(items))}
+    for key,pack in packs.items():
+        shops = pack.get('merchants',{})
+        require(type(shops) is dict and set(shops)<=set(SHOPS), f'Unknown merchant area in {key}')
+        for area,entries in shops.items():
+            require(type(entries) is list, f'Expected an offer list for {area}')
+            for entry in entries:
+                require(type(entry) is dict and set(entry)=={'item','chance','quantity'}
+                        and isinstance(entry['item'],str) and entry['item'] in indices,
+                        f'Invalid weapon offer in {key} for {area}')
+                uid = entry['item']
+                require(uid.startswith(key+'.') or uid.split('.')[0] in pack['requires'],
+                        f'Missing pack dependency for {uid}')
+                require(number(entry['chance'],1,100) and number(entry['quantity'],1,MAX_EXTRAS),
+                        f'Invalid merchant chance or quantity for {uid}')
+                offers.append((SHOPS.index(area),indices[uid],entry['chance'],entry['quantity']))
+    return payload.encode('ascii') + weapon_rows(items) + merchant_rows(sorted(offers),len(items))
 
 
 def encode_pack(blob):
     require(blob.startswith(b'1|'), 'Unknown gameplay format')
     modifiers, _, weapons = blob[2:].partition(b'|')
+    weapons, _, offers = weapons.partition(b'|')
     rows = modifiers.split(b';') if modifiers else []
-    data = bytearray(HEADER.pack(b'CRPK', 2 if weapons else 1, len(rows)))
+    data = bytearray(HEADER.pack(b'CRPK', 3 if offers else 2 if weapons else 1, len(rows)))
     for row in rows:
         name, add, points = row.split(b',')
         data += ROW.pack(len(name), int(add), int(points)) + name
@@ -144,6 +181,9 @@ def encode_pack(blob):
         for entry in entries:
             name,*values = entry.split(b',')
             data += WEAPON.pack(len(name),*map(int,values)) + name
+    if offers:
+        for row in offers.split(b';'):
+            data += OFFER.pack(*map(int,row.split(b',')))
     # The trailer detects accidental damage. Approval uses the separate build hash.
     return bytes(data) + hashlib.sha256(data).digest()
 
@@ -153,7 +193,7 @@ def decode_pack(raw):
     data = raw[:-32]
     require(hashlib.sha256(data).digest() == raw[-32:], REPAIR)
     magic, version, count = HEADER.unpack_from(data)
-    require(magic == b'CRPK' and version in (1,2) and count <= 64, REPAIR)
+    require(magic == b'CRPK' and version in (1,2,3) and count <= 64, REPAIR)
     offset, previous, rows = HEADER.size, b'', []
     for _ in range(count):
         require(offset + ROW.size <= len(data), REPAIR)
@@ -167,7 +207,7 @@ def decode_pack(raw):
         rows.append(b'%s,%d,%d' % (name, add, points))
         previous = name
     items = {}
-    if version==2:
+    if version>=2:
         require(offset<len(data) and 1<=data[offset]<=32, REPAIR)
         previous = ''
         length = data[offset]
@@ -181,8 +221,13 @@ def decode_pack(raw):
             items[name] = values
             previous = name
             offset += size
-    require(offset == len(data), REPAIR)
-    return b'1|' + b';'.join(rows) + weapon_rows(items)
+    merchants = b''
+    if version==3:
+        require(offset<len(data) and (len(data)-offset)%OFFER.size==0, REPAIR)
+        merchants = merchant_rows(OFFER.iter_unpack(data[offset:]),len(items))
+    else:
+        require(offset == len(data), REPAIR)
+    return b'1|' + b';'.join(rows) + weapon_rows(items) + merchants
 
 
 def distribution(root):
@@ -210,7 +255,7 @@ def prepare(root, game, progress, binary=None, *, reference=None):
     if binary:
         import mmap
         with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
-            require(image.find(b"RTA_CONTENT_V1") >= 0 and image.find(b"RTA_ITEMS_V1") >= 0, 'Rebuild this ISO once for Reborn gameplay.')
+            require(image.find(b"RTA_CONTENT_V1") >= 0 and image.find(b"RTA_SHOPS_V1") >= 0, 'Rebuild this ISO once for Reborn gameplay.')
     if RELEASE_HASH is not None:
         try:
             with (root/'Reborn.pak').open('rb') as stream:
@@ -257,7 +302,7 @@ def checked(progress, digest, blob, reference):
         version = (progress/'current').read_text().strip()
         require(re.fullmatch('[0-9]{19}', version), 'Invalid Reborn save pointer')
         validate(progress/version, digest)
-    require(re.fullmatch(rb'1\|[a-z0-9_,.;-]*(?:\|[a-z0-9_,.;]+)?', blob), 'Invalid gameplay cache')
+    require(re.fullmatch(rb'1\|[a-z0-9_,.;-]*(?:\|[a-z0-9_,.;]+(?:\|[0-9,;]+)?)?', blob), 'Invalid gameplay cache')
     return digest, blob.decode('ascii')
 
 
@@ -267,9 +312,13 @@ def validate(directory, digest):
         return
     require(digest and path.is_file() and path.stat().st_size<=256, 'Missing Reborn gameplay data')
     payload = json.loads(path.read_bytes(), object_pairs_hook=unique)
-    # The first item release accepts the empty framework generation. The next
-    # atomic save stamps the new identity. Never accept this for arbitrary mods.
-    if digest == 'd675daba0a4bebcf35cbc047a9aea417cdcf755ca475fa97a1b80ea4ccd011a7' and payload == extension(hashlib.sha256(b'1|').hexdigest()):
+    # Both official upgrades retain the preceding weapon identities. Only the
+    # next successful save stamps the new fingerprint. Mods stay isolated.
+    weapons = 'd675daba0a4bebcf35cbc047a9aea417cdcf755ca475fa97a1b80ea4ccd011a7'
+    merchants = '64013d484d1dfa2dbfc4650427ed7e7e6e771ae5e6c12190773e71b2861b4d8e'
+    if digest in (weapons, merchants) and payload == extension(hashlib.sha256(b'1|').hexdigest()):
+        return
+    if digest == merchants and payload == extension(weapons):
         return
     require(type(payload) is dict and number(payload.get("schema"),1,1) and payload==extension(digest),
             'Different Reborn gameplay data. Restore the matching content packs before playing.')

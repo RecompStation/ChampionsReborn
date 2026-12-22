@@ -127,17 +127,17 @@ struct ModelAssets {
             if(load<unsigned>(p+32)>=768 && address<(Key(1)<<35)){
                 // Resolve both the standard sample and the extended appearance
                 // palette without changing the on-disk index format.
-                Byte sample[1584];
+                Byte sample[1616];
                 const bool extended=load<unsigned>(p+32)>=1616;
                 bank.disc.clear();
-                if(bank.disc.seekg(address+(extended?32:512)) &&
+                if(bank.disc.seekg(address+(extended?0:512)) &&
                    bank.disc.read(reinterpret_cast<char*>(sample),extended?sizeof sample:256)){
                     auto matches=[&](const Byte* bytes,unsigned size){
                         unsigned h=2166136261u;
                         for(unsigned j=0;j<size;++j)h=(h^bytes[j])*16777619u;
                         return h==signature;
                     };
-                    if(matches(sample+(extended?480:0),256) || (extended && matches(sample,sizeof sample)))return i;
+                    if(matches(sample+(extended?512:0),256) || (extended && champions::appearanceSample(sample)==signature))return i;
                 }
             }
             if(!i || last-i>=63)break;

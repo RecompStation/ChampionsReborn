@@ -210,6 +210,12 @@ int main(int argc,char** argv){
         frame.identity[0]=7;
         frame.link();
         assert(frame.entity[1].parent==none && !frame.owner(1));
+        std::uint8_t packet[1616]{};
+        const auto white=appearanceSample(packet);
+        for(unsigned pos:{26,28,36,148,308,1268})packet[pos]=42;
+        assert(appearanceSample(packet)==white);
+        packet[224]=12;
+        assert(appearanceSample(packet)!=white);
         static_assert(inventorySlot(1,1,~0u)==0);
         static_assert(inventorySlot(2,3,0)==0 && inventorySlot(2,3,1)==1);
         static_assert(inventorySlot(2,1,1)==4 && inventorySlot(2,3,~0u)==4);

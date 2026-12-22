@@ -1169,9 +1169,7 @@ inline void attach(unsigned model,unsigned texture,unsigned owner,unsigned slot,
     // Identical meshes can occur in several armour sets. Bind the instance
     // to its ISO pair before batching, never infer ownership from positions.
     // Some facial-hair palettes share the entire old 256-byte sample.
-    // Both editions have at least 1616 bytes per SELECT texture. The
-    // loader patches the first 32 bytes, so exclude those from identity.
-    const unsigned sample=appearance && valid(texture,1616)?signature(texture+32,1584):
+    const unsigned sample=appearance && valid(texture,1616)?champions::appearanceSample(g_ram+texture):
                           valid(texture,768)?signature(texture+512,256):0;
     std::uint64_t variant=sample?signature(model)|(std::uint64_t(sample)<<32):0;
     unsigned pose=currentPose;
@@ -1715,8 +1713,12 @@ struct InventoryTransition {
             last=frame_count();
         return frame_count()-last<=fields;
     }
-    bool observe(const Roster& r){
-        if(ld32(r.pane)<4 && ld32(r.pane+24)==0 && ld32(r.pane+0x4994)==1){
+    bool observe(const Roster& r,bool turntable){
+        // Sell leaves the owner and tab set even after closing. Pause also
+        // freezes the world. Require a fresh request or a live inventory
+        // before latching the transition, then follow its normal close.
+        const bool requested=bridge::inventoryFields || turntable || ld32(r.pane-0x12c);
+        if(requested && ld32(r.pane)<4 && ld32(r.pane+24)==0 && ld32(r.pane+0x4994)==1){
             if(world!=ld32(r.world) || epoch!=restoreSerial)first=frame_count();
             world=ld32(r.world);
             epoch=restoreSerial;
@@ -1931,7 +1933,7 @@ inline void snapshot(unsigned records,const char* edition){
         const bool merchant=desc && directModels() && merchantTransition.observe(
             Roster::from(pal?0x450ac0:0x44f1c0),ui::source.pending,in.viewWidth,in.viewHeight);
         const bool inventory=!merchant && ui::source.pending.turntable(float(in.viewWidth),float(in.viewHeight));
-        const bool fading=desc && !merchant && inventoryTransition.observe(Roster::from(pal?0x450ac0:0x44f1c0));
+        const bool fading=desc && !merchant && inventoryTransition.observe(Roster::from(pal?0x450ac0:0x44f1c0),inventory);
         const auto age=frame_count()-inventoryTransition.first;
         const auto roster=Roster::from(pal?0x450ac0:0x44f1c0);
         auto& uiLayer=ui::source.pending;

@@ -6279,12 +6279,12 @@ static void worldDraw(const Context& target){
 }
 // Plan from the scene snapshot, even when the game submits no clear,
 // opaque pass, actor, or framebuffer resolve.
-void planNativeFrame(unsigned w,unsigned h,const champions::lighting::Frame& lighting,const bridge::PlayerStatus (&status)[4]){
+void planNativeFrame(unsigned w,unsigned h,const champions::lighting::Frame& lighting,const bridge::PlayerStatus (&status)[4],std::uint64_t previewRevision){
     if(g_live || w<240 || w>768 || h<100 || h>320)return;
     auto& t=live::terrain;
     t.view.fx=t.focalX/w;t.view.fy=t.focalY/h;
     if(mesh::terrainPass!="native-only")t.prepare(t.view.pose.point({0,0,320}),&t.view,12);
-    t.plan(w,h);
+    t.plan(w,h,mesh::terrainPass=="native-only" ? previewRevision : 0);
     if(t.triangles.empty() || (!mesh::nativeFrame && t.words>worldCapacity))return;
     auto& f=native_frame::building;
     f.w=w;f.h=h;
@@ -6298,6 +6298,7 @@ void planNativeFrame(unsigned w,unsigned h,const champions::lighting::Frame& lig
     auto flags=visual::flags();
     if(mesh::terrainPass=="native-only" && ((flags&(visual::enhanced|visual::lighting)) || visual::geometryLevel()))
         f.packLighting(lighting,flags,visual::shadowQuality.load());
+    if(!f.gpuLight && lighting.ready && (flags&visual::enhanced))t.previewPlan=false;
     if(!f.gpuLight && lighting.ready && (flags&visual::enhanced))
         for(auto& tri:t.triangles)
             lighting.shade(tri,float(w),float(h),false,flags&visual::dynamic,flags&visual::castShadows,false,flags&visual::mist);

@@ -238,6 +238,18 @@ int main(int argc,char** argv){
         ModelFrame::portrait(frame.pose[0].base,640,224);
         assert(frame.pose[0].base[12]==320 && frame.pose[0].base[15]==1);
     }
+    {
+        display::MaterialLibrary library;
+        library.cache[1].rgba.resize(1);
+        library.lastUse[1]=1;
+        library.residentPixels=1;
+        library.previewMaterials=true;
+        library.reserveActor(4u<<20);
+        assert(library.cache.contains(1));
+        library.previewMaterials=false;
+        library.reserveActor(4u<<20);
+        assert(library.cache.empty() && !library.residentPixels);
+    }
     for(unsigned height:{224u,256u}){
         auto image=std::make_shared<display::Texture>();
         image->width=8;image->height=8;image->rgba.resize(64);
@@ -346,6 +358,19 @@ int main(int argc,char** argv){
         assert(frame.vertices[14].v==5.5f/8);
         ui.sprites[1].layer=1;
         assert(!ui.turntable(640,h));
+        assert(!ui.merchantBackdrop(640,h));
+        const float width=height==224 ? 640.f : 512.f;
+        auto art=std::make_shared<display::Texture>();
+        art->width=unsigned(width)/2;
+        display::Interface merchant;
+        const float top=height==224 ? -113.f : -130.f;
+        const float rows=height==224 ? 416.f : 475.f;
+        merchant.sprites.push_back({art,0,-width,top,0,0,0,top+rows,width/2,rows});
+        assert(!merchant.merchantBackdrop(width,h));
+        merchant.sprites.push_back({art,0,0,-h,0,0,width,h,width/2,2*h});
+        assert(!merchant.merchantBackdrop(width,h));
+        merchant.sprites.back().layer=1;
+        assert(merchant.merchantBackdrop(width,h) && !merchant.turntable(width,h));
     }
     Sway sway;
     Rig chain;

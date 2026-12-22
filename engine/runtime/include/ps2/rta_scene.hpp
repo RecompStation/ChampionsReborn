@@ -748,7 +748,7 @@ inline void place(unsigned object,unsigned model,const float (&view)[16]){
 }
 // WORLD contains interleaved terrain and linked model records. Enumerate
 // the latter even when the old spatial traversal skipped their cells.
-inline void attach(unsigned,unsigned,unsigned,unsigned,unsigned,unsigned=~0u);
+inline void attach(unsigned,unsigned,unsigned,unsigned,unsigned,unsigned=~0u,bool=false);
 // Character creation keeps five cached outfits, with eight part records
 // per outfit. Their keys are race descriptors, independent of actor order.
 struct Preview {
@@ -763,7 +763,7 @@ struct Preview {
         }
         return true;
     }
-    bool hidden(unsigned detail)const{
+    static bool hidden(unsigned record,unsigned detail){
         if(!record)return false;
         auto name=[](unsigned addr){
             if(addr<0x100000 || addr>0x2000000-64)return std::string_view{};
@@ -776,6 +776,7 @@ struct Preview {
             unsigned item=ld32(record+17392+4*slot);
             return valid(item,4)?ld32(item):0u;
         };
+        if(!detail && (race==11 || (race==10 && ld8(record+35)==4)))return false;
         auto head=definition(11);
         if(valid(head,64)){
             auto id=name(ld32(head));
@@ -820,16 +821,16 @@ struct Preview {
     unsigned parts(unsigned body,bool draw)const{
         if(!outfit)return 0;
         unsigned mask=~0u;
-        auto add=[&](unsigned model,unsigned texture){
+        auto add=[&](unsigned model,unsigned texture,bool appearance=false){
             if(!valid(model,40) || !valid(texture,768) || !ld8(model+18) || ld8(model+18)>32)return;
             mask&=~ld32(model);
-            if(draw)attach(model,texture,body,~0u,~0u);
+            if(draw)attach(model,texture,body,~0u,~0u,~0u,appearance);
         };
         unsigned tint=ld8(styles+16);
         for(unsigned j=0;j<2;j++){
             unsigned style=ld8(styles+32*j);
-            if(style<8 && tint<8 && !hidden(j))add(ld32(row+28+32*j+style*4),
-                                     ld32(row+92+j*256+32*style+4*tint));
+            if(style<8 && tint<8 && !hidden(record,j))add(ld32(row+28+32*j+style*4),
+                                     ld32(row+92+j*256+32*style+4*tint),true);
         }
         for(unsigned j=0;j<8;j++){
             unsigned part=outfit+100*j;
@@ -901,9 +902,11 @@ inline void rosterActors(unsigned desc,bool inventory){
             add(m,t,slot==1?1u:~0u,hidden);
         }
         unsigned race=ld32(record+84);
-        if(race==11 || (race==10 && ld8(record+35)==4))
-            add(ld32(p+1352),ld32(p+1368),~0u,~0u);
-        if(race==11 || race==6)add(ld32(p+1356),ld32(p+1364),~0u,~0u);
+        // The race exceptions override headgear. All uncovered heads can
+        // use the two resident models, just as in the import portrait.
+        const unsigned worn=count;
+        if(!Preview::hidden(record,0))add(ld32(p+1352),ld32(p+1368),~0u,~0u);
+        if(!Preview::hidden(record,1))add(ld32(p+1356),ld32(p+1364),~0u,~0u);
         currentPose=0;
         actorRoots[models.poses]=p;
         selectCharacter(p,body,local,camera,mask,ld32(p+1360),i,race,ld32(record+80),
@@ -923,7 +926,7 @@ inline void rosterActors(unsigned desc,bool inventory){
         ++players;
         for(unsigned k=0;k<count;k++){
             auto& a=assets[k];
-            attach(a.model,a.texture,body,a.grip,a.mask,race);
+            attach(a.model,a.texture,body,a.grip,a.mask,race,k>=worn);
             ++gear;
         }
         models.classify(start,champions::EntityKind::equipment,currentPose-1);
@@ -1160,13 +1163,17 @@ inline void placements(unsigned desc,unsigned width,unsigned height){
     if(stats && frame_count()%100==0)
         std::fprintf(stderr,"[placement] linked=%u inside=%u ready=%u\n",linked,inside,ready);
 }
-inline void attach(unsigned model,unsigned texture,unsigned owner,unsigned slot,unsigned mask,unsigned race){
+inline void attach(unsigned model,unsigned texture,unsigned owner,unsigned slot,unsigned mask,unsigned race,bool appearance){
     if(!currentPose)return;
     if(!valid(model,40))return;
     // Identical meshes can occur in several armour sets. Bind the instance
     // to its ISO pair before batching, never infer ownership from positions.
-    std::uint64_t variant=valid(texture,768)?
-        signature(model)|(std::uint64_t(signature(texture+512,256))<<32):0;
+    // Some facial-hair palettes share the entire old 256-byte sample.
+    // Both editions have at least 1616 bytes per SELECT texture. The
+    // loader patches the first 32 bytes, so exclude those from identity.
+    const unsigned sample=appearance && valid(texture,1616)?signature(texture+32,1584):
+                          valid(texture,768)?signature(texture+512,256):0;
+    std::uint64_t variant=sample?signature(model)|(std::uint64_t(sample)<<32):0;
     unsigned pose=currentPose;
     if(ld8(model+19)!=255 && valid(owner,36) && models.poses<std::size(models.pose)){
         const bool bow=slot==~0u && ld8(model+19)==5;
@@ -1720,6 +1727,57 @@ struct InventoryTransition {
     }
 };
 inline InventoryTransition inventoryTransition;
+
+// Sell borrows the inventory owner and pane flags, but keeps the merchant
+// artwork. Track that artwork across the borrowed pane and the exit fade.
+struct MerchantTransition {
+    // Keep just the last complete menu during the disc's closing feedback.
+    // Widgets share immutable textures with the in-flight display lists.
+    std::vector<champions::display::Widget> menu;
+    unsigned world{};
+    std::uint64_t epoch{},last{},closing{};
+    bool active(const Roster& roster)const{
+        return world && world==ld32(roster.world) && epoch==restoreSerial &&
+               frame_count()-last<=1 && ld32(roster.pane+0x4994)==1;
+    }
+    bool observe(const Roster& roster,ui::List& list,unsigned width,unsigned height){
+        const auto now=frame_count();
+        const bool frozen=ld32(roster.pane+0x4994)==1;
+        const bool continuing=active(roster);
+        if(!continuing && world)*this={};
+        if(!frozen || (!continuing && ld32(roster.pane+24)!=2))return false;
+        if(list.merchantBackdrop(float(width),float(height))){
+            world=ld32(roster.world);
+            epoch=restoreSerial;
+            last=now;
+            // The last field drops the plaque and both arrows while the labels
+            // and divider are still present. Retain the complete composition
+            // for that field, never the contents of a Buy or Sell grid.
+            auto plaque=[&](const auto& q){
+                return !q.layer && q.image && !q.label && q.x<-.75f*width &&
+                       q.X<0 && q.X-q.x>.6f*width && q.y<0 && q.Y>0 &&
+                       q.Y-q.y>.5f*height;
+            };
+            if(std::any_of(list.sprites.begin(),list.sprites.end(),plaque))
+                menu=list.sprites;
+            else if(list.sprites.size()+3==menu.size())
+                list.sprites=menu;
+            else menu.clear();
+            closing=0;
+            return true;
+        }
+        if(!continuing)return false;
+        if(!closing)closing=now;
+        if(now-closing>=48){*this={};return false;}
+        if(!menu.empty()){
+            list.sprites=menu;
+            list.map.clear();
+        }
+        last=now;
+        return true;
+    }
+};
+inline MerchantTransition merchantTransition;
 // The disc also sets its freeze flag for the pause menu. Only follow it
 // directly out of a HUD-free movie in the same world and restore epoch.
 struct CinematicReturn {
@@ -1748,7 +1806,9 @@ inline bool consumeRecord(Cpu& c,bool pal){
     // The inventory turntable and item highlight share one ordered draw
     // list. Keep the original links while a local pane is being built.
     const auto roster=Roster::from(pal?0x450ac0:0x44f1c0);
-    if(linkedPane || bridge::inventoryFields || inventoryTransition.active(roster) || (ld32(roster.pane)<4 && ld32(roster.pane-0x12c))){
+    if(linkedPane || (!merchantTransition.active(roster) &&
+       (bridge::inventoryFields || inventoryTransition.active(roster) ||
+        (ld32(roster.pane)<4 && ld32(roster.pane-0x12c))))){
         linkedPane=true;
         return false;
     }
@@ -1868,8 +1928,10 @@ inline void snapshot(unsigned records,const char* edition){
         if(visual::nativeStartup)motionReads.begin(desc?ld32(desc):0,frame_count(),restoreSerial,motionClips);
         entities.begin(desc?ld32(desc):0,frame_count(),restoreSerial);
         using champions::EntityKind;
-        const bool inventory=ui::source.pending.turntable(float(in.viewWidth),float(in.viewHeight));
-        const bool fading=desc && inventoryTransition.observe(Roster::from(pal?0x450ac0:0x44f1c0));
+        const bool merchant=desc && directModels() && merchantTransition.observe(
+            Roster::from(pal?0x450ac0:0x44f1c0),ui::source.pending,in.viewWidth,in.viewHeight);
+        const bool inventory=!merchant && ui::source.pending.turntable(float(in.viewWidth),float(in.viewHeight));
+        const bool fading=desc && !merchant && inventoryTransition.observe(Roster::from(pal?0x450ac0:0x44f1c0));
         const auto age=frame_count()-inventoryTransition.first;
         const auto roster=Roster::from(pal?0x450ac0:0x44f1c0);
         auto& uiLayer=ui::source.pending;
@@ -1893,10 +1955,17 @@ inline void snapshot(unsigned records,const char* edition){
             else if(gain<128 && gain==ld32(roster.world-56) && gain==ld32(roster.world-52))
                 uiLayer.worldGain=gain;
         }
+        // The game pauses simulation before setting RGB to zero. Fade the
+        // exposed world during that interval instead of flashing a full-bright
+        // frozen frame followed by black. The disc owns the return ramp.
+        if(merchant && merchantTransition.closing){
+            auto elapsed=frame_count()-merchantTransition.closing;
+            uiLayer.worldGain=std::min(uiLayer.worldGain,128u-4u*unsigned(std::min<std::uint64_t>(32,elapsed+1)));
+        }
         uiLayer.opening=fading && !inventory && ld32(roster.pane)<4 && !detached;
         // Never seed from stale world pixels on an unsolicited menu or restore.
         ui::source.pending.seedInventory=fading && age==0 && bridge::inventoryFields && !detached;
-        ui::source.pending.primeInventory=bridge::inventoryFields || (fading && age<InventoryTransition::fields);
+        ui::source.pending.primeInventory=!merchant && (bridge::inventoryFields || (fading && age<InventoryTransition::fields));
         if(bridge::inventoryFields)--bridge::inventoryFields;
         ui::source.pending.originalInventory=((fading && !returning && age>=InventoryTransition::fields) || (inventory && linkedPane)) && !detached &&
             directModels() && directDevice.load(std::memory_order_relaxed);

@@ -2746,21 +2746,21 @@ void rebornMerchant(Cpu &){
     for(unsigned group=0;group<3;++group){
         const unsigned stock=discAddr::stock()+group*4616, count=ld32(stock+4608);
         if(count>=64)continue;
-        auto append=[&](unsigned slot,const items::Variant &v){
+        auto append=[&](unsigned slot,const items::Variant &v,unsigned units){
             const unsigned def=regional(0x3f7650,0x3f8f50)+64*v.base;
-            // Spears use a 40-unit stack on both discs. Sell one per offer.
-            const bool spear=v.base>=61 && v.base<=68;
-            if(ld8(def+29)!=group || ld16(def+12)!=(spear?40:1))return false;
+            // Existing spear offers still sell single units.
+            unsigned batch=v.base>=61 && v.base<=68?40:items::offerUnits(v.base);
+            if(ld8(def+29)!=group || ld16(def+12)!=batch || units>batch)return false;
             // Same defaults as the disc item parser, with model variation zero.
             // Zero padding as well, since both peers hash the complete descriptor.
             const unsigned item=stock+slot*items::stride;
             std::memset(g_ram+item,0,items::stride);
             st32(item,def);
-            st16(item+4,1);
+            st16(item+4,units);
             // Bits 11..15 hold a variant count in the catalogue but a zero-based
             // index on an instance. Copying the count selects a missing icon and
             // the shop grid drops the weapon when measuring its footprint.
-            st64(item+8,v.potion()?ld64(def+40):ld64(def+40) & ~(31ull<<11));
+            st64(item+8,(v.potion() || items::enhancement(v.base))?ld64(def+40):ld64(def+40) & ~(31ull<<11));
             st16(item+32,65535);
             st16(item+34,slot);
             std::memcpy(g_ram+item+36,v.effects.data(),32);
@@ -2804,8 +2804,9 @@ bool rebornSeparateStack(Cpu &cpu){
     if(itemCollection().empty())return false;
     unsigned a=cpu.r[17].w[0],b=cpu.r[19].w[0];
     unsigned base=weaponBase(a);
-    if(!((base>=61 && base<=68) || (base>=307 && base<=329)) || base!=weaponBase(b))return false;
-    return namedWeapon(a)!=namedWeapon(b);
+    if(!(items::projectile(base) || items::enhancement(base) || (base>=61 && base<=68) || (base>=307 && base<=329)) ||
+       base!=weaponBase(b))return false;
+    return itemCollection().separate(base,g_ram+a,g_ram+b);
 }
 
 // At entry to the first derived-attribute iteration the disc has already

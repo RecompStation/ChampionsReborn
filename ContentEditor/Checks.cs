@@ -58,11 +58,44 @@ public partial class Editor
             doc["merchants"]!["hub"]![0]!["item"]!.ToString()=="sample.dawnstrike" &&
             doc["definitions"]![1]!["set"]!.ToString()=="sample.warden","Rename left stale references");
         doc=Pack.New("demo_pack");
-        foreach(string kind in new[]{"weapon","elemental weapon","shield","armor","jewelry","consumable"}){
+        foreach(string kind in new[]{"weapon","elemental weapon","shield","armor","jewelry","consumable",
+                "ammunition","throwing weapon","throwable potion","enhancement"}){
             string basis=Bases(kind=="elemental weapon"?"weapon":kind)[0];
             var test=MakeItem("demo_pack.trial",kind,basis);
             Definitions.Add(test);Validate();Definitions.Clear();
         }
+        Check(Bases("enhancement").Length==143,"Incomplete enhancement catalogue");
+        Definitions.Add(MakeItem("demo_pack.eye","enhancement","fireeye"));
+        Navigate("Items","demo_pack.eye");
+        Snapshot("enhancements");
+        if(catalog["enhancements"]!["fireeye"]!=null){
+            var grade=Form.Children.OfType<Border>().Select(b=>(StackPanel)b.Child)
+                .SelectMany(card=>card.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>())
+                .SelectMany(row=>row.Children.OfType<StackPanel>())
+                .SelectMany(field=>field.Children.OfType<ComboBox>())
+                .Single(box=>box.Items.Contains("fireeye") && box.Items.Count<143);
+            grade.SelectedItem="burningfireeye";
+            Check(Definitions[0]!["base"]!.ToString()=="burningfireeye","Grade did not update base");
+        }
+        AddOffer("hub","demo_pack.eye");
+        Validate();
+        doc=Pack.New("demo_pack");
+        Definitions.Add(MakeItem("demo_pack.arrows","ammunition","arrows"));
+        Definitions.Add(MakeItem("demo_pack.axe","throwing weapon","throwingaxe"));
+        AddOffer("hub2","demo_pack.arrows");
+        AddOffer("hub2","demo_pack.axe");
+        var offers=doc["merchants"]!["hub2"]!;
+        Check(offers[0]!["stackSize"]!.GetValue<int>()==20 && offers[1]!["stackSize"]!.GetValue<int>()==40,
+              "Incorrect starting quantities");
+        var units=Form.Children.OfType<Border>().Select(b=>(StackPanel)b.Child)
+            .SelectMany(card=>card.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>())
+            .SelectMany(row=>row.Children.OfType<StackPanel>())
+            .SelectMany(field=>field.Children.OfType<TextBox>()).Last();
+        units.Text="7";
+        Check(offers[1]!["stackSize"]!.GetValue<int>()==7,"Shop stack edit did not apply");
+        Validate();
+        Snapshot("projectiles");
+        doc=Pack.New("demo_pack");
         var item=MakeItem("demo_pack.example","armor","cloth1armor1");
         Definitions.Add(item);
         Navigate("Items");

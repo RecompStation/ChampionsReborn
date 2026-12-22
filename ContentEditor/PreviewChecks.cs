@@ -17,15 +17,25 @@ public partial class Editor
         editor.Open(Pack.At("examples/vanguard/manifest.json"));
         editor.Show();
         await editor.Dispatcher.InvokeAsync(()=>{},System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        await editor.Preview.Expect("warmace");
-        editor.Records.SelectedIndex=1;
-        await editor.Preview.Expect("shield1");
-        editor.Records.SelectedIndex=2;
-        await editor.Preview.Expect("cloth1armor1");
         ComboBox BasePicker()=>editor.Form.Children.OfType<Border>().Select(b=>(StackPanel)b.Child)
             .SelectMany(card=>card.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>())
             .SelectMany(row=>row.Children.OfType<StackPanel>())
             .SelectMany(field=>field.Children.OfType<ComboBox>()).First();
+        await editor.Preview.Expect("warmace");
+        if(BasePicker().Items.Count!=135) throw new Exception("Weapon catalogue size");
+        BasePicker().SelectedItem="deathbow";
+        await editor.Preview.Expect("deathbow");
+        editor.Validate();
+        editor.Undo();
+        editor.Records.SelectedIndex=1;
+        await editor.Preview.Expect("shield1");
+        if(BasePicker().Items.Count!=64) throw new Exception("Shield catalogue size");
+        BasePicker().SelectedItem="rshield4";
+        await editor.Preview.Expect("rshield4");
+        editor.Validate();
+        editor.Undo();
+        editor.Records.SelectedIndex=2;
+        await editor.Preview.Expect("cloth1armor1");
         if(BasePicker().Items.Count!=172) throw new Exception("Armor catalogue size");
         foreach(var key in new[]{"chainmail1","cloth4armor1","champbody4","champleggings4"}) {
             BasePicker().SelectedItem=key;
@@ -96,6 +106,25 @@ public partial class ItemPreview
             Mode.SelectedIndex=1;
             await Frame();
             if(RacePanel.Visibility!=Visibility.Collapsed) throw new Exception("Loose shield");
+            foreach(string item in new[]{"warfan","goreaxe","shield4","rshield4","throwingaxe","shuriken",
+                    "greatthrowingknife","explodingpotionlt","gaspotion"}) {
+                SetItem(item,item);
+                var loose=await Frame();
+                Mode.SelectedIndex=0;
+                await Frame(loose);
+                if(Race.Items.Count!=12) throw new Exception(item);
+                Mode.SelectedIndex=1;
+                await Frame();
+            }
+            foreach(string item in new[]{"fireeye","perfectdiamond","finebearfigurine"}) {
+                SetItem(item,item);
+                await Frame();
+                if(ModePanel.Visibility!=Visibility.Collapsed)throw new Exception(item);
+            }
+            SetItem("arrows","Arrows");
+            await Frame();
+            if(ModePanel.Visibility!=Visibility.Collapsed || !ModelKey.Text.Contains("quiver"))
+                throw new Exception("Arrow quiver");
             SetItem("ring","Ring");
             await Frame();
             if(ModePanel.Visibility!=Visibility.Collapsed) throw new Exception("Jewelry");

@@ -9,6 +9,20 @@ sys.path.insert(0, str(root / 'engine/scripts'))
 import rta_content as c
 
 
+def enhancement_properties():
+    # Both verified editions have identical bonuses. Editing also works before a first build.
+    sys.path.insert(0,str(root/'ContentEditor'))
+    import preview
+    for profile in json.loads((root/'engine/profiles.json').read_bytes()):
+        details = {}
+        try:
+            preview.read_catalogue(profile,details)
+            return details
+        except (OSError,ValueError):
+            continue
+    return {}
+
+
 def catalogue():
     bases = {}
     for i, key in enumerate(c.BASES):
@@ -25,7 +39,9 @@ def catalogue():
                 packs[path.name.lower()] = dict(items=items, merchants=info.get('merchants', {}))
             except (ValueError, KeyError, TypeError):
                 pass  # Validation reports malformed installed packs separately.
-    return dict(bases=bases, shops=c.SHOPS, stats=list(c.STATS), tiers=list(c.TIERS),
+    stacks = {c.family(i):c.stack_size(i) for i in range(len(c.BASES)) if c.stack_size(i)>1}
+    return dict(bases=bases, stacks=stacks, enhancements=enhancement_properties(),
+                shops=c.SHOPS, stats=list(c.STATS), tiers=list(c.TIERS),
                 requirements=list(c.REQUIRE), elements=list(c.ELEMENTS), packs=packs)
 
 

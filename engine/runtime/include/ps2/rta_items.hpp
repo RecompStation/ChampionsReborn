@@ -12,9 +12,20 @@ namespace ps2::room::items {
 using Word = std::uint16_t;
 using Byte = unsigned char;
 constexpr unsigned stride=72, count=607;
+constexpr bool weaponBaseId(unsigned b){
+    return (b<=121 && b!=10) || (b>=549 && b<=562);
+}
+constexpr bool enhancement(unsigned b){
+    return (b>=330 && b<=413) || (b>=470 && b<=528);
+}
 constexpr bool supportedBase(unsigned b){
-    return (b<=121 && b!=10) || (b>=127 && b<=329) ||
-           (b>=450 && b<=469) || (b>=529 && b<=548);
+    return b<=562 || b==606;
+}
+constexpr unsigned offerUnits(unsigned b){
+    return b==10?20u:(b>=414 && b<=433?40u:1u);
+}
+constexpr bool projectile(unsigned b){
+    return b==10 || (b>=122 && b<=126) || (b>=414 && b<=433) || b==606;
 }
 constexpr Word signature=0x5242; // unused third argument of damageincrease
 constexpr Word extendedSignature=0x5243;
@@ -32,7 +43,7 @@ struct Variant {
     std::array<Word,16> effects{};
     unsigned group{},pieces{},stat{},amount{};
     std::array<unsigned,3> areas{};
-    unsigned bag() const {return unsigned(base>=127)+unsigned(base>=307 && base<=329);}
+    unsigned bag() const {return weaponBaseId(base) || projectile(base)?0u:((base>=307 && base<=329) || enhancement(base)?2u:1u);}
     bool potion() const {return (base>=307 && base<=324) || base==329;}
     bool advanced() const {return effects[3]==extendedSignature;}
     bool allowed(unsigned area) const {
@@ -41,7 +52,7 @@ struct Variant {
 };
 
 class Collection {
-    struct Offer {unsigned area,index,chance,quantity;};
+    struct Offer {unsigned area,index,chance,quantity,units;};
     std::vector<Variant> variants;
     std::vector<Offer> offers;
     bool sets=false;
@@ -73,7 +84,8 @@ class Collection {
             v.areas[i]=a[10+i];
             if(v.areas[i] && (!v.loot || (i && (!v.areas[i-1] || v.areas[i-1]>=v.areas[i]))))return false;
         }
-        if(v.potion() && (v.group || a[13]!=14 || a[15]!=65535))return false;
+        if((v.potion() || enhancement(b)) && (v.group || a[13]!=14 || a[15]!=65535))return false;
+        if(enhancement(b) && a[14]!=1)return false;
         for(unsigned i=0;i<4;++i){
             auto k=a[13+2*i], n=a[14+2*i];
             if(k==65535){
@@ -139,7 +151,7 @@ public:
                     price=int(amount);
                 }
                 auto [base,tier,loot,shop,damage,element,low,high]=values;
-                if(base>121 || base==10 || tier<1 || tier>5 || !(loot||shop) ||
+                if(!weaponBaseId(base) || tier<1 || tier>5 || !(loot||shop) ||
                    damage<1 || damage>50 || element<21 || element>24 ||
                    low<1 || low>high || high>50)return false;
                 auto lootTotal=loot, shopTotal=shop;
@@ -162,16 +174,23 @@ public:
         unsigned totals[4][3]{};
         while(!stock.empty()){
             auto end=stock.find(';');
-            std::array<unsigned,4> values{};
-            if(!numbers(stock.substr(0,end),values))return false;
-            auto [area,index,chance,quantity]=values;
+            auto row=stock.substr(0,end);
+            std::array<unsigned,5> values{};
+            if(!numbers(row,values)){
+                std::array<unsigned,4> single{};
+                if(!numbers(row,single))return false;
+                std::copy(single.begin(),single.end(),values.begin());
+                values[4]=1;
+            }
+            auto [area,index,chance,quantity,units]=values;
             if(area>=4 || index>=next.size() || !chance || chance>100 ||
+               !units || units>offerUnits(next[index].base) ||
                !quantity || (totals[area][next[index].bag()]+=quantity)>4)return false;
             if(!additions.empty()){
                 const auto &last=additions.back();
                 if(area<last.area || (area==last.area && index<=last.index))return false;
             }
-            additions.push_back({area,index,chance,quantity});
+            additions.push_back({area,index,chance,quantity,units});
             if(end==stock.npos)break;
             stock.remove_prefix(end+1);
             if(stock.empty())return false;
@@ -195,7 +214,7 @@ public:
             ticket^=ticket>>16;ticket*=0x7feb352du;ticket^=ticket>>15;
             if(ticket%100>=offer.chance)continue;
             for(unsigned i=0;i<offer.quantity && used<64;++i){
-                if(!append(used,v))break;
+                if(!append(used,v,offer.units))break;
                 ++used;
             }
         }
@@ -211,6 +230,14 @@ public:
         if(marked(p))for(auto &v:variants)
             if(v.base==base && !std::memcmp(p+36,v.effects.data(),v.advanced()?32:16))return &v;
         return nullptr;
+    }
+    // Native merging already checks the definition, flags and materials.
+    // Keep distinct custom effects separate and avoid wrapping the 16-bit count.
+    bool separate(unsigned base,const Byte *a,const Byte *b) const {
+        if(unsigned(a[4]+256*a[5])+unsigned(b[4]+256*b[5])>65535)return true;
+        if(!marked(a) && !marked(b))return false;
+        const auto *v=identify(base,a);
+        return !v || v!=identify(base,b);
     }
     template<class Apply>
     static void bonuses(const std::array<const Variant*,17> &gear,Apply apply){

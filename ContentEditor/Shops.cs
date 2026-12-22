@@ -9,6 +9,15 @@ namespace RebornEditor;
 
 public partial class Editor
 {
+    int StackSize(string family)=>catalog["stacks"]?[family]?.GetValue<int>()??1;
+
+    string OfferFamily(string id)
+    {
+        var local=Items.FirstOrDefault(x=>x["id"]?.ToString()==id);
+        return local?["type"]?.ToString() ??
+            catalog["packs"]?[id.Split('.')[0]]?["items"]?[id]?.ToString() ?? "";
+    }
+
     void AddOffer(string shop,string id)
     {
         doc["merchants"]??=new JsonObject();
@@ -16,7 +25,10 @@ public partial class Editor
         map[shop]??=new JsonArray();
         var offers=map[shop]!.AsArray();
         if(offers.Any(x=>x!["item"]?.ToString()==id))throw new InvalidDataException("This item is already listed in "+shop+".");
-        offers.Add(new JsonObject{["item"]=id,["chance"]=100,["quantity"]=1});
+        var entry=new JsonObject{["item"]=id,["chance"]=100,["quantity"]=1};
+        int units=StackSize(OfferFamily(id));
+        if(units>1)entry["stackSize"]=units;
+        offers.Add(entry);
         Navigate("Shops",shop);
     }
     void ShopForm()
@@ -53,10 +65,11 @@ public partial class Editor
                     capacity.Text="Check the items and quantities before saving.";
                     capacity.Foreground=Ink("#A13929");return;
                 }
-                totals[type switch {"weapon"=>0,"shield" or "armor"=>1,_=>2}]+=qty;
+                totals[type switch {"weapon" or "ammunition" or "throwable potion" or "throwing weapon"=>0,
+                    "shield" or "armor"=>1,_=>2}]+=qty;
             }
             capacity.Foreground=Ink(totals.Max()>4?"#A13929":"#176258");
-            capacity.Text=$"Weapons  {totals[0]}/4      Armor & shields  {totals[1]}/4      Jewelry & consumables  {totals[2]}/4";
+            capacity.Text=$"Weapons & projectiles  {totals[0]}/4      Armor & shields  {totals[1]}/4      Jewelry, consumables & enhancements  {totals[2]}/4";
         }
         CountOffers();
         add.Children.Add(Text("Includes installed packs. Each bag has four extra slots per location.",13));
@@ -64,8 +77,20 @@ public partial class Editor
             var offer=node!.AsObject();
             string id=offer["item"]?.ToString()??"";
             var card=Card(id);
-            Line(card,Pick(offer,"item","Item",available.Prepend(id),()=>Refresh(false)),
-                Number(offer,"chance","Chance %  /  1–100"),Number(offer,"quantity","Quantity  /  1–4",false,CountOffers));
+            int max=StackSize(OfferFamily(id));
+            var picker=Choice(available.Prepend(id),id,next=>{
+                offer["item"]=next;
+                int units=StackSize(OfferFamily(next));
+                if(units>1)offer["stackSize"]=units;
+                else offer.Remove("stackSize");
+                Changed();Refresh(false);
+            });
+            Line(card,Field("Item",picker),Number(offer,"chance","Chance %  /  1–100"),
+                Number(offer,"quantity",max>1?"Stacks  /  1–4":"Quantity  /  1–4",false,CountOffers));
+            if(max>1){
+                Line(card,Number(offer,"stackSize",$"Units per stack  /  1–{max}  ·  blank uses {max}",true));
+                card.Children.Add(Text("Each stack takes one shop slot. Matching stacks can merge in inventory.",13));
+            }
             var tools=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,10,0,0)};
             if(Items.Any(x=>x["id"]!.ToString()==id))tools.Children.Add(Btn("Edit item",()=>Navigate("Items",id)));
             tools.Children.Add(Btn("Remove offer",()=>{
@@ -112,7 +137,7 @@ public partial class Editor
                 Refresh(false);
             })));
         }
-        var choices=Items.Where(i=>i["set"]==null && i["damage"]==null && i["type"]!.ToString()!="consumable").ToArray();
+        var choices=Items.Where(i=>i["set"]==null && i["damage"]==null && i["type"]!.ToString() is not ("consumable" or "enhancement")).ToArray();
         if(choices.Length>0){
             var pick=Choice(choices.Select(i=>i["id"]!.ToString()),"");
             Line(body,Field("Unassigned equipment",pick),Field(" ",Btn("+ Assign item",()=>{

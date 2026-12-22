@@ -18,11 +18,12 @@ MAX_PRICE = 9_999_999
 NATIVE_PRICE = 0xffffffff
 SHOPS = ("hub","hub2","islgnome","stobonus")
 OFFER = struct.Struct("<BBBB")
+STACK_OFFER = struct.Struct("<BBBBB")
 MAX_EXTRAS = 4
 PACK_LIMIT = 24000
 TIERS = {'uncommon':1, 'rare':2, 'epic':3, 'legendary':4, 'unique':5, 'set':6}
 ELEMENTS = {'fire':21, 'cold':22, 'poison':23, 'shock':24}
-# Shared catalogue keys, in disc order. Ammo and thrown bottles stay reserved.
+# Shared catalogue keys, in disc order.
 BASES = """
 shortbow longbow compbow darkwoodbow huntersbow recurvebow trueshotbow greatbow battlebow warbow
 arrows dagger dirk kris blade shortsword lightsword gladiussword longsword rapier scimitar shamshir
@@ -65,13 +66,47 @@ largehealpotion greathealpotion exhealingpotion gianthealpotion fullhealpotion l
 smallrejuvpotion minorrejuvpotion rejuvpotion largerejuvpotion greatrejuvpotion exrejuvpotion
 giantrejuvpotion fullrejuvpotion ring amulet earring choker recallpotion
 """.split()
-WEAPONS = BASES[:122]
 # Keep the disc's sparse row numbers in packs and saves. The intervening
 # quest and special entries are not selectable item bases.
+BASES.extend("""squashedfireeye piercedfireeye fireeye enflamedfireeye massivefireeye shortbonechip
+fracturedbonechip bonechip smoothbonechip chilledbonechip tinyvenomsac puncturedvenomsac venomsac
+engorgedvenomsac potentvenomsac exhaustedpoisongland drypoisongland poisongland unfilledpoisongland
+fullpoisongland ruinedmummytongue decomposedmummytongue mummytongue stitchedmummytongue
+preservedmummytongue crushedstormshard chippedstormshard stormshard finelycutstormshard
+exquisitestormshard flawedsoulgem crackedsoulgem soulgem polishedsoulgem flawlesssoulgem
+brokenvampirefang fracturedvampirefang vampirefang sharpvampirefang edgedvampirefang crypticbullrune
+obscurebullrune bullrune lucidbullrune completebullrune tatteredstarglyph bustedstarglyph starglyph
+intactstarglyph divinestarglyph ruinedghoulflesh tornghoulflesh ghoulflesh freshghoulflesh
+sheerghoulflesh shatteredbloodstone opaquebloodstone bloodstone crimsonbloodstone engravedbloodstone
+meagerregenstone punyregenstone regenstone chargedregenstone enchantedregenstone meagermanastone
+damagedmanastone manastone chargedmanastone infusedmanastone crackedcarapace worncarapace carapace
+thickcarapace enforcedcarapace tinymistyglobe paltrymistyglobe mistyglobe calmedmistyglobe
+coursewhetstone roughwhetstone whetstone smoothwhetstone perfectedwhetstone""".split())
+BASES.extend("""throwingaxe lightthrowingaxe normalthrowingaxe warthrowingaxe greatthrowingaxe
+sumthrowingaxe sumlightthrowingaxe sumnormalthrowingaxe sumwarthrowingaxe sumgreatthrowingaxe
+shuriken throwingstar heavythrowingstar holystar flyingdeath
+throwingknife lightthrowingknife normalthrowingknife warthrowingknife greatthrowingknife""".split())
+BASES.extend("""shield4 donkeyshield4 cshield4 dshield4 eshield4 fshield4 gshield4 hshield4
+ishield4 jshield4 kshield4 lshield4 mshield4 oshield4 pshield4 rshield4""".split())
 for start, prefix, chest in [(450,'cloth4','armor'), (529,'champ','body')]:
     BASES.extend([None]*(start-len(BASES)))
     BASES.extend(f'{prefix}{slot}{tier}' for tier in range(1,5)
                  for slot in (chest,'boots','gloves','helmet','leggings'))
+BASES[470:529] = """crackeddiamond tarnisheddiamond flaweddiamond diamond finediamond flawlessdiamond perfectdiamond
+runedsoulgem engravedsoulgem enchntedsoulgem watchfulsoulgem protectingsoulgem guardiansoulgem
+swirlingsoulgem jaggedvampirefang razorvampirefang hauntedvampirefang bloodyvampirefang
+freshvampirefang lordsvampirefang sacredvampirefang burningfireeye iceybonechip widowvenomsac
+bloatedpoisongland embalmbedmummytongue chargedstormshard fortifiedbullrune weightedbullrune
+radiatingstarglyph sagesstarglyph warmghoulflesh twitchingghoulflesh imbuedbloodstone
+pulsatingbloodstone ruggedcarapace doublelayeredcarapace ironskincarapace unbreakablecarapace
+crackedbearfigurine flawedbearfigurine bearfigurine finebearfigurine perfectbearfigurine
+crackedravfigurine flawedravfigurine ravfigurine fineravfigurine perfectravfigurine
+crackedcatfigurine flawedcatfigurine catfigurine finecatfigurine perfectcatfigurine
+crackedbullfigurine flawedbullfigurine bullfigurine finebullfigurine perfectbullfigurine""".split()
+BASES.extend("""warfan shamanstaff godsword godmace direscythe trident deathbow
+skullhammer cyclonehammer sither paler horbardiche warriorpick goreaxe""".split())
+BASES.extend([None]*(606-len(BASES)))
+BASES.append('explodingpotionlt')
 REPAIR = "Missing or damaged Reborn.pak. Restore it with Repair content packs in Gameplay settings."
 
 GAMES = {'rta': '1DC268', 'rta-eu-101': '1DD008'}
@@ -125,9 +160,15 @@ def area_key(name):
 
 
 def family(i):
-    if 0<=i<=121 and i!=10:
+    if i==10:
+        return 'ammunition'
+    if 122<=i<=126 or i==606:
+        return 'throwable potion'
+    if 414<=i<=433:
+        return 'throwing weapon'
+    if (0<=i<=121 and i!=10) or 549<=i<=562:
         return 'weapon'
-    if 127<=i<=174:
+    if 127<=i<=174 or 434<=i<=449:
         return 'shield'
     if 175<=i<=306 or 450<=i<=469 or 529<=i<=548:
         return 'armor'
@@ -135,10 +176,22 @@ def family(i):
         return 'jewelry'
     if 307<=i<=324 or i==329:
         return 'consumable'
+    if 330<=i<=413 or 470<=i<=528:
+        return 'enhancement'
+
+
+WEAPON_IDS = {key:i for i,key in enumerate(BASES) if family(i)=='weapon'}
 
 
 def inventory_bag(i):
-    return int(i>=127) + int(307<=i<=329)
+    return 0 if i<=126 or 414<=i<=433 or 549<=i<=562 or i==606 else 2 if 307<=i<=413 or 470<=i<=528 else 1
+
+
+def stack_size(i):
+    # Native batch size for a fresh item, not a cap on merged inventory.
+    if i==10:
+        return 20
+    return 40 if 414<=i<=433 else 1
 
 
 def advanced(rule, sets):
@@ -157,7 +210,7 @@ def advanced(rule, sets):
                 require(number(v,0,6), 'Expected native class ID 0 through 6')
                 v += 1  # The disc reserves zero for unrestricted gear.
             slots.append((mapping[k],v))
-    if family(base)=='consumable' and not slots:
+    if family(base) in ('consumable','enhancement') and not slots:
         slots.append((14,1))
     require(1<=len(slots)<=4, f'Expected one to four modifiers or requirements for {uid}')
     areas = rule.get('lootAreas',[])
@@ -202,6 +255,8 @@ def check_extended(uid, values, groups):
         previous=k
     if family(base)=='consumable':
         require(not group and tail[3]==14 and tail[5]==65535, 'Potions support level only')
+    if family(base)=='enhancement':
+        require(not group and tail[3:6]==[14,1,65535], 'Enhancement effects are defined by the base')
 
 
 def weapon_rows(items):
@@ -219,7 +274,7 @@ def weapon_rows(items):
             require(not prices or (len(prices)==1 and number(prices[0],0,MAX_PRICE)),
                     f'Invalid price for {uid}, expected integer gold from 0 to {MAX_PRICE}')
             require(re.fullmatch(r'[a-z][a-z0-9_]{0,30}\.[a-z][a-z0-9_]{0,23}', uid)
-                    and number(base,0,121) and base!=10 and number(tier,1,5)
+                    and family(base)=='weapon' and number(tier,1,5)
                     and number(loot,0,10000) and number(shop,0,10000) and (loot or shop)
                     and number(damage,1,50) and number(element,21,24)
                     and number(low,1,50) and number(high,low,50), f'Invalid weapon {uid}')
@@ -240,15 +295,18 @@ def merchant_rows(offers, items):
     totals = [0]*(3*len(SHOPS))
     previous = (-1,-1)
     rows = []
-    for shop,index,chance,quantity in offers:
+    for shop,index,chance,quantity,*extra in offers:
         require(number(shop,0,len(SHOPS)-1) and number(index,0,len(bases)-1)
                 and number(chance,1,100) and number(quantity,1,MAX_EXTRAS)
                 and (shop,index)>previous, 'Invalid or duplicate merchant offer')
-        bag = shop*3 + inventory_bag(bases[index])
+        base = bases[index]
+        units = extra[0] if extra else 1
+        require(len(extra)<=1 and number(units,1,stack_size(base)), f'Invalid stack size for {BASES[base]}')
+        bag = shop*3 + inventory_bag(base)
         totals[bag] += quantity
         require(totals[bag]<=MAX_EXTRAS, f'Too many extra items for {SHOPS[shop]}')
         previous = shop,index
-        rows.append(f'{shop},{index},{chance},{quantity}')
+        rows.append(f'{shop},{index},{chance},{quantity}' + (f',{units}' if units>1 else ''))
     return ('|'+';'.join(rows)).encode('ascii') if rows else b''
 
 
@@ -285,9 +343,9 @@ def compile_packs(sources):
                         'Invalid weapon schema')
                 uid = rule['id']
                 require(isinstance(uid,str) and uid.startswith(key+'.') and uid not in items and uid not in rules
-                        and rule['base'] in WEAPONS and isinstance(rule['rarity'],str) and isinstance(rule['element'],str),
+                        and isinstance(rule['base'],str) and rule['base'] in WEAPON_IDS and isinstance(rule['rarity'],str) and isinstance(rule['element'],str),
                         'Invalid or duplicate weapon')
-                items[uid] = (WEAPONS.index(rule['base']), TIERS.get(rule['rarity']), rule['lootBP'],rule['shopBP'],
+                items[uid] = (WEAPON_IDS[rule['base']], TIERS.get(rule['rarity']), rule['lootBP'],rule['shopBP'],
                               rule['damage'], ELEMENTS.get(rule['element']), rule['min'],rule['max'])
                 if 'price' in rule:
                     items[uid] += (rule['price'],)
@@ -328,15 +386,16 @@ def compile_packs(sources):
         for area,entries in shops.items():
             require(type(entries) is list, f'Expected an offer list for {area}')
             for entry in entries:
-                require(type(entry) is dict and set(entry)=={'item','chance','quantity'}
+                require(type(entry) is dict and set(entry)-{'stackSize'}=={'item','chance','quantity'}
                         and isinstance(entry['item'],str) and entry['item'] in indices,
-                        f'Invalid weapon offer in {key} for {area}')
+                        f'Invalid item offer in {key} for {area}')
                 uid = entry['item']
                 require(uid.startswith(key+'.') or uid.split('.')[0] in pack['requires'],
                         f'Missing pack dependency for {uid}')
                 require(number(entry['chance'],1,100) and number(entry['quantity'],1,MAX_EXTRAS),
                         f'Invalid merchant chance or quantity for {uid}')
-                offers.append((SHOPS.index(area),indices[uid],entry['chance'],entry['quantity']))
+                units=entry.get('stackSize',stack_size(items[uid][0]))
+                offers.append((SHOPS.index(area),indices[uid],entry['chance'],entry['quantity'],units))
     blob = payload.encode('ascii') + weapon_rows(items) + merchant_rows(sorted(offers),items)
 
     require(len(blob)<=PACK_LIMIT, 'Content exceeds launch limit')
@@ -350,7 +409,13 @@ def encode_pack(blob):
     rows = modifiers.split(b';') if modifiers else []
     # Keep existing unpriced content byte-identical, including its save fingerprint.
     priced = any(row.count(b',')==9 for row in weapons.split(b';'))
-    version = 5 if any(row.count(b',')==21 for row in weapons.split(b';')) else 4 if priced else 3 if offers else 2 if weapons else 1
+    # Older elemental-only packs have a one-byte base ID. Use the existing
+    # wide format for high IDs without changing earlier pack fingerprints.
+    wide = any(row.count(b',')==21 or int(row.split(b',',2)[1])>255
+               for row in weapons.split(b';') if row)
+    version = 5 if wide else 4 if priced else 3 if offers else 2 if weapons else 1
+    if any(row.count(b',')==4 for row in offers.split(b';')):
+        version = 6
     data = bytearray(HEADER.pack(b'CRPK', version, len(rows)))
     for row in rows:
         name, add, points = row.split(b',')
@@ -360,7 +425,7 @@ def encode_pack(blob):
         data.append(len(entries))
         for entry in entries:
             name,*values = entry.split(b',')
-            if version==5:
+            if version>=5:
                 data += struct.pack('<BB'+'I'*len(values),len(name),len(values),*map(int,values))+name
                 continue
             data += WEAPON.pack(len(name),*map(int,values[:8])) + name
@@ -368,7 +433,11 @@ def encode_pack(blob):
                 data += PRICE.pack(int(values[8]) if len(values)==9 else NATIVE_PRICE)
     if offers:
         for row in offers.split(b';'):
-            data += OFFER.pack(*map(int,row.split(b',')))
+            values=list(map(int,row.split(b',')))
+            if version==6:
+                data += STACK_OFFER.pack(*(values if len(values)==5 else values+[1]))
+            else:
+                data += OFFER.pack(*values)
     # The trailer detects accidental damage. Approval uses the separate build hash.
     return bytes(data) + hashlib.sha256(data).digest()
 
@@ -378,7 +447,7 @@ def decode_pack(raw):
     data = raw[:-32]
     require(hashlib.sha256(data).digest() == raw[-32:], REPAIR)
     magic, version, count = HEADER.unpack_from(data)
-    require(magic == b'CRPK' and version in (1,2,3,4,5) and count <= 64, REPAIR)
+    require(magic == b'CRPK' and version in (1,2,3,4,5,6) and count <= 64, REPAIR)
     offset, previous, rows = HEADER.size, b'', []
     for _ in range(count):
         require(offset + ROW.size <= len(data), REPAIR)
@@ -399,7 +468,7 @@ def decode_pack(raw):
         offset += 1
         for _ in range(length):
             require(offset+WEAPON.size<=len(data), REPAIR)
-            if version==5:
+            if version>=5:
                 size,n = data[offset:offset+2]
                 offset += 2
                 require(n in (8,9,21) and offset+n*4+size<=len(data), REPAIR)
@@ -422,9 +491,10 @@ def decode_pack(raw):
     merchants = b''
     if version==4:
         require(any(len(values)==9 for values in items.values()), REPAIR)
-    if version==3 or (version>=4 and offset<len(data)):
-        require(offset<len(data) and (len(data)-offset)%OFFER.size==0, REPAIR)
-        merchants = merchant_rows(OFFER.iter_unpack(data[offset:]),items)
+    if version in (3,6) or (version>=4 and offset<len(data)):
+        fmt=STACK_OFFER if version==6 else OFFER
+        require(offset<len(data) and (len(data)-offset)%fmt.size==0, REPAIR)
+        merchants = merchant_rows(fmt.iter_unpack(data[offset:]),items)
     else:
         require(offset == len(data), REPAIR)
     return b'1|' + b';'.join(rows) + weapon_rows(items) + merchants

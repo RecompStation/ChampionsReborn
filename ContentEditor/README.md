@@ -12,9 +12,30 @@ The game and editor select armor by the wearer's race and body model, independen
 
 To find the 40 Cloth 4 and Champion bases, choose **Armor** and type `cloth4` or `champ` in the base selector. Each family has four tiers of chest armor, boots, gloves, helmets and leggings.
 
+The editor lists 135 weapons and 64 shields. Both weapon forms include the 14 bases from `warfan` through `goreaxe`. The fourth-tier shields are at the end of the shield list. The disc assigns `rshield4` the same model as `gshield2`.
+
 Weapons and shields use the character's attachment points and idle pose. Missing stances use the sandbox motion transfer. Where a bow or polearm grip is absent, the preview uses the character's hand position with the corresponding Barbarian grip orientation. Placement may differ during gameplay.
 
 Drag to rotate, scroll to zoom, right-drag to pan and double-click to reset. The camera stays in place when comparing variants and characters.
+
+## Enhancements
+
+Choose **Add item → enhancement** for 123 socket components and 20 carried figurines.
+Select a base, then use **Grade within this family** to compare related bases.
+The grade changes the saved base ID. The game supplies the weapon and armor bonuses or the figurine's carried stat.
+These items cannot take equipment modifiers or join sets. Rarity, pricing, loot areas, weights and shop offers remain editable.
+They share shop capacity with jewelry and consumables.
+
+Build either supported disc once for the property panel. The 143 bases use 22 shared item-only models.
+Rebuild the game runner before loading an expansion that uses enhancements.
+
+## Projectiles and stacks
+
+Use **throwing weapon** for axes, stars and knives, **throwable potion** for offensive bottles, and **ammunition** for arrows. Throwing weapons and bottles support equipped and item-only previews. Arrows use the original standalone quiver model.
+
+All three families share the weapon bag. In **Shops**, **Stacks** controls how many stock slots are offered. **Units per stack** defaults to 20 for arrows and 40 for throwing weapons. Clear this field to restore the default. Two stacks of 10 arrows use two of the four extra weapon slots. Throwable potions are sold individually. The game can merge matching inventory stacks while keeping different custom items separate.
+
+In a manifest, use `quantity` for stock slots and optional `stackSize` for units per slot. Existing offers retain their quantities. Rebuild the runner before using projectile packs.
 
 ## Make a test pack
 

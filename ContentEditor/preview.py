@@ -30,6 +30,10 @@ def catalogue(iso):
     profile = next((p for p in profiles if p['size'] == iso.stat().st_size), None)
     if not profile:
         raise ValueError('Select a supported US 2.00 or EU 1.01 ISO.')
+    return read_catalogue(profile)
+
+
+def read_catalogue(profile, properties=None):
     # Read the verified catalogue matching the selected edition, never execute disc code.
     game = profile['game']
     boot = ENGINE/'games'/game/'disc'/profile['boot']
@@ -53,6 +57,13 @@ def catalogue(iso):
         start = at(address)
         return image[start:image.index(0,start,start+64)].decode('ascii').lower()
 
+    if properties is not None:
+        # The bonus table is keyed by name, in a different order from the item rows.
+        bonuses = {}
+        start = at({'rta':0x4f42a8,'rta-eu-101':0x4f5ba8}[game])
+        for n in range(123):
+            item, weapon, armor = struct.unpack_from('<III',image,start+12*n)
+            bonuses[name(item)] = dict(weapon=name(weapon),armor=name(armor))
     result, stances = {}, {}
     for i, key in enumerate(content.BASES):
         if key is None:
@@ -61,6 +72,20 @@ def catalogue(iso):
         if key != name(item):
             raise ValueError('Unexpected item catalogue row for '+key)
         result[key] = name(mesh)
+        if properties is not None and content.family(i)=='enhancement':
+            level,weight,value = struct.unpack_from('<If8xI',image,at(table+64*i)+4)
+            details = dict(model=result[key],level=level,weight=weight,value=value)
+            if i<509:
+                details.update(bonuses[key])
+            else:
+                details['carried'] = ('Strength','Intelligence','Dexterity','Stamina')[(i-509)//5]
+            properties[key] = details
+        if not mesh and content.family(i) in ('ammunition','throwable potion'):
+            # These use the catalogue's pickup model rather than a numbered mesh.
+            models={'rta':0x3e9ce0,'rta-eu-101':0x3eb5e0}[game]
+            index,=struct.unpack_from('<H',image,at(table+64*i)+52)
+            model,=struct.unpack_from('<I',image,at(models+16*index))
+            result[key]=name(model).removesuffix('.vif')
         stances[key] = image[at(table+64*i)+30]
     return profile['label'], result, stances
 
@@ -101,6 +126,8 @@ class Library:
             raise ValueError('Choose a known base item.')
         mesh = self.meshes[base]
         family = content.family(content.BASES.index(base))
+        if family=='enhancement':
+            return {'object':(mesh,[65535])}
         if family=='armor':
             stem, number = re.fullmatch(r'(.+?)(\d+)',mesh).groups()
             options = {}
@@ -130,7 +157,7 @@ class Library:
             choices=[v for v in available if v==int(suffix)]
         else:
             choices=[v for v in available if str(v).startswith(suffix)]
-        prefixes=PREFIXES if family in ('weapon','shield') else ['object']
+        prefixes=PREFIXES if family in ('weapon','shield','throwing weapon','throwable potion') else ['object']
         return {prefix:(key,choices) for prefix in prefixes} if choices else {}
 
     def idle(self,prefix,stance):
@@ -172,13 +199,18 @@ class Library:
         armor=content.family(content.BASES.index(base))=='armor'
         equivalent=armor and not self.meshes[base].startswith(key.split('_',1)[1])
         cache=self.equipment if armor else self.objects
-        mesh,texture=(self.disc.read(*extent) for extent in cache[key][variant])
+        enhancement=content.family(content.BASES.index(base))=='enhancement'
+        if enhancement:
+            mesh,texture=self.disc.pair('equipmnt.lmp/'+key)
+        else:
+            mesh,texture=(self.disc.read(*extent) for extent in cache[key][variant])
         parts=[(mesh,texture,0)]
         clip=b''
         grip=None
         if armor or (prefix!='object' and worn):
             stance=self.stances[base]
-            pose='nw' if armor else ('l' if stance==6 else WEAPONS.get(stance,'ohw'))
+            handheld=content.family(content.BASES.index(base)) in ('throwing weapon','throwable potion')
+            pose='nw' if armor else 'ohw' if handheld else ('l' if stance==6 else WEAPONS.get(stance,'ohw'))
             clip=self.idle(prefix,pose)
             if worn:
                 body=self.disc.pair('select.lmp/'+prefix+'_bodyv1')
@@ -208,7 +240,8 @@ class Library:
         assets.put(out,0)
         info=dict(edition=self.edition,key=key,variant=variant,variants=variants,prefix=prefix,
                   appearances={p:appearance(p) for p in options if p!='object'},
-                  equivalent=equivalent,armor=armor,generic=not self.meshes[base] or variant==65535)
+                  equivalent=equivalent,armor=armor,enhancement=enhancement,
+                  generic=not self.meshes[base] or variant==65535)
         return info,out.getvalue()
 
 

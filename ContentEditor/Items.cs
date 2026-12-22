@@ -24,7 +24,7 @@ public partial class Editor
             ["rarity"]="rare",["lootBP"]=0,["shopBP"]=0};
         if(type=="elemental weapon"){
             item["damage"]=1;item["element"]="fire";item["min"]=1;item["max"]=2;item["lootBP"]=100;
-        }else item["requirements"]=new JsonObject{["level"]=1};
+        }else if(type!="enhancement")item["requirements"]=new JsonObject{["level"]=1};
         return item;
     }
     void AddItem(JsonObject? source=null)
@@ -42,10 +42,40 @@ public partial class Editor
         Navigate("Items",id);
         if(source?["damage"]!=null)Message("Change the base or elemental damage values to give this copy a unique weapon signature.");
     }
+    static string Bonus(string raw)
+    {
+        if(raw=="")return "No effect";
+        return string.Join("   ·   ",raw.Split('+',StringSplitOptions.RemoveEmptyEntries).Select(part=>{
+            var key=new string(part.TakeWhile(char.IsLetter).ToArray());
+            string label=key.Replace("attackspeed","attack speed").Replace("resist","resist ")
+                .Replace("damage"," damage").Replace("burst"," burst").Replace("bonus","")
+                .Replace("regeneration"," regeneration");
+            return char.ToUpperInvariant(label[0])+label[1..]+" +"+part[key.Length..].Replace(",",", ");
+        }));
+    }
+    void EnhancementForm(JsonObject item,string basis)
+    {
+        var panel=Card("Enhancement properties");
+        var all=catalog["enhancements"]!.AsObject();
+        if(all[basis] is not JsonObject details){
+            panel.Children.Add(Text("Build a supported disc in the launcher to see native bonuses and grades.",13));
+            return;
+        }
+        var grades=all.Where(x=>x.Value!["model"]!.ToString()==details["model"]!.ToString())
+            .OrderBy(x=>x.Value!["level"]!.GetValue<int>()).Select(x=>x.Key);
+        Line(panel,Pick(item,"base","Grade within this family",grades,()=>Refresh(false)));
+        if(details["carried"] is JsonNode stat)
+            panel.Children.Add(Text($"Increases {stat} while carried. Figurines stay in your inventory.",14));
+        else {
+            panel.Children.Add(Text("Weapon    "+Bonus(details["weapon"]!.ToString()),14));
+            panel.Children.Add(Text("Armor        "+Bonus(details["armor"]!.ToString()),14));
+        }
+        panel.Children.Add(Text($"Base level {details["level"]}    ·    Weight {details["weight"]}    ·    Base value {details["value"]}",13,"#49676D"));
+    }
     void ItemForm(JsonObject item)
     {
         string id=selected,type=item["type"]!.ToString();
-        bool legacy=item.ContainsKey("damage"),potion=type=="consumable";
+        bool legacy=item.ContainsKey("damage"),potion=type=="consumable",enhancement=type=="enhancement";
         string basis=item["base"]?.ToString()??"";
         Preview.SetItem(basis,Pretty(id));
         Heading(Pretty(id),Btn("Rename",()=>{
@@ -64,8 +94,12 @@ public partial class Editor
         }));
         Hint(id+"    /    "+(legacy?"elemental weapon":type)+"    ·    Keep IDs stable for existing saves.");
         var info=Card("Item details");
+        if(StackSize(type)>1)
+            info.Children.Add(Text($"Shop stacks default to {StackSize(type)} units. Adjust the amount in Shops.",13));
+        if(type=="throwable potion")
+            info.Children.Add(Text("Sold individually in the weapon bag. Matching potions can stack in inventory.",13));
         var bases=Bases(type);
-        var tiers=Keys("tiers").Where(t=>t!="set"||(!legacy && !potion));
+        var tiers=Keys("tiers").Where(t=>t!="set"||(!legacy && !potion && !enhancement));
         Line(info,Pick(item,"base","Base item",bases,()=>Refresh(false)),
             Pick(item,"rarity","Rarity",tiers,()=>Refresh(false)));
         var summary=Text("",13,"#49676D");
@@ -85,11 +119,14 @@ public partial class Editor
             Line(element,Number(item,"damage","Bonus  /  1–50"),Pick(item,"element","Element",Keys("elements")),
                 Number(item,"min","Minimum  /  1–50"),Number(item,"max","Maximum  /  1–50"));
         }else{
-            var mods=Card("Effects and requirements");
-            mods.Children.Add(Text(potion?"Consumables support a level requirement only.":"Up to four entries combined. Effects 1–50, requirements 1–255, class 0–6.",13));
-            if(!potion)Modifiers(mods,item,"effects",Keys("stats"));
-            Modifiers(mods,item,"requirements",potion?new[]{"level"}:Keys("requirements"));
-            var routes=Card("Loot and equipment");
+            if(enhancement)EnhancementForm(item,basis);
+            else {
+                var mods=Card("Effects and requirements");
+                mods.Children.Add(Text(potion?"Consumables support a level requirement only.":"Up to four entries combined. Effects 1–50, requirements 1–255, class 0–6.",13));
+                if(!potion)Modifiers(mods,item,"effects",Keys("stats"));
+                Modifiers(mods,item,"requirements",potion?new[]{"level"}:Keys("requirements"));
+            }
+            var routes=Card(enhancement?"Loot areas":"Loot and equipment");
             var areas=new TextBox{Text=string.Join(", ",item["lootAreas"]?.AsArray().Select(x=>x!.ToString())??Array.Empty<string>())};
             areas.TextChanged+=(_,_)=>{
                 var list=areas.Text.Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
@@ -98,7 +135,7 @@ public partial class Editor
                 Changed();
             };
             var areaField=Field("Area IDs  /  up to 3, comma separated",areas);
-            if(!potion)Line(routes,areaField,Field("Equipment set",Choice(Sets.Prepend("None"),item["set"]?.ToString()??"None",s=>{
+            if(!potion && !enhancement)Line(routes,areaField,Field("Equipment set",Choice(Sets.Prepend("None"),item["set"]?.ToString()??"None",s=>{
                 if(s=="None")item.Remove("set");else item["set"]=s;
                 Changed();
             })));

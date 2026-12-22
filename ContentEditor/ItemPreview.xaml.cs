@@ -195,14 +195,30 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
             Options.Visibility=Visibility.Visible;
             string model=info.GetProperty("key").GetString()!;
             ModelKey.Text=info.GetProperty("edition")+"   /   "+model;
-            Note.Text=info.GetProperty("equivalent").GetBoolean()
+            bool enhancement=info.GetProperty("enhancement").GetBoolean();
+            Note.Text=basis=="arrows" ? "The disc uses a quiver for arrows. Item view only."
+                : enhancement ? "Grades share this model. Item view only."
+                : info.GetProperty("equivalent").GetBoolean()
                 ? "Equivalent armor for this race. The game selects the model automatically. Equip requirements still apply."
                 : wearable ? "Preview only. Character and variant choices don’t change the item."
                 : info.GetProperty("generic").GetBoolean() ? "Shared model for this item family. Item view only."
                 : "Item view only. Preview choices don’t change the item.";
-            startYaw=equipped ? (armor ? 0 : basis.Contains("shield") ? -.87f : .53f)
-                : armor ? .15f : wearable ? .82f : .4f;
-            startPitch=equipped || armor ? .1f : wearable ? 1.21f : .35f;
+            // Show the broad face of the fan, bow or shield instead of its edge.
+            float equippedYaw=basis switch {
+                "warfan" => 1.65f,
+                _ when model.StartsWith("throwing") || model.StartsWith("potion") => 1.45f,
+                "deathbow" => -.87f,
+                _ when basis.Contains("shield") => -.87f,
+                _ => armor ? 0 : .53f
+            };
+            bool diagonal=wearable || basis=="arrows";
+            startYaw=equipped ? equippedYaw : armor ? .15f : diagonal ? .82f : .4f;
+            startPitch=equipped || armor ? .1f : diagonal ? 1.21f : .35f;
+            // Most pickup meshes lie flat, including all four figurines.
+            if(enhancement && model is not ("fire_beetle_eye" or "mistyglobe" or "resistall")){
+                startYaw=0;
+                startPitch=1.3f;
+            }
             // Keep the camera aligned when comparing characters or styles.
             string key=basis+"/"+Mode.SelectedIndex;
             if(cameraKey!=key) {

@@ -166,7 +166,7 @@ class Framework(unittest.TestCase):
                 if content.family(i):
                     self.assertEqual(data[position(base+i*64+29)],content.inventory_bag(i))
                     self.assertEqual(struct.unpack_from('<H',data,position(base+i*64+12))[0],
-                                     40 if 61<=i<=68 else 1)
+                                     40 if 61<=i<=68 else content.stack_size(i))
                 address=struct.unpack_from('<I',data,position(base+i*64))[0]
                 p=position(address)
                 keys.append(data[p:p+128].split(bytes(1))[0])
@@ -185,8 +185,60 @@ class Framework(unittest.TestCase):
         self.assertEqual(content.decode_pack(content.encode_pack(blob.encode())),blob.encode())
         with self.assertRaisesRegex(ValueError,'Too many extra items'):
             content.merchant_rows([(0,0,100,3),(0,1,100,2)],{'a':[175],'b':[529]})
-        for index in (330,449,470,528,549):
+        for index in range(563,606):
             self.assertIsNone(content.family(index))
+
+    def test_enhancements(self):
+        for indices in (range(330,414),range(470,529)):
+            self.pack['definitions']=[dict(id=f'reborn.gem_{i}',base=content.BASES[i],
+                type='enhancement',rarity='rare',price=150,lootBP=100,shopBP=100) for i in indices]
+            self.pack['merchants']=dict(hub=[dict(item=f'reborn.gem_{indices[0]}',chance=100,quantity=1)])
+            _,blob=self.compile()
+            self.assertEqual([int(row.split(',')[1]) for row in blob.split('|')[2].split(';')],list(indices))
+            self.assertEqual(content.decode_pack(content.encode_pack(blob.encode())),blob.encode())
+        original=self.pack['definitions'][0]
+        for key,value in [('effects',dict(health=5)),('requirements',dict(level=3)),('rarity','set')]:
+            self.pack['definitions'][0]={**original,key:value}
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.compile()
+
+    def test_projectiles(self):
+        indices=[10,*range(122,127),*range(414,434),606]
+        self.pack['definitions']=[dict(id=f'reborn.gear_{i}',base=content.BASES[i],
+            type=content.family(i),rarity='rare',requirements=dict(level=1),
+            lootBP=100,shopBP=100) for i in indices]
+        offers=[dict(item=f'reborn.gear_{i}',chance=100,quantity=1) for i in (10,122,414,606)]
+        self.pack['merchants']=dict(hub=offers)
+        _,blob=self.compile()
+        pack=content.encode_pack(blob.encode())
+        self.assertEqual(pack[4],6)
+        self.assertEqual(content.decode_pack(pack),blob.encode())
+        self.assertIn(',100,1,20;',blob)
+        self.assertIn(',100,1,40;',blob)
+        offers[0]['stackSize']=7
+        self.assertIn(',100,1,7;',self.compile()[1])
+        for i,n in [(0,0),(0,21),(0,True),(1,2),(2,41),(3,2)]:
+            offers[i]['stackSize']=n
+            with self.assertRaises(ValueError):
+                self.compile()
+            del offers[i]['stackSize']
+
+    def test_extra_weapons_and_shields(self):
+        indices=[*range(434,450),*range(549,563)]
+        self.pack['definitions']=[dict(id=f'reborn.gear_{i}',base=content.BASES[i],
+            type='shield' if i<549 else 'weapon',rarity='rare',effects=dict(health=5),
+            lootBP=100,shopBP=100) for i in indices]
+        _,blob=self.compile()
+        self.assertEqual([int(row.split(',')[1]) for row in blob.split('|')[2].split(';')],indices)
+        self.assertEqual(content.decode_pack(content.encode_pack(blob.encode())),blob.encode())
+        for i in range(549,563):
+            self.pack['definitions']=[dict(id='reborn.blade',base=content.BASES[i],type='weapon',
+                rarity='rare',damage=1,element='fire',min=1,max=2,lootBP=100,shopBP=0)]
+            _,blob=self.compile()
+            encoded=content.encode_pack(blob.encode())
+            self.assertEqual(encoded[4],5)
+            self.assertEqual(content.decode_pack(encoded),blob.encode())
+        content.merchant_rows([(0,0,100,4),(0,1,100,4)],{'a':[434],'b':[549]})
 
     def test_item_capacity(self):
         self.pack['definitions'] = [dict(id=f'reborn.row_{i}',type='weapon',base='spear',

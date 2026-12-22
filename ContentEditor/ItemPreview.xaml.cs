@@ -196,7 +196,7 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
             string model=info.GetProperty("key").GetString()!;
             ModelKey.Text=info.GetProperty("edition")+"   /   "+model;
             Note.Text=info.GetProperty("equivalent").GetBoolean()
-                ? "Equivalent armor for this race. The original model is unavailable. In-game substitution is unverified."
+                ? "Equivalent armor for this race. The game selects the model automatically. Equip requirements still apply."
                 : wearable ? "Preview only. Character and variant choices don’t change the item."
                 : info.GetProperty("generic").GetBoolean() ? "Shared model for this item family. Item view only."
                 : "Item view only. Preview choices don’t change the item.";

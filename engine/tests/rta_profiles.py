@@ -204,7 +204,7 @@ class Profiles(unittest.TestCase):
         required = set("""
             nativeCommand hostEvents discCollect discStart discCheckpoint discBrowser discBrowserEnd discEnd discCallbacksEnd discPredict discClone discLastGuest discComm
             campaignPick campaignComplete lobbyPaint lobbyImport lobbyCreate lobbyCancel lobbyFinish
-            poseStart poseDone curveStep curveCommit sceneProjection sceneView
+            armorFamily armorPrefix poseStart poseDone curveStep curveCommit sceneProjection sceneView
             sceneMap sceneIcon scenePanel sceneClip sceneQuad sceneIconEnd
             scenePanelEnd sceneClipEnd sceneInk sceneScissor sceneGlyphA sceneGlyphB
             sceneGlyphC sceneGlyphD sceneTextEnd

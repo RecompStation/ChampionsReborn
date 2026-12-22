@@ -247,6 +247,51 @@ class Framework(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.compile()
 
+    def test_pack_repair(self):
+        digest, pack, source = content.distribution(self.root)
+        loader = {"__name__":"packaged"}
+        exec(compile(source, "rta_content.py", "exec"), loader)
+        repair = loader["repair"]
+        target = self.root/"Reborn.pak"
+        self.assertIn("repaired", repair(self.root, digest))
+        self.assertEqual(target.read_bytes(), pack)
+        self.assertIn("already", repair(self.root))
+        self.assertFalse((self.path/"Content Backups").exists())
+        for old in (b"corrupt", content.encode_pack(b"1|trial.other,1,0")):
+            target.write_bytes(old)
+            with self.assertRaises(ValueError):
+                repair(self.root, "0"*64)
+            self.assertEqual(target.read_bytes(), old)
+            repair(self.root, digest)
+            self.assertIn(old, [p.read_bytes() for p in (self.path/"Content Backups").glob("*/Reborn.pak")])
+            for game in content.GAMES:
+                self.assertEqual(loader["launch"](self.root,game,self.progress,None)[2],"official")
+        loader["REPAIR_PACK"] = content.encode_pack(b"1|trial.other,1,0")
+        with self.assertRaises(ValueError):
+            repair(self.root)
+        self.assertEqual(target.read_bytes(), pack)
+
+    def test_checkout_repair(self):
+        rows = list(content.inputs(self.root, "rta", bundled=True))
+        digest = content.distribution(self.root)[0]
+        self.manifest.write_bytes(b"edited")
+        extra = self.root/"Expansions"/"trial"
+        extra.mkdir(parents=True)
+        (extra/"manifest.json").write_bytes(b"test")
+        with patch.object(content, "committed_manifests", return_value=rows):
+            with patch.object(Path, "rename", side_effect=OSError("locked")):
+                with self.assertRaises(OSError):
+                    content.repair(self.root, digest)
+            self.assertEqual(self.manifest.read_bytes(), b"edited")
+            self.assertTrue(extra.exists())
+            content.repair(self.root, digest)
+            self.assertFalse(extra.exists())
+            self.assertEqual(list(content.inputs(self.root,"rta")), rows)
+            self.assertIn("already", content.repair(self.root, digest))
+            backup = next((self.path/"Content Backups").glob("*/Expansions/trial/manifest.json"))
+            self.assertEqual(backup.read_bytes(), b"test")
+            self.assertFalse(self.progress.exists())
+
     def test_distribution(self):
         self.compile()
         base = content.distribution(self.root)

@@ -164,6 +164,8 @@ id_ed25519
 *.user
 *.pyc
 
+/Content Backups/
+
 # Embedded launcher backgrounds
 !/Launcher/Art/
 /Launcher/Art/*

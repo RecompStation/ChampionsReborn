@@ -884,7 +884,30 @@ partial class Champions : Form, IMessageFilter {
         TextAt(page,0,188,735,"Online play requires matching official content. Modified packs run offline.",10);
         TextAt(page,0,229,735,"Applies on the next launch, independently of the renderer.",10);
         Btn(actionsBar,0,2,200,"Apply gameplay",()=>Save(settings with{RebornGameplay=mode.SelectedIndex==1}),true);
+        Btn(actionsBar,215,2,255,"Repair content packs",async ()=>await RepairContent()).Enabled=instance==1;
     }
+    Task RepairContent()=>Work(async ()=>{
+        var python=Path.Combine(engine,@"tools\portable\python\python.exe");
+        if(!File.Exists(python))throw new InvalidOperationException("Build the game once to install the content repair tools.");
+        const string title="Repair content packs";
+        if(MessageBox.Show(this,"Restore the Reborn content for this version? Changed files and local test expansions will be backed up. Saves will stay untouched.",
+            title,MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+        using var guard=UseBuild(true);
+        status.Text="Checking content packs…";
+        var start=new ProcessStartInfo(python){
+            UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,
+            StandardOutputEncoding=System.Text.Encoding.UTF8,StandardErrorEncoding=System.Text.Encoding.UTF8};
+        foreach(var arg in new[]{"-I","-B","-X","utf8",Path.Combine(engine,"scripts","rta_content.py"),
+                "--repair",Path.Combine(home,"Content")})start.ArgumentList.Add(arg);
+        if(GameLink.GameplayHash!=null)start.ArgumentList.Add(GameLink.GameplayHash);
+        using var job=Process.Start(start) ?? throw new InvalidOperationException("Could not start content repair.");
+        var error=job.StandardError.ReadToEndAsync();
+        var message=(await job.StandardOutput.ReadToEndAsync()).Trim();
+        await job.WaitForExitAsync();
+        if(job.ExitCode!=0)throw new InvalidOperationException((await error).Trim());
+        status.Text=message.Split('\n')[0].Trim();
+        MessageBox.Show(this,message,title,MessageBoxButtons.OK,MessageBoxIcon.Information);
+    });
     void OnlinePage(){
         TextAt(page,0,4,730,"Online settings",15,true);
         TextAt(page,0,49,146,"Profile name",11);

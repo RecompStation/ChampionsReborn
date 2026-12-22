@@ -1102,18 +1102,44 @@ static const items::Collection &itemCollection(){
 static bool validWeapons(const unsigned char *hero){
     // The card writer converts catalogue pointers to indices. Validate the active
     // bags only, never stale descriptors past their count.
-    for(unsigned group=0;group<(itemCollection().empty()?1u:3u);++group){
+    unsigned equipped[17];
+    std::memcpy(equipped,hero+0x43f0,sizeof equipped);
+    for(auto index:equipped){
+        if(index==~0u)continue;
+        if(index/1000>=3)return false;
+        unsigned count;
+        std::memcpy(&count,hero+0x1330+(index/1000)*0x1208,4);
+        if(index%1000>=count)return false;
+    }
+    for(unsigned group=0;group<3;++group){
         const auto *bag=hero+0x130+group*0x1208;
         unsigned count;
         std::memcpy(&count,bag+0x1200,4);
         if(count>64)return false;
         for(unsigned i=0;i<count;++i){
             auto p=bag+i*items::stride;
-            if(!items::Collection::marked(p))continue;
             unsigned base;
             std::memcpy(&base,p,4);
+            if(base>=items::count)return false;
+            const unsigned tag=p[42]+256u*p[43];
+            if(tag!=items::signature && tag!=items::extendedSignature)continue;
             auto v=itemCollection().identify(base,p);
             if(!v || v->bag()!=group)return false;
+            const bool worn=std::find(equipped,equipped+17,1000*group+i)!=equipped+17;
+            for(unsigned off=36;off<68;off+=8){
+                const unsigned kind=p[off]+256u*p[off+1], value=p[off+2]+256u*p[off+3];
+                if(kind!=65535 && kind>35)return false;
+                if(kind<14 || kind>19)continue;
+                if(value>255 || (kind==19 && value>7))return false;
+                if(!worn)continue;
+                if(kind==14 && value>hero[88])return false;
+                if(kind==19 && value && value!=unsigned(hero[80])+1)return false;
+                if(kind>=15 && kind<=18){
+                    unsigned stat;
+                    std::memcpy(&stat,hero+144+4*(kind-15),4);
+                    if(stat<value)return false;
+                }
+            }
         }
     }
     return true;

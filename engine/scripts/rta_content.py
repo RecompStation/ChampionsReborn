@@ -9,6 +9,7 @@ import struct
 
 # The packagers stamp player copies. A missing pack must never enable JSON fallback.
 RELEASE_HASH = None
+REPAIR_PACK = None
 HEADER = struct.Struct("<4sHH")
 ROW = struct.Struct("<Bhh")
 WEAPON = struct.Struct("<BBBHHBBBB")
@@ -65,7 +66,7 @@ smallrejuvpotion minorrejuvpotion rejuvpotion largerejuvpotion greatrejuvpotion 
 giantrejuvpotion fullrejuvpotion ring amulet earring choker recallpotion
 """.split()
 WEAPONS = BASES[:122]
-REPAIR = "Missing or damaged Reborn.pak. Restore Content/Reborn.pak from the same setup archive or reinstall."
+REPAIR = "Missing or damaged Reborn.pak. Restore it with Repair content packs in Gameplay settings."
 
 GAMES = {'rta': '1DC268', 'rta-eu-101': '1DD008'}
 
@@ -428,7 +429,107 @@ def distribution(root):
     source = Path(__file__).read_bytes()
     marker = b'RELEASE_HASH = ' + b'None'
     require(source.count(marker) == 1, 'Build releases from development sources')
-    return digest, pack, source.replace(marker, b'RELEASE_HASH = ' + repr(digest).encode())
+    loader = source.replace(marker, b'RELEASE_HASH = ' + repr(digest).encode())
+    # Keep the recovery copy in the versioned loader, outside editable Content.
+    recovery = b'REPAIR_PACK = ' + b'None'
+    require(loader.count(recovery) == 1, 'Missing repair marker')
+    return digest, pack, loader.replace(recovery, b'REPAIR_PACK = ' + repr(pack).encode())
+
+
+def committed_manifests(root):
+    import subprocess
+    require((root.parent/'.git').exists(), 'Repair needs the original checkout or matching setup files.')
+    rows = []
+    for name in ('Base', 'Reborn'):
+        result = subprocess.run(['git', 'show', f'HEAD:Content/{name}/manifest.json'],
+                                cwd=root.parent, capture_output=True,
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        require(result.returncode == 0, 'Could not read the committed gameplay manifests.')
+        rows.append((name, result.stdout))
+    return rows
+
+
+def repair(root, build_hash=None):
+    """Restore this build's inputs without loading or rewriting any saves."""
+    import shutil
+    import time
+    backups = root.parent/'Content Backups'
+    def safe(path):
+        require(not path.is_symlink() and not getattr(path, 'is_junction', lambda: False)(),
+                f'Cannot repair through a link: {path}')
+    safe(root)
+    safe(backups)
+    changes = {}
+    extras = []
+    if RELEASE_HASH is not None:
+        blob = decode_pack(REPAIR_PACK)
+        changes[root/'Reborn.pak'] = REPAIR_PACK
+    else:
+        rows = committed_manifests(root)
+        blob = compile_packs(rows)
+        for name, data in rows:
+            safe(root/name)
+            changes[root/name/'manifest.json'] = data
+        expansions = root/'Expansions'
+        safe(expansions)
+        if expansions.exists():
+            extras = [p for p in expansions.iterdir() if p.is_dir()]
+            for path in extras:
+                safe(path)
+    digest = hashlib.sha256(blob).hexdigest()
+    require((not RELEASE_HASH or digest == RELEASE_HASH) and (not build_hash or digest == build_hash),
+            'The repair copy does not match this launcher. Restore the matching setup files.')
+    for path, data in list(changes.items()):
+        safe(path)
+        if path.exists():
+            require(path.is_file(), f'Expected a file at {path}')
+            if path.stat().st_size <= max(PACK_LIMIT, 131072):
+                current = path.read_bytes()
+                if current == data or (not RELEASE_HASH and current.replace(b'\r\n', b'\n') == data.replace(b'\r\n', b'\n')):
+                    del changes[path]
+    if not changes and not extras:
+        return 'Content packs are already up to date.'
+    root.mkdir(exist_ok=True)
+    saved = {}
+    installed = []
+    moved = []
+    backup = None
+    if extras or any(p.exists() for p in changes):
+        backups.mkdir(exist_ok=True)
+        backup = Path(tempfile.mkdtemp(prefix=time.strftime('%Y%m%d-%H%M%S-'), dir=backups))
+        for path in changes:
+            if path.exists():
+                dest = backup/path.relative_to(root)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, dest)
+                saved[path] = dest
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        staged = Path(tmp)/'replacement'
+        try:
+            for path, data in changes.items():
+                path.parent.mkdir(exist_ok=True)
+                staged.write_bytes(data)
+                staged.replace(path)
+                installed.append(path)
+            for path in extras:
+                dest = backup/path.relative_to(root)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                path.rename(dest)
+                moved.append((path, dest))
+            current = (decode_pack((root/'Reborn.pak').read_bytes()) if RELEASE_HASH
+                       else compile_packs(inputs(root, 'rta')))
+            require(current == blob, 'Repaired content failed verification.')
+        except (OSError, ValueError):
+            for path, dest in reversed(moved):
+                dest.rename(path)
+            for path in reversed(installed):
+                if path in saved:
+                    shutil.copy2(saved[path], staged)
+                    staged.replace(path)
+                else:
+                    path.unlink()
+            raise
+    return 'Content packs repaired.' + (f'\nBackup saved in {backup}' if backup else '')
 
 
 def launch(root, game, progress, binary, build_hash=None):
@@ -520,7 +621,9 @@ def extension(digest):
 
 if __name__ == '__main__':
     try:
-        if len(sys.argv)==3 and sys.argv[1]=='--fingerprint':
+        if len(sys.argv) in (3,4) and sys.argv[1]=='--repair':
+            print(repair(Path(sys.argv[2]), sys.argv[3] if len(sys.argv)==4 else None))
+        elif len(sys.argv)==3 and sys.argv[1]=='--fingerprint':
             print(distribution(Path(sys.argv[2]))[0])
         else:
             print(*launch(Path(sys.argv[1]),sys.argv[2],Path(sys.argv[3]),Path(sys.argv[4]),

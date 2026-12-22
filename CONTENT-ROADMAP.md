@@ -5,7 +5,7 @@ Framework and future milestones after v0.2.2. Keep the existing game playable wi
 ## Boundaries
 
 - RecompEngine owns portable C++ registries, events, modifiers, effects, validation and serialization. The Champions adapter connects them to combat, inventory, animation, saves and UI. Map stable namespaced IDs to verified US 2.00 and EU 1.01 hooks and locally extracted assets. Never persist regional addresses or transient table indices.
-- Default to Original gameplay with existing fixes. Opt into Reborn gameplay separately from renderer selection. Import a copy into separate progression and preserve the original save.
+- Target Reborn as the sole gameplay ruleset. Keep graphics presets independent and preserve legacy saves. F2 and F10 describe the current launcher until the transition ships.
 - Author JSON under Content/Base, Content/Reborn and Content/Expansions/<pack>. Declare versions, dependencies and localization keys. Use one deterministic Python compiler for Windows, Linux and Steam Deck. Recompile only affected caches when definitions change, without rebuilding the ISO.
 - Use simulation ticks, explicit rounding, stable ordering and synchronized random streams. Compare a fingerprint of effective gameplay data alongside GameplayVersion before joining. Exclude purely cosmetic settings, platform, paths, display FPS, language and renderer. Explain mismatches and avoid automatic distribution of arbitrary packs.
 - Store versioned extension data with each save generation alongside fixed-size records. Preserve character and item identities across transfers, trades and imports. Back up migrations and refuse to overwrite saves with missing dependencies.
@@ -17,9 +17,9 @@ Each row lists stages in order.
 | Stages | Work |
 | --- | --- |
 | F1–F12 Framework | Audit hooks and limits, gameplay profiles, manifests and dependencies, stable registries, schema validation, deterministic compilation and caching, regional resolution, events, stats and modifiers, extended saves and migration, multiplayer fingerprints and transfers, launcher controls and regression tests. |
-| CC1–CC12 Character compatibility | Implement before custom classes. See below. |
+| Character compatibility | Retire the two-profile plan. Preserve legacy saves and validate imports under Reborn. |
 | CI1–CI4 Content integrity | Complete before I1. Automate pack creation and integrity checks in the release and launch workflows. |
-| CI5 Character sanity checks | Add checks alongside I1–I10, K1–K12 and C1–C12 as definitions become available. Integrate with CC4 and CC10. |
+| CI5 Character sanity checks | Add checks alongside I1–I10, K1–K12 and C1–C12 as definitions become available. Apply the same checks to imported characters and incoming party records. |
 | I1–I10 Items | Catalogue original IDs, define items, persist instances, apply equipment stats, add affixes, generate rarities, integrate loot and merchants, show icons and tooltips, synchronize trades and drops and pickups, test a collection. |
 | I11–I20 Advanced items | Expand the registry, equipment, consumables, requirements, sets, loot and shop rules. Verify persistence and multiplayer. |
 | K1–K12 Skills | Audit targeting, register skills, implement costs and cooldowns, damage and healing, timed statuses, passive triggers, projectiles and area effects, animation and particles, rank scaling, trees and hotbar, multiplayer synchronization, test abilities such as Flame Nova. |
@@ -80,24 +80,14 @@ The portable pack format uses a CRPK header, little-endian version and row count
 
 Test clean, modified, missing and corrupt packs. Add valid and out-of-range import tests during CI5. Keep limits in gameplay definitions so new content inherits the checks. These checks deter casual edits. They cannot prove that a client is unmodified or that a legal item was earned. No signing service or manually maintained server allowlist is planned.
 
-## Character compatibility
+## Reborn-only transition (planned)
 
-Campaigns and lobbies select gameplay rules independently of renderer and ISO. Derive eligibility from actual data. Never silently strip items, replace a class or synchronize divergent copies.
+The two-profile CC1 through CC12 milestone is retired. One gameplay ruleset removes the need for downgrade copies, gear stripping, lobby rules switches and separate Classic Arena builds.
 
-| Stage | Work |
-| --- | --- |
-| CC1 | Persistent character identities across profiles and imports |
-| CC2 | Track required packs for classes, skills, gear and progression |
-| CC3 | Register Original and Reborn rulesets, including Classic and Reborn Arena |
-| CC4 | Validate representability and progression limits at load and import |
-| CC5 | Upgrade Original characters into separate Reborn copies |
-| CC6 | Offer a preview and explicit compatible copy for removable incompatibilities. Reject unsupported classes |
-| CC7 | Upgrade campaigns by copy with quests, areas and party intact |
-| CC8 | Select gameplay rules in the lobby before readying |
-| CC9 | Show compatibility, upgrade, conversion or blocked status with reasons |
-| CC10 | Validate and synchronize every character before start |
-| CC11 | Use temporary Classic or Reborn Arena representations. Preserve actual builds and discard match-only changes |
-| CC12 | Test mixed editions, platforms, imports, Arena exit and save recovery |
+- Launch Reborn on both platforms with the existing official pack checks, offline isolation for modified packs and content repair. Keep US and EU save roots separate.
+- Preserve existing Reborn progress. Offer a one-way copy of legacy progress into an empty Reborn destination. If both exist, preserve both and require an explicit destination before importing anything. Keep originals available for recovery.
+- Keep multiplayer fingerprint matching, character validation and party synchronization. Extend CI5 when new skills and classes have definitions.
+- Test old and new saves, recovery, character imports, Arena exit and mixed-edition sessions. Investigate the mixed-edition Arena simulation mismatch separately.
 
 ## I1 through I10 - first playable collection
 

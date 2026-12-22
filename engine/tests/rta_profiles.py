@@ -69,7 +69,9 @@ class Profiles(unittest.TestCase):
                 choice.current.assert_called_with(initial)
                 self.assertEqual(flag.exists(),bool(initial))
                 choice.current.return_value = 1-initial
-                view.button.call_args.args[2]()
+                actions = {call.args[1]: call.args[2] for call in view.button.call_args_list}
+                self.assertIs(actions["Repair content packs"], view.repair_content)
+                actions["Apply gameplay"]()
                 self.assertEqual(flag.exists(),not initial)
 
     def test_linux_modified_offline_only(self):

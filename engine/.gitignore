@@ -53,6 +53,7 @@ __pycache__/
 # Screenshots and recordings of a game (the runner writes them with --frames-dir, the report tool as PNG).
 # A picture that is not from a game can still be added with `git add -f`.
 *.png
+!assets/champions-reborn.png
 *.jpg
 *.jpeg
 *.gif

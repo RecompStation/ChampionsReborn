@@ -2086,6 +2086,7 @@ void load_tex_index_file(const std::filesystem::path &tsv_path) {
 bool rta_text = false;
 std::uint32_t rta_font_key[2] = {};
 bool rta_only = false;
+unsigned titleAtlas = 0;
 // Pack metadata is keyed by the decoded albedo, independent of disc offsets.
 // All file reads occur at initialization. Missing entries use generated slopes.
 struct FinishOverride {
@@ -2201,6 +2202,7 @@ void init_tex_overrides() {
     g_tex_dump_dir.clear();
     g_dumped_tex_keys.clear();
     rta_text = os::env("RTA_TEXT") == "1";
+    titleAtlas=0;
     rta_font_key[0]=rta_font_key[1]=0;
     if (rta_text) {
         g_tex_overrides_enabled = true;
@@ -2800,6 +2802,43 @@ unsigned rta_font(std::uint32_t *w) {
     return 0;
 }
 
+// Only the two logo strips are stable. The remainder of the page contains
+// unrelated VRAM, so whole-page texture hashes change between frames.
+std::uint32_t title_override(const std::uint32_t *w) {
+    if (!rta_text || g_swizzle.empty()) return ~0u;
+    const auto begin = static_cast<std::uint64_t>(w[12]) << 8;
+    flush_pending_vram_copies_overlapping(begin,begin+65536);
+    auto red = [&](unsigned x,unsigned y){return convert_texel_1x(w,read_pixel_1x(w+25,x,y)) & 255u;};
+    const unsigned first=red(32,12);
+    const bool pal=first==100 && red(100,22)==69 && red(190,17)==48 && red(240,28)==84;
+    if (!pal && !(first==215 && red(100,22)==165 && red(190,17)==218 && red(240,28)==57)) return ~0u;
+    const unsigned offset=kCachedWords+kDecodedWords+(rta_only?0:kDecodedOverrideWords)+(2u<<20);
+    if(titleAtlas==0){
+        std::vector<std::uint32_t> src;
+        unsigned width=0,height=0;
+        if(!decode_png_rgba_ps2("assets/champions-reborn.png",width,height,src) || width!=2172 || height!=724){
+            titleAtlas=~0u;
+            return ~0u;
+        }
+        // The game draws alternating fields at twice their texture height.
+        // Fit the visible plaque into both UV rectangles at 4x resolution.
+        std::vector<std::uint32_t> atlas(2048*512);
+        const unsigned span=4*(pal?279:349), rows=4*(pal?54:47);
+        for(unsigned y=0;y<rows;++y){
+            const unsigned sy=89+(2*y+1)*556/(2*rows);
+            for(unsigned x=0;x<span;++x){
+                const unsigned sx=22+(2*x+1)*2128/(2*span);
+                const auto color=src[sy*width+sx];
+                for(unsigned field=0;field<2;++field)
+                    atlas[(12+y+field*4*(pal?62:54))*2048+4*(pal?4:5)+x]=color;
+            }
+        }
+        wgpuQueueWriteBuffer(g_queue,g_decoded,std::uint64_t(offset)*4,atlas.data(),atlas.size()*4);
+        titleAtlas=offset | (2u<<28);
+    }
+    return titleAtlas;
+}
+
 std::uint32_t resolve_tex_override(const std::uint32_t *w, std::uint32_t base_w, std::uint32_t base_h) {
     if (!g_tex_overrides_enabled || rta_only) return 0xFFFFFFFFu;
     const std::uint32_t tw = w[15] & 0xFFu, th = w[15] >> 8;
@@ -2981,6 +3020,7 @@ void plan_decodes(std::uint32_t prims) {
                 if (g_tex_overrides_enabled) {
                     const std::uint32_t ov = resolve_tex_override(w, bw, bh);
                     if (ov != 0xFFFFFFFFu) w[24] = ov;
+                    else if (bw==512 && bh==128) w[24]=title_override(w);
                 }
             }
         }
@@ -5553,7 +5593,7 @@ bool init(Mode m) {
     g_cache = make_buffer(static_cast<std::uint64_t>(kCacheWords) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
     init_tex_overrides();
     rta_only = rta_text && g_tex_index.empty() && !g_tex_dump_enabled;
-    const std::uint64_t decoded_words = world::depth.values.size() + (2u<<20) + static_cast<std::uint64_t>(kCachedWords) + kDecodedWords + (g_tex_overrides_enabled && !rta_only ? kDecodedOverrideWords : 0) + (rta_text?2*1024*1024:0);
+    const std::uint64_t decoded_words = world::depth.values.size() + (2u<<20) + static_cast<std::uint64_t>(kCachedWords) + kDecodedWords + (g_tex_overrides_enabled && !rta_only ? kDecodedOverrideWords : 0) + (rta_text?3*1024*1024:0);
     const WGPUBufferUsage decoded_usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst;
     // The shader addresses the two depth buffers relative to the end of
     // the binding. Insert the optional terrain arena *before* both buffers.

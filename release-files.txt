@@ -29,6 +29,7 @@ engine/.gitignore
 engine/CMakeLists.txt
 engine/LICENSE
 engine/README.md
+engine/assets/champions-reborn.png
 engine/assets/icon.ico
 engine/assets/logo.svg
 engine/cmake/embed.cmake

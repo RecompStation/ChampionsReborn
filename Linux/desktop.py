@@ -454,7 +454,35 @@ class Desktop:
             else:
                 flag.unlink(missing_ok=True)
             self.status.set("Gameplay settings saved")
-        self.button(self.actions_row(p),"Apply gameplay",apply,True)
+        actions=self.actions_row(p)
+        self.button(actions,"Apply gameplay",apply,True)
+        self.button(actions,"Repair content packs",self.repair_content)
+
+    def repair_content(self):
+        import fcntl
+        from contextlib import ExitStack
+        import rta_content
+        title="Repair content packs"
+        if self.busy:
+            return
+        if self.number!=1:
+            messagebox.showinfo(title,"Use the first launcher window to repair content.",parent=self.root)
+            return
+        if not messagebox.askyesno(title,"Restore the Reborn content for this version? Changed files and local test expansions will be backed up. Saves will stay untouched.",parent=self.root):
+            return
+        try:
+            with ExitStack() as locks:
+                for slot in range(2,5):
+                    handle=locks.enter_context((self.app.DATA/f".instance-{slot}.lock").open("a+b"))
+                    fcntl.flock(handle,fcntl.LOCK_EX | fcntl.LOCK_NB)
+                message=rta_content.repair(self.app.ROOT/"Content")
+        except BlockingIOError:
+            messagebox.showerror(title,"Close other launcher and game windows first.",parent=self.root)
+        except (OSError,ValueError) as exc:
+            messagebox.showerror(title,str(exc),parent=self.root)
+        else:
+            self.status.set(message.splitlines()[0])
+            messagebox.showinfo(title,message,parent=self.root)
 
     def online_page(self):
         p=self.page("Online","Online settings")

@@ -42,7 +42,8 @@ class Updates(unittest.TestCase):
                               n.count("/") == 1 and n.lower().endswith(endings)], [prefix+"Champions.sh"])
             self.assertEqual(win.read("ChampionsReborn.exe")[:2], b"MZ")
             self.assertTrue(linux.getmember(prefix+"Champions.sh").mode & 0o100)
-            self.assertLessEqual((ROOT/updates.ASSET).stat().st_size,64*1024*1024)
+            self.assertLessEqual((ROOT/updates.ASSET).stat().st_size,updates.MAX_SETUP_BYTES)
+            self.assertLessEqual((ROOT/"Champions-Setup.zip").stat().st_size,updates.MAX_SETUP_BYTES)
             art = sorted((ROOT/"Launcher/Art").glob("*.png"))
             self.assertTrue(art)
             for path in art:
@@ -120,7 +121,10 @@ class Updates(unittest.TestCase):
                                 self.assertEqual(result.stdout.split()[-1],status)
                             else:
                                 self.assertNotEqual(result.returncode,0)
-                                self.assertIn("Restore Content/Reborn.pak",result.stderr)
+                                self.assertIn("Repair content packs",result.stderr)
+                                subprocess.run([sys.executable,"-I","-B",runner,"--repair",root,reference],
+                                               capture_output=True,check=True)
+                                self.assertEqual(target.read_bytes(),pack)
 
     def test_shared_engine_payload(self):
         # The two installers must both support a clean compile without

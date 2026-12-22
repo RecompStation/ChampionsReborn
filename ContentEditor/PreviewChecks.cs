@@ -22,14 +22,18 @@ public partial class Editor
         await editor.Preview.Expect("shield1");
         editor.Records.SelectedIndex=2;
         await editor.Preview.Expect("cloth1armor1");
-        var picker=editor.Form.Children.OfType<Border>().Select(b=>(StackPanel)b.Child)
+        ComboBox BasePicker()=>editor.Form.Children.OfType<Border>().Select(b=>(StackPanel)b.Child)
             .SelectMany(card=>card.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>())
             .SelectMany(row=>row.Children.OfType<StackPanel>())
             .SelectMany(field=>field.Children.OfType<ComboBox>()).First();
-        picker.SelectedItem="chainmail1";
-        await editor.Preview.Expect("chainmail1");
-        editor.Undo();
-        await editor.Preview.Expect("cloth1armor1");
+        if(BasePicker().Items.Count!=172) throw new Exception("Armor catalogue size");
+        foreach(var key in new[]{"chainmail1","cloth4armor1","champbody4","champleggings4"}) {
+            BasePicker().SelectedItem=key;
+            await editor.Preview.Expect(key);
+            editor.Validate();
+            editor.Undo();
+            await editor.Preview.Expect("cloth1armor1");
+        }
         editor.Navigate("Shops");
         if(editor.Preview.Visibility!=Visibility.Collapsed) throw new Exception("Stale preview");
         editor.Navigate("Items","vanguard.wardens_coat");

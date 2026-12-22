@@ -12,6 +12,10 @@ namespace ps2::room::items {
 using Word = std::uint16_t;
 using Byte = unsigned char;
 constexpr unsigned stride=72, count=607;
+constexpr bool supportedBase(unsigned b){
+    return (b<=121 && b!=10) || (b>=127 && b<=329) ||
+           (b>=450 && b<=469) || (b>=529 && b<=548);
+}
 constexpr Word signature=0x5242; // unused third argument of damageincrease
 constexpr Word extendedSignature=0x5243;
 struct Variant {
@@ -28,7 +32,7 @@ struct Variant {
     std::array<Word,16> effects{};
     unsigned group{},pieces{},stat{},amount{};
     std::array<unsigned,3> areas{};
-    unsigned bag() const {return unsigned(base>=127)+unsigned(base>=307);}
+    unsigned bag() const {return unsigned(base>=127)+unsigned(base>=307 && base<=329);}
     bool potion() const {return (base>=307 && base<=324) || base==329;}
     bool advanced() const {return effects[3]==extendedSignature;}
     bool allowed(unsigned area) const {
@@ -58,7 +62,7 @@ class Collection {
         std::array<unsigned,21> a{};
         if(!numbers(fields,a))return false;
         auto b=a[0];
-        if(b==10 || (b>121 && b<127) || b>329 || !a[1] || a[1]>6 ||
+        if(!supportedBase(b) || !a[1] || a[1]>6 ||
            a[2]>10000 || a[3]>10000 || a[4]>10000000 || !a[5] || a[5]>65535)return false;
         v.base=b; v.tier=a[1]; v.loot=a[2]; v.shop=a[3]; v.price=int(a[4])-1;
         v.group=a[6]; v.pieces=a[7]; v.stat=a[8]; v.amount=a[9];
@@ -226,7 +230,7 @@ public:
     // Preserve the disc's requirements, sockets, model variation, flags and price inputs.
     // Native level restrictions also occupy effect slots. Keep their relative order.
     bool roll(unsigned base,Byte *p,bool merchant,std::uint32_t seed,unsigned area=0) const {
-        if(base>329 || marked(p))return false;
+        if(!supportedBase(base) || marked(p))return false;
         std::array<Word,8> kept{65535,0,0,0,65535,0,0,0};
         unsigned used=0;
         for(unsigned i=36;i<68;i+=8){

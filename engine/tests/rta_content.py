@@ -164,15 +164,29 @@ class Framework(unittest.TestCase):
             keys=[]
             for i in range(607):
                 if content.family(i):
-                    self.assertEqual(data[position(base+i*64+29)],int(i>=127)+int(i>=307))
+                    self.assertEqual(data[position(base+i*64+29)],content.inventory_bag(i))
                     self.assertEqual(struct.unpack_from('<H',data,position(base+i*64+12))[0],
                                      40 if 61<=i<=68 else 1)
                 address=struct.unpack_from('<I',data,position(base+i*64))[0]
                 p=position(address)
                 keys.append(data[p:p+128].split(bytes(1))[0])
-            self.assertEqual(keys[:330],[key.encode() for key in content.BASES])
+            for i,key in enumerate(content.BASES):
+                if key is not None:
+                    self.assertEqual(keys[i],key.encode())
             tables.append(keys)
         self.assertEqual(*tables)
+
+    def test_extra_armor(self):
+        indices=[*range(450,470),*range(529,549)]
+        self.pack['definitions']=[dict(id=f'reborn.gear_{i}',base=content.BASES[i],
+            type='armor',rarity='rare',effects=dict(health=5),lootBP=100,shopBP=100) for i in indices]
+        _,blob=self.compile()
+        self.assertEqual([int(row.split(',')[1]) for row in blob.split('|')[2].split(';')],indices)
+        self.assertEqual(content.decode_pack(content.encode_pack(blob.encode())),blob.encode())
+        with self.assertRaisesRegex(ValueError,'Too many extra items'):
+            content.merchant_rows([(0,0,100,3),(0,1,100,2)],{'a':[175],'b':[529]})
+        for index in (330,449,470,528,549):
+            self.assertIsNone(content.family(index))
 
     def test_item_capacity(self):
         self.pack['definitions'] = [dict(id=f'reborn.row_{i}',type='weapon',base='spear',

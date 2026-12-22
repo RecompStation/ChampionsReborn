@@ -66,6 +66,12 @@ smallrejuvpotion minorrejuvpotion rejuvpotion largerejuvpotion greatrejuvpotion 
 giantrejuvpotion fullrejuvpotion ring amulet earring choker recallpotion
 """.split()
 WEAPONS = BASES[:122]
+# Keep the disc's sparse row numbers in packs and saves. The intervening
+# quest and special entries are not selectable item bases.
+for start, prefix, chest in [(450,'cloth4','armor'), (529,'champ','body')]:
+    BASES.extend([None]*(start-len(BASES)))
+    BASES.extend(f'{prefix}{slot}{tier}' for tier in range(1,5)
+                 for slot in (chest,'boots','gloves','helmet','leggings'))
 REPAIR = "Missing or damaged Reborn.pak. Restore it with Repair content packs in Gameplay settings."
 
 GAMES = {'rta': '1DC268', 'rta-eu-101': '1DD008'}
@@ -123,7 +129,7 @@ def family(i):
         return 'weapon'
     if 127<=i<=174:
         return 'shield'
-    if 175<=i<=306:
+    if 175<=i<=306 or 450<=i<=469 or 529<=i<=548:
         return 'armor'
     if 325<=i<=328:
         return 'jewelry'
@@ -131,11 +137,15 @@ def family(i):
         return 'consumable'
 
 
+def inventory_bag(i):
+    return int(i>=127) + int(307<=i<=329)
+
+
 def advanced(rule, sets):
     fields = {'id','base','rarity','type','lootBP','shopBP'}
     uid = rule['id']
     require(set(rule)-{'effects','requirements','price','lootAreas','set'}==fields and
-            rule['base'] in BASES and isinstance(rule['rarity'],str), f'Invalid item {uid}')
+            isinstance(rule['base'],str) and rule['base'] in BASES and isinstance(rule['rarity'],str), f'Invalid item {uid}')
     base = BASES.index(rule['base'])
     require(family(base)==rule['type'], f'Wrong item family for {uid}')
     slots = []
@@ -200,7 +210,7 @@ def weapon_rows(items):
     for uid, values in sorted(items.items()):
         base,tier,loot,shop = values[:4]
         require(re.fullmatch(r'[a-z][a-z0-9_]{0,30}\.[a-z][a-z0-9_]{0,23}',uid)
-                and number(base,0,329) and number(loot,0,10000) and number(shop,0,10000), f'Invalid item {uid}')
+                and number(base,0,len(BASES)-1) and family(base) and number(loot,0,10000) and number(shop,0,10000), f'Invalid item {uid}')
         if len(values)==21:
             check_extended(uid,values,groups)
             signature = ('tag',values[5])
@@ -234,7 +244,7 @@ def merchant_rows(offers, items):
         require(number(shop,0,len(SHOPS)-1) and number(index,0,len(bases)-1)
                 and number(chance,1,100) and number(quantity,1,MAX_EXTRAS)
                 and (shop,index)>previous, 'Invalid or duplicate merchant offer')
-        bag = shop*3 + (bases[index]>=127) + (bases[index]>=307)
+        bag = shop*3 + inventory_bag(bases[index])
         totals[bag] += quantity
         require(totals[bag]<=MAX_EXTRAS, f'Too many extra items for {SHOPS[shop]}')
         previous = shop,index

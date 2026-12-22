@@ -8,7 +8,9 @@ The preview stays beside the **Items** form and updates automatically when you s
 
 For armor, weapons and shields, switch between **Equipped** and **Item only**. **Character** offers all 12 character models across seven races. Character and variant selections never change the manifest. Other items use standalone models, sometimes shared across a family.
 
-The game and editor select armor by the wearer's race and body model, independent of class. The disc has cloth models for Erudites and leather, chain and plate models for the other races. **Equivalent armor** matches cloth 1/2/3 to leather/chain/plate by slot and tier. For example, `cloth1armor1` uses Barbarian leather on a Barbarian Wizard and Dark Elf leather on a Dark Elf Shadow Knight. The item ID, stats and equip requirements stay the same. The game chooses its own variant.
+The game and editor select armor by the wearer's race and body model, independent of class. **Equivalent armor** matches Erudite cloth 1/2/3/4 to leather/chain/plate/Champion for other races by slot and tier. For example, `cloth4armor1` and `champbody1` show the same chest model on a given character. Each base keeps its own stats and equip requirements. The game chooses its own variant.
+
+To find the 40 Cloth 4 and Champion bases, choose **Armor** and type `cloth4` or `champ` in the base selector. Each family has four tiers of chest armor, boots, gloves, helmets and leggings.
 
 Weapons and shields use the character's attachment points and idle pose. Missing stances use the sandbox motion transfer. Where a bow or polearm grip is absent, the preview uses the character's hand position with the corresponding Barbarian grip orientation. Placement may differ during gameplay.
 

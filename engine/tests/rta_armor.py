@@ -30,8 +30,9 @@ int main(int argc,char** argv){
     register_generated_code();
     bool pal=argv[2][0]=='1';
     constexpr unsigned item=0x90000,out=0x90100;
-    for(unsigned i=175;i<307;i++){
+    for(unsigned i=175;i<607;i++){
         auto row=(pal?0x3f8f50:0x3f7650)+64*i;
+        if(ld8(row+29)!=1 || ld8(row+28)==3)continue;
         st32(item,row);
         st64(item+8,ld64(row+40)&~(31ull<<11));
         st8(item+32,255);

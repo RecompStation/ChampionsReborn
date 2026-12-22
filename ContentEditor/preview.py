@@ -17,7 +17,7 @@ from rta_motion import MODELS, WEAPONS, transfer
 PREFIXES = 'bm bf wem wef hem hef em ef dem def vm im'.split()
 RACES = ('Barbarian', 'Wood Elf', 'High Elf', 'Erudite', 'Dark Elf', 'Vah Shir', 'Iksar')
 APPEARANCES = dict(zip(PREFIXES, MODELS))
-FAMILIES = (('cloth1','leth'),('cloth2','chain'),('cloth3','plate'))
+FAMILIES = (('cloth1','leth'),('cloth2','chain'),('cloth3','plate'),('cloth4','champ'))
 
 
 def appearance(prefix):
@@ -55,6 +55,8 @@ def catalogue(iso):
 
     result, stances = {}, {}
     for i, key in enumerate(content.BASES):
+        if key is None:
+            continue
         item, mesh = struct.unpack_from('<I44xI', image, at(table+64*i))
         if key != name(item):
             raise ValueError('Unexpected item catalogue row for '+key)

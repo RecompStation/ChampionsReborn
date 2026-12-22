@@ -2785,7 +2785,7 @@ void rebornItemRoll(Cpu &cpu){
     if(!shop && caller!=regional(0x1017fc,0x101830) && caller!=regional(0x23bf88,0x23d190) &&
        caller!=regional(0x292f74,0x2940ec))return;
     unsigned desc=ld32(sp+592), base=weaponBase(desc);
-    if(base>329)return;
+    if(!items::supportedBase(base))return;
     unsigned area=2166136261u;
     auto level=g_ram+regional(0x41b721,0x41d021);
     for(unsigned i=0;i<32 && level[i];++i)area=(area^level[i])*16777619u;
@@ -2796,7 +2796,7 @@ static const items::Variant *namedWeapon(unsigned desc){
     auto &collection=itemCollection();
     if(collection.empty())return nullptr;
     auto base=weaponBase(desc);
-    return base<=329 ? collection.identify(base,g_ram+desc) : nullptr;
+    return items::supportedBase(base) ? collection.identify(base,g_ram+desc) : nullptr;
 }
 
 // The disc checks only the catalogue and flags when merging stacks.
@@ -2867,7 +2867,7 @@ void rebornItemName(Cpu &cpu){
     if(collection.empty())return;
     unsigned desc=cpu.r[19].w[0], base=weaponBase(desc);
     auto dest=cpu.r[2].w[0];
-    if(base>329 || dest!=regional(0x564420,0x566e20))return;
+    if(!items::supportedBase(base) || dest!=regional(0x564420,0x566e20))return;
     // Replace only the UTF-16 name buffer. The game draws the native icon and stat lines.
     if(auto v=collection.identify(base,g_ram+desc)){
         for(char c:v->title){st16(dest,c);dest+=2;}

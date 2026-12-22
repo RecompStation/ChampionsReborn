@@ -49,7 +49,7 @@ def prepare(source, target, european, blob):
             counts = [0]+[struct.unpack_from('<I',data,bag+group*4616+4608)[0] for group in (1,2)]
             for row in rows:
                 index,_,_,_,damage,element,low,high = map(int,row.split(',')[1:9])
-                group = int(index>=127)+int(index>=307)
+                group = content.inventory_bag(index)
                 slot = counts[group]
                 if slot>=64:
                     raise ValueError('Fixture bag full')

@@ -932,9 +932,9 @@ if __name__=="__main__":
             # Stock alone is insufficient. The tooltip is only populated when
             # the native shop successfully placed the item under the cursor.
             state=(folder/"shop.state").read_bytes()
-            if "Emberfang (Rare)\0".encode("utf-16-le") not in state:
+            if "Emberfang\0".encode("utf-16-le") not in state:
                 raise AssertionError("Missing Emberfang tooltip in Firiona's shop")
-            print("Verified Emberfang (Rare) in Firiona's shop")
+            print("Verified Emberfang in Firiona's shop")
     elif sys.argv[1] in ("--checkpoint-audio","--native-route","--native-effects","--native-ranger","--native-selection","--native-inventory","--native-lifecycle"):
         if len(sys.argv)<3:
             sys.exit("Pass at least one built ISO path after the test switch")

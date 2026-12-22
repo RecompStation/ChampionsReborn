@@ -82,6 +82,23 @@ class Framework(unittest.TestCase):
                 self.compile()
             source['definitions'].pop()
 
+    def test_price(self):
+        self.pack = json.loads(self.manifest.read_bytes())
+        original,blob = self.compile()
+        weapon = self.pack['definitions'][0]
+        for price in (0,1,123,9999999):
+            weapon['price'] = price
+            digest,data = self.compile()
+            self.assertNotEqual(original,digest)
+            self.assertEqual(self.compile('rta-eu-101'),(digest,data))
+            self.assertEqual(content.decode_pack(content.encode_pack(data.encode())),data.encode())
+        for bad in (-1,10000000,None,True,'0',1.5):
+            weapon['price'] = bad
+            with self.assertRaises(ValueError):
+                self.compile()
+        del weapon['price']
+        self.assertEqual(self.compile(),(original,blob))
+
     def test_merchants(self):
         self.pack = json.loads(self.manifest.read_bytes())
         digest,blob = self.compile()

@@ -14,7 +14,12 @@ constexpr unsigned stride=72, count=607;
 constexpr Word signature=0x5242; // unused third argument of damageincrease
 struct Variant {
     std::string title;
-    unsigned base, loot, shop;
+    unsigned base, loot, shop, tier;
+    int price; // -1 uses the native valuation
+    // PS2 packed ABGR. Rare uses the game's magic item blue.
+    unsigned nameColor() const {
+        return tier==1 ? 0x80286822u : tier==2 ? 0x805c2913u : 0x80743364u;
+    }
     std::array<Word,8> effects;
 };
 
@@ -55,7 +60,18 @@ public:
                id.find('.',dot+1)!=id.npos)return false;
             previous=id;
             std::array<unsigned,8> values{};
-            if(!numbers(row.substr(comma+1),values))return false;
+            auto fields=row.substr(comma+1);
+            int price=-1;
+            if(!numbers(fields,values)){
+                auto split=fields.rfind(',');
+                if(split==fields.npos || !numbers(fields.substr(0,split),values))return false;
+                auto cost=fields.substr(split+1);
+                unsigned amount=0;
+                auto end=cost.data()+cost.size();
+                auto parsed=std::from_chars(cost.data(),end,amount);
+                if(parsed.ec!=std::errc{} || parsed.ptr!=end || amount>9999999)return false;
+                price=int(amount);
+            }
             auto [base,tier,loot,shop,damage,element,low,high]=values;
             if(base>44 || base==10 || tier<1 || tier>3 || !(loot||shop) ||
                damage<1 || damage>50 || element<21 || element>24 ||
@@ -74,8 +90,7 @@ public:
                 if((title.empty() || title.back()==' ') && c>='a' && c<='z')c-=32;
                 title+=c;
             }
-            title+=tier==1?" (Uncommon)":tier==2?" (Rare)":" (Epic)";
-            next.push_back({title,base,loot,shop,{35,Word(damage),0,signature,Word(element),Word(low),Word(high),0}});
+            next.push_back({title,base,loot,shop,tier,price,{35,Word(damage),0,signature,Word(element),Word(low),Word(high),0}});
             if(end==rows.npos)break;
             rows.remove_prefix(end+1);
             if(rows.empty())return false;

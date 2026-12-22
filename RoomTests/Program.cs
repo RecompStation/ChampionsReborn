@@ -770,18 +770,18 @@ try
                         !line.TrimEnd().EndsWith("mask 0"))))
                     throw new Exception("Mixed simulation was not negotiated or diverged");
                 if(args.Contains("--item-collection")){
-                    foreach(var weapon in new[]{"Briar (Uncommon)","Emberfang (Rare)","Frostbite (Rare)",
-                                                "Rimewood (Uncommon)","Stormcleaver (Epic)","Sunbrand (Epic)"})
+                    foreach(var weapon in new[]{"Briar","Emberfang","Frostbite",
+                                                "Rimewood","Stormcleaver","Sunbrand"})
                         if(!log.Contains($"disc weapon P2 {weapon} verified"))
                             throw new Exception($"Missing or damaged imported weapon {weapon}");
-                    var stock=log.Split('\n').Where(line=>line.StartsWith("[room] disc shop verified Emberfang (Rare)")).ToArray();
-                    if(stock.Length==0 || !log.Contains("disc shop RTA_SHOPS_V1 hub weapon stock "))
+                    var stock=log.Split('\n').Where(line=>line.StartsWith("[room] disc shop verified Emberfang")).ToArray();
+                    if(stock.Length==0 || !log.Contains("disc shop RTA_SHOPS_V2 hub weapon stock "))
                         throw new Exception("Missing hub shop offer");
                     var signature=string.Join("\n",stock);
                     merchantDigest??=signature;
                     if(merchantDigest!=signature)throw new Exception("Shop slots or weapon data diverged");
-                    if(!log.Contains("disc weapon after pickup P1 Emberfang (Rare)") ||
-                       log.Contains("disc weapon after pickup P2 Emberfang (Rare)"))
+                    if(!log.Contains("disc weapon after pickup P1 Emberfang") ||
+                       log.Contains("disc weapon after pickup P2 Emberfang"))
                         throw new Exception("Emberfang did not transfer from guest to host");
                     if(!log.Contains("disc weapon rolls verified"))
                         throw new Exception("Missing merchant or loot variants");

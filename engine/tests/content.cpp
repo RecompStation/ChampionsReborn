@@ -27,8 +27,8 @@ static void weapons(){
             saved[0]=15;
             auto v=c.identify(15,saved.data());
             assert(v && !c.identify(16,saved.data()));
-            if(v->title=="Sunbrand (Epic)")++epic;
-            else assert(v->title=="Emberfang (Rare)");
+            if(v->title=="Sunbrand")++epic;
+            else assert(v->title=="Emberfang");
             assert(saved[52]==14 && saved[54]==4);
             assert(!c.roll(15,saved.data(),shop,seed));
             saved[38]++;
@@ -36,13 +36,28 @@ static void weapons(){
         }
         assert(shop?(hits>2200 && hits<2800 && !epic):(hits>3700 && hits<4300 && epic>800));
     }
+    Collection priced;
+    assert(priced.load(std::string(rows)+"|0,0,100,1"));
+    auto checkPrice=[&](int expected){
+        assert(priced.restock(0,0,1,[&](unsigned,const Variant &v){
+            assert(v.title=="Emberfang" && v.tier==2 && v.nameColor()==0x805c2913u);
+            return v.price==expected;
+        })==1);
+    };
+    checkPrice(-1);
+    for(int amount:{0,1,123,9999999}){
+        assert(priced.load(std::string(rows).insert(std::string(rows).find(';'),","+std::to_string(amount))+"|0,0,100,1"));
+        checkPrice(amount);
+    }
+    for(auto price:{"-1","","1.5","10000000","0,0"})
+        assert(!priced.load(std::string(rows)+","+price));
     Collection shops;
     assert(shops.load(std::string(rows)+"|0,0,100,2;1,1,25,1"));
     for(auto bad:{"4,0,100,1","0,2,100,1","0,0,101,1","0,0,100,0","0,0,100,3;0,1,100,2","0,0,1,1;0,0,1,1"})
         assert(!shops.load(std::string(rows)+"|"+bad));
     unsigned written=0;
     auto add=[&](unsigned slot,const Variant &v){
-        assert(slot==63 && v.title=="Emberfang (Rare)");
+        assert(slot==63 && v.title=="Emberfang");
         ++written;
         return true;
     };

@@ -12,10 +12,13 @@ RELEASE_HASH = None
 HEADER = struct.Struct("<4sHH")
 ROW = struct.Struct("<Bhh")
 WEAPON = struct.Struct("<BBBHHBBBB")
+PRICE = struct.Struct("<I")
+MAX_PRICE = 9_999_999
+NATIVE_PRICE = 0xffffffff
 SHOPS = ("hub","hub2","islgnome","stobonus")
 OFFER = struct.Struct("<BBBB")
 MAX_EXTRAS = 4
-PACK_LIMIT = HEADER.size + 64 * (ROW.size + 63) + 32 + 1 + 32 * (WEAPON.size + 56) + len(SHOPS)*MAX_EXTRAS*OFFER.size
+PACK_LIMIT = HEADER.size + 64 * (ROW.size + 63) + 32 + 1 + 32 * (WEAPON.size + PRICE.size + 56) + len(SHOPS)*MAX_EXTRAS*OFFER.size
 TIERS = {'uncommon':1, 'rare':2, 'epic':3}
 ELEMENTS = {'fire':21, 'cold':22, 'poison':23, 'shock':24}
 # Only the first 45 catalogue entries are supported here. Index 10 is ammunition.
@@ -65,7 +68,9 @@ def weapon_rows(items):
     seen, totals, result = set(), {}, []
     require(len(items)<=32, 'Too many weapons')
     for uid, values in sorted(items.items()):
-        base, tier, loot, shop, damage, element, low, high = values
+        base, tier, loot, shop, damage, element, low, high, *prices = values
+        require(not prices or (len(prices)==1 and number(prices[0],0,MAX_PRICE)),
+                f'Invalid price for {uid}, expected integer gold from 0 to {MAX_PRICE}')
         require(re.fullmatch(r'[a-z][a-z0-9_]{0,30}\.[a-z][a-z0-9_]{0,23}', uid)
                 and number(base,0,44) and base!=10 and number(tier,1,3)
                 and number(loot,0,10000) and number(shop,0,10000) and (loot or shop)
@@ -111,7 +116,7 @@ def compile_packs(sources):
         packs[key] = pack
         for rule in pack['definitions']:
             if type(rule) is dict and rule.get('type')=='weapon':
-                require(set(rule)=={'id','type','base','rarity','lootBP','shopBP','damage','element','min','max'},
+                require(set(rule)-{'price'}=={'id','type','base','rarity','lootBP','shopBP','damage','element','min','max'},
                         'Invalid weapon schema')
                 uid = rule['id']
                 require(isinstance(uid,str) and uid.startswith(key+'.') and uid not in items and uid not in rules
@@ -119,6 +124,8 @@ def compile_packs(sources):
                         'Invalid or duplicate weapon')
                 items[uid] = (WEAPONS.index(rule['base']), TIERS.get(rule['rarity']), rule['lootBP'],rule['shopBP'],
                               rule['damage'], ELEMENTS.get(rule['element']), rule['min'],rule['max'])
+                if 'price' in rule:
+                    items[uid] += (rule['price'],)
                 continue
             require(type(rule) is dict and set(rule) == {'id','event','stat','add','basisPoints'}, 'Invalid modifier schema')
             uid = rule['id']
@@ -171,7 +178,10 @@ def encode_pack(blob):
     modifiers, _, weapons = blob[2:].partition(b'|')
     weapons, _, offers = weapons.partition(b'|')
     rows = modifiers.split(b';') if modifiers else []
-    data = bytearray(HEADER.pack(b'CRPK', 3 if offers else 2 if weapons else 1, len(rows)))
+    # Keep existing unpriced content byte-identical, including its save fingerprint.
+    priced = any(row.count(b',')==9 for row in weapons.split(b';'))
+    version = 4 if priced else 3 if offers else 2 if weapons else 1
+    data = bytearray(HEADER.pack(b'CRPK', version, len(rows)))
     for row in rows:
         name, add, points = row.split(b',')
         data += ROW.pack(len(name), int(add), int(points)) + name
@@ -180,7 +190,9 @@ def encode_pack(blob):
         data.append(len(entries))
         for entry in entries:
             name,*values = entry.split(b',')
-            data += WEAPON.pack(len(name),*map(int,values)) + name
+            data += WEAPON.pack(len(name),*map(int,values[:8])) + name
+            if priced:
+                data += PRICE.pack(int(values[8]) if len(values)==9 else NATIVE_PRICE)
     if offers:
         for row in offers.split(b';'):
             data += OFFER.pack(*map(int,row.split(b',')))
@@ -193,7 +205,7 @@ def decode_pack(raw):
     data = raw[:-32]
     require(hashlib.sha256(data).digest() == raw[-32:], REPAIR)
     magic, version, count = HEADER.unpack_from(data)
-    require(magic == b'CRPK' and version in (1,2,3) and count <= 64, REPAIR)
+    require(magic == b'CRPK' and version in (1,2,3,4) and count <= 64, REPAIR)
     offset, previous, rows = HEADER.size, b'', []
     for _ in range(count):
         require(offset + ROW.size <= len(data), REPAIR)
@@ -218,11 +230,19 @@ def decode_pack(raw):
             offset += WEAPON.size
             name = data[offset:offset+size].decode('ascii',errors='replace')
             require(name>previous and all(row.split(b',')[0]!=data[offset:offset+size] for row in rows), REPAIR)
-            items[name] = values
             previous = name
             offset += size
+            if version==4:
+                require(offset+PRICE.size<=len(data), REPAIR)
+                price, = PRICE.unpack_from(data,offset)
+                offset += PRICE.size
+                if price!=NATIVE_PRICE:
+                    values.append(price)
+            items[name] = values
     merchants = b''
-    if version==3:
+    if version==4:
+        require(any(len(values)==9 for values in items.values()), REPAIR)
+    if version==3 or (version==4 and offset<len(data)):
         require(offset<len(data) and (len(data)-offset)%OFFER.size==0, REPAIR)
         merchants = merchant_rows(OFFER.iter_unpack(data[offset:]),len(items))
     else:
@@ -255,7 +275,7 @@ def prepare(root, game, progress, binary=None, *, reference=None):
     if binary:
         import mmap
         with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
-            require(image.find(b"RTA_CONTENT_V1") >= 0 and image.find(b"RTA_SHOPS_V1") >= 0, 'Rebuild this ISO once for Reborn gameplay.')
+            require(image.find(b"RTA_CONTENT_V1") >= 0 and image.find(b"RTA_SHOPS_V2") >= 0, 'Rebuild this ISO once for Reborn gameplay.')
     if RELEASE_HASH is not None:
         try:
             with (root/'Reborn.pak').open('rb') as stream:

@@ -109,7 +109,7 @@ Campaigns and lobbies select gameplay rules independently of renderer and ISO. D
 | I5 | Add a passive fire, cold, shock or poison damage range. Replace random damage affixes on a fresh roll. Keep requirements and other effects. Skip candidates without room for both effects. |
 | I6 | Uncommon, rare and epic definitions have their own integer weights. Sample the current simulation seed without consuming another random number. |
 | I7 | Apply lootBP and shopBP independently to eligible rolls of that base. 100 basis points equals 1%. No changes to quest grants or existing gear. |
-| I8 | Show the name and rarity in the native title buffer. Keep the original model, icon and stat lines. |
+| I8 | Color the native tooltip title by rarity. Uncommon is green, rare is blue and epic is purple. Keep the original model, icon and stat lines. |
 | I9 | Carry effects in the existing inventory, sale, transfer, drop and pickup records. Validate marked weapons in imported heroes, transferred campaigns and decoded drops. |
 | I10 | Exercise the collection with portable registry tests and the Windows two-client import fixture. Check both host directions. Linux and Steam Deck gameplay still need a runtime check. |
 
@@ -130,6 +130,12 @@ Edit the top-level `merchants` object in [Content/Reborn/manifest.json](Content/
 - Each entry gets one percentage check (integer 1 through 100) per fresh stock generation. A success adds the specified number of individual weapons. The total configured quantity per area across packs cannot exceed four. Full lists keep their original items and skip excess copies.
 - The game rolls ordinary stock first, then adds extras before sorting by price. Opening the same stock again does not add more copies. A weapon's independent `shopBP` roll can produce additional copies. Set it to zero to offer that weapon only through configured entries in shops. Loot uses `lootBP` separately.
 - Rebuild both setup packages with `./Release.ps1` after editing the source manifest. Both clients need the same gameplay fingerprint for multiplayer. Rebuild an older ISO runner once if prompted. Original gameplay ignores these additions. The shipped merchant update accepts the prior official collection saves. Custom configurations need separate progress.
+
+### Testing weapon prices
+
+To make Emberfang free, add `"price": 0,` directly below `"rarity": "rare",` in the `reborn.emberfang` weapon definition. Keep the merchant entry unchanged. The override applies to all copies of that weapon, including random rolls, in every shop. Use whole gold values from 0 through 9,999,999. Removing the field restores native pricing.
+
+The override sets the final purchase price. Resale pays one tenth of that amount, rounded down. A free weapon sells for zero. The game still sorts by its original valuation. Price changes alter the gameplay fingerprint, so test with separate progress and matching content. Restart the development game after edits. Packaged installations use the compiled pack.
 
 ## First playable test
 

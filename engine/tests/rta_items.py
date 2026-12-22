@@ -47,7 +47,7 @@ def prepare(source, target, european, blob):
             bag = 0x32e + 0x130
             rows = blob.split('|')[2].split(';')
             for slot,row in enumerate(rows):
-                index,_,_,_,damage,element,low,high = map(int,row.split(',')[1:])
+                index,_,_,_,damage,element,low,high = map(int,row.split(',')[1:9])
                 p = bag+slot*72
                 data[p:p+72] = bytes(72)
                 struct.pack_into('<IH',data,p,index,1)

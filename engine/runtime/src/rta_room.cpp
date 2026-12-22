@@ -2737,7 +2737,7 @@ void rebornMerchant(Cpu &){
     const unsigned total=collection.restock(area,count,ld32(discAddr::seed()),append);
     if(total!=count)st32(stock+4608,total);
     if(os::env("RTA_FRAME_TEST")=="1")
-        std::fprintf(stderr,"[room] disc shop RTA_SHOPS_V1 %s weapon stock %u -> %u\n",level,count,total);
+        std::fprintf(stderr,"[room] disc shop RTA_SHOPS_V2 %s weapon stock %u -> %u\n",level,count,total);
 }
 
 void rebornItemRoll(Cpu &cpu){
@@ -2753,6 +2753,50 @@ void rebornItemRoll(Cpu &cpu){
        caller!=regional(0x292f74,0x2940ec))return;
     unsigned desc=ld32(sp+592), base=weaponBase(desc);
     if(base<=44)collection.roll(base,g_ram+desc,shop,ld32(discAddr::seed()));
+}
+
+static const items::Variant *namedWeapon(unsigned desc){
+    auto &collection=itemCollection();
+    if(collection.empty())return nullptr;
+    auto base=weaponBase(desc);
+    return base<=44 ? collection.identify(base,g_ram+desc) : nullptr;
+}
+
+// The shop and inventory share this title draw. Use the native text color
+// command after prefix/suffix coloring and before the original title draw.
+void rebornTitleColor(Cpu &cpu){
+    auto v=namedWeapon(cpu.r[18].w[0]);
+    if(!v)return;
+    Cpu color=cpu;
+    set32(color.r[4],v->nameColor());
+    set32(color.r[5],~0u);
+    set32(color.r[6],0);
+    set32(color.r[31],0x100000);
+    call(color,regional(0x1802e0,0x180818),0);
+}
+
+// Override only the final merchant amounts, leaving native generation and
+// sorting alone. The buy check and the synchronized payment use different
+// item registers. Set the multiplier to unity to avoid a second markup.
+static void buyPrice(Cpu &cpu,unsigned desc){
+    auto v=namedWeapon(desc);
+    if(!v || v->price<0)return;
+    set32(cpu.r[2],v->price);
+    cpu.f[20]=0x3f800000;
+}
+void rebornCanBuy(Cpu &cpu){buyPrice(cpu,cpu.r[17].w[0]);}
+void rebornCharge(Cpu &cpu){buyPrice(cpu,cpu.r[16].w[0]);}
+
+void rebornTooltipPrice(Cpu &cpu){
+    auto v=namedWeapon(cpu.r[18].w[0]);
+    if(!v || v->price<0)return;
+    bool selling=ld32(cpu.r[29].w[0]+1092)!=0;
+    float amount=float(selling ? v->price/10 : v->price);
+    std::memcpy(&cpu.f[20],&amount,sizeof(amount));
+}
+void rebornSale(Cpu &cpu){
+    auto v=namedWeapon(cpu.r[16].w[0]);
+    if(v && v->price>=0)set32(cpu.r[6],v->price/10);
 }
 
 void rebornItemName(Cpu &cpu){

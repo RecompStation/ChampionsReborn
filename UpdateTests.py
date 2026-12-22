@@ -104,7 +104,7 @@ class Updates(unittest.TestCase):
                     runner = root/"loader.py"
                     runner.write_bytes(script)
                     binary = root/"test-runtime"
-                    binary.write_bytes(b"RTA_CONTENT_V1 RTA_ITEMS_V1 RTA_SHOPS_V1")
+                    binary.write_bytes(b"RTA_CONTENT_V1 RTA_ITEMS_V1 RTA_SHOPS_V2")
                     target = root/"Reborn.pak"
                     for game in ("rta","rta-eu-101"):
                         for payload,status in [(pack,"official"),(content.encode_pack(b"1|test.gold,1,2"),"modified"),

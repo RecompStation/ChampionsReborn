@@ -22,7 +22,7 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
     Point last;
     float yaw, pitch, startYaw, startPitch;
 
-    bool Companion => basis.StartsWith("pet:") || basis.StartsWith("gallery:");
+    bool Companion => basis.StartsWith("pet:");
     bool Skill => basis.StartsWith("skill:") || Companion;
     readonly System.Windows.Threading.DispatcherTimer playback=new(){Interval=TimeSpan.FromMilliseconds(50)};
     readonly Stopwatch elapsed=new();
@@ -78,7 +78,7 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
     {
         Visibility=Visibility.Visible;
         ItemName.Text=name;
-        Label.Text=key.StartsWith("gallery:")?"CREATURE  /  PREVIEW ONLY":key.StartsWith("pet:")?"COMPANION PREVIEW":key.StartsWith("skill:")?"CAST PREVIEW    /    "+key[6..].ToUpperInvariant():"ITEM PREVIEW    /    "+key;
+        Label.Text=key.StartsWith("pet:")?"COMPANION PREVIEW":key.StartsWith("skill:")?"CAST PREVIEW    /    "+key[6..].ToUpperInvariant():"ITEM PREVIEW    /    "+key;
         if(basis==key) return;
         basis=key;
         variant=0;
@@ -214,7 +214,7 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
                 : "Item view only. Preview choices don’t change the item.";
             if(Skill){
                 ModePanel.Visibility=Visibility.Collapsed;
-                Note.Text=basis.StartsWith("gallery:")?"Reference model only. This creature has no verified friendly summon action.":Companion?"Companion model from your disc. Weapons and spell effects appear in game.":"One-handed motion preview. Equipped stance and available clips can change the in-game animation.";
+                Note.Text=Companion?"Companion model from your disc. Weapons and spell effects appear in game.":"One-handed motion preview. Equipped stance and available clips can change the in-game animation.";
             }
             // Show the broad face of the fan, bow or shield instead of its edge.
             float equippedYaw=basis switch {

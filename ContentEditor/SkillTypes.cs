@@ -35,7 +35,13 @@ public partial class Editor
         ["creature"]=id,["count"]=1,["limit"]=1,["seconds"]=0,["health"]=100,["damage"]=100,
         ["guard"]=0,["scaling"]=0,["level"]=1,["formation"]=0,["behavior"]=0,["arrival"]=0,["departure"]=0,["size"]=100
     };
-    static string Creature(int id)=>id==11?"Skeleton Warrior":"Badger";
+    string Creature(int id)=>id switch {
+        11=>"Skeleton Warrior",90=>"Badger",
+        103=>"Ant Queen",104=>"Archer",109=>"Cyclops II",116=>"G Spawn",
+        120=>"Lesser Demon",130=>"Sick Cyclops",131=>"Snow Beast",
+        133=>"Undead Knight",135=>"War Boar",
+        _=>Pretty(catalog["creaturePreviews"]![id-101]!.ToString())
+    };
     void ChangeAction(JsonObject skill,string key)
     {
         string old=skill["template"]!.ToString();
@@ -92,19 +98,23 @@ public partial class Editor
             return;
         }
         void Update(){
-            skill["native"]=(int)pets[0]!["creature"]!;
+            skill["native"]=(int)pets[0]!["creature"]! ==90?90:11;
             Changed();Draw(false);
         }
+        var choices=new[]{11,90}.Concat(Enumerable.Range(101,catalog["creaturePreviews"]!.AsArray().Count))
+            .ToDictionary(Creature,id=>id);
         foreach(var entry in pets){
             var pet=entry!.AsObject();
             int id=(int)pet["creature"]!;
             var card=entry==pets[0]?top:Card("Second companion");
-            var choice=Choice(new[]{Creature(11),Creature(90)},Creature(id),name=>{
-                int to=name==Creature(11)?11:90;
-                if(pets.Count==2)pets.Single(o=>o!=pet)!["creature"]=id;
+            var choice=Choice(choices.Keys.OrderBy(label=>label),Creature(id),name=>{
+                int to=choices[name];
+                var other=pets.FirstOrDefault(o=>o!=pet && (int)o!["creature"]! ==to);
+                if(other!=null)other["creature"]=id;
                 pet["creature"]=to;Update();Preview.SetItem("pet:"+to,Creature(to));
             });
             Line(card,Field("Creature",choice),Btn("Preview creature",()=>Preview.SetItem("pet:"+id,Creature(id))));
+            if(id>=101)card.Children.Add(Text("Uses friendly melee AI with this creature’s model and animations. Enemy spells and boss mechanics are disabled.",13));
             Line(card,Number(pet,"count","Quantity per cast"),Number(pet,"limit","Maximum active"));
             Line(card,Number(pet,"seconds","Lifetime (sec) · 0 for no timer"),Number(pet,"size","Model size (%) · 50–175"));
             ComboBox Select(string key,params string[] labels)=>Choice(labels,labels[(int)pet[key]!],v=>{
@@ -122,10 +132,6 @@ public partial class Editor
             if(pets.Count>1)card.Children.Add(Btn("Remove "+Creature(id),()=>{pets.Remove(pet);Update();}));
             else card.Children.Add(Btn("+ Add companion",()=>{int to=id==11?90:11;pets.Add(Pet(to));Update();Preview.SetItem("pet:"+to,Creature(to));},true));
         }
-        var gallery=catalog["creaturePreviews"]!.AsArray().ToDictionary(n=>Pretty(n!.ToString()),n=>n!.ToString());
-        var browse=Choice(gallery.Keys,"Browse…",label=>Preview.SetItem("gallery:"+gallery[label],label));
-        browse.IsEditable=true;browse.IsTextSearchEnabled=true;
-        Line(Card("Preview options"),Btn("Preview cast",()=>Preview.SetItem("skill:"+(skill["animation"]?.ToString()??"default"),skill["displayName"]!.ToString())),
-            Field("Other models · preview only",browse));
+        top.Children.Add(Btn("Preview cast",()=>Preview.SetItem("skill:"+(skill["animation"]?.ToString()??"default"),skill["displayName"]!.ToString())));
     }
 }

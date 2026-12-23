@@ -3,6 +3,8 @@
 #include "ps2/rta_skills.hpp"
 #include "rta_layout.hpp"
 #include <bit>
+#include <optional>
+#include <cmath>
 #include <algorithm>
 #include <cstdio>
 namespace ps2::skills {
@@ -33,6 +35,7 @@ static_assert(page(7)<=0x60000);
 constexpr unsigned magic=0x314b4252;
 inline unsigned object(unsigned i){return objects+i*160;}
 inline void configure(unsigned dst,const Skill& s){
+    // Keep the regional native action data intact. learn() enforces the rank cap.
     if(s.native){
         for(auto col:s.columns){
             st16(dst+24+2*col.index,col.base);
@@ -179,7 +182,7 @@ inline bool install(){
         }
     }
     st32(marker,magic);
-    std::fprintf(stderr,"[RTA_COMPANIONS_V1] [RTA_RECIPES_V1] [RTA_PASSIVES_V1] [RTA_SKILLS_V2] [RTA_TREES_V1] [RTA_SKILL_CAP128_V2] registered %u skills\n",r.count);
+    std::fprintf(stderr,"[RTA_RANKS_V1] [RTA_COMPANIONS_V2] [RTA_COMPANIONS_V1] [RTA_RECIPES_V1] [RTA_PASSIVES_V1] [RTA_SKILLS_V2] [RTA_TREES_V1] [RTA_SKILL_CAP128_V2] registered %u skills\n",r.count);
     return true;
 }
 inline unsigned address(unsigned addr){
@@ -198,9 +201,115 @@ inline const Skill *lookup(unsigned ptr){
     if(ptr<objects || ptr>=object(skillCapacity) || (ptr-objects)%160)return nullptr;
     return registry().find(102+(ptr-objects)/160);
 }
-inline unsigned details(unsigned ptr,unsigned fallback){
+// Inventory and casts resolve the same indexed properties. Display-only
+// templates are kept outside the gameplay hash, alongside skill names.
+inline unsigned casterLevel(unsigned seat){
+    return seat<4?std::clamp(unsigned(ld8(party+seat*0x4c30+88)),1u,60u):1;
+}
+inline const RankRule* statRule(unsigned ptr,unsigned column){
     auto s=lookup(ptr);
-    return s && !s->description.empty()?extra(s->slot-102)+192:fallback;
+    if(!s || column>4)return nullptr;
+    if(column==4)return s->rule(0);
+    if(s->native)return s->rule(31+column);
+    if(!s->type && column==0)return s->rule(3);
+    return column==(!s->type?1u:0u)?s->rule(2):nullptr;
+}
+inline unsigned originalStat(unsigned obj,unsigned column,unsigned n){
+    if(!n || column>4)return 0;
+    unsigned first=ld16(obj+14+2*column);
+    if(n<first)return 0;
+    float base=std::int16_t(ld16(obj+24+2*column));
+    return unsigned(std::max(0.f,std::round(base+(n-first)*std::bit_cast<float>(ld32(obj+36+4*column)))));
+}
+inline Companion petValues(const Skill& s,unsigned group,unsigned n,unsigned caster){
+    auto p=s.companion(group,n,caster);
+    if(!p.scaling)p.level=originalStat(ld32(table+4*(p.creature==90?90:11)),0,n);
+    return p;
+}
+inline unsigned enchant(const Skill& s,unsigned group,unsigned n){
+    return s.value(20+group*9,n,originalStat(ld32(table+44),1,n));
+}
+inline std::string creatureName(unsigned id){
+    static constexpr const char* names[]={"Amphian","Ant","Ant Queen","Archer","Beetle","Bubonian","Cthulu","Cyclops","Cyclops II","Dozekar","Drachnid","Droid","Froglock","Ghoul","Goblin","G Spawn","Hag","Innoruuk","Kobold","Lesser Demon","Minotaur","Ogre","Orc","Raloszek","Rat","Rondo","Samurai","Sant","Scorpion","Sick Cyclops","Snow Beast","Spider","Undead Knight","Ulthork","War Boar","Wraith"};
+    if(id==11)return "Skeleton Warrior";
+    if(id==90)return "Badger";
+    return id>=101 && id<=136?names[id-101]:"Companion";
+}
+inline std::string property(const Skill& s,std::string_view key,unsigned n,unsigned caster){
+    if(key=="name")return s.title;
+    if(key=="rank")return std::to_string(n);
+    if(key=="maxRank")return std::to_string(s.ranks);
+    if(key=="caster")return std::to_string(caster);
+    if(key=="element"){
+        constexpr const char* types[]={"fire","cold","poison","shock","physical"};
+        return types[s.element];
+    }
+    if(key=="shape"){
+        constexpr const char* shapes[]={"ring","cone","bolt","chain","cloud"};
+        return shapes[s.shape];
+    }
+    constexpr std::string_view keys[]={"mana","cooldown","power","radius","range","speed","duration","stacks","strength","targets","drain","bonus","chance"};
+    unsigned defaults[]={s.mana,s.cooldown,s.power+(n-1)*s.growth,s.radius,s.range,s.speed,s.duration,s.stacks,s.strength,s.targets,s.drain,s.bonus,s.chance};
+    for(unsigned i=0;i<13;i++)if(keys[i]==key)return std::to_string(s.value(i,n,defaults[i]));
+    if(key.size()==5 && key.starts_with("stat") && key[4]>='0' && key[4]<='3'){
+        unsigned i=key[4]-'0';
+        return std::to_string(s.value(31+i,n,originalStat(object(s.slot-102),i,n)));
+    }
+    if(key.size()==7 && key.starts_with("effect") && key[6]>='1' && unsigned(key[6]-'1')<s.effects.size())
+        return std::to_string(s.effects[key[6]-'1'].value(n));
+    unsigned group=key.ends_with("2");
+    if(group>=s.pets.size())return "?";
+    if(group)key.remove_suffix(1);
+    auto p=petValues(s,group,n,caster);
+    if(key=="creature")return creatureName(p.creature);
+    constexpr std::string_view petKeys[]={"level","count","limit","seconds","health","damage","guard","enchant","size"};
+    unsigned numbers[]={p.level,p.count,p.limit,p.seconds,p.health,p.damage,p.guard,enchant(s,group,n),p.size};
+    for(unsigned i=0;i<9;i++)if(key==petKeys[i])return std::to_string(numbers[i]);
+    return "?";
+}
+inline std::string format(const Skill& s,std::string_view pattern,unsigned n,unsigned seat){
+    std::string out;
+    while(!pattern.empty() && out.size()<500){
+        auto l=pattern.find('{'),r=pattern.find('}');
+        if(l==pattern.npos || r==pattern.npos || r<l){out+=pattern;break;}
+        out+=pattern.substr(0,l);
+        out+=property(s,pattern.substr(l+1,r-l-1),std::clamp(n,1u,s.ranks),casterLevel(seat));
+        pattern.remove_prefix(r+1);
+    }
+    return out;
+}
+inline std::string defaultRank(const Skill& s){
+    if(!s.pets.empty()){
+        if(s.pets.size()==2)return "{count} x {creature} Lv {level}, {count2} x {creature2} Lv {level2}.";
+        std::string text="{count} x {creature} Lv {level}.";
+        if(s.pets[0].creature!=90)text+=" Enchant {enchant}%.";
+        return text;
+    }
+    if(!s.rules.empty()){
+        if(s.type==0)return "{power} {element} power, {radius} ft {shape}. Mana {mana}.";
+        if(s.type==9){
+            std::string line;
+            for(auto& c:s.columns)if(c.index<4)line+="Stat "+std::to_string(c.index+1)+" {stat"+std::to_string(c.index)+"}. ";
+            if(!line.empty())return line+"Mana {mana}.";
+        }
+        if(s.type>=1 && s.type<=4)return s.passive()?"Power {power}.":"Power {power}. Mana {mana}.";
+    }
+    return {};
+}
+inline void writeLine(unsigned addr,const std::string& text,unsigned capacity){
+    unsigned size=std::min(unsigned(text.size()),capacity-1);
+    for(unsigned i=0;i<size;i++)st16(addr+2*i,(unsigned char)text[i]);
+    st16(addr+2*size,0);
+}
+inline unsigned details(unsigned ptr,unsigned fallback,unsigned current=1,unsigned seat=0){
+    auto s=lookup(ptr);
+    if(!s)return fallback;
+    std::string text=s->description;
+    if(text.empty() && !s->pets.empty())text="Summons companions to fight alongside you.";
+    if(text.empty())return fallback;
+    unsigned addr=extra(s->slot-102)+192;
+    writeLine(addr,format(*s,text,current,seat),160);
+    return addr;
 }
 inline unsigned title(unsigned ptr,unsigned fallback){
     return lookup(ptr)?ptr+104:fallback;
@@ -284,7 +393,7 @@ inline unsigned freePet(unsigned seat,const Skill& s,unsigned index){
         if(!alivePet(r,seat))available=r;
         else if(ld32(r+12)==s.slot && ld32(r+16)==index)++count;
     }
-    return count<s.pets[index].limit?available:0;
+    return count<s.value(15+9*index,rank(seat,s.slot),s.pets[index].limit)?available:0;
 }
 inline bool petCapacity(unsigned seat,const Skill& s){
     for(unsigned j=0;j<s.pets.size();j++)if(freePet(seat,s,j))return true;
@@ -299,9 +408,10 @@ inline unsigned findPet(unsigned p){
     }
     return 0;
 }
-inline const Companion* petSpec(unsigned r){
-    if(r)if(auto s=registry().find(ld32(r+12));s && ld32(r+16)<s->pets.size())return &s->pets[ld32(r+16)];
-    return nullptr;
+inline std::optional<Companion> petSpec(unsigned r){
+    if(r)if(auto s=registry().find(ld32(r+12));s && ld32(r+16)<s->pets.size())
+        return s->companion(ld32(r+16),std::clamp(ld32(r+44),1u,s->ranks),1);
+    return {};
 }
 // Keep a private action record per owner and species. The original action
 // builds its own actor, animation, AI and friendly links, including death cleanup.
@@ -315,20 +425,31 @@ inline unsigned nextPet(unsigned ptr,unsigned owner,unsigned rank,unsigned headi
     }
     unsigned n=ld32(b),last=0;
     for(unsigned j=0;j<s->pets.size();j++){
-        auto &e=s->pets[j];
+        auto e=petValues(*s,j,std::clamp(ld32(b+4),1u,s->ranks),casterLevel(seat));
         last+=e.count;
         if(n>=last)continue;
         unsigned r=freePet(seat,*s,j);
         if(!r){n=last;continue;}
-        unsigned obj=b+32+j*104,src=ld32(table+4*e.creature);
+        unsigned obj=b+32+j*104,src=ld32(table+4*(e.creature==90?90:11));
         for(unsigned k=0;k<104;k+=4)st32(obj+k,ld32(src+k));
         if(e.scaling){
             st16(obj+24,e.scaling==1?ld8(party+seat*0x4c30+88):e.level);
             st32(obj+36,0);
         }
+        if(e.creature!=90 && s->rule(20+j*9)){
+            st16(obj+26,enchant(*s,j,ld32(b+4)));
+            st32(obj+40,0);
+        }
         st32(b,n+1);st32(b+28,r);st32(b+240,j);
         constexpr int x[]={1,-1,0,0,1,-1},y[]={0,0,1,-1,1,-1};
         for(unsigned k=0;k<3;k++)st32(pos+k*4,ld32(b+16+k*4));
+        if(!e.formation && (e.count>1 || s->pets.size()>1)){
+            // The original single-target cast passes the same point for every member.
+            float theta=ld16(owner+56)*(6.28318530718f/65536.f);
+            float side=(n%2?1.f:-1.f)*19.f,forward=30.f*(n/2);
+            st32(pos,std::bit_cast<unsigned>(std::bit_cast<float>(ld32(b+16))-std::sin(theta)*side+std::cos(theta)*forward));
+            st32(pos+4,std::bit_cast<unsigned>(std::bit_cast<float>(ld32(b+20))+std::cos(theta)*side+std::sin(theta)*forward));
+        }
         if(e.formation){
             for(unsigned k=0;k<2;k++){
                 float v=std::bit_cast<float>(ld32(owner+16+k*4));
@@ -353,13 +474,14 @@ inline void spawnedPet(unsigned obj,unsigned p,unsigned owner){
     unsigned seat=ld32(owner+968),b=petSeat(seat),j=ld32(b+240),r=ld32(b+28);
     auto s=lookup(ld32(b+12));
     if(!s || j>=s->pets.size() || obj!=b+32+j*104 || r<petRecord(seat,0) || r>petRecord(seat,5))return;
-    auto &e=s->pets[j];
+    auto e=petValues(*s,j,std::clamp(ld32(b+4),1u,s->ranks),casterLevel(seat));
     st32(r,p);st32(r+4,ld32(p+72));st32(r+8,owner);st32(r+12,s->slot);st32(r+16,j);
     st32(r+20,ld32(bank+3600+seat*4));
     for(unsigned k=0;k<3;k++)st32(r+24+4*k,ld32(p+16+4*k));
     for(unsigned off:{552u,556u})st32(p+off,std::bit_cast<unsigned>(std::bit_cast<float>(ld32(p+off))*e.health/100.f));
-    st32(r+36,e.size);
-    petBurst(seat,p,e.arrival);
+    st32(r+44,ld32(b+4));
+    st32(r+36,e.size);st32(r+40,e.creature);
+    petBurst(seat,p,e.arrival?e.arrival:(e.count>1 || s->pets.size()>1?5:0));
     if(std::getenv("RTA_SKILL_TRACE"))std::fprintf(stderr,"[pets] spawned %u seat %u id %u actor %x health %.1f active %u\n",s->slot,seat,e.creature,p,std::bit_cast<float>(ld32(p+552)),alivePet(r,seat));
 }
 inline bool ready(unsigned ptr,unsigned actor,bool consume=true){
@@ -371,7 +493,7 @@ inline bool ready(unsigned ptr,unsigned actor,bool consume=true){
     if(!level || level>s->ranks)return false;
     unsigned tick=ld32(bank+3600+seat*4);
     unsigned last=cooldowns+(s->slot-102)*16+seat*4;
-    if(ld32(last) && tick-(ld32(last)-1)<s->cooldown)return false;
+    if(ld32(last) && tick-(ld32(last)-1)<s->value(1,level,s->cooldown))return false;
     if(!consume || actor==ld32(prediction))return true;
     if(std::getenv("RTA_SKILL_TRACE"))std::fprintf(stderr,"[skills] cast %u seat %u tick %u rank %u\n",s->slot,seat,tick,rank(seat,s->slot));
     st32(last,tick+1);

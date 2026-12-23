@@ -14,10 +14,10 @@ public partial class Editor
     internal void Smoke(string folder)
     {
         void Check(bool ok,string reason){if(!ok)throw new Exception(reason);}
-        void Snapshot(string name)
+        void Snapshot(string name,FrameworkElement? target=null)
         {
             var size=new Size(1140,765);
-            var view=(FrameworkElement)Content;
+            var view=target??(FrameworkElement)Content;
             view.Measure(size);view.Arrange(new Rect(size));view.UpdateLayout();
             var bitmap=new RenderTargetBitmap(1140,765,96,96,PixelFormats.Pbgra32);
             bitmap.Render(view);
@@ -61,6 +61,41 @@ public partial class Editor
         Validate();Snapshot("trait");
         EffectPicker("Summon").SelectedItem="Summon";
         Check(Skills.First()["companions"]?[0]?["creature"]?.ToString()=="11","Missing summon");
+        Check(EffectPicker("Badger").Items.Count==38,"Companion roster incomplete");
+        EffectPicker("Ogre").SelectedItem="Ogre";
+        Check(Skills.First()["companions"]?[0]?["creature"]?.ToString()=="122","Ogre selection");
+        Validate();Snapshot("ogre");
+        var ranked=Skills.First().DeepClone().AsObject();
+        ranked["progression"]=JsonNode.Parse("""{"level":{"mode":"linear","base":3,"growth":2,"cap":40}}""");
+        ranked["rankDescription"]="{creature} level {level}, {health}% HP";
+        RankEditor(ranked,view=>{
+            Snapshot("rank-editor",view);
+            var body=(StackPanel)((ScrollViewer)((DockPanel)view).Children[1]).Content;
+            var labels=body.Children.OfType<TextBlock>().ToArray();
+            Check(labels.Any(x=>x.Text.Contains("Ogre level 5")) && labels.Any(x=>x.Text.Contains("Ogre level 7")),"Current and next values disagree");
+            var slider=body.Children.OfType<Panel>().SelectMany(x=>x.Children.OfType<StackPanel>())
+                .SelectMany(field=>field.Children.OfType<Slider>()).Single();
+            slider.Value=1;
+            Check(labels.Any(x=>x.Text.Contains("Ogre level 3")),"Rank slider did not refresh");
+            var grid=body.Children.OfType<DataGrid>().Single();
+            Check(grid.Items.Count==(int)ranked["maxRank"]!,"Incomplete rank table");
+            var controls=body.Children.OfType<Panel>().SelectMany(x=>x.Children.OfType<StackPanel>())
+                .SelectMany(field=>field.Children.OfType<ComboBox>()).ToArray();
+            var mode=controls.Single(x=>x.Items.Contains("Linear with cap"));
+            mode.SelectedItem="Per-rank values";
+            mode.SelectedItem="Caster level + offset";
+            var frame=new System.Windows.Threading.DispatcherFrame();
+            var limit=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(50)};
+            int attempts=0;
+            limit.Tick+=(_,_)=>{
+                if(++attempts>160 || labels.Any(x=>x.Text.Contains("Ogre level 1,")))frame.Continue=false;
+            };
+            limit.Start();
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+            limit.Stop();
+            Check(attempts<=160,"Changing progression failed to update the preview");
+            Check(ranked["progression"]!["level"]!["mode"]!.ToString()=="linear","Preview edited the original");
+        });
         EffectPicker("Badger").SelectedItem="Badger";
         Check(Skills.First()["native"]!.ToString()=="90","Companion change");
         Validate();Snapshot("summon");

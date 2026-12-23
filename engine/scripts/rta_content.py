@@ -486,7 +486,7 @@ EFFECT_RULES={
 EFFECT_FIELDS=('kind','event','amount','growth','chance','below','duration','radius')
 # Companion entries use native friendly constructors, never hostile model IDs.
 PET_FIELDS=('creature','count','limit','seconds','health','damage','guard','scaling','level','formation','behavior','arrival','departure','size')
-PET_LIMITS=((11,90),(1,6),(1,6),(0,600),(10,500),(10,500),(0,90),(0,2),(1,60),(0,2),(0,2),(0,4),(0,4),(50,175))
+PET_LIMITS=((11,136),(1,6),(1,6),(0,600),(10,500),(10,500),(0,90),(0,2),(1,60),(0,2),(0,2),(0,4),(0,4),(50,175))
 def companion_data(skill):
     pets=skill.get('companions')
     require(type(pets)==list and 1<=len(pets)<=2 and skill.get('native') in (11,90)
@@ -498,10 +498,10 @@ def companion_data(skill):
         for field,(lo,hi) in zip(PET_FIELDS,PET_LIMITS):
             require(number(pet[field],lo,hi),f'Companion {field} must be {lo} to {hi}')
             result.append(pet[field])
-        require(pet['creature'] in (11,90) and pet['creature'] not in used and pet['count']<=pet['limit'],
+        require((pet['creature'] in (11,90) or 101<=pet['creature']<=136) and pet['creature'] not in used and pet['count']<=pet['limit'],
                 'Choose distinct supported companions and keep quantity within the active limit')
         used.add(pet['creature'])
-    require(pets[0]['creature']==skill['native'] and sum(p['limit'] for p in pets)<=6,
+    require((90 if pets[0]['creature']==90 else 11)==skill['native'] and sum(p['limit'] for p in pets)<=6,
             'Use the first companion as the source action and at most six active companions')
     return b'^'+','.join(map(str,result)).encode()
 
@@ -602,8 +602,131 @@ def skill_options(skill):
     return nums
 
 
+# Indices are part of the gameplay protocol (see rta_skills.hpp).
+RANK_BOUNDS = dict(mana=(0,999),cooldown=(0,3600),power=(1,7700),radius=(1,30),
+                    **{k:v[:2] for k,v in SKILL_NUMBERS.items()})
+for suffix in ('','2'):
+    for key,bounds in zip(('level','count','limit','seconds','health','damage','guard','enchant','size'),
+                          ((1,60),(1,6),(1,6),(0,600),(10,500),(10,500),(0,90),(0,100),(50,175))):
+        RANK_BOUNDS[key+suffix]=bounds
+RANK_BOUNDS.update({f'stat{i}':(0,7700) for i in range(4)})
+RANK_BOUNDS.update({f'effect{i+1}':(0,2000) for i in range(8)})
+RANK_KEYS=list(RANK_BOUNDS)
+PET_NAMES=['Amphian','Ant','Ant Queen','Archer','Beetle','Bubonian','Cthulu','Cyclops','Cyclops II',
+           'Dozekar','Drachnid','Droid','Froglock','Ghoul','Goblin','G Spawn','Hag','Innoruuk','Kobold',
+           'Lesser Demon','Minotaur','Ogre','Orc','Raloszek','Rat','Rondo','Samurai','Sant','Scorpion',
+           'Sick Cyclops','Snow Beast','Spider','Undead Knight','Ulthork','War Boar','Wraith']
+
+def rank_fields(s):
+    t=s['template']
+    keys={}
+    if t not in ('trait','riposte') and not t.startswith('passive'):
+        keys.update(mana=RANK_BOUNDS['mana'],cooldown=RANK_BOUNDS['cooldown'])
+    if t not in ('native','trait'):
+        keys['power']=(1,200) if t.startswith('passive') else RANK_BOUNDS['power']
+    if t=='fireRing':
+        shape,status=s.get('shape','ring'),s.get('status','none')
+        enabled=['radius','chance','bonus','drain']
+        if shape!='cloud':enabled.append('speed')
+        if shape in ('bolt','chain'):enabled.append('range')
+        if shape=='chain':enabled.append('targets')
+        if shape=='cloud' or status!='none':enabled.append('duration')
+        if status not in ('none','freeze'):enabled.append('strength')
+        if status!='none' and s.get('stacking','refresh')!='refresh':enabled.append('stacks')
+        for k in enabled:keys[k]=RANK_BOUNDS[k]
+    for i,p in enumerate(s.get('companions',[])):
+        for name in RANK_KEYS[13:22]:
+            if name=='enchant' and p['creature']==90:continue
+            k=name+('2' if i else '')
+            keys[k]=RANK_BOUNDS[k]
+    if t=='native' and not s.get('companions'):
+        for col in s.get('columns',[]):
+            if col['index']<4:keys['stat'+str(col['index'])]=(0,7700)
+    for i,e in enumerate(s.get('effects',[])):
+        keys['effect'+str(i+1)]=(1,EFFECT_RULES[e['kind']][0])
+    return keys
+
+def rank_value(rule,rank,caster):
+    mode=rule['mode']
+    if mode=='table':return rule['values'][rank-1]
+    if mode=='caster':return max(1,min(rule['cap'],caster+rule['offset']))
+    if mode=='fixed':return rule['base']
+    return min(rule['cap'],rule['base']+(rank-1)*rule['growth'])
+
+def rank_data(s):
+    curves=s.get('progression',{})
+    fields=rank_fields(s)
+    require(isinstance(curves,dict) and curves.keys()<=fields.keys(),'Remove progression for unavailable properties')
+    tokens=set(fields)|{'rank','maxRank','name','caster'}
+    if s.get('companions'):tokens.add('creature')
+    if len(s.get('companions',[]))==2:tokens.add('creature2')
+    if s['template']=='fireRing':tokens.update(('element','shape'))
+    for key in ('description','rankDescription'):
+        desc=s.get(key,'')
+        require(isinstance(desc,str) and len(desc)<=144,'Use up to 144 characters per description')
+        plain=re.sub(r'\{([A-Za-z0-9]+)\}',lambda m:'' if m[1] in tokens else m[0],desc)
+        require(re.fullmatch(r"[A-Za-z0-9 .,!?'/:+()%-]*",plain) is not None and not re.search(r"%[A-Za-z]",desc),
+                'Unknown variable or invalid punctuation in '+key)
+        # Bound expanded text before it reaches the guest UTF-16 buffers.
+        widths={k:len(str(hi)) for k,(_,hi) in fields.items()}
+        widths.update(name=len(s['displayName']),rank=2,maxRank=2,caster=2,shape=5,element=8)
+        for i,p in enumerate(s.get('companions',[])):
+            creature=p['creature']
+            widths['creature'+('2' if i else '')]=len('Skeleton Warrior' if creature==11 else 'Badger' if creature==90 else PET_NAMES[creature-101])
+        expanded=re.sub(r'\{([A-Za-z0-9]+)\}',lambda m:'x'*widths[m[1]],desc)
+        require(len(expanded)<=(159 if key=='description' else 500),'Shorten the expanded '+key)
+    encoded=[]
+    for k in RANK_KEYS:
+        if k not in curves:continue
+        rule=curves[k]
+        require(type(rule)==dict,'Invalid progression rule')
+        mode=rule.get('mode')
+        lo,hi=fields[k]
+        if mode=='table':
+            v=rule.get('values')
+            require(set(rule)=={'mode','values'} and type(v)==list and len(v)==s['maxRank'] and
+                    all(number(x,lo,hi) for x in v),f'{k} needs one value per rank ({lo} to {hi})')
+        elif mode=='caster':
+            require(k in ('level','level2') and set(rule)=={'mode','offset','cap'} and
+                    number(rule['offset'],-59,59) and number(rule['cap'],1,60),'Invalid caster level rule')
+            v=[rule['offset']+59,rule['cap']]
+        elif mode=='fixed':
+            require(set(rule)=={'mode','base'} and number(rule['base'],lo,hi),f'{k} must be {lo} to {hi}')
+            v=[rule['base']]
+        else:
+            require(mode=='linear' and set(rule)=={'mode','base','growth','cap'} and number(rule['base'],lo,hi)
+                    and number(rule['growth'],-hi,hi) and number(rule['cap'],rule['base'],hi) and
+                    rank_value(rule,s['maxRank'],1)>=lo,f'Invalid {k} growth or cap ({lo} to {hi})')
+            v=[rule['base'],rule['growth']+10000,rule['cap']]
+        encoded.extend([RANK_KEYS.index(k),('fixed','linear','table','caster').index(mode),*v])
+    for rank in range(1,s['maxRank']+1):
+        total=0
+        for i,p in enumerate(s.get('companions',[])):
+            def pet(k):
+                key=k+('2' if i else '')
+                return rank_value(curves[key],rank,1) if key in curves else p[k]
+            total+=pet('limit')
+            require(pet('count')<=pet('limit') and total<=6,f'Check companion counts and limits at rank {rank}')
+    return b'@'+','.join(map(str,encoded)).encode() if encoded else b''
+
+def decode_ranks(skill,raw):
+    nums=iter(map(int,raw.split(b',')))
+    curves={}
+    try:
+        while (index:=next(nums,None)) is not None:
+            require(0<=index<len(RANK_KEYS),REPAIR)
+            mode=next(nums)
+            if mode==0:r=dict(mode='fixed',base=next(nums))
+            elif mode==1:r=dict(mode='linear',base=next(nums),growth=next(nums)-10000,cap=next(nums))
+            elif mode==2:r=dict(mode='table',values=[next(nums) for _ in range(skill['maxRank'])])
+            elif mode==3:r=dict(mode='caster',offset=next(nums)-59,cap=next(nums))
+            else:raise ValueError(REPAIR)
+            curves[RANK_KEYS[index]]=r
+    except StopIteration:raise ValueError(REPAIR) from None
+    skill['progression']=curves
+
 def skill_row(skill, pack):
-    require(type(skill) is dict and set(skill)-set(SKILL_CHOICES)-set(SKILL_NUMBERS)-{'icon','description','effects','native','columns','companions'}==set(SKILL_LIMITS)|{'id','tree','template','displayName'},
+    require(type(skill) is dict and set(skill)-set(SKILL_CHOICES)-set(SKILL_NUMBERS)-{'icon','description','effects','native','columns','companions','progression','rankDescription'}==set(SKILL_LIMITS)|{'id','tree','template','displayName'},
             'Invalid skill fields')
     uid=skill['id']
     require(isinstance(uid,str) and uid.startswith(pack+'.') and valid(uid[len(pack)+1:])
@@ -618,12 +741,14 @@ def skill_row(skill, pack):
     icon=skill.get('icon',0)
     desc=skill.get('description','')
     require(type(icon) is int and (not icon or icon in SKILL_ICONS),'Unknown skill icon')
-    require(isinstance(desc,str) and re.fullmatch('[A-Za-z0-9 .,!?+()-]{0,96}',desc),'Use up to 96 plain characters for the description')
+    extension=skill_extension(skill)
+    ranks=rank_data(skill)
     label=title.encode().hex()
-    if icon or desc:
+    if icon or desc or skill.get('rankDescription'):
         label+=f'.{icon}.'+desc.encode().hex()
+        if skill.get('rankDescription'):label+='.'+skill['rankDescription'].encode().hex()
     return ','.join([uid,label,str(SKILL_TYPES.index(skill['template'])),
-                     *(str(skill[k]) for k in SKILL_LIMITS),*map(str,skill_options(skill))]).encode()+skill_extension(skill)
+                     *(str(skill[k]) for k in SKILL_LIMITS),*map(str,skill_options(skill))]).encode()+extension+ranks
 
 
 def compile_packs(sources):
@@ -837,17 +962,18 @@ def decode_pack(raw):
                 plan.append(tuple(map(int,fields)))
                 continue
             require(not plan,REPAIR)
-            base,sep,extension=row.partition(b'!')
+            body,has_ranks,rank_bytes=row.partition(b'@')
+            base,sep,extension=body.partition(b'!')
             fields=base.decode('ascii').split(',')
             require(len(fields) in (11,11+len(SKILL_CHOICES)+len(SKILL_NUMBERS)) and fields[2] in tuple(map(str,range(len(SKILL_TYPES)))) and fields[3]==str(slot),REPAIR)
             uid=fields[0]
             require(valid(uid.split('.')[0]) and uid not in seen,REPAIR)
             seen.add(uid)
             label=fields[1].split('.')
-            require(len(label) in (1,3),REPAIR)
+            require(len(label) in (1,3,4),REPAIR)
             skill=dict(id=uid,displayName=bytes.fromhex(label[0]).decode('ascii'),tree='wizard',
                        template=SKILL_TYPES[int(fields[2])],**dict(zip(SKILL_LIMITS,map(int,fields[3:]))))
-            if len(label)==3:
+            if len(label)>=3:
                 skill.update(icon=int(label[1]),description=bytes.fromhex(label[2]).decode('ascii'))
             if len(fields)>11:
                 for key,value in zip((*SKILL_CHOICES,*SKILL_NUMBERS),map(int,fields[11:])):
@@ -855,7 +981,9 @@ def decode_pack(raw):
                         require(0<=value<len(SKILL_CHOICES[key]),REPAIR)
                         value=SKILL_CHOICES[key][value]
                     skill[key]=value
+            if len(label)==4:skill['rankDescription']=bytes.fromhex(label[3]).decode('ascii')
             if sep:decode_extension(skill,extension)
+            if has_ranks:decode_ranks(skill,rank_bytes)
             require(skill_row(skill,uid.split('.')[0])==row,REPAIR)
         trees.validate(plan,set(range(102,102+len(seen))))
         return decode_pack(inner)+b'~'+payload
@@ -1180,7 +1308,8 @@ def prepare(root, game, progress, binary=None, *, reference=None, with_names=Fal
     if binary:
         import mmap
         with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
-            companions=image.find(b"RTA_COMPANIONS_V1")>=0
+            has_ranks=image.find(b"RTA_RANKS_V1")>=0
+            companions=image.find(b"RTA_COMPANIONS_V2")>=0
             recipes=image.find(b"RTA_RECIPES_V1")>=0
             passives=image.find(b"RTA_PASSIVES_V1")>=0
             expanded=image.find(b"RTA_SKILL_CAP128_V2")>=0
@@ -1188,6 +1317,7 @@ def prepare(root, game, progress, binary=None, *, reference=None, with_names=Fal
             has_skills=image.find(b"RTA_SKILLS_V2")>=0
             require(image.find(b"RTA_CONTENT_V1") >= 0 and image.find(b"RTA_SHOPS_V3") >= 0, 'Rebuild this ISO once for Reborn gameplay.')
     def supported(blob):
+        if binary and not has_ranks:require(b"@" not in blob and not re.search(rb",[^,]*[.][0-9]+[.][a-f0-9]*[.]",blob),"Rebuild this ISO for skill rank progression.")
         require(companions or b"^" not in blob.partition(b"~")[2],"Rebuild this ISO for companion skills.")
         require(recipes or b"!" not in blob.partition(b"~")[2],"Rebuild this ISO for composite skills.")
         if not recipes:
@@ -1251,7 +1381,7 @@ def validate_gameplay(blob):
     core, sep, skills = blob.partition(b'~')
     require(len(blob)<=PACK_LIMIT and
             re.fullmatch(rb'1\|[a-z0-9_,.;-]*(?:\|[a-z0-9_,.;]+(?:\|[0-9,;]+)?)?', core) and
-            (not sep or all(re.fullmatch(rb'[a-z0-9_,.]+(?:![0-9,]+(?:\^[0-9,]+)?)?', row)
+            (not sep or all(re.fullmatch(rb'[a-z0-9_,.]+(?:![0-9,]+(?:\^[0-9,]+)?)?(?:@[0-9,]+)?', row)
                             for row in skills.split(b';'))), 'Invalid gameplay cache')
 
 

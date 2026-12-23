@@ -10,8 +10,19 @@ inline float squared(float x,float y){return x*x+y*y;}
 inline bool actorAddress(unsigned p){return p>=0x100000 && p<0x1fff800 && !(p&3);}
 inline const Skill* wave(unsigned w){auto s=lookup(ld32(w+8));return s && !s->type?s:nullptr;}
 
-inline void rankText(unsigned obj,unsigned stack,unsigned current=0){
+inline void rankText(unsigned obj,unsigned stack,unsigned current=0,unsigned seat=0){
     auto s=lookup(obj);
+    if(s){
+        auto pattern=s->rankDescription.empty()?defaultRank(*s):s->rankDescription;
+        if(!pattern.empty()){
+            for(unsigned i=0;i<2;i++){
+                unsigned n=current+i;
+                auto line=n && n<=s->ranks?format(*s,pattern,n,seat):std::string{};
+                writeLine(stack+1584+i*1024,line,512);
+            }
+            return;
+        }
+    }
     if(s && s->type==10){
         constexpr const char* labels[]={"damage %","crit %","dodge %","guard %","leech %","heal","party heal","freeze","slow %","burn","poison","damage","vulnerability %","STR","INT","DEX","STA"};
         for(unsigned i=0;i<2;i++){
@@ -88,6 +99,11 @@ inline unsigned nearest(unsigned w,float limit){
     }
     return best;
 }
+inline unsigned waveRange(unsigned w,const Skill& s){
+    auto a=track(w);
+    unsigned n=a?ld32(a+28):1;
+    return s.value(4,n,s.range)+s.value(3,n,s.radius);
+}
 inline void beginWave(unsigned w){
     auto s=wave(w);
     if(!s)return;
@@ -95,6 +111,8 @@ inline void beginWave(unsigned w){
     if(!a)return;
     for(unsigned j=4;j<64;j+=4)st32(a+j,0);
     unsigned caster=ld32(w+12);
+    auto seat=ld32(caster+968);
+    st32(a+28,seat<4?rank(seat,s->slot):1);
     float dx=real(w+28)-real(caster+16),dy=real(w+32)-real(caster+20);
     if(squared(dx,dy)<0.01f){dx=1;dy=0;}
     float length=std::sqrt(squared(dx,dy));
@@ -109,9 +127,9 @@ inline void advance(unsigned w,unsigned &radius,unsigned &maximum){
     if(!a)return;
     unsigned age=ld32(a+4)+1;
     st32(a+4,age);
-    float distance=12.f*s->range;
-    float size=12.f*s->radius;
-    float step=s->speed*.2f;
+    float distance=12.f*s->value(4,ld32(a+28),s->range);
+    float size=12.f*s->value(3,ld32(a+28),s->radius);
+    float step=s->value(5,ld32(a+28),s->speed)*.2f;
     bool done=false;
     switch(s->shape){
     case 2: case 3:{
@@ -132,12 +150,12 @@ inline void advance(unsigned w,unsigned &radius,unsigned &maximum){
         put(w+28,x+step*dx);put(w+32,y+step*dy);
         put(a+24,real(a+24)+step);
         size=chain?10.f:std::min(size,24.f);
-        done=real(a+24)>distance || ld32(a+20)>=(chain?s->targets:1u) || age>600;
+        done=real(a+24)>distance || ld32(a+20)>=(chain?s->value(9,ld32(a+28),s->targets):1u) || age>600;
         break;
     }
-    case 4:done=age>s->duration;break;
+    case 4:done=age>s->value(6,ld32(a+28),s->duration);break;
     default:
-        if(s->speed==20 && s->radius>1){
+        if(s->value(5,ld32(a+28),s->speed)==20 && s->value(3,ld32(a+28),s->radius)>1){
             if(std::bit_cast<float>(radius)>std::bit_cast<float>(maximum))st32(a,0);
             return;
         }
@@ -159,7 +177,7 @@ inline bool accepts(unsigned w,unsigned p){
         return dot>=0 && 2*dot*dot>=squared(x,y);
     }
     if(s->shape==2 || s->shape==3)
-        return ld32(a+20)<(s->shape==2?1u:s->targets) && (!ld32(a+16) || ld32(a+16)==p);
+        return ld32(a+20)<(s->shape==2?1u:s->value(9,ld32(a+28),s->targets)) && (!ld32(a+16) || ld32(a+16)==p);
     return true;
 }
 
@@ -174,10 +192,11 @@ inline unsigned timer(unsigned p,unsigned kind){
     }
     return a+16+kind*28;
 }
-inline void apply(unsigned p,unsigned kind,const Skill& s,unsigned power,unsigned owner){
+inline void apply(unsigned p,unsigned kind,const Skill& s,unsigned power,unsigned owner,unsigned n=1){
     unsigned a=timer(p,kind),remaining=ld32(a);
-    unsigned stacks=remaining && s.stacking==2?std::min(s.stacks,ld32(a+4)+1):1;
-    st32(a,s.stacking==1?std::min(s.duration*s.stacks,remaining+s.duration):s.duration);
+    unsigned limit=s.value(7,n,s.stacks),duration=s.value(6,n,s.duration);
+    unsigned stacks=remaining && s.stacking==2?std::min(limit,ld32(a+4)+1):1;
+    st32(a,s.stacking==1?std::min(duration*limit,remaining+duration):duration);
     st32(a+4,stacks);st32(a+8,power);st32(a+12,owner);
 }
 inline void affectEnemy(const Effect& e,unsigned power,unsigned target,unsigned owner){
@@ -246,11 +265,28 @@ inline void incomingHit(unsigned actor,unsigned caller){
     combat(actor,0,bits,true);
     st32(actor+200,bits);
 }
-inline void outgoingHit(unsigned enemy,unsigned &bits){
+inline void outgoingHit(unsigned enemy,unsigned &bits,unsigned attacker=0){
     if(!registry().composite || !actorAddress(enemy) || ld32(marker)!=magic)return;
     if(auto pet=petSpec(findPet(enemy)))bits=std::bit_cast<unsigned>(std::bit_cast<float>(bits)*(100-pet->guard)/100.f);
-    if(auto pet=petSpec(findPet(ld32(enemy+740)))){
+    // The credited attacker may already have been replaced by the owner.
+    // Status ticks can be self-inflicted. They must not inherit outgoing
+    // damage bonuses or display as another attack by this companion.
+    auto sourcePet=attacker==enemy?0:findPet(attacker);
+    if(std::getenv("RTA_SKILL_TRACE") && std::bit_cast<float>(bits)>0)
+        std::fprintf(stderr,"[skill-hit] target=%x attacker=%x credit=%x damage=%.2f hp=%.2f\n",enemy,attacker,ld32(enemy+740),std::bit_cast<float>(bits),real(enemy+552));
+    if(auto pet=petSpec(sourcePet)){
         bits=std::bit_cast<unsigned>(std::bit_cast<float>(bits)*pet->damage/100.f);
+        // A short per-owner ring is part of rollback state. The renderer never
+        // writes hit events or changes the killer to get a floating label.
+        float amount=std::min(real(enemy+552),std::bit_cast<float>(bits));
+        if(amount>0 && amount<10000000.f){
+            unsigned seat=ld8(ld32(sourcePet)+90),b=petSeat(seat),n=ld32(b+848);
+            unsigned row=b+852+24*(n%7),tick=ld32(bank+3600+seat*4);
+            st32(b+848,n+1);st32(row,0x48495431);st32(row+4,tick);
+            st32(row+8,std::max(1u,unsigned(amount+.5f)));
+            for(unsigned k=0;k<3;k++)st32(row+12+4*k,ld32(enemy+16+4*k));
+            if(std::getenv("RTA_SKILL_TRACE"))std::fprintf(stderr,"[pets] hit %x for %u\n",enemy,ld32(row+8));
+        }
         return;
     }
     // Periodic ticks share the native accumulator with hits. Never trigger a new burn from its own tick.
@@ -320,7 +356,7 @@ inline void hit(unsigned w,unsigned p,unsigned packet,unsigned damage){
     if(std::getenv("RTA_SKILL_TRACE"))std::fprintf(stderr,"[skills] hit %u enemy %u element %u base %u-%u status %u\n",s->slot,ld8(p+560),ld16(packet+36),ld32(damage),ld32(damage+4),s->status);
     unsigned caster=ld32(w+12);
     if(caster==ld32(prediction))return;
-    if(s->shape==4)apply(p,0,*s,ld32(damage),caster);
+    if(s->shape==4)apply(p,0,*s,ld32(damage),caster,ld32(a+28));
     unsigned seat=ld32(caster+968);
     if(seat>=4)return;
     unsigned level=rank(seat,s->slot);
@@ -340,10 +376,10 @@ inline void hit(unsigned w,unsigned p,unsigned packet,unsigned damage){
     bool trigger=s->trigger==0 || (s->trigger==1 && real(hp)<real(hp+4)*.5f) ||
         (s->trigger==2 && real(p+552)<real(p+556)*.5f) || (s->trigger==3 && !count);
     unsigned roll=(ld32(bank+3600+seat*4)*37u+ld8(p+560)*73u+count*13u)%100;
-    if(!trigger || roll>=s->chance)return;
-    if(s->status)apply(p,s->status,*s,s->strength,caster);
-    for(unsigned off:{0u,4u})st32(damage+off,ld32(damage+off)+s->bonus);
-    if(s->drain && real(hp)>0)put(hp,std::min(real(hp+4),real(hp)+std::min(real(p+552),float(ld32(damage)))*s->drain*.01f));
+    if(!trigger || roll>=s->value(12,ld32(a+28),s->chance))return;
+    if(s->status)apply(p,s->status,*s,s->value(8,ld32(a+28),s->strength),caster,ld32(a+28));
+    for(unsigned off:{0u,4u})st32(damage+off,ld32(damage+off)+s->value(11,ld32(a+28),s->bonus));
+    if(s->value(10,ld32(a+28),s->drain) && real(hp)>0)put(hp,std::min(real(hp+4),real(hp)+std::min(real(p+552),float(ld32(damage)))*s->value(10,ld32(a+28),s->drain)*.01f));
 }
 inline unsigned particle(unsigned w,unsigned fallback){
     auto s=wave(w);

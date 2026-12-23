@@ -147,7 +147,7 @@ public partial class ItemPreview
             await Frame();
             if(ModePanel.Visibility!=Visibility.Collapsed || !ModelKey.Text.Contains("quiver"))
                 throw new Exception("Arrow quiver");
-            foreach(string key in new[]{"pet:11","pet:90","gallery:ogre"}){
+            foreach(string key in new[]{"pet:11","pet:90","pet:122"}){
                 SetItem(key,key);
                 var initial=await Frame();
                 await Task.Delay(350);

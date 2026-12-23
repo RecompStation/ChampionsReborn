@@ -40,7 +40,8 @@
           "departure": 0,
           "size": 100
         }
-      ]
+      ],
+      "description": "Summon loyal {creature} guardians to aid you in battle."
     }
   ]
 }

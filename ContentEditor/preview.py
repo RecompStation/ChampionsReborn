@@ -190,12 +190,11 @@ class Library:
 
     def scene(self,base,prefix='',variant=0,worn=True):
         action=None
-        if base.startswith(('pet:','gallery:')):
-            if base.startswith('gallery:'):
+        if base.startswith('pet:'):
+            if 101<=int(base[4:])<=136:
                 if str(ROOT/"ContentEditor") not in sys.path:sys.path.insert(0,str(ROOT/"ContentEditor"))
                 from compiler import CREATURE_PREVIEWS
-                archive=model=animations=base[8:]
-                if archive not in CREATURE_PREVIEWS:raise ValueError('Unknown creature preview')
+                archive=model=animations=CREATURE_PREVIEWS[int(base[4:])-101]
                 idle=next(n for n in self.disc.entries(archive+'.lmp') if n.startswith('idle') and n.endswith('.anm'))
             else:
                 archive,model,animations,idle={

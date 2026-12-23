@@ -686,11 +686,14 @@ text = unit.read_text()
 # address is in the verified table. Leave original code and other data intact.
 def patch_effects(pal):
     # Apply modifiers before the disc consumes the confirmed damage packet.
-    for unit,addr,call in (('0005',0x116760 if pal else 0x116750,'skills::outgoingHit(c.r[16].w[0],c.f[20]);'),
+    for unit,addr,call in (('0005',0x116760 if pal else 0x116750,'skills::outgoingHit(c.r[16].w[0],c.f[20],c.r[17].w[0]);'),
                            ('002C',0x1b3a08 if pal else 0x1b2cc0,'skills::incomingHit(c.r[4].w[0],c.r[31].w[0]);')):
         path=base/f'unit_{unit}.cpp'
         text=path.read_text()
         key=f'L_{addr:08X}:\n'
+        if unit=='0005' and 'skills::outgoingHit(c.r[16].w[0],c.f[20]);' in text:
+            text=text.replace('skills::outgoingHit(c.r[16].w[0],c.f[20]);',call)
+            path.write_text(text)
         if call not in text:
             if text.count(key)!=1:raise ValueError(key)
             path.write_text('#include "ps2/rta_skill_effects.hpp"\n'+text.replace(key,key+'    '+call+'\n'))
@@ -702,11 +705,11 @@ def patch_effects(pal):
     def label(addr):
         return f'L_{addr:08X}'
     sites={
-        0x1d5cd8 if pal else 0x1d4fbc: 'set32(c.r[2],skills::details(c.r[16].w[0],c.r[2].w[0]));',
+        0x1d5cd8 if pal else 0x1d4fbc: 'set32(c.r[2],skills::details(c.r[16].w[0],c.r[2].w[0],c.r[21].w[0],c.r[19].w[0]));',
         0x110d48 if pal else 0x110d30:'if(skills::control(c.r[4].w[0])){c.pc=c.r[31].w[0];return;}',
         wave(0x316f4c):'''skills::beginWave(c.r[18].w[0]);
     if(auto s=skills::wave(c.r[18].w[0]); s && (s->shape==2 || s->shape==3))
-        set32(c.r[2],s->range+s->radius);''',
+        set32(c.r[2],skills::waveRange(c.r[18].w[0],*s));''',
         wave(0x317640):f'''if(!skills::accepts(c.r[17].w[0],c.r[19].w[0])){{
         c.r[16].d[0]=c.r[21].d[0];goto {label(wave(0x317838))};
     }}''',
@@ -947,7 +950,34 @@ def patch_weapon_casts(pal):
     }'''.replace('COUNT','21' if pal else '20').replace('RETURN','001A99C8' if pal else '001A9028'))
 
 
+def patch_rank_values(base,pal):
+    path=base/'unit_00B2.cpp'
+    text=path.read_text()
+    if 'skills::statRule(' in text:return
+    for addr in (('003C9EEC','003C9F80') if pal else ('003C85FC','003C8690')):
+        label='L_'+addr+':'
+        if text.count(label)!=1:raise ValueError('Rank calculator moved')
+        text=text.replace(label,label+"""
+    if(auto rule=skills::statRule(c.r[4].w[0],c.r[5].w[0])){
+        unsigned n=c.r[6].w[0];
+        set32(c.r[2],n?rule->at(n):0);
+        c.pc=c.r[31].w[0];return;
+    }""")
+    path.write_text('#include "ps2/rta_skill_adapter.hpp"\n'+text)
+
+
 def patch_skills():
+    # Update pre-existing generated units before the per-site idempotence checks.
+    for index in ('0035','0072','0073','0079','0085','0086'):
+        unit=base/f'unit_{index}.cpp'
+        if not unit.exists():continue
+        old=unit.read_text()
+        updated=old.replace('float(skill->mana)','float(skill->value(0,c.r[5].w[0],skill->mana))')
+        updated=updated.replace('s->range+s->radius','skills::waveRange(c.r[18].w[0],*s)')
+        updated=updated.replace('skills::details(c.r[16].w[0],c.r[2].w[0])','skills::details(c.r[16].w[0],c.r[2].w[0],c.r[21].w[0],c.r[19].w[0])')
+        updated=updated.replace('skills::rankText(c.r[16].w[0],c.r[29].w[0],c.r[21].w[0])','skills::rankText(c.r[16].w[0],c.r[29].w[0],c.r[21].w[0],c.r[19].w[0])')
+        if updated!=old:unit.write_text(updated)
+    patch_rank_values(base,profile["game"]=="rta-eu-101")
     pal=profile['game']=='rta-eu-101'
     if pal:
         import runpy
@@ -960,6 +990,11 @@ def patch_skills():
         ('1D67CC' if pal else '1D5AB0'):'''st32(c.r[29].w[0]+148,
         skills::nodeIcon(c.r[23].w[0],c.r[21].w[0],c.r[19].w[0],c.r[16].w[0]));''',
         ('1D8328' if pal else '1D760C'):'''if(unsigned id=ld32(c.r[29].w[0]+148); (id && id<=101) || skills::registry().find(id)){
+        if(auto tex=skills::treeTexture(id)){
+            st32(c.r[29].w[0]+148,0x534b4944u);
+            set32(c.r[2],tex);
+            goto L_RETURN;
+        }
         st32(c.r[29].w[0]+148,0x534b4943u);
         unsigned obj=ld32(skills::bank+id*4);
         unsigned method=ld32(obj+96)+56;
@@ -970,7 +1005,8 @@ def patch_skills():
         if(c.pc!=0xRETURNu)return;
         goto L_RETURN;
     }'''.replace('RETURN',resume),
-        ('1D82F4' if pal else '1D75D8'):'''if(ld32(c.r[29].w[0]+148)==0x534b4943u){
+        ('1D82F4' if pal else '1D75D8'):'''if(ld32(c.r[29].w[0]+148)==0x534b4944u)set32(c.r[3],128);
+    if(ld32(c.r[29].w[0]+148)==0x534b4943u){
         set32(c.r[5],c.r[5].w[0]+ICON_X);
         set32(c.r[6],c.r[6].w[0]+20);
         set32(c.r[3],c.r[20].w[0]?128:72);
@@ -999,11 +1035,20 @@ def patch_skills():
     # The bolt and enchantment use literal costs instead of stat column four.
     for site in (('2CC470','2E5F44') if pal else ('2CB33C','2E4DCC')):
         patches[site]='''if(auto skill=skills::lookup(c.r[4].w[0])){
-        c.f[0]=std::bit_cast<unsigned>(float(skill->mana));c.pc=c.r[31].w[0];return;
+        c.f[0]=std::bit_cast<unsigned>(float(skill->value(0,c.r[5].w[0],skill->mana)));c.pc=c.r[31].w[0];return;
     }'''
     for path in base.glob('unit_*.cpp'):
         text=path.read_text()
         if '// Wizard skill registry' in text:
+            # Upgrade previously patched units without stacking two icon draws.
+            if '0x534b4943u' in text and 'skills::treeTexture(id)' not in text:
+                for addr in (('1D8328','1D82F4') if pal else ('1D760C','1D75D8')):
+                    key='L_00'+addr+':\n'
+                    if key not in text:continue
+                    start=text.index(key)+len(key)
+                    end=text.index('\n    }',start)+6
+                    text=text[:start]+'    '+patches[addr]+text[end:]
+                path.write_text(text)
             for addr,code in patches.items():
                 key='L_00'+addr+':\n'
                 if key in text and code not in text:
@@ -1024,6 +1069,10 @@ def patch_skills():
             path.write_text('// Wizard skill registry\n#include "ps2/rta_skill_adapter.hpp"\n'+text)
 
 
+    unit=base/('unit_0036.cpp' if pal else 'unit_0035.cpp')
+    text=unit.read_text()
+    if 'ps2/rta_tree_art.hpp' not in text:
+        unit.write_text('#include "ps2/rta_tree_art.hpp"\n'+text)
     patch_weapon_casts(pal)
     patch_companions(pal)
     patch_trees(pal)
@@ -1033,7 +1082,7 @@ def patch_skills():
     if 'skills::rankText(' not in content:
         site='L_001D5D24:' if pal else 'L_001D5008:'
         if content.count(site)!=1:raise ValueError(site)
-        path.write_text(content.replace(site,site+'\n    skills::rankText(c.r[16].w[0],c.r[29].w[0],c.r[21].w[0]);'))
+        path.write_text(content.replace(site,site+'\n    skills::rankText(c.r[16].w[0],c.r[29].w[0],c.r[21].w[0],c.r[19].w[0]);'))
 
 
 # During fade-out the original branch loads a second animation value into

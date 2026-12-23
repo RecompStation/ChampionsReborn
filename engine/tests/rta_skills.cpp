@@ -29,7 +29,7 @@ int main(){
         for(unsigned i=0;i<r.count;i++){
             auto src=ld32(table+4*r.entries[i].native),dst=object(i);
             assert(src && dst==ld32(bank+4*(102+i)));
-            for(unsigned j=0;j<104;j+=4)if(j!=96)assert(ld32(dst+j)==ld32(src+j));
+            for(unsigned j=0;j<104;j+=2)if(j!=96 && j!=98)assert(ld16(dst+j)==ld16(src+j));
             for(unsigned j=0;j<192;j+=4)if(j!=40 && j!=44)
                 assert(ld32(ld32(dst+96)+j)==ld32(ld32(src+96)+j));
         }
@@ -152,6 +152,10 @@ int main(){
         spawnedPet(source,a,actor);
         assert(findPet(a) && real(a+552)==(n==2?125:150));
     }
+    assert(statRule(object(11),4) && statRule(object(11),4)->at(2)==14 && statRule(object(11),4)->at(10)==18);
+    assert(format(*pack,pack->rankDescription,2,0)=="2 Skeleton Warrior Lv 4, 126% damage. Mana 14.");
+    assert(pack->companion(0,2,1).level==1 && pack->companion(0,2,60).level==40);
+    assert(ld16(petSeat(0)+32+26)==80 && !ld32(petSeat(0)+32+40));
     assert(!petCapacity(0,*pack) && !nextPet(object(11),actor,1,0,pos,false));
     assert(petCapacity(1,*pack)); // Limits are per owner.
     constexpr unsigned badger=pet+4096;
@@ -165,10 +169,17 @@ int main(){
     st32(pet+72,ld32(pet+72)-1);
     assert(findPet(pet));
     bits=std::bit_cast<unsigned>(20.f);
-    st32(enemy+740,pet);outgoingHit(enemy,bits);
+    // A native credit link isn't the actor. Scale and display the actual
+    // attacker's hit, including when remaining HP caps the damage.
+    st32(enemy+740,actor);put(enemy+552,22);
+    outgoingHit(enemy,bits,pet);
+    assert(ld32(petSeat(0)+848)==1 && ld32(petSeat(0)+860)==22);
+    assert(ld32(enemy+740)==actor);
     assert(std::bit_cast<float>(bits)==25);
     bits=std::bit_cast<unsigned>(20.f);outgoingHit(pet,bits);
     assert(std::bit_cast<float>(bits)==17);
+    bits=std::bit_cast<unsigned>(20.f);outgoingHit(pet,bits,pet);
+    assert(std::bit_cast<float>(bits)==17 && ld32(petSeat(0)+848)==1);
     for(int t=0;t<300;t++)step(actor);
     control(pet);assert(!findPet(pet) && petCapacity(0,*pack));
     assert(findPet(badger) && ld32(petSeat(0)+548)==4);

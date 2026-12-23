@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <algorithm>
 #include <vector>
 #include <charconv>
 #include <cstdlib>
@@ -9,11 +10,24 @@
 namespace ps2::skills {
 constexpr unsigned firstCustom=102, skillCapacity=128, skillEnd=firstCustom+skillCapacity;
 constexpr unsigned pageCapacity=47; // 48 saved ranks including the end marker
+// The field ordinals follow RANK_KEYS in rta_content.py.
+struct RankRule {
+    unsigned key{},offset=59,cap=60;
+    std::vector<unsigned> values;
+    unsigned at(unsigned rank,unsigned caster=1)const{
+        if(values.empty())return unsigned(std::clamp(int(caster)+int(offset)-59,1,int(cap)));
+        return values[std::clamp(rank,1u,unsigned(values.size()))-1];
+    }
+};
 struct Effect {
     enum Kind {Damage,Critical,Dodge,Guard,Leech,Heal,PartyHeal,Freeze,Slow,Burn,Poison,Extra,Vulnerable,Strength,Intelligence,Dexterity,Stamina};
     enum Event {Learned,AfterCast,Cast,Dealt,Hurt,Contact,Aura};
     unsigned kind,event,amount,growth,chance,below,duration,radius;
-    unsigned value(unsigned rank)const{return amount+(rank-1)*growth;}
+    std::vector<unsigned> rankValues;
+    unsigned value(unsigned rank)const{
+        if(!rank)return 0;
+        return rank<=rankValues.size()?rankValues[rank-1]:amount+(rank-1)*growth;
+    }
 };
 struct Column {unsigned index,base,growth100;};
 struct Companion {
@@ -33,8 +47,32 @@ struct Skill {
     std::vector<Column> columns;
     bool attribute()const{return type>=5 && type<=8;}
     bool passive() const {return type==3 || attribute() || type==10;}
+    std::vector<RankRule> rules;
+    std::string rankDescription;
+    const RankRule* rule(unsigned key)const{
+        for(auto& r:rules)if(r.key==key)return &r;
+        return nullptr;
+    }
+    unsigned value(unsigned key,unsigned rank,unsigned fallback,unsigned caster=1)const{
+        auto r=rule(key);
+        return r?r->at(rank,caster):fallback;
+    }
+    Companion companion(unsigned group,unsigned rank,unsigned caster)const{
+        auto p=pets[group];
+        unsigned k=13+group*9;
+        p.level=value(k,rank,p.scaling==1?caster:p.scaling==2?p.level:(p.creature==90?0:12)+rank,caster);
+        if(rule(k))p.scaling=2;
+        p.count=value(k+1,rank,p.count);
+        p.limit=value(k+2,rank,p.limit);
+        p.seconds=value(k+3,rank,p.seconds);
+        p.health=value(k+4,rank,p.health);
+        p.damage=value(k+5,rank,p.damage);
+        p.guard=value(k+6,rank,p.guard);
+        p.size=value(k+8,rank,p.size);
+        return p;
+    }
     unsigned bonusAt(unsigned rank)const{
-        return attribute() && rank && rank<=ranks?power+(rank-1)*growth:0;
+        return attribute() && rank && rank<=ranks?value(2,rank,power+(rank-1)*growth):0;
     }
     unsigned donor() const {
         if(native)return native;
@@ -93,6 +131,13 @@ struct Registry {
             auto pos=data.find(';');
             auto row=data.substr(0,pos);
 
+            auto suffix=row.find('@');
+            std::string_view progression;
+            if(suffix!=row.npos){
+                progression=row.substr(suffix+1);
+                if(progression.empty() || progression.back()==',' || row.starts_with("o,") || row.starts_with("t,"))return false;
+                row=row.substr(0,suffix);
+            }
             auto extension=row.find('!');
             auto extra=extension==row.npos?std::string_view{}:row.substr(extension+1);
             row=row.substr(0,extension);
@@ -192,14 +237,20 @@ struct Registry {
                 auto parsed=std::from_chars(rest.data(),rest.data()+end,skill.icon);
                 if(parsed.ec!=std::errc{} || parsed.ptr!=rest.data()+end || skill.icon>101)return false;
                 rest.remove_prefix(end+1);
-                if(rest.size()%2 || rest.size()>192)return false;
+                auto split=rest.find('.');
+                auto detail=rest.substr(0,split);
+                auto line=split==rest.npos?std::string_view{}:rest.substr(split+1);
+                for(auto pair:{std::pair{detail,&skill.description},std::pair{line,&skill.rankDescription}}){
+                rest=pair.first;
+                if(rest.size()%2 || rest.size()>288)return false;
                 while(!rest.empty()){
                     unsigned ch=0;
                     auto first=rest.data();
                     auto c=std::from_chars(first,first+2,ch,16);
-                    if(c.ec!=std::errc{} || c.ptr!=first+2 || ch<32 || ch>126 || ch=='%')return false;
-                    skill.description+=char(ch);
+                    if(c.ec!=std::errc{} || c.ptr!=first+2 || ch<32 || ch>126)return false;
+                    *pair.second+=char(ch);
                     rest.remove_prefix(2);
+                }
                 }
             }
             if(id.empty() || id.size()>63 || id.find('.')==id.npos || title.empty() ||
@@ -237,7 +288,7 @@ struct Registry {
                     if(row.empty() || row.back()==',' || !read(size,1,2))return false;
                     for(unsigned i=0;i<size;i++){
                         Companion p{};
-                        if(!read(p.creature,11,90)||(p.creature!=11 && p.creature!=90)||
+                        if(!read(p.creature,11,136)||(p.creature!=11 && p.creature!=90 && p.creature<101)||
                            (i && skill.pets[0].creature==p.creature)||
                            !read(p.count,1,6)||!read(p.limit,p.count,6)||!read(p.seconds,0,600)||
                            !read(p.health,10,500)||!read(p.damage,10,500)||!read(p.guard,0,90)||
@@ -258,7 +309,7 @@ struct Registry {
                     mask|=1u<<col.index;
                     skill.columns.push_back(col);
                 }
-                if(!skill.pets.empty() && (count || skill.native!=skill.pets[0].creature))return false;
+                if(!skill.pets.empty() && (count || skill.native!=(skill.pets[0].creature==90?90u:11u)))return false;
                 if(!readEffects(skill))return false;
                 next.composite=true;
             }
@@ -266,6 +317,61 @@ struct Registry {
             if(skill.native){
                 constexpr unsigned excluded[]={2,3,9,19,24,25,27,28,29,30,48,60,61,63,64,71,73,74,79,82,83,92,93};
                 for(auto id:excluded)if(id==skill.native)return false;
+            }
+            if(!progression.empty()){
+                row=progression;
+                unsigned previous=0;
+                while(!row.empty()){
+                    RankRule rule;
+                    unsigned mode;
+                    if(!read(rule.key,previous,42)||!read(mode,0,3))return false;
+                    unsigned key=rule.key;
+                    previous=key+1;
+                    constexpr unsigned low[]={0,0,1,1,1,1,1,1,1,1,0,0,0,1,1,1,0,10,10,0,0,50};
+                    constexpr unsigned high[]={999,3600,7700,30,40,60,600,5,100,12,100,500,100,60,6,6,600,500,500,90,100,175};
+                    unsigned field=key>=22 && key<31?key-9:key;
+                    unsigned lo=field<22?low[field]:0,hi=field<22?high[field]:7700;
+                    if(key<2 && skill.passive())return false;
+                    if(key==2 && skill.attribute())hi=200;
+                    if(key==2 && skill.type>=9)return false;
+                    if(key>=3 && key<13 && skill.type)return false;
+                    if(key>=13 && key<31){
+                        unsigned group=(key-13)/9;
+                        if(group>=skill.pets.size() || (field==20 && skill.pets[group].creature==90))return false;
+                    }
+                    if(key>=31 && key<35){
+                        bool found=false;
+                        for(auto col:skill.columns)if(col.index==key-31)found=true;
+                        if(!found)return false;
+                    }
+                    if(key>=35){
+                        if(key-35>=skill.effects.size())return false;
+                        constexpr unsigned caps[]={300,100,95,90,100,2000,2000,1,95,500,500,2000,200,200,200,200,200};
+                        lo=1;hi=caps[skill.effects[key-35].kind];
+                    }
+                    if(mode==3){
+                        if(field!=13 || !read(rule.offset,0,118) || !read(rule.cap,1,60))return false;
+                    }else{
+                        unsigned base,growth=10000,cap=hi;
+                        if(mode!=2 && !read(base,lo,hi))return false;
+                        if(mode==1 && (!read(growth,10000-hi,10000+hi)||!read(cap,base,hi)))return false;
+                        for(unsigned i=0;i<skill.ranks;i++){
+                            if(mode==2 && !read(base,lo,hi))return false;
+                            int val=std::min(int(cap),int(base)+int(i)*(int(growth)-10000));
+                            if(val<int(lo))return false;
+                            rule.values.push_back(unsigned(val));
+                        }
+                    }
+                    if(key>=35)skill.effects[key-35].rankValues=rule.values;
+                    skill.rules.push_back(std::move(rule));
+                }
+                for(unsigned n=1;n<=skill.ranks;n++){
+                    unsigned total=0;
+                    for(unsigned j=0;j<skill.pets.size();j++){
+                        auto p=skill.companion(j,n,1);
+                        if(p.count>p.limit || (total+=p.limit)>6)return false;
+                    }
+                }
             }
             ++next.count;
             if(pos==data.npos)break;

@@ -119,7 +119,7 @@ public partial class Editor
             return Field($"{label}  ·  {limits[0]}–{limits[1]}",box);
         }
         var presentation=Card("Presentation");
-        var description=new TextBox{Text=skill["description"]?.ToString()??"",MaxLength=96};
+        var description=new TextBox{Text=skill["description"]?.ToString()??"",MaxLength=144};
         description.TextChanged+=(_,_)=>{
             if(description.Text=="")skill.Remove("description");else skill["description"]=description.Text;
             Changed();
@@ -153,7 +153,7 @@ public partial class Editor
     void ShowMotion(JsonObject skill)
     {
         if(skill["template"]!.ToString().StartsWith("passive") || skill["template"]!.ToString()=="trait")Preview.Clear();
-        else if(SkillType(skill)=="Summon")Preview.SetItem("pet:"+skill["native"],skill["displayName"]!.ToString());
+        else if(SkillType(skill)=="Summon")Preview.SetItem("pet:"+(skill["companions"]?[0]?["creature"]??skill["native"]),skill["displayName"]!.ToString());
         else Preview.SetItem("skill:"+(skill["animation"]?.ToString()??"default"),skill["displayName"]!.ToString());
     }
     void SkillForm()
@@ -183,6 +183,9 @@ public partial class Editor
         })));
         Line(basics,Number(skill,"slot","Save slot  ·  102–229"),Number(skill,"level","Unlock level  ·  1–60"),Number(skill,"maxRank","Ranks  ·  1–20",extra:Update));
         basics.Children.Add(Text("Keep published slots stable. Allocate consecutive slots across all packs, starting with Flame Nova at 102.",13));
+        var rankPanel=Card("Rank progression");
+        rankPanel.Children.Add(Text($"Overrides   {skill["progression"]?.AsObject().Count??0}    ·    Rank text   {(skill["rankDescription"]==null?"Automatic":"Custom")}",13));
+        rankPanel.Children.Add(Btn("Edit progression and descriptions…",()=>RankEditor(skill),true));
         if(SkillType(skill)=="Summon")SummonForm(skill);
         else if(template=="native")NativeForm(skill);
         CompositeForm(skill,template);
@@ -203,7 +206,10 @@ public partial class Editor
         }
         Line(effects,Number(skill,"power",attribute?"Bonus at rank 1":"Base power",extra:Update),Number(skill,"perRank",attribute?"Bonus per extra rank":"Power per rank",extra:Update));
         if(template=="fireRing")Line(effects,Number(skill,"radius",ActionKey(skill)=="chain"?"Jump distance (ft)":ActionKey(skill)=="bolt"?"Hit radius (ft)":"Radius in feet  ·  1–30"));
-        effects.Children.Add(summary);Update();
+        if(skill["progression"]?["power"]!=null)
+            effects.Children.Add(Text("Power uses your rank override. Open Rank progression for the effective values.",13));
+        else effects.Children.Add(summary);
+        Update();
         effects.Children.Add(Text(template switch{
             "fireRing"=>"Power scales with rank. Choose the action above, then adjust its element and particles.",
             "heal"=>"Restores a percentage of the caster’s health and heals nearby allies.",

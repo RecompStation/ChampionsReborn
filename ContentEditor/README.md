@@ -151,10 +151,10 @@ Changing actions can clear specialized settings such as scaling columns or compa
 ### Creating a summon
 
 1. Select **Skills → Add skill → Skill type → Summon**. Give the skill a name, choose a class or leave **All classes**, and set mana and cooldown. Existing original summon actions retain their original rules until you select **Configure companion group…**. This replaces any original scaling columns.
-2. Choose **Skeleton Warrior** or **Badger** under **Creature**. Set the number created per cast and the maximum active for that entry. Use **+ Add companion** to include the other species. Each cast fills available places up to the quantity you set. Each player can have up to six companions across all custom groups.
-3. Set lifetime from 1 to 600 seconds, or enter 0 for no timer. Companions can still die or be removed by the game. Choose original rank growth, matching the caster’s level, or a fixed level from 1 to 60. Adjust health and damage from 10 to 500%, incoming damage reduction from 0 to 90%, and visual size from 50 to 175%. Size leaves collision unchanged.
-4. Choose original placement, near the caster, or around the caster. Both species retain their own attacks and friendly AI. **Stay near caster** recalls the companion beyond 12 feet. **Guard spawn area** recalls it beyond 8 feet from its starting point. Spawn and timed expiry can each add Embers, Frost, Arcane or Nature effects.
-5. Use **Preview creature** for the animated model and **Preview cast** for the caster. Equipment, size and effects should be checked in game. **Other models · preview only** browses 36 additional models from your disc. These lack verified friendly spawning and combat support. For reanimating nearby corpses, use the separate **Raise army** type.
+2. Choose from 38 entries under **Creature**. Skeleton Warrior and Badger have native friendly actions. The other 36 use friendly melee AI with their own models and animations. This includes bosses and ranged enemies, which fight in melee without their original spells, projectiles or scripted encounters. Set the number created per cast and the maximum active for that entry. Use **+ Add companion** to include a second species. Selecting the other entry’s species swaps the two models. Each cast fills available places up to the quantity you set. Each player can have up to six companions across all custom groups.
+3. Set lifetime from 1 to 600 seconds, or enter 0 for no timer. Companions can still die or be removed by the game. Choose original rank growth, matching the caster’s level, or a fixed level from 1 to 60. Adjust health and damage from 10 to 500%, incoming damage reduction from 0 to 90%, and visual size from 50 to 175%. Size is relative to the companion model. Oversized bosses start smaller and the rat starts larger for visibility. Size leaves collision unchanged.
+4. Choose original placement, near the caster, or around the caster. **Stay near caster** recalls the companion beyond 12 feet. **Guard spawn area** recalls it beyond 8 feet from its starting point. Spawn and timed expiry can each add Embers, Frost, Arcane or Nature effects.
+5. Use **Preview creature** for the animated model and **Preview cast** for the caster. Equipment, size and effects should be checked in game. Multi-creature casts spread companions across the spawn point. Floating numbers show the damage dealt by a companion, capped at the target’s remaining health. For reanimating nearby corpses, use the separate **Raise army** type.
 6. Set the icon and a description for the group under **Presentation**. Validate and save as an expansion. All players need matching gameplay content and an updated runtime.
 
 Open [Grave Guard](../examples/companions/manifest.json) for a working example that calls two Skeleton Warriors for 45 seconds and one Badger for 60. It uses slot 103 alongside official Flame Nova. Test it separately from Spellbook and Skill Lab, which also use slot 103.
@@ -212,6 +212,25 @@ Choose **Area spell** for Ring, Cone or Cloud, or **Projectile** for Bolt or Cha
 
 Healing aura, Fire weapons, Riposte and Disease bolt retain their native behaviour. Changing away from a modular action clears its specialized combat options. Use Undo to restore them. Riposte is passive and limited to one custom trigger. Active abilities use mana and cooldowns measured in player updates. Power increases by the chosen amount after each rank.
 
-Use **Presentation → Skill icon** to choose a thumbnail from 67 distinct nonblank icons. The editor reads images from a local supported ISO in `isos`. Only the selection is stored. The in-game details text accepts up to 96 plain characters. Leave it empty for the original description. Display names accept up to 27 English letters, digits and spaces.
+Use **Presentation → Skill icon** to choose a thumbnail from 67 distinct nonblank icons. The editor reads images from a local supported ISO in `isos`. Only the selection is stored. Details and rank text each accept up to 144 characters with named variables. Leave them empty to use automatic text. Display names accept up to 27 English letters, digits and spaces.
 
 Validate and restart the game to test. Display names, icons and descriptions preserve the gameplay fingerprint. Mechanics changes require matching packs on all players. Rebuild older game installations once when prompted.
+
+
+## Rank progression and descriptions
+
+On **Skills**, select a skill and choose **Edit progression and descriptions**. The maximum rank comes from **Identity and progression**. There are up to 20 ranks. A star marks each overridden property. Changes in this window take effect together when you choose **Apply changes**. Save the pack and restart the game after applying.
+
+- **Original** uses the main form, including existing per-rank growth, caster matching and fixed companion levels.
+- **Fixed** uses one value at every rank.
+- **Linear with cap** starts at rank 1 and adds a signed integer at every subsequent rank. A maximum stops growth. For example, a base of 3, change of 2 and maximum of 8 produces 3, 5, 7, 8, 8.
+- **Per-rank values** accepts one whole number for each rank. Adjust this list if you change the rank cap.
+- **Caster level + offset** applies to companion levels. An offset of zero matches the caster. Negative offsets have a minimum result of 1. The maximum cannot exceed level 60.
+
+Use the slider to compare the selected and next rank. The caster level in the preview is a test input only. Scroll the table horizontally to see every property. Power and damage multipliers are inputs to combat. Enemy resistance and other combat modifiers can change the final damage. For an original action, enable a column in the main form to control its rank values. Original action formulas still run in the game when there is no override.
+
+**Details** describes the ability. **Rank text** describes the values at a given rank. Use the variable menu to insert values at the cursor. A blank field uses the automatic or original text. The game renders both current and next rank buffers and decides which to display according to the selected node and details view. Keep lines short so they fit the in-game panel. Empty summon text now describes the actual group. A second group uses numbered fields such as `{count2}`, `{creature2}` and `{level2}`. A lifetime of 0 means no time limit.
+
+For example, try `{count} x {creature} Lv {level}. HP {health}%, damage {damage}%.` for Honor Guard. To increase the number of companions, raise the active limit as well. Each quantity must stay within its group limit, and the combined active limits cannot exceed six at any rank. Native melee summons use the skeleton constructor. Its enchantment roll affects the native equipment logic, even when the displayed model has no weapon. The Badger uses its own constructor.
+
+Changing only the text leaves the gameplay fingerprint unchanged. Changing progression requires matching gameplay data for all players. Existing manifests keep their original settings without conversion. Changes of skill type or companion can invalidate variables. Remove unavailable overrides or update the text when the editor flags a conflict.

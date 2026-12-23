@@ -88,18 +88,7 @@ public partial class Editor
         Columns(panel,skill,"columns",id);
     }
 
-    void Columns(Panel panel,JsonObject owner,string key,int id)
-    {
-        var original=catalog["nativeColumns"]?[id.ToString()]?.AsArray();
-        if(original==null || original.Count==0){
-            panel.Children.Add(Text("No editable scaling columns found in the local build.",13));return;
-        }
-        panel.Children.Add(Text("Original scaling · column meanings depend on the action. Growth 125 means +1.25 per rank. Reset restores the original value.",13));
-        foreach(var item in original){
-            var data=item!.AsObject();
-            int i=(int)data["index"]!;
-            var row=owner[key]?.AsArray().FirstOrDefault(v=>(int)v!["index"]! ==i)?.AsObject();
-            string meaning=(id,i) switch {
+    static string ColumnMeaning(int id,int i)=>(id,i) switch {
                 (11,0) or (90,0)=>" · Level",
                 (11,1)=>" · Enchant %",
                 (91,0)=>" · Radius",
@@ -133,6 +122,19 @@ public partial class Editor
                 (95,1)=>" · Damage",
                 _=>""
             };
+
+    void Columns(Panel panel,JsonObject owner,string key,int id)
+    {
+        var original=catalog["nativeColumns"]?[id.ToString()]?.AsArray();
+        if(original==null || original.Count==0){
+            panel.Children.Add(Text("No editable scaling columns found in the local build.",13));return;
+        }
+        panel.Children.Add(Text("Original scaling · column meanings depend on the action. Growth 125 means +1.25 per rank. Reset restores the original value.",13));
+        foreach(var item in original){
+            var data=item!.AsObject();
+            int i=(int)data["index"]!;
+            var row=owner[key]?.AsArray().FirstOrDefault(v=>(int)v!["index"]! ==i)?.AsObject();
+            string meaning=ColumnMeaning(id,i);
             string title=$"Column {i+1}{meaning} · {data["base"]} + {(int)data["growth100"]!/100.0:0.##} per rank";
             if(row==null){
                 panel.Children.Add(Btn("Edit "+title,()=>{

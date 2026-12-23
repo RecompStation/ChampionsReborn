@@ -1,5 +1,7 @@
 #pragma once
 #include "ps2/os.hpp"
+#include "ps2/disc.hpp"
+#include "ps2/rta_archive.hpp"
 #include "champions/content.hpp"
 #include "ps2/cpu.hpp"
 #include "ps2/memory.hpp"
@@ -1001,6 +1003,7 @@ inline void enemyGear(unsigned p,unsigned body,unsigned archive,bool pal){
     if(flags&1)hand(ld8(gear+8));
     if(paired && (flags&2) && gear+152<p+1280)hand(ld8(gear+152));
 }
+#include "ps2/rta_companion_models.hpp"
 inline void residentActors(unsigned desc,unsigned width,unsigned height){
     if(!desc || !directModels() || !valid(ld32(desc),56))return;
     float camera[16];
@@ -1009,7 +1012,10 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
     auto pool=ActorPool::read(desc-0xc08);
     unsigned visited=0,drawn=0;
     for(unsigned p=pool.start;p<pool.end;p+=1280){
-        unsigned model=pool.model(p);
+        unsigned member=companions::record(p);
+        // A companion owns a separate rig. Missing or switching native animation
+        // layers must not hide its model between the rise, idle and attack clips.
+        unsigned model=member && !pool.slots.vacant[(p-pool.start)/1280]?ld32(p+72):pool.model(p);
         if(!model || std::find(actorRoots,actorRoots+models.poses,p)!=actorRoots+models.poses)continue;
         float local[12];
         // A live pool record can temporarily lack a renderable transform.
@@ -1018,21 +1024,22 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
         // Keep the simulation lifetime independent of frustum membership.
         actorIdentity(p,model);
         // Uniform cosmetic scale applies to the whole animated rig, including gear.
-        if(ld32(0x40400)==0x314b4252 && (ld32(p+12)&0x4000) && ld8(p+90)<4){
-            for(unsigned i=0;i<6;i++){
-                unsigned record=0x5b000+1024*ld8(p+90)+256+48*i;
-                if(ld32(record)!=p || ld32(record+4)!=ld32(p+72))continue;
-                unsigned scale=ld32(record+36);
-                if(scale>=50 && scale<=175)for(unsigned j=0;j<9;j++)local[j]*=scale*.01f;
-                break;
-            }
+        if(member){
+            unsigned scale=ld32(member+36);
+            if(scale>=50 && scale<=175)for(unsigned j=0;j<9;j++)local[j]*=scale*.01f;
         }
         ++visited;
         champions::Vec center{local[9],local[10],local[11]};
         float radius=std::abs(std::bit_cast<float>(ld32(p+32)));
         float r=std::isfinite(radius)?std::clamp(radius,24.f,160.f):160.f;
         champions::Vec extent{r,r,r};
-        if(!champions::visibleInView({center-extent,center+extent},camera,width,height))continue;
+        if(!member && !champions::visibleInView({center-extent,center+extent},camera,width,height))continue;
+        if(member){
+            if(models.poses<std::size(models.pose) && models.parts<256 &&
+               companions::submit(member,p,model,local,camera)){++drawn;continue;}
+            model=pool.model(p);
+            if(!model)continue;
+        }
         auto preview=Preview::read(p,desc-0xc08);
         if(!preview.ready())continue;
         if(models.poses>=std::size(models.pose) || models.parts>=256 ||
@@ -1571,15 +1578,64 @@ inline void trail(unsigned data,unsigned trailUV,const std::shared_ptr<ui::Textu
 }
 // Small, world-space bursts from confirmed summon events. Read-only on the
 // rendering side, so frame interpolation cannot consume a gameplay event.
+inline void companionNumbers(unsigned seat,unsigned now,const float (&camera)[16]){
+    static const auto digits=[]{
+        constexpr unsigned rows[10][7]={
+            {14,17,19,21,25,17,14},{4,12,4,4,4,4,14},{14,17,1,2,4,8,31},
+            {30,1,1,14,1,1,30},{2,6,10,18,31,2,2},{31,16,16,30,1,1,30},
+            {14,16,16,30,17,17,14},{31,1,2,4,8,8,8},{14,17,17,14,17,17,14},{14,17,17,15,1,1,14}};
+        auto image=std::make_shared<ui::Texture>();
+        image->width=128;image->height=16;
+        for(int y=0;y<16;y++)for(int x=0;x<128;x++){
+            auto lit=[&](int u,int v){
+                u-=2;v-=2;
+                return x/10<10 && u>=0 && u<5 && v>=0 && v<7 && (rows[x/10][v]&(16>>u));
+            };
+            bool edge=false;
+            for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++)edge|=lit(x%10+i,y+j);
+            if(lit(x%10,y))image->rgba.push_back({255,235,161,255});
+            else image->rgba.push_back({25,14,5,static_cast<std::uint8_t>(edge?245:0)});
+        }
+        return image;
+    }();
+    auto& effects=ui::source.pending.effects;
+    for(unsigned i=0;i<7;i++){
+        unsigned a=0x5b000+1024*seat+852+i*24,age=now-ld32(a+4);
+        if(ld32(a)!=0x48495431 || age>=55)continue;
+        champions::display::Particle q{};
+        for(unsigned k=0;k<3;k++)q.origin[k]=std::bit_cast<float>(ld32(a+12+4*k));
+        q.origin[2]+=64+age*.45f;
+        q.tint[0]=q.tint[1]=q.tint[2]=128;q.tint[3]=std::min(128u,(55-age)*9);
+        q.radius=3000;q.additive=false;
+        auto value=std::to_string(ld32(a+8));
+        constexpr float advance=15.f;
+        float dx=-float(value.size()-1)*advance*.5f+(int(i%3)-1)*14.f;
+        for(char digit:value){
+            q.u[0]=(digit-'0')*10+.5f;q.u[1]=q.u[0]+8.f;
+            q.v[0]=.5f;q.v[1]=10.5f;
+            auto size=effects.size();
+            q.sample(0,camera,digits,ui::source.pending);
+            if(effects.size()==size)break;
+            auto& quad=effects.back();
+            float x=(quad.p[0].x+quad.p[3].x)*.5f+dx,y=(quad.p[0].y+quad.p[3].y)*.5f-18*(i%2);
+            for(unsigned j=0;j<4;j++){
+                quad.p[j].x=x+(j&1?9.f:-9.f);
+                quad.p[j].y=y+(j&2?9.f:-9.f);
+            }
+            dx+=advance;
+        }
+    }
+}
 inline void companionBursts(const float (&camera)[16]){
     if(ld32(0x40400)!=0x314b4252)return;
     for(unsigned seat=0;seat<4;seat++){
         unsigned now=ld32(0x40000+3600+4*seat);
+        companionNumbers(seat,now,camera);
         for(unsigned i=0;i<12;i++){
             unsigned a=0x5b000+seat*1024+560+i*24;
             if(ld32(a)!=0x50455431)continue;
             unsigned age=now-ld32(a+4),kind=ld32(a+8);
-            if(age>=40 || !kind || kind>4)continue;
+            if(age>=40 || !kind || kind>5)continue;
             static const auto spark=[]{
                 auto tex=std::make_shared<ui::Texture>();
                 tex->width=tex->height=32;
@@ -1589,7 +1645,7 @@ inline void companionBursts(const float (&camera)[16]){
                 }
                 return tex;
             }();
-            constexpr unsigned colors[]={0,0xff8b42,0x5de1ff,0xc388ff,0x79ff96};
+            constexpr unsigned colors[]={0,0xff8b42,0x5de1ff,0xc388ff,0x79ff96,0xffd978};
             for(unsigned j=0;j<14;j++){
                 champions::display::Particle q{};
                 float angle=j*2.39996f+age*.04f;

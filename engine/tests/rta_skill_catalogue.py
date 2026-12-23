@@ -5,6 +5,7 @@ Only reads local assets, no textures are written to the checkout.
 """
 from pathlib import Path
 import struct
+import re
 import sys
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -59,6 +60,22 @@ def audit(game,iso):
         assert word(addr+40)==addr
     disc=rta_assets.Disc(iso)
     with disc.file:
+        # The skill tree uses framed inventory artwork, including for skills
+        # assigned to classes that do not load the donor's page.
+        pages=disc.entries('inventry.lmp')
+        framed=set()
+        for job,nodes in rta_content.trees.TREES.items():
+            name='barbarian' if job=='warrior' else job.lower()
+            tex=disc.read(*pages[f'skilltree{name}.tex'])
+            w,h=struct.unpack_from('<HH',tex)
+            rx,ry=(26,49) if pal else (32,43)
+            for sid,kind,x,y,*_ in nodes:
+                if kind!=1:continue
+                cx,cy=x+25,y+27
+                if pal:cx,cy=(cx*4+2)//5,(cy*8+3)//7
+                assert rx<=cx<=w-rx and ry<=cy<=h-ry,(game,job,sid)
+                framed.add(sid)
+        assert set(rta_content.SKILL_ICONS)<=framed
         entries=disc.entries('icons.lmp')
         for name in rta_content.SKILL_ICONS.values():
             tex=disc.read(*entries[name])
@@ -66,9 +83,12 @@ def audit(game,iso):
         effects=disc.entries('fx.lmp')
         for cue in ('ew_shockfrost','ew_shock','he_heal','ew_shockfrost_hit','ew_shock_hit','de_disbolt_hit','bw_bash','bw_cyclone','ew_firestorm','de_shadowstep','de_sumskel','bw_bull_hit','ew_firestorm_hit','ew_flares_hit','ew_coldwpn_hit'):
             assert 'spel_'+cue+'.anm' in effects
+    header=(ROOT/'engine/runtime/include/ps2/rta_companion_models.hpp').read_text()
+    models=re.findall(r'^    \{"([a-z_0-9]+)","',header,re.M)
+    assert models==['skeleton','gooddog',*CREATURE_PREVIEWS], 'Companion IDs differ from editor'
     library=Library(iso)
     with library.disc.file:
-        for key in ['pet:11','pet:90',*('gallery:'+name for name in CREATURE_PREVIEWS)]:
+        for key in ['pet:11','pet:90',*('pet:'+str(i) for i in range(101,101+len(CREATURE_PREVIEWS)))]:
             info,data=library.scene(key)
             assert info['key'] and data.startswith(b'CAR1') and len(data)>128,(game,key)
     print(game,len(rows),'skill records,',len(rta_content.SKILL_ICONS),'distinct icons')

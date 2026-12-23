@@ -45,6 +45,50 @@ class Skills(unittest.TestCase):
     def build(self):
         return c.compile_packs({**self.sources,'nova':json.dumps(self.nova).encode()}.items())
 
+    def test_rank_actions(self):
+        for action,k,d in [('fireRing','power',dict(shape='chain',status='slow')),
+                          ('passiveStrength','power',{}),
+                          ('trait','effect1',dict(effects=[effect('strength')])),
+                          ('native','stat0',dict(native=55,columns=[dict(index=0,base=17,growth100=100)]))]:
+            with self.subTest(template=action):
+                rule=dict(mode='linear',base=12,growth=-1,cap=20)
+                self.nova['skills']=[dict(self.skill,template=action,progression={k:rule},
+                                         rankDescription='Rank {rank} has {'+k+'}.',**d)]
+                blob=self.build()
+                self.assertEqual(c.rank_value(rule,10,1),3)
+                self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
+        self.nova['skills']=[dict(self.skill,rankDescription='{targets}')]
+        with self.assertRaises(ValueError):self.build()
+
+    def test_rank_curves(self):
+        self.skill.update(template='native',native=11,companions=GROUP,
+            description="Call {count} {creature} and {count2} {creature2}.",
+            rankDescription="{level} / {level2} at {rank}, {damage}% damage.",
+            progression=dict(level=dict(mode='caster',offset=-2,cap=40),
+                damage=dict(mode='linear',base=110,growth=5,cap=140),
+                health=dict(mode='table',values=list(range(100,110))),
+                count=dict(mode='fixed',base=1)))
+        blob=self.build()
+        c.validate_gameplay(c.split_names(blob)[0])
+        self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
+        self.skill['rankDescription']='Mana {mana}.'
+        self.assertEqual(c.gameplay_hash(self.build()),c.gameplay_hash(blob))
+        self.skill['progression']['count']['base']=2
+        self.assertNotEqual(c.gameplay_hash(self.build()),c.gameplay_hash(blob))
+        for key,rule in [('count',dict(mode='table',values=[1]*9+[3])),
+                         ('health',dict(mode='table',values=[1])),
+                         ('damage',dict(mode='caster',offset=1,cap=60)),
+                         ('level',dict(mode='linear',base=2,growth=-1,cap=10)),
+                         ('radius',dict(mode='fixed',base=3))]:
+            old=self.skill['progression'].get(key)
+            self.skill['progression'][key]=rule
+            with self.assertRaises(ValueError):self.build()
+            if old:self.skill['progression'][key]=old
+            else:del self.skill['progression'][key]
+        for line in ['{unknown}','{radius}','{effect1}','{level','%d','{creature3}']:
+            self.skill['rankDescription']=line
+            with self.assertRaises(ValueError):self.build()
+
     def test_pack(self):
         blob=self.build()
         raw=c.encode_pack(blob)
@@ -158,7 +202,13 @@ class Skills(unittest.TestCase):
         if summons:
             self.skill.clear()
             self.skill.update(json.loads(self.sources['nova'])['skills'][0],template='native',tree='all',native=11,
-                              mana=1,companions=[dict(p,seconds=1,count=1) for p in GROUP])
+                              mana=1,companions=[dict(p,seconds=1,count=1) for p in GROUP],
+                              rankDescription='{count} {creature}, {count2} {creature2}.',
+                              progression=dict(level=dict(mode='linear',base=4,growth=2,cap=40),
+                                               damage=dict(mode='fixed',base=125)))
+        else:
+            self.skill['progression']=dict(radius=dict(mode='linear',base=8,growth=1,cap=16),
+                                           power=dict(mode='linear',base=35,growth=7,cap=90))
         self.nova['skillOverrides']={'2':[dict(index=0,base=22,growth100=300)]}
         data,names=c.split_names(self.build())
         env=dict(os.environ,RTA_DISC_SKILLS='1',RTA_DISC_SUMS='1',RTA_DISC_NOVA='1',
@@ -216,6 +266,8 @@ class Skills(unittest.TestCase):
                 skill=dict(self.skill,template='native',native=11,slot=103,id='companions.guard',tree='warrior')
                 if pets:
                     skill['companions']=pets
+                    skill['rankDescription']='Summon {count} level {level} {creature}.'
+                    skill['progression']=dict(level=dict(mode='caster',offset=2,cap=60))
                 manifest=dict(schema=1,id='companions',version=1,requires={'reborn':1},
                               definitions=[],labels={},skills=[skill])
                 (pack/'manifest.json').write_text(json.dumps(manifest))
@@ -236,6 +288,16 @@ class Skills(unittest.TestCase):
         blob=c.compile_packs({**self.sources,'companions':example}.items())
         self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
         self.assertEqual(c.saved_items(c.split_names(blob)[0].decode())['skill:companions.grave_guard'],('103','10'))
+
+    def test_creature_roster(self):
+        hashes=set()
+        for creature in (11,90,*range(101,137)):
+            self.skill.update(template='native',native=90 if creature==90 else 11,
+                              companions=[dict(GROUP[0],creature=creature)])
+            blob=self.build()
+            self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
+            hashes.add(c.gameplay_hash(blob))
+        self.assertEqual(len(hashes),38)
 
     def test_companions(self):
         self.skill.update(template='native',native=11,companions=GROUP)
@@ -292,7 +354,12 @@ class Skills(unittest.TestCase):
             effects=[effect('damagePercent',below=75,amount=25),effect('damageReduction','partyAura',20),effect('burn','onDamage',4)]))
         del self.nova['skills'][-1]['native'],self.nova['skills'][-1]['columns']
         self.nova['skills'].append(dict(json.loads(self.sources['nova'])['skills'][0],slot=113,id='nova.pack',
-                                        template='native',native=11,companions=GROUP))
+                                        template='native',native=11,companions=GROUP,
+                                        rankDescription='{count} {creature} Lv {level}, {damage}% damage. Mana {mana}.',
+                                        progression=dict(level=dict(mode='caster',offset=-16,cap=40),
+                                            mana=dict(mode='linear',base=12,growth=2,cap=18),
+                                            damage=dict(mode='table',values=list(range(125,135))),
+                                            enchant=dict(mode='fixed',base=80))))
         self.nova['skillOverrides']={'2':[dict(index=0,base=33,growth100=200)]}
         self.nova['skillBonuses']={'60':{'effects':[effect(amount=15)]},'1000':{'effects':[effect(amount=5)]}}
         data,labels=c.split_names(self.build())

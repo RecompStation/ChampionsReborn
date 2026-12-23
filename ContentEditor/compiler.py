@@ -201,9 +201,68 @@ def validate(data, action='validate', content=None):
     return result
 
 
+def rank_preview(request):
+    s=request['skill']
+    caster=request.get('caster',1)
+    c.require(c.number(caster,1,60) and c.number(s['maxRank'],1,20),'Check the caster level and maximum rank.')
+    fields=c.rank_fields(s)
+    curves=s.get('progression',{})
+    t=s['template']
+    pets=s.get('companions',[])
+    details=s.get('description','')
+    line=s.get('rankDescription','')
+    if not details and pets:details='Summons companions to fight alongside you.'
+    if not line:
+        if len(pets)==2:line='{count} x {creature} Lv {level}, {count2} x {creature2} Lv {level2}.'
+        elif pets:
+            line='{count} x {creature} Lv {level}.'
+            if pets[0]['creature']!=90:line+=' Enchant {enchant}%.'
+        elif t.startswith('passive'):line='+{power} '+t[7:]+' while learned.'
+        elif t=='trait':
+            labels=['damage %','crit %','dodge %','guard %','leech %','heal','party heal','freeze','slow %','burn','poison','damage','vulnerability %','STR','INT','DEX','STA']
+            line=', '.join('{effect'+str(i+1)+'} '+labels[list(c.EFFECT_RULES).index(e['kind'])] for i,e in enumerate(s.get('effects',[])))
+        elif curves:
+            if t=='fireRing':line='{power} {element} power, {radius} ft {shape}. Mana {mana}.'
+            elif t=='native':
+                line=''.join('Stat '+str(col['index']+1)+' {stat'+str(col['index'])+'}. ' for col in s.get('columns',[]) if col['index']<4)
+                if line:line+='Mana {mana}.'
+            elif t=='riposte':line='Power {power}.'
+            else:line='Power {power}. Mana {mana}.'
+    result=dict(fields=fields,rows=[],details=details,line=line)
+    try:c.rank_data(s)
+    except (ValueError,TypeError,KeyError) as exc:
+        result['problem']=str(exc)
+        curves={}
+    for n in range(1,s['maxRank']+1):
+        row=dict(rank=n,maxRank=s['maxRank'],caster=caster,name=s['displayName'])
+        if t=='fireRing':row.update(element=s.get('element','fire'),shape=s.get('shape','ring'))
+        for k in fields:
+            if k in s:row[k]=s[k]
+            elif k in c.SKILL_NUMBERS:row[k]=c.SKILL_NUMBERS[k][2]
+        if 'power' in fields:row['power']=s['power']+s['perRank']*(n-1)
+        for col in s.get('columns',[]):
+            if col['index']<4:row['stat'+str(col['index'])]=col['base']+((n-1)*col['growth100']+50)//100
+        for i,e in enumerate(s.get('effects',[])):row['effect'+str(i+1)]=e['amount']+(n-1)*e['growth']
+        for i,p in enumerate(pets):
+            z='2' if i else ''
+            for k in ('count','limit','seconds','health','damage','guard','size'):row[k+z]=p[k]
+            creature=p['creature']
+            row['creature'+z]='Skeleton Warrior' if creature==11 else 'Badger' if creature==90 else c.PET_NAMES[creature-101]
+            row['level'+z]=[n+(0 if creature==90 else 12),caster,p['level']][p['scaling']]
+            if creature!=90:row['enchant'+z]=5*n
+        row.update({k:c.rank_value(rule,n,caster) for k,rule in curves.items()})
+        result['rows'].append(row)
+    result['tokens']=list(result['rows'][0])
+    if not result.get('problem'):
+        for row in result['rows']:
+            if len(details.format_map(row))>159:result['problem']='Rendered details exceed 159 characters.'
+            if len(line.format_map(row))>500:result['problem']='Rendered rank line exceeds 500 characters.'
+    return result
+
+
 if __name__ == '__main__':
     try:
-        result = catalogue() if sys.argv[1] == 'catalogue' else validate(sys.stdin.buffer.read(),sys.argv[1])
+        result = rank_preview(json.load(sys.stdin)) if sys.argv[1]=='ranks' else catalogue() if sys.argv[1] == 'catalogue' else validate(sys.stdin.buffer.read(),sys.argv[1])
     except Exception as exc:
         result = {'error': str(exc) or type(exc).__name__}
     print(json.dumps(result))

@@ -115,6 +115,7 @@ inline bool install(){
         if(id>=donorStart && !importAbility(j,id,false))return false;
     }
     for(unsigned i=bank;i<page(7);i+=4)if(ld32(i))return false;
+    for(unsigned i=0x5b000;i<0x5c000;i+=4)if(ld32(i))return false;
     for(unsigned i=0;i<128*64;i+=4)if(ld32(waves+i))return false;
     for(unsigned i=0;i<40960;i+=4)if(ld32(0x60000+i))return false;
     for(unsigned i=1;i<=101;i++){
@@ -178,7 +179,7 @@ inline bool install(){
         }
     }
     st32(marker,magic);
-    std::fprintf(stderr,"[RTA_RECIPES_V1] [RTA_PASSIVES_V1] [RTA_SKILLS_V2] [RTA_TREES_V1] [RTA_SKILL_CAP128_V2] registered %u skills\n",r.count);
+    std::fprintf(stderr,"[RTA_COMPANIONS_V1] [RTA_RECIPES_V1] [RTA_PASSIVES_V1] [RTA_SKILLS_V2] [RTA_TREES_V1] [RTA_SKILL_CAP128_V2] registered %u skills\n",r.count);
     return true;
 }
 inline unsigned address(unsigned addr){
@@ -263,6 +264,103 @@ inline void restore(unsigned seat,const Effect& e,unsigned value){
 }
 inline bool roll(unsigned seat,unsigned slot,unsigned salt,unsigned chance){
     return (ld32(bank+3600+seat*4)*37u+slot*13u+salt*71u)%100<chance;
+}
+// Companion state is guest memory so rollback restores ownership, limits and timing.
+constexpr unsigned petBase=0x5b000,petEnd=petBase+4*1024;
+static_assert(page(7)<=petBase && petEnd<=0x60000);
+inline unsigned petSeat(unsigned seat){return petBase+1024*seat;}
+inline unsigned petRecord(unsigned seat,unsigned i){return petSeat(seat)+256+i*48;}
+inline bool alivePet(unsigned r,unsigned seat){
+    unsigned p=ld32(r);
+    return p>=0x100000 && p<0x1fff800 && !(p&3) && ld32(p+72)==ld32(r+4) &&
+        ld8(p+90)==seat && (ld32(p+12)&0x4009)==0x4000 && (ld32(p+168)&0x400000) &&
+        ld32(party+seat*0x4c30+0x43d8)==ld32(r+8) &&
+        std::bit_cast<float>(ld32(p+552))>0;
+}
+inline unsigned freePet(unsigned seat,const Skill& s,unsigned index){
+    unsigned available=0,count=0;
+    for(unsigned i=0;i<6;i++){
+        unsigned r=petRecord(seat,i);
+        if(!alivePet(r,seat))available=r;
+        else if(ld32(r+12)==s.slot && ld32(r+16)==index)++count;
+    }
+    return count<s.pets[index].limit?available:0;
+}
+inline bool petCapacity(unsigned seat,const Skill& s){
+    for(unsigned j=0;j<s.pets.size();j++)if(freePet(seat,s,j))return true;
+    return false;
+}
+inline unsigned findPet(unsigned p){
+    if(p<0x100000 || p>=0x1fff800 || !(ld32(p+12)&0x4000))return 0;
+    unsigned seat=ld8(p+90);
+    if(seat<4)for(unsigned i=0;i<6;i++){
+        auto r=petRecord(seat,i);
+        if(ld32(r)==p && alivePet(r,seat))return r;
+    }
+    return 0;
+}
+inline const Companion* petSpec(unsigned r){
+    if(r)if(auto s=registry().find(ld32(r+12));s && ld32(r+16)<s->pets.size())return &s->pets[ld32(r+16)];
+    return nullptr;
+}
+// Keep a private action record per owner and species. The original action
+// builds its own actor, animation, AI and friendly links, including death cleanup.
+inline unsigned nextPet(unsigned ptr,unsigned owner,unsigned rank,unsigned heading,unsigned pos,bool first){
+    auto s=lookup(ptr);
+    if(!s || s->pets.empty() || owner==ld32(prediction) || ld32(owner+968)>=4)return ptr;
+    unsigned seat=ld32(owner+968),b=petSeat(seat);
+    if(first){
+        st32(b,0);st32(b+4,rank);st32(b+8,heading);st32(b+12,ptr);
+        for(unsigned j=0;j<3;j++)st32(b+16+j*4,ld32(pos+4*j));
+    }
+    unsigned n=ld32(b),last=0;
+    for(unsigned j=0;j<s->pets.size();j++){
+        auto &e=s->pets[j];
+        last+=e.count;
+        if(n>=last)continue;
+        unsigned r=freePet(seat,*s,j);
+        if(!r){n=last;continue;}
+        unsigned obj=b+32+j*104,src=ld32(table+4*e.creature);
+        for(unsigned k=0;k<104;k+=4)st32(obj+k,ld32(src+k));
+        if(e.scaling){
+            st16(obj+24,e.scaling==1?ld8(party+seat*0x4c30+88):e.level);
+            st32(obj+36,0);
+        }
+        st32(b,n+1);st32(b+28,r);st32(b+240,j);
+        constexpr int x[]={1,-1,0,0,1,-1},y[]={0,0,1,-1,1,-1};
+        for(unsigned k=0;k<3;k++)st32(pos+k*4,ld32(b+16+k*4));
+        if(e.formation){
+            for(unsigned k=0;k<2;k++){
+                float v=std::bit_cast<float>(ld32(owner+16+k*4));
+                v+=(k?y[n]:x[n])*(e.formation==1?22.f:45.f);
+                st32(pos+k*4,std::bit_cast<unsigned>(v));
+            }
+        }
+        return obj;
+    }
+    st32(b+12,0);
+    return 0;
+}
+inline void petBurst(unsigned seat,unsigned p,unsigned kind){
+    if(!kind)return;
+    unsigned counter=petSeat(seat)+548,n=ld32(counter);
+    unsigned a=petSeat(seat)+560+(n%12)*24;
+    st32(counter,n+1);st32(a,0x50455431);st32(a+4,ld32(bank+3600+4*seat));st32(a+8,kind);
+    for(unsigned j=0;j<3;j++)st32(a+12+4*j,ld32(p+16+4*j));
+}
+inline void spawnedPet(unsigned obj,unsigned p,unsigned owner){
+    if(obj<petBase || obj>=petEnd || !p || ld32(owner+968)>=4)return;
+    unsigned seat=ld32(owner+968),b=petSeat(seat),j=ld32(b+240),r=ld32(b+28);
+    auto s=lookup(ld32(b+12));
+    if(!s || j>=s->pets.size() || obj!=b+32+j*104 || r<petRecord(seat,0) || r>petRecord(seat,5))return;
+    auto &e=s->pets[j];
+    st32(r,p);st32(r+4,ld32(p+72));st32(r+8,owner);st32(r+12,s->slot);st32(r+16,j);
+    st32(r+20,ld32(bank+3600+seat*4));
+    for(unsigned k=0;k<3;k++)st32(r+24+4*k,ld32(p+16+4*k));
+    for(unsigned off:{552u,556u})st32(p+off,std::bit_cast<unsigned>(std::bit_cast<float>(ld32(p+off))*e.health/100.f));
+    st32(r+36,e.size);
+    petBurst(seat,p,e.arrival);
+    if(std::getenv("RTA_SKILL_TRACE"))std::fprintf(stderr,"[pets] spawned %u seat %u id %u actor %x health %.1f active %u\n",s->slot,seat,e.creature,p,std::bit_cast<float>(ld32(p+552)),alivePet(r,seat));
 }
 inline bool ready(unsigned ptr,unsigned actor,bool consume=true){
     auto s=lookup(ptr);

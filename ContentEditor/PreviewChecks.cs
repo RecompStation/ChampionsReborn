@@ -51,6 +51,15 @@ public partial class Editor
         editor.Navigate("Items","vanguard.wardens_coat");
         await editor.Preview.Expect("cloth1armor1");
         await editor.Preview.CheckPreview(folder);
+        editor.Open(Pack.At("examples/companions/manifest.json"));
+        await editor.Preview.Expect("pet:11");
+        editor.Validate();
+        editor.UpdateLayout();
+        var shot=new RenderTargetBitmap((int)editor.ActualWidth,(int)editor.ActualHeight,96,96,PixelFormats.Pbgra32);
+        shot.Render((FrameworkElement)editor.Content);
+        var output=new PngBitmapEncoder();
+        output.Frames.Add(BitmapFrame.Create(shot));
+        using(var save=File.Create(Path.Combine(folder,"companions.png")))output.Save(save);
         editor.Open(Pack.At("examples/spellbook/manifest.json"));
         await editor.Preview.Expect("skill:default");
         if(editor.page!="Skills" || editor.Skills.Length!=5)throw new Exception("Skill examples");
@@ -138,6 +147,16 @@ public partial class ItemPreview
             await Frame();
             if(ModePanel.Visibility!=Visibility.Collapsed || !ModelKey.Text.Contains("quiver"))
                 throw new Exception("Arrow quiver");
+            foreach(string key in new[]{"pet:11","pet:90","gallery:ogre"}){
+                SetItem(key,key);
+                var initial=await Frame();
+                await Task.Delay(350);
+                await Frame(initial);
+                var shot=new PngBitmapEncoder();
+                shot.Frames.Add(BitmapFrame.Create((BitmapSource)View.Source));
+                using(var stream=File.Create(Path.Combine(folder,key.Replace(":","-")+".png")))shot.Save(stream);
+                if(ModePanel.Visibility!=Visibility.Collapsed)throw new Exception(key);
+            }
             foreach(string motion in new[]{"cast","slam","attack","block","evade"}){
                 SetItem("skill:"+motion,"Wizard");
                 var start=await Frame();

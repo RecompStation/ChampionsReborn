@@ -478,6 +478,28 @@ EFFECT_RULES={
     'strength':(200,[0]),'intelligence':(200,[0]),'dexterity':(200,[0]),'stamina':(200,[0]),
 }
 EFFECT_FIELDS=('kind','event','amount','growth','chance','below','duration','radius')
+# Companion entries use native friendly constructors, never hostile model IDs.
+PET_FIELDS=('creature','count','limit','seconds','health','damage','guard','scaling','level','formation','behavior','arrival','departure','size')
+PET_LIMITS=((11,90),(1,6),(1,6),(0,600),(10,500),(10,500),(0,90),(0,2),(1,60),(0,2),(0,2),(0,4),(0,4),(50,175))
+def companion_data(skill):
+    pets=skill.get('companions')
+    require(type(pets)==list and 1<=len(pets)<=2 and skill.get('native') in (11,90)
+            and not skill.get('columns'), 'Summons require a companion action and dedicated scaling')
+    result=[len(pets)]
+    used=set()
+    for pet in pets:
+        require(type(pet)==dict and set(pet)==set(PET_FIELDS),'Invalid companion settings')
+        for field,(lo,hi) in zip(PET_FIELDS,PET_LIMITS):
+            require(number(pet[field],lo,hi),f'Companion {field} must be {lo} to {hi}')
+            result.append(pet[field])
+        require(pet['creature'] in (11,90) and pet['creature'] not in used and pet['count']<=pet['limit'],
+                'Choose distinct supported companions and keep quantity within the active limit')
+        used.add(pet['creature'])
+    require(pets[0]['creature']==skill['native'] and sum(p['limit'] for p in pets)<=6,
+            'Use the first companion as the source action and at most six active companions')
+    return b'^'+','.join(map(str,result)).encode()
+
+
 def skill_extension(skill):
     native=skill.get('native',0)
     require(type(native)==int and (native in NATIVE_SKILLS if skill['template']=='native' else 'native' not in skill),'Choose a supported original action')
@@ -486,6 +508,7 @@ def skill_extension(skill):
     effects=skill.get('effects',[])
     require(type(effects)==list and len(effects)<=8,'Use at most eight additional effects')
     require(effects or skill['template']!='trait','A custom trait needs at least one effect')
+    pets=companion_data(skill) if 'companions' in skill else b''
     if not native and not effects:return b''
     fields=[native,len(stats)]
     used=set()
@@ -508,7 +531,7 @@ def skill_extension(skill):
         require(number(chance,1,100) and number(below,1,100) and number(duration,1,3600) and number(radius,1,60),'Invalid chance, health threshold, duration or aura radius')
         require(kind not in ('strength','intelligence','dexterity','stamina') or chance==below==100,'Attribute effects must be unconditional')
         fields.extend((list(EFFECT_RULES).index(kind),trigger,amount,growth,chance,below,duration,radius))
-    return b'!'+','.join(map(str,fields)).encode()
+    return b'!'+','.join(map(str,fields)).encode()+pets
 
 ABILITY_MASKS=(16,64,512,131072,262144)
 ORIGINAL_IDS={*NATIVE_SKILLS,*FIXED_SKILLS,*range(1000,1005)}
@@ -527,6 +550,17 @@ def override_row(key,columns,bonus=None):
 
 def decode_extension(skill,raw):
     try:
+        raw,sep,group=raw.partition(b'^')
+        if sep:
+            parts=iter(map(int,group.split(b',')))
+            size=next(parts)
+            require(1<=size<=2,REPAIR)
+            skill['companions']=[]
+            for _ in range(size):
+                pet={}
+                for key in PET_FIELDS:pet[key]=next(parts)
+                skill['companions'].append(pet)
+            require(next(parts,None) is None,REPAIR)
         nums=iter(map(int,raw.split(b',')))
         native,count=next(nums),next(nums)
         if native:skill['native']=native
@@ -563,7 +597,7 @@ def skill_options(skill):
 
 
 def skill_row(skill, pack):
-    require(type(skill) is dict and set(skill)-set(SKILL_CHOICES)-set(SKILL_NUMBERS)-{'icon','description','effects','native','columns'}==set(SKILL_LIMITS)|{'id','tree','template','displayName'},
+    require(type(skill) is dict and set(skill)-set(SKILL_CHOICES)-set(SKILL_NUMBERS)-{'icon','description','effects','native','columns','companions'}==set(SKILL_LIMITS)|{'id','tree','template','displayName'},
             'Invalid skill fields')
     uid=skill['id']
     require(isinstance(uid,str) and uid.startswith(pack+'.') and valid(uid[len(pack)+1:])
@@ -1136,10 +1170,11 @@ def launch(root, game, progress, binary, build_hash=None, *, with_names=False):
 
 def prepare(root, game, progress, binary=None, *, reference=None, with_names=False):
     require(game in GAMES, 'Unsupported disc for Reborn gameplay')
-    has_skills=has_trees=expanded=passives=recipes=True
+    has_skills=has_trees=expanded=passives=recipes=companions=True
     if binary:
         import mmap
         with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            companions=image.find(b"RTA_COMPANIONS_V1")>=0
             recipes=image.find(b"RTA_RECIPES_V1")>=0
             passives=image.find(b"RTA_PASSIVES_V1")>=0
             expanded=image.find(b"RTA_SKILL_CAP128_V2")>=0
@@ -1147,6 +1182,7 @@ def prepare(root, game, progress, binary=None, *, reference=None, with_names=Fal
             has_skills=image.find(b"RTA_SKILLS_V2")>=0
             require(image.find(b"RTA_CONTENT_V1") >= 0 and image.find(b"RTA_SHOPS_V3") >= 0, 'Rebuild this ISO once for Reborn gameplay.')
     def supported(blob):
+        require(companions or b"^" not in blob.partition(b"~")[2],"Rebuild this ISO for companion skills.")
         require(recipes or b"!" not in blob.partition(b"~")[2],"Rebuild this ISO for composite skills.")
         if not recipes:
             for row in blob.partition(b"~")[2].split(b";"):

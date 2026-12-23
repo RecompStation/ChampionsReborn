@@ -16,7 +16,11 @@ struct Effect {
     unsigned value(unsigned rank)const{return amount+(rank-1)*growth;}
 };
 struct Column {unsigned index,base,growth100;};
+struct Companion {
+    unsigned creature,count,limit,seconds,health,damage,guard,scaling,level,formation,behavior,arrival,departure,size;
+};
 struct Skill {
+    std::vector<Companion> pets;
     std::string id,title;
     unsigned type,slot,level,ranks,mana,cooldown,power,growth,radius;
     unsigned icon=0,classes=0;
@@ -225,6 +229,25 @@ struct Registry {
             if(skill.type==10 && skill.description.empty())skill.description="Passive bonuses while learned.";
             if(skill.bonusAt(skill.ranks)>200)return false;
             if(!extra.empty()){
+                auto sep=extra.find('^');
+                if(sep!=extra.npos){
+                    row=extra.substr(sep+1);
+                    extra=extra.substr(0,sep);
+                    unsigned size,total=0;
+                    if(row.empty() || row.back()==',' || !read(size,1,2))return false;
+                    for(unsigned i=0;i<size;i++){
+                        Companion p{};
+                        if(!read(p.creature,11,90)||(p.creature!=11 && p.creature!=90)||
+                           (i && skill.pets[0].creature==p.creature)||
+                           !read(p.count,1,6)||!read(p.limit,p.count,6)||!read(p.seconds,0,600)||
+                           !read(p.health,10,500)||!read(p.damage,10,500)||!read(p.guard,0,90)||
+                           !read(p.scaling,0,2)||!read(p.level,1,60)||!read(p.formation,0,2)||
+                           !read(p.behavior,0,2)||!read(p.arrival,0,4)||!read(p.departure,0,4)||!read(p.size,50,175))return false;
+                        total+=p.limit;
+                        skill.pets.push_back(p);
+                    }
+                    if(!row.empty() || total>6 || extra.empty() || extra.back()==',')return false;
+                }
                 row=extra;
                 unsigned count,mask=0;
                 if(!read(skill.native,0,99) || !read(count,0,5) || (count && !skill.native))return false;
@@ -235,6 +258,7 @@ struct Registry {
                     mask|=1u<<col.index;
                     skill.columns.push_back(col);
                 }
+                if(!skill.pets.empty() && (count || skill.native!=skill.pets[0].creature))return false;
                 if(!readEffects(skill))return false;
                 next.composite=true;
             }

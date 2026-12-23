@@ -769,7 +769,7 @@ try
                         if(lateGuest && line.Contains("lobby selected mode 3 players 1"))
                             modeSelected.TrySetResult();
                         if(line.Contains("lobby ") || line.Contains("campaign browser") || line.Contains("halt"))Console.WriteLine(line);
-                        if(line.StartsWith("[skills]"))Console.WriteLine($"[P{link.TestSlot+1}] {line}");
+                        if(line.StartsWith("[skills]") || line.StartsWith("[pets]"))Console.WriteLine($"[P{link.TestSlot+1}] {line}");
                         if(discLoop && (line.Contains("[room] gameplay ") || line.Contains("disc weapon rolls") || line.Contains("disc browser") || line.Contains("private save") || line.Contains("disc shop") || line.Contains("unsupported disc") || line.Contains("disc checksum mismatch") ||
                            line.Contains("controller error") || line.Contains("disc scheduler invalid")))
                             Console.WriteLine($"[P{link.TestSlot+1}] {line}");

@@ -135,6 +135,11 @@ def tree_catalogue():
     return result
 
 
+# Model/texture and idle clips checked on both discs. These actors do not
+# have a verified friendly constructor and cannot be put in a summon group.
+CREATURE_PREVIEWS="amphian ant antqueen archer1 beetle bubonian cthulu cyclops cyclops2 dozekar drachnid droid froglock ghoul goblin g_spawn hag innoruuk kobold ldemon minotaur ogre orc raloszek rat rondo samurai sant scorpion sickcyc snobeast spider udk ulthork warboar wraith".split()
+
+
 def catalogue():
     bases = {}
     for i, key in enumerate(c.BASES):
@@ -152,7 +157,7 @@ def catalogue():
             except (ValueError, KeyError, TypeError):
                 pass  # Validation reports malformed installed packs separately.
     stacks = {c.family(i):c.stack_size(i) for i in range(len(c.BASES)) if c.stack_size(i)>1}
-    return dict(nativeColumns=native_columns(),effectEvents=c.EFFECT_EVENTS,effectKinds=list(c.EFFECT_RULES),effectRules=c.EFFECT_RULES,nativeSkills=c.NATIVE_SKILLS,skillTrees=tree_catalogue(),slotEnd=c.trees.SKILL_END,treeRows=c.trees.AUTO_Y,treeMaxY=c.trees.MAX_Y,skillIcons=skill_icons(),skillChoices=c.SKILL_CHOICES,skillNumbers=c.SKILL_NUMBERS,bases=bases, stacks=stacks, enhancements=enhancement_properties(),armor=armor_tiers(),
+    return dict(creaturePreviews=CREATURE_PREVIEWS,nativeColumns=native_columns(),effectEvents=c.EFFECT_EVENTS,effectKinds=list(c.EFFECT_RULES),effectRules=c.EFFECT_RULES,nativeSkills=c.NATIVE_SKILLS,skillTrees=tree_catalogue(),slotEnd=c.trees.SKILL_END,treeRows=c.trees.AUTO_Y,treeMaxY=c.trees.MAX_Y,skillIcons=skill_icons(),skillChoices=c.SKILL_CHOICES,skillNumbers=c.SKILL_NUMBERS,bases=bases, stacks=stacks, enhancements=enhancement_properties(),armor=armor_tiers(),
                 shops=c.SHOPS, stats=list(c.STATS), tiers=list(c.TIERS),
                 requirements=list(c.REQUIRE), elements=list(c.ELEMENTS), packs=packs)
 

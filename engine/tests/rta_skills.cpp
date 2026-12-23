@@ -36,7 +36,7 @@ int main(){
         std::printf("Verified %u native action copies.\n",r.count);
         return 0;
     }
-    assert(r.count==11 && r.entries[0].title=="Flame Nova");
+    assert(r.count==12 && r.entries[0].title=="Flame Nova");
     for(unsigned id=107;id<=110;id++){
         auto p=r.find(id);
         assert(p && p->passive() && p->bonusAt(0)==0 && p->bonusAt(1)==35 && p->bonusAt(2)==42);
@@ -83,7 +83,7 @@ int main(){
         st8(p+88,1);st16(p+0x4b08,65535);st32(actor+968,seat);
         assert(!learn(seat,102));
         st32(p+80,4);
-        assert(learn(seat,102) && learn(seat,107) && !learn(seat,113) && !ready(object(5),actor) && !ready(objects,actor));
+        assert(learn(seat,102) && learn(seat,107) && learn(seat,113) && !learn(seat,114) && !ready(object(5),actor) && !ready(objects,actor));
         st16(p+0x4b08,102);st16(p+0x4b0a,1);st16(p+0x4b0c,65535);
         assert(!learn(seat,102));
         st32(prediction,actor);
@@ -141,4 +141,38 @@ int main(){
     st32(original(0)-18584-2760+4*2696,16);st8(party+239,1);
     outgoingHit(enemy,bits);
     assert(std::bit_cast<float>(bits)==24);
+    auto pack=r.find(113);
+    assert(pack && pack->pets.size()==2 && petCapacity(0,*pack));
+    constexpr unsigned pos=0x980000,pet=0x990000;
+    for(unsigned n=0;n<3;n++){
+        unsigned a=pet+n*2048,source=nextPet(object(11),actor,1,0,pos,n==0);
+        assert(source && ld16(source+24)==(n==2?20:4));
+        st32(a+12,0x4020);st32(a+168,0x400000);
+        put(a+552,100);put(a+556,100);
+        spawnedPet(source,a,actor);
+        assert(findPet(a) && real(a+552)==(n==2?125:150));
+    }
+    assert(!petCapacity(0,*pack) && !nextPet(object(11),actor,1,0,pos,false));
+    assert(petCapacity(1,*pack)); // Limits are per owner.
+    constexpr unsigned badger=pet+4096;
+    assert(ld32(findPet(badger)+36)==130 && ld32(findPet(pet)+36)==95);
+    assert(ld32(petSeat(0)+548)==3); // Each spawn emitted its own effect.
+    put(badger+16,real(actor+16)+145.f);
+    control(badger);
+    assert(real(badger+16)==real(actor+16));
+    st32(pet+72,ld32(pet+72)+1);
+    assert(!findPet(pet) && petCapacity(0,*pack)); // A reused actor cannot inherit a buff.
+    st32(pet+72,ld32(pet+72)-1);
+    assert(findPet(pet));
+    bits=std::bit_cast<unsigned>(20.f);
+    st32(enemy+740,pet);outgoingHit(enemy,bits);
+    assert(std::bit_cast<float>(bits)==25);
+    bits=std::bit_cast<unsigned>(20.f);outgoingHit(pet,bits);
+    assert(std::bit_cast<float>(bits)==17);
+    for(int t=0;t<300;t++)step(actor);
+    control(pet);assert(!findPet(pet) && petCapacity(0,*pack));
+    assert(findPet(badger) && ld32(petSeat(0)+548)==4);
+    for(int t=0;t<120;t++)step(actor);
+    control(badger);
+    assert(!findPet(badger) && ld32(petSeat(0)+548)==5);
 }

@@ -871,12 +871,64 @@ def patch_trees(pal):
         path.write_text(text[:a]+block+text[b:])
 
 
+def patch_companions(pal):
+    # Normal action dispatch uses the same ABI on both discs. Resume at the
+    # original call return so guest preemption still registers each effect once.
+    def add(unit,site,body):
+        path=base/f'unit_{unit:04X}.cpp'
+        text=path.read_text()
+        anchor='L_00'+site+':'
+        if body in text:return
+        if text.count(anchor)!=1:raise ValueError('Companion site changed: '+anchor)
+        if 'ps2/rta_skill_adapter.hpp' not in text:
+            text='#include "ps2/rta_skill_adapter.hpp"\n'+text
+        path.write_text(text.replace(anchor,anchor+'\n    '+body))
+    add(0x78,'2E3348' if pal else '2E21EC','skills::spawnedPet(c.r[21].w[0],c.r[17].w[0],c.r[18].w[0]);')
+    add(0x84,'311B3C' if pal else '3109E0','skills::spawnedPet(c.r[22].w[0],c.r[17].w[0],c.r[18].w[0]);')
+    # The second native check would reject a partial group until all members die.
+    add(0x29,'1A4CA0' if pal else '1A4360',"""if(auto skill=skills::lookup(c.r[19].w[0]);skill && !skill->pets.empty()){
+        unsigned seat=ld32(c.r[17].w[0]+968);
+        set32(c.r[2],seat<4 && skills::petCapacity(seat,*skill));
+    }""")
+    resume='001A4ED0' if pal else '001A45A0'
+    add(0x29,'1A4EA8' if pal else '1A4578',"""if(auto skill=skills::lookup(c.r[19].w[0]);skill && !skill->pets.empty()){
+        if(c.r[17].w[0]==ld32(skills::prediction)){set32(c.r[2],0);goto L_RETURN;}
+        set32(c.r[4],skills::nextPet(c.r[19].w[0],c.r[17].w[0],c.r[2].w[0],c.r[16].w[0],c.r[29].w[0],true));
+        goto petDispatch;
+    }
+    if(false){
+    petDispatch:
+        unsigned obj=c.r[4].w[0];
+        if(!obj){set32(c.r[2],0);goto L_RETURN;}
+        unsigned b=skills::petSeat(ld32(c.r[17].w[0]+968)),method=ld32(obj+96)+16;
+        set32(c.r[4],obj+static_cast<std::int16_t>(ld16(method)));
+        set32(c.r[5],ld32(b+4));set32(c.r[6],c.r[17].w[0]);set32(c.r[7],c.r[29].w[0]);set32(c.r[8],ld32(b+8));
+        set32(c.r[31],0xRETURNu);
+        c.pc=ld32(method+4);call(c,c.pc,depth+1u);
+        if(c.pc!=0xRETURNu)return;
+        goto L_RETURN;
+    }""".replace('RETURN',resume))
+    add(0x29,'1A4F18' if pal else '1A45E8',"""if(auto skill=skills::lookup(c.r[19].w[0]);skill && !skill->pets.empty()){
+        unsigned next=skills::nextPet(c.r[19].w[0],c.r[17].w[0],0,0,c.r[29].w[0],false);
+        if(next){set32(c.r[4],next);goto petDispatch;}
+    }""")
+    add(0x2a,'1ABFB8' if pal else '1AB620',"""if(auto skill=skills::lookup(c.r[16].w[0]);skill && !skill->pets.empty()){
+        unsigned seat=ld32(c.r[30].w[0]+968);
+        set32(c.r[2],seat<4 && skills::petCapacity(seat,*skill));
+    }""")
+
+
 def patch_weapon_casts(pal):
     # Weapon casts check the selected shortcut before the swing, then commit
     # in a separate dispatcher. Multifire also reads a literal ID for ammo.
     def insert(unit,anchor,code):
         path=base/f'unit_{unit:04X}.cpp'
         text=path.read_text()
+        # A normal cast already spent its cooldown before reaching the shared dispatcher.
+        legacy="if(c.r[2].w[0] && !skills::ready(c.r[19].w[0],c.r[17].w[0]))set32(c.r[2],0);"
+        if legacy in text:
+            text=text.replace(legacy,"if(c.r[2].w[0] && ld32(c.r[19].w[0]+8)>=7 && !skills::ready(c.r[19].w[0],c.r[17].w[0]))set32(c.r[2],0);")
+            path.write_text(text)
         if code in text:return
         if text.count(anchor)!=1:raise ValueError('Weapon skill path changed: '+anchor)
         path.write_text(text.replace(anchor,anchor+'\n    '+code))
@@ -885,7 +937,7 @@ def patch_weapon_casts(pal):
         if(skills::registry().find(id) && !skills::ready(skills::object(id-102),c.r[30].w[0],false))set32(c.r[2],0);
     }''')
     insert(0x29,'L_001A4CA0:' if pal else 'L_001A4360:',
-           'if(c.r[2].w[0] && !skills::ready(c.r[19].w[0],c.r[17].w[0]))set32(c.r[2],0);')
+           'if(c.r[2].w[0] && ld32(c.r[19].w[0]+8)>=7 && !skills::ready(c.r[19].w[0],c.r[17].w[0]))set32(c.r[2],0);')
     insert(0x2a,'''c.r[3].sd[0] = static_cast<std::int16_t>(ld16((c.r[23].w[0] + 32u)));
     set32(c.r[2], 0u + 46u);''','''if(auto skill=skills::registry().find(c.r[3].w[0]);skill && skill->native==46){
         set32(c.r[COUNT],ld32(c.r[29].w[0]+3672));
@@ -973,6 +1025,7 @@ def patch_skills():
 
 
     patch_weapon_casts(pal)
+    patch_companions(pal)
     patch_trees(pal)
     patch_effects(pal)
     path=base/'unit_0035.cpp'

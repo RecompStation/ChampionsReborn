@@ -22,6 +22,9 @@ if rooms:
     sys.argv.remove('--rooms')
 
 
+GROUP=[{"creature":11,"count":2,"limit":2,"health":150,"damage":125,"seconds":5,"guard":15,"scaling":2,"level":4,"formation":1,"behavior":0,"arrival":3,"departure":2,"size":95},{"creature":90,"count":1,"limit":1,"health":125,"damage":110,"seconds":7,"guard":0,"scaling":1,"level":1,"formation":2,"behavior":1,"arrival":4,"departure":2,"size":130}]
+
+
 def effect(kind='damagePercent',event='learned',amount=10,**kw):
     return dict(dict(kind=kind,event=event,amount=amount,growth=0,chance=100,below=100,duration=90,radius=12),**kw)
 
@@ -135,10 +138,21 @@ class Skills(unittest.TestCase):
 
     @unittest.skipUnless(rooms,"Use --rooms with both installed editions")
     def test_room_casts(self):
+        self.room_casts(False)
+
+    @unittest.skipUnless(rooms,"Use --rooms with both installed editions")
+    def test_room_companions(self):
+        self.room_casts(True)
+
+    def room_casts(self,summons):
         self.skill.update(tree='all',element='cold',particle='frost',icon=58,sound='frost',status='freeze')
         for i in range(103,116):
             self.nova['skills'].append(dict(self.skill,tree='ranger',slot=i,id='nova.extra'+str(i)))
         self.skill['effects']=[effect('damageReduction','partyAura',10),effect('burn','waveHit',2)]
+        if summons:
+            self.skill.clear()
+            self.skill.update(json.loads(self.sources['nova'])['skills'][0],template='native',tree='all',native=11,
+                              mana=1,companions=[dict(p,seconds=1,count=1) for p in GROUP])
         self.nova['skillOverrides']={'2':[dict(index=0,base=22,growth100=300)]}
         data,names=c.split_names(self.build())
         env=dict(os.environ,RTA_DISC_SKILLS='1',RTA_DISC_SUMS='1',RTA_DISC_NOVA='1',
@@ -151,6 +165,12 @@ class Skills(unittest.TestCase):
                         cwd=ENGINE.parent,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                         text=True,errors='replace',timeout=600)
                 self.assertEqual(result.returncode,0,result.stdout[-3000:])
+                if summons:
+                    spawned=re.findall(r'\[P([12])\] \[pets\] spawned 102 seat ([01]) id (11|90) .*?active 1',result.stdout)
+                    for peer in '12':
+                        for seat in '01':
+                            for creature in ('11','90'):
+                                self.assertIn((peer,seat,creature),spawned,result.stdout[-1400:])
                 casts=re.findall(r'\[P([12])\] \[skills\] cast 102 seat ([01]) tick (\d+) rank 1',result.stdout)
                 for seat in '01':
                     timeline=[[int(t) for player,s,t in casts if player==p and s==seat] for p in '12']
@@ -181,6 +201,27 @@ class Skills(unittest.TestCase):
             edits=pack['skillTrees']['warrior']
             self.assertEqual(edits['s103']['parent'],'n1')
             self.assertEqual(edits['n4']['parent'],'s103')
+
+    def test_companion_example(self):
+        example=(ENGINE.parent/'examples/companions/manifest.json').read_bytes()
+        blob=c.compile_packs({**self.sources,'companions':example}.items())
+        self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
+        self.assertEqual(c.saved_items(c.split_names(blob)[0].decode())['skill:companions.grave_guard'],('103','10'))
+
+    def test_companions(self):
+        self.skill.update(template='native',native=11,companions=GROUP)
+        blob=self.build()
+        self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
+        self.skill['companions']=[dict(GROUP[0],damage=175)]
+        self.assertNotEqual(c.gameplay_hash(blob),c.gameplay_hash(self.build()))
+        for invalid in [[],GROUP*2,[GROUP[1]],[GROUP[0]]*2,[dict(GROUP[0],limit=6),GROUP[1]],
+                        *([dict(GROUP[0],**{k:v})] for k,v in [('creature',14),('count',3),('guard',91),
+                            ('health',0),('scaling',3),('seconds',-1),('behavior',9),('formation',True)])]:
+            self.skill['companions']=invalid
+            with self.assertRaises(ValueError):self.build()
+        self.skill.update(companions=GROUP,template='trait',effects=[effect()])
+        del self.skill['native']
+        with self.assertRaises(ValueError):self.build()
 
     def test_composites(self):
         for kind,(cap,events) in c.EFFECT_RULES.items():
@@ -221,6 +262,8 @@ class Skills(unittest.TestCase):
         self.nova['skills'].append(dict(self.nova['skills'][-1],slot=112,id='nova.trait',template='trait',
             effects=[effect('damagePercent',below=75,amount=25),effect('damageReduction','partyAura',20),effect('burn','onDamage',4)]))
         del self.nova['skills'][-1]['native'],self.nova['skills'][-1]['columns']
+        self.nova['skills'].append(dict(json.loads(self.sources['nova'])['skills'][0],slot=113,id='nova.pack',
+                                        template='native',native=11,companions=GROUP))
         self.nova['skillOverrides']={'2':[dict(index=0,base=33,growth100=200)]}
         self.nova['skillBonuses']={'60':{'effects':[effect(amount=15)]},'1000':{'effects':[effect(amount=5)]}}
         data,labels=c.split_names(self.build())

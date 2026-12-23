@@ -190,6 +190,31 @@ class Library:
 
     def scene(self,base,prefix='',variant=0,worn=True):
         action=None
+        if base.startswith(('pet:','gallery:')):
+            if base.startswith('gallery:'):
+                if str(ROOT/"ContentEditor") not in sys.path:sys.path.insert(0,str(ROOT/"ContentEditor"))
+                from compiler import CREATURE_PREVIEWS
+                archive=model=animations=base[8:]
+                if archive not in CREATURE_PREVIEWS:raise ValueError('Unknown creature preview')
+                idle=next(n for n in self.disc.entries(archive+'.lmp') if n.startswith('idle') and n.endswith('.anm'))
+            else:
+                archive,model,animations,idle={
+                    'pet:11':('skelnorm','skeleton','skelcom','1_idlea.anm'),
+                    'pet:90':('gooddog','gooddog','gooddog','idle1.anm')
+                }[base]
+            mesh,tex=self.disc.pair(archive+'.lmp/'+model)
+            clip=self.disc.read(*self.disc.entries(animations+'.lmp')[idle])
+            out=io.BytesIO()
+            out.write(b'CAR1')
+            assets.blob(out,clip)
+            assets.put(out,1)
+            assets.blob(out,tex)
+            assets.put(out,1,0)
+            for strip in assets.model(mesh):
+                assets.write_strip(out,strip,1)
+            assets.put(out,0)
+            return dict(edition=self.edition,key=model,variant=0,variants=[0],prefix='object',
+                        appearances={},equivalent=False,armor=False,enhancement=False,generic=False),out.getvalue()
         if base.startswith('skill:'):
             action={'attack':'atakseq1','block':'block','evade':'evade','slam':'slam','cast':'cast','default':'cast'}[base[6:]]
             base='cloth1armor1'

@@ -330,7 +330,7 @@ public partial class Editor : Window
             AddPanel.Children.Add(Btn("Back to skills",()=>Navigate("Skills")));
         }else if(page=="Skills"){
             foreach(var skill in Skills)Row(skill["id"]!.ToString(),skill["displayName"]!.ToString(),
-                $"{JobTitle(skill["tree"]!.ToString())}   ·   Level {skill["level"]}   ·   {TemplateName(skill["template"]!.ToString())}");
+                $"{JobTitle(skill["tree"]!.ToString())}   ·   Level {skill["level"]}   ·   {SkillType(skill)}");
             AddPanel.Children.Add(Btn("+   Add skill",AddSkill,true));
             if(Id!="spellbook" && File.Exists(Pack.At("examples/spellbook/manifest.json")))
                 AddPanel.Children.Add(Btn("Open skill examples",()=>{

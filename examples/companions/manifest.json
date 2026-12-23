@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "id": "companions",
+  "version": 1,
+  "requires": {
+    "reborn": 1
+  },
+  "definitions": [],
+  "labels": {},
+  "skills": [
+    {
+      "id": "companions.grave_guard",
+      "displayName": "Grave Guard",
+      "tree": "all",
+      "template": "native",
+      "slot": 103,
+      "level": 1,
+      "maxRank": 10,
+      "mana": 15,
+      "cooldown": 180,
+      "power": 35,
+      "perRank": 7,
+      "radius": 8,
+      "native": 11,
+      "companions": [
+        {
+          "creature": 11,
+          "count": 2,
+          "limit": 2,
+          "health": 150,
+          "damage": 125,
+          "seconds": 45,
+          "guard": 15,
+          "scaling": 0,
+          "level": 4,
+          "formation": 1,
+          "behavior": 0,
+          "arrival": 3,
+          "departure": 2,
+          "size": 95
+        },
+        {
+          "creature": 90,
+          "count": 1,
+          "limit": 1,
+          "health": 125,
+          "damage": 110,
+          "seconds": 60,
+          "guard": 0,
+          "scaling": 1,
+          "level": 1,
+          "formation": 2,
+          "behavior": 1,
+          "arrival": 4,
+          "departure": 2,
+          "size": 130
+        }
+      ],
+      "description": "Summons two skeleton warriors for 45 seconds and a badger for 60 seconds."
+    }
+  ]
+}

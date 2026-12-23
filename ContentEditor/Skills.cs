@@ -102,7 +102,8 @@ public partial class Editor
                 string value=list.Single(x=>Pretty(x)==choice);
                 if(value==list[0])skill.Remove(key);else skill[key]=value;
                 Changed();view.InvalidateVisual();
-                if(key=="animation")ShowMotion(skill);
+                if(key=="animation")Preview.SetItem("skill:"+value,skill["displayName"]!.ToString());
+                if(key is "status" or "stacking")Draw(false);
             });
             return Field(label,box);
         }
@@ -123,7 +124,7 @@ public partial class Editor
             if(description.Text=="")skill.Remove("description");else skill["description"]=description.Text;
             Changed();
         };
-        if(template.StartsWith("passive") || template=="trait")
+        if(template.StartsWith("passive") || template is "trait" or "riposte")
             Line(presentation,Field("Skill icon",IconPicker(skill)));
         else Line(presentation,Field("Skill icon",IconPicker(skill)),Option("animation","Casting motion"));
         Line(presentation,Field(template.StartsWith("passive")?"Details text  ·  optional":"Details text  ·  leave empty for the original description",description));
@@ -131,19 +132,28 @@ public partial class Editor
         var area=Card("Delivery and visuals");
         area.Children.Add(view);
         area.Children.Add(Text("Animated targeting guide   ·   Bolt and chain seek nearby enemies. Cloud affects targets inside the initial area.",12));
-        Line(area,Option("shape","Shape"),Option("element","Damage type"),Option("particle","Particle effect"));
-        Line(area,Option("sound","Cast sound"),Option("impact","Hit sound"),Amount("speed","Speed (ft/s)"));
-        Line(area,Amount("range","Bolt / chain range (ft)"),Amount("targets","Chain hits"),Amount("duration","Effect duration (ticks)"));
+        string shape=ActionKey(skill),status=skill["status"]?.ToString()??"none";
+        Line(area,Option("element","Damage type"),Option("particle","Particle effect"));
+        Line(area,Option("sound","Cast sound"),Option("impact","Hit sound"));
+        if(shape!="cloud")Line(area,Amount("speed","Speed (ft/s)"));
+        if(shape is "bolt" or "chain")Line(area,Amount("range","Range (ft)"));
+        if(shape=="chain")Line(area,Amount("targets","Chain hits"));
+        if(shape=="cloud" || status!="none")Line(area,Amount("duration",shape=="cloud"?"Cloud and status duration":"Status duration (ticks)"));
         var secondary=Card("Secondary effects");
         Line(secondary,Option("trigger","Condition"),Amount("chance","Chance (%)"),Amount("bonus","Extra damage"));
-        Line(secondary,Option("status","Status"),Amount("strength","Damage / slow (%)"),Amount("drain","Heal on hit (%)"));
-        Line(secondary,Option("stacking","Repeated applications"),Amount("stacks","Stack limit"));
+        Line(secondary,Option("status","Status"),Amount("drain","Heal on hit (%)"));
+        if(status!="none"){
+            if(status!="freeze")Line(secondary,Amount("strength",status=="slow"?"Slow (%)":"Damage per tick"));
+            Line(secondary,Option("stacking","Repeated applications"));
+            if((skill["stacking"]?.ToString()??"refresh")!="refresh")Line(secondary,Amount("stacks","Stack limit"));
+        }
         secondary.Children.Add(Text("Wounded checks the caster below half health. Finisher checks the target below half health. First affects the first hit only. Burn and poison deal damage every 30 ticks.",13));
     }
 
     void ShowMotion(JsonObject skill)
     {
         if(skill["template"]!.ToString().StartsWith("passive") || skill["template"]!.ToString()=="trait")Preview.Clear();
+        else if(SkillType(skill)=="Summon")Preview.SetItem("pet:"+skill["native"],skill["displayName"]!.ToString());
         else Preview.SetItem("skill:"+(skill["animation"]?.ToString()??"default"),skill["displayName"]!.ToString());
     }
     void SkillForm()
@@ -166,35 +176,15 @@ public partial class Editor
         };
         string template=skill["template"]!.ToString();
         bool attribute=template.StartsWith("passive");
-        var picker=Choice(Templates.Select(TemplateName),TemplateName(template),label=>Run(()=>{
-            skill["template"]=Templates.Single(k=>TemplateName(k)==label);
-            string next=skill["template"]!.ToString();
-            if(next=="native")skill["native"]=1;
-            else {skill.Remove("native");skill.Remove("columns");}
-            if(next=="trait"){
-                skill.Remove("animation");
-                if(skill["effects"]==null)skill["effects"]=new JsonArray(NewEffect());
-            }
-            if(next.StartsWith("passive")){
-                skill.Remove("animation");
-                if(!template.StartsWith("passive")){
-                    skill["power"]=2;skill["perRank"]=1;skill["mana"]=0;skill["cooldown"]=0;
-                }
-            }
-            if(template=="fireRing")
-                foreach(var field in catalog["skillChoices"]!.AsObject().Concat(catalog["skillNumbers"]!.AsObject()))
-                    if(field.Key!="animation")skill.Remove(field.Key);
-            Changed();
-            Navigate("Skills",selected);
-        }));
-        basics.Children.Add(Field("Class tree",Choice(JobKeys.Prepend("all").Select(JobTitle),JobTitle(skill["tree"]!.ToString()),label=>{
+        TypePicker(basics,skill);
+        Line(basics,Field("Display name",name),Field("Class tree",Choice(JobKeys.Prepend("all").Select(JobTitle),JobTitle(skill["tree"]!.ToString()),label=>{
             skill["tree"]=JobKeys.Prepend("all").Single(k=>JobTitle(k)==label);
             Refresh(false);
         })));
-        Line(basics,Field("Display name",name),Field("Effect template",picker));
         Line(basics,Number(skill,"slot","Save slot  ·  102–229"),Number(skill,"level","Unlock level  ·  1–60"),Number(skill,"maxRank","Ranks  ·  1–20",extra:Update));
         basics.Children.Add(Text("Keep published slots stable. Allocate consecutive slots across all packs, starting with Flame Nova at 102.",13));
-        if(template=="native")NativeForm(skill);
+        if(SkillType(skill)=="Summon")SummonForm(skill);
+        else if(template=="native")NativeForm(skill);
         CompositeForm(skill,template);
         Effects(skill,template);
         if(template is "trait" or "native")return;
@@ -212,10 +202,10 @@ public partial class Editor
             summary.Text=$"Rank 1   {Get("power")}      ·      Rank {Get("maxRank")}   {Get("power")+((long)Get("maxRank")-1)*Get("perRank")}";
         }
         Line(effects,Number(skill,"power",attribute?"Bonus at rank 1":"Base power",extra:Update),Number(skill,"perRank",attribute?"Bonus per extra rank":"Power per rank",extra:Update));
-        if(template=="fireRing")Line(effects,Number(skill,"radius","Radius in feet  ·  1–30"));
+        if(template=="fireRing")Line(effects,Number(skill,"radius",ActionKey(skill)=="chain"?"Jump distance (ft)":ActionKey(skill)=="bolt"?"Hit radius (ft)":"Radius in feet  ·  1–30"));
         effects.Children.Add(summary);Update();
         effects.Children.Add(Text(template switch{
-            "fireRing"=>"Power scales with rank. Use Delivery and visuals to change shape, element and particles.",
+            "fireRing"=>"Power scales with rank. Choose the action above, then adjust its element and particles.",
             "heal"=>"Restores a percentage of the caster’s health and heals nearby allies.",
             "fireWeapons"=>"Adds fire damage to weapons for 10 seconds.",
             "riposte"=>"Passive counterattack with a 10% trigger chance. Only one riposte can be registered.",

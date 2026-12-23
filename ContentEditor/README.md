@@ -142,12 +142,29 @@ Choose **Skills → Open skill examples** to explore the [Spellbook](../examples
 
 New skills default to **All classes** on the Skills tab. Choose **Class tree** to restrict a skill to one class, regardless of race. The official Flame Nova and existing examples still target Wizards. The save slot is the numeric identity used by ranks and shortcuts. Allocate consecutive slots 102 through 229 across enabled packs (128 shared IDs). Each class can have up to 47 nodes including its originals. A skill for all classes occupies one ID and one node on each tree. The total pack payload limit still applies. Flame Nova occupies 102 and the example uses 103 through 107. Keep published IDs and slots stable. Removing or reusing a slot can invalidate characters.
 
+### Choosing a skill type
+
+Under **Skills → Add skill**, choose **Skill type**, then **Action** when offered. The editor groups actions into Area spell, Projectile, Beam, Melee, Movement, Buff, Aura, Healing, Control, Summon, Raise army, Utility and Passive. The available controls follow your choice. For example, Bolt offers targeting and impact options, while Summon offers companions. Older packs open with the matching type inferred from their existing data.
+
+Changing actions can clear specialized settings such as scaling columns or companion groups. Use **Undo** to recover them. After a change, check any warnings in **Additional effects** and choose compatible triggers before saving.
+
+### Creating a summon
+
+1. Select **Skills → Add skill → Skill type → Summon**. Give the skill a name, choose a class or leave **All classes**, and set mana and cooldown. Existing original summon actions retain their original rules until you select **Configure companion group…**. This replaces any original scaling columns.
+2. Choose **Skeleton Warrior** or **Badger** under **Creature**. Set the number created per cast and the maximum active for that entry. Use **+ Add companion** to include the other species. Each cast fills available places up to the quantity you set. Each player can have up to six companions across all custom groups.
+3. Set lifetime from 1 to 600 seconds, or enter 0 for no timer. Companions can still die or be removed by the game. Choose original rank growth, matching the caster’s level, or a fixed level from 1 to 60. Adjust health and damage from 10 to 500%, incoming damage reduction from 0 to 90%, and visual size from 50 to 175%. Size leaves collision unchanged.
+4. Choose original placement, near the caster, or around the caster. Both species retain their own attacks and friendly AI. **Stay near caster** recalls the companion beyond 12 feet. **Guard spawn area** recalls it beyond 8 feet from its starting point. Spawn and timed expiry can each add Embers, Frost, Arcane or Nature effects.
+5. Use **Preview creature** for the animated model and **Preview cast** for the caster. Equipment, size and effects should be checked in game. **Other models · preview only** browses 36 additional models from your disc. These lack verified friendly spawning and combat support. For reanimating nearby corpses, use the separate **Raise army** type.
+6. Set the icon and a description for the group under **Presentation**. Validate and save as an expansion. All players need matching gameplay content and an updated runtime.
+
+Open [Grave Guard](../examples/companions/manifest.json) for a working example that calls two Skeleton Warriors for 45 seconds and one Badger for 60. It uses slot 103 alongside official Flame Nova. Test it separately from Spellbook and Skill Lab, which also use slot 103.
+
 ### Combining skill effects
 
 Open [Skill Lab](../examples/skill-lab/manifest.json) with **Open** to inspect two Warrior skills. In **Trees → Warrior**, Unleashed Rage sits between Slashing and Dodge. Guarded Charge is a new branch below Charge. The example uses slots 103 and 104. Enable it separately from Spellbook, which also uses those slots. **Save as expansion** installs a test copy.
 
-- For a separate ability, choose **Skills → Add skill → Effect template → Original action**. Pick **Action and targeting**, set mana and cooldown, then adjust individual scaling columns if needed. A growth value of 125 adds 1.25 per rank. Column meanings vary by action. The editor reads the values from the local game build. Reset restores one column. Changing the source clears the old columns.
-- For a passive, choose **Custom passive**. Use **+ Add effect** to combine up to eight effects per skill. Unleashed Rage increases damage and critical chance at low health and makes the owner take more damage. Use **Below HP %** for the owner's threshold. A value of 100 always qualifies while alive.
+- For a separate ability, choose a **Skill type** and an original **Action** marked with its numeric ID, set mana and cooldown, then adjust individual scaling columns if needed. A growth value of 125 adds 1.25 per rank. Column meanings vary by action. The editor reads the values from the local game build. Reset restores one column. Changing the source clears the old columns.
+- For a passive, choose **Passive → Custom passive**. Use **+ Add effect** to combine up to eight effects per skill. Unleashed Rage increases damage and critical chance at low health and makes the owner take more damage. Use **Below HP %** for the owner's threshold. A value of 100 always qualifies while alive.
 - **Learned** applies even with no shortcut assigned. **Party aura** applies in range, including to the owner. **After cast** lasts for the specified number of player updates. **On cast** can heal immediately. **On damage** checks outgoing hits from the owner across attacks and **On hurt** checks incoming hits. **Wave hit** is specific to the modular spell. The editor offers applicable triggers for each effect. Critical and dodge chance roll separately from trigger chance.
 - The 76 original action choices reuse game behavior such as movement, beams, several arrows, knockback, summoning, conversion, growth and resurrection. Weapon, target and ally requirements still apply. The editor does not define new AI or physics. Preview motions and diagrams are illustrative. Check actual hits, companions, sounds and particles in game.
 
@@ -159,7 +176,7 @@ For abilities checked by fixed IDs, such as weapon masteries, keep the original 
 
 ### Creating a passive
 
-In **Skills**, choose **Add skill** and select a **Passive** effect template for Strength, Intelligence, Dexterity or Stamina. Set the first-rank bonus, bonus per extra rank and rank cap. Each passive grants up to 200 points at maximum rank. Learned bonuses stack and apply during attribute calculation. They consume no mana or shortcut. Choose an icon and optional details text. These are attribute bonuses. The separate Riposte template remains a counterattack.
+In **Skills**, choose **Add skill** and select the **Passive** type and an action for Strength, Intelligence, Dexterity or Stamina. Set the first-rank bonus, bonus per extra rank and rank cap. Each passive grants up to 200 points at maximum rank. Learned bonuses stack and apply during attribute calculation. They consume no mana or shortcut. Choose an icon and optional details text. These are attribute bonuses. The separate Riposte template remains a counterattack.
 
 ### Editing skill trees
 
@@ -175,7 +192,7 @@ Scrolling follows the lowest node on an edited tree. Keep parents above children
 
 ### Modular spells
 
-Select **Modular spell** for a new spell. This retains the original `fireRing` template key for existing manifests. The example pack demonstrates the five delivery choices.
+Choose **Area spell** for Ring, Cone or Cloud, or **Projectile** for Bolt or Chain. This retains the original `fireRing` template key for existing manifests. The example pack demonstrates the five delivery choices.
 
 | Example | Delivery | Behaviour |
 | --- | --- | --- |
@@ -193,7 +210,7 @@ Select **Modular spell** for a new spell. This retains the original `fireRing` t
 
 ### Native templates and presentation
 
-Healing aura, Fire weapons, Riposte and Disease bolt retain their native behaviour. Changing away from Modular spell clears its specialized combat options. Use Undo to restore them. Riposte is passive and limited to one custom trigger. Active abilities use mana and cooldowns measured in player updates. Power increases by the chosen amount after each rank.
+Healing aura, Fire weapons, Riposte and Disease bolt retain their native behaviour. Changing away from a modular action clears its specialized combat options. Use Undo to restore them. Riposte is passive and limited to one custom trigger. Active abilities use mana and cooldowns measured in player updates. Power increases by the chosen amount after each rank.
 
 Use **Presentation → Skill icon** to choose a thumbnail from 67 distinct nonblank icons. The editor reads images from a local supported ISO in `isos`. Only the selection is stored. The in-game details text accepts up to 96 plain characters. Leave it empty for the original description. Display names accept up to 27 English letters, digits and spaces.
 

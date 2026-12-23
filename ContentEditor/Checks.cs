@@ -38,13 +38,38 @@ public partial class Editor
             .SelectMany(card=>card.Children.OfType<Panel>())
             .SelectMany(row=>row.Children.OfType<StackPanel>())
             .SelectMany(field=>field.Children.OfType<ComboBox>()).Single(x=>x.Items.Contains(value));
-        EffectPicker(TemplateName("trait")).SelectedItem=TemplateName("trait");
+        var actions=SkillTypes.Values.SelectMany(keys=>keys).ToArray();
+        Check(actions.Distinct().Count()==actions.Length,"An action appears in multiple skill types");
+        Check(catalog["nativeSkills"]!.AsArray().Select(id=>id!.ToString()).ToHashSet()
+            .SetEquals(actions.Where(key=>int.TryParse(key,out _))),"Missing original action");
+        foreach(var (type,keys) in SkillTypes){
+            EffectPicker("Area spell").SelectedItem=type;
+            Check(SkillType(Skills.First())==type,"Type picker failed for "+type);
+            Validate();
+            if(type=="Summon")continue;
+            foreach(var key in keys.Skip(1)){
+                ChangeAction(Skills.First(),key);
+                Check(ActionKey(Skills.First())==key,"Action picker failed for "+key);
+            }
+        }
+        EffectPicker("Area spell").SelectedItem="Area spell";
+        EffectPicker("Passive").SelectedItem="Passive";
         Check(Skills.First()["effects"]!.AsArray().Count==1,"Missing starting effect");
         EffectPicker(Words("damagePercent")).SelectedItem=Words("damageReduction");
         EffectPicker(Words("partyAura")).SelectedItem=Words("partyAura");
         Check(Skills.First()["effects"]![0]!["event"]!.ToString()=="partyAura","Aura edit failed");
         Validate();Snapshot("trait");
-        EffectPicker(TemplateName("native")).SelectedItem=TemplateName("native");
+        EffectPicker("Summon").SelectedItem="Summon";
+        Check(Skills.First()["companions"]?[0]?["creature"]?.ToString()=="11","Missing summon");
+        EffectPicker("Badger").SelectedItem="Badger";
+        Check(Skills.First()["native"]!.ToString()=="90","Companion change");
+        Validate();Snapshot("summon");
+        Form.Children.OfType<Border>().Select(b=>(StackPanel)b.Child).SelectMany(c=>c.Children.OfType<Button>())
+            .Single(b=>b.Content.ToString()=="+ Add companion").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(Skills.First()["companions"]!.AsArray().Count==2,"Missing mixed group");
+        Validate();
+        EffectPicker("Beam").SelectedItem="Beam";
+        Check(Skills.First()["companions"]==null,"Leftover summon settings");
         Validate();Snapshot("action");
         Navigate("Trees","warrior");treeFocus="n4";expandedOverride=2;Draw();
         var details=(StackPanel)((DockPanel)Form.Children[2]).Children[1];
@@ -127,11 +152,7 @@ public partial class Editor
         Snapshot("frost-icon");
         Undo();
         Check(!Dirty,"Icon undo failed");
-        var picker=Form.Children.OfType<Border>().Select(b=>(StackPanel)b.Child)
-            .SelectMany(card=>card.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>())
-            .SelectMany(row=>row.Children.OfType<StackPanel>())
-            .SelectMany(field=>field.Children.OfType<ComboBox>()).Single(x=>x.Items.Contains(TemplateName("heal")));
-        picker.SelectedItem=TemplateName("heal");
+        EffectPicker("Aura").SelectedItem="Aura";
         Check(Dirty && Skills.First()["template"]!.ToString()=="heal","Skill template edit failed");
         Validate();
         Undo();

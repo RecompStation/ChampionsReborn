@@ -22,7 +22,8 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
     Point last;
     float yaw, pitch, startYaw, startPitch;
 
-    bool Skill => basis.StartsWith("skill:");
+    bool Companion => basis.StartsWith("pet:") || basis.StartsWith("gallery:");
+    bool Skill => basis.StartsWith("skill:") || Companion;
     readonly System.Windows.Threading.DispatcherTimer playback=new(){Interval=TimeSpan.FromMilliseconds(50)};
     readonly Stopwatch elapsed=new();
 
@@ -77,7 +78,7 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
     {
         Visibility=Visibility.Visible;
         ItemName.Text=name;
-        Label.Text=key.StartsWith("skill:")?"CAST PREVIEW    /    "+key[6..].ToUpperInvariant():"ITEM PREVIEW    /    "+key;
+        Label.Text=key.StartsWith("gallery:")?"CREATURE  /  PREVIEW ONLY":key.StartsWith("pet:")?"COMPANION PREVIEW":key.StartsWith("skill:")?"CAST PREVIEW    /    "+key[6..].ToUpperInvariant():"ITEM PREVIEW    /    "+key;
         if(basis==key) return;
         basis=key;
         variant=0;
@@ -213,7 +214,7 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
                 : "Item view only. Preview choices don’t change the item.";
             if(Skill){
                 ModePanel.Visibility=Visibility.Collapsed;
-                Note.Text="One-handed motion preview. Equipped stance and available clips can change the in-game animation.";
+                Note.Text=basis.StartsWith("gallery:")?"Reference model only. This creature has no verified friendly summon action.":Companion?"Companion model from your disc. Weapons and spell effects appear in game.":"One-handed motion preview. Equipped stance and available clips can change the in-game animation.";
             }
             // Show the broad face of the fan, bow or shield instead of its edge.
             float equippedYaw=basis switch {
@@ -224,8 +225,8 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
                 _ => armor ? 0 : .53f
             };
             bool diagonal=wearable || basis=="arrows";
-            startYaw=equipped ? equippedYaw : armor ? .15f : diagonal ? .82f : .4f;
-            startPitch=equipped || armor ? .1f : diagonal ? 1.21f : .35f;
+            startYaw=Companion?0:equipped ? equippedYaw : armor ? .15f : diagonal ? .82f : .4f;
+            startPitch=Companion || equipped || armor ? .1f : diagonal ? 1.21f : .35f;
             // Most pickup meshes lie flat, including all four figurines.
             if(enhancement && model is not ("fire_beetle_eye" or "mistyglobe" or "resistall")){
                 startYaw=0;

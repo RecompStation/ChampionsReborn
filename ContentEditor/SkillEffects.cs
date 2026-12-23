@@ -74,18 +74,13 @@ public partial class Editor
 
     void NativeForm(JsonObject skill)
     {
-        var panel=Card("Original action");
-        var ids=catalog["nativeSkills"]!.AsArray().Select(v=>(int)v!).ToHashSet();
-        var choices=OriginalSkills().Where(v=>(int)v[1]! ==1 && ids.Contains((int)v[0]!))
-            .DistinctBy(v=>(int)v[0]!).OrderBy(v=>v[5]!.ToString())
-            .ToDictionary(v=>$"{v[5]} · {JobTitle(v[6]!["source"]!.ToString())} · #{v[0]}",v=>v);
+        var panel=Card(SkillType(skill)+" settings");
         int id=(int)skill["native"]!;
-        var selectedAction=choices.First(p=>(int)p.Value[0]! ==id);
-        panel.Children.Add(Field("Action and targeting",Choice(choices.Keys,selectedAction.Key,label=>{
-            skill["native"]=(int)choices[label][0]!;skill.Remove("columns");Changed();Draw(false);
-        })));
-        panel.Children.Add(Text(selectedAction.Value[6]!["description"]!.ToString(),14));
-        if(selectedAction.Value[6]!["warning"]!.ToString() is string warning && warning.Length>0)
+        var action=OriginalSkills().First(v=>(int)v[1]! ==1 && (int)v[0]! ==id);
+        panel.Children.Add(Text(action[5]!.ToString(),15,"#215951",true));
+        if(id==91)panel.Children.Add(Text("Reanimates nearby corpses. You need fallen enemies in range.",13));
+        panel.Children.Add(Text(action[6]!["description"]!.ToString(),14));
+        if(action[6]!["warning"]!.ToString() is string warning && warning.Length>0)
             panel.Children.Add(Text(warning,13,"#943B26"));
         panel.Children.Add(Text("Uses the original action, equipment requirements and visuals. Some actions also check original skill IDs. Test on a spare character.",13,"#943B26"));
         Line(panel,Number(skill,"mana","Mana per cast"),Number(skill,"cooldown","Cooldown in updates"));
@@ -105,6 +100,32 @@ public partial class Editor
             int i=(int)data["index"]!;
             var row=owner[key]?.AsArray().FirstOrDefault(v=>(int)v!["index"]! ==i)?.AsObject();
             string meaning=(id,i) switch {
+                (11,0) or (90,0)=>" · Level",
+                (11,1)=>" · Enchant %",
+                (91,0)=>" · Radius",
+                (91,1)=>" · Corpses",
+                (91,2)=>" · Health %",
+                (31 or 32 or 39 or 40 or 52 or 85 or 88,0)=>" · Targets",
+                (31 or 32 or 39 or 40 or 52 or 85 or 88,1)=>" · Duration",
+                (31 or 32 or 39 or 40 or 52 or 85 or 88,2)=>" · Chance %",
+                (55 or 86 or 50,0)=>" · Heal %",
+                (55 or 86,1)=>" · Aura radius",
+                (55 or 86,2)=>" · Ally heal %",
+                (33 or 53 or 81,0)=>" · Critical %",
+                (33 or 53 or 81,1)=>" · Duration",
+                (33 or 53 or 81,2)=>" · Aura radius",
+                (41 or 84,0)=>" · Damage %",
+                (41 or 84,1)=>" · Revolutions",
+                (41 or 84,2)=>" · Control %",
+                (1 or 4 or 7 or 16 or 18 or 23 or 34 or 35 or 38 or 43 or 44 or 45 or 47 or 49 or 56 or 57 or 58 or 70,0)=>" · Damage",
+                (34 or 49,1)=>" · Stun %",
+                (43 or 44 or 45 or 46 or 47,1)=>" · Velocity",
+                (38 or 70,1)=>" · Radius",
+                (51,0)=>" · Damage %",
+                (51,1)=>" · Speed %",
+                (51 or 77 or 78,2)=>" · Duration",
+                (65,0)=>" · Growth %",
+                (75,0)=>" · Arrows",
                 (2,0)=>" · Ranged dodge",
                 (46,0)=>" · Bow damage %",
                 (46,2)=>" · Arrow count",

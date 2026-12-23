@@ -1017,6 +1017,16 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
         if(!characterRoot(p,local)){entities.retain(p,model);continue;}
         // Keep the simulation lifetime independent of frustum membership.
         actorIdentity(p,model);
+        // Uniform cosmetic scale applies to the whole animated rig, including gear.
+        if(ld32(0x40400)==0x314b4252 && (ld32(p+12)&0x4000) && ld8(p+90)<4){
+            for(unsigned i=0;i<6;i++){
+                unsigned record=0x5b000+1024*ld8(p+90)+256+48*i;
+                if(ld32(record)!=p || ld32(record+4)!=ld32(p+72))continue;
+                unsigned scale=ld32(record+36);
+                if(scale>=50 && scale<=175)for(unsigned j=0;j<9;j++)local[j]*=scale*.01f;
+                break;
+            }
+        }
         ++visited;
         champions::Vec center{local[9],local[10],local[11]};
         float radius=std::abs(std::bit_cast<float>(ld32(p+32)));
@@ -1559,6 +1569,46 @@ inline void trail(unsigned data,unsigned trailUV,const std::shared_ptr<ui::Textu
         previous=visible;
     }
 }
+// Small, world-space bursts from confirmed summon events. Read-only on the
+// rendering side, so frame interpolation cannot consume a gameplay event.
+inline void companionBursts(const float (&camera)[16]){
+    if(ld32(0x40400)!=0x314b4252)return;
+    for(unsigned seat=0;seat<4;seat++){
+        unsigned now=ld32(0x40000+3600+4*seat);
+        for(unsigned i=0;i<12;i++){
+            unsigned a=0x5b000+seat*1024+560+i*24;
+            if(ld32(a)!=0x50455431)continue;
+            unsigned age=now-ld32(a+4),kind=ld32(a+8);
+            if(age>=40 || !kind || kind>4)continue;
+            static const auto spark=[]{
+                auto tex=std::make_shared<ui::Texture>();
+                tex->width=tex->height=32;
+                for(int y=-31;y<32;y+=2)for(int x=-31;x<32;x+=2){
+                    auto t=std::max(0.f,1.f-(x*x+y*y)/960.f);
+                    tex->rgba.push_back({255,255,255,static_cast<std::uint8_t>(128*t*t)});
+                }
+                return tex;
+            }();
+            constexpr unsigned colors[]={0,0xff8b42,0x5de1ff,0xc388ff,0x79ff96};
+            for(unsigned j=0;j<14;j++){
+                champions::display::Particle q{};
+                float angle=j*2.39996f+age*.04f;
+                float radius=4+age*(.18f+.1f*(j%4));
+                for(unsigned k=0;k<3;k++){
+                    q.origin[k]=std::bit_cast<float>(ld32(a+12+4*k));
+                    q.tint[k]=float(colors[kind]>>(16-8*k)&255);
+                }
+                q.origin[0]+=std::cos(angle)*radius;
+                q.origin[1]+=std::sin(angle)*radius;
+                q.origin[2]+=5+age*(.25f+.13f*(j%5));
+                q.tint[3]=115-age*2.85f;
+                q.radius=850.f+200.f*(j%3);
+                q.u[1]=q.v[1]=31.f;
+                q.sample(0,camera,spark,ui::source.pending);
+            }
+        }
+    }
+}
 inline void sceneEffects(unsigned desc){
     if(!directModels() || !desc || !valid(ld32(desc),56))return;
     unsigned delta=desc==0x4516c8?0x2a00:0;
@@ -1589,6 +1639,7 @@ inline void sceneEffects(unsigned desc){
         particles(pool,atlas);
     }
     auto& layer=ui::source.pending;
+    companionBursts(camera);
     if(layer.effects.size()>layer.authoredEffects)
         champions::display::orderParticles(std::span(layer.effects).subspan(layer.authoredEffects));
     std::shared_ptr<ui::Texture> ribbon;

@@ -12,7 +12,8 @@ sys.path.insert(0,str(ROOT/'engine/scripts'))
 import rta_assets
 import rta_content
 sys.path.insert(0,str(ROOT/"ContentEditor"))
-from compiler import icon_pixels,tree_catalogue
+from compiler import icon_pixels,tree_catalogue,CREATURE_PREVIEWS
+from preview import Library
 
 
 def audit(game,iso):
@@ -65,6 +66,11 @@ def audit(game,iso):
         effects=disc.entries('fx.lmp')
         for cue in ('ew_shockfrost','ew_shock','he_heal','ew_shockfrost_hit','ew_shock_hit','de_disbolt_hit','bw_bash','bw_cyclone','ew_firestorm','de_shadowstep','de_sumskel','bw_bull_hit','ew_firestorm_hit','ew_flares_hit','ew_coldwpn_hit'):
             assert 'spel_'+cue+'.anm' in effects
+    library=Library(iso)
+    with library.disc.file:
+        for key in ['pet:11','pet:90',*('gallery:'+name for name in CREATURE_PREVIEWS)]:
+            info,data=library.scene(key)
+            assert info['key'] and data.startswith(b'CAR1') and len(data)>128,(game,key)
     print(game,len(rows),'skill records,',len(rta_content.SKILL_ICONS),'distinct icons')
     return rows
 

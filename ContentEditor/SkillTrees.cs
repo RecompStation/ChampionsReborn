@@ -224,12 +224,30 @@ public partial class Editor
             panel.Children.Add(Text(warning,13,"#943B26"));
         if(data["spell"] is JsonNode spell && (int)spell>0)OverrideForm(panel,(int)spell);
         if(data["template"]?.ToString() is "trait" or "native"){
-            panel.Children.Add(Text(TemplateName(data["template"]!.ToString()),13));
+            string title=SkillType(data);
+            if(data["native"] is JsonNode action){
+                if(data["companions"]==null){
+                    var original=OriginalSkills().First(row=>(int)row[1]! ==1 && (int)row[0]! ==(int)action);
+                    title+=" · "+original[5];
+                }
+                title+=$" · {data["mana"]} mana · {data["cooldown"]} updates";
+            }
+            panel.Children.Add(Text(title,13));
+            foreach(var pet in data["companions"]?.AsArray()??new JsonArray()){
+                string duration=pet!["seconds"]!.ToString()=="0"?"until killed":pet["seconds"]+" s";
+                panel.Children.Add(Text($"{pet["count"]} × {Creature((int)pet["creature"]!)} · {duration} · cap {pet["limit"]}",13));
+            }
         }else if(data["template"]?.ToString() is string kind && kind.StartsWith("passive")){
             panel.Children.Add(Text($"{TemplateName(kind)}    ·    +{data["power"]} at rank 1, +{data["perRank"]} per extra rank",13));
         }else if(data["template"]!=null){
-            panel.Children.Add(Text($"{TemplateName(data["template"]!.ToString())}    ·    {data["mana"]} mana    ·    {data["cooldown"]} updates",13));
-            panel.Children.Add(Text($"Power {data["power"]}    ·    +{data["perRank"]} per rank    ·    Radius {data["radius"]} ft",13));
+            string key=ActionKey(data);
+            string title=SkillType(data)+" · "+(Templates.Contains(key)?TemplateName(key):Pretty(key));
+            if(key!="riposte")title+=$" · {data["mana"]} mana · {data["cooldown"]} updates";
+            panel.Children.Add(Text(title,13));
+            string values=$"Power {data["power"]} · +{data["perRank"]} per rank";
+            if(data["template"]!.ToString()=="fireRing")
+                values+=(key=="chain"?" · Jump distance ":" · Radius ")+data["radius"]+" ft";
+            panel.Children.Add(Text(values,13));
         }
         foreach(var effect in data["effects"]?.AsArray()??new JsonArray())
             panel.Children.Add(Text($"{Pretty(effect!["kind"]!.ToString())} · {Pretty(effect["event"]!.ToString())} · {effect["amount"]} (+{effect["growth"]} per rank)",13));

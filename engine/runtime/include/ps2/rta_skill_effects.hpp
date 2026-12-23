@@ -248,6 +248,11 @@ inline void incomingHit(unsigned actor,unsigned caller){
 }
 inline void outgoingHit(unsigned enemy,unsigned &bits){
     if(!registry().composite || !actorAddress(enemy) || ld32(marker)!=magic)return;
+    if(auto pet=petSpec(findPet(enemy)))bits=std::bit_cast<unsigned>(std::bit_cast<float>(bits)*(100-pet->guard)/100.f);
+    if(auto pet=petSpec(findPet(ld32(enemy+740)))){
+        bits=std::bit_cast<unsigned>(std::bit_cast<float>(bits)*pet->damage/100.f);
+        return;
+    }
     // Periodic ticks share the native accumulator with hits. Never trigger a new burn from its own tick.
     unsigned base=effects+ld8(enemy+560)*160;
     float periodic=0;
@@ -264,6 +269,24 @@ inline void outgoingHit(unsigned enemy,unsigned &bits){
 }
 inline bool control(unsigned p){
     if((!registry().count && !registry().composite) || ld32(marker)!=magic || !actorAddress(p))return false;
+    if(auto r=findPet(p)){
+        auto e=petSpec(r);
+        if(!e)return false;
+        unsigned ticks=ld32(bank+3600+ld8(p+90)*4)-ld32(r+20);
+        if(e->seconds && ticks>=60*e->seconds){
+            petBurst(ld8(p+90),p,e->departure);
+            put(p+200,real(p+552)*10+10000.f);
+            st32(p+740,0);st32(r,0);
+            if(std::getenv("RTA_SKILL_TRACE"))std::fprintf(stderr,"[pets] expired %x at %u\n",p,ticks);
+        }else if(e->behavior){
+            unsigned anchor=e->behavior==1?ld32(r+8)+16:r+24;
+            float radius=e->behavior==1?144.f:96.f;
+            if(squared(real(anchor)-real(p+16),real(anchor+4)-real(p+20))>radius*radius){
+                for(unsigned k=0;k<3;k++)st32(p+16+4*k,ld32(anchor+4*k));
+            }
+        }
+        return false;
+    }
     unsigned base=effects+ld8(p+560)*160;
     if(ld32(base)!=p)return false;
     bool hold=false;

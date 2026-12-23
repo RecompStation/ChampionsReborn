@@ -119,6 +119,30 @@ struct Interface {
         }
         return true;
     }
+    // Panels are replayed in reverse. Arena results can submit the shadow
+    // before its ink, either per glyph or as a separate line. Correct only
+    // displaced copies from the same text layer and clipping rectangle.
+    void orderArenaText(){
+        for(size_t i=0;i<sprites.size();++i){
+            auto& ink=sprites[i];
+            if(!ink.label || !ink.image || !(ink.color&0xffffffu))continue;
+            for(size_t j=i;j && i-j<128;){
+                auto& shadow=sprites[--j];
+                if(!shadow.label || shadow.layer!=ink.layer || shadow.image!=ink.image)break;
+                if((shadow.color&0xffffffu) || !(shadow.color>>24) ||
+                   shadow.u!=ink.u || shadow.v!=ink.v || shadow.U!=ink.U || shadow.V!=ink.V ||
+                   shadow.left!=ink.left || shadow.right!=ink.right ||
+                   shadow.top!=ink.top || shadow.bottom!=ink.bottom)continue;
+                float dx=shadow.x-ink.x,dy=shadow.y-ink.y;
+                // Arena offsets the shadow by four screen pixels. The US
+                // interface stores two horizontal units per screen pixel.
+                if(dx<=0 || dy<=0 || dx>8 || dy>6 ||
+                   std::abs(shadow.X-ink.X-dx)>1 || std::abs(shadow.Y-ink.Y-dy)>1)continue;
+                std::swap(ink,shadow);
+                break;
+            }
+        }
+    }
     // Inclusive field scissors can overlap the lower border by one or
     // two progressive rows. Selection panels also use tinted modulation.
     // Require contiguous coverage at both seams, including the end caps.

@@ -671,6 +671,8 @@ struct RtaOptions {
         unsigned difficulty=s.mode==0 && room::seat()==1?1+s.newDifficulty:s.cards[0][4];
         if(s.mode<=1 && difficulty && difficulty<=4)
             text(197,209,ivory,std::string("Difficulty: ")+levels[difficulty-1]);
+        if(s.mode==3 && players<2)
+            text(197,209,gold,"Waiting for a second player");
         for(unsigned j=0;j<4;++j){
             const unsigned y=241+35*j;
             if(j>=players){text(197,y,muted,"Open");continue;}
@@ -712,7 +714,7 @@ struct RtaOptions {
             for(unsigned j=1;j<=difficultyCount;++j)row(-1,levels[j]);
             row(-1,"Back");
         }else if(screen==modePicker){
-            for(unsigned j=0;j<4;++j)row(-1,j==3 && room::joined()<2?"Competitive (2+ players)":lobbyModes[j]);
+            for(unsigned j=0;j<4;++j)row(-1,lobbyModes[j]);
             row(-1,"Back");
         }else if(screen==heroPicker){
             for(const auto &hero:heroes.choices)row(-1,hero.label);
@@ -821,12 +823,15 @@ struct RtaOptions {
                 else if(yes && screen==difficultyPicker && i<difficultyCount){
                     s.newDifficulty=i+1;show(waitingRoom);
                 }
-                else if(yes && screen==modePicker && i<4 && (i!=3 || room::joined()>=2)){
+                else if(yes && screen==modePicker && i<4){
                     if(i==1){
                         pickingCampaign=room::openCampaignBrowser();
                         if(!pickingCampaign)show(invalidWorld);
                     }else{
+                        // A host can advertise competitive play before anyone joins.
+                        // Lobby::ready and the relay enforce the minimum at start.
                         s.mode=i;room::campaign.clear();show(waitingRoom);
+                        std::fprintf(stderr,"[room] lobby selected mode %u players %u\n",s.mode,room::joined());
                     }
                 }else if(yes && screen==heroPicker){
                     if(i<heroes.choices.size()){

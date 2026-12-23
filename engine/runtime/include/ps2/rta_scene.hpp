@@ -2034,6 +2034,8 @@ inline void snapshot(unsigned records,const char* edition){
         // Carry ownership with this exact frame, never poll RAM on the GPU.
         ui::source.pending.scriptedVideo=desc && !pal &&
             ld32(0x506088)==1 && !ld32(0x506084) && !ld32(0x50602c);
+        if(desc && ld32(pal?0x4f8a20:0x4f7120)==1)
+            ui::source.pending.orderArenaText();
         in.interfaceId=ui::exchange.publish(ui::source.pending);
         models.footCount=models.poses=models.joints=models.previewJoints=models.parts=models.rejected=0;
         firstJoint=jointCount=currentPose=0;

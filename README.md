@@ -92,9 +92,10 @@ Character screen. Lobby Info shows the room code, mode, campaign difficulty
 when applicable, and each player's status. Selecting a new character
 clears readiness until you finish.
 The host can use Select Mode to switch between New Campaign, Load Campaign,
-Arena Co-op and Arena Competitive. Competitive requires at least two players.
-Start Game is available when everyone in the room has a character.
-On an updated room service the host can start alone and stay online.
+Arena Co-op and Arena Competitive. You can select Competitive before a guest
+joins. Start Game requires at least two players in Competitive and a character
+for everyone in any mode. In other modes, an updated room service lets the
+host start alone and stay online.
 If a solo start gets no reply after two seconds, choose Start Solo (Offline)
 to close the room and continue alone. Waiting keeps the room open.
 Starting locks the roster, so wait for any guests before starting.
@@ -143,11 +144,40 @@ dotnet run --project RoomTests -c Release
 
 For mixed two-player gameplay tests, add either `--eu-host` or `--eu-guest` to the launcher defaults test below. Run both directions in the hub, then repeat with `RTA_DISC_TRAVEL=1` and `RTA_DISC_LOOT=5` for Blood1. The updated service negotiates `champions.us200.v1.g1` and accepts `CR60` rooms only under that protocol. Setting `RTA_US_SIMULATION=0` before launching selects legacy edition-specific rooms for troubleshooting.
 
+Run `python engine/tests/rta_import.py` to check private character removal, empty
+equipment markers, spawn points and inventory validation for one to four saved players.
+This test requires a C++20 compiler and no game or save files.
+
 Pass `--large-campaign` to RoomTests to send a full incompressible world
 through four relay seats. For the saved-game test, set `RTA_DISC_IMPORT`
 to a disposable fixture ID and `RTA_TEST_CAMPAIGN_SLOT` to the zero-based
 slot shown first by the save browser. Run RoomTests with
 `--game --launcher-defaults --party-pair --host-import --load-campaign`.
+To create a fresh fixture, run the pair without the import and load flags with
+`RTA_DISC_BROWSER=1` and `RTA_DISC_WRITE=1`, then clear both variables. Use the printed
+guest fixture ID. Create the fixture with both peers on the intended host edition
+(no edition flags for US, both `--eu-host --eu-guest` for EU). Keep the same gameplay
+pack throughout. Test each host with both guest editions and check that both peers
+report the same restored area, difficulty, party size and tick 600 world hash.
+
+For a single-character fixture, add `--verify-import` to compare the complete
+character record received by each peer with the selected save. Include a save
+from a combat area such as Blood1 to exercise enemy simulation at startup.
+The test selects the first browser row. Use a one-slot copy to target a specific
+save. The slot variable selects the comparison file only.
+For a standalone host import omit `--load-campaign`. For a standalone guest
+import omit both `--load-campaign` and `--host-import` and use a fixture from
+the guest edition. Standalone imports start in the hub.
+
+For the Vanguard regression, run `python engine/tests/rta_items.py <fixture-id>`
+with a disposable US hub guest named `b`. The script runs both mixed-edition
+pairings. It prepares a separate test pack with a 137-gold Dawnstrike, isolates
+Rose Tonic from starter potions and checks both peers after use and resale.
+The equipment check calls the disc's damage calculation and stat rebuild.
+For the positive loot check, use a single-character Blood1 fixture with the
+Base, Reborn and example Vanguard packs. Add `--verify-gameplay` to the
+Load Campaign test. It replays 1,000 eligible warmace rolls in the loaded
+area using the same seeds as the hub test.
 
 The network tests start a loopback server, exercise two through four seats,
 verify per-frame input order, simulate UDP loss and check relay-only rooms.

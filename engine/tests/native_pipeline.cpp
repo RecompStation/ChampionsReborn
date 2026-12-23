@@ -417,6 +417,51 @@ int main(int argc,char** argv){
         assert(!menu.text(glyphs,{}));
         assert(menu.text(glyphs,atlas) && menu.sprites[1].label);
         assert(menu.sprites[1].image==atlas && menu.sprites[1].x==4);
+        {
+            display::Interface results;
+            // Captured US Arena Wave 1 title and bonus line (first glyphs).
+            // Shadow and ink are eight horizontal units apart, four vertically.
+            auto smallAtlas=std::make_shared<assets::Texture>();
+            results.sprites={
+                {atlas,0x80000000,-112,-118,160,321.25f,-26,-84,203,338.25f,0,0,2048,2048,6,true},
+                {atlas,0x80345e82,-120,-122,160,321.25f,-34,-88,203,338.25f,0,0,2048,2048,6,true},
+                {smallAtlas,0x80000000,-262,120,25,130.25f,-226,142,43,141.25f,0,0,2048,2048,6,true},
+                {smallAtlas,0x80345e82,-270,116,25,130.25f,-234,138,43,141.25f,0,0,2048,2048,6,true}
+            };
+            results.orderArenaText();
+            for(unsigned i:{0u,2u}){
+                assert(results.sprites[i].color==0x80345e82);
+                assert(results.sprites[i+1].color==0x80000000);
+            }
+            display::Widget letter{};
+            letter.image=atlas;letter.label=true;letter.color=0x8040a0ff;
+            letter.X=20;letter.Y=24;letter.U=20;letter.V=12;
+            auto second=letter;
+            second.x+=21;second.X+=21;second.u+=20;second.U+=20;
+            auto shadow=[](display::Widget q){
+                q.color=0x80000000;q.x+=3;q.X+=3;q.y+=3;q.Y+=3;
+                return q;
+            };
+            results.sprites={shadow(letter),shadow(second),letter,second};
+            results.orderArenaText();
+            assert(results.sprites[0].color==letter.color && results.sprites[1].color==second.color);
+            assert(results.sprites[2].color==0x80000000 && results.sprites[3].x==24);
+            for(unsigned kind=0;kind<6;++kind){
+                auto other=shadow(letter);
+                if(kind==0)other.label=false;
+                if(kind==1)other.layer++;
+                if(kind==2)other.u++;
+                if(kind==3)other.right++;
+                if(kind==4)other.x+=20;
+                if(kind==5)other.image=std::make_shared<assets::Texture>();
+                results.sprites={other,letter};
+                results.orderArenaText();
+                assert(results.sprites.front().color==other.color);
+            }
+            results.sprites={letter,shadow(letter),shadow(second),second};
+            results.orderArenaText();
+            assert(results.sprites[0].color==letter.color && results.sprites[2].color==second.color);
+        }
         menu.sprites.resize(8191);
         assert(!menu.text(glyphs,atlas) && menu.sprites.size()==8191);
         auto box=std::make_unique<display::FrameMailbox<Layer>>();

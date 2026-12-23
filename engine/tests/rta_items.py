@@ -46,7 +46,10 @@ def prepare(source, target, european, blob):
             # Populate the isolated copy only. The first weapon remains equipped.
             bag = 0x32e + 0x130
             rows = blob.split('|')[2].split(';')
-            counts = [0]+[struct.unpack_from('<I',data,bag+group*4616+4608)[0] for group in (1,2)]
+            # Rebuild the loose-item bag so automatic healing cannot pick the
+            # starter potion instead of the Rose Tonic under test.
+            data[bag+2*4616:bag+3*4616] = bytes(4616)
+            counts = [0,struct.unpack_from('<I',data,bag+4616+4608)[0],0]
             for row in rows:
                 index,_,_,_,damage,element,low,high = map(int,row.split(',')[1:9])
                 group = content.inventory_bag(index)
@@ -62,7 +65,7 @@ def prepare(source, target, european, blob):
                     struct.pack_into('<I',data,0x32e+0x43f0+4*equipment[uid],1000+slot)
                 p = bag+group*4616+slot*72
                 data[p:p+72] = bytes(72)
-                struct.pack_into('<IH',data,p,index,1)
+                struct.pack_into('<IH',data,p,index,2 if uid=='vanguard.rose_tonic' else 1)
                 at = position(base+64*index+40)
                 # Use the first model, not the catalogue's model count.
                 flags = struct.unpack_from('<Q',image,at)[0] & ~(31 << 11)
@@ -93,7 +96,10 @@ if __name__=='__main__':
         raise ValueError('Invalid fixture pointer')
     # This fixture supplies its own Vanguard definitions and fixed inventory slots.
     sources = list(content.inputs(ROOT/'Content','rta',bundled=True))[:2]
-    sources.append(('vanguard',(ROOT/'examples/vanguard/manifest.json').read_bytes()))
+    demo = json.loads((ROOT/'examples/vanguard/manifest.json').read_bytes())
+    # Use a nonzero price with a remainder to verify both the charge and resale rounding.
+    next(item for item in demo['definitions'] if item['id']=='vanguard.dawnstrike')['price'] = 137
+    sources.append(('vanguard',json.dumps(demo).encode()))
     payload = content.compile_packs(sources)
     pack = content.encode_pack(payload)
     digest = content.gameplay_hash(payload)
@@ -109,7 +115,7 @@ if __name__=='__main__':
             Path(staging).rename(target)
             try:
                 subprocess.run(['dotnet','run','-c','Release','--project','RoomTests','--',
-                                '--game','--party-pair','--launcher-defaults','--item-collection',
+                                '--game','--party-pair','--launcher-defaults','--item-collection','--verify-import','--verify-gameplay',
                                 '--eu-guest' if european else '--eu-host'],cwd=ROOT,check=True,
                                env=dict(os.environ,RTA_DISC_IMPORT=run))
             finally:

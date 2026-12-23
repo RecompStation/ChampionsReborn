@@ -800,9 +800,9 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
         nativeProbe::observedCount=0;
         useUsSimulation=candidate && request[7]==12 && reply[0]==0xe4;
         nativeProbe::discMode=useUsSimulation || (candidate && request[7]==12 && reply[0]==0xe3);
-        // Arena actors cache rates and AI deadlines before the first area
-        // tick. The simulation choice only becomes known at negotiation.
-        champions::room::usTiming=useUsSimulation && lobbyState.committed && lobbyState.mode>=2;
+        // Loaded campaigns can start in combat just like Arena. Actors cache
+        // rates and AI deadlines before the first area tick in either mode.
+        champions::room::usTiming=useUsSimulation && lobbyState.committed && lobbyState.mode!=0;
         if(useUsSimulation)std::fprintf(stderr,"[room] US 2.00 simulation negotiated\n");
         // The legacy host-event path is US-only. Never use it as a fallback
         // for a PAL session that failed original-loop negotiation.
@@ -1088,6 +1088,19 @@ static unsigned catalogLevel(const unsigned char *name,unsigned size){
 // Shared full level image. Only accept a simple catalog destination.
 // The remaining opaque level script state still requires a trusted host.
 static constexpr unsigned firstPlayer=0x320, playerStride=0x4c3e;
+// Called only after validating the host world. Preserve occupied spawn points
+// and place additional players at the leader, without sharing private heroes.
+static void clearCampaignParty(std::string &world){
+    const unsigned occupied=static_cast<unsigned char>(world[0x6a]);
+    for(unsigned i=0;i<4;++i){
+        char *row=world.data()+firstPlayer+i*playerStride;
+        if(i>=occupied)std::memcpy(row,world.data()+firstPlayer,14);
+        char *hero=row+14;
+        std::memset(hero,0,playerStride-14);
+        // Card index zero is a real item. Empty bags require all 17 slots unequipped.
+        std::memset(hero+0x43f0,0xff,17*sizeof(std::uint32_t));
+    }
+}
 static const items::Collection &itemCollection(){
     static const auto collection=[]{
         items::Collection result;
@@ -3843,11 +3856,136 @@ bool presentDiscFrame(Cpu &cpu){
     set32(cpu.r[4],0);set32(cpu.r[31],regional(0x32326c,0x324500u));
     return true;
 }
+// Exercise the loot success hook in the currently loaded level. Use exactly
+// the same eligible warmace and RNG sequence on both discs and in both areas.
+static void verifyAreaDrops(){
+    constexpr unsigned sp=0x1fff000-1024,item=sp+800;
+    nativeProbe::Preserve<1024> scratch(sp);
+    nativeProbe::Preserve<4> rng(discAddr::seed());
+    Cpu roll{};
+    set32(roll.r[29],sp);st32(sp+592,item);st32(sp+760,regional(0x1017fc,0x101830));
+    unsigned hits=0;
+    for(unsigned seed=1;seed<=1000;++seed){
+        std::memset(g_ram+item,0,72);
+        auto def=regional(0x3f7650,0x3f8f50)+64*80;
+        st32(item,def);st16(item+4,1);st64(item+8,ld64(def+40)&~(31ull<<11));
+        for(unsigned j=36;j<68;j+=8)st16(item+j,65535);
+        st32(discAddr::seed(),seed);
+        rebornItemRoll(roll);
+        if(auto v=namedWeapon(item);v && v->title=="Dawnstrike")++hits;
+    }
+    std::fprintf(stderr,"[room] gameplay area %.32s Dawnstrike %u/1000\n",
+                 g_ram+regional(0x41b721,0x41d021),hits);
+}
+
+static unsigned testOffer(){
+    for(unsigned i=0;i<64;++i){
+        auto item=merchantItem(0,i);
+        if(!item)break;
+        if(auto v=namedWeapon(item);v && v->title=="Dawnstrike")return item;
+    }
+    return 0;
+}
+
+// The disposable guest issues ordinary commands. Observe the results on
+// both peers before the existing drop/pickup test moves any inventory.
+static void verifyTransactions(unsigned tick){
+    unsigned hero=discAddr::party()+0x4c30,gold=hero+228,count=hero+0x130+4608;
+    constexpr unsigned top=0x1fff000;
+    nativeProbe::Preserve<4096> stack(top-4096);
+    Cpu c{};c.budget=100000;
+    set32(c.r[29],top);set32(c.r[31],0x100000);set32(c.r[4],1);
+    if(tick==55){
+        st32(gold,500);
+        std::fprintf(stderr,"[room] gameplay start gold %u items %u\n",ld32(gold),ld32(count));
+        unsigned offer=testOffer();
+        if(localSeat==1 && offer){
+            set32(c.r[5],offer);
+            call(c,regional(0x1c5f78,0x1c6c98),0);
+        }
+    }else if(tick==85){
+        unsigned n=ld32(count);
+        auto item=n?discItem(1,0,n-1):0;
+        auto v=item?namedWeapon(item):nullptr;
+        std::fprintf(stderr,"[room] gameplay purchase %s gold %u items %u\n",
+                     v?v->title.c_str():"missing",ld32(gold),n);
+        if(localSeat==1 && v && v->title=="Dawnstrike"){
+            set32(c.r[5],n-1);set32(c.r[6],0);set32(c.r[7],8);
+            set32(c.r[8],74);set32(c.r[9],1);set32(c.r[10],1);
+            call(c,regional(0x1d1330,0x1d2080),0);
+        }
+    }else if(tick==115){
+        std::fprintf(stderr,"[room] gameplay resale gold %u items %u\n",ld32(gold),ld32(count));
+        for(unsigned i=0;i<64;++i){
+            unsigned item=discItem(1,2,i);
+            if(!item)break;
+            if(auto v=namedWeapon(item);v && v->title=="Rose Tonic")
+                std::fprintf(stderr,"[room] gameplay starting tonic count %u\n",ld16(item+4));
+        }
+        // The native quick-use command selects a healing tier by missing HP.
+        st32(hero+172,0x3f800000);st32(hero+180,0);
+        if(localSeat==1){
+            set32(c.r[5],0);set32(c.r[8],~0u);
+            call(c,regional(0x1c55e0,0x1c62d8),0);
+        }
+    }else if(tick==205){
+        float hp;
+        std::memcpy(&hp,g_ram+hero+172,4);
+        for(unsigned i=0;i<64;++i){
+            unsigned item=discItem(1,2,i);
+            if(!item)break;
+            if(auto v=namedWeapon(item);v && v->title=="Rose Tonic")
+                std::fprintf(stderr,"[room] gameplay tonic %s count 2 -> %u hp 1 -> %.2f\n",
+                             hp>1 && ld16(item+4)==1?"verified":"failed",ld16(item+4),hp);
+        }
+    }
+}
+
+// The native stat rebuild touches both player records. Restore the EE
+// snapshot before resuming the scripted multiplayer run.
+static void verifyEquipment(unsigned hero){
+    constexpr unsigned top=0x1fff000, scratch=top+64;
+    unsigned mace=testOffer();
+    if(!mace)return;
+    const std::vector<unsigned char> saved(g_ram,g_ram+0x2000000);
+    auto invoke=[&](unsigned pc,unsigned a=0,unsigned b=0,unsigned d=0,unsigned e=0,unsigned f=0){
+        Cpu c{};c.budget=2000000;
+        set32(c.r[29],top);set32(c.r[31],0x100000);
+        set32(c.r[4],a);set32(c.r[5],b);set32(c.r[6],d);set32(c.r[7],e);set32(c.r[8],f);
+        call(c,pc,0);
+        return c.pc==0x100000;
+    };
+    auto damage=[&](unsigned item){
+        if(!invoke(regional(0x104100,0x104134),item,scratch+80,scratch+84,1))return std::array<unsigned,2>{};
+        // The disc stores its rounded min/max as two integer words.
+        return std::array<unsigned,2>{ld32(scratch+80),ld32(scratch+84)};
+    };
+    // Compare the same model with and without its rolled effects.
+    std::memcpy(g_ram+scratch,g_ram+mace,72);
+    std::memset(g_ram+scratch+36,255,32);
+    auto plain=damage(scratch), enhanced=damage(mace);
+    unsigned boots=hero+0x43f0+10*4, equipped=ld32(boots);
+    st32(boots,0);
+    bool stats=invoke(regional(0x1b6458,0x1b7180));
+    auto stamina=ld32(hero+156),dex=ld32(hero+152);
+    st32(boots,equipped);
+    stats=stats && invoke(regional(0x1b6458,0x1b7180));
+    std::fprintf(stderr,"[room] gameplay gear %s damage %u-%u -> %u-%u stamina %u -> %u dex %u -> %u\n",
+        stats && plain[0]>0 && enhanced[0]>plain[0] && enhanced[1]>plain[1] && ld32(hero+156)==stamina+6 && ld32(hero+152)==dex+2?"verified":"failed",
+        plain[0],plain[1],enhanced[0],enhanced[1],stamina,ld32(hero+156),dex,ld32(hero+152));
+    std::memcpy(g_ram,saved.data(),saved.size());
+}
+
 void finishDiscFrame(){
     if(!loop.running)return;
     using namespace nativeProbe;
     if(!loop.presenting)loop.simulationSeed=ld32(discAddr::seed());
     else st32(discAddr::seed(),loop.simulationSeed);
+    if(!loop.reset && loop.tick==32 && os::env("RTA_FRAME_TEST")=="1" &&
+       (os::env("RTA_TEST_WEAPONS")=="1" || os::env("RTA_TEST_AREA_DROPS")=="1"))verifyAreaDrops();
+    if(!loop.reset && seats==2 && areaKey==0xe48d64ec &&
+       (loop.tick==55 || loop.tick==85 || loop.tick==115 || loop.tick==205) &&
+       os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_TEST_WEAPONS")=="1")verifyTransactions(loop.tick);
     if(!loop.reset && loop.tick==32 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1"){
         if(!itemCollection().empty() && os::env("RTA_TEST_WEAPONS")=="1"){
             for(unsigned bag=0;bag<3;++bag)for(unsigned i=0;i<64;++i){
@@ -3863,6 +4001,7 @@ void finishDiscFrame(){
             auto guest=discAddr::party()+0x4c30;
             std::fprintf(stderr,"[room] disc guest equipment stamina %u -> %u dexterity %u -> %u\n",
                          ld32(guest+132),ld32(guest+156),ld32(guest+128),ld32(guest+152));
+            verifyEquipment(guest);
             // Round-trip imported items on scratch memory. No player writes.
             constexpr unsigned top=0x1fff000;
             Preserve<16384> scratch(top-16384);
@@ -4825,13 +4964,7 @@ void poll() {
         if(state==aligning && !campaign.empty()){
             if(!managed || !supportsCampaign() || campaign.size()!=0x4bc78 ||
                (!localSeat && !validCampaign(campaign))){fail();return;}
-            // Never send the old party's character records. Retain spawn
-            // points for occupied seats and use the leader spawn for extras.
-            if(!localSeat)for(unsigned i=0;i<4;++i){
-                char *row=campaign.data()+firstPlayer+i*playerStride;
-                if(i>=unsigned((unsigned char)campaign[0x6a]))std::memcpy(row,campaign.data()+firstPlayer,14);
-                std::memset(row+14,0,playerStride-14);
-            }
+            if(!localSeat)clearCampaignParty(campaign);
             if(!callLauncher(12,0,0,reinterpret_cast<unsigned char*>(campaign.data()))){fail();return;}
             transferPercent=0;
             state=transferring;

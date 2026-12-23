@@ -165,6 +165,7 @@ def catalogue():
 def check_build(sources):
     c.require(len(sources) <= 32, 'Too many content packs')
     blob = c.compile_packs(sources.items())
+    c.validate_gameplay(c.split_names(blob)[0])
     c.require(c.decode_pack(c.encode_pack(blob)) == blob, 'Gameplay pack round trip failed')
     return blob
 

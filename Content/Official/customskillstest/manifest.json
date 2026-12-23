@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "id": "customskillstest",
+  "version": 1,
+  "requires": {
+    "reborn": 1
+  },
+  "definitions": [],
+  "labels": {},
+  "merchants": {},
+  "skills": [
+    {
+      "id": "customskillstest.honor_guard",
+      "tree": "warrior",
+      "template": "native",
+      "displayName": "Honor guard",
+      "slot": 103,
+      "level": 1,
+      "maxRank": 10,
+      "mana": 12,
+      "cooldown": 90,
+      "power": 35,
+      "perRank": 7,
+      "radius": 8,
+      "native": 11,
+      "companions": [
+        {
+          "creature": 11,
+          "count": 2,
+          "limit": 2,
+          "seconds": 0,
+          "health": 100,
+          "damage": 100,
+          "guard": 0,
+          "scaling": 0,
+          "level": 1,
+          "formation": 0,
+          "behavior": 0,
+          "arrival": 0,
+          "departure": 0,
+          "size": 100
+        }
+      ]
+    }
+  ]
+}

@@ -251,6 +251,13 @@ public partial class Editor
         var source=File.ReadAllBytes(manifest);
         try{Pack.MoveFolder(manifest,official,Array.Empty<byte>());throw new Exception("Stale move succeeded");}
         catch(IOException){}
+        Directory.CreateDirectory(official);
+        var note=Path.Combine(official,"notes.txt");
+        File.WriteAllText(note,"preserve");
+        try{Pack.MoveFolder(manifest,official,source);throw new Exception("Moved onto a nonempty folder");}
+        catch(IOException){}
+        Check(File.ReadAllText(note)=="preserve","Overwrote existing files");
+        File.Delete(note);
         Pack.MoveFolder(manifest,official,source);
         Check(!Directory.Exists(testing),"Duplicate testing folder");
         Pack.MoveFolder(Path.Combine(official,"manifest.json"),testing,source);

@@ -16,6 +16,21 @@ import rta_saves as saves
 
 
 class Framework(unittest.TestCase):
+    def test_empty_pack_directories(self):
+        expected=list(content.inputs(self.root,'rta'))
+        for section in ('Official','Expansions'):
+            folder=self.root/section/'customskills'
+            folder.mkdir(parents=True)
+            for bundled in (False,True):
+                self.assertEqual(list(content.inputs(self.root,'rta',bundled=bundled)),expected)
+            (folder/'notes.txt').write_text('preserve')
+            with self.assertRaisesRegex(ValueError,'Missing manifest.json.*customskills'):
+                list(content.inputs(self.root,'rta'))
+            (folder/'notes.txt').unlink()
+        self.manifest.unlink()
+        with self.assertRaisesRegex(ValueError,'Missing manifest.json.*Reborn'):
+            list(content.inputs(self.root,'rta'))
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

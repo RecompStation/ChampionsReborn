@@ -3,6 +3,7 @@ import json
 import os
 import re
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,7 +32,12 @@ def effect(kind='damagePercent',event='learned',amount=10,**kw):
 
 class Skills(unittest.TestCase):
     def setUp(self):
-        self.root=ENGINE.parent/'Content'
+        # Fixtures allocate slots starting at 103. Local promoted packs may already own them.
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root=Path(tmp.name)/'Content'
+        for folder in ('Base','Reborn','Official/nova'):
+            shutil.copytree(ENGINE.parent/'Content'/folder,self.root/folder)
         self.sources=dict(c.inputs(self.root,'rta',bundled=True))
         self.nova=json.loads(self.sources['nova'])
         self.skill=self.nova['skills'][0]
@@ -201,6 +207,29 @@ class Skills(unittest.TestCase):
             edits=pack['skillTrees']['warrior']
             self.assertEqual(edits['s103']['parent'],'n1')
             self.assertEqual(edits['n4']['parent'],'s103')
+
+    def test_launcher_skill_cache(self):
+        for section in ('Expansions','Official'):
+            pack=self.root/section/'companions'
+            pack.mkdir(parents=True)
+            for pets in (None,[GROUP[0]],GROUP):
+                skill=dict(self.skill,template='native',native=11,slot=103,id='companions.guard',tree='warrior')
+                if pets:
+                    skill['companions']=pets
+                manifest=dict(schema=1,id='companions',version=1,requires={'reborn':1},
+                              definitions=[],labels={},skills=[skill])
+                (pack/'manifest.json').write_text(json.dumps(manifest))
+                progress=self.root.parent/'Progress'
+                first=c.launch(self.root,'rta',progress,None,with_names=True)
+                self.assertIn('companions.guard',first[1])
+                self.assertIn('!11,0,0',first[1])
+                self.assertEqual('^' in first[1],bool(pets))
+                self.assertEqual(first[2],'official' if section=='Official' else 'modified')
+                self.assertEqual(first,c.launch(self.root,'rta-eu-101',progress,None,with_names=True))
+            (pack/'manifest.json').unlink()
+        for invalid in (b'1|a!1',b'1|~a^1',b'1|~a!1^bad',b'1|~a!1^1^2',b'1|~a!'):
+            with self.assertRaisesRegex(ValueError,'Invalid gameplay cache'):
+                c.validate_gameplay(invalid)
 
     def test_companion_example(self):
         example=(ENGINE.parent/'examples/companions/manifest.json').read_bytes()

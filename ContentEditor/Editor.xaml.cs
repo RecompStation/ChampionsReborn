@@ -271,7 +271,7 @@ public partial class Editor : Window
            (!string.Equals(path,target,StringComparison.OrdinalIgnoreCase) || LocationOfPack()!="Official"))
             throw new InvalidDataException("Save as an expansion first, then use Promote to official on the Pack tab.");
         if(relative.StartsWith("Expansions/",StringComparison.OrdinalIgnoreCase) &&
-           Directory.Exists(Pack.At($"Content/Official/{Id}")))
+           File.Exists(Pack.At($"Content/Official/{Id}/manifest.json")))
             throw new InvalidDataException("This ID is official. Use Move to testing on the Pack tab.");
         if(relative.StartsWith("Expansions/",StringComparison.OrdinalIgnoreCase) && relative!=$"Expansions/{Id}/manifest.json")
             throw new InvalidDataException("Use Save as expansion to match the folder and pack ID.");

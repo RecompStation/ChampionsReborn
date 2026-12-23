@@ -120,10 +120,14 @@ internal static class Pack
         foreach(string path in new[]{manifest,source,Path.GetDirectoryName(source)!,parent})
             if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)
                 throw new IOException("Cannot move linked pack paths.");
-        if(Directory.Exists(target) || File.Exists(target))
+        if(File.Exists(target) || (Directory.Exists(target) &&
+            ((File.GetAttributes(target)&FileAttributes.ReparsePoint)!=0 || Directory.EnumerateFileSystemEntries(target).Any())))
             throw new IOException("A folder or file already exists at the destination.");
         if(!File.ReadAllBytes(manifest).SequenceEqual(original))
             throw new IOException("The manifest changed on disk. Reopen it before moving.");
+        // Only an empty placeholder may be replaced. Nonrecursive deletion
+        // also fails if another process populated it during the checks.
+        if(Directory.Exists(target))Directory.Delete(target,recursive:false);
         Directory.Move(source,target);
     }
     public static void Write(string path, string json, byte[]? previous)

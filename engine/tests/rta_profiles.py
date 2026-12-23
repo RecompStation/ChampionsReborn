@@ -12,6 +12,10 @@ import launcher
 import rta_profile as rp
 
 
+CURRENT_RUNTIME = (b'RTA_CONTENT_V1 RTA_ITEMS_V1 RTA_SHOPS_V3 RTA_SKILLS_V2 RTA_TREES_V1 '
+                   b'RTA_SKILL_CAP128_V2 RTA_PASSIVES_V1 RTA_RECIPES_V1 RTA_COMPANIONS_V1')
+
+
 class Profiles(unittest.TestCase):
     def test_arena_deadlines(self):
         import rta_simulation as sim
@@ -107,7 +111,7 @@ class Profiles(unittest.TestCase):
         pack.parent.mkdir()
         binary = self.root/'build/native-rta/ps2run'
         binary.parent.mkdir(parents=True)
-        binary.write_bytes(b'RTA_CONTENT_V1 RTA_ITEMS_V1 RTA_SHOPS_V3 RTA_SKILLS_V2')
+        binary.write_bytes(CURRENT_RUNTIME)
         binary.chmod(0o700)
         with patch.multiple(launcher, **paths), patch('updates.manage',return_value=False), \
              patch.object(content,'RELEASE_HASH',reference), patch.object(launcher,'detect',return_value=self.profiles['rta']), \
@@ -139,7 +143,7 @@ class Profiles(unittest.TestCase):
                 self.iso.write_bytes(data)
                 binary = self.root/'build'/('native-'+game)/'ps2run'
                 binary.parent.mkdir(parents=True)
-                binary.write_bytes(b'RTA_CONTENT_V1 RTA_ITEMS_V1 RTA_SHOPS_V3 RTA_SKILLS_V2')
+                binary.write_bytes(CURRENT_RUNTIME)
                 binary.chmod(0o700)
                 with patch.object(launcher,'detect',return_value=self.profiles[game]):
                     for enabled in (True,False):

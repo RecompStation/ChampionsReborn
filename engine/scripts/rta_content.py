@@ -147,13 +147,19 @@ def inputs(root, game, *, bundled=False):
         folder=root/section
         if folder.exists():
             require(folder.is_dir() and not linked(folder), 'Invalid pack directory')
-            paths.extend(sorted(p for p in folder.iterdir() if p.is_dir()))
+            for pack in sorted(p for p in folder.iterdir() if p.is_dir()):
+                require(not linked(pack), f'Invalid manifest path in {pack.name}')
+                # A cancelled Save As can leave an empty destination directory.
+                if not any(pack.iterdir()):
+                    continue
+                paths.append(pack)
     require(all(p.name == p.name.lower() for p in paths[2:]), 'Use lowercase expansion folders')
     require(len(paths) <= 32, 'Too many content packs')
     for folder in paths:
         path = folder/'manifest.json'
         require(not linked(folder) and not path.is_symlink(),
                 f'Invalid manifest path in {folder.name}')
+        require(path.is_file(), f'Missing manifest.json in {folder}. Restore the manifest or move the incomplete pack outside Content.')
         require(path.stat().st_size <= 131072, 'Oversized manifest')
         yield folder.name, path.read_bytes()
 
@@ -1240,6 +1246,15 @@ def prepare(root, game, progress, binary=None, *, reference=None, with_names=Fal
     return checked(progress, blob, reference, with_names,root)
 
 
+def validate_gameplay(blob):
+    # Only skill rows can carry numeric action/effect (!) and companion (^) data.
+    core, sep, skills = blob.partition(b'~')
+    require(len(blob)<=PACK_LIMIT and
+            re.fullmatch(rb'1\|[a-z0-9_,.;-]*(?:\|[a-z0-9_,.;]+(?:\|[0-9,;]+)?)?', core) and
+            (not sep or all(re.fullmatch(rb'[a-z0-9_,.]+(?:![0-9,]+(?:\^[0-9,]+)?)?', row)
+                            for row in skills.split(b';'))), 'Invalid gameplay cache')
+
+
 def checked(progress, blob, reference, with_names,root=None):
     # Cache integrity covers the complete artifact. Save identity covers only gameplay.
     blob,names=split_names(blob)
@@ -1250,7 +1265,7 @@ def checked(progress, blob, reference, with_names,root=None):
         version = (progress/'current').read_text().strip()
         require(re.fullmatch('[0-9]{19}', version), 'Invalid Reborn save pointer')
         validate(progress/version, digest,content_root=root)
-    require(len(blob)<=PACK_LIMIT and re.fullmatch(rb'1\|[a-z0-9_,.;-]*(?:\|[a-z0-9_,.;]+(?:\|[0-9,;]+)?)?(?:~[a-z0-9_,.;]+)?', blob), 'Invalid gameplay cache')
+    validate_gameplay(blob)
     result=digest, blob.decode('ascii')
     return (*result,names) if with_names else result
 

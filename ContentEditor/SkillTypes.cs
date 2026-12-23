@@ -42,7 +42,7 @@ public partial class Editor
         133=>"Undead Knight",135=>"War Boar",
         _=>Pretty(catalog["creaturePreviews"]![id-101]!.ToString())
     };
-    void ChangeAction(JsonObject skill,string key)
+    void ConfigureAction(JsonObject skill,string key)
     {
         string old=skill["template"]!.ToString();
         bool native=int.TryParse(key,out int id);
@@ -66,6 +66,10 @@ public partial class Editor
             skill["power"]=2;skill["perRank"]=1;skill["mana"]=0;skill["cooldown"]=0;
         }
         if(next=="trait" && skill["effects"]==null)skill["effects"]=new JsonArray(NewEffect());
+    }
+    void ChangeAction(JsonObject skill,string key)
+    {
+        ConfigureAction(skill,key);
         Changed();Navigate("Skills",selected);
     }
     void TypePicker(Panel panel,JsonObject skill)

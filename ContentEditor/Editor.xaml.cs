@@ -80,7 +80,7 @@ public partial class Editor : Window
             sections.Add(name,button);
             Nav.Children.Add(button);
         }
-        CheckButton.Click+=(_,_)=>Run(Validate);
+        CheckButton.Click+=(_,_)=>Run(()=>ReviewPack(true));
         Records.SelectionChanged+=(_,_)=>{
             if(!updating && Records.SelectedItem is ListBoxItem row){
                 selected=(string)row.Tag;
@@ -244,10 +244,29 @@ public partial class Editor : Window
         Navigate("Pack");
         Message(promote?"Official source moved. Build a new release to distribute it.":"Moved to local testing.");
     }
-    void Validate()
+    void Validate()=>ReviewPack(false);
+    void ReviewPack(bool show)
     {
         var result=Pack.Compiler("validate",Pack.Print(doc));
-        Message("Valid with installed packs   ·   "+result["size"]+" bytes   ·   "+result["hash"]!.ToString()[..12]+(Dirty?"   ·   Unsaved":""));
+        var notes=result["warnings"]?.AsArray()??new JsonArray();
+        var message="Valid with installed packs   ·   "+result["size"]+" bytes   ·   "+result["hash"]!.ToString()[..12]+(Dirty?"   ·   Unsaved":"");
+        Message(notes.Count==0?message:$"{message}   ·   {notes.Count} advisories   ·   Validate for details");
+        if(show && notes.Count>0){
+            var body=new StackPanel{Margin=new Thickness(22)};
+            body.Children.Add(Text("Skill review",22,"#215951",true));
+            body.Children.Add(Text("The pack is valid. Check these settings before playtesting.",14));
+            foreach(var note in notes){
+                var line=Text("•  "+note,14,"#793519");
+                line.Margin=new Thickness(0,14,0,0);
+                body.Children.Add(line);
+            }
+            var window=new Window{Title="Validation",Owner=this,Width=540,MaxHeight=Math.Max(350,ActualHeight*.8),
+                SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterOwner,
+                Content=new ScrollViewer{Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
+            var close=Btn("Close",window.Close,true);
+            close.IsCancel=true;close.Margin=new Thickness(0,18,0,0);body.Children.Add(close);
+            window.ShowDialog();
+        }
     }
     void Save(bool choose,bool expansion=false)
     {
@@ -330,7 +349,7 @@ public partial class Editor : Window
             AddPanel.Children.Add(Btn("Back to skills",()=>Navigate("Skills")));
         }else if(page=="Skills"){
             foreach(var skill in Skills)Row(skill["id"]!.ToString(),skill["displayName"]!.ToString(),
-                $"{JobTitle(skill["tree"]!.ToString())}   ·   Level {skill["level"]}   ·   {SkillType(skill)}");
+                $"{ClassLabel(skill)}   ·   Level {skill["level"]}   ·   {SkillType(skill)}");
             AddPanel.Children.Add(Btn("+   Add skill",AddSkill,true));
             if(Id!="spellbook" && File.Exists(Pack.At("examples/spellbook/manifest.json")))
                 AddPanel.Children.Add(Btn("Open skill examples",()=>{

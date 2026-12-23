@@ -18,7 +18,22 @@ inline void rankText(unsigned obj,unsigned stack,unsigned current=0,unsigned sea
             for(unsigned i=0;i<2;i++){
                 unsigned n=current+i;
                 auto line=n && n<=s->ranks?format(*s,pattern,n,seat):std::string{};
-                writeLine(stack+1584+i*1024,line,512);
+                const unsigned dest=stack+1584+i*1024;
+                // Preserve the game's computed damage range for modular spells.
+                // Its prefix is valid with the original power formula only.
+                if(!line.empty() && !s->type && !s->rule(2) && s->rankDescription.empty()){
+                    std::string amount;
+                    for(unsigned j=0;j<32;j++){
+                        auto ch=ld16(dest+2*j);
+                        if((ch<'0' || ch>'9') && ch!='-')break;
+                        amount+=char(ch);
+                    }
+                    auto dash=amount.find('-'),end=line.find(" power,");
+                    if(amount.size()<32 && dash>0 && dash!=std::string::npos && dash+1<amount.size() &&
+                       amount.find('-',dash+1)==std::string::npos && end!=std::string::npos)
+                        line=amount+" "+property(*s,"element",n,casterLevel(seat))+" damage"+line.substr(end+6);
+                }
+                writeLine(dest,line,512);
             }
             return;
         }
@@ -47,22 +62,6 @@ inline void rankText(unsigned obj,unsigned stack,unsigned current=0,unsigned sea
             }
         }
         return;
-    }
-    if(!s || s->type || (!s->element && !s->shape))return;
-    constexpr const char* types[]={"fire","cold","poison","shock","physical"};
-    constexpr const char* shapes[]={"ring","cone","bolt","chain","cloud"};
-    for(unsigned at:{stack+1584,stack+2608}){
-        unsigned i=0;
-        while(i<32){
-            auto c=ld16(at+2*i);
-            if((c<'0' || c>'9') && c!='-')break;
-            ++i;
-        }
-        if(!i || i==32)continue;
-        char line[96];
-        std::snprintf(line,sizeof(line)," %s damage, %u ft %s.",types[s->element],
-            (s->shape==2 || s->shape==3)?s->range:s->radius,shapes[s->shape]);
-        for(unsigned j=0;;j++){st16(at+2*(i+j),line[j]);if(!line[j])break;}
     }
 }
 

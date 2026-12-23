@@ -278,6 +278,30 @@ inline std::string format(const Skill& s,std::string_view pattern,unsigned n,uns
     }
     return out;
 }
+inline std::string defaultDetails(const Skill& s){
+    if(!s.pets.empty()){
+        if(s.pets.size()==2)return "Summons {creature} and {creature2} companions to fight alongside you.";
+        return "Summons {creature} companions to fight alongside you.";
+    }
+    if(!s.type){
+        constexpr const char* shapes[]={"Release an expanding ring","Strike in a cone","Launch a bolt","Chain attacks between enemies","Create a lingering cloud"};
+        constexpr const char* status[]={""," Can freeze enemies."," Can slow enemies."," Can burn enemies."," Can poison enemies."};
+        return std::string(shapes[s.shape])+" dealing {element} damage."+status[s.status];
+    }
+    if(s.attribute())return "Permanently increases an attribute while this skill is learned.";
+    if(s.type==10){
+        constexpr const char* events[]={"while learned","after casting","on cast","when dealing damage","when taking damage","on spell contact","in a party aura"};
+        std::string text="Passive effects";
+        unsigned seen=0;
+        for(auto& e:s.effects)if(!(seen&(1u<<e.event))){
+            text+=seen?", ":" ";
+            text+=events[e.event];seen|=1u<<e.event;
+        }
+        return text+".";
+    }
+    // The original action supplies its localized details for unmodified mechanics.
+    return {};
+}
 inline std::string defaultRank(const Skill& s){
     if(!s.pets.empty()){
         if(s.pets.size()==2)return "{count} x {creature} Lv {level}, {count2} x {creature2} Lv {level2}.";
@@ -285,14 +309,23 @@ inline std::string defaultRank(const Skill& s){
         if(s.pets[0].creature!=90)text+=" Enchant {enchant}%.";
         return text;
     }
+    if(!s.type && (!s.rules.empty() || s.shape || s.status || s.element)){
+        std::string line="{power} {element} power, ";
+        line+=s.shape==2 || s.shape==3?"{range} ft {shape}.":"{radius} ft {shape}.";
+        if(s.shape==3)line+=" Targets {targets}.";
+        if(s.shape==4 || s.status)line+=" Duration {duration} ticks.";
+        return line+" Mana {mana}.";
+    }
     if(!s.rules.empty()){
-        if(s.type==0)return "{power} {element} power, {radius} ft {shape}. Mana {mana}.";
         if(s.type==9){
             std::string line;
             for(auto& c:s.columns)if(c.index<4)line+="Stat "+std::to_string(c.index+1)+" {stat"+std::to_string(c.index)+"}. ";
             if(!line.empty())return line+"Mana {mana}.";
         }
-        if(s.type>=1 && s.type<=4)return s.passive()?"Power {power}.":"Power {power}. Mana {mana}.";
+        if(s.type==1)return "Healing power {power}. Mana {mana}.";
+        if(s.type==2)return "Fire weapon power {power}. Mana {mana}.";
+        if(s.type==3)return "Counterattack power {power}.";
+        if(s.type==4)return "Disease power {power}. Mana {mana}.";
     }
     return {};
 }
@@ -305,7 +338,7 @@ inline unsigned details(unsigned ptr,unsigned fallback,unsigned current=1,unsign
     auto s=lookup(ptr);
     if(!s)return fallback;
     std::string text=s->description;
-    if(text.empty() && !s->pets.empty())text="Summons companions to fight alongside you.";
+    if(text.empty())text=defaultDetails(*s);
     if(text.empty())return fallback;
     unsigned addr=extra(s->slot-102)+192;
     writeLine(addr,format(*s,text,current,seat),160);

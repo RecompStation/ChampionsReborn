@@ -140,7 +140,23 @@ The offscreen check expects the original Reborn and Vanguard examples. It saves 
 
 Choose **Skills → Open skill examples** to explore the [Spellbook](../examples/spellbook/manifest.json) without installing it. Use **Save as expansion** to try those skills in a separate local gameplay profile. **Open official Nova pack** opens the separate official manifest that defines Flame Nova. Neither shortcut adds a skill to your current pack. **Add skill** creates a skill in your current pack.
 
-New skills default to **All classes** on the Skills tab. Choose **Class tree** to restrict a skill to one class, regardless of race. The official Flame Nova and existing examples still target Wizards. The save slot is the numeric identity used by ranks and shortcuts. Allocate consecutive slots 102 through 229 across enabled packs (128 shared IDs). Each class can have up to 47 nodes including its originals. A skill for all classes occupies one ID and one node on each tree. The total pack payload limit still applies. Flame Nova occupies 102 and the example uses 103 through 107. Keep published IDs and slots stable. Removing or reusing a slot can invalidate characters.
+New skills default to **All classes** on the Skills tab. Open **Class trees** to choose any combination of classes, regardless of race. Close the menu to apply the selection. Clearing the last individual checkbox restores **All classes**. The official Flame Nova and existing examples still target Wizards. The save slot is the numeric identity used by ranks and shortcuts. Allocate consecutive slots 102 through 229 across enabled packs (128 shared IDs). Each class can have up to 47 nodes including its originals. A skill for all classes occupies one ID and one node on each tree. The total pack payload limit still applies. Flame Nova occupies 102 and the example uses 103 through 107. Keep published IDs and slots stable. Removing or reusing a slot can invalidate characters.
+
+### Sharing, copying and placing skills
+
+To share an ability, open its defining pack, tick the classes in **Class trees**, then choose **Edit tree** and a class. Each class can have its own position, prerequisite and replacement. The skill ID, save slot, text, effects, unlock level and progression stay shared. An individual character earns its own ranks. For example, Flame Nova can replace Dodge for a Warrior and remain a separate starting skill for a Wizard. Changing its mana cost updates both.
+
+From **Trees**, select a node, find an entry marked **Share** in the skill library and choose **Add existing**, **Replace selected**, or **Insert between** when available. Sharing is available for skills in the open pack. **Remove from** removes just that placement and restores the replaced original or reconnects explicit dependents in the same pack. Validate links from other packs after removing nodes. **Reset node** keeps the class assignment.
+
+**Duplicate** creates an independent skill with a fresh ID and save slot. It keeps the class selection, text, effects and rank rules. Placements start fresh. **Add skill → Starting template** offers built-in starting points and copies of installed skills. A new skill created from a tree starts on that class. One created from Skills defaults to all classes. The game only supports one custom riposte trigger, so share that skill instead of copying it.
+
+Manifests accept a single class key, `"all"`, or a list such as `["warrior", "wizard"]` in `tree`. The registered keys are `warrior`, `cleric`, `shadowKnight`, `ranger`, `wizard`, `berserker` and `shaman`. List order has no gameplay effect. Unknown keys and duplicates fail validation. Keep the existing slot and class access when upgrading a published pack. Adding access preserves existing skill identities. Removing access can make an upgrade incompatible.
+
+### Reviewing a skill pack
+
+**Validate pack** checks all active packs. Invalid assignments, overlapping nodes, broken links and invalid rank rules block saving. A review window lists non-blocking issues including level requirements beyond 60, prerequisites that delay unlocks, repeated triggers, opposing defensive effects and known equipment needs. For bows and shields with explicit class flags the review reports classes excluded by every matching custom item. Original items and the character's actual inventory still need an in-game check.
+
+Automatic descriptions use the chosen delivery, status, summons and passive events. Leave fields blank to keep the default. Original actions can use their native descriptions and formulas. The editor shows the donor and available inputs when only the game can calculate the result.
 
 ### Choosing a skill type
 

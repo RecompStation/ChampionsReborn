@@ -25,11 +25,35 @@ public partial class Editor
         _=>key
     };
 
-    void AddSkill()
+    void AddSkill()=>NewSkill(null);
+    void NewSkill(JsonObject? source)
     {
-        string? key=Ask("New skill","Skill ID without pack prefix","new_skill");
+        var choices=SkillTypes.ToDictionary(pair=>pair.Key,pair=>pair.Value[0]);
+        choices["Badger summon"]="90";
+        choices["Attribute bonus"]="passiveStrength";
+        choices["Chain spell"]="chain";
+        var examples=catalog["packs"]!.AsObject().Where(p=>p.Key!=Id)
+            .SelectMany(p=>p.Value!["skills"]!.AsArray()).Select(s=>s!.AsObject())
+            .Concat(Skills).Where(s=>s["template"]?.ToString()!="riposte")
+            .DistinctBy(s=>s["id"]!.ToString()).ToDictionary(s=>$"Copy · {s["displayName"]} ({s["id"]})");
+        var picker=Choice(choices.Keys.Concat(examples.Keys),"Area spell");
+        var key=source==null
+            ?Ask("New skill","Skill ID without pack prefix","new_skill",Field("Starting template",picker))
+            :Ask("Duplicate skill","New skill ID without pack prefix","skill_copy",
+                Text("Copies class access, effects, progression and text. Each tree gets a separate new node.",13));
         if(key==null)return;
+        var label=(string)picker.SelectedItem;
+        if(source==null && examples.TryGetValue(label,out var example)){
+            var copy=example.DeepClone().AsObject();
+            copy["tree"]=page=="Trees"?selected:"all";
+            CreateSkill(key,copy,"");
+        }else CreateSkill(key,source,choices[label]);
+    }
+    void CreateSkill(string key,JsonObject? source,string action)
+    {
         Pack.CheckId(key);
+        if(source?["template"]?.ToString()=="riposte")
+            throw new InvalidOperationException("Only one custom riposte can be active. Share this skill through Class trees instead.");
         var uid=Id+"."+key;
         if(Skills.Any(x=>x["id"]!.ToString()==uid))throw new InvalidOperationException("This skill already exists.");
         var slots=Skills.Select(x=>x["slot"]!.GetValue<int>()).ToHashSet();
@@ -37,11 +61,15 @@ public partial class Editor
             if(pack.Key!=Id)foreach(var slotId in pack.Value!["skillSlots"]!.AsArray())slots.Add(slotId!.GetValue<int>());
         int slot=Enumerable.Range(102,(int)catalog["slotEnd"]!-102).FirstOrDefault(i=>!slots.Contains(i));
         if(slot==0)throw new InvalidOperationException("All 128 custom save slots are occupied across installed packs.");
-        var skill=new JsonObject{
-            ["id"]=uid,["tree"]=page=="Trees"?selected:"all",["template"]="fireRing",["displayName"]=Pretty(key),
-            ["slot"]=slot,["level"]=1,["maxRank"]=10,["mana"]=12,["cooldown"]=90,
+        var skill=source?.DeepClone().AsObject()??new JsonObject{
+            ["tree"]=page=="Trees"?selected:"all",["template"]="fireRing",
+            ["level"]=1,["maxRank"]=10,["mana"]=12,["cooldown"]=90,
             ["power"]=35,["perRank"]=7,["radius"]=8
         };
+        skill["slot"]=slot;skill["id"]=uid;
+        string name=Pretty(key);
+        skill["displayName"]=name[..Math.Min(name.Length,27)].Trim();
+        if(source==null)ConfigureAction(skill,action);
         (doc["skills"]??=new JsonArray()).AsArray().Add(skill);
         if(page=="Trees"){treeFocus="s"+slot;Navigate("Trees",selected);}
         else Navigate("Skills",uid);
@@ -160,12 +188,13 @@ public partial class Editor
     {
         var skill=Skills.Single(s=>s["id"]!.ToString()==selected);
         ShowMotion(skill);
-        Heading("Skill",Btn("Edit tree",()=>{treeFocus="s"+skill["slot"];Navigate("Trees",skill["tree"]!.ToString());}),Btn("Delete",()=>{
+        Heading("Skill",EditPlacement(skill),Btn("Duplicate",()=>NewSkill(skill)),Btn("Delete",()=>{
             if(!Confirm("Remove "+selected+"? This may make existing characters incompatible."))return;
+            foreach(var job in Assigned(skill))Detach(skill,job);
             doc["skills"]!.AsArray().Remove(skill);
             Navigate("Skills");
         }));
-        Hint(selected+"   ·   "+JobTitle(skill["tree"]!.ToString())+"   ·   All races");
+        Hint(selected+"   ·   "+ClassLabel(skill)+"   ·   All races");
         var summary=Text("",14,"#215951",true);
         var basics=Card("Identity and progression");
         var name=new TextBox{Text=skill["displayName"]!.ToString(),MaxLength=27};
@@ -177,11 +206,17 @@ public partial class Editor
         string template=skill["template"]!.ToString();
         bool attribute=template.StartsWith("passive");
         TypePicker(basics,skill);
-        Line(basics,Field("Display name",name),Field("Class tree",Choice(JobKeys.Prepend("all").Select(JobTitle),JobTitle(skill["tree"]!.ToString()),label=>{
-            skill["tree"]=JobKeys.Prepend("all").Single(k=>JobTitle(k)==label);
-            Refresh(false);
-        })));
-        Line(basics,Number(skill,"slot","Save slot  ·  102–229"),Number(skill,"level","Unlock level  ·  1–60"),Number(skill,"maxRank","Ranks  ·  1–20",extra:Update));
+        Line(basics,Field("Display name",name),Field("Class trees",SkillClasses(skill)));
+        var unlock=Text("",13,"#943B26");
+        void CheckLevel(){
+            unlock.Text=int.TryParse(skill["level"]?.ToString(),out int first) &&
+                int.TryParse(skill["maxRank"]?.ToString(),out int count) && (long)first+count-1>60
+                ? $"Rank {count} requires level {(long)first+count-1}. Characters can only reach level 60." : "";
+            unlock.Visibility=unlock.Text==""?Visibility.Collapsed:Visibility.Visible;
+        }
+        Line(basics,Number(skill,"slot","Save slot  ·  102–229"),Number(skill,"level","Unlock level  ·  1–60",extra:CheckLevel),
+            Number(skill,"maxRank","Ranks  ·  1–20",extra:()=>{Update();CheckLevel();}));
+        basics.Children.Add(unlock);CheckLevel();
         basics.Children.Add(Text("Keep published slots stable. Allocate consecutive slots across all packs, starting with Flame Nova at 102.",13));
         var rankPanel=Card("Rank progression");
         rankPanel.Children.Add(Text($"Overrides   {skill["progression"]?.AsObject().Count??0}    ·    Rank text   {(skill["rankDescription"]==null?"Automatic":"Custom")}",13));

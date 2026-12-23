@@ -34,6 +34,40 @@ public partial class Editor
         Check(selected=="nova.flame_nova","Missing Flame Nova");
         Validate();
         Snapshot("skills");
+        var originalSkill=Skills.First();
+        var classMenu=SkillClasses(originalSkill).ContextMenu;
+        var warriorFlag=classMenu.Items.Cast<MenuItem>().Single(m=>m.Header.ToString()=="Warrior");
+        warriorFlag.IsChecked=true;
+        warriorFlag.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        classMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
+        Check(Assigned(originalSkill).SequenceEqual(new[]{"warrior","wizard"}),"Class selection did not persist");
+        Check(TreeNodes("warrior").ContainsKey("s102") && !TreeNodes("cleric").ContainsKey("s102"),"Unexpected skill access");
+        Validate();Snapshot("shared-skill");
+        CreateSkill("summon_test",null,"11");
+        var prototype=Skills.Last();
+        Check(prototype["companions"]![0]!["creature"]!.ToString()=="11","Summon template");
+        SetAssignments(prototype,new[]{"wizard","warrior"});
+        CreateSkill("summon_copy",prototype,"");
+        var clone=Skills.Last();
+        clone["companions"]![0]!["health"]=125;
+        Check(clone["slot"]!.ToString()!=prototype["slot"]!.ToString() &&
+            prototype["companions"]![0]!["health"]!.ToString()=="100" &&
+            Assigned(clone).Length==2,"Independent duplicate settings");
+        Validate();
+        Open(Pack.At("Content/Official/nova/manifest.json"));
+        Navigate("Trees","warrior");
+        treeFocus="n4";Draw();
+        const string share="Flame Nova · Share · s102";
+        TreePicker(share).SelectedItem=share;
+        LibraryClick("Replace selected");
+        Check(TreeNodes("wizard")["s102"].Parent=="" && TreeNodes("warrior")["n7"].Parent=="s102",
+            "Shared replacement changed the wrong tree");
+        Validate();Snapshot("shared-tree");
+        SetAssignments(Skills.First(),new[]{"wizard"});
+        Check(TreeNodes("warrior")["n7"].Parent=="n4" && doc["skillTrees"]==null,"Detached replacement was not restored");
+        Validate();
+        Open(Pack.At("Content/Official/nova/manifest.json"));
+        Navigate("Skills");
         ComboBox EffectPicker(string value)=>Form.Children.OfType<Border>().Select(b=>(StackPanel)b.Child)
             .SelectMany(card=>card.Children.OfType<Panel>())
             .SelectMany(row=>row.Children.OfType<StackPanel>())

@@ -68,7 +68,7 @@ internal static class Pack
         foreach(var node in doc["skills"]?.AsArray() ?? new JsonArray()){
             var skill=node!.AsObject();
             if(skill["id"] is null || !ids.Add(skill["id"]!.GetValue<string>()) ||
-               skill["displayName"] is null || skill["template"] is null ||
+               skill["displayName"] is null || skill["template"] is null || skill["tree"] is null ||
                skill["slot"] is not JsonValue slot || !slot.TryGetValue<int>(out _) ||
                (skill["icon"] is JsonValue icon && !icon.TryGetValue<int>(out _)))
                 throw new InvalidDataException("Missing or invalid skill identity, slot or icon.");

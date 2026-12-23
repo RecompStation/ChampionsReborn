@@ -153,17 +153,33 @@ LEVELS={
     'shaman':[1, 1, 1, 5, 3, 8, 9, 10, 14, 15, 16, 19, 20, 21, 24, 26],
 }
 
+# Class keys, rather than catalogue iteration order, determine the game
+# tables, native donor addresses and saved class assignments.
+CLASS_IDS=('warrior','cleric','shadowKnight','ranger','wizard','berserker','shaman')
+
 # Imported native spell references preserve the donor's level and behaviour.
 # Spell IDs and native ability masks occupy separate namespaces.
-DONORS={230+20*j+i:node for j,nodes in enumerate(TREES.values())
-        for i,node in enumerate(nodes)}
+DONORS={230+20*j+i:node for j,job in enumerate(CLASS_IDS)
+        for i,node in enumerate(TREES[job])}
+
+
+def assignments(value):
+    if value=='all':
+        return CLASS_IDS
+    keys=value if isinstance(value,list) else [value]
+    if not keys or any(not isinstance(k,str) or k not in CLASS_IDS for k in keys):
+        raise ValueError('Choose at least one registered class ID or All classes')
+    if len(set(keys))!=len(keys):
+        raise ValueError('Duplicate skill class ID')
+    return tuple(k for k in CLASS_IDS if k in keys)
+
 
 def layout(packs):
     skills={}
     edits={}
     for pack in packs:
         for skill in pack.get('skills',[]):
-            skills[skill['slot']]=skill['tree']
+            skills[skill['slot']]=assignments(skill['tree'])
         changes=pack.get('skillTrees',{})
         if type(changes)!=dict:raise ValueError('Expected skillTrees object')
         for job,values in changes.items():
@@ -173,12 +189,13 @@ def layout(packs):
                 if key in dest or type(edit)!=dict or set(edit)-{'x','y','parent','replace'}:
                     raise ValueError(f'{job} conflicting or invalid edit for {key}')
                 dest[key]=edit
-    if not edits and all(job=='wizard' for job in skills.values()) and len(skills)<=2:
+    if not edits and all(jobs==('wizard',) for jobs in skills.values()) and len(skills)<=2:
         return []  # Preserve published Nova identity and original auto placement.
     rows=[]
-    for index,(job,original) in enumerate(TREES.items()):
+    for index,job in enumerate(CLASS_IDS):
+        original=TREES[job]
         changes=edits.get(job,{})
-        added=['s'+str(slot) for slot in sorted(skills) if skills[slot] in (job,'all')]
+        added=['s'+str(slot) for slot in sorted(skills) if job in skills[slot]]
         added.extend('a'+str(i) for i in DONORS if 'a'+str(i) in changes)
         if not added and not changes:continue
         nodes={'n'+str(i):[x,y,p] for i,(_,_,x,y,p,_) in enumerate(original)}
@@ -228,13 +245,18 @@ def layout(packs):
 
 def validate(rows,slots):
     used=set()
-    for job in range(7):
+    for job,name in enumerate(CLASS_IDS):
         group={i:(x,y,p) for j,i,x,y,p in rows if j==job}
         if len(group)>MAX_NODES:raise ValueError('A class tree can hold at most 47 nodes including originals. Replace an existing node or select another class.')
         for i,(x,y,p) in group.items():
+            if any(j<i and abs(x-u)<60 and abs(y-v)<78 for j,(u,v,_) in group.items()):
+                raise ValueError(f'{CLASS_IDS[job]} overlapping skill nodes at {i}')
+            if p==1 and not any(0<=k<len(TREES[name]) and
+                    TREES[name][k][0] in (60,61) and v+78<=y for k,(_,v,_) in group.items()):
+                raise ValueError('Missing weapon mastery prerequisite')
             if i in slots:used.add(i)
-            elif i not in DONORS and not 0<=i<len(list(TREES.values())[job]):raise ValueError('Invalid tree node')
+            elif i not in DONORS and not 0<=i<len(TREES[name]):raise ValueError('Invalid tree node')
             if not (17<=x<=237 and 24<=y<=MAX_Y and (p in (0,1) or p>=2 and p-2 in group and group[p-2][1]+78<=y)):
                 raise ValueError('Invalid tree position or link')
     if rows and used!=slots:raise ValueError('Missing class assignment')
-    if len({(j,i) for j,i,*_ in rows if 0<=j<7})!=len(rows):raise ValueError('Invalid or duplicate tree record')
+    if len({(j,i) for j,i,*_ in rows if 0<=j<len(CLASS_IDS)})!=len(rows):raise ValueError('Invalid or duplicate tree record')

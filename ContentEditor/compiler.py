@@ -120,7 +120,8 @@ def tree_catalogue():
         except (OSError,KeyError,ValueError):
             continue
     result={}
-    for j,(job,nodes) in enumerate(c.trees.TREES.items()):
+    for j,job in enumerate(c.trees.CLASS_IDS):
+        nodes=c.trees.TREES[job]
         result[job]=[]
         for i,(sid,spell,x,y,parent,key) in enumerate(nodes):
             k=key.lower()
@@ -170,6 +171,65 @@ def check_build(sources):
     return blob
 
 
+def skill_warnings(packs, current):
+    """Non-blocking authoring checks. Gameplay validity is enforced by check_build."""
+    warnings=[]
+    skills={s['slot']:s for pack in packs for s in pack.get('skills',[])}
+    gear=[g for pack in packs for g in pack['definitions'] if g.get('type') in ('weapon','shield')]
+    for s in current.get('skills',[]):
+        name=s['displayName']
+        if s['level']+s['maxRank']-1>60:
+            warnings.append(f"{name} reaches rank {61-s['level']} at level 60. Lower the unlock level or maximum rank.")
+        if s.get('native') in (34,49,38,41,84,43,44,45,46,47,98,99):
+            n=s['native']
+            need=('a shield' if n in (34,49) else 'a two-handed mace or hammer' if n==38 else
+                  'a melee weapon' if n in (41,84) else 'a throwing axe' if n in (98,99) else 'a bow and arrows')
+            warnings.append(f'{name} uses {need}. Check equipment access for each selected class.')
+            if n in (34,49,43,44,45,46,47):
+                shield=n in (34,49)
+                matches=[g for g in gear if (g['type']=='shield' if shield else
+                         g['type']=='weapon' and g['base'].endswith('bow'))]
+                # A zero or missing mask delegates to the game. Only make a
+                # definite exclusion claim for explicit, published flags.
+                if matches and all(g.get('classMask') for g in matches):
+                    missing=[job for job in c.trees.assignments(s['tree'])
+                             if not any(g['classMask'] & (1<<c.trees.CLASS_IDS.index(job)) for g in matches)]
+                    if missing:
+                        category='shields' if shield else 'bows'
+                        warnings.append(f"{name} / {', '.join(missing)} excluded by all custom {category} in these packs. Original equipment may still work.")
+        if s.get('native') in (40,91):
+            warnings.append(f"{name} needs "+('undead targets.' if s['native']==40 else 'nearby corpses.'))
+        if s.get('template')=='fireRing' and s.get('status','none')=='none' and s.get('stacking','refresh')!='refresh':
+            warnings.append(name+' has stacking enabled without a status to stack.')
+        seen=set()
+        for effect in s.get('effects',[]):
+            key=(effect['kind'],effect['event'])
+            if key in seen:warnings.append(f"{name} repeats {key[0]} on {key[1]}. Check for duplicate triggers.")
+            if key[1]=='waveHit' and key[0]==s.get('status') and key[0] in ('burn','poison','slow','freeze'):
+                warnings.append(f"{name} applies {key[0]} through both delivery and wave hit. These share a timer.")
+            seen.add(key)
+        if any(('damageReduction',e) in seen and ('vulnerability',e) in seen for e in c.EFFECT_EVENTS):
+            warnings.append(name+' increases and reduces incoming damage on the same trigger.')
+    # Propagate prerequisite levels through every branch including replacements,
+    # native donors and links to skills supplied by another installed pack.
+    required={}
+    for j,i,x,y,p in sorted(c.trees.layout(packs),key=lambda row:row[3]):
+        job=c.trees.CLASS_IDS[j]
+        if i in skills:
+            level=skills[i]['level']
+            label=skills[i]['displayName']
+        else:
+            source,index=divmod(i-230,20) if i>=230 else (j,i)
+            origin=c.trees.CLASS_IDS[source]
+            level=c.trees.LEVELS[origin][index]
+            label=c.trees.TREES[origin][index][5]
+        parent=required.get((j,p-2),1)
+        required[j,i]=max(level,parent)
+        if parent>level and (i in skills or p-2 in skills or job in current.get('skillTrees',{})):
+            warnings.append(f'{job} / {label} unlocks at level {level}, but its prerequisite path requires level {parent}.')
+    return list(dict.fromkeys(warnings))
+
+
 def validate(data, action='validate', content=None):
     content=content or root/'Content'
     pack = json.loads(data.decode('utf-8-sig'), object_pairs_hook=c.unique)
@@ -183,6 +243,8 @@ def validate(data, action='validate', content=None):
     bundled=dict(c.inputs(content,'rta',bundled=True))
     installed=next((name for name in bundled if name.lower()==key),None)
     result=dict(hash=c.gameplay_hash(blob), size=len(blob))
+    if action=='validate':
+        result['warnings']=skill_warnings([json.loads(raw.decode('utf-8-sig')) for raw in sources.values()],pack)
     if action in ('promote','demote'):
         c.require(key not in ('base','reborn') and len(names)==1 and
                   (installed is None)==(action=='promote'), 'Pack location changed. Reopen the manifest.')
@@ -211,7 +273,19 @@ def rank_preview(request):
     pets=s.get('companions',[])
     details=s.get('description','')
     line=s.get('rankDescription','')
-    if not details and pets:details='Summons companions to fight alongside you.'
+    if not details:
+        if pets:
+            details=('Summons {creature} and {creature2} companions to fight alongside you.' if len(pets)==2
+                     else 'Summons {creature} companions to fight alongside you.')
+        elif t=='fireRing':
+            verb=dict(ring='Release an expanding ring',cone='Strike in a cone',bolt='Launch a bolt',
+                      chain='Chain attacks between enemies',cloud='Create a lingering cloud')[s.get('shape','ring')]
+            status=s.get('status','none')
+            details=verb+' dealing {element} damage.'+(' Can '+status+' enemies.' if status!='none' else '')
+        elif t.startswith('passive'):details='Permanently increases an attribute while this skill is learned.'
+        elif t=='trait':
+            events=['while learned','after casting','on cast','when dealing damage','when taking damage','on spell contact','in a party aura']
+            details='Passive effects '+', '.join(dict.fromkeys(events[c.EFFECT_EVENTS.index(e['event'])] for e in s.get('effects',[])))+'.'
     if not line:
         if len(pets)==2:line='{count} x {creature} Lv {level}, {count2} x {creature2} Lv {level2}.'
         elif pets:
@@ -221,13 +295,18 @@ def rank_preview(request):
         elif t=='trait':
             labels=['damage %','crit %','dodge %','guard %','leech %','heal','party heal','freeze','slow %','burn','poison','damage','vulnerability %','STR','INT','DEX','STA']
             line=', '.join('{effect'+str(i+1)+'} '+labels[list(c.EFFECT_RULES).index(e['kind'])] for i,e in enumerate(s.get('effects',[])))
+        elif t=='fireRing' and (curves or s.get('shape','ring')!='ring' or s.get('element','fire')!='fire' or s.get('status','none')!='none'):
+            shape=s.get('shape','ring')
+            line='{power} {element} power, '+('{range}' if shape in ('bolt','chain') else '{radius}')+' ft {shape}.'
+            if shape=='chain':line+=' Targets {targets}.'
+            if shape=='cloud' or s.get('status','none')!='none':line+=' Duration {duration} ticks.'
+            line+=' Mana {mana}.'
         elif curves:
-            if t=='fireRing':line='{power} {element} power, {radius} ft {shape}. Mana {mana}.'
-            elif t=='native':
+            if t=='native':
                 line=''.join('Stat '+str(col['index']+1)+' {stat'+str(col['index'])+'}. ' for col in s.get('columns',[]) if col['index']<4)
                 if line:line+='Mana {mana}.'
-            elif t=='riposte':line='Power {power}.'
-            else:line='Power {power}. Mana {mana}.'
+            elif t=='riposte':line='Counterattack power {power}.'
+            else:line={'heal':'Healing','fireWeapons':'Fire weapon','diseaseBolt':'Disease'}[t]+' power {power}. Mana {mana}.'
     result=dict(fields=fields,rows=[],details=details,line=line)
     try:c.rank_data(s)
     except (ValueError,TypeError,KeyError) as exc:

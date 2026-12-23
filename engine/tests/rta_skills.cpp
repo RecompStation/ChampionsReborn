@@ -60,6 +60,7 @@ int main(){
         assert(r.find(103)->allows(job) && r.find(102)->allows(job)==(job==4));
         st32(party+80,job);st8(party+88,1);st16(party+0x4b08,65535);
         assert(learn(0,103) && learn(0,102)==(job==4));
+        assert(learn(0,104)==(job==3 || job==4));
         assert(ld32(page(job)+r.branches[job].size*40)==65535);
     }
     st32(party+80,0);
@@ -77,6 +78,17 @@ int main(){
     }
     assert(ld16(objects+24)==8 && ld16(objects+26)==35 && ld16(objects+32)==12);
     assert(std::bit_cast<float>(ld32(objects+40))==7);
+    constexpr unsigned uiStack=0x990000;
+    writeLine(uiStack+1584,"28-42 fire damage",512);
+    rankText(objects,uiStack,1,0);
+    std::string rendered;
+    for(unsigned at=uiStack+1584;ld16(at);at+=2)rendered+=char(ld16(at));
+    assert(rendered=="28-42 cold damage, 8 ft ring. Duration 12 ticks. Mana 12.");
+    auto spell=*r.find(102);
+    spell.shape=3;spell.range=16;
+    assert(format(spell,defaultRank(spell),1,0)=="35 cold power, 16 ft chain. Targets 3. Duration 12 ticks. Mana 12.");
+    assert(format(spell,defaultDetails(spell),1,0)=="Chain attacks between enemies dealing cold damage. Can freeze enemies.");
+    assert(defaultDetails(*r.find(112)).find("party aura")!=std::string::npos);
     constexpr unsigned actor=0x900000;
     for(unsigned seat=0;seat<2;seat++){
         unsigned p=party+seat*0x4c30;

@@ -84,7 +84,9 @@ public partial class Editor
             panel.Children.Add(Text(warning,13,"#943B26"));
         panel.Children.Add(Text("Uses the original action, equipment requirements and visuals. Some actions also check original skill IDs. Test on a spare character.",13,"#943B26"));
         Line(panel,Number(skill,"mana","Mana per cast"),Number(skill,"cooldown","Cooldown in updates"));
-        if(id==46)panel.Children.Add(Text("Multifire needs an equipped bow and arrows. Arrow count also affects ammunition used.",13));
+        if(id is 43 or 44 or 45 or 46 or 47)
+            panel.Children.Add(Text("Check that every selected class can equip a bow and arrows."+ (id==46?" Arrow count affects ammunition used.":""),13,"#943B26"));
+        if(id is 98 or 99)panel.Children.Add(Text("Check throwing axe access for each selected class.",13,"#943B26"));
         Columns(panel,skill,"columns",id);
     }
 

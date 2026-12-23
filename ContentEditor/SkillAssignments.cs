@@ -1,0 +1,107 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json.Nodes;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+
+namespace RebornEditor;
+
+public partial class Editor
+{
+    string[] Assigned(JsonObject skill)
+    {
+        var value=skill["tree"];
+        if(value is JsonArray jobs)return jobs.Select(j=>j?.ToString()??"").ToArray();
+        return value?.ToString()=="all"? JobKeys : [value?.ToString()??""];
+    }
+
+    string ClassLabel(JsonObject skill)
+    {
+        if(skill["tree"]?.ToString()=="all")return "All classes";
+        var jobs=Assigned(skill);
+        if(jobs.Length==0 || jobs.Except(JobKeys).Any())return "Check classes";
+        return jobs.Length>2?$"{jobs.Length} classes":string.Join(", ",jobs.Select(JobTitle));
+    }
+
+    // Revert replacements and splice explicit children back onto their previous
+    // parent. References in other packs remain subject to combined validation.
+    void Detach(JsonObject skill,string job)
+    {
+        if(doc["skillTrees"] is not JsonObject plans || plans[job] is not JsonObject edits)return;
+        string key="s"+skill["slot"];
+        string fallback=edits[key]?["replace"]?.ToString()??edits[key]?["parent"]?.ToString()??"";
+        edits.Remove(key);
+        foreach(var edit in edits)
+            if(edit.Value?["parent"]?.ToString()==key)edit.Value!["parent"]=fallback;
+        if(edits.Count==0)plans.Remove(job);
+        if(plans.Count==0)doc.Remove("skillTrees");
+    }
+
+    void SetAssignments(JsonObject skill,IEnumerable<string> jobs,bool all=false)
+    {
+        var keys=JobKeys.Where(jobs.Contains).ToArray();
+        if(keys.Length==0)throw new InvalidOperationException("Select at least one class.");
+        foreach(var old in Assigned(skill).Except(keys))Detach(skill,old);
+        if(all)skill["tree"]="all";
+        else if(keys.Length==1)skill["tree"]=keys[0];
+        else skill["tree"]=new JsonArray(keys.Select(k=>(JsonNode)JsonValue.Create(k)!).ToArray());
+    }
+
+    Button SkillClasses(JsonObject skill)
+    {
+        var menu=new ContextMenu{Placement=PlacementMode.Bottom};
+        var button=Btn("",()=>menu.IsOpen=true);
+        button.ContextMenu=menu;menu.PlacementTarget=button;
+        var flags=JobKeys.Prepend("all").ToDictionary(k=>k,k=>new MenuItem{
+            Header=JobTitle(k),IsCheckable=true,StaysOpenOnClick=true});
+        void ShowFlags(){
+            bool all=skill["tree"]!.ToString()=="all";
+            var jobs=Assigned(skill);
+            foreach(var (id,flag) in flags)flag.IsChecked=id=="all"?all:!all && jobs.Contains(id);
+            button.Content=Text(ClassLabel(skill)+"   ▾",13);
+            button.ToolTip=string.Join(", ",jobs.Select(JobTitle));
+        }
+        foreach(var (id,flag) in flags){
+            menu.Items.Add(flag);
+            flag.Click+=(_,_)=>{
+                if(id=="all")foreach(string key in JobKeys)flags[key].IsChecked=false;
+                flags["all"].IsChecked=!JobKeys.Any(key=>flags[key].IsChecked);
+            };
+        }
+        // Apply the whole selection together so temporary changes while
+        // ticking boxes cannot discard a class's custom prerequisites.
+        menu.Closed+=(_,_)=>Run(()=>{
+            bool all=flags["all"].IsChecked;
+            var jobs=JobKeys.Where(k=>all || flags[k].IsChecked).ToArray();
+            if(all==(skill["tree"]!.ToString()=="all") && Assigned(skill).ToHashSet().SetEquals(jobs))return;
+            var removed=Assigned(skill).Except(jobs).Where(j=>doc["skillTrees"]?[j] is JsonObject edits &&
+                (edits.ContainsKey("s"+skill["slot"]) || edits.Any(e=>e.Value?["parent"]?.ToString()=="s"+skill["slot"]))).ToArray();
+            if(removed.Length>0 && !Confirm("Remove placements and reconnect dependents in "+string.Join(", ",removed.Select(JobTitle))+"?")){
+                ShowFlags();return;
+            }
+            SetAssignments(skill,jobs,all);ShowFlags();Refresh(false);
+        });
+        ShowFlags();return button;
+    }
+
+    Button EditPlacement(JsonObject skill)
+    {
+        var menu=new ContextMenu{Placement=PlacementMode.Bottom};
+        void Open(string id){treeFocus="s"+skill["slot"];Navigate("Trees",id);}
+        var button=Btn("Edit tree",()=>{
+            var ids=Assigned(skill).Intersect(JobKeys).ToArray();
+            if(ids.Length==0)throw new InvalidOperationException("Choose a registered class in Class trees first.");
+            if(ids.Length==1){Open(ids[0]);return;}
+            menu.Items.Clear();
+            foreach(var id in ids){
+                var item=new MenuItem{Header=JobTitle(id)};
+                item.Click+=(_,_)=>Run(()=>Open(id));
+                menu.Items.Add(item);
+            }
+            menu.IsOpen=true;
+        });
+        menu.PlacementTarget=button;
+        return button;
+    }
+}

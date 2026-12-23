@@ -22,6 +22,12 @@ public partial class Editor
         int caster=Math.Clamp((int)draft["level"]!,1,60);
         string Request()=>new JsonObject {["skill"]=draft.DeepClone(),["caster"]=caster}.ToJsonString();
         var preview=Pack.Compiler("ranks",Request());
+        int donor=draft["template"]!.ToString() switch{
+            "native"=>(int)draft["native"]!, "heal"=>55,"fireWeapons"=>13,"diseaseBolt"=>4,"riposte"=>9,"fireRing"=>95,_=>0
+        };
+        var original=OriginalSkills().FirstOrDefault(v=>(int)v[1]! ==1 && (int)v[0]! ==donor);
+        string nativeDetails=original?[6]?["description"]?.ToString()??"";
+        if(nativeDetails.Length==0)nativeDetails="Original details from the game";
         var fields=preview["fields"]!.AsObject();
         var keys=fields.Select(p=>p.Key).Union(rules.Select(p=>p.Key)).ToArray();
         var win=new Window{Title="Rank progression   /   "+skill["displayName"],
@@ -116,9 +122,16 @@ public partial class Editor
                 var pattern=preview[key]?.ToString();
                 return string.IsNullOrEmpty(pattern)?fallback:Regex.Replace(pattern,@"\{([A-Za-z0-9]+)\}",m=>rows[i]![m.Groups[1].Value]?.ToString()??"?");
             }
-            description.Text=Format("details",index,"Original details from the game");
-            current.Text=$"Rank {index+1}   "+Format("line",index,"Original in-game rank text");
-            next.Text=index+1==ranks?"Maximum rank":$"Next rank   "+Format("line",index+1,"Original in-game rank text");
+            description.Text=Format("details",index,nativeDetails);
+            string NativeSummary(int i){
+                string text=original==null?"Original in-game rank text":original[5]+" · original formula";
+                if(rows[i]?["power"] is JsonNode power)text+=" · Power "+power;
+                if(rows[i]?["mana"] is JsonNode mana)text+=" · Mana "+mana;
+                if(rows[i]?["cooldown"] is JsonNode time)text+=" · Cooldown "+time+" ticks";
+                return text;
+            }
+            current.Text=$"Rank {index+1}   "+Format("line",index,NativeSummary(index));
+            next.Text=index+1==ranks?"Maximum rank":$"Next rank   "+Format("line",index+1,NativeSummary(index+1));
             table.SelectedIndex=index;
             if(table.SelectedItem!=null)table.ScrollIntoView(table.SelectedItem);
         }

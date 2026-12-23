@@ -140,6 +140,71 @@ class Skills(unittest.TestCase):
             self.nova['skillTrees']['warrior']=change
             with self.assertRaises(ValueError):self.build()
 
+    def test_shared_class_assignments(self):
+        published=self.build()
+        def identities(blob):
+            c.validate_gameplay(c.split_names(blob)[0])
+            return c.saved_items(c.split_names(blob)[0].decode())
+        original=identities(published)
+        self.skill['tree']=['wizard']
+        self.assertEqual(published,self.build())
+        self.skill['tree']=['wizard','warrior']
+        shared=self.build()
+        self.assertTrue(original.items()<=identities(shared).items())
+        self.assertFalse(identities(shared).items()<=original.items())
+        self.assertEqual({k:v for k,v in identities(shared).items() if k.startswith('learn:')},
+                         {'learn:0:nova.flame_nova':'102','learn:4:nova.flame_nova':'102'})
+        self.skill['tree'].reverse()
+        self.assertEqual(shared,self.build())
+        from unittest.mock import patch
+        with patch.object(c.trees,'TREES',dict(reversed(list(c.trees.TREES.items())))):
+            self.assertEqual(shared,self.build())
+        self.nova['skillTrees']={'warrior':{'s102':{'replace':'n4','parent':'n0'}},
+                                 'wizard':{'s102':{'x':17,'y':1300,'parent':'n1'}}}
+        plan=c.trees.layout([self.nova])
+        self.assertEqual([(j,p) for j,i,x,y,p in plan if i==102],[(0,2),(4,3)])
+        self.assertEqual(identities(shared),identities(self.build()))
+        self.skill['tree']='warrior'
+        with self.assertRaisesRegex(ValueError,'wizard'):self.build()
+        self.nova.pop('skillTrees')
+        self.skill['tree']='all'
+        all_classes=self.build()
+        self.skill['tree']=list(reversed(c.trees.CLASS_IDS))
+        self.assertEqual(all_classes,self.build())
+        for invalid in [[],['all'],['wizard','wizard'],['wizard','unknown'],[1],None,{},'Wizard']:
+            self.skill['tree']=invalid
+            with self.assertRaisesRegex(ValueError,'class'):self.build()
+
+    def test_tree_cache_validation(self):
+        for plan in [[(0,0,17,24,0),(0,1,18,25,0)],
+                     [(0,0,17,24,1)],[(0,0,17,24,3),(0,1,17,105,2)]]:
+            with self.assertRaises(ValueError):c.trees.validate(plan,set())
+
+    def test_editor_skill_review(self):
+        import importlib.util
+        spec=importlib.util.spec_from_file_location('editor_compiler',ENGINE.parent/'ContentEditor/compiler.py')
+        editor=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(editor)
+        self.skill.update(tree=['warrior','wizard'],level=59,maxRank=5,template='native',native=46,
+                          effects=[effect(),effect(),effect('damageReduction'),effect('vulnerability')])
+        self.nova['skillTrees']={'warrior':{'s102':{'replace':'n4','parent':'n0'}}}
+        notes=editor.validate(json.dumps(self.nova).encode(),content=self.root)['warnings']
+        for phrase in ('level 60','bow and arrows','duplicate triggers','incoming damage','prerequisite path'):
+            self.assertTrue(any(phrase in n for n in notes),notes)
+        gear={'type':'weapon','base':'shortbow','classMask':1}
+        messages=editor.skill_warnings([self.nova,dict(definitions=[gear])],self.nova)
+        self.assertTrue(any('wizard excluded by all custom bows' in m for m in messages))
+        gear['classMask']=17
+        self.assertFalse(any('excluded' in m for m in editor.skill_warnings([self.nova,dict(definitions=[gear])],self.nova)))
+        fresh=json.loads(self.sources['nova'])['skills'][0]
+        for shape in c.SKILL_CHOICES['shape']:
+            skill=dict(fresh,shape=shape,status='slow',element='cold',radius=4,range=16)
+            preview=editor.rank_preview({'skill':skill})
+            self.assertNotIn('problem',preview)
+            self.assertIn('slow',preview['details'])
+            line=preview['line'].format_map(preview['rows'][0])
+            self.assertIn('16 ft' if shape in ('chain','bolt') else '4 ft',line)
+
     def test_capacity(self):
         jobs=tuple(c.trees.TREES)
         self.nova['skills']=[dict(self.skill,tree=jobs[i%7],slot=i+102,id='nova.test'+str(i)) for i in range(128)]
@@ -195,13 +260,13 @@ class Skills(unittest.TestCase):
         self.room_casts(True)
 
     def room_casts(self,summons):
-        self.skill.update(tree='all',element='cold',particle='frost',icon=58,sound='frost',status='freeze')
+        self.skill.update(tree=['warrior','cleric','shadowKnight','ranger','wizard','berserker','shaman'],element='cold',particle='frost',icon=58,sound='frost',status='freeze')
         for i in range(103,116):
             self.nova['skills'].append(dict(self.skill,tree='ranger',slot=i,id='nova.extra'+str(i)))
         self.skill['effects']=[effect('damageReduction','partyAura',10),effect('burn','waveHit',2)]
         if summons:
             self.skill.clear()
-            self.skill.update(json.loads(self.sources['nova'])['skills'][0],template='native',tree='all',native=11,
+            self.skill.update(json.loads(self.sources['nova'])['skills'][0],template='native',tree=list(c.trees.CLASS_IDS),native=11,
                               mana=1,companions=[dict(p,seconds=1,count=1) for p in GROUP],
                               rankDescription='{count} {creature}, {count2} {creature2}.',
                               progression=dict(level=dict(mode='linear',base=4,growth=2,cap=40),
@@ -345,6 +410,7 @@ class Skills(unittest.TestCase):
         if not native:
             return
         next(s for s in self.nova['skills'] if s['slot']==103)['tree']='all'
+        next(s for s in self.nova['skills'] if s['slot']==104)['tree']=['ranger','wizard']
         self.skill.update(element='cold',particle='frost',description='A cold wave',icon=58,
                           bonus=5,drain=20,status='freeze',duration=12,stacks=2,stacking='extend')
         self.nova['skills'].append(dict(self.skill,id='nova.echo',slot=111,template='native',native=11,

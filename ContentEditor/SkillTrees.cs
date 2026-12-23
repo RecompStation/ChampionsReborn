@@ -43,7 +43,7 @@ public partial class Editor
             nodes[k]=basis with {Key=k,Name=name,Data=data,Local=mine};
         }
         foreach(var skill in others.SelectMany(p=>p["skills"]!.AsArray().Select(x=>x!.AsObject())).Concat(Skills)
-                     .Where(s=>s["tree"]?.ToString() is "all" || s["tree"]?.ToString()==job)
+                     .Where(s=>Assigned(s).Contains(job))
                      .OrderBy(s=>int.TryParse(s["slot"]?.ToString(),out int n)?n:0)){
             Insert("s"+skill["slot"],skill["displayName"]!.ToString(),skill,Skills.Any(x=>ReferenceEquals(x,skill)));
         }
@@ -121,6 +121,8 @@ public partial class Editor
                 choices[$"{n.Name} · Custom · {n.Key}"]=n.Key;
         foreach(var v in originals.Where(v=>!used.Contains(Identity(v))).OrderBy(v=>v[5]!.ToString()))
             choices[$"{v[5]}{((int)v[1]! ==0?" (passive)":"")} · {JobTitle(v[6]!["source"]!.ToString())} · Lv {v[6]!["level"]}"]="a"+v[6]!["ref"];
+        var available=Skills.Where(s=>!Assigned(s).Contains(job)).ToDictionary(s=>"s"+s["slot"]);
+        foreach(var (k,s) in available)choices[$"{s["displayName"]} · Share · {k}"]=k;
         if(choices.Count==0)return;
         var picker=Choice(choices.Keys,choices.FirstOrDefault(p=>p.Value.StartsWith("a")).Key??choices.Keys.First());
         panel.Children.Add(Field("Skill library",picker));
@@ -131,6 +133,7 @@ public partial class Editor
                 !Confirm("Replacing this node will clear the chosen skill’s current position and prerequisite. Continue?"))return;
             var trees=(doc["skillTrees"]??=new JsonObject()).AsObject();
             var edits=(trees[job]??=new JsonObject()).AsObject();
+            if(available.TryGetValue(key,out var shared))SetAssignments(shared,Assigned(shared).Append(job));
             var entry=new JsonObject();
             if(swap)entry["replace"]=current.Key;
             edits[key]=entry;
@@ -138,12 +141,19 @@ public partial class Editor
             Changed();Draw(false);
         }
         var add=Btn("+ Add existing",()=>Place(false));
-        add.IsEnabled=Key().StartsWith("a");
-        picker.SelectionChanged+=(_,_)=>add.IsEnabled=Key().StartsWith("a");
+        add.IsEnabled=!nodes.ContainsKey(Key());
+        picker.SelectionChanged+=(_,_)=>add.IsEnabled=!nodes.ContainsKey(Key());
         if(replace)Line(panel,add,Btn("Replace selected",()=>Place(true),true));
         else panel.Children.Add(add);
         if(insert)panel.Children.Add(Btn("Insert between "+nodes[current.Parent].Name+" and "+current.Name,
-            ()=>InsertBefore(job,nodes,current,Key())));
+            ()=>{
+                string k=Key();
+                if(available.TryGetValue(k,out var shared)){
+                    var old=shared["tree"]!.DeepClone();
+                    SetAssignments(shared,Assigned(shared).Append(job));
+                    try{InsertBefore(job,nodes,current,k);}catch{shared["tree"]=old;throw;}
+                }else InsertBefore(job,nodes,current,k);
+            }));
     }
 
     void TreeForm()
@@ -218,6 +228,11 @@ public partial class Editor
         var data=current.Data;
         string source=data["source"] is JsonNode origin?JobTitle(origin.ToString()):"Custom";
         panel.Children.Add(Text($"{source}    ·    Level {data["level"]}    ·    {data["maxRank"]} {(data["maxRank"]!.ToString()=="1"?"rank":"ranks")}    ·    {current.X}, {current.Y}",13,"#215951",true));
+        if(current.Key.StartsWith("s")){
+            panel.Children.Add(Text(ClassLabel(data)+" · slot "+data["slot"],13,"#215951"));
+            if(data["progression"] is JsonObject curves && curves.Count>0)
+                panel.Children.Add(Text("Rank overrides · "+string.Join(", ",curves.Select(p=>Words(p.Key))),13));
+        }
         if(data["description"]?.ToString() is string description && description.Length>0)
             panel.Children.Add(Text(description,14));
         if(data["warning"]?.ToString() is string warning && warning.Length>0)
@@ -268,10 +283,15 @@ public partial class Editor
                 string k="n"+i++;
                 if(k==replace || nodes.ContainsKey(k))targets[row![5]!.ToString()+"  ·  "+k]=k;
             }
-            panel.Children.Add(Field("Replace original",Choice(targets.Keys,targets.First(p=>p.Value==replace).Key,
+            panel.Children.Add(Field("Replace original",Choice(targets.Keys,targets.FirstOrDefault(p=>p.Value==replace).Key??"Add as a separate node",
                 name=>Change(o=>{o.Clear();if(targets[name]!="")o["replace"]=targets[name];}))));
             if(current.Local && current.Key.StartsWith("s"))panel.Children.Add(Btn("Edit skill",()=>Navigate("Skills",Skills.First(s=>"s"+s["slot"]==current.Key)["id"]!.ToString())));
         }
+        if(current.Local && current.Key.StartsWith("s") && Assigned(data).Length>1)
+            panel.Children.Add(Btn("Remove from "+JobTitle(job),()=>{
+                if(!Confirm("Remove "+current.Name+" from "+JobTitle(job)+" and reconnect its dependents? Other trees keep this skill. Saved characters may be affected."))return;
+                SetAssignments(data,Assigned(data).Where(k=>k!=job));Changed();Draw(false);
+            }));
         Library(panel,job,nodes,current);
         panel.Children.Add(Btn("Reset node",()=>Change(o=>o.Clear())));
         if(current.Key.StartsWith("a") && current.Local)
@@ -283,6 +303,11 @@ public partial class Editor
                     if(pair.Value?["parent"]?.ToString()==current.Key)pair.Value!.AsObject()["parent"]="";
                 Changed();Draw(false);
             }));
+        if(nodes.Count>47)notice.Text="Over capacity. Replace a node or remove a skill from this tree.";
+        else if(nodes.Values.Any(n=>n.X<17 || n.Y<24))notice.Text="No free position. Move a node or replace an original.";
+        else if(nodes.TryGetValue(current.Parent,out var parent) && int.TryParse(parent.Data["level"]?.ToString(),out int pl) &&
+            int.TryParse(data["level"]?.ToString(),out int level) && pl>level)
+            notice.Text=$"{parent.Name} needs level {pl}. This skill must wait until then.";
         panel.Children.Add(notice);
         panel.Children.Add(Text("A prerequisite must sit above its child. Replacing an original inherits its position and connections. Reset any edits to the original first. Saved ranks stay with their skill IDs.",13));
         panel.Children.Add(Text("Validate before saving to check links across packs.",13,"#215951",true));

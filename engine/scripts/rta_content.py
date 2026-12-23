@@ -730,7 +730,8 @@ def skill_row(skill, pack):
             'Invalid skill fields')
     uid=skill['id']
     require(isinstance(uid,str) and uid.startswith(pack+'.') and valid(uid[len(pack)+1:])
-            and skill['tree'] in (*trees.TREES,'all') and skill['template'] in SKILL_TYPES,'Invalid skill identity or template')
+            and skill['template'] in SKILL_TYPES,'Invalid skill identity or template')
+    trees.assignments(skill['tree'])
     title=skill['displayName']
     require(isinstance(title,str) and re.fullmatch('[A-Za-z0-9][A-Za-z0-9 ]{0,26}',title)
             and title==title.strip(),'Use a skill name of up to 27 letters, digits or spaces')

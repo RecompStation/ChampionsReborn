@@ -549,6 +549,37 @@ class Framework(unittest.TestCase):
         self.assertFalse(trial.exists())
         self.assertEqual(content.distribution(self.root)[1],pack)
 
+    def test_shared_skill_save_upgrade(self):
+        target=self.root/'Official/nova'
+        shutil.copytree(ROOT/'Content/Official/nova',target)
+        path=target/'manifest.json'
+        before=content.distribution(self.root)[0]
+        content.record_release(self.root,before)
+        # A learned Wizard skill and its shortcut must survive an additive change.
+        import struct
+        hero=bytearray(0x4c30)
+        struct.pack_into('<I',hero,80,4)
+        struct.pack_into('<HHH',hero,0x4b08,102,3,65535)
+        struct.pack_into('<H',hero,0x4460,102)
+        with patch.dict(os.environ,RTA_CONTENT_HASH=before):
+            generation=saves.publish(self.progress,[('folder','/RTA'),('file','/RTA/data',bytes(hero))])
+        pack=json.loads(path.read_bytes())
+        pack['skills'][0]['tree']=['wizard','warrior']
+        path.write_text(json.dumps(pack))
+        after,blob,script=content.distribution(self.root)
+        self.assertNotEqual(before,after)
+        loader={'__name__':'packaged'}
+        exec(compile(script,'rta_content.py','exec'),loader)
+        self.assertIn(before,loader['SAVE_UPGRADES'])
+        (self.root/'Reborn.pak').write_bytes(blob)
+        for game in ('rta','rta-eu-101'):
+            self.assertEqual(loader['launch'](self.root,game,self.progress,None)[0],after)
+        self.assertEqual((self.progress/generation/'001.sav').read_bytes(),bytes(hero))
+        pack['skills'][0]['tree']='warrior'
+        path.write_text(json.dumps(pack))
+        removed=content.compile_packs(content.inputs(self.root,'rta',bundled=True))
+        self.assertNotIn(before,content.compatible_releases(self.root,removed))
+
     def test_official_save_upgrades(self):
         original=content.distribution(self.root)[0]
         content.record_release(self.root,original)

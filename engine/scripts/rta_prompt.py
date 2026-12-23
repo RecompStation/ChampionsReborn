@@ -682,6 +682,254 @@ def save_browser(text):
     return text
 
 text = unit.read_text()
+# Route spell operands through the extended registry only when the computed
+# address is in the verified table. Leave original code and other data intact.
+def patch_effects(pal):
+    # Each site is a verified basic block or call return in both editions.
+    delta=0x1148 if pal else 0
+    def wave(addr):
+        return addr+delta
+    def label(addr):
+        return f'L_{addr:08X}'
+    sites={
+        0x1d5cd8 if pal else 0x1d4fbc: 'set32(c.r[2],skills::details(c.r[16].w[0],c.r[2].w[0]));',
+        0x110d48 if pal else 0x110d30:'if(skills::control(c.r[4].w[0])){c.pc=c.r[31].w[0];return;}',
+        wave(0x316f4c):'''skills::beginWave(c.r[18].w[0]);
+    if(auto s=skills::wave(c.r[18].w[0]); s && (s->shape==2 || s->shape==3))
+        set32(c.r[2],s->range+s->radius);''',
+        wave(0x317640):f'''if(!skills::accepts(c.r[17].w[0],c.r[19].w[0])){{
+        c.r[16].d[0]=c.r[21].d[0];goto {label(wave(0x317838))};
+    }}''',
+        wave(0x3177b0):'skills::hit(c.r[17].w[0],c.r[19].w[0],c.r[18].w[0],c.r[29].w[0]);',
+        wave(0x316e38):'if(auto s=skills::wave(c.r[18].w[0]);s && s->sound==1)set32(c.r[2],0);',
+    }
+    calls={wave(0x316e38):'set32(c.r[5],skills::audio(c.r[18].w[0],c.r[5].w[0],false));'}
+    for addr in (0x317294,0x3173e4,0x317534):
+        calls[wave(addr)]='set32(c.r[4],skills::particle(c.r[17].w[0],c.r[4].w[0]));'
+    queue=0x16d0c8 if pal else 0x16cfe0
+    blocks={wave(0x3170b4):('    fpu_compare(', 'skills::advance(c.r[17].w[0],c.f[22],c.f[0]);'),
+            queue:('    c.budget -=', '''if(auto s=skills::lookup(c.r[16].w[0]);s && s->animation && skills::actorAddress(c.r[30].w[0])){
+        unsigned actor=c.r[30].w[0],seat=ld32(actor+968);
+        if(seat<4 && c.r[4].w[0]==actor+276){
+            unsigned stance=ld8(skills::party+seat*0x4c30+0x4a86);
+            unsigned row=ld32(actor+36)+104*stance;
+            if(stance<8 && row>=0x80000 && row<0x1fff000){
+                unsigned motion=ld32(row+(s->animation==1?108:s->animation==2?100:116));
+                if(motion)set32(c.r[5],motion);
+            }
+        }
+    }''')}
+    for unitno in sorted({(a-0x100000)//0x4000 for a in (*sites,*calls,*blocks,wave(0x3177fc))}):
+        path=base/f'unit_{unitno:04X}.cpp'
+        text=path.read_text()
+        if '// Modular skill effects' in text:continue
+        for addr,code in sites.items():
+            if (addr-0x100000)//0x4000!=unitno:continue
+            key=label(addr)+':\n'
+            if text.count(key)!=1:raise ValueError(key)
+            text=text.replace(key,key+'    '+code+'\n')
+        for addr,(key,code) in blocks.items():
+            if (addr-0x100000)//0x4000!=unitno:continue
+            at=text.index(key,text.index(label(addr)+':'))
+            text=text[:at]+'    '+code+'\n'+text[at:]
+        for addr,code in calls.items():
+            if (addr-0x100000)//0x4000!=unitno:continue
+            at=text.index(f'    {{ c.r[31].sd[0] = static_cast<std::int32_t>(0x{addr:08X}u);')
+            text=text[:at]+'    '+code+'\n'+text[at:]
+        if (wave(0x3177fc)-0x100000)//0x4000==unitno:
+            at=text.index(f'0x{wave(0x3177fc):08X}u);')
+            at=text.index('if (depth',at)
+            text=text[:at]+'set32(c.r[5],skills::audio(c.r[17].w[0],c.r[5].w[0],true)); '+text[at:]
+        path.write_text('// Modular skill effects\n#include "ps2/rta_skill_effects.hpp"\n'+text)
+
+
+def patch_trees(pal):
+    # Both the cursor and the drawing code choose a class page.
+    for unit in ('002C','0035'):
+        path=base/f'unit_{unit}.cpp'
+        text=path.read_text()
+        for offset in (18584,19304,20024,20744,21464,22304,23064):
+            reg=19 if unit=='002C' and offset==23064 else 2
+            expr=f'c.r[{reg}].w[0] + {offset+(6400 if pal else 0)}u'
+            if text.count(expr)!=1:raise ValueError('Unexpected class dispatch '+expr)
+            if 'skills::branch('+expr+')' not in text:
+                text=text.replace(expr,'skills::branch('+expr+')')
+        if text!=path.read_text():path.write_text(text)
+
+    # The original input handler clamps scrolling to a constant per class.
+    path=base/'unit_0033.cpp'
+    text=path.read_text()
+    if '// Expanded tree scrolling' not in text:
+        end='L_001CEA64' if pal else 'L_001CDD2C'
+        site=text.index('    set32(c.r[3], ld32((c.r[5].w[0] + 80u)));',
+                        text.index('set32(c.r[7], 0u + 2239u);  if (t) { goto '+end))
+        site=text.index('\n',site)+1
+        code="""    if(c.r[3].w[0]<7){
+        const auto &branch=skills::registry().branches[c.r[3].w[0]];
+        if(branch.size){
+            unsigned bottom=0;
+            for(unsigned i=0;i<branch.size;i++)
+                if(branch.nodes[i].y>bottom)bottom=branch.nodes[i].y;
+            set32(c.r[7],bottom>170?bottom-170:0);
+            goto SCROLL;
+        }
+    }
+"""
+        path.write_text('// Expanded tree scrolling\n#include "ps2/rta_skills.hpp"\n'+text[:site]+code.replace('SCROLL',end)+text[site:])
+
+    # The disc draws pipes using class-specific, fixed coordinates. Edited pages
+    # draw clipped segments through the same solid rectangle path as the HUD.
+    path=base/'unit_0035.cpp'
+    text=path.read_text()
+    if '// Edited skill links' not in text:
+        entry='L_001D670C:' if pal else 'L_001D59F0:'
+        start=text.index(entry)
+        site=text.index('    c.budget -= 20;',text.index('set32(c.r[22], c.r[30].w[0] - c.r[18].w[0]);',start))
+        skip='c.pc=0x001D8298u; [[clang::musttail]] return unit_0036(c,25u,depth);' if pal else 'goto L_001D757C;'
+        text=text[:site]+'''    if(c.r[3].w[0]<7 && skills::registry().branches[c.r[3].w[0]].size){
+        c.r[30].d[0]=c.r[2].d[0]^1ull;
+        '''+skip+'''
+    }
+'''+text[site:]
+        text=text.replace(entry,entry+'''
+    // Edited skill links
+    if(!c.r[11].w[0] && skills::registry().edited){
+        unsigned base=c.r[10].w[0];
+        int ox=int(c.r[7].w[0])+25,oy=183-int(c.r[8].w[0]);
+        auto rect=[&](int x,int y,int X,int Y){
+            if(y<143)y=143;
+            if(Y>400)Y=400;
+            if(y>=Y || x>=X)return;
+            Cpu pen=c;
+            set32(pen.r[4],unsigned(x));set32(pen.r[5],unsigned(y));
+            set32(pen.r[6],unsigned(X));set32(pen.r[7],unsigned(Y));
+            set32(pen.r[8],5u);set32(pen.r[9],0x80548291u);
+            set32(pen.r[31],0x001D59F0u);
+            pen.pc=FILL_PC;
+            call(pen,pen.pc,depth+1u);
+        };
+        for(unsigned job=0;job<7;job++)if(base==skills::page(job)){
+            auto &b=skills::registry().branches[job];
+            for(unsigned i=0;i<b.size;i++){
+                auto &n=b.nodes[i];
+                if(!n.parent)continue;
+                for(unsigned j=0;j<b.size;j++){
+                    auto &p=b.nodes[j];
+                    unsigned id=ld32(base+j*40+8);
+                    if(n.parent==1 ? (id!=60 && id!=61) : n.parent!=p.source+2)continue;
+                    int x=ox+int(p.x),X=ox+int(n.x),y=oy+int(p.y),Y=oy+int(n.y),mid=(y+Y)/2;
+                    rect(x-2,y+30,x+2,mid+2);
+                    if(x!=X)rect(x<X?x:X,mid-2,x<X?X:x,mid+2);
+                    rect(X-2,mid-2,X+2,Y-30);
+                }
+            }
+        }
+    }'''.replace('FILL_PC','0x0017C118u' if pal else '0x0017BD30u'))
+        path.write_text(text)
+    path=base/'unit_001E.cpp'
+    text=path.read_text()
+    if '0x534b4943u' not in text:
+        a=text.index('L_0017AE90:' if pal else 'L_0017AB50:')
+        b=text.index('L_0017B288:' if pal else 'L_0017AF48:',a)
+        block=text[a:b]
+        # Size only the destination rectangle. The second field UV offset
+        # still depends on half the original interleaved texture height.
+        match='ld32(c.r[29].w[0]+256)=='+('0x001D8328u' if pal else '0x001D760Cu')+' && ld32(c.r[29].w[0]+420)==0x534b4943u'
+        width='ld16((c.r[18].w[0]))'
+        block=block.replace(width,'(('+match+') ? '+('42' if pal else '52')+'u : '+width+')')
+        height='set32(c.r[2], c.r[16].w[0] + c.r[2].w[0]);'
+        if block.count(height)!=3:raise ValueError('Skill sprite layout')
+        block=block.replace(height,'if('+match+')set32(c.r[2],'+str(16*(60 if pal else 52))+'u);\n    '+height)
+        path.write_text(text[:a]+block+text[b:])
+
+
+def patch_skills():
+    pal=profile['game']=='rta-eu-101'
+    if pal:
+        import runpy
+        runpy.run_path(str(Path(__file__).with_name("rta_simulation.py")))["character_addresses"](base)
+    off=13712 if pal else 20112
+    start=27864 if pal else 21464
+    resume='001D82BC' if pal else '001D75A0'
+    patches={
+        ('1A5B8C' if pal else '1A525C'):'skills::step(c.r[30].w[0]);',
+        ('1D67CC' if pal else '1D5AB0'):'''st32(c.r[29].w[0]+148,
+        c.r[19].w[0] && skills::registry().find(c.r[16].w[0]) ? c.r[16].w[0] : 0);''',
+        ('1D8328' if pal else '1D760C'):'''if(unsigned id=ld32(c.r[29].w[0]+148); skills::registry().find(id)){
+        st32(c.r[29].w[0]+148,0x534b4943u);
+        unsigned obj=ld32(skills::bank+id*4);
+        unsigned method=ld32(obj+96)+56;
+        set32(c.r[4],obj+static_cast<std::int16_t>(ld16(method)));
+        set32(c.r[31],0xRETURNu);
+        c.pc=ld32(method+4);
+        call(c,c.pc,depth+1u);
+        if(c.pc!=0xRETURNu)return;
+        goto L_RETURN;
+    }'''.replace('RETURN',resume),
+        ('1D82F4' if pal else '1D75D8'):'''if(ld32(c.r[29].w[0]+148)==0x534b4943u){
+        set32(c.r[5],c.r[5].w[0]+ICON_X);
+        set32(c.r[6],c.r[6].w[0]+20);
+        set32(c.r[3],c.r[20].w[0]?128:72);
+    }'''.replace('ICON_X','5' if pal else '8'),
+        ('1EB2CC' if pal else '1EA554'):'''if(!c.r[2].w[0]){
+        auto actor=c.r[18].w[0];
+        auto seat=ld32(actor+968);
+        for(unsigned i=0;i<skills::registry().count;i++){
+            auto &s=skills::registry().entries[i];
+            if(s.type!=3 || !skills::eligible(seat,s))continue;
+            if(auto n=skills::rank(seat,s.slot)){
+                set32(c.r[4],skills::object(i));set32(c.r[5],actor);
+                set32(c.r[6],c.r[20].w[0]);set32(c.r[7],n);
+                set32(c.r[31],0xRETURNu);
+                c.pc=0xHANDLERu;
+                call(c,c.pc,depth+1u);
+                if(c.pc!=0xRETURNu)return;
+                goto L_RETURN;
+            }
+        }
+    }'''.replace('RETURN','001EB2E8' if pal else '001EA570').replace('HANDLER','002DEE2C' if pal else '002DDCCC'),
+        ('1D5C88' if pal else '1D4F6C'):'set32(c.r[2],skills::title(c.r[16].w[0],c.r[2].w[0]));',
+        ('1ABFB8' if pal else '1AB620'):'if(c.r[2].w[0] && !skills::ready(c.r[16].w[0],c.r[30].w[0]))set32(c.r[2],0);',
+        ('1C3358' if pal else '1C2648'):'if(c.r[5].w[0]==1 && !skills::learn(c.r[4].w[0],c.r[6].w[0])){c.pc=c.r[31].w[0];return;}',
+    }
+    # The bolt and enchantment use literal costs instead of stat column four.
+    for site in (('2CC470','2E5F44') if pal else ('2CB33C','2E4DCC')):
+        patches[site]='''if(auto skill=skills::lookup(c.r[4].w[0])){
+        c.f[0]=std::bit_cast<unsigned>(float(skill->mana));c.pc=c.r[31].w[0];return;
+    }'''
+    for path in base.glob('unit_*.cpp'):
+        text=path.read_text()
+        if '// Wizard skill registry' in text:
+            for addr,code in patches.items():
+                key='L_00'+addr+':\n'
+                if key in text and code not in text:
+                    text=text.replace(key,key+'    '+code+'\n')
+                    path.write_text(text)
+            continue
+        old=text
+        expr=r'c[.]r\[\d+\][.]w\[0\] - '+str(off)+'u'
+        text=re.sub(expr,lambda m:'skills::address('+m[0]+')',text)
+        if path.stem in ('unit_002C','unit_0035'):
+            key=f'c.r[2].w[0] + {start}u'
+            if text.count(key)!=1:raise ValueError('Wizard skill tree layout changed')
+            text=text.replace(key,'skills::branch('+key+')')
+        for addr,code in patches.items():
+            key='L_00'+addr+':\n'
+            text=text.replace(key,key+'    '+code+'\n')
+        if old!=text:
+            path.write_text('// Wizard skill registry\n#include "ps2/rta_skill_adapter.hpp"\n'+text)
+
+
+    patch_trees(pal)
+    patch_effects(pal)
+    path=base/'unit_0035.cpp'
+    content=path.read_text()
+    if 'skills::rankText(' not in content:
+        site='L_001D5D24:' if pal else 'L_001D5008:'
+        if content.count(site)!=1:raise ValueError(site)
+        path.write_text(content.replace(site,site+'\n    skills::rankText(c.r[16].w[0],c.r[29].w[0]);'))
+
+
 # During fade-out the original branch loads a second animation value into
 # register 2 in its delay slot. Jumping straight to wait leaves a stale value
 # there and can keep the browser from advancing to the Cancel result.
@@ -700,6 +948,7 @@ if '// RTA two-step save' in text:
     updated=save_browser(text)
     if updated!=unit.read_text():
         unit.write_text(updated)
+    patch_skills()
     sys.exit(0)
 if '// RTA save prompt' in text:
     raise SystemExit('Regenerate the EE units before updating the old save prompt')
@@ -752,3 +1001,5 @@ if profile["game"] == "rta-eu-101":
     import runpy
     from pathlib import Path
     runpy.run_path(str(Path(__file__).with_name("rta_simulation.py")))["apply"](base)
+
+patch_skills()

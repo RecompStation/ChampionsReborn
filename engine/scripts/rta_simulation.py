@@ -359,6 +359,38 @@ def arena_deadlines(text, number):
     return "".join(lines)
 
 
+def character_addresses(base):
+    # Both the room service and the disc's type 10 exchange call this
+    # function. Compare identical characters in the US address space.
+    path = base / "unit_002F.cpp"
+    text = path.read_text()
+    if "// Regional equipment pointers" in text:
+        return
+    start = text.index("L_001BE9B8:")
+    end = text.index("L_001BEC80:", start)
+    code = text[start:end]
+    old = "champions::room::usTiming ? 0x1900u : 0u"
+    result = "set32(c.r[2], c.r[8].w[0] + c.r[4].w[0]);"
+    if code.count(old)!=1 or code.count(result)!=1:
+        raise ValueError("Unexpected PAL character check")
+    # Live records are at 4DA3F0. 2190CC derives saved records from 897FF0.
+    code = code.replace(old, "champions::room::usTiming ? (c.r[10].w[0]>=0x897ff0u ? 0x2a00u : 0x1900u) : 0u")
+    code = code.replace(result, """
+        // Regional equipment pointers are the last 68 bytes summed.
+        if(champions::room::usTiming){
+            unsigned base=c.r[10].w[0];
+            unsigned delta=base>=0x897ff0u ? 0x2a00u : 0x1900u;
+            for(unsigned k=0;k<68;k+=4){
+                unsigned ptr=ld32(base+17392+k);
+                if(ptr-base>=0x4c30)continue;
+                for(unsigned shift:{8u,16u,24u})
+                    c.r[4].w[0]+=static_cast<std::int8_t>((ptr-delta)>>shift)-static_cast<std::int8_t>(ptr>>shift);
+            }
+        }
+        """+result)
+    path.write_text(text[:start]+code+text[end:])
+
+
 def apply(base):
     units = defaultdict(list)
     for row in OPERANDS.splitlines():

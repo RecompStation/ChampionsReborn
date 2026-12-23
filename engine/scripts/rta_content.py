@@ -7,6 +7,10 @@ import tempfile
 import sys
 import struct
 
+if __name__=="__main__":
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
+import rta_skill_trees as trees
+
 # The packagers stamp player copies. A missing pack must never enable JSON fallback.
 RELEASE_HASH = None
 REPAIR_PACK = None
@@ -268,7 +272,7 @@ def check_extended(uid, values, groups):
     mask=tail.pop() if len(values) in (22,25) or padded else None
     if mask is not None and (not padded or mask):
         require(family(base) in CLASS_GEAR and number(mask,1,127) and 19 not in tail[3:11:2],
-                f'Expected gear classMask 1–127 without a separate class requirement for {uid}')
+                f'Expected gear classMask 1â€“127 without a separate class requirement for {uid}')
     damage=tail[11:]
     del tail[11:]
     if damage and (not padded or any(damage)):
@@ -371,12 +375,145 @@ def merchant_rows(offers, items):
     return ('|'+';'.join(rows)).encode('ascii') if rows else b''
 
 
+SKILL_TYPES = ('fireRing','heal','fireWeapons','riposte','diseaseBolt')
+SKILL_LIMITS = dict(slot=(102,trees.SKILL_END-1),level=(1,60),maxRank=(1,20),mana=(0,999),
+                    cooldown=(0,3600),power=(1,2000),perRank=(0,300),radius=(1,30))
+
+
+SKILL_ICONS = {
+    1: 'icwizardbeam.tex',
+    4: 'icdiseasebolt.tex',
+    5: 'icdiseaseshield.tex',
+    6: 'icdiseasetrail.tex',
+    7: 'icfirestorm.tex',
+    8: 'icfireflares.tex',
+    10: 'icblessed.tex',
+    11: 'icraiseskeleton.tex',
+    12: 'iclightningweapons.tex',
+    13: 'icheatweapons.tex',
+    14: 'iccoldweapons.tex',
+    15: 'icundeadshield.tex',
+    16: 'icholybolt.tex',
+    17: 'ichammerofwrath.tex',
+    18: 'icconeoffire.tex',
+    20: 'icblindinglight.tex',
+    21: 'icrepulseundead.tex',
+    22: 'icdismissundead.tex',
+    23: 'icshockoffrost.tex',
+    26: 'icpoisonweapons.tex',
+    31: 'icroot.tex',
+    33: 'iccriticalhit.tex',
+    34: 'icbash.tex',
+    35: 'iccharge.tex',
+    36: 'icengulfingdarkness.tex',
+    37: 'icshock.tex',
+    38: 'icgroundpound.tex',
+    39: 'icconvertenemy.tex',
+    40: 'icconvertundead.tex',
+    41: 'iccycloneattack.tex',
+    42: 'icharmtouch.tex',
+    43: 'icheatarrow.tex',
+    44: 'iccoldarrow.tex',
+    45: 'icpoisonarrow.tex',
+    46: 'icmultishot.tex',
+    47: 'icexplodingarrow.tex',
+    50: 'icminorhealing.tex',
+    51: 'icancestralcall.tex',
+    54: 'icholyshield.tex',
+    55: 'ichealing.tex',
+    56: 'icconeoffrost.tex',
+    57: 'icshockoffire.tex',
+    58: 'icfroststorm.tex',
+    59: 'iclifetap.tex',
+    65: 'icgiantgrowth.tex',
+    66: 'icplanarwind.tex',
+    67: 'icshadowstep.tex',
+    68: 'icressurect.tex',
+    69: 'icretribution.tex',
+    70: 'icunspokenword.tex',
+    72: 'icsummonaxe.tex',
+    75: 'icsummonarrow.tex',
+    76: 'icroar.tex',
+    77: 'icbattlechant.tex',
+    78: 'icbloodlust.tex',
+    80: 'icpussstorm.tex',
+    87: 'ictagarsinsect.tex',
+    88: 'icdrowsy.tex',
+    89: 'icpoisonbolt.tex',
+    90: 'icsummonbadger.tex',
+    91: 'icraisearmy.tex',
+    94: 'icspiritshield.tex',
+    95: 'icringoffire.tex',
+    96: 'icelementalarmor.tex',
+    97: 'icdiseaseblade.tex',
+    98: 'icfireaxe.tex',
+    99: 'iccoldaxe.tex',
+}
+SKILL_CHOICES = {
+    'shape': ('ring','cone','bolt','chain','cloud'),
+    'element': ('fire','cold','poison','shock','physical'),
+    'particle': ('flame','frost','lightning','venom','healing'),
+    'impact': ('fire','frost','lightning','disease'),
+    'status': ('none','freeze','slow','burn','poison'),
+    'stacking': ('refresh','extend','stack'),
+    'trigger': ('always','wounded','finisher','first'),
+    'animation': ('default','cast','slam','attack'),
+    'sound': ('default','silent','frost','shock','heal'),
+}
+SKILL_NUMBERS = {
+    'range': (1,40,12), 'speed': (1,60,20), 'duration': (1,600,90),
+    'stacks': (1,5,1), 'strength': (1,100,10), 'targets': (1,12,3),
+    'drain': (0,100,0), 'bonus': (0,500,0), 'chance': (0,100,100),
+}
+def skill_options(skill):
+    nums=[]
+    for key,choices in SKILL_CHOICES.items():
+        value=skill.get(key,choices[0])
+        require(value in choices, 'Unknown skill '+key)
+        nums.append(choices.index(value))
+    for key,(lo,hi,default) in SKILL_NUMBERS.items():
+        value=skill.get(key,default)
+        require(number(value,lo,hi),f'Invalid skill {key} ({lo} to {hi})')
+        nums.append(value)
+    defaults=[0]*len(SKILL_CHOICES)+[v[2] for v in SKILL_NUMBERS.values()]
+    if nums==defaults:
+        return []
+    if skill['template']!='fireRing':
+        require(all(n==d or k=='animation' for k,n,d in zip((*SKILL_CHOICES,*SKILL_NUMBERS),nums,defaults)),
+                'Use the fireRing template for modular combat effects')
+    return nums
+
+
+def skill_row(skill, pack):
+    require(type(skill) is dict and set(skill)-set(SKILL_CHOICES)-set(SKILL_NUMBERS)-{'icon','description'}==set(SKILL_LIMITS)|{'id','tree','template','displayName'},
+            'Invalid skill fields')
+    uid=skill['id']
+    require(isinstance(uid,str) and uid.startswith(pack+'.') and valid(uid[len(pack)+1:])
+            and skill['tree'] in (*trees.TREES,'all') and skill['template'] in SKILL_TYPES,'Invalid skill identity or template')
+    title=skill['displayName']
+    require(isinstance(title,str) and re.fullmatch('[A-Za-z0-9][A-Za-z0-9 ]{0,26}',title)
+            and title==title.strip(),'Use a skill name of up to 27 letters, digits or spaces')
+    for field,(lo,hi) in SKILL_LIMITS.items():
+        require(number(skill[field],lo,hi),f'{uid} needs {field} between {lo} and {hi}')
+    icon=skill.get('icon',0)
+    desc=skill.get('description','')
+    require(type(icon) is int and (not icon or icon in SKILL_ICONS),'Unknown skill icon')
+    require(isinstance(desc,str) and re.fullmatch('[A-Za-z0-9 .,!?+()-]{0,96}',desc),'Use up to 96 plain characters for the description')
+    label=title.encode().hex()
+    if icon or desc:
+        label+=f'.{icon}.'+desc.encode().hex()
+    return ','.join([uid,label,str(SKILL_TYPES.index(skill['template'])),
+                     *(str(skill[k]) for k in SKILL_LIMITS),*map(str,skill_options(skill))]).encode()
+
+
 def compile_packs(sources):
+    skills={}
+    skill_ids=set()
     packs, rules, items, set_keys = {}, {}, {}, set()
     names, set_names = {}, {}
     for name, data in sources:
         pack = json.loads(data.decode('utf-8-sig'), object_pairs_hook=unique)
-        require(type(pack) is dict and set(pack)-{'merchants','sets'} == {'id','schema','version','requires','definitions','labels'}
+        require(type(pack) is dict and set(pack)-{'merchants','sets','skills','skillTrees'} == {'id','schema','version','requires','definitions','labels'}
                 and number(pack['schema'], 1, 1), f'Invalid manifest schema in {name}')
         key = pack['id']
         require(valid(key) and key == name.lower() and key not in packs
@@ -384,6 +521,12 @@ def compile_packs(sources):
         require(type(pack['requires']) is dict and type(pack['definitions']) is list
                 and type(pack['labels']) is dict, f'Invalid fields in {key}')
         packs[key] = pack
+        require(type(pack.get('skills',[])) is list,'Expected a skills list')
+        for skill in pack.get('skills',[]):
+            row=skill_row(skill,key)
+            require(skill['slot'] not in skills and skill['id'] not in skill_ids,'Duplicate skill slot or ID')
+            skills[skill['slot']]=row
+            skill_ids.add(skill['id'])
         sets = {}
         require(type(pack.get('sets',{})) is dict, 'Invalid sets')
         for name,info in pack.get('sets',{}).items():
@@ -476,12 +619,26 @@ def compile_packs(sources):
                 offers.append((SHOPS.index(area),indices[uid],entry['chance'],entry['quantity'],units))
     blob = payload.encode('ascii') + weapon_rows(items,names,set_names) + merchant_rows(sorted(offers),items)
 
+    plan=trees.layout(packs.values())
+    if skills or plan:
+        require(sum(row.split(b',')[2]==b'3' for row in skills.values())<=1,'Only one custom riposte trigger is available')
+        require(sorted(skills)==list(range(102,102+len(skills))), 'Allocate skill slots consecutively from 102')
+        trees.validate(plan,set(skills))
+        rows=[skills[k] for k in sorted(skills)]
+        rows.extend(('t,'+','.join(map(str,row))).encode() for row in plan)
+        blob+=b'~'+b';'.join(rows)
     require(len(blob)<=PACK_LIMIT, 'Content exceeds launch limit')
     return blob
 
 
 def encode_pack(blob):
     require(blob.startswith(b'1|'), 'Unknown gameplay format')
+    if b'~' in blob:
+        base,skills=blob.split(b'~',1)
+        inner=encode_pack(base)
+        data=HEADER.pack(b'CRPK',7,len(inner))+inner+skills
+        require(len(data)+32<=PACK_LIMIT, 'Skills exceed pack limit')
+        return data+hashlib.sha256(data).digest()
     modifiers, _, weapons = blob[2:].partition(b'|')
     weapons, _, offers = weapons.partition(b'|')
     rows = modifiers.split(b';') if modifiers else []
@@ -525,6 +682,39 @@ def decode_pack(raw):
     data = raw[:-32]
     require(hashlib.sha256(data).digest() == raw[-32:], REPAIR)
     magic, version, count = HEADER.unpack_from(data)
+    if magic==b'CRPK' and version==7:
+        inner=data[HEADER.size:HEADER.size+count]
+        require(len(inner)==count and count>=HEADER.size and HEADER.unpack_from(inner)[1]<7,REPAIR)
+        payload=data[HEADER.size+count:]
+        seen=set()
+        plan=[]
+        for slot,row in enumerate(payload.split(b';'),102):
+            if row.startswith(b't,'):
+                fields=row.split(b',')[1:]
+                require(len(fields)==5 and all(x.isdigit() for x in fields),REPAIR)
+                plan.append(tuple(map(int,fields)))
+                continue
+            require(not plan,REPAIR)
+            fields=row.decode('ascii').split(',')
+            require(len(fields) in (11,11+len(SKILL_CHOICES)+len(SKILL_NUMBERS)) and fields[2] in ('0','1','2','3','4') and fields[3]==str(slot),REPAIR)
+            uid=fields[0]
+            require(valid(uid.split('.')[0]) and uid not in seen,REPAIR)
+            seen.add(uid)
+            label=fields[1].split('.')
+            require(len(label) in (1,3),REPAIR)
+            skill=dict(id=uid,displayName=bytes.fromhex(label[0]).decode('ascii'),tree='wizard',
+                       template=SKILL_TYPES[int(fields[2])],**dict(zip(SKILL_LIMITS,map(int,fields[3:]))))
+            if len(label)==3:
+                skill.update(icon=int(label[1]),description=bytes.fromhex(label[2]).decode('ascii'))
+            if len(fields)>11:
+                for key,value in zip((*SKILL_CHOICES,*SKILL_NUMBERS),map(int,fields[11:])):
+                    if key in SKILL_CHOICES:
+                        require(0<=value<len(SKILL_CHOICES[key]),REPAIR)
+                        value=SKILL_CHOICES[key][value]
+                    skill[key]=value
+            require(skill_row(skill,uid.split('.')[0])==row,REPAIR)
+        trees.validate(plan,set(range(102,102+len(seen))))
+        return decode_pack(inner)+b'~'+payload
     require(magic == b'CRPK' and version in (1,2,3,4,5,6) and count <= 64, REPAIR)
     offset, previous, rows = HEADER.size, b'', []
     for _ in range(count):
@@ -594,9 +784,22 @@ def split_title(key):
 
 def split_names(blob):
     """Keep presentation in the pack, but send only gameplay to save and room checks."""
-    parts = blob.split(b'|')
+    core,delimiter,skills=blob.partition(b'~')
+    labels=[]
+    if skills:
+        rows=[]
+        for row in skills.split(b';'):
+            if row.startswith(b't,'):
+                rows.append(row)
+                continue
+            uid,title,rest=row.split(b',',2)
+            labels.append(title.decode('ascii'))
+            rows.append(uid+b',,'+rest)
+        skills=b';'.join(rows)
+    suffix='~'+','.join(labels) if labels else ''
+    parts = core.split(b'|')
     if len(parts)<3:
-        return blob, ''
+        return core+delimiter+skills,suffix
     rows = parts[2].split(b';')
     names = []
     for i,row in enumerate(rows):
@@ -605,7 +808,7 @@ def split_names(blob):
         rows[i] = uid.encode('ascii')+sep+values
         names.append((title or '-')+(':'+set_title if set_title else ''))
     parts[2] = b';'.join(rows)
-    return b'|'.join(parts), ','.join(names) if any(n!='-' for n in names) else ''
+    return b'|'.join(parts)+delimiter+skills, (','.join(names) if any(n!='-' for n in names) else '')+suffix
 
 
 def gameplay_hash(blob):
@@ -615,7 +818,22 @@ def gameplay_hash(blob):
 def saved_items(gameplay):
     """Match the base and modifier words used by Collection::identify on disk."""
     items={}
-    parts=gameplay.split('|')
+    core,_,skills=gameplay.partition('~')
+    by_slot={}
+    assigned=set()
+    for row in skills.split(';') if skills else []:
+        fields=row.split(',')
+        if fields[0]=='t':
+            job,slot=fields[1:3]
+            if slot in by_slot:
+                assigned.add(slot)
+                items['learn:'+job+':'+by_slot[slot]]=slot
+            continue
+        by_slot[fields[3]]=fields[0]
+        items['skill:'+fields[0]]=(fields[3],fields[5])
+    for slot,uid in by_slot.items():
+        if slot not in assigned:items['learn:4:'+uid]=slot
+    parts=core.split('|')
     if len(parts)>2:
         row=parts[2]
         for entry in row.split(';'):
@@ -813,17 +1031,26 @@ def launch(root, game, progress, binary, build_hash=None, *, with_names=False):
 
 def prepare(root, game, progress, binary=None, *, reference=None, with_names=False):
     require(game in GAMES, 'Unsupported disc for Reborn gameplay')
+    has_skills=has_trees=expanded=True
     if binary:
         import mmap
         with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            expanded=image.find(b"RTA_SKILL_CAP128_V2")>=0
+            has_trees=image.find(b"RTA_TREES_V1")>=0
+            has_skills=image.find(b"RTA_SKILLS_V2")>=0
             require(image.find(b"RTA_CONTENT_V1") >= 0 and image.find(b"RTA_SHOPS_V3") >= 0, 'Rebuild this ISO once for Reborn gameplay.')
+    def supported(blob):
+        require(expanded or b"~" not in blob or (blob.partition(b"~")[2].count(b";")<8 and b";t," not in blob and b"~t," not in blob),"Rebuild this ISO once for expanded skill trees.")
+        require(has_trees or (b"~t," not in blob and b";t," not in blob),"Rebuild this ISO once for editable skill trees.")
+        require(has_skills or b'~' not in blob,'Rebuild this ISO once to enable custom skills.')
+        return blob
     if RELEASE_HASH is not None:
         try:
             with (root/'Reborn.pak').open('rb') as stream:
                 blob = decode_pack(stream.read(PACK_LIMIT+1))
         except OSError as exc:
             raise ValueError(REPAIR) from exc
-        return checked(progress, blob, RELEASE_HASH, with_names)
+        return checked(progress, supported(blob), RELEASE_HASH, with_names)
     sources = list(inputs(root,game))
     # Include compiler code in the input key, but only compiled gameplay in
     # session/save identity. Different languages and line endings interoperate.
@@ -840,8 +1067,8 @@ def prepare(root, game, progress, binary=None, *, reference=None, with_names=Fal
             if target.is_file() and target.stat().st_size <= PACK_LIMIT:
                 cached = target.read_bytes()
                 if hashlib.sha256(cached).hexdigest() == digest:
-                    return checked(progress, cached, reference, with_names,root)
-    blob = compile_packs(sources)
+                    return checked(progress, supported(cached), reference, with_names,root)
+    blob = supported(compile_packs(sources))
     digest = hashlib.sha256(blob).hexdigest()
     target = cache/(digest+'.bin')
     if not target.is_file() or target.stat().st_size!=len(blob) or target.read_bytes()!=blob:
@@ -866,7 +1093,7 @@ def checked(progress, blob, reference, with_names,root=None):
         version = (progress/'current').read_text().strip()
         require(re.fullmatch('[0-9]{19}', version), 'Invalid Reborn save pointer')
         validate(progress/version, digest,content_root=root)
-    require(len(blob)<=PACK_LIMIT and re.fullmatch(rb'1\|[a-z0-9_,.;-]*(?:\|[a-z0-9_,.;]+(?:\|[0-9,;]+)?)?', blob), 'Invalid gameplay cache')
+    require(len(blob)<=PACK_LIMIT and re.fullmatch(rb'1\|[a-z0-9_,.;-]*(?:\|[a-z0-9_,.;]+(?:\|[0-9,;]+)?)?(?:~[a-z0-9_,.;]+)?', blob), 'Invalid gameplay cache')
     result=digest, blob.decode('ascii')
     return (*result,names) if with_names else result
 

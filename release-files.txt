@@ -22,9 +22,13 @@ Launcher/Art/HateHero.png
 Launcher/Art/Fear.png
 Launcher/Art/Hate.png
 engine/scripts/rta_content.py
+engine/scripts/rta_skill_trees.py
 engine/runtime/include/ps2/content.hpp
 engine/runtime/include/ps2/rta_armor.hpp
 engine/runtime/include/ps2/rta_items.hpp
+engine/runtime/include/ps2/rta_skills.hpp
+engine/runtime/include/ps2/rta_skill_adapter.hpp
+engine/runtime/include/ps2/rta_skill_effects.hpp
 engine/scripts/rta_saves.py
 engine/scripts/rta_pcsx2.py
 engine/.gitattributes

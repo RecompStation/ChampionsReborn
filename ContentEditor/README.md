@@ -135,3 +135,45 @@ $process.ExitCode
 ```
 
 The offscreen check expects the original Reborn and Vanguard examples. It saves previews and temporary test files in the new directory. The shared compiler stays in `engine/scripts/rta_content.py`. The editor is excluded from both game packages.
+
+## Skills
+
+Choose **Skills → Open skill examples** to explore the [Spellbook](../examples/spellbook/manifest.json) without installing it. Use **Save as expansion** to try those skills in a separate local gameplay profile. **Open official Nova pack** opens the separate official manifest that defines Flame Nova. Neither shortcut adds a skill to your current pack. **Add skill** creates a skill in your current pack.
+
+New skills default to **All classes** on the Skills tab. Choose **Class tree** to restrict a skill to one class, regardless of race. The official Flame Nova and existing examples still target Wizards. The save slot is the numeric identity used by ranks and shortcuts. Allocate consecutive slots 102 through 229 across enabled packs (128 shared IDs). Each class can have up to 47 nodes including its originals. A skill for all classes occupies one ID and one node on each tree. The total pack payload limit still applies. Flame Nova occupies 102 and the example uses 103 through 107. Keep published IDs and slots stable. Removing or reusing a slot can invalidate characters.
+
+### Editing skill trees
+
+1. Open **Trees** and choose a class, or use **Edit tree** from a skill. **+ New skill** here targets the selected class. Click its node and choose **Edit skill** to change its effects and ranks.
+2. Select a node and click a free space to move it. Use **Requires** to choose an earlier skill or remove the link. Each node accepts one parent. Multiple children can share that parent.
+3. Click an original and pick a skill in **Skill library**. **+ Add existing** adds a spell from another class as a separate node. **Replace selected** uses the chosen spell or a custom skill from the current pack in place of the selected original. Class-specific passive attributes cannot be copied between classes. Original abilities retain their game rules and may need specific equipment.
+4. Select a custom skill and choose **Replace original** to take over a node and its connections. Reset edits to the original first. Choose **Add as a separate node** to restore the original. When replacing a weapon mastery, you may need to relink its children explicitly.
+5. **Remove added skill** removes a borrowed spell. **Reset node** and **Reset class edits** remove this pack’s overrides. Validate the pack and restart the game. A change affects every player using the pack. Test replacements with a separate character. Moving a node keeps earned ranks. Replacing a node leaves the old ranks on their original ID and grants no ranks in the new skill.
+
+Scrolling follows the lowest node on an edited tree. Keep parents above children and leave room between icons. Avoid crossing links where possible. Select a node to see the unlock level and rank cap. The editor reads original English names and descriptions from a supported local ISO in the isos folder. Without a disc, some labels fall back to internal names and descriptions may be missing. The editor validates conflicts across installed packs. If you change the class or delete a skill after editing its layout, clear any unused edits in its previous class.
+
+### Modular spells
+
+Select **Modular spell** for a new spell. This retains the original `fireRing` template key for existing manifests. The example pack demonstrates the five delivery choices.
+
+| Example | Delivery | Behaviour |
+| --- | --- | --- |
+| Frost Nova | Ring | An expanding area with cold damage and a timed freeze |
+| Chain Lightning | Chain | Seek a nearby target, then jump to others within the initial search area |
+| Poison Cloud | Cloud | Repeated damage to enemies caught in the initial area |
+| Ember Bolt | Bolt | Travel toward a nearby enemy, with one hit per cast |
+| Siphoning Arc | Cone | A forward 90-degree sector with conditional healing on hit |
+
+- Choose physical, fire, cold, poison or shock separately from the particle preset and sounds. Visuals reuse native particle emitters. A bolt is a moving particle effect. A cone filters the hits of a radial effect.
+- Radius controls the area or jump distance. Range controls the initial projectile search. Speed controls travel and expansion. The original ring speed uses the disc timing. Chain hits are capped by the target count.
+- Secondary effects combine a status, bonus damage and healing under one condition and chance roll. Wounded checks the caster's health and Finisher checks the enemy's health against half maximum. First is limited to the first contact.
+- Freeze suspends normal updates until damage needs processing. Slow skips a percentage of updates. Burn and poison each deal timed damage every 30 updates. Repeated applications can refresh, extend duration or stack strength up to the chosen limit. Healing on hit uses a percentage of the low damage roll including bonus damage, capped by the target's remaining health and the caster's maximum health.
+- The targeting diagram is schematic. The 3D pane plays the selected one-handed motion with a character and armor from your ISO. Stance, available clips and cast timing can change the in-game result. The particle effects and sound play in the game.
+
+### Native templates and presentation
+
+Healing aura, Fire weapons, Riposte and Disease bolt retain their native behaviour. Changing away from Modular spell clears its specialized combat options. Use Undo to restore them. Riposte is passive and limited to one custom trigger. Active abilities use mana and cooldowns measured in player updates. Power increases by the chosen amount after each rank.
+
+Use **Presentation → Skill icon** to choose a thumbnail from 67 distinct nonblank icons. The editor reads images from a local supported ISO in `isos`. Only the selection is stored. The in-game details text accepts up to 96 plain characters. Leave it empty for the original description. Display names accept up to 27 English letters, digits and spaces.
+
+Validate and restart the game to test. Display names, icons and descriptions preserve the gameplay fingerprint. Mechanics changes require matching packs on all players. Rebuild older game installations once when prompted.

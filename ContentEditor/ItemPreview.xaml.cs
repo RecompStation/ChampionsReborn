@@ -22,9 +22,14 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
     Point last;
     float yaw, pitch, startYaw, startPitch;
 
+    bool Skill => basis.StartsWith("skill:");
+    readonly System.Windows.Threading.DispatcherTimer playback=new(){Interval=TimeSpan.FromMilliseconds(50)};
+    readonly Stopwatch elapsed=new();
+
     public ItemPreview()
     {
         InitializeComponent();
+        playback.Tick+=(_,_)=>{if(!drawing && IsVisible && Skill)RequestFrame();};
         try { iso=Pack.At(File.ReadAllText(Pack.At("disc.path")).Trim()); }
         catch(IOException) {}
         catch(UnauthorizedAccessException) {}
@@ -72,7 +77,7 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
     {
         Visibility=Visibility.Visible;
         ItemName.Text=name;
-        Label.Text="ITEM PREVIEW    /    "+key;
+        Label.Text=key.StartsWith("skill:")?"CAST PREVIEW    /    "+key[6..].ToUpperInvariant():"ITEM PREVIEW    /    "+key;
         if(basis==key) return;
         basis=key;
         variant=0;
@@ -97,6 +102,7 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
 
     void Stop()
     {
+        playback.Stop();
         generation++;
         ready=false;
         drawing=false;
@@ -168,7 +174,9 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
             await input.WriteAsync(bytes.AsMemory(offset,size));
             if(id!=generation) return;
             ready=true;
+            elapsed.Restart();
             await Draw(renderer);
+            if(id==generation && ready && Skill)playback.Start();
         } catch(Exception ex) {if(id==generation) Fail(ex);}
     }
 
@@ -203,6 +211,10 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
                 : wearable ? "Preview only. Character and variant choices don’t change the item."
                 : info.GetProperty("generic").GetBoolean() ? "Shared model for this item family. Item view only."
                 : "Item view only. Preview choices don’t change the item.";
+            if(Skill){
+                ModePanel.Visibility=Visibility.Collapsed;
+                Note.Text="One-handed motion preview. Equipped stance and available clips can change the in-game animation.";
+            }
             // Show the broad face of the fan, bow or shield instead of its edge.
             float equippedYaw=basis switch {
                 "warfan" => 1.65f,
@@ -246,7 +258,7 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
                 changed=false;
                 var input=renderer.StandardInput.BaseStream;
                 using(var camera=new BinaryWriter(input,System.Text.Encoding.UTF8,true)) {
-                    camera.Write(yaw); camera.Write(pitch); camera.Write(1f);
+                    camera.Write(yaw); camera.Write(pitch); camera.Write(Skill?-1f-(float)elapsed.Elapsed.TotalSeconds*30:1f);
                 }
                 await renderer.StandardOutput.BaseStream.ReadExactlyAsync(pixels);
                 if(renderer!=process) return;

@@ -1,4 +1,5 @@
 """Exercise native import completion without touching a live save library."""
+import os
 import pathlib
 import subprocess
 import tempfile
@@ -13,6 +14,7 @@ campaign = source[source.index("static constexpr unsigned firstPlayer="):
 test = r"""
 #include "ps2/rta_room.hpp"
 #include "ps2/rta_items.hpp"
+#include "ps2/rta_skills.hpp"
 #include <cassert>
 #include <cmath>
 #include <cstdlib>
@@ -38,8 +40,37 @@ static void checkCampaignTransfer(){
             std::memset(hero,0x55,0x4c30);
             for(unsigned bag=0;bag<3;++bag)std::memset(hero+0x1330+bag*0x1208,0,4);
             std::memset(hero+0x43f0,0xff,17*4);
+            std::memset(hero+0x4b08,0xff,2);
+            for(unsigned slot=0;slot<8;slot++)std::memset(hero+0x4460+104*slot,0xff,2);
         }
         assert(validCampaign(world));
+        auto hero=world.data()+0x32e;
+        hero[0x4b08]=102;hero[0x4b09]=0;
+        assert(!validCampaign(world));
+        std::memset(hero+0x4b08,0xff,2);
+        hero[0x4460]=102;hero[0x4461]=0;
+        assert(!validCampaign(world));
+        std::memset(hero+0x4460,0xff,2);
+        // A registered rank must match the class, level and shortcut.
+        auto skillTest=world;
+        auto wizard=skillTest.data()+0x32e;
+        std::memset(wizard+80,0,4);
+        wizard[80]=4;
+        wizard[88]=1;
+        auto put=[&](unsigned at,unsigned value){
+            wizard[at]=char(value);wizard[at+1]=char(value>>8);
+        };
+        put(0x4b08,102);put(0x4b0a,1);put(0x4b0c,65535);put(0x4460,102);
+        assert(validCampaign(skillTest));
+        put(0x4b0a,2);
+        assert(!validCampaign(skillTest));
+        wizard[88]=10;
+        assert(validCampaign(skillTest));
+        wizard[80]=6;
+        assert(!validCampaign(skillTest));
+        wizard[80]=4;wizard[88]=20;
+        put(0x4b0a,11);
+        assert(!validCampaign(skillTest));
         auto expected=world;
         for(unsigned i=0;i<4;++i){
             auto row=expected.data()+0x320+i*0x4c3e;
@@ -126,5 +157,6 @@ with tempfile.TemporaryDirectory() as tmp:
     compiler=root/"tools/portable/llvm-mingw/bin/clang++.exe"
     subprocess.run([compiler if compiler.exists() else "c++",*(["-static"] if compiler.exists() else []),
                     "-std=c++20","-I",root/"runtime/include",src,"-o",exe],check=True)
-    subprocess.run([exe],check=True)
+    subprocess.run([exe],check=True,env=dict(os.environ,RTA_ITEM_NAMES='',
+        RTA_CONTENT_V1='1|~nova.flame_nova,,0,102,1,10,12,90,35,7,8'))
     print("Campaign privacy, spawn points, empty slots, invalid indices and native import passed for all seats")

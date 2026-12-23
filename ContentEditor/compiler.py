@@ -38,6 +38,83 @@ def armor_tiers():
     return result
 
 
+def icon_pixels(data):
+    # ICONS.LMP stores even scanlines first, then odd. PAL has 25x36
+    # visible pixels in a padded 32x40 transfer. Keep the game proportions.
+    import struct
+    if len(data)!=1616 or data[311]!=20:
+        raise ValueError('Unexpected skill texture')
+    w,h=struct.unpack_from('<HH',data)
+    if (w,h) not in ((32,32),(25,36)) or struct.unpack_from('<H',data,352)[0]!=(0x8020 if h==32 else 0x8028):
+        raise ValueError('Unexpected skill icon size')
+    colors=[data[i:i+3]+bytes([min(255,data[i+3]*2)]) for i in range(224,288,4)]
+    out=bytearray()
+    for y in range(32):
+        v=(2*y+1)*h//64
+        start=368+16*(v//2+(h//2)*(v%2))
+        for x in range(32):
+            u=(2*x+1)*w//64
+            index=(data[start+u//2]>>(4*(u%2)))&15
+            out.extend(colors[index])
+    return bytes(out)
+
+
+def skill_icons():
+    import base64
+    import rta_assets
+    icons={str(i):dict(name=name[2:-4]) for i,name in c.SKILL_ICONS.items()}
+    for path in sorted((root/'isos').glob('*.iso')):
+        try:
+            disc=rta_assets.Disc(path)
+            with disc.file:
+                entries=disc.entries('icons.lmp')
+                textures=[disc.read(*entries[name]) for name in c.SKILL_ICONS.values()]
+            for item,pixels in zip(icons.values(),[base64.b64encode(icon_pixels(t)).decode() for t in textures]):
+                item['pixels']=pixels
+            break
+        except (OSError,ValueError,KeyError):
+            continue
+    return icons
+
+
+def skill_text(disc):
+    import re
+    data=disc.read(*disc.files['bg/data/gtext.lmp'])
+    # Keys are padded ASCII. Each English value starts on a UTF-16 boundary.
+    values={}
+    for m in re.finditer(rb'(?<=\0)([a-zA-Z0-9_]+)\0{1,2}(?=[^\0]\0)',data):
+        a=m.end()
+        if not a%2:
+            values[m[1].decode().lower()]=data[a:a+2000].decode('utf-16le','ignore').split('\0')[0]
+    return values
+
+
+def tree_catalogue():
+    import rta_assets
+    text={}
+    for path in sorted((root/'isos').glob('*.iso')):
+        try:
+            disc=rta_assets.Disc(path)
+            with disc.file:text=skill_text(disc)
+            if text.get('blunt_name'):break
+        except (OSError,KeyError,ValueError):
+            continue
+    result={}
+    for j,(job,nodes) in enumerate(c.trees.TREES.items()):
+        result[job]=[]
+        for i,(sid,spell,x,y,parent,key) in enumerate(nodes):
+            k=key.lower()
+            title=text.get(k+'_name') or text.get(k) or {'bindwound':'Bind Wound','dualwield':'Dual Wield',
+                'meditation':'Concentration','blunt':'Blunt Weapons'}.get(k,key)
+            desc=text.get(k+'_desc') or text.get(k+'desc') or text.get(k+'_desc1','')
+            alt=text.get(k+'_desc2','')
+            if alt:desc+=' '+alt
+            cap=20 if spell else {131072:20,262144:20 if j==0 else 1,64:20 if j==0 else 5,16:5,512:5}[sid]
+            result[job].append([sid,spell,x,y,parent,title,dict(level=c.trees.LEVELS[job][i],maxRank=cap,
+                description=desc,warning=text.get(k+'_warn',''),source=job,ref=230+j*20+i)])
+    return result
+
+
 def catalogue():
     bases = {}
     for i, key in enumerate(c.BASES):
@@ -51,11 +128,11 @@ def catalogue():
             try:
                 info = json.loads((path/'manifest.json').read_bytes())
                 items = {x['id']: x['type'] for x in info['definitions'] if 'type' in x}
-                packs[path.name.lower()] = dict(items=items, merchants=info.get('merchants', {}))
+                packs[path.name.lower()] = dict(items=items, merchants=info.get('merchants', {}), skillTrees=info.get("skillTrees",{}),skills=info.get("skills",[]),skillSlots=[s['slot'] for s in info.get('skills',[])])
             except (ValueError, KeyError, TypeError):
                 pass  # Validation reports malformed installed packs separately.
     stacks = {c.family(i):c.stack_size(i) for i in range(len(c.BASES)) if c.stack_size(i)>1}
-    return dict(bases=bases, stacks=stacks, enhancements=enhancement_properties(),armor=armor_tiers(),
+    return dict(skillTrees=tree_catalogue(),slotEnd=c.trees.SKILL_END,treeRows=c.trees.AUTO_Y,treeMaxY=c.trees.MAX_Y,skillIcons=skill_icons(),skillChoices=c.SKILL_CHOICES,skillNumbers=c.SKILL_NUMBERS,bases=bases, stacks=stacks, enhancements=enhancement_properties(),armor=armor_tiers(),
                 shops=c.SHOPS, stats=list(c.STATS), tiers=list(c.TIERS),
                 requirements=list(c.REQUIRE), elements=list(c.ELEMENTS), packs=packs)
 

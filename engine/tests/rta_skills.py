@@ -1,0 +1,164 @@
+"""Compiler and native adapter regressions. Use --native after building both editions."""
+import json
+import os
+import re
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ENGINE=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ENGINE/'scripts'))
+import rta_content as c
+
+native='--native' in sys.argv
+if native:
+    sys.argv.remove('--native')
+
+
+rooms='--rooms' in sys.argv
+if rooms:
+    sys.argv.remove('--rooms')
+
+
+class Skills(unittest.TestCase):
+    def setUp(self):
+        self.root=ENGINE.parent/'Content'
+        self.sources=dict(c.inputs(self.root,'rta',bundled=True))
+        self.nova=json.loads(self.sources['nova'])
+        self.skill=self.nova['skills'][0]
+
+    def build(self):
+        return c.compile_packs({**self.sources,'nova':json.dumps(self.nova).encode()}.items())
+
+    def test_pack(self):
+        blob=self.build()
+        raw=c.encode_pack(blob)
+        self.assertEqual(c.decode_pack(raw),blob)
+        with self.assertRaises(ValueError):
+            c.decode_pack(raw[:-1]+bytes([raw[-1]^1]))
+        digest=c.gameplay_hash(blob)
+        self.skill['displayName']='Other Name'
+        self.assertEqual(c.gameplay_hash(self.build()),digest)
+        self.skill['cooldown']+=1
+        self.assertNotEqual(c.gameplay_hash(self.build()),digest)
+        self.assertEqual(c.saved_items(c.split_names(blob)[0].decode())['skill:nova.flame_nova'],('102','10'))
+
+    def test_effects(self):
+        before=c.gameplay_hash(self.build())
+        for icon in c.SKILL_ICONS:
+            self.skill.update(icon=icon,description='Frost burst!')
+            payload=self.build()
+            self.assertEqual(payload,c.decode_pack(c.encode_pack(payload)))
+            self.assertEqual(before,c.gameplay_hash(payload))
+        self.skill.update(element='cold',sound='frost',particle='frost',status='freeze',
+                          bonus=5,drain=15,stacking='extend',stacks=2)
+        for shape in c.SKILL_CHOICES['shape']:
+            self.skill['shape']=shape
+            blob=self.build()
+            self.assertEqual(blob,c.decode_pack(c.encode_pack(blob)))
+            self.assertNotEqual(c.gameplay_hash(blob),before)
+        for key,bad in [('icon',2),('shape','bad'),('speed',0),('duration',601),('description','%s'),
+                        ('chance',101),('template','heal'),('status','bad'),('element',None)]:
+            with self.subTest(key=key):
+                self.nova['skills']=[dict(self.skill,**{key:bad})]
+                with self.assertRaises(ValueError):self.build()
+
+    def test_trees(self):
+        original=c.gameplay_hash(self.build())
+        saved=c.saved_items(c.split_names(self.build())[0].decode())
+        for job in [*c.trees.TREES,'all']:
+            self.skill['tree']=job
+            blob=self.build()
+            self.assertEqual(blob,c.decode_pack(c.encode_pack(blob)))
+            self.assertEqual(original==c.gameplay_hash(blob),job=='wizard')
+            self.assertEqual(saved.items()<=c.saved_items(c.split_names(blob)[0].decode()).items(),job in ('wizard','all'))
+        self.nova['skillTrees']={'cleric':{'n2':{'parent':'s102'}}}
+        self.assertIn(b't,1,2,237,121,104',self.build())
+        self.nova['skillTrees']={'warrior':{'s102':{'replace':'n4'},'n7':{'parent':'s102','x':235,'y':211}}}
+        self.assertIn(b't,0,7,235,211,104',self.build())
+        for change in [{'n0':{'parent':'n1'}},{'s102':{'x':17,'y':24}},{'s102':{'parent':'s103'}},
+                       {'s102':{'replace':'n20'}},{'n2':{'x':999,'y':100}}]:
+            self.nova['skillTrees']['warrior']=change
+            with self.assertRaises(ValueError):self.build()
+
+    def test_capacity(self):
+        jobs=tuple(c.trees.TREES)
+        self.nova['skills']=[dict(self.skill,tree=jobs[i%7],slot=i+102,id='nova.test'+str(i)) for i in range(128)]
+        blob=self.build()
+        self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
+        self.nova['skills'].append(dict(self.skill,slot=230,id='nova.overflow'))
+        with self.assertRaises(ValueError):self.build()
+        self.nova['skills']=[dict(self.skill,slot=i+102,id='nova.test'+str(i)) for i in range(28)]
+        with self.assertRaises(ValueError):self.build()
+
+    def test_library(self):
+        for change in [{},{'replace':'n3'}]:
+            self.nova['skillTrees']={'wizard':{'a234':change}}
+            blob=self.build()
+            self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
+        for key in ['a234','a999']:
+            self.nova['skillTrees']={'warrior':{key:{}}}
+            with self.assertRaises(ValueError):self.build()
+
+    def test_invalid(self):
+        for field,value in [('slot',103),('tree','unknown'),('template','unknown'),('maxRank',21),
+                            ('radius',0),('power',True),('cooldown',-1),('mana',1000),('displayName','!')]:
+            with self.subTest(field=field):
+                self.nova['skills']=[dict(self.skill,**{field:value})]
+                with self.assertRaises(ValueError):
+                    self.build()
+        self.nova['skills']=[self.skill,dict(self.skill,id='nova.another')]
+        with self.assertRaises(ValueError):
+            self.build()
+
+    @unittest.skipUnless(rooms,"Use --rooms with both installed editions")
+    def test_room_casts(self):
+        self.skill.update(tree='all',element='cold',particle='frost',icon=58,sound='frost',status='freeze')
+        for i in range(103,116):
+            self.nova['skills'].append(dict(self.skill,tree='ranger',slot=i,id='nova.extra'+str(i)))
+        data,names=c.split_names(self.build())
+        env=dict(os.environ,RTA_DISC_SKILLS='1',RTA_DISC_SUMS='1',RTA_DISC_NOVA='1',
+                 RTA_CONTENT_HASH=c.gameplay_hash(self.build()),RTA_CONTENT_V1=data.decode(),
+                 RTA_ITEM_NAMES=names)
+        for host in ('--eu-host','--eu-guest'):
+            with self.subTest(host=host):
+                result=subprocess.run(['dotnet','run','--no-restore','-c','Release','--project',
+                        'RoomTests','--','--game','--party-pair','--launcher-defaults',host],
+                        cwd=ENGINE.parent,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+                        text=True,errors='replace',timeout=600)
+                self.assertEqual(result.returncode,0,result.stdout[-3000:])
+                casts=re.findall(r'\[P([12])\] \[skills\] cast 102 seat ([01]) tick (\d+) rank 1',result.stdout)
+                for seat in '01':
+                    timeline=[[int(t) for player,s,t in casts if player==p and s==seat] for p in '12']
+                    self.assertEqual(*timeline)
+                    self.assertGreaterEqual(len(timeline[0]),2)
+                    self.assertTrue(all(b-a>=90 for a,b in zip(timeline[0],timeline[0][1:])))
+
+    def test_templates(self):
+        for i,t in enumerate(c.SKILL_TYPES[1:],1):
+            self.nova['skills'].append(dict(self.skill,id='nova.test'+str(i),slot=102+i,template=t))
+        blob=self.build()
+        self.assertEqual(blob,c.decode_pack(c.encode_pack(blob)))
+        self.nova['skills'].reverse()
+        self.assertEqual(blob,self.build())
+        if not native:
+            return
+        next(s for s in self.nova['skills'] if s['slot']==103)['tree']='all'
+        self.skill.update(element='cold',particle='frost',description='A cold wave',icon=58,
+                          bonus=5,drain=20,status='freeze',duration=12,stacks=2,stacking='extend')
+        data,labels=c.split_names(self.build())
+        env=dict(os.environ,RTA_CONTENT_V1=data.decode(),RTA_ITEM_NAMES=labels)
+        cc=ENGINE/'tools/portable/llvm-mingw/bin/clang++.exe'
+        with tempfile.TemporaryDirectory() as tmp:
+            for game in ('rta','rta-eu-101'):
+                target=Path(tmp)/'test.exe'
+                subprocess.run([cc if cc.is_file() else 'c++','-std=c++20','-O2','-static',
+                    '-I',ENGINE/'runtime/include','-I',ENGINE/'generated'/game,
+                    Path(__file__).with_suffix('.cpp'),'-o',target],check=True)
+                subprocess.run([target],env=env,check=True,timeout=10)
+
+
+if __name__=='__main__':
+    unittest.main()

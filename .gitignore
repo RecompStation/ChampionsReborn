@@ -6,6 +6,9 @@
 !/examples/vanguard/
 /examples/vanguard/*
 !/examples/vanguard/manifest.json
+!/examples/spellbook/
+/examples/spellbook/*
+!/examples/spellbook/manifest.json
 !/Content/
 /Content/*
 !/Content/Base/

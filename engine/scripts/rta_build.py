@@ -68,7 +68,7 @@ def inputs(engine):
 
 def translation_changed(changed):
     # The cache driver and run-time save helper are not translator inputs.
-    ignored = {"scripts/rta_build.py", "scripts/rta_index.py", "scripts/rta_saves.py", "scripts/rta_content.py", "scripts/rta_progress.py", "scripts/rta_components.py"}
+    ignored = {"scripts/rta_build.py", "scripts/rta_index.py", "scripts/rta_saves.py", "scripts/rta_content.py", "scripts/rta_skill_trees.py", "scripts/rta_progress.py", "scripts/rta_components.py"}
     return any(p.startswith(("scripts/", "recomp/", "tools/")) or p == "profiles.json"
                for p in changed - ignored)
 

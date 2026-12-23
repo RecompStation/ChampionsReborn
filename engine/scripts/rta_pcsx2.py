@@ -92,6 +92,19 @@ def describe(data, areas):
         # Retain the complete record, including skill ranks and quest state.
         hero = data[row+14:row+14+stride]
         name, sep, _ = hero[:32].partition(b"\0")
+        seen=set()
+        for offset in range(0x4b08,0x4bc8,4):
+            spell,rank=struct.unpack_from("<hh",hero,offset)
+            if spell==-1:
+                break
+            require(1<=spell<=101 and 1<=rank<=20 and spell not in seen,
+                    "Invalid original spell or skill rank.")
+            seen.add(spell)
+        else:
+            raise ValueError("Unterminated skill list.")
+        for slot in range(8):
+            spell,=struct.unpack_from("<h",hero,0x4460+104*slot)
+            require(-1<=spell<=101, "Invalid original hotbar skill.")
         level = hero[88]
         job, race = struct.unpack_from("<II", hero, 80)
         require(sep and name and min(name) >= 32 and job < 7 and race < 12 and level,

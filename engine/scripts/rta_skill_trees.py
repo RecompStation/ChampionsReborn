@@ -1,0 +1,240 @@
+"""Tree geometry and prerequisite references verified against both supported layouts."""
+# ID, spell flag, x, y, parent, internal label. n indices identify original records.
+SKILL_END=230
+MAX_NODES=47
+MAX_Y=1480
+AUTO_Y=(25,122,219,306,404,501,598,686,776,*range(864,MAX_Y+1,88))
+TREES={
+    'warrior':[
+        [60, 1, 17, 24, '', 'Blunt'],
+        [61, 1, 237, 24, '', 'Slashing'],
+        [131072, 0, 17, 121, 'n0', 'Slam'],
+        [16, 0, 127, 121, 'either', 'BindWound'],
+        [2, 1, 237, 121, 'n1', 'dodge'],
+        [64, 0, 17, 209, 'n2', 'Endurance'],
+        [49, 1, 127, 209, 'n3', 'bash'],
+        [53, 1, 237, 209, 'n4', 'criticalhit'],
+        [38, 1, 68, 306, 'n5', 'groundpound'],
+        [262144, 0, 178, 306, 'n7', 'DualWield'],
+        [35, 1, 17, 394, 'n5', 'charge'],
+        [62, 1, 127, 394, 'n6', 'strongstance'],
+        [64, 1, 17, 482, 'n10', 'stunningstrike'],
+        [41, 1, 237, 482, 'n7', 'cyclone'],
+        [63, 1, 17, 570, 'n12', 'naturalresistance'],
+        [51, 1, 127, 570, 'n11', 'ancestralcall'],
+        [9, 1, 237, 570, 'n13', 'riposte'],
+    ],
+    'cleric':[
+        [60, 1, 127, 25, '', 'Blunt'],
+        [16, 1, 17, 121, 'n0', 'holystrike'],
+        [64, 0, 237, 121, 'n0', 'Endurance'],
+        [34, 1, 17, 218, 'n1', 'shieldbash'],
+        [55, 1, 127, 218, 'n1', 'healing'],
+        [54, 1, 237, 218, 'n2', 'holyshield'],
+        [10, 1, 127, 306, 'n4', 'blessed'],
+        [15, 1, 237, 306, 'n5', 'undeadshield'],
+        [17, 1, 17, 394, 'n3', 'hammerofwrath'],
+        [20, 1, 127, 394, 'n6', 'blindinglight'],
+        [21, 1, 237, 394, 'n7', 'repulseundead'],
+        [31, 1, 17, 491, 'n9', 'clericroot'],
+        [39, 1, 127, 491, 'n9', 'convertenemy'],
+        [22, 1, 237, 491, 'n10', 'dismissundead'],
+        [70, 1, 17, 579, 'n11', 'unspokenword'],
+        [69, 1, 127, 579, 'n12', 'retribution'],
+        [68, 1, 237, 579, 'n13', 'resurrect'],
+    ],
+    'shadowKnight':[
+        [60, 1, 17, 25, '', 'Blunt'],
+        [61, 1, 237, 25, '', 'Slashing'],
+        [4, 1, 17, 122, 'n0', 'diseasebolt'],
+        [16, 0, 127, 122, 'either', 'BindWound'],
+        [59, 1, 237, 122, 'n1', 'lifetap'],
+        [6, 1, 17, 219, 'n2', 'diseasetrail'],
+        [64, 0, 127, 219, 'n3', 'Endurance'],
+        [36, 1, 237, 219, 'n4', 'darkness'],
+        [67, 1, 126, 306, 'n6', 'shadowstep'],
+        [5, 1, 17, 404, 'n5', 'diseaseshield'],
+        [9, 1, 127, 404, 'n8', 'riposte'],
+        [11, 1, 237, 404, 'n7', 'summonskeleton'],
+        [49, 1, 17, 501, 'n9', 'bash'],
+        [40, 1, 127, 501, 'n10', 'convertundead'],
+        [97, 1, 72, 598, 'n12', 'diseaseblade'],
+        [91, 1, 237, 598, 'n11', 'raisearmy'],
+        [42, 1, 72, 686, 'n14', 'harmtouch'],
+    ],
+    'ranger':[
+        [60, 1, 17, 24, '', 'Blunt'],
+        [48, 1, 126, 24, '', 'archery'],
+        [61, 1, 235, 24, '', 'Slashing'],
+        [33, 1, 17, 121, 'n0', 'rangercriticalhit'],
+        [46, 1, 126, 121, 'n1', 'multifire'],
+        [64, 0, 235, 121, 'n1', 'Endurance'],
+        [75, 1, 126, 218, 'n4', 'summonarrows'],
+        [44, 1, 76, 315, 'n6', 'coldarrow'],
+        [43, 1, 175, 315, 'n6', 'firearrow'],
+        [19, 1, 17, 412, 'n3', 'regeneration'],
+        [32, 1, 235, 412, 'n5', 'rangerroot'],
+        [45, 1, 76, 509, 'n7', 'poisonarrow'],
+        [47, 1, 175, 509, 'n8', 'explodearrow'],
+        [50, 1, 17, 606, 'n9', 'minorhealing'],
+        [74, 1, 126, 606, 'n11', 'lightquiver'],
+        [262144, 0, 235, 606, 'n10', 'DualWield'],
+        [93, 1, 126, 694, 'n14', 'penetratingarrows'],
+    ],
+    'wizard':[
+        [60, 1, 127, 25, '', 'Blunt'],
+        [23, 1, 17, 121, 'either', 'shockoffrost'],
+        [512, 0, 127, 121, 'either', 'Meditation'],
+        [37, 1, 235, 121, 'either', 'shock'],
+        [58, 1, 17, 209, 'n1', 'froststorm'],
+        [64, 0, 127, 209, 'n2', 'Endurance'],
+        [1, 1, 235, 209, 'n3', 'wizardbeam'],
+        [16, 0, 77, 306, 'n5', 'BindWound'],
+        [92, 1, 176, 306, 'n5', 'battlemage'],
+        [96, 1, 17, 406, 'n4', 'frostarmor'],
+        [57, 1, 127, 406, 'n4', 'shockoffire'],
+        [12, 1, 235, 406, 'n6', 'lightningweapons'],
+        [8, 1, 77, 503, 'n10', 'fireflares'],
+        [7, 1, 176, 503, 'n10', 'firestorm'],
+        [14, 1, 17, 591, 'n9', 'coldweapons'],
+        [52, 1, 235, 591, 'n11', 'root'],
+        [13, 1, 77, 679, 'n12', 'fireweapons'],
+        [18, 1, 176, 679, 'n13', 'coneoffire'],
+        [56, 1, 17, 776, 'n14', 'coneoffrost'],
+        [95, 1, 126, 776, 'n16', 'waveofflame'],
+    ],
+    'berserker':[
+        [60, 1, 17, 25, '', 'Blunt'],
+        [61, 1, 126, 25, '', 'Slashing'],
+        [79, 1, 236, 25, '', 'throwing'],
+        [76, 1, 126, 122, 'n1', 'roar'],
+        [72, 1, 236, 122, 'n2', 'summonaxe'],
+        [64, 0, 17, 219, 'n0', 'Endurance'],
+        [78, 1, 126, 219, 'n3', 'bloodlust'],
+        [98, 1, 236, 219, 'n4', 'fireaxe'],
+        [81, 1, 17, 316, 'n5', 'berserkercriticalhit'],
+        [83, 1, 126, 316, 'n5', 'berserkerdodge'],
+        [82, 1, 17, 413, 'n8', 'berserkerriposte'],
+        [71, 1, 126, 413, 'n9', 'berserkerrage'],
+        [73, 1, 236, 413, 'n7', 'axebandolier'],
+        [16, 0, 17, 510, 'n10', 'BindWound'],
+        [262144, 0, 126, 510, 'n11', 'DualWield'],
+        [99, 1, 236, 510, 'n12', 'coldaxe'],
+        [84, 1, 126, 607, 'n14', 'berserkercyclone'],
+        [77, 1, 236, 607, 'n14', 'battlecry'],
+    ],
+    'shaman':[
+        [60, 1, 17, 25, '', 'Blunt'],
+        [61, 1, 237, 25, '', 'Slashing'],
+        [89, 1, 17, 122, 'n0', 'poisonbolt'],
+        [512, 0, 127, 122, 'n0', 'Meditation'],
+        [88, 1, 237, 122, 'n1', 'drowsy'],
+        [87, 1, 17, 210, 'n2', 'tagarsinsects'],
+        [64, 0, 127, 210, 'n3', 'Endurance'],
+        [86, 1, 237, 210, 'n4', 'shamanhealing'],
+        [26, 1, 17, 307, 'n5', 'poisonweapons'],
+        [90, 1, 127, 307, 'n5', 'summonbadger'],
+        [94, 1, 237, 307, 'n7', 'spiritshield'],
+        [80, 1, 17, 395, 'n8', 'pusstorm'],
+        [16, 0, 127, 395, 'n9', 'BindWound'],
+        [65, 1, 237, 395, 'n10', 'giantgrowth'],
+        [66, 1, 17, 483, 'n11', 'planarwind'],
+        [85, 1, 237, 483, 'n13', 'shamanroot'],
+    ],
+}
+
+LEVELS={
+    'warrior':[1, 1, 3, 3, 5, 5, 5, 8, 15, 10, 15, 10, 19, 10, 24, 20, 15],
+    'cleric':[1, 1, 5, 5, 8, 8, 8, 10, 10, 10, 15, 20, 15, 25, 25, 25, 25],
+    'shadowKnight':[1, 1, 3, 5, 5, 8, 8, 10, 12, 10, 15, 15, 15, 20, 22, 30, 25],
+    'ranger':[1, 1, 1, 10, 3, 8, 4, 5, 10, 15, 12, 15, 20, 20, 21, 20, 25],
+    'wizard':[1, 1, 3, 5, 8, 8, 10, 10, 13, 9, 15, 12, 18, 20, 15, 23, 20, 28, 25, 29],
+    'berserker':[1, 1, 1, 3, 5, 8, 8, 10, 10, 12, 15, 15, 20, 17, 17, 25, 20, 25],
+    'shaman':[1, 1, 1, 5, 3, 8, 9, 10, 14, 15, 16, 19, 20, 21, 24, 26],
+}
+
+# Imported native spell references preserve the donor's level and behaviour.
+# Class-specific passive bits cannot be transplanted to another class.
+DONORS={230+20*j+i:node for j,nodes in enumerate(TREES.values())
+        for i,node in enumerate(nodes) if node[1]}
+
+def layout(packs):
+    skills={}
+    edits={}
+    for pack in packs:
+        for skill in pack.get('skills',[]):
+            skills[skill['slot']]=skill['tree']
+        changes=pack.get('skillTrees',{})
+        if type(changes)!=dict:raise ValueError('Expected skillTrees object')
+        for job,values in changes.items():
+            if job not in TREES or type(values)!=dict:raise ValueError('Unknown tree '+job)
+            dest=edits.setdefault(job,{})
+            for key,edit in values.items():
+                if key in dest or type(edit)!=dict or set(edit)-{'x','y','parent','replace'}:
+                    raise ValueError(f'{job} conflicting or invalid edit for {key}')
+                dest[key]=edit
+    if not edits and all(job=='wizard' for job in skills.values()) and len(skills)<=2:
+        return []  # Preserve published Nova identity and original auto placement.
+    rows=[]
+    for index,(job,original) in enumerate(TREES.items()):
+        changes=edits.get(job,{})
+        added=['s'+str(slot) for slot in sorted(skills) if skills[slot] in (job,'all')]
+        added.extend('a'+str(i) for i in DONORS if 'a'+str(i) in changes)
+        if not added and not changes:continue
+        nodes={'n'+str(i):[x,y,p] for i,(_,_,x,y,p,_) in enumerate(original)}
+        redirects={}
+        for key in added:
+            target=changes.get(key,{}).get('replace','')
+            if not isinstance(target,str) or target and (target not in nodes or target in changes or not target.startswith('n')):
+                raise ValueError(f'{job} invalid or already edited replacement for {key}')
+            if target:redirects[target]=key
+            nodes[key]=nodes.pop(target) if target else [None,None,'']
+        native_ids=[original[int(k[1:])][0] if k.startswith('n') else DONORS[int(k[1:])][0]
+                    for k in nodes if k.startswith('a') or k.startswith('n') and original[int(k[1:])][1]]
+        if len(set(native_ids))!=len(native_ids):raise ValueError(f'{job} already has this ability')
+        for key,edit in changes.items():
+            if key not in nodes or 'replace' in edit and key not in added or ('x' in edit)!=('y' in edit):
+                raise ValueError(f'{job} unknown or invalid node {key}')
+            if 'x' in edit:
+                x,y=edit['x'],edit['y']
+                if type(x)!=int or type(y)!=int or not 17<=x<=237 or not 24<=y<=MAX_Y:
+                    raise ValueError(f'{job} invalid placement for {key}')
+                nodes[key][:2]=[x,y]
+            if 'parent' in edit:
+                p=edit['parent']
+                if not isinstance(p,str) or p and p not in nodes and p not in redirects:
+                    raise ValueError(f'{job} invalid prerequisite for {key}')
+                nodes[key][2]=p
+        for key,(x,y,parent) in nodes.items():
+            def free(a,b):
+                return all(k==key or u is None or abs(a-u)>=60 or abs(b-v)>=78 for k,(u,v,_) in nodes.items())
+            if x is None:
+                pos=next(((a,b) for b in AUTO_Y for a in (17,235,126,237) if free(a,b)),None)
+                if not pos:raise ValueError(f'{job} needs a free position for {key}')
+                x,y=nodes[key][:2]=pos
+            if not free(x,y):raise ValueError(f'{job} overlap at {key}')
+        for key,(x,y,parent) in nodes.items():
+            parent=redirects.get(parent,parent)
+            if parent=='either':
+                roots=['n'+str(i) for i,n in enumerate(original) if n[0] in (60,61)]
+                if len(roots)==1:parent=redirects.get(roots[0],roots[0])
+                elif any(root in redirects or nodes[root][1]+78>y for root in roots):
+                    raise ValueError(f'{job} choose an explicit prerequisite for {key} before moving or replacing weapon mastery')
+            if parent not in ('','either') and nodes[parent][1]+78>y:
+                raise ValueError(f'{job} prerequisite must be above {key}')
+            rows.append((index,int(key[1:]),x,y,0 if not parent else 1 if parent=='either' else int(parent[1:])+2))
+    return rows
+
+
+def validate(rows,slots):
+    used=set()
+    for job in range(7):
+        group={i:(x,y,p) for j,i,x,y,p in rows if j==job}
+        if len(group)>MAX_NODES:raise ValueError('A class tree can hold at most 47 nodes including originals. Replace an existing node or select another class.')
+        for i,(x,y,p) in group.items():
+            if i in slots:used.add(i)
+            elif i not in DONORS and not 0<=i<len(list(TREES.values())[job]):raise ValueError('Invalid tree node')
+            if not (17<=x<=237 and 24<=y<=MAX_Y and (p in (0,1) or p>=2 and p-2 in group and group[p-2][1]+78<=y)):
+                raise ValueError('Invalid tree position or link')
+    if rows and used!=slots:raise ValueError('Missing class assignment')
+    if len({(j,i) for j,i,*_ in rows if 0<=j<7})!=len(rows):raise ValueError('Invalid or duplicate tree record')

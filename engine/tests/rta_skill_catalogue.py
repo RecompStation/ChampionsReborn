@@ -1,0 +1,73 @@
+"""Audit spell identities, icon lookups and optional particle presets on local discs.
+
+Run after building both supported profiles. Pass --list to print the catalogue.
+Only reads local assets, no textures are written to the checkout.
+"""
+from pathlib import Path
+import struct
+import sys
+
+ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT/'engine/scripts'))
+import rta_assets
+import rta_content
+sys.path.insert(0,str(ROOT/"ContentEditor"))
+from compiler import icon_pixels,tree_catalogue
+
+
+def audit(game,iso):
+    pal=game=='rta-eu-101'
+    ram=(ROOT/'engine/games'/game/'explore_ram.bin').read_bytes()
+    word=lambda addr:struct.unpack_from('<I',ram,addr)[0]
+    string=lambda addr:ram[addr:addr+64].split(b'\0',1)[0].decode('ascii')
+    table=0x41ca70 if pal else 0x41b170
+    catalogue=tree_catalogue()
+    for job,offset in zip(rta_content.trees.TREES,[18584,20024,19304,20744,21464,22304,23064]):
+        base=0x4f0000+offset+(6400 if pal else 0)
+        nodes=rta_content.trees.TREES[job]
+        for i,(sid,kind,x,y,parent,_) in enumerate(nodes):
+            a=base+40*i
+            row=catalogue[job][i]
+            assert row[5] and row[6]['description'],(job,i)
+            assert ram[a+1]==row[6]['level'],(job,i)
+            if not kind:
+                start=0x4f0000-2760+2696*list(catalogue).index(job)+(6400 if pal else 0)
+                ability=next(start+j*56 for j in range(48) if word(start+j*56)==sid)
+                assert ram[ability-7]==row[6]['maxRank'],(job,i)
+            assert (word(a+8),ram[a],word(a+32),word(a+36))==(sid,kind,x,y)
+            if parent.startswith("n"):
+                assert [word(a+24),word(a+16)]==nodes[int(parent[1:])][:2]
+            else:assert word(a+24)==(0 if parent else 0xffffffff)
+        assert word(base+40*len(nodes))==65535
+    rows=[]
+    for i in range(1,102):
+        obj=word(table+4*i)
+        vtable=word(obj+96)
+        method=word(vtable+60)
+        icon=string((word(method+12)&65535)*65536+struct.unpack_from('<h',ram,method+20)[0])
+        rows.append((i,string(word(obj)),icon))
+        if i in rta_content.SKILL_ICONS:
+            assert icon==rta_content.SKILL_ICONS[i],(game,i,icon)
+    assert {row[2] for row in rows}-{'icblank.tex'}==set(rta_content.SKILL_ICONS.values())
+    for addr in [0x8e8788,0x8e4bf0,0x8e8378,0x8e6040]:
+        addr+=0x2a00 if pal else 0
+        assert word(addr+40)==addr
+    disc=rta_assets.Disc(iso)
+    with disc.file:
+        entries=disc.entries('icons.lmp')
+        for name in rta_content.SKILL_ICONS.values():
+            tex=disc.read(*entries[name])
+            assert len(icon_pixels(tex))==4096
+        effects=disc.entries('fx.lmp')
+        for cue in ('ew_shockfrost','ew_shock','he_heal','ew_shockfrost_hit','ew_shock_hit','de_disbolt_hit'):
+            assert 'spel_'+cue+'.anm' in effects
+    print(game,len(rows),'skill records,',len(rta_content.SKILL_ICONS),'distinct icons')
+    return rows
+
+
+if __name__=='__main__':
+    us=audit('rta',next((ROOT/'isos').glob('*USA*.iso')))
+    eu=audit('rta-eu-101',next((ROOT/'isos').glob('*Europe*.iso')))
+    assert us==eu
+    if '--list' in sys.argv:
+        for row in us:print(*row)

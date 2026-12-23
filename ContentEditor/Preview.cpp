@@ -19,8 +19,15 @@ int main() {
         champions::assets::Asset asset;
         asset.load(input);
         champions::render::Target target(640,640);
+        auto resting=asset.bounds;
         float camera[3];
         while (std::cin.read(reinterpret_cast<char*>(camera), sizeof(camera))) {
+            if(camera[2]<0 && asset.rig.frames){
+                float frame=std::fmod(-camera[2]-1.f,float(asset.rig.frames)+8.f);
+                asset.sample(std::min(frame,float(asset.rig.frames-1)));
+                asset.bounds=resting;
+                camera[2]=.84f;
+            }
             asset.draw(target,asset.view(camera[0],camera[1],camera[2]));
             for(auto& pixel : target.pixels) std::swap(pixel[0],pixel[2]);
             if (!std::cout.write(reinterpret_cast<const char*>(target.pixels.data()),

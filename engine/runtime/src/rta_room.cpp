@@ -23,6 +23,7 @@ static auto GetTickCount64(){
 #endif
 #include "ps2/rta_room.hpp"
 #include "ps2/content.hpp"
+#include "ps2/rta_skills.hpp"
 #include "ps2/rta_items.hpp"
 #include "iop/sio2.hpp"
 #include "ps2/system.hpp"
@@ -1106,9 +1107,12 @@ static const items::Collection &itemCollection(){
         items::Collection result;
         const char *env=std::getenv("RTA_CONTENT_V1");
         std::string_view data=env?env:"";
+        data=data.substr(0,data.find('~'));
         auto start=data.find('|',2);
-        const char *names=std::getenv("RTA_ITEM_NAMES");
-        if(start!=data.npos && !result.load(data.substr(start+1),names?names:"") &&
+        auto labels=std::getenv("RTA_ITEM_NAMES");
+        std::string_view names=labels?labels:"";
+        names=names.substr(0,names.find('~'));
+        if(start!=data.npos && !result.load(data.substr(start+1),names) &&
            !result.load(data.substr(start+1)))
             std::fprintf(stderr,"[RTA_ITEMS_V1] invalid weapon registry\n");
         return result;
@@ -1117,6 +1121,24 @@ static const items::Collection &itemCollection(){
 }
 
 static bool validWeapons(const unsigned char *hero){
+    auto word=[&](unsigned a){return unsigned(hero[a])+(unsigned(hero[a+1])<<8);};
+    bool learned[skills::skillEnd]={};
+    // clearCampaignParty transmits empty placeholders with zeroed ranks.
+    const bool placeholder=!hero[0] && !hero[88] && !word(0x4b08);
+    for(unsigned i=0;!placeholder && i<48;i++){
+        unsigned id=word(0x4b08+i*4),level=word(0x4b0a+i*4);
+        if(id==65535)break;
+        if(i==47 || !id || id>=skills::skillEnd || learned[id] || !level || level>20)return false;
+        if(id>=102){
+            auto skill=skills::registry().find(id);
+            if(!skill || level>skill->ranks || !skill->allows(word(80)) || word(82) || hero[88]<skill->level+level-1)return false;
+        }
+        learned[id]=true;
+    }
+    for(unsigned i=0;i<8;i++){
+        unsigned id=word(0x4460+i*104);
+        if(id>=102 && id!=65535 && (id>=skills::skillEnd || !learned[id] || skills::registry().find(id)->type==3))return false;
+    }
     // The card writer converts catalogue pointers to indices. Validate the active
     // bags only, never stale descriptors past their count.
     unsigned equipped[17];
@@ -2980,7 +3002,7 @@ void rebornItemName(Cpu &cpu){
 void contentPickup(Cpu &cpu){
     static const auto registry=[] {
         content::Registry r;
-        if(auto blob=std::getenv("RTA_CONTENT_V1"); blob && *blob && !r.load(std::string_view(blob).substr(0,std::string_view(blob).find('|',2))))
+        if(auto blob=std::getenv("RTA_CONTENT_V1"); blob && *blob && !r.load(std::string_view(blob).substr(0,std::string_view(blob).find_first_of("|~",2))))
             std::fprintf(stderr,"[content] invalid gameplay registry\n");
         return r;
     }();
@@ -3148,9 +3170,22 @@ static bool discInventoryCell(unsigned sender,const unsigned char *record){
 // 1BED48 searches the class-specific 48-entry list. 16A924 walks
 // the separate one-based spell registry up to the first null (102).
 // Never let a wire ID index the spell table before checking it.
-static bool discAbility(unsigned seat,unsigned kind,unsigned low,unsigned high){
+static bool discAbility(unsigned seat,unsigned kind,unsigned low,unsigned high,bool assigning=false){
     if(kind==1){
-        if(high || !low || low>=102)return false;
+        if(high || !low)return false;
+        if(low>=102){
+            auto skill=skills::registry().find(low);
+            auto hero=nativeProbe::layout().record+seat*0x4c30;
+            if(!skill || seat>=4 || !skill->allows(ld32(hero+80)) || ld8(hero+88)<skill->level)return false;
+            if(!assigning)return true;
+            if(skill->type==3)return false;
+            for(unsigned i=0;i<48;i++){
+                auto at=hero+0x4b08+4*i;
+                if(ld16(at)==65535)break;
+                if(ld16(at)==low)return ld16(at+2)>0 && ld16(at+2)<=skill->ranks;
+            }
+            return false;
+        }
         const unsigned object=ld32(regional(0x41b170,0x41ca70u)+4*low);
         return object==(low<=98?regional(0x6e1470,0x6e3e70u)+104*low:
                         low==99?regional(0x6e3dc8u,0x6e67c8u):low==100?regional(0x6e3f50u,0x6e6950u):regional(0x6e3fb8u,0x6e69b8u));
@@ -3263,7 +3298,7 @@ static bool validDiscCommand(unsigned sender,const unsigned char *tail,unsigned 
                    ld32(cases+4)!=regional(0x1d8d10,0x1d9a20u))return false;
                 unsigned fields[3];
                 std::memcpy(fields,record+6,sizeof fields);
-                return discAbility(sender,fields[0],fields[1],fields[2]);
+                return discAbility(sender,fields[0],fields[1],fields[2],true);
             }
             case 2:
                 return record[1]==4 && record[3]==sender && record[4]<=2 &&
@@ -4204,7 +4239,7 @@ void finishDiscFrame(){
         unsigned char skill[54]={0,10,static_cast<unsigned char>(ld32(discAddr::inventoryChannel())),8,7,
                                  static_cast<unsigned char>(localSeat),1,0,1};
         bool valid=validDiscCommand(localSeat,skill) && !validDiscCommand((localSeat+1)%seats,skill);
-        skill[8]=102;
+        skill[8]=skills::skillEnd;
         valid=valid && !validDiscCommand(localSeat,skill);
         skill[8]=0;
         valid=valid && !validDiscCommand(localSeat,skill);
@@ -4243,6 +4278,38 @@ void finishDiscFrame(){
         set32(c.r[7],cls<8?ld32(regional(0x4ef538,0x4f0e38u)+cls*0xa88):0);
         call(c,regional(0x1de3ec,0x1df194u),0);
     }
+    // Exercise real allocation and hotbar messages only in disposable frame tests.
+    if(!loop.reset && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1" &&
+       os::env("RTA_DISC_NOVA")=="1" && skills::registry().find(102)){
+        if(loop.tick==65 || loop.tick==78 || loop.tick==90){
+            bool buy=loop.tick==65;
+            if(buy)for(unsigned i=0;i<seats;i++){
+                auto hero=layout().record+i*0x4c30;
+                st32(hero+80,4);
+                st32(hero+232,1);
+            }
+            constexpr unsigned top=0x1fff000;
+            Preserve<1024> scratch(top-1024);
+            Cpu c{};
+            c.budget=10000;
+            set32(c.r[29],top);set32(c.r[31],0x100000);
+            set32(c.r[4],localSeat);set32(c.r[5],buy?1:7);
+            set32(c.r[6],buy?102:1);set32(c.r[7],102);
+            if(loop.tick==90){
+                set32(c.r[5],0);set32(c.r[6],7);
+                call(c,layout().producer,0);
+            }else call(c,buy?regional(0x1c57b8,0x1c64b0u):regional(0x1de3ec,0x1df194u),0);
+        }
+        if(loop.tick==100)for(unsigned i=0;i<seats;i++){
+            auto hero=layout().record+i*0x4c30;
+            for(unsigned j=0;j<48;j++){
+                unsigned a=hero+0x4b08+j*4;
+                if(ld16(a)==65535)break;
+                if(ld16(a)==102 && ld16(a+2)==1 && !ld32(hero+232) && ld16(hero+0x4460+7*104)==102)
+                    std::fprintf(stderr,"[room] Flame Nova learned and assigned P%u\n",i+1);
+            }
+        }
+    }
     // The retired lobby normally drives gameMiscSync. Run its original
     // reply, cadence and election block while the room owns the roster.
     static const bool checkTest=os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_SUMS")=="1";
@@ -4270,7 +4337,9 @@ void finishDiscFrame(){
             st32(regional(0x506160,0x508338u),1);
             for(unsigned i=0;i<seats;++i)st8(regional(0x4dd70c,0x4df00cu)+i*0x4c30,2);
         }
-        set32(c.r[16],regional(0x506160,0x508338u));set32(c.r[17],0x4f0000);
+        set32(c.r[16],regional(0x506160,0x508338u));
+        // The PAL store at 1E3020 uses a negative displacement.
+        set32(c.r[17],regional(0x4f0000u,0x500000u));
         checkFailed=!interpretRoomSlice(c,regional(0x1e2244,0x1e300cu),regional(0x1e2260,0x1e3028u),regional(0xa4dcc6d6,0x75b23707u),0) ||
                     !interpretRoomCharacterChecks(c);
         if(loop.tick==60 || (loop.tick%240==60 && ld32(discAddr::browser())==3))
@@ -5319,20 +5388,6 @@ void checkCharacters(){
         set32(cpu.r[31],0x100000);
         call(cpu,regional(0x1bdc98,0x1be9b8u),0);
         if(cpu.pc!=0x100000)return;
-        // The disc checksum includes the record address shifted by the seat
-        // and signed bytes of the 17 equipment pointers. Relocate only those
-        // addresses in the result, leaving the actual character untouched.
-        if(champions::room::usTiming && nativeProbe::profile()==&nativeProbe::eu){
-            const unsigned delta=nativeProbe::eu.record-nativeProbe::usa.record;
-            const unsigned base=nativeProbe::eu.record+0x4c30*i;
-            auto &hash=cpu.r[2].w[0];
-            for(unsigned k=0;k<68;k+=4){
-                const unsigned ptr=ld32(base+17392+k);
-                if(ptr-base>=0x4c30)continue;
-                for(unsigned shift:{8u,16u,24u})
-                    hash+=static_cast<std::int8_t>((ptr-delta)>>shift)-static_cast<std::int8_t>(ptr>>shift);
-            }
-        }
         std::memcpy(hashes+4*i,&cpu.r[2].w[0],4);
     }
     if(seats>1 && callLauncher(10,0,0,hashes) && hashes[0]){

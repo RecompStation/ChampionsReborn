@@ -26,6 +26,7 @@ def campaign(count=1):
         data[start+88] = 8+i
         data[start+0x43f0:start+0x43f0+68] = b"\xff"*68
         data[start+0x1330] = 1
+        data[start+0x4b08:start+0x4bc8] = b"\xff"*192
         data[start+0x4bbf] = 7
     return bytes(data)
 
@@ -117,6 +118,14 @@ class ImportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.scan()
         self.assertFalse(self.root.exists())
+
+    def test_original_rank_and_hotbar_bounds(self):
+        for offset,value in ((0x4b08,102),(0x4b08,0),(0x4460,102),(0x4b0a,21)):
+            data=bytearray(campaign())
+            struct.pack_into('<HH',data,0x32e+0x4b08,60,1)
+            struct.pack_into('<H',data,0x32e+offset,value)
+            with self.assertRaises(ValueError):
+                pc.describe(bytes(data),{b'hub'})
 
     def test_invalid_hero_and_changed_source(self):
         preview = self.scan()

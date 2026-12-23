@@ -51,6 +51,17 @@ public partial class Editor
         editor.Navigate("Items","vanguard.wardens_coat");
         await editor.Preview.Expect("cloth1armor1");
         await editor.Preview.CheckPreview(folder);
+        editor.Open(Pack.At("examples/spellbook/manifest.json"));
+        await editor.Preview.Expect("skill:default");
+        if(editor.page!="Skills" || editor.Skills.Length!=5)throw new Exception("Skill examples");
+        editor.Validate();
+        await Task.Delay(450);
+        editor.UpdateLayout();
+        var bitmap=new RenderTargetBitmap((int)editor.ActualWidth,(int)editor.ActualHeight,96,96,PixelFormats.Pbgra32);
+        bitmap.Render((FrameworkElement)editor.Content);
+        var png=new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(bitmap));
+        using(var file=File.Create(Path.Combine(folder,"skill-preview.png")))png.Save(file);
         editor.Close();
     }
 }
@@ -127,6 +138,14 @@ public partial class ItemPreview
             await Frame();
             if(ModePanel.Visibility!=Visibility.Collapsed || !ModelKey.Text.Contains("quiver"))
                 throw new Exception("Arrow quiver");
+            foreach(string motion in new[]{"cast","slam","attack"}){
+                SetItem("skill:"+motion,"Wizard");
+                var start=await Frame();
+                await Task.Delay(310);
+                await Frame(start);
+                if(Race.Items.Count!=12 || ModePanel.Visibility!=Visibility.Collapsed)
+                    throw new Exception("Skill preview options");
+            }
             SetItem("ring","Ring");
             await Frame();
             if(ModePanel.Visibility!=Visibility.Collapsed) throw new Exception("Jewelry");

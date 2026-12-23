@@ -65,6 +65,14 @@ internal static class Pack
         foreach(var entry in doc["merchants"]?.AsObject() ?? new JsonObject())
             foreach(var offer in entry.Value!.AsArray()) offer!.AsObject();
         foreach(var entry in doc["sets"]?.AsObject() ?? new JsonObject()) entry.Value!.AsObject();
+        foreach(var node in doc["skills"]?.AsArray() ?? new JsonArray()){
+            var skill=node!.AsObject();
+            if(skill["id"] is null || !ids.Add(skill["id"]!.GetValue<string>()) ||
+               skill["displayName"] is null || skill["template"] is null ||
+               skill["slot"] is not JsonValue slot || !slot.TryGetValue<int>(out _) ||
+               (skill["icon"] is JsonValue icon && !icon.TryGetValue<int>(out _)))
+                throw new InvalidDataException("Missing or invalid skill identity, slot or icon.");
+        }
         return doc;
     }
     public static void CheckId(string id, int max=31)
@@ -100,6 +108,8 @@ internal static class Pack
                     map.Add(Rename(key),value);
                     if(section=="sets") Ref(doc,key,Rename(key));
                 }
+        foreach(var skill in doc["skills"]?.AsArray() ?? new JsonArray())
+            skill!["id"]=Rename(skill["id"]!.ToString());
         doc["id"]=id;
     }
     public static void MoveFolder(string manifest,string target,byte[] original)

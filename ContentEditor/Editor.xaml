@@ -5,6 +5,12 @@
  Title="Reborn  /  Content Editor" Width="1370" Height="810" MinWidth="945" MinHeight="620"
  WindowStartupLocation="CenterScreen" Background="#F4F3EF" FontFamily="Segoe UI" FontSize="14" Foreground="#202E34">
  <Window.Resources>
+  <DataTemplate x:Key="SkillIcon">
+   <StackPanel Orientation="Horizontal">
+    <Image Source="{Binding Image}" Width="32" Height="32" Margin="0,0,10,0"/>
+    <TextBlock Text="{Binding Label}" VerticalAlignment="Center"/>
+   </StackPanel>
+  </DataTemplate>
   <Style TargetType="Button">
    <Setter Property="Background" Value="#FFFFFF"/>
    <Setter Property="Foreground" Value="#253C43"/>
@@ -81,7 +87,7 @@
     <StackPanel DockPanel.Dock="Top">
      <TextBlock x:Name="PackStatus" Margin="7,0,0,2" Foreground="#ECC48A" FontSize="12" FontWeight="SemiBold"/>
      <TextBlock x:Name="PackName" FontSize="19" Foreground="White" Margin="7,0,0,10" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-     <UniformGrid x:Name="Nav" Columns="2" Rows="2"/>
+     <UniformGrid x:Name="Nav" Columns="2" Rows="3"/>
      <StackPanel x:Name="PackActions"/>
      <Border Height="1" Background="#465960" Margin="4,15"/>
      <TextBlock x:Name="ListTitle" Foreground="#E9BA73" FontWeight="Bold" Margin="6,0,0,10" FontSize="12"/>

@@ -29,6 +29,72 @@ public partial class Editor
         Validate();
         Check(!Dirty && Items.Count()==6,"Reborn did not load");
         Snapshot("reborn");
+        Open(Pack.At("Content/Official/nova/manifest.json"));
+        Navigate("Skills");
+        Check(selected=="nova.flame_nova","Missing Flame Nova");
+        Validate();
+        Snapshot("skills");
+        Navigate("Trees","wizard");
+        treeFocus="s102";
+        Draw();
+        Check(TreeNodes("wizard").ContainsKey("s102"),"Official skill missing");
+        Snapshot("tree");
+        treeFocus="n5";Draw();
+        Check(TreeNodes("wizard")["n5"].Name=="Endurance","Native skill name missing");
+        Snapshot("tree-details");
+        void LibraryClick(string label)=>((StackPanel)((DockPanel)Form.Children[2]).Children[1]).Children
+            .OfType<System.Windows.Controls.Primitives.UniformGrid>().SelectMany(p=>p.Children.OfType<Button>())
+            .Single(b=>b.Content.ToString()==label).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        LibraryClick("+ Add existing");
+        Check(treeFocus.StartsWith("a") && TreeNodes("wizard").Count==22,"Library addition failed");
+        Validate();
+        doc.Remove("skillTrees");
+        treeFocus="n5";Draw();
+        TreePicker("Flame Nova · Custom · s102").SelectedItem="Flame Nova · Custom · s102";
+        LibraryClick("Replace selected");
+        Check(treeFocus=="s102" && !TreeNodes("wizard").ContainsKey("n5"),"Library replacement failed");
+        Validate();
+        doc.Remove("skillTrees");
+        foreach(var cls in JobKeys){
+            Skills.First()["tree"]=cls;
+            Navigate("Trees",cls);
+            Check(TreeNodes(cls).ContainsKey("s102"),"Missing skill in "+cls);
+        }
+        Skills.First()["tree"]="all";
+        Navigate("Trees","warrior");
+        treeFocus="s102";
+        Draw();
+        ComboBox TreePicker(string option)=>((StackPanel)((DockPanel)Form.Children[2]).Children[1]).Children
+            .OfType<StackPanel>().SelectMany(p=>p.Children.OfType<ComboBox>()).Single(c=>c.Items.Contains(option));
+        TreePicker("Add as a separate node").SelectedItem="Dodge  ·  n4";
+        Check(!TreeNodes("warrior").ContainsKey("n4") && TreeNodes("warrior")["n7"].Parent=="s102","Replacement failed");
+        TreePicker("No prerequisite").SelectedItem=TreeNodes("warrior")["n0"].Name+"  ·  n0";
+        Check(TreeNodes("warrior")["s102"].Parent=="n0","Custom link failed");
+        Validate();
+        Snapshot("replacement");
+        doc.Remove("skillTrees");
+        Skills.First()["tree"]="wizard";
+        Navigate("Skills");
+        var iconPicker=Form.Children.OfType<Border>().Select(b=>(StackPanel)b.Child)
+            .SelectMany(card=>card.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>())
+            .SelectMany(row=>row.Children.OfType<StackPanel>())
+            .SelectMany(field=>field.Children.OfType<ComboBox>()).Single(x=>x.Items.Count==68);
+        iconPicker.SelectedItem=iconPicker.Items.Cast<IconOption>().Single(x=>x.Id==58);
+        Check(Skills.First()["icon"]!.GetValue<int>()==58,"Icon selection failed");
+        Validate();
+        Snapshot("frost-icon");
+        Undo();
+        Check(!Dirty,"Icon undo failed");
+        var picker=Form.Children.OfType<Border>().Select(b=>(StackPanel)b.Child)
+            .SelectMany(card=>card.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>())
+            .SelectMany(row=>row.Children.OfType<StackPanel>())
+            .SelectMany(field=>field.Children.OfType<ComboBox>()).Single(x=>x.Items.Contains(TemplateName("heal")));
+        picker.SelectedItem=TemplateName("heal");
+        Check(Dirty && Skills.First()["template"]!.ToString()=="heal","Skill template edit failed");
+        Validate();
+        Undo();
+        Check(!Dirty && Skills.First()["template"]!.ToString()=="fireRing","Skill undo failed");
+        Open(Pack.At("Content/Reborn/manifest.json"));
         if(PackActions.Children.OfType<Button>().SingleOrDefault()?.Content is TextBlock){
             PackActions.Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(page=="Pack" && LocationOfPack()=="Testing","Testing shortcut did not open the installed pack");

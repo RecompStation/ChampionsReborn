@@ -189,6 +189,11 @@ class Library:
         return (hand[0],*ref[1:10],*hand[10:])
 
     def scene(self,base,prefix='',variant=0,worn=True):
+        action=None
+        if base.startswith('skill:'):
+            action={'attack':'atakseq1','slam':'slam','cast':'cast','default':'cast'}[base[6:]]
+            base='cloth1armor1'
+            worn=True
         options=self.choices(base)
         if not options:
             raise ValueError('No matching model on this disc for '+base+'.')
@@ -212,6 +217,18 @@ class Library:
             handheld=content.family(content.BASES.index(base)) in ('throwing weapon','throwable potion')
             pose='nw' if armor else 'ohw' if handheld else ('l' if stance==6 else WEAPONS.get(stance,'ohw'))
             clip=self.idle(prefix,pose)
+            if action:
+                import rta_motion
+                def motion(code):
+                    entries=self.disc.entries(APPEARANCES[code]+'.lmp')
+                    extent=entries.get('ohw_'+action+'.anm')
+                    return self.disc.read(*extent) if extent else None
+                source=motion(prefix)
+                if source and rta_motion.decode(source)[1]:
+                    clip=source
+                else:
+                    donor=('de' if action=='cast' else 'b')+('f' if prefix.endswith('f') else 'm')
+                    clip=transfer(PREFIXES.index(donor),motion(donor),PREFIXES.index(prefix),self.idle(prefix,'ohw'))
             if worn:
                 body=self.disc.pair('select.lmp/'+prefix+'_bodyv1')
                 if not armor:

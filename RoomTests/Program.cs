@@ -646,6 +646,7 @@ try
                 if(pair && !discLoop && Environment.GetEnvironmentVariable("RTA_NATIVE_GAMEPLAY")=="1")
                     p.Environment["RTA_EVENT_FIXTURE"]="1";
                 if(frameTest) p.Environment["RTA_FRAME_TEST"]="1";
+                if(Environment.GetEnvironmentVariable("RTA_DISC_NOVA")=="1")p.Environment["RTA_SKILL_TRACE"]="1";
                 if(args.Contains("--item-collection"))p.Environment["RTA_TEST_WEAPONS"]="1";
                 if(verifyGameplay && loadCampaign)p.Environment["RTA_TEST_AREA_DROPS"]="1";
                 if(Eu(i))p.Arguments=p.Arguments.Replace($"--frames {frameLimit}",$"--frames {frameLimit+300}");
@@ -692,6 +693,11 @@ try
                     if(frame<lastTick)area++;
                     lastTick=frame;
                     if(area>0){
+                        if(Environment.GetEnvironmentVariable("RTA_DISC_NOVA")=="1" && frame>=1750 && frame<2050){
+                            wire[12]=(byte)(frame%120<36?32:0);
+                            wire[13]=0;
+                            return;
+                        }
                         if(travel){
                             // The lobby retries Cross until all seats are ready.
                             // Do not mix those host-only presses into the scripted encounter.
@@ -763,6 +769,7 @@ try
                         if(lateGuest && line.Contains("lobby selected mode 3 players 1"))
                             modeSelected.TrySetResult();
                         if(line.Contains("lobby ") || line.Contains("campaign browser") || line.Contains("halt"))Console.WriteLine(line);
+                        if(line.StartsWith("[skills]"))Console.WriteLine($"[P{link.TestSlot+1}] {line}");
                         if(discLoop && (line.Contains("[room] gameplay ") || line.Contains("disc weapon rolls") || line.Contains("disc browser") || line.Contains("private save") || line.Contains("disc shop") || line.Contains("unsupported disc") || line.Contains("disc checksum mismatch") ||
                            line.Contains("controller error") || line.Contains("disc scheduler invalid")))
                             Console.WriteLine($"[P{link.TestSlot+1}] {line}");
@@ -807,7 +814,7 @@ try
             {
                 await game.proc.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(6));
                 var log = await game.log;
-                Console.WriteLine(string.Join("\n", log.Split('\n').Where(l => l.StartsWith("[room]"))));
+                Console.WriteLine(string.Join("\n", log.Split('\n').Where(l => l.StartsWith("[room]") || l.StartsWith("[skills] cast"))));
                 if(launcherDefaults && Eu(0)!=Eu(1) &&
                    (!log.Contains("US 2.00 simulation negotiated") ||
                     log.Contains("disc checksum mismatch") ||
@@ -1104,6 +1111,11 @@ try
                                 !log.Contains("disc checkpoint state eb3c53cd 1\n") &&
                                 !log.Contains("disc checkpoint state eb3c53cd 1\r\n"))) ||
                            !log.Contains($"disc upgrade references verified P{slot+1}") ||
+                           (Environment.GetEnvironmentVariable("RTA_DISC_NOVA")=="1" &&
+                               (!log.Contains("Flame Nova learned and assigned P1") ||
+                                !log.Contains("Flame Nova learned and assigned P2") ||
+                                !log.Contains("[skills] cast 102 seat 0 ") ||
+                                !log.Contains("[skills] cast 102 seat 1 "))) ||
                            !log.Contains($"disc skill producer verified P{slot+1}") ||
                            !log.Contains("tick 44 P1 channel 5 type 7") ||
                            !log.Contains("tick 44 P2 channel 5 type 7") ||

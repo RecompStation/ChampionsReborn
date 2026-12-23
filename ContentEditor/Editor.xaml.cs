@@ -74,7 +74,7 @@ public partial class Editor : Window
         save=Btn("Save",()=>Save(false));
         Actions.Children.Add(save);
         Actions.Children.Add(Btn("Save as expansion…",()=>Save(true,true),true));
-        foreach(string name in new[]{"Items","Shops","Sets","Pack"}) {
+        foreach(string name in new[]{"Items","Shops","Sets","Skills","Trees","Pack"}) {
             var button=Btn(name,()=>Navigate(name));
             button.Margin=new Thickness(3);
             sections.Add(name,button);
@@ -160,7 +160,7 @@ public partial class Editor : Window
         path=file;
         saved=doc.ToJsonString();
         history.Clear();last=saved;
-        Navigate("Items");
+        Navigate(!Items.Any() && Skills.Length>0?"Skills":"Items");
         Run(Validate);
     }
     void New()
@@ -324,6 +324,24 @@ public partial class Editor : Window
                     Row(key,title,detail);
             }
             AddPanel.Children.Add(Btn("+   Add item",()=>AddItem(),true));
+        }else if(page=="Trees"){
+            foreach(string job in JobKeys)Row(job,JobTitle(job),doc["skillTrees"]?[job] is JsonObject edits && edits.Count>0 ? edits.Count+" node edits" : "Class tree");
+            AddPanel.Children.Add(Btn("+   Add skill",AddSkill,true));
+            AddPanel.Children.Add(Btn("Back to skills",()=>Navigate("Skills")));
+        }else if(page=="Skills"){
+            foreach(var skill in Skills)Row(skill["id"]!.ToString(),skill["displayName"]!.ToString(),
+                $"{JobTitle(skill["tree"]!.ToString())}   ·   Level {skill["level"]}   ·   {TemplateName(skill["template"]!.ToString())}");
+            AddPanel.Children.Add(Btn("+   Add skill",AddSkill,true));
+            if(Id!="spellbook" && File.Exists(Pack.At("examples/spellbook/manifest.json")))
+                AddPanel.Children.Add(Btn("Open skill examples",()=>{
+                    if(Discard())Open(Pack.At("examples/spellbook/manifest.json"));
+                }));
+            if(Id!="nova" && File.Exists(Pack.At("Content/Official/nova/manifest.json")))
+                AddPanel.Children.Add(Btn("Open official Nova pack",()=>{
+                    if(!Discard())return;
+                    Open(Pack.At("Content/Official/nova/manifest.json"));
+                    Navigate("Skills");
+                }));
         }else if(page=="Shops"){
             foreach(string shop in Keys("shops"))
                 Row(shop,shop=="hub"?"Hub  /  Firiona":shop, (doc["merchants"]?[shop]?.AsArray().Count??0)+" offers in this pack");
@@ -351,6 +369,8 @@ public partial class Editor : Window
             Heading(Search.Text!=""?"No matching items":"No "+page.ToLowerInvariant()+" yet");
             Hint(Search.Text!=""?"Try a different search.":"Use the add button in the sidebar to create the first entry.");
         }else if(page=="Sets")SetForm();
+        else if(page=="Skills")SkillForm();
+        else if(page=="Trees")TreeForm();
         else ItemForm(Items.First(i=>i["id"]!.ToString()==selected));
     }
 }

@@ -175,6 +175,22 @@ class Skills(unittest.TestCase):
             self.skill['tree']=invalid
             with self.assertRaisesRegex(ValueError,'class'):self.build()
 
+    def test_removed_skills(self):
+        self.skill['tree']='none'
+        self.nova['skillTrees']={'warrior':{'n7':{'removed':True},'n9':{'parent':'n4'},'n13':{'parent':'n4'}}}
+        payload=self.build()
+        self.assertIn(b't,7,102,0,0,0',payload)
+        self.assertNotIn(b't,0,7,',payload)
+        self.assertIn(b't,0,9,178,306,6',payload)
+        self.assertEqual(c.decode_pack(c.encode_pack(payload)),payload)
+        core=c.split_names(payload)[0]
+        c.validate_gameplay(core)
+        self.assertNotIn('learn:4:nova.flame_nova',c.saved_items(core.decode()))
+        del self.nova['skillTrees']['warrior']['n9']
+        with self.assertRaises(ValueError):self.build()
+        self.nova['skillTrees']={'warrior':{'n9':{'removed':True,'x':17}}}
+        with self.assertRaises(ValueError):self.build()
+
     def test_inherited_prerequisites(self):
         self.skill['tree']='warrior'
         changes={'n9':dict(parent=['n7','n1'],match='all')}
@@ -481,6 +497,10 @@ class Skills(unittest.TestCase):
         data,labels=c.split_names(self.build())
         env=dict(os.environ,RTA_CONTENT_V1=data.decode(),RTA_ITEM_NAMES=labels)
         self.nova=json.loads(self.sources['nova'])
+        self.nova['skills'][0]['tree']='none'
+        self.nova['skillTrees']={'warrior':{'n9':{'removed':True}}}
+        parked,titles=c.split_names(self.build())
+        del self.nova['skillTrees']
         jobs=list(c.trees.TREES)
         self.nova['skills']=[dict(self.nova['skills'][0],id='nova.audit'+str(n),slot=i+102,
             tree=jobs[i%7],native=n,template='native') for i,n in enumerate(sorted(c.NATIVE_SKILLS))]
@@ -493,6 +513,8 @@ class Skills(unittest.TestCase):
                     '-I',ENGINE/'runtime/include','-I',ENGINE/'generated'/game,
                     Path(__file__).with_suffix('.cpp'),'-o',target],check=True)
                 subprocess.run([target],env=env,check=True,timeout=10)
+                subprocess.run([target],env=dict(env,RTA_REMOVAL_TEST='1',RTA_CONTENT_V1=parked.decode(),
+                    RTA_ITEM_NAMES=titles),check=True,timeout=10)
                 ram=ENGINE/'games'/game/'explore_ram.bin'
                 if ram.is_file():
                     subprocess.run([target],check=True,timeout=10,env=dict(env,RTA_ACTION_AUDIT=str(ram),

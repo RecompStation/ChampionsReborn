@@ -164,6 +164,7 @@ DONORS={230+20*j+i:node for j,job in enumerate(CLASS_IDS)
 
 
 def assignments(value):
+    if value=='none':return ()
     if value=='all':
         return CLASS_IDS
     keys=value if isinstance(value,list) else [value]
@@ -192,19 +193,26 @@ def layout(packs):
             if job not in TREES or type(values)!=dict:raise ValueError('Unknown tree '+job)
             dest=edits.setdefault(job,{})
             for key,edit in values.items():
-                if key in dest or type(edit)!=dict or set(edit)-{'x','y','parent','replace','match','groups'}:
+                if key in dest or type(edit)!=dict or set(edit)-{'x','y','parent','replace','match','groups','removed'}:
                     raise ValueError(f'{job} conflicting or invalid edit for {key}')
                 dest[key]=edit
     if not edits and all(jobs==('wizard',) for jobs in skills.values()) and len(skills)<=2:
         return []  # Preserve published Nova identity and original auto placement.
-    rows=[]
+    # A parked slot stays in the skill table to preserve later IDs.
+    rows=[(7,slot,0,0,0) for slot,jobs in sorted(skills.items()) if not jobs]
     for index,job in enumerate(CLASS_IDS):
         original=TREES[job]
-        changes=edits.get(job,{})
+        changes=dict(edits.get(job,{}))
         added=['s'+str(slot) for slot in sorted(skills) if job in skills[slot]]
         added.extend('a'+str(i) for i in DONORS if 'a'+str(i) in changes)
         if not added and not changes:continue
         nodes={'n'+str(i):[x,y,p] for i,(_,_,x,y,p,_) in enumerate(original)}
+        for key,edit in list(changes.items()):
+            if 'removed' not in edit:continue
+            if key not in nodes or edit.get('removed') is not True or len(edit)!=1:
+                raise ValueError(f'{job} invalid removed node {key}')
+            del nodes[key],changes[key]
+        if not nodes and not added:raise ValueError(f'{job} needs at least one skill')
         redirects={}
         for key in added:
             target=changes.get(key,{}).get('replace','')
@@ -250,8 +258,9 @@ def layout(packs):
         links={}
         for key,(x,y,parent) in sorted(nodes.items(),key=lambda item:item[1][1]):
             if parent=='either':
-                roots=['n'+str(i) for i,n in enumerate(original) if n[0] in (60,61)]
-                if len(roots)==1:parent=redirects.get(roots[0],roots[0])
+                roots=['n'+str(i) for i,n in enumerate(original) if n[0] in (60,61) and ("n"+str(i) in nodes or "n"+str(i) in redirects)]
+                if not roots:parent=''
+                elif len(roots)==1:parent=redirects.get(roots[0],roots[0])
                 elif any(root in redirects for root in roots):parent=roots
                 elif any(nodes[root][1]+78>y for root in roots):
                     raise ValueError(f'{job} weapon mastery must be above {key}')
@@ -292,6 +301,9 @@ def layout(packs):
 
 
 def validate(rows,slots):
+    parked={i for j,i,*rest in rows if j==7 and rest==[0,0,0] and i in slots}
+    if sum(j==7 for j,*_ in rows)!=len(parked):raise ValueError('Invalid unassigned skill')
+    rows=[row for row in rows if row[0]!=7]
     used=set()
     for job,name in enumerate(CLASS_IDS):
         group={i:(x,y,p,refs) for j,i,x,y,p,*refs in rows if j==job}
@@ -313,5 +325,5 @@ def validate(rows,slots):
             elif p>=2:refs=[p-2]
             if not (17<=x<=237 and 24<=y<=MAX_Y and all(k in group and group[k][1]+78<=y for k in refs)):
                 raise ValueError('Invalid tree position or link')
-    if rows and used!=slots:raise ValueError('Missing class assignment')
+    if (rows or parked) and used!=slots-parked:raise ValueError('Missing class assignment')
     if len({(j,i) for j,i,*_ in rows if 0<=j<len(CLASS_IDS)})!=len(rows):raise ValueError('Invalid or duplicate tree record')

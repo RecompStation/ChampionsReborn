@@ -1,4 +1,5 @@
 """Convert the running game's page stream to atomic generations of individual save files."""
+import hashlib, struct
 import os, sys, time, json, contextlib, re, shutil, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -20,6 +21,102 @@ def generation_format(directory):
     return 1
 
 
+# Native attribute indices for masks 16, 64, 512, 131072 and 262144.
+# Both discs use the first matching table entry. A foreign passive uses
+# the reserved index 40 + mask index when importAbility finds no entry.
+MASKS=(16,64,512,131072,262144)
+PASSIVES=((4,3,42,2,5),(5,4,6,43,44),(4,3,5,43,2),(40,4,42,43,3),
+          (2,5,6,43,44),(2,1,3,43,0),(2,1,3,43,0))
+
+
+def refund_plan(gameplay,digest,directory=None):
+    if not gameplay:return {}
+    if hashlib.sha256(gameplay.encode('ascii')).hexdigest()!=digest:
+        raise ValueError('Cannot verify skill assignments for this save.')
+    trees=rta_content.trees
+    previous=[]
+    if directory and (directory/'content.json').exists():
+        old=json.loads((directory/'content.json').read_bytes())['gameplay']
+        if old!=digest:
+            previous=rta_content.OLD_DONORS.get(old,[])
+            if rta_content.RELEASE_HASH is None:
+                cached=directory.parent.parent/'ContentCache'/('official-'+old+'.bin')
+                if cached.is_file() and cached.stat().st_size<=rta_content.PACK_LIMIT:
+                    data=cached.read_bytes()
+                    if hashlib.sha256(data).hexdigest()==old:
+                        previous=rta_content.donor_sources(data.decode('ascii'))
+                else:
+                    history=rta_content.release_history(Path(__file__).resolve().parents[2]/'Content')
+                    previous=rta_content.donor_sources(history.get(old,''))
+    branches={}
+    custom=set()
+    for row in gameplay.partition('~')[2].split(';'):
+        if not row or row.startswith('o,'):continue
+        fields=row.split(',')
+        if fields[0]=='t':
+            branches.setdefault(int(fields[1]),set()).add(int(fields[2]))
+        else:custom.add(int(fields[3]))
+    result={}
+    for job,name in enumerate(trees.CLASS_IDS):
+        native=trees.TREES[name]
+        def identity(src):
+            if 102<=src<230:return (src,1)
+            return tuple((native[src] if src<102 else trees.DONORS[src])[:2])
+        pool={identity(i) for i in range(len(native))}|{identity(i) for i in custom}
+        pool.update(identity(i) for j,i in previous if j==job)
+        active={identity(i) for i in branches.get(job,range(len(native)))}
+        if not branches and job==4:active.update(identity(i) for i in custom)
+        removed=pool-active
+        if not removed:continue
+        starters={node[0] for node,level in zip(native,trees.LEVELS[name]) if level==1 and node[1]}
+        spells={key for key,kind in removed if kind}
+        attrs={239+PASSIVES[job][MASKS.index(key)] for key,kind in removed if not kind}
+        result[job]=(spells,attrs,starters)
+    return result
+
+
+def refund_slot(data,plan):
+    """Build an in-memory card copy. Only a normal save publishes a new generation."""
+    if not plan or len(data)!=0x4bc78:return data
+    stride,count=struct.unpack_from('<HH',data,0x68)
+    if stride!=0x4c30 or not 1<=count<=4 or struct.unpack_from('<I',data,0x31c)[0]!=count:return data
+    out=bytearray(data)
+    for seat in range(count):
+        start=0x32e+seat*0x4c3e
+        hero=memoryview(out)[start:start+stride]
+        job=struct.unpack_from('<I',hero,80)[0]
+        if job not in plan or not hero[0] or not hero[88]:continue
+        spells,attrs,starters=plan[job]
+        refund=0
+        seen=set()
+        kept=[]
+        for at in range(0x4b08,0x4bc8,4):
+            spell,rank=struct.unpack_from('<HH',hero,at)
+            if spell==65535:break
+            if not 1<=spell<230 or spell in seen or not 1<=rank<=20:
+                raise ValueError('Invalid learned ranks. Cannot refund skill points safely.')
+            seen.add(spell)
+            if spell in spells:refund+=rank-int(spell in starters)
+            else:kept.append((spell,rank))
+        else:raise ValueError('Unterminated learned skill list.')
+        if len(kept)!=len(seen):
+            for i,entry in enumerate(kept):
+                struct.pack_into('<HH',hero,0x4b08+i*4,*entry)
+            hero[0x4b08+4*len(kept):at]=b'\xff'*(4*(len(seen)-len(kept)))
+        for at in range(0x4460,0x4460+8*104,104):
+            if struct.unpack_from('<H',hero,at)[0] in spells:
+                hero[at:at+104]=b'\xff\xff'+bytes(102)
+        for at in attrs:
+            if 1<=hero[at]<=20:
+                refund+=hero[at]
+                hero[at]=0
+        if refund:
+            points=struct.unpack_from('<i',hero,232)[0]
+            if not 0<=points<=0x7fffffff-refund:raise ValueError('Invalid skill point balance.')
+            struct.pack_into('<i',hero,232,points+refund)
+    return bytes(out)
+
+
 def load(root, generation=None, *, prefix=False):
     index = root / 'current'
     items = []
@@ -38,6 +135,7 @@ def load(root, generation=None, *, prefix=False):
             return mc.make_card(time.localtime(), items=[], prefix=prefix)
         generation_format(directory)
         rta_content.validate(directory, os.environ.get("RTA_CONTENT_HASH",""))
+        plan=refund_plan(os.environ.get("RTA_CONTENT_V1"),os.environ.get("RTA_CONTENT_HASH"),directory)
         for i, (kind, name, size) in enumerate(json.loads((directory / 'index.json').read_text())):
             if kind == 'folder':
                 items.append((kind, name))
@@ -45,6 +143,7 @@ def load(root, generation=None, *, prefix=False):
                 data = (directory / f'{i:03}.sav').read_bytes()
                 if len(data) != size:
                     raise ValueError('Incomplete save')
+                if re.search(r'_slot[0-4]$',name):data=refund_slot(data,plan)
                 items.append((kind, name, data))
             else:
                 raise ValueError('Invalid save')

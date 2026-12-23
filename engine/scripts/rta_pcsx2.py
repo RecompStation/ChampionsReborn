@@ -159,7 +159,7 @@ def transfer(card, game, progress, binary, reference=None, *, source=None, token
     folder = "/"+region
     prefix = folder+folder
     areas = levels(profile)
-    digest, _, status = content.launch(ENGINE.parent/"Content", game, progress, binary, reference)
+    digest, gameplay, status = content.launch(ENGINE.parent/"Content", game, progress, binary, reference)
     if status == "modified":
         progress = progress.parent/"Modified"/digest/"Progress"
     version, entries = destination(progress, digest)
@@ -200,6 +200,10 @@ def transfer(card, game, progress, binary, reference=None, *, source=None, token
         if path not in occupied and files.get(path) and len(files[path]) == size:
             entries.append(("file", path, files[path]))
     entries.append(("file", f"{prefix}_slot{target}", files[source]))
+    plan=saves.refund_plan(gameplay,digest,progress/version if version else None)
+    if plan:
+        entries=[(item[0],item[1],saves.refund_slot(item[2],plan))
+                 if item[0]=='file' and re.search(r'_slot[0-4]$',item[1]) else item for item in entries]
     saves.check_slots(None, entries)
     mc.make_card(time.localtime(), items=entries, prefix=True)
     require(destination(progress, digest)[0] == version, "Progress changed. Preview the card again.")

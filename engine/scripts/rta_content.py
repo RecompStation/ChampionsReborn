@@ -15,6 +15,7 @@ import rta_skill_trees as trees
 RELEASE_HASH = None
 REPAIR_PACK = None
 SAVE_UPGRADES = ()
+OLD_DONORS = {}
 HEADER = struct.Struct("<4sHH")
 ROW = struct.Struct("<Bhh")
 WEAPON = struct.Struct("<BBBHHBBBB")
@@ -1101,6 +1102,7 @@ def saved_items(gameplay):
             job,slot=fields[1:3]
             if slot in by_slot:
                 assigned.add(slot)
+                if job=='7':continue
                 items['learn:'+job+':'+by_slot[slot]]=slot
             continue
         by_slot[fields[3]]=fields[0]
@@ -1135,11 +1137,22 @@ def release_history(root):
     return history
 
 
+def compatible_items(old,new):
+    # Losing a class assignment is refundable. The definition, slot, rank cap
+    # and all non-skill identities must still be compatible.
+    return all(k.startswith('learn:') or new.get(k)==v for k,v in old.items())
+
+
+def donor_sources(gameplay):
+    return [(int(fields[1]),int(fields[2])) for row in gameplay.partition('~')[2].split(';')
+            if row.startswith('t,') and int((fields:=row.split(','))[2])>=230]
+
+
 def compatible_releases(root,blob):
     current=split_names(blob)[0].decode('ascii')
     items=saved_items(current)
     return tuple(sorted(key for key,old in release_history(root).items()
-                        if old!=current and saved_items(old).items()<=items.items()))
+                        if old!=current and compatible_items(saved_items(old),items)))
 
 
 def record_release(root,expected):
@@ -1171,6 +1184,8 @@ def distribution(root):
     upgrades=b'SAVE_UPGRADES = '+b'()'
     require(loader.count(upgrades)==1, 'Missing upgrade marker')
     loader=loader.replace(upgrades,b'SAVE_UPGRADES = '+repr(compatible_releases(root,blob)).encode())
+    donors={key:rows for key,data in release_history(root).items() if (rows:=donor_sources(data))}
+    loader=loader.replace(b'OLD_DONORS = '+b'{}',b'OLD_DONORS = '+repr(donors).encode())
     # Keep the recovery copy in the versioned loader, outside editable Content.
     recovery = b'REPAIR_PACK = ' + b'None'
     require(loader.count(recovery) == 1, 'Missing repair marker')
@@ -1309,6 +1324,7 @@ def prepare(root, game, progress, binary=None, *, reference=None, with_names=Fal
     if binary:
         import mmap
         with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            unassigned=image.find(b"RTA_UNASSIGNED_V1")>=0
             grouped_links=image.find(b"RTA_GROUPS_V1")>=0
             multi_links=image.find(b"RTA_LINKS_V1")>=0
             has_ranks=image.find(b"RTA_RANKS_V1")>=0
@@ -1320,6 +1336,9 @@ def prepare(root, game, progress, binary=None, *, reference=None, with_names=Fal
             has_skills=image.find(b"RTA_SKILLS_V2")>=0
             require(image.find(b"RTA_CONTENT_V1") >= 0 and image.find(b"RTA_SHOPS_V3") >= 0, 'Rebuild this ISO once for Reborn gameplay.')
     def supported(blob):
+        if binary and not unassigned:
+            require(not any(row.startswith(b't,7,') for row in blob.partition(b'~')[2].split(b';')),
+                    "Rebuild this ISO to keep unassigned skills.")
         if binary and not grouped_links:
             require(not any(row.startswith(b't,') and row.split(b',')[5]==b'374' for row in blob.partition(b'~')[2].split(b';')),
                     "Rebuild this ISO for grouped skill prerequisites.")
@@ -1442,7 +1461,7 @@ def validate(directory, digest, *, content_root=None):
     require(cached.is_file() and cached.stat().st_size<=PACK_LIMIT,mismatch)
     old=cached.read_bytes()
     require(hashlib.sha256(old).hexdigest()==previous and
-            saved_items(old.decode('ascii')).items()<=saved_items(split_names(official)[0].decode('ascii')).items(),mismatch)
+            compatible_items(saved_items(old.decode("ascii")),saved_items(split_names(official)[0].decode("ascii"))),mismatch)
 
 
 def extension(digest):

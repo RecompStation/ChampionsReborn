@@ -211,7 +211,19 @@ struct Registry {
             if(row.starts_with("t,")){
                 row.remove_prefix(2);
                 unsigned job;
-                if(!read(job,0,6))return false;
+                if(!read(job,0,7))return false;
+                if(job==7){
+                    // Reserved slot for a custom definition with no active class.
+                    unsigned slot;
+                    if(!read(slot,firstCustom,donorStart-1) || row!="0,0,0" || !next.find(slot))return false;
+                    auto &skill=next.entries[slot-firstCustom];
+                    if(skill.classes)return false;
+                    skill.classes=128; // Outside all seven playable class bits.
+                    next.edited=true;
+                    if(pos==data.npos)break;
+                    data.remove_prefix(pos+1);
+                    continue;
+                }
                 auto &branch=next.branches[job];
                 if(branch.size==pageCapacity)return false;
                 auto &n=branch.nodes[branch.size++];
@@ -402,7 +414,7 @@ struct Registry {
         }
         for(unsigned i=0;i<next.count;i++){
             if(!next.edited){if(next.count>8)return false;next.entries[i].classes=16;}
-            if(!next.entries[i].classes)return false;
+            if(!next.entries[i].classes || next.entries[i].classes>128)return false;
         }
         for(auto &b:next.branches)for(unsigned i=0;i<b.size;i++){
             auto &n=b.nodes[i];

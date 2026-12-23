@@ -214,6 +214,7 @@ def skill_warnings(packs, current):
     # native donors and links to skills supplied by another installed pack.
     required={}
     for j,i,x,y,p,*refs in sorted(c.trees.layout(packs),key=lambda row:row[3]):
+        if j==7:continue  # Unassigned slot
         job=c.trees.CLASS_IDS[j]
         if i in skills:
             level=skills[i]['level']
@@ -265,7 +266,7 @@ def validate(data, action='validate', content=None):
         after=check_build(bundled)
         def identities(payload):
             return c.saved_items(c.split_names(payload)[0].decode('ascii'))
-        result['compatible']=identities(before).items()<=identities(after).items()
+        result['compatible']=c.compatible_items(identities(before),identities(after))
     elif installed:
         bundled[installed]=data
         check_build(bundled)  # Official sources cannot depend on local tests.

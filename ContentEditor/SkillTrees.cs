@@ -41,6 +41,8 @@ public partial class Editor
         foreach(var pack in others.Append(doc))
             foreach(var item in pack["skillTrees"]?[job]?.AsObject()??new JsonObject())
                 changes[item.Key]=item.Value!.AsObject();
+        foreach(var (key,edit) in changes)
+            if(edit["removed"]?.GetValue<bool>()==true)nodes.Remove(key);
         var redirects=new Dictionary<string,string>();
         void Insert(string k,string name,JsonObject data,bool mine){
             TreeNode basis=new(k,"",-1,-1,"",data);
@@ -81,7 +83,7 @@ public partial class Editor
         }
         return nodes;
     }
-    void InsertBefore(string job,Dictionary<string,TreeNode> nodes,TreeNode child,string key)
+    void InsertBefore(string job,Dictionary<string,TreeNode> nodes,TreeNode child,string key,string? edge=null)
     {
         var edits=doc["skillTrees"]?[job]?.DeepClone().AsObject()??new JsonObject();
         if(child.Parents.Length==0)
@@ -92,8 +94,18 @@ public partial class Editor
             throw new InvalidOperationException("This tree is full. Replace or remove a node first.");
         JsonObject Record(string id)=>(edits[id]??=new JsonObject()).AsObject();
         var inserted=Record(key);
-        inserted["x"]=child.X;inserted["y"]=child.Y;SetLinks(inserted,child.Parents,child.All,child.Groups);
-        SetLinks(Record(child.Key),[key],false);
+        inserted["x"]=child.X;inserted["y"]=child.Y;
+        if(edge==null){
+            SetLinks(inserted,child.Parents,child.All,child.Groups);
+            SetLinks(Record(child.Key),[key],false);
+        }else{
+            if(!child.Parents.Contains(edge) || edge==key || child.Parents.Contains(key))
+                throw new InvalidOperationException("Choose a different path.");
+            SetLinks(inserted,[edge],false);
+            var groups=child.Groups==null?null:new Dictionary<string,int>(child.Groups);
+            if(groups!=null && groups.Remove(edge,out int g))groups[key]=g;
+            SetLinks(Record(child.Key),child.Parents.Select(p=>p==edge?key:p),child.All,groups);
+        }
         // Propagate only enough movement to clear the new node, its links and
         // any nearby icons. Earlier rows never move into later ones unnoticed.
         var placed=new List<(int X,int Y)>{(child.X,child.Y)};
@@ -118,9 +130,58 @@ public partial class Editor
         treeFocus=key;Changed();Draw(false);
     }
 
+    bool OwnedElsewhere(string job,string key)=>catalog["packs"]!.AsObject()
+        .Any(p=>p.Key!=Id && p.Value?["skillTrees"]?[job]?[key]!=null);
+
+    void RemoveTreeSkill(string job,Dictionary<string,TreeNode> nodes,TreeNode current)
+    {
+        string key=current.Key;
+        if(OwnedElsewhere(job,key) || (!key.StartsWith("n") && !current.Local))
+            throw new InvalidOperationException("Open the pack that owns this skill or placement to remove it.");
+        var edits=doc["skillTrees"]?[job]?.DeepClone().AsObject()??new JsonObject();
+        string? restore=edits[key]?["replace"]?.ToString();
+        if(nodes.Count==1 && restore==null)throw new InvalidOperationException("Keep at least one skill in the tree.");
+        edits.Remove(key);
+        if(key.StartsWith("n"))edits[key]=new JsonObject{{"removed",true}};
+        foreach(var child in nodes.Values.Where(n=>n.Parents.Contains(key))){
+            if(OwnedElsewhere(job,child.Key))
+                throw new InvalidOperationException("Another pack controls the requirements of "+child.Name+". Edit that pack first.");
+            // Implicit edges already point at the original restored by a replacement.
+            if(restore!=null && edits[child.Key]?["parent"]==null)continue;
+            var record=(edits[child.Key]??=new JsonObject()).AsObject();
+            if(restore==null && child.Parents.Length==1){
+                SetLinks(record,current.Parents,current.All,current.Groups);
+                continue;
+            }
+            var groups=child.Groups==null?null:new Dictionary<string,int>(child.Groups);
+            if(groups!=null && groups.Remove(key,out int g) && restore!=null)groups[restore]=g;
+            SetLinks(record,child.Parents.Select(k=>k==key?restore??"":k).Where(k=>k!=""),child.All,groups);
+        }
+        var plans=(doc["skillTrees"]??=new JsonObject()).AsObject();
+        plans[job]=edits;
+        if(key.StartsWith("s"))SetAssignments(current.Data,Assigned(current.Data).Where(k=>k!=job));
+        else if(edits.Count==0){plans.Remove(job);if(plans.Count==0)doc.Remove("skillTrees");}
+        treeFocus=restore??nodes.Values.FirstOrDefault(n=>n.Parents.Contains(key))?.Key??current.Parents.FirstOrDefault()??"";
+        Changed();Draw(false);
+    }
+
     void Library(StackPanel panel,string job,Dictionary<string,TreeNode> nodes,TreeNode current)
     {
         var rows=catalog["skillTrees"]![job]!.AsArray();
+        var hidden=Enumerable.Range(0,rows.Count).Where(i=>doc["skillTrees"]?[job]?["n"+i]?["removed"]!=null)
+            .ToDictionary(i=>rows[i]![5]+" · n"+i,i=>"n"+i);
+        if(hidden.Count>0){
+            var removed=Choice(hidden.Keys,hidden.Keys.First());
+            panel.Children.Add(Field("Removed originals",removed));
+            panel.Children.Add(Btn("Restore to tree",()=>{
+                string key=hidden[(string)removed.SelectedItem];
+                var edits=doc["skillTrees"]![job]!.AsObject();
+                edits.Remove(key);
+                if(edits.Count==0)doc["skillTrees"]!.AsObject().Remove(job);
+                if(doc["skillTrees"]!.AsObject().Count==0)doc.Remove("skillTrees");
+                treeFocus=key;Changed();Draw(false);
+            }));
+        }
         static string Identity(JsonArray v)=>v[1]+"-"+v[0];
         var used=rows.Select(v=>Identity(v!.AsArray())).ToHashSet();
         var originals=OriginalSkills().ToArray();
@@ -169,6 +230,31 @@ public partial class Editor
             }));
     }
 
+    // Hit-test the same orthogonal segments that are painted on the board.
+    static (TreeNode Parent,TreeNode Child)? PathAt(Dictionary<string,TreeNode> nodes,TreeNode moving,Point pt)
+    {
+        if(moving.Parents.Length!=0 || nodes.Values.Any(n=>n.Parents.Contains(moving.Key)))return null;
+        static double X(TreeNode n)=>61+(n.X-17)*1.21;
+        static double Y(TreeNode n)=>n.Y+17;
+        if(nodes.Values.Any(n=>n!=moving && Math.Abs(pt.X-X(n))<49 && Math.Abs(pt.Y-Y(n))<20))return null;
+        static double Distance(double v,double a,double b)=>Math.Abs(v-Math.Clamp(v,Math.Min(a,b),Math.Max(a,b)));
+        double best=13;
+        (TreeNode,TreeNode)? result=null;
+        foreach(var child in nodes.Values)
+            foreach(var key in child.Parents){
+                if(!nodes.TryGetValue(key,out var parent) || pt.Y<Y(parent)+20 || pt.Y>Y(child)-20)continue;
+                double mid=(Y(child)+Y(parent))/2;
+                double d=Math.Min(Math.Max(Math.Abs(pt.Y-mid),Distance(pt.X,X(child),X(parent))),
+                    Math.Min(Math.Max(Math.Abs(pt.X-X(parent)),Distance(pt.Y,Y(parent),mid)),
+                             Math.Max(Math.Abs(pt.X-X(child)),Distance(pt.Y,mid,Y(child)))));
+                // Prefer the continuous vertical line at a T junction.
+                if(parent.X==child.X && d<=10)d-=10;
+                if(d<best){result=(parent,child);best=d;}
+                else if(d==best)result=null; // Never guess at a fork.
+            }
+        return result;
+    }
+
     static (int X,int Y,string Error) DropPoint(Dictionary<string,TreeNode> nodes,TreeNode moving,
         int x,int y,int maxY,bool snap)
     {
@@ -206,7 +292,7 @@ public partial class Editor
         var local=doc["skillTrees"]?[job]?.AsObject();
         void Change(Action<JsonObject> action)=>Edit(current,action);
         void Edit(TreeNode target,Action<JsonObject> action){
-            if(catalog["packs"]!.AsObject().Any(p=>p.Key!=Id && p.Value?["skillTrees"]?[job]?[target.Key]!=null))
+            if(OwnedElsewhere(job,target.Key))
                 throw new InvalidOperationException("Another pack controls this placement. Open that pack to edit its requirements.");
             var previous=doc["skillTrees"]?.DeepClone();
             var trees=(doc["skillTrees"]??=new JsonObject()).AsObject();
@@ -232,7 +318,7 @@ public partial class Editor
             if(doc["skillTrees"]!.AsObject().Count==0)doc.Remove("skillTrees");
             Changed();Draw(false);
         }));
-        Hint("Drag a skill or click empty space to move it. Hold Shift to skip snapping. Connect OUT to IN to add a requirement.");
+        Hint("Drag an unlinked skill onto a line to insert it. Shift skips snapping and insertion. Connect OUT to IN to add a requirement.");
         var layout=new DockPanel{Margin=new Thickness(0,14,0,0)};
         Form.Children.Add(layout);
         int maxY=(int)catalog["treeMaxY"]!;
@@ -260,7 +346,13 @@ public partial class Editor
         (int X,int Y,string Error) Location(TreeNode moving,Point pt)=>DropPoint(nodes,moving,
             (int)Math.Round((pt.X-61)/1.21)+17,(int)Math.Round(pt.Y)-17,maxY,
             !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
-        void PlaceNode(TreeNode moving,Point pt){
+        (TreeNode Parent,TreeNode Child)? Edge(TreeNode n,Point pt)=>
+            Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) || OwnedElsewhere(job,n.Key) ||
+            local?[n.Key]?["replace"]!=null?null:PathAt(nodes,n,pt);
+        void PlaceNode(TreeNode moving,Point pt,bool drag=false){
+            if(drag && Edge(moving,pt) is { } link){
+                InsertBefore(job,nodes,link.Child,moving.Key,link.Parent.Key);return;
+            }
             var spot=Location(moving,pt);
             if(spot.Error!=""){Message(spot.Error,true);notice.Text=spot.Error;return;}
             if(spot.X==moving.X && spot.Y==moving.Y)return;
@@ -299,6 +391,13 @@ public partial class Editor
                 if(edge>viewport.ActualHeight-25)viewport.ScrollToVerticalOffset(viewport.VerticalOffset+12);
                 var spot=Location(n,Center(pt));
                 ghost.Visibility=Visibility.Visible;
+                if(Edge(n,Center(pt)) is { } insertion){
+                    ghost.Background=Ink("#2262A2");
+                    ghost.Child=Text(insertion.Parent.Name+" → "+insertion.Child.Name,12,"#FFFFFF",true);
+                    Canvas.SetLeft(ghost,Math.Clamp(Center(pt).X-52,0,board.Width-104));
+                    Canvas.SetTop(ghost,Center(pt).Y-20);
+                    return;
+                }
                 ghost.Background=Ink(spot.Error==""?"#16735C":"#A13929");
                 ghost.Child=Text(spot.Error==""?$"{spot.X}, {spot.Y}":"Unavailable",13,"#FFFFFF",true);
                 Canvas.SetLeft(ghost,61+(spot.X-17)*1.21-52);Canvas.SetTop(ghost,spot.Y-3);
@@ -308,7 +407,7 @@ public partial class Editor
                 bool drop=dragging;
                 var pt=Center(e.GetPosition(board));
                 button.ReleaseMouseCapture();e.Handled=true;
-                if(drop)Run(()=>PlaceNode(n,pt));
+                if(drop)Run(()=>PlaceNode(n,pt,true));
                 else button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             };
         }
@@ -392,22 +491,19 @@ public partial class Editor
                 name=>Change(o=>{o.Clear();if(targets[name]!="")o["replace"]=targets[name];}))));
             if(current.Local && current.Key.StartsWith("s"))panel.Children.Add(Btn("Edit skill",()=>Navigate("Skills",Skills.First(s=>"s"+s["slot"]==current.Key)["id"]!.ToString())));
         }
-        if(current.Local && current.Key.StartsWith("s") && Assigned(data).Length>1)
-            panel.Children.Add(Btn("Remove from "+JobTitle(job),()=>{
-                if(!Confirm("Remove "+current.Name+" from "+JobTitle(job)+" and reconnect its dependents? Other trees keep this skill. Saved characters may be affected."))return;
-                SetAssignments(data,Assigned(data).Where(k=>k!=job));Changed();Draw(false);
-            }));
         Library(panel,job,nodes,current);
-        panel.Children.Add(Btn("Reset node",()=>Change(o=>o.Clear())));
-        if(current.Key.StartsWith("a") && current.Local)
-            panel.Children.Add(Btn("Remove added skill",()=>{
-                var removed=local![current.Key];
-                local.Remove(current.Key);
-                if(local.Count==0)doc["skillTrees"]!.AsObject().Remove(job);
-                if(doc["skillTrees"]!.AsObject().Count==0)doc.Remove("skillTrees");
-                RemoveReferences(local,current.Key,"",removed);
-                Changed();Draw(false);
-            }));
+        var remove=Btn("Remove from tree",()=>{
+            var children=nodes.Values.Where(n=>n.Parents.Contains(current.Key)).Select(n=>n.Name).ToArray();
+            string message="Remove "+current.Name+" from "+JobTitle(job)+"? Other classes keep their skills.";
+            if(local?[current.Key]?["replace"]!=null)message+=" The original skill will return.";
+            else if(children.Length>0)message+=" Sole dependents inherit its prerequisites. Other dependents lose this link.";
+            if(children.Length>0)message+="\nAffected skills: "+string.Join(", ",children);
+            if(Confirm(message+"\nSaved characters may be affected."))RemoveTreeSkill(job,nodes,current);
+        });
+        remove.IsEnabled=!OwnedElsewhere(job,current.Key) && (current.Key.StartsWith("n") || current.Local);
+        ToolTipService.SetShowOnDisabled(remove,true);
+        if(!remove.IsEnabled)remove.ToolTip="Open the pack that owns this skill or placement to remove it.";
+        Line(panel,Btn("Reset node",()=>Change(o=>o.Clear())),remove);
         if(nodes.Count>47)notice.Text="Over capacity. Replace a node or remove a skill from this tree.";
         else if(nodes.Values.Any(n=>n.X<17 || n.Y<24))notice.Text="No free position. Move a node or replace an original.";
         else if(current.Parents.Length>0 && notice.Text=="" && int.TryParse(data["level"]?.ToString(),out int level)){
@@ -418,7 +514,7 @@ public partial class Editor
         panel.Children.Add(notice);
         panel.Children.Add(Text("A prerequisite must sit above its child. Replacing an original inherits its position and connections. Reset any edits to the original first. Saved ranks stay with their skill IDs.",13));
         panel.Children.Add(Text("Validate before saving to check links across packs.",13,"#215951",true));
-        foreach(var k in local?.Select(p=>p.Key).Where(k=>!nodes.ContainsKey(k)).ToArray()??[])
+        foreach(var k in local?.Select(p=>p.Key).Where(k=>!nodes.ContainsKey(k) && local[k]?["removed"]==null).ToArray()??[])
             panel.Children.Add(Btn("Clear unused edit "+k,()=>{
                 local!.Remove(k);
                 if(local.Count==0)doc["skillTrees"]!.AsObject().Remove(job);

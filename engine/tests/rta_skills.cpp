@@ -55,6 +55,12 @@ int main(){
     }
     std::fill_n(g_ram,kRamSize,0);
     const auto &r=registry();
+    if(std::getenv("RTA_REMOVAL_TEST")){
+        assert(r.count==1 && r.edited && r.branches[0].size==16);
+        for(unsigned job=0;job<7;++job)assert(!r.entries[0].allows(job));
+        for(unsigned i=0;i<16;++i)assert(r.branches[0].nodes[i].source!=9);
+        return 0;
+    }
     if(auto file=std::getenv("RTA_ACTION_AUDIT")){
         auto f=std::fopen(file,"rb");
         assert(f && std::fread(g_ram,1,kRamSize,f)==kRamSize);

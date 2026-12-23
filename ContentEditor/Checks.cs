@@ -82,6 +82,40 @@ public partial class Editor
         Check(TreeNodes("warrior")["n3"].Parent==targetNode.Key,"Single choice");
         Requirements();
         Check(TreeNodes("warrior")["n3"].Parents.Length==0,"Clear prerequisites");
+        doc.Remove("skillTrees");
+        var paths=TreeNodes("warrior");
+        var edge=PathAt(paths,paths["s102"],new Point(325,90));
+        Check(edge?.Parent.Key=="n1" && edge?.Child.Key=="n4","Slashing to Dodge path");
+        InsertBefore("warrior",paths,edge!.Value.Child,"s102",edge.Value.Parent.Key);
+        var wired=TreeNodes("warrior");
+        Check(wired["s102"].Parent=="n1" && wired["n4"].Parent=="s102" && wired["n7"].Y>209,"Path insertion failed");
+        Validate();Snapshot("drag-path");
+        doc.Remove("skillTrees");
+        var fork=PathAt(paths,paths["s102"],new Point(123,90));
+        Check(fork?.Parent.Key=="n0" && fork?.Child.Key=="n3","Bind Wound fork");
+        InsertBefore("warrior",paths,fork!.Value.Child,"s102",fork.Value.Parent.Key);
+        var branch=TreeNodes("warrior");
+        Check(branch["n3"].Parents.ToHashSet().SetEquals(["s102","n1"]) &&
+              branch["s102"].Parent=="n0" && !branch["n3"].All,"Alternative branch lost");
+        Validate();
+        doc.Remove("skillTrees");
+        var beforeRemoval=TreeNodes("warrior");
+        RemoveTreeSkill("warrior",beforeRemoval,beforeRemoval["n7"]);
+        var afterRemoval=TreeNodes("warrior");
+        Check(!afterRemoval.ContainsKey("n7") && afterRemoval["n9"].Parent=="n4" &&
+            afterRemoval["n13"].Parent=="n4","Critical Hit removal failed");
+        Validate();Snapshot("removed");
+        ((StackPanel)((DockPanel)Form.Children[2]).Children[1]).Children.OfType<Button>()
+            .Single(b=>b.Content.ToString()=="Restore to tree").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(TreeNodes("warrior").ContainsKey("n7"),"Original skill restoration failed");
+        doc.Remove("skillTrees");
+        RemoveTreeSkill("warrior",beforeRemoval,beforeRemoval["s102"]);
+        Check(!TreeNodes("warrior").ContainsKey("s102") && TreeNodes("wizard").ContainsKey("s102"),"Shared removal failed");
+        var wizardNodes=TreeNodes("wizard");
+        RemoveTreeSkill("wizard",wizardNodes,wizardNodes["s102"]);
+        Check(Assigned(originalSkill).Length==0 && !TreeNodes("wizard").ContainsKey("s102"),"Unassign failed");
+        Validate();
+        SetAssignments(originalSkill,["warrior","wizard"]);
         doc.Remove("skillTrees");Navigate("Skills");
         CreateSkill("summon_test",null,"11");
         var prototype=Skills.Last();

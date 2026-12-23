@@ -12,6 +12,7 @@ public partial class Editor
     string[] Assigned(JsonObject skill)
     {
         var value=skill["tree"];
+        if(value?.ToString()=="none")return [];
         if(value is JsonArray jobs)return jobs.Select(j=>j?.ToString()??"").ToArray();
         return value?.ToString()=="all"? JobKeys : [value?.ToString()??""];
     }
@@ -20,7 +21,8 @@ public partial class Editor
     {
         if(skill["tree"]?.ToString()=="all")return "All classes";
         var jobs=Assigned(skill);
-        if(jobs.Length==0 || jobs.Except(JobKeys).Any())return "Check classes";
+        if(jobs.Length==0)return "Unassigned";
+        if(jobs.Except(JobKeys).Any())return "Check classes";
         return jobs.Length>2?$"{jobs.Length} classes":string.Join(", ",jobs.Select(JobTitle));
     }
 
@@ -41,9 +43,9 @@ public partial class Editor
     void SetAssignments(JsonObject skill,IEnumerable<string> jobs,bool all=false)
     {
         var keys=JobKeys.Where(jobs.Contains).ToArray();
-        if(keys.Length==0)throw new InvalidOperationException("Select at least one class.");
         foreach(var old in Assigned(skill).Except(keys))Detach(skill,old);
-        if(all)skill["tree"]="all";
+        if(keys.Length==0)skill["tree"]="none";
+        else if(all)skill["tree"]="all";
         else if(keys.Length==1)skill["tree"]=keys[0];
         else skill["tree"]=new JsonArray(keys.Select(k=>(JsonNode)JsonValue.Create(k)!).ToArray());
     }
@@ -60,13 +62,13 @@ public partial class Editor
             var jobs=Assigned(skill);
             foreach(var (id,flag) in flags)flag.IsChecked=id=="all"?all:!all && jobs.Contains(id);
             button.Content=Text(ClassLabel(skill)+"   ▾",13);
-            button.ToolTip=string.Join(", ",jobs.Select(JobTitle));
+            button.ToolTip=jobs.Length==0?"Choose a class to add this skill to a tree.":string.Join(", ",jobs.Select(JobTitle));
         }
         foreach(var (id,flag) in flags){
             menu.Items.Add(flag);
             flag.Click+=(_,_)=>{
                 if(id=="all")foreach(string key in JobKeys)flags[key].IsChecked=false;
-                flags["all"].IsChecked=!JobKeys.Any(key=>flags[key].IsChecked);
+                else flags["all"].IsChecked=false;
             };
         }
         // Apply the whole selection together so temporary changes while
@@ -77,6 +79,7 @@ public partial class Editor
             if(all==(skill["tree"]!.ToString()=="all") && Assigned(skill).ToHashSet().SetEquals(jobs))return;
             var removed=Assigned(skill).Except(jobs).Where(j=>doc["skillTrees"]?[j] is JsonObject edits &&
                 (edits.ContainsKey("s"+skill["slot"]) || edits.Any(e=>ExplicitLinks(e.Value).Contains("s"+skill["slot"])))).ToArray();
+            if(jobs.Length==0 && !Confirm("Keep this skill in the library without assigning it to a class?")){ShowFlags();return;}
             if(removed.Length>0 && !Confirm("Remove placements and reconnect dependents in "+string.Join(", ",removed.Select(JobTitle))+"?")){
                 ShowFlags();return;
             }

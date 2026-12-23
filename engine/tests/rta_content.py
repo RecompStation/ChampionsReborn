@@ -578,7 +578,66 @@ class Framework(unittest.TestCase):
         pack['skills'][0]['tree']='warrior'
         path.write_text(json.dumps(pack))
         removed=content.compile_packs(content.inputs(self.root,'rta',bundled=True))
-        self.assertNotIn(before,content.compatible_releases(self.root,removed))
+        self.assertIn(before,content.compatible_releases(self.root,removed))
+        pack['skills'][0]['id']='nova.different'
+        path.write_text(json.dumps(pack))
+        changed=content.compile_packs(content.inputs(self.root,'rta',bundled=True))
+        self.assertNotIn(before,content.compatible_releases(self.root,changed))
+
+    def test_refund_previous_imported_passive(self):
+        # Removing an imported Shaman passive must clear its reserved slot only
+        # when the prior tree actually contained that ability.
+        donor=next(i for i,row in content.trees.DONORS.items() if row[:2]==[512,0])
+        self.pack['skillTrees']={'warrior':{'a'+str(donor):{'x':17,'y':900}}}
+        self.manifest.write_text(json.dumps(self.pack))
+        old,_,_=content.launch(self.root,'rta',self.progress,None)
+        content.record_release(self.root,old)
+        with patch.dict(os.environ,RTA_CONTENT_HASH=old):
+            version=saves.publish(self.progress,[])
+        del self.pack['skillTrees']
+        self.manifest.write_text(json.dumps(self.pack))
+        digest,game,_=content.launch(self.root,'rta',self.progress,None)
+        self.assertEqual(saves.refund_plan(game,digest),{})
+        self.assertEqual(saves.refund_plan(game,digest,self.progress/version)[0][1],{239+42})
+        loader={'__name__':'packaged'}
+        exec(compile(content.distribution(self.root)[2],'rta_content.py','exec'),loader)
+        self.assertIn((0,donor),loader['OLD_DONORS'][old])
+
+    def test_skill_refund_load(self):
+        import struct, hashlib
+        # Warrior loses Slashing, Slam, Critical Hit and a custom skill.
+        # The Wizard still has the custom skill. The hotbar holds both skills.
+        game='1|~nova.example,,0,102,1,10;t,0,0,17,24,0;t,4,0,17,24,0;t,4,102,237,24,0'
+        digest=hashlib.sha256(game.encode()).hexdigest()
+        data=bytearray(0x4bc78)
+        struct.pack_into('<HH',data,0x68,0x4c30,2)
+        data[0x31c]=2
+        for seat,job in enumerate([0,4]):
+            hero=memoryview(data)[0x32e+seat*0x4c3e:][:0x4c30]
+            hero[0]=65;hero[80]=job;hero[88]=30
+            struct.pack_into('<I',hero,232,5)
+            struct.pack_into('<HHHHHHHHH',hero,0x4b08,61,3,60,2,53,4,102,2,65535)
+            hero[241]=3 if not seat else 0
+            struct.pack_into('<H',hero,0x4460,102)
+            struct.pack_into('<H',hero,0x4460+104,60)
+        slot=bytes(data)
+        plan=saves.refund_plan(game,digest)
+        after=saves.refund_slot(slot,plan)
+        hero=after[0x32e:]
+        self.assertEqual(struct.unpack_from('<I',hero,232)[0],5+2+4+2+3)
+        self.assertEqual(hero[241],0)
+        self.assertEqual(struct.unpack_from('<HHH',hero,0x4b08),(60,2,65535))
+        self.assertEqual(struct.unpack_from('<H',hero,0x4460)[0],65535)
+        self.assertEqual(struct.unpack_from('<H',hero,0x4460+104)[0],60)
+        self.assertEqual(after[0x32e+0x4c3e:],slot[0x32e+0x4c3e:])
+        self.assertEqual(saves.refund_slot(after,plan),after)
+        with patch.dict(os.environ,RTA_CONTENT_HASH=digest,RTA_CONTENT_V1=game):
+            version=saves.publish(self.progress,[('folder','/RTA'),('file','/RTA/RTA_slot0',slot)])
+            with patch.object(saves.mc,'make_card',side_effect=lambda now,items,prefix:items):
+                self.assertEqual(saves.load(self.progress)[1][2],after)
+                saves.publish(self.progress,saves.load(self.progress))
+                self.assertEqual(saves.load(self.progress)[1][2],after)
+            self.assertEqual((self.progress/version/'001.sav').read_bytes(),slot)
 
     def test_official_save_upgrades(self):
         original=content.distribution(self.root)[0]

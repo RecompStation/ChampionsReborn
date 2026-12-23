@@ -38,7 +38,7 @@ public partial class Editor
         editor.Records.SelectedIndex=2;
         await editor.Preview.Expect("cloth1armor1");
         if(Pickers().Any(box=>box.Items.Contains("cloth1armor1")))throw new Exception("Armor base picker visible");
-        foreach(var (choice,key) in new[]{("Chain 1","cloth2armor1"),("Champion 4","cloth4armor4"),
+        foreach(var (choice,key) in new[]{("Tier 2 Variant 1","cloth2armor1"),("Tier 4 Variant 4","cloth4armor4"),
                                         ("Leggings","cloth1leggings1"),("Circlet","circlet11")}) {
             Pickers().Single(box=>box.Items.Contains(choice)).SelectedItem=choice;
             await editor.Preview.Expect(key);

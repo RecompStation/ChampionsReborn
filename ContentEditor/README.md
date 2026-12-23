@@ -56,9 +56,9 @@ Drag to rotate, scroll to zoom, right-drag to pan and double-click to reset. The
 ## Armor tiers and classes
 
 Choose **Armor slot** and **Visual tier** for one of 16 styles per main slot. Circlets have 12.
-New armor starts at Leather 1 on the chest and uses standard bases. Opening or duplicating
-existing armor keeps its saved base. Choose Champion 1–4 for the matching Erudite Cloth 4 styles.
-The editor shows the corresponding Erudite cloth and other races' styles together.
+Each tier has four variants. Appearance varies by race.
+New armor starts at Tier 1 Variant 1 on the chest and uses standard bases. Opening or duplicating
+existing armor keeps its saved base.
 Changing the tier selects the matching original base, including its native stats and loot source.
 It preserves the cloth or standard base family where available. Rarity remains independent.
 

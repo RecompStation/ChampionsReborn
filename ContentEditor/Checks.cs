@@ -183,9 +183,10 @@ public partial class Editor
             .SelectMany(card=>card.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>())
             .SelectMany(row=>row.Children.OfType<StackPanel>())
             .SelectMany(field=>field.Children.OfType<ComboBox>())
-            .Single(box=>box.Items.Contains("Champion 4"));
+            .Single(box=>box.Items.Contains("Tier 4 Variant 4"));
+        Check(tiers.SelectedItem?.ToString()=="Tier 1 Variant 1","Unexpected default armor tier");
         Check(tiers.Items.Count==16,"Missing armor tiers");
-        tiers.SelectedItem="Champion 4";
+        tiers.SelectedItem="Tier 4 Variant 4";
         Check(item["base"]!.ToString()=="champbody4","Tier lost standard base");
         ToggleJob(item,1);ToggleJob(item,5);
         RenameItem(item,"Knight's Guard");

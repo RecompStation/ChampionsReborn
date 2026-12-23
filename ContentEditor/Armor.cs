@@ -17,7 +17,7 @@ public partial class Editor
         if(row==null){
             panel.Children.Add(Text("Unknown armor base. Choose a slot or tier to replace it.",13,"#A13929"));
         }
-        string slot=row?["slot"]?.ToString()??"Chest",tier=row?["tier"]?.ToString()??"Leather 1";
+        string slot=row?["slot"]?.ToString()??"Chest",tier=row?["tier"]?.ToString()??"Tier 1 Variant 1";
         var source=row?["source"]?.ToString()??"standard";
         var slots=rows.Select(x=>x.Value!["slot"]!.ToString()).Distinct();
         var tiers=rows.Where(x=>x.Value!["slot"]!.ToString()==slot)
@@ -36,7 +36,7 @@ public partial class Editor
             Field("Visual tier",Choice(tiers,row==null?"Unknown":tier,t=>Select(slot,t))));
         if(row==null)return;
         panel.Children.Add(Text(slot=="Circlet"?"Circlets have 12 separate styles.":
-            $"Erudite · {row["cloth"]}     /     Other races · {tier}",13,"#49676D"));
+            "Armor appearance varies by race.",13,"#49676D"));
     }
 
     Button ClassFlags(JsonObject item)

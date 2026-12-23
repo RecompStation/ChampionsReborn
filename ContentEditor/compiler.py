@@ -26,12 +26,12 @@ def armor_tiers():
     # Keep both stat bases per appearance. Circlets have their own 12 helmet models.
     slots = ('Chest','Boots','Gloves','Helmet','Leggings','Circlet')
     result = {}
-    for family,(title,standard,cloth) in enumerate([
-            ('Leather',235,175),('Chain',259,195),('Plate',283,215),('Champion',529,450)],1):
+    for family,(standard,cloth) in enumerate([
+            (235,175),(259,195),(283,215),(529,450)],1):
         width = 5 if family==4 else 6
         for grade in range(4):
             for index,slot in enumerate(slots[:width]):
-                info = dict(slot=slot,tier=f'{title} {grade+1}',cloth=f'Cloth {family} · {grade+1}')
+                info = dict(slot=slot,tier=f'Tier {family} Variant {grade+1}')
                 result[c.BASES[standard+grade*width+index]] = dict(info,source='standard')
                 if index<5:
                     result[c.BASES[cloth+grade*5+index]] = dict(info,source='cloth')

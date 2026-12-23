@@ -375,7 +375,7 @@ def merchant_rows(offers, items):
     return ('|'+';'.join(rows)).encode('ascii') if rows else b''
 
 
-SKILL_TYPES = ('fireRing','heal','fireWeapons','riposte','diseaseBolt')
+SKILL_TYPES = ('fireRing','heal','fireWeapons','riposte','diseaseBolt','passiveStrength','passiveIntelligence','passiveDexterity','passiveStamina','native','trait')
 SKILL_LIMITS = dict(slot=(102,trees.SKILL_END-1),level=(1,60),maxRank=(1,20),mana=(0,999),
                     cooldown=(0,3600),power=(1,2000),perRank=(0,300),radius=(1,30))
 
@@ -452,19 +452,97 @@ SKILL_ICONS = {
 SKILL_CHOICES = {
     'shape': ('ring','cone','bolt','chain','cloud'),
     'element': ('fire','cold','poison','shock','physical'),
-    'particle': ('flame','frost','lightning','venom','healing'),
-    'impact': ('fire','frost','lightning','disease'),
+    'particle': ('flame','frost','lightning','venom','healing','blueSpark','amberSpark','paleSpark'),
+    'impact': ('fire','frost','lightning','disease','charge','firestorm','flares','coldWeapon'),
     'status': ('none','freeze','slow','burn','poison'),
     'stacking': ('refresh','extend','stack'),
     'trigger': ('always','wounded','finisher','first'),
-    'animation': ('default','cast','slam','attack'),
-    'sound': ('default','silent','frost','shock','heal'),
+    'animation': ('default','cast','slam','attack','block','evade'),
+    'sound': ('default','silent','frost','shock','heal','bash','cyclone','firestorm','shadowStep','summonSkeleton'),
 }
 SKILL_NUMBERS = {
     'range': (1,40,12), 'speed': (1,60,20), 'duration': (1,600,90),
     'stacks': (1,5,1), 'strength': (1,100,10), 'targets': (1,12,3),
     'drain': (0,100,0), 'bonus': (0,500,0), 'chance': (0,100,100),
 }
+# Keep these ordinals in sync with the runtime. Older rows have no extension.
+FIXED_SKILLS={2,9,19,48,60,61,63,64,71,73,74,79,82,83,92,93}
+NATIVE_SKILLS=sorted({n[0] for nodes in trees.TREES.values() for n in nodes if n[1]}-FIXED_SKILLS)
+EFFECT_EVENTS=('learned','afterCast','onCast','onDamage','onHurt','waveHit','partyAura')
+EFFECT_RULES={
+    'damagePercent':(300,[0,1,6]),'criticalChance':(100,[0,1,6]),'dodgeChance':(95,[0,1,6]),
+    'damageReduction':(90,[0,1,6]),'lifeSteal':(100,[0,1,6]),
+    'heal':(2000,[2,3,4,5]),'healParty':(2000,[2,3,4,5]),
+    'freeze':(1,[3,5]),'slow':(95,[3,5]),'burn':(500,[3,5]),'poison':(500,[3,5]),
+    'bonusDamage':(2000,[3,5]),'vulnerability':(200,[0,1,6]),
+    'strength':(200,[0]),'intelligence':(200,[0]),'dexterity':(200,[0]),'stamina':(200,[0]),
+}
+EFFECT_FIELDS=('kind','event','amount','growth','chance','below','duration','radius')
+def skill_extension(skill):
+    native=skill.get('native',0)
+    require(type(native)==int and (native in NATIVE_SKILLS if skill['template']=='native' else 'native' not in skill),'Choose a supported original action')
+    stats=skill.get('columns',[])
+    require(type(stats)==list and len(stats)<=5 and (native or 'columns' not in skill),'Invalid native scaling')
+    effects=skill.get('effects',[])
+    require(type(effects)==list and len(effects)<=8,'Use at most eight additional effects')
+    require(effects or skill['template']!='trait','A custom trait needs at least one effect')
+    if not native and not effects:return b''
+    fields=[native,len(stats)]
+    used=set()
+    for col in stats:
+        require(type(col)==dict and set(col)=={'index','base','growth100'} and number(col['index'],0,4)
+                and col['index'] not in used and number(col['base'],1,2000) and number(col['growth100'],0,30000),'Invalid or duplicate original stat column')
+        used.add(col['index'])
+        fields.extend((col['index'],col['base'],col['growth100']))
+    fields.append(len(effects))
+    for effect in effects:
+        require(type(effect)==dict and set(effect)==set(EFFECT_FIELDS),'Invalid effect fields')
+        kind,event,amount,growth,chance,below,duration,radius=[effect[k] for k in EFFECT_FIELDS]
+        require(type(kind)==str and kind in EFFECT_RULES and event in EFFECT_EVENTS,'Unknown effect or trigger')
+        cap,allowed=EFFECT_RULES[kind]
+        trigger=EFFECT_EVENTS.index(event)
+        require(trigger in allowed and (trigger!=5 or skill['template']=='fireRing') and
+                (trigger not in (1,2) or skill['template'] in ('native','fireRing','heal','fireWeapons','diseaseBolt')),'Unsupported effect trigger for '+kind)
+        require(number(amount,1,cap) and number(growth,0,cap) and amount+(skill['maxRank']-1)*growth<=cap,
+                f'{kind} exceeds {cap} at maximum rank')
+        require(number(chance,1,100) and number(below,1,100) and number(duration,1,3600) and number(radius,1,60),'Invalid chance, health threshold, duration or aura radius')
+        require(kind not in ('strength','intelligence','dexterity','stamina') or chance==below==100,'Attribute effects must be unconditional')
+        fields.extend((list(EFFECT_RULES).index(kind),trigger,amount,growth,chance,below,duration,radius))
+    return b'!'+','.join(map(str,fields)).encode()
+
+ABILITY_MASKS=(16,64,512,131072,262144)
+ORIGINAL_IDS={*NATIVE_SKILLS,*FIXED_SKILLS,*range(1000,1005)}
+
+def override_row(key,columns,bonus=None):
+    # Use the same validated five-column format, without a custom slot.
+    require(type(columns)==list and (int(key)<1000 or not columns),'Ability masks have no scaling columns')
+    require(type(bonus)==dict and set(bonus)=={'effects'} and type(bonus['effects'])==list and bonus['effects'] or bonus is None,'Invalid original bonus')
+    spec=dict(template='native',native=1,columns=columns,maxRank=20)
+    if bonus:
+        spec.update(bonus)
+        require(all(type(e)==dict and e.get('event') in ('learned','onDamage','onHurt','partyAura') for e in spec['effects']),
+                'Choose a passive event for an original bonus')
+    return b'o,'+key.encode()+b'!'+skill_extension(spec).split(b',',1)[1]
+
+
+def decode_extension(skill,raw):
+    try:
+        nums=iter(map(int,raw.split(b',')))
+        native,count=next(nums),next(nums)
+        if native:skill['native']=native
+        require(0<=count<=5,REPAIR)
+        if count:skill['columns']=[dict(index=next(nums),base=next(nums),growth100=next(nums)) for _ in range(count)]
+        count=next(nums)
+        require(0<=count<=8,REPAIR)
+        for _ in range(count):
+            v=[next(nums) for _ in EFFECT_FIELDS]
+            v[0]=list(EFFECT_RULES)[v[0]]
+            v[1]=EFFECT_EVENTS[v[1]]
+            skill.setdefault('effects',[]).append(dict(zip(EFFECT_FIELDS,v)))
+        require(next(nums,None) is None,REPAIR)
+    except (IndexError,StopIteration,ValueError):
+        raise ValueError(REPAIR) from None
+
 def skill_options(skill):
     nums=[]
     for key,choices in SKILL_CHOICES.items():
@@ -485,7 +563,7 @@ def skill_options(skill):
 
 
 def skill_row(skill, pack):
-    require(type(skill) is dict and set(skill)-set(SKILL_CHOICES)-set(SKILL_NUMBERS)-{'icon','description'}==set(SKILL_LIMITS)|{'id','tree','template','displayName'},
+    require(type(skill) is dict and set(skill)-set(SKILL_CHOICES)-set(SKILL_NUMBERS)-{'icon','description','effects','native','columns'}==set(SKILL_LIMITS)|{'id','tree','template','displayName'},
             'Invalid skill fields')
     uid=skill['id']
     require(isinstance(uid,str) and uid.startswith(pack+'.') and valid(uid[len(pack)+1:])
@@ -495,6 +573,8 @@ def skill_row(skill, pack):
             and title==title.strip(),'Use a skill name of up to 27 letters, digits or spaces')
     for field,(lo,hi) in SKILL_LIMITS.items():
         require(number(skill[field],lo,hi),f'{uid} needs {field} between {lo} and {hi}')
+    if skill['template'].startswith('passive'):
+        require(skill['power']+(skill['maxRank']-1)*skill['perRank']<=200,'Passive bonus cannot exceed 200 at maximum rank')
     icon=skill.get('icon',0)
     desc=skill.get('description','')
     require(type(icon) is int and (not icon or icon in SKILL_ICONS),'Unknown skill icon')
@@ -503,7 +583,7 @@ def skill_row(skill, pack):
     if icon or desc:
         label+=f'.{icon}.'+desc.encode().hex()
     return ','.join([uid,label,str(SKILL_TYPES.index(skill['template'])),
-                     *(str(skill[k]) for k in SKILL_LIMITS),*map(str,skill_options(skill))]).encode()
+                     *(str(skill[k]) for k in SKILL_LIMITS),*map(str,skill_options(skill))]).encode()+skill_extension(skill)
 
 
 def compile_packs(sources):
@@ -513,7 +593,7 @@ def compile_packs(sources):
     names, set_names = {}, {}
     for name, data in sources:
         pack = json.loads(data.decode('utf-8-sig'), object_pairs_hook=unique)
-        require(type(pack) is dict and set(pack)-{'merchants','sets','skills','skillTrees'} == {'id','schema','version','requires','definitions','labels'}
+        require(type(pack) is dict and set(pack)-{'merchants','sets','skills','skillTrees','skillOverrides','skillBonuses'} == {'id','schema','version','requires','definitions','labels'}
                 and number(pack['schema'], 1, 1), f'Invalid manifest schema in {name}')
         key = pack['id']
         require(valid(key) and key == name.lower() and key not in packs
@@ -620,12 +700,22 @@ def compile_packs(sources):
     blob = payload.encode('ascii') + weapon_rows(items,names,set_names) + merchant_rows(sorted(offers),items)
 
     plan=trees.layout(packs.values())
-    if skills or plan:
+    overrides={}
+    for pack in packs.values():
+        values=pack.get('skillOverrides',{})
+        bonus=pack.get('skillBonuses',{})
+        require(type(values)==dict and type(bonus)==dict,'Expected original override maps')
+        for key in values.keys()|bonus.keys():
+            require(key in {str(i) for i in ORIGINAL_IDS} and key not in overrides and (key not in values or values[key])
+                    and (key not in bonus or bonus[key]),'Unknown, duplicate or empty global override for '+key)
+            overrides[key]=override_row(key,values.get(key,[]),bonus.get(key))
+    if skills or plan or overrides:
         require(sum(row.split(b',')[2]==b'3' for row in skills.values())<=1,'Only one custom riposte trigger is available')
         require(sorted(skills)==list(range(102,102+len(skills))), 'Allocate skill slots consecutively from 102')
         trees.validate(plan,set(skills))
         rows=[skills[k] for k in sorted(skills)]
         rows.extend(('t,'+','.join(map(str,row))).encode() for row in plan)
+        rows.extend(overrides[k] for k in sorted(overrides,key=int))
         blob+=b'~'+b';'.join(rows)
     require(len(blob)<=PACK_LIMIT, 'Content exceeds launch limit')
     return blob
@@ -688,15 +778,28 @@ def decode_pack(raw):
         payload=data[HEADER.size+count:]
         seen=set()
         plan=[]
+        last_override=0
         for slot,row in enumerate(payload.split(b';'),102):
+            if row.startswith(b'o,'):
+                key,_,raw=row[2:].partition(b'!')
+                index=int(key)
+                require(index>last_override and index in ORIGINAL_IDS,REPAIR)
+                last_override=index
+                spec={}
+                decode_extension(spec,b'1,'+raw)
+                bonus={'effects':spec['effects']} if 'effects' in spec else None
+                require((spec.get('columns') or bonus) and override_row(str(index),spec.get('columns',[]),bonus)==row,REPAIR)
+                continue
+            require(not last_override,REPAIR)
             if row.startswith(b't,'):
                 fields=row.split(b',')[1:]
                 require(len(fields)==5 and all(x.isdigit() for x in fields),REPAIR)
                 plan.append(tuple(map(int,fields)))
                 continue
             require(not plan,REPAIR)
-            fields=row.decode('ascii').split(',')
-            require(len(fields) in (11,11+len(SKILL_CHOICES)+len(SKILL_NUMBERS)) and fields[2] in ('0','1','2','3','4') and fields[3]==str(slot),REPAIR)
+            base,sep,extension=row.partition(b'!')
+            fields=base.decode('ascii').split(',')
+            require(len(fields) in (11,11+len(SKILL_CHOICES)+len(SKILL_NUMBERS)) and fields[2] in tuple(map(str,range(len(SKILL_TYPES)))) and fields[3]==str(slot),REPAIR)
             uid=fields[0]
             require(valid(uid.split('.')[0]) and uid not in seen,REPAIR)
             seen.add(uid)
@@ -712,6 +815,7 @@ def decode_pack(raw):
                         require(0<=value<len(SKILL_CHOICES[key]),REPAIR)
                         value=SKILL_CHOICES[key][value]
                     skill[key]=value
+            if sep:decode_extension(skill,extension)
             require(skill_row(skill,uid.split('.')[0])==row,REPAIR)
         trees.validate(plan,set(range(102,102+len(seen))))
         return decode_pack(inner)+b'~'+payload
@@ -789,7 +893,7 @@ def split_names(blob):
     if skills:
         rows=[]
         for row in skills.split(b';'):
-            if row.startswith(b't,'):
+            if row.startswith((b't,',b'o,')):
                 rows.append(row)
                 continue
             uid,title,rest=row.split(b',',2)
@@ -823,6 +927,7 @@ def saved_items(gameplay):
     assigned=set()
     for row in skills.split(';') if skills else []:
         fields=row.split(',')
+        if fields[0]=='o':continue
         if fields[0]=='t':
             job,slot=fields[1:3]
             if slot in by_slot:
@@ -1031,15 +1136,31 @@ def launch(root, game, progress, binary, build_hash=None, *, with_names=False):
 
 def prepare(root, game, progress, binary=None, *, reference=None, with_names=False):
     require(game in GAMES, 'Unsupported disc for Reborn gameplay')
-    has_skills=has_trees=expanded=True
+    has_skills=has_trees=expanded=passives=recipes=True
     if binary:
         import mmap
         with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            recipes=image.find(b"RTA_RECIPES_V1")>=0
+            passives=image.find(b"RTA_PASSIVES_V1")>=0
             expanded=image.find(b"RTA_SKILL_CAP128_V2")>=0
             has_trees=image.find(b"RTA_TREES_V1")>=0
             has_skills=image.find(b"RTA_SKILLS_V2")>=0
             require(image.find(b"RTA_CONTENT_V1") >= 0 and image.find(b"RTA_SHOPS_V3") >= 0, 'Rebuild this ISO once for Reborn gameplay.')
     def supported(blob):
+        require(recipes or b"!" not in blob.partition(b"~")[2],"Rebuild this ISO for composite skills.")
+        if not recipes:
+            for row in blob.partition(b"~")[2].split(b";"):
+                fields=row.split(b",")
+                if len(fields)>=20 and fields[0]!=b't':
+                    require(all(int(fields[i])<=limit for i,limit in ((13,4),(14,3),(18,3),(19,4))),
+                            "Rebuild this ISO for new skill visuals and sounds.")
+        if not passives:
+            for row in blob.partition(b"~")[2].split(b";"):
+                fields=row.split(b",")
+                if len(fields)<3:continue
+                value=int(fields[2])
+                needs=(value in trees.DONORS and not trees.DONORS[value][1]) if fields[0]==b't' else value>=5
+                require(not needs,"Rebuild this ISO once for passive skills.")
         require(expanded or b"~" not in blob or (blob.partition(b"~")[2].count(b";")<8 and b";t," not in blob and b"~t," not in blob),"Rebuild this ISO once for expanded skill trees.")
         require(has_trees or (b"~t," not in blob and b";t," not in blob),"Rebuild this ISO once for editable skill trees.")
         require(has_skills or b'~' not in blob,'Rebuild this ISO once to enable custom skills.')

@@ -138,7 +138,7 @@ public partial class ItemPreview
             await Frame();
             if(ModePanel.Visibility!=Visibility.Collapsed || !ModelKey.Text.Contains("quiver"))
                 throw new Exception("Arrow quiver");
-            foreach(string motion in new[]{"cast","slam","attack"}){
+            foreach(string motion in new[]{"cast","slam","attack","block","evade"}){
                 SetItem("skill:"+motion,"Wizard");
                 var start=await Frame();
                 await Task.Delay(310);

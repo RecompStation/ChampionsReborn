@@ -89,6 +89,26 @@ def skill_text(disc):
     return values
 
 
+def native_columns():
+    import struct
+    for name,table in [('rta',0x41b170),('rta-eu-101',0x41ca70)]:
+        path=root/'engine/games'/name/'explore_ram.bin'
+        if not path.is_file():continue
+        with path.open('rb') as f:
+            result={}
+            for i in sorted(set(c.NATIVE_SKILLS)|c.FIXED_SKILLS):
+                f.seek(table+4*i)
+                at=struct.unpack('<I',f.read(4))[0]
+                if not 0x600000<=at<0x800000:continue
+                f.seek(at+14)
+                data=f.read(42)
+                result[str(i)]=[dict(index=k,base=struct.unpack_from('<h',data,10+2*k)[0],
+                    growth100=round(struct.unpack_from('<f',data,22+4*k)[0]*100))
+                    for k in range(5) if struct.unpack_from('<h',data,2*k)[0]]
+            return result
+    return {}
+
+
 def tree_catalogue():
     import rta_assets
     text={}
@@ -111,7 +131,7 @@ def tree_catalogue():
             if alt:desc+=' '+alt
             cap=20 if spell else {131072:20,262144:20 if j==0 else 1,64:20 if j==0 else 5,16:5,512:5}[sid]
             result[job].append([sid,spell,x,y,parent,title,dict(level=c.trees.LEVELS[job][i],maxRank=cap,
-                description=desc,warning=text.get(k+'_warn',''),source=job,ref=230+j*20+i)])
+                description=desc,warning=text.get(k+'_warn',''),source=job,spell=sid if spell else 1000+c.ABILITY_MASKS.index(sid),ref=230+j*20+i)])
     return result
 
 
@@ -132,7 +152,7 @@ def catalogue():
             except (ValueError, KeyError, TypeError):
                 pass  # Validation reports malformed installed packs separately.
     stacks = {c.family(i):c.stack_size(i) for i in range(len(c.BASES)) if c.stack_size(i)>1}
-    return dict(skillTrees=tree_catalogue(),slotEnd=c.trees.SKILL_END,treeRows=c.trees.AUTO_Y,treeMaxY=c.trees.MAX_Y,skillIcons=skill_icons(),skillChoices=c.SKILL_CHOICES,skillNumbers=c.SKILL_NUMBERS,bases=bases, stacks=stacks, enhancements=enhancement_properties(),armor=armor_tiers(),
+    return dict(nativeColumns=native_columns(),effectEvents=c.EFFECT_EVENTS,effectKinds=list(c.EFFECT_RULES),effectRules=c.EFFECT_RULES,nativeSkills=c.NATIVE_SKILLS,skillTrees=tree_catalogue(),slotEnd=c.trees.SKILL_END,treeRows=c.trees.AUTO_Y,treeMaxY=c.trees.MAX_Y,skillIcons=skill_icons(),skillChoices=c.SKILL_CHOICES,skillNumbers=c.SKILL_NUMBERS,bases=bases, stacks=stacks, enhancements=enhancement_properties(),armor=armor_tiers(),
                 shops=c.SHOPS, stats=list(c.STATS), tiers=list(c.TIERS),
                 requirements=list(c.REQUIRE), elements=list(c.ELEMENTS), packs=packs)
 

@@ -27,6 +27,8 @@ internal sealed class SkillDiagram : FrameworkElement
         var shape=skill["shape"]?.ToString()??"ring";
         var color=skill["particle"]?.ToString() switch{
             "frost"=>Color.FromRgb(115,218,255),"lightning"=>Color.FromRgb(195,163,255),
+            "blueSpark"=>Color.FromRgb(100,150,255),"amberSpark"=>Color.FromRgb(255,202,65),
+            "paleSpark"=>Color.FromRgb(220,227,205),
             "venom"=>Color.FromRgb(169,224,78),"healing"=>Color.FromRgb(95,242,180),
             _=>Color.FromRgb(255,155,65)};
         var ink=new SolidColorBrush(color);

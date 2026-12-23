@@ -1137,7 +1137,7 @@ static bool validWeapons(const unsigned char *hero){
     }
     for(unsigned i=0;i<8;i++){
         unsigned id=word(0x4460+i*104);
-        if(id>=102 && id!=65535 && (id>=skills::skillEnd || !learned[id] || skills::registry().find(id)->type==3))return false;
+        if(id>=102 && id!=65535 && (id>=skills::skillEnd || !learned[id] || skills::registry().find(id)->passive()))return false;
     }
     // The card writer converts catalogue pointers to indices. Validate the active
     // bags only, never stale descriptors past their count.
@@ -2869,9 +2869,22 @@ static items::Collection::Gear equippedItems(unsigned hero){
 // At entry to the first derived-attribute iteration the disc has already
 // reset the working stats and applied equipment. Never write the saved base.
 void rebornSets(Cpu &cpu){
-    if(cpu.r[6].w[0] || !itemCollection().hasSets())return;
+    if(cpu.r[6].w[0])return;
     unsigned hero=cpu.r[16].w[0],offset=hero-discAddr::party();
     if(offset>=4*19504 || offset%19504)return;
+    const auto &book=skills::registry();
+    book.eachLearned(hero,regional(0x4ef538,0x4f0e38),ld32,ld8,[&](const skills::Skill &skill,unsigned rank){
+        auto s=&skill;
+        if(s->attribute()){
+            unsigned addr=hero+144+(s->type-5)*4;
+            st32(addr,ld32(addr)+s->bonusAt(rank));
+        }
+        for(auto &e:s->effects)if(e.kind>=skills::Effect::Strength){
+            unsigned addr=hero+144+(e.kind-skills::Effect::Strength)*4;
+            st32(addr,ld32(addr)+e.value(rank));
+        }
+    });
+    if(!itemCollection().hasSets())return;
     auto gear=equippedItems(hero);
     items::Collection::bonuses(gear,[&](unsigned stat,unsigned amount){
         unsigned addr=hero+144+(stat-7)*4;
@@ -3178,7 +3191,7 @@ static bool discAbility(unsigned seat,unsigned kind,unsigned low,unsigned high,b
             auto hero=nativeProbe::layout().record+seat*0x4c30;
             if(!skill || seat>=4 || !skill->allows(ld32(hero+80)) || ld8(hero+88)<skill->level)return false;
             if(!assigning)return true;
-            if(skill->type==3)return false;
+            if(skill->passive())return false;
             for(unsigned i=0;i<48;i++){
                 auto at=hero+0x4b08+4*i;
                 if(ld16(at)==65535)break;

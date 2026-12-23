@@ -685,6 +685,16 @@ text = unit.read_text()
 # Route spell operands through the extended registry only when the computed
 # address is in the verified table. Leave original code and other data intact.
 def patch_effects(pal):
+    # Apply modifiers before the disc consumes the confirmed damage packet.
+    for unit,addr,call in (('0005',0x116760 if pal else 0x116750,'skills::outgoingHit(c.r[16].w[0],c.f[20]);'),
+                           ('002C',0x1b3a08 if pal else 0x1b2cc0,'skills::incomingHit(c.r[4].w[0],c.r[31].w[0]);')):
+        path=base/f'unit_{unit}.cpp'
+        text=path.read_text()
+        key=f'L_{addr:08X}:\n'
+        if call not in text:
+            if text.count(key)!=1:raise ValueError(key)
+            path.write_text('#include "ps2/rta_skill_effects.hpp"\n'+text.replace(key,key+'    '+call+'\n'))
+
     # Each site is a verified basic block or call return in both editions.
     delta=0x1148 if pal else 0
     def wave(addr):
@@ -714,7 +724,7 @@ def patch_effects(pal):
             unsigned stance=ld8(skills::party+seat*0x4c30+0x4a86);
             unsigned row=ld32(actor+36)+104*stance;
             if(stance<8 && row>=0x80000 && row<0x1fff000){
-                unsigned motion=ld32(row+(s->animation==1?108:s->animation==2?100:116));
+                unsigned motion=ld32(row+(s->animation==1?108:s->animation==2?100:s->animation==4?132:s->animation==5?164:116));
                 if(motion)set32(c.r[5],motion);
             }
         }
@@ -755,6 +765,24 @@ def patch_trees(pal):
             if 'skills::branch('+expr+')' not in text:
                 text=text.replace(expr,'skills::branch('+expr+')')
         if text!=path.read_text():path.write_text(text)
+
+    # The tooltip stops at END, whereas learning searches all 48 slots.
+    # Start its lookup at the fixed extension slot for imported attributes.
+    path=base/'unit_0035.cpp'
+    text=path.read_text()
+    label='L_001D5B3C:' if pal else 'L_001D4E20:'
+    if '// Imported passive tooltip' not in text:
+        if text.count(label)!=1:raise ValueError(label)
+        text=text.replace(label,label+"""
+    // Imported passive tooltip
+    if(!c.r[18].w[0] && skills::registry().edited){
+        unsigned sp=c.r[29].w[0];
+        unsigned mask=ld32(ld32(sp+4940)+40*ld32(sp+4916)+8);
+        for(unsigned i=40;i<45;i++)if(mask && ld32(c.r[16].w[0]+56*i+40)==mask){
+            set32(c.r[18],i);set32(c.r[17],56*i);break;
+        }
+    }""")
+        path.write_text(text)
 
     # The original input handler clamps scrolling to a constant per class.
     path=base/'unit_0033.cpp'
@@ -843,6 +871,30 @@ def patch_trees(pal):
         path.write_text(text[:a]+block+text[b:])
 
 
+def patch_weapon_casts(pal):
+    # Weapon casts check the selected shortcut before the swing, then commit
+    # in a separate dispatcher. Multifire also reads a literal ID for ammo.
+    def insert(unit,anchor,code):
+        path=base/f'unit_{unit:04X}.cpp'
+        text=path.read_text()
+        if code in text:return
+        if text.count(anchor)!=1:raise ValueError('Weapon skill path changed: '+anchor)
+        path.write_text(text.replace(anchor,anchor+'\n    '+code))
+    insert(0x29,'L_001A79C8:' if pal else 'L_001A7090:', '''if(c.r[2].w[0]){
+        unsigned id=ld16(c.r[18].w[0]+32);
+        if(skills::registry().find(id) && !skills::ready(skills::object(id-102),c.r[30].w[0],false))set32(c.r[2],0);
+    }''')
+    insert(0x29,'L_001A4CA0:' if pal else 'L_001A4360:',
+           'if(c.r[2].w[0] && !skills::ready(c.r[19].w[0],c.r[17].w[0]))set32(c.r[2],0);')
+    insert(0x2a,'''c.r[3].sd[0] = static_cast<std::int16_t>(ld16((c.r[23].w[0] + 32u)));
+    set32(c.r[2], 0u + 46u);''','''if(auto skill=skills::registry().find(c.r[3].w[0]);skill && skill->native==46){
+        set32(c.r[COUNT],ld32(c.r[29].w[0]+3672));
+        set32(c.r[16],skills::object(skill->slot-102));
+        set32(c.r[2],skills::rank(c.r[17].w[0],skill->slot));
+        goto L_RETURN;
+    }'''.replace('COUNT','21' if pal else '20').replace('RETURN','001A99C8' if pal else '001A9028'))
+
+
 def patch_skills():
     pal=profile['game']=='rta-eu-101'
     if pal:
@@ -854,8 +906,8 @@ def patch_skills():
     patches={
         ('1A5B8C' if pal else '1A525C'):'skills::step(c.r[30].w[0]);',
         ('1D67CC' if pal else '1D5AB0'):'''st32(c.r[29].w[0]+148,
-        c.r[19].w[0] && skills::registry().find(c.r[16].w[0]) ? c.r[16].w[0] : 0);''',
-        ('1D8328' if pal else '1D760C'):'''if(unsigned id=ld32(c.r[29].w[0]+148); skills::registry().find(id)){
+        skills::nodeIcon(c.r[23].w[0],c.r[21].w[0],c.r[19].w[0],c.r[16].w[0]));''',
+        ('1D8328' if pal else '1D760C'):'''if(unsigned id=ld32(c.r[29].w[0]+148); (id && id<=101) || skills::registry().find(id)){
         st32(c.r[29].w[0]+148,0x534b4943u);
         unsigned obj=ld32(skills::bank+id*4);
         unsigned method=ld32(obj+96)+56;
@@ -920,6 +972,7 @@ def patch_skills():
             path.write_text('// Wizard skill registry\n#include "ps2/rta_skill_adapter.hpp"\n'+text)
 
 
+    patch_weapon_casts(pal)
     patch_trees(pal)
     patch_effects(pal)
     path=base/'unit_0035.cpp'
@@ -927,7 +980,7 @@ def patch_skills():
     if 'skills::rankText(' not in content:
         site='L_001D5D24:' if pal else 'L_001D5008:'
         if content.count(site)!=1:raise ValueError(site)
-        path.write_text(content.replace(site,site+'\n    skills::rankText(c.r[16].w[0],c.r[29].w[0]);'))
+        path.write_text(content.replace(site,site+'\n    skills::rankText(c.r[16].w[0],c.r[29].w[0],c.r[21].w[0]);'))
 
 
 # During fade-out the original branch loads a second animation value into

@@ -154,9 +154,9 @@ LEVELS={
 }
 
 # Imported native spell references preserve the donor's level and behaviour.
-# Class-specific passive bits cannot be transplanted to another class.
+# Spell IDs and native ability masks occupy separate namespaces.
 DONORS={230+20*j+i:node for j,nodes in enumerate(TREES.values())
-        for i,node in enumerate(nodes) if node[1]}
+        for i,node in enumerate(nodes)}
 
 def layout(packs):
     skills={}
@@ -189,8 +189,8 @@ def layout(packs):
                 raise ValueError(f'{job} invalid or already edited replacement for {key}')
             if target:redirects[target]=key
             nodes[key]=nodes.pop(target) if target else [None,None,'']
-        native_ids=[original[int(k[1:])][0] if k.startswith('n') else DONORS[int(k[1:])][0]
-                    for k in nodes if k.startswith('a') or k.startswith('n') and original[int(k[1:])][1]]
+        native_ids=[tuple((original[int(k[1:])] if k.startswith('n') else DONORS[int(k[1:])])[:2])
+                    for k in nodes if k.startswith('a') or k.startswith('n')]
         if len(set(native_ids))!=len(native_ids):raise ValueError(f'{job} already has this ability')
         for key,edit in changes.items():
             if key not in nodes or 'replace' in edit and key not in added or ('x' in edit)!=('y' in edit):

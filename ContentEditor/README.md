@@ -142,13 +142,34 @@ Choose **Skills → Open skill examples** to explore the [Spellbook](../examples
 
 New skills default to **All classes** on the Skills tab. Choose **Class tree** to restrict a skill to one class, regardless of race. The official Flame Nova and existing examples still target Wizards. The save slot is the numeric identity used by ranks and shortcuts. Allocate consecutive slots 102 through 229 across enabled packs (128 shared IDs). Each class can have up to 47 nodes including its originals. A skill for all classes occupies one ID and one node on each tree. The total pack payload limit still applies. Flame Nova occupies 102 and the example uses 103 through 107. Keep published IDs and slots stable. Removing or reusing a slot can invalidate characters.
 
+### Combining skill effects
+
+Open [Skill Lab](../examples/skill-lab/manifest.json) with **Open** to inspect two Warrior skills. In **Trees → Warrior**, Unleashed Rage sits between Slashing and Dodge. Guarded Charge is a new branch below Charge. The example uses slots 103 and 104. Enable it separately from Spellbook, which also uses those slots. **Save as expansion** installs a test copy.
+
+- For a separate ability, choose **Skills → Add skill → Effect template → Original action**. Pick **Action and targeting**, set mana and cooldown, then adjust individual scaling columns if needed. A growth value of 125 adds 1.25 per rank. Column meanings vary by action. The editor reads the values from the local game build. Reset restores one column. Changing the source clears the old columns.
+- For a passive, choose **Custom passive**. Use **+ Add effect** to combine up to eight effects per skill. Unleashed Rage increases damage and critical chance at low health and makes the owner take more damage. Use **Below HP %** for the owner's threshold. A value of 100 always qualifies while alive.
+- **Learned** applies even with no shortcut assigned. **Party aura** applies in range, including to the owner. **After cast** lasts for the specified number of player updates. **On cast** can heal immediately. **On damage** checks outgoing hits from the owner across attacks and **On hurt** checks incoming hits. **Wave hit** is specific to the modular spell. The editor offers applicable triggers for each effect. Critical and dodge chance roll separately from trigger chance.
+- The 76 original action choices reuse game behavior such as movement, beams, several arrows, knockback, summoning, conversion, growth and resurrection. Weapon, target and ally requirements still apply. The editor does not define new AI or physics. Preview motions and diagrams are illustrative. Check actual hits, companions, sounds and particles in game.
+
+### Changing an original ability
+
+Overrides start **off**. In **Trees**, select an original node, choose **Override original for all classes…**, confirm, then edit a scaling column or add a bonus. Every class using that original ID receives the change, including existing characters who have learned it. The original saved rank is preserved. **Restore original values** removes both types of edit for that ID in this pack. Save, validate and restart.
+
+For abilities checked by fixed IDs, such as weapon masteries, keep the original node to preserve its special rules. Use a bonus to augment it or build an independent custom passive with its own ranks and conditions. A general damage bonus applies across weapon types. It does not inherit a weapon filter from the mastery. Some originals only accept additional bonuses.
+
+### Creating a passive
+
+In **Skills**, choose **Add skill** and select a **Passive** effect template for Strength, Intelligence, Dexterity or Stamina. Set the first-rank bonus, bonus per extra rank and rank cap. Each passive grants up to 200 points at maximum rank. Learned bonuses stack and apply during attribute calculation. They consume no mana or shortcut. Choose an icon and optional details text. These are attribute bonuses. The separate Riposte template remains a counterattack.
+
 ### Editing skill trees
 
 1. Open **Trees** and choose a class, or use **Edit tree** from a skill. **+ New skill** here targets the selected class. Click its node and choose **Edit skill** to change its effects and ranks.
 2. Select a node and click a free space to move it. Use **Requires** to choose an earlier skill or remove the link. Each node accepts one parent. Multiple children can share that parent.
-3. Click an original and pick a skill in **Skill library**. **+ Add existing** adds a spell from another class as a separate node. **Replace selected** uses the chosen spell or a custom skill from the current pack in place of the selected original. Class-specific passive attributes cannot be copied between classes. Original abilities retain their game rules and may need specific equipment.
+3. Click an original and pick a skill in **Skill library**. **+ Add existing** adds a spell from another class as a separate node. **Replace selected** uses the chosen spell or a custom skill from the current pack in place of the selected original. The library also offers original passive attributes that the selected class lacks. Borrowed attributes use a substitute icon when the class lacks the original artwork. Original abilities retain their game rules and may need specific equipment.
 4. Select a custom skill and choose **Replace original** to take over a node and its connections. Reset edits to the original first. Choose **Add as a separate node** to restore the original. When replacing a weapon mastery, you may need to relink its children explicitly.
 5. **Remove added skill** removes a borrowed spell. **Reset node** and **Reset class edits** remove this pack’s overrides. Validate the pack and restart the game. A change affects every player using the pack. Test replacements with a separate character. Moving a node keeps earned ranks. Replacing a node leaves the old ranks on their original ID and grants no ranks in the new skill.
+
+To insert a skill between Slashing and Dodge, create a Warrior skill, then select **Dodge** in **Trees**. Pick the new skill in **Skill library** and click **Insert between Slashing and Dodge**. The new skill takes Dodge’s position. Dodge and affected lower nodes move down just enough to preserve spacing. This works for a child with one prerequisite and a separate custom skill without dependents, or a borrowed library skill. Undo reverses the insertion. The editor stops if there is no space or another pack controls a required edit.
 
 Scrolling follows the lowest node on an edited tree. Keep parents above children and leave room between icons. Avoid crossing links where possible. Select a node to see the unlock level and rank cap. The editor reads original English names and descriptions from a supported local ISO in the isos folder. Without a disc, some labels fall back to internal names and descriptions may be missing. The editor validates conflicts across installed packs. If you change the class or delete a skill after editing its layout, clear any unused edits in its previous class.
 

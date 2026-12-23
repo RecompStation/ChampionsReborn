@@ -34,6 +34,30 @@ public partial class Editor
         Check(selected=="nova.flame_nova","Missing Flame Nova");
         Validate();
         Snapshot("skills");
+        ComboBox EffectPicker(string value)=>Form.Children.OfType<Border>().Select(b=>(StackPanel)b.Child)
+            .SelectMany(card=>card.Children.OfType<Panel>())
+            .SelectMany(row=>row.Children.OfType<StackPanel>())
+            .SelectMany(field=>field.Children.OfType<ComboBox>()).Single(x=>x.Items.Contains(value));
+        EffectPicker(TemplateName("trait")).SelectedItem=TemplateName("trait");
+        Check(Skills.First()["effects"]!.AsArray().Count==1,"Missing starting effect");
+        EffectPicker(Words("damagePercent")).SelectedItem=Words("damageReduction");
+        EffectPicker(Words("partyAura")).SelectedItem=Words("partyAura");
+        Check(Skills.First()["effects"]![0]!["event"]!.ToString()=="partyAura","Aura edit failed");
+        Validate();Snapshot("trait");
+        EffectPicker(TemplateName("native")).SelectedItem=TemplateName("native");
+        Validate();Snapshot("action");
+        Navigate("Trees","warrior");treeFocus="n4";expandedOverride=2;Draw();
+        var details=(StackPanel)((DockPanel)Form.Children[2]).Children[1];
+        details.Children.OfType<Button>().First(b=>b.Content.ToString()!.StartsWith("Edit Column")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(doc["skillOverrides"]?["2"]?.AsArray().Count==1,"Override not created");
+        details=(StackPanel)((DockPanel)Form.Children[2]).Children[1];
+        details.Children.OfType<Button>().Single(b=>b.Content.ToString()=="+ Add effect").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(doc["skillBonuses"]?["2"]?["effects"]?.AsArray().Count==1,"Original bonus missing");
+        Validate();Snapshot("override");
+        details=(StackPanel)((DockPanel)Form.Children[2]).Children[1];
+        details.Children.OfType<Button>().Single(b=>b.Content.ToString()=="Restore original values").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(doc["skillOverrides"]==null && doc["skillBonuses"]==null,"Override not reset");
+        Open(Pack.At("Content/Official/nova/manifest.json"));
         Navigate("Trees","wizard");
         treeFocus="s102";
         Draw();
@@ -72,6 +96,24 @@ public partial class Editor
         Check(TreeNodes("warrior")["s102"].Parent=="n0","Custom link failed");
         Validate();
         Snapshot("replacement");
+        doc.Remove("skillTrees");
+        var testSkill=Skills.First();
+        testSkill["displayName"]="Unleashed Rage";
+        testSkill["template"]="passiveStrength";
+        testSkill["tree"]="warrior";
+        testSkill["power"]=2;testSkill["perRank"]=1;
+        treeFocus="n4";Draw();
+        TreePicker("Unleashed Rage · Custom · s102").SelectedItem="Unleashed Rage · Custom · s102";
+        ((StackPanel)((DockPanel)Form.Children[2]).Children[1]).Children.OfType<Button>()
+            .Single(b=>b.Content.ToString()!.StartsWith("Insert between")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var moved=TreeNodes("warrior");
+        Check(moved["n4"].Parent=="s102" && moved["s102"].Parent=="n1" && moved["n7"].Y>209 &&
+              moved["n2"].Y==121,"Branch insertion failed");
+        Validate();Snapshot("insert");
+        Navigate("Skills",testSkill["id"]!.ToString());Snapshot("passive");
+        testSkill["template"]="fireRing";
+        testSkill["power"]=35;testSkill["perRank"]=7;
+        testSkill["displayName"]="Flame Nova";
         doc.Remove("skillTrees");
         Skills.First()["tree"]="wizard";
         Navigate("Skills");

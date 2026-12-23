@@ -11,14 +11,17 @@ namespace RebornEditor;
 public partial class Editor
 {
     JsonObject[] Skills => doc["skills"]?.AsArray().Select(n=>n!.AsObject()).ToArray() ?? [];
-    static readonly string[] Templates = ["fireRing","heal","fireWeapons","riposte","diseaseBolt"];
+    static readonly string[] Templates = ["fireRing","heal","fireWeapons","riposte","diseaseBolt","passiveStrength","passiveIntelligence","passiveDexterity","passiveStamina","native","trait"];
 
     static string TemplateName(string key)=>key switch {
+        "native"=>"Original action",
+        "trait"=>"Custom passive",
         "fireRing"=>"Modular spell",
         "heal"=>"Healing aura",
         "fireWeapons"=>"Fire weapons",
         "riposte"=>"Riposte (passive)",
         "diseaseBolt"=>"Disease bolt",
+        _ when key.StartsWith("passive")=>"Passive · "+key[7..],
         _=>key
     };
 
@@ -76,7 +79,7 @@ public partial class Editor
             picker.Items.Add(item);
             if(id==(skill["icon"]?.GetValue<int>()??0))picker.SelectedItem=item;
         }
-        int donor=new[]{95,55,13,9,4}[Math.Max(0,Array.IndexOf(Templates,skill["template"]!.ToString()))];
+        int donor=new[]{95,55,13,9,4,51,51,51,51,skill["native"]?.GetValue<int>()??1,51}[Math.Max(0,Array.IndexOf(Templates,skill["template"]!.ToString()))];
         Add(0,"Template default",icons[donor.ToString()]);
         foreach(var pair in icons.OrderBy(x=>x.Value!["name"]!.ToString()))
             Add(int.Parse(pair.Key),IconLabel(pair.Value!["name"]!.ToString()),pair.Value);
@@ -120,8 +123,10 @@ public partial class Editor
             if(description.Text=="")skill.Remove("description");else skill["description"]=description.Text;
             Changed();
         };
-        Line(presentation,Field("Skill icon",IconPicker(skill)),Option("animation","Casting motion"));
-        Line(presentation,Field("Details text  ·  leave empty for the original description",description));
+        if(template.StartsWith("passive") || template=="trait")
+            Line(presentation,Field("Skill icon",IconPicker(skill)));
+        else Line(presentation,Field("Skill icon",IconPicker(skill)),Option("animation","Casting motion"));
+        Line(presentation,Field(template.StartsWith("passive")?"Details text  ·  optional":"Details text  ·  leave empty for the original description",description));
         if(template!="fireRing")return;
         var area=Card("Delivery and visuals");
         area.Children.Add(view);
@@ -136,7 +141,11 @@ public partial class Editor
         secondary.Children.Add(Text("Wounded checks the caster below half health. Finisher checks the target below half health. First affects the first hit only. Burn and poison deal damage every 30 ticks.",13));
     }
 
-    void ShowMotion(JsonObject skill)=>Preview.SetItem("skill:"+(skill["animation"]?.ToString()??"default"),skill["displayName"]!.ToString());
+    void ShowMotion(JsonObject skill)
+    {
+        if(skill["template"]!.ToString().StartsWith("passive") || skill["template"]!.ToString()=="trait")Preview.Clear();
+        else Preview.SetItem("skill:"+(skill["animation"]?.ToString()??"default"),skill["displayName"]!.ToString());
+    }
     void SkillForm()
     {
         var skill=Skills.Single(s=>s["id"]!.ToString()==selected);
@@ -156,8 +165,22 @@ public partial class Editor
                 label.Text=name.Text;
         };
         string template=skill["template"]!.ToString();
+        bool attribute=template.StartsWith("passive");
         var picker=Choice(Templates.Select(TemplateName),TemplateName(template),label=>Run(()=>{
             skill["template"]=Templates.Single(k=>TemplateName(k)==label);
+            string next=skill["template"]!.ToString();
+            if(next=="native")skill["native"]=1;
+            else {skill.Remove("native");skill.Remove("columns");}
+            if(next=="trait"){
+                skill.Remove("animation");
+                if(skill["effects"]==null)skill["effects"]=new JsonArray(NewEffect());
+            }
+            if(next.StartsWith("passive")){
+                skill.Remove("animation");
+                if(!template.StartsWith("passive")){
+                    skill["power"]=2;skill["perRank"]=1;skill["mana"]=0;skill["cooldown"]=0;
+                }
+            }
             if(template=="fireRing")
                 foreach(var field in catalog["skillChoices"]!.AsObject().Concat(catalog["skillNumbers"]!.AsObject()))
                     if(field.Key!="animation")skill.Remove(field.Key);
@@ -171,16 +194,24 @@ public partial class Editor
         Line(basics,Field("Display name",name),Field("Effect template",picker));
         Line(basics,Number(skill,"slot","Save slot  ·  102–229"),Number(skill,"level","Unlock level  ·  1–60"),Number(skill,"maxRank","Ranks  ·  1–20",extra:Update));
         basics.Children.Add(Text("Keep published slots stable. Allocate consecutive slots across all packs, starting with Flame Nova at 102.",13));
+        if(template=="native")NativeForm(skill);
+        CompositeForm(skill,template);
         Effects(skill,template);
-        var effects=Card("Casting and scaling");
-        bool passive=template=="riposte";
+        if(template is "trait" or "native")return;
+        var effects=Card(attribute?"Passive bonus":"Casting and scaling");
+        bool passive=template=="riposte" || attribute;
         if(!passive)Line(effects,Number(skill,"mana","Mana cost"),Number(skill,"cooldown","Cooldown in ticks"));
 
         void Update(){
             int Get(string k)=>int.TryParse(skill[k]?.ToString(),out var n)?n:0;
+            if(attribute){
+                summary.Text=string.Join("     ",Enumerable.Range(1,Math.Clamp(Get("maxRank"),1,20))
+                    .Select(i=>$"Rank {i}   +{Get("power")+(long)(i-1)*Get("perRank")}"));
+                return;
+            }
             summary.Text=$"Rank 1   {Get("power")}      ·      Rank {Get("maxRank")}   {Get("power")+((long)Get("maxRank")-1)*Get("perRank")}";
         }
-        Line(effects,Number(skill,"power","Base power",extra:Update),Number(skill,"perRank","Power per rank",extra:Update));
+        Line(effects,Number(skill,"power",attribute?"Bonus at rank 1":"Base power",extra:Update),Number(skill,"perRank",attribute?"Bonus per extra rank":"Power per rank",extra:Update));
         if(template=="fireRing")Line(effects,Number(skill,"radius","Radius in feet  ·  1–30"));
         effects.Children.Add(summary);Update();
         effects.Children.Add(Text(template switch{
@@ -188,6 +219,7 @@ public partial class Editor
             "heal"=>"Restores a percentage of the caster’s health and heals nearby allies.",
             "fireWeapons"=>"Adds fire damage to weapons for 10 seconds.",
             "riposte"=>"Passive counterattack with a 10% trigger chance. Only one riposte can be registered.",
+            _ when attribute=>"Adds "+template[7..]+" automatically while learned. Maximum bonus 200. No casting or shortcut needed.",
             _=>"Ranged disease projectile."
         }));
     }

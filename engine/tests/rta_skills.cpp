@@ -21,7 +21,26 @@ int main(){
     assert(!bad.load("test.a,41,0,110,1,1,12,90,35,7,8"));
     assert(!bad.load("test.a,41,0,102,1,21,12,90,35,7,8"));
     const auto &r=registry();
-    assert(r.count==5 && r.entries[0].title=="Flame Nova");
+    if(auto file=std::getenv("RTA_ACTION_AUDIT")){
+        auto f=std::fopen(file,"rb");
+        assert(f && std::fread(g_ram,1,kRamSize,f)==kRamSize);
+        std::fclose(f);
+        assert(install());
+        for(unsigned i=0;i<r.count;i++){
+            auto src=ld32(table+4*r.entries[i].native),dst=object(i);
+            assert(src && dst==ld32(bank+4*(102+i)));
+            for(unsigned j=0;j<104;j+=4)if(j!=96)assert(ld32(dst+j)==ld32(src+j));
+            for(unsigned j=0;j<192;j+=4)if(j!=40 && j!=44)
+                assert(ld32(ld32(dst+96)+j)==ld32(ld32(src+96)+j));
+        }
+        std::printf("Verified %u native action copies.\n",r.count);
+        return 0;
+    }
+    assert(r.count==11 && r.entries[0].title=="Flame Nova");
+    for(unsigned id=107;id<=110;id++){
+        auto p=r.find(id);
+        assert(p && p->passive() && p->bonusAt(0)==0 && p->bonusAt(1)==35 && p->bonusAt(2)==42);
+    }
     assert(!install());
     for(unsigned i=1;i<=101;i++){
         unsigned obj=0x600000+i*104;
@@ -45,7 +64,7 @@ int main(){
     }
     st32(party+80,0);
     assert(ld32(table+408)==0 && ld32(wizard+800)==65535);
-    assert(branch(wizard)==tree && ld32(tree+832)==17 && ld32(tree+1032)==~0u);
+    assert(branch(wizard)==tree && ld32(tree+832)==17 && ld32(tree+832+40*r.count)==~0u);
     for(unsigned i=0;i<5;i++){
         unsigned ptr=ld32(address(table+408+4*i));
         assert(lookup(ptr)==r.find(102+i));
@@ -64,7 +83,7 @@ int main(){
         st8(p+88,1);st16(p+0x4b08,65535);st32(actor+968,seat);
         assert(!learn(seat,102));
         st32(p+80,4);
-        assert(learn(seat,102) && !learn(seat,107) && !ready(objects,actor));
+        assert(learn(seat,102) && learn(seat,107) && !learn(seat,113) && !ready(object(5),actor) && !ready(objects,actor));
         st16(p+0x4b08,102);st16(p+0x4b0a,1);st16(p+0x4b0c,65535);
         assert(!learn(seat,102));
         st32(prediction,actor);
@@ -98,4 +117,28 @@ int main(){
     apply(enemy,1,effect,1,actor);
     put(enemy+948,1);
     assert(!control(enemy));
+    assert(ld16(ld32(table+8)+24)==33 && ld16(object(9)+24)==17 && real(object(9)+36)==2.5f);
+    st16(party+0x4b08,111);st16(party+0x4b0a,1);
+    st16(party+0x4b0c,112);st16(party+0x4b0e,1);st16(party+0x4b10,65535);
+    put(party+172,25);
+    assert(!ready(object(10),actor));
+    assert(ready(object(9),actor,false) && real(party+172)==25);
+    assert(ready(object(9),actor) && real(party+172)==30);
+    assert(!ready(object(9),actor,false) && real(party+172)==30);
+    unsigned bits=std::bit_cast<unsigned>(20.f);
+    outgoingHit(enemy,bits);
+    assert(std::bit_cast<float>(bits)==25 && ld32(timer(enemy,3))==90);
+    put(enemy+200,0);
+    for(unsigned i=0;i<30;i++)control(enemy);
+    auto tick=ld32(enemy+200);
+    outgoingHit(enemy,tick);
+    assert(tick==std::bit_cast<unsigned>(4.f) && ld32(timer(enemy,3))==60);
+    combat(actor,0,bits,true);
+    assert(std::bit_cast<float>(bits)==20);
+    put(party+172,50);outgoingHit(enemy,bits);
+    assert(std::bit_cast<float>(bits)==20);
+    st16(party+0x4b08,60);st16(party+0x4b0c,65535);
+    st32(original(0)-18584-2760+4*2696,16);st8(party+239,1);
+    outgoingHit(enemy,bits);
+    assert(std::bit_cast<float>(bits)==24);
 }

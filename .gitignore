@@ -9,6 +9,9 @@
 !/examples/spellbook/
 /examples/spellbook/*
 !/examples/spellbook/manifest.json
+!/examples/skill-lab/
+/examples/skill-lab/*
+!/examples/skill-lab/manifest.json
 !/Content/
 /Content/*
 !/Content/Base/

@@ -25,6 +25,10 @@ def audit(game,iso):
     for job,offset in zip(rta_content.trees.TREES,[18584,20024,19304,20744,21464,22304,23064]):
         base=0x4f0000+offset+(6400 if pal else 0)
         nodes=rta_content.trees.TREES[job]
+        masks=base-offset-2760+2696*list(catalogue).index(job)
+        for slot in range(40,45):
+            at=masks+56*slot
+            assert ram[at-8]==255 and word(at)==word(at+4)==0
         for i,(sid,kind,x,y,parent,_) in enumerate(nodes):
             a=base+40*i
             row=catalogue[job][i]
@@ -49,7 +53,7 @@ def audit(game,iso):
         if i in rta_content.SKILL_ICONS:
             assert icon==rta_content.SKILL_ICONS[i],(game,i,icon)
     assert {row[2] for row in rows}-{'icblank.tex'}==set(rta_content.SKILL_ICONS.values())
-    for addr in [0x8e8788,0x8e4bf0,0x8e8378,0x8e6040]:
+    for addr in [0x8e8788,0x8e4bf0,0x8e8378,0x8e6040,0x8e6c90,0x8e7688,0x8e8508]:
         addr+=0x2a00 if pal else 0
         assert word(addr+40)==addr
     disc=rta_assets.Disc(iso)
@@ -59,7 +63,7 @@ def audit(game,iso):
             tex=disc.read(*entries[name])
             assert len(icon_pixels(tex))==4096
         effects=disc.entries('fx.lmp')
-        for cue in ('ew_shockfrost','ew_shock','he_heal','ew_shockfrost_hit','ew_shock_hit','de_disbolt_hit'):
+        for cue in ('ew_shockfrost','ew_shock','he_heal','ew_shockfrost_hit','ew_shock_hit','de_disbolt_hit','bw_bash','bw_cyclone','ew_firestorm','de_shadowstep','de_sumskel','bw_bull_hit','ew_firestorm_hit','ew_flares_hit','ew_coldwpn_hit'):
             assert 'spel_'+cue+'.anm' in effects
     print(game,len(rows),'skill records,',len(rta_content.SKILL_ICONS),'distinct icons')
     return rows

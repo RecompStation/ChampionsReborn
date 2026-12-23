@@ -22,6 +22,10 @@ if rooms:
     sys.argv.remove('--rooms')
 
 
+def effect(kind='damagePercent',event='learned',amount=10,**kw):
+    return dict(dict(kind=kind,event=event,amount=amount,growth=0,chance=100,below=100,duration=90,radius=12),**kw)
+
+
 class Skills(unittest.TestCase):
     def setUp(self):
         self.root=ENGINE.parent/'Content'
@@ -93,6 +97,22 @@ class Skills(unittest.TestCase):
         self.nova['skills']=[dict(self.skill,slot=i+102,id='nova.test'+str(i)) for i in range(28)]
         with self.assertRaises(ValueError):self.build()
 
+    def test_passives(self):
+        for job,nodes in c.trees.TREES.items():
+            for ref,node in c.trees.DONORS.items():
+                if node[1]:continue
+                self.nova['skillTrees']={job:{'a'+str(ref):{}}}
+                if any(n[:2]==node[:2] for n in nodes):
+                    with self.assertRaises(ValueError):self.build()
+                else:
+                    blob=self.build()
+                    self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
+        self.nova.pop('skillTrees')
+        self.skill.update(template='passiveStrength',tree='all',power=2,perRank=1)
+        self.build()
+        self.skill.update(power=200)
+        with self.assertRaises(ValueError):self.build()
+
     def test_library(self):
         for change in [{},{'replace':'n3'}]:
             self.nova['skillTrees']={'wizard':{'a234':change}}
@@ -118,6 +138,8 @@ class Skills(unittest.TestCase):
         self.skill.update(tree='all',element='cold',particle='frost',icon=58,sound='frost',status='freeze')
         for i in range(103,116):
             self.nova['skills'].append(dict(self.skill,tree='ranger',slot=i,id='nova.extra'+str(i)))
+        self.skill['effects']=[effect('damageReduction','partyAura',10),effect('burn','waveHit',2)]
+        self.nova['skillOverrides']={'2':[dict(index=0,base=22,growth100=300)]}
         data,names=c.split_names(self.build())
         env=dict(os.environ,RTA_DISC_SKILLS='1',RTA_DISC_SUMS='1',RTA_DISC_NOVA='1',
                  RTA_CONTENT_HASH=c.gameplay_hash(self.build()),RTA_CONTENT_V1=data.decode(),
@@ -136,8 +158,53 @@ class Skills(unittest.TestCase):
                     self.assertGreaterEqual(len(timeline[0]),2)
                     self.assertTrue(all(b-a>=90 for a,b in zip(timeline[0],timeline[0][1:])))
 
+    def test_action_catalogue(self):
+        spells={n[0] for nodes in c.trees.TREES.values() for n in nodes if n[1]}
+        self.assertEqual(set(c.NATIVE_SKILLS)|c.FIXED_SKILLS,spells)
+        self.assertFalse(set(c.NATIVE_SKILLS)&c.FIXED_SKILLS)
+        for native in c.NATIVE_SKILLS:
+            self.skill.update(template='native',native=native,columns=[dict(index=0,base=25,growth100=250)])
+            blob=self.build()
+            self.assertEqual(blob,c.decode_pack(c.encode_pack(blob)))
+        self.skill['native']=2
+        with self.assertRaises(ValueError):self.build()
+
+    def test_skill_lab(self):
+        path=ENGINE.parent/'examples/skill-lab/manifest.json'
+        for game in ('rta','rta-eu-101'):
+            sources=dict(c.inputs(self.root,game,bundled=True))
+            sources['skill_lab']=path.read_bytes()
+            blob=c.compile_packs(sources.items())
+            self.assertEqual(blob,c.decode_pack(c.encode_pack(blob)))
+            pack=json.loads(sources['skill_lab'])
+            self.assertFalse({'skillOverrides','skillBonuses'} & pack.keys())
+            edits=pack['skillTrees']['warrior']
+            self.assertEqual(edits['s103']['parent'],'n1')
+            self.assertEqual(edits['n4']['parent'],'s103')
+
+    def test_composites(self):
+        for kind,(cap,events) in c.EFFECT_RULES.items():
+            for event in events:
+                self.skill['effects']=[effect(kind,c.EFFECT_EVENTS[event],1)]
+                blob=self.build()
+                self.assertEqual(blob,c.decode_pack(c.encode_pack(blob)))
+        self.skill.update(template='trait',effects=[effect('damagePercent',below=30),effect('criticalChance'),effect('vulnerability')])
+        before=self.build()
+        self.nova['skillOverrides']={'2':[dict(index=0,base=25,growth100=300)]}
+        self.nova['skillBonuses']={'1000':{'effects':[effect('heal','onCast')]}}
+        with self.assertRaises(ValueError):self.build()
+        self.nova['skillBonuses']={'1000':{'effects':[effect()]},'60':{'effects':[effect()]}}
+        after=self.build()
+        self.assertNotEqual(c.gameplay_hash(before),c.gameplay_hash(after))
+        self.assertEqual(c.saved_items(c.split_names(before)[0].decode()),c.saved_items(c.split_names(after)[0].decode()))
+        self.assertEqual(after,c.decode_pack(c.encode_pack(after)))
+        for invalid in [[],[effect()]*9,[effect('bonusDamage','onCast')],[effect('guard')],[effect('freeze','waveHit',1)],
+                        [effect('dodgeChance',amount=96)],[effect('criticalChance',growth=50)],[effect(below=0)]]:
+            self.skill['effects']=invalid
+            with self.assertRaises(ValueError):self.build()
+
     def test_templates(self):
-        for i,t in enumerate(c.SKILL_TYPES[1:],1):
+        for i,t in enumerate(c.SKILL_TYPES[1:9],1):
             self.nova['skills'].append(dict(self.skill,id='nova.test'+str(i),slot=102+i,template=t))
         blob=self.build()
         self.assertEqual(blob,c.decode_pack(c.encode_pack(blob)))
@@ -148,8 +215,21 @@ class Skills(unittest.TestCase):
         next(s for s in self.nova['skills'] if s['slot']==103)['tree']='all'
         self.skill.update(element='cold',particle='frost',description='A cold wave',icon=58,
                           bonus=5,drain=20,status='freeze',duration=12,stacks=2,stacking='extend')
+        self.nova['skills'].append(dict(self.skill,id='nova.echo',slot=111,template='native',native=11,
+            columns=[dict(index=0,base=17,growth100=250)],effects=[effect('heal','onCast',5)],
+            element='fire',particle='flame',bonus=0,drain=0,status='none',duration=90,stacks=1,stacking='refresh'))
+        self.nova['skills'].append(dict(self.nova['skills'][-1],slot=112,id='nova.trait',template='trait',
+            effects=[effect('damagePercent',below=75,amount=25),effect('damageReduction','partyAura',20),effect('burn','onDamage',4)]))
+        del self.nova['skills'][-1]['native'],self.nova['skills'][-1]['columns']
+        self.nova['skillOverrides']={'2':[dict(index=0,base=33,growth100=200)]}
+        self.nova['skillBonuses']={'60':{'effects':[effect(amount=15)]},'1000':{'effects':[effect(amount=5)]}}
         data,labels=c.split_names(self.build())
         env=dict(os.environ,RTA_CONTENT_V1=data.decode(),RTA_ITEM_NAMES=labels)
+        self.nova=json.loads(self.sources['nova'])
+        jobs=list(c.trees.TREES)
+        self.nova['skills']=[dict(self.nova['skills'][0],id='nova.audit'+str(n),slot=i+102,
+            tree=jobs[i%7],native=n,template='native') for i,n in enumerate(sorted(c.NATIVE_SKILLS))]
+        audit,names=c.split_names(self.build())
         cc=ENGINE/'tools/portable/llvm-mingw/bin/clang++.exe'
         with tempfile.TemporaryDirectory() as tmp:
             for game in ('rta','rta-eu-101'):
@@ -158,6 +238,10 @@ class Skills(unittest.TestCase):
                     '-I',ENGINE/'runtime/include','-I',ENGINE/'generated'/game,
                     Path(__file__).with_suffix('.cpp'),'-o',target],check=True)
                 subprocess.run([target],env=env,check=True,timeout=10)
+                ram=ENGINE/'games'/game/'explore_ram.bin'
+                if ram.is_file():
+                    subprocess.run([target],check=True,timeout=10,env=dict(env,RTA_ACTION_AUDIT=str(ram),
+                        RTA_CONTENT_V1=audit.decode(),RTA_ITEM_NAMES=names))
 
 
 if __name__=='__main__':

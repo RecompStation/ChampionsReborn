@@ -1,0 +1,166 @@
+using System;
+using System.Linq;
+using System.Text.Json.Nodes;
+using System.Windows.Controls;
+using System.Text.RegularExpressions;
+
+namespace RebornEditor;
+
+public partial class Editor
+{
+    static string Words(string value)=>Pretty(Regex.Replace(value,"([a-z])([A-Z])","$1 $2"));
+    static JsonObject NewEffect()=>new(){
+        ["kind"]="damagePercent",["event"]="learned",["amount"]=5,["growth"]=1,
+        ["chance"]=100,["below"]=100,["duration"]=180,["radius"]=12
+    };
+    void CompositeForm(JsonObject skill,string template,Panel? target=null,string? original=null)
+    {
+        var effects=skill["effects"]?.AsArray();
+        var box=target??Card(template=="trait"?"Passive effects":"Additional effects");
+        box.Children.Add(Text("Learned effects work even when the skill is off the shortcut bar. Health checks use the owner’s current health.",13));
+        var events=catalog["effectEvents"]!.AsArray().Select(v=>v!.ToString()).ToArray();
+        var kinds=catalog["effectKinds"]!.AsArray().Select(v=>v!.ToString()).ToArray();
+        bool active=template is "fireRing" or "native" or "heal" or "fireWeapons" or "diseaseBolt";
+        string[] Events(string kind)=>catalog["effectRules"]![kind]![1]!.AsArray().Select(v=>(int)v!)
+            .Where(i=>(i!=5 || template=="fireRing") && (i!=1 && i!=2 || active)).Select(i=>events[i]).ToArray();
+        foreach(var node in effects??new JsonArray()){
+            var e=node!.AsObject();
+            string kind=e["kind"]!.ToString(),trigger=e["event"]!.ToString();
+            var available=Events(kind);
+            var choose=Choice(kinds.Select(Words),Words(kind),label=>{
+                var k=kinds.Single(x=>Words(x)==label);
+                e["kind"]=k;e["event"]=Events(k)[0];
+                e["amount"]=1;e["growth"]=0;
+                e["chance"]=100;e["below"]=100;
+                Changed();Draw(false);
+            });
+            Line(box,Field("Effect",choose),Field("Trigger",Choice(available.Select(Words),Words(trigger),label=>{
+                e["event"]=available.Single(x=>Words(x)==label);Changed();Draw(false);
+            })));
+            if(!available.Contains(trigger))box.Children.Add(Text("Choose a trigger supported by this template.",13,"#943B26"));
+            int cap=(int)catalog["effectRules"]![kind]![0]!;
+            bool percent=kind is "criticalChance" or "dodgeChance" or "damageReduction" or "damagePercent" or "lifeSteal" or "vulnerability" or "slow";
+            if(kind!="freeze")Line(box,Number(e,"amount",percent?"Rank 1 (%)":"Rank 1"),Number(e,"growth","Per extra rank"));
+            if(kind is not ("strength" or "intelligence" or "dexterity" or "stamina"))
+                Line(box,Number(e,"chance","Trigger chance (%)"),Number(e,"below","Below HP % (100 = any)"));
+            if(trigger=="afterCast" || kind is "freeze" or "slow" or "poison" or "burn")
+                Line(box,Number(e,"duration","Duration in updates"));
+            if(trigger=="partyAura" || kind=="healParty")Line(box,Number(e,"radius","Party radius in feet"));
+            box.Children.Add(Text(kind switch {
+                "criticalChance"=>"Chance to double credited damage. Trigger chance is a separate roll.",
+                "dodgeChance"=>"Chance to avoid incoming damage. Trigger chance is a separate roll.",
+                "vulnerability"=>"Increases incoming damage.",
+                "burn" or "poison"=>"Damage every 30 updates. Repeated applications refresh the effect.",
+                _=>$"Maximum value at final rank   {cap}"
+            },13));
+            box.Children.Add(Btn("Remove "+Words(kind),()=>{
+                effects!.Remove(e);
+                if(effects.Count==0){
+                    skill.Remove("effects");
+                    if(original!=null){
+                        doc["skillBonuses"]!.AsObject().Remove(original);
+                        if(doc["skillBonuses"]!.AsObject().Count==0)doc.Remove("skillBonuses");
+                    }
+                }
+                Changed();Draw(false);
+            }));
+        }
+        if((effects?.Count??0)<8)box.Children.Add(Btn("+ Add effect",()=>{
+            if(original!=null && skill.Parent==null)
+                (doc["skillBonuses"]??=new JsonObject()).AsObject()[original]=skill;
+            (skill["effects"]??=new JsonArray()).AsArray().Add(NewEffect());Changed();Draw(false);
+        },true));
+    }
+
+    void NativeForm(JsonObject skill)
+    {
+        var panel=Card("Original action");
+        var ids=catalog["nativeSkills"]!.AsArray().Select(v=>(int)v!).ToHashSet();
+        var choices=OriginalSkills().Where(v=>(int)v[1]! ==1 && ids.Contains((int)v[0]!))
+            .DistinctBy(v=>(int)v[0]!).OrderBy(v=>v[5]!.ToString())
+            .ToDictionary(v=>$"{v[5]} · {JobTitle(v[6]!["source"]!.ToString())} · #{v[0]}",v=>v);
+        int id=(int)skill["native"]!;
+        var selectedAction=choices.First(p=>(int)p.Value[0]! ==id);
+        panel.Children.Add(Field("Action and targeting",Choice(choices.Keys,selectedAction.Key,label=>{
+            skill["native"]=(int)choices[label][0]!;skill.Remove("columns");Changed();Draw(false);
+        })));
+        panel.Children.Add(Text(selectedAction.Value[6]!["description"]!.ToString(),14));
+        if(selectedAction.Value[6]!["warning"]!.ToString() is string warning && warning.Length>0)
+            panel.Children.Add(Text(warning,13,"#943B26"));
+        panel.Children.Add(Text("Uses the original action, equipment requirements and visuals. Some actions also check original skill IDs. Test on a spare character.",13,"#943B26"));
+        Line(panel,Number(skill,"mana","Mana per cast"),Number(skill,"cooldown","Cooldown in updates"));
+        if(id==46)panel.Children.Add(Text("Multifire needs an equipped bow and arrows. Arrow count also affects ammunition used.",13));
+        Columns(panel,skill,"columns",id);
+    }
+
+    void Columns(Panel panel,JsonObject owner,string key,int id)
+    {
+        var original=catalog["nativeColumns"]?[id.ToString()]?.AsArray();
+        if(original==null || original.Count==0){
+            panel.Children.Add(Text("No editable scaling columns found in the local build.",13));return;
+        }
+        panel.Children.Add(Text("Original scaling · column meanings depend on the action. Growth 125 means +1.25 per rank. Reset restores the original value.",13));
+        foreach(var item in original){
+            var data=item!.AsObject();
+            int i=(int)data["index"]!;
+            var row=owner[key]?.AsArray().FirstOrDefault(v=>(int)v!["index"]! ==i)?.AsObject();
+            string meaning=(id,i) switch {
+                (2,0)=>" · Ranged dodge",
+                (46,0)=>" · Bow damage %",
+                (46,2)=>" · Arrow count",
+                (95,0)=>" · Radius",
+                (95,1)=>" · Damage",
+                _=>""
+            };
+            string title=$"Column {i+1}{meaning} · {data["base"]} + {(int)data["growth100"]!/100.0:0.##} per rank";
+            if(row==null){
+                panel.Children.Add(Btn("Edit "+title,()=>{
+                    var copy=data.DeepClone().AsObject();
+                    copy["base"]=Math.Max(1,(int)data["base"]!);
+                    copy["growth100"]=Math.Max(0,(int)data["growth100"]!);
+                    if(key!="columns" && doc["skillOverrides"]==null)doc["skillOverrides"]=owner;
+                    (owner[key]??=new JsonArray()).AsArray().Add(copy);Changed();Draw(false);
+                }));
+            }else{
+                panel.Children.Add(Text(title,13));
+                Line(panel,Number(row,"base","Base"),Number(row,"growth100","Growth × 100"),Btn("Reset",()=>{
+                    owner[key]!.AsArray().Remove(row);
+                    if(owner[key]!.AsArray().Count==0){
+                        owner.Remove(key);
+                        if(owner.Count==0 && doc["skillOverrides"]==owner)doc.Remove("skillOverrides");
+                    }
+                    Changed();Draw(false);
+                }));
+            }
+        }
+    }
+
+    int expandedOverride;
+    void OverrideForm(Panel panel,int id)
+    {
+        var key=id.ToString();
+        bool active=doc["skillOverrides"]?[key]!=null || doc["skillBonuses"]?[key]!=null;
+        if(catalog["nativeColumns"]?[key]?.AsArray().Count is null or 0){
+            panel.Children.Add(Text("Fixed original ID · additional bonuses only.",13));
+        }
+        if(!active && expandedOverride!=id){
+            panel.Children.Add(Btn("Override original for all classes…",()=>{
+                if(!Confirm("This changes the original ability for every class using it, including existing characters. Saved ranks stay unchanged. Choose a bonus or scaling column to override."))return;
+                expandedOverride=id;Draw(false);
+            }));return;
+        }
+        panel.Children.Add(Text("Pack-wide override · all classes and existing characters",13,"#943B26",true));
+        var owner=doc["skillOverrides"]?.AsObject()??new JsonObject();
+        if(catalog["nativeColumns"]?[key]?.AsArray().Count>0)Columns(panel,owner,key,id);
+        CompositeForm(doc["skillBonuses"]?[key]?.AsObject()??new JsonObject(),"trait",panel,key);
+        panel.Children.Add(Btn(active?"Restore original values":"Cancel override",()=>{
+            if(active){
+                owner.Remove(key);if(owner.Count==0)doc.Remove("skillOverrides");
+                doc["skillBonuses"]?.AsObject().Remove(key);
+                if(doc["skillBonuses"]?.AsObject().Count==0)doc.Remove("skillBonuses");
+                Changed();
+            }
+            expandedOverride=0;Draw(false);
+        }));
+    }
+}

@@ -191,7 +191,7 @@ class Library:
     def scene(self,base,prefix='',variant=0,worn=True):
         action=None
         if base.startswith('skill:'):
-            action={'attack':'atakseq1','slam':'slam','cast':'cast','default':'cast'}[base[6:]]
+            action={'attack':'atakseq1','block':'block','evade':'evade','slam':'slam','cast':'cast','default':'cast'}[base[6:]]
             base='cloth1armor1'
             worn=True
         options=self.choices(base)

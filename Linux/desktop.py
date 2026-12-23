@@ -81,7 +81,7 @@ class Desktop:
             b = ttk.Button(c,text=name,command=lambda page=name:self.show(page))
             b.place(x=30+i*120,y=h+6,width=112,height=38)
             self.nav[name] = b
-        self.categories = ("Display","Controls","Online","Gameplay","Visuals")
+        self.categories = ("Display","Controls","Online","Gameplay","Visuals","Import")
         for name in self.categories:
             self.nav[name] = ttk.Button(c,text=name,command=lambda page=name:self.show(page))
         self.path = tk.StringVar(value=app.DISC.read_text().strip() if app.DISC.exists() else "")
@@ -93,6 +93,7 @@ class Desktop:
         self.controls_page()
         self.online_page()
         self.gameplay_page()
+        self.import_page()
         self.theme_page()
         self.refresh()
         self.show("Play")
@@ -123,7 +124,7 @@ class Desktop:
             b.configure(style="Selected.TButton" if active else "TButton")
             if key in self.categories:
                 if options:
-                    b.place(x=30+150*self.categories.index(key),y=self.header+64,width=145,height=38)
+                    b.place(x=30+125*self.categories.index(key),y=self.header+64,width=120,height=38)
                 else:
                     b.place_forget()
         for key in self.pages:
@@ -435,6 +436,118 @@ class Desktop:
                 self.start(["--asset-preview",str(Path(self.path.get()).expanduser().resolve()),asset.get()])
         self.button(row,"Preview asset",preview)
 
+    def import_page(self):
+        p=self.page("Import","Import PCSX2 save")
+        self.card_preview=None
+        self.card_file=tk.StringVar(value="Choose a .ps2 memory card. The original card and occupied slots stay untouched."
+            if self.number==1 else "Use the first launcher window to import progress.")
+        self.card_details=tk.StringVar()
+        self.card_target=tk.StringVar()
+        ttk.Label(p,textvariable=self.card_file,wraplength=710).pack(anchor="w",pady=6)
+        self.card_slots=ttk.Combobox(p,state="readonly")
+        self.card_slots.pack(fill="x",pady=6)
+        self.card_slots.bind("<<ComboboxSelected>>",self.card_selected)
+        ttk.Label(p,textvariable=self.card_details,wraplength=710).pack(anchor="w",pady=6)
+        ttk.Label(p,textvariable=self.card_target,foreground=GOLD).pack(anchor="w",pady=6)
+        row=self.actions_row(p)
+        self.card_open=self.button(row,"Choose card…",self.choose_card)
+        self.card_import=self.button(row,"Import selected",self.confirm_card,True)
+        self.card_selected()
+
+    def card_selected(self,event=None):
+        idx=self.card_slots.current()
+        row=self.card_preview["slots"][idx] if self.card_preview and idx>=0 else None
+        if row:
+            self.card_details.set("\n".join(row["heroes"]+[row["error"]]).strip())
+        self.card_open.configure(state="normal" if self.number==1 and not self.busy else "disabled")
+        self.card_import.configure(state="normal" if row and not row["error"] and not self.busy else "disabled")
+        return row
+
+    def choose_card(self):
+        if self.busy or self.number!=1:
+            return
+        path=filedialog.askopenfilename(parent=self.root,title="Choose PCSX2 card",
+            filetypes=[("PS2 memory card","*.ps2 *.PS2")])
+        if path:
+            self.card_path=path
+            self.card_file.set(Path(path).name)
+            self.read_card()
+
+    def confirm_card(self):
+        row=self.card_selected()
+        if self.busy or self.number!=1 or not row or row["error"]:
+            return
+        if messagebox.askyesno("Import PCSX2 save",
+                f'Copy {row["title"]} to {self.card_target.get()}?\n\n{self.card_details.get()}',
+                default="no",parent=self.root):
+            self.read_card(row["key"],self.card_preview["token"])
+
+    def read_card(self,source=None,token=None):
+        iso=Path(self.path.get()).expanduser()
+        card=self.card_path
+        self.card_preview=None
+        self.card_slots.set("")
+        self.card_slots.configure(values=())
+        self.card_details.set("")
+        self.card_target.set("")
+        self.busy=True
+        self.status.set("Rechecking card and saving…" if source else "Checking memory card…")
+        for b in self.actions:
+            b.configure(state="disabled")
+        self.disc.configure(state="disabled")
+        result=queue.Queue()
+
+        def worker():
+            try:
+                import json
+                if not iso.is_file():
+                    raise ValueError("Choose and build the matching disc on Play first.")
+                profile=self.app.detect(iso,self.data/"disc.profile.json")
+                game=profile["game"]
+                binary=self.app.ENGINE/"build"/("native-"+game)/"ps2run"
+                if not os.access(binary,os.X_OK):
+                    raise ValueError("Build the matching disc on Play first.")
+                folder=self.app.SAVES
+                if game!="rta":
+                    folder=folder/"Profiles"/profile["id"]
+                args=[sys.executable,"-I","-B",self.app.ENGINE/"scripts/rta_pcsx2.py",
+                      card,game,folder/"Reborn/Progress",binary]
+                if source:
+                    args.extend(["--source",source,"--token",token])
+                run=subprocess.run(args,capture_output=True,text=True,errors="replace")
+                if run.returncode:
+                    raise ValueError(run.stderr.strip().split("\n")[-1] or "Could not read card.")
+                result.put(json.loads(run.stdout))
+            except Exception as exc:
+                result.put(exc)
+
+        def finish():
+            if result.empty():
+                self.root.after(70,finish)
+                return
+            value=result.get()
+            self.busy=False
+            for b in self.actions:
+                b.configure(state="normal")
+            self.disc.configure(state="normal")
+            self.refresh()
+            if isinstance(value,Exception):
+                self.status.set("Import unavailable.")
+                messagebox.showerror("Import PCSX2 save",str(value),parent=self.root)
+            elif source:
+                self.card_details.set("Imported to "+value["destination"]+"\n"+value["nextStep"])
+                self.status.set("Import complete. Choose a card to import another slot.")
+            else:
+                self.card_preview=value
+                rows=value["slots"]
+                self.card_slots.configure(values=[r["title"] for r in rows])
+                self.card_slots.current(next((i for i,r in enumerate(rows) if not r["error"]),0))
+                self.card_target.set(value["destination"])
+                self.status.set("Select a campaign to import.")
+            self.card_selected()
+        threading.Thread(target=worker,daemon=True).start()
+        self.root.after(70,finish)
+
     def gameplay_page(self):
         p=self.page("Gameplay","Gameplay settings")
         for label in ("Reborn content packs",
@@ -683,6 +796,7 @@ class Desktop:
                     b.configure(state="normal")
                 self.disc.configure(state="normal")
                 self.refresh()
+                self.card_selected()
                 self.load_visual()
                 self.glyphs.current(int(self.app.glyph_settings(self.data)=="xbox"))
                 if line:

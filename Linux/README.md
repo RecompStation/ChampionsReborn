@@ -296,3 +296,11 @@ Builds automatically remove superseded and failed temporary cache folders.
 Use ./Champions.sh --clean-rebuild to start fresh. To reclaim cache space,
 close games and launchers and remove .rta-build. Installed games and saves
 stay in place. The next build takes longer.
+
+Import a PCSX2 campaign
+-----------------------
+Build the matching edition, then close PCSX2. In the first launcher window,
+open Options > Import > Choose card. Select a trusted .ps2 memory card, review
+the party and destination, and choose Import selected. Use Load Campaign for
+active campaigns. For completed games, start a new campaign and choose Import
+at race selection. Imports use empty slots and leave the card untouched.

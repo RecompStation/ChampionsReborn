@@ -61,6 +61,20 @@ Setup adapts missing weapon stances and skill animations from your disc
 to each model. Some grips and foot placements may differ between races.
 
 
+## Import a PCSX2 campaign
+
+Build the matching US or European disc and close PCSX2. In the first launcher
+window, open **Options → Import → Choose card** and select your `.ps2` memory
+card. Check the campaign, party and destination, then choose **Import selected**.
+Open **Load Campaign** to resume an active campaign. For **Completed Game** saves,
+start a new campaign and select **Import** on the race selection screen to use the
+existing characters. Repeat the launcher import for any other slots you want.
+
+The importer copies one whole party to the first empty slot and leaves your card
+and previous save generations untouched. Modified content uses separate offline
+progress. Use a trusted 8, 16, 32 or 64 MB card image. Folder cards, save states,
+`.psu` exports and cross-region conversions are unsupported.
+
 ## Reborn gameplay
 
 Both supported editions use Reborn with any graphics preset. Each edition keeps its own Reborn/Progress directory. Legacy progress stays untouched. Build each ISO once with this version. Later manifest edits only require restarting the game.

@@ -397,7 +397,7 @@ def read_u32s(buf):
 #    once there are two saves; only an empty or one-save root fits in one cluster, with FAT entry 0 = 0xFFFFFFFF.
 #  - A file's data is a chain of ceil(length / 1024) clusters, starting at the entry's cluster field (also relative to
 #    alloc_offset). Entries without the "exists" flag (0x8000) are deleted and own nothing.
-def check_file_system(raw, page_data, alloc_offset, alloc_end, root_cluster, backup2, ifc_raw, ppc, ppb, clusters, export=None):
+def check_file_system(raw, page_data, alloc_offset, alloc_end, root_cluster, backup2, ifc_raw, ppc, ppb, clusters, export=None, *, stride=RAW_PAGE):
     """Checks the backup block, the FAT and every chain of every directory and file. Returns the number of problems."""
     problems = 0
     cluster_bytes = lambda c: b"".join(page_data(c * ppc + i) for i in range(ppc))
@@ -409,7 +409,7 @@ def check_file_system(raw, page_data, alloc_offset, alloc_end, root_cluster, bac
         print("  PROBLEM: " + text)
 
     # the second backup block must be erased [mcman] mcman_checkBackupBlocks
-    if backup2 * ppb + 1 >= len(raw) // RAW_PAGE:
+    if backup2 * ppb + 1 >= len(raw) // stride:
         problem("backup block %d is outside the card" % backup2)
     else:
         first = read_u32s(page_data(backup2 * ppb)[:4])[0]
@@ -432,6 +432,10 @@ def check_file_system(raw, page_data, alloc_offset, alloc_end, root_cluster, bac
             problem("indirect FAT cluster %d (number %d) lies outside the table area" % (ifc_cluster, n))
             return problems
         fat_cluster_list += read_u32s(cluster_bytes(ifc_cluster))
+    tables = list(ifc_list[:ifc_needed]) + fat_cluster_list[:fat_clusters]
+    if len(set(tables)) != len(tables):
+        problem('Overlapping FAT tables')
+        return problems
     fat = []
     for n in range(fat_clusters):
         fc = fat_cluster_list[n]
@@ -444,12 +448,12 @@ def check_file_system(raw, page_data, alloc_offset, alloc_end, root_cluster, bac
 
     def walk(start, what):
         """The clusters of one chain; every kind of damage is reported once and ends the walk."""
-        chain, cur = [], start
+        chain, cur, visited = [], start, set()
         while True:
             if not 0 <= cur < alloc_end:
                 problem("%s: the chain points at cluster %d, outside the card's %d allocatable clusters" % (what, cur, alloc_end))
                 return chain
-            if cur in chain:
+            if cur in visited:
                 problem("%s: the chain loops back to cluster %d" % (what, cur))
                 return chain
             entry = fat[cur]
@@ -459,6 +463,7 @@ def check_file_system(raw, page_data, alloc_offset, alloc_end, root_cluster, bac
             if cur in owner:
                 problem("%s: cluster %d is also used by %s" % (what, cur, owner[cur]))
                 return chain
+            visited.add(cur)
             owner[cur] = what
             chain.append(cur)
             if entry == FAT_CHAIN_END:
@@ -471,6 +476,8 @@ def check_file_system(raw, page_data, alloc_offset, alloc_end, root_cluster, bac
     visited_dirs = set()
     while pending:
         start, path, expected = pending.pop()
+        if len(path) > 1024:
+            raise ValueError("Excessive directory depth")
         if start in visited_dirs:
             problem("directory %s is reached a second time (cluster %d)" % (path, start))
             continue
@@ -527,7 +534,7 @@ def check_file_system(raw, page_data, alloc_offset, alloc_end, root_cluster, bac
     return problems
 
 
-def check_card(path, raw=None, export=None):
+def check_card(path, raw=None, export=None, *, strict=False):
     if raw is None:
         with open(path, "rb") as f:
             raw = f.read()
@@ -570,6 +577,8 @@ def check_card(path, raw=None, export=None):
     if len(bad) > 20:
         print("  ... and %d more" % (len(bad) - 20))
     problems += len(bad)
+    if strict:
+        problems += corrected + half_erased  # never copy uncorrected bytes
 
     # layout check of a formatted card
     def page_data(n):
@@ -588,6 +597,10 @@ def check_card(path, raw=None, export=None):
     if page_size != PAGE_SIZE or ppc != PAGES_PER_CLUSTER or ppb != PAGES_PER_BLOCK or clusters * ppc != pages:
         print("  PROBLEM: the sizes in the superblock do not fit this file")
         problems += 1
+    if strict and (problems or card_type != 2 or backup1 == backup2 or
+                   not 0 < alloc_offset < alloc_offset + alloc_end <= min(backup1, backup2)*ppb//ppc or
+                   max(backup1, backup2)*ppb >= pages):
+        raise ValueError('Invalid memory card layout or ECC. Export a clean card in PCSX2.')
     try:
         problems += check_file_system(raw, page_data, alloc_offset, alloc_end, root_cluster, backup2, ifc_raw, ppc, ppb, clusters, export)
     except (IndexError, struct.error) as error:

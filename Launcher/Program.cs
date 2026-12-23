@@ -128,7 +128,7 @@ partial class Champions : Form, IMessageFilter {
                     Application.DoEvents();
                     var results=new List<string>{"pass,page,build,paint"};
                     for(int pass=0;pass<7;pass++){
-                        foreach(int id in new[]{1,2,4,7,5,1,6,0}){
+                        foreach(int id in new[]{1,2,4,7,5,8,1,6,0}){
                             var timer=Stopwatch.StartNew();
                             form.ShowPage(id);
                             double build=timer.Elapsed.TotalMilliseconds;
@@ -188,7 +188,7 @@ partial class Champions : Form, IMessageFilter {
                    DisplayUpdate("[rta-visual] 65536",sample) is not {Visual:NativeMode} ||
                    DisplayUpdate("[rta-visual] 2147483647",sample) is not {Visual:VisualMask} ||
                    DisplayUpdate("[rta-visual] 2147483648",sample)!=null)return 11;
-                foreach(int i in new[]{0,1,2,4,7,5,6}){
+                foreach(int i in new[]{0,1,2,4,7,5,8,6}){
                     form.ShowPage(i);
                     if(i==2){
                         var b=form.bindings["cross"];
@@ -254,7 +254,7 @@ partial class Champions : Form, IMessageFilter {
                             combo.Update();
                         }
                         CheckEdges();
-                        if(form.categories.Count(b=>b.Visible)!=5 || !form.actionsBar.Visible)return 15;
+                        if(form.categories.Count(b=>b.Visible)!=6 || !form.actionsBar.Visible)return 15;
                         form.rail.MoveTo(int.MaxValue);
                         CheckRepaint();
                         if(form.page.Controls.Cast<Control>().Any(c=>c.Bottom+form.page.Top>form.viewport.Height))return 16;
@@ -357,8 +357,8 @@ partial class Champions : Form, IMessageFilter {
         Btn(this,270,68+extra,112,"Themes",()=>ShowPage(6)).Tag=6;
         Add(this,new Label{Font=new Font("Segoe UI",10,FontStyle.Bold),ForeColor=gold,
             TextAlign=ContentAlignment.MiddleCenter},386,65+extra,123,44,"RecompEngine\n"+LocalTag(home));
-        foreach(var (id,title) in new[]{(1,"Display"),(2,"Controls"),(4,"Online"),(7,"Gameplay"),(5,"Visuals")}){
-            var category=Btn(this,30+categories.Count*150,126+extra,145,title,()=>ShowPage(id));
+        foreach(var (id,title) in new[]{(1,"Display"),(2,"Controls"),(4,"Online"),(7,"Gameplay"),(5,"Visuals"),(8,"Import")}){
+            var category=Btn(this,30+categories.Count*125,126+extra,120,title,()=>ShowPage(id));
             category.Tag=id;
             categories.Add(category);
         }
@@ -431,7 +431,7 @@ partial class Champions : Form, IMessageFilter {
     // Construct the hidden panels on the UI thread. Yield between groups
     // of native handles so input and painting take priority.
     IEnumerable<Control> PrepareTabs(){
-        foreach(int n in new[]{1,5,2,4,7}){
+        foreach(int n in new[]{1,5,2,4,7,8}){
             if(tabs.ContainsKey(n))continue;
             var previousView=activeView;
             var view=ViewFor(n);
@@ -472,7 +472,7 @@ partial class Champions : Form, IMessageFilter {
         bool hadStatus=!string.IsNullOrWhiteSpace(status.Text);
         page.Visible=actionsBar.Visible=false;
         onThemes=n==6;
-        optionsOpen=n is 1 or 2 or 4 or 5 or 7;
+        optionsOpen=n is 1 or 2 or 4 or 5 or 7 or 8;
         if(optionsOpen)lastOption=n;
         int D(int v)=>(int)Math.Round(v*DeviceDpi/96d);
         viewport.SetBounds(D(30),status.Top-D(optionsOpen?380:436),D(optionsOpen?745:752),D(optionsOpen?308:425));
@@ -507,6 +507,7 @@ partial class Champions : Form, IMessageFilter {
         4=>(DeviceDpi,settings.ProfileName,settings.ChatPad,settings.ConfirmCampaignDownloads,File.GetLastWriteTimeUtc(keys)),
         5=>(DeviceDpi,VisualFlags(settings),ToneLevels(settings),settings.ShadowQuality,settings.Geometry,settings.GraphicsApi,settings.FullContent,profile!=null && Unchanged(verified,iso),File.Exists(Path.Combine(engine,@"tools\portable\python\python.exe"))),
         7=>DeviceDpi,
+        8=>(DeviceDpi,profile,iso,Ready()),
         6=>(DeviceDpi,scene,settings.ShowCharacters,settings.ShuffleThemes),
         _=>throw new ArgumentOutOfRangeException(nameof(n))
     };
@@ -575,7 +576,8 @@ partial class Champions : Form, IMessageFilter {
         else if(n==5) VisualPage();
         else if(n==6) ThemePage();
         else if(n==7) GameplayPage();
-        if(n is 1 or 2 or 4 or 5 or 7){
+        else if(n==8) ImportPage();
+        if(n is 1 or 2 or 4 or 5 or 7 or 8){
             foreach(Control child in page.Controls){
                 child.Enter-=RevealSetting;
                 child.Enter+=RevealSetting;

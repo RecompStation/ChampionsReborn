@@ -1,0 +1,226 @@
+"""Read a PCSX2 card and copy one intact campaign into an empty Reborn slot."""
+import argparse
+import contextlib
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import struct
+import sys
+import tempfile
+import time
+
+ENGINE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ENGINE / "scripts"))
+import mcformat as mc
+import rta_content as content
+import rta_profile
+import rta_saves as saves
+
+REGIONS = {"rta": "BASLUS-20973", "rta-eu-101": "BESLES-53039"}
+SIZES = {mb*2048*stride: stride for mb in (8, 16, 32, 64) for stride in (512, 528)}
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def read_card(path):
+    require(path.is_file() and path.suffix.lower() == ".ps2", "Choose a PCSX2 .ps2 memory card.")
+    with path.open("rb") as f:
+        size = os.fstat(f.fileno()).st_size
+        require(size in SIZES, "Expected an 8, 16, 32 or 64 MB PS2 card image.")
+        raw = f.read(size+1)
+        require(len(raw) == size and raw.startswith(mc.MAGIC), "Incomplete or unformatted PS2 card.")
+    token = hashlib.sha256(raw).hexdigest()
+    items = []
+    with contextlib.redirect_stdout(sys.stderr):
+        if SIZES[size] == 512:
+            # Data-only cards have no spare bytes or ECC.
+            sb = struct.unpack_from(mc.SUPERBLOCK_FORMAT, raw)
+            _, _, page, ppc, ppb, _, clusters, start, end, root, b1, b2, ifc, _, kind, _ = sb
+            require((page, ppc, ppb, kind) == (512, 2, 16, 2) and clusters*1024 == size
+                    and b1 != b2 and max(b1, b2)*8 < clusters
+                    and 0 < start < start+end <= min(b1, b2)*8, "Invalid PS2 filesystem layout.")
+            problems = mc.check_file_system(raw, lambda n: raw[n*512:n*512+512], start, end,
+                                            root, b2, ifc, ppc, ppb, clusters, items, stride=512)
+        else:
+            problems = mc.check_card("PCSX2", raw, items, strict=True)
+        require(not problems, "Damaged memory card filesystem.")
+    files = {}
+    for kind, name, *data in items:
+        require(name not in files, "Duplicate memory card entry.")
+        files[name] = data[0] if kind == "file" else None
+    return token, files
+
+
+def levels(profile):
+    # Same eight-byte level catalogue as room::validCampaign.
+    path = ENGINE / "games" / profile["game"] / "disc" / profile["boot"]
+    with path.open("rb") as f:
+        f.seek((0x53d6b8 if profile["game"] == "rta" else 0x53fbc8) - 0xff000)
+        data = f.read(0x3b8)
+    require(data.startswith(b"hub\0"), "Rebuild the selected edition to restore the level catalogue.")
+    return {data[i:i+8].split(b"\0")[0] for i in range(0, len(data), 8)}
+
+
+def describe(data, areas):
+    require(data is not None and len(data) == 0x4bc78, "Incomplete campaign record.")
+    # Completed campaigns use a longer sentinel instead of a level key.
+    area = data[:20].partition(b"\0")[0]
+    completed = area == b"gameComplete"
+    require(not data[20] and (completed or (area in areas and area and
+            not area.startswith((b"pvp", b"comp")))), "Unsupported campaign area.")
+    # The disc saves a separate signed word at 0x6e (US 0x221a04).
+    stride, count, difficulty = struct.unpack_from("<HHH", data, 0x68)
+    require(stride == 0x4c30 and 1 <= count <= 4 and difficulty <= 3
+            and struct.unpack_from("<I", data, 0x31c)[0] == count, "Invalid party header.")
+    for pos in range(0x13418, 0x16118, 36):
+        if not data[pos]:
+            break
+        require(0 in data[pos:pos+32], "Invalid campaign entry.")
+    else:
+        raise ValueError("Incomplete campaign table.")
+    heroes = []
+    for i in range(count):
+        row = 0x320+i*0x4c3e
+        require(all(math.isfinite(v) and abs(v) <= 1e6 for v in struct.unpack_from("<3f", data, row+2)),
+                "Invalid party coordinates.")
+        # Retain the complete record, including skill ranks and quest state.
+        hero = data[row+14:row+14+stride]
+        name, sep, _ = hero[:32].partition(b"\0")
+        level = hero[88]
+        job, race = struct.unpack_from("<II", hero, 80)
+        require(sep and name and min(name) >= 32 and job < 7 and race < 12 and level,
+                "Invalid character name, class, appearance or level.")
+        counts = []
+        for group in range(3):
+            bag = 0x130+group*0x1208
+            n, = struct.unpack_from("<I", hero, bag+0x1200)
+            require(n <= 64, "Invalid inventory count.")
+            counts.append(n)
+            for j in range(n):
+                item = bag+j*72
+                # Both editions place 835 named definitions before the
+                # ordinary catalogue, separated by an empty row at -1.
+                base, = struct.unpack_from("<i", hero, item)
+                require(-836 <= base <= -2 or 0 <= base < 607, "Unknown inventory item.")
+                require(struct.unpack_from("<H", hero, item+42)[0] not in (0x5242, 0x5243),
+                        "Use an original PS2 save without Reborn item tags.")
+        for index in struct.unpack_from("<17I", hero, 0x43f0):
+            bag, slot = divmod(index, 1000)
+            require(index == 0xffffffff or (bag < 3 and slot < counts[bag]), "Invalid equipped item.")
+        heroes.append(f"{name.decode('cp1252', 'replace')}   ·   Level {level}   ·   {sum(counts)} items")
+    return ("Completed campaign" if completed else area.decode("ascii")), heroes
+
+
+def destination(root, digest):
+    if not (root/"current").exists():
+        require(not root.exists() or not any(p.name.isdecimal() for p in root.iterdir()),
+                "Missing current save pointer. Recover the existing progress first.")
+        return "", []
+    version = (root/"current").read_text().strip()
+    require(re.fullmatch("[0-9]{19}", version), "Invalid destination generation.")
+    folder = root/version
+    saves.generation_format(folder)
+    content.validate(folder, digest)
+    entries = []
+    for i, (kind, name, size) in enumerate(json.loads((folder/"index.json").read_bytes())):
+        if kind == "folder":
+            entries.append((kind, name))
+        else:
+            payload = (folder/f"{i:03}.sav").read_bytes()
+            require(kind == "file" and len(payload) == size, "Incomplete destination save.")
+            entries.append((kind, name, payload))
+    return version, entries
+
+
+def transfer(card, game, progress, binary, reference=None, *, source=None, token=None):
+    require(game in REGIONS, "Choose and build USA 2.00 or Europe 1.01 first.")
+    profile = next(p for p in rta_profile.catalog() if p["game"] == game)
+    signature, files = read_card(card)
+    region = REGIONS[game]
+    folder = "/"+region
+    prefix = folder+folder
+    areas = levels(profile)
+    digest, _, status = content.launch(ENGINE.parent/"Content", game, progress, binary, reference)
+    if status == "modified":
+        progress = progress.parent/"Modified"/digest/"Progress"
+    version, entries = destination(progress, digest)
+    occupied = {item[1] for item in entries}
+    target = next((n for n in range(5) if f"{prefix}_slot{n}" not in occupied), None)
+    rows = []
+    for edition, code in REGIONS.items():
+        for n in range(5):
+            key = f"/{code}/{code}_slot{n}"
+            if key not in files:
+                continue
+            row = dict(key=key, title=f"{'US' if edition=='rta' else 'EU'} slot {n+1}", heroes=[], error="")
+            try:
+                require(game == edition, "Select the matching edition on Play and reopen this card.")
+                area, row["heroes"] = describe(files[key], areas)
+                row["title"] += "   ·   "+area
+                require(target is not None, "All five Reborn slots are occupied.")
+            except ValueError as exc:
+                row["error"] = str(exc)
+            rows.append(row)
+    require(rows, "No Return to Arms US or EU campaign slots found on this card.")
+    stamp = hashlib.sha256(repr((signature, game, digest, status, str(progress), version, target)).encode()).hexdigest()
+    label = "Official" if status == "official" else "Modified (offline)"
+    result = dict(token=stamp, slots=rows, destination=f"{profile['label']}   ·   {label} Reborn   ·   "+
+                  ("No empty slots" if target is None else f"Empty slot {target+1}"))
+    if source is None:
+        return result
+    require(token == stamp, "Card, content or destination changed. Preview the card again.")
+    selected = next((r for r in rows if r["key"] == source), None)
+    require(selected and not selected["error"] and target is not None, "Choose a compatible slot.")
+    result["nextStep"] = ("Start a new campaign. On the race selection screen, choose Import."
+                          if files[source].startswith(b"gameComplete\0") else
+                          "Open Load Campaign in the game to continue.")
+    if folder not in occupied:
+        entries.append(("folder", folder))
+    # Never replace local settings or copy unrelated games from the card.
+    for path, size in ((prefix, 760), (folder+"/icon.sys", 964), (folder+"/icon.ico", 127848)):
+        if path not in occupied and files.get(path) and len(files[path]) == size:
+            entries.append(("file", path, files[path]))
+    entries.append(("file", f"{prefix}_slot{target}", files[source]))
+    saves.check_slots(None, entries)
+    mc.make_card(time.localtime(), items=entries, prefix=True)
+    require(destination(progress, digest)[0] == version, "Progress changed. Preview the card again.")
+    previous = os.environ.get("RTA_CONTENT_HASH")
+    try:
+        os.environ["RTA_CONTENT_HASH"] = digest
+        if progress.exists():
+            result["generation"] = saves.publish(progress, entries)
+        else:
+            # Install a complete first generation or leave no directory behind.
+            progress.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=progress.parent) as staging:
+                fresh = Path(staging)/"Progress"
+                result["generation"] = saves.publish(fresh, entries)
+                fresh.rename(progress)
+                saves.sync_folder(progress.parent)
+    finally:
+        if previous is None:
+            os.environ.pop("RTA_CONTENT_HASH", None)
+        else:
+            os.environ["RTA_CONTENT_HASH"] = previous
+    return result
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    for key in ("card", "game", "progress", "binary"):
+        parser.add_argument(key)
+    for flag in ("reference", "source", "token"):
+        parser.add_argument("--"+flag)
+    a = parser.parse_args()
+    try:
+        print(json.dumps(transfer(Path(a.card), a.game, Path(a.progress), Path(a.binary),
+                                  a.reference, source=a.source, token=a.token)))
+    except (OSError, ValueError, struct.error, IndexError, TypeError) as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(1)

@@ -364,3 +364,11 @@ This leaves installed games and saves intact. The next build takes longer.
 Older builds stay in .updates. If you need to return to the original
 installation, close the game and launcher, rename .auto-update if present,
 and rename .updates/current to current.disabled.
+
+Import a PCSX2 campaign
+-----------------------
+Build the matching edition, then close PCSX2. In the first launcher window,
+open Options > Import > Choose card. Select a trusted .ps2 memory card, review
+the party and destination, and choose Import selected. Use Load Campaign for
+active campaigns. For completed games, start a new campaign and choose Import
+at race selection. Imports use empty slots and leave the card untouched.

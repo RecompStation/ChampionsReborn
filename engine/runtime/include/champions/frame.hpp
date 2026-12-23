@@ -105,6 +105,12 @@ struct Interface {
     std::vector<Emitter> emitters;
     std::vector<LayerQuad> water,effects;
     std::vector<LayerQuad> map;
+    unsigned mapPreset=1;
+    void mapMode(unsigned mode){
+        mapPreset=mode;
+        // The game continues emitting shrinking tiles and icons after Off.
+        if(mode==2)map.clear();
+    }
     std::vector<Widget> sprites;
     // Text arrives in logical coordinates. A run is atomic so a full
     // frame never leaves half a prompt visible. Atlas ownership travels
@@ -503,6 +509,7 @@ struct PresentationClock {
 struct Frame {
     unsigned w{},h{},outputHeight{},sky{},world{},actors{};
     PlayerStatus status[4]{};
+    bool centeredMap{};
     unsigned sprites{},interfaceStart{},glowStart{},panelStart{},foreground{},mapEnd{};
     float scale{},bias{};
     unsigned hazeTint{};
@@ -594,7 +601,7 @@ struct Frame {
     void clear(){
         presentationGain=1;
         hazeTint=sprites=interfaceStart=0;w=h=outputHeight=sky=world=actors=0;failed=direct=gpuLight=false;detached=dropped=0;
-        motion.clear();mapEnd=0;coverage=0;gameplay=false;zone=tick=epoch=0;
+        motion.clear();centeredMap=false;mapEnd=0;coverage=0;gameplay=false;zone=tick=epoch=0;
         queue.elements.clear();vertices.clear();texels.clear();offsets.clear();edges.clear();
     }
     unsigned bind(std::uint64_t key,render::Image image){
@@ -668,7 +675,8 @@ struct Frame {
         // The map can contain thousands of quads and move as the world
         // scrolls. Pin the entire layer independently of the status panels.
         if(mapEnd>panelStart && mapEnd<=vertices.size()){
-            transform(hud.first(mapEnd-panelStart),.96f,.96f);
+            const float anchor=centeredMap?0.f:.96f;
+            transform(hud.first(mapEnd-panelStart),anchor,anchor);
             hud=hud.subspan(mapEnd-panelStart);
         }
         if(hud.empty() || hud.size()>6*512)return;
@@ -716,6 +724,7 @@ struct Frame {
     }
     using UiImages=std::unordered_map<const Texture*,const Texture*>;
     void appendInterface(const Interface& list,const UiImages* replacements=nullptr){
+        centeredMap=list.mapPreset==0;
         interfaceStart=unsigned(vertices.size());
         std::unordered_map<const Texture*,unsigned> images;
         // Consecutive tiles usually share one page. Cache only within
@@ -728,8 +737,13 @@ struct Frame {
                 !std::isfinite(p.z) || !std::isfinite(p.u) || !std::isfinite(p.v))return;
             if(vertices.size()+6>vertexLimit){++dropped;return;}
             if(map){
-                float x=q.p[0].x+w,y=q.p[0].y+h;
-                if(x<w*1.2f || x>2*w || y<0 || y>h)return;
+                // Both the centered automap and corner map share this layer.
+                // Cull only quads entirely outside the viewport.
+                auto outside=[&](auto test){return std::all_of(std::begin(q.p),std::end(q.p),test);};
+                if(outside([&](auto& p){return p.x < -float(w);}) ||
+                   outside([&](auto& p){return p.x > float(w);}) ||
+                   outside([&](auto& p){return p.y < -float(h);}) ||
+                   outside([&](auto& p){return p.y > float(h);}))return;
             }
             if(lastPage!=q.image.get()){
                 auto [it,fresh]=images.try_emplace(q.image.get(),0);

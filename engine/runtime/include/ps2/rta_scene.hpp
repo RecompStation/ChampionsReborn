@@ -172,16 +172,16 @@ inline unsigned wornCount=0;
 inline bridge::Models models{};
 inline unsigned firstJoint{},jointCount{},currentPose{};
 // Relocated model offsets describe ISO mesh sections in LOD-major order.
-inline void selectParts(unsigned model,unsigned hidden,unsigned pose,std::uint64_t variant=0){
+inline void selectParts(unsigned model,std::uint64_t visible,unsigned pose,std::uint64_t variant=0){
     if(!pose || !valid(model,40))return;
     unsigned n=ld8(model+18),levels=ld8(model+38);
-    if(!n || n>32 || !levels || levels>127)return;
+    if(!n || n>64 || !levels || levels>127)return;
     // Use the full-detail ISO mesh. The mask identifies equipped body sections.
     unsigned row=model+40;
     if(!valid(row,4*(n+1)))return;
     unsigned start=ld32(row);
     for(unsigned i=0;i<=n;i++){
-        if(i<n && (hidden&(1u<<i)))continue;
+        if(i<n && (visible&(1ull<<i)))continue;
         unsigned end=ld32(row+4*i),bytes=end-start;
         if(bytes && bytes<=(1u<<20) && bytes>=64 && valid(start,bytes)){
             if(models.parts>=256){++models.rejected;return;}
@@ -417,7 +417,7 @@ struct ActorPool {
         if(!valid(node,8) || ld32(node+4)!=p+8 || !valid(ld32(p+72),48) ||
            !ld8(p+280) || ld8(p+280)>16 || !valid(ld32(p+284),80))return 0;
         auto mesh=[](unsigned m){
-            return valid(m,48) && ld8(m+18) && ld8(m+18)<=32 && ld8(m+38) &&
+            return valid(m,48) && ld8(m+18) && ld8(m+18)<=64 && ld8(m+38) &&
                 valid(ld32(m+40),64) && ld32(m+40)>=m+40 && ld32(m+40)-m<1048576;
         };
         auto vif=[](unsigned name,unsigned length){
@@ -442,11 +442,11 @@ struct ActorPool {
 // Unlisted script subclasses sometimes inherit a standard resident
 // mesh/texture pair. Accept only a complete LOD table whose first section
 // begins with a position stream, never arbitrary words in an object slot.
-inline bool residentPair(unsigned m,unsigned tex){
+inline bool residentPair(unsigned m,unsigned tex,unsigned maxSections=32){
     if(!valid(m,48) || !valid(tex,32) || !ld16(tex) || !ld16(tex+2) ||
        ld16(tex)>1024 || ld16(tex+2)>1024 || !ld16(tex+6))return false;
     unsigned n=ld8(m+18),lod=ld8(m+38);
-    if(!n || n>32 || !lod || lod>127 || !valid(m+40,4*(n+1)))return false;
+    if(!n || n>maxSections || !lod || lod>127 || !valid(m+40,4*(n+1)))return false;
     auto start=ld32(m+40);
     if(start<m+40+4*(n+1) || start-m>1048576 || !valid(start,64) ||
        ld8(start)<3 || ld8(start)>41 || ld32(start)!=(0x04000000u|ld8(start)) ||
@@ -473,12 +473,30 @@ struct PropPool {
         else if(last-first>512*384 || (last-first)%384)return {};
         return pool;
     }
-    struct Item {unsigned mesh,mask,action;bool quarterTurn,physics,pickup{};};
+    struct Item {
+        unsigned mesh;
+        std::uint64_t mask;
+        unsigned action;
+        bool quarterTurn,physics,pickup{};
+    };
     Item lookup(unsigned p)const{
         if(p<start || p>=end || (p-start)%384 || slots.vacant[(p-start)/384])return {};
         auto node=ld32(p+8);
         if(!valid(node,8) || ld32(node+4)!=p+8)return {};
         switch(ld32(p+72)-delta){
+            case 0x511a88:{
+                // Gold lives in a small prop slot. Its mesh and texture are
+                // cached FX resources, independent of the inventory table.
+                unsigned ref=delta?0x6e2bc0:0x6e01c0;
+                unsigned epoch=ld32(delta?0x41d878:0x41bf78);
+                unsigned mesh=ld32(ref+12),amount=ld32(p+128);
+                if(!amount || ld32(ref)!=epoch || ld32(ref+16)!=epoch ||
+                   !valid(mesh,300) || ld8(mesh+18)!=64 ||
+                   !residentPair(mesh,ld32(ref+28),64))return {};
+                // Both editions draw the first min(amount,62)+1 sections.
+                auto mask=(1ull<<(std::min(amount,62u)+1))-1;
+                return {mesh,mask,p+88,true,false,true};
+            }
             case 0x511728:return {ld32(p+76),ld32(p+352),0,true,false};
             case 0x511848:return {ld32(p+92),ld32(p+144),ld8(p+104)?p+100:0,true,false};
             case 0x5117b8:return {ld32(p+88),~0u,0,true,false};
@@ -659,7 +677,7 @@ inline unsigned idlePortrait(PreviewInput& preview,unsigned slot,unsigned race,u
         std::fprintf(stderr,"[portrait] model=%u idle=%.2f joints=%zu slot=%u\n",race,time,rig.bones.size(),slot);
     return unsigned(rig.bones.size());
 }
-inline void selectCharacter(unsigned p,unsigned model,const float (&local)[12],const float (&camera)[16],unsigned mask,unsigned texture=0,unsigned slot=4,unsigned race=~0u,unsigned job=~0u,Presentation mode=Presentation::world){
+inline void selectCharacter(unsigned p,unsigned model,const float (&local)[12],const float (&camera)[16],std::uint64_t mask,unsigned texture=0,unsigned slot=4,unsigned race=~0u,unsigned job=~0u,Presentation mode=Presentation::world){
     auto& pose=models.pose[models.poses];
     if(mode!=Presentation::inventory){
         bridge::Models::project(pose,local,camera);
@@ -936,6 +954,53 @@ inline void rosterActors(unsigned desc,bool inventory){
     if(stats && players && frame_count()%100==0)
         std::fprintf(stderr,"[roster] players=%u attachments=%u\n",players,gear);
 }
+// Enemy equipment is a separate object linked from the combat record.
+// Its two visibility bits select VIF/TEX pairs in the active weapon bank.
+inline void enemyGear(unsigned p,unsigned body,unsigned archive,bool pal){
+    unsigned gear=ld32(p+80);
+    if(!currentPose || gear<p+968 || gear>p+1280-12 || !valid(gear,12))return;
+    const unsigned type=ld32(gear)-(pal?0x2240u:0u);
+    const bool paired=type==0x50ce70 || type==0x50cda0;
+    if(!paired && type!=0x50cf40)return;
+    unsigned delta=pal?0x1900:0;
+    // Goblins and orcs load weapons separately. Ogres and other
+    // single-bank enemies keep the weapons alongside the body.
+    switch(archive-delta){
+    case 0x500298:case 0x500370:
+        if(ld8(p+1168)>1)return;
+        archive=delta+0x500448+128*ld8(p+1168);break;
+    case 0x501c80:case 0x501df8:
+        archive=ld32(p+1152);
+        if(archive!=delta+0x501f70 && archive!=delta+0x502090)return;
+        break;
+    }
+    auto hand=[&](unsigned index){
+        if(!index || models.poses>=std::size(models.pose) || models.parts>=256)return;
+        if(!valid(archive,8*index+16))return;
+        unsigned row=archive+8*index;
+        auto named=[](unsigned name,const char* suffix){
+            if(!valid(name,80))return false;
+            auto s=reinterpret_cast<const char*>(g_ram+name);
+            auto end=static_cast<const char*>(std::memchr(s,0,80));
+            return end && std::string_view(s,end-s).ends_with(suffix);
+        };
+        unsigned mesh=ld32(row+4),texture=ld32(row+12);
+        if(!named(ld32(row),".vif") || !named(ld32(row+8),".tex") ||
+           mesh==body || !valid(texture,768) || !residentPair(mesh,texture))return;
+        unsigned slot=ld8(mesh+19);
+        unsigned grip=body+16*ld8(body+34)+52*slot;
+        if(slot>=128 || !valid(grip,52) || ld32(grip)>=models.pose[currentPose-1].count)return;
+        unsigned before=models.parts;
+        attach(mesh,texture,body,slot,~0u);
+        static const bool trace=os::env("RTA_ENTITY_TRACE")=="1";
+        if(trace && models.parts>before && frame_count()%100==0)
+            std::fprintf(stderr,"[room] enemy grip %u %s slot %u joint %u\n",unsigned(frame_count()),
+                         reinterpret_cast<const char*>(g_ram+ld32(row)),slot,ld32(grip));
+    };
+    unsigned flags=ld8(gear+4);
+    if(flags&1)hand(ld8(gear+8));
+    if(paired && (flags&2) && gear+152<p+1280)hand(ld8(gear+152));
+}
 inline void residentActors(unsigned desc,unsigned width,unsigned height){
     if(!desc || !directModels() || !valid(ld32(desc),56))return;
     float camera[16];
@@ -977,7 +1042,7 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
                 if(end && std::string_view(s,end-s).ends_with(".tex"))texture=image;
             }
         }
-        selectCharacter(p,model,local,camera,preview.outfit?preview.parts(model,false):ld32(p+544),texture,
+        selectCharacter(p,model,local,camera,preview.outfit?preview.parts(model,false):ld64(p+544),texture,
                         4,~0u,~0u,preview.outfit?Presentation::selection:Presentation::world);
         if(!currentPose)continue;
         ++drawn;
@@ -988,6 +1053,7 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
         auto kind=preview.outfit?EntityKind::preview:
             ld32(p+1064)==model?EntityKind::npc:
             ld16(p+562) && valid(ld32(p+36),16)?EntityKind::enemy:EntityKind::actor;
+        if(kind==EntityKind::enemy && ld32(archive+12)==model)enemyGear(p,model,archive,desc==0x4516c8);
         models.classify(first,kind);
         if(models.poses>first+1)models.classify(first+1,EntityKind::equipment,first);
         static const bool trace=os::env("RTA_ENTITY_TRACE")=="1";
@@ -1079,6 +1145,10 @@ inline void residentProps(unsigned desc,unsigned width,unsigned height,champions
         models.identity[models.poses]=objectId;
         models.entity[models.poses].kind=item.pickup?champions::EntityKind::pickup:champions::EntityKind::prop;
         auto& entity=models.entity[models.poses];
+        // Keep tiny coins legible in dark areas using the per-model
+        // lighting override. Other pickups retain the level lighting.
+        if(stride==384 && type==0x511a88)
+            entity.previewLight={{1.f,1.f,1.f},{.55f,.5f,.35f},{-.32f,-.48f,-.81f},true};
         if(stride==384 && type==0x50dc78){
             entity.sampleCrystal=entity.pedestal=true;
             entity.lightOrigin=center;
@@ -2036,6 +2106,8 @@ inline void snapshot(unsigned records,const char* edition){
             ld32(0x506088)==1 && !ld32(0x506084) && !ld32(0x50602c);
         if(desc && ld32(pal?0x4f8a20:0x4f7120)==1)
             ui::source.pending.orderArenaText();
+        // The automap camera indexes the large, corner and off presets.
+        if(desc)ui::source.pending.mapMode(ld32(pal?0x4f9d00:0x4f8400));
         in.interfaceId=ui::exchange.publish(ui::source.pending);
         models.footCount=models.poses=models.joints=models.previewJoints=models.parts=models.rejected=0;
         firstJoint=jointCount=currentPose=0;

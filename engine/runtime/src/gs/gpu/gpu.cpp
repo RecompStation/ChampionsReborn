@@ -5834,6 +5834,7 @@ struct PendingLayout {
     engine::presentation::Stamp stamp{};
     void take(ui::List& list,std::uint64_t tick,unsigned epoch,std::uint64_t area){
         stamp={area,tick,epoch};
+        ui.mapPreset=list.mapPreset;
         ui.map=std::move(list.map);
         ui.sprites=std::move(list.sprites);
     }
@@ -5911,7 +5912,7 @@ void drawInterface(ui::List& list,unsigned w,unsigned h,std::uint64_t tick,unsig
     const engine::presentation::Stamp current{f.zone,tick,epoch};
     if(!list.restarted && current.follows(prefix) && f.sameWorld(old) &&
        tick==old.tick+2 && (f.coverage&native_frame::Frame::hud)){
-        if(list.map.empty() && !early.map.empty()){
+        if(list.mapPreset!=2 && list.mapPreset==early.mapPreset && list.map.empty() && !early.map.empty()){
             list.map=std::move(early.map);
             f.coverage|=native_frame::Frame::automap;
         }

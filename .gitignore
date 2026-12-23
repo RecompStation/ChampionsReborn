@@ -12,6 +12,9 @@
 !/examples/skill-lab/
 /examples/skill-lab/*
 !/examples/skill-lab/manifest.json
+!/examples/companions/
+/examples/companions/*
+!/examples/companions/manifest.json
 !/Content/
 /Content/*
 !/Content/Base/

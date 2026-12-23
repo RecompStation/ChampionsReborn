@@ -151,7 +151,7 @@ inline bool install(){
         auto &b=r.branches[job];
         if(!b.size)continue;
         for(unsigned i=0;i<b.size;i++){
-            auto n=b.nodes[i];
+            const auto& n=b.nodes[i];
             unsigned dst=page(job)+i*40;
             if(n.source>=donorStart)importAbility(job,n.source,true);
             if(n.source<firstCustom || n.source>=donorStart){
@@ -163,12 +163,13 @@ inline bool install(){
             }
             st32(dst+32,n.x);st32(dst+36,n.y);
             unsigned kind=1,parent=n.parent?0:~0u;
-            if(n.parent>=firstCustom+2 && n.parent<donorStart+2)parent=n.parent-2;
+            if(!n.prerequisites.empty())parent=~0u;
+            else if(n.parent>=firstCustom+2 && n.parent<donorStart+2)parent=n.parent-2;
             else if(n.parent>=2){
                 unsigned src=nativeNode(job,n.parent-2);
                 kind=ld8(src);parent=ld32(src+8);
             }
-            st32(dst+16,kind);st32(dst+24,parent);st32(dst+28,n.parent?0:~0u);
+            st32(dst+16,kind);st32(dst+24,parent);st32(dst+28,parent==~0u?~0u:0);
         }
         for(unsigned k=0;k<40;k+=4)st32(page(job)+40*b.size+k,ld32(original(job)+40*nativeCount[job]+k));
     }
@@ -182,7 +183,7 @@ inline bool install(){
         }
     }
     st32(marker,magic);
-    std::fprintf(stderr,"[RTA_RANKS_V1] [RTA_COMPANIONS_V2] [RTA_COMPANIONS_V1] [RTA_RECIPES_V1] [RTA_PASSIVES_V1] [RTA_SKILLS_V2] [RTA_TREES_V1] [RTA_SKILL_CAP128_V2] registered %u skills\n",r.count);
+    std::fprintf(stderr,"[RTA_GROUPS_V1] [RTA_LINKS_V1] [RTA_RANKS_V1] [RTA_COMPANIONS_V2] [RTA_COMPANIONS_V1] [RTA_RECIPES_V1] [RTA_PASSIVES_V1] [RTA_SKILLS_V2] [RTA_TREES_V1] [RTA_SKILL_CAP128_V2] registered %u skills\n",r.count);
     return true;
 }
 inline unsigned address(unsigned addr){
@@ -366,11 +367,67 @@ inline unsigned rank(unsigned seat,unsigned id){
     }
     return 0;
 }
+// Both editions store spell ranks by ID and attribute ranks by class table
+// index. Consult the active player's saved ranks, never another player's page.
+inline bool hasParent(unsigned seat,unsigned job,unsigned source){
+    if(source>=firstCustom && source<donorStart)return rank(seat,source)>0;
+    const unsigned node=nativeNode(job,source),id=ld32(node+8);
+    if(ld8(node)==1)return rank(seat,id)>0;
+    const unsigned base=original(0)-18584-2760+job*2696;
+    for(unsigned i=0;i<48;i++)if(id && ld32(base+i*56)==id && !ld32(base+i*56+4)){
+        unsigned value=ld8(party+seat*0x4c30+239+i);
+        return value>0 && value<=20;
+    }
+    return false;
+}
+inline bool meets(unsigned seat,unsigned job,const Node& n){
+    if(n.parent==groupedParents){
+        unsigned long long required=0,learned=0;
+        for(unsigned i=0;i<n.prerequisites.size();++i){
+            unsigned group=n.groups[i];
+            bool known=hasParent(seat,job,n.prerequisites[i]);
+            if(!group){
+                if(!known)return false;
+            }else{
+                required|=1ull<<group;
+                if(known)learned|=1ull<<group;
+            }
+        }
+        return required==learned;
+    }
+    const bool all=n.parent==allParents;
+    for(unsigned key:n.prerequisites)
+        if(hasParent(seat,job,key)!=all)return !all;
+    return all;
+}
+inline std::optional<bool> requirements(unsigned seat,unsigned address){
+    if(seat>=4 || !registry().edited)return {};
+    unsigned job=ld32(party+seat*0x4c30+80);
+    if(job>=7)return {};
+    unsigned offset=address-page(job);
+    auto& branch=registry().branches[job];
+    if(offset%40 || offset/40>=branch.size)return {};
+    const auto& node=branch.nodes[offset/40];
+    if(node.prerequisites.empty())return {};
+    return meets(seat,job,node);
+}
 inline bool eligible(unsigned seat,const Skill &s){
     unsigned hero=party+seat*0x4c30;
     return seat<4 && s.allows(ld32(hero+80)) && ld8(hero+88)>=s.level;
 }
 inline bool learn(unsigned seat,unsigned id){
+    if(seat<4 && registry().edited){
+        unsigned job=ld32(party+seat*0x4c30+80);
+        if(job<7){
+            auto& branch=registry().branches[job];
+            for(unsigned i=0;i<branch.size;i++){
+                const auto& node=branch.nodes[i];
+                unsigned row=page(job)+40*i;
+                if(!node.prerequisites.empty() && ld8(row)==1 && ld32(row+8)==id && !meets(seat,job,node))
+                    return false;
+            }
+        }
+    }
     if(id<102)return true;
     auto s=registry().find(id);
     if(!s || !install() || !eligible(seat,*s))return false;

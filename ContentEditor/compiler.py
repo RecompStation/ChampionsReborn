@@ -213,7 +213,7 @@ def skill_warnings(packs, current):
     # Propagate prerequisite levels through every branch including replacements,
     # native donors and links to skills supplied by another installed pack.
     required={}
-    for j,i,x,y,p in sorted(c.trees.layout(packs),key=lambda row:row[3]):
+    for j,i,x,y,p,*refs in sorted(c.trees.layout(packs),key=lambda row:row[3]):
         job=c.trees.CLASS_IDS[j]
         if i in skills:
             level=skills[i]['level']
@@ -223,9 +223,18 @@ def skill_warnings(packs, current):
             origin=c.trees.CLASS_IDS[source]
             level=c.trees.LEVELS[origin][index]
             label=c.trees.TREES[origin][index][5]
-        parent=required.get((j,p-2),1)
+        if not refs and p>=2:refs=[p-2]
+        if p==c.trees.GROUPED_PARENTS:
+            groups={}
+            for value in refs:
+                g,k=divmod(value,c.trees.GROUP_STRIDE)
+                groups.setdefault(g or -(k+1),[]).append(required[j,k])
+            parent=max(min(levels) for levels in groups.values())
+            refs=[value%c.trees.GROUP_STRIDE for value in refs]
+        else:
+            parent=(max if p==c.trees.ALL_PARENTS else min)((required[j,k] for k in refs),default=1)
         required[j,i]=max(level,parent)
-        if parent>level and (i in skills or p-2 in skills or job in current.get('skillTrees',{})):
+        if parent>level and (i in skills or any(k in skills for k in refs) or job in current.get('skillTrees',{})):
             warnings.append(f'{job} / {label} unlocks at level {level}, but its prerequisite path requires level {parent}.')
     return list(dict.fromkeys(warnings))
 

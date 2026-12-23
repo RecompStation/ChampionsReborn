@@ -959,7 +959,7 @@ def decode_pack(raw):
             require(not last_override,REPAIR)
             if row.startswith(b't,'):
                 fields=row.split(b',')[1:]
-                require(len(fields)==5 and all(x.isdigit() for x in fields),REPAIR)
+                require(5<=len(fields)<5+trees.MAX_NODES and all(x.isdigit() for x in fields),REPAIR)
                 plan.append(tuple(map(int,fields)))
                 continue
             require(not plan,REPAIR)
@@ -1309,6 +1309,8 @@ def prepare(root, game, progress, binary=None, *, reference=None, with_names=Fal
     if binary:
         import mmap
         with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            grouped_links=image.find(b"RTA_GROUPS_V1")>=0
+            multi_links=image.find(b"RTA_LINKS_V1")>=0
             has_ranks=image.find(b"RTA_RANKS_V1")>=0
             companions=image.find(b"RTA_COMPANIONS_V2")>=0
             recipes=image.find(b"RTA_RECIPES_V1")>=0
@@ -1318,6 +1320,12 @@ def prepare(root, game, progress, binary=None, *, reference=None, with_names=Fal
             has_skills=image.find(b"RTA_SKILLS_V2")>=0
             require(image.find(b"RTA_CONTENT_V1") >= 0 and image.find(b"RTA_SHOPS_V3") >= 0, 'Rebuild this ISO once for Reborn gameplay.')
     def supported(blob):
+        if binary and not grouped_links:
+            require(not any(row.startswith(b't,') and row.split(b',')[5]==b'374' for row in blob.partition(b'~')[2].split(b';')),
+                    "Rebuild this ISO for grouped skill prerequisites.")
+        if binary and not multi_links:
+            require(not any(row.startswith(b't,') and row.count(b',')>5 for row in blob.partition(b'~')[2].split(b';')),
+                    "Rebuild this ISO for multiple skill prerequisites.")
         if binary and not has_ranks:require(b"@" not in blob and not re.search(rb",[^,]*[.][0-9]+[.][a-f0-9]*[.]",blob),"Rebuild this ISO for skill rank progression.")
         require(companions or b"^" not in blob.partition(b"~")[2],"Rebuild this ISO for companion skills.")
         require(recipes or b"!" not in blob.partition(b"~")[2],"Rebuild this ISO for composite skills.")

@@ -175,6 +175,56 @@ class Skills(unittest.TestCase):
             self.skill['tree']=invalid
             with self.assertRaisesRegex(ValueError,'class'):self.build()
 
+    def test_inherited_prerequisites(self):
+        self.skill['tree']='warrior'
+        changes={'n9':dict(parent=['n7','n1'],match='all')}
+        self.nova['skillTrees']={'warrior':changes}
+        for ancestor in ('n1','n4'):
+            changes['n9']['parent']=['n7',ancestor]
+            with self.assertRaisesRegex(ValueError,'already requires'):self.build()
+        # An alternative path to Critical Hit makes Slashing meaningful again.
+        changes['n7']=dict(parent=['n4','n2'],match='any')
+        changes['n9']['parent']=['n7','n1']
+        self.build()
+        changes['n7']['match']='all'
+        with self.assertRaisesRegex(ValueError,'already requires'):self.build()
+
+    def test_multiple_prerequisites(self):
+        self.skill['tree']='warrior'
+        parents=['n0','s102','n1']
+        edit=dict(parent=parents,match='all')
+        self.nova['skillTrees']={'warrior':{'n3':edit,'s102':dict(x=127,y=24)}}
+        all_of=self.build()
+        self.assertIn(b't,0,3,127,121,373,0,1,102',all_of)
+        self.assertEqual(c.decode_pack(c.encode_pack(all_of)),all_of)
+        c.validate_gameplay(c.split_names(all_of)[0])
+        parents.reverse()
+        self.assertEqual(self.build(),all_of)
+        edit['match']='any'
+        any_of=self.build()
+        self.assertIn(b't,0,3,127,121,372,0,1,102',any_of)
+        self.assertNotEqual(c.gameplay_hash(any_of),c.gameplay_hash(all_of))
+        self.assertEqual(c.saved_items(c.split_names(all_of)[0].decode()),
+                         c.saved_items(c.split_names(any_of)[0].decode()))
+        edit.update(match='grouped',groups={'n0':1,'n1':1})
+        mixed=self.build()
+        self.assertIn(b't,0,3,127,121,374,512,513,102',mixed)
+        self.assertEqual(c.decode_pack(c.encode_pack(mixed)),mixed)
+        c.validate_gameplay(c.split_names(mixed)[0])
+        for invalid in [{'n2':1},{'n0':True},{'n1':47},None]:
+            edit['groups']=invalid
+            with self.assertRaises(ValueError):self.build()
+        del edit['groups']
+        edit['match']='any'
+        for refs in [[],['n0','n0'],['n3','n1'],['n0','n6'],['unknown'],[None],'n0']:
+            edit['parent']=refs
+            with self.assertRaises(ValueError):self.build()
+        edit.update(parent=parents,match='oops')
+        with self.assertRaises(ValueError):self.build()
+        # Replacing a weapon mastery carries its inherited either-link along.
+        self.nova['skillTrees']={'warrior':{'s102':{'replace':'n0'}}}
+        self.assertIn(b't,0,3,127,121,372,1,102',self.build())
+
     def test_tree_cache_validation(self):
         for plan in [[(0,0,17,24,0),(0,1,18,25,0)],
                      [(0,0,17,24,1)],[(0,0,17,24,3),(0,1,17,105,2)]]:

@@ -174,6 +174,12 @@ def assignments(value):
     return tuple(k for k in CLASS_IDS if k in keys)
 
 
+# 0 is unrestricted, 1 is the original either-mastery rule, and
+# single prerequisites use source + 2. Extended records append source IDs.
+ANY_PARENT,ALL_PARENTS,GROUPED_PARENTS=372,373,374
+GROUP_STRIDE=512  # Low bits hold the source ID, group zero means individually required.
+
+
 def layout(packs):
     skills={}
     edits={}
@@ -186,7 +192,7 @@ def layout(packs):
             if job not in TREES or type(values)!=dict:raise ValueError('Unknown tree '+job)
             dest=edits.setdefault(job,{})
             for key,edit in values.items():
-                if key in dest or type(edit)!=dict or set(edit)-{'x','y','parent','replace'}:
+                if key in dest or type(edit)!=dict or set(edit)-{'x','y','parent','replace','match','groups'}:
                     raise ValueError(f'{job} conflicting or invalid edit for {key}')
                 dest[key]=edit
     if not edits and all(jobs==('wizard',) for jobs in skills.values()) and len(skills)<=2:
@@ -217,9 +223,19 @@ def layout(packs):
                 if type(x)!=int or type(y)!=int or not 17<=x<=237 or not 24<=y<=MAX_Y:
                     raise ValueError(f'{job} invalid placement for {key}')
                 nodes[key][:2]=[x,y]
+            if 'match' in edit and (not isinstance(edit.get('parent'),list) or edit['match'] not in ('any','all','grouped')):
+                raise ValueError(f'{job} invalid prerequisite rule for {key}')
+            if 'groups' in edit or edit.get('match')=='grouped':
+                groups=edit.get('groups')
+                if (edit.get('match')!='grouped' or type(groups)!=dict or
+                    any(k not in edit['parent'] or type(g)!=int or not 1<=g<MAX_NODES for k,g in groups.items())):
+                    raise ValueError(f'{job} invalid prerequisite groups for {key}')
             if 'parent' in edit:
                 p=edit['parent']
-                if not isinstance(p,str) or p and p not in nodes and p not in redirects:
+                if isinstance(p,list):
+                    if not 1<=len(p)<MAX_NODES or any(not isinstance(k,str) or not k for k in p):
+                        raise ValueError(f'{job} invalid prerequisites for {key}')
+                elif not isinstance(p,str) or p=='either':
                     raise ValueError(f'{job} invalid prerequisite for {key}')
                 nodes[key][2]=p
         for key,(x,y,parent) in nodes.items():
@@ -230,33 +246,72 @@ def layout(packs):
                 if not pos:raise ValueError(f'{job} needs a free position for {key}')
                 x,y=nodes[key][:2]=pos
             if not free(x,y):raise ValueError(f'{job} overlap at {key}')
-        for key,(x,y,parent) in nodes.items():
-            parent=redirects.get(parent,parent)
+        inherited={}
+        links={}
+        for key,(x,y,parent) in sorted(nodes.items(),key=lambda item:item[1][1]):
             if parent=='either':
                 roots=['n'+str(i) for i,n in enumerate(original) if n[0] in (60,61)]
                 if len(roots)==1:parent=redirects.get(roots[0],roots[0])
-                elif any(root in redirects or nodes[root][1]+78>y for root in roots):
-                    raise ValueError(f'{job} choose an explicit prerequisite for {key} before moving or replacing weapon mastery')
-            if parent not in ('','either') and nodes[parent][1]+78>y:
-                raise ValueError(f'{job} prerequisite must be above {key}')
-            rows.append((index,int(key[1:]),x,y,0 if not parent else 1 if parent=='either' else int(parent[1:])+2))
+                elif any(root in redirects for root in roots):parent=roots
+                elif any(nodes[root][1]+78>y for root in roots):
+                    raise ValueError(f'{job} weapon mastery must be above {key}')
+            if isinstance(parent,list):
+                refs=[redirects.get(p,p) for p in parent]
+                if len(set(refs))!=len(refs):raise ValueError(f'{job} duplicate prerequisite for {key}')
+            else:
+                parent=redirects.get(parent,parent)
+                refs=[] if parent in ('','either') else [parent]
+
+            for p in refs:
+                if p not in nodes:raise ValueError(f'{job} unknown prerequisite {p} for {key}')
+                if nodes[p][1]+78>y:raise ValueError(f'{job} prerequisite {p} must be above {key}')
+            if isinstance(parent,list):
+                mode=ALL_PARENTS if changes.get(key,{}).get('match')=='all' else ANY_PARENT
+                edit=changes.get(key,{})
+                if edit.get('match')=='grouped':
+                    pairs=sorted((int(k[1:]),edit['groups'].get(p,0)) for p,k in zip(parent,refs))
+                    link=(GROUPED_PARENTS,*(g*GROUP_STRIDE+k for k,g in pairs))
+                else:
+                    link=(mode,*sorted(int(k[1:]) for k in refs))
+            else:
+                link=(int(parent[1:])+2 if refs else int(parent=='either'),)
+            # Only ancestors common to every alternative are guaranteed.
+            clauses={}
+            for pos,ref in enumerate(refs):
+                for other in refs:
+                    if other in inherited[ref]:
+                        raise ValueError(f'{job} {key} already requires {other} through {ref}')
+                group=1 if link[0]==ANY_PARENT else link[pos+1]//GROUP_STRIDE if link[0]==GROUPED_PARENTS else 0
+                clauses.setdefault(group or -pos-1,[]).append(inherited[ref]|{ref})
+            inherited[key]=set().union(*(set.intersection(*paths) for paths in clauses.values()))
+            links[key]=link
+        # Preserve the original row order and gameplay fingerprint.
+        for key,(x,y,_) in nodes.items():
+            rows.append((index,int(key[1:]),x,y,*links[key]))
     return rows
 
 
 def validate(rows,slots):
     used=set()
     for job,name in enumerate(CLASS_IDS):
-        group={i:(x,y,p) for j,i,x,y,p in rows if j==job}
+        group={i:(x,y,p,refs) for j,i,x,y,p,*refs in rows if j==job}
         if len(group)>MAX_NODES:raise ValueError('A class tree can hold at most 47 nodes including originals. Replace an existing node or select another class.')
-        for i,(x,y,p) in group.items():
-            if any(j<i and abs(x-u)<60 and abs(y-v)<78 for j,(u,v,_) in group.items()):
+        for i,(x,y,p,refs) in group.items():
+            if any(j<i and abs(x-u)<60 and abs(y-v)<78 for j,(u,v,_,_) in group.items()):
                 raise ValueError(f'{CLASS_IDS[job]} overlapping skill nodes at {i}')
             if p==1 and not any(0<=k<len(TREES[name]) and
-                    TREES[name][k][0] in (60,61) and v+78<=y for k,(_,v,_) in group.items()):
+                    TREES[name][k][0] in (60,61) and v+78<=y for k,(_,v,_,_) in group.items()):
                 raise ValueError('Missing weapon mastery prerequisite')
             if i in slots:used.add(i)
             elif i not in DONORS and not 0<=i<len(TREES[name]):raise ValueError('Invalid tree node')
-            if not (17<=x<=237 and 24<=y<=MAX_Y and (p in (0,1) or p>=2 and p-2 in group and group[p-2][1]+78<=y)):
+            if p==GROUPED_PARENTS:
+                if any(not 0<=v<GROUP_STRIDE*MAX_NODES for v in refs):raise ValueError('Invalid prerequisite group')
+                refs=[v%GROUP_STRIDE for v in refs]
+            if p in (ANY_PARENT,ALL_PARENTS,GROUPED_PARENTS):
+                if not refs or refs!=sorted(set(refs)):raise ValueError('Invalid prerequisite list')
+            elif refs or not 0<=p<ANY_PARENT:raise ValueError('Invalid prerequisite encoding')
+            elif p>=2:refs=[p-2]
+            if not (17<=x<=237 and 24<=y<=MAX_Y and all(k in group and group[k][1]+78<=y for k in refs)):
                 raise ValueError('Invalid tree position or link')
     if rows and used!=slots:raise ValueError('Missing class assignment')
     if len({(j,i) for j,i,*_ in rows if 0<=j<len(CLASS_IDS)})!=len(rows):raise ValueError('Invalid or duplicate tree record')

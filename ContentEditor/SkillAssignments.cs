@@ -30,10 +30,10 @@ public partial class Editor
     {
         if(doc["skillTrees"] is not JsonObject plans || plans[job] is not JsonObject edits)return;
         string key="s"+skill["slot"];
-        string fallback=edits[key]?["replace"]?.ToString()??edits[key]?["parent"]?.ToString()??"";
+        string fallback=edits[key]?["replace"]?.ToString()??(edits[key]?["parent"] is JsonValue parent?parent.ToString():"");
+        var removed=edits[key];
         edits.Remove(key);
-        foreach(var edit in edits)
-            if(edit.Value?["parent"]?.ToString()==key)edit.Value!["parent"]=fallback;
+        RemoveReferences(edits,key,fallback,removed);
         if(edits.Count==0)plans.Remove(job);
         if(plans.Count==0)doc.Remove("skillTrees");
     }
@@ -76,7 +76,7 @@ public partial class Editor
             var jobs=JobKeys.Where(k=>all || flags[k].IsChecked).ToArray();
             if(all==(skill["tree"]!.ToString()=="all") && Assigned(skill).ToHashSet().SetEquals(jobs))return;
             var removed=Assigned(skill).Except(jobs).Where(j=>doc["skillTrees"]?[j] is JsonObject edits &&
-                (edits.ContainsKey("s"+skill["slot"]) || edits.Any(e=>e.Value?["parent"]?.ToString()=="s"+skill["slot"]))).ToArray();
+                (edits.ContainsKey("s"+skill["slot"]) || edits.Any(e=>ExplicitLinks(e.Value).Contains("s"+skill["slot"])))).ToArray();
             if(removed.Length>0 && !Confirm("Remove placements and reconnect dependents in "+string.Join(", ",removed.Select(JobTitle))+"?")){
                 ShowFlags();return;
             }

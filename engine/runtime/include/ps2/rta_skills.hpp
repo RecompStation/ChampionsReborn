@@ -81,7 +81,17 @@ struct Skill {
         return ids[type];
     }
 };
-struct Node { unsigned source,x,y,parent; };
+constexpr unsigned anyParent=372,allParents=373,groupedParents=374,groupStride=512;
+struct Node {
+    unsigned source,x,y,parent;
+    std::vector<unsigned> prerequisites;
+    std::vector<unsigned char> groups; // zero is mandatory, positive groups each need one learned skill
+    bool connects(unsigned key,unsigned id)const{
+        if(!prerequisites.empty())
+            return std::binary_search(prerequisites.begin(),prerequisites.end(),key);
+        return parent==1 ? id==60 || id==61 : parent==key+2;
+    }
+};
 constexpr unsigned donorStart=230, donorEnd=donorStart+7*20;
 static_assert(donorStart>=skillEnd);
 struct Branch { std::array<Node,pageCapacity> nodes{}; unsigned size=0; };
@@ -206,7 +216,20 @@ struct Registry {
                 if(branch.size==pageCapacity)return false;
                 auto &n=branch.nodes[branch.size++];
                 if(!read(n.source,0,donorEnd-1)||!read(n.x,17,237)||!read(n.y,24,1480)||
-                   !read(n.parent,0,donorEnd+1)||!row.empty())return false;
+                   !read(n.parent,0,groupedParents))return false;
+                if(n.parent>=anyParent){
+                    do{
+                        unsigned key;
+                        if(!read(key,0,n.parent==groupedParents?pageCapacity*groupStride-1:donorEnd-1))return false;
+                        if(n.parent==groupedParents){
+                            n.groups.push_back(key/groupStride);
+                            key%=groupStride;
+                        }
+                        if(key>=donorEnd || n.prerequisites.size()>=pageCapacity-1 ||
+                           (!n.prerequisites.empty() && key<=n.prerequisites.back()))return false;
+                        n.prerequisites.push_back(key);
+                    }while(!row.empty());
+                }else if(!row.empty())return false;
                 if(n.source>=donorStart){
                     unsigned donor=n.source-donorStart;
                     if(donor%20>=nativeCount[donor/20])return false;
@@ -383,12 +406,12 @@ struct Registry {
         }
         for(auto &b:next.branches)for(unsigned i=0;i<b.size;i++){
             auto &n=b.nodes[i];
-            bool linked=n.parent<2;
+            unsigned found=0;
             for(unsigned j=0;j<b.size;j++){
                 if(i!=j && b.nodes[j].source==n.source)return false;
-                if(b.nodes[j].source+2==n.parent && b.nodes[j].y+78<=n.y)linked=true;
+                if(n.parent>=2 && n.connects(b.nodes[j].source,0) && b.nodes[j].y+78<=n.y)++found;
             }
-            if(!linked)return false;
+            if(n.parent>=2 && found!=(n.prerequisites.empty()?1:n.prerequisites.size()))return false;
         }
         *this=std::move(next);
         return true;

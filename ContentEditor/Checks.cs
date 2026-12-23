@@ -43,6 +43,46 @@ public partial class Editor
         Check(Assigned(originalSkill).SequenceEqual(new[]{"warrior","wizard"}),"Class selection did not persist");
         Check(TreeNodes("warrior").ContainsKey("s102") && !TreeNodes("cleric").ContainsKey("s102"),"Unexpected skill access");
         Validate();Snapshot("shared-skill");
+        Navigate("Trees","warrior");
+        void PortClick(string node,string port){
+            var view=(ScrollViewer)((DockPanel)Form.Children[2]).Children[0];
+            ((Canvas)view.Content).Children.OfType<Button>().Single(b=>b.Tag?.ToString()==node && b.Content.ToString()==port)
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        var warrior=TreeNodes("warrior");
+        var ancestors=Inherited(warrior);
+        Check(ancestors["n9"].IsSupersetOf(["n1","n4","n7"]) && !ancestors["n3"].Contains("n1"),"Inherited choices");
+        PortClick("n1","OUT");PortClick("n9","IN");
+        Check(TreeNodes("warrior")["n9"].Parent=="n7" && doc["skillTrees"]?["warrior"]?["n9"]==null,"Duplicate path accepted");
+        treeFocus="n9";Draw(false);
+        var rulesMenu=((StackPanel)((DockPanel)Form.Children[2]).Children[1]).Children.OfType<StackPanel>()
+            .SelectMany(p=>p.Children.OfType<Button>()).Single(b=>b.ContextMenu!=null).ContextMenu;
+        Check(!rulesMenu.Items.OfType<MenuItem>().Single(m=>m.Tag?.ToString()=="n1").IsEnabled,"Inherited prerequisite enabled");
+        var drop=DropPoint(warrior,warrior["n9"],222,324,1480,true);
+        Check(drop==(237,306,""),"Snap to Warrior row and column "+drop+" "+string.Join(" ",warrior.Values.Select(n=>$"{n.Key}:{n.X}/{n.Y}")));
+        Check(DropPoint(warrior,warrior["n9"],222,324,1480,false)==(222,324,""),"Fine movement");
+        Check(DropPoint(warrior,warrior["n9"],68,306,1480,true).Error!="","Occupied drop");
+        Check(DropPoint(warrior,warrior["n9"],237,121,1480,true).Error!="","Invalid parent height");
+        var targetNode=TreeNodes("warrior").Values.First(n=>Math.Abs(n.X-127)<3 && n.Y<43);
+        PortClick(targetNode.Key,"OUT");PortClick("n3","IN");
+        Check(TreeNodes("warrior")["n3"].Parents.Length==3,"Did not extend the original mastery choices");
+        TreePicker("Grouped").SelectedItem="Grouped";
+        var rules=(StackPanel)((DockPanel)Form.Children[2]).Children[1];
+        rules.Children.OfType<StackPanel>().SelectMany(p=>p.Children.OfType<ComboBox>())
+            .Single(c=>c.Tag?.ToString()==targetNode.Key).SelectedItem="Required";
+        var grouped=TreeNodes("warrior")["n3"];
+        Check(grouped.Clauses().Count()==2 && grouped.Groups!.Keys.ToHashSet().SetEquals(["n0","n1"]),"Mixed rule");
+        Validate();Snapshot("grouped");
+        TreePicker("All selected skills").SelectedItem="All selected skills";
+        Check(TreeNodes("warrior")["n3"].All,"Missing all-of rule");
+        Validate();Snapshot("links");
+        Requirements("n0",targetNode.Key);
+        Check(TreeNodes("warrior")["n3"].Parents.Length==2 && TreeNodes("warrior")["n3"].All,"Multiple choices");
+        Requirements(targetNode.Key);
+        Check(TreeNodes("warrior")["n3"].Parent==targetNode.Key,"Single choice");
+        Requirements();
+        Check(TreeNodes("warrior")["n3"].Parents.Length==0,"Clear prerequisites");
+        doc.Remove("skillTrees");Navigate("Skills");
         CreateSkill("summon_test",null,"11");
         var prototype=Skills.Last();
         Check(prototype["companions"]![0]!["creature"]!.ToString()=="11","Summon template");
@@ -186,7 +226,14 @@ public partial class Editor
             .OfType<StackPanel>().SelectMany(p=>p.Children.OfType<ComboBox>()).Single(c=>c.Items.Contains(option));
         TreePicker("Add as a separate node").SelectedItem="Dodge  ·  n4";
         Check(!TreeNodes("warrior").ContainsKey("n4") && TreeNodes("warrior")["n7"].Parent=="s102","Replacement failed");
-        TreePicker("No prerequisite").SelectedItem=TreeNodes("warrior")["n0"].Name+"  ·  n0";
+        void Requirements(params string[] keys){
+            var panel=(StackPanel)((DockPanel)Form.Children[2]).Children[1];
+            var menu=panel.Children.OfType<StackPanel>().SelectMany(p=>p.Children.OfType<Button>())
+                .Single(b=>b.ContextMenu!=null).ContextMenu;
+            foreach(var item in menu.Items.OfType<MenuItem>())item.IsChecked=item.Tag is string k && keys.Contains(k);
+            menu.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent));
+        }
+        Requirements("n0");
         Check(TreeNodes("warrior")["s102"].Parent=="n0","Custom link failed");
         Validate();
         Snapshot("replacement");

@@ -20,6 +20,40 @@ int main(){
     assert(!bad.load("test.a,41,9,102,1,1,12,90,35,7,8"));
     assert(!bad.load("test.a,41,0,110,1,1,12,90,35,7,8"));
     assert(!bad.load("test.a,41,0,102,1,21,12,90,35,7,8"));
+    assert(!bad.load("t,0,0,17,24,0;t,0,1,127,121,372,0,0"));
+    assert(!bad.load("t,0,0,17,24,0;t,0,1,127,121,373,0,1"));
+    assert(!bad.load("t,0,0,17,24,0;t,0,1,127,121,373,0,2"));
+    assert(bad.load("t,0,0,17,24,0;t,0,1,237,24,0;t,0,3,127,121,372,0,1"));
+    auto link=bad.branches[0].nodes[2];
+    assert(link.connects(0,60) && link.connects(1,61) && !link.connects(2,60));
+    st8(original(0),1);st32(original(0)+8,60);
+    st8(original(0)+40,0);st32(original(0)+48,16);
+    constexpr unsigned attributes=original(0)-18584-2760;
+    st32(attributes+4*56,16);
+    st16(party+0x4b08,65535);
+    assert(!meets(0,0,link));
+    st8(party+239+4,1);
+    assert(meets(0,0,link));
+    link.parent=allParents;
+    assert(!meets(0,0,link));
+    st16(party+0x4b08,60);st16(party+0x4b0a,1);st16(party+0x4b0c,65535);
+    assert(meets(0,0,link) && !meets(1,0,link));
+    st8(party+239+4,255);
+    assert(!meets(0,0,link));
+    assert(!bad.load("t,0,0,17,24,0;t,0,3,127,121,374,24064"));
+    assert(!bad.load("t,0,0,17,24,0;t,0,3,127,121,374,0,512"));
+    assert(bad.load("t,0,0,17,24,0;t,0,1,237,24,0;t,0,2,127,24,0;t,0,3,127,121,374,512,513,2"));
+    auto grouped=bad.branches[0].nodes[3];
+    assert(grouped.connects(0,60) && grouped.connects(1,16) && grouped.connects(2,102));
+    grouped.prerequisites.back()=102; // Use a custom saved spell rank for the mandatory node.
+    for(unsigned mask=0;mask<8;++mask){
+        st16(party+0x4b0a,mask&1);
+        st8(party+239+4,(mask&2)?1:255);
+        st16(party+0x4b0c,102);st16(party+0x4b0e,(mask>>2)&1);st16(party+0x4b10,65535);
+        assert(meets(0,0,grouped)==bool((mask&4) && (mask&3)));
+        assert(!meets(1,0,grouped));
+    }
+    std::fill_n(g_ram,kRamSize,0);
     const auto &r=registry();
     if(auto file=std::getenv("RTA_ACTION_AUDIT")){
         auto f=std::fopen(file,"rb");

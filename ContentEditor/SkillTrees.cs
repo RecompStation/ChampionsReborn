@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Input;
 using System.Windows.Shapes;
 
 namespace RebornEditor;
@@ -18,7 +19,14 @@ public partial class Editor
     string treeFocus="";
     IEnumerable<JsonArray> OriginalSkills()=>JobKeys.SelectMany(job=>catalog["skillTrees"]![job]!.AsArray())
         .Select(v=>v!.AsArray());
-    sealed record TreeNode(string Key,string Name,int X,int Y,string Parent,JsonObject Data,bool Local=false);
+    sealed record TreeNode(string Key,string Name,int X,int Y,string Parent,JsonObject Data,bool Local=false,
+        string[]? Links=null,bool All=false,Dictionary<string,int>? Groups=null){
+        public IEnumerable<IGrouping<int,string>> Clauses()=>Parents.GroupBy(k=>{
+            int group=Groups?.GetValueOrDefault(k)??(All?0:1);
+            return group==0?-1-Array.IndexOf(Parents,k):group;
+        });
+        public string[] Parents=>Links??(Parent==""?[]:[Parent]);
+    }
     Dictionary<string,TreeNode> TreeNodes(string job)
     {
         var nodes=new Dictionary<string,TreeNode>();
@@ -55,9 +63,14 @@ public partial class Editor
             var node=nodes[key];
             changes.TryGetValue(key,out var e);
             string parent=e?["parent"]?.ToString()??node.Parent;
-            if(parent=="either" && job=="wizard")parent="n0";
-            nodes[key]=node with {X=e?["x"]?.GetValue<int>()??node.X,Y=e?["y"]?.GetValue<int>()??node.Y,
-                Parent=redirects.GetValueOrDefault(parent,parent)};
+            var links=e?["parent"] is JsonArray refs?refs.Select(v=>v!.ToString()).ToArray():
+                parent=="either"?catalog["skillTrees"]![job]!.AsArray().Select((v,i)=>(v,i))
+                    .Where(t=>(int)t.v![0]! is 60 or 61).Select(t=>"n"+t.i).ToArray():
+                parent==""?Array.Empty<string>():new[]{parent};
+            links=links.Select(p=>redirects.GetValueOrDefault(p,p)).Distinct().ToArray();
+            var groups=ReadGroups(e)?.ToDictionary(p=>redirects.GetValueOrDefault(p.Key,p.Key),p=>p.Value);
+            nodes[key]=node with {Groups=groups,X=e?["x"]?.GetValue<int>()??node.X,Y=e?["y"]?.GetValue<int>()??node.Y,
+                Parent=links.Length==1?links[0]:"",Links=links,All=e?["match"]?.ToString()=="all"};
         }
         foreach(var node in nodes.Values.Where(n=>n.X<0).ToArray()){
             var pos=(from y in catalog["treeRows"]!.AsArray().Select(v=>(int)v!)
@@ -71,16 +84,16 @@ public partial class Editor
     void InsertBefore(string job,Dictionary<string,TreeNode> nodes,TreeNode child,string key)
     {
         var edits=doc["skillTrees"]?[job]?.DeepClone().AsObject()??new JsonObject();
-        if(child.Parent=="" || child.Parent=="either")
-            throw new InvalidOperationException("Select a skill with one prerequisite first.");
-        if(key==child.Key || nodes.Values.Any(n=>n.Parent==key) || edits[key]?["replace"]!=null)
+        if(child.Parents.Length==0)
+            throw new InvalidOperationException("Select a skill with prerequisites first.");
+        if(key==child.Key || nodes.Values.Any(n=>n.Parents.Contains(key)) || edits[key]?["replace"]!=null)
             throw new InvalidOperationException("Choose a separate skill with no dependents to insert.");
         if(!nodes.ContainsKey(key) && nodes.Count>=47)
             throw new InvalidOperationException("This tree is full. Replace or remove a node first.");
         JsonObject Record(string id)=>(edits[id]??=new JsonObject()).AsObject();
         var inserted=Record(key);
-        inserted["x"]=child.X;inserted["y"]=child.Y;inserted["parent"]=child.Parent;
-        Record(child.Key)["parent"]=key;
+        inserted["x"]=child.X;inserted["y"]=child.Y;SetLinks(inserted,child.Parents,child.All,child.Groups);
+        SetLinks(Record(child.Key),[key],false);
         // Propagate only enough movement to clear the new node, its links and
         // any nearby icons. Earlier rows never move into later ones unnoticed.
         var placed=new List<(int X,int Y)>{(child.X,child.Y)};
@@ -88,7 +101,7 @@ public partial class Editor
         foreach(var n in nodes.Values.Where(n=>n.Key!=key).OrderBy(n=>n.Y)){
             if(n.Y<child.Y){heights[n.Key]=n.Y;continue;}
             int y=n.Y;
-            if(heights.TryGetValue(n.Parent,out int parent))y=Math.Max(y,parent+78);
+            foreach(var p in n.Parents)if(heights.TryGetValue(p,out int parent))y=Math.Max(y,parent+78);
             foreach(var p in placed)if(Math.Abs(n.X-p.X)<60)y=Math.Max(y,p.Y+78);
             if(y>(int)catalog["treeMaxY"]!)
                 throw new InvalidOperationException("There is no room below this branch. Move a lower node first.");
@@ -115,7 +128,7 @@ public partial class Editor
             if(nodes.ContainsKey("a"+v[6]!["ref"]))used.Add(Identity(v));
         bool replace=current.Key.StartsWith("n") && doc["skillTrees"]?[job]?[current.Key]==null;
         var choices=new Dictionary<string,string>();
-        bool insert=nodes.ContainsKey(current.Parent);
+        bool insert=current.Parents.Length>0 && current.Parents.All(nodes.ContainsKey);
         if(replace || insert)
             foreach(var n in nodes.Values.Where(n=>n.Key.StartsWith("s") && n.Local && n.Key!=current.Key))
                 choices[$"{n.Name} · Custom · {n.Key}"]=n.Key;
@@ -145,7 +158,7 @@ public partial class Editor
         picker.SelectionChanged+=(_,_)=>add.IsEnabled=!nodes.ContainsKey(Key());
         if(replace)Line(panel,add,Btn("Replace selected",()=>Place(true),true));
         else panel.Children.Add(add);
-        if(insert)panel.Children.Add(Btn("Insert between "+nodes[current.Parent].Name+" and "+current.Name,
+        if(insert)panel.Children.Add(Btn(current.Parents.Length>1?"Insert after prerequisites":"Insert between "+nodes[current.Parent].Name+" and "+current.Name,
             ()=>{
                 string k=Key();
                 if(available.TryGetValue(k,out var shared)){
@@ -156,6 +169,34 @@ public partial class Editor
             }));
     }
 
+    static (int X,int Y,string Error) DropPoint(Dictionary<string,TreeNode> nodes,TreeNode moving,
+        int x,int y,int maxY,bool snap)
+    {
+        x=Math.Clamp(x,17,237);y=Math.Clamp(y,24,maxY);
+        var others=nodes.Values.Where(n=>n.Key!=moving.Key && n.Y>=24).ToArray();
+        int low=moving.Parents.Where(nodes.ContainsKey).Select(k=>nodes[k].Y+78).DefaultIfEmpty(24).Max();
+        int high=others.Where(n=>n.Parents.Contains(moving.Key)).Select(n=>n.Y-78).DefaultIfEmpty(maxY).Min();
+        if(snap){
+            int Align(int value,IEnumerable<int> anchors,int radius){
+                var candidates=anchors.Where(a=>Math.Abs(a-value)<=radius).ToArray();
+                if(candidates.Length==0)return value;
+                int distance=candidates.Min(a=>Math.Abs(a-value));
+                // Auto-placed nodes can be a few units off the main row or column.
+                return candidates.Where(a=>Math.Abs(a-value)<=distance+4).GroupBy(a=>a)
+                    .OrderByDescending(g=>g.Count()).ThenBy(g=>Math.Abs(g.Key-value)).First().Key;
+            }
+            x=Align(x,others.Select(n=>n.X).Concat([17,127,237]).Where(v=>v>=17),26);
+            y=Align(y,others.Select(n=>n.Y).Prepend(24).Where(v=>v>=low && v<=high),36);
+            if(low<=high && y>=low-36 && y<=high+36)y=Math.Clamp(y,low,high);
+            if(others.Length>0 && y>others.Max(n=>n.Y))
+                y=Align(y,others.Select(n=>n.Y+88).Where(v=>v<=maxY && v>=low && v<=high),32);
+        }
+        if(y<low || y>high)return (x,y,"Keep prerequisites above their dependents.");
+        if(others.Any(n=>Math.Abs(n.X-x)<60 && Math.Abs(n.Y-y)<78))
+            return (x,y,"Too close to another skill.");
+        return (x,y,"");
+    }
+
     void TreeForm()
     {
         string job=selected;
@@ -163,12 +204,24 @@ public partial class Editor
         if(!nodes.ContainsKey(treeFocus))treeFocus=nodes.Keys.First();
         var current=nodes[treeFocus];
         var local=doc["skillTrees"]?[job]?.AsObject();
-        void Change(Action<JsonObject> action){
+        void Change(Action<JsonObject> action)=>Edit(current,action);
+        void Edit(TreeNode target,Action<JsonObject> action){
+            if(catalog["packs"]!.AsObject().Any(p=>p.Key!=Id && p.Value?["skillTrees"]?[job]?[target.Key]!=null))
+                throw new InvalidOperationException("Another pack controls this placement. Open that pack to edit its requirements.");
+            var previous=doc["skillTrees"]?.DeepClone();
             var trees=(doc["skillTrees"]??=new JsonObject()).AsObject();
             var edits=(trees[job]??=new JsonObject()).AsObject();
-            var record=(edits[current.Key]??=new JsonObject()).AsObject();
-            action(record);
-            if(record.Count==0 && !current.Key.StartsWith("a"))edits.Remove(current.Key);
+            var record=(edits[target.Key]??=new JsonObject()).AsObject();
+            try{
+                action(record);
+                var conflict=RedundantLinks(TreeNodes(job)).Except(RedundantLinks(nodes)).FirstOrDefault();
+                if(conflict!=null)throw new InvalidOperationException(conflict);
+            }catch(Exception ex){
+                if(previous==null)doc.Remove("skillTrees");else doc["skillTrees"]=previous;
+                Draw(false);Message(ex.Message,true);return;
+            }
+            treeFocus=target.Key;
+            if(record.Count==0 && !target.Key.StartsWith("a"))edits.Remove(target.Key);
             if(edits.Count==0)trees.Remove(job);
             if(trees.Count==0)doc.Remove("skillTrees");
             Changed();Draw(false);
@@ -179,7 +232,7 @@ public partial class Editor
             if(doc["skillTrees"]!.AsObject().Count==0)doc.Remove("skillTrees");
             Changed();Draw(false);
         }));
-        Hint("Select a skill, then click empty space to move it. To insert a skill, select the lower node and choose from the skill library.");
+        Hint("Drag a skill or click empty space to move it. Hold Shift to skip snapping. Connect OUT to IN to add a requirement.");
         var layout=new DockPanel{Margin=new Thickness(0,14,0,0)};
         Form.Children.Add(layout);
         int maxY=(int)catalog["treeMaxY"]!;
@@ -192,14 +245,26 @@ public partial class Editor
         layout.Children.Add(panel);
         double X(TreeNode n)=>61+(n.X-17)*1.21;
         double Y(TreeNode n)=>n.Y+17;
-        foreach(var n in nodes.Values){
-            var parents=n.Parent=="either"?catalog["skillTrees"]![job]!.AsArray()
-                .Select((v,i)=>(v,i)).Where(t=>(int)t.v![0]! is 60 or 61).Select(t=>"n"+t.i).ToArray():new[]{n.Parent};
-            foreach(string key in parents)if(nodes.TryGetValue(key,out var p)){
+        foreach(var n in nodes.Values.OrderBy(n=>n.Key==treeFocus || n.Parents.Contains(treeFocus)))
+            foreach(string key in n.Parents)if(nodes.TryGetValue(key,out var p)){
+                bool active=n.Key==treeFocus || key==treeFocus;
                 double mid=(Y(p)+Y(n))/2;
-                board.Children.Add(new Polyline{Stroke=Ink(n.Key==treeFocus?"#ECC48A":"#78979B"),StrokeThickness=2,
+                board.Children.Add(new Polyline{Stroke=Ink(active?"#ECC48A":"#78979B"),StrokeThickness=active?3:2,
                     IsHitTestVisible=false,Points=new PointCollection{new(X(p),Y(p)),new(X(p),mid),new(X(n),mid),new(X(n),Y(n))}});
             }
+        var notice=Text("",13,"#943B26");
+        var cancel=ConnectionPorts(board,viewport,nodes,X,Y,notice,Edit);
+        var ghost=new Border{Width=104,Height=40,CornerRadius=new CornerRadius(5),Opacity=.92,
+            IsHitTestVisible=false,Visibility=Visibility.Hidden};
+        Panel.SetZIndex(ghost,10);board.Children.Add(ghost);
+        (int X,int Y,string Error) Location(TreeNode moving,Point pt)=>DropPoint(nodes,moving,
+            (int)Math.Round((pt.X-61)/1.21)+17,(int)Math.Round(pt.Y)-17,maxY,
+            !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
+        void PlaceNode(TreeNode moving,Point pt){
+            var spot=Location(moving,pt);
+            if(spot.Error!=""){Message(spot.Error,true);notice.Text=spot.Error;return;}
+            if(spot.X==moving.X && spot.Y==moving.Y)return;
+            Edit(moving,o=>{o["x"]=spot.X;o["y"]=spot.Y;});
         }
         string Label(TreeNode n)=>n.Name+"  ·  "+n.Key;
         foreach(var n in nodes.Values){
@@ -209,20 +274,46 @@ public partial class Editor
             button.Content=Text(n.Name,12,focus?"#152933":"#FFFFFF",true);
             button.Padding=new Thickness(4,1,4,1);
             bool narrow=nodes.Values.Any(p=>p!=n && Math.Abs(n.Y-p.Y)<48 && Math.Abs(n.X-p.X)<90);
-            button.Margin=new Thickness(0);button.Width=narrow?68:104;button.Height=48;
+            button.Margin=new Thickness(0);button.Width=narrow?68:104;button.Height=40;
             if(!focus)button.Background=Ink(n.Key.StartsWith("s")?"#216D67":"#365463");
-            Canvas.SetLeft(button,X(n)-button.Width/2);Canvas.SetTop(button,Y(n)-24);
+            Canvas.SetLeft(button,X(n)-button.Width/2);Canvas.SetTop(button,Y(n)-20);
             board.Children.Add(button);
+            Point start=default;
+            bool dragging=false;
+            Point Center(Point pt)=>new(X(n)+pt.X-start.X,Y(n)+pt.Y-start.Y);
+            button.PreviewMouseLeftButtonDown+=(_,e)=>{
+                cancel();start=e.GetPosition(board);button.Focus();
+                e.Handled=true;button.CaptureMouse();
+            };
+            button.LostMouseCapture+=(_,_)=>{dragging=false;ghost.Visibility=Visibility.Hidden;};
+            button.PreviewKeyDown+=(_,e)=>{
+                if(e.Key==Key.Escape && button.IsMouseCaptured){button.ReleaseMouseCapture();e.Handled=true;}
+            };
+            button.PreviewMouseMove+=(_,e)=>{
+                if(!button.IsMouseCaptured || e.LeftButton!=MouseButtonState.Pressed)return;
+                var pt=e.GetPosition(board);
+                if(!dragging && (pt-start).Length<5)return;
+                dragging=true;
+                double edge=e.GetPosition(viewport).Y;
+                if(edge<25)viewport.ScrollToVerticalOffset(viewport.VerticalOffset-12);
+                if(edge>viewport.ActualHeight-25)viewport.ScrollToVerticalOffset(viewport.VerticalOffset+12);
+                var spot=Location(n,Center(pt));
+                ghost.Visibility=Visibility.Visible;
+                ghost.Background=Ink(spot.Error==""?"#16735C":"#A13929");
+                ghost.Child=Text(spot.Error==""?$"{spot.X}, {spot.Y}":"Unavailable",13,"#FFFFFF",true);
+                Canvas.SetLeft(ghost,61+(spot.X-17)*1.21-52);Canvas.SetTop(ghost,spot.Y-3);
+            };
+            button.PreviewMouseLeftButtonUp+=(_,e)=>{
+                if(!button.IsMouseCaptured)return;
+                bool drop=dragging;
+                var pt=Center(e.GetPosition(board));
+                button.ReleaseMouseCapture();e.Handled=true;
+                if(drop)Run(()=>PlaceNode(n,pt));
+                else button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            };
         }
-        var notice=Text("",13,"#943B26");
         board.MouseLeftButtonDown+=(_,e)=>{
-            if(e.OriginalSource!=board)return;
-            var pt=e.GetPosition(board);
-            int x=Math.Clamp((int)Math.Round((pt.X-61)/1.21)+17,17,237),y=Math.Clamp((int)Math.Round(pt.Y)-17,24,maxY);
-            if(nodes.Values.Any(n=>n!=current && Math.Abs(n.X-x)<60 && Math.Abs(n.Y-y)<78)){
-                notice.Text="Too close to another node. Choose a free area.";return;
-            }
-            Change(o=>{o["x"]=x;o["y"]=y;});
+            if(e.OriginalSource==board && !cancel())Run(()=>PlaceNode(current,e.GetPosition(board)));
         };
         panel.Children.Add(Text(current.Name,21,"#215951",true));
         var data=current.Data;
@@ -266,15 +357,29 @@ public partial class Editor
         }
         foreach(var effect in data["effects"]?.AsArray()??new JsonArray())
             panel.Children.Add(Text($"{Pretty(effect!["kind"]!.ToString())} · {Pretty(effect["event"]!.ToString())} · {effect["amount"]} (+{effect["growth"]} per rank)",13));
-        var options=nodes.Values.Where(n=>n.Y+78<=current.Y).ToDictionary(Label,n=>n.Key);
-        options["No prerequisite"]="";
-        if(current.Parent=="either")options["Either weapon mastery"]="either";
-        if(!options.ContainsValue(current.Parent)){
-            notice.Text="Move this skill below its prerequisite or select another link.";
-            options["Choose a valid link"]=current.Parent;
+        panel.Children.Add(Field("Requires",PrerequisitePicker(nodes,current,Change)));
+        if(current.Parents.Length>1){
+            const string any="Any selected skill",all="All selected skills";
+            const string mixed="Grouped";
+            panel.Children.Add(Field("Unlock rule",Choice([any,all,mixed],current.Groups!=null?mixed:current.All?all:any,
+                label=>Run(()=>Change(o=>SetLinks(o,current.Parents,label==all,
+                    label==mixed?current.Parents.ToDictionary(k=>k,k=>current.All?0:1):null))))));
+            if(current.Groups is { } groups){
+                panel.Children.Add(Text("Learn every Required skill and at least one skill from each numbered group.",13));
+                int count=Math.Max(current.Parents.Length,groups.Values.DefaultIfEmpty().Max());
+                var choices=Enumerable.Range(0,count+1).Select(i=>i==0?"Required":"Any of group "+i).ToArray();
+                foreach(string key in current.Parents){
+                    var pick=Choice(choices,choices[groups.GetValueOrDefault(key)],value=>Run(()=>Change(o=>{
+                        var updated=new Dictionary<string,int>(groups){[key]=Array.IndexOf(choices,value)};
+                        SetLinks(o,current.Parents,false,updated);
+                    })));
+                    pick.Tag=key;
+                    panel.Children.Add(Field(nodes.GetValueOrDefault(key)?.Name??key,pick));
+                }
+            }
         }
-        panel.Children.Add(Field("Requires",Choice(options.Keys,options.FirstOrDefault(p=>p.Value==current.Parent).Key??"Choose a valid link",
-            name=>Change(o=>o["parent"]=options[name]))));
+        if(current.Parents.Any(k=>!nodes.TryGetValue(k,out var p) || p.Y+78>current.Y))
+            notice.Text="Remove unavailable prerequisites or move this skill lower.";
         if(current.Key.StartsWith("s") || current.Key.StartsWith("a")){
             var targets=new Dictionary<string,string>{{"Add as a separate node",""}};
             string replace=local?[current.Key]?["replace"]?.ToString()??"";
@@ -296,18 +401,20 @@ public partial class Editor
         panel.Children.Add(Btn("Reset node",()=>Change(o=>o.Clear())));
         if(current.Key.StartsWith("a") && current.Local)
             panel.Children.Add(Btn("Remove added skill",()=>{
-                local!.Remove(current.Key);
+                var removed=local![current.Key];
+                local.Remove(current.Key);
                 if(local.Count==0)doc["skillTrees"]!.AsObject().Remove(job);
                 if(doc["skillTrees"]!.AsObject().Count==0)doc.Remove("skillTrees");
-                foreach(var pair in local)
-                    if(pair.Value?["parent"]?.ToString()==current.Key)pair.Value!.AsObject()["parent"]="";
+                RemoveReferences(local,current.Key,"",removed);
                 Changed();Draw(false);
             }));
         if(nodes.Count>47)notice.Text="Over capacity. Replace a node or remove a skill from this tree.";
         else if(nodes.Values.Any(n=>n.X<17 || n.Y<24))notice.Text="No free position. Move a node or replace an original.";
-        else if(nodes.TryGetValue(current.Parent,out var parent) && int.TryParse(parent.Data["level"]?.ToString(),out int pl) &&
-            int.TryParse(data["level"]?.ToString(),out int level) && pl>level)
-            notice.Text=$"{parent.Name} needs level {pl}. This skill must wait until then.";
+        else if(current.Parents.Length>0 && notice.Text=="" && int.TryParse(data["level"]?.ToString(),out int level)){
+            int needed=current.Clauses().Max(group=>group.Min(k=>
+                int.TryParse(nodes[k].Data["level"]?.ToString(),out int pl)?pl:0));
+            if(needed>level)notice.Text=$"The selected prerequisites delay this skill until at least level {needed}.";
+        }
         panel.Children.Add(notice);
         panel.Children.Add(Text("A prerequisite must sit above its child. Replacing an original inherits its position and connections. Reset any edits to the original first. Saved ranks stay with their skill IDs.",13));
         panel.Children.Add(Text("Validate before saving to check links across packs.",13,"#215951",true));

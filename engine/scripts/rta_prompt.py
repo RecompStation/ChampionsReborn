@@ -812,6 +812,19 @@ def patch_trees(pal):
     # draw clipped segments through the same solid rectangle path as the HUD.
     path=base/'unit_0035.cpp'
     text=path.read_text()
+    # Evaluate extended prerequisites before the disc's fixed mastery cases.
+    probe='    c.r[5].d[0] = ld64((c.r[16].w[0] + 24u));'
+    done='L_001D6488' if pal else 'L_001D576C'
+    if 'skills::requirements(' not in text:
+        if text.count(probe)!=1 or done+':' not in text:raise ValueError('Skill requirement hook changed')
+        text=text.replace(probe, """    if(auto allowed=skills::requirements(c.r[19].w[0],c.r[16].w[0])){
+        set32(c.r[18],*allowed?1u:0u);
+        goto """+done+""";
+    }
+"""+probe)
+    text=text.replace('if(n.parent==1 ? (id!=60 && id!=61) : n.parent!=p.source+2)continue;',
+                      'if(!n.connects(p.source,id))continue;')
+    if text!=path.read_text():path.write_text(text)
     if '// Edited skill links' not in text:
         entry='L_001D670C:' if pal else 'L_001D59F0:'
         start=text.index(entry)
@@ -847,7 +860,7 @@ def patch_trees(pal):
                 for(unsigned j=0;j<b.size;j++){
                     auto &p=b.nodes[j];
                     unsigned id=ld32(base+j*40+8);
-                    if(n.parent==1 ? (id!=60 && id!=61) : n.parent!=p.source+2)continue;
+                    if(!n.connects(p.source,id))continue;
                     int x=ox+int(p.x),X=ox+int(n.x),y=oy+int(p.y),Y=oy+int(n.y),mid=(y+Y)/2;
                     rect(x-2,y+30,x+2,mid+2);
                     if(x!=X)rect(x<X?x:X,mid-2,x<X?X:x,mid+2);

@@ -7,7 +7,11 @@
   },
   "merchants": {
     "hub": [
-      { "item": "reborn.emberfang", "chance": 100, "quantity": 1 }
+      {
+        "item": "reborn.emberfang",
+        "chance": 100,
+        "quantity": 1
+      }
     ],
     "hub2": [],
     "islgnome": [],
@@ -87,5 +91,6 @@
       "max": 4
     }
   ],
-  "labels": {}
+  "labels": {},
+  "skills": []
 }

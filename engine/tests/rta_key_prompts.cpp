@@ -1,4 +1,5 @@
 #include "ps2/rta_keys.hpp"
+#include "ps2/rta_pointer.hpp"
 #include "rta_glyphs.hpp"
 #include <cassert>
 #include <fstream>
@@ -76,7 +77,70 @@ void check(const char* file,const glyphs::Edit (&edits)[N],unsigned marker,
     assert(!writes);
 }
 
+void menuPointer(){
+    using namespace ps2::pointer;
+    begin(100,0);
+    drawing.selected=0;
+    drawing.row(0,320,191,200,0,0);
+    drawing.row(1,320,213,200,5,0); // disabled
+    drawing.row(2,320,235,200,0,1); // hidden
+    drawing.row(3,320,235,200,0,0);
+    publish(100);
+    auto menu=snapshot();
+    assert(menu.live(102) && !menu.live(103));
+    assert(menu.hit(640,360,1280,720,16.f/9)==-1);
+    assert(menu.hit(640,396,1280,720,16.f/9)==3);
+    assert(menu.hit(960,500,1920,1080,4.f/3)==0);
+    assert(menu.hit(100,500,1920,1080,4.f/3)==-1);
+    Navigation nav;
+    nav.point(menu,3,true);
+    assert(nav.tick(menu,100)==Action::down);
+    nav.point(menu,0,false); // motion after click must not retarget
+    assert(nav.tick(menu,102)==Action::none);
+    menu.frame=104;
+    assert(nav.tick(menu,104)==Action::none);
+    menu.selected=3;
+    assert(nav.tick(menu,105)==Action::none);
+    assert(nav.tick(menu,106)==Action::accept);
+    menu.page=1;
+    assert(nav.tick(menu,106)==Action::none);
+    nav.point(menu,0,false);
+    assert(nav.tick(menu,106)==Action::up);
+    assert(nav.tick(menu,107)==Action::none); // stale menu
+    menu.frame=110;
+    assert(nav.tick(menu,110,Action::back)==Action::back);
+
+    nav={};
+    browser(200,2000,4,false,2,7,6);
+    menu=snapshot();
+    auto slot=[&](int y){return menu.hit(320,y,640,448,640.f/448);};
+    assert(slot(133)==-1 && slot(134)==2 && slot(150)==2 && slot(151)==3);
+    assert(slot(218)==6 && slot(219)==-1);
+    nav.point(menu,slot(151),true);
+    assert(nav.tick(menu,200)==Action::up);
+    browser(201,2000,3,false,0,7,0);
+    assert(snapshot().screen==Screen::question);
+    assert(nav.tick(snapshot(),201)==Action::none);
+    browser(202,2000,3,true,5,7,5);
+    menu=snapshot();
+    assert(slot(168)==7 && slot(185)==-1); // new save
+    browser(203,2000,4,false,5,7,5);
+    menu=snapshot();
+    assert(slot(168)==-1); // no empty destination when loading
+
+    inventory(210,3000,0,320,{380,120},false,0);
+    aim(3000,{455,213});
+    assert(inventory(211,3001,1,0,{},false,0).x==-1);
+    auto move=inventory(211,3000,0,320,{},false,0);
+    assert(move.x==455 && move.y==213);
+    assert(inventory(212,3000,0,320,move,false,0).x==-1);
+    aim(3000,{360,100});
+    assert(inventory(213,3000,0,320,move,true,0).x==-1);
+    assert(snapshot().network && snapshot().tip.x==455);
+}
+
 int main(){
+    menuPointer();
     Activity device;
     int axes[6]{};
     device.sample(1,0,axes);

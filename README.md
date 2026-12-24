@@ -4,6 +4,8 @@ Unofficial, experimental x64 port based on [PS2 Native Recomp](https://github.co
 
 ## Play
 
+In list menus and the save/load browser, move the mouse to highlight a row, left-click to choose it and right-click to go back. Scroll to move between rows or hold Shift and scroll to adjust a value. In inventory and shops, move the mouse inside the item panel to steer the in-game pointer. Switching to a controller restores normal controller navigation. Typing a character name leaves your controller preference alone.
+
 Choose PlayStation (default) or Xbox under Controls > Button icons in the launcher and select Apply controls. You can also save your controller preference in Options > Controls > Button Icons in game. Press a bound keyboard key or mouse button to show keycaps for each action's first binding (a spacebar for Space, an up arrow for Shift and a highlighted mouse button for clicks). Use the controller again to restore your chosen icons. Prompts follow local input and leave bindings unchanged.
 
 Download the [setup package](https://github.com/RecompStation/ChampionsReborn/releases/latest) for your platform. Extract it into a writable folder. Use the same launcher for setup, solo play, local co-op and Online Multiplayer.

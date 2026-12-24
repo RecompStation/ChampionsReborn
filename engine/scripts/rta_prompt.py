@@ -826,7 +826,7 @@ def patch_trees(pal):
     text=text.replace('if(n.parent==1 ? (id!=60 && id!=61) : n.parent!=p.source+2)continue;',
                       'if(!n.connects(p.source,id))continue;')
     if text!=path.read_text():path.write_text(text)
-    if '// Edited skill links' not in text:
+    if '// Edited skill links' not in text and '// Regional skill pipes' not in text:
         entry='L_001D670C:' if pal else 'L_001D59F0:'
         start=text.index(entry)
         site=text.index('    c.budget -= 20;',text.index('set32(c.r[22], c.r[30].w[0] - c.r[18].w[0]);',start))
@@ -836,40 +836,7 @@ def patch_trees(pal):
         '''+skip+'''
     }
 '''+text[site:]
-        text=text.replace(entry,entry+'''
-    // Edited skill links
-    if(!c.r[11].w[0] && skills::registry().edited){
-        unsigned base=c.r[10].w[0];
-        int ox=int(c.r[7].w[0])+25,oy=183-int(c.r[8].w[0]);
-        auto rect=[&](int x,int y,int X,int Y){
-            if(y<143)y=143;
-            if(Y>400)Y=400;
-            if(y>=Y || x>=X)return;
-            Cpu pen=c;
-            set32(pen.r[4],unsigned(x));set32(pen.r[5],unsigned(y));
-            set32(pen.r[6],unsigned(X));set32(pen.r[7],unsigned(Y));
-            set32(pen.r[8],5u);set32(pen.r[9],0x80548291u);
-            set32(pen.r[31],0x001D59F0u);
-            pen.pc=FILL_PC;
-            call(pen,pen.pc,depth+1u);
-        };
-        for(unsigned job=0;job<7;job++)if(base==skills::page(job)){
-            auto &b=skills::registry().branches[job];
-            for(unsigned i=0;i<b.size;i++){
-                auto &n=b.nodes[i];
-                if(!n.parent)continue;
-                for(unsigned j=0;j<b.size;j++){
-                    auto &p=b.nodes[j];
-                    unsigned id=ld32(base+j*40+8);
-                    if(!n.connects(p.source,id))continue;
-                    int x=ox+int(p.x),X=ox+int(n.x),y=oy+int(p.y),Y=oy+int(n.y),mid=(y+Y)/2;
-                    rect(x-2,y+30,x+2,mid+2);
-                    if(x!=X)rect(x<X?x:X,mid-2,x<X?X:x,mid+2);
-                    rect(X-2,mid-2,X+2,Y-30);
-                }
-            }
-        }
-    }'''.replace('FILL_PC','0x0017C118u' if pal else '0x0017BD30u'))
+        text=text.replace(entry,entry+'\n    // Edited skill links')
         path.write_text(text)
     path=base/'unit_001E.cpp'
     text=path.read_text()
@@ -886,6 +853,61 @@ def patch_trees(pal):
         if block.count(height)!=3:raise ValueError('Skill sprite layout')
         block=block.replace(height,'if('+match+')set32(c.r[2],'+str(16*(60 if pal else 52))+'u);\n    '+height)
         path.write_text(text[:a]+block+text[b:])
+
+
+def patch_pipes(pal):
+    path=base/'unit_0035.cpp'
+    text=path.read_text()
+    if '// Regional skill pipes' in text:return
+    start=text.index('    // Edited skill links')
+    end=text.index('    set32(c.r[29], c.r[29].w[0] - 256u);',start)
+    code='''    // Regional skill pipes
+    if(!c.r[11].w[0] && skills::registry().edited){
+        skills::drawPipes(c.r[10].w[0],c.r[4].w[0],int(c.r[7].w[0])+25,183-int(c.r[8].w[0]),
+            [&](int x,int y,int X,int Y,unsigned color){
+                Cpu pen=c;
+                set32(pen.r[4],unsigned(x));set32(pen.r[5],unsigned(y));
+                set32(pen.r[6],unsigned(X));set32(pen.r[7],unsigned(Y));
+                set32(pen.r[8],5);set32(pen.r[9],color);
+                set32(pen.r[31],RETURN_PC);
+                pen.pc=FILL_PC;
+                call(pen,pen.pc,depth+1u);
+            });
+    }
+'''.replace('FILL_PC','0x0017C118u' if pal else '0x0017BD30u').replace('RETURN_PC','0x001D670Cu' if pal else '0x001D59F0u')
+    text=text[:start]+code+text[end:]
+    for limit in (7,16):
+        text=text.replace(f'if(c.r[3].w[0]<{limit} && skills::registry().branches[c.r[3].w[0]].size){{',
+                          'if(!skills::stockPipes(c.r[3].w[0])){')
+    key='if(!skills::stockPipes(c.r[3].w[0])){'
+    end=text.index('    c.budget -= 20;',text.index(key))
+    text=text[:end]+'    set32(c.r[3],skills::registry().base(c.r[3].w[0]));\n'+text[end:]
+    if 'ps2/rta_tree_art.hpp' not in text:text='#include "ps2/rta_tree_art.hpp"\n'+text
+    path.write_text(text)
+
+
+def patch_inventory_layers(pal):
+    # The stock sheet contains all of the old nodes and paths. Omit only
+    # this final background sprite when the layout has been rearranged.
+    path=base/'unit_0035.cpp'
+    text=path.read_text()
+    key='L_001D66A0:' if pal else 'L_001D5984:'
+    end='L_001D66DC' if pal else 'L_001D59C0'
+    if '// Baked tree sheet' not in text:
+        text=text.replace(key,key+f"""
+    // Baked tree sheet
+    if(auto job=skills::pageJob(ld32(c.r[29].w[0]+4940));job!=7 && !skills::stockPipes(job))goto {end};""")
+    text=text.replace('183-int(c.r[8]', '185-int(c.r[8]').replace('set32(pen.r[8],5);','set32(pen.r[8],3);')
+    path.write_text(text)
+    path=base/'unit_0037.cpp'
+    text=path.read_text()
+    key='L_001DEB68:' if pal else 'L_001DDDC8:'
+    if '// Spell wheel name' not in text:
+        text=text.replace(key,key+"""
+    // Spell wheel name. Original skill strings come from the disc.
+    if(auto id=ld16(c.r[17].w[0]);skills::registry().find(id) && skills::install())
+        set32(c.r[2],skills::title(ld32(skills::bank+4*id),c.r[2].w[0]));""")
+        path.write_text(text)
 
 
 def patch_classes(pal):
@@ -943,11 +965,11 @@ def patch_classes(pal):
                 site=text.index('    c.r[16].d[0] = ld64((c.r[29].w[0] + 16u));',text.index('L_001B3178:' if pal else 'L_001B2430:'))
                 text=text[:site]+'    rta_options.sandbox.finishClass(c.r[19].w[0]);\n'+text[site:]
             else:
-                text=text.replace('job<7;job++)if(base==skills::page(job))','job<16;job++)if(base==skills::page(job))')
                 entry=text.index('// Edited skill links')
                 site=text.index('    set32(c.r[3], ld32((c.r[3].w[0])));',entry)
                 text=text[:site]+text[site:].replace('    set32(c.r[3], ld32((c.r[3].w[0])));','    set32(c.r[3],skills::classOf(c.r[3].w[0]-80));',1).replace('if(c.r[3].w[0]<7 && skills::registry().branches','if(c.r[3].w[0]<16 && skills::registry().branches',1)
         path.write_text('// RTA class pages\n'+text)
+    patch_pipes(pal)
 
 
 def patch_companions(pal):
@@ -1064,13 +1086,14 @@ def patch_skills():
     patches={
         ('1A5B8C' if pal else '1A525C'):'skills::step(c.r[30].w[0]);',
         ('1D67CC' if pal else '1D5AB0'):'''st32(c.r[29].w[0]+148,
-        skills::nodeIcon(c.r[23].w[0],c.r[21].w[0],c.r[19].w[0],c.r[16].w[0]));''',
-        ('1D8328' if pal else '1D760C'):'''if(unsigned id=ld32(c.r[29].w[0]+148); (id && id<=101) || skills::registry().find(id)){
+        skills::nodeIcon(c.r[23].w[0],c.r[21].w[0],c.r[19].w[0],c.r[16].w[0],int(c.r[18].w[0])));''',
+        ('1D8328' if pal else '1D760C'):'''if(unsigned id=ld32(c.r[29].w[0]+148); (id>=300 && id<440) || (id && id<=101) || skills::registry().find(id)){
         if(auto tex=skills::treeTexture(id)){
             st32(c.r[29].w[0]+148,0x534b4944u);
             set32(c.r[2],tex);
             goto L_RETURN;
         }
+        if(id>=300)goto L_FRAME_done;
         st32(c.r[29].w[0]+148,0x534b4943u);
         unsigned obj=ld32(skills::bank+id*4);
         unsigned method=ld32(obj+96)+56;
@@ -1080,7 +1103,8 @@ def patch_skills():
         call(c,c.pc,depth+1u);
         if(c.pc!=0xRETURNu)return;
         goto L_RETURN;
-    }'''.replace('RETURN',resume),
+    }
+L_FRAME_done:'''.replace('RETURN',resume).replace('FRAME','001D8328' if pal else '001D760C'),
         ('1D82F4' if pal else '1D75D8'):'''if(ld32(c.r[29].w[0]+148)==0x534b4944u)set32(c.r[3],128);
     if(ld32(c.r[29].w[0]+148)==0x534b4943u){
         set32(c.r[5],c.r[5].w[0]+ICON_X);
@@ -1116,18 +1140,17 @@ def patch_skills():
     for path in base.glob('unit_*.cpp'):
         text=path.read_text()
         if '// Wizard skill registry' in text:
-            # Upgrade previously patched units without stacking two icon draws.
-            if '0x534b4943u' in text and 'skills::treeTexture(id)' not in text:
-                for addr in (('1D8328','1D82F4') if pal else ('1D760C','1D75D8')):
-                    key='L_00'+addr+':\n'
-                    if key not in text:continue
-                    start=text.index(key)+len(key)
-                    end=text.index('\n    }',start)+6
-                    text=text[:start]+'    '+patches[addr]+text[end:]
-                path.write_text(text)
+            # Replace earlier frame hooks in place. The US entry and
+            # sprite draw are in one unit, while PAL splits them in two.
             for addr,code in patches.items():
                 key='L_00'+addr+':\n'
-                if key in text and code not in text:
+                if key not in text or code in text:continue
+                start=text.index(key)+len(key)
+                if addr in ('1D67CC','1D5AB0') and text.startswith('    st32(c.r[29].w[0]+148,',start):
+                    text=text[:start]+text[text.index(';',start)+1:].lstrip('\n')
+                if addr in ('1D8328','1D760C','1D82F4','1D75D8') and '0x534b4943u' in text:
+                    text=text[:start]+text[text.index('\n    }',start)+7:]
+                if code not in text:
                     text=text.replace(key,key+'    '+code+'\n')
                     path.write_text(text)
             continue
@@ -1153,6 +1176,7 @@ def patch_skills():
     patch_companions(pal)
     patch_trees(pal)
     patch_classes(pal)
+    patch_inventory_layers(pal)
     patch_effects(pal)
     path=base/'unit_0035.cpp'
     content=path.read_text()

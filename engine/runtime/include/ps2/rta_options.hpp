@@ -207,8 +207,8 @@ struct RtaOptions {
         }
         static unsigned cycle(unsigned job,unsigned race,int delta){
             auto &book=skills::registry();
-            for(unsigned i=0;i<16;i++){
-                job=(job+16+delta)%16;
+            for(unsigned i=0;i<skills::classEnd;i++){
+                job=(job+skills::classEnd+delta)%skills::classEnd;
                 auto p=book.profile(job);
                 if(!p && job<7)return job;
                 if(p && p->enabled && race<12 && (p->races&(1u<<race)))return job;
@@ -226,14 +226,14 @@ struct RtaOptions {
             unsigned slot=ld8(rta_layout::naming);
             if(slot>=4)return;
             unsigned model=ld8(record(slot));
-            if(model>=1 && model<=12)slots[slot]={model,cycle(ld8(classByte(model))+15,ld8(classByte(model)-1),1),true};
+            if(model>=1 && model<=12)slots[slot]={model,cycle(ld8(classByte(model))+skills::classEnd-1,ld8(classByte(model)-1),1),true};
         }
         bool input(){
             unsigned slot=ld8(rta_layout::naming);
             if(slot>=4)return false;
             auto& pick=slots[slot];
             unsigned rec=record(slot);
-            if(!pick.model || pick.model!=ld8(rec) || pick.job>=16)return false;
+            if(!pick.model || pick.model!=ld8(rec) || pick.job>=skills::classEnd)return false;
             constexpr unsigned pads=rta_layout::yes+28;
             unsigned buttons=ld32(pads+88*slot+12);
             if(!pick.choosing && !(buttons&ld32(rta_layout::back))){
@@ -312,7 +312,7 @@ struct RtaOptions {
         }
         void describe(unsigned dest){
             unsigned slot=ld8(rta_layout::naming);
-            if(slot>=4 || !slots[slot].choosing || slots[slot].job>=16)return;
+            if(slot>=4 || !slots[slot].choosing || slots[slot].job>=skills::classEnd)return;
             static constexpr const char* traits[]={
                 "Strength: Powerful melee attacks and a wide choice of weapons. Weakness: Relies on kills to regain mana.",
                 "Strength: Heals allies and excels against undead. Weakness: Limited to blunt weapons.",
@@ -353,14 +353,45 @@ struct RtaOptions {
             auto job=identity(hero);
             auto profile=skills::registry().profile(job);
             if(!profile)return;
-            // Preserve the disc inventory's equipped pointers, grid layout and
-            // stack identity. Only swap the first Warrior hand weapon in place.
             constexpr unsigned defs=rta_layout::pal?0x3f8f50:0x3f7650;
-            unsigned hand=hero+0x130;
-            if(profile->weapon && ld32(hand)==defs+36*64 && ld32(hero+0x43f0)==hand){
-                unsigned def=defs+profile->weapon*64;
-                st32(hand,def);
-                st64(hand+8,ld64(def+40)&~(31ull<<11));
+            unsigned hand=hero+0x130,equipment=hero+0x43f0;
+            auto equip=[&](unsigned slot,unsigned item){st32(equipment+slot*4,item);};
+            auto add=[&](unsigned group,unsigned base,unsigned count=1){
+                unsigned bag=hand+group*0x1208,n=ld32(bag+0x1200),def=defs+base*64;
+                if(n>=64 || ld8(def+29)!=group)return 0u;
+                unsigned item=bag+n*72;
+                for(unsigned i=0;i<72;i+=4)st32(item+i,0);
+                st32(item,def);st16(item+4,count);
+                st64(item+8,ld64(def+40)&~(31ull<<11));
+                st16(item+32,65535);st16(item+34,n);
+                st32(bag+0x1200,n+1);
+                return item;
+            };
+            // A fresh weapon kit replaces both drawn and stowed starting
+            // weapons. Two-handed weapons and bows use the third hand slot.
+            bool two=false;
+            if(profile->weapon){
+                unsigned id=profile->weapon==607?0:profile->weapon;
+                unsigned kind=ld8(defs+id*64+30);
+                two=kind>=1 && kind<=4;
+                for(unsigned i:{0u,1u,2u,8u,17u,18u})equip(i,0);
+                st32(hand+0x1200,0);
+                auto item=add(0,id,kind==6?ld16(defs+id*64+12):1);
+                equip(two?2:0,item);
+                equip(two?18:17,item);
+                if(kind==4)equip(8,add(0,10,20));
+            }
+            constexpr unsigned armorSlots[]={3,4,10,9,11,12};
+            for(unsigned i=0;i<6;i++){
+                unsigned id=profile->armor[i],slot=armorSlots[i];
+                if(i==0 && two)id=608;
+                if(!id)continue;
+                unsigned prior=ld32(equipment+4*slot);
+                if(id==608){equip(slot,0);continue;}
+                if(prior && prior>=hand+0x1208 && prior<hand+0x2408){
+                    st32(prior,defs+64*id);
+                    st64(prior+8,ld64(defs+64*id+40)&~(31ull<<11));
+                }else equip(slot,add(1,id));
             }
             unsigned bag=hand+2*0x1208;
             for(unsigned i=0;i<64 && i<ld32(bag+0x1200);i++){
@@ -380,6 +411,12 @@ struct RtaOptions {
                         st32(entry,65536+profile->starter);st32(entry+4,~0u);break;
                     }
                 }
+            }
+            if(profile->starter){
+                unsigned id=profile->starter;
+                auto s=skills::registry().find(id);
+                if(s?!s->passive():(id!=60 && id!=61))skills::initialBook(hero,id);
+                st8(hero+19499,1);
             }
             std::fprintf(stderr,"[classes] P%u %s base=%u tag=%08x starter=%u gold=%u\n",slot+1,
                 profile->name.c_str(),profile->base,ld32(hero+skills::classOffset),profile->starter,ld32(hero+228));
@@ -453,14 +490,14 @@ struct RtaOptions {
         }
         void heading(unsigned dest){
             unsigned slot=ld8(rta_layout::naming);
-            if(slot>=4 || !slots[slot].choosing || slots[slot].job>=16)return;
+            if(slot>=4 || !slots[slot].choosing || slots[slot].job>=skills::classEnd)return;
             std::string title=std::string("Class: < ")+titleOf(slots[slot].job)+" >";
             writeText(dest,title.c_str());
         }
         void create(unsigned slot,unsigned fields,unsigned stats){
             if(slot>=4 || stats!=record(slot)+5)return;
             auto& pick=slots[slot];
-            if(!pick.model || pick.choosing || pick.job>=16 || pick.model!=ld8(record(slot)))return;
+            if(!pick.model || pick.choosing || pick.job>=skills::classEnd || pick.model!=ld8(record(slot)))return;
             if(ld32(fields+4)!=ld8(classByte(pick.model)-1))return;
             st32(fields,skills::registry().base(pick.job));
             st32(fields-80+skills::classOffset,pick.job>=8?skills::classTag|pick.job:0);

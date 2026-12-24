@@ -63,8 +63,8 @@ class Skills(unittest.TestCase):
         self.assertIn('Mystic'.encode().hex(),labels)
         identities=c.saved_items(data.decode())
         self.assertEqual(identities['class:spellblade.spellblade'],('8','0'))
-        for change in [dict(slot=7),dict(slot=16),dict(base='unknown'),dict(races=0),
-                       dict(starter=103),dict(strength=100),dict(weapon=12),dict(damage=-1)]:
+        for change in [dict(slot=7),dict(slot=256),dict(base='unknown'),dict(races=0),
+                       dict(starter=103),dict(strength=100),dict(weapon=10),dict(damage=-1)]:
             with self.subTest(change=change),self.assertRaises(ValueError):
                 self.class_pack(dict(pack,classes=[dict(p,**change)]))
         with self.assertRaises(ValueError):self.class_pack(dict(pack,classes=[p,p]))
@@ -91,6 +91,23 @@ class Skills(unittest.TestCase):
             item['classMask']=invalid
             with self.assertRaises(ValueError):self.class_pack(pack)
 
+    def test_extended_classes_and_starting_gear(self):
+        pack=self.spellblade()
+        for i in [*range(9,22),255]:
+            pack['classes'].append(dict(id='spellblade.class'+str(i),slot=i,base=c.trees.CLASS_IDS[i%7],
+                displayName='Knight',weapon=15,shield=127,chest=235,boots=236,gloves=237,helmet=238,leggings=239))
+        item=dict(id='spellblade.mail',type='armor',base='chainmail1',rarity='rare',
+                  lootBP=100,shopBP=0,requirements={'level':10},classMask=128,classSlots=[18,255])
+        pack['definitions']=[item]
+        data,_=self.class_pack(pack)
+        self.assertIn(b't,255,',data)
+        c.validate_gameplay(data)
+        for field,value in [('chest',238),('gloves',10),('weapon',607),('helmet',414),('shield',15)]:
+            with self.subTest(field=field),self.assertRaises(ValueError):
+                self.class_pack(dict(pack,classes=pack['classes'][:-1]+[dict(pack['classes'][-1],**{field:value})]))
+        item['classSlots']=[99]
+        with self.assertRaises(ValueError):self.class_pack(pack)
+
     def test_class_save(self):
         import rta_saves as saves,struct
         data,_=self.class_pack(self.spellblade())
@@ -103,7 +120,24 @@ class Skills(unittest.TestCase):
         hero[88]=1
         struct.pack_into('<I',hero,19500,0x434c5308)
         struct.pack_into('<HHI',hero,0x4b08,102,1,0xffffffff)
+        hero[19499]=1
         self.assertEqual(saves.refund_slot(card,plan),card)
+        old=bytearray(card)
+        start=0x32e
+        old[start+19499]=0
+        struct.pack_into('<II',old,start+0x4460,23,1)
+        struct.pack_into('<H',old,start+0x4460+104,65535)
+        old[start+0x4440+208:start+0x4440+216]=b'newstyle'
+        upgraded=bytearray(saves.refund_slot(old,plan))
+        self.assertEqual(upgraded[start+0x4440+104:start+0x4440+112],b'newstyle')
+        self.assertEqual(upgraded[start+0x4440+208:start+0x4440+216],b'newstyle')
+        malformed=bytearray(upgraded)
+        malformed[start+0x4440+104:start+0x4440+112]=bytes(8)
+        self.assertEqual(saves.refund_slot(malformed,plan),upgraded)
+        self.assertEqual(struct.unpack_from('<II',upgraded,start+0x4460),(23,1))
+        self.assertEqual(struct.unpack_from('<II',upgraded,start+0x4460+104),(102,1))
+        struct.pack_into('<H',upgraded,start+0x4460+104,65535)
+        self.assertEqual(saves.refund_slot(upgraded,plan),upgraded)
         from unittest.mock import patch
         import rta_pcsx2
         with patch.dict(os.environ,RTA_CONTENT_V1=data.decode(),RTA_CONTENT_HASH=c.hashlib.sha256(data).hexdigest()):
@@ -587,7 +621,10 @@ class Skills(unittest.TestCase):
                     '-I',ENGINE/'runtime/include','-I',ENGINE/'generated'/game,
                     Path(__file__).with_suffix('.cpp'),'-o',target],check=True)
                 subprocess.run([target],env=env,check=True,timeout=10)
-                classes,labels=self.class_pack(self.spellblade())
+                pack=self.spellblade()
+                pack["classes"].append(dict(id="spellblade.high",displayName="High",base="cleric",slot=217,weapon=15,shield=127))
+                pack["skillTrees"]["spellblade.high"]={"s102":{}}
+                classes,labels=self.class_pack(pack)
                 subprocess.run([target],env=dict(env,RTA_CLASS_TEST='1',RTA_CONTENT_V1=classes.decode(),
                     RTA_ITEM_NAMES=labels),check=True,timeout=10)
                 subprocess.run([target],env=dict(env,RTA_REMOVAL_TEST='1',RTA_CONTENT_V1=parked.decode(),

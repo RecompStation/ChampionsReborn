@@ -1,5 +1,6 @@
 // Compile with the generated layout of either supported edition.
 #include "ps2/rta_skill_effects.hpp"
+#include "ps2/rta_tree_art.hpp"
 #include <cassert>
 namespace ps2 {
 std::uint8_t g_ram[kRamSize]{},g_spr[kScratchpadSize]{};
@@ -16,6 +17,34 @@ unsigned slow_ld32(unsigned){std::abort();}
 int main(){
     using namespace ps2;
     using namespace ps2::skills;
+    // Spellblade's two roots share a junction above the rank sockets.
+    // The long middle link must reach the bottom before scrolling.
+    {
+        Branch b{};
+        b.size=5;
+        b.nodes[0]={102,17,24,0};
+        b.nodes[1]={103,237,24,0};
+        b.nodes[2]={104,127,121,anyParent,{102,103}};
+        b.nodes[3]={105,127,386,106};
+        b.nodes[4]={106,127,209,104};
+        auto capture=[&](int scroll){
+            std::vector<unsigned> pixels(320*448);
+            paintTreeLinks(b,0x5c000,0,0,25,185-scroll,{2,4,6,4,2},
+                [&](int x,int y,int end,int stop,unsigned color){
+                    assert(x>=0 && y>=143 && stop<=448 && end<=320);
+                    for(int v=y;v<stop;v++)for(int u=x;u<end;u++){
+                        assert(!pixels[320*v+u]);
+                        pixels[320*v+u]=color;
+                    }
+                });
+            return pixels;
+        };
+        auto first=capture(0),next=capture(31);
+        for(int x=42;x<=262;x++)assert(first[253*320+x]);
+        for(int y=253;y<448;y++)assert(first[y*320+152]);
+        for(int y=174;y<448;y++)for(int x=0;x<320;x++)
+            assert(first[y*320+x]==next[(y-31)*320+x]);
+    }
     Registry bad;
     assert(!bad.load("test.a,41,9,102,1,1,12,90,35,7,8"));
     assert(!bad.load("test.a,41,0,110,1,1,12,90,35,7,8"));
@@ -56,6 +85,13 @@ int main(){
     std::fill_n(g_ram,kRamSize,0);
     const auto &r=registry();
     if(std::getenv("RTA_CLASS_TEST")){
+        auto high=r.profile(217);
+        assert(high && high->weapon==15 && r.find(102)->allows(217));
+        unsigned second=party+0x4c30;
+        st32(second+80,1);
+        st32(second+classOffset,classTag|217);
+        assert(classOf(second)==217);
+        st32(second+80,0);st32(second+classOffset,0);
         auto p=r.profile(8);
         assert(p && p->name=="Spellblade" && p->weapon==15 && p->starter==102);
         assert(r.identity(0,0)==0 && r.identity(0,classTag|8)==8);
@@ -69,7 +105,15 @@ int main(){
         st32(party+0x4b0c,65536+22);
         st32(party+0x4b10,~0u);
         st16(party+0x4460,22);
+        st32(party+0x4460+104,~0u);
+        st32(party+0x4460+208,~0u);
+        st32(party+0x4440+208,0x12345678);
+        initialBook(party,102);
+        initialBook(party,102);
+        assert(ld16(party+0x4460)==22 && ld16(party+0x4460+104)==102 && ld16(party+0x4460+208)==65535);
         pruneStartingSpells(party,8);
+        assert(!std::memcmp(g_ram+party+0x4440+104,"newstyle",9));
+        assert(ld32(party+0x4440+208)==0x12345678);
         assert(rank(0,102)==1 && !rank(0,22) && ld16(party+0x4460)==65535);
         return 0;
     }

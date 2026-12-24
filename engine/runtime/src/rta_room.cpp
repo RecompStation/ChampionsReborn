@@ -2850,6 +2850,12 @@ void rebornArmorClasses(Cpu &cpu){
     unsigned job=ld32(hero+0x50);
     auto &book=skills::registry();
     auto actual=book.identity(job,ld32(hero+skills::classOffset));
+    if((v->classMask&128) && actual>=16){
+        auto i=itemCollection().position(v);
+        auto p=book.profile(actual);
+        set32(cpu.r[17],p && i<64 && p->explicitGear[i]?0:1);
+        return;
+    }
     if(v->classMask&128)job=actual;
     else if(auto p=book.profile(actual))job=p->equipment;
     set32(cpu.r[17],job!=7 && job<16 && (v->classMask & (1u<<job)) ? 0 : 1);

@@ -164,7 +164,7 @@ DONORS={230+20*j+i:node for j,job in enumerate(CLASS_IDS)
 
 
 # 7 marks unassigned skills. Eight extension pages fit after the pet bank.
-CLASS_END=16
+CLASS_END=256
 def class_map(packs):
     result={};seen=set()
     for pack in packs:
@@ -172,7 +172,7 @@ def class_map(packs):
             if not isinstance(c,dict) or c.get('base') not in CLASS_IDS:raise ValueError('Unknown compatibility class')
             slot=c.get('slot');key=c.get('id')
             if type(slot)!=int or not 8<=slot<CLASS_END or slot in seen or not isinstance(key,str) or key in result:
-                raise ValueError('Duplicate class ID or invalid class slot (8-15)')
+                raise ValueError('Duplicate class ID or invalid class slot (8-255)')
             seen.add(slot)
             result[key]=(slot,c['base'])
     return result

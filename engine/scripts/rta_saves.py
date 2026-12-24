@@ -51,6 +51,7 @@ def refund_plan(gameplay,digest,directory=None):
     branches={}
     profiles={}
     custom=set()
+    active_spells=set()
     for row in gameplay.partition('~')[2].split(';'):
         if not row or row.startswith('o,'):continue
         fields=row.split(',')
@@ -58,7 +59,9 @@ def refund_plan(gameplay,digest,directory=None):
             profiles[int(fields[1])]=rta_content.parse_class(row.encode('ascii'))
         elif fields[0]=='t':
             branches.setdefault(int(fields[1]),set()).add(int(fields[2]))
-        else:custom.add(int(fields[3]))
+        else:
+            custom.add(int(fields[3]))
+            if int(fields[2]) not in (3,5,6,7,8,10):active_spells.add(int(fields[3]))
     result={}
     for job,name in [*enumerate(trees.CLASS_IDS),*((i,c['base']) for i,c in profiles.items() if i>=8)]:
         base=trees.CLASS_IDS.index(name)
@@ -71,13 +74,16 @@ def refund_plan(gameplay,digest,directory=None):
         active={identity(i) for i in branches.get(job,range(len(native)))}
         if not branches and job==4:active.update(identity(i) for i in custom)
         removed=pool-active
-        if not removed and job<8:continue
+        if not removed and job<8 and job not in profiles:continue
         starters={node[0] for node,level in zip(native,trees.LEVELS[name]) if level==1 and node[1]}
         if job in profiles:starters.add(profiles[job]['starter'])
         spells={key for key,kind in removed if kind}
         attrs={239+PASSIVES[base][MASKS.index(key)] for key,kind in removed if not kind}
         result[job]=(spells,attrs,starters)
-    if profiles:result['profiles']=profiles
+    if profiles:
+        result['profiles']=profiles
+        result['book']={j:p['starter'] for j,p in profiles.items()
+                        if p['starter'] in active_spells or p['starter'] in rta_content.NATIVE_SKILLS}
     return result
 
 
@@ -118,7 +124,21 @@ def refund_slot(data,plan):
             hero[0x4b08+4*len(kept):at]=b'\xff'*(4*(len(seen)-len(kept)))
         for at in range(0x4460,0x4460+8*104,104):
             if struct.unpack_from('<H',hero,at)[0] in spells:
-                hero[at:at+104]=b'\xff\xff'+bytes(102)
+                hero[at-32:at+72]=bytes(32)+b'\xff\xff'+bytes(70)
+        # Earlier custom classes learned their starting spell without a book
+        # entry. Fill one free slot on the in-memory copy and respect later edits.
+        starter=plan.get('book',{}).get(job)
+        if starter and not hero[19499] and any(id==starter for id,_ in kept):
+            book=[struct.unpack_from('<h',hero,0x4460+104*k)[0] for k in range(8)]
+            if starter not in book and -1 in book:
+                at=0x4460+104*book.index(-1)
+                hero[at-32:at+72]=struct.pack('<32sII',b'newstyle',starter,1)+bytes(64)
+            hero[19499]=1
+        # Repair the old ID-only starter even if that build set the migration flag.
+        if starter and any(id==starter for id,_ in kept):
+            for at in range(0x4460,0x4460+8*104,104):
+                if hero[at-32:at+8]==struct.pack('<32sII',b'',starter,1):
+                    hero[at-32:at-23]=b'newstyle\0'
         for at in attrs:
             if 1<=hero[at]<=20:
                 refund+=hero[at]

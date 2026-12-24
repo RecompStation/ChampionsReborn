@@ -231,9 +231,9 @@ def advanced(rule, sets):
         extra = (ELEMENTS[rule['element']],rule.get('min'),rule.get('max'))
     if 'classMask' in rule:
         require(rule.get('type') in CLASS_GEAR, f'Only equippable gear supports classMask for {uid}')
-        require(number(rule['classMask'],1,65535) and (rule['classMask']<128 or rule['classMask']&128 and rule['classMask']!=128), f'Invalid classMask for {uid}')
+        require(number(rule['classMask'],1,65535) and (rule['classMask']<128 or rule['classMask']&128 and (rule['classMask']!=128 or rule.get('classSlots'))), f'Invalid classMask for {uid}')
         extra += (rule['classMask'],)
-    require(set(rule)-{'effects','requirements','price','lootAreas','set','classMask'}==fields and
+    require(set(rule)-{'effects','requirements','price','lootAreas','set','classMask','classSlots'}==fields and
             isinstance(rule['base'],str) and rule['base'] in BASES and isinstance(rule['rarity'],str), f'Invalid item {uid}')
     base = BASES.index(rule['base'])
     require(family(base)==rule['type'], f'Wrong item family for {uid}')
@@ -278,7 +278,7 @@ def check_extended(uid, values, groups):
     padded=len(values)>25
     mask=tail.pop() if len(values) in (22,25) or padded else None
     if mask is not None and (not padded or mask):
-        require(family(base) in CLASS_GEAR and number(mask,1,65535) and (mask<128 or mask&128 and mask!=128) and 19 not in tail[3:11:2],
+        require(family(base) in CLASS_GEAR and number(mask,1,65535) and (mask<128 or mask&128) and 19 not in tail[3:11:2],
                 f'Expected a valid gear classMask without a separate class requirement for {uid}')
     damage=tail[11:]
     del tail[11:]
@@ -757,15 +757,32 @@ CLASS_LIMITS=dict(enabled=(0,1),races=(1,4095),strength=(1,99),intelligence=(1,9
     dexterity=(1,99),stamina=(1,99),points=(0,40),gold=(0,99999),skillPoints=(0,20),
     health=(0,500),mana=(0,500),healthGrowth=(0,50),manaGrowth=(0,50),
     extraSkills=(0,4),damage=(0,100),critical=(0,50),healing=(0,100),regen=(0,100),
-    equipment=(0,6),icon=(0,101),starter=(0,229),potions=(0,99),manaPotions=(0,99),weapon=(0,36))
+    equipment=(0,6),icon=(0,101),starter=(0,229),potions=(0,99),manaPotions=(0,99),weapon=(0,607))
 BASE_STATS=((35,20,25,35),(26,36,27,26),(28,30,27,30),(28,25,35,27),(23,39,25,28),(32,22,31,30),(26,37,24,28))
 
 
-def class_row(c):
-    require(isinstance(c,dict) and not set(c)-set(CLASS_LIMITS)-{'id','slot','base','displayName','description'},'Unknown class setting')
+# 0 inherits the original loadout. Shortbow has disc ID zero, encoded as
+# 607 here. 608 explicitly clears an armor slot.
+START_SLOTS=('shield','chest','boots','gloves','helmet','leggings')
+ONE_HAND=set(range(11,25))|{26,*range(32,38),*range(69,76),80,*range(83,98),*range(102,111),549,552,559,561}
+
+def starting_gear():
+    choices={'weapon':{i or 607:key for i,key in enumerate(BASES) if family(i) in ('weapon','throwing weapon')}}
+    choices['shield']={i:key for i,key in enumerate(BASES) if family(i)=='shield'}
+    for name in START_SLOTS[1:]:choices[name]={}
+    for start,width in ((175,5),(235,6),(450,5),(529,5)):
+        for i in range(start,start+(4 if start>=450 else 12)*width):
+            k=(i-start)%width
+            choices[START_SLOTS[k+1] if k<5 else 'helmet'][i]=BASES[i]
+    return choices
+
+START_GEAR=starting_gear()
+
+def class_row(c,access=()):
+    require(isinstance(c,dict) and not set(c)-set(CLASS_LIMITS)-set(START_SLOTS)-{'id','slot','base','displayName','description'},'Unknown class setting')
     key=c.get('id','')
     slot=c.get('slot')
-    require(number(slot,0,15) and slot!=7 and c.get('base') in trees.CLASS_IDS,'Invalid class slot or base')
+    require(number(slot,0,trees.CLASS_END-1) and slot!=7 and c.get('base') in trees.CLASS_IDS,'Invalid class slot or base')
     base=trees.CLASS_IDS.index(c['base'])
     require((slot<7 and slot==base and key==c['base']) or (slot>=8 and isinstance(key,str) and
             len(key.split('.'))==2 and all(valid(v) for v in key.split('.'))),'Invalid class identity')
@@ -781,17 +798,29 @@ def class_row(c):
         value=c.get(field,defaults.get(field,0))
         require(number(value,lo,hi),f'{key}: {field} must be {lo} to {hi}')
         values.append(value)
-    require(not c.get('weapon') or base==0 and c['weapon'] in (11,15,36),'Choose a Warrior starter weapon or use the native loadout')
+    for field,options in START_GEAR.items():
+        v=c.get(field,0)
+        require(number(v,0,608) and (v==0 or v in options or field!='weapon' and v==608),f'Invalid starting {field}')
+    if c.get('shield',0) not in (0,608):
+        require(c.get('weapon',0) in ONE_HAND or not c.get('weapon') and base not in (3,4),
+                'Choose a one-handed weapon for a starting shield')
+    if access or any(c.get(k) for k in START_SLOTS):
+        values.extend(c.get(k,0) for k in START_SLOTS)
+        values.extend(access)
     require(not c.get('icon') or c['icon'] in SKILL_ICONS,'Unknown class icon')
     return ','.join(['c',str(slot),str(base),key,name.encode().hex(),desc.encode().hex(),*map(str,values)]).encode()
 
 
 def parse_class(row):
     _,slot,base,key,name,desc,*values=row.decode('ascii').split(',')
-    require(len(values)==len(CLASS_LIMITS) and base.isdigit() and int(base)<7,REPAIR)
+    extra=values[len(CLASS_LIMITS):]
+    access=list(map(int,extra[len(START_SLOTS):]))
+    require(access==sorted(set(access)) and all(0<=v<64 for v in access),REPAIR)
+    require((len(values)==len(CLASS_LIMITS) or len(extra)>=len(START_SLOTS)) and base.isdigit() and int(base)<7,REPAIR)
     c=dict(slot=int(slot),base=trees.CLASS_IDS[int(base)],id=key,displayName=bytes.fromhex(name).decode('ascii'),
            description=bytes.fromhex(desc).decode('ascii'),**dict(zip(CLASS_LIMITS,map(int,values))))
-    require(class_row(c)==row,REPAIR)
+    c.update(zip(START_SLOTS,map(int,extra)))
+    require(class_row(c,access)==row,REPAIR)
     return c
 
 
@@ -908,11 +937,19 @@ def compile_packs(sources):
                 offers.append((SHOPS.index(area),indices[uid],entry['chance'],entry['quantity'],units))
     blob = payload.encode('ascii') + weapon_rows(items,names,set_names) + merchant_rows(sorted(offers),items)
 
+    access={}
+    for pack in packs.values():
+        for item in pack['definitions']:
+            if 'classSlots' not in item:continue
+            ids=item['classSlots']
+            require(type(ids)==list and ids and all(number(i,16,255) for i in ids) and
+                    ids==sorted(set(ids)) and item.get('classMask',0)&128,'Invalid additional equipment classes')
+            for i in ids:access.setdefault(i,[]).append(indices[item['id']])
     profiles={}
     for key,pack in packs.items():
         require(type(pack.get('classes',[])) is list and type(pack.get('classOverrides',{})) is dict,'Invalid class collection')
         for c in pack.get('classes',[]):
-            row=class_row(c)
+            row=class_row(c,sorted(access.get(c.get("slot"),[])) if isinstance(c,dict) and type(c.get("slot"))==int else ())
             require(c['slot']>=8 and c['id'].startswith(key+'.') and c['slot'] not in profiles,'Class slot or pack conflict')
             profiles[c['slot']]=row
         for job,changes in pack.get('classOverrides',{}).items():
@@ -921,6 +958,7 @@ def compile_packs(sources):
             require(i not in profiles and not set(changes)&{'slot','base','id'},'Conflicting class override')
             profiles[i]=class_row(dict(changes,id=job,slot=i,base=job))
     bases={i:parse_class(row)['base'] for i,row in profiles.items() if i>=8}
+    require(set(access)<=set(bases),"Item references a missing custom class")
     known=255+sum(1<<i for i in bases)
     for rule in (item for pack in packs.values() for item in pack["definitions"]):
         require(not rule.get('classMask',0)&~known,'Item references a missing custom class')
@@ -1416,7 +1454,7 @@ def prepare(root, game, progress, binary=None, *, reference=None, with_names=Fal
     if binary:
         import mmap
         with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
-            class_support=image.find(b"RTA_CLASSES_V1")>=0
+            class_support=image.find(b"RTA_CLASSES_V2")>=0
             unassigned=image.find(b"RTA_UNASSIGNED_V1")>=0
             grouped_links=image.find(b"RTA_GROUPS_V1")>=0
             multi_links=image.find(b"RTA_LINKS_V1")>=0

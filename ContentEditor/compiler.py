@@ -1,11 +1,22 @@
 """Small stdin/stdout adapter to the checkout's content compiler."""
 import json
+import os
+import shutil
+import tempfile
 from pathlib import Path
 import sys
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / 'engine/scripts'))
 import rta_content as c
+
+default_content = root / 'Content'
+# Keep UI fixtures independent of the author's installed expansions and skill IDs.
+if __name__ == '__main__' and os.getenv("REBORN_EDITOR_SMOKE") == "1":
+    fixture = tempfile.TemporaryDirectory()
+    default_content = Path(fixture.name) / "Content"
+    for folder in ("Base", "Reborn", "Official/nova"):
+        shutil.copytree(root / "Content" / folder, default_content / folder)
 
 
 def enhancement_properties():
@@ -148,7 +159,7 @@ def catalogue():
         if family:
             bases.setdefault(family, []).append(key)
     packs = {}
-    content = root / 'Content'
+    content = default_content
     for path in [content/'Base', content/'Reborn', *(content/'Official').glob('*'), *(content/'Expansions').glob('*')]:
         if path.is_dir() and (path/'manifest.json').is_file():
             try:
@@ -158,7 +169,7 @@ def catalogue():
             except (ValueError, KeyError, TypeError):
                 pass  # Validation reports malformed installed packs separately.
     stacks = {c.family(i):c.stack_size(i) for i in range(len(c.BASES)) if c.stack_size(i)>1}
-    return dict(baseStats=c.BASE_STATS,creaturePreviews=CREATURE_PREVIEWS,nativeColumns=native_columns(),effectEvents=c.EFFECT_EVENTS,effectKinds=list(c.EFFECT_RULES),effectRules=c.EFFECT_RULES,nativeSkills=c.NATIVE_SKILLS,skillTrees=tree_catalogue(),slotEnd=c.trees.SKILL_END,treeRows=c.trees.AUTO_Y,treeMaxY=c.trees.MAX_Y,skillIcons=skill_icons(),skillChoices=c.SKILL_CHOICES,skillNumbers=c.SKILL_NUMBERS,bases=bases, stacks=stacks, enhancements=enhancement_properties(),armor=armor_tiers(),
+    return dict(startGear=c.START_GEAR,classEnd=c.trees.CLASS_END,baseStats=c.BASE_STATS,creaturePreviews=CREATURE_PREVIEWS,nativeColumns=native_columns(),effectEvents=c.EFFECT_EVENTS,effectKinds=list(c.EFFECT_RULES),effectRules=c.EFFECT_RULES,nativeSkills=c.NATIVE_SKILLS,skillTrees=tree_catalogue(),slotEnd=c.trees.SKILL_END,treeRows=c.trees.AUTO_Y,treeMaxY=c.trees.MAX_Y,skillIcons=skill_icons(),skillChoices=c.SKILL_CHOICES,skillNumbers=c.SKILL_NUMBERS,bases=bases, stacks=stacks, enhancements=enhancement_properties(),armor=armor_tiers(),
                 shops=c.SHOPS, stats=list(c.STATS), tiers=list(c.TIERS),
                 requirements=list(c.REQUIRE), elements=list(c.ELEMENTS), packs=packs)
 
@@ -199,7 +210,7 @@ def skill_warnings(packs, current):
                 # definite exclusion claim for explicit, published flags.
                 if matches and all(g.get('classMask') for g in matches):
                     missing=[job for job in c.trees.assignments(s['tree'],classes)
-                             if not any(g['classMask'] & (1<<flag(job,g['classMask'])) for g in matches)]
+                             if not any(g['classMask'] & (1<<flag(job,g['classMask'])) or flag(job,g['classMask']) in g.get('classSlots',[]) for g in matches)]
                     if missing:
                         category='shields' if shield else 'bows'
                         warnings.append(f"{name} / {', '.join(missing)} excluded by all custom {category} in these packs. Original equipment may still work.")
@@ -247,7 +258,7 @@ def skill_warnings(packs, current):
 
 
 def validate(data, action='validate', content=None):
-    content=content or root/'Content'
+    content=content or default_content
     pack = json.loads(data.decode('utf-8-sig'), object_pairs_hook=c.unique)
     key = pack['id']
     c.require(c.valid(key), 'Use a lowercase pack ID, starting with a letter (31 characters max).')

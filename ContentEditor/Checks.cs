@@ -49,6 +49,10 @@ public partial class Editor
         Check(Classes.Last()["healing"]!.GetValue<int>()==15,"Missing support bonus");
         AddClass("minimal","warrior","Minimal (one root)");
         Check(TreeNodes(selected).Count==1,"Minimal template has unexpected skills");
+        Classes.Last()["slot"]=217;
+        Classes.Last()["weapon"]=15;
+        Classes.Last()["shield"]=127;
+        Validate();
         var gearTest=new JsonObject{{"classMask",127},{"type","armor"}};
         var flagsTest=ClassFlags(gearTest).ContextMenu;
         var blade=flagsTest.Items.Cast<MenuItem>().Single(m=>m.Header.ToString()=="Spellblade");

@@ -52,21 +52,18 @@ public partial class Editor
         var namesBySlot=Jobs.Concat(custom.Select(c=>c["displayName"]!.ToString())).ToArray();
         var slots=Enumerable.Range(0,7).Concat(custom.Select(c=>c["slot"]!.GetValue<int>())).ToArray();
         // Old packs inherit the permissions of the chosen equipment class.
-        int Effective(){
-            if(mask==all || mask==0 || (mask&128)!=0)return mask;
-            int result=mask;
-            foreach(var c in custom){
-                int donor=c["equipment"]?.GetValue<int>()??Array.IndexOf(NativeJobs,c["base"]!.ToString());
-                if((mask&(1<<donor))!=0)result|=1<<c["slot"]!.GetValue<int>();
-            }
-            return result;
+        var selectedSlots=slots.Where(i=>i<16 && (mask&(1<<i))!=0).ToHashSet();
+        foreach(var id in item["classSlots"]?.AsArray()??new JsonArray())selectedSlots.Add((int)id!);
+        if(mask!=all && (mask&128)==0)foreach(var c in custom){
+            int donor=c["equipment"]?.GetValue<int>()??Array.IndexOf(NativeJobs,c["base"]!.ToString());
+            if((mask&(1<<donor))!=0)selectedSlots.Add((int)c["slot"]!);
         }
         var flags=namesBySlot.Prepend("All").Select(name=>new MenuItem{
             Header=name,IsCheckable=true,StaysOpenOnClick=true
         }).ToArray();
         void Display()
         {
-            var names=namesBySlot.Where((_,i)=>(Effective() & (1<<slots[i]))!=0).ToArray();
+            var names=namesBySlot.Where((_,i)=>selectedSlots.Contains(slots[i])).ToArray();
             string label=mask==all?"All":string.Join(", ",names);
             if(mask==0){
                 label="Original class rules";
@@ -76,15 +73,19 @@ public partial class Editor
             button.Content=Text((label.Length>20 && mask!=0?$"{names.Length} classes":label)+"   ▾",13);
             button.ToolTip=label;
             flags[0].IsChecked=mask==all;
-            for(int i=0;i<slots.Length;i++)flags[i+1].IsChecked=mask!=all && (Effective() & (1<<slots[i]))!=0;
+            for(int i=0;i<slots.Length;i++)flags[i+1].IsChecked=mask!=all && selectedSlots.Contains(slots[i]);
         }
         for(int i=0;i<flags.Length;i++){
             int index=i;
             menu.Items.Add(flags[i]);
             flags[i].Click+=(_,_)=>{
-                mask=index==0?all:((mask==all?0:Effective())^(1<<slots[index-1]));
-                if((mask&~128)==0)mask=all;
-                else if(index!=0 && custom.Length!=0)mask|=128;
+                if(index==0 || mask==all)selectedSlots.Clear();
+                if(index!=0 && !selectedSlots.Add(slots[index-1]))selectedSlots.Remove(slots[index-1]);
+                mask=selectedSlots.Count==0?all:custom.Length!=0?128:0;
+                foreach(int slot in selectedSlots.Where(i=>i<16))mask|=1<<slot;
+                var extended=selectedSlots.Where(i=>i>=16).Order().ToArray();
+                if(extended.Length==0)item.Remove("classSlots");
+                else item["classSlots"]=new JsonArray(extended.Select(i=>(JsonNode)JsonValue.Create(i)!).ToArray());
                 UpgradeWeapon(item);
                 item["classMask"]=mask;
                 if(requirements?.Remove("class")==true && requirements.Count==0)item.Remove("requirements");

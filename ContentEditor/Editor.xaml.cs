@@ -29,6 +29,8 @@ public partial class Editor : Window
                 };
                 return app.Run();
             }
+            if(args.Length==2 && args[0]=="--check-ui")
+                Environment.SetEnvironmentVariable("REBORN_EDITOR_SMOKE","1");
             var window=new Editor();
             if(args.Length==2 && args[0]=="--check-ui") {
                 window.Smoke(args[1]);

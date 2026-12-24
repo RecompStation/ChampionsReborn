@@ -26,8 +26,8 @@ public partial class Editor
     void AddClass(string name,string job,string template,JsonObject? source=null,string? sourceTree=null){
         Pack.CheckId(name);
         string key=Id+"."+name;
-        int slot=Enumerable.Range(8,8).FirstOrDefault(i=>!AllClasses.Any(c=>c["slot"]!.ToString()==i.ToString()));
-        if(slot==0 || JobKeys.Contains(key))throw new InvalidOperationException("Choose a unique class ID and a free slot (8–15).");
+        int slot=Enumerable.Range(8,(int)catalog["classEnd"]!-8).FirstOrDefault(i=>!AllClasses.Any(c=>c["slot"]!.ToString()==i.ToString()));
+        if(slot==0 || JobKeys.Contains(key))throw new InvalidOperationException("Choose a unique class ID and a free class slot.");
         var c=source?.DeepClone().AsObject()??DefaultClass(job);
         c["id"]=key;c["slot"]=slot;c["base"]=job;c["displayName"]=Pretty(name).Replace('_',' ');
         if(source==null)switch(template){
@@ -114,11 +114,27 @@ public partial class Editor
         var gear=Card("Equipment and starting inventory");
         int eq=c["equipment"]?.GetValue<int>()??Array.IndexOf(NativeJobs,job);
         Line(gear,Field("Equipment permissions",Choice(NativeJobs,NativeJobs[eq],s=>{c["equipment"]=Array.IndexOf(NativeJobs,s);Changed();})),Num("gold","Starting gold",500));
-        if(job=="warrior"){
-            var weapons=new Dictionary<string,int>{{"Native weapon",0},{"Dagger",11},{"Short sword",15},{"Axe",36}};
-            int weapon=c["weapon"]?.GetValue<int>()??0;
-            gear.Children.Add(Field("Starting weapon",Choice(weapons.Keys,weapons.First(p=>p.Value==weapon).Key,s=>{c["weapon"]=weapons[s];Changed();})));
+        FrameworkElement Kit(string field,string title){
+            var choices=new Dictionary<string,int>{{"Class default",0}};
+            if(field!="weapon")choices.Add("Unequipped",608);
+            foreach(var (id,name) in catalog["startGear"]![field]!.AsObject()){
+                int number=int.Parse(id);
+                string label=name!.ToString();
+                var tier=catalog["armor"]?[label];
+                if(tier!=null)label=$"{tier["tier"]} · {label}";
+                choices[label]=number;
+            }
+            int selectedId=c[field]?.GetValue<int>()??0;
+            var picker=Choice(choices.Keys,choices.FirstOrDefault(p=>p.Value==selectedId).Key??"Class default",
+                s=>{if(choices[s]==0)c.Remove(field);else c[field]=choices[s];Changed();});
+            picker.IsTextSearchEnabled=true;
+            picker.MaxDropDownHeight=340;
+            return Field(title,picker);
         }
+        Line(gear,Kit("weapon","Weapon"),Kit("shield","Shield"));
+        Line(gear,Kit("chest","Chest"),Kit("leggings","Leggings"));
+        Line(gear,Kit("helmet","Head"),Kit("gloves","Gloves"),Kit("boots","Boots"));
+        gear.Children.Add(Text("A bow includes arrows. Shields require a one-handed weapon. Changes apply to new characters.",13));
         Line(gear,Num("potions","Healing potions (0 = default)"),Num("manaPotions","Mana potions (0 = default)"));
         var spells=new Dictionary<string,int>{{"Native defaults",0}};
         foreach(var node in TreeNodes(key).Values){
@@ -137,8 +153,8 @@ public partial class Editor
             doc["classOverrides"]!.AsObject().Remove(key);Changed();Refresh(false);
         }));
         else Form.Children.Add(Btn("Delete class",()=>{
-            int bit=1<<c["slot"]!.GetValue<int>();
-            var restricted=Items.FirstOrDefault(x=>((x["classMask"]?.GetValue<int>()??0)&bit)!=0);
+            int slot=c["slot"]!.GetValue<int>();
+            var restricted=Items.FirstOrDefault(x=>slot<16?((x["classMask"]?.GetValue<int>()??0)&(1<<slot))!=0:x["classSlots"]?.AsArray().Any(v=>(int)v! ==slot)==true);
             if(restricted!=null)throw new InvalidOperationException($"Remove this class from {ItemTitle(restricted)} before deleting it.");
             if(!Confirm("Delete "+key+" and its tree? Saves using this class need the previous pack."))return;
             foreach(var skill in Skills.Where(s=>s["tree"]!.ToString()!="all" && Assigned(s).Contains(key)))

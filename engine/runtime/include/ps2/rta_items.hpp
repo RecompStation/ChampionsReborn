@@ -92,7 +92,7 @@ class Collection {
         auto b=a[0];
         if constexpr(N==22 || N==25)if(!padded || a.back()){
             bool gear=weaponBaseId(b) || (b>=127 && b<=306) || (b>=434 && b<=469) || (b>=529 && b<=548);
-            if(!gear || !a.back() || a.back()>65535 || a.back()==128 || (a.back()>127 && !(a.back()&128)))return false;
+            if(!gear || !a.back() || a.back()>65535 || (a.back()>127 && !(a.back()&128)))return false;
             v.classMask=a.back();
         }
         if(!supportedBase(b) || !a[1] || a[1]>6 ||
@@ -302,6 +302,7 @@ public:
         }
         return used;
     }
+    unsigned position(const Variant *v) const {return unsigned(v-variants.data());}
     bool empty() const {return variants.empty();}
     static bool marked(const Byte *p){
         Word tag;

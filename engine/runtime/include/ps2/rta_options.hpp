@@ -3,6 +3,7 @@
 #include "ps2/rta_keys.hpp"
 #include "ps2/rta_scene.hpp"
 #include "ps2/rta_party.hpp"
+#include "ps2/rta_skill_adapter.hpp"
 #include "ps2/rta_room.hpp"
 #include "ps2/rta_aspect.hpp"
 #include "ps2/video.hpp"
@@ -10,6 +11,7 @@
 #include "ps2/rta_visual.hpp"
 #include "ps2/generated.hpp"
 #include <bit>
+#include <cstring>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -203,32 +205,50 @@ struct RtaOptions {
             restore();
             for(auto& slot:slots)slot={};
         }
+        static unsigned cycle(unsigned job,unsigned race,int delta){
+            auto &book=skills::registry();
+            for(unsigned i=0;i<16;i++){
+                job=(job+16+delta)%16;
+                auto p=book.profile(job);
+                if(!p && job<7)return job;
+                if(p && p->enabled && race<12 && (p->races&(1u<<race)))return job;
+            }
+            return 0;
+        }
+        static unsigned identity(unsigned hero){
+            return skills::registry().identity(ld32(hero+80),ld32(hero+skills::classOffset));
+        }
+        static const char* titleOf(unsigned id){
+            if(auto p=skills::registry().profile(id))return p->name.c_str();
+            return id<7?jobs[id]:"Missing class";
+        }
         void look(){
             unsigned slot=ld8(rta_layout::naming);
             if(slot>=4)return;
             unsigned model=ld8(record(slot));
-            if(model>=1 && model<=12)slots[slot]={model,ld8(classByte(model)),true};
+            if(model>=1 && model<=12)slots[slot]={model,cycle(ld8(classByte(model))+15,ld8(classByte(model)-1),1),true};
         }
         bool input(){
             unsigned slot=ld8(rta_layout::naming);
             if(slot>=4)return false;
             auto& pick=slots[slot];
             unsigned rec=record(slot);
-            if(!pick.model || pick.model!=ld8(rec) || pick.job>=7)return false;
+            if(!pick.model || pick.model!=ld8(rec) || pick.job>=16)return false;
             constexpr unsigned pads=rta_layout::yes+28;
             unsigned buttons=ld32(pads+88*slot+12);
             if(!pick.choosing && !(buttons&ld32(rta_layout::back))){
                 borrowed=classByte(pick.model);original=ld8(borrowed);
-                st8(borrowed,pick.job);
+                st8(borrowed,skills::registry().base(pick.job));
                 return false;
             }
             if(pick.choosing && (buttons&ld32(rta_layout::back)))return false;
-            if(buttons&0x2000)pick.job=(pick.job+1)%7;
-            else if(buttons&0x8000)pick.job=(pick.job+6)%7;
+            if(buttons&0x2000)pick.job=cycle(pick.job,ld8(classByte(pick.model)-1),1);
+            else if(buttons&0x8000)pick.job=cycle(pick.job,ld8(classByte(pick.model)-1),-1);
+            auto profile=skills::registry().profile(pick.job);
             pick.choosing=!(buttons&ld32(rta_layout::yes));
-            for(unsigned i=0;i<4;++i)st8(rec+5+i,ld32(rta_layout::baseStats+16*pick.job+4*i));
+            for(unsigned i=0;i<4;++i)st8(rec+5+i,profile?profile->stats[i]:ld32(rta_layout::baseStats+16*pick.job+4*i));
             constexpr unsigned remaining=rta_layout::naming-0x51;
-            st32(remaining,20); // Reset the native point pool on class change or Back.
+            st32(remaining,profile?profile->points:20); // Reset the native point pool on class change or Back.
             return true;
         }
         static void writeText(unsigned dest,const char* text){
@@ -251,14 +271,14 @@ struct RtaOptions {
             if(!mixed(race,job))return;
             for(unsigned i=0;i<16 && ld16(dest+2*i);++i){
                 if(ld16(dest+2*i)!='(')continue;
-                std::string name=std::string(races[race])+" "+jobs[job];
+                std::string name=std::string(races[race])+" "+titleOf(job);
                 writeText(dest+2*(i+1),name.c_str());
                 return;
             }
         }
         static void sheet(unsigned dest,unsigned player){
-            unsigned race=ld32(player+0x54), job=ld32(player+0x50);
-            if(!mixed(race,job))return;
+            unsigned race=ld32(player+0x54), job=identity(player);
+            if(race>=12 || (!mixed(race,job) && !skills::registry().profile(job)))return;
             // Keep the localized level prefix in the native 64-character line.
             unsigned prefix=0;
             for(unsigned i=0;i<64;++i){
@@ -266,7 +286,7 @@ struct RtaOptions {
                 if(!ch)break;
                 if(ch>='0' && ch<='9')prefix=i+1;
             }
-            std::string name=std::string(" ")+races[race]+" "+jobs[job];
+            std::string name=std::string(" ")+races[race]+" "+titleOf(job);
             if(prefix && prefix+name.size()<64)writeText(dest+2*prefix,name.c_str());
         }
         struct Heritage { const char *lore, *effect; };
@@ -292,7 +312,7 @@ struct RtaOptions {
         }
         void describe(unsigned dest){
             unsigned slot=ld8(rta_layout::naming);
-            if(slot>=4 || !slots[slot].choosing || slots[slot].job>=7)return;
+            if(slot>=4 || !slots[slot].choosing || slots[slot].job>=16)return;
             static constexpr const char* traits[]={
                 "Strength: Powerful melee attacks and a wide choice of weapons. Weakness: Relies on kills to regain mana.",
                 "Strength: Heals allies and excels against undead. Weakness: Limited to blunt weapons.",
@@ -302,7 +322,9 @@ struct RtaOptions {
                 "Strength: Throwing axes and bursts of melee damage. Weakness: Blood Lust leaves you vulnerable.",
                 "Strength: Powerful spirit magic. Weakness: Less effective with physical attacks."
             };
-            writeText(dest,traits[slots[slot].job]);
+            auto id=slots[slot].job;
+            auto p=skills::registry().profile(id);
+            writeText(dest,p && !p->description.empty()?p->description.c_str():traits[skills::registry().base(id)]);
         }
         Race passive(unsigned p) const {
             unsigned offset=p-rta_layout::playerRecords;
@@ -325,14 +347,65 @@ struct RtaOptions {
         static unsigned scaled(unsigned bits,float multiplier){
             return std::bit_cast<unsigned>(std::bit_cast<float>(bits)*multiplier);
         }
+        void finishClass(unsigned slot){
+            if(slot>=4)return;
+            unsigned hero=rta_layout::playerRecords+slot*0x4c30;
+            auto job=identity(hero);
+            auto profile=skills::registry().profile(job);
+            if(!profile)return;
+            // Preserve the disc inventory's equipped pointers, grid layout and
+            // stack identity. Only swap the first Warrior hand weapon in place.
+            constexpr unsigned defs=rta_layout::pal?0x3f8f50:0x3f7650;
+            unsigned hand=hero+0x130;
+            if(profile->weapon && ld32(hand)==defs+36*64 && ld32(hero+0x43f0)==hand){
+                unsigned def=defs+profile->weapon*64;
+                st32(hand,def);
+                st64(hand+8,ld64(def+40)&~(31ull<<11));
+            }
+            unsigned bag=hand+2*0x1208;
+            for(unsigned i=0;i<64 && i<ld32(bag+0x1200);i++){
+                unsigned entry=bag+i*72,def=ld32(entry);
+                if(def==defs+307*64 && profile->potions)st16(entry+4,profile->potions);
+                if(def==defs+316*64 && profile->manaPotions)st16(entry+4,profile->manaPotions);
+            }
+            st32(hero+228,profile->gold);
+            st32(hero+232,profile->skillPoints);
+            st8(hero+19498,1);
+            skills::pruneStartingSpells(hero,job);
+            if(profile->starter){
+                for(unsigned i=0;i<47;i++){
+                    unsigned entry=hero+0x4b08+i*4;
+                    if(ld16(entry)==profile->starter)break;
+                    if(ld16(entry)==65535){
+                        st32(entry,65536+profile->starter);st32(entry+4,~0u);break;
+                    }
+                }
+            }
+            std::fprintf(stderr,"[classes] P%u %s base=%u tag=%08x starter=%u gold=%u\n",slot+1,
+                profile->name.c_str(),profile->base,ld32(hero+skills::classOffset),profile->starter,ld32(hero+228));
+        }
         void maxima(unsigned p) const {
             Race race=passive(p);
             if(race==None)return;
+            if(auto profile=skills::registry().profile(identity(p))){
+                unsigned level=ld8(p+88),last=ld8(p+19498);
+                if(level && level<=60){
+                    if(last && last<level)st32(p+232,ld32(p+232)+(level-last)*profile->extraSkills);
+                    if(last!=level)st8(p+19498,level);
+                    auto plus=[&](unsigned at,unsigned n){
+                        if(n)st32(p+at,std::bit_cast<unsigned>(std::bit_cast<float>(ld32(p+at))+float(n)));
+                    };
+                    plus(0xb0,profile->health+(level-1)*profile->healthGrowth);
+                    plus(0xc4,profile->mana+(level-1)*profile->manaGrowth);
+                }
+            }
             if(race==Barbarian)st32(p+0xb0,scaled(ld32(p+0xb0),1.05f));
             if(race==Erudite)st32(p+0xc4,scaled(ld32(p+0xc4),1.05f));
         }
         unsigned healing(unsigned p,unsigned amount,bool natural) const {
             Race race=passive(p);
+            if(race!=None)if(auto profile=skills::registry().profile(identity(p)))
+                amount=scaled(amount,1.f+(natural?profile->regen:profile->healing)*.01f);
             if(race==High)return scaled(amount,1.10f);
             if(natural && race==Iksar)return scaled(amount,1.25f);
             return amount;
@@ -351,6 +424,10 @@ struct RtaOptions {
                 unsigned p=rta_layout::playerRecords+n*0x4c30;
                 if(ld32(p+0x43d8)!=actor)continue;
                 Race race=passive(p);
+                if(auto profile=skills::registry().profile(identity(p))){
+                    damage=scaled(damage,1.f+profile->damage*.01f);
+                    chance=std::bit_cast<unsigned>(std::bit_cast<float>(chance)+profile->critical*.01f);
+                }
                 if(race==Vah)chance=std::bit_cast<unsigned>(std::bit_cast<float>(chance)+0.03f);
                 if(race==Wood && item && ld32(item)>=0x100000 && ld32(item)<0x01ffffe0){
                     unsigned category=ld8(ld32(item)+0x1e);
@@ -376,16 +453,17 @@ struct RtaOptions {
         }
         void heading(unsigned dest){
             unsigned slot=ld8(rta_layout::naming);
-            if(slot>=4 || !slots[slot].choosing || slots[slot].job>=7)return;
-            std::string title=std::string("Class: < ")+jobs[slots[slot].job]+" >";
+            if(slot>=4 || !slots[slot].choosing || slots[slot].job>=16)return;
+            std::string title=std::string("Class: < ")+titleOf(slots[slot].job)+" >";
             writeText(dest,title.c_str());
         }
         void create(unsigned slot,unsigned fields,unsigned stats){
             if(slot>=4 || stats!=record(slot)+5)return;
             auto& pick=slots[slot];
-            if(!pick.model || pick.choosing || pick.job>=7 || pick.model!=ld8(record(slot)))return;
+            if(!pick.model || pick.choosing || pick.job>=16 || pick.model!=ld8(record(slot)))return;
             if(ld32(fields+4)!=ld8(classByte(pick.model)-1))return;
-            st32(fields,pick.job);
+            st32(fields,skills::registry().base(pick.job));
+            st32(fields-80+skills::classOffset,pick.job>=8?skills::classTag|pick.job:0);
             std::fprintf(stderr,"[sandbox] P%u model %u class %u stats %u %u %u %u\n",
                 slot+1,ld32(fields+4),pick.job,ld8(stats),ld8(stats+1),ld8(stats+2),ld8(stats+3));
             pick={};
@@ -491,7 +569,7 @@ struct RtaOptions {
         for(auto& rows:saveDetails)rows.clear();
     }
     static std::string heroStats(unsigned level,unsigned race,unsigned job){
-        return "L"+std::to_string(level)+" "+Sandbox::races[race]+" "+Sandbox::jobs[job];
+        return "L"+std::to_string(level)+" "+Sandbox::races[race]+" "+Sandbox::titleOf(job);
     }
     void drawSaveDetails(const Cpu& caller){
         const unsigned mode=ld32(rta_layout::browser), row=ld32(rta_layout::slots);
@@ -512,7 +590,9 @@ struct RtaOptions {
                 const unsigned job=(unsigned char)r[0x50],race=(unsigned char)r[0x54],level=(unsigned char)r[0x58];
                 if(job>=7 || race>=12 || !level)continue;
                 const auto name=RtaParty::characterName(r);
-                saveDetails[choice.slot].push_back(name+" - "+heroStats(level,race,job));
+                unsigned tag=0;
+                std::memcpy(&tag,r.data()+skills::classOffset,4);
+                saveDetails[choice.slot].push_back(name+" - "+heroStats(level,race,skills::registry().identity(job,tag)));
             }
             detailsLoaded=true;
         }
@@ -595,7 +675,8 @@ struct RtaOptions {
             if(!selected(j))continue;
             const auto& card=s.cards[j];
             titles[j]=(room::lobbyNames[j].empty()?"P"+std::to_string(j+1):room::lobbyNames[j])+" - Ready";
-            const auto stats=heroStats(card[1],card[2],card[0]-1);
+            unsigned tag=card[5]?skills::classTag|card[5]:0;
+            const auto stats=heroStats(card[1],card[2],skills::registry().identity(card[0]-1,tag));
             std::string hero;
             for(unsigned k=0;k<15;++k){
                 unsigned char ch=room::seat()==j+1 && k<s.character.size()?s.character[k]:s.heroNames[j][k];

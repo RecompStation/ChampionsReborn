@@ -12,12 +12,13 @@ namespace RebornEditor;
 
 public partial class Editor
 {
-    string[] JobKeys=>catalog["skillTrees"]!.AsObject().Select(x=>x.Key).ToArray();
-    static string JobTitle(string job)=>job switch {
+    string[] NativeJobs=>catalog["skillTrees"]!.AsObject().Select(x=>x.Key).ToArray();
+    string[] JobKeys=>NativeJobs.Concat(AllClasses.Select(c=>c["id"]!.ToString())).Distinct().ToArray();
+    string JobTitle(string job)=>AllClasses.FirstOrDefault(c=>c["id"]!.ToString()==job)?["displayName"]?.ToString()??job switch {
         "all"=>"All classes","shadowKnight"=>"Shadow Knight",_=>Pretty(job)
     };
     string treeFocus="";
-    IEnumerable<JsonArray> OriginalSkills()=>JobKeys.SelectMany(job=>catalog["skillTrees"]![job]!.AsArray())
+    IEnumerable<JsonArray> OriginalSkills()=>NativeJobs.SelectMany(job=>catalog["skillTrees"]![BaseJob(job)]!.AsArray())
         .Select(v=>v!.AsArray());
     sealed record TreeNode(string Key,string Name,int X,int Y,string Parent,JsonObject Data,bool Local=false,
         string[]? Links=null,bool All=false,Dictionary<string,int>? Groups=null){
@@ -31,7 +32,7 @@ public partial class Editor
     {
         var nodes=new Dictionary<string,TreeNode>();
         int i=0;
-        foreach(var row in catalog["skillTrees"]![job]!.AsArray()){
+        foreach(var row in catalog["skillTrees"]![BaseJob(job)]!.AsArray()){
             var v=row!.AsArray();
             string k="n"+i++;
             nodes[k]=new(k,v[5]!.ToString(),(int)v[2]!, (int)v[3]!,v[4]!.ToString(),v[6]!.AsObject());
@@ -53,9 +54,11 @@ public partial class Editor
             nodes[k]=basis with {Key=k,Name=name,Data=data,Local=mine};
         }
         foreach(var skill in others.SelectMany(p=>p["skills"]!.AsArray().Select(x=>x!.AsObject())).Concat(Skills)
-                     .Where(s=>Assigned(s).Contains(job))
+                     .Where(s=>Assigned(s).Contains(job) || (!NativeJobs.Contains(job) && changes.ContainsKey("s"+s["slot"])))
                      .OrderBy(s=>int.TryParse(s["slot"]?.ToString(),out int n)?n:0)){
-            Insert("s"+skill["slot"],skill["displayName"]!.ToString(),skill,Skills.Any(x=>ReferenceEquals(x,skill)));
+            string key="s"+skill["slot"];
+            Insert(key,skill["displayName"]!.ToString(),skill,Skills.Any(x=>ReferenceEquals(x,skill)) ||
+                (!NativeJobs.Contains(job) && doc["skillTrees"]?[job]?[key]!=null && !Assigned(skill).Contains(job)));
         }
         foreach(var v in OriginalSkills()){
             var key="a"+v[6]!["ref"];
@@ -66,7 +69,7 @@ public partial class Editor
             changes.TryGetValue(key,out var e);
             string parent=e?["parent"]?.ToString()??node.Parent;
             var links=e?["parent"] is JsonArray refs?refs.Select(v=>v!.ToString()).ToArray():
-                parent=="either"?catalog["skillTrees"]![job]!.AsArray().Select((v,i)=>(v,i))
+                parent=="either"?catalog["skillTrees"]![BaseJob(job)]!.AsArray().Select((v,i)=>(v,i))
                     .Where(t=>(int)t.v![0]! is 60 or 61).Select(t=>"n"+t.i).ToArray():
                 parent==""?Array.Empty<string>():new[]{parent};
             links=links.Select(p=>redirects.GetValueOrDefault(p,p)).Distinct().ToArray();
@@ -158,8 +161,11 @@ public partial class Editor
             SetLinks(record,child.Parents.Select(k=>k==key?restore??"":k).Where(k=>k!=""),child.All,groups);
         }
         var plans=(doc["skillTrees"]??=new JsonObject()).AsObject();
+        var owner=Classes.FirstOrDefault(c=>c["id"]!.ToString()==job)??doc["classOverrides"]?[job]?.AsObject();
+        if(owner?["starter"]?.ToString()==(key.StartsWith("s")?key[1..]:current.Data["spell"]?.ToString()))
+            owner?.Remove("starter");
         plans[job]=edits;
-        if(key.StartsWith("s"))SetAssignments(current.Data,Assigned(current.Data).Where(k=>k!=job));
+        if(key.StartsWith("s") && Skills.Contains(current.Data))SetAssignments(current.Data,Assigned(current.Data).Where(k=>k!=job));
         else if(edits.Count==0){plans.Remove(job);if(plans.Count==0)doc.Remove("skillTrees");}
         treeFocus=restore??nodes.Values.FirstOrDefault(n=>n.Parents.Contains(key))?.Key??current.Parents.FirstOrDefault()??"";
         Changed();Draw(false);
@@ -167,7 +173,7 @@ public partial class Editor
 
     void Library(StackPanel panel,string job,Dictionary<string,TreeNode> nodes,TreeNode current)
     {
-        var rows=catalog["skillTrees"]![job]!.AsArray();
+        var rows=catalog["skillTrees"]![BaseJob(job)]!.AsArray();
         var hidden=Enumerable.Range(0,rows.Count).Where(i=>doc["skillTrees"]?[job]?["n"+i]?["removed"]!=null)
             .ToDictionary(i=>rows[i]![5]+" · n"+i,i=>"n"+i);
         if(hidden.Count>0){
@@ -195,7 +201,21 @@ public partial class Editor
                 choices[$"{n.Name} · Custom · {n.Key}"]=n.Key;
         foreach(var v in originals.Where(v=>!used.Contains(Identity(v))).OrderBy(v=>v[5]!.ToString()))
             choices[$"{v[5]}{((int)v[1]! ==0?" (passive)":"")} · {JobTitle(v[6]!["source"]!.ToString())} · Lv {v[6]!["level"]}"]="a"+v[6]!["ref"];
-        var available=Skills.Where(s=>!Assigned(s).Contains(job)).ToDictionary(s=>"s"+s["slot"]);
+        var imported=new Dictionary<string,string>();
+        if(Classes.Any(c=>c["id"]!.ToString()==job)){
+            foreach(var (pack,data) in catalog["packs"]!.AsObject().Where(p=>p.Key!=Id))
+                foreach(var skill in data!["skills"]!.AsArray()){
+                    string k="s"+skill!["slot"];
+                    if(nodes.ContainsKey(k))continue;
+                    choices[$"{skill["displayName"]} · {pack} · {k}"]=k;
+                    imported[k]=pack;
+                }
+        }
+        void RequirePack(string key){
+            if(imported.TryGetValue(key,out string? pack))
+                (doc["requires"]??=new JsonObject())[pack]=catalog["packs"]![pack]!["version"]!.DeepClone();
+        }
+        var available=Skills.Where(s=>!nodes.ContainsKey("s"+s["slot"]) && !Assigned(s).Contains(job)).ToDictionary(s=>"s"+s["slot"]);
         foreach(var (k,s) in available)choices[$"{s["displayName"]} · Share · {k}"]=k;
         if(choices.Count==0)return;
         var picker=Choice(choices.Keys,choices.FirstOrDefault(p=>p.Value.StartsWith("a")).Key??choices.Keys.First());
@@ -211,6 +231,7 @@ public partial class Editor
             var entry=new JsonObject();
             if(swap)entry["replace"]=current.Key;
             edits[key]=entry;
+            RequirePack(key);
             treeFocus=key;
             Changed();Draw(false);
         }
@@ -226,7 +247,7 @@ public partial class Editor
                     var old=shared["tree"]!.DeepClone();
                     SetAssignments(shared,Assigned(shared).Append(job));
                     try{InsertBefore(job,nodes,current,k);}catch{shared["tree"]=old;throw;}
-                }else InsertBefore(job,nodes,current,k);
+                }else {InsertBefore(job,nodes,current,k);RequirePack(k);Changed();}
             }));
     }
 
@@ -483,13 +504,13 @@ public partial class Editor
             var targets=new Dictionary<string,string>{{"Add as a separate node",""}};
             string replace=local?[current.Key]?["replace"]?.ToString()??"";
             int i=0;
-            foreach(var row in catalog["skillTrees"]![job]!.AsArray()){
+            foreach(var row in catalog["skillTrees"]![BaseJob(job)]!.AsArray()){
                 string k="n"+i++;
                 if(k==replace || nodes.ContainsKey(k))targets[row![5]!.ToString()+"  ·  "+k]=k;
             }
             panel.Children.Add(Field("Replace original",Choice(targets.Keys,targets.FirstOrDefault(p=>p.Value==replace).Key??"Add as a separate node",
                 name=>Change(o=>{o.Clear();if(targets[name]!="")o["replace"]=targets[name];}))));
-            if(current.Local && current.Key.StartsWith("s"))panel.Children.Add(Btn("Edit skill",()=>Navigate("Skills",Skills.First(s=>"s"+s["slot"]==current.Key)["id"]!.ToString())));
+            if(current.Local && current.Key.StartsWith("s") && Skills.Contains(current.Data))panel.Children.Add(Btn("Edit skill",()=>Navigate("Skills",Skills.First(s=>"s"+s["slot"]==current.Key)["id"]!.ToString())));
         }
         Library(panel,job,nodes,current);
         var remove=Btn("Remove from tree",()=>{

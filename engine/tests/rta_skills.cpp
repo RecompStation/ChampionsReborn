@@ -55,6 +55,24 @@ int main(){
     }
     std::fill_n(g_ram,kRamSize,0);
     const auto &r=registry();
+    if(std::getenv("RTA_CLASS_TEST")){
+        auto p=r.profile(8);
+        assert(p && p->name=="Spellblade" && p->weapon==15 && p->starter==102);
+        assert(r.identity(0,0)==0 && r.identity(0,classTag|8)==8);
+        assert(r.identity(1,classTag|8)==7 && r.identity(0,classTag|9)==7);
+        assert(r.branches[8].size==18 && !r.branches[0].size);
+        assert(r.find(102)->allows(8) && !r.find(102)->allows(0) && r.find(102)->allows(4));
+        st32(party+classOffset,classTag|8);
+        assert(classOf(party)==8 && classOf(party+0x4c30)==0);
+        assert(equipmentClass(party)==0 && p->potions==3 && p->manaPotions==4);
+        st32(party+0x4b08,65536+102);
+        st32(party+0x4b0c,65536+22);
+        st32(party+0x4b10,~0u);
+        st16(party+0x4460,22);
+        pruneStartingSpells(party,8);
+        assert(rank(0,102)==1 && !rank(0,22) && ld16(party+0x4460)==65535);
+        return 0;
+    }
     if(std::getenv("RTA_REMOVAL_TEST")){
         assert(r.count==1 && r.edited && r.branches[0].size==16);
         for(unsigned job=0;job<7;++job)assert(!r.entries[0].allows(job));

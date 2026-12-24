@@ -29,7 +29,44 @@ constexpr unsigned nativeNode(unsigned job,unsigned source){
     unsigned donor=source-donorStart;
     return original(donor/20)+40*(donor%20);
 }
-constexpr unsigned page(unsigned job){return pages+job*(pageCapacity+1)*40;}
+constexpr unsigned page(unsigned job){return (job>=8?0x5c000+(job-8)*1920:pages+job*1920);}
+static_assert(page(16)<=0x60000);
+inline unsigned classOf(unsigned hero){return registry().identity(ld32(hero+80),ld32(hero+classOffset));}
+inline unsigned equipmentClass(unsigned hero){
+    if(auto p=registry().profile(classOf(hero)))return p->equipment;
+    return ld32(hero+80);
+}
+// Keep the disc's free spells only when they still occur on this tree.
+// This also prevents a replaced starter from surviving on the hotbar.
+inline void pruneStartingSpells(unsigned hero,unsigned job){
+    const auto &r=registry();
+    const auto &b=r.branches[job];
+    if(!b.size)return;
+    unsigned out=hero+0x4b08;
+    for(unsigned i=0;i<47;i++){
+        unsigned entry=hero+0x4b08+i*4,id=ld16(entry);
+        if(id==65535)break;
+        bool keep=false;
+        for(unsigned j=0;j<b.size;j++){
+            unsigned source=b.nodes[j].source;
+            if(source>=firstCustom && source<donorStart)keep=source==id;
+            else{
+                auto addr=nativeNode(r.base(job),source);
+                keep=ld8(addr)==1 && ld32(addr+8)==id;
+            }
+            if(keep)break;
+        }
+        if(keep){st32(out,ld32(entry));out+=4;}
+        else for(unsigned k=0;k<8;k++){
+            unsigned bar=hero+0x4460+104*k;
+            if(ld16(bar)==id){
+                for(unsigned off=0;off<104;off+=4)st32(bar+off,0);
+                st16(bar,65535);
+            }
+        }
+    }
+    st32(out,~0u);
+}
 constexpr unsigned tree=page(4);
 static_assert(page(7)<=0x60000);
 constexpr unsigned magic=0x314b4252;
@@ -94,7 +131,7 @@ inline bool importAbility(unsigned job,unsigned source,bool write){
 // Foreign class pages do not load the donor's attribute icon atlas.
 inline unsigned nodeIcon(unsigned base,unsigned index,unsigned kind,unsigned id){
     if(kind)return registry().find(id)?id:0;
-    for(unsigned j=0;j<7;j++)if(base==page(j)){
+    for(unsigned j=0;j<16;j++)if(base==page(j)){
         const auto &b=registry().branches[j];
         if(index>=b.size || b.nodes[index].source<donorStart)return 0;
         switch(id){
@@ -113,10 +150,11 @@ inline bool install(){
     if(ld32(marker)==magic)return true;
     if(!ld32(table+404) || ld32(table+408) || ld32(wizard+800)!=65535)return false;
     // 75000 and 7F000 are occupied on both discs. Keep status records below 70000.
-    for(unsigned j=0;j<7;j++)for(unsigned i=0;i<r.branches[j].size;i++){
+    for(unsigned j=0;j<16;j++)for(unsigned i=0;i<r.branches[j].size;i++){
         unsigned id=r.branches[j].nodes[i].source;
-        if(id>=donorStart && !importAbility(j,id,false))return false;
+        if(id>=donorStart && !importAbility(r.base(j),id,false))return false;
     }
+    for(unsigned j=8;j<16;j++)if(r.profile(j))for(unsigned a=page(j);a<page(j+1);a+=4)if(ld32(a))return false;
     for(unsigned i=bank;i<page(7);i+=4)if(ld32(i))return false;
     for(unsigned i=0x5b000;i<0x5c000;i+=4)if(ld32(i))return false;
     for(unsigned i=0;i<128*64;i+=4)if(ld32(waves+i))return false;
@@ -147,12 +185,13 @@ inline bool install(){
         st32(node+32,x[i]);st32(node+36,y[i]);
     }
     if(!r.edited)for(unsigned j=0;j<40;j+=4)st32(tree+800+r.count*40+j,ld32(wizard+800+j));
-    for(unsigned job=0;job<7;job++){
-        auto &b=r.branches[job];
+    for(unsigned index=0;index<16;index++){
+        unsigned job=r.base(index);
+        auto &b=r.branches[index];
         if(!b.size)continue;
         for(unsigned i=0;i<b.size;i++){
             const auto& n=b.nodes[i];
-            unsigned dst=page(job)+i*40;
+            unsigned dst=page(index)+i*40;
             if(n.source>=donorStart)importAbility(job,n.source,true);
             if(n.source<firstCustom || n.source>=donorStart){
                 for(unsigned k=0;k<40;k+=4)st32(dst+k,ld32(nativeNode(job,n.source)+k));
@@ -171,7 +210,7 @@ inline bool install(){
             }
             st32(dst+16,kind);st32(dst+24,parent);st32(dst+28,parent==~0u?~0u:0);
         }
-        for(unsigned k=0;k<40;k+=4)st32(page(job)+40*b.size+k,ld32(original(job)+40*nativeCount[job]+k));
+        for(unsigned k=0;k<40;k+=4)st32(page(index)+40*b.size+k,ld32(original(job)+40*nativeCount[job]+k));
     }
     // Clone first so independent definitions retain the disc defaults.
     for(auto &o:r.overrides){
@@ -183,7 +222,7 @@ inline bool install(){
         }
     }
     st32(marker,magic);
-    std::fprintf(stderr,"[RTA_UNASSIGNED_V1] [RTA_GROUPS_V1] [RTA_LINKS_V1] [RTA_RANKS_V1] [RTA_COMPANIONS_V2] [RTA_COMPANIONS_V1] [RTA_RECIPES_V1] [RTA_PASSIVES_V1] [RTA_SKILLS_V2] [RTA_TREES_V1] [RTA_SKILL_CAP128_V2] registered %u skills\n",r.count);
+    std::fprintf(stderr,"[RTA_CLASSES_V1] [RTA_UNASSIGNED_V1] [RTA_GROUPS_V1] [RTA_LINKS_V1] [RTA_RANKS_V1] [RTA_COMPANIONS_V2] [RTA_COMPANIONS_V1] [RTA_RECIPES_V1] [RTA_PASSIVES_V1] [RTA_SKILLS_V2] [RTA_TREES_V1] [RTA_SKILL_CAP128_V2] registered %u skills\n",r.count);
     return true;
 }
 inline unsigned address(unsigned addr){
@@ -192,8 +231,12 @@ inline unsigned address(unsigned addr){
         configure(object(skill->slot-102),*skill);
     return bank+addr-table;
 }
-inline unsigned branch(unsigned addr){
+inline unsigned branch(unsigned addr,unsigned hero=0){
     auto &r=registry();
+    if(hero>=party && hero<party+4*0x4c30){
+        auto job=classOf(hero);
+        if(job>=8 && r.branches[job].size && install())return page(job);
+    }
     if(!r.edited)return addr==wizard && install()?tree:addr;
     for(unsigned j=0;j<7;j++)if(addr==original(j) && r.branches[j].size && install())return page(j);
     return addr;
@@ -402,28 +445,28 @@ inline bool meets(unsigned seat,unsigned job,const Node& n){
 }
 inline std::optional<bool> requirements(unsigned seat,unsigned address){
     if(seat>=4 || !registry().edited)return {};
-    unsigned job=ld32(party+seat*0x4c30+80);
-    if(job>=7)return {};
+    unsigned job=classOf(party+seat*0x4c30);
+    if(job==7)return {};
     unsigned offset=address-page(job);
     auto& branch=registry().branches[job];
     if(offset%40 || offset/40>=branch.size)return {};
     const auto& node=branch.nodes[offset/40];
     if(node.prerequisites.empty())return {};
-    return meets(seat,job,node);
+    return meets(seat,registry().base(job),node);
 }
 inline bool eligible(unsigned seat,const Skill &s){
     unsigned hero=party+seat*0x4c30;
-    return seat<4 && s.allows(ld32(hero+80)) && ld8(hero+88)>=s.level;
+    return seat<4 && s.allows(classOf(hero)) && ld8(hero+88)>=s.level;
 }
 inline bool learn(unsigned seat,unsigned id){
     if(seat<4 && registry().edited){
-        unsigned job=ld32(party+seat*0x4c30+80);
-        if(job<7){
+        unsigned job=classOf(party+seat*0x4c30);
+        if(job!=7){
             auto& branch=registry().branches[job];
             for(unsigned i=0;i<branch.size;i++){
                 const auto& node=branch.nodes[i];
                 unsigned row=page(job)+40*i;
-                if(!node.prerequisites.empty() && ld8(row)==1 && ld32(row+8)==id && !meets(seat,job,node))
+                if(!node.prerequisites.empty() && ld8(row)==1 && ld32(row+8)==id && !meets(seat,registry().base(job),node))
                     return false;
             }
         }

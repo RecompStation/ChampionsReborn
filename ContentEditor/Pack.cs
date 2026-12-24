@@ -100,7 +100,7 @@ internal static class Pack
             rule["id"]=Rename(key);
             Ref(doc,key,Rename(key));
         }
-        foreach(var section in new[]{"sets","labels"})
+        foreach(var section in new[]{"sets","labels","skillTrees"})
             if(doc[section] is JsonObject map)
                 foreach(string key in map.Select(p=>p.Key).ToArray()) {
                     var value=map[key];
@@ -109,7 +109,14 @@ internal static class Pack
                     if(section=="sets") Ref(doc,key,Rename(key));
                 }
         foreach(var skill in doc["skills"]?.AsArray() ?? new JsonArray())
+        {
             skill!["id"]=Rename(skill["id"]!.ToString());
+            if(skill["tree"] is JsonArray jobs){
+                for(int i=0;i<jobs.Count;i++)jobs[i]=Rename(jobs[i]!.ToString());
+            }else if(skill["tree"] is JsonValue job)skill["tree"]=Rename(job.ToString());
+        }
+        foreach(var profile in doc["classes"]?.AsArray() ?? new JsonArray())
+            profile!["id"]=Rename(profile["id"]!.ToString());
         doc["id"]=id;
     }
     public static void MoveFolder(string manifest,string target,byte[] original)

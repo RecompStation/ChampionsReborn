@@ -757,6 +757,7 @@ def patch_effects(pal):
 
 
 def patch_trees(pal):
+    if '// RTA class pages' in (base/'unit_002C.cpp').read_text():return
     # Both the cursor and the drawing code choose a class page.
     for unit in ('002C','0035'):
         path=base/f'unit_{unit}.cpp'
@@ -885,6 +886,68 @@ def patch_trees(pal):
         if block.count(height)!=3:raise ValueError('Skill sprite layout')
         block=block.replace(height,'if('+match+')set32(c.r[2],'+str(16*(60 if pal else 52))+'u);\n    '+height)
         path.write_text(text[:a]+block+text[b:])
+
+
+def patch_classes(pal):
+    # Both regional equip paths read the compatibility class separately
+    # for cloth, other armor and weapons. Do not mutate the player record.
+    gear=base/'unit_0031.cpp'
+    text=gear.read_text()
+    if '// Class equipment permissions' not in text:
+        end=text.index('// RTA hook rebornArmorClasses')
+        start=text.rindex('    set32(c.r[7], ld32((c.r[19].w[0])));',0,end)
+        block=text[start:end]
+        for reg in (3,2,20):
+            key=f'ld32((c.r[{reg}].w[0] + 80u))'
+            if block.count(key)!=1:raise ValueError('Unexpected equipment class lookup')
+            block=block.replace(key,f'skills::equipmentClass(c.r[{reg}].w[0])')
+        gear.write_text('// Class equipment permissions\n#include "ps2/rta_skill_adapter.hpp"\n'+text[:start]+block+text[end:])
+    title=base/('unit_004A.cpp' if pal else 'unit_0049.cpp')
+    ui=title.read_text()
+    if '// Class medallion' not in ui:
+        key='    rta_options.sandbox.heading(c.r[29].w[0]+16);'
+        if ui.count(key)!=1:raise ValueError('Unexpected class selection hook')
+        code="""
+    // Class medallion. Use the same framed art as the skill tree.
+    if(auto i=ld8(rta_layout::naming);i<4){
+        const auto &pick=rta_options.sandbox.slots[i];
+        auto profile=skills::registry().profile(pick.job);
+        if(pick.choosing && profile && profile->icon){
+            if(auto tex=skills::treeTexture(profile->icon,true);tex && ld16(tex) && ld16(tex+2)){
+                Cpu draw=c;
+                set32(draw.r[4],tex);set32(draw.r[5],7);set32(draw.r[6],0x80808080);
+                draw.f[12]=std::bit_cast<unsigned>(226.f);
+                draw.f[13]=std::bit_cast<unsigned>(profile->name.size()>10?168.f:22.f);
+                draw.f[14]=std::bit_cast<unsigned>((rta_layout::pal?48.f:60.f)/ld16(tex));
+                draw.f[15]=std::bit_cast<unsigned>((rta_layout::pal?68.5714f:60.f)/ld16(tex+2));
+                set32(draw.r[29],c.r[29].w[0]-512);set32(draw.r[31],0x100000);
+                draw.budget=1000000;call(draw,rta_layout::lobbyIcon,0);
+            }
+        }
+    }"""
+        title.write_text('#include "ps2/rta_tree_art.hpp"\n'+ui.replace(key,key+code))
+    for unit in ('002C','0033','0035'):
+        path=base/f'unit_{unit}.cpp'
+        text=path.read_text()
+        if '// RTA class pages' in text:continue
+        if unit=='0033':
+            text=text.replace('branches[c.r[3].w[0]]','branches[skills::registry().identity(c.r[3].w[0],ld32(c.r[5].w[0]+skills::classOffset))]')
+        else:
+            hero='skills::party+c.r[17].w[0]*0x4c30' if unit=='002C' else 'ld32(c.r[29].w[0]+4920u)'
+            for offset in (18584,19304,20024,20744,21464,22304,23064):
+                reg=19 if unit=='002C' and offset==23064 else 2
+                expr=f'skills::branch(c.r[{reg}].w[0] + {offset+(6400 if pal else 0)}u)'
+                if text.count(expr)!=1:raise ValueError('Unexpected class page hook')
+                text=text.replace(expr,expr[:-1]+','+hero+')')
+            if unit=='002C':
+                site=text.index('    c.r[16].d[0] = ld64((c.r[29].w[0] + 16u));',text.index('L_001B3178:' if pal else 'L_001B2430:'))
+                text=text[:site]+'    rta_options.sandbox.finishClass(c.r[19].w[0]);\n'+text[site:]
+            else:
+                text=text.replace('job<7;job++)if(base==skills::page(job))','job<16;job++)if(base==skills::page(job))')
+                entry=text.index('// Edited skill links')
+                site=text.index('    set32(c.r[3], ld32((c.r[3].w[0])));',entry)
+                text=text[:site]+text[site:].replace('    set32(c.r[3], ld32((c.r[3].w[0])));','    set32(c.r[3],skills::classOf(c.r[3].w[0]-80));',1).replace('if(c.r[3].w[0]<7 && skills::registry().branches','if(c.r[3].w[0]<16 && skills::registry().branches',1)
+        path.write_text('// RTA class pages\n'+text)
 
 
 def patch_companions(pal):
@@ -1089,6 +1152,7 @@ def patch_skills():
     patch_weapon_casts(pal)
     patch_companions(pal)
     patch_trees(pal)
+    patch_classes(pal)
     patch_effects(pal)
     path=base/'unit_0035.cpp'
     content=path.read_text()

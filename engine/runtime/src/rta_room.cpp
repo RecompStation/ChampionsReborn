@@ -1122,6 +1122,10 @@ static const items::Collection &itemCollection(){
 
 static bool validWeapons(const unsigned char *hero){
     auto word=[&](unsigned a){return unsigned(hero[a])+(unsigned(hero[a+1])<<8);};
+    const auto &book=skills::registry();
+    unsigned job=book.identity(word(80),word(skills::classOffset)|(word(skills::classOffset+2)<<16));
+    if(job==7)return false;
+    if(auto p=book.profile(job);p && (word(84)>=12 || !(p->races&(1u<<word(84)))))return false;
     bool learned[skills::skillEnd]={};
     // clearCampaignParty transmits empty placeholders with zeroed ranks.
     const bool placeholder=!hero[0] && !hero[88] && !word(0x4b08);
@@ -1131,7 +1135,7 @@ static bool validWeapons(const unsigned char *hero){
         if(i==47 || !id || id>=skills::skillEnd || learned[id] || !level || level>20)return false;
         if(id>=102){
             auto skill=skills::registry().find(id);
-            if(!skill || level>skill->ranks || !skill->allows(word(80)) || word(82) || hero[88]<skill->level+level-1)return false;
+            if(!skill || level>skill->ranks || !skill->allows(job) || word(82) || hero[88]<skill->level+level-1)return false;
         }
         learned[id]=true;
     }
@@ -2844,7 +2848,11 @@ void rebornArmorClasses(Cpu &cpu){
     unsigned hero=cpu.r[20].w[0],offset=hero-discAddr::party();
     if(offset>=4*19504 || offset%19504)return;
     unsigned job=ld32(hero+0x50);
-    set32(cpu.r[17],job<7 && (v->classMask & (1u<<job)) ? 0 : 1);
+    auto &book=skills::registry();
+    auto actual=book.identity(job,ld32(hero+skills::classOffset));
+    if(v->classMask&128)job=actual;
+    else if(auto p=book.profile(actual))job=p->equipment;
+    set32(cpu.r[17],job!=7 && job<16 && (v->classMask & (1u<<job)) ? 0 : 1);
 }
 
 // The disc checks only the catalogue and flags when merging stacks.
@@ -3189,7 +3197,7 @@ static bool discAbility(unsigned seat,unsigned kind,unsigned low,unsigned high,b
         if(low>=102){
             auto skill=skills::registry().find(low);
             auto hero=nativeProbe::layout().record+seat*0x4c30;
-            if(!skill || seat>=4 || !skill->allows(ld32(hero+80)) || ld8(hero+88)<skill->level)return false;
+            if(!skill || seat>=4 || !skill->allows(skills::registry().identity(ld32(hero+80),ld32(hero+skills::classOffset))) || ld8(hero+88)<skill->level)return false;
             if(!assigning)return true;
             if(skill->passive())return false;
             for(unsigned i=0;i<48;i++){
@@ -4901,6 +4909,15 @@ static bool validHero(const std::string &s){
     return n && n<32 && s.find('%')>=n && job<7 && race<12 && s[0x58]!=0 &&
            validWeapons(reinterpret_cast<const unsigned char*>(s.data()));
 }
+// The service relays seven bytes per card. Leave the compatibility
+// class in byte 0 and use the reserved byte 5 for the class slot.
+static unsigned lobbyClass(const std::string &row){
+    if(row.size()!=0x4c30)return 0;
+    unsigned tag;
+    std::memcpy(&tag,row.data()+skills::classOffset,sizeof tag);
+    auto id=skills::registry().identity((unsigned char)row[80],tag);
+    return id>=8?id:0;
+}
 bool Lobby::select(std::string row){
     if(!validHero(row))return false;
     auto check=row;
@@ -4975,7 +4992,7 @@ bool Lobby::launch(){
         if(!exchangeCharacter(i,rows[i]))return false;
         if(!validHero(rows[i]) ||
            rows[i][0x50]+1!=cards[i][0] || (unsigned char)rows[i][0x58]!=cards[i][1] ||
-           rows[i][0x54]!=cards[i][2]){fail();return false;}
+           rows[i][0x54]!=cards[i][2] || lobbyClass(rows[i])!=cards[i][5]){fail();return false;}
     }
     st32(discAddr::players(),seats);
     for(unsigned i=0;i<seats;++i){
@@ -5003,7 +5020,7 @@ void stage(bool start){
         message[5]=1+(unsigned char)campaign[0x6c];
     if(!s.character.empty()){
         message[1]=s.character[0x50]+1;message[2]=s.character[0x58];message[3]=s.character[0x54];
-
+        message[6]=lobbyClass(s.character);
     }
 
     const unsigned action=start && hosting && s.ready()?(s.soloStart==2 && occupied==1?2:1):0;

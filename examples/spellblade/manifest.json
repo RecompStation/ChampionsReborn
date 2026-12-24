@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "id": "spellblade",
+  "version": 1,
+  "requires": {
+    "reborn": 1,
+    "nova": 1
+  },
+  "definitions": [],
+  "labels": {},
+  "classes": [
+    {
+      "id": "spellblade.spellblade",
+      "slot": 8,
+      "base": "warrior",
+      "displayName": "Spellblade",
+      "description": "A close-range fighter who combines swordplay with Flame Nova. Bonus mana and weapon damage.",
+      "strength": 32,
+      "intelligence": 32,
+      "dexterity": 24,
+      "stamina": 27,
+      "health": 5,
+      "mana": 20,
+      "manaGrowth": 2,
+      "damage": 5,
+      "icon": 7,
+      "starter": 102,
+      "weapon": 15,
+      "potions": 3,
+      "manaPotions": 4,
+      "gold": 500
+    }
+  ],
+  "skillTrees": {
+    "spellblade.spellblade": {
+      "s102": {
+        "x": 127,
+        "y": 24
+      },
+      "n6": {
+        "parent": [
+          "s102",
+          "n3"
+        ],
+        "match": "any"
+      }
+    }
+  }
+}

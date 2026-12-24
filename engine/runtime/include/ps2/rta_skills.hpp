@@ -38,7 +38,7 @@ struct Skill {
     std::string id,title;
     unsigned type,slot,level,ranks,mana,cooldown,power,growth,radius;
     unsigned icon=0,classes=0;
-    bool allows(unsigned job)const{return job<7 && (classes & (1u<<job));}
+    bool allows(unsigned job)const{return job!=7 && job<16 && (classes & (1u<<job));}
     std::string description;
     unsigned shape=0,element=0,particle=0,impact=0,status=0,stacking=0,trigger=0,animation=0,sound=0;
     unsigned range=12,speed=20,duration=90,stacks=1,strength=10,targets=3,drain=0,bonus=0,chance=100;
@@ -96,8 +96,26 @@ constexpr unsigned donorStart=230, donorEnd=donorStart+7*20;
 static_assert(donorStart>=skillEnd);
 struct Branch { std::array<Node,pageCapacity> nodes{}; unsigned size=0; };
 constexpr unsigned nativeCount[]={17,17,17,17,20,18,16};
+constexpr unsigned classTag=0x434c5300,classOffset=19500;
+struct ClassProfile {
+    bool defined=false;
+    unsigned base=0,enabled=0,races=0,stats[4]{},points=0,gold=0,skillPoints=0,
+        health=0,mana=0,healthGrowth=0,manaGrowth=0,extraSkills=0,damage=0,critical=0,
+        healing=0,regen=0,equipment=0,icon=0,starter=0,potions=0,manaPotions=0,weapon=0;
+    std::string name,description;
+};
 struct Registry {
-    std::array<Branch,7> branches{};
+    std::array<Branch,16> branches{};
+    std::array<ClassProfile,16> profiles{};
+    unsigned base(unsigned job)const{return job<7?job:profiles[job].base;}
+    unsigned identity(unsigned job,unsigned tag)const{
+        if((tag&0xffffff00)!=classTag)return job<7?job:7;
+        unsigned i=tag&255;
+        return i>=8 && i<16 && profiles[i].defined && profiles[i].base==job?i:7;
+    }
+    const ClassProfile* profile(unsigned i)const{
+        return i<16 && profiles[i].defined?&profiles[i]:nullptr;
+    }
     struct Override {unsigned id;Skill bonus{};};
     std::vector<Override> overrides;
     bool edited=false,composite=false;
@@ -116,11 +134,12 @@ struct Registry {
         if(!count && overrides.empty())return;
         unsigned job=word(hero+80);
         if(job>=7)return;
+        auto actual=identity(job,word(hero+classOffset));
         for(unsigned i=0;i<47;i++){
             unsigned record=word(hero+0x4b08+4*i),id=record&65535;
             if(id==65535)break;
             unsigned rank=record>>16;
-            if(auto s=learned(id);s && rank && rank<=s->ranks && s->allows(job) && byte(hero+88)>=s->level)
+            if(auto s=learned(id);s && rank && rank<=s->ranks && s->allows(actual) && byte(hero+88)>=s->level)
                 visit(*s,rank);
         }
         constexpr unsigned masks[]={16,64,512,131072,262144};
@@ -199,7 +218,7 @@ struct Registry {
                     mask|=1u<<col.index;
                     o.bonus.columns.push_back(col);
                 }
-                o.bonus.slot=o.id;o.bonus.type=10;o.bonus.ranks=20;o.bonus.classes=127;
+                o.bonus.slot=o.id;o.bonus.type=10;o.bonus.ranks=20;o.bonus.classes=65535;
                 if(!readEffects(o.bonus))return false;
                 if(!o.bonus.effects.empty())next.composite=true;
                 next.overrides.push_back(std::move(o));
@@ -208,10 +227,54 @@ struct Registry {
                 continue;
             }
             if(!next.overrides.empty())return false;
+            if(row.starts_with("c,")){
+                row.remove_prefix(2);
+                unsigned id;
+                if(next.edited || !read(id,0,15) || id==7)return false;
+                auto &p=next.profiles[id];
+                if(p.defined || !read(p.base,0,6) || (id<7 && p.base!=id) || take().empty())return false;
+                auto text=[&](std::string& dst,unsigned max){
+                    auto hex=take();
+                    if(hex.size()%2 || hex.size()>max*2)return false;
+                    for(unsigned i=0;i<hex.size();i+=2){
+                        unsigned v;auto first=hex.data()+i;
+                        auto parse=std::from_chars(first,first+2,v,16);
+                        if(parse.ec!=std::errc{} || parse.ptr!=first+2 || v<32 || v>126 || v=='%')return false;
+                        dst+=char(v);
+                    }
+                    return true;
+                };
+                if(!text(p.name,22)||p.name.empty()||!text(p.description,150)||!read(p.enabled,0,1)||!read(p.races,1,4095))return false;
+                for(auto& stat:p.stats)if(!read(stat,1,99))return false;
+                if(!read(p.points,0,40)||!read(p.gold,0,99999)||!read(p.skillPoints,0,20)||
+                   !read(p.health,0,500)||!read(p.mana,0,500)||!read(p.healthGrowth,0,50)||!read(p.manaGrowth,0,50)||
+                   !read(p.extraSkills,0,4)||!read(p.damage,0,100)||!read(p.critical,0,50)||!read(p.healing,0,100)||
+                   !read(p.regen,0,100)||!read(p.equipment,0,6)||!read(p.icon,0,101)||!read(p.starter,0,229)||
+                   !read(p.potions,0,99)||!read(p.manaPotions,0,99)||!read(p.weapon,0,36)||
+                   (p.weapon && (p.base || (p.weapon!=11 && p.weapon!=15 && p.weapon!=36)))||!row.empty())return false;
+                if(!labels.empty()){
+                    auto comma=labels.find(',');
+                    auto label=labels.substr(0,comma);
+                    labels=comma==labels.npos?std::string_view{}:labels.substr(comma+1);
+                    auto dot=label.find('.'),last=label.rfind('.');
+                    if(dot==label.npos || last==dot)return false;
+                    p.name.clear();p.description.clear();
+                    row=label.substr(0,dot);
+                    if(!text(p.name,22) || p.name.empty())return false;
+                    row=label.substr(dot+1,last-dot-1);
+                    if(!read(p.icon,0,101))return false;
+                    row=label.substr(last+1);
+                    if(!text(p.description,150))return false;
+                }
+                p.defined=true;
+                if(pos==data.npos)break;
+                data.remove_prefix(pos+1);
+                continue;
+            }
             if(row.starts_with("t,")){
                 row.remove_prefix(2);
                 unsigned job;
-                if(!read(job,0,7))return false;
+                if(!read(job,0,15) || (job>=8 && !next.profile(job)))return false;
                 if(job==7){
                     // Reserved slot for a custom definition with no active class.
                     unsigned slot;
@@ -245,7 +308,7 @@ struct Registry {
                 if(n.source>=donorStart){
                     unsigned donor=n.source-donorStart;
                     if(donor%20>=nativeCount[donor/20])return false;
-                }else if(n.source>=nativeCount[job]){
+                }else if(n.source>=nativeCount[next.base(job)]){
                     if(!next.find(n.source))return false;
                     next.entries[n.source-102].classes|=1u<<job;
                 }
@@ -414,8 +477,9 @@ struct Registry {
         }
         for(unsigned i=0;i<next.count;i++){
             if(!next.edited){if(next.count>8)return false;next.entries[i].classes=16;}
-            if(!next.entries[i].classes || next.entries[i].classes>128)return false;
+            if(!next.entries[i].classes || ((next.entries[i].classes&128) && next.entries[i].classes!=128))return false;
         }
+        for(unsigned j=8;j<16;j++)if(next.profile(j) && !next.branches[j].size)return false;
         for(auto &b:next.branches)for(unsigned i=0;i<b.size;i++){
             auto &n=b.nodes[i];
             unsigned found=0;

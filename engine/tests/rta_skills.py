@@ -45,6 +45,80 @@ class Skills(unittest.TestCase):
     def build(self):
         return c.compile_packs({**self.sources,'nova':json.dumps(self.nova).encode()}.items())
 
+    def spellblade(self):
+        return json.loads((ENGINE.parent/'examples/spellblade/manifest.json').read_bytes())
+
+    def class_pack(self,pack):
+        blob=c.compile_packs({**self.sources,'spellblade':json.dumps(pack).encode()}.items())
+        self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
+        return c.split_names(blob)
+
+    def test_class_registry(self):
+        pack=self.spellblade()
+        p=pack['classes'][0]
+        data,_=self.class_pack(pack)
+        c.validate_gameplay(data)
+        renamed,labels=self.class_pack(dict(pack,classes=[dict(p,displayName='Mystic',icon=0,description='')]))
+        self.assertEqual(data,renamed)
+        self.assertIn('Mystic'.encode().hex(),labels)
+        identities=c.saved_items(data.decode())
+        self.assertEqual(identities['class:spellblade.spellblade'],('8','0'))
+        for change in [dict(slot=7),dict(slot=16),dict(base='unknown'),dict(races=0),
+                       dict(starter=103),dict(strength=100),dict(weapon=12),dict(damage=-1)]:
+            with self.subTest(change=change),self.assertRaises(ValueError):
+                self.class_pack(dict(pack,classes=[dict(p,**change)]))
+        with self.assertRaises(ValueError):self.class_pack(dict(pack,classes=[p,p]))
+        moved,_=self.class_pack(dict(pack,classes=[dict(p,slot=15)]))
+        self.assertFalse(c.compatible_items(identities,c.saved_items(moved.decode())))
+        pack['classOverrides']={'warrior':dict(displayName='Knight',health=20)}
+        newer,_=self.class_pack(pack)
+        self.assertTrue(c.compatible_items(identities,c.saved_items(newer.decode())))
+        pack['classes']+=[dict(id='spellblade.job'+str(i),slot=i,base=job,displayName='Test')
+                          for i,job in enumerate(c.trees.CLASS_IDS,9)]
+        self.class_pack(pack)
+
+    def test_class_equipment_and_assignments(self):
+        pack=self.spellblade()
+        item=dict(id='spellblade.mail',type='armor',base='chainmail1',rarity='rare',
+                  lootBP=100,shopBP=0,requirements={'level':10},classMask=384)
+        pack['definitions']=[item]
+        pack['classOverrides']={'shadowKnight':dict(displayName='Night Guard',mana=10)}
+        pack['skills']=[dict(self.skill,id='spellblade.arc',slot=103,tree='spellblade.spellblade')]
+        data,_=self.class_pack(pack)
+        c.validate_gameplay(data)
+        self.assertIn(b't,8,103,',data)
+        for invalid in (128,256,640,65536):
+            item['classMask']=invalid
+            with self.assertRaises(ValueError):self.class_pack(pack)
+
+    def test_class_save(self):
+        import rta_saves as saves,struct
+        data,_=self.class_pack(self.spellblade())
+        plan=saves.refund_plan(data.decode(),c.hashlib.sha256(data).hexdigest())
+        card=bytearray(0x4bc78)
+        struct.pack_into('<HH',card,0x68,0x4c30,1)
+        struct.pack_into('<I',card,0x31c,1)
+        hero=memoryview(card)[0x32e:]
+        hero[0]=65
+        hero[88]=1
+        struct.pack_into('<I',hero,19500,0x434c5308)
+        struct.pack_into('<HHI',hero,0x4b08,102,1,0xffffffff)
+        self.assertEqual(saves.refund_slot(card,plan),card)
+        from unittest.mock import patch
+        import rta_pcsx2
+        with patch.dict(os.environ,RTA_CONTENT_V1=data.decode(),RTA_CONTENT_HASH=c.hashlib.sha256(data).hexdigest()):
+            for region in rta_pcsx2.REGIONS.values():
+                folder='/'+region
+                root=self.root.parent/region
+                path=folder+folder+'_slot0'
+                saves.publish(root,[('folder',folder),('file',path,bytes(card))])
+                entries=[]
+                self.assertFalse(saves.mc.check_card('RTA',saves.load(root),entries))
+                self.assertIn(('file',path,bytes(card)),entries)
+        with self.assertRaises(ValueError):saves.refund_slot(card,{})
+        hero[80]=1
+        with self.assertRaises(ValueError):saves.refund_slot(card,plan)
+
     def test_rank_actions(self):
         for action,k,d in [('fireRing','power',dict(shape='chain',status='slow')),
                           ('passiveStrength','power',{}),
@@ -513,6 +587,9 @@ class Skills(unittest.TestCase):
                     '-I',ENGINE/'runtime/include','-I',ENGINE/'generated'/game,
                     Path(__file__).with_suffix('.cpp'),'-o',target],check=True)
                 subprocess.run([target],env=env,check=True,timeout=10)
+                classes,labels=self.class_pack(self.spellblade())
+                subprocess.run([target],env=dict(env,RTA_CLASS_TEST='1',RTA_CONTENT_V1=classes.decode(),
+                    RTA_ITEM_NAMES=labels),check=True,timeout=10)
                 subprocess.run([target],env=dict(env,RTA_REMOVAL_TEST='1',RTA_CONTENT_V1=parked.decode(),
                     RTA_ITEM_NAMES=titles),check=True,timeout=10)
                 ram=ENGINE/'games'/game/'explore_ram.bin'

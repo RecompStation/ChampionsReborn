@@ -74,7 +74,7 @@ public partial class Editor : Window
         save=Btn("Save",()=>Save(false));
         Actions.Children.Add(save);
         Actions.Children.Add(Btn("Save as expansion…",()=>Save(true,true),true));
-        foreach(string name in new[]{"Items","Shops","Sets","Skills","Trees","Pack"}) {
+        foreach(string name in new[]{"Items","Shops","Sets","Skills","Trees","Classes","Pack"}) {
             var button=Btn(name,()=>Navigate(name));
             button.Margin=new Thickness(3);
             sections.Add(name,button);
@@ -160,7 +160,7 @@ public partial class Editor : Window
         path=file;
         saved=doc.ToJsonString();
         history.Clear();last=saved;
-        Navigate(!Items.Any() && Skills.Length>0?"Skills":"Items");
+        Navigate(Classes.Length>0?"Classes":!Items.Any() && Skills.Length>0?"Skills":"Items");
         Run(Validate);
     }
     void New()
@@ -343,6 +343,14 @@ public partial class Editor : Window
                     Row(key,title,detail);
             }
             AddPanel.Children.Add(Btn("+   Add item",()=>AddItem(),true));
+        }else if(page=="Classes"){
+            foreach(var c in Classes)Row(c["id"]!.ToString(),c["displayName"]!.ToString(),"Custom · "+JobTitle(c["base"]!.ToString()));
+            foreach(var job in NativeJobs)Row(job,JobTitle(job),doc["classOverrides"]?[job]==null?"Original":"Override enabled");
+            AddPanel.Children.Add(Btn("+ Add class",()=>NewClass(),true));
+            if(Id!="spellblade" && File.Exists(Pack.At("examples/spellblade/manifest.json")))
+                AddPanel.Children.Add(Btn("Open Spellblade example",()=>{
+                    if(Discard())Open(Pack.At("examples/spellblade/manifest.json"));
+                }));
         }else if(page=="Trees"){
             foreach(string job in JobKeys)Row(job,JobTitle(job),doc["skillTrees"]?[job] is JsonObject edits && edits.Count>0 ? edits.Count+" node edits" : "Class tree");
             AddPanel.Children.Add(Btn("+   Add skill",AddSkill,true));
@@ -390,6 +398,7 @@ public partial class Editor : Window
         }else if(page=="Sets")SetForm();
         else if(page=="Skills")SkillForm();
         else if(page=="Trees")TreeForm();
+        else if(page=="Classes")ClassForm();
         else ItemForm(Items.First(i=>i["id"]!.ToString()==selected));
     }
 }

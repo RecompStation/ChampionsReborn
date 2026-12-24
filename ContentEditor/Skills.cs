@@ -107,8 +107,9 @@ public partial class Editor
             picker.Items.Add(item);
             if(id==(skill["icon"]?.GetValue<int>()??0))picker.SelectedItem=item;
         }
-        int donor=new[]{95,55,13,9,4,51,51,51,51,skill["native"]?.GetValue<int>()??1,51}[Math.Max(0,Array.IndexOf(Templates,skill["template"]!.ToString()))];
-        Add(0,"Template default",icons[donor.ToString()]);
+        int donor=new[]{95,55,13,9,4,51,51,51,51,skill["native"]?.GetValue<int>()??1,51}[Math.Max(0,Array.IndexOf(Templates,skill["template"]?.ToString()??""))];
+        if(skill["template"]==null)Add(0,"No icon",null);
+        else Add(0,"Template default",icons[donor.ToString()]);
         foreach(var pair in icons.OrderBy(x=>x.Value!["name"]!.ToString()))
             Add(int.Parse(pair.Key),IconLabel(pair.Value!["name"]!.ToString()),pair.Value);
         picker.SelectionChanged+=(_,_)=>{

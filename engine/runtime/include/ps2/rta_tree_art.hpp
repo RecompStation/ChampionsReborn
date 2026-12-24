@@ -14,7 +14,7 @@ struct TreeArt {
     std::array<Bytes,102> icons{};
     // Use the disc's own interlaced holder transfer and page palette. Invert
     // Texture::load's 8-bit tile addressing to isolate the medallion.
-    static Bytes crop(lmp::Bytes holder,const Texture& page,int cx,int cy){
+    static Bytes crop(lmp::Bytes holder,const Texture& page,int cx,int cy,bool emblem){
         const unsigned w=lmp::word(holder,1296),h=lmp::word(holder,1300);
         if(!w || w>64 || h>64 || holder.size()<1360+w*h*4)return {};
         Bytes out(holder.begin(),holder.end());
@@ -37,7 +37,7 @@ struct TreeArt {
                 // learned overlay and selection glow are separate game draws.
                 float dx=(col-rx)/(.55f*rx),dy=(row+.67f*ry)/(.41f*ry);
                 bool frame=u*u+1.53f*t*t<=1.f || (std::abs(u)<=.28f && std::abs(t)<=.98f);
-                if(!frame && dx*dx+dy*dy>1.f)continue;
+                if(!frame && (emblem || dx*dx+dy*dy>1.f))continue;
                 auto p=page.rgba[src*page.width+cx+col];
                 unsigned rgb=p[0]|p[1]<<8|p[2]<<16;
                 auto [it,fresh]=palette.try_emplace(rgb,unsigned(palette.size()+1));
@@ -46,11 +46,11 @@ struct TreeArt {
                 if(fresh){
                     unsigned a=224+4*((i&~24u)|((i&8)<<1)|((i&16)>>1));
                     // The original holder draw modulates RGB by 255/128.
-                    for(unsigned k=0;k<3;k++)out[a+k]=(p[k]+1)/2;
+                    for(unsigned k=0;k<3;k++)out[a+k]=emblem?p[k]:(p[k]+1)/2;
                     out[a+3]=128;
                 }
                 unsigned x=col+(pal?27:34),line=row+(pal?54:48);
-                unsigned y=line/2+(line%2)*(pal?52:46);
+                unsigned y=emblem?line:line/2+(line%2)*(pal?52:46);
                 unsigned lane=Texture::column(x^(((y>>1 ^ y>>2)&1)*4),y);
                 unsigned at=offsets[y/64*2048+Texture::block(x/16,y/16)*64+((y/4)&3)*16+lane];
                 if(at)out[at+((x&8)>>2)+((y&2)>>1)]=i;
@@ -58,7 +58,7 @@ struct TreeArt {
         }
         return out;
     }
-    TreeArt(){
+    explicit TreeArt(bool emblem=false){
         lmp::Archive archive("inventry");
         auto holder=archive.get("spellholdmid.tex");
         if(holder.size()!=(rta_layout::pal?9840:10384))return;
@@ -74,28 +74,31 @@ struct TreeArt {
                 if(x>320 || y>900)continue;
                 int cx=int(x)+25,cy=int(y)+27;
                 if(rta_layout::pal){cx=(cx*4+2)/5;cy=(cy*8+3)/7;}
-                icons[id]=crop(holder,page,cx,cy);
+                icons[id]=crop(holder,page,cx,cy,emblem);
             }
         }
     }
 };
-inline unsigned treeTexture(unsigned id){
+inline unsigned treeTexture(unsigned id,bool emblem=false){
     auto skill=registry().find(id);
     unsigned glyph=!skill?id:skill->icon?skill->icon:
         (skill->attribute() || skill->type==10)?51:skill->donor();
-    static const TreeArt art;
+    // The menu sprite uses linear scanlines, unlike the inventory holder.
+    static const TreeArt inventory,menu(true);
+    const auto& art=emblem?menu:inventory;
     if(glyph>=art.icons.size() || art.icons[glyph].empty())return 0;
     // Keep active inventory draws resident until their list has been consumed.
     constexpr unsigned start=0x10000,stride=0x2900,count=(bank-start)/stride;
     struct Slot {unsigned glyph;std::uint64_t tick;};
     static_assert(stride>=10384);
     static Slot slots[count]{};
+    unsigned key=glyph+(emblem?102:0);
     unsigned best=count;
     auto now=frame_count();
     for(unsigned i=0;i<count;i++){
         unsigned dst=start+stride*i;
         auto& s=slots[i];
-        if(s.glyph==glyph && ld32(dst+16)==dst+128){
+        if(s.glyph==key && ld32(dst+16)==dst+128){
             s.tick=now;
             return dst;
         }
@@ -110,7 +113,7 @@ inline unsigned treeTexture(unsigned id){
     std::memcpy(g_ram+dst,bytes.data(),bytes.size());
     st32(dst+16,dst+128);
     st32(dst+28,~0u);
-    slots[best]={glyph,now};
+    slots[best]={key,now};
     return dst;
 }
 }

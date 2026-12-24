@@ -231,7 +231,7 @@ def advanced(rule, sets):
         extra = (ELEMENTS[rule['element']],rule.get('min'),rule.get('max'))
     if 'classMask' in rule:
         require(rule.get('type') in CLASS_GEAR, f'Only equippable gear supports classMask for {uid}')
-        require(number(rule['classMask'],1,127), f'Invalid classMask for {uid}')
+        require(number(rule['classMask'],1,65535) and (rule['classMask']<128 or rule['classMask']&128 and rule['classMask']!=128), f'Invalid classMask for {uid}')
         extra += (rule['classMask'],)
     require(set(rule)-{'effects','requirements','price','lootAreas','set','classMask'}==fields and
             isinstance(rule['base'],str) and rule['base'] in BASES and isinstance(rule['rarity'],str), f'Invalid item {uid}')
@@ -278,8 +278,8 @@ def check_extended(uid, values, groups):
     padded=len(values)>25
     mask=tail.pop() if len(values) in (22,25) or padded else None
     if mask is not None and (not padded or mask):
-        require(family(base) in CLASS_GEAR and number(mask,1,127) and 19 not in tail[3:11:2],
-                f'Expected gear classMask 1â€“127 without a separate class requirement for {uid}')
+        require(family(base) in CLASS_GEAR and number(mask,1,65535) and (mask<128 or mask&128 and mask!=128) and 19 not in tail[3:11:2],
+                f'Expected a valid gear classMask without a separate class requirement for {uid}')
     damage=tail[11:]
     del tail[11:]
     if damage and (not padded or any(damage)):
@@ -732,7 +732,7 @@ def skill_row(skill, pack):
     uid=skill['id']
     require(isinstance(uid,str) and uid.startswith(pack+'.') and valid(uid[len(pack)+1:])
             and skill['template'] in SKILL_TYPES,'Invalid skill identity or template')
-    trees.assignments(skill['tree'])
+    # Class references are resolved across packs by trees.layout.
     title=skill['displayName']
     require(isinstance(title,str) and re.fullmatch('[A-Za-z0-9][A-Za-z0-9 ]{0,26}',title)
             and title==title.strip(),'Use a skill name of up to 27 letters, digits or spaces')
@@ -753,6 +753,48 @@ def skill_row(skill, pack):
                      *(str(skill[k]) for k in SKILL_LIMITS),*map(str,skill_options(skill))]).encode()+extension+ranks
 
 
+CLASS_LIMITS=dict(enabled=(0,1),races=(1,4095),strength=(1,99),intelligence=(1,99),
+    dexterity=(1,99),stamina=(1,99),points=(0,40),gold=(0,99999),skillPoints=(0,20),
+    health=(0,500),mana=(0,500),healthGrowth=(0,50),manaGrowth=(0,50),
+    extraSkills=(0,4),damage=(0,100),critical=(0,50),healing=(0,100),regen=(0,100),
+    equipment=(0,6),icon=(0,101),starter=(0,229),potions=(0,99),manaPotions=(0,99),weapon=(0,36))
+BASE_STATS=((35,20,25,35),(26,36,27,26),(28,30,27,30),(28,25,35,27),(23,39,25,28),(32,22,31,30),(26,37,24,28))
+
+
+def class_row(c):
+    require(isinstance(c,dict) and not set(c)-set(CLASS_LIMITS)-{'id','slot','base','displayName','description'},'Unknown class setting')
+    key=c.get('id','')
+    slot=c.get('slot')
+    require(number(slot,0,15) and slot!=7 and c.get('base') in trees.CLASS_IDS,'Invalid class slot or base')
+    base=trees.CLASS_IDS.index(c['base'])
+    require((slot<7 and slot==base and key==c['base']) or (slot>=8 and isinstance(key,str) and
+            len(key.split('.'))==2 and all(valid(v) for v in key.split('.'))),'Invalid class identity')
+    name=c.get('displayName','')
+    desc=c.get('description','')
+    require(isinstance(name,str) and re.fullmatch('[A-Za-z0-9][A-Za-z0-9 ]{0,21}',name) and name.strip()==name,
+            'Choose a class name of up to 22 letters, digits or spaces')
+    require(isinstance(desc,str) and re.fullmatch(r"[A-Za-z0-9 .,!?()'/-]{0,150}",desc),'Invalid class description')
+    defaults=dict(zip(('strength','intelligence','dexterity','stamina'),BASE_STATS[base]))
+    defaults.update(enabled=1,races=4095,points=20,gold=500,equipment=base)
+    values=[]
+    for field,(lo,hi) in CLASS_LIMITS.items():
+        value=c.get(field,defaults.get(field,0))
+        require(number(value,lo,hi),f'{key}: {field} must be {lo} to {hi}')
+        values.append(value)
+    require(not c.get('weapon') or base==0 and c['weapon'] in (11,15,36),'Choose a Warrior starter weapon or use the native loadout')
+    require(not c.get('icon') or c['icon'] in SKILL_ICONS,'Unknown class icon')
+    return ','.join(['c',str(slot),str(base),key,name.encode().hex(),desc.encode().hex(),*map(str,values)]).encode()
+
+
+def parse_class(row):
+    _,slot,base,key,name,desc,*values=row.decode('ascii').split(',')
+    require(len(values)==len(CLASS_LIMITS) and base.isdigit() and int(base)<7,REPAIR)
+    c=dict(slot=int(slot),base=trees.CLASS_IDS[int(base)],id=key,displayName=bytes.fromhex(name).decode('ascii'),
+           description=bytes.fromhex(desc).decode('ascii'),**dict(zip(CLASS_LIMITS,map(int,values))))
+    require(class_row(c)==row,REPAIR)
+    return c
+
+
 def compile_packs(sources):
     skills={}
     skill_ids=set()
@@ -760,7 +802,7 @@ def compile_packs(sources):
     names, set_names = {}, {}
     for name, data in sources:
         pack = json.loads(data.decode('utf-8-sig'), object_pairs_hook=unique)
-        require(type(pack) is dict and set(pack)-{'merchants','sets','skills','skillTrees','skillOverrides','skillBonuses'} == {'id','schema','version','requires','definitions','labels'}
+        require(type(pack) is dict and set(pack)-{'merchants','sets','skills','skillTrees','skillOverrides','skillBonuses','classes','classOverrides'} == {'id','schema','version','requires','definitions','labels'}
                 and number(pack['schema'], 1, 1), f'Invalid manifest schema in {name}')
         key = pack['id']
         require(valid(key) and key == name.lower() and key not in packs
@@ -866,7 +908,39 @@ def compile_packs(sources):
                 offers.append((SHOPS.index(area),indices[uid],entry['chance'],entry['quantity'],units))
     blob = payload.encode('ascii') + weapon_rows(items,names,set_names) + merchant_rows(sorted(offers),items)
 
+    profiles={}
+    for key,pack in packs.items():
+        require(type(pack.get('classes',[])) is list and type(pack.get('classOverrides',{})) is dict,'Invalid class collection')
+        for c in pack.get('classes',[]):
+            row=class_row(c)
+            require(c['slot']>=8 and c['id'].startswith(key+'.') and c['slot'] not in profiles,'Class slot or pack conflict')
+            profiles[c['slot']]=row
+        for job,changes in pack.get('classOverrides',{}).items():
+            require(job in trees.CLASS_IDS and type(changes) is dict,'Invalid original class override')
+            i=trees.CLASS_IDS.index(job)
+            require(i not in profiles and not set(changes)&{'slot','base','id'},'Conflicting class override')
+            profiles[i]=class_row(dict(changes,id=job,slot=i,base=job))
+    bases={i:parse_class(row)['base'] for i,row in profiles.items() if i>=8}
+    known=255+sum(1<<i for i in bases)
+    for rule in (item for pack in packs.values() for item in pack["definitions"]):
+        require(not rule.get('classMask',0)&~known,'Item references a missing custom class')
+    for race in range(12):
+        require(any(i not in profiles or (parse_class(profiles[i])['enabled'] and parse_class(profiles[i])['races']&(1<<race))
+                    for i in [*range(7),*bases]), 'Each appearance needs at least one playable class')
     plan=trees.layout(packs.values())
+    for i,row in profiles.items():
+        starter=parse_class(row)['starter']
+        if not starter:continue
+        job=parse_class(row)['base']
+        native=trees.TREES[job]
+        ids=[source for j,source,*_ in plan if j==i] or range(len(native))
+        def spell(source):
+            if 102<=source<230:return source
+            node=trees.DONORS[source] if source>=230 else native[source]
+            origin,index=divmod(source-230,20) if source>=230 else (trees.CLASS_IDS.index(job),source)
+            return node[0] if node[1] and trees.LEVELS[trees.CLASS_IDS[origin]][index]==1 else 0
+        require(starter in map(spell,ids) and (starter<102 or int(skills[starter].split(b',')[4])==1),
+                f'Class {i} needs its starting spell on the tree at level 1')
     overrides={}
     for pack in packs.values():
         values=pack.get('skillOverrides',{})
@@ -876,11 +950,12 @@ def compile_packs(sources):
             require(key in {str(i) for i in ORIGINAL_IDS} and key not in overrides and (key not in values or values[key])
                     and (key not in bonus or bonus[key]),'Unknown, duplicate or empty global override for '+key)
             overrides[key]=override_row(key,values.get(key,[]),bonus.get(key))
-    if skills or plan or overrides:
+    if skills or plan or overrides or profiles:
         require(sum(row.split(b',')[2]==b'3' for row in skills.values())<=1,'Only one custom riposte trigger is available')
         require(sorted(skills)==list(range(102,102+len(skills))), 'Allocate skill slots consecutively from 102')
-        trees.validate(plan,set(skills))
+        trees.validate(plan,set(skills),bases)
         rows=[skills[k] for k in sorted(skills)]
+        rows.extend(profiles[k] for k in sorted(profiles))
         rows.extend(('t,'+','.join(map(str,row))).encode() for row in plan)
         rows.extend(overrides[k] for k in sorted(overrides,key=int))
         blob+=b'~'+b';'.join(rows)
@@ -945,6 +1020,7 @@ def decode_pack(raw):
         payload=data[HEADER.size+count:]
         seen=set()
         plan=[]
+        profiles={}
         last_override=0
         for slot,row in enumerate(payload.split(b';'),102):
             if row.startswith(b'o,'):
@@ -958,6 +1034,11 @@ def decode_pack(raw):
                 require((spec.get('columns') or bonus) and override_row(str(index),spec.get('columns',[]),bonus)==row,REPAIR)
                 continue
             require(not last_override,REPAIR)
+            if row.startswith(b'c,'):
+                c=parse_class(row)
+                require(not plan and c['slot'] not in profiles,REPAIR)
+                profiles[c['slot']]=c
+                continue
             if row.startswith(b't,'):
                 fields=row.split(b',')[1:]
                 require(5<=len(fields)<5+trees.MAX_NODES and all(x.isdigit() for x in fields),REPAIR)
@@ -987,7 +1068,7 @@ def decode_pack(raw):
             if sep:decode_extension(skill,extension)
             if has_ranks:decode_ranks(skill,rank_bytes)
             require(skill_row(skill,uid.split('.')[0])==row,REPAIR)
-        trees.validate(plan,set(range(102,102+len(seen))))
+        trees.validate(plan,set(range(102,102+len(seen))),{i:c['base'] for i,c in profiles.items() if i>=8})
         return decode_pack(inner)+b'~'+payload
     require(magic == b'CRPK' and version in (1,2,3,4,5,6) and count <= 64, REPAIR)
     offset, previous, rows = HEADER.size, b'', []
@@ -1063,6 +1144,14 @@ def split_names(blob):
     if skills:
         rows=[]
         for row in skills.split(b';'):
+            if row.startswith(b'c,'):
+                fields=row.split(b',')
+                icon=6+list(CLASS_LIMITS).index('icon')
+                labels.append(b'.'.join([fields[4],fields[icon],fields[5]]).decode('ascii'))
+                fields[4:6]=[b'436c617373',b'']
+                fields[icon]=b'0'
+                rows.append(b','.join(fields))
+                continue
             if row.startswith((b't,',b'o,')):
                 rows.append(row)
                 continue
@@ -1097,6 +1186,9 @@ def saved_items(gameplay):
     assigned=set()
     for row in skills.split(';') if skills else []:
         fields=row.split(',')
+        if fields[0]=='c':
+            if int(fields[1])>=8:items['class:'+fields[3]]=(fields[1],fields[2])
+            continue
         if fields[0]=='o':continue
         if fields[0]=='t':
             job,slot=fields[1:3]
@@ -1324,6 +1416,7 @@ def prepare(root, game, progress, binary=None, *, reference=None, with_names=Fal
     if binary:
         import mmap
         with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
+            class_support=image.find(b"RTA_CLASSES_V1")>=0
             unassigned=image.find(b"RTA_UNASSIGNED_V1")>=0
             grouped_links=image.find(b"RTA_GROUPS_V1")>=0
             multi_links=image.find(b"RTA_LINKS_V1")>=0
@@ -1336,6 +1429,9 @@ def prepare(root, game, progress, binary=None, *, reference=None, with_names=Fal
             has_skills=image.find(b"RTA_SKILLS_V2")>=0
             require(image.find(b"RTA_CONTENT_V1") >= 0 and image.find(b"RTA_SHOPS_V3") >= 0, 'Rebuild this ISO once for Reborn gameplay.')
     def supported(blob):
+        if binary and not class_support:
+            require(not any(row.startswith(b'c,') for row in blob.partition(b'~')[2].split(b';')),
+                    "Rebuild this ISO to use custom classes.")
         if binary and not unassigned:
             require(not any(row.startswith(b't,7,') for row in blob.partition(b'~')[2].split(b';')),
                     "Rebuild this ISO to keep unassigned skills.")
@@ -1409,7 +1505,7 @@ def validate_gameplay(blob):
     core, sep, skills = blob.partition(b'~')
     require(len(blob)<=PACK_LIMIT and
             re.fullmatch(rb'1\|[a-z0-9_,.;-]*(?:\|[a-z0-9_,.;]+(?:\|[0-9,;]+)?)?', core) and
-            (not sep or all(re.fullmatch(rb'[a-z0-9_,.]+(?:![0-9,]+(?:\^[0-9,]+)?)?(?:@[0-9,]+)?', row)
+            (not sep or all(re.fullmatch(rb'c,[a-zA-Z0-9_,.]+',row) if row.startswith(b'c,') else re.fullmatch(rb'[a-z0-9_,.]+(?:![0-9,]+(?:\^[0-9,]+)?)?(?:@[0-9,]+)?', row)
                             for row in skills.split(b';'))), 'Invalid gameplay cache')
 
 

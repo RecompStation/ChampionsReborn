@@ -163,16 +163,32 @@ DONORS={230+20*j+i:node for j,job in enumerate(CLASS_IDS)
         for i,node in enumerate(TREES[job])}
 
 
-def assignments(value):
+# 7 marks unassigned skills. Eight extension pages fit after the pet bank.
+CLASS_END=16
+def class_map(packs):
+    result={};seen=set()
+    for pack in packs:
+        for c in pack.get('classes',[]):
+            if not isinstance(c,dict) or c.get('base') not in CLASS_IDS:raise ValueError('Unknown compatibility class')
+            slot=c.get('slot');key=c.get('id')
+            if type(slot)!=int or not 8<=slot<CLASS_END or slot in seen or not isinstance(key,str) or key in result:
+                raise ValueError('Duplicate class ID or invalid class slot (8-15)')
+            seen.add(slot)
+            result[key]=(slot,c['base'])
+    return result
+
+
+def assignments(value,classes=None):
     if value=='none':return ()
+    ids=CLASS_IDS+tuple(classes or ())
     if value=='all':
-        return CLASS_IDS
+        return ids
     keys=value if isinstance(value,list) else [value]
-    if not keys or any(not isinstance(k,str) or k not in CLASS_IDS for k in keys):
+    if not keys or any(not isinstance(k,str) or k not in ids for k in keys):
         raise ValueError('Choose at least one registered class ID or All classes')
     if len(set(keys))!=len(keys):
         raise ValueError('Duplicate skill class ID')
-    return tuple(k for k in CLASS_IDS if k in keys)
+    return tuple(k for k in ids if k in keys)
 
 
 # 0 is unrestricted, 1 is the original either-mastery rule, and
@@ -184,28 +200,35 @@ GROUP_STRIDE=512  # Low bits hold the source ID, group zero means individually r
 def layout(packs):
     skills={}
     edits={}
+    packs=list(packs)
+    classes=class_map(packs)
     for pack in packs:
         for skill in pack.get('skills',[]):
-            skills[skill['slot']]=assignments(skill['tree'])
+            skills[skill['slot']]=assignments(skill['tree'],classes)
         changes=pack.get('skillTrees',{})
         if type(changes)!=dict:raise ValueError('Expected skillTrees object')
         for job,values in changes.items():
-            if job not in TREES or type(values)!=dict:raise ValueError('Unknown tree '+job)
+            if job not in TREES and job not in classes or type(values)!=dict:raise ValueError('Unknown tree '+job)
             dest=edits.setdefault(job,{})
             for key,edit in values.items():
                 if key in dest or type(edit)!=dict or set(edit)-{'x','y','parent','replace','match','groups','removed'}:
                     raise ValueError(f'{job} conflicting or invalid edit for {key}')
                 dest[key]=edit
-    if not edits and all(jobs==('wizard',) for jobs in skills.values()) and len(skills)<=2:
+    for name in classes:
+        for key in edits.get(name,{}):
+            if key.startswith('s') and key[1:].isdigit() and int(key[1:]) in skills:
+                slot=int(key[1:])
+                if name not in skills[slot]:skills[slot]+= (name,)
+    if not classes and not edits and all(jobs==('wizard',) for jobs in skills.values()) and len(skills)<=2:
         return []  # Preserve published Nova identity and original auto placement.
     # A parked slot stays in the skill table to preserve later IDs.
     rows=[(7,slot,0,0,0) for slot,jobs in sorted(skills.items()) if not jobs]
-    for index,job in enumerate(CLASS_IDS):
-        original=TREES[job]
+    for index,job in [*enumerate(CLASS_IDS),*sorted((i,key) for key,(i,_) in classes.items())]:
+        original=TREES[classes[job][1] if job in classes else job]
         changes=dict(edits.get(job,{}))
         added=['s'+str(slot) for slot in sorted(skills) if job in skills[slot]]
         added.extend('a'+str(i) for i in DONORS if 'a'+str(i) in changes)
-        if not added and not changes:continue
+        if not added and not changes and job not in classes:continue
         nodes={'n'+str(i):[x,y,p] for i,(_,_,x,y,p,_) in enumerate(original)}
         for key,edit in list(changes.items()):
             if 'removed' not in edit:continue
@@ -300,17 +323,19 @@ def layout(packs):
     return rows
 
 
-def validate(rows,slots):
+def validate(rows,slots,bases=None):
+    bases=bases or {}
     parked={i for j,i,*rest in rows if j==7 and rest==[0,0,0] and i in slots}
     if sum(j==7 for j,*_ in rows)!=len(parked):raise ValueError('Invalid unassigned skill')
     rows=[row for row in rows if row[0]!=7]
     used=set()
-    for job,name in enumerate(CLASS_IDS):
+    for job,name in [*enumerate(CLASS_IDS),*bases.items()]:
         group={i:(x,y,p,refs) for j,i,x,y,p,*refs in rows if j==job}
+        if job>=8 and not group:raise ValueError('Missing custom class tree')
         if len(group)>MAX_NODES:raise ValueError('A class tree can hold at most 47 nodes including originals. Replace an existing node or select another class.')
         for i,(x,y,p,refs) in group.items():
             if any(j<i and abs(x-u)<60 and abs(y-v)<78 for j,(u,v,_,_) in group.items()):
-                raise ValueError(f'{CLASS_IDS[job]} overlapping skill nodes at {i}')
+                raise ValueError(f'{name} overlapping skill nodes at {i}')
             if p==1 and not any(0<=k<len(TREES[name]) and
                     TREES[name][k][0] in (60,61) and v+78<=y for k,(_,v,_,_) in group.items()):
                 raise ValueError('Missing weapon mastery prerequisite')
@@ -326,4 +351,4 @@ def validate(rows,slots):
             if not (17<=x<=237 and 24<=y<=MAX_Y and all(k in group and group[k][1]+78<=y for k in refs)):
                 raise ValueError('Invalid tree position or link')
     if (rows or parked) and used!=slots-parked:raise ValueError('Missing class assignment')
-    if len({(j,i) for j,i,*_ in rows if 0<=j<len(CLASS_IDS)})!=len(rows):raise ValueError('Invalid or duplicate tree record')
+    if len({(j,i) for j,i,*_ in rows if 0<=j<len(CLASS_IDS) or j in bases})!=len(rows):raise ValueError('Invalid or duplicate tree record')

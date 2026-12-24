@@ -154,11 +154,11 @@ def catalogue():
             try:
                 info = json.loads((path/'manifest.json').read_bytes())
                 items = {x['id']: x['type'] for x in info['definitions'] if 'type' in x}
-                packs[path.name.lower()] = dict(items=items, merchants=info.get('merchants', {}), skillTrees=info.get("skillTrees",{}),skills=info.get("skills",[]),skillSlots=[s['slot'] for s in info.get('skills',[])])
+                packs[path.name.lower()] = dict(items=items,version=info['version'],classes=info.get("classes",[]), merchants=info.get('merchants', {}), skillTrees=info.get("skillTrees",{}),skills=info.get("skills",[]),skillSlots=[s['slot'] for s in info.get('skills',[])])
             except (ValueError, KeyError, TypeError):
                 pass  # Validation reports malformed installed packs separately.
     stacks = {c.family(i):c.stack_size(i) for i in range(len(c.BASES)) if c.stack_size(i)>1}
-    return dict(creaturePreviews=CREATURE_PREVIEWS,nativeColumns=native_columns(),effectEvents=c.EFFECT_EVENTS,effectKinds=list(c.EFFECT_RULES),effectRules=c.EFFECT_RULES,nativeSkills=c.NATIVE_SKILLS,skillTrees=tree_catalogue(),slotEnd=c.trees.SKILL_END,treeRows=c.trees.AUTO_Y,treeMaxY=c.trees.MAX_Y,skillIcons=skill_icons(),skillChoices=c.SKILL_CHOICES,skillNumbers=c.SKILL_NUMBERS,bases=bases, stacks=stacks, enhancements=enhancement_properties(),armor=armor_tiers(),
+    return dict(baseStats=c.BASE_STATS,creaturePreviews=CREATURE_PREVIEWS,nativeColumns=native_columns(),effectEvents=c.EFFECT_EVENTS,effectKinds=list(c.EFFECT_RULES),effectRules=c.EFFECT_RULES,nativeSkills=c.NATIVE_SKILLS,skillTrees=tree_catalogue(),slotEnd=c.trees.SKILL_END,treeRows=c.trees.AUTO_Y,treeMaxY=c.trees.MAX_Y,skillIcons=skill_icons(),skillChoices=c.SKILL_CHOICES,skillNumbers=c.SKILL_NUMBERS,bases=bases, stacks=stacks, enhancements=enhancement_properties(),armor=armor_tiers(),
                 shops=c.SHOPS, stats=list(c.STATS), tiers=list(c.TIERS),
                 requirements=list(c.REQUIRE), elements=list(c.ELEMENTS), packs=packs)
 
@@ -174,6 +174,12 @@ def check_build(sources):
 def skill_warnings(packs, current):
     """Non-blocking authoring checks. Gameplay validity is enforced by check_build."""
     warnings=[]
+    classes=c.trees.class_map(packs)
+    bases={i:base for i,base in classes.values()}
+    permissions={p['id']:p.get('equipment',c.trees.CLASS_IDS.index(p['base'])) for pack in packs for p in pack.get('classes',[])}
+    def flag(job,mask):
+        if job in classes:return classes[job][0] if mask&128 else permissions[job]
+        return c.trees.CLASS_IDS.index(job)
     skills={s['slot']:s for pack in packs for s in pack.get('skills',[])}
     gear=[g for pack in packs for g in pack['definitions'] if g.get('type') in ('weapon','shield')]
     for s in current.get('skills',[]):
@@ -192,8 +198,8 @@ def skill_warnings(packs, current):
                 # A zero or missing mask delegates to the game. Only make a
                 # definite exclusion claim for explicit, published flags.
                 if matches and all(g.get('classMask') for g in matches):
-                    missing=[job for job in c.trees.assignments(s['tree'])
-                             if not any(g['classMask'] & (1<<c.trees.CLASS_IDS.index(job)) for g in matches)]
+                    missing=[job for job in c.trees.assignments(s['tree'],classes)
+                             if not any(g['classMask'] & (1<<flag(job,g['classMask'])) for g in matches)]
                     if missing:
                         category='shields' if shield else 'bows'
                         warnings.append(f"{name} / {', '.join(missing)} excluded by all custom {category} in these packs. Original equipment may still work.")
@@ -215,13 +221,13 @@ def skill_warnings(packs, current):
     required={}
     for j,i,x,y,p,*refs in sorted(c.trees.layout(packs),key=lambda row:row[3]):
         if j==7:continue  # Unassigned slot
-        job=c.trees.CLASS_IDS[j]
+        job=c.trees.CLASS_IDS[j] if j<7 else bases[j]
         if i in skills:
             level=skills[i]['level']
             label=skills[i]['displayName']
         else:
             source,index=divmod(i-230,20) if i>=230 else (j,i)
-            origin=c.trees.CLASS_IDS[source]
+            origin=c.trees.CLASS_IDS[source] if source<7 else bases[source]
             level=c.trees.LEVELS[origin][index]
             label=c.trees.TREES[origin][index][5]
         if not refs and p>=2:refs=[p-2]

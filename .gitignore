@@ -3,6 +3,9 @@
 !/.gitignore
 !/examples/
 /examples/*
+!/examples/spellblade/
+/examples/spellblade/*
+!/examples/spellblade/manifest.json
 !/examples/vanguard/
 /examples/vanguard/*
 !/examples/vanguard/manifest.json

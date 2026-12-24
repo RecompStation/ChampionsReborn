@@ -49,15 +49,19 @@ def refund_plan(gameplay,digest,directory=None):
                     history=rta_content.release_history(Path(__file__).resolve().parents[2]/'Content')
                     previous=rta_content.donor_sources(history.get(old,''))
     branches={}
+    profiles={}
     custom=set()
     for row in gameplay.partition('~')[2].split(';'):
         if not row or row.startswith('o,'):continue
         fields=row.split(',')
-        if fields[0]=='t':
+        if fields[0]=='c':
+            profiles[int(fields[1])]=rta_content.parse_class(row.encode('ascii'))
+        elif fields[0]=='t':
             branches.setdefault(int(fields[1]),set()).add(int(fields[2]))
         else:custom.add(int(fields[3]))
     result={}
-    for job,name in enumerate(trees.CLASS_IDS):
+    for job,name in [*enumerate(trees.CLASS_IDS),*((i,c['base']) for i,c in profiles.items() if i>=8)]:
+        base=trees.CLASS_IDS.index(name)
         native=trees.TREES[name]
         def identity(src):
             if 102<=src<230:return (src,1)
@@ -67,17 +71,19 @@ def refund_plan(gameplay,digest,directory=None):
         active={identity(i) for i in branches.get(job,range(len(native)))}
         if not branches and job==4:active.update(identity(i) for i in custom)
         removed=pool-active
-        if not removed:continue
+        if not removed and job<8:continue
         starters={node[0] for node,level in zip(native,trees.LEVELS[name]) if level==1 and node[1]}
+        if job in profiles:starters.add(profiles[job]['starter'])
         spells={key for key,kind in removed if kind}
-        attrs={239+PASSIVES[job][MASKS.index(key)] for key,kind in removed if not kind}
+        attrs={239+PASSIVES[base][MASKS.index(key)] for key,kind in removed if not kind}
         result[job]=(spells,attrs,starters)
+    if profiles:result['profiles']=profiles
     return result
 
 
 def refund_slot(data,plan):
     """Build an in-memory card copy. Only a normal save publishes a new generation."""
-    if not plan or len(data)!=0x4bc78:return data
+    if len(data)!=0x4bc78:return data
     stride,count=struct.unpack_from('<HH',data,0x68)
     if stride!=0x4c30 or not 1<=count<=4 or struct.unpack_from('<I',data,0x31c)[0]!=count:return data
     out=bytearray(data)
@@ -85,7 +91,14 @@ def refund_slot(data,plan):
         start=0x32e+seat*0x4c3e
         hero=memoryview(out)[start:start+stride]
         job=struct.unpack_from('<I',hero,80)[0]
-        if job not in plan or not hero[0] or not hero[88]:continue
+        if not hero[0] or not hero[88]:continue
+        tag=struct.unpack_from('<I',hero,19500)[0]
+        if tag>>8==0x434c53:
+            profile=plan.get('profiles',{}).get(tag&255)
+            if not profile or tag&255<8 or rta_content.trees.CLASS_IDS.index(profile['base'])!=job:
+                raise ValueError('Missing custom class. Restore the matching content pack.')
+            job=tag&255
+        if job not in plan:continue
         spells,attrs,starters=plan[job]
         refund=0
         seen=set()

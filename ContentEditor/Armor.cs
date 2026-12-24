@@ -48,12 +48,25 @@ public partial class Editor
         var button=Btn("",()=>menu.IsOpen=true);
         menu.PlacementTarget=button;
         button.ContextMenu=menu;
-        var flags=Jobs.Prepend("All").Select(name=>new MenuItem{
+        var custom=AllClasses.OrderBy(c=>c["slot"]!.GetValue<int>()).ToArray();
+        var namesBySlot=Jobs.Concat(custom.Select(c=>c["displayName"]!.ToString())).ToArray();
+        var slots=Enumerable.Range(0,7).Concat(custom.Select(c=>c["slot"]!.GetValue<int>())).ToArray();
+        // Old packs inherit the permissions of the chosen equipment class.
+        int Effective(){
+            if(mask==all || mask==0 || (mask&128)!=0)return mask;
+            int result=mask;
+            foreach(var c in custom){
+                int donor=c["equipment"]?.GetValue<int>()??Array.IndexOf(NativeJobs,c["base"]!.ToString());
+                if((mask&(1<<donor))!=0)result|=1<<c["slot"]!.GetValue<int>();
+            }
+            return result;
+        }
+        var flags=namesBySlot.Prepend("All").Select(name=>new MenuItem{
             Header=name,IsCheckable=true,StaysOpenOnClick=true
         }).ToArray();
         void Display()
         {
-            var names=Jobs.Where((_,i)=>(mask & (1<<i))!=0).ToArray();
+            var names=namesBySlot.Where((_,i)=>(Effective() & (1<<slots[i]))!=0).ToArray();
             string label=mask==all?"All":string.Join(", ",names);
             if(mask==0){
                 label="Original class rules";
@@ -63,14 +76,15 @@ public partial class Editor
             button.Content=Text((label.Length>20 && mask!=0?$"{names.Length} classes":label)+"   ▾",13);
             button.ToolTip=label;
             flags[0].IsChecked=mask==all;
-            for(int i=0;i<Jobs.Length;i++)flags[i+1].IsChecked=mask!=all && (mask & (1<<i))!=0;
+            for(int i=0;i<slots.Length;i++)flags[i+1].IsChecked=mask!=all && (Effective() & (1<<slots[i]))!=0;
         }
         for(int i=0;i<flags.Length;i++){
             int index=i;
             menu.Items.Add(flags[i]);
             flags[i].Click+=(_,_)=>{
-                mask=index==0?all:(mask==all?0:mask)^(1<<(index-1));
-                if(mask==0)mask=all;
+                mask=index==0?all:((mask==all?0:Effective())^(1<<slots[index-1]));
+                if((mask&~128)==0)mask=all;
+                else if(index!=0 && custom.Length!=0)mask|=128;
                 UpgradeWeapon(item);
                 item["classMask"]=mask;
                 if(requirements?.Remove("class")==true && requirements.Count==0)item.Remove("requirements");

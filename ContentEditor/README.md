@@ -2,6 +2,19 @@
 
 Open `RebornEditor.exe` in the checkout. This Windows x64 desktop tool runs independently of the launcher. It needs .NET 10 Desktop Runtime, the checkout's Content and engine folders, and the existing portable Python or Python 3 on PATH. Keep `ContentEditor/compiler.py` in place. The editor does not require an ISO or running game.
 
+## Create a playable class
+
+Open **Classes → Open Spellblade example** and use **Save as expansion** to try the included example. Restart the game, create a new character and cycle right from Shaman. Spellblade starts with a short sword and rank 1 Flame Nova. Its independent tree lets Bash unlock through either Bind Wound or Flame Nova. Its base is Warrior, so it uses Warrior combat behavior and the selected race’s appearance and weapon animations. The example requires the official Nova pack.
+
+1. Open a pack or start a new one. Use **Classes → Add class** to select a template and compatibility class. The seven presets are melee, ranged, spellcaster, hybrid, summoner, support and a minimal tree with one root. **Duplicate** copies a class and its local tree edits. Shared skill definitions remain shared.
+2. Set the display name, description, icon, availability and races. The race checkboxes cover all twelve appearances. The class ID and slot identify saved characters. Keep them and the compatibility class stable after publishing. The editor allocates up to eight additional classes across active packs, in slots 8 through 15.
+3. Set starting attributes and points, extra health and mana, growth per level and extra skill points per level. Innate bonuses apply automatically to weapon damage, critical chance, healing received and regeneration. Health and mana growth start at level 2. Starting grants apply at creation.
+4. Set equipment permissions independently. Existing gear follows the chosen original class unless you explicitly select classes in the gear checklist. Starting gear comes from the compatibility class. Warrior-based classes can choose a dagger, short sword or axe. Set potion counts to zero to retain the usual stacks.
+5. Choose **Edit tree**. Use **Add skill** for a new skill or **Skill library** to share an existing one. A custom tree can also borrow an installed skill such as Flame Nova. The editor adds the pack dependency. Return to **Classes** to grant one additional level 1 spell. Removing a borrowed node leaves its source unchanged.
+6. **Validate pack** before saving. Character creation, combat and skill ranks use the compiled pack. Class name, icon and description changes keep the gameplay fingerprint. Gameplay changes in expansion packs use separate progress. Reinstall matching packs to play earlier saves.
+
+Original classes have overrides disabled by default. Select an original and choose **Enable original class override** to change its settings. **Disable override** removes those settings. Tree edits remain separate. To hide a class from new characters while retaining it for existing saves, clear **Available in character creation**.
+
 ## Move a pack into a release
 
 1. Use **Save as expansion** to install a draft in `Content/Expansions/<id>`. Test it locally.

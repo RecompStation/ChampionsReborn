@@ -467,6 +467,21 @@ inline bool residentPair(unsigned m,unsigned tex,unsigned maxSections=32){
     return prev-start>=64;
 }
 struct PropPool {
+    // US 23E430 / EU 23F634. Scripted crates stay linked after breaking.
+    // State 4 retires the intact model while the debris has its own slots.
+    static bool broken(unsigned p,unsigned type){
+        return type==0x513330 && ld32(p+316)==4;
+    }
+    static bool debris(unsigned p){
+        if(!(ld16(p+320)&4))return false;
+        constexpr char suffix[]="_explode.vif";
+        auto name=reinterpret_cast<const char*>(g_ram+p+100);
+        auto end=static_cast<const char*>(std::memchr(name,0,32));
+        return end && end-name>=int(sizeof suffix) &&
+               !std::memcmp(end+1-sizeof suffix,suffix,sizeof suffix) &&
+               // The ammo cart has 47 sections. Both debris pools use a 64-bit mask.
+               residentPair(ld32(p+76),ld32(p+80),64);
+    }
     unsigned start{},end{},delta{};
     champions::PoolOccupancy slots{};
     static PropPool read(unsigned matrix){
@@ -490,7 +505,9 @@ struct PropPool {
         if(p<start || p>=end || (p-start)%384 || slots.vacant[(p-start)/384])return {};
         auto node=ld32(p+8);
         if(!valid(node,8) || ld32(node+4)!=p+8)return {};
-        switch(ld32(p+72)-delta){
+        unsigned type=ld32(p+72)-delta;
+        if(broken(p,type))return {};
+        switch(type){
             case 0x511a88:{
                 // Gold lives in a small prop slot. Its mesh and texture are
                 // cached FX resources, independent of the inventory table.
@@ -512,7 +529,7 @@ struct PropPool {
             case 0x511968:
             case 0x5119f8:return {ld32(p+96),~0u,0,true,false};
             case 0x511cc8:
-            case 0x511d58:return {ld32(p+76),ld32(p+232),0,true,bool(ld16(p+320)&1)};
+            case 0x511d58:return {ld32(p+76),ld64(p+232),0,true,bool(ld16(p+320)&1)};
             case 0x513468:return {ld32(p+144),ld32(p+200),ld8(p+156)?p+152:0,false,false};
             case 0x50dc78:return {ld32(p+272),ld32(p+120),ld32(p+128)?p+76:0,false,false};
             case 0x50dbe8:return {ld32(p+348),~0u,ld8(p+77)?p+216:0,false,false};
@@ -532,6 +549,7 @@ inline PropPool::Item largeProp(const ActorPool& pool,unsigned p,unsigned matrix
     auto table=ld32(p+72);
     bool us=matrix==0x44f1c0;
     // Scripted scenery shares the portal mesh, mask and animation layout.
+    if(PropPool::broken(p,table-(us?0u:0x2240u)))return {};
     switch(table-(us?0u:0x2240u)){
     case 0x50e5a0:case 0x50e470:case 0x516038:
         return {ld32(p+448),~0u,0,false,false};
@@ -549,9 +567,8 @@ inline PropPool::Item largeProp(const ActorPool& pool,unsigned p,unsigned matrix
     }
     // While airborne, debris occupies a large physics slot. The game
     // transfers it to a small prop only once it settles.
-    if(table==(us?0x511ba8u:0x513de8u) && (ld16(p+320)&4) &&
-       !std::memcmp(g_ram+p+100,"barrel_explode.vif",19) && residentPair(ld32(p+76),ld32(p+80)))
-        return {ld32(p+76),ld32(p+232),0,true,true};
+    if(table==(us?0x511ba8u:0x513de8u) && PropPool::debris(p))
+        return {ld32(p+76),ld64(p+232),0,true,true};
     if(Pickup::type(p,table,us?0x3f7650:0x3f8f50)==champions::none)return {};
     return {ld32(p+76),ld32(p+232),0,true,bool(ld16(p+320)&1),true};
 }
@@ -1238,7 +1255,7 @@ inline void residentProps(unsigned desc,unsigned width,unsigned height,champions
             entity.lightOrigin=center;
         }
         entity.rigidScenery=!item.action && !item.physics && !item.pickup;
-        // Only observed projectile and barrel layouts. Keep other script
+        // Only observed projectile and breakable layouts. Keep other script
         // subclasses and unknown texture pairs on their previous paths.
         auto named=[](unsigned at,const char* name){
             auto n=unsigned(std::strlen(name)+1);
@@ -1249,7 +1266,7 @@ inline void residentProps(unsigned desc,unsigned width,unsigned height,champions
             entity.kind=champions::EntityKind::projectile;
         if((stride==384 && ((type==0x5119f8 && named(ld32(p+80),"barrel.vif") &&
             residentPair(item.mesh,ld32(p+100))) || (type==0x511d58 && item.physics &&
-            named(p+100,"barrel_explode.vif") && residentPair(item.mesh,ld32(p+80))))) ||
+            PropPool::debris(p)))) ||
            (stride==1280 && type==0x511ba8 && item.physics && !item.pickup))
             entity.kind=champions::EntityKind::destructible;
         if(lifecycleTrace && entity.transient() && frame_count()%5==0)

@@ -1,4 +1,4 @@
-"""Exercise native actor masks, equipment and gold drops. Optional arguments are local RTA ISOs."""
+"""Exercise native actor masks, equipment, breakables and gold drops. Optional arguments are local RTA ISOs."""
 from pathlib import Path
 import struct
 import subprocess
@@ -26,6 +26,7 @@ std::uint8_t g_ram[0x2000000];
 unsigned ld8(unsigned p){return g_ram[p];}
 unsigned ld16(unsigned p){return ld8(p)|(ld8(p+1)<<8);}
 unsigned ld32(unsigned p){return ld16(p)|(ld16(p+2)<<16);}
+std::uint64_t ld64(unsigned p){return ld32(p)|(std::uint64_t(ld32(p+4))<<32);}
 void put(unsigned p,unsigned v){std::memcpy(g_ram+p,&v,4);}
 namespace os { std::string_view env(const char*){return {};} }
 namespace sandbox_motion {
@@ -38,6 +39,13 @@ unsigned currentPose=1;
 """ + "".join(map(function, [
     "bool valid", "unsigned signature", "void selectParts", "bool residentPair",
 ])) + src[src.index("struct PropPool {"):src.index("// The animated ring object")] + src[src.index("inline void attach(unsigned model,"):src.index("inline unsigned packetReads")].replace("unsigned race,bool appearance","unsigned race=~0u,bool appearance=false") + function("void enemyGear") + r"""
+struct ActorPool {
+    unsigned start,end;
+    champions::PoolOccupancy slots{};
+    unsigned model(unsigned)const{return 0;}
+};
+struct Pickup {static unsigned type(unsigned,unsigned,unsigned){return champions::none;}};
+""" + function("PropPool::Item largeProp") + r"""
 int main(int argc,char** argv){
     constexpr unsigned body=0x110000,p=0x120000,bank=0x130000,gear=p+968;
     g_ram[body+18]=64;
@@ -59,6 +67,14 @@ int main(int argc,char** argv){
     put(slot+20,slot+8);
     for(bool pal:{false,true}){
         PropPool pool{slot,slot+384,pal?0x2240u:0u};
+        put(slot+72,0x513330+pool.delta);
+        put(slot+144,pile);put(slot+148,tex);
+        // A scripted crate stays in the linked list after the hit.
+        for(unsigned state:{0u,3u,4u,0u}){
+            put(slot+316,state);
+            assert(PropPool::broken(slot,ld32(slot+72)-pool.delta)==(state==4));
+            assert(!PropPool::broken(slot,0x513468));
+        }
         unsigned ref=pal?0x6e2bc0:0x6e01c0;
         put(slot+72,0x511a88+pool.delta);
         put(pal?0x41d878:0x41bf78,7);
@@ -80,6 +96,61 @@ int main(int argc,char** argv){
         pool.slots.vacant[0]=false;
         put(ref,6);
         assert(!pool.lookup(slot).mesh);
+    }
+    unsigned count;
+    in.read(reinterpret_cast<char*>(&count),4);
+    assert(in && count>=62);
+    for(unsigned i=0;i<count;i++){
+        char name[32];
+        in.read(name,sizeof name);
+        constexpr unsigned mesh=0x190000;
+        in.read(reinterpret_cast<char*>(g_ram+mesh),131072);
+        in.read(reinterpret_cast<char*>(g_ram+tex),1024);
+        assert(in);
+        put(slot+144,mesh);put(slot+148,tex);
+        for(bool pal:{false,true}){
+            ActorPool actors{slot,slot+1280};
+            unsigned matrix=pal?0x450ac0:0x44f1c0;
+            PropPool pool{slot,slot+384,pal?0x2240u:0u};
+            put(slot+72,0x513330+pool.delta);
+            for(unsigned state:{0u,3u,4u,0u}){
+                put(slot+316,state);
+                unsigned expected=state==4?0:mesh;
+                assert(pool.lookup(slot).mesh==expected);
+                assert(largeProp(actors,slot,matrix).mesh==expected);
+            }
+        }
+        in.read(reinterpret_cast<char*>(g_ram+mesh),131072);
+        in.read(reinterpret_cast<char*>(g_ram+tex),1024);
+        assert(in);
+        unsigned sections=ld8(mesh+18);
+        assert(sections && sections<=64);
+        put(slot+76,mesh);put(slot+80,tex);
+        std::memcpy(g_ram+slot+100,name,std::strlen(name)+1);
+        put(slot+320,4);assert(PropPool::debris(slot));
+        put(slot+320,5);assert(PropPool::debris(slot));
+        for(bool pal:{false,true}){
+            PropPool pool{slot,slot+384,pal?0x2240u:0u};
+            ActorPool actors{slot,slot+1280};
+            for(unsigned j=0;j<sections;j++){
+                auto bit=1ull<<j;
+                put(slot+232,unsigned(bit));put(slot+236,unsigned(bit>>32));
+                put(slot+72,0x511ba8+pool.delta);put(slot+320,4);
+                auto flying=largeProp(actors,slot,pal?0x450ac0:0x44f1c0);
+                assert(flying.mesh==mesh && flying.mask==bit && flying.physics && !flying.pickup);
+                put(slot+72,0x511d58+pool.delta);put(slot+320,5);
+                auto settled=pool.lookup(slot);
+                assert(settled.mesh==mesh && settled.mask==bit && settled.physics);
+                models.parts=0;
+                selectParts(mesh,settled.mask,1);
+                unsigned start=ld32(mesh+40+j*4),end=ld32(mesh+44+j*4);
+                assert(models.parts==1 && models.part[0].bytes==end-start);
+            }
+        }
+        put(slot+320,1);assert(!PropPool::debris(slot));
+        put(slot+320,4);put(slot+76,0);assert(!PropPool::debris(slot));
+        put(slot+76,mesh);std::memset(g_ram+slot+100,'x',32);
+        assert(!PropPool::debris(slot));
     }
     in.read(reinterpret_cast<char*>(g_ram+body),4096);
     put(p+80,gear);
@@ -114,7 +185,7 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(["clang++", "-std=c++20", "-I", root / "runtime/include", cpp, "-o", exe], check=True)
     subprocess.run([exe], check=True)
     for path in sys.argv[1:]:
-        from rta_assets import Disc
+        from rta_assets import Disc, scene
         disc = Disc(Path(path))
         entries = disc.entries("ogre.lmp")
         data = folder / "equipment.bin"
@@ -127,6 +198,28 @@ with tempfile.TemporaryDirectory() as tmp:
                 struct.pack_into("<I", pile, offset, addr+0x160000)
             out.write(pile.ljust(65536, b"\0"))
             out.write(disc.read(*fx["goldpile.tex"])[:1024])
+            debris = []
+            for extent in disc.archives.values():
+                pieces = {name:(at,size) for name,size,at,_ in scene.entries(disc.file,*extent)}
+                for name in pieces:
+                    if name.endswith("_explode.vif"):
+                        base = name.removesuffix("_explode.vif")
+                        if base == "powderkeg" and "snow_powderkeg.vif" in pieces:
+                            base = "snow_powderkeg"
+                        debris.append((name, pieces[base+".vif"], pieces[base+".tex"],
+                                       pieces[name], pieces[name[:-4]+".tex"]))
+            out.write(struct.pack("<I",len(debris)))
+            for name, intact, skin, fragments, fragment_skin in debris:
+                assert len(name)<32
+                out.write(name.encode("ascii").ljust(32,b"\0"))
+                for model, texture in ((intact, skin), (fragments, fragment_skin)):
+                    mesh = bytearray(disc.read(*model))
+                    assert len(mesh)<=131072
+                    for offset in range(40,40+4*(mesh[18]+1),4):
+                        addr, = struct.unpack_from("<I",mesh,offset)
+                        struct.pack_into("<I",mesh,offset,addr+0x190000)
+                    out.write(mesh.ljust(131072,b"\0"))
+                    out.write(disc.read(*texture)[:1024].ljust(1024,b"\0"))
             out.write(disc.read(*entries["ogre.vif"])[:4096])
             for attack in ("attack1", "attack2", "attack3"):
                 assert struct.unpack_from("<I", disc.read(*entries[attack+".anm"]))[0] == 56
@@ -139,4 +232,4 @@ with tempfile.TemporaryDirectory() as tmp:
                 out.write(mesh.ljust(3072, b"\0"))
                 out.write(disc.read(*entries[name+".tex"])[:1024])
         subprocess.run([exe, data], check=True)
-        print("Gold drops and ogre equipment passed", Path(path).name)
+        print(f"Crates, {len(debris)} debris models, gold drops and ogre equipment passed", Path(path).name)

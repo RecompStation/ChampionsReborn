@@ -581,7 +581,13 @@ patch_menu_pointer()
 def patch_pointer_selection():
     path = source("input")
     src = path.read_text()
+    src = src.replace("ps2::pointer::begin(c.r[6].w[0],rta_options.page);",
+                      "ps2::pointer::begin(c.r[6].w[0],rta_options.pointerPage(c.r[6].w[0]));")
     if "// RTA mouse selection" in src:
+        src = src.replace("takeHover(ps2::frames_run(),table,rta_options.page,",
+                          "takeHover(ps2::frames_run(),table,rta_options.pointerPage(table),")
+        if src != path.read_text():
+            path.write_text(src)
         return
     start = src.index("// RTA hook input\n")
     end = src.index("// RTA hook finish\n", start)
@@ -593,7 +599,7 @@ def patch_pointer_selection():
     code = """    // RTA mouse selection
     if(ps2::room::phase()!=ps2::room::playing){
         unsigned table=c.r[17].w[0];
-        int row=ps2::pointer::takeHover(ps2::frames_run(),table,rta_options.page,
+        int row=ps2::pointer::takeHover(ps2::frames_run(),table,rta_options.pointerPage(table),
                                         ps2::pointer::Screen::list);
         if(row>=0 && unsigned(row)<c.r[8].w[0]){
             unsigned entry=table+16*unsigned(row);
@@ -1100,28 +1106,26 @@ def patch_classes(pal):
         gear.write_text('// Class equipment permissions\n#include "ps2/rta_skill_adapter.hpp"\n'+text[:start]+block+text[end:])
     title=base/('unit_004A.cpp' if pal else 'unit_0049.cpp')
     ui=title.read_text()
-    if '// Class medallion' not in ui:
-        key='    rta_options.sandbox.heading(c.r[29].w[0]+16);'
-        if ui.count(key)!=1:raise ValueError('Unexpected class selection hook')
-        code="""
-    // Class medallion. Use the same framed art as the skill tree.
-    if(auto i=ld8(rta_layout::naming);i<4){
-        const auto &pick=rta_options.sandbox.slots[i];
-        auto profile=skills::registry().profile(pick.job);
-        if(pick.choosing && profile && (profile->icon || ps2::art::get(profile->assetId,"portrait",2))){
-            if(auto tex=skills::treeTexture(profile->icon,true,ps2::art::get(profile->assetId,"portrait",2));tex && ld16(tex) && ld16(tex+2)){
-                Cpu draw=c;
-                set32(draw.r[4],tex);set32(draw.r[5],7);set32(draw.r[6],0x80808080);
-                draw.f[12]=std::bit_cast<unsigned>(226.f);
-                draw.f[13]=std::bit_cast<unsigned>(profile->name.size()>10?168.f:22.f);
-                draw.f[14]=std::bit_cast<unsigned>((rta_layout::pal?48.f:60.f)/ld16(tex));
-                draw.f[15]=std::bit_cast<unsigned>((rta_layout::pal?68.5714f:60.f)/ld16(tex+2));
-                set32(draw.r[29],c.r[29].w[0]-512);set32(draw.r[31],0x100000);
-                draw.budget=1000000;call(draw,rta_layout::lobbyIcon,0);
-            }
-        }
-    }"""
-        title.write_text('#include "ps2/rta_tree_art.hpp"\n'+ui.replace(key,key+code))
+    if '// Class medallion' in ui:
+        start=ui.index('    // Class medallion')
+        end=ui.index('\n    }',start)+6
+        ui=ui[:start].rstrip()+ui[end:]
+    if 'drawClassGrid(c)' not in ui:
+        # Both editions begin the creation font batch 96 bytes after the
+        # title hook. Resume at the original wrapped description.
+        key=f"L_{int(hooks['sandboxTitle'],16)+96:08X}:\n"
+        resume=label("sandboxTraits")[:-1]
+        target=source("sandboxTraits").read_text()
+        case=re.search(r"case (\d+u): goto "+resume+";",target)
+        if ui.count(key)!=1 or not case:
+            raise ValueError("Unexpected class picker layout")
+        jump=f"goto {resume};" if pal else f"unit_004A(c,{case[1]},depth);return;"
+        code="""    if(ps2::drawClassGrid(c)){
+        set32(c.r[18],6);
+        """+jump+"""
+    }
+"""
+        title.write_text('#include "ps2/rta_class_grid.hpp"\n'+ui.replace(key,key+code))
     for unit in ('002C','0033','0035'):
         path=base/f'unit_{unit}.cpp'
         text=path.read_text()

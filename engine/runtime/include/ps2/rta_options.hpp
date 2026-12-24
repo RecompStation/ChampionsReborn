@@ -1,6 +1,7 @@
 #pragma once
 #include "rta_glyphs.hpp"
 #include "ps2/rta_keys.hpp"
+#include "ps2/rta_pointer.hpp"
 #include "ps2/rta_scene.hpp"
 #include "ps2/rta_party.hpp"
 #include "ps2/rta_skill_adapter.hpp"
@@ -210,13 +211,27 @@ struct RtaOptions {
             restore();
             for(auto& slot:slots)slot={};
         }
+        static bool available(unsigned job,unsigned race){
+            auto profile=skills::registry().profile(job);
+            return profile ? profile->enabled && race<12 && (profile->races&(1u<<race)) : job<7;
+        }
+        struct Grid {
+            std::array<unsigned,skills::classEnd> jobs{};
+            unsigned count=0,index=0;
+            explicit Grid(const Choice& pick){
+                unsigned race=ld8(classByte(pick.model)-1);
+                for(unsigned id=0;id<skills::classEnd;++id){
+                    if(!available(id,race))continue;
+                    if(id==pick.job)index=count;
+                    jobs[count++]=id;
+                }
+            }
+            unsigned first()const{return index-index%pointer::ClassGrid::capacity;}
+        };
         static unsigned cycle(unsigned job,unsigned race,int delta){
-            auto &book=skills::registry();
             for(unsigned i=0;i<skills::classEnd;i++){
                 job=(job+skills::classEnd+delta)%skills::classEnd;
-                auto p=book.profile(job);
-                if(!p && job<7)return job;
-                if(p && p->enabled && race<12 && (p->races&(1u<<race)))return job;
+                if(available(job,race))return job;
             }
             return 0;
         }
@@ -247,8 +262,13 @@ struct RtaOptions {
                 return false;
             }
             if(pick.choosing && (buttons&ld32(rta_layout::back)))return false;
-            if(buttons&0x2000)pick.job=cycle(pick.job,ld8(classByte(pick.model)-1),1);
-            else if(buttons&0x8000)pick.job=cycle(pick.job,ld8(classByte(pick.model)-1),-1);
+            Grid grid(pick);
+            if(!grid.count)return false;
+            int hover=pointer::takeHover(frames_run(),rec,grid.first(),pointer::Screen::classes);
+            unsigned index=pointer::ClassGrid::move(grid.index,grid.count,buttons);
+            if(hover>=0 && unsigned(hover)<grid.count && unsigned(hover)-grid.first()<pointer::ClassGrid::capacity)
+                index=unsigned(hover);
+            pick.job=grid.jobs[index];
             auto profile=skills::registry().profile(pick.job);
             pick.choosing=!(buttons&ld32(rta_layout::yes));
             for(unsigned i=0;i<4;++i)st8(rec+5+i,profile?profile->stats[i]:ld32(rta_layout::baseStats+16*pick.job+4*i));
@@ -614,6 +634,12 @@ struct RtaOptions {
         return std::to_string(10000+invite).substr(1);
     }
     Screen screen=normal;
+    // Every lobby subpage borrows the same disc table. Keep pending clicks
+    // scoped to the actual page and its current set of actions.
+    unsigned pointerPage(unsigned addr) const {
+        if(addr!=gameType)return page;
+        return unsigned(screen)*256+count;
+    }
     unsigned selection=0;
     int ip[4]={127,0,0,1};
     std::string addressText(){
@@ -836,13 +862,18 @@ struct RtaOptions {
         }
         invoke(rta_layout::lobbyFlush,{});
         invoke(rta_layout::lobbyFont,{caller.r[9].w[0],7,ivory,~0u});
+        pointer::begin(gameType,pointerPage(gameType));
+        pointer::drawing.selected=int(selection);
         for(unsigned j=0;j<count;++j){
             unsigned y=261+26*j-13*(count-1);
             bool disabled=j==0 && room::seat()==1 && !s.ready();
+            if(!disabled && !s.locked && !s.committed)
+                pointer::drawing.lobbyRow(j,y);
             text(504,y,disabled?muted:j==selection?gold:ivory,
                  j==selection?"> "+labels[j]+" <":labels[j]);
         }
         invoke(rta_layout::lobbyFlush,{});
+        pointer::publish(frames_run());
         return true;
     }
     void roomMenu(unsigned input){

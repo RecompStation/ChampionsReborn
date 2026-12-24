@@ -4,7 +4,7 @@ Unofficial, experimental x64 port based on [PS2 Native Recomp](https://github.co
 
 ## Play
 
-In list menus and the save/load browser, move the mouse to highlight a row, left-click to choose it and right-click to go back. Scroll to move between rows or hold Shift and scroll to adjust a value. In inventory and shops, move the mouse inside the item panel to steer the in-game pointer. Switching to a controller restores normal controller navigation. Typing a character name leaves your controller preference alone.
+In list menus, multiplayer lobbies and the save/load browser, move the mouse to highlight a row, left-click to choose it and right-click to go back. Scroll to move between rows or hold Shift and scroll to adjust a value. In inventory and shops, move the mouse inside the item panel to steer the in-game pointer. Switching to a controller restores normal controller navigation. Typing a character name leaves your controller preference alone.
 
 Choose PlayStation (default) or Xbox under Controls > Button icons in the launcher and select Apply controls. You can also save your controller preference in Options > Controls > Button Icons in game. Press a bound keyboard key or mouse button to show keycaps for each action's first binding (a spacebar for Space, an up arrow for Shift and a highlighted mouse button for clicks). Use the controller again to restore your chosen icons. Prompts follow local input and leave bindings unchanged.
 
@@ -79,9 +79,10 @@ See [Linux instructions](Linux/README.md) for prerequisites and online play.
 
 Choose **Modes**, select one to four players, then choose **Campaign** or **The Arena - Co-op**. **The Arena - Competitive** appears for parties of two or more.
 
-In Campaign and both Arena modes, choose a race and appearance, then use
-Left/Right to preview each class, its strengths, weaknesses and starting
-stats. Confirm to allocate points. Back resets the points and returns to
+In Campaign and both Arena modes, choose a race and appearance, then
+hover over a badge or move in four directions to preview the class and its
+starting stats. The grid shows eight classes per page. Move past the last
+badge to see more classes. Click or confirm to allocate points. Back resets the points and returns to
 class selection. Race determines your passive, shown on the stats screen.
 Existing characters keep their race and class and receive the passive
 automatically when loaded or imported. This applies locally and online.

@@ -79,6 +79,24 @@ void check(const char* file,const glyphs::Edit (&edits)[N],unsigned marker,
 
 void menuPointer(){
     using namespace ps2::pointer;
+    // A partial last row stays accessible vertically. Horizontal movement
+    // wraps across pages, including a filtered roster with only one class.
+    assert(ClassGrid::move(3,7,0x4000)==6);
+    assert(ClassGrid::move(6,7,0x1000)==2);
+    assert(ClassGrid::move(7,10,0x2000)==8);
+    assert(ClassGrid::move(0,10,0x8000)==9);
+    assert(ClassGrid::move(0,1,0x1000)==0);
+    begin(88,0);
+    drawing.screen=Screen::classes;
+    for(unsigned i=0;i<7;++i)
+        drawing.rows[drawing.count++]={int(i),ClassGrid::x(i),ClassGrid::y(i),29};
+    publish(90);
+    auto grid=snapshot();
+    assert(grid.hit(380,244,1280,896,640.f/448)==6);
+    assert(grid.hit(500,244,1280,896,640.f/448)==-1);
+    assert(grid.hit(140,310,1280,896,640.f/448)==-1);
+    requestHover(grid,5);
+    assert(takeHover(91,88,0,Screen::classes)==5);
     begin(100,0);
     drawing.selected=0;
     drawing.row(0,320,191,200,0,0);
@@ -146,6 +164,24 @@ void menuPointer(){
     browser(203,2000,4,false,5,7,5);
     menu=snapshot();
     assert(slot(168)==-1); // no empty destination when loading
+
+    // Host lobby with Start Game disabled. Only right-panel actions respond.
+    begin(2500,774);
+    drawing.selected=0;
+    for(unsigned j=1;j<6;++j)drawing.lobbyRow(j,196+26*j);
+    publish(205);
+    menu=snapshot();
+    auto lobbyHit=[&](int x,int y){return menu.hit(x*2,y*2,1280,896,640.f/448);};
+    assert(lobbyHit(197,241)==-1 && lobbyHit(504,207)==-1);
+    assert(lobbyHit(504,233)==1 && lobbyHit(504,285)==3);
+    nav={};
+    nav.point(menu,3,true);
+    assert(takeHover(205,2500,774,Screen::list)==3);
+    begin(2500,2821); // mode picker reuses the same game table
+    drawing.selected=3;
+    drawing.row(3,320,240,200,0,0);
+    publish(206);
+    assert(nav.tick(snapshot(),206)==Action::none);
 
     inventory(210,3000,0,320,{380,120},false,0);
     aim(3000,{455,213});

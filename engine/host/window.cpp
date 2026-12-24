@@ -1736,13 +1736,15 @@ void poll() {
         std::lock_guard guard(ps2::room::chatLabelLock);
         ps2::room::chatLabel=keymap::keys_text(g_keys,keymap::Chat);
     }
-    const bool typing=chatting || ps2::room::editingProfile || ps2::room::enteringCode || ps2::room::naming>=0;
+    // Join codes accept typed digits and mouse navigation at the same time.
+    const bool editingText=chatting || ps2::room::editingProfile || ps2::room::naming>=0;
+    const bool typing=editingText || ps2::room::enteringCode;
     if(typing && !SDL_IsTextInputActive())SDL_StartTextInput();
     ps2::pointer::keyboardSeat=separateKeyboard ?
         unsigned(std::find(seatDevice,seatDevice+4,keyboardDevice)-seatDevice) : 0;
     const bool hadMenu=menuPointer.active;
     static const bool padOnly=ps2::os::env("RTA_PAD_EXCLUSIVE")=="1";
-    menuPointer.update(g_window && !typing && !ps2::room::enteringAddress && !ps2::room::captureChat && !g_menu.is_open() &&
+    menuPointer.update(g_window && !editingText && !ps2::room::captureChat && !g_menu.is_open() &&
         !g_card.state.load() && (!padOnly || separateKeyboard || !seatPad(0)) &&
         (SDL_GetWindowFlags(g_window)&SDL_WINDOW_INPUT_FOCUS),ps2::frames_run());
     if(hadMenu!=menuPointer.active)apply_mouse_mode();

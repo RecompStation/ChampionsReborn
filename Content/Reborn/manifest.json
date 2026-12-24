@@ -6,5 +6,179 @@
     "base": 1
   },
   "definitions": [],
-  "labels": {}
+  "labels": {},
+  "classOverrides": {
+    "warrior": {
+      "displayName": "Warrior",
+      "description": "",
+      "enabled": 1,
+      "races": 4095,
+      "points": 20,
+      "gold": 500,
+      "equipment": 0,
+      "strength": 35,
+      "intelligence": 20,
+      "dexterity": 25,
+      "stamina": 35
+    },
+    "cleric": {
+      "displayName": "Cleric",
+      "description": "",
+      "enabled": 1,
+      "races": 4095,
+      "points": 20,
+      "gold": 500,
+      "equipment": 1,
+      "strength": 26,
+      "intelligence": 36,
+      "dexterity": 27,
+      "stamina": 26
+    },
+    "shadowKnight": {
+      "displayName": "Shadow Knight",
+      "description": "",
+      "enabled": 1,
+      "races": 4095,
+      "points": 20,
+      "gold": 500,
+      "equipment": 2,
+      "strength": 28,
+      "intelligence": 30,
+      "dexterity": 27,
+      "stamina": 30
+    },
+    "ranger": {
+      "displayName": "Ranger",
+      "description": "",
+      "enabled": 1,
+      "races": 4095,
+      "points": 20,
+      "gold": 500,
+      "equipment": 3,
+      "strength": 28,
+      "intelligence": 25,
+      "dexterity": 35,
+      "stamina": 27
+    },
+    "wizard": {
+      "displayName": "Wizard",
+      "description": "",
+      "enabled": 1,
+      "races": 4095,
+      "points": 20,
+      "gold": 500,
+      "equipment": 4,
+      "strength": 23,
+      "intelligence": 39,
+      "dexterity": 25,
+      "stamina": 28
+    },
+    "berserker": {
+      "displayName": "Berserker",
+      "description": "",
+      "enabled": 1,
+      "races": 4095,
+      "points": 20,
+      "gold": 500,
+      "equipment": 5,
+      "strength": 32,
+      "intelligence": 22,
+      "dexterity": 31,
+      "stamina": 30
+    },
+    "shaman": {
+      "displayName": "Shaman",
+      "description": "",
+      "enabled": 1,
+      "races": 4095,
+      "points": 20,
+      "gold": 500,
+      "equipment": 6,
+      "strength": 26,
+      "intelligence": 37,
+      "dexterity": 24,
+      "stamina": 28
+    }
+  },
+  "assets": {
+    "reborn.warrior_class_badge": {
+      "kind": "icon",
+      "file": "0bcfec95c83148e6c9fade83e67b1b436be4018739bdac064c45f4c93c65d884.png"
+    },
+    "reborn.cleric_class_badge": {
+      "kind": "icon",
+      "file": "a41d64787a0e7bbe0e684bc03331bff7049410ca2b5bc81b7c14a8e91f87a4de.png"
+    },
+    "reborn.ranger_class_badge": {
+      "kind": "icon",
+      "file": "e20a353452876616790743e813599c59bc885870ba07e81fa6b824d3c375a374.png"
+    },
+    "reborn.shadowknight_class_badge": {
+      "kind": "icon",
+      "file": "b6373890288c9bb827fef9f2b84473656395f89785f957c842d2e454f60286e2.png"
+    },
+    "reborn.shaman_class_badge": {
+      "kind": "icon",
+      "file": "56fea04d4f2a7b41d3e32d97f2f051b77b1fc27abe405b0d335ab0c28d2df904.png"
+    },
+    "reborn.berserker_class_badge": {
+      "kind": "icon",
+      "file": "2e777a57000e2fe29d794f673ff0810349fd848a0600928edfdd4dc6f1c81dae.png"
+    },
+    "reborn.wizard_class_badge": {
+      "kind": "icon",
+      "file": "f357873a31f4bba027e11da2d35255df6de1019bb8980587463661d6530d7b76.png"
+    },
+    "reborn.warrior_class_badge_portrait": {
+      "kind": "portrait",
+      "file": "119e37ecd07a53e10c66b572206610882bacd80e2f9c69ebb075e65923fab4ad.png"
+    },
+    "reborn.cleric_class_badge_portrait": {
+      "kind": "portrait",
+      "file": "a41d64787a0e7bbe0e684bc03331bff7049410ca2b5bc81b7c14a8e91f87a4de.png"
+    },
+    "reborn.shadowknight_class_badg_portrait": {
+      "kind": "portrait",
+      "file": "b6373890288c9bb827fef9f2b84473656395f89785f957c842d2e454f60286e2.png"
+    },
+    "reborn.ranger_class_badge_portrait": {
+      "kind": "portrait",
+      "file": "e20a353452876616790743e813599c59bc885870ba07e81fa6b824d3c375a374.png"
+    },
+    "reborn.wizard_class_badge_portrait": {
+      "kind": "portrait",
+      "file": "f357873a31f4bba027e11da2d35255df6de1019bb8980587463661d6530d7b76.png"
+    },
+    "reborn.berserker_class_badge_portrait": {
+      "kind": "portrait",
+      "file": "2e777a57000e2fe29d794f673ff0810349fd848a0600928edfdd4dc6f1c81dae.png"
+    },
+    "reborn.shaman_class_badge_portrait": {
+      "kind": "portrait",
+      "file": "56fea04d4f2a7b41d3e32d97f2f051b77b1fc27abe405b0d335ab0c28d2df904.png"
+    }
+  },
+  "bindings": {
+    "warrior": {
+      "portrait": "reborn.warrior_class_badge_portrait"
+    },
+    "cleric": {
+      "portrait": "reborn.cleric_class_badge_portrait"
+    },
+    "shadowKnight": {
+      "portrait": "reborn.shadowknight_class_badg_portrait"
+    },
+    "ranger": {
+      "portrait": "reborn.ranger_class_badge_portrait"
+    },
+    "wizard": {
+      "portrait": "reborn.wizard_class_badge_portrait"
+    },
+    "berserker": {
+      "portrait": "reborn.berserker_class_badge_portrait"
+    },
+    "shaman": {
+      "portrait": "reborn.shaman_class_badge_portrait"
+    }
+  }
 }

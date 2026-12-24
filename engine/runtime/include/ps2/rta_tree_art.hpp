@@ -14,7 +14,7 @@ struct TreeArt {
     std::array<Bytes,440> icons{};
     // Use the disc's own interlaced holder transfer and page palette. Invert
     // Texture::load's 8-bit tile addressing to isolate the medallion.
-    static Bytes crop(lmp::Bytes holder,const Texture& page,const Texture& border,int cx,int cy,bool emblem,const art::Entry* image=nullptr){
+    static Bytes crop(lmp::Bytes holder,const Texture& page,const Texture& border,int cx,int cy,bool emblem,const art::Entry* image=nullptr,bool badge=false){
         const unsigned w=lmp::word(holder,1296),h=lmp::word(holder,1300);
         if(!w || w>64 || h>64 || holder.size()<1360+w*h*4)return {};
         Bytes out(holder.begin(),holder.end());
@@ -45,8 +45,12 @@ struct TreeArt {
                 if(emblem && radius>1.f && std::abs(u)>.28f)continue;
                 auto p=radius<.72f ? sample(page,cx+col,cy+row)
                     : sample(border,bx+col,(row<0?root:leaf)+row);
-                if(image && radius<.72f){
-                    unsigned x=unsigned((.5f+u*.58f)*image->w),y=unsigned((.5f+t*.72f)*image->h);
+                if(image && radius<(badge?.765f:.72f)){
+                    // Class portraits include a transparent circular edge. Bleed the
+                    // opaque interior under the bezel, including its lower seam.
+                    unsigned x=unsigned((.5f+u*(badge?.51f:.58f))*image->w);
+                    unsigned y=unsigned((.5f+t*(badge?.63f:.72f))*image->h);
+                    if(badge && !p[3])p={35,27,17,255};
                     auto pixel=image->pixels[y*image->w+x];
                     for(unsigned k=0;k<3;k++)p[k]=(pixel[k]*pixel[3]+p[k]*(255-pixel[3]))/255;
                 }
@@ -146,7 +150,7 @@ struct TreeArt {
         }
     }
 };
-inline unsigned treeTexture(unsigned id,bool emblem=false,const art::Entry* image=nullptr,unsigned wheel=0){
+inline unsigned treeTexture(unsigned id,bool emblem=false,const art::Entry* image=nullptr,unsigned wheel=0,bool badge=false){
     auto skill=registry().find(id);
     unsigned glyph=!skill?id:skill->icon?skill->icon:
         (skill->attribute() || skill->type==10)?51:skill->donor();
@@ -155,14 +159,14 @@ inline unsigned treeTexture(unsigned id,bool emblem=false,const art::Entry* imag
     const auto& art=emblem?menu:inventory;
     if(!image && skill)image=ps2::art::get(skill->id,"icon",0);
     static std::map<unsigned,TreeArt::Bytes> custom;
-    unsigned sprite=image?1024+image->id*3+(wheel?2u:unsigned(emblem)):0;
+    unsigned sprite=image?1024+image->id*4+(badge?3u:wheel?2u:unsigned(emblem)):0;
     if(image && !custom.contains(sprite)){
         lmp::Archive archive("inventry");
         auto holder=archive.get("spellholdmid.tex");
         TreeArt::Texture border;
         border.load(archive.get("skilltreebarbarian.tex"));
         if(holder.size()!=(rta_layout::pal?9840:10384) || border.width<100 || border.height<(rta_layout::pal?732u:640u))return 0;
-        custom[sprite]=wheel?TreeArt::quick(wheel,*image):TreeArt::crop(holder,border,border,42,60,emblem,image);
+        custom[sprite]=wheel?TreeArt::quick(wheel,*image):TreeArt::crop(holder,border,border,42,60,emblem,image,badge);
     }
     if(!image && (glyph>=art.icons.size() || art.icons[glyph].empty()))return 0;
     // Keep active inventory draws resident until their list has been consumed.

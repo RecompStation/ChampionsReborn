@@ -17,7 +17,23 @@ inline Point position(int x,int y,int w,int h,float aspect){
     return {int(u),int(v)};
 }
 
-enum class Screen { list, slots, question, inventory };
+enum class Screen { list, slots, question, inventory, classes };
+struct ClassGrid {
+    static constexpr unsigned columns=4, capacity=8;
+    static int x(unsigned cell){return 70+60*(cell%columns);}
+    static int y(unsigned cell){return 74+54*((cell%capacity)/columns);}
+    static unsigned move(unsigned index,unsigned count,unsigned buttons){
+        if(!count)return 0;
+        if(buttons&0x2000)return (index+1)%count;
+        if(buttons&0x8000)return (index+count-1)%count;
+        if(buttons&0x5000){
+            unsigned rows=(count+columns-1)/columns;
+            unsigned next=(index/columns+((buttons&0x1000)?rows-1:1))%rows;
+            return std::min(count-1,next*columns+index%columns);
+        }
+        return index;
+    }
+};
 struct Menu {
     Screen screen=Screen::list;
     int left=0;
@@ -34,6 +50,10 @@ struct Menu {
         // Native text starts three units above its 22-unit selection band.
         rows[count++]={int(index),x,top+3+11,std::clamp(width/2,36,320)};
     }
+    // The custom two-panel lobby uses 26-unit rows in the right panel.
+    void lobbyRow(unsigned index,int top){
+        if(count<rows.size())rows[count++]={int(index),504,top+11,110};
+    }
     bool live(std::uint64_t now) const {
         return (count || screen!=Screen::list) && now>=frame && now-frame<=2;
     }
@@ -47,7 +67,8 @@ struct Menu {
         }
         for(unsigned i=0;i<count;++i){
             auto r=rows[i];
-            if(v>=r.y-11 && v<r.y+11 && u>=r.x-r.half && u<=r.x+r.half)return r.index;
+            int height=screen==Screen::classes?26:11;
+            if(v>=r.y-height && v<r.y+height && u>=r.x-r.half && u<=r.x+r.half)return r.index;
         }
         return -1;
     }

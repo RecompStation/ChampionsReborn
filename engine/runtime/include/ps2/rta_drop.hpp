@@ -6,6 +6,9 @@ namespace ps2::drop {
     constexpr bool icon(unsigned p){
         return p>=start && p<start+3*stride && (p-start)%stride==0;
     }
+    // Keep adjacent slices on the same boundary, including on PAL.
+    struct Slice {float x,y,X,Y;};
+    inline thread_local Slice slice{};
     // The disc font has fixed metrics. Scale the completed glyph corners
     // around the GS origin, leaving depth and texture coordinates intact.
     struct TextScale {

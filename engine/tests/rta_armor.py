@@ -38,7 +38,9 @@ using namespace ps2;
 static std::string suffix;
 static unsigned ink,lastInk,panels,center,bottom,titleInk;
 static bool firstLine;
-static unsigned icons,scaledLines,cardHeight;
+static unsigned icons,scaledLines,cardHeight,slices;
+static bool withTiles;
+static drop::Slice bounds[13];
 static void groundName(Cpu &c,unsigned index,unsigned depth){
     if(c.pc!=room::regional(0x101e48,0x101e7c)){
         gen::kUnits[0].function(c,index,depth);
@@ -61,6 +63,22 @@ static void capture(Cpu &c,unsigned,unsigned){
         lastInk=ink;
         if(firstLine){titleInk=ink;firstLine=false;}
         for(unsigned p=c.r[6].w[0];ld16(p);p+=2)suffix+=char(ld16(p));
+    }else if(c.pc==rta_layout::frameArchive){
+        assert(c.r[4].w[0]==rta_layout::frameName);
+        set32(c.r[2],withTiles?0x1200000:0);
+    }else if(c.pc==rta_layout::frameLookup){
+        assert(withTiles && c.r[4].w[0]==0x1200000);
+        unsigned tex=0x1200100;
+        st32(0x1200004,tex);
+        st16(tex,32);st16(tex+2,32);
+        set32(c.r[2],0x1200000);
+    }else if(c.pc==rta_layout::lobbyIcon && c.r[5].w[0]==6){
+        assert(slices<13 && c.r[4].w[0]==0x1200100);
+        auto q=bounds[slices]=drop::slice;
+        assert(q.x<q.X && q.y<q.Y);
+        if(slices==1 || slices==2 || slices==6 || slices==7)assert(bounds[slices-1].X==q.x);
+        if(slices>=9)assert(bounds[slices-1].Y==q.y);
+        ++slices;
     }else if(c.pc==rta_layout::lobbyIcon){
         unsigned tex=c.r[4].w[0];
         assert(drop::icon(tex) && ld32(tex+16)==tex+128 && !drop::text.active);
@@ -117,7 +135,7 @@ static void tooltips(unsigned hero){
     using room::regional;
     std::vector<UnitInfo> units(std::begin(gen::kUnits),std::end(gen::kUnits));
     units[0].function=groundName;
-    units[0x20].function=units[0x1f].function=units[0x1e].function=capture;
+    units[0x20].function=units[0x1f].function=units[0x1e].function=units[0x1c].function=capture;
     register_units(units.data(),units.size());
     constexpr unsigned obj=0x1000000,desc=obj+328,other=desc+72,sp=0x1fe0000;
     unsigned base=regional(0x3f7650,0x3f8f50)+449*64;
@@ -237,6 +255,13 @@ static void tooltips(unsigned hero){
     st32(desc,sword);
     room::rebornGroundDetails(c);
     assert(panels==6 && icons==7);
+    withTiles=true;
+    room::rebornGroundDetails(c);
+    assert(slices==13 && !drop::slice.X && panels==6);
+    assert(bounds[0].Y==bounds[3].y && bounds[3].Y==bounds[5].y);
+    assert(bounds[2].Y==bounds[4].y && bounds[4].Y==bounds[7].y);
+    assert(bounds[10].x<bounds[3].X && bounds[10].X>bounds[4].x);
+    assert(bounds[8].y<bounds[1].Y && bounds[12].Y>bounds[6].y);
     st32(obj+72,0);
     room::rebornGroundDetails(c);
     assert(panels==6);
@@ -252,6 +277,17 @@ int main(int argc,char** argv){
     auto hero=pal?0x4da3f0:0x4d8af0;
     std::memcpy(g_ram+(pal?0x41d021:0x41b721),"hub",4);
     auto atlas=std::make_shared<champions::display::Texture>();
+    // A custom linear atlas must not be interleaved like a disc texture.
+    atlas->width=atlas->height=32;
+    champions::display::Interface ui;
+    champions::display::Interface::Panel style;
+    style.borders={4,4,4,4};
+    assert(style.atlas(atlas,{0,0,32,32},style.borders));
+    assert(ui.panel(style,{0,0,32,64},6));
+    assert(ui.sprites.size()==9 && !ui.sprites.back().progressive());
+    assert(ui.sprites.back().image==atlas && ui.sprites.back().layer==6);
+    style.pieces[4].source.right=33;
+    assert(!ui.panel(style,{0,0,32,64},6) && ui.sprites.size()==9);
     atlas->height=132;
     champions::display::Widget glyph{atlas,0,0,10,0,76,10,19,10,85};
     glyph.label=true;

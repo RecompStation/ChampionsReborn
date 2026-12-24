@@ -4,6 +4,7 @@
 #include <mutex>
 #include "instances.hpp"
 #include "engine/presentation.hpp"
+#include "engine/nine_slice.hpp"
 #include "engine/ranges.hpp"
 #include "engine/submission.hpp"
 #include "lighting.hpp"
@@ -74,12 +75,12 @@ struct Widget {
     unsigned color;
     float x,y,u,v,X,Y,U,V;
     unsigned left,top,right,bottom,layer{};
-    bool label{},compactDrop{};
+    bool label{},compactDrop{},linearPanel{};
     bool isHud(float height)const{return image && !label && x<0 && y<-.5f*height;}
     // Packed sprites and font atlases contain the even rows followed by
     // the odd rows. Normalise the two field offsets before clipping.
     bool progressive(){
-        if(!image || image->height<2 || V<=v || v<0)return false;
+        if(linearPanel || !image || image->height<2 || V<=v || v<0)return false;
         // Ground icons address the whole packed texture. Their two
         // fields must be interleaved even at arbitrary output sizes.
         if(compactDrop && !label){
@@ -119,6 +120,26 @@ struct Interface {
         if(mode==2)map.clear();
     }
     std::vector<Widget> sprites;
+    // Regular RGBA panels use linear rows, including atlas subregions.
+    // Disc adapters that issue guest commands can use NineSlice::draw directly.
+    using Panel=engine::ui::NineSlice<std::shared_ptr<const Texture>>;
+    bool panel(const Panel& style,engine::ui::Rect bounds,unsigned layer,
+               unsigned color=0x80808080,engine::ui::Transform transform={}){
+        auto first=sprites.size();
+        if(first>=8192 || layer>=8)return false;
+        bool valid=true;
+        auto emit=[&](const auto& image,engine::ui::Rect dst,engine::ui::Rect src){
+            if(!image || src.left<0 || src.top<0 || src.right>image->width || src.bottom>image->height){
+                valid=false;
+                return;
+            }
+            sprites.push_back({image,color,dst.left,dst.top,src.left,src.top,
+                dst.right,dst.bottom,src.right,src.bottom,0,0,2048,2048,layer,false,false,true});
+        };
+        if(style.draw(bounds,emit,transform,{},8192-first) && valid)return true;
+        sprites.resize(first);
+        return false;
+    }
     // Text arrives in logical coordinates. A run is atomic so a full
     // frame never leaves half a prompt visible. Atlas ownership travels
     // with the frame, independently of the next font selection.
@@ -814,7 +835,7 @@ struct Frame {
             if(q.x==q.X || q.y==q.Y || !q.image || vertices.size()+6>vertexLimit)return;
             // Reconstruct progressive boundaries once for every tile.
             // Preserve the same shared edge after clipping or scaling.
-            auto align=[&](float n){return q.compactDrop?n:std::round(n);};
+            auto align=[&](float n){return q.compactDrop || q.linearPanel?n:std::round(n);};
             float x=align(q.x)+w,y=align(q.y)+h;
             float X=align(q.X)+w,Y=align(q.Y)+h;
             if(x==X || y==Y)return;

@@ -1856,7 +1856,14 @@ inline void drawLayout(unsigned texture){
     if(!image){++list.dropped;return;}
     for(unsigned i=0;i<layout.count;++i){
         auto q=layout.quads[i];q.image=image;list.sprites.push_back(ui::widget(q));
-        list.sprites.back().compactDrop=drop::icon(texture);
+        auto& sprite=list.sprites.back();
+        sprite.compactDrop=drop::icon(texture);
+        if(drop::slice.X>drop::slice.x){
+            auto s=drop::slice;
+            sprite.x=s.x;sprite.X=s.X;sprite.y=s.y;sprite.Y=s.Y;
+            sprite.u=0;sprite.U=float(image->width);
+            sprite.compactDrop=true;
+        }
     }
 }
 // Text colour and scissor can change within a single font run.

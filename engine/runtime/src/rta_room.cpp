@@ -23,6 +23,7 @@ static auto GetTickCount64(){
 #endif
 #include "ps2/rta_room.hpp"
 #include "ps2/rta_drop.hpp"
+#include "engine/nine_slice.hpp"
 #include "ps2/rta_archive.hpp"
 #include "ps2/content.hpp"
 #include "ps2/rta_skills.hpp"
@@ -3362,10 +3363,50 @@ void rebornGroundDetails(Cpu &cpu){
     };
     icon(scales,left);
     icon(stat,left+prefix-iconSpace);
-    // Use the inventory's soft black tooltip (ctile). The lobby wrapper
-    // forces the larger ornamental dialog, which crowds short stacks.
+    // Resolve all nine interfac tiles first. The standard dialog assumes
+    // 32-pixel corners even on a short stack.
+    constexpr const char* names[]={
+        "tiletopleft.tex","tiletop.tex","tiletopright.tex",
+        "tileleft.tex","tilecenter.tex","tileright.tex",
+        "tilebotleft.tex","tilebot.tex","tilebotright.tex"};
+    unsigned tiles[9]{};
+    unsigned archive=t.invoke(regional(0x173558,0x1737e4),regional(0x534090,0x536300));
+    bool framed=archive!=0;
+    for(unsigned i=0;framed && i<9;++i){
+        std::memcpy(g_ram+ptr,names[i],std::strlen(names[i])+1);
+        unsigned entry=t.invoke(regional(0x171de4,0x172070),archive,ptr);
+        unsigned tex=tiles[i]=entry && entry<=0x1fffff8?ld32(entry+4):0;
+        framed=tex && tex<=0x2000000-32 && ld16(tex) && ld16(tex+2);
+    }
     set32(c.r[8],7);set32(c.r[9],0x38263741);
     t.invoke(regional(0x17bd30,0x17c118),x-half+padding,divider,x+half-padding,divider+1);
+    if(framed){
+        float sx=regional(640,512)/640.f,sy=regional(448,512)/448.f;
+        using engine::ui::Rect;
+        engine::ui::NineSlice<unsigned> panel;
+        panel.borders={11,11,11,11};
+        for(int i=0;i<9;++i){
+            auto tex=tiles[i];
+            panel.pieces[i]={tex,{0,0,float(ld16(tex)),float(ld16(tex+2))}};
+        }
+        // The disc trim is hollow. Extend its backing under the rails,
+        // following the inner curve of the small corner caps.
+        float l=x-half,r=x+half,a=top,b=top+height;
+        const Rect paper[]={{l+6,a+2,r-6,a+3},{l+4,a+3,r-4,a+5},
+                            {l+2,a+5,r-2,b-5},{l+4,b-5,r-4,b-3},{l+6,b-3,r-6,b-2}};
+        auto sprite=[&](unsigned tex,Rect dst,Rect src){
+            c.f[12]=std::bit_cast<unsigned>(dst.left);
+            c.f[13]=std::bit_cast<unsigned>(dst.top);
+            c.f[14]=std::bit_cast<unsigned>(dst.width()*sx/src.width());
+            c.f[15]=std::bit_cast<unsigned>(dst.height()*sy/src.height());
+            drop::slice={2*(dst.left-320)*sx,(dst.top-224)*sy,
+                         2*(dst.right-320)*sx,(dst.bottom-224)*sy};
+            t.invoke(regional(0x17fb18,0x17ffa8),tex,6,0x80808080);
+            drop::slice={};
+        };
+        if(panel.draw({l,a,r,b},sprite,{},paper))return;
+    }
+    // Inventory-style fallback when the interface archive is unavailable.
     set32(c.r[8],6);set32(c.r[9],0x80000000);
     set32(c.r[10],0);set32(c.r[11],0);st32(sp,0);
     t.invoke(regional(0x17c118,0x17c568),x-half,top,2*half,height);

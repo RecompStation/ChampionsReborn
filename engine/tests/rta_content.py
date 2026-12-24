@@ -203,6 +203,25 @@ class Framework(unittest.TestCase):
         for index in range(563,606):
             self.assertIsNone(content.family(index))
 
+    def test_palette_and_common(self):
+        item=dict(id='reborn.blade',type='weapon',base='shortsword',rarity='common',
+                  displayName='Plain Blade',lootBP=100,shopBP=0)
+        for attrs in [dict(effects=dict(strength=2)),dict(damage=2,element='fire',min=1,max=2)]:
+            self.pack['definitions']=[dict(item,**attrs)]
+            self.pack.pop('rarityColors',None)
+            digest,plain=self.compile()
+            self.assertEqual(plain.split(',')[2],'7')
+            self.pack['rarityColors']={'common':'#00aaff','unique':'#FFFFFF'}
+            self.assertEqual(self.compile('rta-eu-101'),(digest,plain))
+            blob=content.compile_packs(content.inputs(self.root,'rta'))
+            self.assertEqual(content.decode_pack(content.encode_pack(blob)),blob)
+            self.assertEqual(content.split_names(blob),(plain.encode(),'Plain Blade'.encode().hex()+'#00AAFF'))
+            self.assertEqual(content.gameplay_hash(blob),digest)
+        for bad in [None, [], {'other':'#123456'}, {'rare':4}, {'common':'#xyzxyz'}, {'rare':'#FFFF'}]:
+            self.pack['rarityColors']=bad
+            with self.assertRaises(ValueError):
+                self.compile()
+
     def test_weapon_stats_and_element(self):
         weapon=dict(id='reborn.blade',type='weapon',base='shortsword',rarity='rare',
                     lootBP=0,shopBP=0,effects=dict(strength=3,damage=8),requirements=dict(level=4))

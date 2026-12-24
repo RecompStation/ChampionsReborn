@@ -171,7 +171,7 @@ def catalogue():
                 pass  # Validation reports malformed installed packs separately.
     stacks = {c.family(i):c.stack_size(i) for i in range(len(c.BASES)) if c.stack_size(i)>1}
     return dict(creatureStats=sorted(c.CREATURE_STATS),ruleFields=c.RULE_FIELDS,travelFields=c.TRAVEL_FIELDS,startGear=c.START_GEAR,classEnd=c.trees.CLASS_END,baseStats=c.BASE_STATS,creaturePreviews=CREATURE_PREVIEWS,nativeColumns=native_columns(),effectEvents=c.EFFECT_EVENTS,effectKinds=list(c.EFFECT_RULES),effectRules=c.EFFECT_RULES,nativeSkills=c.NATIVE_SKILLS,skillTrees=tree_catalogue(),slotEnd=c.trees.SKILL_END,treeRows=c.trees.AUTO_Y,treeMaxY=c.trees.MAX_Y,skillIcons=skill_icons(),skillChoices=c.SKILL_CHOICES,skillNumbers=c.SKILL_NUMBERS,bases=bases, stacks=stacks, enhancements=enhancement_properties(),armor=armor_tiers(),
-                shops=c.SHOPS, stats=list(c.STATS), tiers=list(c.TIERS),
+                shops=c.SHOPS, stats=list(c.STATS), tiers=list(c.TIERS), rarityColors=c.RARITY_COLORS,
                 requirements=list(c.REQUIRE), elements=list(c.ELEMENTS), packs=packs)
 
 

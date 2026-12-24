@@ -29,7 +29,10 @@ OFFER = struct.Struct("<BBBB")
 STACK_OFFER = struct.Struct("<BBBBB")
 MAX_EXTRAS = 4
 PACK_LIMIT = 24000
-TIERS = {'uncommon':1, 'rare':2, 'epic':3, 'legendary':4, 'unique':5, 'set':6}
+# Preserve existing tier IDs in saves. Only the presentation suffix carries RGB.
+TIERS = {'common':7, 'uncommon':1, 'rare':2, 'epic':3, 'legendary':4, 'unique':5, 'set':6}
+RARITY_COLORS = dict(common='#FFFFFF', uncommon='#44D050', rare='#2652B8', epic='#C866E8',
+                     legendary='#FF841C', unique='#888800', set='#40E0D0')
 ELEMENTS = {'fire':21, 'cold':22, 'poison':23, 'shock':24}
 # Shared catalogue keys, in disc order.
 BASES = """
@@ -289,7 +292,7 @@ def check_extended(uid, values, groups):
         require(family(base)=='weapon' and element in ELEMENTS.values() and
                 number(low,1,50) and number(high,low,50), f'Invalid weapon damage range for {uid}')
         require(tail[-2]==65535, f'Elemental damage needs one of the four modifier slots for {uid}')
-    require(family(base) and number(tier,1,6) and number(price,0,MAX_PRICE+1)
+    require(family(base) and number(tier,1,7) and number(price,0,MAX_PRICE+1)
             and tag and tag==int.from_bytes(hashlib.sha256(uid.encode()).digest()[:2],'little')
             and (tier!=6 or group), f'Invalid item identity or rarity for {uid}')
     if group:
@@ -320,7 +323,7 @@ def check_extended(uid, values, groups):
         require(not group and tail[3:6]==[14,1,65535], 'Enhancement effects are defined by the base')
 
 
-def weapon_rows(items, names=None, set_names=None):
+def weapon_rows(items, names=None, set_names=None, colors=None):
     seen, totals, result, groups = set(), {}, [], {}
     require(len(items)<=96, 'Too many items')
     for uid, values in sorted(items.items()):
@@ -335,7 +338,7 @@ def weapon_rows(items, names=None, set_names=None):
             require(not prices or (len(prices)==1 and number(prices[0],0,MAX_PRICE)),
                     f'Invalid price for {uid}, expected integer gold from 0 to {MAX_PRICE}')
             require(re.fullmatch(r'[a-z][a-z0-9_]{0,30}\.[a-z][a-z0-9_]{0,23}', uid)
-                    and family(base)=='weapon' and number(tier,1,5)
+                    and family(base)=='weapon' and (number(tier,1,5) or number(tier,7,7))
                     and number(loot,0,10000) and number(shop,0,10000) and (loot or shop)
                     and number(damage,1,50) and number(element,21,24)
                     and number(low,1,50) and number(high,low,50), f'Invalid weapon {uid}')
@@ -358,6 +361,8 @@ def weapon_rows(items, names=None, set_names=None):
                 if key==uid:
                     key+='.'
             key+='.'+title.encode('ascii').hex()
+        if colors and uid in colors:
+            key+=colors[uid]
         result.append(','.join([key,*map(str,values)]))
     require(all(count>=bonuses[-1][0] for bonuses,count in groups.values()), 'Set has too few distinct pieces')
     return ('|'+';'.join(result)).encode('ascii') if result else b''
@@ -1011,16 +1016,20 @@ def compile_packs(sources):
     skills={}
     skill_ids=set()
     packs, rules, items, set_keys = {}, {}, {}, set()
-    names, set_names = {}, {}
+    names, set_names, colors = {}, {}, {}
     for name, data in sources:
         pack = json.loads(data.decode('utf-8-sig'), object_pairs_hook=unique)
-        require(type(pack) is dict and set(pack)-{'merchants','sets','skills','skillTrees','skillOverrides','skillBonuses','classes','classOverrides','assets','bindings'} == {'id','schema','version','requires','definitions','labels'}
+        require(type(pack) is dict and set(pack)-{'merchants','sets','skills','skillTrees','skillOverrides','skillBonuses','classes','classOverrides','assets','bindings','rarityColors'} == {'id','schema','version','requires','definitions','labels'}
                 and number(pack['schema'], 1, 1), f'Invalid manifest schema in {name}')
         key = pack['id']
         require(valid(key) and key == name.lower() and key not in packs
                 and number(pack['version'], 1, 65535), f'Invalid pack ID or version in {name}')
         require(type(pack['requires']) is dict and type(pack['definitions']) is list
                 and type(pack['labels']) is dict, f'Invalid fields in {key}')
+        palette=pack.get('rarityColors',{})
+        require(type(palette) is dict and all(k in TIERS and isinstance(v,str) and
+                re.fullmatch(r'#[0-9a-fA-F]{6}',v) for k,v in palette.items()),
+                f'Expected known rarities and #RRGGBB colors in {key}')
         packs[key] = pack
         require(type(pack.get('skills',[])) is list,'Expected a skills list')
         for skill in pack.get('skills',[]):
@@ -1046,6 +1055,10 @@ def compile_packs(sources):
                 bonuses.append((b['pieces'],STATS[b['stat']],b['amount']))
             sets[name] = (group,*(x for b in sorted(bonuses) for x in b))
         for rule in pack['definitions']:
+            if type(rule) is dict and 'type' in rule and isinstance(rule.get('id'),str):
+                rarity=rule.get('rarity')
+                if isinstance(rarity,str) and rarity in palette:
+                    colors[rule['id']]=palette[rarity].upper()
             if type(rule) is dict and 'type' in rule and 'displayName' in rule:
                 rule=rule.copy()
                 require(isinstance(rule.get('id'),str),'Invalid item ID')
@@ -1118,7 +1131,7 @@ def compile_packs(sources):
                         f'Invalid merchant chance or quantity for {uid}')
                 units=entry.get('stackSize',stack_size(items[uid][0]))
                 offers.append((SHOPS.index(area),indices[uid],entry['chance'],entry['quantity'],units))
-    blob = payload.encode('ascii') + weapon_rows(items,names,set_names) + merchant_rows(sorted(offers),items)
+    blob = payload.encode('ascii') + weapon_rows(items,names,set_names,colors) + merchant_rows(sorted(offers),items)
 
     access={}
     for pack in packs.values():
@@ -1307,7 +1320,7 @@ def decode_pack(raw):
                 and abs(add) <= 10000 and abs(points) <= 10000, REPAIR)
         rows.append(b'%s,%d,%d' % (name, add, points))
         previous = name
-    items, names, set_names = {}, {}, {}
+    items, names, set_names, colors = {}, {}, {}, {}
     if version>=2:
         require(offset<len(data) and 1<=data[offset]<=96, REPAIR)
         previous = ''
@@ -1325,7 +1338,9 @@ def decode_pack(raw):
                 size,*values = WEAPON.unpack_from(data,offset)
                 offset += WEAPON.size
             name = data[offset:offset+size].decode('ascii',errors='replace')
-            name,item_hex,set_hex=split_title(name)
+            name,item_hex,set_hex,color=split_title(name)
+            if color:
+                colors[name]=color
             if item_hex:
                 names[name]=bytes.fromhex(item_hex).decode('ascii',errors='replace')
             if set_hex:
@@ -1349,16 +1364,18 @@ def decode_pack(raw):
         merchants = merchant_rows(fmt.iter_unpack(data[offset:]),items)
     else:
         require(offset == len(data), REPAIR)
-    return b'1|' + b';'.join(rows) + weapon_rows(items,names,set_names) + merchants
+    return b'1|' + b';'.join(rows) + weapon_rows(items,names,set_names,colors) + merchants
 
 
 def split_title(key):
+    key,mark,rgb=key.partition('#')
+    require(not mark or re.fullmatch('[0-9A-F]{6}',rgb),REPAIR)
     parts=key.split('.')
     require(2<=len(parts)<=4 and parts[-1],REPAIR)
     for title in parts[2:]:
         require(re.fullmatch(r'(?:[0-9a-f]{2}){0,40}',title),REPAIR)
     item_title,set_title=(parts[2:]+['',''])[:2]
-    return '.'.join(parts[:2]),item_title,set_title
+    return '.'.join(parts[:2]),item_title,set_title,mark+rgb
 
 
 def split_names(blob):
@@ -1391,9 +1408,9 @@ def split_names(blob):
     names = []
     for i,row in enumerate(rows):
         key,sep,values = row.partition(b',')
-        uid,title,set_title=split_title(key.decode('ascii'))
+        uid,title,set_title,color=split_title(key.decode('ascii'))
         rows[i] = uid.encode('ascii')+sep+values
-        names.append((title or '-')+(':'+set_title if set_title else ''))
+        names.append((title or '-')+(':'+set_title if set_title else '')+color)
     parts[2] = b';'.join(rows)
     return b'|'.join(parts)+delimiter+skills, (','.join(names) if any(n!='-' for n in names) else '')+suffix
 

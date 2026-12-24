@@ -357,6 +357,8 @@ public partial class Editor : Window
                     Row(key,title,detail);
             }
             AddPanel.Children.Add(Btn("+   Add item",()=>AddItem(),true));
+            if(Records.Items.Count==0)
+                AddPanel.Children.Add(Btn("Rarity colors…",()=>EditRarityColors("common","Item name")));
         }else if(page=="Assets"){
             foreach(var (key,value) in AssetLibrary){
                 string info=value!["kind"]+"   /   "+Uses(key).Count()+" uses";

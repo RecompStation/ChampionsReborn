@@ -30,6 +30,41 @@ public partial class Editor
         Validate();
         Check(!Dirty && Items.Count()==6,"Reborn did not load");
         Snapshot("reborn");
+        Check(NewItem("reborn.plain","weapon")["rarity"]!.ToString()=="common","New item rarity");
+        bool? TestPalette(Window dialog){
+            var body=(StackPanel)dialog.Content;
+            var controls=(StackPanel)((DockPanel)body.Children[2]).Children[1];
+            var preview=(TextBlock)((Border)controls.Children[0]).Child;
+            var fields=(System.Windows.Controls.Primitives.UniformGrid)controls.Children[4];
+            var hex=(TextBox)((StackPanel)fields.Children[0]).Children[1];
+            var reset=(Button)((StackPanel)fields.Children[1]).Children[1];
+            var footer=(DockPanel)body.Children[3];
+            var apply=(Button)((StackPanel)footer.Children[1]).Children[1];
+            hex.Text="#gg0000";
+            Check(!apply.IsEnabled,"Invalid color accepted");
+            hex.Text="1a2b3c";
+            Check(apply.IsEnabled && preview.Foreground.ToString()=="#FF1A2B3C","Hex preview");
+            ((Slider)((DockPanel)controls.Children[1]).Children[2]).Value=255;
+            Check(hex.Text=="#FF2B3C","RGB slider");
+            reset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(hex.Text==DefaultRgb("unique"),"Single reset");
+            hex.Text="#567890";
+            ((Button)footer.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(hex.Text==DefaultRgb("unique"),"Full reset");
+            hex.Text="#39D5A0";
+            dialog.Content=null;
+            var frame=new Border{Child=body,Width=604,Background=dialog.Background,HorizontalAlignment=HorizontalAlignment.Left,
+                VerticalAlignment=VerticalAlignment.Top};
+            frame.Resources.MergedDictionaries.Add(Resources);
+            Snapshot("rarity-colors",frame);
+            hex.Text="#123456";
+            return true;
+        }
+        EditRarityColors("unique","Example",TestPalette);
+        Check(Dirty && RarityColor("unique")=="#123456","Palette was not applied");
+        Validate();
+        Undo();
+        Check(!Dirty && doc["rarityColors"]==null,"Palette undo");
         Open(Pack.At("engine/tests/fixtures/packs/spellblade/manifest.json"));
         Check(selected=="spellblade.spellblade","Missing Spellblade");
         Validate();Snapshot("classes");

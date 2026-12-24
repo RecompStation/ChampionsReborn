@@ -21,7 +21,7 @@ public partial class Editor
     internal static JsonObject MakeItem(string id,string type,string basis)
     {
         var item=new JsonObject{["id"]=id,["type"]=type,["base"]=basis,
-            ["rarity"]="rare",["lootBP"]=0,["shopBP"]=0};
+            ["rarity"]="common",["lootBP"]=0,["shopBP"]=0};
         if(type!="enhancement" && type!="weapon")item["requirements"]=new JsonObject{["level"]=1};
         if(HasClassFlags(type))item["classMask"]=127;
         return item;
@@ -169,6 +169,13 @@ public partial class Editor
             Line(info,Pick(item,"base","Base item",Bases(type),()=>Refresh(false)),rarity);
             if(HasClassFlags(type))Line(info,Field("Can equip",ClassFlags(item)));
         }
+        var tier=item["rarity"]!.ToString();
+        var sample=NamePreview(ItemTitle(item),RarityColor(tier));
+        var colors=Btn("Rarity colors…",()=>EditRarityColors(tier,ItemTitle(item)));
+        var strip=new DockPanel{Margin=new Thickness(0,12,4,0)};
+        DockPanel.SetDock(colors,Dock.Right);
+        strip.Children.Add(colors);strip.Children.Add(sample);
+        info.Children.Add(strip);
         var summary=Text("",13,"#49676D");
         summary.Margin=new Thickness(0,9,0,0);
         void Rates(){

@@ -39,15 +39,18 @@ struct Variant {
     int price; // -1 uses the native valuation
     // PS2 packed ABGR. Rare uses the game's magic item blue.
     unsigned nameColor() const {
+        if(colorOverride)return colorOverride;
+        if(tier==7)return 0x80808080u;
         if(tier==4)return 0x800e4280u;
-        if(tier==5)return 0x80116b80u;
-        if(tier==6)return 0x806b780eu;
+        if(tier==5)return 0x80004444u; // Native special item yellow
+        if(tier==6)return 0x80687020u;
         return tier==1 ? 0x80286822u : tier==2 ? 0x805c2913u : 0x80743364u;
     }
     std::array<Word,16> effects{};
     unsigned group{};
     std::string setTitle;
     std::string assetId{};
+    unsigned colorOverride{};
     std::vector<SetBonus> bonuses;
     bool addBonus(unsigned n,unsigned k,unsigned value){
         if(n<2 || n>17 || k<7 || k>10 || !value || value>50)return false;
@@ -96,7 +99,7 @@ class Collection {
             if(!gear || !a.back() || a.back()>65535 || (a.back()>127 && !(a.back()&128)))return false;
             v.classMask=a.back();
         }
-        if(!supportedBase(b) || !a[1] || a[1]>6 ||
+        if(!supportedBase(b) || !a[1] || a[1]>7 ||
            a[2]>10000 || a[3]>10000 || a[4]>10000000 || !a[5] || a[5]>65535)return false;
         v.base=b; v.tier=a[1]; v.loot=a[2]; v.shop=a[3]; v.price=int(a[4])-1;
         v.group=a[6];
@@ -192,6 +195,19 @@ public:
             auto hex=names.substr(0,sep);
             names=sep==names.npos?std::string_view{}:names.substr(sep+1);
             std::string setTitle;
+            unsigned color=0;
+            if(auto hash=hex.find('#');hash!=hex.npos){
+                auto rgb=hex.substr(hash+1);
+                hex=hex.substr(0,hash);
+                if(hex.empty() || rgb.size()!=6)return false;
+                unsigned value=0;
+                auto end=rgb.data()+rgb.size();
+                auto parsed=std::from_chars(rgb.data(),end,value,16);
+                if(parsed.ec!=std::errc{} || parsed.ptr!=end)return false;
+                // GS channels use 0x80 for full intensity, with red in the low byte.
+                auto channel=[&](unsigned shift){return (((value>>shift)&255)+1)/2;};
+                color=0x80000000u | channel(16) | (channel(8)<<8) | (channel(0)<<16);
+            }
             auto colon=hex.find(':');
             if(colon!=hex.npos){
                 if(!colon || !decodeTitle(hex.substr(colon+1),setTitle))return false;
@@ -234,7 +250,7 @@ public:
                     price=int(amount);
                 }
                 auto [base,tier,loot,shop,damage,element,low,high]=values;
-                if(!weaponBaseId(base) || tier<1 || tier>5 || !(loot||shop) ||
+                if(!weaponBaseId(base) || tier<1 || tier==6 || tier>7 || !(loot||shop) ||
                    damage<1 || damage>50 || element<21 || element>24 ||
                    low<1 || low>high || high>50)return false;
                 auto lootTotal=loot, shopTotal=shop;
@@ -248,6 +264,7 @@ public:
                 next.push_back({title,base,loot,shop,tier,price,{35,Word(damage),0,signature,Word(element),Word(low),Word(high),0,65535,0,0,0,65535,0,0,0}});
             }
             next.back().assetId=id;
+            next.back().colorOverride=color;
             if(end==rows.npos)break;
             rows.remove_prefix(end+1);
             if(rows.empty())return false;

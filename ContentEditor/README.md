@@ -80,6 +80,14 @@ The game and editor select armor by the wearer's race and body model, independen
 
 The editor lists 135 weapons and 64 shields. The fourth-tier shields are at the end of the shield list. The disc assigns `rshield4` the same model as `gshield2`.
 
+## Item rarity colors
+
+New items start at **Common**. In **Items**, choose the rarity and click **Rarity colors** beside the name preview. You can also open **Pack → Edit rarity colors** before creating any items.
+
+Choose a rarity, adjust the red, green and blue sliders or enter a six-digit hex color. The preview uses the selected item's name. Choosing another color row edits that rarity without reassigning the item. **Reset to default** restores one color and **Reset all** restores all seven. **Apply** updates the current pack. Save the manifest and restart the game to see the changes in shop and inventory titles. Rebuild older game binaries once before using Common or custom colors.
+
+The default colors are Common white, Uncommon green, Rare original blue, Epic purple, Legendary orange, Unique original yellow and Set turquoise. The engine uses 0–128 per channel, so adjacent RGB values can look identical in game. Only overrides are saved in the optional `rarityColors` map, for example `{"epic":"#BE81FF"}`. Colors affect the pack's own items and preserve save and multiplayer compatibility. Changing an item's rarity itself still changes gameplay data.
+
 ## Item names
 
 Use **Rename** to set the in-game display name for any item. The optional `displayName` accepts

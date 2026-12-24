@@ -2,6 +2,21 @@
 #include "ps2/rta_items.hpp"
 #include <cassert>
 using namespace ps2::room::items;
+static void rarityColors(){
+    Variant v{};
+    unsigned expected[]={0,0x80286822,0x805c2913,0x80743364,0x800e4280,0x80004444,0x80687020,0x80808080};
+    for(unsigned i=1;i<=7;i++){v.tier=i;assert(v.nameColor()==expected[i]);}
+    Collection test;
+    constexpr auto simple="demo.test,15,7,100,0,8,21,2,5|0,0,100,1";
+    constexpr auto advanced="demo.test,15,7,100,0,0,44,0,0,0,0,0,0,0,7,3,14,4,35,8,65535,0|0,0,100,1";
+    for(auto row:{simple,advanced}){
+        for(auto name:{"-#abc","-#1234567","-#12345z","#FFFFFF"})assert(!test.load(row,name));
+        assert(test.load(row,"54657374#FF8000"));
+        assert(test.restock(0,0,1,[](unsigned,const Variant& item,unsigned){
+            return item.tier==7 && item.nameColor()==0x80004080 && item.title=="Test";
+        })==1);
+    }
+}
 static void weapons(){
     Collection mixed;
     std::string blade="demo.blade,15,2,10000,0,0,44,0,0,0,0,0,0,0,7,3,14,4,35,8,65535,0";
@@ -229,6 +244,7 @@ static void equipment(){
 }
 using namespace ps2::content;
 int main(){
+    rarityColors();
     weapons();
     projectiles();
     equipment();

@@ -223,6 +223,12 @@ public partial class Editor
             var copy=doc.DeepClone().AsObject();
             Pack.RenamePack(copy,next);doc=copy;path="";original=null;Refresh();
         })),Number(doc,"version","Version  /  1–65535"));
+        var palette=Card("Item rarity colors");
+        palette.Children.Add(Text("Customize item names in this pack. Colors apply to every item of the same rarity.",13));
+        var editColors=Btn("Edit rarity colors…",()=>EditRarityColors("common","Item name"));
+        editColors.Margin=new Thickness(0,10,0,0);
+        editColors.HorizontalAlignment=HorizontalAlignment.Left;
+        palette.Children.Add(editColors);
         var depCard=Card("Dependencies");
         var requires=doc["requires"]!.AsObject();
         foreach(string name in requires.Select(p=>p.Key).ToArray()){

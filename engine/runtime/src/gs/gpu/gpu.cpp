@@ -6055,6 +6055,19 @@ bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champi
     auto surface=owner?champions::display::Surface{t.equipmentImage(owner),false}:t.surface(actor.material);
     auto im=surface.image;
     if(owner)id=0x80000000u|(owner>>2);
+    auto originalWidth=im.w,originalHeight=im.h;
+    auto texture=art::byId(actor.artTexture);
+    auto model=art::byId(actor.artModel);
+    static constexpr art::Pixel white{255,255,255,255};
+    if(texture && texture->b[0]==1){
+        im={texture->w,texture->h,texture->pixels};
+        id=0x60000000u|texture->id;
+    }else if(model){
+        im={1,1,std::span<const art::Pixel>(&white,1)};
+        id=0x60000000u;
+    }
+    if(model)originalWidth=originalHeight=1024;
+    if(!originalWidth || !originalHeight)return false;
     if(!im.w || !im.h || im.w>1024 || im.h>1024)return false;
     unsigned w=mesh::nativeFrame?native_frame::building.w:((clearTarget.frame>>16)&63)*32;
     unsigned h=mesh::nativeFrame?native_frame::building.h:((clearTarget.scissor>>48)+1)/2;
@@ -6062,7 +6075,7 @@ bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champi
     if(mesh::terrainPass=="actors-omit")return true;
     auto flags=visual::flags();
     auto& frame=native_frame::building;
-    const auto* boundMesh=(!owner && (actor.rigidScenery || actor.socketJoint!=~0u)) && instance && instance->mesh &&
+    const auto* boundMesh=(!texture && !model && !owner && (actor.rigidScenery || actor.socketJoint!=~0u)) && instance && instance->mesh &&
         instance->mesh->texels.size()==actor.count?instance->mesh.get():nullptr;
     // The upper half of the key space is reserved for decoded images.
     // Resident image keys expire alongside their source cache entries.
@@ -6177,6 +6190,8 @@ bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champi
         auto byte=[](float value){return std::uint8_t(std::clamp(value*.5f,0.f,255.f));};
         colors[i]={byte(col.x),byte(col.y),byte(col.z),128};
     }
+    if(model)for(unsigned i=0;i<actor.count;i++)for(unsigned k=0;k<3;k++)
+        colors[i][k]=colors[i][k]*model->b[1+k]/255;
     champions::render::Triangle nativeTriangle{};
     auto& tri=mesh::nativeFrame?nativeTriangle:bridge::triangle;
     const unsigned firstVertex=unsigned(frame.vertices.size());
@@ -6186,8 +6201,8 @@ bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champi
         for(unsigned k=0;k<3;k++){
             auto& a=actor.corners[slots[k]];
             tri.p[k]={{(a.x-x)/16,(a.y-y)/16,float(a.z)},
-                boundMesh?boundMesh->texels[slots[k]].u/im.w:a.texU(im.w),
-                boundMesh?boundMesh->texels[slots[k]].v/im.h:a.texV(im.h),colors[slots[k]],255};
+                boundMesh?boundMesh->texels[slots[k]].u/im.w:a.texU(originalWidth),
+                boundMesh?boundMesh->texels[slots[k]].v/im.h:a.texV(originalHeight),colors[slots[k]],255};
         }
         if(!frame.gpuLight && !actor.sky && !actor.previewLight.enabled && (flags&visual::enhanced)){
             champions::Vec positions[3];

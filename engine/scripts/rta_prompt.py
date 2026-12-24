@@ -918,6 +918,18 @@ def patch_inventory_layers(pal):
         set32(c.r[2],skills::title(ld32(skills::bank+4*id),c.r[2].w[0]));""")
         path.write_text(text)
 
+    if '// Pack wheel icon' not in text:
+        text='#include "ps2/rta_tree_art.hpp"\n'+text
+        for key,source in (('L_001DE6C0:' if pal else 'L_001DD920:', 'ld16(c.r[16].w[0])'),
+                           ('L_001DECCC:' if pal else 'L_001DDF24:', 'ld32(c.r[29].w[0]+488)')):
+            if text.count(key)!=1:raise ValueError('Unexpected wheel icon call')
+            text=text.replace(key,key+f"""
+    // Pack wheel icon
+    if(auto id={source};auto skill=skills::registry().find(id))
+        if(auto image=ps2::art::get(skill->id,"icon",0))
+            if(auto tex=skills::treeTexture(id,true,image,c.r[2].w[0]))set32(c.r[2],tex);""")
+        path.write_text(text)
+
 
 def patch_classes(pal):
     # Both regional equip paths read the compatibility class separately
@@ -943,8 +955,8 @@ def patch_classes(pal):
     if(auto i=ld8(rta_layout::naming);i<4){
         const auto &pick=rta_options.sandbox.slots[i];
         auto profile=skills::registry().profile(pick.job);
-        if(pick.choosing && profile && profile->icon){
-            if(auto tex=skills::treeTexture(profile->icon,true);tex && ld16(tex) && ld16(tex+2)){
+        if(pick.choosing && profile && (profile->icon || ps2::art::get(profile->assetId,"portrait",2))){
+            if(auto tex=skills::treeTexture(profile->icon,true,ps2::art::get(profile->assetId,"portrait",2));tex && ld16(tex) && ld16(tex+2)){
                 Cpu draw=c;
                 set32(draw.r[4],tex);set32(draw.r[5],7);set32(draw.r[6],0x80808080);
                 draw.f[12]=std::bit_cast<unsigned>(226.f);

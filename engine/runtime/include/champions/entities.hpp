@@ -149,7 +149,7 @@ struct ModelFrame {
         m[14]=std::ldexp(32768.f,46);
         m[15]=1.f;
     }
-    struct Part {std::uint64_t variant;unsigned pose,bytes;std::uint8_t prefix[64];unsigned tailOffset{},tailSignature{};};
+    struct Part {std::uint64_t variant;unsigned pose,bytes;std::uint8_t prefix[64];unsigned tailOffset{},tailSignature{},artModel{},artTexture{},castSeat{};};
     unsigned poses{},joints{},parts{},rejected{};
     std::uint64_t identity[256]{};
     animation::Foot feet[8]{};

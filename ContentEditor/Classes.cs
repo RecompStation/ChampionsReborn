@@ -150,7 +150,7 @@ public partial class Editor
         int starter=c["starter"]?.GetValue<int>()??0;
         gear.Children.Add(Field("Additional starting skill",Choice(spells.Keys,spells.FirstOrDefault(p=>p.Value==starter).Key??"Missing skill",s=>{c["starter"]=spells[s];Changed();})));
         if(native)Form.Children.Add(Btn("Disable override",()=>{
-            doc["classOverrides"]!.AsObject().Remove(key);Changed();Refresh(false);
+            Links.Remove(key);doc["classOverrides"]!.AsObject().Remove(key);Changed();Refresh(false);
         }));
         else Form.Children.Add(Btn("Delete class",()=>{
             int slot=c["slot"]!.GetValue<int>();
@@ -159,7 +159,7 @@ public partial class Editor
             if(!Confirm("Delete "+key+" and its tree? Saves using this class need the previous pack."))return;
             foreach(var skill in Skills.Where(s=>s["tree"]!.ToString()!="all" && Assigned(s).Contains(key)))
                 SetAssignments(skill,Assigned(skill).Where(k=>k!=key));
-            doc["skillTrees"]?.AsObject().Remove(key);doc["classes"]!.AsArray().Remove(c);Navigate("Classes");
+            doc["skillTrees"]?.AsObject().Remove(key);Links.Remove(key);doc["classes"]!.AsArray().Remove(c);Navigate("Classes");
         }));
     }
 }

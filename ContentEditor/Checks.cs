@@ -459,7 +459,14 @@ public partial class Editor
             }
             Check(before==doc.ToJsonString(),"Navigation changed the manifest");
         }
+        doc["assets"]=new JsonObject{["vanguard.sparks"]=new JsonObject{
+            ["kind"]="particle",["emitters"]=new JsonArray(Emitter(),Emitter())}};
+        Navigate("Assets","vanguard.sparks");
+        Check(Studio.Visibility==Visibility.Visible && clock.IsEnabled,"Emitter preview did not start");
+        Validate();Snapshot("assets");
+        doc.Remove("assets");
         Navigate("Items","vanguard.dawnstrike");Snapshot("advanced");
+        Check(!clock.IsEnabled,"Asset preview leaked into item view");
         Navigate("Shops","hub");Snapshot("shops");
         Navigate("Sets");
         var set=doc["sets"]!["vanguard.warden"]!.AsObject();
@@ -579,8 +586,21 @@ public partial class Editor
         Open(dest);
         Items.First()["price"]=0;
         Save(false);
+        // Two RGBA colour swatches in a non-interlaced PNG.
+        var swatch=Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8DwHwQBEPgD/U6VwW8AAAAASUVORK5CYII=");
+        var sourceName=Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(swatch))+".png";
+        Directory.CreateDirectory(Path.Combine(stage,"Assets"));
+        File.WriteAllBytes(Path.Combine(stage,"Assets",sourceName),swatch);
+        doc["assets"]=new JsonObject{["demo_pack.tint"]=new JsonObject{["kind"]="texture",["file"]=sourceName,["tint"]="#FFAA22"}};
+        doc["bindings"]=new JsonObject{["demo_pack.example"]=new JsonObject{["texture0"]="demo_pack.tint"}};
+        Navigate("Assets","demo_pack.tint");
+        Check(Uses(selected).Single()==("demo_pack.example","texture0"),"Lost race texture reference");
+        var renamed=doc.DeepClone().AsObject();
+        Pack.RenamePack(renamed,"other");
+        Check(renamed["bindings"]!["other.example"]!["texture0"]!.ToString()=="other.tint","Asset rename failed");
         Items.First()["displayName"]="Updated Guard";
         Save(false);
+        Check(File.ReadAllBytes(Path.Combine(folder,"Assets",sourceName)).SequenceEqual(swatch),"Missing saved asset");
         Check(!Dirty && path==dest,"Save did not update the open manifest");
         Check(Pack.Read(dest).ToJsonString()==doc.ToJsonString(),"Round trip failed");
         Check(!Directory.EnumerateFiles(folder,"*.bak").Any(),"Unexpected manifest backup");

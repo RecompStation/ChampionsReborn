@@ -152,7 +152,7 @@ struct ClassProfile {
         healing=0,regen=0,equipment=0,icon=0,starter=0,potions=0,manaPotions=0,weapon=0;
     std::array<unsigned,6> armor{}; // Shield, chest, boots, gloves, head, legs
     std::bitset<64> explicitGear{};
-    std::string name,description;
+    std::string name,description,assetId;
 };
 struct Registry {
     std::vector<Branch> branches=std::vector<Branch>(classEnd);
@@ -288,7 +288,7 @@ struct Registry {
                 unsigned id;
                 if(next.edited || !read(id,0,classEnd-1) || id==7)return false;
                 auto &p=next.profiles[id];
-                if(p.defined || !read(p.base,0,6) || (id<7 && p.base!=id) || take().empty())return false;
+                if(p.defined || !read(p.base,0,6) || (id<7 && p.base!=id) || (p.assetId=take()).empty())return false;
                 auto text=[&](std::string& dst,unsigned max){
                     auto hex=take();
                     if(hex.size()%2 || hex.size()>max*2)return false;

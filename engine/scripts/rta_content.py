@@ -10,10 +10,12 @@ import struct
 if __name__=="__main__":
     sys.path.insert(0,str(Path(__file__).resolve().parent))
 import rta_skill_trees as trees
+import rta_pack_art
 
 # The packagers stamp player copies. A missing pack must never enable JSON fallback.
 RELEASE_HASH = None
 REPAIR_PACK = None
+RELEASE_ASSETS = None
 SAVE_UPGRADES = ()
 OLD_DONORS = {}
 HEADER = struct.Struct("<4sHH")
@@ -974,7 +976,7 @@ def compile_packs(sources):
     names, set_names = {}, {}
     for name, data in sources:
         pack = json.loads(data.decode('utf-8-sig'), object_pairs_hook=unique)
-        require(type(pack) is dict and set(pack)-{'merchants','sets','skills','skillTrees','skillOverrides','skillBonuses','classes','classOverrides'} == {'id','schema','version','requires','definitions','labels'}
+        require(type(pack) is dict and set(pack)-{'merchants','sets','skills','skillTrees','skillOverrides','skillBonuses','classes','classOverrides','assets','bindings'} == {'id','schema','version','requires','definitions','labels'}
                 and number(pack['schema'], 1, 1), f'Invalid manifest schema in {name}')
         key = pack['id']
         require(valid(key) and key == name.lower() and key not in packs
@@ -1464,6 +1466,10 @@ def distribution(root):
     # Keep the recovery copy in the versioned loader, outside editable Content.
     recovery = b'REPAIR_PACK = ' + b'None'
     require(loader.count(recovery) == 1, 'Missing repair marker')
+    import zlib, base64
+    art=rta_pack_art.bundle(root,inputs(root,'rta',bundled=True))
+    if len(art)>4:
+        loader=loader.replace(b'RELEASE_ASSETS = '+b'None',b'RELEASE_ASSETS = '+repr(base64.b64encode(zlib.compress(art))).encode())
     return digest, pack, loader.replace(recovery, b'REPAIR_PACK = ' + repr(pack).encode())
 
 
@@ -1589,6 +1595,19 @@ def launch(root, game, progress, binary, build_hash=None, *, with_names=False):
                 staged=Path(tmp)/'official'
                 staged.write_bytes(payload.encode('ascii'))
                 staged.replace(target)
+    import zlib, base64
+    if RELEASE_HASH is None:
+        art=rta_pack_art.bundle(root,inputs(root,game))
+    else:
+        art=zlib.decompress(base64.b64decode(RELEASE_ASSETS)) if RELEASE_ASSETS else b'RBA1'
+    shared=progress.parent if digest==reference else progress.parent/'Modified'/digest
+    target=shared/'Reborn.assets'
+    if len(art)>4 or target.exists():
+        shared.mkdir(parents=True,exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=shared) as temp:
+            staged=Path(temp)/'bundle'
+            staged.write_bytes(art)
+            staged.replace(target)
     result = digest, payload, 'official' if digest == reference else 'modified'
     return (*result,names) if with_names else result
 

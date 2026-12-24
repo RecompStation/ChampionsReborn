@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
@@ -74,12 +75,14 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
         Visibility=Visibility.Collapsed;
     }
 
-    internal void SetItem(string key,string name)
+    string sourceOverrides="";
+    internal void SetItem(string key,string name,string sources="")
     {
         Visibility=Visibility.Visible;
         ItemName.Text=name;
         Label.Text=key.StartsWith("pet:")?"COMPANION PREVIEW":key.StartsWith("skill:")?"CAST PREVIEW    /    "+key[6..].ToUpperInvariant():"ITEM PREVIEW    /    "+key;
-        if(basis==key) return;
+        if(basis==key && sources==sourceOverrides) return;
+        sourceOverrides=sources;
         basis=key;
         variant=0;
         if(IsLoaded) Reload();
@@ -119,7 +122,7 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
         Stop();
         View.Source=null;
         ModelKey.Text=Note.Text="";
-        State.Text=ex.Message;
+        State.Text=Environment.GetCommandLineArgs().Contains("--check-preview") ? basis+" "+race+" "+ex : ex.Message;
     }
 
     Process Start(string path,params string[] args)
@@ -150,7 +153,7 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
             if(!File.Exists(iso)) throw new IOException("Choose your local US or European ISO to preview this item.");
             var portable=Pack.At("engine/tools/portable/python/python.exe");
             var reader=Start(File.Exists(portable)?portable:"python","-I","-B",
-                Pack.At("ContentEditor/preview.py"),iso,basis,race,variant.ToString(),Mode.SelectedIndex==0?"worn":"item");
+                Pack.At("ContentEditor/preview.py"),iso,basis,race,variant.ToString(),Mode.SelectedIndex==0?"worn":"item",sourceOverrides);
             var errors=reader.StandardError.ReadToEndAsync();
             using var data=new MemoryStream();
             await reader.StandardOutput.BaseStream.CopyToAsync(data);
@@ -216,6 +219,7 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
                 ModePanel.Visibility=Visibility.Collapsed;
                 Note.Text=Companion?"Companion model from your disc. Weapons and spell effects appear in game.":"One-handed motion preview. Equipped stance and available clips can change the in-game animation.";
             }
+            if(sourceOverrides!="")Note.Text="Pack assets applied to matching appearances. Check placement and fit in game.";
             // Show the broad face of the fan, bow or shield instead of its edge.
             float equippedYaw=basis switch {
                 "warfan" => 1.65f,

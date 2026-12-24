@@ -97,6 +97,7 @@
     <ListBox x:Name="Records" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
    </DockPanel>
   </Border>
+  <StackPanel x:Name="Studio" DockPanel.Dock="Right" Width="345" Margin="12" Visibility="Collapsed"/>
   <local:ItemPreview x:Name="Preview" DockPanel.Dock="Right" Width="385"/>
   <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto">
    <StackPanel x:Name="Form" Margin="18,21,16,28" MaxWidth="1020"/>

@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 ENGINE = ROOT / 'engine'
 sys.path.insert(0, str(ENGINE/'scripts'))
 import rta_assets as assets
+import rta_pack_art as art
+import math
 import rta_content as content
 from rta_motion import MODELS, WEAPONS, transfer
 
@@ -188,7 +190,7 @@ class Library:
         ref=socket(self.disc.pair('select.lmp/'+donor+'_bodyv1')[0],slot)
         return (hand[0],*ref[1:10],*hand[10:])
 
-    def scene(self,base,prefix='',variant=0,worn=True):
+    def scene(self,base,prefix='',variant=0,worn=True,overrides=None):
         action=None
         if base.startswith('pet:'):
             if 101<=int(base[4:])<=136:
@@ -207,9 +209,13 @@ class Library:
             out.write(b'CAR1')
             assets.blob(out,clip)
             assets.put(out,1)
-            assets.blob(out,tex)
+            pet_mesh,image,w,h=custom(overrides,'object',tex)
+            assets.blob(out,image)
             assets.put(out,1,0)
-            for strip in assets.model(mesh):
+            for strip in replacement(pet_mesh,w,h) if pet_mesh else assets.model(mesh):
+                if not pet_mesh and image is not tex:
+                    tw,th=struct.unpack_from('<HH',tex)
+                    strip['uv']=[(u*w/tw,v*h/th) for u,v in strip['uv']]
                 assets.write_strip(out,strip,1)
             assets.put(out,0)
             return dict(edition=self.edition,key=model,variant=0,variants=[0],prefix='object',
@@ -269,12 +275,18 @@ class Library:
         out.write(b'CAR1')
         assets.blob(out,clip)
         assets.put(out,len(parts))
-        for _,tex,_ in parts:
-            assets.blob(out,tex)
+        replacement_mesh,image,w,h=custom(overrides,prefix,parts[0][1])
+        for j,(_,tex,_) in enumerate(parts):
+            assets.blob(out,image if not j else tex)
             assets.put(out,1,0)
         for i,(model,_,mask) in enumerate(parts,1):
             strips=visible(model,mask) if mask else assets.model(model)
+            if i==1 and replacement_mesh:
+                strips=replacement(replacement_mesh,w,h)
             for strip in strips:
+                if i==1 and not replacement_mesh and image is not parts[0][1]:
+                    tw,th=struct.unpack_from('<HH',parts[0][1])
+                    strip['uv']=[(u*w/tw,v*h/th) for u,v in strip['uv']]
                 if i==1 and grip:
                     attach(strip,grip)
                 assets.write_strip(out,strip,i)
@@ -284,6 +296,45 @@ class Library:
                   equivalent=equivalent,armor=armor,enhancement=enhancement,
                   generic=not self.meshes[base] or variant==65535)
         return info,out.getvalue()
+
+
+def custom(overrides,prefix,tex):
+    def get(slot):
+        if not overrides:return None
+        req=overrides.get(slot+str(PREFIXES.index(prefix))) if prefix in PREFIXES else None
+        req=req or overrides.get(slot)
+        if req:
+            a=req['asset']
+            return art.cook(a,art.source(Path(req['folder']),a))
+    mesh=get('model') or get('companion')
+    image=get('texture')
+    w,h=struct.unpack_from('<HH',tex)
+    if mesh or image:
+        w,h=struct.unpack_from('<II',image,40) if image else (1,1)
+        data=bytearray(image[48:] if image else bytes([255]*4))
+        for k in range(3):
+            factor=(image[1+k] if image else 255)*(mesh[1+k] if mesh else 255)
+            data[k::4]=data[k::4].translate(bytes(i*factor//65025 for i in range(256)))
+        tex=b'RGBA'+struct.pack('<II',w,h)+data
+    return mesh,tex,w,h
+
+
+def replacement(mesh,w,h):
+    scale,*transform=struct.unpack_from('<7f',mesh,4)
+    for start in range(40,len(mesh),81*24):
+        positions,uv,skin=[],[],[]
+        for x,y,z,u,v,joint in struct.iter_unpack('<5fI',mesh[start:start+81*24]):
+            p=[x*scale,y*scale,z*scale]
+            for k,angle in enumerate(transform[3:]):
+                i,j=(k+1)%3,(k+2)%3
+                c,s=math.cos(math.radians(angle)),math.sin(math.radians(angle))
+                p[i],p[j]=p[i]*c-p[j]*s,p[i]*s+p[j]*c
+            positions.append([p[k]+transform[k] for k in range(3)])
+            uv.append((u*w,v*h))
+            skin.append([(joint,1)])
+        n=len(positions)
+        yield dict(indices=range(n),positions=positions,normals=[(0,0,1)]*n,uv=uv,
+                   skin=skin,triangles=[(i,i+1,i+2) for i in range(0,n,3)])
 
 
 def attach(strip,grip):
@@ -310,10 +361,11 @@ def visible(model,mask):
 
 if __name__=='__main__':
     try:
-        _,path,item,race,style,mode=sys.argv
+        _,path,item,race,style,mode,*extra=sys.argv
+        overrides=json.loads(Path(extra[0]).read_bytes()) if extra and extra[0] else None
         lib=Library(Path(path))
         try:
-            metadata,data=lib.scene(item,race,int(style),mode=='worn')
+            metadata,data=lib.scene(item,race,int(style),mode=='worn',overrides)
         finally:
             lib.disc.file.close()
         sys.stdout.buffer.write(json.dumps(metadata).encode('ascii')+b'\n'+data)

@@ -343,6 +343,7 @@ struct Draw {
 // A complete skinned strip for the render thread. No guest addresses,
 // GIF registers or material state cross this boundary.
 struct ActorBatch {
+    unsigned artTexture{},artModel{};
     struct Corner { unsigned x,y,z; std::uint16_t u,v; bool restart; std::int8_t normal[3]; float clip[4];
         float texU(unsigned width)const{return (u&16383)/(16.f*width);}
         float texV(unsigned height)const{return (v&16383)/(16.f*height);}

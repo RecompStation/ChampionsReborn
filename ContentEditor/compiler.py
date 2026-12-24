@@ -9,6 +9,7 @@ import sys
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / 'engine/scripts'))
 import rta_content as c
+import rta_pack_art
 
 default_content = root / 'Content'
 # Keep UI fixtures independent of the author's installed expansions and skill IDs.
@@ -373,7 +374,7 @@ def rank_preview(request):
 
 if __name__ == '__main__':
     try:
-        result = rank_preview(json.load(sys.stdin)) if sys.argv[1]=='ranks' else catalogue() if sys.argv[1] == 'catalogue' else validate(sys.stdin.buffer.read(),sys.argv[1])
+        result = rta_pack_art.library(json.load(sys.stdin)) if sys.argv[1]=="library" else rta_pack_art.preview(json.load(sys.stdin)) if sys.argv[1]=='asset' else rank_preview(json.load(sys.stdin)) if sys.argv[1]=='ranks' else catalogue() if sys.argv[1] == 'catalogue' else validate(sys.stdin.buffer.read(),sys.argv[1])
     except Exception as exc:
         result = {'error': str(exc) or type(exc).__name__}
     print(json.dumps(result))

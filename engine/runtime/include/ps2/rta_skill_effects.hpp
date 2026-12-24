@@ -190,6 +190,11 @@ inline void advance(unsigned w,unsigned &radius,unsigned &maximum){
         size=std::min(size,age*step);
     }
     if(s->shape!=2 && s->shape!=3)put(a+24,size);
+    if((done || (!(age%6) && (s->shape==2 || s->shape==3))) && !art::library().empty()){
+        auto caster=ld32(w+12);
+        if(actorAddress(caster) && ld32(caster+968)<4 && caster!=ld32(prediction))
+            art::trigger(s->id,ld32(caster+968),done?"end":"travel",real(w+28),real(w+32),real(caster+24));
+    }
     if(done){
         unsigned caster=ld32(w+12);
         if(actorAddress(caster) && ld32(caster+968)<4 && caster!=ld32(prediction))
@@ -401,6 +406,8 @@ inline bool control(unsigned p){
         if(!e)return false;
         unsigned ticks=ld32(bank+3600+ld8(p+90)*4)-ld32(r+20);
         if(e->seconds && ticks>=60*e->seconds){
+            if(auto owner=registry().find(ld32(r+12)))
+                art::trigger(owner->id,ld8(p+90),"departure",real(p+16),real(p+20),real(p+24));
             petBurst(ld8(p+90),p,e->departure);
             put(p+200,real(p+552)*10+10000.f);
             st32(p+740,0);st32(r,0);
@@ -482,6 +489,7 @@ inline void hit(unsigned w,unsigned p,unsigned packet,unsigned damage){
         }
     }
     unsigned hp=party+seat*0x4c30+172;
+    art::trigger(s->id,seat,"impact",real(p+16),real(p+20),real(p+24));
     petBurst(seat,p,s->travel.hitFx);
     rules::dispatch(seat,rules::Contact,p,nullptr,s->slot);
     bool trigger=s->trigger==0 || (s->trigger==1 && real(hp)<real(hp+4)*.5f) ||

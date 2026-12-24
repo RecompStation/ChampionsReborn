@@ -184,7 +184,7 @@ public partial class Editor
     void ShowMotion(JsonObject skill)
     {
         if(skill["template"]!.ToString().StartsWith("passive") || skill["template"]!.ToString()=="trait")Preview.Clear();
-        else if(SkillType(skill)=="Summon")Preview.SetItem("pet:"+(skill["companions"]?[0]?["creature"]??skill["native"]),skill["displayName"]!.ToString());
+        else if(SkillType(skill)=="Summon")Preview.SetItem("pet:"+(skill["companions"]?[0]?["creature"]??skill["native"]),skill["displayName"]!.ToString(),PreviewSources(skill["id"]!.ToString()));
         else Preview.SetItem("skill:"+(skill["animation"]?.ToString()??"default"),skill["displayName"]!.ToString());
     }
     void SkillForm()
@@ -194,7 +194,7 @@ public partial class Editor
         Heading("Skill",EditPlacement(skill),Btn("Duplicate",()=>NewSkill(skill)),Btn("Delete",()=>{
             if(!Confirm("Remove "+selected+"? This may make existing characters incompatible."))return;
             foreach(var job in Assigned(skill))Detach(skill,job);
-            doc["skills"]!.AsArray().Remove(skill);
+            Links.Remove(selected);doc["skills"]!.AsArray().Remove(skill);
             Navigate("Skills");
         }));
         Hint(selected+"   ·   "+ClassLabel(skill)+"   ·   All races");

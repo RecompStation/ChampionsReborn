@@ -1,6 +1,7 @@
 #pragma once
 #include "ps2/memory.hpp"
 #include "ps2/rta_skills.hpp"
+#include "ps2/rta_pack_art.hpp"
 #include "ps2/rta_skill_geometry.hpp"
 #include "rta_layout.hpp"
 #include <bit>
@@ -655,6 +656,7 @@ inline void spawnedPet(unsigned obj,unsigned p,unsigned owner){
     for(unsigned off:{552u,556u})st32(p+off,std::bit_cast<unsigned>(std::bit_cast<float>(ld32(p+off))*e.health/100.f));
     st32(r+44,ld32(b+4));
     st32(r+36,e.size);st32(r+40,e.creature);
+    art::trigger(s->id,seat,"arrival",std::bit_cast<float>(ld32(p+16)),std::bit_cast<float>(ld32(p+20)),std::bit_cast<float>(ld32(p+24)));
     petBurst(seat,p,e.arrival?e.arrival:(e.count>1 || s->pets.size()>1?5:0));
     if(std::getenv("RTA_SKILL_TRACE"))std::fprintf(stderr,"[pets] spawned %u seat %u id %u actor %x health %.1f active %u\n",s->slot,seat,e.creature,p,std::bit_cast<float>(ld32(p+552)),alivePet(r,seat));
 }
@@ -673,6 +675,7 @@ inline bool ready(unsigned ptr,unsigned actor,bool consume=true){
     if(!consume || actor==ld32(prediction))return true;
     if(std::getenv("RTA_SKILL_TRACE"))std::fprintf(stderr,"[skills] cast %u seat %u tick %u rank %u\n",s->slot,seat,tick,rank(seat,s->slot));
     st32(last,tick+1);
+    art::trigger(s->id,seat,"cast",real(actor+16),real(actor+20),real(actor+24));
     rules::aim(actor,s->travel);
     petBurst(seat,actor,s->travel.castFx);
     if(s->type)rules::linger(seat,actor,s->travel,real(actor+16),real(actor+20));

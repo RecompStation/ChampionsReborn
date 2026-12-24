@@ -2,6 +2,32 @@
 
 Open `RebornEditor.exe` in the checkout. This Windows x64 desktop tool runs independently of the launcher. It needs .NET 10 Desktop Runtime, the checkout's Content and engine folders, and the existing portable Python or Python 3 on PATH. Keep `ContentEditor/compiler.py` in place. The editor does not require an ISO or running game.
 
+## Add art and effects to a pack
+
+1. Open a pack or create one. Choose **Assets**. **Import asset** reads a PNG, WAV or GLB. **Particle effect** creates an editable effect without a source file. **Copy from pack** copies one entry and its source into this pack, so the other pack can be removed afterwards.
+2. Give it a short local ID. **Duplicate** creates an independent variant with the same source. Try changing the tint with a six-digit hex colour such as `#65D9FF`. **Reimport source** keeps the asset ID and updates its uses. The usage list jumps to each consumer and can switch all uses to a different asset of the same kind.
+3. In **Items**, **Skills** or **Classes**, scroll to **Pack assets** and choose a compatible entry. **Default** restores the normal visual. A per-appearance armor choice overrides the common one. Check the actual character and equipment fit in the Items preview with your disc selected. A loose model in Assets has no character rig.
+4. For a first effect, create an emitter, open Flame Nova in its own pack and select the effect under **Cast** within that same pack. **Test skill effects** shows the timing against a sample target. Its travel, contact and summon times are illustrative. Opt into source WAV playback to audition sounds. The game uses actual skill events, adds custom effects alongside the existing effects and applies the sound gain in game.
+5. Validate, save and restart the development game. The editor stages sources until save and writes them under `Assets/` next to the manifest, with filenames derived from the bytes. Share the folder as a unit. Reimport changed files through the editor. Removing a library entry leaves its old source on disk. Only referenced entries go into the runtime bundle.
+
+Use the native renderer for replacement equipment, companions and particles. Common equipment bindings also apply to dropped gear. Appearance-specific armor bindings apply to the wearer. A dropped item has no wearer, so give it a common binding if you want a replacement on the ground. The small inventory grid still uses the base item's artwork.
+
+Skill icons are also shown on the spell wheel. The wheel has a 16-color palette including transparency and a smaller image than the skill tree. Use a bold central shape and check both views. Class portraits occupy the medallion beside the class name.
+
+### Import constraints
+
+| Asset | Supported input and behavior |
+| --- | --- |
+| Icon or portrait | Non-interlaced 8-bit RGB or RGBA PNG up to 2048 pixels per dimension. Center the subject in a square. The game samples the center into the framed, indexed skill-tree or class-selection medallion. |
+| Texture | Same PNG format up to 1024 pixels per dimension. Map it to the equipment or companion UV layout. One diffuse sheet per binding. |
+| Weapon or shield | Binary glTF 2.0 with one triangulated mesh and one embedded buffer. Apply transforms and use the grip as the origin. Scale, translate and rotate in degrees. Bind PNG textures separately. |
+| Armor or companion | Up to 16,384 triangles. Number joints `bone_0` through `bone_63` to match the destination rig. Float weights use the strongest influence and optional inverse bind matrices. Unskinned vertices follow joint zero. Fit each body shape explicitly. No automatic retargeting or cloth simulation. |
+| Animation | First GLB clip, up to 60 seconds and 8,192 linear translation or quaternion keys. Author additive offsets in local bone space. The event time delays the cast particle and sound only. The asset view shows key timing. |
+| Particle | Up to eight radial emitters, each with a colour, 1 to 64 particles, size, speed, lifetime and rise. Modular waves support impact and end. Bolts and chains also support travel. Summons support arrival and timed departure. |
+| Sound | 16-bit PCM WAV, mono or stereo, 8 to 96 kHz, up to 15 seconds. Gain ranges from 0 to 2. |
+
+Each source is limited to 16 MiB. Each pack has up to 256 assets within the existing 128 KiB manifest budget. The decoded library and the compiled bindings each have a 64 MiB limit across active packs. Repeated bindings count against the latter. Source assets and bindings are cosmetic and do not affect the gameplay fingerprint. Release packaging embeds only bundled content. Development also reads local expansion assets. Both launchers write the compiled visual cache next to the applicable Progress folder.
+
 ## Create a playable class
 
 Use **Open** to select the [Spellblade manifest](../examples/spellblade/manifest.json) and use **Save as expansion** to try the included example. Restart the game, create a new character and cycle right from Shaman. Spellblade starts with a short sword and rank 1 Flame Nova. Active starting skills fill the first available spell-book slot. Existing characters with a learned starter get a one-time repair on load if space is available. Save normally to keep it. Its independent tree lets Bash unlock through either Bind Wound or Flame Nova. Its base is Warrior, so it uses Warrior combat behavior and the selected race’s appearance and weapon animations. The example requires the official Nova pack.

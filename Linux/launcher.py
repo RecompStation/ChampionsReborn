@@ -53,6 +53,12 @@ VISUAL_MASK=(1<<31)-1
 
 RENDER_RATES=(0,90,120,144,165,240)
 
+def loot_beams(data):
+    try:
+        return (data/"loot-beams.txt").read_text().strip()=="1"
+    except (OSError,UnicodeError):
+        return False
+
 def ground_details(data):
     try:
         return (data/"ground-details.txt").read_text().strip()=="1"
@@ -301,6 +307,7 @@ def run(options, number):
     env["RTA_SHADOW_QUALITY"]=str(shadow_quality(data))
     env["RTA_GEOMETRY"]=str(geometry_settings(data))
     env["RTA_TONE"]=str(tone_settings(data,visual))
+    env["RTA_LOOT_BEAMS"]="1" if loot_beams(data) else "0"
     env["RTA_GROUND_DETAILS"]="1" if ground_details(data) else "0"
     env["RTA_FPS"]="1" if show_fps(data) else "0"
     env["RTA_RENDER_HZ"]=str(render_hz(data))
@@ -377,6 +384,9 @@ def run(options, number):
                         log.write(line)
                 except OSError:
                     pass
+            beams=re.fullmatch(r"\[rta-loot-beams\] ([01])",line.strip())
+            if beams:
+                (data/"loot-beams.txt").write_text(beams[1])
             details=re.fullmatch(r"\[rta-ground-details\] ([01])",line.strip())
             if details:
                 (data/"ground-details.txt").write_text(details[1])

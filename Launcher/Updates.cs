@@ -90,8 +90,9 @@ partial class Champions {
                     throw new InvalidDataException("Setup does not match release.");
             });
             await BuildAt(stage);
-            if(!File.Exists(profile.Exe(stage)) ||
-               !File.Exists(Path.Combine(stage,"disc.path")))throw new Exception("Incomplete build.");
+            if(!File.Exists(profile.Exe(stage)))throw new Exception("Incomplete build.");
+            // The new launcher restores its selection from the staged folder.
+            SaveDisc(Path.Combine(stage,"disc.path"),verified!);
             if(ProjectSettings.UpdateSource(install,stage)!=project)throw new InvalidDataException("Project changed during update.");
             var next=current+"."+id;
             File.WriteAllText(next,id);

@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true,int GraphicsApi=0,int RenderHz=0,int Tone=-1,int Geometry=0,bool ShowFps=false,int ShadowQuality=2,bool GroundDetails=false);
+record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true,int GraphicsApi=0,int RenderHz=0,int Tone=-1,int Geometry=0,bool ShowFps=false,int ShadowQuality=2,bool GroundDetails=false,bool LootBeams=false);
 partial class Champions : Form, IMessageFilter {
     static readonly string home=AppContext.BaseDirectory, engine=Path.Combine(home,"engine"),
         disc=Path.Combine(home,"disc.path"),
@@ -108,7 +108,22 @@ partial class Champions : Form, IMessageFilter {
             using var form=new Champions();
             if(args.Contains("--check")){
                 var target=args.SkipWhile(a=>a!="--check").Skip(1).FirstOrDefault()??form.iso;
-                form.Activate(form.InspectDisc(target));
+                var selected=form.InspectDisc(target);
+                // Simulate a staged update without changing the player's selection.
+                var stage=Directory.CreateTempSubdirectory("ChampionsDisc-");
+                var selection=Path.Combine(stage.FullName,"disc.path");
+                try{
+                    SaveDisc(selection,selected);
+                    if(form.CachedDisc(selection,File.ReadAllText(selection))!=selected ||
+                       form.CachedDisc(selection,target+".other")!=null)return 15;
+                    File.WriteAllText(selection+".json",JsonSerializer.Serialize(selected with{Modified=0}));
+                    if(form.CachedDisc(selection,target)!=null)return 15;
+                }finally{
+                    File.Delete(selection+".json");
+                    File.Delete(selection);
+                    stage.Delete();
+                }
+                form.Activate(selected);
                 form.ShowPage(0);
                 using(var progress=new BuildProgress{Size=new Size(752,425)}){
                     progress.Report("53|26|Compiling game   107/205   ~18s left in stage");
@@ -169,7 +184,9 @@ partial class Champions : Form, IMessageFilter {
                    DisplayUpdate("[rta-confirm-campaign] 2",online)!=null ||
                    DisplayUpdate("[rta-scale] 2",online) is not {Scale:1,ChatPad:6} ||
                    DisplayUpdate("[rta-full] 0",online) is not {Full:false,ProfileName:"Test One"})return 10;
-                if(DisplayUpdate("[rta-ground-details] 1",sample) is not {GroundDetails:true} ||
+                if(DisplayUpdate("[rta-loot-beams] 1",sample) is not {LootBeams:true} ||
+                   DisplayUpdate("[rta-loot-beams] 2",sample)!=null ||
+                   DisplayUpdate("[rta-ground-details] 1",sample) is not {GroundDetails:true} ||
                    DisplayUpdate("[rta-ground-details] 2",sample)!=null ||
                    DisplayUpdate("[rta-fps] 1",sample) is not {ShowFps:true} ||
                    DisplayUpdate("[rta-fps] 2",sample)!=null ||
@@ -508,7 +525,7 @@ partial class Champions : Form, IMessageFilter {
         2=>(DeviceDpi,settings.Pad,settings.XboxGlyphs,File.GetLastWriteTimeUtc(keys)),
         4=>(DeviceDpi,settings.ProfileName,settings.ChatPad,settings.ConfirmCampaignDownloads,File.GetLastWriteTimeUtc(keys)),
         5=>(DeviceDpi,VisualFlags(settings),ToneLevels(settings),settings.ShadowQuality,settings.Geometry,settings.GraphicsApi,settings.FullContent,profile!=null && Unchanged(verified,iso),File.Exists(Path.Combine(engine,@"tools\portable\python\python.exe"))),
-        7=>(DeviceDpi,settings.GroundDetails),
+        7=>(DeviceDpi,settings.GroundDetails,settings.LootBeams),
         8=>(DeviceDpi,profile,iso,Ready()),
         6=>(DeviceDpi,scene,settings.ShowCharacters,settings.ShuffleThemes),
         _=>throw new ArgumentOutOfRangeException(nameof(n))
@@ -595,6 +612,8 @@ partial class Champions : Form, IMessageFilter {
     static Settings? DisplayUpdate(string message,Settings current){
         var parts=message.Split(' ',3);
         if(parts.Length>=2 && int.TryParse(parts[1],out int value)){
+            if(parts[0]=="[rta-loot-beams]" && parts.Length==2 && value is 0 or 1)
+                return current with{LootBeams=value==1};
             if(parts[0]=="[rta-ground-details]" && parts.Length==2 && value is 0 or 1)
                 return current with{GroundDetails=value==1};
             if(parts[0]=="[rta-fps]" && parts.Length==2 && value is 0 or 1)
@@ -886,10 +905,13 @@ partial class Champions : Form, IMessageFilter {
         var ground=Add(page,new BrassCheck(),0,46,675,36,"Ground Item Tooltips");
         ground.Checked=settings.GroundDetails;
         ground.CheckedChanged+=(_,_)=>Save(settings with{GroundDetails=ground.Checked});
-        TextAt(page,0,99,735,"Reborn content packs",13,true);
-        TextAt(page,0,146,735,"Online play requires matching official packs.",11);
-        TextAt(page,0,187,735,"Modified packs run offline with separate saves.",11);
-        TextAt(page,0,251,735,"Repair restores the bundled packs and backs up local changes.",10);
+        var beams=Add(page,new BrassCheck(),0,88,675,36,"Loot Beams");
+        beams.Checked=settings.LootBeams;
+        beams.CheckedChanged+=(_,_)=>Save(settings with{LootBeams=beams.Checked});
+        TextAt(page,0,141,735,"Reborn content packs",13,true);
+        TextAt(page,0,188,735,"Online play requires matching official packs.",11);
+        TextAt(page,0,229,735,"Modified packs run offline with separate saves.",11);
+        TextAt(page,0,293,735,"Repair restores the bundled packs and backs up local changes.",10);
         Btn(actionsBar,0,2,255,"Repair content packs",async ()=>await RepairContent()).Enabled=instance==1;
     }
     Task RepairContent()=>Work(async ()=>{
@@ -1103,6 +1125,7 @@ partial class Champions : Form, IMessageFilter {
         p.Environment["RTA_SHADOW_QUALITY"]=(settings.ShadowQuality is >=1 and <=3?settings.ShadowQuality:2).ToString();
         p.Environment["RTA_GEOMETRY"]=settings.Geometry.ToString();
         p.Environment["RTA_TONE"]=(64+ToneLevels(settings)).ToString();
+        p.Environment["RTA_LOOT_BEAMS"]=settings.LootBeams?"1":"0";
         p.Environment["RTA_GROUND_DETAILS"]=settings.GroundDetails?"1":"0";
         p.Environment["RTA_FPS"]=settings.ShowFps?"1":"0";
         p.Environment["RTA_RENDER_HZ"]=(RenderRates.Contains(settings.RenderHz)?settings.RenderHz:0).ToString();

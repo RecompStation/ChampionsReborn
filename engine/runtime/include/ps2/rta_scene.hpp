@@ -24,6 +24,7 @@
 #include "ps2/rta_pack_art.hpp"
 #include "ps2/rta_skills.hpp"
 #include "ps2/rta_items.hpp"
+#include "ps2/rta_room.hpp"
 
 // Scene inputs and the optional native queue handoff run on the EE thread.
 // The GS consumes queued work independently and joins by vblank number on disk.
@@ -467,6 +468,21 @@ inline bool residentPair(unsigned m,unsigned tex,unsigned maxSections=32){
     return prev-start>=64;
 }
 struct PropPool {
+    // US 23E430 / EU 23F634. Scripted crates stay linked after breaking.
+    // State 4 retires the intact model while the debris has its own slots.
+    static bool broken(unsigned p,unsigned type){
+        return type==0x513330 && ld32(p+316)==4;
+    }
+    static bool debris(unsigned p){
+        if(!(ld16(p+320)&4))return false;
+        constexpr char suffix[]="_explode.vif";
+        auto name=reinterpret_cast<const char*>(g_ram+p+100);
+        auto end=static_cast<const char*>(std::memchr(name,0,32));
+        return end && end-name>=int(sizeof suffix) &&
+               !std::memcmp(end+1-sizeof suffix,suffix,sizeof suffix) &&
+               // The ammo cart has 47 sections. Both debris pools use a 64-bit mask.
+               residentPair(ld32(p+76),ld32(p+80),64);
+    }
     unsigned start{},end{},delta{};
     champions::PoolOccupancy slots{};
     static PropPool read(unsigned matrix){
@@ -490,7 +506,9 @@ struct PropPool {
         if(p<start || p>=end || (p-start)%384 || slots.vacant[(p-start)/384])return {};
         auto node=ld32(p+8);
         if(!valid(node,8) || ld32(node+4)!=p+8)return {};
-        switch(ld32(p+72)-delta){
+        unsigned type=ld32(p+72)-delta;
+        if(broken(p,type))return {};
+        switch(type){
             case 0x511a88:{
                 // Gold lives in a small prop slot. Its mesh and texture are
                 // cached FX resources, independent of the inventory table.
@@ -512,7 +530,7 @@ struct PropPool {
             case 0x511968:
             case 0x5119f8:return {ld32(p+96),~0u,0,true,false};
             case 0x511cc8:
-            case 0x511d58:return {ld32(p+76),ld32(p+232),0,true,bool(ld16(p+320)&1)};
+            case 0x511d58:return {ld32(p+76),ld64(p+232),0,true,bool(ld16(p+320)&1)};
             case 0x513468:return {ld32(p+144),ld32(p+200),ld8(p+156)?p+152:0,false,false};
             case 0x50dc78:return {ld32(p+272),ld32(p+120),ld32(p+128)?p+76:0,false,false};
             case 0x50dbe8:return {ld32(p+348),~0u,ld8(p+77)?p+216:0,false,false};
@@ -532,6 +550,7 @@ inline PropPool::Item largeProp(const ActorPool& pool,unsigned p,unsigned matrix
     auto table=ld32(p+72);
     bool us=matrix==0x44f1c0;
     // Scripted scenery shares the portal mesh, mask and animation layout.
+    if(PropPool::broken(p,table-(us?0u:0x2240u)))return {};
     switch(table-(us?0u:0x2240u)){
     case 0x50e5a0:case 0x50e470:case 0x516038:
         return {ld32(p+448),~0u,0,false,false};
@@ -549,9 +568,8 @@ inline PropPool::Item largeProp(const ActorPool& pool,unsigned p,unsigned matrix
     }
     // While airborne, debris occupies a large physics slot. The game
     // transfers it to a small prop only once it settles.
-    if(table==(us?0x511ba8u:0x513de8u) && (ld16(p+320)&4) &&
-       !std::memcmp(g_ram+p+100,"barrel_explode.vif",19) && residentPair(ld32(p+76),ld32(p+80)))
-        return {ld32(p+76),ld32(p+232),0,true,true};
+    if(table==(us?0x511ba8u:0x513de8u) && PropPool::debris(p))
+        return {ld32(p+76),ld64(p+232),0,true,true};
     if(Pickup::type(p,table,us?0x3f7650:0x3f8f50)==champions::none)return {};
     return {ld32(p+76),ld32(p+232),0,true,bool(ld16(p+320)&1),true};
 }
@@ -1238,7 +1256,7 @@ inline void residentProps(unsigned desc,unsigned width,unsigned height,champions
             entity.lightOrigin=center;
         }
         entity.rigidScenery=!item.action && !item.physics && !item.pickup;
-        // Only observed projectile and barrel layouts. Keep other script
+        // Only observed projectile and breakable layouts. Keep other script
         // subclasses and unknown texture pairs on their previous paths.
         auto named=[](unsigned at,const char* name){
             auto n=unsigned(std::strlen(name)+1);
@@ -1249,7 +1267,7 @@ inline void residentProps(unsigned desc,unsigned width,unsigned height,champions
             entity.kind=champions::EntityKind::projectile;
         if((stride==384 && ((type==0x5119f8 && named(ld32(p+80),"barrel.vif") &&
             residentPair(item.mesh,ld32(p+100))) || (type==0x511d58 && item.physics &&
-            named(p+100,"barrel_explode.vif") && residentPair(item.mesh,ld32(p+80))))) ||
+            PropPool::debris(p)))) ||
            (stride==1280 && type==0x511ba8 && item.physics && !item.pickup))
             entity.kind=champions::EntityKind::destructible;
         if(lifecycleTrace && entity.transient() && frame_count()%5==0)
@@ -1768,6 +1786,127 @@ inline void companionBursts(const float (&camera)[16]){
         }
     }
 }
+inline void lootBeam(unsigned p,unsigned ink,const float (&camera)[16],unsigned tick,
+                     champions::display::Interface& layer){
+    // Project both ends so the shaft follows world Z as the camera moves.
+    float pos[3];
+    std::memcpy(pos,g_ram+p+16,sizeof pos);
+    float bottom[4],top[4];
+    for(unsigned k=0;k<4;k++){
+        bottom[k]=camera[12+k]+pos[0]*camera[k]+pos[1]*camera[4+k]+pos[2]*camera[8+k];
+        top[k]=bottom[k]+82.f*camera[8+k];
+        if(!std::isfinite(bottom[k]) || !std::isfinite(top[k]))return;
+    }
+    float d=bottom[3],t=top[3];
+    if(!(d>12 && t>12 && d<10000) || layer.effects.size()>=8192)return;
+    float x=bottom[0]/d,y=bottom[1]/d,X=top[0]/t,Y=top[1]/t;
+    if(std::abs(x)>800 || std::abs(y)>350 || std::abs(X)>1200 || std::abs(Y)>700)return;
+    static const auto shaft=[]{
+        auto tex=std::make_shared<ui::Texture>();
+        tex->width=32;tex->height=64;
+        for(int j=0;j<64;j++)for(int i=0;i<32;i++){
+            float u=std::abs(i-15.5f)/15.5f,v=j/63.f;
+            float halo=1-u,core=std::max(0.f,1-4*u);
+            float a=(.38f*halo*halo+.62f*core)*v*(2-v);
+            tex->rgba.push_back({255,255,255,static_cast<std::uint8_t>(250*a)});
+        }
+        return tex;
+    }();
+    // Inventory colours are packed ABGR with 128 as full intensity.
+    champions::display::Particle spark{};
+    unsigned color=0x80000000u;
+    for(unsigned k=0;k<3;k++){
+        unsigned value=(ink>>(8*k))&255;
+        spark.tint[k]=float(value);
+        color|=value<<(8*k);
+    }
+    champions::display::LayerQuad q{};
+    q.image=shaft;q.additive=true;
+    // The far side of the floor otherwise occludes a flat billboard.
+    float z0=std::clamp(bottom[2]/d*16.f/65535.f+.0001f,0.f,1.f);
+    float z1=std::clamp(top[2]/t*16.f/65535.f+.0001f,0.f,1.f);
+    for(unsigned i=0;i<4;i++){
+        bool base=i&2;
+        float width=base?3550.f/d:2100.f/t;
+        q.p[i]={(base?x:X)+(i&1?width:-width),base?y:Y,i&1?31.f:0.f,base?63.f:0.f,color,base?z0:z1};
+    }
+    layer.effects.push_back(q);
+    spark.u[1]=spark.v[1]=31.f;
+    std::copy_n(pos,3,spark.origin);
+    spark.radius=4450.f;spark.tint[3]=110;
+    spark.sample(0,camera,skillSpark(),layer);
+    // Offset each item's cycle without touching gameplay RNG.
+    for(unsigned i=0;i<5;i++){
+        float age=((tick+p/1280*37+i*18)%90)/90.f;
+        float angle=i*2.4f+age*3.f;
+        spark.origin[0]=pos[0]+3.f*std::cos(angle);
+        spark.origin[1]=pos[1]+3.f*std::sin(angle);
+        spark.origin[2]=pos[2]+age*74.f;
+        spark.radius=1350.f-470.f*age;
+        spark.tint[3]=650.f*age*(1-age);
+        spark.sample(0,camera,skillSpark(),layer);
+    }
+}
+template<class Draw>
+inline void eachLoot(unsigned desc,Draw draw){
+    if(!room::lootBeams())return;
+    auto pool=ActorPool::read(desc-0xc08);
+    for(unsigned p=pool.start;p<pool.end;p+=1280){
+        if(pool.slots.vacant[(p-pool.start)/1280])continue;
+        unsigned link=ld32(p+8);
+        if(!valid(link,8) || ld32(link+4)!=p+8)continue;
+        if(unsigned ink=room::groundItemColor(p))
+            draw(p,ink);
+    }
+}
+inline void lootEffects(unsigned desc,const float (&camera)[16],champions::display::Interface& layer){
+    eachLoot(desc,[&](unsigned p,unsigned ink){lootBeam(p,ink,camera,unsigned(frame_count()),layer);});
+}
+// Original mode has no native effect pass. Use the HUD rectangle primitive
+// with the same projected shaft endpoints and spark positions.
+inline void originalLoot(const Cpu &cpu,bool pal){
+    static thread_local std::uint64_t last=~0ull;
+    auto tick=frame_count();
+    if(last==tick)return;
+    last=tick;
+    unsigned desc=pal?0x4516c8:0x44fdc8;
+    float camera[16];
+    std::memcpy(camera,g_ram+desc-0xc88,sizeof camera);
+    if(!bridge::sceneLens(camera).scale)return;
+    champions::display::Interface layer;
+    unsigned count=0;
+    eachLoot(desc,[&](unsigned p,unsigned ink){
+        if(count>=24)return;
+        layer.effects.clear();
+        lootBeam(p,ink,camera,unsigned(tick),layer);
+        if(layer.effects.empty())return;
+        ++count;
+        auto &q=layer.effects.front();
+        float sx=pal?.625f:.5f,sy=pal?.875f:1.f;
+        float x=320+sx*(q.p[2].x+q.p[3].x)*.5f,y=224+sy*q.p[2].y;
+        float X=320+sx*(q.p[0].x+q.p[1].x)*.5f,Y=224+sy*q.p[0].y;
+        unsigned rgb=0;
+        for(int k=0;k<24;k+=8)rgb|=std::min(255u,2*((ink>>k)&255))<<k;
+        auto rect=[&](float u,float v,int width,int height,unsigned alpha){
+            room::beamRect(cpu,int(std::round(u))-width/2,int(std::round(v)),width,height,
+                           rgb|(std::min(alpha,128u)<<24));
+        };
+        int steps=std::clamp(int((y-Y)/4),1,14);
+        for(int j=0;j<steps;j++){
+            float a=float(j)/steps,b=float(j+1)/steps;
+            float u=x+(X-x)*(a+b)*.5f,v=std::round(y+(Y-y)*b);
+            int h=int(std::round(y+(Y-y)*a)-v);
+            if(h<=0)continue;
+            rect(u,v,8,h,unsigned(33*(1-a)));
+            rect(u,v,2,h,unsigned(123*(1-a)));
+        }
+        for(unsigned i=2;i<layer.effects.size();i++){
+            auto &s=layer.effects[i];
+            rect(320+sx*(s.p[0].x+s.p[3].x)*.5f,224+sy*(s.p[0].y+s.p[3].y)*.5f,
+                 2,2,s.p[0].color>>24);
+        }
+    });
+}
 inline void sceneEffects(unsigned desc){
     if(!directModels() || !desc || !valid(ld32(desc),56))return;
     unsigned delta=desc==0x4516c8?0x2a00:0;
@@ -1799,6 +1938,7 @@ inline void sceneEffects(unsigned desc){
     }
     auto& layer=ui::source.pending;
     companionBursts(camera);
+    lootEffects(desc,camera,layer);
     if(layer.effects.size()>layer.authoredEffects)
         champions::display::orderParticles(std::span(layer.effects).subspan(layer.authoredEffects));
     std::shared_ptr<ui::Texture> ribbon;

@@ -20,5 +20,10 @@ $tools = Join-Path $base 'engine\tools\portable'
 $flags = @()
 if ($Clean) { $flags += '--clean' }
 & "$tools\python\python.exe" -I scripts/rta_build.py $Iso @flags
-if (!$LASTEXITCODE) { [IO.File]::WriteAllText("$PSScriptRoot\disc.path",$Iso) }
+# Seed a fresh installation only. Building another edition for tests must
+# leave the launcher's selection and its verification cache together.
+$selection = Join-Path $PSScriptRoot 'disc.path'
+if (!$LASTEXITCODE -and !(Test-Path -LiteralPath $selection)) {
+    [IO.File]::WriteAllText($selection,$Iso)
+}
 exit $LASTEXITCODE

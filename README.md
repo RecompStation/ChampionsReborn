@@ -109,6 +109,8 @@ Reborn starts with the original skills and class trees. Use the [Skills editor](
 
 Equipment tooltips compare armor, weapon damage and listed bonuses with the item in the same equipped slot. Green numbers show gains and red numbers show losses. For two damage differences, the first compares minimum damage and the second compares maximum damage.
 
+Enable **Loot Beams** in **Gameplay** to mark dropped items with a column of light and rising sparks in the item name’s rarity colour. This optional effect works independently of tooltips and is off by default.
+
 Enable **Ground Item Tooltips** under **Options → Gameplay** in game or on the launcher’s **Gameplay** tab to show a compact framed card above the item you can pick up. It uses the inventory icons for weight, armor and damage. The card follows the drop as the camera moves and compares equipment with what you’re wearing. The pickup prompt stays at the bottom of the screen. This is off by default.
 
 Player installations load `Content/Reborn.pak` when Reborn gameplay starts. To restore the installed version offline, choose **Options → Gameplay → Repair content packs**. The launcher keeps changed files in a dated folder under `Content Backups` next to the launcher and leaves saves alone. In a Git checkout, repair restores the committed Base, Reborn and Official manifests and moves local expansions and uncommitted extra official pack folders into that backup. Move a test folder back to `Content/Expansions` to enable it again. A valid modified pack runs offline and stores its own saves under `Reborn/Modified/<fingerprint>/Progress`. Restore the standard pack to return to regular Reborn saves and multiplayer.

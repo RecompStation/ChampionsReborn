@@ -552,6 +552,98 @@ for name, statement in {
 }.items():
     inject(name,"    "+statement,"rta_options")
 
+# Both editions compute the final row width in s0, after localization and
+# custom labels. Use the same scrolling origin as the native text draw.
+def patch_menu_pointer():
+    path = source("draw")
+    src = path.read_text()
+    if 'ps2/rta_pointer.hpp' in src:
+        return
+    start = src.index("// RTA hook draw\n")
+    end = src.index("// RTA hook restore\n", start)
+    block = src[start:end]
+    width = "    set32(c.r[16], c.r[2].w[0] + 40u);"
+    if block.count(width) != 1 or " + 332u)" not in block:
+        raise SystemExit("Unexpected RTA menu layout")
+    block = block.replace("    rta_options.begin(c.r[6].w[0],0);",
+        "    rta_options.begin(c.r[6].w[0],0);\n    ps2::pointer::begin(c.r[6].w[0],rta_options.page);")
+    block = block.replace(width, width + """
+    ps2::pointer::drawing.selected=int(c.r[18].w[0]);
+    ps2::pointer::drawing.row(c.r[21].w[0],int(ld32(c.r[29].w[0]+288)),
+        int(ld32(c.r[29].w[0]+332)),int(c.r[16].w[0]),
+        ld32(c.r[17].w[0]+4),ld32(c.r[17].w[0]+12));""")
+    path.write_text('#include "ps2/rta_pointer.hpp"\n' + src[:start] + block +
+                    '    ps2::pointer::publish(ps2::frames_run());\n' + src[end:])
+
+patch_menu_pointer()
+
+
+def patch_pointer_selection():
+    path = source("input")
+    src = path.read_text()
+    if "// RTA mouse selection" in src:
+        return
+    start = src.index("// RTA hook input\n")
+    end = src.index("// RTA hook finish\n", start)
+    key = "    c.r[16].d[0] = c.r[2].d[0] & 127ull;"
+    if src[start:end].count(key)!=1 or source("input")!=source("draw"):
+        raise SystemExit("Unexpected native menu selection")
+    # The terminator packs current and previous rows into adjacent bytes.
+    # Set both endpoints and finish the tween before native input handling.
+    code = """    // RTA mouse selection
+    if(ps2::room::phase()!=ps2::room::playing){
+        unsigned table=c.r[17].w[0];
+        int row=ps2::pointer::takeHover(ps2::frames_run(),table,rta_options.page,
+                                        ps2::pointer::Screen::list);
+        if(row>=0 && unsigned(row)<c.r[8].w[0]){
+            unsigned entry=table+16*unsigned(row);
+            if(ld32(entry+4)!=5 && !(ld32(entry+12)&1)){
+                set32(c.r[2],unsigned(row)*257);
+                st32(table+c.r[22].w[0]+4,c.r[2].w[0]);
+                c.f[0]=c.f[2];
+            }
+        }
+    }
+"""
+    src = src[:start]+src[start:end].replace(key,code+key)+src[end:]
+    path.write_text(src.replace("ps2::pointer::publish(ps2::frames_run());",
+        "ps2::pointer::publish(ps2::frames_run(),ps2::room::phase()==ps2::room::playing);"))
+
+patch_pointer_selection()
+
+
+def patch_item_pointer():
+    path = source("rebornCanBuy")
+    src = path.read_text()
+    if "// RTA inventory pointer" in src:
+        return
+    # Both editions integrate the stick into the panel's cursor just before
+    # clipping and edge scrolling. Do not bypass modal or disabled input.
+    end = "L_001CFAAC:" if profile["game"]=="rta-eu-101" else "L_001CED5C:"
+    start = src.index(end)
+    key = "    c.f[0] = ld32((c.r[19].w[0] + 20u));"
+    at = src.rindex(key,0,start)
+    if start-at>1100 or "+ 72u)" not in src[at:start]:
+        raise SystemExit("Unexpected inventory cursor update")
+    code = """    // RTA inventory pointer
+    {
+        unsigned panel=c.r[16].w[0];
+        bool network=ps2::room::phase()==ps2::room::playing;
+        auto point=ps2::pointer::inventory(ps2::frames_run(),panel,c.r[4].w[0]>>2,
+            int(ld32(panel)),{int(std::bit_cast<float>(ld32(panel+68))),
+                             int(std::bit_cast<float>(ld32(panel+72)))},
+            network,network?ps2::room::seat()-1:0);
+        if(point.x>=0){
+            st32(panel+68,std::bit_cast<unsigned>(float(point.x)));
+            st32(panel+72,std::bit_cast<unsigned>(float(point.y)));
+        }
+    }
+"""
+    path.write_text('#include "ps2/rta_pointer.hpp"\n#include "ps2/rta_room.hpp"\n'+src[:at]+code+src[at:])
+
+
+patch_item_pointer()
+
 if "lobbyPaint" in hooks:
     inject("lobbyPaint", """    if(rta_options.paintLobby(c)){
         c.pc=c.r[31].w[0];
@@ -648,6 +740,40 @@ inject("emptyLoad", """    {
         const auto dest = c.r[16].w[0];
         for (unsigned i=0; i<sizeof(message)/2; ++i) st16(dest+2*i,message[i]);
     }""")
+
+def card_pointer(text):
+    # The active slot is absolute. The first visible row lives next to
+    # the browser selection, and the file count precedes the owning pad.
+    # The footer also runs for an empty browser with no highlighted row.
+    key = "set32(c.r[5], 320u + rta_options.saveExtension(rtaChoosingSlot));\n"
+    if text.count(key)!=1:
+        raise SystemExit("Missing save browser footer")
+    code = """    // RTA card pointer
+    if(!room::saveAccess.watching()){
+        unsigned mode=ld32(rta_layout::browser);
+        unsigned first=ld32(rta_layout::loadSlot+36);
+        bool network=room::phase()==room::playing;
+        ps2::pointer::browser(ps2::frames_run(),rta_layout::browser,mode,rtaChoosingSlot,
+            first,ld32(rta_layout::browserPad-4),ld32(rta_layout::slots),network);
+        if(!network){
+            int slot=ps2::pointer::takeHover(ps2::frames_run(),rta_layout::browser,mode,
+                                              ps2::pointer::Screen::slots);
+            if(slot>=0 && unsigned(slot)-first<5){
+                // Align destination and current visible rows. The browser
+                // computes the absolute slot and handles confirmation itself.
+                st32(rta_layout::loadSlot+28,unsigned(slot)-first);
+                st32(rta_layout::loadSlot+32,unsigned(slot)-first);
+                st32(rta_layout::loadSlot+44,0);
+            }
+        }
+    }
+"""
+    if code in text:
+        text = text.replace(code, "")
+    else:
+        text = '#include "ps2/rta_pointer.hpp"\n'+text
+    return text.replace(key,key+code)
+
 
 def save_browser(text):
     # The outer window is centered. Move its center down half the extra
@@ -1276,7 +1402,7 @@ if '// RTA two-step save' in text:
             raise SystemExit('Unexpected two-step save guard')
         block = block.replace(guard, guard+' && '+active_prompt).removesuffix('\n'+old)
         text=text[:start]+block+text[end:]
-    updated=save_browser(text)
+    updated=card_pointer(save_browser(text))
     if updated!=unit.read_text():
         unit.write_text(updated)
     patch_skills()
@@ -1326,7 +1452,7 @@ start=text.index(label('caption'))
 end=text.index(label('rows'),start)
 block=text[start:end].replace('0u + 100u','0u + 210u').replace('c.r[5].w[0] + 128u','c.r[5].w[0] + 158u')
 text=text[:start]+block+text[end:]
-unit.write_text(save_browser(text))
+unit.write_text(card_pointer(save_browser(text)))
 
 if profile["game"] == "rta-eu-101":
     import runpy

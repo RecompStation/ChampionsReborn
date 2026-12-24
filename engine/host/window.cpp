@@ -18,6 +18,7 @@
 #include <shellapi.h>
 #endif
 #include <SDL.h>
+#include "menu_pointer.hpp"
 #include <SDL_syswm.h>
 #ifdef __APPLE__
 #include <SDL_metal.h>
@@ -168,6 +169,7 @@ bool g_beep_on = true;
 // drawing the last picture with the panel over it. The game's controller ports get nothing while it is open, and after it a port gets
 // nothing until its buttons are all let go (the Enter or Cross that chose "Resume" must not reach the game).
 quickmenu::Menu g_menu;
+host::MenuPointer menuPointer;
 std::atomic<bool> g_menu_hold{false};
 std::string g_key_note;  // the keys page's message line: what the last change did
 bool g_menu_redraw = false;  // show the picture again: the panel changed while the game sends none
@@ -542,7 +544,7 @@ void play_pad_script() {
 
 void apply_mouse_mode() {
     // a mouse that pushes a stick needs the pointer locked in the window, else it runs into the window's edge
-    const bool want = g_window && g_keys.mouse_stick != 0 && !g_menu.is_open() && (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS);
+    const bool want = g_window && g_keys.mouse_stick != 0 && !menuPointer.active && !g_menu.is_open() && (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS);
     if ((SDL_GetRelativeMouseMode() == SDL_TRUE) != want) SDL_SetRelativeMouseMode(want ? SDL_TRUE : SDL_FALSE);
     g_mouse_sum_x = g_mouse_sum_y = 0;
     g_mouse_vx = g_mouse_vy = 0.0;
@@ -910,9 +912,11 @@ unsigned read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &l
     const Uint8 *keys = SDL_GetKeyboardState(nullptr);
     // mouse buttons only count while the window is the one in front (a click on another window is not for the game)
     const bool focus = !g_window || (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS);
-    const Uint32 mouse = focus ? SDL_GetMouseState(nullptr, nullptr) : 0;
+    const Uint32 mouse = menuPointer.mask(focus ? SDL_GetMouseState(nullptr, nullptr) : 0);
     const Uint32 now = SDL_GetTicks();
     const auto down = [&](int input) {
+        // Shift modifies wheel input in lists, and normally maps to L1.
+        if(menuPointer.active && (input==SDL_SCANCODE_LSHIFT || input==SDL_SCANCODE_RSHIFT))return false;
         switch (input) {
         case keymap::kMouseLeft: return (mouse & SDL_BUTTON_LMASK) != 0;
         case keymap::kMouseMiddle: return (mouse & SDL_BUTTON_MMASK) != 0;
@@ -960,7 +964,7 @@ unsigned read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &l
         const bool walking = ldx || ldy;
         push_stick(walking ? ldx : g_last_dx, walking ? ldy : g_last_dy, rx, ry);
     }
-    if (g_keys.mouse_stick) {
+    if (g_keys.mouse_stick && !menuPointer.active) {
         std::uint8_t mx = 0x80, my = 0x80;
         mouse_stick_value(mx, my);
         std::uint8_t &sx = g_keys.mouse_stick == 1 ? lx : rx, &sy = g_keys.mouse_stick == 1 ? ly : ry;
@@ -1113,7 +1117,24 @@ void poll_port(int port) {
     }
     static ps2::prompts::Activity activity[4];
     if(active && gameplay && !g_menu.is_open() && !g_block_input[port])
-        activity[port].sample(keyActions,padButtons,axes);
+        activity[port].sample(ps2::room::naming>=0 || ps2::room::enteringCode ||
+                              ps2::room::enteringAddress ? 0 : keyActions,padButtons,axes);
+    if(menuPointer.active && useKeyboard){
+        if(!active || !gameplay || g_block_input[port] || !ps2::prompts::keyboard || pressed || keyActions)
+            menuPointer.cancel();
+        else {
+            using Action=ps2::pointer::Action;
+            switch(menuPointer.sample(ps2::frames_run(),lx,ly)){
+            case Action::up: pressed|=kUp;break;
+            case Action::down: pressed|=kDown;break;
+            case Action::left: pressed|=kLeft;break;
+            case Action::right: pressed|=kRight;break;
+            case Action::accept: pressed|=kCross;break;
+            case Action::back: pressed|=kCircle;break;
+            default: break;
+            }
+        }
+    }
     if (g_menu.is_open()) g_block_input[port] = true;
     if (g_block_input[port]) {
         if (!pressed) g_block_input[port] = false;  // all let go: from the next pass on the game gets this port again
@@ -1717,6 +1738,14 @@ void poll() {
     }
     const bool typing=chatting || ps2::room::editingProfile || ps2::room::enteringCode || ps2::room::naming>=0;
     if(typing && !SDL_IsTextInputActive())SDL_StartTextInput();
+    ps2::pointer::keyboardSeat=separateKeyboard ?
+        unsigned(std::find(seatDevice,seatDevice+4,keyboardDevice)-seatDevice) : 0;
+    const bool hadMenu=menuPointer.active;
+    static const bool padOnly=ps2::os::env("RTA_PAD_EXCLUSIVE")=="1";
+    menuPointer.update(g_window && !typing && !ps2::room::enteringAddress && !ps2::room::captureChat && !g_menu.is_open() &&
+        !g_card.state.load() && (!padOnly || separateKeyboard || !seatPad(0)) &&
+        (SDL_GetWindowFlags(g_window)&SDL_WINDOW_INPUT_FOCUS),ps2::frames_run());
+    if(hadMenu!=menuPointer.active)apply_mouse_mode();
     SDL_Event e;
     while (timed_poll_event(e)) {
         window_stage("handling a window event");
@@ -1748,6 +1777,10 @@ void poll() {
             }
         }
         if (!g_menu.is_open() && text_event(e)) continue;
+        if(!g_menu.is_open() && menuPointer.event(g_window,e,ps2::display_aspect())){
+            ps2::prompts::keyboard=true;
+            continue;
+        }
 #ifndef PS2_CHAMPIONS_WINDOW
         if (menu_event(e)) continue;
 #endif
@@ -1829,6 +1862,8 @@ void poll() {
     warnedCharacter=mismatch;
     pollAssignment();
     for (int port = 0; port < 4; ++port) poll_port(port);
+    if(g_window && !g_menu.is_open() && !g_card.state.load())
+        menuPointer.show(g_window,ps2::prompts::keyboard);
     if(wasChatting!=chatting || previousDraft!=chatDraft)menu_paint(false);
     show_notice();
     if (g_menu_redraw) menu_show_again();
@@ -2491,6 +2526,10 @@ bool open_window(bool fullscreen, bool restoring) {
     }
     for (int i = 0; i < SDL_NumJoysticks(); ++i)
         if (SDL_IsGameController(i)) open_pad(i);
+#ifdef PS2_CHAMPIONS_WINDOW
+    if(!menuPointer.loadInventoryCursor())
+        std::fprintf(stderr,"[menu] Inventory pointer unavailable, using system cursor\n");
+#endif
     SDL_ShowCursor(SDL_DISABLE);  // no pointer over the game (the title bar and the window's edge still show it)
 #ifndef PS2_CHAMPIONS_WINDOW
     g_notice_text = kStartNotice;
@@ -2711,7 +2750,10 @@ int run_window(const std::function<int()> &emulate) {
 #ifdef __APPLE__
     destroy_metal_view();
 #endif
-    if (g_card.state.load() == 0) SDL_Quit();  // a key card still open is on a thread inside SDL: the program ends without taking SDL down under it
+    if (g_card.state.load() == 0) {
+        menuPointer.close();
+        SDL_Quit();
+    }
     if (ps2::g_options.on_exit) ps2::g_options.on_exit();  // the host's log copy hands over the last lines before the process ends
     std::fflush(nullptr);
     std::_Exit(result);

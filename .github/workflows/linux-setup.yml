@@ -31,9 +31,18 @@ jobs:
           cd Champions-Reborn
           ./Champions.sh --check-tools
           ./Champions.sh --help
-          Linux/Bridge /bin/true
           source Linux/tools.sh
           prepare_tools
+          # Use the packaged gameplay identity required by the release bridge.
+          python3 -B - <<'PY'
+          import os, subprocess, sys
+          from pathlib import Path
+          sys.path.insert(0, "engine/scripts")
+          import rta_content as content
+          gameplay, _ = content.split_names(content.decode_pack(Path("Content/Reborn.pak").read_bytes()))
+          env = dict(os.environ, RTA_CONTENT_HASH=content.RELEASE_HASH, RTA_CONTENT_V1=gameplay.decode("ascii"))
+          subprocess.run(["Linux/Bridge", "/bin/true"], env=env, check=True)
+          PY
           cd engine
           scripts/setup.sh --native-only
           mkdir -p build/fixture

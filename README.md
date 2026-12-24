@@ -17,7 +17,27 @@ Choose your own unmodified ISO, build the game and select Play. Keep the ISO ava
 
 ### Upgrading from 0.2.2
 
-Download the setup for your platform manually. Both 0.3.0 packages exceed the old launcher's 64 MiB download limit. Back up your saves, extract the new package into a fresh writable folder and launch it from there. Choose the same ISO, rebuild and select Original gameplay to continue existing campaigns. Reborn has separate progress. Keep your previous installation until you have checked your saves.
+Download the setup for your platform manually. Both 0.3.0 packages exceed the old launcher's 64 MiB download limit. Back up your saves, extract the new package into a fresh writable folder and launch it from there. Choose the same ISO and rebuild. Both editions use Reborn gameplay automatically. Keep your previous installation until you have checked your saves.
+
+**To keep your campaign**, close the game and launcher after building and before playing. Reborn uses a separate progress folder. The following commands copy the current 0.2.2 save generation into a new Reborn folder. They leave the source intact and refuse to overwrite an existing destination. If you already have Reborn progress, keep both folders and do not delete either one.
+
+Run from the extracted 0.3.0 folder. For Europe, append `Profiles/eu-1.01` to the save root on the first line. Run once per edition you want to bring over.
+
+Windows PowerShell
+
+```powershell
+$root = "$env:USERPROFILE\Saved Games\Champions - Return to Arms"
+& .\engine\tools\portable\python\python.exe -B -c "import sys,pathlib; sys.path.insert(0,'engine/scripts'); import rta_saves as s; p=pathlib.Path(sys.argv[1]); s.migrate_original(p/'Progress',p/'Reborn/Progress',s.rta_content.RELEASE_HASH)" "$root"
+```
+
+Linux or Steam Deck in Desktop Mode (Bash)
+
+```bash
+root="${XDG_DATA_HOME:-$HOME/.local/share}/ChampionsReborn/Saves"
+source Linux/tools.sh
+prepare_tools
+python3 -B -c "import sys,pathlib; sys.path.insert(0,'engine/scripts'); import rta_saves as s; p=pathlib.Path(sys.argv[1]); s.migrate_original(p/'Progress',p/'Reborn/Progress',s.rta_content.RELEASE_HASH)" "$root"
+```
 
 All online players need the updated launcher. Keep the included `project.json` and `rooms.url.txt` together.
 

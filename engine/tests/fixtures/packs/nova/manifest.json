@@ -22,16 +22,5 @@
       "perRank": 7,
       "radius": 8
     }
-  ],
-  "assets": {
-    "nova.flame_nova_art": {
-      "kind": "icon",
-      "file": "efce63328f81cbd62c2387db5c6e44585a8e81b8546bf414d038ad9570ca8310.png"
-    }
-  },
-  "bindings": {
-    "nova.flame_nova": {
-      "icon": "nova.flame_nova_art"
-    }
-  }
+  ]
 }

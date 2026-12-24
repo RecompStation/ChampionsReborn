@@ -247,7 +247,6 @@ public partial class Editor
             b.ToolTip=target;files.Children.Add(b);
         }
         Shortcut("Reborn   /   official source","Content/Reborn/manifest.json");
-        Shortcut("Vanguard   /   example","examples/vanguard/manifest.json");
         foreach(string key in catalog["packs"]!.AsObject().Select(p=>p.Key))
             if(key is not ("base" or "reborn")){
                 Shortcut(key+"   /   official",$"Content/Official/{key}/manifest.json");

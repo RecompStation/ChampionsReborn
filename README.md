@@ -79,13 +79,13 @@ progress. Use a trusted 8, 16, 32 or 64 MB card image. Folder cards, save states
 
 Both supported editions use Reborn with any graphics preset. Each edition keeps its own Reborn/Progress directory. Legacy progress stays untouched. Build each ISO once with this version. Later manifest edits only require restarting the game.
 
-In Reborn, Wizards of any race can spend a skill point on **Flame Nova** from level 1. Assign it to a shortcut to cast a ring of fire around your character. It costs 12 mana and has a 90-update cooldown. The original Wizard skills remain available. The Reborn Editor supports class assignments and editing the [seven skill trees](ContentEditor/README.md#editing-skill-trees). See the [Skills editor guide](ContentEditor/README.md#skills), [Flame Nova manifest](Content/Official/nova/manifest.json), [five example spells](examples/spellbook/manifest.json) and [Skill Lab](examples/skill-lab/manifest.json) for a conditional passive and a custom Charge variant. The [summon guide](ContentEditor/README.md#creating-a-summon) walks through [Grave Guard](examples/companions/manifest.json), a mixed group of Skeleton Warriors and a Badger.
+Reborn starts with the original skills and class trees. Use the [Skills editor](ContentEditor/README.md#skills) to create abilities, [edit the seven trees](ContentEditor/README.md#editing-skill-trees) or [configure a summon](ContentEditor/README.md#creating-a-summon).
 
 Player installations load `Content/Reborn.pak` when Reborn gameplay starts. To restore the installed version offline, choose **Options → Gameplay → Repair content packs**. The launcher keeps changed files in a dated folder under `Content Backups` next to the launcher and leaves saves alone. In a Git checkout, repair restores the committed Base, Reborn and Official manifests and moves local expansions and uncommitted extra official pack folders into that backup. Move a test folder back to `Content/Expansions` to enable it again. A valid modified pack runs offline and stores its own saves under `Reborn/Modified/<fingerprint>/Progress`. Restore the standard pack to return to regular Reborn saves and multiplayer.
 
 Compatible official updates keep your existing Reborn progress. The next successful save records the new gameplay version. Local testing saves remain separate. Pack authors can use [the content editor](ContentEditor/README.md) to promote an expansion for the next release.
 
-Reborn adds six named weapons to eligible loot and merchant rolls. Firiona also stocks one extra Emberfang whenever the hub generates fresh weapon stock. Look for Briar, Rimewood, Emberfang, Frostbite, Stormcleaver and Sunbrand. Each uses an existing weapon model and icon with its own damage bonus and elemental effect. It starts with separate progress and does not automatically import characters. Keep matching packs available when reopening saves. Reborn sessions require an updated room service and the same gameplay fingerprint on every client. See the [Reborn manifest](Content/Reborn/manifest.json) and [Vanguard example](examples/vanguard/manifest.json) for the content format.
+The [Reborn manifest](Content/Reborn/manifest.json) starts empty. The default pack adds no items or shop offers. Reborn uses separate progress. Keep matching packs available when reopening saves. Multiplayer requires the same gameplay fingerprint on every client.
 
 ## Online Multiplayer (experimental)
 
@@ -191,7 +191,7 @@ pairings. It prepares a separate test pack with a 137-gold Dawnstrike, isolates
 Rose Tonic from starter potions and checks both peers after use and resale.
 The equipment check calls the disc's damage calculation and stat rebuild.
 For the positive loot check, use a single-character Blood1 fixture with the
-Base, Reborn and example Vanguard packs. Add `--verify-gameplay` to the
+Base and the Reborn and Vanguard test fixtures. Add `--verify-gameplay` to the
 Load Campaign test. It replays 1,000 eligible warmace rolls in the loaded
 area using the same seeds as the hub test.
 
@@ -199,7 +199,7 @@ The network tests start a loopback server, exercise two through four seats,
 verify per-frame input order, simulate UDP loss and check relay-only rooms.
 Run `dotnet run --project RoomTests -c Release -- --launcher-modes` to check launcher defaults. For a two-player test with the same defaults, use `dotnet run --project RoomTests -c Release -- --game --party-pair --launcher-defaults` after building the Windows game with a local `engine/games/rta/disc.iso`. For an EU pair, append `--eu-host --eu-guest` and set `RTA_TEST_EU_DISC` to the European ISO path, or keep one matching European ISO under `isos/`. The four-process `--game` regression test remains available. These tests use isolated saves under `engine/games/rta/room-tests`.
 
-For the Reborn weapon collection, run `python engine/tests/rta_items.py <fixture>` with the ID of a disposable US hub guest save from the browser test. This prepares separate guest copies for both host directions, verifies names and drop records, samples native loot and merchant rolls and checks that Emberfang changes hands after the guest drops it.
+For the test-only Reborn weapon collection, run `python engine/tests/rta_items.py <fixture>` with the ID of a disposable US hub guest save from the browser test. This prepares separate guest copies for both host directions, verifies names and drop records, samples native loot and merchant rolls and checks that Emberfang changes hands after the guest drops it.
 
 Game tests remove their own temporary files on exit, including on failure. For a host import check, set `RTA_DISC_IMPORT` to the 32-character ID of a retained guest save fixture with a single character in slot 1 and append `--host-import` to the two-player command. It checks both peers against the saved alignment and mission flags at difficulty index 1. Guest import fixtures and screenshots requested with `RTA_DISC_SHOTS=1` remain available. Pass `--keep-artifacts` to retain the full run folder for debugging.
 

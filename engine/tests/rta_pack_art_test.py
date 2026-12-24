@@ -42,11 +42,11 @@ class Assets(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root=Path(tmp.name)/'Content'
         for key in ['Reborn','Base']:
-            shutil.copytree(ROOT/'Content'/key,self.root/key)
+            shutil.copytree(ROOT/'Content'/key if key=='Base' else ROOT/'engine/tests/fixtures/packs'/key,self.root/key)
         self.folder=self.root/'Official/vanguard'
         (self.folder/'Assets').mkdir(parents=True)
         self.path=self.folder/'manifest.json'
-        self.doc=json.loads((ROOT/'examples/vanguard/manifest.json').read_bytes())
+        self.doc=json.loads((ROOT/'engine/tests/fixtures/packs/vanguard/manifest.json').read_bytes())
         self.doc['assets']={}
         for key,raw,ext in [('texture',png(),'png'),('weapon',glb(),'glb')]:
             filename=hashlib.sha256(raw).hexdigest()+'.'+ext
@@ -58,7 +58,7 @@ class Assets(unittest.TestCase):
 
     @unittest.skipUnless('--native' in sys.argv,'optional native compiler')
     def test_runtime(self):
-        for key,path in [('nova','Content/Official/nova'),('spellblade','examples/spellblade')]:
+        for key,path in [('nova','engine/tests/fixtures/packs/nova'),('spellblade','engine/tests/fixtures/packs/spellblade')]:
             doc=json.loads((ROOT/path/'manifest.json').read_bytes())
             folder=self.root/'Official'/key
             shutil.copytree(self.folder/'Assets',folder/'Assets')

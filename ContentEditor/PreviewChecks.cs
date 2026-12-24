@@ -16,7 +16,7 @@ public partial class Editor
     static async Task CheckDock(string folder)
     {
         var editor=new Editor {ShowActivated=false,ShowInTaskbar=false,Opacity=0};
-        editor.Open(Pack.At("examples/vanguard/manifest.json"));
+        editor.Open(Pack.At("engine/tests/fixtures/packs/vanguard/manifest.json"));
         editor.Show();
         await editor.Dispatcher.InvokeAsync(()=>{},System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         ComboBox[] Pickers()=>editor.Form.Children.OfType<Border>().Select(b=>(StackPanel)b.Child)
@@ -90,7 +90,7 @@ public partial class Editor
         editor.Navigate("Items","vanguard.wardens_coat");
         await editor.Preview.Expect("cloth1armor1");
         await editor.Preview.CheckPreview(folder);
-        editor.Open(Pack.At("examples/companions/manifest.json"));
+        editor.Open(Pack.At("engine/tests/fixtures/packs/companions/manifest.json"));
         await editor.Preview.Expect("pet:11");
         editor.Validate();
         editor.UpdateLayout();
@@ -99,7 +99,7 @@ public partial class Editor
         var output=new PngBitmapEncoder();
         output.Frames.Add(BitmapFrame.Create(shot));
         using(var save=File.Create(Path.Combine(folder,"companions.png")))output.Save(save);
-        editor.Open(Pack.At("examples/spellbook/manifest.json"));
+        editor.Open(Pack.At("engine/tests/fixtures/packs/spellbook/manifest.json"));
         await editor.Preview.Expect("skill:default");
         if(editor.page!="Skills" || editor.Skills.Length!=5)throw new Exception("Skill examples");
         editor.Validate();
@@ -110,7 +110,7 @@ public partial class Editor
         var png=new PngBitmapEncoder();
         png.Frames.Add(BitmapFrame.Create(bitmap));
         using(var file=File.Create(Path.Combine(folder,"skill-preview.png")))png.Save(file);
-        editor.Open(Pack.At("Content/Official/nova/manifest.json"));
+        editor.Open(Pack.At("engine/tests/fixtures/packs/nova/manifest.json"));
         editor.Navigate("Skills","nova.flame_nova");
         ComboBox Icons()=>Pickers().Single(x=>x.Items.OfType<IconOption>().Any());
         const string fx="nova.check_particle";
@@ -123,7 +123,7 @@ public partial class Editor
         editor.Validate();
         Pickers().First(x=>x.Items.Contains(fx) && x.Items.Contains(fallback)).SelectedItem=fallback;
         if(editor.Links["nova.flame_nova"]?["cast"]!=null)throw new Exception("Native particle did not clear custom cast");
-        editor.Open(Pack.At("Content/Official/nova/manifest.json"));
+        editor.Open(Pack.At("engine/tests/fixtures/packs/nova/manifest.json"));
         editor.Navigate("Skills","nova.flame_nova");
         var imported=Icons().Items.OfType<IconOption>().FirstOrDefault(o=>o.Asset is {External:true,AsKind:null});
         if(imported!=null){
@@ -145,7 +145,7 @@ public partial class Editor
             if(editor.Dirty || editor.Links[target]?["icon"]?.ToString()!=key)throw new Exception("Icon undo failed");
         }
         if(imported?.Asset is AssetChoice source){
-            editor.Open(Pack.At("examples/spellblade/manifest.json"));
+            editor.Open(Pack.At("engine/tests/fixtures/packs/spellblade/manifest.json"));
             const string job="spellblade.spellblade";
             editor.Navigate("Classes",job);
             var portrait=Icons().Items.OfType<IconOption>().Single(o=>o.Asset?.Key==source.Key);

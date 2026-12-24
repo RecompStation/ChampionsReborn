@@ -96,7 +96,8 @@ if __name__=='__main__':
         raise ValueError('Invalid fixture pointer')
     # This fixture supplies its own Vanguard definitions and fixed inventory slots.
     sources = list(content.inputs(ROOT/'Content','rta',bundled=True))[:2]
-    demo = json.loads((ROOT/'examples/vanguard/manifest.json').read_bytes())
+    sources[1] = ('Reborn', (ROOT/'engine/tests/fixtures/packs/Reborn/manifest.json').read_bytes())
+    demo = json.loads((ROOT/'engine/tests/fixtures/packs/vanguard/manifest.json').read_bytes())
     # Use a nonzero price with a remainder to verify both the charge and resale rounding.
     next(item for item in demo['definitions'] if item['id']=='vanguard.dawnstrike')['price'] = 137
     sources.append(('vanguard',json.dumps(demo).encode()))

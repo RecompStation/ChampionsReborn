@@ -38,7 +38,7 @@ class Framework(unittest.TestCase):
         self.progress = self.path/'Reborn/Progress'
         self.root = self.path/'Content'
         for pack in ('Base','Reborn'):
-            shutil.copytree(ROOT/'Content'/pack, self.root/pack)
+            shutil.copytree(ROOT/'Content'/pack if pack=='Base' else ROOT/'engine/tests/fixtures/packs'/pack, self.root/pack)
         self.manifest = self.root/'Reborn/manifest.json'
         self.pack = json.loads(self.manifest.read_bytes())
         # Pin legacy migration tests to the published merchant fingerprint.
@@ -364,7 +364,7 @@ class Framework(unittest.TestCase):
             self.compile()
 
     def test_set_names_and_thresholds(self):
-        demo = json.loads((ROOT/'examples/vanguard/manifest.json').read_bytes())
+        demo = json.loads((ROOT/'engine/tests/fixtures/packs/vanguard/manifest.json').read_bytes())
         folder = self.root/'Expansions/vanguard'
         folder.mkdir(parents=True)
         def build():
@@ -402,7 +402,7 @@ class Framework(unittest.TestCase):
                 build()
 
     def test_vanguard(self):
-        demo = json.loads((ROOT/'examples/vanguard/manifest.json').read_bytes())
+        demo = json.loads((ROOT/'engine/tests/fixtures/packs/vanguard/manifest.json').read_bytes())
         folder = self.root/'Expansions/vanguard'
         folder.mkdir(parents=True)
         def build(game='rta'):
@@ -516,7 +516,7 @@ class Framework(unittest.TestCase):
         base=content.distribution(self.root)[0]
         trial=self.root/'Expansions/vanguard'
         trial.mkdir(parents=True)
-        data=(ROOT/'examples/vanguard/manifest.json').read_bytes()
+        data=(ROOT/'engine/tests/fixtures/packs/vanguard/manifest.json').read_bytes()
         (trial/'manifest.json').write_bytes(data)
         self.assertEqual(content.launch(self.root,'rta',self.progress,None)[2],'modified')
         self.assertEqual(content.distribution(self.root)[0],base)
@@ -551,7 +551,7 @@ class Framework(unittest.TestCase):
 
     def test_shared_skill_save_upgrade(self):
         target=self.root/'Official/nova'
-        shutil.copytree(ROOT/'Content/Official/nova',target)
+        shutil.copytree(ROOT/'engine/tests/fixtures/packs/nova',target)
         path=target/'manifest.json'
         before=content.distribution(self.root)[0]
         content.record_release(self.root,before)
@@ -646,7 +646,7 @@ class Framework(unittest.TestCase):
             generation=saves.publish(self.progress,[('folder','/RTA'),('file','/RTA/data',b'hero')])
         official=self.root/'Official/vanguard'
         official.mkdir()
-        shutil.copyfile(ROOT/'examples/vanguard/manifest.json',official/'manifest.json')
+        shutil.copyfile(ROOT/'engine/tests/fixtures/packs/vanguard/manifest.json',official/'manifest.json')
         upgraded,pack,script=content.distribution(self.root)
         self.assertEqual(content.launch(self.root,'rta',self.progress,None)[2],'official')
         self.assertEqual((self.progress/'current').read_text(),generation)
@@ -709,7 +709,7 @@ class Framework(unittest.TestCase):
             generation=saves.publish(self.progress,[])
         trial=self.root/'Expansions/vanguard'
         trial.mkdir(parents=True)
-        shutil.copyfile(ROOT/'examples/vanguard/manifest.json',trial/'manifest.json')
+        shutil.copyfile(ROOT/'engine/tests/fixtures/packs/vanguard/manifest.json',trial/'manifest.json')
         modified=content.launch(self.root,'rta',self.progress,None)[0]
         self.assertFalse((self.progress.parent/'ContentCache'/('official-'+modified+'.bin')).exists())
         (self.root/'Official').mkdir()

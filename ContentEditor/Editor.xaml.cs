@@ -377,10 +377,6 @@ public partial class Editor : Window
             foreach(var skill in Skills)Row(skill["id"]!.ToString(),skill["displayName"]!.ToString(),
                 $"{ClassLabel(skill)}   ·   Level {skill["level"]}   ·   {SkillType(skill)}");
             AddPanel.Children.Add(Btn("+   Add skill",AddSkill,true));
-            if(Id!="spellbook" && File.Exists(Pack.At("examples/spellbook/manifest.json")))
-                AddPanel.Children.Add(Btn("Open skill examples",()=>{
-                    if(Discard())Open(Pack.At("examples/spellbook/manifest.json"));
-                }));
         }else if(page=="Shops"){
             foreach(string shop in Keys("shops"))
                 Row(shop,shop=="hub"?"Hub  /  Firiona":shop, (doc["merchants"]?[shop]?.AsArray().Count??0)+" offers in this pack");

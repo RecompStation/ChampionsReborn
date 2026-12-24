@@ -37,7 +37,7 @@ class Skills(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root=Path(tmp.name)/'Content'
         for folder in ('Base','Reborn','Official/nova'):
-            shutil.copytree(ENGINE.parent/'Content'/folder,self.root/folder)
+            shutil.copytree(ENGINE.parent/'Content'/folder if folder=='Base' else ENGINE/'tests/fixtures/packs'/Path(folder).name,self.root/folder)
         self.sources=dict(c.inputs(self.root,'rta',bundled=True))
         self.nova=json.loads(self.sources['nova'])
         self.skill=self.nova['skills'][0]
@@ -124,7 +124,7 @@ class Skills(unittest.TestCase):
         self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
 
     def spellblade(self):
-        return json.loads((ENGINE.parent/'examples/spellblade/manifest.json').read_bytes())
+        return json.loads((ENGINE.parent/'engine/tests/fixtures/packs/spellblade/manifest.json').read_bytes())
 
     def class_pack(self,pack):
         blob=c.compile_packs({**self.sources,'spellblade':json.dumps(pack).encode()}.items())
@@ -607,7 +607,7 @@ class Skills(unittest.TestCase):
         with self.assertRaises(ValueError):self.build()
 
     def test_skill_lab(self):
-        path=ENGINE.parent/'examples/skill-lab/manifest.json'
+        path=ENGINE.parent/'engine/tests/fixtures/packs/skill-lab/manifest.json'
         for game in ('rta','rta-eu-101'):
             sources=dict(c.inputs(self.root,game,bundled=True))
             sources['skill_lab']=path.read_bytes()
@@ -646,7 +646,7 @@ class Skills(unittest.TestCase):
                 c.validate_gameplay(invalid)
 
     def test_companion_example(self):
-        example=(ENGINE.parent/'examples/companions/manifest.json').read_bytes()
+        example=(ENGINE.parent/'engine/tests/fixtures/packs/companions/manifest.json').read_bytes()
         blob=c.compile_packs({**self.sources,'companions':example}.items())
         self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
         self.assertEqual(c.saved_items(c.split_names(blob)[0].decode())['skill:companions.grave_guard'],('103','10'))

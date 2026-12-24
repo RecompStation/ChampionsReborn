@@ -17,7 +17,7 @@ if __name__ == '__main__' and os.getenv("REBORN_EDITOR_SMOKE") == "1":
     fixture = tempfile.TemporaryDirectory()
     default_content = Path(fixture.name) / "Content"
     for folder in ("Base", "Reborn", "Official/nova"):
-        shutil.copytree(root / "Content" / folder, default_content / folder)
+        shutil.copytree(root / "Content" / folder if folder == "Base" else root / "engine/tests/fixtures/packs" / Path(folder).name, default_content / folder)
 
 
 def enhancement_properties():

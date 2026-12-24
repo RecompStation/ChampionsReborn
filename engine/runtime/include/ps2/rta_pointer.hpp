@@ -61,7 +61,8 @@ inline void begin(unsigned table,unsigned page){
     drawing.table=table;
     drawing.page=page;
 }
-inline void publish(std::uint64_t frame){
+inline void publish(std::uint64_t frame,bool network=false){
+    drawing.network=network;
     if(!drawing.count)return;
     drawing.frame=frame;
     std::lock_guard lock(guard);
@@ -72,11 +73,48 @@ inline Menu snapshot(){
     return latest;
 }
 
+// A mouse position identifies a visible row directly. Consume it once on
+// the game thread, only while the same local menu is still accepting input.
+struct Hover {
+    unsigned table=0,page=0;
+    Screen screen=Screen::list;
+    int index=-1;
+    std::uint64_t frame=0;
+};
+inline Hover hover;
+inline void clearHover(){
+    std::lock_guard lock(guard);
+    hover={};
+}
+inline void requestHover(const Menu& m,int index){
+    std::lock_guard lock(guard);
+    hover={};
+    if(m.network || index<0)return;
+    for(unsigned i=0;i<m.count;i++){
+        if(m.rows[i].index==index){
+            hover={m.table,m.page,m.screen,index,m.frame};
+            break;
+        }
+    }
+}
+inline int takeHover(std::uint64_t frame,unsigned table,unsigned page,Screen screen){
+    std::lock_guard lock(guard);
+    if(hover.index<0 || hover.table!=table || hover.page!=page || hover.screen!=screen)return -1;
+    auto h=hover;
+    hover={};
+    if(latest.network || !latest.live(frame) || frame-h.frame>2 ||
+       latest.table!=table || latest.page!=page || latest.screen!=screen)return -1;
+    for(unsigned i=0;i<latest.count;i++)
+        if(latest.rows[i].index==h.index)return h.index;
+    return -1;
+}
+
 // The card UI can show five rows at a time. Its empty last row is a
 // valid destination only when saving. The prompt has its own input phase.
 inline void browser(std::uint64_t frame,unsigned table,unsigned mode,bool choosing,
-                    unsigned first,unsigned total,unsigned selected){
+                    unsigned first,unsigned total,unsigned selected,bool network=false){
     Menu m;
+    m.network=network;
     m.frame=frame;m.table=table;m.page=mode;
     m.screen=mode==3 && !choosing?Screen::question:Screen::slots;
     if(m.screen==Screen::slots && first<10 && total<=10){
@@ -114,8 +152,8 @@ inline Point inventory(std::uint64_t frame,unsigned state,unsigned owner,int lef
 }
 
 enum class Action { none, up, down, accept, back, left, right };
-// Drive the ordinary pad path, waiting for each move to be reflected in the
-// next draw before confirming. This also respects skipped and disabled rows.
+// Confirm only after the game draws the requested selection. Synchronized
+// play still goes through the ordinary pad path for every row change.
 struct Navigation {
     unsigned table=0,page=0;
     int target=-1, waiting=-1;
@@ -125,6 +163,8 @@ struct Navigation {
     std::uint64_t start=0,release=0;
     void point(const Menu& m,int index,bool confirm){
         if(click && !confirm)return;
+        requestHover(m,index);
+        if(!m.network && pulse==Action::none)start=m.frame;
         table=m.table; page=m.page; target=index; click=confirm && index>=0;
     }
     Action tick(const Menu& m,std::uint64_t now,Action command=Action::none){
@@ -134,12 +174,23 @@ struct Navigation {
             point(m,-1,false);
         }
         if(command!=Action::none){
+            clearHover();
             target=waiting=-1; click=false;
             pulse=command; start=now;
         }
         if(pulse!=Action::none){
             if(now-start<2)return pulse;
             pulse=Action::none; release=now;
+            return Action::none;
+        }
+        if(!m.network && target>=0){
+            if(target==m.selected){
+                target=-1;
+                if(click){pulse=Action::accept;start=now;}
+                click=false;
+                return pulse;
+            }
+            if(now-start>3){target=-1;click=false;clearHover();}
             return Action::none;
         }
         // The native selection animation gates further D-pad input for

@@ -86,6 +86,7 @@ public:
         if(!active)cancel();
     }
     void cancel(){
+        if(nav.target>=0)ps2::pointer::clearHover();
         nav={};command=Action::none;
         if(goal.x>=0)ps2::pointer::aim(0,{});
         goal={};choose=false;

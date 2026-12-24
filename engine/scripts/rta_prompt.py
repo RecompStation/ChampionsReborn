@@ -578,6 +578,40 @@ def patch_menu_pointer():
 patch_menu_pointer()
 
 
+def patch_pointer_selection():
+    path = source("input")
+    src = path.read_text()
+    if "// RTA mouse selection" in src:
+        return
+    start = src.index("// RTA hook input\n")
+    end = src.index("// RTA hook finish\n", start)
+    key = "    c.r[16].d[0] = c.r[2].d[0] & 127ull;"
+    if src[start:end].count(key)!=1 or source("input")!=source("draw"):
+        raise SystemExit("Unexpected native menu selection")
+    # The terminator packs current and previous rows into adjacent bytes.
+    # Set both endpoints and finish the tween before native input handling.
+    code = """    // RTA mouse selection
+    if(ps2::room::phase()!=ps2::room::playing){
+        unsigned table=c.r[17].w[0];
+        int row=ps2::pointer::takeHover(ps2::frames_run(),table,rta_options.page,
+                                        ps2::pointer::Screen::list);
+        if(row>=0 && unsigned(row)<c.r[8].w[0]){
+            unsigned entry=table+16*unsigned(row);
+            if(ld32(entry+4)!=5 && !(ld32(entry+12)&1)){
+                set32(c.r[2],unsigned(row)*257);
+                st32(table+c.r[22].w[0]+4,c.r[2].w[0]);
+                c.f[0]=c.f[2];
+            }
+        }
+    }
+"""
+    src = src[:start]+src[start:end].replace(key,code+key)+src[end:]
+    path.write_text(src.replace("ps2::pointer::publish(ps2::frames_run());",
+        "ps2::pointer::publish(ps2::frames_run(),ps2::room::phase()==ps2::room::playing);"))
+
+patch_pointer_selection()
+
+
 def patch_item_pointer():
     path = source("rebornCanBuy")
     src = path.read_text()
@@ -715,10 +749,24 @@ def card_pointer(text):
     if text.count(key)!=1:
         raise SystemExit("Missing save browser footer")
     code = """    // RTA card pointer
-    if(!room::saveAccess.watching())
-        ps2::pointer::browser(ps2::frames_run(),rta_layout::browser,
-            ld32(rta_layout::browser),rtaChoosingSlot,ld32(rta_layout::loadSlot+36),
-            ld32(rta_layout::browserPad-4),ld32(rta_layout::slots));
+    if(!room::saveAccess.watching()){
+        unsigned mode=ld32(rta_layout::browser);
+        unsigned first=ld32(rta_layout::loadSlot+36);
+        bool network=room::phase()==room::playing;
+        ps2::pointer::browser(ps2::frames_run(),rta_layout::browser,mode,rtaChoosingSlot,
+            first,ld32(rta_layout::browserPad-4),ld32(rta_layout::slots),network);
+        if(!network){
+            int slot=ps2::pointer::takeHover(ps2::frames_run(),rta_layout::browser,mode,
+                                              ps2::pointer::Screen::slots);
+            if(slot>=0 && unsigned(slot)-first<5){
+                // Align destination and current visible rows. The browser
+                // computes the absolute slot and handles confirmation itself.
+                st32(rta_layout::loadSlot+28,unsigned(slot)-first);
+                st32(rta_layout::loadSlot+32,unsigned(slot)-first);
+                st32(rta_layout::loadSlot+44,0);
+            }
+        }
+    }
 """
     if code in text:
         text = text.replace(code, "")

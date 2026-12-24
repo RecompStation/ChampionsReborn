@@ -93,6 +93,24 @@ void menuPointer(){
     assert(menu.hit(960,500,1920,1080,4.f/3)==0);
     assert(menu.hit(100,500,1920,1080,4.f/3)==-1);
     Navigation nav;
+    nav.point(menu,1,false); // disabled
+    assert(takeHover(100,100,0,Screen::list)==-1);
+    nav.point(menu,3,false);
+    nav.point(menu,0,false);
+    assert(takeHover(100,100,0,Screen::list)==0);
+    assert(takeHover(100,100,0,Screen::list)==-1);
+    nav.point(menu,3,true);
+    assert(nav.tick(menu,100)==Action::none);
+    nav.point(menu,0,false);
+    assert(takeHover(101,100,0,Screen::list)==3);
+    menu.selected=3;
+    assert(nav.tick(menu,101)==Action::accept);
+    nav={};
+    nav.point(menu,0,false);
+    assert(takeHover(103,100,0,Screen::list)==-1);
+    nav={};
+    menu.selected=0;
+    menu.network=true; // synchronized menus still use pad navigation
     nav.point(menu,3,true);
     assert(nav.tick(menu,100)==Action::down);
     nav.point(menu,0,false); // motion after click must not retarget
@@ -117,7 +135,8 @@ void menuPointer(){
     assert(slot(133)==-1 && slot(134)==2 && slot(150)==2 && slot(151)==3);
     assert(slot(218)==6 && slot(219)==-1);
     nav.point(menu,slot(151),true);
-    assert(nav.tick(menu,200)==Action::up);
+    assert(nav.tick(menu,200)==Action::none);
+    assert(takeHover(200,2000,4,Screen::slots)==3);
     browser(201,2000,3,false,0,7,0);
     assert(snapshot().screen==Screen::question);
     assert(nav.tick(snapshot(),201)==Action::none);

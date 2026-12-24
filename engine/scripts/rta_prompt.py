@@ -51,7 +51,7 @@ def inject(name, snippet, include="system"):
     src = path.read_text()
     key = label(name)+"\n"
     marker = "// RTA hook "+name+"\n"
-    if name in ("discClone","discEnd","discBrowser","nativeCommand","hostEvents","goldPickup","lootRoll","enemyUpdate","enemyTarget","enemyDamage","enemyCredit","playerDamage","playerHealth","combatExperience","rebornGroundDetails") and marker in src and marker+render(snippet)+"\n" not in src:
+    if name in ("discClone","discEnd","discBrowser","nativeCommand","hostEvents","goldPickup","lootRoll","enemyUpdate","enemyTarget","enemyDamage","enemyCredit","playerDamage","playerHealth","combatExperience","rebornGroundDetails","lootHud") and marker in src and marker+render(snippet)+"\n" not in src:
         start=src.index(marker)
         end=src.index("#endif\n",start)+7
         if "ps2::room::" not in src[start:end]:
@@ -173,6 +173,13 @@ for kind in ("Icon","Panel","Clip","Window","Text","Tile","Arrow","Backdrop","Fi
 
 inject("sceneSubmit", """    ps2::scene::submit(c,0x@sceneEquipmentEnd,0x@playerEquipmentReturn,0x@playerRecords);
     if(ps2::scene::consumeRecord(c,"""+("true" if pal else "false")+"""))goto L_@sceneReturn;""", "rta_scene")
+if "lootHud" in hooks:
+    inject("lootHud", """#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    if(ps2::room::lootBeams() && !ps2::scene::directModels()){
+        if(!ps2::room::destinationAddress)ps2::room::destinationAddress=0x@destination;
+        ps2::scene::originalLoot(c,"""+("true" if pal else "false")+""");
+    }
+#endif""","rta_scene")
 inject("sceneView", "    ps2::scene::view(c.r[4].w[0]);", "rta_scene")
 inject("sceneProjection", "    ps2::scene::project(c);", "rta_scene")
 for kind in ("Ground","Placed"):

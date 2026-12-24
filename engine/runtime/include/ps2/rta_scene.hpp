@@ -24,6 +24,7 @@
 #include "ps2/rta_pack_art.hpp"
 #include "ps2/rta_skills.hpp"
 #include "ps2/rta_items.hpp"
+#include "ps2/rta_room.hpp"
 
 // Scene inputs and the optional native queue handoff run on the EE thread.
 // The GS consumes queued work independently and joins by vblank number on disk.
@@ -1785,6 +1786,127 @@ inline void companionBursts(const float (&camera)[16]){
         }
     }
 }
+inline void lootBeam(unsigned p,unsigned ink,const float (&camera)[16],unsigned tick,
+                     champions::display::Interface& layer){
+    // Project both ends so the shaft follows world Z as the camera moves.
+    float pos[3];
+    std::memcpy(pos,g_ram+p+16,sizeof pos);
+    float bottom[4],top[4];
+    for(unsigned k=0;k<4;k++){
+        bottom[k]=camera[12+k]+pos[0]*camera[k]+pos[1]*camera[4+k]+pos[2]*camera[8+k];
+        top[k]=bottom[k]+82.f*camera[8+k];
+        if(!std::isfinite(bottom[k]) || !std::isfinite(top[k]))return;
+    }
+    float d=bottom[3],t=top[3];
+    if(!(d>12 && t>12 && d<10000) || layer.effects.size()>=8192)return;
+    float x=bottom[0]/d,y=bottom[1]/d,X=top[0]/t,Y=top[1]/t;
+    if(std::abs(x)>800 || std::abs(y)>350 || std::abs(X)>1200 || std::abs(Y)>700)return;
+    static const auto shaft=[]{
+        auto tex=std::make_shared<ui::Texture>();
+        tex->width=32;tex->height=64;
+        for(int j=0;j<64;j++)for(int i=0;i<32;i++){
+            float u=std::abs(i-15.5f)/15.5f,v=j/63.f;
+            float halo=1-u,core=std::max(0.f,1-4*u);
+            float a=(.38f*halo*halo+.62f*core)*v*(2-v);
+            tex->rgba.push_back({255,255,255,static_cast<std::uint8_t>(250*a)});
+        }
+        return tex;
+    }();
+    // Inventory colours are packed ABGR with 128 as full intensity.
+    champions::display::Particle spark{};
+    unsigned color=0x80000000u;
+    for(unsigned k=0;k<3;k++){
+        unsigned value=(ink>>(8*k))&255;
+        spark.tint[k]=float(value);
+        color|=value<<(8*k);
+    }
+    champions::display::LayerQuad q{};
+    q.image=shaft;q.additive=true;
+    // The far side of the floor otherwise occludes a flat billboard.
+    float z0=std::clamp(bottom[2]/d*16.f/65535.f+.0001f,0.f,1.f);
+    float z1=std::clamp(top[2]/t*16.f/65535.f+.0001f,0.f,1.f);
+    for(unsigned i=0;i<4;i++){
+        bool base=i&2;
+        float width=base?3550.f/d:2100.f/t;
+        q.p[i]={(base?x:X)+(i&1?width:-width),base?y:Y,i&1?31.f:0.f,base?63.f:0.f,color,base?z0:z1};
+    }
+    layer.effects.push_back(q);
+    spark.u[1]=spark.v[1]=31.f;
+    std::copy_n(pos,3,spark.origin);
+    spark.radius=4450.f;spark.tint[3]=110;
+    spark.sample(0,camera,skillSpark(),layer);
+    // Offset each item's cycle without touching gameplay RNG.
+    for(unsigned i=0;i<5;i++){
+        float age=((tick+p/1280*37+i*18)%90)/90.f;
+        float angle=i*2.4f+age*3.f;
+        spark.origin[0]=pos[0]+3.f*std::cos(angle);
+        spark.origin[1]=pos[1]+3.f*std::sin(angle);
+        spark.origin[2]=pos[2]+age*74.f;
+        spark.radius=1350.f-470.f*age;
+        spark.tint[3]=650.f*age*(1-age);
+        spark.sample(0,camera,skillSpark(),layer);
+    }
+}
+template<class Draw>
+inline void eachLoot(unsigned desc,Draw draw){
+    if(!room::lootBeams())return;
+    auto pool=ActorPool::read(desc-0xc08);
+    for(unsigned p=pool.start;p<pool.end;p+=1280){
+        if(pool.slots.vacant[(p-pool.start)/1280])continue;
+        unsigned link=ld32(p+8);
+        if(!valid(link,8) || ld32(link+4)!=p+8)continue;
+        if(unsigned ink=room::groundItemColor(p))
+            draw(p,ink);
+    }
+}
+inline void lootEffects(unsigned desc,const float (&camera)[16],champions::display::Interface& layer){
+    eachLoot(desc,[&](unsigned p,unsigned ink){lootBeam(p,ink,camera,unsigned(frame_count()),layer);});
+}
+// Original mode has no native effect pass. Use the HUD rectangle primitive
+// with the same projected shaft endpoints and spark positions.
+inline void originalLoot(const Cpu &cpu,bool pal){
+    static thread_local std::uint64_t last=~0ull;
+    auto tick=frame_count();
+    if(last==tick)return;
+    last=tick;
+    unsigned desc=pal?0x4516c8:0x44fdc8;
+    float camera[16];
+    std::memcpy(camera,g_ram+desc-0xc88,sizeof camera);
+    if(!bridge::sceneLens(camera).scale)return;
+    champions::display::Interface layer;
+    unsigned count=0;
+    eachLoot(desc,[&](unsigned p,unsigned ink){
+        if(count>=24)return;
+        layer.effects.clear();
+        lootBeam(p,ink,camera,unsigned(tick),layer);
+        if(layer.effects.empty())return;
+        ++count;
+        auto &q=layer.effects.front();
+        float sx=pal?.625f:.5f,sy=pal?.875f:1.f;
+        float x=320+sx*(q.p[2].x+q.p[3].x)*.5f,y=224+sy*q.p[2].y;
+        float X=320+sx*(q.p[0].x+q.p[1].x)*.5f,Y=224+sy*q.p[0].y;
+        unsigned rgb=0;
+        for(int k=0;k<24;k+=8)rgb|=std::min(255u,2*((ink>>k)&255))<<k;
+        auto rect=[&](float u,float v,int width,int height,unsigned alpha){
+            room::beamRect(cpu,int(std::round(u))-width/2,int(std::round(v)),width,height,
+                           rgb|(std::min(alpha,128u)<<24));
+        };
+        int steps=std::clamp(int((y-Y)/4),1,14);
+        for(int j=0;j<steps;j++){
+            float a=float(j)/steps,b=float(j+1)/steps;
+            float u=x+(X-x)*(a+b)*.5f,v=std::round(y+(Y-y)*b);
+            int h=int(std::round(y+(Y-y)*a)-v);
+            if(h<=0)continue;
+            rect(u,v,8,h,unsigned(33*(1-a)));
+            rect(u,v,2,h,unsigned(123*(1-a)));
+        }
+        for(unsigned i=2;i<layer.effects.size();i++){
+            auto &s=layer.effects[i];
+            rect(320+sx*(s.p[0].x+s.p[3].x)*.5f,224+sy*(s.p[0].y+s.p[3].y)*.5f,
+                 2,2,s.p[0].color>>24);
+        }
+    });
+}
 inline void sceneEffects(unsigned desc){
     if(!directModels() || !desc || !valid(ld32(desc),56))return;
     unsigned delta=desc==0x4516c8?0x2a00:0;
@@ -1816,6 +1938,7 @@ inline void sceneEffects(unsigned desc){
     }
     auto& layer=ui::source.pending;
     companionBursts(camera);
+    lootEffects(desc,camera,layer);
     if(layer.effects.size()>layer.authoredEffects)
         champions::display::orderParticles(std::span(layer.effects).subspan(layer.authoredEffects));
     std::shared_ptr<ui::Texture> ribbon;

@@ -107,12 +107,16 @@ static void groundMenu(unsigned menu){
     st32(rta_layout::yes,yes);st32(rta_layout::back,0x2000);
     auto &options=rta_options;
     room::setGroundDetails(false);
+    room::setLootBeams(false);
     options.owner=0;
     auto select=[&](unsigned row,unsigned press,unsigned repeat){
         st32(pad+12,press);st32(pad+16,repeat);
         options.begin(menu,pad);
         assert(row<options.count);
-        if(options.page==4){
+        if(options.page==4 && row==7){
+            assert(options.ids[row]==RtaOptions::beamRow);
+            assert(options.labels[row]==(room::lootBeams()?"Loot Beams: On":"Loot Beams: Off"));
+        }else if(options.page==4){
             assert(options.ids[row]==RtaOptions::groundRow);
             assert(options.labels[row]==(room::groundDetails()?"Ground Item Tooltips: On":"Ground Item Tooltips: Off"));
         }
@@ -121,6 +125,10 @@ static void groundMenu(unsigned menu){
     };
     select(3,yes,0);
     assert(options.page==4);
+    select(7,yes,0);
+    assert(room::lootBeams() && !room::groundDetails());
+    select(7,0,0x2000);
+    assert(!room::lootBeams());
     select(6,yes,0);
     assert(room::groundDetails() && !room::editingProfile);
     select(6,0,0x2000);
@@ -226,7 +234,7 @@ static void tooltips(unsigned hero){
     room::rebornGroundDetails(c);
     assert(!icons && scaledLines>=4 && cardHeight>=58 && cardHeight<=82 && !drop::text.active);
     st8(drop::start,0);st8(drop::start+drop::stride,0);
-    assert(titleInk==0x806e6e6e);
+    assert(titleInk==0x806e6e6e && room::groundItemColor(obj)==titleInk);
     assert(center==320 && bottom==208 && suffix.find("Test Shield")!=std::string::npos);
     assert(panels==1 && suffix.find("Armor 120")!=std::string::npos &&
            suffix.find("Stamina 5")!=std::string::npos && suffix.find("(+20)")!=std::string::npos &&
@@ -235,11 +243,13 @@ static void tooltips(unsigned hero){
     st64(desc+8,1ull<<37);
     st32(obj+16,std::bit_cast<unsigned>(.5f));
     room::rebornGroundDetails(c);
+    assert(room::groundItemColor(obj)==titleInk);
     assert(icons==3);
     assert(center==480 && panels==2 && titleInk==0x80004444);
     st8(desc+33,1);
     st32(camera+52,std::bit_cast<unsigned>(matrix[5]/2));
     room::rebornGroundDetails(c);
+    assert(room::groundItemColor(obj)==titleInk);
     assert(bottom==320 && panels==3 && titleInk==0x805c2913);
     st64(desc+8,0);
     st32(obj+16,std::bit_cast<unsigned>(1.f));
@@ -252,6 +262,48 @@ static void tooltips(unsigned hero){
     std::memcpy(g_ram+desc,g_ram+regional(0x866e78,0x869878)+4616,72);
     room::rebornGroundDetails(c);
     assert(panels==5 && titleInk==0x80000080);
+    assert(room::groundItemColor(obj)==titleInk);
+    {
+        champions::display::Interface layer{};
+        float view[16]={};
+        view[0]=640;view[9]=-224;view[15]=320;
+        // Reuse the live actor list layout, including a vacant slot whose
+        // stale descriptor is still valid after the player picked it up.
+        unsigned pool=regional(0x403a20,0x405320);
+        unsigned saved[4];
+        std::memcpy(saved,g_ram+pool,sizeof saved);
+        st32(pool,1280);st32(pool+4,512);st32(pool+8,obj);st32(pool+12,0);
+        st32(obj+8,obj+80);st32(obj+84,obj+8);
+        unsigned world=regional(0x44fdc8,0x4516c8);
+        room::setLootBeams(false);
+        scene::lootEffects(world,view,layer);
+        assert(layer.effects.empty());
+        room::setLootBeams(true);
+        room::setGroundDetails(false);
+        scene::lootEffects(world,view,layer);
+        assert(layer.effects.size()==7);
+        layer.effects.clear();
+        st32(obj,0);st32(pool+12,obj);
+        scene::lootEffects(world,view,layer);
+        assert(layer.effects.empty());
+        std::memcpy(g_ram+pool,saved,sizeof saved);
+        room::setGroundDetails(true);
+        room::setLootBeams(false);
+        scene::lootBeam(obj,titleInk,view,0,layer);
+        assert(layer.effects.size()==7 && layer.effects[0].additive);
+        auto &beam=layer.effects[0];
+        assert((beam.p[0].color&0xffffff)==128 && beam.p[0].y<beam.p[2].y);
+        float x=beam.p[0].x,y=layer.effects[2].p[0].y;
+        layer.effects.clear();
+        st32(obj+16,std::bit_cast<unsigned>(2.f));
+        scene::lootBeam(obj,titleInk,view,10,layer);
+        assert(layer.effects[0].p[0].x>x && layer.effects[2].p[0].y!=y);
+        st32(obj+16,std::bit_cast<unsigned>(1.f));
+        view[15]=-1;
+        layer.effects.clear();
+        scene::lootBeam(obj,titleInk,view,10,layer);
+        assert(layer.effects.empty());
+    }
     st32(desc,sword);
     room::rebornGroundDetails(c);
     assert(panels==6 && icons==7);

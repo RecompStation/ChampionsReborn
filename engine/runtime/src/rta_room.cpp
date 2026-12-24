@@ -3129,6 +3129,19 @@ struct Tooltip {
 };
 }
 
+static bool &beamPreference(){
+    static bool value=[]{
+        auto p=std::getenv("RTA_LOOT_BEAMS");
+        return p && std::strcmp(p,"1")==0;
+    }();
+    return value;
+}
+bool lootBeams(){return beamPreference();}
+void setLootBeams(bool enabled){
+    beamPreference()=enabled;
+    std::fprintf(stderr,"[rta-loot-beams] %d\n",int(enabled));
+    std::fflush(stderr);
+}
 bool groundDetails(){return groundPreference();}
 void setGroundDetails(bool enabled){
     groundPreference()=enabled;
@@ -3176,18 +3189,35 @@ static unsigned groundIcon(unsigned index){
     return p;
 }
 
+// Both the pickup card and the world effect use inventory title colours
+// (US 1CC318 / EU 1CD048). Zero excludes non-item physics objects.
+unsigned groundItemColor(unsigned obj){
+    if(obj<0x100000 || obj>0x2000000-580 || (obj&3))return 0;
+    unsigned table=ld32(obj+72);
+    if(table!=regional(0x511ba8,0x513de8) && table!=regional(0x511c38,0x513e78))return 0;
+    unsigned desc=obj+328,def=ld32(desc),base=regional(0x3f7650,0x3f8f50);
+    // The original named catalogue precedes the ordinary item bases.
+    if((def-base)%64 || def<base-836*64 || def==base-64 || def>=base+607*64)return 0;
+    if(auto piece=namedWeapon(desc))return piece->nameColor();
+    if(ld8(desc+33)!=0xff)return 0x805c2913u;
+    if(ld64(desc+8)&(1ull<<37))return 0x80004444u;
+    return 0x806e6e6e;
+}
+void beamRect(const Cpu &cpu,int x,int y,int w,int h,unsigned color){
+    Cpu c=cpu;
+    nativeProbe::Preserve<256> saved(c.r[29].w[0]-256);
+    c.budget=100000;
+    set32(c.r[4],x);set32(c.r[5],y);set32(c.r[6],x+w);set32(c.r[7],y+h);
+    set32(c.r[8],7);set32(c.r[9],color);set32(c.r[31],0x100000);
+    call(c,regional(0x17bd30,0x17c118),0);
+}
 void rebornGroundDetails(Cpu &cpu){
     if(!groundDetails() || cpu.r[31].w[0]!=regional(0x1b2c8c,0x1b39d4))return;
     unsigned seat=cpu.r[6].w[0],obj=cpu.r[18].w[0];
     if(seat>=4 || !cpu.r[5].w[0] || obj<0x100000 || obj>0x2000000-580 || (obj&3))return;
     int anchorX,anchorY;
-    if(!itemKey(obj)){
-        // The original named catalogue precedes the ordinary bases. Keep
-        // network item identity unchanged while allowing those drops here.
-        unsigned base=regional(0x3f7650,0x3f8f50),def=ld32(obj+328),table=ld32(obj+72);
-        if((table!=regional(0x511ba8,0x513de8) && table!=regional(0x511c38,0x513e78)) ||
-           def<base-836*64 || def>base-2*64 || (base-def)%64)return;
-    }
+    unsigned titleColor=groundItemColor(obj);
+    if(!titleColor)return;
     if(!dropAnchor(obj,anchorX,anchorY))return;
     // Keep the actual prompt, its input glyph and pickup logic.
     unsigned desc=obj+328,def=ld32(desc),kind=ld8(def+29);
@@ -3259,13 +3289,7 @@ void rebornGroundDetails(Cpu &cpu){
         auto count=" x"+std::to_string(ld16(desc+4));
         title.append(count.begin(),count.end());
     }
-    // Match the inventory title branches at US 1CC318 / EU 1CD048.
-    // An enchanted suffix takes priority over the native special-item flag.
     constexpr unsigned body=0x806e6e6e;
-    unsigned titleColor=body;
-    if(piece)titleColor=piece->nameColor();
-    else if(ld8(desc+33)!=0xff)titleColor=0x805c2913u;
-    else if(ld64(desc+8)&(1ull<<37))titleColor=0x80004444u;
     t.invoke(regional(0x1800b8,0x1805f0),ld32(regional(0x4f7104,0x4f8a04)),7,body,~0u);
     unsigned ptr=sp+400;
     auto write=[&](const auto &text){

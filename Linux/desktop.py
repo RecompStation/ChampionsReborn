@@ -560,6 +560,10 @@ class Desktop:
         ttk.Checkbutton(p,text="Ground Item Tooltips",variable=self.ground_details,
             command=lambda: (self.data/"ground-details.txt").write_text(str(int(self.ground_details.get())))
             ).pack(anchor="w",pady=6)
+        self.loot_beams=tk.BooleanVar(value=self.app.loot_beams(self.data))
+        ttk.Checkbutton(p,text="Loot Beams",variable=self.loot_beams,
+            command=lambda: (self.data/"loot-beams.txt").write_text(str(int(self.loot_beams.get())))
+            ).pack(anchor="w",pady=6)
         for label in ("Reborn content packs",
                       "Online play requires matching official packs.",
                       "Modified packs run offline with separate saves.",

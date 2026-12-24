@@ -38,7 +38,7 @@ struct RtaOptions {
     bool applied=false, resetDone=false;
     // Synthetic menu actions share the same input dispatcher across pages.
     enum Action : int {
-        groundRow=-11, fpsRow, rateRow, downloadRow, chatKeyRow, chatButtonRow,
+        beamRow=-12, groundRow, fpsRow, rateRow, downloadRow, chatKeyRow, chatButtonRow,
         profileRow, glyphRow, assignRow, resetRow
     };
     const char *ratios[5]={"4:3","16:9","16:10","21:9","32:9"};
@@ -171,7 +171,7 @@ struct RtaOptions {
                 if(modes[i].w==960 && modes[i].h==720)mode=int(i);
             scale=1;aspect=full=0;rateIndex=0;showFps=false;applied=false;
         }
-        if(page==4)room::setGroundDetails(false);
+        if(page==4){room::setGroundDetails(false);room::setLootBeams(false);}
         if(page==7){visual::setShadowQuality(2);visual::setGeometry(0);visual::setTone(0);visual::set(visual::defaults);visual::setApi(visual::automatic);}
         if(page==5){
             confirmCampaign=false;room::chatButton=4;room::resetChat=true;room::profileName="Player";saveOnline();
@@ -1228,6 +1228,7 @@ struct RtaOptions {
         case 4:
             for(int i:{4,8,9,10,11,12})row(i);
             row(groundRow,room::groundDetails()?"Ground Item Tooltips: On":"Ground Item Tooltips: Off");
+            row(beamRow,room::lootBeams()?"Loot Beams: On":"Loot Beams: Off");
             break;
         }
         if(page && page<6)row(resetRow,resetDone?"Defaults Restored":"Reset to Default");
@@ -1423,9 +1424,10 @@ struct RtaOptions {
             }
             visual::set(bits);
             consume=yes|0xc0a000;
-        } else if(page==4 && id==groundRow){
+        } else if(page==4 && (id==groundRow || id==beamRow)){
             if((press&yes)||(repeat&0xc0a000)){
-                room::setGroundDetails(!room::groundDetails());
+                if(id==beamRow)room::setLootBeams(!room::lootBeams());
+                else room::setGroundDetails(!room::groundDetails());
                 consume=yes|0xc0a000;
             }
         } else if(page==2 && id<0){

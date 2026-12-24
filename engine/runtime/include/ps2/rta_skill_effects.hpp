@@ -4,10 +4,6 @@
 #include <cmath>
 
 namespace ps2::skills {
-inline float real(unsigned a){return std::bit_cast<float>(ld32(a));}
-inline void put(unsigned a,float v){st32(a,std::bit_cast<unsigned>(v));}
-inline float squared(float x,float y){return x*x+y*y;}
-inline bool actorAddress(unsigned p){return p>=0x100000 && p<0x1fff800 && !(p&3);}
 inline const Skill* wave(unsigned w){auto s=lookup(ld32(w+8));return s && !s->type?s:nullptr;}
 
 inline void rankText(unsigned obj,unsigned stack,unsigned current=0,unsigned seat=0){
@@ -68,7 +64,6 @@ inline void rankText(unsigned obj,unsigned stack,unsigned current=0,unsigned sea
 // The native wave owns a linked list of potential contacts. It removes
 // expired and consumed links, and checks hostility before the damage call.
 // Keep travel state in guest memory, outside the fixed-size disc objects.
-constexpr unsigned effects=0x60000;
 inline unsigned track(unsigned w,bool create=false){
     for(unsigned n=0;n<128;n++){
         unsigned a=waves+64*(((w>>4)+n)%128);
@@ -81,12 +76,8 @@ inline unsigned track(unsigned w,bool create=false){
     }
     return 0;
 }
-inline bool foe(unsigned p){
-    if(!actorAddress(p) || (ld32(p+12)&(32|8|1))!=32 || !(real(p+552)>0))return false;
-    for(unsigned i=0;i<4;i++)if(ld32(party+i*0x4c30+0x43d8)==p)return false;
-    return true;
-}
-inline unsigned nearest(unsigned w,float limit){
+inline unsigned nearest(unsigned w,float limit,bool weakest=false){
+    float hp=1e30f;
     unsigned best=0;
     float dist=limit*limit;
     unsigned link=ld32(w+24);
@@ -94,7 +85,7 @@ inline unsigned nearest(unsigned w,float limit){
         unsigned p=ld32(link+12);
         if(!foe(p))continue;
         float d=squared(real(w+28)-real(p+16),real(w+32)-real(p+20));
-        if(d<=dist){dist=d;best=p;}
+        if(d<=dist && (!weakest || real(p+552)<hp)){if(!weakest)dist=d;hp=real(p+552);best=p;}
     }
     return best;
 }
@@ -102,6 +93,15 @@ inline unsigned waveRange(unsigned w,const Skill& s){
     auto a=track(w);
     unsigned n=a?ld32(a+28):1;
     return s.value(4,n,s.range)+s.value(3,n,s.radius);
+}
+// Wave bytes 48..55 hold lane hit counts, 56..59 hold presentation only.
+// The scene reads these coordinates directly without advancing simulation.
+inline bool shaped(const Skill& s){
+    return s.travel.flightFx || s.shape==1 || s.travel.count>1;
+}
+inline bool skipEmitter(unsigned w){
+    auto s=wave(w);
+    return s && shaped(*s) && track(w);
 }
 inline void beginWave(unsigned w){
     auto s=wave(w);
@@ -113,9 +113,27 @@ inline void beginWave(unsigned w){
     auto seat=ld32(caster+968);
     st32(a+28,seat<4?rank(seat,s->slot):1);
     float dx=real(w+28)-real(caster+16),dy=real(w+32)-real(caster+20);
-    if(squared(dx,dy)<0.01f){dx=1;dy=0;}
+    if(s->travel.facing || squared(dx,dy)<0.01f){
+        float heading=ld16(caster+56)*.00009587379924f;
+        dx=std::cos(heading);dy=std::sin(heading);
+    }
     float length=std::sqrt(squared(dx,dy));
     put(a+8,dx/length);put(a+12,dy/length);
+    if(s->travel.origin==3){
+        float range=12.f*s->value(4,ld32(a+28),s->range);
+        put(w+28,real(caster+16)+range*real(a+8));put(w+32,real(caster+20)+range*real(a+12));
+    }else if(s->travel.origin){
+        if(auto p=rules::choose(caster,s->value(4,ld32(a+28),s->range),s->travel.origin==2)){
+            put(w+28,real(p+16));put(w+32,real(p+20));
+        }
+    }
+    put(a+32,real(w+28));put(a+36,real(w+32));
+    put(a+40,real(a+8));put(a+44,real(a+12));
+    if(shaped(*s) && s->travel.flightFx!=1){
+        unsigned style=s->travel.flightFx?s->travel.flightFx-1:6+s->particle;
+        unsigned angle=s->shape==1?s->travel.arc:s->travel.spread;
+        st32(a+56,style|(s->shape<<4)|(s->travel.count<<8)|(angle<<12)|(s->travel.pierce<<24));
+    }
     if(std::getenv("RTA_SKILL_TRACE"))
         std::fprintf(stderr,"[skills] wave %u shape %u element %u particle %u sound %u\n",s->slot,s->shape,s->element,s->particle,s->sound);
 }
@@ -134,8 +152,9 @@ inline void advance(unsigned w,unsigned &radius,unsigned &maximum){
     case 2: case 3:{
         bool chain=s->shape==3;
         unsigned target=ld32(a+16);
-        if(!target){
-            target=nearest(w,ld32(a+20)?size:distance);
+        bool bounce=s->travel.bounce && ld32(a+20)>s->travel.pierce;
+        if(!foe(target) && (chain || bounce || s->travel.aim!=1)){
+            target=nearest(w,(chain && ld32(a+20))?size:distance,s->travel.aim==3);
             st32(a+16,target);
         }
         float x=real(w+28),y=real(w+32);
@@ -146,22 +165,37 @@ inline void advance(unsigned w,unsigned &radius,unsigned &maximum){
             if(length>0){dx/=length;dy/=length;}
             step=std::min(step,length);
         }
+        put(a+40,dx);put(a+44,dy);
         put(w+28,x+step*dx);put(w+32,y+step*dy);
         put(a+24,real(a+24)+step);
         size=chain?10.f:std::min(size,24.f);
-        done=real(a+24)>distance || ld32(a+20)>=(chain?s->value(9,ld32(a+28),s->targets):1u) || age>600;
+        if(s->travel.count>1){
+            size+=2*real(a+24)*std::sin(s->travel.spread*.00436332313f);
+        }
+        done=real(a+24)>distance || ld32(a+20)>=(chain?s->value(9,ld32(a+28),s->targets):s->travel.count*(1+s->travel.pierce+s->travel.bounce)) || age>s->travel.lifetime;
         break;
     }
     case 4:done=age>s->value(6,ld32(a+28),s->duration);break;
     default:
+        // The stock expansion rate is driven by the disc. Cosmetic choices
+        // must never change the simulation's contact window.
         if(s->value(5,ld32(a+28),s->speed)==20 && s->value(3,ld32(a+28),s->radius)>1){
-            if(std::bit_cast<float>(radius)>std::bit_cast<float>(maximum))st32(a,0);
-            return;
+            size=std::bit_cast<float>(radius);
+            put(a+24,size);
+            if(size<=std::bit_cast<float>(maximum))return;
+            done=true;
+            break;
         }
         done=age*step>size;
         size=std::min(size,age*step);
     }
-    if(done)st32(a,0);
+    if(s->shape!=2 && s->shape!=3)put(a+24,size);
+    if(done){
+        unsigned caster=ld32(w+12);
+        if(actorAddress(caster) && ld32(caster+968)<4 && caster!=ld32(prediction))
+            rules::linger(ld32(caster+968),caster,s->travel,real(w+28),real(w+32));
+        st32(a,0);
+    }
     maximum=std::bit_cast<unsigned>(done?0.f:size);
     radius=std::bit_cast<unsigned>(size);
 }
@@ -172,32 +206,26 @@ inline bool accepts(unsigned w,unsigned p){
     if(!a)return true;
     if(s->shape==1){
         float x=real(p+16)-real(w+28),y=real(p+20)-real(w+32);
-        float dot=x*real(a+8)+y*real(a+12);
-        return dot>=0 && 2*dot*dot>=squared(x,y);
+        return skill_geometry::cone(x,y,real(a+8),real(a+12),s->travel.arc);
+    }
+    if(s->shape==2 && s->travel.count>1){
+        // Each lane has its own hit budget. Test the fan in wave-local space.
+        float laneRadius=std::min(24.f,12.f*s->value(3,ld32(a+28),s->radius));
+        float length=real(a+24),dx=real(a+40),dy=real(a+44);
+        for(unsigned i=0;i<s->travel.count;i++){
+            if(ld8(a+48+i)>s->travel.pierce)continue;
+            auto dir=skill_geometry::lane(dx,dy,i,s->travel.count,s->travel.spread);
+            float x=real(a+32)+length*dir.x;
+            float y=real(a+36)+length*dir.y;
+            if(rules::dist(p,x,y)<=laneRadius*laneRadius){st32(a+60,i);return true;}
+        }
+        return false;
     }
     if(s->shape==2 || s->shape==3)
-        return ld32(a+20)<(s->shape==2?1u:s->value(9,ld32(a+28),s->targets)) && (!ld32(a+16) || ld32(a+16)==p);
+        return ld32(a+20)<(s->shape==2?1u+s->travel.pierce+s->travel.bounce:s->value(9,ld32(a+28),s->targets)) && (!ld32(a+16) || ld32(a+16)==p);
     return true;
 }
 
-// One timer per enemy and status. Check both object and spawn coordinates
-// before carrying effects across a recycled enemy slot.
-inline unsigned timer(unsigned p,unsigned kind){
-    unsigned a=effects+ld8(p+560)*160;
-    if(ld32(a)!=p || ld32(a+4)!=ld32(p+948) || ld32(a+8)!=ld32(p+952) || ld32(a+12)!=ld32(p+72)){
-        st32(a,p);st32(a+4,ld32(p+948));st32(a+8,ld32(p+952));st32(a+12,ld32(p+72));
-        for(unsigned n=0;n<5;n++)st32(a+16+n*28,0);
-        st32(a+32,0);
-    }
-    return a+16+kind*28;
-}
-inline void apply(unsigned p,unsigned kind,const Skill& s,unsigned power,unsigned owner,unsigned n=1){
-    unsigned a=timer(p,kind),remaining=ld32(a);
-    unsigned limit=s.value(7,n,s.stacks),duration=s.value(6,n,s.duration);
-    unsigned stacks=remaining && s.stacking==2?std::min(limit,ld32(a+4)+1):1;
-    st32(a,s.stacking==1?std::min(duration*limit,remaining+duration):duration);
-    st32(a+4,stacks);st32(a+8,power);st32(a+12,owner);
-}
 inline void affectEnemy(const Effect& e,unsigned power,unsigned target,unsigned owner){
     if(e.kind<Effect::Freeze || e.kind>Effect::Poison || !foe(target))return;
     Skill status{};
@@ -205,6 +233,27 @@ inline void affectEnemy(const Effect& e,unsigned power,unsigned target,unsigned 
     apply(target,e.kind-Effect::Freeze+1,status,power,owner);
 }
 // The native damage accumulator already includes weapon and equipment effects.
+inline float creatureDamage(unsigned source,unsigned target,float value){
+    using namespace rules;
+    if(!registry().advanced || !(value>0) || source==target)return value;
+    if(hostile(source) || findPet(source)){
+        value*=1+received(source,Damage)*.01f;
+        value*=1-std::min(100u,received(source,Damage,true))*.01f;
+        if(roll(0,353,source>>4,received(source,Critical)))value*=2+received(source,CriticalPower)*.01f;
+    }
+    if(hostile(target) || findPet(target)){
+        if(roll(0,359,target>>4,received(target,Evade)) || roll(0,367,target>>4,received(target,Shield)))return 0;
+        value*=1-std::min(90u,received(target,Guard))*.01f;
+        value*=1+received(target,Guard,true)*.01f;
+    }
+    return value;
+}
+inline void creatureLeech(unsigned source,float damage){
+    if(!registry().advanced || !(damage>0) || !(rules::hostile(source) || findPet(source)))return;
+    auto n=rules::received(source,rules::Life);
+    if(n && real(source+556)>real(source+552))
+        put(source+552,std::min(real(source+556),real(source+552)+damage*std::min(n,100u)*.01f));
+}
 inline void combat(unsigned actor,unsigned target,unsigned &bits,bool incoming){
     const auto &book=registry();
     if(!book.composite || ld32(marker)!=magic || !actorAddress(actor) || actor==ld32(prediction))return;
@@ -248,24 +297,59 @@ inline void combat(unsigned actor,unsigned target,unsigned &bits,bool incoming){
             }
         });
     }
+    namespace cr=rules;
+    bool blocked=false,nativeCrit=!incoming && cr::consumeCritical(seat,target);
+    if(book.advanced){
+        auto stat=[&](unsigned k){return cr::stat(seat,k,target);};
+        if(!incoming){
+            bonus+=stat(cr::Damage)+cr::modifier(seat,cr::Expose,target);
+            leech+=stat(cr::Life);
+            critical|=roll(seat,311,salt,stat(cr::Critical));
+            if(real(target+552)>0)cr::mana(seat,unsigned(std::min(damage,real(target+552))*std::min(100u,stat(cr::ManaDrain))*.01f));
+        }else{
+            guard+=stat(cr::Guard);
+            evade|=roll(seat,317,salt,stat(cr::Evade));
+            blocked=!evade && roll(seat,319,salt,stat(cr::Shield));
+            if(cr::hostile(target))guard+=cr::modifier(seat,cr::Weaken,target);
+        }
+    }
     damage=(damage+extra)*(1.f+bonus*.01f);
-    if(critical)damage*=2;
-    if(evade)damage=0;
+    if(nativeCrit)damage*=1+cr::stat(seat,cr::CriticalPower,target)*.01f;
+    else if(critical)damage*=2+cr::stat(seat,cr::CriticalPower,target)*.01f;
+    if(evade || blocked)damage=0;
+    if(book.advanced){
+        if(incoming){
+            damage=creatureDamage(target,actor,damage);
+            damage*=1+cr::reduction(seat,cr::Guard)*.01f;
+        }else damage*=1-cr::reduction(seat,cr::Damage)*.01f;
+    }
     if(guard)damage*=1.f-std::min(90u,guard)*.01f;
+    if(incoming)creatureLeech(target,std::min(real(cr::hero(seat)+172),damage));
     if(leech && real(target+552)>0){
         Effect heal{};heal.kind=Effect::Heal;
         restore(seat,heal,unsigned(std::min(damage,real(target+552))*std::min(100u,leech)*.01f));
+    }
+    if(book.advanced){
+        if(incoming)cr::dispatch(seat,evade?cr::Dodge:blocked?cr::Block:cr::Hurt,cr::hostile(target)?target:0);
+        else if(cr::hostile(target)){
+            cr::dispatch(seat,cr::Hit,target,&damage);
+            if(critical || nativeCrit)cr::dispatch(seat,cr::Crit,target,&damage);
+            if(damage>=real(target+552))cr::dispatch(seat,cr::Kill,target,&damage);
+        }
     }
     bits=std::bit_cast<unsigned>(damage);
 }
 inline void incomingHit(unsigned actor,unsigned caller){
     if(caller!=(rta_layout::pal?0x1a64d0u:0x1a5b98u) || !actorAddress(actor) || !registry().composite)return;
     unsigned bits=ld32(actor+200);
-    combat(actor,0,bits,true);
+    combat(actor,ld32(actor+740),bits,true);
     st32(actor+200,bits);
 }
 inline void outgoingHit(unsigned enemy,unsigned &bits,unsigned attacker=0){
     if(!registry().composite || !actorAddress(enemy) || ld32(marker)!=magic)return;
+    // Keep periodic damage separate from directed weapon modifiers.
+    if(registry().advanced && attacker!=enemy && (findPet(attacker) || findPet(enemy)))
+        bits=std::bit_cast<unsigned>(creatureDamage(attacker,enemy,std::bit_cast<float>(bits)));
     if(auto pet=petSpec(findPet(enemy)))bits=std::bit_cast<unsigned>(std::bit_cast<float>(bits)*(100-pet->guard)/100.f);
     // The credited attacker may already have been replaced by the owner.
     // Status ticks can be self-inflicted. They must not inherit outgoing
@@ -278,8 +362,14 @@ inline void outgoingHit(unsigned enemy,unsigned &bits,unsigned attacker=0){
         // A short per-owner ring is part of rollback state. The renderer never
         // writes hit events or changes the killer to get a floating label.
         float amount=std::min(real(enemy+552),std::bit_cast<float>(bits));
+        creatureLeech(attacker,amount);
         if(amount>0 && amount<10000000.f){
             unsigned seat=ld8(ld32(sourcePet)+90),b=petSeat(seat),n=ld32(b+848);
+            if(rules::hostile(enemy)){
+                float dealt=std::bit_cast<float>(bits);
+                rules::dispatch(seat,rules::PetHit,enemy,&dealt);
+                bits=std::bit_cast<unsigned>(dealt);
+            }
             unsigned row=b+852+24*(n%7),tick=ld32(bank+3600+seat*4);
             st32(b+848,n+1);st32(row,0x48495431);st32(row+4,tick);
             st32(row+8,std::max(1u,unsigned(amount+.5f)));
@@ -299,6 +389,8 @@ inline void outgoingHit(unsigned enemy,unsigned &bits,unsigned attacker=0){
         if(periodic>=total)return;
         bits=std::bit_cast<unsigned>(total-periodic);
     }
+    if(registry().advanced && attacker!=enemy && !findPet(enemy))
+        bits=std::bit_cast<unsigned>(creatureDamage(attacker,enemy,std::bit_cast<float>(bits)));
     combat(ld32(enemy+740),enemy,bits,false);
     bits=std::bit_cast<unsigned>(std::bit_cast<float>(bits)+periodic);
 }
@@ -323,6 +415,10 @@ inline bool control(unsigned p){
         return false;
     }
     unsigned base=effects+ld8(p+560)*160;
+    if(registry().advanced && rules::hostile(p)){
+        timer(p,0);
+        st32(base+156,rules::tick(0)+1);
+    }
     if(ld32(base)!=p)return false;
     bool hold=false;
     for(unsigned k=0;k<5;k++){
@@ -334,6 +430,12 @@ inline bool control(unsigned p){
         if(k==1)hold=true;
         else if(k==2)hold|=(left*37)%100<std::min(95u,n);
         else if((left-1)%30==0){
+            if(registry().advanced && ld32(a+16)==0x52554c45){
+                unsigned owner=ld32(a+12);
+                if(actorAddress(owner) && ld32(owner+968)<4 && rules::actor(ld32(owner+968))==owner)
+                    rules::secondary(ld32(owner+968),p,float(n));
+                continue;
+            }
             if(registry().composite)put(base+32,(real(p+200)>0?real(base+32):0)+n);
             put(p+200,real(p+200)+n);
             unsigned caster=ld32(a+12);
@@ -349,6 +451,14 @@ inline void hit(unsigned w,unsigned p,unsigned packet,unsigned damage){
     if(!a)return;
     unsigned count=ld32(a+20);
     st32(a+20,count+1);
+    if(s->shape==2){
+        if(s->travel.count>1){
+            auto lane=a+48+ld32(a+60);
+            st8(lane,ld8(lane)+1);
+        }
+        st32(a+16,0);
+        if(s->travel.bounce && count>=s->travel.pierce)put(a+24,0);
+    }
     if(s->shape==3){st32(a+16,0);put(a+24,0);}
     st16(packet+36,s->element==4?65535:21+s->element);
     if(!foe(p))return;
@@ -372,6 +482,8 @@ inline void hit(unsigned w,unsigned p,unsigned packet,unsigned damage){
         }
     }
     unsigned hp=party+seat*0x4c30+172;
+    petBurst(seat,p,s->travel.hitFx);
+    rules::dispatch(seat,rules::Contact,p,nullptr,s->slot);
     bool trigger=s->trigger==0 || (s->trigger==1 && real(hp)<real(hp+4)*.5f) ||
         (s->trigger==2 && real(p+552)<real(p+556)*.5f) || (s->trigger==3 && !count);
     unsigned roll=(ld32(bank+3600+seat*4)*37u+ld8(p+560)*73u+count*13u)%100;
@@ -394,8 +506,8 @@ inline unsigned audio(unsigned w,unsigned fallback,bool impact){
         "spel_bw_bash.anm","spel_bw_cyclone.anm","spel_ew_firestorm.anm","spel_de_shadowstep.anm","spel_de_sumskel.anm"};
     constexpr const char* hits[]={"","spel_ew_shockfrost_hit.anm","spel_ew_shock_hit.anm","spel_de_disbolt_hit.anm",
         "spel_bw_bull_hit.anm","spel_ew_firestorm_hit.anm","spel_ew_flares_hit.anm","spel_ew_coldwpn_hit.anm"};
-    if((impact && !s->impact) || (!impact && !s->sound))return fallback;
-    auto str=impact?hits[s->impact]:casts[s->sound];
+    if((impact && !s->impact && !s->travel.impactSound) || (!impact && !s->sound))return fallback;
+    auto str=impact?(s->travel.impactSound?casts[s->travel.impactSound]:hits[s->impact]):casts[s->sound];
     unsigned addr=extra(s->slot-102)+(impact?448:400);
     for(unsigned i=0;;i++){st8(addr+i,str[i]);if(!str[i])break;}
     return addr;

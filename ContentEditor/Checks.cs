@@ -195,12 +195,57 @@ public partial class Editor
             }
         }
         EffectPicker("Area spell").SelectedItem="Area spell";
+        var directed=Skills.First();
+        directed["travel"]=JsonNode.Parse("""{"facing":"nearestEnemy","castFx":"embers","flightFx":"gold","hitFx":"arcane","lingerFx":"nature","lingerTicks":60}""");
+        directed["rules"]=JsonNode.Parse("""[{"event":"onCast","action":"damagePercent","origin":"caster","recipient":"companions","footprint":"line"}]""");
+        Draw(false);Validate();
+        Scroll.UpdateLayout();
+        var stageCard=Form.Children.OfType<Border>().Single(b=>ReferenceEquals(b.Tag,directed["travel"]));
+        Scroll.ScrollToVerticalOffset(stageCard.TranslatePoint(new Point(),Form).Y);
+        Snapshot("visual-stages");Scroll.ScrollToTop();
+        EffectPicker(Words("companions")).SelectedItem=Words("enemies");
+        EffectPicker(Words("decrease")).SelectedItem=Words("decrease");
+        EffectPicker(Words("line")).SelectedItem=Words("cone");
+        Check(directed["rules"]![0]!["recipient"]!.ToString()=="enemies" && directed["rules"]![0]!["footprint"]!.ToString()=="cone","Recipient or footprint did not change");
+        directed.Remove("travel");Draw(false);
+        EffectPicker(Words("caster")).SelectedItem=Words("weakestEnemy");
+        EffectPicker(Words("instant")).SelectedItem=Words("projectile");
+        Check(directed["rules"]![0]!["delivery"]!.ToString()=="projectile","Missing directed delivery");
+        Validate();
+        Scroll.UpdateLayout();
+        var targetCard=Form.Children.OfType<Border>().Single(b=>ReferenceEquals(b.Tag,directed["rules"]![0]));
+        Scroll.ScrollToVerticalOffset(targetCard.TranslatePoint(new Point(),Form).Y);
+        Snapshot("directed-rule");Scroll.ScrollToTop();
+        directed.Remove("rules");
+        directed["travel"]=JsonNode.Parse("""{"castFx":"gold","origin":"nearestEnemy","flightFx":"frost"}""");
+        ConfigureAction(directed,"11");
+        Check(directed["travel"]?["flightFx"]==null && directed["travel"]?["origin"]?.ToString()=="nearestEnemy","Summon travel cleanup");
+        Draw(false);Validate();
+        ConfigureAction(directed,"1");
+        Check(directed["travel"]?["origin"]==null && directed["travel"]?["castFx"]?.ToString()=="gold","Native targeting cleanup");
+        Draw(false);Validate();
+        ConfigureAction(directed,"ring");
+        directed.Remove("travel");Draw(false);
         EffectPicker("Passive").SelectedItem="Passive";
         Check(Skills.First()["effects"]!.AsArray().Count==1,"Missing starting effect");
         EffectPicker(Words("damagePercent")).SelectedItem=Words("damageReduction");
         EffectPicker(Words("partyAura")).SelectedItem=Words("partyAura");
         Check(Skills.First()["effects"]![0]!["event"]!.ToString()=="partyAura","Aura edit failed");
         Validate();Snapshot("trait");
+        var trait=Skills.First();
+        trait["rules"]=JsonNode.Parse("""[{"action":"explosion","event":"onHit","visual":"embers","growth":2}]""");
+        trait["rankDescription"]="Explosion deals {rule1} damage.";
+        Draw(false);Validate();
+        EffectPicker(Words("struckEnemy")).SelectedItem=Words("nearestEnemy");
+        Check(trait["rules"]![0]!["origin"]!.ToString()=="nearestEnemy","Rule origin did not change");
+        EffectPicker(Words("struckEnemy")).SelectedItem=Words("struckEnemy");
+        EffectPicker(Words("sword")).SelectedItem=Words("sword");
+        EffectPicker(Words("weaponAndAny")).SelectedItem=Words("weaponAndAny");
+        Validate();Scroll.UpdateLayout();
+        var ruleCard=Form.Children.OfType<Border>().Single(b=>ReferenceEquals(b.Tag,trait["rules"]![0]));
+        Scroll.ScrollToVerticalOffset(ruleCard.TranslatePoint(new Point(),Form).Y);
+        Snapshot("combat-rule");Scroll.ScrollToTop();
+        trait.Remove("rules");trait.Remove("rankDescription");Draw(false);
         EffectPicker("Summon").SelectedItem="Summon";
         Check(Skills.First()["companions"]?[0]?["creature"]?.ToString()=="11","Missing summon");
         Check(EffectPicker("Badger").Items.Count==38,"Companion roster incomplete");
@@ -342,6 +387,16 @@ public partial class Editor
         Undo();
         Check(!Dirty && Skills.First()["template"]!.ToString()=="fireRing","Skill undo failed");
         Open(Pack.At("Content/Reborn/manifest.json"));
+        var installed=catalog["packs"]!.AsObject().Select(pair=>pair.Key)
+            .Where(key=>File.Exists(Pack.At($"Content/Expansions/{key}/manifest.json"))).ToArray();
+        if(installed.All(key=>key is "spellblade" or "nova"))
+            Check(PackActions.Children.Count==0,"Unexpected example pack shortcut on the Reborn sidebar");
+        foreach(var key in installed.Where(key=>key is "spellblade" or "nova")){
+            Open(Pack.At($"Content/Expansions/{key}/manifest.json"));
+            Check(LocationOfPack()=="Testing" && PackActions.Children.OfType<Button>().Any(),
+                "Opening a testing example should retain promotion controls");
+            Open(Pack.At("Content/Reborn/manifest.json"));
+        }
         if(PackActions.Children.OfType<Button>().SingleOrDefault()?.Content is TextBlock){
             PackActions.Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(page=="Pack" && LocationOfPack()=="Testing","Testing shortcut did not open the installed pack");

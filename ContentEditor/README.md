@@ -4,7 +4,7 @@ Open `RebornEditor.exe` in the checkout. This Windows x64 desktop tool runs inde
 
 ## Create a playable class
 
-Open **Classes → Open Spellblade example** and use **Save as expansion** to try the included example. Restart the game, create a new character and cycle right from Shaman. Spellblade starts with a short sword and rank 1 Flame Nova. Active starting skills fill the first available spell-book slot. Existing characters with a learned starter get a one-time repair on load if space is available. Save normally to keep it. Its independent tree lets Bash unlock through either Bind Wound or Flame Nova. Its base is Warrior, so it uses Warrior combat behavior and the selected race’s appearance and weapon animations. The example requires the official Nova pack.
+Use **Open** to select the [Spellblade manifest](../examples/spellblade/manifest.json) and use **Save as expansion** to try the included example. Restart the game, create a new character and cycle right from Shaman. Spellblade starts with a short sword and rank 1 Flame Nova. Active starting skills fill the first available spell-book slot. Existing characters with a learned starter get a one-time repair on load if space is available. Save normally to keep it. Its independent tree lets Bash unlock through either Bind Wound or Flame Nova. Its base is Warrior, so it uses Warrior combat behavior and the selected race’s appearance and weapon animations. The example requires the official Nova pack.
 
 1. Open a pack or start a new one. Use **Classes → Add class** to select a template and compatibility class. The seven presets are melee, ranged, spellcaster, hybrid, summoner, support and a minimal tree with one root. **Duplicate** copies a class and its local tree edits. Shared skill definitions remain shared.
 2. Set the display name, description, icon, availability and races. The race checkboxes cover all twelve appearances. The class ID and slot identify saved characters. Keep them and the compatibility class stable after publishing. The editor allocates slots 8 through 255 across active packs. Those 248 IDs share the compiled content budget with skills, trees and items. Keep published slots stable.
@@ -18,9 +18,9 @@ Original classes have overrides disabled by default. Select an original and choo
 ## Move a pack into a release
 
 1. Use **Save as expansion** to install a draft in `Content/Expansions/<id>`. Test it locally.
-2. From the default Reborn screen, click **Open vanguard (testing)** or select your expansion
-   from **Open testing pack** if several are installed. This opens the installed pack on the
-   **Pack** tab. Save edits and choose **Promote to official**. The same button appears in
+2. Use **Open** to select `Content/Expansions/<id>/manifest.json`, then select **Pack**.
+   Nova and Spellblade are excluded from automatic testing shortcuts.
+   Save edits and choose **Promote to official**. The same button appears in
    the sidebar on Items, Shops and Sets. Example files under `examples` are separate drafts.
    The editor validates the release without local test dependencies, then moves the folder
    to `Content/Official/<id>`. It keeps the pack ID and refuses to overwrite an existing folder.
@@ -151,7 +151,7 @@ The offscreen check expects the original Reborn and Vanguard examples. It saves 
 
 ## Skills
 
-Choose **Skills → Open skill examples** to explore the [Spellbook](../examples/spellbook/manifest.json) without installing it. Use **Save as expansion** to try those skills in a separate local gameplay profile. **Open official Nova pack** opens the separate official manifest that defines Flame Nova. Neither shortcut adds a skill to your current pack. **Add skill** creates a skill in your current pack.
+Choose **Skills → Open skill examples** to explore the [Spellbook](../examples/spellbook/manifest.json) without installing it. Use **Save as expansion** to try those skills in a separate local gameplay profile. To inspect Flame Nova, use **Open** to select the [official Nova manifest](../Content/Official/nova/manifest.json), then choose **Skills**. **Add skill** creates a skill in your current pack.
 
 New skills default to **All classes** on the Skills tab. Open **Class trees** to choose any combination of classes, regardless of race. Close the menu to apply the selection. Clearing the last individual checkbox restores **All classes**. The official Flame Nova and existing examples still target Wizards. The save slot is the numeric identity used by ranks and shortcuts. Allocate consecutive slots 102 through 229 across enabled packs (128 shared IDs). Each class can have up to 47 nodes including its originals. A skill for all classes occupies one ID and one node on each tree. The total pack payload limit still applies. Flame Nova occupies 102 and the example uses 103 through 107. Keep published IDs and slots stable. Removing or reusing a slot can invalidate characters.
 
@@ -197,6 +197,41 @@ Open [Skill Lab](../examples/skill-lab/manifest.json) with **Open** to inspect t
 - **Learned** applies even with no shortcut assigned. **Party aura** applies in range, including to the owner. **After cast** lasts for the specified number of player updates. **On cast** can heal immediately. **On damage** checks outgoing hits from the owner across attacks and **On hurt** checks incoming hits. **Wave hit** is specific to the modular spell. The editor offers applicable triggers for each effect. Critical and dodge chance roll separately from trigger chance.
 - The 76 original action choices reuse game behavior such as movement, beams, several arrows, knockback, summoning, conversion, growth and resurrection. Weapon, target and ally requirements still apply. The editor does not define new AI or physics. Preview motions and diagrams are illustrative. Check actual hits, companions, sounds and particles in game.
 
+### Combat rules
+
+In **Skills**, use **Combat rules** for up to eight ordered rules per skill. These can coexist with the eight original additional effects. No changes are needed to existing manifests. The following steps create a blast around the enemy you hit.
+
+1. Choose **Passive → Custom passive**. Remove the starter damage bonus if you only want the explosion. Add **+ Hit explosion**.
+2. Keep **On Hit**, **Explosion** and **Struck Enemy**. Set the amount, growth per rank, chance, radius in feet and target cap. An amount of 20 and growth of 5 deals 25 at rank two.
+3. Use **Include** to also damage the original victim or **Exclude** to damage only nearby enemies. The included victim counts toward the cap. Area hits exclude players and companions and cannot recursively trigger another blast. A burst uses flat damage. It does not inherit the triggering weapon's element or critical multiplier.
+4. Set **Every N events** to 3 for every third qualifying hit. Set the cooldown to 0 to count all qualifying hits. Conditions and the cooldown are checked before counting. At a multiple of N the rule rolls its chance. The timing fields count simulation updates.
+5. Put `{rule1}` in **Rank text** for the first rule's amount. Tokens follow rule order. Check the preview, assign the skill in **Trees**, validate and save. The character must learn the passive.
+
+**On hit** follows the owner's credited hits across weapons and spells. **On contact** applies only to that modular spell. **On cast** follows that skill's successful cast. Use **On pet hit** for companion damage. **On kill** checks lethal direct damage. **On critical** recognizes the native weapon critical roll and Reborn criticals. **On dodge** and **On block** use Reborn's avoidance rolls. A shield requirement is optional. **Periodic** needs a positive interval.
+
+**+ Mastery** starts with a learned sword damage modifier. Select another equipment family, switch to dual wield, or choose any equipment. Equipment conditions check what the character is holding, including when casting. Match all or any enabled conditions, require equipment plus any other condition, or allow equipment in place of all other conditions. Zero disables a threshold. Weakest means lowest current HP in the search radius.
+
+**Previous success** requires the immediately preceding rule on the same trigger. For example, add a mana gain after the explosion. **Active buff** checks for a temporary positive modifier on the caster. Temporary modifiers refresh, extend, stack or ignore reapplication. Extension and stacking use the selected cap. Each player has room for 48 concurrent temporary records, including per-target debuffs and pulsing areas. Rules with no free record cannot start another timed effect.
+
+**Total pulses** includes the first hit. Values above one reveal the interval, mana upkeep and channel behavior. Fixed pulses stay at the initial location. Stationary channels end when the caster moves. Follow caster keeps the effect centered on the owner after the first pulse. Hold button continues while at least one face or shoulder button held at the first pulse stays down. Insufficient mana stops further pulses. Dash, pull and knockback move in small horizontal steps. Test near walls and ledges when choosing distances.
+
+### Targeting, recipients and visual stages
+
+Open **Skills** and select the skill. Under **Targeting and impact**, choose **Customize targeting and visuals**. **Face on cast** turns toward the nearest enemy or the enemy with the lowest current HP within the aim range. If there is no candidate, the caster keeps the current heading. A modular spell can start at the caster, an enemy or a point ahead. Configured summons also have a **Summon center**. The group keeps its formation around the chosen position. Check forward placement near walls and ledges.
+
+**Visual stages** controls the cast burst, travel effect, impact burst and lingering effect. The lingering time uses 60 updates per second. Automatic travel uses the selected particle preset. Hidden suppresses travel while leaving the other stages available. A cone shares the same arc for hits and particles. Straight bolts can fan into up to eight separate trails with individual hit budgets. Bouncing requires a single lane. The hit sound override is independent of the cast sound.
+
+**Original actions** retain the original routine, including any hard-coded effects and equipment requirements. Turning a caster does not move a self-only action onto another character. To keep an original action and add a separately targeted effect, use **+ Cast projectile** or an **On cast** rule. To take full control of the main action, select **Replacement delivery**, then **Replace action**. This keeps the skill ID, slot and combat rules, and clears the original action, companion settings, original columns and rank overrides. Review the new spell's power, cost, requirements and descriptions before saving.
+
+**Combat rules** support these starting points.
+
+- **+ Party buff** increases damage by 10% for five seconds. **Apply to** can include the caster (Party), exclude the caster (Allies), select only the closest eligible ally or target the caster alone. Change the modifier, amount, per-rank growth, conditions, duration and stacking as needed.
+- **+ Enemy debuff** reduces damage dealt by enemies near the struck target. Damage dealt, damage reduction and movement speed can increase or decrease. Decreasing damage reduction makes a target take more damage. **Companions** affects the caster's active summons. Creatures support damage, damage reduction, critical chance and damage, dodge, block, life steal, movement speed and health regeneration. Player-only stats only offer player recipients. Health can be restored to creatures and players. Mana targets players.
+- **+ Cast projectile** launches a frost trail at the nearest enemy and triggers an explosion on arrival. Use **Center** to pick the destination, **Delivery** to choose instant or projectile, and **Area shape** to select a circle, cone or line. The projectile samples its destination at launch. Enemies can move out of the area. For a projectile, **Previous success** tests launch. Recipients are selected on impact. A line uses its full width and a cone uses its full angle. Both extend along the caster's heading at impact.
+- Rule travel, impact (**Burst effect**) and lingering visuals are independent of the main action. Effects use built-in presets. Cosmetic duration does not extend damage or a buff. Projectiles, timers and per-target modifiers share the 48 live records per caster. Up to 12 recent burst or lingering visuals are retained per seat.
+
+Older definitions keep the original combat encoding when the new options are at defaults. Rebuild existing game installations if the launcher requests an updated runner.
+
 ### Changing an original ability
 
 Overrides start **off**. In **Trees**, select an original node, choose **Override original for all classes…**, confirm, then edit a scaling column or add a bonus. Every class using that original ID receives the change, including existing characters who have learned it. The original saved rank is preserved. **Restore original values** removes both types of edit for that ID in this pack. Save, validate and restart.
@@ -239,7 +274,7 @@ Choose **Area spell** for Ring, Cone or Cloud, or **Projectile** for Bolt or Cha
 | Ember Bolt | Bolt | Travel toward a nearby enemy, with one hit per cast |
 | Siphoning Arc | Cone | A forward 90-degree sector with conditional healing on hit |
 
-- Choose physical, fire, cold, poison or shock separately from the particle preset and sounds. Visuals reuse native particle emitters. A bolt is a moving particle effect. A cone filters the hits of a radial effect.
+- Choose physical, fire, cold, poison or shock separately from the particle preset and sounds. Automatic travel uses native emitters for standard single projectiles and rings. Cones and fans use shaped trails.
 - Radius controls the area or jump distance. Range controls the initial projectile search. Speed controls travel and expansion. The original ring speed uses the disc timing. Chain hits are capped by the target count.
 - Secondary effects combine a status, bonus damage and healing under one condition and chance roll. Wounded checks the caster's health and Finisher checks the enemy's health against half maximum. First is limited to the first contact.
 - Freeze suspends normal updates until damage needs processing. Slow skips a percentage of updates. Burn and poison each deal timed damage every 30 updates. Repeated applications can refresh, extend duration or stack strength up to the chosen limit. Healing on hit uses a percentage of the low damage roll including bonus damage, capped by the target's remaining health and the caster's maximum health.

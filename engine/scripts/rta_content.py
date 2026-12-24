@@ -514,7 +514,7 @@ def skill_extension(skill):
     require(type(stats)==list and len(stats)<=5 and (native or 'columns' not in skill),'Invalid native scaling')
     effects=skill.get('effects',[])
     require(type(effects)==list and len(effects)<=8,'Use at most eight additional effects')
-    require(effects or skill['template']!='trait','A custom trait needs at least one effect')
+    require(effects or skill.get('rules') or skill['template']!='trait','A custom trait needs at least one effect')
     pets=companion_data(skill) if 'companions' in skill else b''
     if not native and not effects:return b''
     fields=[native,len(stats)]
@@ -629,7 +629,7 @@ def rank_fields(s):
         shape,status=s.get('shape','ring'),s.get('status','none')
         enabled=['radius','chance','bonus','drain']
         if shape!='cloud':enabled.append('speed')
-        if shape in ('bolt','chain'):enabled.append('range')
+        if shape in ('bolt','chain') or (s.get('travel') or {}).get('origin','caster')!='caster':enabled.append('range')
         if shape=='chain':enabled.append('targets')
         if shape=='cloud' or status!='none':enabled.append('duration')
         if status not in ('none','freeze'):enabled.append('strength')
@@ -656,9 +656,11 @@ def rank_value(rule,rank,caster):
 
 def rank_data(s):
     curves=s.get('progression',{})
+    require(type(s.get('rules',[]))==list and type(s.get('travel',{}))==dict,'Invalid combat or targeting data')
     fields=rank_fields(s)
     require(isinstance(curves,dict) and curves.keys()<=fields.keys(),'Remove progression for unavailable properties')
     tokens=set(fields)|{'rank','maxRank','name','caster'}
+    tokens.update('rule'+str(i+1) for i in range(len(s.get('rules',[]))))
     if s.get('companions'):tokens.add('creature')
     if len(s.get('companions',[]))==2:tokens.add('creature2')
     if s['template']=='fireRing':tokens.update(('element','shape'))
@@ -670,6 +672,7 @@ def rank_data(s):
                 'Unknown variable or invalid punctuation in '+key)
         # Bound expanded text before it reaches the guest UTF-16 buffers.
         widths={k:len(str(hi)) for k,(_,hi) in fields.items()}
+        widths.update({'rule'+str(i+1):4 for i in range(len(s.get('rules',[])))})
         widths.update(name=len(s['displayName']),rank=2,maxRank=2,caster=2,shape=5,element=8)
         for i,p in enumerate(s.get('companions',[])):
             creature=p['creature']
@@ -726,8 +729,145 @@ def decode_ranks(skill,raw):
     except StopIteration:raise ValueError(REPAIR) from None
     skill['progression']=curves
 
+# Advanced skill rows use stable ordinals shared with rta_skill_rules.hpp.
+RULE_FIELDS = dict(
+    event="onHit onCritical onKill onHurt onDodge onBlock onCast onContact periodic onPetDeath learned onPetHit".split(),
+    action="explosion heal mana freeze slow burn poison knockback pull dash damagePercent criticalChance criticalDamage dodgeChance blockChance damageReduction lifeSteal manaSteal maxHealth maxMana cooldownReduction strength intelligence dexterity stamina weaken expose healParty healthRegen manaRegen armor fireResist coldResist poisonResist diseaseResist magicResist attackSpeed manaDiscount experienceBonus goldBonus movementSpeed".split(),
+    origin=['struckEnemy','caster','nearestEnemy','weakestEnemy','forward'],
+    weapon="any unarmed oneHanded twoHanded dualWield shield bow throwing slashing blunt piercing sword axe staff".split(),
+    match=['all','any','weaponAndAny','weaponOrAll'], health=(0,100,0), mana=(0,100,0), enemyHealth=(0,100,0),
+    status=['any','frozen','slowed','burning','poisoned','weakened','exposed'],
+    distance=(0,60,0), chance=(1,100,100), every=(1,100,1), interval=(0,3600,0),
+    amount=(1,2000,20), growth=(0,300,0), radius=(0,40,8), limit=(1,32,8),
+    primary=['include','exclude'], duration=(1,3600,180), stacking=['refresh','extend','stack','ignore'],
+    stacks=(1,10,1), visual=['none','embers','frost','arcane','nature'],
+    repeats=(1,30,1), delay=(1,600,30), sustain=['fixed','stationary','followCaster','holdButton'],
+    upkeep=(0,999,0), requires=['none','previousSuccess','activeBuff'], speed=(1,60,20))
+BASE_RULE_FIELDS=RULE_FIELDS.copy()
+CREATURE_STATS={'damagePercent','damageReduction','criticalChance','criticalDamage','dodgeChance','blockChance','lifeSteal','healthRegen','movementSpeed'}
+RULE_FIELDS.update(recipient=['self','allies','party','nearestAlly','companions','enemies'],
+                   footprint=['circle','cone','line'],width=(1,30,3),arc=(1,360,90),change=['increase','decrease'],
+                   delivery=['instant','projectile'],trail=['none','embers','frost','arcane','nature','gold'],
+                   afterFx=['none','embers','frost','arcane','nature','gold'],afterTicks=(1,600,90),
+                   reach=(1,60,40))
+TRAVEL_FIELDS = dict(aim=['default','straight','seek','weakest'], lifetime=(1,600,600),
+    pierce=(0,11,0), bounce=(0,11,0), count=(1,8,1), spread=(0,180,45),
+    origin=['caster','nearestEnemy','weakestEnemy','forward'],impactSound=list(SKILL_CHOICES['sound']))
+def rule_defaults(schema):
+    return {k:v[0] if isinstance(v,list) else v[2] for k,v in schema.items()}
+
+BASE_TRAVEL_FIELDS=TRAVEL_FIELDS.copy()
+STAGE_FX=['none','embers','frost','arcane','nature','gold']
+TRAVEL_FIELDS.update(castFx=STAGE_FX,flightFx=['automatic','hidden']+STAGE_FX[1:],
+                     hitFx=STAGE_FX,lingerFx=STAGE_FX,lingerTicks=(1,600,90),
+                     facing=['unchanged','nearestEnemy','weakestEnemy'],aimRange=(1,60,20),arc=(1,360,90))
+def advanced_data(skill):
+    rules=skill.get('rules',[])
+    travel=skill.get('travel')
+    require(type(rules)==list and len(rules)<=8,'Use up to eight combat rules')
+    modular=skill['template']=='fireRing'
+    require(travel is None or modular or skill['template'] in ('native','fireWeapons','heal','diseaseBolt'),'Targeting requires an active skill')
+    if not rules and travel is None:return b''
+    # Keep existing packs byte-identical when all new fields are at defaults.
+    def custom(obj,base,schema):
+        require(type(obj)==dict and obj.keys()<=schema.keys(),'Invalid combat fields')
+        defaults=rule_defaults(schema)
+        return any(k not in base and (type(v)!=type(defaults[k]) or v!=defaults[k]) for k,v in obj.items())
+    extended=any(custom(r,BASE_RULE_FIELDS,RULE_FIELDS) for r in rules)
+    if travel is not None:
+        extended=custom(travel,BASE_TRAVEL_FIELDS,TRAVEL_FIELDS) or extended or not modular
+    data=[2 if extended else 1,len(rules)]
+    def emit(spec,schema,base):
+        require(type(spec)==dict and spec.keys()<=schema.keys(),'Invalid combat fields')
+        obj=rule_defaults(schema)|spec
+        if not extended:schema=base
+        for k,b in schema.items():
+            x=obj[k]
+            if isinstance(b,list):
+                require(x in b,'Invalid '+k)
+                data.append(b.index(x))
+            else:
+                require(type(x)==int and b[0]<=x<=b[1],f'{k} must be {b[0]} to {b[1]}')
+                data.append(x)
+        return obj
+    for i,spec in enumerate(rules):
+        a=emit(spec,RULE_FIELDS,BASE_RULE_FIELDS)
+        event,action=a['event'],a['action']
+        buff=10<=RULE_FIELDS['action'].index(action)<=24 or RULE_FIELDS['action'].index(action)>=28
+        target=a['recipient']
+        directed=target!='self' or (not buff and action not in ('heal','mana','healParty','dash'))
+        require(a['delivery']=='instant' or (directed and a['origin']!='caster'),'A projectile needs a destination away from the caster')
+        require(a['trail']=='none' or a['delivery']=='projectile','Choose projectile delivery to use a trail')
+        require(a['afterFx']=='none' or directed,'Choose a directed effect for lingering visuals')
+        require(a['change']=='increase' or (buff and action in ('damagePercent','damageReduction','movementSpeed') and event!='learned'),'Reductions require a timed damage, defence or movement modifier')
+        require(target=='self' or ((buff or action in ('heal','mana')) and event!='learned'),'Choose a timed modifier, heal or mana for other recipients')
+        require(target not in ('companions','enemies') or action in CREATURE_STATS or action=='heal','Choose a combat stat for creature targets')
+        require(a['footprint']=='circle' or directed,'Invalid effect area')
+        if directed or action=='dash':
+            require(a['origin']!='struckEnemy' or event in ('onHit','onCritical','onKill','onContact','onPetHit','onPetDeath'),'Select a caster or enemy center for this event')
+            require(action!='dash' or a['origin']!='caster','Dash needs a destination')
+        require(a['match'] not in ('weaponAndAny','weaponOrAll') or a['weapon']!='any','Choose the required equipment for this group')
+        require(event!='learned' or buff,'Learned rules need a passive modifier')
+        require(a['sustain']!='holdButton' or event in ('onCast','onHit','onContact'),'Held channels require a cast, hit or contact')
+        require(event!='periodic' or a['interval']>0,'Periodic rules need a positive interval')
+        require(event!='onContact' or skill['template']=='fireRing','Contact requires a modular combat skill')
+        require(event!='onCast' or skill['template'] in ('fireRing','native','heal','fireWeapons','diseaseBolt'),'Cast requires an active skill')
+        require(a['requires']!='previousSuccess' or (i and rules[i-1].get('event','onHit')==event and event!='learned'),'Chain rules must follow the same trigger')
+        require(event!='learned' or (a['every']==1 and a['chance']==100 and not a['interval'] and a['requires']=='none'),'Passive rules cannot roll or chain')
+        cap={'slow':95,'weaken':95,'expose':300,'dash':30,'pull':30,'knockback':30,'damagePercent':300,'criticalDamage':500,'cooldownReduction':95}.get(action,100 if buff and action not in ('maxHealth','maxMana') else 2000)
+        require(a['amount']+(skill['maxRank']-1)*a['growth']<=cap,f'{action} exceeds {cap} at final rank')
+    if travel is not None:
+        t=emit(travel,TRAVEL_FIELDS,BASE_TRAVEL_FIELDS)
+        if not modular:
+            allowed={'castFx','lingerFx','lingerTicks','facing','aimRange'}
+            if skill.get('companions'):allowed.add('origin')
+            require(all(t[k]==v for k,v in rule_defaults(TRAVEL_FIELDS).items() if k not in allowed),'Use modular delivery for projectile and contact options')
+        require(skill.get('shape')=='cone' or t['arc']==90,'Arc requires a cone')
+        require(t['count']==1 or (t['aim']=='straight' and not t['bounce']),'Multiple bolts require straight travel without bounce')
+        require(skill.get('shape')=='bolt' or not any(t[k]!=rule_defaults(TRAVEL_FIELDS)[k] for k in ('aim','pierce','bounce','count','spread','lifetime')),'Projectile settings require Bolt')
+    return (':'+','.join(map(str,data))).encode()
+
+def decode_advanced(skill,raw):
+    a=iter(map(int,raw.split(b',')))
+    def take(schema):
+        result={}
+        for k,b in schema.items():
+            n=next(a)
+            result[k]=b[n] if isinstance(b,list) else n
+        return result
+    try:
+        version=next(a)
+        require(version in (1,2),REPAIR)
+        n=next(a)
+        require(0<=n<=8,REPAIR)
+        skill['rules']=[take(RULE_FIELDS if version==2 else BASE_RULE_FIELDS) for _ in range(n)]
+        rest=list(a)
+        if rest:
+            a=iter(rest)
+            skill['travel']=take(TRAVEL_FIELDS if version==2 else BASE_TRAVEL_FIELDS)
+            require(next(a,None) is None,REPAIR)
+    except (StopIteration,IndexError,ValueError):
+        require(False,REPAIR)
+
+def rule_summary(skill):
+    if skill.get('template')!='trait' or skill.get('effects') or not skill.get('rules'):return ''
+    lines=[]
+    for i,rule in enumerate(skill['rules']):
+        action=rule.get('action','explosion')
+        label=re.sub('([A-Z])',r' \1',action).lower()
+        n=RULE_FIELDS['action'].index(action)
+        unit='%' if n==4 or 10<=n<=17 or n in (20,25,26) or n>=31 else ' ft' if 7<=n<=9 else ''
+        text=f'{label.capitalize()} {{rule{i+1}}}{unit}'
+        if action=='freeze':text='Freeze'
+        if rule.get('change')=='decrease':text='Reduce '+text.lower()
+        recipient=rule.get('recipient','self')
+        if recipient!='self':text+=' for '+('nearest ally' if recipient=='nearestAlly' else recipient)
+        if len(', '.join(lines+[text]))>132:break
+        lines.append(text)
+    return ', '.join(lines)+('.' if len(lines)==len(skill['rules']) else '...')
+
 def skill_row(skill, pack):
-    require(type(skill) is dict and set(skill)-set(SKILL_CHOICES)-set(SKILL_NUMBERS)-{'icon','description','effects','native','columns','companions','progression','rankDescription'}==set(SKILL_LIMITS)|{'id','tree','template','displayName'},
+    require(type(skill) is dict and set(skill)-set(SKILL_CHOICES)-set(SKILL_NUMBERS)-{'rules','travel','icon','description','effects','native','columns','companions','progression','rankDescription'}==set(SKILL_LIMITS)|{'id','tree','template','displayName'},
             'Invalid skill fields')
     uid=skill['id']
     require(isinstance(uid,str) and uid.startswith(pack+'.') and valid(uid[len(pack)+1:])
@@ -744,13 +884,16 @@ def skill_row(skill, pack):
     desc=skill.get('description','')
     require(type(icon) is int and (not icon or icon in SKILL_ICONS),'Unknown skill icon')
     extension=skill_extension(skill)
+    advanced=advanced_data(skill)
+    if not skill.get('rankDescription') and (summary:=rule_summary(skill)):
+        skill=dict(skill,rankDescription=summary)
     ranks=rank_data(skill)
     label=title.encode().hex()
     if icon or desc or skill.get('rankDescription'):
         label+=f'.{icon}.'+desc.encode().hex()
         if skill.get('rankDescription'):label+='.'+skill['rankDescription'].encode().hex()
     return ','.join([uid,label,str(SKILL_TYPES.index(skill['template'])),
-                     *(str(skill[k]) for k in SKILL_LIMITS),*map(str,skill_options(skill))]).encode()+extension+ranks
+                     *(str(skill[k]) for k in SKILL_LIMITS),*map(str,skill_options(skill))]).encode()+extension+ranks+advanced
 
 
 CLASS_LIMITS=dict(enabled=(0,1),races=(1,4095),strength=(1,99),intelligence=(1,99),
@@ -1083,7 +1226,8 @@ def decode_pack(raw):
                 plan.append(tuple(map(int,fields)))
                 continue
             require(not plan,REPAIR)
-            body,has_ranks,rank_bytes=row.partition(b'@')
+            row_core,advanced,raw=row.partition(b':')
+            body,has_ranks,rank_bytes=row_core.partition(b'@')
             base,sep,extension=body.partition(b'!')
             fields=base.decode('ascii').split(',')
             require(len(fields) in (11,11+len(SKILL_CHOICES)+len(SKILL_NUMBERS)) and fields[2] in tuple(map(str,range(len(SKILL_TYPES)))) and fields[3]==str(slot),REPAIR)
@@ -1103,6 +1247,7 @@ def decode_pack(raw):
                         value=SKILL_CHOICES[key][value]
                     skill[key]=value
             if len(label)==4:skill['rankDescription']=bytes.fromhex(label[3]).decode('ascii')
+            if advanced:decode_advanced(skill,raw)
             if sep:decode_extension(skill,extension)
             if has_ranks:decode_ranks(skill,rank_bytes)
             require(skill_row(skill,uid.split('.')[0])==row,REPAIR)
@@ -1458,6 +1603,8 @@ def prepare(root, game, progress, binary=None, *, reference=None, with_names=Fal
             unassigned=image.find(b"RTA_UNASSIGNED_V1")>=0
             grouped_links=image.find(b"RTA_GROUPS_V1")>=0
             multi_links=image.find(b"RTA_LINKS_V1")>=0
+            staged_rules=image.find(b"RTA_RULES_V2")>=0
+            has_rules=image.find(b"RTA_RULES_V1")>=0
             has_ranks=image.find(b"RTA_RANKS_V1")>=0
             companions=image.find(b"RTA_COMPANIONS_V2")>=0
             recipes=image.find(b"RTA_RECIPES_V1")>=0
@@ -1479,6 +1626,8 @@ def prepare(root, game, progress, binary=None, *, reference=None, with_names=Fal
         if binary and not multi_links:
             require(not any(row.startswith(b't,') and row.count(b',')>5 for row in blob.partition(b'~')[2].split(b';')),
                     "Rebuild this ISO for multiple skill prerequisites.")
+        if binary and not staged_rules:require(b":2," not in blob.partition(b"~")[2],"Rebuild this ISO for targeted modifiers and visual stages.")
+        if binary and not has_rules:require(b":" not in blob,"Rebuild this ISO for combat rules.")
         if binary and not has_ranks:require(b"@" not in blob and not re.search(rb",[^,]*[.][0-9]+[.][a-f0-9]*[.]",blob),"Rebuild this ISO for skill rank progression.")
         require(companions or b"^" not in blob.partition(b"~")[2],"Rebuild this ISO for companion skills.")
         require(recipes or b"!" not in blob.partition(b"~")[2],"Rebuild this ISO for composite skills.")
@@ -1543,7 +1692,7 @@ def validate_gameplay(blob):
     core, sep, skills = blob.partition(b'~')
     require(len(blob)<=PACK_LIMIT and
             re.fullmatch(rb'1\|[a-z0-9_,.;-]*(?:\|[a-z0-9_,.;]+(?:\|[0-9,;]+)?)?', core) and
-            (not sep or all(re.fullmatch(rb'c,[a-zA-Z0-9_,.]+',row) if row.startswith(b'c,') else re.fullmatch(rb'[a-z0-9_,.]+(?:![0-9,]+(?:\^[0-9,]+)?)?(?:@[0-9,]+)?', row)
+            (not sep or all(re.fullmatch(rb'c,[a-zA-Z0-9_,.]+',row) if row.startswith(b'c,') else re.fullmatch(rb'[a-z0-9_,.]+(?:![0-9,]+(?:\^[0-9,]+)?)?(?:@[0-9,]+)?(?::[0-9,]+)?', row)
                             for row in skills.split(b';'))), 'Invalid gameplay cache')
 
 

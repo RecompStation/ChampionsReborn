@@ -1,5 +1,6 @@
 // Compile with the generated layout of either supported edition.
 #include "ps2/rta_skill_effects.hpp"
+#include "ps2/rta_skill_trails.hpp"
 #include "ps2/rta_tree_art.hpp"
 #include <cassert>
 namespace ps2 {
@@ -45,6 +46,12 @@ int main(){
         for(int y=174;y<448;y++)for(int x=0;x<320;x++)
             assert(first[y*320+x]==next[(y-31)*320+x]);
     }
+    for(unsigned count=2;count<=8;count++)for(unsigned i=0;i<count;i++){
+        auto v=skill_geometry::lane(0,1,i,count,150);
+        assert(std::abs(v.x*v.x+v.y*v.y-1)<.0001f);
+        assert(skill_geometry::cone(v.x,v.y,0,1,150));
+        if(i==0 || i+1==count)assert(!skill_geometry::cone(v.x,v.y,0,1,149));
+    }
     Registry bad;
     assert(!bad.load("test.a,41,9,102,1,1,12,90,35,7,8"));
     assert(!bad.load("test.a,41,0,110,1,1,12,90,35,7,8"));
@@ -84,6 +91,143 @@ int main(){
     }
     std::fill_n(g_ram,kRamSize,0);
     const auto &r=registry();
+    if(std::getenv("RTA_RULE_TEST")){
+        assert(r.advanced && r.entries[0].combatRules.size()==8 && r.entries[0].travel.count==3);
+        constexpr unsigned owner=0x900000,p=0x910000,q=0x920000,far=0x930000,pet=0x940000;
+        st32(marker,magic);st32(party+80,4);st8(party+88,2);
+        st32(party+0x43d8,owner);put(party+172,20);put(party+176,60);put(party+196,100);
+        st32(party+0x4b08,2*65536+102);st32(party+0x4b0c,~0u);
+        unsigned i=0;
+        for(auto e:{p,q,far,pet}){
+            st32(e+12,e==pet?0x4020:32);put(e+552,100);put(e+556,100);
+            st8(e+560,i++);put(e+16,e==far?0:e==q?1040:1000);control(e);
+        }
+        st32(p+740,owner);
+        unsigned bits=std::bit_cast<unsigned>(10.f);
+        outgoingHit(p,bits,owner);
+        assert(std::bit_cast<float>(bits)==35 && real(q+552)==75 && ld32(q+740)==owner);
+        assert(real(far+552)==100 && real(pet+552)==100 && real(party+192)==3);
+        assert(real(petSeat(0)+572)==1000);
+        step(owner);step(owner);
+        assert(real(q+552)==50 && real(party+192)==3);
+        step(owner);step(owner);assert(real(party+172)==20);
+        st32(party+0x43f0,party+0x130);st32(party+0x130,(rta_layout::pal?0x3f8f50:0x3f7650)+64*15);
+        assert(rules::stat(0,rules::Damage)==50 && !rules::stat(0,rules::ManaDrain));
+        st32(party+0x43f4,party+0x178);assert(rules::stat(0,rules::ManaDrain)==10);
+        st32(party+0x43fc,party+0x200);assert(rules::stat(0,rules::Shield)==100);
+        rules::dispatch(0,rules::Cast,0,nullptr,102);
+        bits=std::bit_cast<unsigned>(10.f);outgoingHit(p,bits,owner);
+        assert(std::bit_cast<float>(bits)==55 && ld32(timer(p,1))==2);
+        step(owner);step(owner);step(owner);
+        assert(!rules::stat(0,rules::Critical));
+        assert(property(r.entries[0],"rule1",2,1)=="25");
+        // The same equipment filter can require one of two independent thresholds.
+        CombatRule grouped{};grouped.match=2;grouped.weapon=11;grouped.health=10;grouped.mana=80;
+        assert(rules::matches(0,grouped,p));grouped.weapon=12;assert(!rules::matches(0,grouped,p));
+        grouped.match=3;assert(!rules::matches(0,grouped,p));
+        grouped.health=90;assert(rules::matches(0,grouped,p));
+        CombatRule ring{};ring.primary=1;ring.radius=4;ring.limit=1;
+        put(q+552,100);put(p+552,100);
+        assert(rules::pulse(0,900,ring,12,p,1000,0,nullptr));
+        assert(real(p+552)==100 && real(q+552)==88);
+        st32(q+72,1); // Old actor slot is no longer valid.
+        assert(!rules::pulse(0,900,ring,12,p,1000,0,nullptr));
+        control(q);ring.action=rules::Burn;ring.duration=1;
+        assert(rules::pulse(0,900,ring,12,p,1000,0,nullptr));
+        control(q);assert(real(q+552)==76);
+        CombatRule bonus{};bonus.action=rules::AttackSpeed;bonus.stacking=2;bonus.stacks=2;
+        for(int j=0;j<3;j++)rules::reserve(0,820,bonus,0,10,60);
+        unsigned factor=std::bit_cast<unsigned>(100.f);
+        rules::haste(party,factor);assert(std::abs(std::bit_cast<float>(factor)-120)<.01f);
+        bonus.action=rules::Gold;rules::reserve(0,821,bonus,0,10,60);
+        unsigned amount=40;rules::reward(0,amount,rules::Gold);assert(amount==44);
+        bonus.action=rules::ManaDiscount;rules::reserve(0,822,bonus,0,50,60);
+        factor=std::bit_cast<unsigned>(100.f);rules::discount(party,factor);
+        assert(std::bit_cast<float>(factor)==50);
+        CombatRule channel=r.entries[0].combatRules[0];channel.sustain=1;channel.repeats=4;channel.delay=1;channel.upkeep=3;
+        put(party+192,10);put(p+552,100);
+        assert(rules::fire(0,816,channel,1,p,nullptr));
+        put(owner+16,15);
+        auto rec=rules::live(0);while(rec<rules::live(0)+3072 && ld32(rec)!=816)rec+=64;
+        assert(rec<rules::live(0)+3072 && ld32(rec+28)==1);
+        step(owner);assert(!ld32(rec));
+        assert(real(party+192)==10 && real(p+552)==99);
+        constexpr unsigned pad=rta_layout::yes+36;
+        st32(pad,32);rules::dispatch(0,rules::Contact,p,nullptr,102);
+        step(owner);assert(real(party+192)==8);
+        st32(pad,0);step(owner);assert(real(party+192)==8);
+        unsigned w=0x960000;
+        st32(w+8,objects);st32(w+12,owner);put(w+28,16);
+        beginWave(w);unsigned radius=0,maximum=0;
+        assert(skipEmitter(w) && (ld32(track(w)+56)&15)==2);
+        for(int i=0;i<18;i++)advance(w,radius,maximum);
+        // Exercise the scene's actual emitter. Every lane head must coincide
+        // with a legal contact, and an exhausted lane must disappear.
+        auto heads=[&](){
+            unsigned n=0;
+            skill_geometry::trails([&](unsigned color,float x,float y,float,float fade){
+                assert(color==2);
+                if(fade==1){
+                    put(p+16,x);put(p+20,y);
+                    assert(accepts(w,p));n++;
+                }
+            });
+            return n;
+        };
+        assert(heads()==3);
+        st8(track(w)+48,1);assert(heads()==2);st8(track(w)+48,0);
+        auto info=ld32(track(w)+56);
+        st32(track(w)+56,2|(1<<4)|(1<<8)|(60<<12));
+        unsigned samples=0;
+        skill_geometry::trails([&](unsigned,float x,float y,float,float){
+            assert(skill_geometry::cone(x-real(w+28),y-real(w+32),1,0,60));samples++;
+        });
+        assert(samples>=9);
+        st32(track(w)+56,info);
+        put(p+16,16+72*.70710678f);put(p+20,72*.70710678f);
+        assert(accepts(w,p));put(p+20,130);assert(!accepts(w,p));
+        for(int i=0;i<3;i++)advance(w,radius,maximum);
+        assert(!track(w));
+        assert(r.entries[0].travel.lingerTicks==112 && r.entries[0].travel.hitFx==4);
+        assert(ld32(petSeat(0)+560+((ld32(petSeat(0)+548)-1)%12)*24+8)==(112*256+3));
+        put(owner+16,0);put(p+16,30);put(p+20,0);
+        CombatRule grant{};grant.action=rules::Damage;grant.origin=1;grant.recipient=1;grant.duration=2;
+        constexpr unsigned ally=0x970000;
+        st32(rules::hero(1)+0x43d8,ally);put(rules::hero(1)+172,100);put(ally+16,12);
+        assert(rules::fire(0,816,grant,20,0,nullptr));
+        assert(rules::stat(1,rules::Damage)==20 && !rules::received(owner,rules::Damage));
+        CombatRule aid=grant;aid.action=rules::Heal;aid.recipient=3;
+        put(rules::hero(1)+176,120);
+        assert(rules::fire(0,817,aid,50,0,nullptr));
+        assert(real(rules::hero(1)+172)==120 && real(party+172)==20);
+        step(owner);assert(rules::stat(1,rules::Damage)==20);
+        step(owner);assert(!rules::stat(1,rules::Damage));
+        grant.recipient=5;grant.change=1;grant.footprint=1;grant.arc=60;
+        assert(rules::fire(0,816,grant,25,0,nullptr));
+        assert(creatureDamage(p,owner,100)==75);
+        put(p+20,40);assert(!rules::inside(grant,owner,p,0,0));
+        grant.footprint=2;grant.width=2;assert(!rules::inside(grant,owner,p,0,0));
+        st32(p+72,99);assert(creatureDamage(p,owner,100)==100);
+        auto petRow=petRecord(0,0);st32(petRow,pet);st32(petRow+8,owner);
+        st32(pet+168,0x400000);put(pet+16,24);grant.recipient=4;grant.change=0;
+        assert(rules::fire(0,817,grant,50,0,nullptr));
+        assert(creatureDamage(pet,p,100)==150);
+        st32(pet+72,1);assert(creatureDamage(pet,p,100)==100);
+        CombatRule shot=r.entries[0].combatRules[0];shot.delivery=1;shot.trail=3;
+        put(p+20,0);put(p+552,100);control(p);
+        assert(rules::fire(0,816,shot,10,p,nullptr));
+        unsigned trail=0;
+        skill_geometry::trails([&](unsigned color,float,float,float,float){assert(color==3);trail++;});
+        assert(trail==8);
+        for(int tick=0;tick<7;tick++)step(owner);
+        assert(real(p+552)==100);
+        step(owner);assert(real(p+552)==90);
+        assert(rules::fire(0,816,shot,10,p,nullptr));
+        put(p+16,200);
+        for(int tick=0;tick<10;tick++)step(owner);
+        assert(real(p+552)==90);
+        return 0;
+    }
     if(std::getenv("RTA_CLASS_TEST")){
         auto high=r.profile(217);
         assert(high && high->weapon==15 && r.find(102)->allows(217));
@@ -128,6 +272,12 @@ int main(){
         assert(f && std::fread(g_ram,1,kRamSize,f)==kRamSize);
         std::fclose(f);
         assert(install());
+        if(r.advanced){
+            assert(r.count==1 && r.entries[0].combatRules.size()==8);
+            assert(ld32(bank+4*102)==object(0));
+            std::puts("Verified advanced skill installation on disc memory.");
+            return 0;
+        }
         for(unsigned i=0;i<r.count;i++){
             auto src=ld32(table+4*r.entries[i].native),dst=object(i);
             assert(src && dst==ld32(bank+4*(102+i)));
@@ -261,6 +411,8 @@ int main(){
     for(unsigned n=0;n<3;n++){
         unsigned a=pet+n*2048,source=nextPet(object(11),actor,1,0,pos,n==0);
         assert(source && ld16(source+24)==(n==2?20:4));
+        float shift=pack->travel.origin==3?12.f*pack->travel.aimRange:0.f;
+        assert(std::abs(real(pos)-real(actor+16)-(shift+(n==0?22:n==1?-22:0)))<.001f);
         st32(a+12,0x4020);st32(a+168,0x400000);
         put(a+552,100);put(a+556,100);
         spawnedPet(source,a,actor);

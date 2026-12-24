@@ -45,6 +45,84 @@ class Skills(unittest.TestCase):
     def build(self):
         return c.compile_packs({**self.sources,'nova':json.dumps(self.nova).encode()}.items())
 
+    def combat_fixture(self):
+        s=self.skill
+        s['rules']=[
+            dict(action='explosion',event='onHit',visual='embers',amount=20,growth=5,radius=4,repeats=2,delay=2,sustain="stationary"),
+            dict(action='mana',event='onHit',requires='previousSuccess',amount=3),
+            dict(action='damagePercent',event='learned',weapon='sword',amount=50),
+            dict(action='explosion',event='onContact',origin='caster',sustain='holdButton',repeats=3,delay=1,upkeep=2),
+            dict(action='criticalChance',event='onCast',duration=3,amount=100),
+            dict(action='freeze',event='onCritical',duration=2,radius=0),
+            dict(action='manaSteal',event='learned',amount=10,weapon='dualWield'),
+            dict(action='blockChance',event='learned',amount=100,weapon='shield')]
+        s.update(shape='bolt',travel=dict(aim='straight',count=3,spread=90,lifetime=20,
+                      castFx='gold',flightFx='frost',hitFx='nature',lingerFx='arcane',lingerTicks=112))
+        return self.build()
+
+    def test_legacy_rule_bytes(self):
+        s=self.skill
+        s.update(rules=[dict(event='onHit',action='explosion')],travel=dict(origin='nearestEnemy'))
+        baseline=self.build()
+        self.assertIn(b':1,',baseline)
+        s['travel'].update(facing='unchanged',castFx='none',flightFx='automatic',arc=90)
+        s['rules'][0].update(recipient='self',footprint='circle',delivery='instant')
+        self.assertEqual(self.build(),baseline)
+        self.assertEqual(c.decode_pack(c.encode_pack(baseline)),baseline)
+        for extra in [dict(arc=True),dict(trail='bogus'),dict(recipient='allies'),dict(unknown=None)]:
+            s['rules']=[extra]
+            with self.assertRaises(ValueError):self.build()
+
+    def test_directed_effects(self):
+        s=self.skill
+        rule=dict(event='onCast',action='damagePercent',origin='caster',footprint='cone',arc=65,change='decrease')
+        s.update(rules=[rule],travel=dict(facing='weakestEnemy',aimRange=15,castFx='gold',lingerFx='arcane'))
+        for target in c.RULE_FIELDS['recipient'][1:]:
+            rule.update(recipient=target)
+            blob=self.build()
+            self.assertIn(b':2,',blob)
+            self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
+        for invalid in [dict(action='manaRegen'),dict(arc=0),dict(event='learned'),dict(recipient='typo')]:
+            s['rules']=[rule|invalid]
+            with self.assertRaises(ValueError):self.build()
+        rule.update(origin='nearestEnemy',delivery='projectile',trail='frost',afterFx='gold')
+        s.update(template='native',native=11,rules=[rule])
+        blob=self.build()
+        self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
+        s.update(companions=GROUP)
+        s['travel']['origin']='nearestEnemy'
+        blob=self.build()
+        self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
+        s['travel']['flightFx']='gold'
+        with self.assertRaises(ValueError):self.build()
+
+    def test_all_rule_actions(self):
+        for i,action in enumerate(c.RULE_FIELDS['action']):
+            with self.subTest(action=action):
+                event='learned' if 10<=i<=24 or i>=28 else 'onHit'
+                self.skill.update(template='trait',rules=[dict(action=action,event=event)],
+                                  rankDescription='{rule1} per trigger.')
+                blob=self.build()
+                self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
+        self.skill.update(rules=[dict(event='periodic',action='heal',interval=0)])
+        with self.assertRaises(ValueError):self.build()
+
+    def test_combat_rules(self):
+        blob=self.combat_fixture()
+        self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
+        for change in [dict(interval=-1),dict(event='learned'),dict(requires='previousSuccess'),dict(delay=0),dict(radius=1000)]:
+            r=self.skill['rules'][0]
+            self.skill['rules'][0]=dict(r,**change)
+            with self.assertRaises(ValueError):self.build()
+            self.skill['rules'][0]=r
+        self.skill['travel']['aim']='seek'
+        with self.assertRaises(ValueError):self.build()
+        del self.skill['travel']
+        self.skill.update(template='trait',rules=[dict(event='onHit')])
+        del self.skill['shape']
+        blob=self.build()
+        self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
+
     def spellblade(self):
         return json.loads((ENGINE.parent/'examples/spellblade/manifest.json').read_bytes())
 
@@ -446,6 +524,10 @@ class Skills(unittest.TestCase):
                               progression=dict(level=dict(mode='linear',base=4,growth=2,cap=40),
                                                damage=dict(mode='fixed',base=125)))
         else:
+            self.skill.update(shape='bolt',travel=dict(aim='straight',count=3,spread=75,castFx='gold',
+                              flightFx='frost',hitFx='arcane',lingerFx='nature',lingerTicks=90))
+            self.skill['rules']=[dict(event='onHit',action='explosion',origin='struckEnemy',amount=8,visual='embers',radius=5),
+                dict(event='onCast',action='damagePercent',recipient='party',origin='caster',amount=5,duration=60,stacking='stack',stacks=2)]
             self.skill['progression']=dict(radius=dict(mode='linear',base=8,growth=1,cap=16),
                                            power=dict(mode='linear',base=35,growth=7,cap=90))
         self.nova['skillOverrides']={'2':[dict(index=0,base=22,growth100=300)]}
@@ -505,6 +587,7 @@ class Skills(unittest.TestCase):
                 skill=dict(self.skill,template='native',native=11,slot=103,id='companions.guard',tree='warrior')
                 if pets:
                     skill['companions']=pets
+                    skill['travel']=dict(origin='nearestEnemy',aimRange=12,castFx='nature')
                     skill['rankDescription']='Summon {count} level {level} {creature}.'
                     skill['progression']=dict(level=dict(mode='caster',offset=2,cap=60))
                 manifest=dict(schema=1,id='companions',version=1,requires={'reborn':1},
@@ -595,6 +678,7 @@ class Skills(unittest.TestCase):
         del self.nova['skills'][-1]['native'],self.nova['skills'][-1]['columns']
         self.nova['skills'].append(dict(json.loads(self.sources['nova'])['skills'][0],slot=113,id='nova.pack',
                                         template='native',native=11,companions=GROUP,
+                                        travel=dict(origin='forward',aimRange=8),
                                         rankDescription='{count} {creature} Lv {level}, {damage}% damage. Mana {mana}.',
                                         progression=dict(level=dict(mode='caster',offset=-16,cap=40),
                                             mana=dict(mode='linear',base=12,growth=2,cap=18),
@@ -613,6 +697,9 @@ class Skills(unittest.TestCase):
         self.nova['skills']=[dict(self.nova['skills'][0],id='nova.audit'+str(n),slot=i+102,
             tree=jobs[i%7],native=n,template='native') for i,n in enumerate(sorted(c.NATIVE_SKILLS))]
         audit,names=c.split_names(self.build())
+        self.nova=json.loads(self.sources['nova'])
+        self.skill=self.nova['skills'][0]
+        combat,combatNames=c.split_names(self.combat_fixture())
         cc=ENGINE/'tools/portable/llvm-mingw/bin/clang++.exe'
         with tempfile.TemporaryDirectory() as tmp:
             for game in ('rta','rta-eu-101'):
@@ -620,6 +707,8 @@ class Skills(unittest.TestCase):
                 subprocess.run([cc if cc.is_file() else 'c++','-std=c++20','-O2','-static',
                     '-I',ENGINE/'runtime/include','-I',ENGINE/'generated'/game,
                     Path(__file__).with_suffix('.cpp'),'-o',target],check=True)
+                subprocess.run([target],env=dict(env,RTA_RULE_TEST='1',RTA_CONTENT_V1=combat.decode(),
+                    RTA_ITEM_NAMES=combatNames),check=True,timeout=10)
                 subprocess.run([target],env=env,check=True,timeout=10)
                 pack=self.spellblade()
                 pack["classes"].append(dict(id="spellblade.high",displayName="High",base="cleric",slot=217,weapon=15,shield=127))
@@ -631,6 +720,8 @@ class Skills(unittest.TestCase):
                     RTA_ITEM_NAMES=titles),check=True,timeout=10)
                 ram=ENGINE/'games'/game/'explore_ram.bin'
                 if ram.is_file():
+                    subprocess.run([target],check=True,timeout=10,env=dict(env,RTA_ACTION_AUDIT=str(ram),
+                        RTA_CONTENT_V1=combat.decode(),RTA_ITEM_NAMES=combatNames))
                     subprocess.run([target],check=True,timeout=10,env=dict(env,RTA_ACTION_AUDIT=str(ram),
                         RTA_CONTENT_V1=audit.decode(),RTA_ITEM_NAMES=names))
 

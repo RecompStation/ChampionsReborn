@@ -436,6 +436,13 @@ struct RtaOptions {
                     plus(0xc4,profile->mana+(level-1)*profile->manaGrowth);
                 }
             }
+            if(skills::registry().advanced && (p-skills::party)%0x4c30==0){
+                unsigned seat=(p-skills::party)/0x4c30;
+                for(unsigned i=0;i<2;i++){
+                    auto addr=p+(i?196:176);
+                    skills::put(addr,skills::real(addr)+skills::rules::stat(seat,skills::rules::HealthMax+i));
+                }
+            }
             if(race==Barbarian)st32(p+0xb0,scaled(ld32(p+0xb0),1.05f));
             if(race==Erudite)st32(p+0xc4,scaled(ld32(p+0xc4),1.05f));
         }
@@ -448,6 +455,13 @@ struct RtaOptions {
             return amount;
         }
         void resist(unsigned p) const {
+            if(skills::registry().advanced){
+                unsigned a=ld32(p+0x43d8);
+                if(skills::actorAddress(a))for(unsigned i=0;i<5;i++){
+                    auto at=a+92+4*i;
+                    skills::put(at,skills::real(at)+skills::rules::playerStat(p,skills::rules::Fire+i)*.01f);
+                }
+            }
             if(passive(p)!=Dark)return;
             unsigned actor=ld32(p+0x43d8);
             if(!actor)return;

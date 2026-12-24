@@ -99,5 +99,24 @@ if __name__=='__main__':
     us=audit('rta',next((ROOT/'isos').glob('*USA*.iso')))
     eu=audit('rta-eu-101',next((ROOT/'isos').glob('*Europe*.iso')))
     assert us==eu
+    # Every original player-tree placement must have a known reuse path.
+    import collections
+    places=collections.defaultdict(list)
+    for job,nodes in rta_content.trees.TREES.items():
+        for sid,kind,x,y,parent,key in nodes:
+            places[(kind,sid)].append(job)
+    spells={sid for kind,sid in places if kind}
+    masks={sid for kind,sid in places if not kind}
+    assert spells==set(rta_content.NATIVE_SKILLS)|rta_content.FIXED_SKILLS
+    assert masks=={16,64,512,131072,262144}
+    assert {i for i,_,_ in us}-spells=={3,24,25,27,28,29,30,100,101}
+    if '--coverage' in sys.argv:
+        print('ID | Record | Authoring path | Trees')
+        print('---|---|---|---')
+        for i,name,_ in us:
+            path='Native action' if i in rta_content.NATIVE_SKILLS else 'Fixed ID' if i in spells else 'Outside player trees'
+            print(i,name,path,', '.join(places.get((1,i),[])),sep=' | ')
+        for i,name in zip(sorted(masks),['Bind Wound','Endurance','Concentration','Slam','Dual Wield']):
+            print(i,name,'Ability mask',', '.join(places[(0,i)]),sep=' | ')
     if '--list' in sys.argv:
         for row in us:print(*row)

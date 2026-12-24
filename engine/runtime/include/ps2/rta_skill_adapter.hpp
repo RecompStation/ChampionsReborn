@@ -1,6 +1,7 @@
 #pragma once
 #include "ps2/memory.hpp"
 #include "ps2/rta_skills.hpp"
+#include "ps2/rta_skill_geometry.hpp"
 #include "rta_layout.hpp"
 #include <bit>
 #include <optional>
@@ -19,7 +20,7 @@ constexpr unsigned party=rta_layout::pal?0x4da3f0:0x4d8af0;
 constexpr unsigned bank=0x40000, marker=bank+1024, cooldowns=bank+1280, objects=bank+4096;
 constexpr unsigned presentationBase=objects+skillCapacity*160;
 constexpr unsigned pages=presentationBase+skillCapacity*512;
-constexpr unsigned waves=0x72000;
+constexpr unsigned waves=skill_geometry::waveBase;
 static_assert(bank+4*(skillEnd+1)<=marker && cooldowns+16*skillCapacity<=bank+3600);
 constexpr unsigned original(unsigned job){
     constexpr unsigned offsets[]={18584,20024,19304,20744,21464,22304,23064};
@@ -178,7 +179,9 @@ inline void writePage(unsigned index,unsigned seat){
     }
     for(unsigned k=0;k<40;k+=4)st32(page(index,seat)+40*b.size+k,ld32(original(job)+40*nativeCount[job]+k));
 }
+namespace rules { inline unsigned attributeBonus(unsigned,unsigned); }
 inline bool install(){
+    attributeRule=rules::attributeBonus;
     auto &r=registry();
     if(!r.count && !r.edited && r.overrides.empty())return false;
     if(ld32(marker)==magic)return true;
@@ -192,6 +195,7 @@ inline bool install(){
     for(unsigned i=bank;i<page(7);i+=4)if(ld32(i))return false;
     for(unsigned i=0x5b000;i<0x5c000;i+=4)if(ld32(i))return false;
     for(unsigned i=0;i<128*64;i+=4)if(ld32(waves+i))return false;
+    if(r.advanced)for(unsigned i=0x6a000;i<0x70000;i+=4)if(ld32(i))return false;
     for(unsigned i=0;i<40960;i+=4)if(ld32(0x60000+i))return false;
     for(unsigned i=1;i<=101;i++){
         unsigned src=ld32(table+i*4);
@@ -230,7 +234,7 @@ inline bool install(){
         }
     }
     st32(marker,magic);
-    std::fprintf(stderr,"[RTA_CLASSES_V2] [RTA_UNASSIGNED_V1] [RTA_GROUPS_V1] [RTA_LINKS_V1] [RTA_RANKS_V1] [RTA_COMPANIONS_V2] [RTA_COMPANIONS_V1] [RTA_RECIPES_V1] [RTA_PASSIVES_V1] [RTA_SKILLS_V2] [RTA_TREES_V1] [RTA_SKILL_CAP128_V2] registered %u skills\n",r.count);
+    std::fprintf(stderr,"[RTA_RULES_V2] [RTA_RULES_V1] [RTA_CLASSES_V2] [RTA_UNASSIGNED_V1] [RTA_GROUPS_V1] [RTA_LINKS_V1] [RTA_RANKS_V1] [RTA_COMPANIONS_V2] [RTA_COMPANIONS_V1] [RTA_RECIPES_V1] [RTA_PASSIVES_V1] [RTA_SKILLS_V2] [RTA_TREES_V1] [RTA_SKILL_CAP128_V2] registered %u skills\n",r.count);
     return true;
 }
 inline unsigned address(unsigned addr){
@@ -295,6 +299,10 @@ inline std::string creatureName(unsigned id){
     return id>=101 && id<=136?names[id-101]:"Companion";
 }
 inline std::string property(const Skill& s,std::string_view key,unsigned n,unsigned caster){
+    if(key.starts_with("rule") && key.size()==5 && key[4]>='1' && unsigned(key[4]-'1')<s.combatRules.size()){
+        const auto& rule=s.combatRules[key[4]-'1'];
+        return std::to_string(rule.amount+(std::max(1u,n)-1)*rule.growth);
+    }
     if(key=="name")return s.title;
     if(key=="rank")return std::to_string(n);
     if(key=="maxRank")return std::to_string(s.ranks);
@@ -350,6 +358,7 @@ inline std::string defaultDetails(const Skill& s){
     if(s.attribute())return "Permanently increases an attribute while this skill is learned.";
     if(s.type==10){
         constexpr const char* events[]={"while learned","after casting","on cast","when dealing damage","when taking damage","on spell contact","in a party aura"};
+        if(s.effects.empty() && !s.combatRules.empty())return "Passive combat rules while learned.";
         std::string text="Passive effects";
         unsigned seen=0;
         for(auto& e:s.effects)if(!(seen&(1u<<e.event))){
@@ -362,6 +371,8 @@ inline std::string defaultDetails(const Skill& s){
     return {};
 }
 inline std::string defaultRank(const Skill& s){
+    if(s.type==10 && s.effects.empty() && !s.combatRules.empty() && !s.combatRules.front().action)
+        return "Explosion deals {rule1} damage.";
     if(!s.pets.empty()){
         if(s.pets.size()==2)return "{count} x {creature} Lv {level}, {count2} x {creature2} Lv {level2}.";
         std::string text="{count} x {creature} Lv {level}.";
@@ -409,6 +420,7 @@ inline unsigned title(unsigned ptr,unsigned fallback){
 // The local prediction clone simulates future inputs. It may consult
 // the confirmed cooldown but must never advance or consume it.
 constexpr unsigned prediction=rta_layout::pal?0x4040bc:0x4027bc;
+namespace rules {inline void update(unsigned,unsigned);}
 inline void step(unsigned actor){
     if(actor==ld32(prediction))return;
     if((!registry().count && !registry().composite) || ld32(marker)!=magic)return;
@@ -416,6 +428,7 @@ inline void step(unsigned actor){
     if(seat>=4)return;
     unsigned a=bank+3600+seat*4;
     st32(a,ld32(a)+1);
+    rules::update(seat,actor);
 }
 inline unsigned rank(unsigned seat,unsigned id){
     for(unsigned i=0;i<48;i++){
@@ -564,6 +577,7 @@ inline std::optional<Companion> petSpec(unsigned r){
 }
 // Keep a private action record per owner and species. The original action
 // builds its own actor, animation, AI and friendly links, including death cleanup.
+namespace rules {inline unsigned choose(unsigned,unsigned,bool);}
 inline unsigned nextPet(unsigned ptr,unsigned owner,unsigned rank,unsigned heading,unsigned pos,bool first){
     auto s=lookup(ptr);
     if(!s || s->pets.empty() || owner==ld32(prediction) || ld32(owner+968)>=4)return ptr;
@@ -571,6 +585,17 @@ inline unsigned nextPet(unsigned ptr,unsigned owner,unsigned rank,unsigned headi
     if(first){
         st32(b,0);st32(b+4,rank);st32(b+8,heading);st32(b+12,ptr);
         for(unsigned j=0;j<3;j++)st32(b+16+j*4,ld32(pos+4*j));
+        // Sample once for the whole group, including non-default formations.
+        if(s->travel.origin==3){
+            float angle=ld16(owner+56)*.00009587379924f;
+            for(unsigned j=0;j<2;j++){
+                float v=std::bit_cast<float>(ld32(owner+16+j*4));
+                st32(b+16+4*j,std::bit_cast<unsigned>(v+12.f*s->travel.aimRange*(j?std::sin(angle):std::cos(angle))));
+            }
+        }else if(s->travel.origin){
+            if(auto target=rules::choose(owner,s->travel.aimRange,s->travel.origin==2))
+                for(unsigned j=0;j<3;j++)st32(b+16+4*j,ld32(target+16+4*j));
+        }
     }
     unsigned n=ld32(b),last=0;
     for(unsigned j=0;j<s->pets.size();j++){
@@ -601,7 +626,7 @@ inline unsigned nextPet(unsigned ptr,unsigned owner,unsigned rank,unsigned headi
         }
         if(e.formation){
             for(unsigned k=0;k<2;k++){
-                float v=std::bit_cast<float>(ld32(owner+16+k*4));
+                float v=std::bit_cast<float>(ld32((s->travel.origin?b:owner)+16+k*4));
                 v+=(k?y[n]:x[n])*(e.formation==1?22.f:45.f);
                 st32(pos+k*4,std::bit_cast<unsigned>(v));
             }
@@ -633,6 +658,8 @@ inline void spawnedPet(unsigned obj,unsigned p,unsigned owner){
     petBurst(seat,p,e.arrival?e.arrival:(e.count>1 || s->pets.size()>1?5:0));
     if(std::getenv("RTA_SKILL_TRACE"))std::fprintf(stderr,"[pets] spawned %u seat %u id %u actor %x health %.1f active %u\n",s->slot,seat,e.creature,p,std::bit_cast<float>(ld32(p+552)),alivePet(r,seat));
 }
+#include "ps2/rta_skill_rules.hpp"
+namespace rules { inline unsigned attributeBonus(unsigned seat,unsigned i){return stat(seat,Strength+i);} }
 inline bool ready(unsigned ptr,unsigned actor,bool consume=true){
     auto s=lookup(ptr);
     if(!s)return true;
@@ -642,10 +669,14 @@ inline bool ready(unsigned ptr,unsigned actor,bool consume=true){
     if(!level || level>s->ranks)return false;
     unsigned tick=ld32(bank+3600+seat*4);
     unsigned last=cooldowns+(s->slot-102)*16+seat*4;
-    if(ld32(last) && tick-(ld32(last)-1)<s->value(1,level,s->cooldown))return false;
+    if(ld32(last) && tick-(ld32(last)-1)<s->value(1,level,s->cooldown)*(100-std::min(95u,rules::stat(seat,rules::Cooldown)))/100)return false;
     if(!consume || actor==ld32(prediction))return true;
     if(std::getenv("RTA_SKILL_TRACE"))std::fprintf(stderr,"[skills] cast %u seat %u tick %u rank %u\n",s->slot,seat,tick,rank(seat,s->slot));
     st32(last,tick+1);
+    rules::aim(actor,s->travel);
+    petBurst(seat,actor,s->travel.castFx);
+    if(s->type)rules::linger(seat,actor,s->travel,real(actor+16),real(actor+20));
+    rules::dispatch(seat,rules::Cast,0,nullptr,s->slot);
     unsigned index=0;
     for(auto &e:s->effects){
         if(e.event==Effect::Cast && passes(e,seat,s->slot,index))restore(seat,e,e.value(level));

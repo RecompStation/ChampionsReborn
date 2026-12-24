@@ -193,9 +193,9 @@ public partial class Editor
         release.Children.Add(Text(status switch {
             "Testing"=>"This expansion runs locally. Promote it to include it in the next release.",
             "Official"=>"Included in the next release. Moving it to testing removes it from the official build.",
-            "Built-in"=>"Base and Reborn are always included. Open a testing pack from the sidebar to see Promote to official.",
+            "Built-in"=>"Base and Reborn are always included. Use Open to select a testing pack’s manifest and see Promote to official.",
             _ when File.Exists(Pack.At($"Content/Expansions/{Id}/manifest.json"))=>
-                "This is a separate copy. Open the installed testing pack from the sidebar to promote it.",
+                "This is a separate copy. Use Open to select the installed testing manifest for promotion.",
             _=>"Save as expansion first, then promote the installed copy here."
         },13));
         if(status is "Testing" or "Official"){

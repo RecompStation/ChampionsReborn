@@ -52,6 +52,17 @@ public partial class Editor
             foreach(var field in catalog["skillChoices"]!.AsObject().Concat(catalog["skillNumbers"]!.AsObject()))
                 if(field.Key!="animation")skill.Remove(field.Key);
         }
+        if(skill["travel"] is JsonObject travel){
+            if(next is not ("fireRing" or "native" or "heal" or "fireWeapons" or "diseaseBolt"))skill.Remove("travel");
+            else{
+                if(key!="bolt")foreach(string field in new[]{"count","aim","bounce","pierce","spread","lifetime"})travel.Remove(field);
+                if(key!="cone")travel.Remove("arc");
+                if(next!="fireRing"){
+                    foreach(string field in new[]{"flightFx","hitFx","impactSound"})travel.Remove(field);
+                    if(id is not (11 or 90))travel.Remove("origin");
+                }
+            }
+        }
         skill["template"]=next;
         if(native){
             skill["native"]=id;

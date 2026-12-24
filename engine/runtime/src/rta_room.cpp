@@ -2898,6 +2898,10 @@ void rebornSets(Cpu &cpu){
             st32(addr,ld32(addr)+e.value(rank));
         }
     });
+    if(book.advanced && skills::attributeRule)for(unsigned i=0;i<4;i++){
+        unsigned a=hero+144+i*4;
+        st32(a,ld32(a)+skills::attributeRule(offset/19504,i));
+    }
     if(!itemCollection().hasSets())return;
     auto gear=equippedItems(hero);
     items::Collection::bonuses(gear,[&](unsigned stat,unsigned amount){

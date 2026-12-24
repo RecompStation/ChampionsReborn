@@ -35,7 +35,52 @@ struct Column {unsigned index,base,growth100;};
 struct Companion {
     unsigned creature,count,limit,seconds,health,damage,guard,scaling,level,formation,behavior,arrival,departure,size;
 };
+struct CombatRule {
+    unsigned event=0;
+    unsigned action=0;
+    unsigned origin=0;
+    unsigned weapon=0;
+    unsigned match=0;
+    unsigned health=0;
+    unsigned mana=0;
+    unsigned enemyHealth=0;
+    unsigned status=0;
+    unsigned distance=0;
+    unsigned chance=100;
+    unsigned every=1;
+    unsigned interval=0;
+    unsigned amount=20;
+    unsigned growth=0;
+    unsigned radius=8;
+    unsigned limit=8;
+    unsigned primary=0;
+    unsigned duration=180;
+    unsigned stacking=0;
+    unsigned stacks=1;
+    unsigned visual=0;
+    unsigned repeats=1;
+    unsigned delay=30;
+    unsigned sustain=0;
+    unsigned upkeep=0;
+    unsigned dependency=0;
+    unsigned speed=20;
+    unsigned recipient=0,footprint=0,width=3,arc=90,change=0;
+    unsigned delivery=0,trail=0,afterFx=0,afterTicks=90,reach=40;
+};
+struct Travel {
+    unsigned aim=0;
+    unsigned lifetime=600;
+    unsigned pierce=0;
+    unsigned bounce=0;
+    unsigned count=1;
+    unsigned spread=45;
+    unsigned origin=0;
+    unsigned impactSound=0;
+    unsigned castFx=0,flightFx=0,hitFx=0,lingerFx=0,lingerTicks=90,facing=0,aimRange=20,arc=90;
+};
 struct Skill {
+    std::vector<CombatRule> combatRules;
+    Travel travel;
     std::vector<Companion> pets;
     std::string id,title;
     unsigned type,slot,level,ranks,mana,cooldown,power,growth,radius;
@@ -123,7 +168,7 @@ struct Registry {
     }
     struct Override {unsigned id;Skill bonus{};};
     std::vector<Override> overrides;
-    bool edited=false,composite=false;
+    bool edited=false,composite=false,advanced=false;
     std::array<Skill,skillCapacity> entries{};
     unsigned count=0;
     const Skill* find(unsigned id) const {
@@ -165,6 +210,12 @@ struct Registry {
             auto pos=data.find(';');
             auto row=data.substr(0,pos);
 
+            std::string_view advanced;
+            if(auto end=row.find(':');end!=row.npos){
+                if(row.starts_with("c,") || row.starts_with("t,") || row.starts_with("o,") || end+1==row.size() || row.back()==',')return false;
+                advanced=row.substr(end+1);
+                row=row.substr(0,end);
+            }
             auto suffix=row.find('@');
             std::string_view progression;
             if(suffix!=row.npos){
@@ -425,7 +476,69 @@ struct Registry {
                 if(!readEffects(skill))return false;
                 next.composite=true;
             }
-            if((skill.type==9)!=bool(skill.native) || (skill.type==10 && skill.effects.empty()))return false;
+            if(!advanced.empty()){
+                row=advanced;
+                unsigned version,count;
+                if(!read(version,1,2)||!read(count,0,8))return false;
+                next.advanced=next.composite=true;
+                for(unsigned i=0;i<count;i++){
+                    CombatRule v{};
+                    if(!read(v.event,0,11))return false;
+                    if(!read(v.action,0,40))return false;
+                    if(!read(v.origin,0,4))return false;
+                    if(!read(v.weapon,0,13))return false;
+                    if(!read(v.match,0,3))return false;
+                    if(!read(v.health,0,100))return false;
+                    if(!read(v.mana,0,100))return false;
+                    if(!read(v.enemyHealth,0,100))return false;
+                    if(!read(v.status,0,6))return false;
+                    if(!read(v.distance,0,60))return false;
+                    if(!read(v.chance,1,100))return false;
+                    if(!read(v.every,1,100))return false;
+                    if(!read(v.interval,0,3600))return false;
+                    if(!read(v.amount,1,2000))return false;
+                    if(!read(v.growth,0,300))return false;
+                    if(!read(v.radius,0,40))return false;
+                    if(!read(v.limit,1,32))return false;
+                    if(!read(v.primary,0,1))return false;
+                    if(!read(v.duration,1,3600))return false;
+                    if(!read(v.stacking,0,3))return false;
+                    if(!read(v.stacks,1,10))return false;
+                    if(!read(v.visual,0,4))return false;
+                    if(!read(v.repeats,1,30))return false;
+                    if(!read(v.delay,1,600))return false;
+                    if(!read(v.sustain,0,3))return false;
+                    if(!read(v.upkeep,0,999))return false;
+                    if(!read(v.dependency,0,2))return false;
+                    if(!read(v.speed,1,60))return false;
+                    if(version==2 && (!read(v.recipient,0,5)||!read(v.footprint,0,2)||!read(v.width,1,30)||!read(v.arc,1,360)||!read(v.change,0,1)||
+                        !read(v.delivery,0,1)||!read(v.trail,0,5)||!read(v.afterFx,0,5)||!read(v.afterTicks,1,600)||!read(v.reach,1,60)))return false;
+                    if(v.change && (v.event==10 || (v.action!=10 && v.action!=15 && v.action!=40)))return false;
+                    if(v.recipient && (v.event==10 || (v.action<10 && v.action!=1 && v.action!=2) || (v.action>24 && v.action<28)))return false;
+                    if(v.recipient>=4 && v.action==2)return false;
+                    if(v.recipient>=4 && v.action>16 && v.action!=28 && v.action!=40)return false;
+                    if((v.event==8 && !v.interval) || (v.event==10 && (v.action<10 || (v.action>24 && v.action<28))))return false;
+                    skill.combatRules.push_back(v);
+                }
+                if(!row.empty()){
+                    if(skill.type && (version==1 || skill.passive()))return false;
+                    auto &v=skill.travel;
+                    if(!read(v.aim,0,3))return false;
+                    if(!read(v.lifetime,1,600))return false;
+                    if(!read(v.pierce,0,11))return false;
+                    if(!read(v.bounce,0,11))return false;
+                    if(!read(v.count,1,8))return false;
+                    if(!read(v.spread,0,180))return false;
+                    if(!read(v.origin,0,3))return false;
+                    if(!read(v.impactSound,0,9))return false;
+                    if(version==2 && (!read(v.castFx,0,5)||!read(v.flightFx,0,6)||!read(v.hitFx,0,5)||
+                       !read(v.lingerFx,0,5)||!read(v.lingerTicks,1,600)||!read(v.facing,0,2)||
+                       !read(v.aimRange,1,60)||!read(v.arc,1,360)))return false;
+                    if(v.count>1 && (v.aim!=1 || v.bounce))return false;
+                    if(!row.empty())return false;
+                }
+            }
+            if((skill.type==9)!=bool(skill.native) || (skill.type==10 && skill.effects.empty() && skill.combatRules.empty()))return false;
             if(skill.native){
                 constexpr unsigned excluded[]={2,3,9,19,24,25,27,28,29,30,48,60,61,63,64,71,73,74,79,82,83,92,93};
                 for(auto id:excluded)if(id==skill.native)return false;
@@ -507,6 +620,7 @@ struct Registry {
         return true;
     }
 };
+inline unsigned (*attributeRule)(unsigned seat,unsigned index)=nullptr;
 inline const Registry &registry(){
     static const Registry result=[]{
         Registry r;

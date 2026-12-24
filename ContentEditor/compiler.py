@@ -169,7 +169,7 @@ def catalogue():
             except (ValueError, KeyError, TypeError):
                 pass  # Validation reports malformed installed packs separately.
     stacks = {c.family(i):c.stack_size(i) for i in range(len(c.BASES)) if c.stack_size(i)>1}
-    return dict(startGear=c.START_GEAR,classEnd=c.trees.CLASS_END,baseStats=c.BASE_STATS,creaturePreviews=CREATURE_PREVIEWS,nativeColumns=native_columns(),effectEvents=c.EFFECT_EVENTS,effectKinds=list(c.EFFECT_RULES),effectRules=c.EFFECT_RULES,nativeSkills=c.NATIVE_SKILLS,skillTrees=tree_catalogue(),slotEnd=c.trees.SKILL_END,treeRows=c.trees.AUTO_Y,treeMaxY=c.trees.MAX_Y,skillIcons=skill_icons(),skillChoices=c.SKILL_CHOICES,skillNumbers=c.SKILL_NUMBERS,bases=bases, stacks=stacks, enhancements=enhancement_properties(),armor=armor_tiers(),
+    return dict(creatureStats=sorted(c.CREATURE_STATS),ruleFields=c.RULE_FIELDS,travelFields=c.TRAVEL_FIELDS,startGear=c.START_GEAR,classEnd=c.trees.CLASS_END,baseStats=c.BASE_STATS,creaturePreviews=CREATURE_PREVIEWS,nativeColumns=native_columns(),effectEvents=c.EFFECT_EVENTS,effectKinds=list(c.EFFECT_RULES),effectRules=c.EFFECT_RULES,nativeSkills=c.NATIVE_SKILLS,skillTrees=tree_catalogue(),slotEnd=c.trees.SKILL_END,treeRows=c.trees.AUTO_Y,treeMaxY=c.trees.MAX_Y,skillIcons=skill_icons(),skillChoices=c.SKILL_CHOICES,skillNumbers=c.SKILL_NUMBERS,bases=bases, stacks=stacks, enhancements=enhancement_properties(),armor=armor_tiers(),
                 shops=c.SHOPS, stats=list(c.STATS), tiers=list(c.TIERS),
                 requirements=list(c.REQUIRE), elements=list(c.ELEMENTS), packs=packs)
 
@@ -313,6 +313,9 @@ def rank_preview(request):
         elif t=='trait':
             events=['while learned','after casting','on cast','when dealing damage','when taking damage','on spell contact','in a party aura']
             details='Passive effects '+', '.join(dict.fromkeys(events[c.EFFECT_EVENTS.index(e['event'])] for e in s.get('effects',[])))+'.'
+    if t=='trait' and s.get('rules') and not s.get('effects'):
+        if not s.get('description'):details='Passive combat rules while learned.'
+        if not line:line=c.rule_summary(s)
     if not line:
         if len(pets)==2:line='{count} x {creature} Lv {level}, {count2} x {creature2} Lv {level2}.'
         elif pets:
@@ -348,6 +351,8 @@ def rank_preview(request):
         if 'power' in fields:row['power']=s['power']+s['perRank']*(n-1)
         for col in s.get('columns',[]):
             if col['index']<4:row['stat'+str(col['index'])]=col['base']+((n-1)*col['growth100']+50)//100
+        for i,rule in enumerate(s.get('rules',[])):
+            row['rule'+str(i+1)]=rule.get('amount',20)+(n-1)*rule.get('growth',0)
         for i,e in enumerate(s.get('effects',[])):row['effect'+str(i+1)]=e['amount']+(n-1)*e['growth']
         for i,p in enumerate(pets):
             z='2' if i else ''

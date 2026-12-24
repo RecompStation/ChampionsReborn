@@ -160,10 +160,12 @@ public partial class Editor
         if(template!="fireRing")return;
         var area=Card("Delivery and visuals");
         area.Children.Add(view);
-        area.Children.Add(Text("Animated targeting guide   ·   Bolt and chain seek nearby enemies. Cloud affects targets inside the initial area.",12));
+        area.Children.Add(Text("Animated targeting guide   ·   The guide shows the delivery shape. Cloud affects targets inside the initial area.",12));
         string shape=ActionKey(skill),status=skill["status"]?.ToString()??"none";
-        Line(area,Option("element","Damage type"),Option("particle","Particle effect"));
-        Line(area,Option("sound","Cast sound"),Option("impact","Hit sound"));
+        Line(area,Option("element","Damage type"));
+        if((skill["travel"]?["flightFx"]?.ToString()??"automatic")=="automatic")Line(area,Option("particle","Particle effect"));
+        Line(area,Option("sound","Cast sound"));
+        if((skill["travel"]?["impactSound"]?.ToString()??"default")=="default")Line(area,Option("impact","Hit sound"));
         if(shape!="cloud")Line(area,Amount("speed","Speed (ft/s)"));
         if(shape is "bolt" or "chain")Line(area,Amount("range","Range (ft)"));
         if(shape=="chain")Line(area,Amount("targets","Chain hits"));
@@ -224,6 +226,7 @@ public partial class Editor
         rankPanel.Children.Add(Btn("Edit progression and descriptions…",()=>RankEditor(skill),true));
         if(SkillType(skill)=="Summon")SummonForm(skill);
         else if(template=="native")NativeForm(skill);
+        CombatForm(skill,template);
         CompositeForm(skill,template);
         Effects(skill,template);
         if(template is "trait" or "native")return;

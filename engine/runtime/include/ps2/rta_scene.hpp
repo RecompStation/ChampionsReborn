@@ -19,6 +19,7 @@
 #include "ps2/rta_ui.hpp"
 #include "ps2/rta_tracks.hpp"
 #include "ps2/rta_motion_reads.hpp"
+#include "ps2/rta_skill_trails.hpp"
 
 // Scene inputs and the optional native queue handoff run on the EE thread.
 // The GS consumes queued work independently and joins by vblank number on disk.
@@ -1626,25 +1627,43 @@ inline void companionNumbers(unsigned seat,unsigned now,const float (&camera)[16
         }
     }
 }
+inline const auto& skillSpark(){
+    static const auto spark=[]{
+        auto tex=std::make_shared<ui::Texture>();
+        tex->width=tex->height=32;
+        for(int y=-31;y<32;y+=2)for(int x=-31;x<32;x+=2){
+            auto t=std::max(0.f,1.f-(x*x+y*y)/960.f);
+            tex->rgba.push_back({255,255,255,static_cast<std::uint8_t>(128*t*t)});
+        }
+        return tex;
+    }();
+    return spark;
+}
+inline void skillTrails(const float (&camera)[16]){
+    constexpr unsigned palette[]={0,0xff8b42,0x5de1ff,0xc388ff,0x79ff96,0xffd978,
+        0xff6428,0x8de8ff,0xab92ff,0x83d334,0x47ffc4,0x599fff,0xffaf42,0xffefda};
+    skill_geometry::trails([&](unsigned color,float x,float y,float z,float fade){
+        champions::display::Particle q{};
+        q.origin[0]=x;q.origin[1]=y;q.origin[2]=z;
+        for(unsigned k=0;k<3;k++)q.tint[k]=float(palette[color]>>(16-8*k)&255);
+        q.tint[3]=120*fade;q.radius=1350.f*fade+420.f;q.u[1]=q.v[1]=31.f;
+        q.sample(0,camera,skillSpark(),ui::source.pending);
+    });
+}
 inline void companionBursts(const float (&camera)[16]){
     if(ld32(0x40400)!=0x314b4252)return;
     for(unsigned seat=0;seat<4;seat++){
         unsigned now=ld32(0x40000+3600+4*seat);
         companionNumbers(seat,now,camera);
+        if(!seat)skillTrails(camera);
         for(unsigned i=0;i<12;i++){
             unsigned a=0x5b000+seat*1024+560+i*24;
             if(ld32(a)!=0x50455431)continue;
             unsigned age=now-ld32(a+4),kind=ld32(a+8);
-            if(age>=40 || !kind || kind>5)continue;
-            static const auto spark=[]{
-                auto tex=std::make_shared<ui::Texture>();
-                tex->width=tex->height=32;
-                for(int y=-31;y<32;y+=2)for(int x=-31;x<32;x+=2){
-                    auto t=std::max(0.f,1.f-(x*x+y*y)/960.f);
-                    tex->rgba.push_back({255,255,255,static_cast<std::uint8_t>(128*t*t)});
-                }
-                return tex;
-            }();
+            unsigned duration=kind>>8;
+            kind&=255;
+            if(age>=(duration?duration:40) || !kind || kind>5)continue;
+            if(duration)age%=40;
             constexpr unsigned colors[]={0,0xff8b42,0x5de1ff,0xc388ff,0x79ff96,0xffd978};
             for(unsigned j=0;j<14;j++){
                 champions::display::Particle q{};
@@ -1660,7 +1679,7 @@ inline void companionBursts(const float (&camera)[16]){
                 q.tint[3]=115-age*2.85f;
                 q.radius=850.f+200.f*(j%3);
                 q.u[1]=q.v[1]=31.f;
-                q.sample(0,camera,spark,ui::source.pending);
+                q.sample(0,camera,skillSpark(),ui::source.pending);
             }
         }
     }

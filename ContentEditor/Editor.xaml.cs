@@ -194,6 +194,7 @@ public partial class Editor : Window
             action=DistributionButton(status);
         }else{
             var testing=catalog["packs"]!.AsObject().Select(p=>p.Key)
+                .Where(key=>key is not ("spellblade" or "nova"))
                 .Where(key=>File.Exists(Pack.At($"Content/Expansions/{key}/manifest.json")))
                 .OrderBy(key=>key).ToArray();
             if(testing.Length==0)return;
@@ -349,10 +350,6 @@ public partial class Editor : Window
             foreach(var c in Classes)Row(c["id"]!.ToString(),c["displayName"]!.ToString(),"Custom · "+JobTitle(c["base"]!.ToString()));
             foreach(var job in NativeJobs)Row(job,JobTitle(job),doc["classOverrides"]?[job]==null?"Original":"Override enabled");
             AddPanel.Children.Add(Btn("+ Add class",()=>NewClass(),true));
-            if(Id!="spellblade" && File.Exists(Pack.At("examples/spellblade/manifest.json")))
-                AddPanel.Children.Add(Btn("Open Spellblade example",()=>{
-                    if(Discard())Open(Pack.At("examples/spellblade/manifest.json"));
-                }));
         }else if(page=="Trees"){
             foreach(string job in JobKeys)Row(job,JobTitle(job),doc["skillTrees"]?[job] is JsonObject edits && edits.Count>0 ? edits.Count+" node edits" : "Class tree");
             AddPanel.Children.Add(Btn("+   Add skill",AddSkill,true));
@@ -364,12 +361,6 @@ public partial class Editor : Window
             if(Id!="spellbook" && File.Exists(Pack.At("examples/spellbook/manifest.json")))
                 AddPanel.Children.Add(Btn("Open skill examples",()=>{
                     if(Discard())Open(Pack.At("examples/spellbook/manifest.json"));
-                }));
-            if(Id!="nova" && File.Exists(Pack.At("Content/Official/nova/manifest.json")))
-                AddPanel.Children.Add(Btn("Open official Nova pack",()=>{
-                    if(!Discard())return;
-                    Open(Pack.At("Content/Official/nova/manifest.json"));
-                    Navigate("Skills");
                 }));
         }else if(page=="Shops"){
             foreach(string shop in Keys("shops"))

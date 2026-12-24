@@ -718,7 +718,7 @@ def patch_effects(pal):
     }
     calls={wave(0x316e38):'set32(c.r[5],skills::audio(c.r[18].w[0],c.r[5].w[0],false));'}
     for addr in (0x317294,0x3173e4,0x317534):
-        calls[wave(addr)]='set32(c.r[4],skills::particle(c.r[17].w[0],c.r[4].w[0]));'
+        calls[wave(addr)]=f'if(skills::skipEmitter(c.r[17].w[0]))goto {label(wave(addr))};\n    set32(c.r[4],skills::particle(c.r[17].w[0],c.r[4].w[0]));'
     queue=0x16d0c8 if pal else 0x16cfe0
     blocks={wave(0x3170b4):('    fpu_compare(', 'skills::advance(c.r[17].w[0],c.f[22],c.f[0]);'),
             queue:('    c.budget -=', '''if(auto s=skills::lookup(c.r[16].w[0]);s && s->animation && skills::actorAddress(c.r[30].w[0])){
@@ -735,7 +735,16 @@ def patch_effects(pal):
     for unitno in sorted({(a-0x100000)//0x4000 for a in (*sites,*calls,*blocks,wave(0x3177fc))}):
         path=base/f'unit_{unitno:04X}.cpp'
         text=path.read_text()
-        if '// Modular skill effects' in text:continue
+        if '// Modular skill effects' in text:
+            # Upgrade an already generated game as well as clean builds.
+            if 'skills::particle(' in text and 'skills::skipEmitter(' not in text:
+                for addr in (0x317294,0x3173e4,0x317534):
+                    if (wave(addr)-0x100000)//0x4000!=unitno:continue
+                    end=text.index(label(wave(addr))+':')
+                    at=text.rindex('    set32(c.r[4],skills::particle(',0,end)
+                    text=text[:at]+f'    if(skills::skipEmitter(c.r[17].w[0]))goto {label(wave(addr))};\n'+text[at:]
+                path.write_text(text)
+            continue
         for addr,code in sites.items():
             if (addr-0x100000)//0x4000!=unitno:continue
             key=label(addr)+':\n'
@@ -1064,6 +1073,32 @@ def patch_rank_values(base,pal):
     path.write_text('#include "ps2/rta_skill_adapter.hpp"\n'+text)
 
 
+def patch_combat_rules(base,pal):
+    # Apply at common instruction boundaries, including the EU offline path.
+    sites=[
+        ('003A','1E8E40','1E9BB4','skills::rules::nativeCritical(c.r[20].w[0],c.r[18].w[0]);'),
+        ('002A','1A8190','1A8AE0','skills::rules::haste(c.r[23].w[0],c.f[20]);'),
+        ('002A','1A9FF8','1AA998','skills::rules::haste(c.r[23].w[0],c.f[25]);'),
+        ('002A','1A94A8','1A9E48','skills::rules::discount(c.r[18].w[0],c.f[1]);'),
+        ('0029','1A7230','1A7B68','skills::rules::discount(c.r[20].w[0],c.f[20]);'),
+        ('0034','1D3150','1D3E84','skills::rules::reward(c.r[4].w[0],c.r[5].w[0],skills::rules::Experience);'),
+        ('0037','1DC268','1DD008','skills::rules::reward(c.r[4].w[0],c.r[6].w[0],skills::rules::Gold);')]
+    armor=base/'unit_002D.cpp'
+    text=armor.read_text()
+    anchor='rta_options.sandbox.resist(c.r[19].w[0]);'
+    if 'skills::rules::Armor' not in text:
+        if text.count(anchor)!=1:raise ValueError(anchor)
+        armor.write_text(text.replace(anchor,anchor+'\n    set32(c.r[23],c.r[23].w[0]+skills::rules::playerStat(c.r[19].w[0],skills::rules::Armor));'))
+    for unit,us,eu,code in sites:
+        path=base/f'unit_{unit}.cpp'
+        text=path.read_text()
+        tag='L_00'+(eu if pal else us)+':'
+        if text.count(tag)!=1:raise ValueError(tag)
+        line=tag+'\n    '+code
+        if line not in text:
+            if '#include "ps2/rta_skill_adapter.hpp"' not in text:text='#include "ps2/rta_skill_adapter.hpp"\n'+text
+            path.write_text(text.replace(tag,line))
+
 def patch_skills():
     # Update pre-existing generated units before the per-site idempotence checks.
     for index in ('0035','0072','0073','0079','0085','0086'):
@@ -1077,6 +1112,7 @@ def patch_skills():
         if updated!=old:unit.write_text(updated)
     patch_rank_values(base,profile["game"]=="rta-eu-101")
     pal=profile['game']=='rta-eu-101'
+    patch_combat_rules(base,pal)
     if pal:
         import runpy
         runpy.run_path(str(Path(__file__).with_name("rta_simulation.py")))["character_addresses"](base)

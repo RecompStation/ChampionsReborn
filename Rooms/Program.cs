@@ -9,6 +9,29 @@ var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.ConfigureKestrel(k => { k.Limits.MaxConcurrentConnections = 256; k.Limits.MaxConcurrentUpgradedConnections = 128; });
 var app = builder.Build();
 var gate = new object();
+var project = Environment.GetEnvironmentVariable("ROOM_PROJECT_ID") ?? "";
+if (!System.Text.RegularExpressions.Regex.IsMatch(project, @"\A[a-z0-9][a-z0-9-]{0,62}\z"))
+    throw new InvalidOperationException("Set ROOM_PROJECT_ID to the client projectId.");
+bool legacy = Environment.GetEnvironmentVariable("ROOM_ALLOW_LEGACY")=="1";
+int Limit(string key,int fallback) {
+    var text=Environment.GetEnvironmentVariable(key);
+    if(text==null)return fallback;
+    return int.TryParse(text,out int n) && n is >=1 and <=10000 ? n :
+        throw new InvalidOperationException($"Invalid {key}");
+}
+int connections=Limit("ROOM_CONNECTIONS_PER_MINUTE",60);
+int creations=Limit("ROOM_CREATIONS_PER_MINUTE",12);
+var counts=new Dictionary<string,(int Connections,int Created)>();
+long started=Environment.TickCount64;
+// Called under gate. Bound the number of tracked addresses as well as requests.
+bool Admit(string address,bool create) {
+    long now=Environment.TickCount64;
+    if(now-started>=60000){counts.Clear();started=now;}
+    if(!counts.TryGetValue(address,out var n) && counts.Count>=4096)return false;
+    if(create ? ++n.Created>creations : ++n.Connections>connections)return false;
+    counts[address]=n;
+    return true;
+}
 // The gateway overwrites this header. The application port is internal only.
 var misses = new Dictionary<string,int>();
 long window = Environment.TickCount64;
@@ -53,6 +76,14 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
     if(Environment.GetEnvironmentVariable("ROOM_TRUST_GATEWAY")=="1" &&
        IPAddress.TryParse(ctx.Request.Headers["X-Champions-IP"].ToString(),out var remote))
         source=remote.ToString();
+    lock(gate) {
+        if(!Admit(source,false)){ctx.Response.StatusCode=429;return;}
+    }
+    bool tagged=ctx.Request.Headers.TryGetValue("X-Champions-Project",out var supplied);
+    if(tagged ? supplied.Count!=1 || supplied[0]!=project : !legacy){
+        ctx.Response.StatusCode=403;return;
+    }
+    ctx.Response.Headers["X-Champions-Project"]=project;
     const string usProtocol = "champions.us200.v1";
     const string prefix = usProtocol + ".g";
     var offered=ctx.WebSockets.WebSocketRequestedProtocols;
@@ -124,7 +155,7 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                     code = BitConverter.ToInt32(buffer, 4);
                     if (code == 0)
                     {
-                        if (buffer[8] is < 2 or > 4 || rooms.Count >= 64) return;
+                        if (buffer[8] is < 2 or > 4 || rooms.Count >= 64 || !Admit(source,true)) return;
                         // Old clients can only enter eight digits. Keep their rooms separate.
                         do code = profile.Length==0 ? RandomNumberGenerator.GetInt32(10000000,100000000)
                                                    : RandomNumberGenerator.GetInt32(1000,10000); while (rooms.ContainsKey(code));

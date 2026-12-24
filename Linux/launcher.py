@@ -324,17 +324,17 @@ def run(options, number):
          "--game-dir","games/"+game,"--quick-dir",str(saves),"--no-record","--memcard",str(session/"session")]
     if aspect:
         cmd.append("--widescreen")
-    url = ROOT / "rooms.url.txt"
-    if ROOT.parent.name == ".updates" and (ROOT.parent.parent / "rooms.url.txt").is_file():
-        url = ROOT.parent.parent / "rooms.url.txt"
+    from updates import room_url
+    base = ROOT.parent.parent if ROOT.parent.name == ".updates" else ROOT
+    url = room_url(base)
+    env.pop("RTA_ROOM_URL",None)
     bridge = ROOT/"Linux/Bridge"
-    if not options.offline and url.is_file() and not bridge.is_file() and not shutil.which("dotnet"):
+    if not options.offline and url and not bridge.is_file() and not shutil.which("dotnet"):
         print("Starting offline. Install the .NET 10 SDK for Internet Game.",file=sys.stderr)
         options.offline=True
-    if not options.offline and url.is_file():
-        env["RTA_ROOM_URL"]=url.read_text(encoding="utf-8-sig").strip()
-        if not env["RTA_ROOM_URL"].startswith("wss://"):
-            raise ValueError("Expected a secure wss:// room URL. Use --offline to skip it.")
+    if not options.offline and url:
+        env["RTA_ROOM_URL"] = url
+        env["RTA_PROJECT_ROOT"] = str(base)
         if bridge.is_file():
             cmd=[str(bridge)]+cmd
         else:

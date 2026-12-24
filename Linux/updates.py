@@ -12,7 +12,46 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 import uuid
 
-REPO = "RecompStation/ChampionsReborn"
+def project(root):
+    """No implicit update or room provider for source checkouts."""
+    def unique(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError("Duplicate setting")
+        return dict(pairs)
+    try:
+        obj = json.loads((root/"project.json").read_text(encoding="utf-8-sig"), object_pairs_hook=unique)
+        if not isinstance(obj, dict) or set(obj) != {"projectId", "projectName", "updateRepository"}:
+            return None
+        key, name, repo = (obj[k] for k in ("projectId", "projectName", "updateRepository"))
+        if not (isinstance(name,str) and name.strip() and len(name)<=80
+                and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}",key)
+                and isinstance(repo,str) and (not repo or re.fullmatch(
+                    r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}",repo))):
+            return None
+        if repo and (key=="champions-reborn") != (repo.lower()=="recompstation/championsreborn"):
+            return None
+        return key, repo
+    except (OSError, ValueError, TypeError, RecursionError):
+        return None
+
+
+def same_project(base, stage):
+    identity = project(base)
+    return bool(identity and identity == project(stage) and
+                (base/"project.json").read_bytes() == (stage/"project.json").read_bytes())
+
+
+def room_url(base):
+    if not project(base):
+        return ""
+    try:
+        url = (base/"rooms.url.txt").read_text(encoding="utf-8-sig").strip()
+        return url if re.fullmatch(r"wss://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/rooms",url) else ""
+    except (OSError, ValueError):
+        return ""
+
+
+
 ASSET = "Champions-Setup-Linux.tar.gz"
 
 
@@ -64,8 +103,14 @@ def unpack(archive, folder):
 
 
 def install_release(root, base, iso):
+    identity = project(base)
+    if (base/".git").exists():
+        raise ValueError("Update this development checkout with Git.")
+    if not identity or not identity[1] or not same_project(base, root):
+        raise ValueError("Updates disabled. Check project.json.")
+    repo = identity[1]
     try:
-        info = json.loads(fetch(f"https://api.github.com/repos/{REPO}/releases/latest", 4*1024*1024))
+        info = json.loads(fetch(f"https://api.github.com/repos/{repo}/releases/latest", 4*1024*1024))
     except HTTPError as exc:
         if exc.code != 404:
             raise
@@ -76,12 +121,10 @@ def install_release(root, base, iso):
         print("No newer stable version available.")
         return
     tag, expected = release
-    if (base/".git").exists():
-        raise ValueError(f"{tag} available. Update this development checkout with Git.")
     if not iso or not iso.is_file():
         raise ValueError("Choose your ISO first.")
     print(f"Downloading {tag}...", flush=True)
-    data = fetch(f"https://github.com/{REPO}/releases/download/{tag}/{ASSET}", MAX_SETUP_BYTES)
+    data = fetch(f"https://github.com/{repo}/releases/download/{tag}/{ASSET}", MAX_SETUP_BYTES)
     if hashlib.sha256(data).hexdigest() != expected:
         raise ValueError("Release checksum mismatch")
     folder = base/".updates"/uuid.uuid4().hex
@@ -90,6 +133,8 @@ def install_release(root, base, iso):
     archive.write_bytes(data)
     unpack(archive, folder)
     archive.unlink()
+    if project(base) != identity or project(folder) != identity:
+        raise ValueError("Setup belongs to a different project or update source")
     if "v"+(folder/"VERSION").read_text().strip() != tag:
         raise ValueError("Package version does not match tag")
     subprocess.run([str(folder/"Champions.sh"), str(iso.resolve()), "--build-only"], check=True)
@@ -97,6 +142,11 @@ def install_release(root, base, iso):
     binaries = list((folder/"engine/build").glob("native-rta*/ps2run"))
     if len(binaries)!=1 or not os.access(binaries[0], os.X_OK):
         raise ValueError("Incomplete build")
+    if project(base) != identity or project(folder) != identity:
+        raise ValueError("Project changed during update")
+    # Keep the local config byte-identical for the pre-Python shell guard,
+    # even if the publisher changed formatting or the display name.
+    (folder/"project.json").write_bytes((base/"project.json").read_bytes())
     marker = folder/"activate"
     marker.write_text(folder.name)
     marker.replace(folder.parent/"current")
@@ -109,6 +159,9 @@ def manage(root, options, disc):
     auto = base/".auto-update"
     if options.auto_update:
         if options.auto_update == "on":
+            identity = project(base)
+            if not identity or not identity[1] or (base/".git").exists():
+                raise ValueError("Automatic updates disabled for this installation.")
             auto.touch()
         elif auto.exists():
             auto.unlink()

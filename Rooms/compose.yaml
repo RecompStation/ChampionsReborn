@@ -3,6 +3,10 @@ services:
     build: .
     environment:
       ROOM_TRUST_GATEWAY: "1"
+      ROOM_PROJECT_ID: ${ROOM_PROJECT_ID:?Set ROOM_PROJECT_ID in .env}
+      ROOM_ALLOW_LEGACY: ${ROOM_ALLOW_LEGACY:-0}
+      ROOM_CONNECTIONS_PER_MINUTE: ${ROOM_CONNECTIONS_PER_MINUTE:-60}
+      ROOM_CREATIONS_PER_MINUTE: ${ROOM_CREATIONS_PER_MINUTE:-12}
     restart: unless-stopped
     ports:
       - "20974:20974/udp"

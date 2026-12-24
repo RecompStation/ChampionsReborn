@@ -231,7 +231,13 @@ class Desktop:
             self.auto=tk.BooleanVar(value=(base/".auto-update").exists())
             check=ttk.Checkbutton(c,text="Auto-update",variable=self.auto,
                 command=lambda:self.start(["--auto-update","on" if self.auto.get() else "off"]))
-            self.actions.append(place(check,590,145,154))
+            from updates import project
+            if (project(base) or ("",""))[1] and not (base/".git").exists():
+                self.actions.append(place(check,590,145,154))
+            else:
+                self.auto.set(False)
+                place(check,590,145,154)
+                check.configure(state="disabled")
             self.clean=action("Clean rebuild",lambda:self.launch("--build-only","--clean-rebuild"),556,354,188)
         for y,text in ((283,"Rebuild reuses unchanged files. Clean rebuild starts a fresh build from your ISO."
                          if self.number==1 else "Temporary saves in this instance. Use the first window to save permanently."),

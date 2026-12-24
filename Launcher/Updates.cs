@@ -6,17 +6,19 @@ using System.Text.RegularExpressions;
 
 partial class Champions {
     const string LauncherFile="ChampionsReborn.exe";
-    const string Repo="RecompStation/ChampionsReborn", Asset="Champions-Setup.zip";
+    const string Asset="Champions-Setup.zip";
     static readonly DirectoryInfo here=new(AppContext.BaseDirectory);
     static readonly string install=here.Parent?.Name==".updates" ? here.Parent.Parent!.FullName : here.FullName;
     static readonly string updates=Path.Combine(install,".updates"), current=Path.Combine(updates,"current"),
         automatic=Path.Combine(install,".auto-update");
     static readonly Regex tagFormat=new(@"^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$",RegexOptions.CultureInvariant);
     static string LocalTag(string dir)=>"v"+File.ReadAllText(Path.Combine(dir,"VERSION")).Trim();
+    static bool Checkout=>Directory.Exists(Path.Combine(install,".git")) || File.Exists(Path.Combine(install,".git"));
     static bool Redirect(string[] args){
         if(here.Parent?.Name==".updates" || !File.Exists(current))return false;
         string id=File.ReadAllText(current).Trim();
         if(!Guid.TryParseExact(id,"N",out _))return false;
+        if(ProjectSettings.UpdateSource(install,Path.Combine(updates,id))==null)return false;
         string path=Path.Combine(updates,id,LauncherFile);
         // Allow rollback to a stage installed before the launcher rename.
         if(!File.Exists(path))path=Path.Combine(updates,id,"Champions.exe");
@@ -30,6 +32,7 @@ partial class Champions {
         Btn(page,394,145,185,"Check for updates",async ()=>await CheckUpdate(false));
 
         var auto=Add(page,new BrassCheck{Checked=File.Exists(automatic)},590,145,155,38,"Auto-update");
+        auto.Enabled=ProjectSettings.UpdateSource(install,home)!=null;
         auto.Click+=(_,_)=>{
             try{
                 if(auto.Checked)File.WriteAllText(automatic,"on");
@@ -52,10 +55,15 @@ partial class Champions {
     }
     Task CheckUpdate(bool auto)=>Work(async ()=>{
         try{
+            if(Checkout){status.Text="Update this development checkout with Git.";return;}
+            if(ProjectSettings.UpdateSource(install,home) is not {} project){
+                status.Text="Updates disabled. Check project.json.";return;
+            }
+            string repo=project.Repository;
             status.Text="Checking GitHub for updates...";
             using var http=new HttpClient{Timeout=TimeSpan.FromSeconds(12),MaxResponseContentBufferSize=96*1024*1024};
             http.DefaultRequestHeaders.UserAgent.ParseAdd("ChampionsReborn-Launcher/1");
-            using var response=await http.GetAsync($"https://api.github.com/repos/{Repo}/releases/latest");
+            using var response=await http.GetAsync($"https://api.github.com/repos/{repo}/releases/latest");
             if((int)response.StatusCode==404){status.Text="No public release found. You can still play offline.";return;}
             response.EnsureSuccessStatusCode();
             using var doc=JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());
@@ -63,15 +71,11 @@ partial class Champions {
             if(release==null){status.Text="No newer stable version available.";return;}
             var (tag,digest)=release.Value;
             status.Text=$"{tag} available.";
-            if(Directory.Exists(Path.Combine(install,".git"))){
-                status.Text+=" Update this development checkout with Git.";
-                return;
-            }
             if(profile==null || !Unchanged(verified,iso)){status.Text+=" Choose your ISO first.";return;}
-            if(!auto && MessageBox.Show(this,$"Download {tag} from {Repo}, rebuild from your ISO and restart? The previous build will remain on disk.",
+            if(!auto && MessageBox.Show(this,$"Download {tag} from {repo}, rebuild from your ISO and restart? The previous build will remain on disk.",
                 "Champions update",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
             status.Text=$"Downloading {tag}...";
-            var bytes=await http.GetByteArrayAsync($"https://github.com/{Repo}/releases/download/{tag}/{Asset}");
+            var bytes=await http.GetByteArrayAsync($"https://github.com/{repo}/releases/download/{tag}/{Asset}");
             if(!Convert.ToHexString(SHA256.HashData(bytes)).Equals(digest,StringComparison.OrdinalIgnoreCase))
                 throw new Exception("Update checksum mismatch.");
             var id=Guid.NewGuid().ToString("N");
@@ -81,12 +85,14 @@ partial class Champions {
                 using var zip=new ZipArchive(new MemoryStream(bytes));
                 if(zip.Entries.Sum(e=>e.Length)>512L*1024*1024)throw new InvalidDataException("Setup too large.");
                 zip.ExtractToDirectory(stage);
+                if(ProjectSettings.UpdateSource(install,stage)!=project)throw new InvalidDataException("Setup belongs to another project or update source.");
                 if(LocalTag(stage)!=tag || !File.Exists(Path.Combine(stage,LauncherFile)))
                     throw new InvalidDataException("Setup does not match release.");
             });
             await BuildAt(stage);
             if(!File.Exists(profile.Exe(stage)) ||
                !File.Exists(Path.Combine(stage,"disc.path")))throw new Exception("Incomplete build.");
+            if(ProjectSettings.UpdateSource(install,stage)!=project)throw new InvalidDataException("Project changed during update.");
             var next=current+"."+id;
             File.WriteAllText(next,id);
             var start=new ProcessStartInfo(Path.Combine(stage,LauncherFile)){UseShellExecute=false};

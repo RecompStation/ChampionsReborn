@@ -7,6 +7,9 @@ import zipfile
 root = Path(__file__).resolve().parent
 sys.path.insert(0, str(root/"engine/scripts"))
 import rta_content
+sys.path.insert(0, str(root/"Linux"))
+from project_package import settings
+project_files = settings(root)
 reference, pack, loader = rta_content.distribution(root/"Content")
 files = (root / 'release-files.txt').read_text(encoding='utf-8').splitlines()
 if len(files) != len(set(files)):
@@ -18,11 +21,7 @@ if not launcher.is_file() or launcher.resolve()!=launcher:
 if sys.platform == 'win32':
     subprocess.run([str(launcher), '--check-content', reference], check=True)
 # Match the Linux package. Never bundle credentials or query tokens.
-config = root / 'rooms.url.txt'
-if config.exists():
-    if config.is_symlink() or not re.fullmatch(r'wss://[A-Za-z0-9.-]+(?::[0-9]+)?/rooms', config.read_text(encoding='utf-8-sig').strip()):
-        raise ValueError('Expected one public wss://hostname/rooms URL')
-    files.append(config.name)
+files.extend(project_files)
 for name in files:
     path = (root / name).resolve()
     if not path.is_file() or path.relative_to(root).as_posix() != name:

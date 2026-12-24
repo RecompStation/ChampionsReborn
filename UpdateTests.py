@@ -1,5 +1,6 @@
 """Offline update tests against the actual release archives."""
 import hashlib
+import json
 import sys
 import subprocess
 import importlib.util
@@ -74,13 +75,67 @@ class Updates(unittest.TestCase):
                 self.assertEqual(windows.read(name), expected)
                 self.assertEqual(linux.extractfile("Champions-Reborn/"+name).read(), expected)
 
-    def test_room_config(self):
-        config = ROOT/"rooms.url.txt"
-        with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as windows, tarfile.open(ROOT/updates.ASSET,"r:gz") as linux:
-            self.assertEqual(config.exists(), config.name in windows.namelist())
-            if config.exists():
-                self.assertEqual(windows.read(config.name), config.read_bytes())
-                self.assertEqual(windows.read(config.name), linux.extractfile("Champions-Reborn/"+config.name).read())
+    def test_project_config(self):
+        with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as win, tarfile.open(ROOT/updates.ASSET) as linux:
+            for name in ("project.json","rooms.url.txt"):
+                path=ROOT/name
+                self.assertEqual(path.is_file(), name in win.namelist())
+                self.assertEqual(path.is_file(), "Champions-Reborn/"+name in linux.getnames())
+                if path.is_file():
+                    self.assertEqual(path.read_bytes(),win.read(name))
+                    self.assertEqual(path.read_bytes(),linux.extractfile("Champions-Reborn/"+name).read())
+
+    def test_unconfigured_updates_never_fetch(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(updates,"fetch") as fetch:
+            root=Path(tmp)
+            config=root/"project.json"
+            for repo in ("", "RecompStation/ChampionsReborn", "../other", "org/repo?x", "org/repo/path"):
+                config.write_text(json.dumps(dict(projectId="fork",projectName="Test",updateRepository=repo)))
+                with self.assertRaises(ValueError):
+                    updates.install_release(root,root,None)
+            config.unlink()
+            with self.assertRaises(ValueError):
+                updates.install_release(root,root,None)
+            config.write_text(json.dumps(dict(projectId="fork",projectName="Test",updateRepository="org/repo")))
+            (root/".git").mkdir()
+            with self.assertRaises(ValueError):
+                updates.install_release(root,root,None)
+            fetch.assert_not_called()
+
+    def test_wrong_project_before_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/"project.json").write_text(json.dumps(dict(projectId="fixture-fork",projectName="Fork",updateRepository="test/fork")))
+            (root/"VERSION").write_text("0.0.0")
+            iso=root/"test.iso"
+            iso.touch()
+            with patch.object(updates,"fetch",side_effect=[json.dumps(info),data]) as fetch, patch.object(updates.subprocess,"run") as run:
+                with self.assertRaisesRegex(ValueError,"different project"):
+                    updates.install_release(root,root,iso)
+                run.assert_not_called()
+                self.assertFalse((root/".updates/current").exists())
+                self.assertIn("/repos/test/fork/",fetch.call_args_list[0].args[0])
+                self.assertIn("/test/fork/releases/",fetch.call_args_list[1].args[0])
+
+    def test_fork_preflight(self):
+        sys.path.insert(0,str(ROOT/"Linux"))
+        try:
+            from project_package import settings
+            with tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp)
+                self.assertEqual(settings(root),[])
+                (root/"rooms.url.txt").write_text("wss://rooms.example.org/rooms")
+                with self.assertRaises(ValueError):settings(root)
+                (root/".git").mkdir()
+                config=root/"project.json"
+                config.write_text(json.dumps(dict(projectId="fork",projectName="Test",updateRepository="org/repo")))
+                with patch.object(subprocess,"run") as git:
+                    git.return_value.stdout="https://github.com/another/project.git"
+                    with self.assertRaises(ValueError):settings(root)
+                    git.return_value.stdout="git@github.com:org/repo.git"
+                    self.assertEqual(settings(root),["project.json","rooms.url.txt"])
+        finally:
+            sys.path.pop(0)
 
     def test_content_integrity(self):
         sys.path.insert(0,str(ROOT/"engine/scripts"))
@@ -193,6 +248,7 @@ class Updates(unittest.TestCase):
             with self.assertRaises(ValueError):
                 updates.unpack(archive,Path(tmp)/"stage")
 
+    @unittest.skipUnless((updates.project(ROOT) or ("",""))[1],"Offline package has no update source")
     def test_install(self):
         import json
         def build(args,check):
@@ -206,6 +262,7 @@ class Updates(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             (root/"VERSION").write_text("0.0.0")
+            (root/"project.json").write_bytes((ROOT/"project.json").read_bytes())
             marker=root/".updates/current"
             marker.parent.mkdir()
             marker.write_text("previous")

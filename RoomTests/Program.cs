@@ -6,6 +6,36 @@ static async Task Wait(Func<bool> done)
     for (int i = 0; i < 1500; i++) { if (done()) return; await Task.Delay(20); }
     throw new TimeoutException();
 }
+if(args.Contains("--project")){
+    var root=Directory.CreateTempSubdirectory();
+    try {
+        var dir=root.FullName;
+        var stage=root.CreateSubdirectory("stage").FullName;
+        void Settings(string at,string key,string repo)=>File.WriteAllText(Path.Combine(at,"project.json"),
+            System.Text.Json.JsonSerializer.Serialize(new {projectId=key,projectName="Test",updateRepository=repo}));
+        void Expect(bool enabled){
+            if((ProjectSettings.UpdateSource(dir,stage)!=null)!=enabled)throw new Exception("Unsafe update source");
+        }
+        Expect(false);
+        Settings(dir,"fork","org/repo");
+        Expect(false);
+        Settings(stage,"another","org/repo");
+        Expect(false);
+        Settings(stage,"fork","org/different");
+        Expect(false);
+        Settings(stage,"fork","org/repo");
+        Expect(true);
+        foreach(var repo in new[]{"","../bad","RecompStation/ChampionsReborn","org/name?x"}){
+            Settings(dir,"fork",repo);
+            Settings(stage,"fork",repo);
+            Expect(false);
+        }
+        Settings(dir,"fork","org/repo");
+        Settings(stage,"fork","org/repo");
+        root.CreateSubdirectory(".git");
+        Expect(false);
+    } finally {root.Delete(true);}
+}
 // Exercise size boundaries without starting a room or reading any saves.
 if(args.Contains("--campaign-codec")){
     byte[] Encode(byte[] source){
@@ -63,6 +93,10 @@ var config = new ProcessStartInfo("dotnet")
     CreateNoWindow = true,
     ArgumentList = { legacyRoom ?? "Rooms/bin/Release/net10.0/Rooms.dll", "--urls", $"http://127.0.0.1:{testPort}" }
 };
+config.Environment["ROOM_PROJECT_ID"]="test-project";
+config.Environment["ROOM_ALLOW_LEGACY"]=args.Contains("--legacy-project")?"1":"0";
+config.Environment["ROOM_CONNECTIONS_PER_MINUTE"]=args.Contains("--project")?"5":"300";
+config.Environment["ROOM_CREATIONS_PER_MINUTE"]=args.Contains("--project")?"1":"150";
 config.Environment["ROOM_UDP_PORT"] = testPort.ToString();
 config.Environment["Logging__LogLevel__Default"] = "Warning";
 using var server = Process.Start(config)!;
@@ -73,6 +107,35 @@ try
     {
         try { if ((await http.GetStringAsync($"http://127.0.0.1:{testPort}/health")).Contains("Champions")) break; } catch (HttpRequestException) { }
         await Task.Delay(50);
+    }
+    if(args.Contains("--project")){
+        async Task Probe(string? id,int status,bool create=false,bool admitted=false){
+            using var socket=new System.Net.WebSockets.ClientWebSocket();
+            socket.Options.CollectHttpResponseDetails=true;
+            if(id!=null)socket.Options.SetRequestHeader("X-Champions-Project",id);
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try{await socket.ConnectAsync(url,timeout.Token);}
+            catch(System.Net.WebSockets.WebSocketException) when(status!=101){}
+            if((int)socket.HttpStatusCode!=status)throw new Exception($"Expected {status}, got {socket.HttpStatusCode}");
+            if(!create)return;
+            await socket.SendAsync(new ArraySegment<byte>(new byte[]{67,82,48,51,0,0,0,0,2}),
+                System.Net.WebSockets.WebSocketMessageType.Binary,true,timeout.Token);
+            bool hello=false;
+            try{
+                var buf=new byte[256];
+                var msg=await socket.ReceiveAsync(new ArraySegment<byte>(buf),timeout.Token);
+                hello=System.Text.Encoding.ASCII.GetString(buf,0,msg.Count).StartsWith("HELLO ");
+            }catch(System.Net.WebSockets.WebSocketException) when(!admitted){}
+            if(hello!=admitted)throw new Exception("Incorrect room creation limit");
+        }
+        await Probe("other-project",403);
+        await Probe(null,args.Contains("--legacy-project")?101:403);
+        await Probe("Test-Project",403);
+        await Probe("test-project",101,true,true);
+        await Probe("test-project",101,true,false);
+        await Probe("test-project",429);
+        Console.WriteLine("Project and capacity checks passed");
+        return;
     }
     if(args.Contains("--content")){
         var rulesEnv = new Dictionary<string,string?>();

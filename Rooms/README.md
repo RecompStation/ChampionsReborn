@@ -10,6 +10,20 @@ One operator runs the service. Everyone playing uses the same service URL.
 The service handles private codes, UDP endpoint discovery and fallback
 relay traffic. No game files, save files, ISO or game build belong on the server.
 
+## Configure an independent fork
+
+A fresh clone has no multiplayer provider or automatic update repository. For an offline distribution leave both real files absent. To configure a project, copy project.example.json to project.json in the checkout root, then set a unique projectId, a display name and the GitHub owner/repository for updates. Use an empty updateRepository to disable both manual and automatic launcher updates. The project ID accepts 1 to 63 lowercase ASCII letters, digits and hyphens and must start with a letter or digit. Keep it stable across releases.
+
+Copy rooms.url.example.txt to rooms.url.txt and replace the example URL with your own relay. Both files are ignored by Git and included in your local setup archives when present. They are public configuration. Never include credentials. Both packagers check the configured GitHub repository against the checkout's origin. The upstream ID and update repository are reserved for each other. Run the package scripts from the intended checkout with the correct origin.
+
+Players can switch between compatible servers by replacing the single line in rooms.url.txt beside ChampionsReborn.exe or Champions.sh and restarting. Leave project.json alone. Removing the URL file disables the bundled online service. A locally specified Windows RTA_ROOM_URL override takes precedence for testing. The original installation's settings take precedence over downloaded stages. A missing project file disables online play and update downloads. To migrate an installation predating project IDs, extract a fresh setup into its own folder and rebuild from your ISO.
+
+Source checkouts use Git for updates. Packaged launchers contact only their configured repository and require a matching project ID and repository in the extracted package before building or activating it. Changing a project's ID or repository requires a fresh installation. Keep the existing setup archive names for fork releases.
+
+The client sends X-Champions-Project during the WebSocket upgrade. Set ROOM_PROJECT_ID on the server to match. Strict mode is the default and rejects missing or different IDs before assigning a room. ROOM_ALLOW_LEGACY=1 temporarily allows clients without a header and weakens isolation. Never use that setting on a strict server. The identifier prevents accidental use. Anyone modifying a client can copy it.
+
+The defaults allow 60 upgrade attempts and 12 host requests per source IP per minute, in addition to the global limits of 128 upgraded connections and 64 rooms. Tune ROOM_CONNECTIONS_PER_MINUTE and ROOM_CREATIONS_PER_MINUTE in .env for shared networks. The provided gateway overwrites X-Champions-IP. Only enable ROOM_TRUST_GATEWAY behind that trusted proxy and keep the backend port private.
+
 ## Edition compatibility
 
 Update the service before distributing clients that support mixed editions.
@@ -39,7 +53,7 @@ Run the RoomTests --rules and --editions checks before rollout.
    domain in the following commands with the real hostname.
 
 ```sh
-printf '%s\n' 'ROOM_DOMAIN=rooms.example.org' > .env
+printf '%s\n' 'ROOM_DOMAIN=rooms.example.org' 'ROOM_PROJECT_ID=my-fork' 'ROOM_ALLOW_LEGACY=0' > .env
 docker compose up -d --build
 docker compose logs --tail 40
 curl -fsS https://rooms.example.org/health
@@ -48,7 +62,7 @@ curl -fsS https://rooms.example.org/health
 3. Wait for the health check to return `Champions rooms v1`. If certificate
    issuance fails, check DNS, firewall and Caddy logs. The service and
    gateway use Docker's private network. Only the gateway publishes HTTP.
-4. Give each player a text file named **rooms.url.txt** containing just
+4. Give players your matching project.json and a **rooms.url.txt** containing just
    `wss://rooms.example.org/rooms`. Put it beside ChampionsReborn.exe and restart
    the launcher. Use the same current game build everywhere. See below.
 5. Stop with `docker compose down`. To update, replace the server source
@@ -74,10 +88,10 @@ Direct LAN is the separate two-player IP mode and needs no service.
 With the .NET 10 SDK, run this from the extracted service directory.
 
 ```sh
-dotnet run --project Rooms.csproj -c Release -- --urls http://127.0.0.1:20975
+ROOM_PROJECT_ID=my-fork dotnet run --project Rooms.csproj -c Release -- --urls http://127.0.0.1:20975
 ```
 
-For this PC only use `ws://127.0.0.1:20975/rooms` in rooms.url.txt.
+Use a matching project.json. For Windows loopback tests only use `ws://127.0.0.1:20975/rooms` in rooms.url.txt.
 Other PCs need the public WSS endpoint. The launcher also accepts
 RTA_ROOM_URL as an override. Set RTA_RELAY_ONLY=1 before launching to
 test a client with direct UDP disabled. A health check tests the web
@@ -118,5 +132,5 @@ unreachable pairs. It uses a three-frame input delay and redundant samples.
 A slow peer can stall everyone. The clients do not exchange game memory
 or recover divergent world states. Use fresh characters, keep separate
 test saves and restart if the screens diverge.
-No mid-session join, online character transfer or reconnection yet.
+No mid-session join or reconnection yet.
 

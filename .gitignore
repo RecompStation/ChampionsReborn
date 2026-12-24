@@ -1,6 +1,8 @@
 # Local by default. Permit project sources only in reviewed directories.
 /*
 !/.gitignore
+!/project.example.json
+!/rooms.url.example.txt
 !/examples/
 /examples/*
 !/examples/spellblade/
@@ -195,6 +197,7 @@ settings.json
 /engine/scripts/probe_online.py
 # Per-installation data, multiplayer checkpoints and private credentials
 rooms.url.txt
+/project.json
 disc.path.json
 .room-*
 *.ppk

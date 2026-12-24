@@ -233,7 +233,7 @@ to each model. Some grips and foot placements may differ between races.
 
 For Online Multiplayer start ./Champions.sh without --offline. The release includes
 a self-contained .NET bridge. Source checkouts can build it with the .NET 10 SDK. Running ps2run directly skips it.
-If rooms.url.txt is missing, place the operator's copy next to Champions.sh.
+Keep the operator's project.json and rooms.url.txt beside Champions.sh. To change servers, edit the single wss://hostname/rooms address and restart. A fresh clone has neither file. Use Git for checkout updates. Packaged updates require a configured GitHub repository with a matching project identity.
 The Linux packager includes the file when present in the project root. Match game builds and use separate test saves.
 Use the same ./Champions.sh launcher for setup and every play mode.
 In Online Multiplayer, create a room or join using the host's code.

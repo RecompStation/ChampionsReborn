@@ -10,6 +10,9 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root/"engine/scripts"))
 import rta_content
+sys.path.insert(0, str(root/"Linux"))
+from project_package import settings
+project_files = settings(root)
 reference, pack, loader = rta_content.distribution(root/"Content")
 sources = (root / "release-files.txt").read_text(encoding="utf-8").splitlines()
 subprocess.run(["dotnet","publish",str(root/"Linux/Bridge.csproj"),"-c","Release","-r","linux-x64",
@@ -35,11 +38,7 @@ names.append("Linux/scenery.py")
 names.extend(n for n in sources if n.startswith("Launcher/Art/") and n.endswith(".png"))
 names.extend(n for n in sources if n.startswith("engine/") and not n.endswith((".cmd",".ps1",".bat")))
 # Bundle only a plain public service address, never credentials or query tokens.
-config = root / "rooms.url.txt"
-if config.exists():
-    if config.is_symlink() or not re.fullmatch(r"wss://[A-Za-z0-9.-]+(?::[0-9]+)?/rooms",config.read_text(encoding="utf-8-sig").strip()):
-        raise ValueError("Expected one public wss://hostname/rooms URL")
-    names.append(config.name)
+names.extend(project_files)
 archive = root/"Champions-Setup-Linux.tar.gz"
 expected = []
 with tarfile.open(archive,"w:gz") as out:

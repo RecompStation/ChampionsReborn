@@ -1113,7 +1113,7 @@ partial class Champions : Form, IMessageFilter {
         p.Environment.Remove("RTA_ROOM_PIPE");
         p.Environment.Remove("RTA_ROOM_CONFIGURED");
         if(!allowRooms)p.Environment.Remove("RTA_ROOM_URL");
-        using var link=allowRooms ? new GameLink(p,File.Exists(Path.Combine(install,"rooms.url.txt"))?install:home,game:profile.game) : null;
+        using var link=allowRooms ? new GameLink(p,install,game:profile.game) : null;
         using var networkLog=new StreamWriter(Path.Combine(saveRoot,"room.log"),append:true){AutoFlush=true};
         using var proc=Process.Start(p)!;WindowState=FormWindowState.Minimized;
         proc.ErrorDataReceived+=(_,e)=>{

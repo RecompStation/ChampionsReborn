@@ -10,9 +10,9 @@ if [[ -f engine/build/native-rta/ps2run.exe ]]; then
     echo "Extract the Linux package into a separate directory from Windows." >&2
     exit 1
 fi
-if [[ -f .updates/current ]]; then
+if [[ -f .updates/current && -f project.json && ! -e .git ]]; then
     active=$(<.updates/current)
-    if [[ $active =~ ^[a-f0-9]{32}$ && -x .updates/$active/Champions.sh ]]; then
+    if [[ $active =~ ^[a-f0-9]{32}$ && -x .updates/$active/Champions.sh ]] && cmp -s project.json ".updates/$active/project.json"; then
         exec ".updates/$active/Champions.sh" "$@"
     fi
 fi

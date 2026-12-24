@@ -5,6 +5,46 @@ using System.Security.Cryptography;
 using System.Text;
 using System.IO.Pipes;
 
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+sealed record ProjectSettings(string Id, string Repository)
+{
+    internal static ProjectSettings? Read(string root)
+    {
+        try {
+            using var json=JsonDocument.Parse(File.ReadAllText(Path.Combine(root,"project.json")));
+            var obj=json.RootElement;
+            if(obj.EnumerateObject().Count()!=3)return null;
+            var id=obj.GetProperty("projectId").GetString();
+            var name=obj.GetProperty("projectName").GetString();
+            var repo=obj.GetProperty("updateRepository").GetString();
+            if(string.IsNullOrWhiteSpace(name) || name.Length>80 || id==null || repo==null ||
+               !Regex.IsMatch(id,@"\A[a-z0-9][a-z0-9-]{0,62}\z"))return null;
+            if(repo.Length>0 && (!Regex.IsMatch(repo,@"\A[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}\z") ||
+                (id=="champions-reborn")!=repo.Equals("RecompStation/ChampionsReborn",StringComparison.OrdinalIgnoreCase)))return null;
+            return new(id,repo);
+        }catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException){
+            return null;
+        }
+    }
+    internal static ProjectSettings? UpdateSource(string root,string active)
+    {
+        if(Path.Exists(Path.Combine(root,".git")))return null;
+        var project=Read(root);
+        return project is {Repository.Length:>0} && Read(active)==project ? project : null;
+    }
+    internal static string Endpoint(string root)
+    {
+        try {
+            var url=Environment.GetEnvironmentVariable("RTA_ROOM_URL") ?? File.ReadAllText(Path.Combine(root,"rooms.url.txt")).Trim();
+            return Uri.TryCreate(url,UriKind.Absolute,out var uri) && uri.AbsolutePath=="/rooms" &&
+                uri.UserInfo=="" && uri.Query=="" && uri.Fragment=="" &&
+                (uri.Scheme=="wss" || (uri.IsLoopback && uri.Scheme=="ws")) ? url : "";
+        }catch(Exception e) when(e is IOException or UnauthorizedAccessException){return "";}
+    }
+}
+
 sealed partial class OnlineRoom : IDisposable
 {
     // Each encrypted packet carries the most recent eight controller samples.
@@ -64,11 +104,16 @@ sealed partial class OnlineRoom : IDisposable
     readonly byte[] rosterNames=new byte[4*15];
     public static bool ValidName(string name) => name.Length is >=1 and <=10 && name.Trim()==name &&
         name.All(c=>char.IsAsciiLetterOrDigit(c) || " _-".Contains(c));
-    public async Task Run(Uri uri, int room, int capacity, string profile="Player",bool staging=false,bool pal=false,bool usSimulation=false, int gameplay=GameplayVersion, string content="")
+    public async Task Run(Uri uri, int room, int capacity, string profile="Player",bool staging=false,bool pal=false,bool usSimulation=false, int gameplay=GameplayVersion, string content="",string? projectId=null)
     {
         try
         {
             if (uri.Scheme != "wss" && !(uri.IsLoopback && uri.Scheme == "ws")) throw new InvalidDataException();
+#if ROOM_TESTS
+            projectId??="test-project";
+#endif
+            if(string.IsNullOrEmpty(projectId))throw new InvalidDataException("Missing project ID");
+            ws.Options.SetRequestHeader("X-Champions-Project",projectId);
             stop.CancelAfter(10000);
             ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(10);
             ws.Options.KeepAliveTimeout = TimeSpan.FromSeconds(15);
@@ -1441,6 +1486,7 @@ sealed class GameLink : IDisposable
 {
     readonly NamedPipeServerStream pipe;
     readonly string service;
+    readonly string? projectId;
     internal static readonly string? GameplayHash = typeof(GameLink).Assembly
         .GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute),false)
         .Cast<System.Reflection.AssemblyMetadataAttribute>().SingleOrDefault(x=>x.Key=="GameplayHash")?.Value;
@@ -1483,8 +1529,13 @@ sealed class GameLink : IDisposable
             option=="1" && start.Environment.TryGetValue("RTA_ORIGINAL_LOOP",out var loop) && loop=="1";
         relayOnly=start.Environment.TryGetValue("RTA_RELAY_ONLY",out var relay) && relay=="1";
         localCheckpoints=!start.Environment.TryGetValue("RTA_NO_LOCAL_CHECKPOINT",out var skip) || skip!="1";
-        var path = Path.Combine(home, "rooms.url.txt");
-        service = Environment.GetEnvironmentVariable("RTA_ROOM_URL") ?? (File.Exists(path) ? File.ReadAllText(path).Trim() : "");
+        var root=OperatingSystem.IsLinux() ? Environment.GetEnvironmentVariable("RTA_PROJECT_ROOT") ?? home : home;
+#if ROOM_TESTS
+        projectId="test-project";
+#else
+        projectId=ProjectSettings.Read(root)?.Id;
+#endif
+        service=projectId==null ? "" : ProjectSettings.Endpoint(root);
         var name = "champions-" + Guid.NewGuid().ToString("N");
         if (OperatingSystem.IsLinux()) name = Path.Combine(home, name);
         pipe = new(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
@@ -1526,7 +1577,7 @@ sealed class GameLink : IDisposable
                             string profile=Encoding.ASCII.GetString(command,2,2)+Encoding.ASCII.GetString(command,8,8);
                             profile=profile.TrimEnd('\0');
                             _ = room.Run(new Uri(service), BitConverter.ToInt32(command, 4), command[1]&63,
-                                profile.Length==0?"Player":profile,(command[1]&128)!=0,pal,usSimulation && (command[1]&64)!=0,content:content);
+                                profile.Length==0?"Player":profile,(command[1]&128)!=0,pal,usSimulation && (command[1]&64)!=0,content:content,projectId:projectId);
                             break;
                         case 2: break;
                         case 3: _ = room!.Start(); break;

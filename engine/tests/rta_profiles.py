@@ -76,6 +76,7 @@ class Profiles(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
+        (self.root/"project.json").write_text('{"projectId":"test-project","projectName":"Test","updateRepository":""}')
         self.iso = self.root/"any.iso"
         self.profiles = {p["game"]:p for p in rp.catalog()}
         for game, data in [("rta", b"US"), ("rta-eu-101", b"EU")]:

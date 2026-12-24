@@ -52,7 +52,7 @@ public partial class Editor
 
     Button SkillClasses(JsonObject skill)
     {
-        var menu=new ContextMenu{Placement=PlacementMode.Bottom};
+        var menu=DropdownSearch.Menu();
         var button=Btn("",()=>menu.IsOpen=true);
         button.ContextMenu=menu;menu.PlacementTarget=button;
         var flags=JobKeys.Prepend("all").ToDictionary(k=>k,k=>new MenuItem{
@@ -90,7 +90,7 @@ public partial class Editor
 
     Button EditPlacement(JsonObject skill)
     {
-        var menu=new ContextMenu{Placement=PlacementMode.Bottom};
+        var menu=DropdownSearch.Menu();
         void Open(string id){treeFocus="s"+skill["slot"];Navigate("Trees",id);}
         var button=Btn("Edit tree",()=>{
             var ids=Assigned(skill).Intersect(JobKeys).ToArray();

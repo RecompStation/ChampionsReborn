@@ -87,14 +87,7 @@ public partial class Editor
         if(AssetLibrary.ContainsKey(key))throw new IOException("Choose a unique asset ID.");
         var a=entries[list.SelectedItem.ToString()!]!.DeepClone().AsObject();
         string folder=Path.GetDirectoryName(dlg.FileName)!;
-        Pack.Compiler("asset",Pack.Print(new JsonObject{["asset"]=a.DeepClone(),["folder"]=folder}));
-        if(a["file"] is JsonNode file){
-            var filename=file.ToString();
-            if(a["kind"]!.ToString()=="particle")throw new IOException("Particle effects cannot reference files.");
-            Directory.CreateDirectory(Path.Combine(stage,"Assets"));
-            string destination=Path.Combine(stage,"Assets",filename);
-            if(!File.Exists(destination))File.Copy(Path.Combine(folder,"Assets",filename),destination);
-        }
+        StageExternal(a,folder);
         doc["assets"]??=new JsonObject();
         AssetLibrary[key]=a;
         Changed();Navigate("Assets",key);
@@ -132,30 +125,27 @@ public partial class Editor
         return file;
     }
     void AssetLinks(){
-        if(AssetLibrary.Count==0 && Links[selected]==null)return;
+        if(!AvailableAssets("texture weapon shield armor creature particle sound animation").Any() && Links[selected]==null)return;
         string target=selected;
         if(page=="Classes" && !Classes.Any(c=>c["id"]!.ToString()==target) && doc["classOverrides"]?[target]==null)return;
         if(page=="Items" && !HasClassFlags(Items.First(i=>i["id"]!.ToString()==target)["type"]!.ToString()))return;
         var panel=Card("Pack assets");
         var shown=new HashSet<string>();
         void Slot(string name,string kinds,string? label=null){
-            var keys=AssetLibrary.Where(p=>kinds.Split(' ').Contains(p.Value!["kind"]!.ToString())).Select(p=>p.Key).ToArray();
-            if(keys.Length==0 && Links[target]?[name]==null)return;
+            var options=AvailableAssets(kinds).ToArray();
+            if(options.Length==0 && Links[target]?[name]==null)return;
             shown.Add(name);
-            panel.Children.Add(Field(label??Pretty(name),Choice(keys.Prepend("Default"),Links[target]?[name]?.ToString()??"Default",value=>{
-                doc["bindings"]??=new JsonObject();Links[target]??=new JsonObject();
-                var slots=Links[target]!.AsObject();
-                if(value=="Default")slots.Remove(name);else slots[name]=value;
-                if(slots.Count==0)Links.Remove(target);
-                Changed();
-                if(page is "Items" or "Skills")Draw(false);
-            })));
+            panel.Children.Add(Field(label??Pretty(name),Choice(options.Select(x=>x.Label).Prepend("Default"),
+                Links[target]?[name]?.ToString()??"Default",value=>Run(()=>{
+                    try{BindAsset(target,name,options.FirstOrDefault(x=>x.Label==value));Changed();}
+                    finally{Draw(false);}
+                }))));
         }
-        if(page=="Classes")Slot("portrait","portrait");
+        if(page=="Classes"){shown.Add("portrait");}
         else if(page=="Skills"){
             var skill=Skills.Single(s=>s["id"]!.ToString()==target);
             string type=SkillType(skill);
-            Slot("icon","icon");
+            shown.Add("icon");
             if(type!="Passive"){
                 Slot("cast","particle");Slot("sound","sound","Cast sound");Slot("animation","animation");
             }
@@ -185,6 +175,7 @@ public partial class Editor
             panel.Children.Add(Btn("Clear unused "+slot,()=>{Links[target]!.AsObject().Remove(slot);Changed();Draw(false);}));
         if(page=="Skills" && Links[target] is JsonObject phases && phases.Count>0)
             panel.Children.Add(Btn("Test skill effects",()=>TestEffects(phases),true));
+        if(panel.Children.Count==1){Form.Children.Remove(panel.Parent as UIElement);return;}
         panel.Children.Add(Btn("Browse assets",()=>Navigate("Assets")));
     }
     void TestEffects(JsonObject phases){

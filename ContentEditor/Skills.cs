@@ -75,7 +75,7 @@ public partial class Editor
         else Navigate("Skills",uid);
     }
 
-    sealed record IconOption(int Id,string Label,ImageSource? Image);
+    sealed record IconOption(int Id,string Label,ImageSource? Image,AssetChoice? Asset=null);
     static string IconLabel(string key)=>key switch {
         "ressurect"=>"Resurrect","tagarsinsect"=>"Tagar's Insect","pussstorm"=>"Pus Storm",
         "raiseskeleton"=>"Raise Skeleton","raisearmy"=>"Raise Army","multishot"=>"Multi Shot",
@@ -110,13 +110,28 @@ public partial class Editor
         int donor=new[]{95,55,13,9,4,51,51,51,51,skill["native"]?.GetValue<int>()??1,51}[Math.Max(0,Array.IndexOf(Templates,skill["template"]?.ToString()??""))];
         if(skill["template"]==null)Add(0,"No icon",null);
         else Add(0,"Template default",icons[donor.ToString()]);
+        string target=selected,slot=skill["template"]==null?"portrait":"icon";
+        string? bound=Links[target]?[slot]?.ToString();
+        IconOption? active=null;
+        foreach(var entry in AvailableAssets(slot)){
+            var item=new IconOption(-1,entry.Label,AssetThumbnail(entry),entry);
+            picker.Items.Add(item);
+            if(entry.Key==bound)active=item;
+        }
         foreach(var pair in icons.OrderBy(x=>x.Value!["name"]!.ToString()))
             Add(int.Parse(pair.Key),IconLabel(pair.Value!["name"]!.ToString()),pair.Value);
-        picker.SelectionChanged+=(_,_)=>{
-            if(picker.SelectedItem is not IconOption {Id:int id})return;
-            if(id==0)skill.Remove("icon");else skill["icon"]=id;
-            Changed();
-        };
+        if(active!=null)picker.SelectedItem=active;
+        picker.SelectionChanged+=(_,_)=>Run(()=>{
+            if(picker.SelectedItem is not IconOption option)return;
+            bool redraw=bound!=null || option.Asset!=null;
+            try{
+                BindAsset(target,slot,option.Asset);
+                if(option.Asset==null){
+                    if(option.Id==0)skill.Remove("icon");else skill["icon"]=option.Id;
+                }
+                Changed();
+            }finally{if(redraw)Draw(false);}
+        });
         return picker;
     }
 

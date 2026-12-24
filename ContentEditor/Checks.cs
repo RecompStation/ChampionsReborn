@@ -374,7 +374,7 @@ public partial class Editor
         var iconPicker=Form.Children.OfType<Border>().Select(b=>(StackPanel)b.Child)
             .SelectMany(card=>card.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>())
             .SelectMany(row=>row.Children.OfType<StackPanel>())
-            .SelectMany(field=>field.Children.OfType<ComboBox>()).Single(x=>x.Items.Count==68);
+            .SelectMany(field=>field.Children.OfType<ComboBox>()).Single(x=>x.Items.OfType<IconOption>().Count(o=>o.Asset==null)==68);
         iconPicker.SelectedItem=iconPicker.Items.Cast<IconOption>().Single(x=>x.Id==58);
         Check(Skills.First()["icon"]!.GetValue<int>()==58,"Icon selection failed");
         Validate();

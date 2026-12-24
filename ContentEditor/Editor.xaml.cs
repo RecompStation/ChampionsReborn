@@ -59,6 +59,7 @@ public partial class Editor : Window
     string[] Keys(string key) => catalog[key]!.AsArray().Select(n=>n!.ToString()).ToArray();
     IEnumerable<JsonObject> Items => Definitions.OfType<JsonObject>().Where(n=>n["type"]!=null);
     string[] Sets => (doc["sets"]?.AsObject() ?? new()).Select(pair=>pair.Key).ToArray();
+    static Editor()=>DropdownSearch.Install();
     public Editor()
     {
         InitializeComponent();
@@ -215,7 +216,7 @@ public partial class Editor : Window
                 action=Btn(label,()=>Review(testing[0]));
                 action.Content=new TextBlock{Text=label,TextTrimming=TextTrimming.CharacterEllipsis};
             }else{
-                var menu=new ContextMenu();
+                var menu=DropdownSearch.Menu();
                 foreach(var key in testing){
                     var entry=new MenuItem{Header=key};
                     entry.Click+=(_,_)=>Run(()=>Review(key));
@@ -399,6 +400,7 @@ public partial class Editor : Window
     void Draw(bool reset=true)
     {
         StopStudio();
+        choices=null;
         Form.Children.Clear();
         if(page!="Items" || selected=="")Preview.Clear();
         if(reset)Scroll.ScrollToTop();

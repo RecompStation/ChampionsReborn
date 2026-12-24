@@ -218,3 +218,10 @@ id_ed25519
 !/Content/Official/*/Assets/*.png
 !/Content/Official/*/Assets/*.glb
 !/Content/Official/*/Assets/*.wav
+
+# File-backed imports referenced by the built-in Reborn pack
+!/Content/Reborn/Assets/
+/Content/Reborn/Assets/*
+!/Content/Reborn/Assets/*.png
+!/Content/Reborn/Assets/*.glb
+!/Content/Reborn/Assets/*.wav

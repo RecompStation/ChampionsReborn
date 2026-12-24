@@ -2,15 +2,19 @@
 
 Open `RebornEditor.exe` in the checkout. This Windows x64 desktop tool runs independently of the launcher. It needs .NET 10 Desktop Runtime, the checkout's Content and engine folders, and the existing portable Python or Python 3 on PATH. Keep `ContentEditor/compiler.py` in place. The editor does not require an ISO or running game.
 
+Open a dropdown or type while it has focus to search. You can skip letters and punctuation, so `flmnv` finds `flame_nova`. Click a result or press Enter to choose it. Escape cancels the search. Filtering a checklist keeps the selections you already made.
+
 ## Add art and effects to a pack
 
 1. Open a pack or create one. Choose **Assets**. **Import asset** reads a PNG, WAV or GLB. **Particle effect** creates an editable effect without a source file. **Copy from pack** copies one entry and its source into this pack, so the other pack can be removed afterwards.
 2. Give it a short local ID. **Duplicate** creates an independent variant with the same source. Try changing the tint with a six-digit hex colour such as `#65D9FF`. **Reimport source** keeps the asset ID and updates its uses. The usage list jumps to each consumer and can switch all uses to a different asset of the same kind.
-3. In **Items**, **Skills** or **Classes**, scroll to **Pack assets** and choose a compatible entry. **Default** restores the normal visual. A per-appearance armor choice overrides the common one. Check the actual character and equipment fit in the Items preview with your disc selected. A loose model in Assets has no character rig.
+3. Choose an imported icon under **Skills > Presentation > Skill icon** or a portrait under **Classes > Class icon**. Choose a built-in icon to remove the imported binding. For other compatible assets, use **Pack assets** in Items, Skills or Classes. **Default** restores the normal visual. A per-appearance armor choice overrides the common one. Check the actual character and equipment fit in the Items preview with your disc selected. A loose model in Assets has no character rig.
 4. For a first effect, create an emitter, open Flame Nova in its own pack and select the effect under **Cast** within that same pack. **Test skill effects** shows the timing against a sample target. Its travel, contact and summon times are illustrative. Opt into source WAV playback to audition sounds. The game uses actual skill events, adds custom effects alongside the existing effects and applies the sound gain in game.
 5. Validate, save and restart the development game. The editor stages sources until save and writes them under `Assets/` next to the manifest, with filenames derived from the bytes. Share the folder as a unit. Reimport changed files through the editor. Removing a library entry leaves its old source on disk. Only referenced entries go into the runtime bundle.
 
 Use the native renderer for replacement equipment, companions and particles. Common equipment bindings also apply to dropped gear. Appearance-specific armor bindings apply to the wearer. A dropped item has no wearer, so give it a common binding if you want a replacement on the ground. The small inventory grid still uses the base item's artwork.
+
+The dropdowns include compatible assets from the current pack and installed packs in Content/Base, Content/Reborn, Content/Official and Content/Expansions. Selecting **(copy from pack)** stages an independent copy in the current pack. Save to write it. For packs elsewhere, use **Assets > Copy from pack**.
 
 Skill icons are also shown on the spell wheel. The wheel has a 16-color palette including transparency and a smaller image than the skill tree. Use a bold central shape and check both views. Class portraits occupy the medallion beside the class name.
 
@@ -310,7 +314,7 @@ Choose **Area spell** for Ring, Cone or Cloud, or **Projectile** for Bolt or Cha
 
 Healing aura, Fire weapons, Riposte and Disease bolt retain their native behaviour. Changing away from a modular action clears its specialized combat options. Use Undo to restore them. Riposte is passive and limited to one custom trigger. Active abilities use mana and cooldowns measured in player updates. Power increases by the chosen amount after each rank.
 
-Use **Presentation → Skill icon** to choose a thumbnail from 67 distinct nonblank icons. The editor reads images from a local supported ISO in `isos`. Only the selection is stored. Details and rank text each accept up to 144 characters with named variables. Leave them empty to use automatic text. Display names accept up to 27 English letters, digits and spaces.
+Use **Presentation → Skill icon** to choose from imported icons and 67 distinct built-in icons. The editor reads built-in thumbnails from a local supported ISO in `isos` and stores only the selection for those icons. Details and rank text each accept up to 144 characters with named variables. Leave them empty to use automatic text. Display names accept up to 27 English letters, digits and spaces.
 
 Validate and restart the game to test. Display names, icons and descriptions preserve the gameplay fingerprint. Mechanics changes require matching packs on all players. Rebuild older game installations once when prompted.
 

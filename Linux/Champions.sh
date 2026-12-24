@@ -59,7 +59,7 @@ chmod u+x engine/scripts/*.sh
 if [[ -f Linux/Bridge && ! -x Linux/Bridge ]]; then chmod u+x Linux/Bridge; fi
 if [[ ${1:-} == --check-tools ]]; then
     probe=$(mktemp -d)
-    trap 'rm -f "$probe/probe"; rmdir "$probe"' EXIT
+    trap 'rm -f "$probe/probe" "$probe/probe-c"; rmdir "$probe"' EXIT
     check_tools "$probe"
     exit
 fi

@@ -15,6 +15,12 @@ Download the [setup package](https://github.com/RecompStation/ChampionsReborn/re
 
 Choose your own unmodified ISO, build the game and select Play. Keep the ISO available. The first build downloads tools and libraries. See the [Windows player guide](README.txt) and [Linux instructions](Linux/README.md) for controls, saves and prerequisites.
 
+### Upgrading from 0.2.2
+
+Download the setup for your platform manually. Both 0.3.0 packages exceed the old launcher's 64 MiB download limit. Back up your saves, extract the new package into a fresh writable folder and launch it from there. Choose the same ISO, rebuild and select Original gameplay to continue existing campaigns. Reborn has separate progress. Keep your previous installation until you have checked your saves.
+
+All online players need the updated launcher. Keep the included `project.json` and `rooms.url.txt` together.
+
 ## Disc profiles in this checkout
 
 The launchers identify the disc by size and SHA-256. The build also checks SYSTEM.CNF and the boot executable before translation.

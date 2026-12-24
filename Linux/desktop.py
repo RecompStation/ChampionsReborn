@@ -556,6 +556,10 @@ class Desktop:
 
     def gameplay_page(self):
         p=self.page("Gameplay","Gameplay settings")
+        self.ground_details=tk.BooleanVar(value=self.app.ground_details(self.data))
+        ttk.Checkbutton(p,text="Ground Item Tooltips",variable=self.ground_details,
+            command=lambda: (self.data/"ground-details.txt").write_text(str(int(self.ground_details.get())))
+            ).pack(anchor="w",pady=6)
         for label in ("Reborn content packs",
                       "Online play requires matching official packs.",
                       "Modified packs run offline with separate saves.",

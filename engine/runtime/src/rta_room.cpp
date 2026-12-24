@@ -3020,6 +3020,249 @@ void rebornSets(Cpu &cpu){
     });
 }
 
+// The two discs use the same tooltip stack layout and modifier records.
+namespace {
+bool &groundPreference(){
+    static bool value=[]{
+        auto p=std::getenv("RTA_GROUND_DETAILS");
+        return p && std::strcmp(p,"1")==0;
+    }();
+    return value;
+}
+
+unsigned comparisonItem(unsigned seat,unsigned desc){
+    if(seat>=4 || weaponBase(desc)>=items::count)return 0;
+    unsigned slot=ld8(ld32(desc)+28);
+    if(slot>=16 || slot==8)return 0;
+    auto equipped=[&](unsigned i){return ld32(discAddr::party()+seat*19504+0x43f0+4*i);};
+    for(unsigned i=0;i<17;++i)if(equipped(i)==desc)return 0;
+    unsigned other=equipped(slot);
+    if(other==~0u)other=0;
+    if(!other && (slot==0 || slot==2))other=equipped(2-slot);
+    if(!other && (slot==5 || slot==14))other=equipped(slot+1);
+    if(weaponBase(other)>=items::count)return 0;
+    auto kind=ld8(ld32(other)+28);
+    return kind==slot || ((slot==0 || slot==2) && kind==2-slot)?other:0;
+}
+
+int modifierValue(unsigned desc,unsigned id,unsigned field=0){
+    for(unsigned i=desc+36;i<desc+68;i+=8)
+        if(ld16(i)==id)return static_cast<int16_t>(ld16(i+2+field));
+    return 0;
+}
+
+struct Tooltip {
+    Cpu &cpu;
+    unsigned sp=cpu.r[29].w[0], desc=ld32(sp+2012), other=comparisonItem(ld32(sp+2000),desc);
+    unsigned buffer=sp+176;
+    unsigned armor(unsigned item){return invoke(regional(0x103ec8,0x103efc),item);}
+    std::pair<int,int> damage(unsigned item){
+        nativeProbe::Preserve<8> saved(buffer);
+        invoke(regional(0x104100,0x104134),item,buffer,buffer+4);
+        return {int(ld32(buffer)),int(ld32(buffer+4))};
+    }
+    unsigned invoke(unsigned pc,unsigned a,unsigned b=0,unsigned d=0,unsigned e=0){
+        Cpu c=cpu;
+        c.budget=1000000;
+        set32(c.r[4],a);set32(c.r[5],b);set32(c.r[6],d);set32(c.r[7],e);
+        set32(c.r[31],0x100000);
+        call(c,pc,0);
+        return c.r[2].w[0];
+    }
+    unsigned measure(unsigned ptr,bool ascii=false){
+        return invoke(ascii?regional(0x181a60,0x182190):regional(0x181bf8,0x182368),
+            ld32(regional(0x4f7104,0x4f8a04)),ptr,1000000);
+    }
+    void color(unsigned value){invoke(regional(0x1802e0,0x180818),value,~0u);}
+    void append(int low,int high,bool centered){
+        if(!low && !high)return;
+        nativeProbe::Preserve<128> scratch(buffer);
+        unsigned x,y,width;
+        if(centered){
+            width=measure(cpu.r[6].w[0]);
+            x=cpu.r[4].w[0];y=cpu.r[5].w[0];
+        }else{
+            bool armor=ld8(ld32(desc)+29)==1;
+            width=measure(sp+32,true);
+            x=ld32(sp+2004)-(armor?11:10);y=ld32(sp+2008)-(armor?3:4);
+        }
+        auto signedValue=[](int n){return (n>0?"+":"")+std::to_string(n);};
+        std::string text="("+signedValue(low);
+        // Share the sign for a uniform range. Split mixed changes so each
+        // endpoint retains its own sign and color, including unchanged ends.
+        bool split=low!=high && !((low>0 && high>0) || (low<0 && high<0));
+        if(split)text+="/";
+        else{
+            if(low!=high)text+="-"+std::to_string(std::abs(high));
+            text+=")";
+        }
+        auto label=[&](unsigned ptr,const std::string &text){
+            unsigned p=ptr;
+            for(char ch:text){st16(p,ch);p+=2;}
+            st16(p,0);
+            return measure(ptr);
+        };
+        unsigned first=label(buffer,text), second=split?label(buffer+64,signedValue(high)+")"):0;
+        unsigned extra=4+first+second;
+        if(centered){
+            x-=extra/2;
+            set32(cpu.r[4],x);
+            x+=width/2;
+            width+=extra;
+        }else{
+            x+=width;
+            width=2*(x+extra-ld32(sp+2004));
+        }
+        if(width>ld32(sp+2024))st32(sp+2024,width);
+        auto draw=[&](int value,unsigned at,unsigned w,unsigned ptr){
+            color(value>0?0x803a8036u:value<0?0x80252580u:0x80666666u);
+            invoke(regional(0x181ca0,0x182450),at+w/2,y,ptr,1000000);
+        };
+        draw(low,x+4,first,buffer);
+        if(second)draw(high,x+4+first,second,buffer+64);
+        color(0x80000000u | ld32(sp+2016)*0x10101u);
+    }
+};
+}
+
+bool groundDetails(){return groundPreference();}
+void setGroundDetails(bool enabled){
+    groundPreference()=enabled;
+    std::fprintf(stderr,"[rta-ground-details] %d\n",int(enabled));
+}
+
+void rebornGroundDetails(Cpu &cpu){
+    if(!groundDetails() || cpu.r[31].w[0]!=regional(0x1b2c8c,0x1b39d4))return;
+    unsigned seat=cpu.r[6].w[0],obj=cpu.r[18].w[0];
+    if(seat>=4 || !cpu.r[5].w[0] || !itemKey(obj))return;
+    // Inventory textures aren't resident in the world. Use the HUD font and
+    // backdrop only. Keep the actual prompt, its input glyph and pickup logic.
+    unsigned desc=obj+328,def=ld32(desc),kind=ld8(def+29);
+    Cpu c=cpu;
+    unsigned sp=c.r[29].w[0]-2208;
+    nativeProbe::Preserve<2208> scratch(sp);
+    set32(c.r[29],sp);c.budget=1000000;
+    st32(sp+2000,seat);st32(sp+2012,desc);st32(sp+2016,110);st32(sp+2024,0);
+    Tooltip t{c};
+    struct Line{std::string text;int low,high;};
+    std::vector<Line> rows;
+    auto scalar=[&](std::string text,int delta=0){rows.push_back({text,delta,delta});};
+    auto range=[](int low,int high){
+        return std::to_string(low)+(low==high?"":"-"+std::to_string(high));
+    };
+    if(kind==1){
+        int n=t.armor(desc);
+        scalar("Armor "+std::to_string(n),t.other?n-int(t.armor(t.other)):0);
+    }else if(kind==0 && ld8(def+28)!=8){
+        auto [lo,hi]=t.damage(desc);
+        auto [a,b]=t.other?t.damage(t.other):std::pair{lo,hi};
+        rows.push_back({"Damage "+range(lo,hi),lo-a,hi-b});
+        unsigned attack=regional(0x103f88,0x103fbc);
+        int bonus=t.invoke(attack,desc);
+        scalar("Attack bonus "+std::to_string(bonus),t.other?bonus-int(t.invoke(attack,t.other)):0);
+    }
+    static constexpr const char *labels[]={
+        "Fire resist","Cold resist","Poison resist","Disease resist","Magic resist",
+        "Health","Mana","Strength","Intelligence","Dexterity","Stamina","Health regen","Mana regen",
+        "Armor bonus","Required level","Required strength","Required intelligence","Required dexterity",
+        "Required stamina","","Attack speed","Fire damage","Cold damage","Poison damage","Lightning damage",
+        "Bug zapper","Bug exploder","Undead bonus","Undead destroy","Critical hit","Stun resist",
+        "Fire burst","Frost burst","Poison burst","Lightning burst","","","","Disease damage",
+        "Requires blunt","Requires slashing","","All resist"};
+    for(unsigned p=desc+36;p<desc+68;p+=8){
+        unsigned id=ld16(p);
+        if(id>=std::size(labels) || !*labels[id] || (id==13 && kind==1))continue;
+        int n=static_cast<int16_t>(ld16(p+2));
+        bool pair=id>=21 && id<=24;
+        int hi=pair?int(ld16(p+4)):n;
+        bool compare=t.other && (id<14 || id>=20) && id!=39 && id!=40;
+        rows.push_back({std::string(labels[id])+" "+range(n,hi),
+            compare?n-modifierValue(t.other,id):0,compare?hi-modifierValue(t.other,id,pair?2:0):0});
+    }
+    if(auto piece=namedWeapon(desc);piece && piece->group){
+        auto gear=equippedItems(discAddr::party()+seat*19504);
+        scalar((piece->setTitle.empty()?"Set":piece->setTitle)+" ("+
+            std::to_string(items::Collection::worn(gear,piece->group))+" equipped)");
+    }
+    if(ld16(desc+4)>1)scalar("Quantity "+std::to_string(ld16(desc+4)));
+    set32(c.r[4],seat);set32(c.r[5],desc);set32(c.r[31],0x100000);
+    call(c,regional(0x1b6338,0x1b7060),0);
+    float weight;
+    std::memcpy(&weight,&c.f[0],4);
+    char value[40];
+    std::snprintf(value,sizeof value,"Weight %.1f",double(weight));
+    scalar(value);
+
+    unsigned top=366-22*unsigned(rows.size()),y=top+2,ptr=sp+400;
+    t.invoke(regional(0x1800b8,0x1805f0),ld32(regional(0x4f7104,0x4f8a04)),7,0x806e6e6e,~0u);
+    for(auto &row:rows){
+        unsigned end=ptr;
+        for(unsigned char ch:row.text){if(end>=ptr+240)break;st16(end,ch);end+=2;}
+        st16(end,0);
+        unsigned width=t.measure(ptr);
+        set32(c.r[4],320);set32(c.r[5],y);set32(c.r[6],ptr);
+        t.append(row.low,row.high,true);
+        if(width>ld32(sp+2024))st32(sp+2024,width);
+        t.invoke(regional(0x181ca0,0x182450),c.r[4].w[0],y,ptr,1000000);
+        y+=22;
+    }
+    t.invoke(regional(0x180500,0x180aa8),0);
+    unsigned width=ld32(sp+2024)+32;
+    set32(c.r[8],7);set32(c.r[9],0x60000000);set32(c.r[10],0);set32(c.r[11],0);
+    st32(sp,0);
+    t.invoke(regional(0x17c118,0x17c568),320-width/2,top,width,372-top);
+}
+
+void rebornSockets(Cpu &cpu){
+    // Both disc layouts supply (75,2), (87,2), (75,14), (87,14).
+    // Translate the native 2x2 grid as a unit, centered beside the stat.
+    // Counted weapons put a quantity line above damage (native offset +2032).
+    unsigned sp=cpu.r[29].w[0];
+    unsigned def=ld32(ld32(sp+2012));
+    // Stat icons stay fixed relative to the center even when long names
+    // widen the panel. The weapon icon sits slightly above the armor icon.
+    constexpr int left=-71;
+    int top=ld8(def+29)==0?int(ld32(sp+2032))-3:-1;
+    set32(cpu.r[16],left-75);
+    set32(cpu.r[17],top-2);
+}
+
+void rebornArmorDelta(Cpu &cpu){
+    Tooltip t{cpu};
+    if(!t.other)return;
+    int delta=int(t.armor(t.desc))-int(t.armor(t.other));
+    t.append(delta,delta,false);
+}
+
+void rebornDamageDelta(Cpu &cpu){
+    Tooltip t{cpu};
+    if(!t.other)return;
+    auto [low,high]=t.damage(t.other);
+    t.append(int(ld32(t.sp+160))-low,int(ld32(t.sp+164))-high,false);
+}
+
+void rebornModifierDelta(Cpu &cpu){
+    // Match the stat renderer's draw sites, never requirements or set text.
+    unsigned ra=cpu.r[31].w[0];
+    if(ra==regional(0x1ca370,0x1cb088)){
+        Tooltip t{cpu};
+        if(t.other){
+            unsigned attack=regional(0x103f88,0x103fbc);
+            int delta=int(t.invoke(attack,t.desc))-int(t.invoke(attack,t.other));
+            t.append(delta,delta,true);
+        }
+        return;
+    }
+    if(ra!=regional(0x1cadec,0x1cbb04) && ra!=regional(0x1caec4,0x1cbbdc))return;
+    unsigned id=cpu.r[17].w[0];
+    if((id>=14 && id<=19) || id==39 || id==40 || id>=43)return;
+    Tooltip t{cpu};
+    if(!t.other)return;
+    auto diff=[&](unsigned field){return modifierValue(t.desc,id,field)-modifierValue(t.other,id,field);};
+    int delta=diff(0);
+    t.append(delta,id>=21 && id<=24?diff(2):delta,true);
+}
+
 // Append to the disc's stat text batch before it closes and sizes the background.
 void rebornSetTooltip(Cpu &cpu){
     if(cpu.r[17].w[0]!=43)return; // last iteration of the disc's modifier loop

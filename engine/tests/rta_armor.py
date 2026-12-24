@@ -21,9 +21,156 @@ import rta_profile
 PROBE = r"""#include "ps2/generated.hpp"
 #include "ps2/system.hpp"
 #include "ps2/rta_room.hpp"
+#include "rta_layout.hpp"
+#include "ps2/rta_options.hpp"
 #include <cstdio>
 
-void register_generated_code();
+#include "table.cpp"
+#include <cassert>
+#include <string>
+#include <vector>
+
+// Record font commands in isolation while the disc calculates equipment stats.
+using namespace ps2;
+static std::string suffix;
+static unsigned ink,lastInk,panels;
+static void capture(Cpu &c,unsigned,unsigned){
+    using room::regional;
+    if(c.pc==regional(0x1802e0,0x180818))ink=c.r[4].w[0];
+    else if(c.pc==regional(0x181ca0,0x182450)){
+        lastInk=ink;
+        for(unsigned p=c.r[6].w[0];ld16(p);p+=2)suffix+=char(ld16(p));
+    }else if(c.pc==regional(0x17c118,0x17c568)){
+        assert(c.r[4].w[0]+c.r[6].w[0]/2==320);
+        ++panels;
+    }else if(c.pc!=regional(0x1800b8,0x1805f0) && c.pc!=regional(0x180500,0x180aa8)){
+        assert(c.pc==regional(0x181bf8,0x182368) || c.pc==regional(0x181a60,0x182190));
+        set32(c.r[2],40);
+    }
+    c.pc=c.r[31].w[0];
+}
+static void groundMenu(unsigned menu){
+    constexpr unsigned pad=0x1fd0000,yes=0x4000;
+    auto oldYes=ld32(rta_layout::yes),oldBack=ld32(rta_layout::back);
+    st32(rta_layout::yes,yes);st32(rta_layout::back,0x2000);
+    auto &options=rta_options;
+    room::setGroundDetails(false);
+    options.owner=0;
+    auto select=[&](unsigned row,unsigned press,unsigned repeat){
+        st32(pad+12,press);st32(pad+16,repeat);
+        options.begin(menu,pad);
+        assert(row<options.count);
+        if(options.page==4){
+            assert(options.ids[row]==RtaOptions::groundRow);
+            assert(options.labels[row]==(room::groundDetails()?"Ground Item Tooltips: On":"Ground Item Tooltips: Off"));
+        }
+        options.finish(row);
+        assert(!ld32(pad+12) && !ld32(pad+16));
+    };
+    select(3,yes,0);
+    assert(options.page==4);
+    select(6,yes,0);
+    assert(room::groundDetails() && !room::editingProfile);
+    select(6,0,0x2000);
+    assert(!room::groundDetails());
+    select(6,0,0x8000);
+    assert(room::groundDetails());
+    select(6,yes,0);
+    assert(!room::groundDetails() && !room::editingProfile);
+    st32(rta_layout::yes,oldYes);st32(rta_layout::back,oldBack);
+}
+static void tooltips(unsigned hero){
+    using room::regional;
+    std::vector<UnitInfo> units(std::begin(gen::kUnits),std::end(gen::kUnits));
+    units[0x20].function=units[0x1f].function=units[0x1e].function=capture;
+    register_units(units.data(),units.size());
+    constexpr unsigned obj=0x1000000,desc=obj+328,other=desc+72,sp=0x1fe0000;
+    unsigned base=regional(0x3f7650,0x3f8f50)+449*64;
+    assert(ld8(base+28)==3);
+    assert(ld8(base-64+28)==3);
+    auto armor=ld16(base+24),previous=ld16(base-64+24);
+    st16(base+24,120);st16(base-64+24,100);
+    st32(desc,base);st32(other,base-64);
+    st16(desc+36,65535);
+    st16(desc+44,10);st16(desc+46,5);
+    st16(other+36,10);st16(other+38,10);
+    unsigned slot=hero+0x43f0+12,old=ld32(slot);
+    st32(slot,other);
+    st32(sp+2000,0);st32(sp+2012,desc);st32(sp+2004,320);
+    Cpu c{};
+    c.budget=1000000;
+    set32(c.r[29],sp);
+    auto sockets=[&](int top){
+        for(int left:{-109,-129,-150}){
+            st32(sp+2040,left);
+            for(int i=0;i<4;i++){
+                set32(c.r[19],i);
+                room::rebornSockets(c);
+                int x=int(c.r[16].w[0])+75+12*(i%2);
+                int y=int(c.r[17].w[0])+2+12*(i/2);
+                assert(x==(i%2 ? -59 : -71) && x>left && x+12 < -33);
+                assert(y==top+(i<2 ? 0 : 12));
+            }
+        }
+    };
+    st32(sp+2032,0);
+    sockets(-1);
+    room::rebornArmorDelta(c);
+    assert(suffix=="(+20)" && lastInk==0x803a8036);
+    suffix.clear();
+    set32(c.r[31],regional(0x1caec4,0x1cbbdc));set32(c.r[17],10);
+    set32(c.r[4],320);
+    room::rebornModifierDelta(c);
+    assert(suffix=="(-5)" && lastInk==0x80252580 && c.r[4].w[0]==298);
+    suffix.clear();
+    st16(other+38,5);
+    room::rebornModifierDelta(c);
+    st32(slot,desc);
+    room::rebornArmorDelta(c);
+    st32(slot,0);
+    room::rebornArmorDelta(c);
+    assert(suffix.empty());
+    st32(slot,old);st16(base+24,armor);st16(base-64+24,previous);
+    unsigned sword=regional(0x3f7650,0x3f8f50)+15*64;
+    unsigned hand=hero+0x43f0,prev=ld32(hand);
+    st32(other,sword);st32(desc,sword);
+    sockets(-3);
+    st32(sp+2032,21);
+    sockets(18);
+    st32(hand,other);
+    sockets(18);
+    auto damage=[&](int lo,int hi,const char *expected,unsigned color){
+        st32(sp+160,ld16(sword+14)+lo);st32(sp+164,ld16(sword+16)+hi);
+        room::rebornDamageDelta(c);
+        assert(suffix==expected && lastInk==color);
+        suffix.clear();
+    };
+    damage(1,4,"(+1-4)",0x803a8036);
+    damage(11,17,"(+11-17)",0x803a8036);
+    damage(-1,-4,"(-1-4)",0x80252580);
+    damage(2,-1,"(+2/-1)",0x80252580);
+    damage(0,3,"(0/+3)",0x803a8036);
+    damage(3,3,"(+3)",0x803a8036);
+    st32(hand,prev);st32(desc,base);st32(other,base-64);
+    st16(base+24,120);st16(base-64+24,100);
+    st16(other+38,10);st32(slot,other);
+    set32(c.r[31],regional(0x1b2c8c,0x1b39d4));set32(c.r[18],obj);
+    set32(c.r[6],0);set32(c.r[5],128);
+    st32(obj+72,regional(0x511ba8,0x513de8));
+    room::setGroundDetails(false);
+    room::rebornGroundDetails(c);
+    assert(!panels);
+    room::setGroundDetails(true);
+    room::rebornGroundDetails(c);
+    assert(panels==1 && suffix.find("Armor 120")!=std::string::npos &&
+           suffix.find("Stamina 5")!=std::string::npos && suffix.find("(+20)")!=std::string::npos &&
+           suffix.find("(-5)")!=std::string::npos && suffix.find("Weight ")!=std::string::npos);
+    st32(slot,old);st16(base+24,armor);st16(base-64+24,previous);
+    st32(obj+72,0);
+    room::rebornGroundDetails(c);
+    assert(panels==1);
+    register_generated_code();
+}
 int main(int argc,char** argv){
     using namespace ps2;
     unsigned entry;
@@ -33,6 +180,9 @@ int main(int argc,char** argv){
     room::destinationAddress=pal?0x41cfd0:0;
     auto hero=pal?0x4da3f0:0x4d8af0;
     std::memcpy(g_ram+(pal?0x41d021:0x41b721),"hub",4);
+    groundMenu(rta_layout::options);
+    groundMenu(rta_layout::pauseOptions);
+    tooltips(hero);
     Cpu merchant{};
     room::rebornMerchant(merchant);
     auto shop=pal?0x869878:0x866e78;
@@ -117,7 +267,7 @@ def check(iso):
         exe=Path(tmp)/'armor.exe'
         src=Path(tmp)/'armor.cpp'
         src.write_text(PROBE)
-        subprocess.run([compiler,'-std=c++20','-mavx2','-O2','-static','-I',ENGINE/'runtime/include',
+        subprocess.run([compiler,'-std=c++20','-mavx2','-O2','-static','-I',ENGINE/'runtime/include','-I',cache/tree/'generated'/game,
                         src,*host,build/'libps2game.a',*libs,'-lwinmm','-o',exe],check=True)
         c=preview.content
         items={}

@@ -53,6 +53,12 @@ VISUAL_MASK=(1<<31)-1
 
 RENDER_RATES=(0,90,120,144,165,240)
 
+def ground_details(data):
+    try:
+        return (data/"ground-details.txt").read_text().strip()=="1"
+    except (OSError,UnicodeError):
+        return False
+
 def show_fps(data):
     try:
         return (data/"fps.txt").read_text().strip()=="1"
@@ -295,6 +301,7 @@ def run(options, number):
     env["RTA_SHADOW_QUALITY"]=str(shadow_quality(data))
     env["RTA_GEOMETRY"]=str(geometry_settings(data))
     env["RTA_TONE"]=str(tone_settings(data,visual))
+    env["RTA_GROUND_DETAILS"]="1" if ground_details(data) else "0"
     env["RTA_FPS"]="1" if show_fps(data) else "0"
     env["RTA_RENDER_HZ"]=str(render_hz(data))
     env["RTA_GRAPHICS_API"]=str(graphics_api(data))
@@ -370,6 +377,9 @@ def run(options, number):
                         log.write(line)
                 except OSError:
                     pass
+            details=re.fullmatch(r"\[rta-ground-details\] ([01])",line.strip())
+            if details:
+                (data/"ground-details.txt").write_text(details[1])
             fps_line=re.fullmatch(r"\[rta-fps\] ([01])",line.strip())
             if fps_line:
                 (data/"fps.txt").write_text(fps_line[1])

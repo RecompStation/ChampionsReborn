@@ -548,7 +548,7 @@ class Framework(unittest.TestCase):
         self.assertIn(b'vanguard.wardens_coat',content.decode_pack(pack))
         for game in content.GAMES:
             self.assertEqual(content.launch(self.root,game,self.progress,None)[::2],(digest,'official'))
-        self.assertFalse(validate(data,'demote',self.root)['compatible'])
+        self.assertTrue(validate(data,'demote',self.root)['compatible'])
         extra=self.root/'Expansions/dependent'
         extra.mkdir()
         dependency=json.dumps(dict(schema=1,id='dependent',version=1,requires={'vanguard':1},
@@ -621,6 +621,87 @@ class Framework(unittest.TestCase):
         loader={'__name__':'packaged'}
         exec(compile(content.distribution(self.root)[2],'rta_content.py','exec'),loader)
         self.assertIn((0,donor),loader['OLD_DONORS'][old])
+
+    def test_retired_official_content(self):
+        import struct, types
+        for pack in ('nova','vanguard'):
+            shutil.copytree(ROOT/'engine/tests/fixtures/packs'/pack,self.root/'Official'/pack)
+        before,game,_=content.launch(self.root,'rta',self.progress,None)
+        content.record_release(self.root,before)
+        ids=content.saved_items(game)
+        data=bytearray(0x4bc78)
+        struct.pack_into('<HH',data,104,19504,1)
+        data[0x31c]=1
+        hero=memoryview(data)[0x32e:][:19504]
+        hero[0]=65;hero[80]=4;hero[88]=10
+        struct.pack_into('<HHH',hero,0x4b08,102,3,65535)
+        struct.pack_into('<H',hero,0x4460,102)
+        _,blade,bonus,element,low,high=ids['reborn.emberfang']
+        _,coat,tag,*_=ids['vanguard.wardens_coat']
+        for group,base in enumerate((blade,coat,coat)):
+            item=0x130+4616*group
+            hero[item+4608]=1
+            struct.pack_into('<IH',hero,item,base,40)
+            if not group:
+                struct.pack_into('<8H',hero,item+36,35,bonus,0,0x5242,element,low,high,0)
+            else:
+                struct.pack_into('<4H',hero,item+36,10,6,tag,0x5243 if group==1 else 0)
+        with patch.dict(os.environ,RTA_CONTENT_HASH=before):
+            version=saves.publish(self.progress,[('folder','/RTA'),('file','/RTA/RTA_slot0',bytes(data))])
+        for pack in ('nova','vanguard'):
+            shutil.rmtree(self.root/'Official'/pack)
+        self.compile()
+        digest,current,_=content.launch(self.root,'rta',self.progress,None)
+        dev=saves.refund_plan(current,digest,self.progress/version)
+        loader={'__name__':'packaged'}
+        exec(compile(content.distribution(self.root)[2],'rta_content.py','exec'),loader)
+        self.assertIn(before,loader['SAVE_UPGRADES'])
+        self.assertEqual(loader['SAVE_RETIREMENTS'][before],dev['retired'])
+        shutil.rmtree(self.progress.parent/'ContentCache')
+        with patch.object(saves,'rta_content',types.SimpleNamespace(**loader)), patch.dict(
+                os.environ,RTA_CONTENT_HASH=digest,RTA_CONTENT_V1=current):
+            original=(self.progress/version/'001.sav').read_bytes()
+            saves.store(self.progress,saves.load(self.progress))
+            def read_card():
+                entries=[]
+                self.assertFalse(saves.mc.check_card('RTA',saves.load(self.progress),entries))
+                return entries
+            items=read_card()
+            updated=items[1][2]
+            hero[232]=3
+            hero[0x4460:0x4462]=bytes([255])*2
+            hero[0x4b08:0x4b0c]=bytes([255])*4
+            hero[0x130+42:0x130+44]=bytes(2)
+            hero[0x130+4616+40:0x130+4616+44]=bytes(4)
+            self.assertEqual(updated,bytes(data))
+            self.assertNotEqual(original,updated)
+            self.assertEqual((self.progress/('before-upgrade-'+before)).read_text(),version)
+            # Force normal rotation past the original generation.
+            for _ in range(10):
+                saves.publish(self.progress,items)
+            saves.store(self.progress,saves.load(self.progress))
+            self.assertEqual(read_card(),items)
+            self.assertEqual((self.progress/version/'001.sav').read_bytes(),original)
+
+    def test_retired_starter_and_moved_skill(self):
+        import struct
+        old='1|~nova.a,,0,102,1,10;nova.b,,0,103,1,10'
+        new='1|~nova.b,,0,102,1,10'
+        moves,tags,_=content.retirement(old,new)
+        data=bytearray(0x4bc78)
+        struct.pack_into('<HH',data,104,19504,1)
+        data[0x31c]=1
+        hero=memoryview(data)[0x32e:][:19504]
+        hero[0]=65;hero[88]=20
+        struct.pack_into('<HHHHH',hero,0x4b08,102,3,103,5,65535)
+        struct.pack_into('<H',hero,0x4460,103)
+        plan={'retired':(moves,tags,{0:102})}
+        result=saves.refund_slot(data,plan)[0x32e:]
+        self.assertEqual(result[232],2)
+        self.assertEqual(struct.unpack_from('<HHH',result,0x4b08),(102,5,65535))
+        self.assertEqual(result[0x4460],102)
+        with self.assertRaisesRegex(ValueError,'Unknown campaign layout'):
+            saves.refund_slot(b'broken',plan)
 
     def test_skill_refund_load(self):
         import struct, hashlib

@@ -107,9 +107,13 @@ Both supported editions use Reborn with any graphics preset. Each edition keeps 
 
 Reborn starts with the original skills and class trees. Use the [Skills editor](ContentEditor/README.md#skills) to create abilities, [edit the seven trees](ContentEditor/README.md#editing-skill-trees) or [configure a summon](ContentEditor/README.md#creating-a-summon).
 
+Equipment tooltips compare armor, weapon damage and listed bonuses with the item in the same equipped slot. Green numbers show gains and red numbers show losses. For two damage differences, the first compares minimum damage and the second compares maximum damage.
+
+Enable **Ground Item Tooltips** under **Options → Gameplay** in game or on the launcher’s **Gameplay** tab to see item stats above the pickup prompt. This is off by default.
+
 Player installations load `Content/Reborn.pak` when Reborn gameplay starts. To restore the installed version offline, choose **Options → Gameplay → Repair content packs**. The launcher keeps changed files in a dated folder under `Content Backups` next to the launcher and leaves saves alone. In a Git checkout, repair restores the committed Base, Reborn and Official manifests and moves local expansions and uncommitted extra official pack folders into that backup. Move a test folder back to `Content/Expansions` to enable it again. A valid modified pack runs offline and stores its own saves under `Reborn/Modified/<fingerprint>/Progress`. Restore the standard pack to return to regular Reborn saves and multiplayer.
 
-Compatible official updates keep your existing Reborn progress. The next successful save records the new gameplay version. Local testing saves remain separate. Pack authors can use [the content editor](ContentEditor/README.md) to promote an expansion for the next release.
+Compatible official updates keep your existing Reborn progress. When an official update removes an item, the game keeps its base item, quantity, sockets and stored bonuses. Pack-only properties such as set bonuses disappear. Removed skills return purchased points and clear their shortcuts. The game applies these changes in memory and keeps the previous save generation for recovery when you next save. Local testing saves remain separate. Pack authors can use [the content editor](ContentEditor/README.md) to promote an expansion for the next release.
 
 The [Reborn manifest](Content/Reborn/manifest.json) starts empty. The default pack adds no items or shop offers. Reborn uses separate progress. Keep matching packs available when reopening saves. Multiplayer requires the same gameplay fingerprint on every client.
 

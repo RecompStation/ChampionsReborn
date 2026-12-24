@@ -51,7 +51,7 @@ def inject(name, snippet, include="system"):
     src = path.read_text()
     key = label(name)+"\n"
     marker = "// RTA hook "+name+"\n"
-    if name in ("discClone","discEnd","discBrowser","nativeCommand","hostEvents","goldPickup","lootRoll","enemyUpdate","enemyTarget","enemyDamage","enemyCredit","playerDamage","playerHealth","combatExperience") and marker in src and marker+render(snippet)+"\n" not in src:
+    if name in ("discClone","discEnd","discBrowser","nativeCommand","hostEvents","goldPickup","lootRoll","enemyUpdate","enemyTarget","enemyDamage","enemyCredit","playerDamage","playerHealth","combatExperience","rebornGroundDetails") and marker in src and marker+render(snippet)+"\n" not in src:
         start=src.index(marker)
         end=src.index("#endif\n",start)+7
         if "ps2::room::" not in src[start:end]:
@@ -297,7 +297,18 @@ if "rebornStack" in hooks:
     }
 #endif""","rta_room")
 
+# A restored checkpoint can enter the HUD before the title menu selects
+# the regional layout. Establish it before accessing the inventory or prompt.
+for hook in ("rebornStatPanel", "rebornGroundDetails"):
+    if hook in hooks:
+        prompt = "ps2::room::rebornGroundDetails(c);" if hook == "rebornGroundDetails" else ""
+        inject(hook, f"""#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    if(!ps2::room::destinationAddress)ps2::room::destinationAddress=0x@destination;
+    {prompt}
+#endif""", "rta_room")
+
 for hook in ("rebornSets", "rebornArmorClasses", "rebornItemRoll", "rebornItemName", "rebornMerchant",
+             "rebornDamageDelta", "rebornArmorDelta", "rebornModifierDelta", "rebornSockets",
              "rebornTitleColor", "rebornSetTooltip", "rebornTooltipPrice", "rebornCanBuy", "rebornCharge", "rebornSale"):
     if hook in hooks:
         inject(hook, f"""#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))

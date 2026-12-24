@@ -35,19 +35,24 @@ def refund_plan(gameplay,digest,directory=None):
         raise ValueError('Cannot verify skill assignments for this save.')
     trees=rta_content.trees
     previous=[]
+    retired=None
     if directory and (directory/'content.json').exists():
         old=json.loads((directory/'content.json').read_bytes())['gameplay']
         if old!=digest:
             previous=rta_content.OLD_DONORS.get(old,[])
-            if rta_content.RELEASE_HASH is None:
+            if rta_content.RELEASE_HASH is not None:
+                retired=rta_content.SAVE_RETIREMENTS.get(old)
+            else:
+                history=rta_content.release_history(Path(__file__).resolve().parents[2]/'Content')
+                source=history.get(old)
                 cached=directory.parent.parent/'ContentCache'/('official-'+old+'.bin')
-                if cached.is_file() and cached.stat().st_size<=rta_content.PACK_LIMIT:
+                if source is None and cached.is_file() and cached.stat().st_size<=rta_content.PACK_LIMIT:
                     data=cached.read_bytes()
                     if hashlib.sha256(data).hexdigest()==old:
-                        previous=rta_content.donor_sources(data.decode('ascii'))
-                else:
-                    history=rta_content.release_history(Path(__file__).resolve().parents[2]/'Content')
-                    previous=rta_content.donor_sources(history.get(old,''))
+                        source=data.decode('ascii')
+                if source is not None:
+                    previous=rta_content.donor_sources(source)
+                    retired=rta_content.retirement(source,gameplay)
     branches={}
     profiles={}
     custom=set()
@@ -80,6 +85,7 @@ def refund_plan(gameplay,digest,directory=None):
         spells={key for key,kind in removed if kind}
         attrs={239+PASSIVES[base][MASKS.index(key)] for key,kind in removed if not kind}
         result[job]=(spells,attrs,starters)
+    if retired:result['retired']=retired
     if profiles:
         result['profiles']=profiles
         result['book']={j:p['starter'] for j,p in profiles.items()
@@ -87,11 +93,30 @@ def refund_plan(gameplay,digest,directory=None):
     return result
 
 
+def retire_items(hero,tags):
+    # Keep the base, stack, affixes, socket contents and equipped indices.
+    # Only clear the marker and the advanced ID stored in unused words.
+    if not tags:return
+    for group in range(3):
+        bag=0x130+group*4616
+        count,=struct.unpack_from('<I',hero,bag+4608)
+        if count>64:raise ValueError('Invalid inventory count during official save upgrade.')
+        for item in range(bag,bag+count*72,72):
+            base,=struct.unpack_from('<I',hero,item)
+            tag,=struct.unpack_from('<H',hero,item+42)
+            if tag==0x5242 and (base,bytes(hero[item+36:item+52])) in tags:
+                hero[item+42:item+44]=bytes(2)
+            elif tag==0x5243 and (base,bytes(hero[item+40:item+44])) in tags:
+                hero[item+40:item+44]=bytes(4)
+
+
 def refund_slot(data,plan):
     """Build an in-memory card copy. Only a normal save publishes a new generation."""
-    if len(data)!=0x4bc78:return data
-    stride,count=struct.unpack_from('<HH',data,0x68)
-    if stride!=0x4c30 or not 1<=count<=4 or struct.unpack_from('<I',data,0x31c)[0]!=count:return data
+    moves,tags,old_starters=plan.get('retired',({},(),{}))
+    stride,count=struct.unpack_from('<HH',data,0x68) if len(data)==0x4bc78 else (0,0)
+    if stride!=0x4c30 or not 1<=count<=4 or struct.unpack_from('<I',data,0x31c)[0]!=count:
+        if moves or tags:raise ValueError('Unknown campaign layout. Cannot safely upgrade retired content.')
+        return data
     out=bytearray(data)
     for seat in range(count):
         start=0x32e+seat*0x4c3e
@@ -104,8 +129,9 @@ def refund_slot(data,plan):
             if not profile or tag&255<8 or rta_content.trees.CLASS_IDS.index(profile['base'])!=job:
                 raise ValueError('Missing custom class. Restore the matching content pack.')
             job=tag&255
-        if job not in plan:continue
-        spells,attrs,starters=plan[job]
+        retire_items(hero,tags)
+        if job not in plan and not moves:continue
+        spells,attrs,starters=plan.get(job,(set(),set(),set()))
         refund=0
         seen=set()
         kept=[]
@@ -115,15 +141,22 @@ def refund_slot(data,plan):
             if not 1<=spell<230 or spell in seen or not 1<=rank<=20:
                 raise ValueError('Invalid learned ranks. Cannot refund skill points safely.')
             seen.add(spell)
-            if spell in spells:refund+=rank-int(spell in starters)
-            else:kept.append((spell,rank))
+            target=moves.get(spell,spell)
+            if not target or target in spells:
+                free=spell==old_starters.get(job) if spell>=102 and moves else target in starters
+                refund+=rank-int(free)
+            else:kept.append((target,rank))
         else:raise ValueError('Unterminated learned skill list.')
-        if len(kept)!=len(seen):
+        if moves or len(kept)!=len(seen):
             for i,entry in enumerate(kept):
                 struct.pack_into('<HH',hero,0x4b08+i*4,*entry)
             hero[0x4b08+4*len(kept):at]=b'\xff'*(4*(len(seen)-len(kept)))
         for at in range(0x4460,0x4460+8*104,104):
-            if struct.unpack_from('<H',hero,at)[0] in spells:
+            spell=struct.unpack_from('<H',hero,at)[0]
+            target=moves.get(spell,spell)
+            if target!=spell and target and target not in spells:
+                struct.pack_into('<H',hero,at,target)
+            elif target in spells or (spell in moves and not target):
                 hero[at-32:at+72]=bytes(32)+b'\xff\xff'+bytes(70)
         # Earlier custom classes learned their starting spell without a book
         # entry. Fill one free slot on the in-memory copy and respect later edits.
@@ -284,11 +317,18 @@ def publish(root, items, *, migration=None):
     if migration and (root/'current').exists():
         raise ValueError("Migration requires fresh progression")
     previous = None
+    marker = None
     if (root / 'current').exists():
         current = (root / 'current').read_text().strip()
         if not re.fullmatch(r'[0-9]{19}', current):
             raise ValueError('Bad generation')
         rta_content.validate(root/current, os.environ.get("RTA_CONTENT_HASH",""))
+        # Retain the last original generation even after normal rotation.
+        source=root/current/'content.json'
+        if source.is_file() and os.environ.get('RTA_CONTENT_HASH'):
+            old=json.loads(source.read_bytes())['gameplay']
+            if old!=os.environ['RTA_CONTENT_HASH']:
+                marker=root/('before-upgrade-'+old)
         if generation_format(root / current) == 0:
             # Validate the original before converting on the first successful write.
             # A reset with no surviving generations is still a fresh card.
@@ -316,6 +356,9 @@ def publish(root, items, *, migration=None):
         if previous:
             durable_file(stage / BACKUP, previous.encode())
             (stage / BACKUP).replace(root / BACKUP)
+        if marker is not None:
+            durable_file(stage / marker.name,current.encode())
+            (stage / marker.name).replace(marker)
         sync_folder(folder)
         folder.rename(root / version)
         sync_folder(root)
@@ -336,8 +379,9 @@ def store(root, raw, completion=None):
     version = publish(root, items)
     older = sorted(p for p in root.iterdir() if re.fullmatch(r'[0-9]{19}',p.name) and p.name != version and (p/'index.json').is_file())
     pinned = (root / BACKUP).read_text().strip() if (root / BACKUP).is_file() else None
+    protected={p.read_text().strip() for p in root.glob('before-upgrade-*') if p.is_file()}
     for p in older[:-9]:
-        if p.name == pinned:
+        if p.name == pinned or p.name in protected:
             continue
         if not p.is_symlink() and (os.name != 'nt' or not p.is_junction()):
             shutil.rmtree(p, ignore_errors=True)

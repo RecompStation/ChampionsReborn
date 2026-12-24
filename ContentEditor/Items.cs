@@ -137,11 +137,12 @@ public partial class Editor
         }));
         actions.Children.Add(Btn("Duplicate",()=>AddItem(item)));
         actions.Children.Add(Btn("Remove",()=>{
-            if(!Confirm("Remove "+id+" and its offers in this manifest?"))return;
+            if(!Confirm("Remove "+id+" and its offers in this manifest? Classes using it will revert that slot to its default."))return;
             foreach(var pair in doc["merchants"]?.AsObject()??new JsonObject()){
                 var offers=pair.Value!.AsArray();
                 foreach(var offer in offers.Where(x=>x!["item"]?.ToString()==id).ToArray())offers.Remove(offer);
             }
+            Pack.GearRef(doc,id,null);
             Links.Remove(id);Definitions.Remove(item);Navigate("Items");
         }));
         actions.Children.Add(Btn("Change ID",()=>{

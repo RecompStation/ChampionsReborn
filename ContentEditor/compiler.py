@@ -166,7 +166,7 @@ def catalogue():
             try:
                 info = json.loads((path/'manifest.json').read_bytes())
                 items = {x['id']: x['type'] for x in info['definitions'] if 'type' in x}
-                packs[path.name.lower()] = dict(items=items,version=info['version'],classes=info.get("classes",[]), merchants=info.get('merchants', {}), skillTrees=info.get("skillTrees",{}),skills=info.get("skills",[]),skillSlots=[s['slot'] for s in info.get('skills',[])])
+                packs[path.name.lower()] = dict(items=items,gear=[x for x in info['definitions'] if x.get('type') in c.CLASS_GEAR or x.get('type')=='throwing weapon'],version=info['version'],classes=info.get("classes",[]), merchants=info.get('merchants', {}), skillTrees=info.get("skillTrees",{}),skills=info.get("skills",[]),skillSlots=[s['slot'] for s in info.get('skills',[])])
             except (ValueError, KeyError, TypeError):
                 pass  # Validation reports malformed installed packs separately.
     stacks = {c.family(i):c.stack_size(i) for i in range(len(c.BASES)) if c.stack_size(i)>1}

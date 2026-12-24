@@ -142,12 +142,15 @@ public partial class Editor
         var view=new SkillDiagram(skill);
         FrameworkElement Option(string key,string label){
             var list=choices[key]!.AsArray().Select(x=>x!.ToString()).ToArray();
-            var box=Choice(list.Select(Pretty),Pretty(skill[key]?.ToString()??list[0]),choice=>{
+            var box=ContentChoice(list.Select(Pretty),Pretty(skill[key]?.ToString()??list[0]),choice=>{
                 string value=list.Single(x=>Pretty(x)==choice);
                 if(value==list[0])skill.Remove(key);else skill[key]=value;
                 Changed();view.InvalidateVisual();
                 if(key=="animation")Preview.SetItem("skill:"+value,skill["displayName"]!.ToString());
                 if(key is "status" or "stacking")Draw(false);
+            },key switch{
+                "animation" or "sound"=>key,"impact"=>"impactSound",
+                "particle"=>ActionKey(skill) is "bolt" or "chain"?"travel":"cast",_=>null
             });
             return Field(label,box);
         }

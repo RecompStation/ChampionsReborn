@@ -215,6 +215,7 @@ void rebornSets(Cpu &cpu);
 void rebornSetTooltip(Cpu &cpu);
 void rebornArmorClasses(Cpu &cpu);
 bool rebornSeparateStack(Cpu &cpu);
+void startingItem(unsigned variant,unsigned base,unsigned item);
 void rebornItemRoll(Cpu &cpu);
 void rebornItemName(Cpu &cpu);
 void rebornTitleColor(Cpu &cpu);

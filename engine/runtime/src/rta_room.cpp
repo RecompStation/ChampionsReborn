@@ -1120,6 +1120,10 @@ static const items::Collection &itemCollection(){
     return collection;
 }
 
+void startingItem(unsigned variant,unsigned base,unsigned item){
+    if(item && variant)itemCollection().applyStartingItem(variant,base,g_ram+item);
+}
+
 static bool validWeapons(const unsigned char *hero){
     auto word=[&](unsigned a){return unsigned(hero[a])+(unsigned(hero[a+1])<<8);};
     const auto &book=skills::registry();

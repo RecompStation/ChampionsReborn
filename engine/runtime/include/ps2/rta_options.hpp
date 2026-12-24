@@ -377,6 +377,7 @@ struct RtaOptions {
                 for(unsigned i:{0u,1u,2u,8u,17u,18u})equip(i,0);
                 st32(hand+0x1200,0);
                 auto item=add(0,id,kind==6?ld16(defs+id*64+12):1);
+                room::startingItem(profile->startingItems[0],id,item);
                 equip(two?2:0,item);
                 equip(two?18:17,item);
                 if(kind==4)equip(8,add(0,10,20));
@@ -391,7 +392,11 @@ struct RtaOptions {
                 if(prior && prior>=hand+0x1208 && prior<hand+0x2408){
                     st32(prior,defs+64*id);
                     st64(prior+8,ld64(defs+64*id+40)&~(31ull<<11));
-                }else equip(slot,add(1,id));
+                }else{
+                    prior=add(1,id);
+                    equip(slot,prior);
+                }
+                room::startingItem(profile->startingItems[i+1],id,prior);
             }
             unsigned bag=hand+2*0x1208;
             for(unsigned i=0;i<64 && i<ld32(bag+0x1200);i++){

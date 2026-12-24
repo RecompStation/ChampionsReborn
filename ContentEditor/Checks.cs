@@ -32,9 +32,37 @@ public partial class Editor
         Open(Pack.At("examples/spellblade/manifest.json"));
         Check(selected=="spellblade.spellblade","Missing Spellblade");
         Validate();Snapshot("classes");
+        void TestStarter(JsonObject profile){
+            const string id="reborn.emberfang";
+            var kit=Form.Children.OfType<Border>().Select(b=>(StackPanel)b.Child)
+                .SelectMany(card=>card.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>())
+                .SelectMany(row=>row.Children.OfType<StackPanel>()).SelectMany(field=>field.Children.OfType<ComboBox>())
+                .Single(box=>box.Items.OfType<string>().Any(label=>label.EndsWith(" /  "+id)));
+            kit.SelectedItem=kit.Items.OfType<string>().Single(label=>label.EndsWith(" /  "+id));
+            Check(profile["weapon"]?.ToString()==id,"Custom starting weapon was not selected");
+            Validate();
+        }
+        TestStarter(Classes.First());
+        doc["classOverrides"]=new JsonObject{{"warrior",DefaultClass("warrior")}};
+        Navigate("Classes","warrior");
+        TestStarter(doc["classOverrides"]!["warrior"]!.AsObject());
+        var copy=doc.DeepClone().AsObject();
+        Pack.Ref(copy,"reborn.emberfang","example.other");
+        Check(copy["classOverrides"]!["warrior"]!["weapon"]!.ToString()=="example.other" &&
+              copy["classes"]![0]!["weapon"]!.ToString()=="example.other","Starting gear rename failed");
+        Open(Pack.At("examples/spellblade/manifest.json"));
         Navigate("Trees",selected);
         Check(TreeNodes(selected).ContainsKey("s102"),"Missing starter");
         Validate();Snapshot("spellblade-tree");
+        Navigate("Trees","warrior");
+        treeFocus="n4";Draw();
+        const string borrowed="Flame Nova \u00b7 nova \u00b7 s102";
+        TreePicker(borrowed).SelectedItem=borrowed;
+        LibraryClick("+ Add existing");
+        Check(TreeNodes("warrior")["s102"].Local,"Installed skill missing from native tree");
+        Validate();
+        Open(Pack.At("examples/spellblade/manifest.json"));
+        Navigate("Trees","spellblade.spellblade");
         AddClass("copy","warrior","Copy",Classes.First(),selected);
         Check(TreeNodes("spellblade.copy").ContainsKey("s102"),"Copied tree lost its starter");
         Validate();
@@ -248,7 +276,7 @@ public partial class Editor
         trait.Remove("rules");trait.Remove("rankDescription");Draw(false);
         EffectPicker("Summon").SelectedItem="Summon";
         Check(Skills.First()["companions"]?[0]?["creature"]?.ToString()=="11","Missing summon");
-        Check(EffectPicker("Badger").Items.Count==38,"Companion roster incomplete");
+        Check(EffectPicker("Badger").Items.Count==38+AvailableAssets("creature").Count(),"Companion roster incomplete");
         EffectPicker("Ogre").SelectedItem="Ogre";
         Check(Skills.First()["companions"]?[0]?["creature"]?.ToString()=="122","Ogre selection");
         Validate();Snapshot("ogre");
@@ -537,6 +565,14 @@ public partial class Editor
             grade.SelectedItem="burningfireeye";
             Check(Definitions[0]!["base"]!.ToString()=="burningfireeye","Grade did not update base");
         }
+        catalog["packs"]!["check_shop"]=new JsonObject{["version"]=9,["items"]=new JsonObject{["check_shop.item"]="weapon"}};
+        Navigate("Shops","hub");
+        Check(EffectPicker("check_shop.item").Items.Contains("demo_pack.eye"),"Installed shop item unavailable");
+        AddOffer("hub","check_shop.item");
+        Check((int)doc["requires"]!["check_shop"]! ==9,"Missing shop item dependency");
+        doc["requires"]!.AsObject().Remove("check_shop");
+        doc.Remove("merchants");
+        catalog["packs"]!.AsObject().Remove("check_shop");
         AddOffer("hub","demo_pack.eye");
         Validate();
         doc=Pack.New("demo_pack");

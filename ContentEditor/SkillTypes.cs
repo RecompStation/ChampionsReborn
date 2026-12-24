@@ -116,25 +116,27 @@ public partial class Editor
             skill["native"]=(int)pets[0]!["creature"]! ==90?90:11;
             Changed();Draw(false);
         }
+        if(AvailableAssets("creature particle").Any())
+            top.Children.Add(Text("Custom models and effects apply to the whole group. Preview creature shows the underlying creature. Choose a built-in entry to clear the shared override.",13));
         var choices=new[]{11,90}.Concat(Enumerable.Range(101,catalog["creaturePreviews"]!.AsArray().Count))
             .ToDictionary(Creature,id=>id);
         foreach(var entry in pets){
             var pet=entry!.AsObject();
             int id=(int)pet["creature"]!;
             var card=entry==pets[0]?top:Card("Second companion");
-            var choice=Choice(choices.Keys.OrderBy(label=>label),Creature(id),name=>{
+            var choice=ContentChoice(choices.Keys.OrderBy(label=>label),Creature(id),name=>{
                 int to=choices[name];
                 var other=pets.FirstOrDefault(o=>o!=pet && (int)o!["creature"]! ==to);
                 if(other!=null)other["creature"]=id;
                 pet["creature"]=to;Update();Preview.SetItem("pet:"+to,Creature(to));
-            });
+            },"companion");
             Line(card,Field("Creature",choice),Btn("Preview creature",()=>Preview.SetItem("pet:"+id,Creature(id))));
             if(id>=101)card.Children.Add(Text("Uses friendly melee AI with this creature’s model and animations. Enemy spells and boss mechanics are disabled.",13));
             Line(card,Number(pet,"count","Quantity per cast"),Number(pet,"limit","Maximum active"));
             Line(card,Number(pet,"seconds","Lifetime (sec) · 0 for no timer"),Number(pet,"size","Model size (%) · 50–175"));
-            ComboBox Select(string key,params string[] labels)=>Choice(labels,labels[(int)pet[key]!],v=>{
+            ComboBox Select(string key,params string[] labels)=>ContentChoice(labels,labels[(int)pet[key]!],v=>{
                 pet[key]=Array.IndexOf(labels,v);Changed();Draw(false);
-            });
+            },key is "arrival" or "departure"?key:null);
             var scaling=Field("Level scaling",Select("scaling","Original rank growth","Match caster level","Fixed level"));
             if((int)pet["scaling"]! ==2)Line(card,scaling,Number(pet,"level","Level · 1–60"));
             else Line(card,scaling);

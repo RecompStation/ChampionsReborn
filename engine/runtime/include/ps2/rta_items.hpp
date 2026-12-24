@@ -304,6 +304,11 @@ public:
         }
         return used;
     }
+    bool applyStartingItem(unsigned variant,unsigned base,Byte *item) const {
+        if(!variant || variant>variants.size() || variants[variant-1].base!=base)return false;
+        std::memcpy(item+36,variants[variant-1].effects.data(),32);
+        return true;
+    }
     unsigned position(const Variant *v) const {return unsigned(v-variants.data());}
     bool empty() const {return variants.empty();}
     static bool marked(const Byte *p){

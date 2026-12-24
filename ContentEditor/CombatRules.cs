@@ -16,10 +16,16 @@ public partial class Editor
         string[] Choices(string key)=>schema[key]!.AsArray().Select(v=>v!.ToString()).ToArray();
         FrameworkElement Select(JsonObject obj,string key,string label,string[]? options=null,Action? reset=null){
             var names=options??Choices(key);
-            return Field(label,Choice(names.Select(Words),Words(obj[key]?.ToString()??names[0]),choice=>{
+            string? slot=ReferenceEquals(obj,skill["travel"])?key switch{
+                "castFx"=>"cast",
+                "flightFx" when ActionKey(skill) is "bolt" or "chain"=>"travel",
+                "hitFx"=>"impact","impactSound"=>"impactSound",
+                "lingerFx" when template=="fireRing"=>"end",_=>null
+            }:null;
+            return Field(label,ContentChoice(names.Select(Words),Words(obj[key]?.ToString()??names[0]),choice=>{
                 obj[key]=names.First(x=>Words(x)==choice);
                 reset?.Invoke();Changed();Draw(false);
-            }));
+            },slot));
         }
         FrameworkElement Value(JsonObject obj,string key,string label,Action? update=null){
             var bounds=schema[key]!.AsArray();

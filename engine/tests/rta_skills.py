@@ -169,6 +169,37 @@ class Skills(unittest.TestCase):
             item['classMask']=invalid
             with self.assertRaises(ValueError):self.class_pack(pack)
 
+    def starting_pack(self):
+        pack=self.spellblade()
+        profile=pack['classes'][0]
+        profile['weapon']='reborn.emberfang'
+        for field,base in zip(c.START_SLOTS,[127,235,236,237,238,239]):
+            uid='spellblade.'+field
+            pack['definitions'].append(dict(id=uid,type=c.family(base),base=c.BASES[base],
+                rarity='rare',lootBP=0,shopBP=0,classMask=127,effects={'strength':1}))
+            profile[field]=uid
+        pack['classOverrides']={'warrior':dict(displayName='Warrior',**{f:profile[f] for f in c.KIT_FIELDS})}
+        return pack
+
+    def test_starting_variants(self):
+        pack=self.starting_pack()
+        data,_=self.class_pack(pack)
+        c.validate_gameplay(data)
+        profiles=[r for r in data.split(b'~')[1].split(b';') if r.startswith(b'c,')]
+        self.assertEqual(len(profiles),2)
+        for row in profiles:
+            p=c.parse_class(row)
+            self.assertEqual([p[k] for k in c.KIT_FIELDS],[15,127,235,236,237,238,239])
+            self.assertEqual([(int(v)-64)//96 for v in row.split(b',')[-7:]],list(range(7)))
+        for field,value in [('chest','spellblade.helmet'),('shield','missing.id'),('weapon',607)]:
+            with self.subTest(field=field),self.assertRaises(ValueError):
+                self.class_pack(dict(pack,classes=[dict(pack['classes'][0],**{field:value})]))
+        pack['definitions'][0]['classMask']=2
+        with self.assertRaisesRegex(ValueError,'excludes'):self.class_pack(pack)
+        pack['definitions'][0]['classMask']=127
+        pack['definitions'][0]['requirements']={'level':10}
+        with self.assertRaisesRegex(ValueError,'level 1'):self.class_pack(pack)
+
     def test_extended_classes_and_starting_gear(self):
         pack=self.spellblade()
         for i in [*range(9,22),255]:
@@ -360,6 +391,15 @@ class Skills(unittest.TestCase):
         for invalid in [[],['all'],['wizard','wizard'],['wizard','unknown'],[1],None,{},'Wizard']:
             self.skill['tree']=invalid
             with self.assertRaisesRegex(ValueError,'class'):self.build()
+
+    def test_borrow_skill_on_native_tree(self):
+        other=dict(id='borrow',schema=1,version=1,requires={'reborn':1,'nova':1},
+                   definitions=[],labels={},skillTrees={'warrior':{'s102':{}}})
+        def compile_tree():
+            return c.compile_packs({**self.sources,'borrow':json.dumps(other).encode()}.items())
+        self.assertIn(b't,0,102,',compile_tree())
+        del other['requires']['nova']
+        with self.assertRaises(ValueError):compile_tree()
 
     def test_removed_skills(self):
         self.skill['tree']='none'
@@ -710,7 +750,7 @@ class Skills(unittest.TestCase):
                 subprocess.run([target],env=dict(env,RTA_RULE_TEST='1',RTA_CONTENT_V1=combat.decode(),
                     RTA_ITEM_NAMES=combatNames),check=True,timeout=10)
                 subprocess.run([target],env=env,check=True,timeout=10)
-                pack=self.spellblade()
+                pack=self.starting_pack()
                 pack["classes"].append(dict(id="spellblade.high",displayName="High",base="cleric",slot=217,weapon=15,shield=127))
                 pack["skillTrees"]["spellblade.high"]={"s102":{}}
                 classes,labels=self.class_pack(pack)

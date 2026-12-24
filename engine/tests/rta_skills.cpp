@@ -231,6 +231,11 @@ int main(){
     if(std::getenv("RTA_CLASS_TEST")){
         auto high=r.profile(217);
         assert(high && high->weapon==15 && r.find(102)->allows(217));
+        for(unsigned slot=0;slot<7;++slot){
+            assert(!high->startingItems[slot]);
+            assert(r.profile(0) && r.profile(8) && r.profile(0)->startingItems[slot]);
+            assert(r.profile(8)->startingItems[slot]==r.profile(0)->startingItems[slot]);
+        }
         unsigned second=party+0x4c30;
         st32(second+80,1);
         st32(second+classOffset,classTag|217);

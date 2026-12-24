@@ -10,16 +10,38 @@ namespace RebornEditor;
 
 public partial class Editor
 {
-    sealed record AssetChoice(string Key,JsonObject Asset,string Folder,bool External)
+    sealed record AssetChoice(string Key,JsonObject Asset,string Folder,bool External,string? AsKind=null)
     {
-        public string Label=>External?Key+"  (copy from pack)":Key;
+        public string Label=>Key+(AsKind==null?"":"  (as "+AsKind+")")+(External?"  (copy from pack)":"");
     }
     List<AssetChoice>? choices;
     IEnumerable<AssetChoice> AvailableAssets(string kinds)
     {
         choices??=DiscoverAssets();
         var types=kinds.Split(' ');
-        return choices.Where(x=>types.Contains(x.Asset["kind"]?.ToString()));
+        foreach(var entry in choices){
+            string? kind=entry.Asset["kind"]?.ToString();
+            if(types.Contains(kind))yield return entry;
+            else if(kinds is "icon" or "portrait" or "texture" && kind is "icon" or "portrait" or "texture"){
+                // PNG roles share a source and tint, but runtime bindings require
+                // separate typed records. Model textures have a smaller size limit.
+                if(kinds=="texture" && !FitsTexture(entry))continue;
+                yield return entry with {AsKind=kinds};
+            }
+        }
+    }
+    static bool FitsTexture(AssetChoice entry){
+        try{
+            string file=entry.Asset["file"]?.ToString()??"";
+            if(!System.Text.RegularExpressions.Regex.IsMatch(file,@"\A[a-f0-9]{64}\.png\z"))return false;
+            string dir=Path.Combine(entry.Folder,"Assets"),src=Path.Combine(dir,file);
+            if(!Regular(dir)||!Regular(src))return false;
+            using var stream=File.OpenRead(src);
+            Span<byte> header=stackalloc byte[24];
+            stream.ReadExactly(header);
+            return System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(header[16..])<=1024 &&
+                   System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(header[20..])<=1024;
+        }catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){return false;}
     }
     static bool Regular(string entry)=>!File.GetAttributes(entry).HasFlag(FileAttributes.ReparsePoint);
     List<AssetChoice> DiscoverAssets()
@@ -78,8 +100,12 @@ public partial class Editor
     }
     string LocalAsset(AssetChoice entry)
     {
-        if(!entry.External)return entry.Key;
+        if(!entry.External && entry.AsKind==null)return entry.Key;
         var a=entry.Asset;
+        if(entry.AsKind!=null){
+            a=a.DeepClone().AsObject();
+            a["kind"]=entry.AsKind;
+        }
         foreach(var pair in AssetLibrary)
             if(JsonNode.DeepEquals(pair.Value,a))return pair.Key;
         if(AssetLibrary.Count>=256)throw new InvalidDataException("The pack already contains 256 assets.");
@@ -87,12 +113,37 @@ public partial class Editor
         string stem=entry.Key.Split('.').Last();
         if(!System.Text.RegularExpressions.Regex.IsMatch(stem,@"\A[a-z][a-z0-9_]*\z"))stem="imported";
         stem=stem[..Math.Min(23,stem.Length)];
+        if(entry.AsKind!=null)stem+="_"+entry.AsKind;
         if(Items.Concat(Classes).Concat(Skills).Any(x=>x["id"]?.ToString()==Id+"."+stem))stem+="_art";
         string key=Id+"."+stem;
         for(int n=2;AssetLibrary.ContainsKey(key);n++)key=Id+"."+stem+"_"+n;
         doc["assets"]??=new JsonObject();
         AssetLibrary[key]=a.DeepClone();
         return key;
+    }
+    // Native values remain the gameplay fallback when a pack visual is selected.
+    System.Windows.Controls.ComboBox ContentChoice(IEnumerable<string> values,string current,Action<string> change,string? slot)
+    {
+        if(slot==null)return Choice(values,current,change);
+        string target=selected;
+        string kind=slot switch{
+            "companion"=>"creature","animation"=>"animation","impactSound" or "sound"=>"sound",_=>"particle"
+        };
+        var entries=AvailableAssets(kind).ToDictionary(x=>x.Label);
+        if(entries.Count==0)return Choice(values,current,change);
+        string? bound=Links[target]?[slot]?.ToString();
+        var box=Choice(values.Concat(entries.Keys),bound!=null && entries.ContainsKey(bound)?bound:current,value=>Run(()=>{
+            if(entries.TryGetValue(value,out var entry)){
+                try{BindAsset(target,slot,entry);Changed();}
+                finally{Draw(false);}
+            }else{
+                if(bound!=null)BindAsset(target,slot,null);
+                change(value);
+                if(bound!=null)Draw(false);
+            }
+        }));
+        if(bound!=null)box.ToolTip="Built-in setting: "+current+". Choose a built-in option to remove the custom binding.";
+        return box;
     }
     void BindAsset(string target,string slot,AssetChoice? choice)
     {

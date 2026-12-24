@@ -334,11 +334,12 @@ public partial class Editor
             uses.Children.Add(Btn(target+" / "+slot,()=>Navigate(Items.Any(i=>i["id"]!.ToString()==target)?"Items":(Classes.Any(c=>c["id"]!.ToString()==target)||doc["classOverrides"]?[target]!=null)?"Classes":"Skills",target)));
         if(!Uses(key).Any())uses.Children.Add(Text("Available in this pack's matching dropdowns."));
         else{
-            var others=AssetLibrary.Where(p=>p.Key!=key && p.Value!["kind"]!.ToString()==kind).Select(p=>p.Key).ToArray();
-            if(others.Length>0){
-                var pick=Choice(others,others[0]);
+            var others=AvailableAssets(kind).Where(p=>p.Key!=key).ToDictionary(p=>p.Label);
+            if(others.Count>0){
+                var pick=Choice(others.Keys,others.Keys.First());
                 Line(uses,Field("Replace all uses with",pick),Btn("Replace",()=>{
-                    foreach(var (target,slot) in Uses(key).ToArray())Links[target]![slot]=pick.SelectedItem.ToString();
+                    var replacement=LocalAsset(others[(string)pick.SelectedItem]);
+                    foreach(var (target,slot) in Uses(key).ToArray())Links[target]![slot]=replacement;
                     Changed();Draw(false);
                 }));
             }

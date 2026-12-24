@@ -214,6 +214,16 @@ def layout(packs):
                 if key in dest or type(edit)!=dict or set(edit)-{'x','y','parent','replace','match','groups','removed'}:
                     raise ValueError(f'{job} conflicting or invalid edit for {key}')
                 dest[key]=edit
+    # A tree placement can borrow a skill without editing the source pack.
+    # For native trees require an explicit dependency on the skill owner.
+    owners={'s'+str(s['slot']):p['id'] for p in packs for s in p.get('skills',[])}
+    for p in packs:
+        for name,changes in p.get('skillTrees',{}).items():
+            if name not in TREES:continue
+            for key in changes:
+                if key in owners and owners[key] in p.get('requires',{}):
+                    slot=int(key[1:])
+                    if name not in skills[slot]:skills[slot]+=(name,)
     for name in classes:
         for key in edits.get(name,{}):
             if key.startswith('s') and key[1:].isdigit() and int(key[1:]) in skills:

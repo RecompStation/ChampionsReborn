@@ -11,6 +11,12 @@ static void weapons(){
     assert(mixed.roll(15,item.data(),false,0));
     auto variant=mixed.identify(15,item.data());
     assert(variant && variant->advanced());
+    std::array<Byte,stride> starter{};
+    assert(!mixed.applyStartingItem(0,15,starter.data()));
+    assert(!mixed.applyStartingItem(2,15,starter.data()));
+    assert(!mixed.applyStartingItem(1,16,starter.data()));
+    assert(mixed.applyStartingItem(1,15,starter.data()));
+    assert(mixed.identify(15,starter.data())==variant);
     assert(item[36]==7 && item[38]==3 && item[44]==14 && item[46]==4);
     assert(item[52]==35 && item[54]==8 && item[60]==21 && item[62]==2 && item[64]==5);
     assert(!mixed.load(blade+",21,5,2"));

@@ -22,6 +22,8 @@ static auto GetTickCount64(){
 }
 #endif
 #include "ps2/rta_room.hpp"
+#include "ps2/rta_drop.hpp"
+#include "ps2/rta_archive.hpp"
 #include "ps2/content.hpp"
 #include "ps2/rta_skills.hpp"
 #include "ps2/rta_items.hpp"
@@ -3074,7 +3076,7 @@ struct Tooltip {
             ld32(regional(0x4f7104,0x4f8a04)),ptr,1000000);
     }
     void color(unsigned value){invoke(regional(0x1802e0,0x180818),value,~0u);}
-    void append(int low,int high,bool centered){
+    void append(int low,int high,bool centered,bool measureOnly=false){
         if(!low && !high)return;
         nativeProbe::Preserve<128> scratch(buffer);
         unsigned x,y,width;
@@ -3114,6 +3116,7 @@ struct Tooltip {
             width=2*(x+extra-ld32(sp+2004));
         }
         if(width>ld32(sp+2024))st32(sp+2024,width);
+        if(measureOnly)return;
         auto draw=[&](int value,unsigned at,unsigned w,unsigned ptr){
             color(value>0?0x803a8036u:value<0?0x80252580u:0x80666666u);
             invoke(regional(0x181ca0,0x182450),at+w/2,y,ptr,1000000);
@@ -3131,12 +3134,61 @@ void setGroundDetails(bool enabled){
     std::fprintf(stderr,"[rta-ground-details] %d\n",int(enabled));
 }
 
+// The same world-to-clip matrix used by the disc for trails and particles.
+// Convert field coordinates to the shared 640 x 448 HUD, once per draw.
+static bool dropAnchor(unsigned obj,int &x,int &y){
+    float m[16],p[3];
+    std::memcpy(m,g_ram+regional(0x44fdc8,0x4516c8)-0xc88,sizeof m);
+    std::memcpy(p,g_ram+obj+16,sizeof p);
+    auto axis=[&](int i){return p[0]*m[i]+p[1]*m[i+4]+p[2]*m[i+8]+m[i+12];};
+    float w=axis(3);
+    if(!(w>0.01f && std::isfinite(w)))return false;
+    float u=axis(0)/w/regional(640,512),v=axis(1)/w/regional(224,256);
+    if(!(std::abs(u)<=1 && std::abs(v)<=1))return false;
+    x=int(std::lround(320*(1+u)));
+    y=int(std::lround(224*(1+v)));
+    return true;
+}
+
+// The inventory archive is normally unloaded while walking around.
+static unsigned groundIcon(unsigned index){
+    static const auto icons=[]{
+        lmp::Archive inventory("inventry");
+        std::array<std::vector<unsigned char>,3> data;
+        const char *names[]={"tinyweight.tex","tinyab.tex","tinydamage.tex"};
+        for(unsigned i=0;i<data.size();++i){
+            auto b=inventory.get(names[i]);
+            if(b.size()==regional(2208,1888) && lmp::word(b,0)==regional(0x140014,0x160010) &&
+               (lmp::word(b,4)>>16)*16+128==b.size() && lmp::word(b,16)==128)
+                data[i].assign(b.begin(),b.end());
+        }
+        return data;
+    }();
+    auto &data=icons[index];
+    if(data.empty())return 0;
+    unsigned p=drop::start+drop::stride*index;
+    if(ld32(p+16)==p+128 && ld32(p)==lmp::word(data,0) && ld16(p+6)*16+128==data.size())return p;
+    if(std::any_of(g_ram+p,g_ram+p+data.size(),[](auto v){return v!=0;}))return 0;
+    std::memcpy(g_ram+p,data.data(),data.size());
+    st32(p+16,p+128);
+    st32(p+28,~0u);
+    return p;
+}
+
 void rebornGroundDetails(Cpu &cpu){
     if(!groundDetails() || cpu.r[31].w[0]!=regional(0x1b2c8c,0x1b39d4))return;
     unsigned seat=cpu.r[6].w[0],obj=cpu.r[18].w[0];
-    if(seat>=4 || !cpu.r[5].w[0] || !itemKey(obj))return;
-    // Inventory textures aren't resident in the world. Use the HUD font and
-    // backdrop only. Keep the actual prompt, its input glyph and pickup logic.
+    if(seat>=4 || !cpu.r[5].w[0] || obj<0x100000 || obj>0x2000000-580 || (obj&3))return;
+    int anchorX,anchorY;
+    if(!itemKey(obj)){
+        // The original named catalogue precedes the ordinary bases. Keep
+        // network item identity unchanged while allowing those drops here.
+        unsigned base=regional(0x3f7650,0x3f8f50),def=ld32(obj+328),table=ld32(obj+72);
+        if((table!=regional(0x511ba8,0x513de8) && table!=regional(0x511c38,0x513e78)) ||
+           def<base-836*64 || def>base-2*64 || (base-def)%64)return;
+    }
+    if(!dropAnchor(obj,anchorX,anchorY))return;
+    // Keep the actual prompt, its input glyph and pickup logic.
     unsigned desc=obj+328,def=ld32(desc),kind=ld8(def+29);
     Cpu c=cpu;
     unsigned sp=c.r[29].w[0]-2208;
@@ -3179,38 +3231,144 @@ void rebornGroundDetails(Cpu &cpu){
         rows.push_back({std::string(labels[id])+" "+range(n,hi),
             compare?n-modifierValue(t.other,id):0,compare?hi-modifierValue(t.other,id,pair?2:0):0});
     }
-    if(auto piece=namedWeapon(desc);piece && piece->group){
+    auto piece=namedWeapon(desc);
+    if(piece && piece->group){
         auto gear=equippedItems(discAddr::party()+seat*19504);
         scalar((piece->setTitle.empty()?"Set":piece->setTitle)+" ("+
             std::to_string(items::Collection::worn(gear,piece->group))+" equipped)");
     }
-    if(ld16(desc+4)>1)scalar("Quantity "+std::to_string(ld16(desc+4)));
     set32(c.r[4],seat);set32(c.r[5],desc);set32(c.r[31],0x100000);
     call(c,regional(0x1b6338,0x1b7060),0);
     float weight;
     std::memcpy(&weight,&c.f[0],4);
     char value[40];
     std::snprintf(value,sizeof value,"Weight %.1f",double(weight));
-    scalar(value);
 
-    unsigned top=366-22*unsigned(rows.size()),y=top+2,ptr=sp+400;
-    t.invoke(regional(0x1800b8,0x1805f0),ld32(regional(0x4f7104,0x4f8a04)),7,0x806e6e6e,~0u);
-    for(auto &row:rows){
+
+    // Resolve the same localized, affixed name as the inventory, including
+    // pack overrides. Keep a copy before the shared name buffer is reused.
+    nativeProbe::Preserve<512> savedName(regional(0x564420,0x566e20));
+    unsigned name=t.invoke(regional(0x101e48,0x101e7c),desc,1);
+    std::u16string title;
+    if(name==regional(0x564420,0x566e20)){
+        for(unsigned i=0;i<120 && ld16(name+2*i);++i)title+=char16_t(ld16(name+2*i));
+    }
+    if(title.empty())return;
+    if(ld16(desc+4)>1){
+        auto count=" x"+std::to_string(ld16(desc+4));
+        title.append(count.begin(),count.end());
+    }
+    // Match the inventory title branches at US 1CC318 / EU 1CD048.
+    // An enchanted suffix takes priority over the native special-item flag.
+    constexpr unsigned body=0x806e6e6e;
+    unsigned titleColor=body;
+    if(piece)titleColor=piece->nameColor();
+    else if(ld8(desc+33)!=0xff)titleColor=0x805c2913u;
+    else if(ld64(desc+8)&(1ull<<37))titleColor=0x80004444u;
+    t.invoke(regional(0x1800b8,0x1805f0),ld32(regional(0x4f7104,0x4f8a04)),7,body,~0u);
+    unsigned ptr=sp+400;
+    auto write=[&](const auto &text){
         unsigned end=ptr;
-        for(unsigned char ch:row.text){if(end>=ptr+240)break;st16(end,ch);end+=2;}
+        for(auto ch:text){st16(end,static_cast<unsigned short>(ch));end+=2;}
         st16(end,0);
-        unsigned width=t.measure(ptr);
-        set32(c.r[4],320);set32(c.r[5],y);set32(c.r[6],ptr);
-        t.append(row.low,row.high,true);
-        if(width>ld32(sp+2024))st32(sp+2024,width);
-        t.invoke(regional(0x181ca0,0x182450),c.r[4].w[0],y,ptr,1000000);
-        y+=22;
+        return t.measure(ptr);
+    };
+    std::vector<std::u16string> heading;
+    while(!title.empty()){
+        auto n=title.size();
+        while(n>1 && write(title.substr(0,n))>260)--n;
+        if(n<title.size()){
+            auto space=title.rfind(u' ',n);
+            if(space!=title.npos && space>0)n=space;
+        }
+        heading.push_back(title.substr(0,n));
+        title.erase(0,n);
+        while(!title.empty() && title.front()==u' ')title.erase(0,1);
+        if(heading.size()==3 && !title.empty()){
+            auto &last=heading.back();
+            if(last.size()>3)last.replace(last.size()-3,3,u"...");
+            break;
+        }
+    }
+    unsigned width=0;
+    for(auto &line:heading)width=std::max(width,write(line));
+    auto lineAt=[&](int x,int y){
+        set32(c.r[4],x);set32(c.r[5],y);set32(c.r[6],ptr);
+    };
+    bool gear=kind==1 || (kind==0 && ld8(def+28)!=8);
+    unsigned scales=groundIcon(0),stat=gear?groundIcon(kind==1?1:2):0;
+    std::string mass=scales?value+7:value;
+    constexpr int iconSpace=30; // 11 display units plus a four-unit gap at half scale
+    int massWidth=write(mass),prefix=massWidth+(scales?iconSpace:0);
+    if(gear){
+        if(stat)rows.front().text.erase(0,kind==1?6:7);
+        prefix+=14+(stat?iconSpace:0);
+    }else rows.insert(rows.begin(),{"",0,0});
+    int summary=prefix;
+    for(auto &row:rows){
+        st32(sp+2024,0);
+        unsigned size=write(row.text);
+        lineAt(320,0);
+        t.append(row.low,row.high,true,true);
+        size=std::max(size,ld32(sp+2024));
+        if(&row==&rows.front()){
+            summary+=size;
+            size=summary;
+        }
+        width=std::max(width,size);
+    }
+    constexpr int padding=8,step=12,gap=6;
+    int half=std::max(38,int((std::min(592u,width)+3)/4)+padding+2);
+    int height=2*padding+step*int(heading.size()+rows.size())+gap;
+    int x=std::clamp(anchorX,half+8,632-half);
+    int top=anchorY-16-height;
+    if(top<8 && anchorY+16+height<=374)top=anchorY+16;
+    top=std::clamp(top,8,374-height);
+    // Lay out each run at the centre to avoid clipping before scaling.
+    int y=top+padding;
+    auto draw=[&](int center,int low=0,int high=0){
+        lineAt(center,224);
+        drop::text={true,int(std::lround((x-320)*(regional(640,512)/20.f))),
+            int(std::lround((y-224)*(regional(224,256)/14.f)))};
+        t.append(low,high,true);
+        t.invoke(regional(0x181ca0,0x182450),c.r[4].w[0],224,ptr,1000000);
+        drop::text={};
+    };
+    t.color(titleColor);
+    for(auto &line:heading){write(line);draw(320);y+=step;}
+    t.color(body);
+    int divider=y+gap/2-1;
+    y+=gap;
+    int left=320-summary/2;
+    float iconY=float(y+1);
+    write(mass);
+    draw(left+(scales?iconSpace:0)+massWidth/2);
+    for(auto &row:rows){
+        if(!row.text.empty()){
+            write(row.text);
+            draw(320+(&row==&rows.front()?prefix/2:0),row.low,row.high);
+        }
+        y+=step;
     }
     t.invoke(regional(0x180500,0x180aa8),0);
-    unsigned width=ld32(sp+2024)+32;
-    set32(c.r[8],7);set32(c.r[9],0x60000000);set32(c.r[10],0);set32(c.r[11],0);
-    st32(sp,0);
-    t.invoke(regional(0x17c118,0x17c568),320-width/2,top,width,372-top);
+    auto icon=[&](unsigned tex,int offset){
+        if(!tex)return;
+        c.f[12]=std::bit_cast<unsigned>(x+(offset-320)*.5f);
+        c.f[13]=std::bit_cast<unsigned>(iconY);
+        c.f[14]=std::bit_cast<unsigned>(11.f*regional(640,512)/640.f/ld16(tex));
+        c.f[15]=std::bit_cast<unsigned>(11.f*regional(448,512)/448.f/ld16(tex+2));
+        // Brighten the dark bronze inventory art against the world panel.
+        t.invoke(regional(0x17fb18,0x17ffa8),tex,7,0x80ffffff);
+    };
+    icon(scales,left);
+    icon(stat,left+prefix-iconSpace);
+    // Use the inventory's soft black tooltip (ctile). The lobby wrapper
+    // forces the larger ornamental dialog, which crowds short stacks.
+    set32(c.r[8],7);set32(c.r[9],0x38263741);
+    t.invoke(regional(0x17bd30,0x17c118),x-half+padding,divider,x+half-padding,divider+1);
+    set32(c.r[8],6);set32(c.r[9],0x80000000);
+    set32(c.r[10],0);set32(c.r[11],0);st32(sp,0);
+    t.invoke(regional(0x17c118,0x17c568),x-half,top,2*half,height);
 }
 
 void rebornSockets(Cpu &cpu){

@@ -74,20 +74,27 @@ struct Widget {
     unsigned color;
     float x,y,u,v,X,Y,U,V;
     unsigned left,top,right,bottom,layer{};
-    bool label{};
+    bool label{},compactDrop{};
     bool isHud(float height)const{return image && !label && x<0 && y<-.5f*height;}
     // Packed sprites and font atlases contain the even rows followed by
     // the odd rows. Normalise the two field offsets before clipping.
     bool progressive(){
         if(!image || image->height<2 || V<=v || v<0)return false;
+        // Ground icons address the whole packed texture. Their two
+        // fields must be interleaved even at arbitrary output sizes.
+        if(compactDrop && !label){
+            v=0;V=float(image->height);
+            return true;
+        }
         float rows=image->height*.5f;
         float bias=v-std::floor(v);
-        if((bias!=0 && bias!=.25f) || Y-y!=2*(V-v))return false;
+        if((bias!=0 && bias!=.25f) || Y-y!=(compactDrop?1:2)*(V-v))return false;
         // Odd-height PAL panels put the extra row in the second strip.
         bool lower=v>=std::floor(rows);
         float start=(lower?std::floor(rows):0)+bias;
         if(v<start || V>start+rows || (!label && (v!=start || V!=start+rows)))return false;
         float shift=(lower?1.f:0.f)+4*bias;
+        if(compactDrop)shift*=.5f;
         y-=shift;Y-=shift;
         v=2*(v-start);V=2*(V-start);
         return true;
@@ -807,8 +814,9 @@ struct Frame {
             if(q.x==q.X || q.y==q.Y || !q.image || vertices.size()+6>vertexLimit)return;
             // Reconstruct progressive boundaries once for every tile.
             // Preserve the same shared edge after clipping or scaling.
-            float x=std::round(q.x)+w,y=std::round(q.y)+h;
-            float X=std::round(q.X)+w,Y=std::round(q.Y)+h;
+            auto align=[&](float n){return q.compactDrop?n:std::round(n);};
+            float x=align(q.x)+w,y=align(q.y)+h;
+            float X=align(q.X)+w,Y=align(q.Y)+h;
             if(x==X || y==Y)return;
             // Overlap the backing tile beneath the transparent final row
             // of the header. The stock list and the cursor stay in place.

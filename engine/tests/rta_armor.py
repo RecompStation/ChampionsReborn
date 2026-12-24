@@ -21,22 +21,290 @@ import rta_profile
 PROBE = r"""#include "ps2/generated.hpp"
 #include "ps2/system.hpp"
 #include "ps2/rta_room.hpp"
+#include "ps2/rta_drop.hpp"
+#include "champions/frame.hpp"
+#include "ps2/disc.hpp"
+#include "rta_layout.hpp"
+#include "ps2/rta_options.hpp"
 #include <cstdio>
 
-void register_generated_code();
+#include "table.cpp"
+#include <cassert>
+#include <string>
+#include <vector>
+
+// Record font commands in isolation while the disc calculates equipment stats.
+using namespace ps2;
+static std::string suffix;
+static unsigned ink,lastInk,panels,center,bottom,titleInk;
+static bool firstLine;
+static unsigned icons,scaledLines,cardHeight,slices;
+static bool withTiles;
+static drop::Slice bounds[13];
+static void groundName(Cpu &c,unsigned index,unsigned depth){
+    if(c.pc!=room::regional(0x101e48,0x101e7c)){
+        gen::kUnits[0].function(c,index,depth);
+        return;
+    }
+    unsigned name=room::regional(0x564420,0x566e20);
+    set32(c.r[2],name);
+    for(char ch:"Test Shield"){st16(name,ch);name+=2;}
+    c.pc=c.r[31].w[0];
+}
+static void capture(Cpu &c,unsigned,unsigned){
+    using room::regional;
+    if(c.pc==regional(0x1800b8,0x1805f0))firstLine=true;
+    else if(c.pc==regional(0x1802e0,0x180818))ink=c.r[4].w[0];
+    else if(c.pc==regional(0x181ca0,0x182450)){
+        if(drop::text.active){
+            ++scaledLines;
+            assert(drop::text(0x80208020)-drop::text(0x80008000)==0x00100010);
+        }
+        lastInk=ink;
+        if(firstLine){titleInk=ink;firstLine=false;}
+        for(unsigned p=c.r[6].w[0];ld16(p);p+=2)suffix+=char(ld16(p));
+    }else if(c.pc==rta_layout::frameArchive){
+        assert(c.r[4].w[0]==rta_layout::frameName);
+        set32(c.r[2],withTiles?0x1200000:0);
+    }else if(c.pc==rta_layout::frameLookup){
+        assert(withTiles && c.r[4].w[0]==0x1200000);
+        unsigned tex=0x1200100;
+        st32(0x1200004,tex);
+        st16(tex,32);st16(tex+2,32);
+        set32(c.r[2],0x1200000);
+    }else if(c.pc==rta_layout::lobbyIcon && c.r[5].w[0]==6){
+        assert(slices<13 && c.r[4].w[0]==0x1200100);
+        auto q=bounds[slices]=drop::slice;
+        assert(q.x<q.X && q.y<q.Y);
+        if(slices==1 || slices==2 || slices==6 || slices==7)assert(bounds[slices-1].X==q.x);
+        if(slices>=9)assert(bounds[slices-1].Y==q.y);
+        ++slices;
+    }else if(c.pc==rta_layout::lobbyIcon){
+        unsigned tex=c.r[4].w[0];
+        assert(drop::icon(tex) && ld32(tex+16)==tex+128 && !drop::text.active);
+        icons|=1u<<((tex-drop::start)/drop::stride);
+    }else if(c.pc==regional(0x17bd30,0x17c118)){
+        unsigned l=c.r[4].w[0],t=c.r[5].w[0],r=c.r[6].w[0],b=c.r[7].w[0];
+        assert(!drop::text.active && l>=8 && r<=632 && t>=8 && b<=374 && r>l && b>t);
+        assert(c.r[8].w[0]==7);
+    }else if(c.pc==regional(0x17c118,0x17c568)){
+        unsigned l=c.r[4].w[0],t=c.r[5].w[0],width=c.r[6].w[0];
+        cardHeight=c.r[7].w[0];
+        center=l+width/2;bottom=t+cardHeight;
+        assert(!drop::text.active && l>=8 && l+width<=632 && t>=8 && bottom<=374 && width>=76);
+        assert(c.r[8].w[0]==6 && c.r[9].w[0]==0x80000000 && !c.r[10].w[0] &&
+               !c.r[11].w[0] && !ld32(c.r[29].w[0]));
+        ++panels;
+    }else if(c.pc!=regional(0x180500,0x180aa8)){
+        assert(c.pc==regional(0x181bf8,0x182368) || c.pc==regional(0x181a60,0x182190));
+        set32(c.r[2],40);
+    }
+    c.pc=c.r[31].w[0];
+}
+static void groundMenu(unsigned menu){
+    constexpr unsigned pad=0x1fd0000,yes=0x4000;
+    auto oldYes=ld32(rta_layout::yes),oldBack=ld32(rta_layout::back);
+    st32(rta_layout::yes,yes);st32(rta_layout::back,0x2000);
+    auto &options=rta_options;
+    room::setGroundDetails(false);
+    options.owner=0;
+    auto select=[&](unsigned row,unsigned press,unsigned repeat){
+        st32(pad+12,press);st32(pad+16,repeat);
+        options.begin(menu,pad);
+        assert(row<options.count);
+        if(options.page==4){
+            assert(options.ids[row]==RtaOptions::groundRow);
+            assert(options.labels[row]==(room::groundDetails()?"Ground Item Tooltips: On":"Ground Item Tooltips: Off"));
+        }
+        options.finish(row);
+        assert(!ld32(pad+12) && !ld32(pad+16));
+    };
+    select(3,yes,0);
+    assert(options.page==4);
+    select(6,yes,0);
+    assert(room::groundDetails() && !room::editingProfile);
+    select(6,0,0x2000);
+    assert(!room::groundDetails());
+    select(6,0,0x8000);
+    assert(room::groundDetails());
+    select(6,yes,0);
+    assert(!room::groundDetails() && !room::editingProfile);
+    st32(rta_layout::yes,oldYes);st32(rta_layout::back,oldBack);
+}
+static void tooltips(unsigned hero){
+    using room::regional;
+    std::vector<UnitInfo> units(std::begin(gen::kUnits),std::end(gen::kUnits));
+    units[0].function=groundName;
+    units[0x20].function=units[0x1f].function=units[0x1e].function=units[0x1c].function=capture;
+    register_units(units.data(),units.size());
+    constexpr unsigned obj=0x1000000,desc=obj+328,other=desc+72,sp=0x1fe0000;
+    unsigned base=regional(0x3f7650,0x3f8f50)+449*64;
+    assert(ld8(base+28)==3);
+    assert(ld8(base-64+28)==3);
+    auto armor=ld16(base+24),previous=ld16(base-64+24);
+    st16(base+24,120);st16(base-64+24,100);
+    st32(desc,base);st32(other,base-64);
+    st16(desc+36,65535);
+    st16(desc+44,10);st16(desc+46,5);
+    st16(other+36,10);st16(other+38,10);
+    unsigned slot=hero+0x43f0+12,old=ld32(slot);
+    st32(slot,other);
+    st32(sp+2000,0);st32(sp+2012,desc);st32(sp+2004,320);
+    Cpu c{};
+    c.budget=1000000;
+    set32(c.r[29],sp);
+    auto sockets=[&](int top){
+        for(int left:{-109,-129,-150}){
+            st32(sp+2040,left);
+            for(int i=0;i<4;i++){
+                set32(c.r[19],i);
+                room::rebornSockets(c);
+                int x=int(c.r[16].w[0])+75+12*(i%2);
+                int y=int(c.r[17].w[0])+2+12*(i/2);
+                assert(x==(i%2 ? -59 : -71) && x>left && x+12 < -33);
+                assert(y==top+(i<2 ? 0 : 12));
+            }
+        }
+    };
+    st32(sp+2032,0);
+    sockets(-1);
+    room::rebornArmorDelta(c);
+    assert(suffix=="(+20)" && lastInk==0x803a8036);
+    suffix.clear();
+    set32(c.r[31],regional(0x1caec4,0x1cbbdc));set32(c.r[17],10);
+    set32(c.r[4],320);
+    room::rebornModifierDelta(c);
+    assert(suffix=="(-5)" && lastInk==0x80252580 && c.r[4].w[0]==298);
+    suffix.clear();
+    st16(other+38,5);
+    room::rebornModifierDelta(c);
+    st32(slot,desc);
+    room::rebornArmorDelta(c);
+    st32(slot,0);
+    room::rebornArmorDelta(c);
+    assert(suffix.empty());
+    st32(slot,old);st16(base+24,armor);st16(base-64+24,previous);
+    unsigned sword=regional(0x3f7650,0x3f8f50)+15*64;
+    unsigned hand=hero+0x43f0,prev=ld32(hand);
+    st32(other,sword);st32(desc,sword);
+    sockets(-3);
+    st32(sp+2032,21);
+    sockets(18);
+    st32(hand,other);
+    sockets(18);
+    auto damage=[&](int lo,int hi,const char *expected,unsigned color){
+        st32(sp+160,ld16(sword+14)+lo);st32(sp+164,ld16(sword+16)+hi);
+        room::rebornDamageDelta(c);
+        assert(suffix==expected && lastInk==color);
+        suffix.clear();
+    };
+    damage(1,4,"(+1-4)",0x803a8036);
+    damage(11,17,"(+11-17)",0x803a8036);
+    damage(-1,-4,"(-1-4)",0x80252580);
+    damage(2,-1,"(+2/-1)",0x80252580);
+    damage(0,3,"(0/+3)",0x803a8036);
+    damage(3,3,"(+3)",0x803a8036);
+    st32(hand,prev);st32(desc,base);st32(other,base-64);
+    st16(base+24,120);st16(base-64+24,100);
+    st16(other+38,10);st32(slot,other);
+    set32(c.r[31],regional(0x1b2c8c,0x1b39d4));set32(c.r[18],obj);
+    set32(c.r[6],0);set32(c.r[5],128);
+    st32(obj+72,regional(0x511ba8,0x513de8));
+    unsigned camera=regional(0x44fdc8,0x4516c8)-0xc88;
+    float matrix[16]={};
+    matrix[0]=float(regional(640,512));
+    matrix[5]=float(regional(224,256));
+    matrix[15]=1;
+    std::memcpy(g_ram+camera,matrix,sizeof matrix);
+    st8(desc+33,255);
+    room::setGroundDetails(false);
+    room::rebornGroundDetails(c);
+    assert(!panels);
+    room::setGroundDetails(true);
+    // A busy sprite bank must leave readable fallback labels.
+    st8(drop::start,1);st8(drop::start+drop::stride,1);
+    room::rebornGroundDetails(c);
+    assert(!icons && scaledLines>=4 && cardHeight>=58 && cardHeight<=82 && !drop::text.active);
+    st8(drop::start,0);st8(drop::start+drop::stride,0);
+    assert(titleInk==0x806e6e6e);
+    assert(center==320 && bottom==208 && suffix.find("Test Shield")!=std::string::npos);
+    assert(panels==1 && suffix.find("Armor 120")!=std::string::npos &&
+           suffix.find("Stamina 5")!=std::string::npos && suffix.find("(+20)")!=std::string::npos &&
+           suffix.find("(-5)")!=std::string::npos && suffix.find("Weight ")!=std::string::npos);
+    st32(slot,old);st16(base+24,armor);st16(base-64+24,previous);
+    st64(desc+8,1ull<<37);
+    st32(obj+16,std::bit_cast<unsigned>(.5f));
+    room::rebornGroundDetails(c);
+    assert(icons==3);
+    assert(center==480 && panels==2 && titleInk==0x80004444);
+    st8(desc+33,1);
+    st32(camera+52,std::bit_cast<unsigned>(matrix[5]/2));
+    room::rebornGroundDetails(c);
+    assert(bottom==320 && panels==3 && titleInk==0x805c2913);
+    st64(desc+8,0);
+    st32(obj+16,std::bit_cast<unsigned>(1.f));
+    room::rebornGroundDetails(c);
+    assert(center<640 && panels==4 && titleInk==0x805c2913);
+    st32(camera+60,std::bit_cast<unsigned>(-1.f));
+    room::rebornGroundDetails(c);
+    assert(panels==4);
+    st32(camera+60,std::bit_cast<unsigned>(1.f));
+    std::memcpy(g_ram+desc,g_ram+regional(0x866e78,0x869878)+4616,72);
+    room::rebornGroundDetails(c);
+    assert(panels==5 && titleInk==0x80000080);
+    st32(desc,sword);
+    room::rebornGroundDetails(c);
+    assert(panels==6 && icons==7);
+    withTiles=true;
+    room::rebornGroundDetails(c);
+    assert(slices==13 && !drop::slice.X && panels==6);
+    assert(bounds[0].Y==bounds[3].y && bounds[3].Y==bounds[5].y);
+    assert(bounds[2].Y==bounds[4].y && bounds[4].Y==bounds[7].y);
+    assert(bounds[10].x<bounds[3].X && bounds[10].X>bounds[4].x);
+    assert(bounds[8].y<bounds[1].Y && bounds[12].Y>bounds[6].y);
+    st32(obj+72,0);
+    room::rebornGroundDetails(c);
+    assert(panels==6);
+    register_generated_code();
+}
 int main(int argc,char** argv){
     using namespace ps2;
     unsigned entry;
-    if(argc!=3 || !load_elf(argv[1],entry))return 1;
+    if(argc!=4 || !disc::open(argv[3]) || !load_elf(argv[1],entry))return 1;
     register_generated_code();
     bool pal=argv[2][0]=='1';
     room::destinationAddress=pal?0x41cfd0:0;
     auto hero=pal?0x4da3f0:0x4d8af0;
     std::memcpy(g_ram+(pal?0x41d021:0x41b721),"hub",4);
+    auto atlas=std::make_shared<champions::display::Texture>();
+    // A custom linear atlas must not be interleaved like a disc texture.
+    atlas->width=atlas->height=32;
+    champions::display::Interface ui;
+    champions::display::Interface::Panel style;
+    style.borders={4,4,4,4};
+    assert(style.atlas(atlas,{0,0,32,32},style.borders));
+    assert(ui.panel(style,{0,0,32,64},6));
+    assert(ui.sprites.size()==9 && !ui.sprites.back().progressive());
+    assert(ui.sprites.back().image==atlas && ui.sprites.back().layer==6);
+    style.pieces[4].source.right=33;
+    assert(!ui.panel(style,{0,0,32,64},6) && ui.sprites.size()==9);
+    atlas->height=132;
+    champions::display::Widget glyph{atlas,0,0,10,0,76,10,19,10,85};
+    glyph.label=true;
+    assert(!glyph.progressive());
+    glyph.compactDrop=true;
+    assert(glyph.progressive() && glyph.v==20 && glyph.V==38 && glyph.y==9.5f);
+    atlas->height=pal?22:20;
+    champions::display::Widget icon{atlas,0,0,0,0,.5f,18,12,16,float(atlas->height)};
+    icon.compactDrop=true;
+    assert(icon.progressive() && icon.v==0 && icon.V==atlas->height);
+    groundMenu(rta_layout::options);
+    groundMenu(rta_layout::pauseOptions);
     Cpu merchant{};
     room::rebornMerchant(merchant);
     auto shop=pal?0x869878:0x866e78;
     if(ld32(shop+4608)!=2 || ld32(shop+4616+4608)!=4)return 4;
+    tooltips(hero);
     unsigned masks[]={127,17,4,64,127,17};
     for(unsigned n=0;n<6;n++){
       unsigned desc=shop+(n<2?72*n:4616+72*(n-2));
@@ -117,7 +385,7 @@ def check(iso):
         exe=Path(tmp)/'armor.exe'
         src=Path(tmp)/'armor.cpp'
         src.write_text(PROBE)
-        subprocess.run([compiler,'-std=c++20','-mavx2','-O2','-static','-I',ENGINE/'runtime/include',
+        subprocess.run([compiler,'-std=c++20','-mavx2','-O2','-static','-I',ENGINE/'runtime/include','-I',cache/tree/'generated'/game,
                         src,*host,build/'libps2game.a',*libs,'-lwinmm','-o',exe],check=True)
         c=preview.content
         items={}
@@ -127,9 +395,9 @@ def check(iso):
             items[uid]=c.advanced(dict(id=uid,type=c.family(base),base=c.BASES[base],rarity='rare',
                 requirements={'level':10},lootBP=0,shopBP=0,classMask=mask,**extra),{})
         names=dict.fromkeys(items,"Warden's Guard, Mk II")
-        content=b'1|'+c.weapon_rows(items,names)+c.merchant_rows([(0,i,100,1) for i in range(len(items))],items)
+        content=b'1|'+c.weapon_rows(items,names,colors={"test.armor2":"#FF0000"})+c.merchant_rows([(0,i,100,1) for i in range(len(items))],items)
         gameplay,titles=c.split_names(content)
-        output=subprocess.check_output([exe,boot,'1' if profile['video']=='PAL' else '0'],
+        output=subprocess.check_output([exe,boot,'1' if profile['video']=='PAL' else '0',iso],
                   env=dict(os.environ,PATH=str(build)+os.pathsep+os.environ['PATH'],
                            RTA_CONTENT_V1=gameplay.decode(),RTA_ITEM_NAMES=titles),text=True,timeout=30)
 

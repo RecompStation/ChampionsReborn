@@ -2,6 +2,7 @@
 #include "ps2/os.hpp"
 #include "ps2/disc.hpp"
 #include "ps2/rta_archive.hpp"
+#include "ps2/rta_drop.hpp"
 #include "champions/content.hpp"
 #include "ps2/cpu.hpp"
 #include "ps2/memory.hpp"
@@ -1553,6 +1554,8 @@ inline void particles(const ParticleInput& pool,const std::shared_ptr<ui::Textur
 // one contiguous TEX payload. Copy a bounded, complete chain on the EE.
 // The skill tree, class medallions and HUD share the private sprite pool.
 inline bool skillSprite(unsigned p){
+    if(drop::icon(p))return ld32(p+16)==p+128 &&
+        ((ld32(p)==0x160010 && ld16(p+6)==110) || (ld32(p)==0x140014 && ld16(p+6)==130));
     if(p<0x10000 || p>0x40000-0x2900 || (p-0x10000)%0x2900 || ld32(p+16)!=p+128)return false;
     unsigned bytes=128+16*ld16(p+6);
     return bytes==10384 || bytes==9840 || (ld32(p)==0x200020 && bytes==1024) ||
@@ -1853,6 +1856,14 @@ inline void drawLayout(unsigned texture){
     if(!image){++list.dropped;return;}
     for(unsigned i=0;i<layout.count;++i){
         auto q=layout.quads[i];q.image=image;list.sprites.push_back(ui::widget(q));
+        auto& sprite=list.sprites.back();
+        sprite.compactDrop=drop::icon(texture);
+        if(drop::slice.X>drop::slice.x){
+            auto s=drop::slice;
+            sprite.x=s.x;sprite.X=s.X;sprite.y=s.y;sprite.Y=s.Y;
+            sprite.u=0;sprite.U=float(image->width);
+            sprite.compactDrop=true;
+        }
     }
 }
 // Text colour and scissor can change within a single font run.
@@ -1877,11 +1888,18 @@ inline void ink(unsigned color,unsigned caller){
 }
 inline void scissor(std::uint64_t rect){if(directModels())run.clip=rect;}
 inline void firstUV(unsigned uv){if(directModels())run.uv=uv;}
-inline void glyph(unsigned xy,unsigned end,unsigned last){
+inline void glyph(unsigned xy,unsigned end,unsigned last,unsigned packet){
+    if(drop::text.active){
+        xy=drop::text(xy);
+        last=drop::text(last);
+        st32(packet+8,xy);
+        st32(packet+24,last);
+    }
     if(!directModels() || run.glyphs.size()>=8192)return;
     unsigned l=unsigned(run.clip),t=unsigned(run.clip>>32);
     run.glyphs.push_back(ui::widget({{},run.color,xy&65535,xy>>16,run.uv&16383,(run.uv>>16)&16383,
         last&65535,last>>16,end&16383,(end>>16)&16383,l&2047,t&2047,((l>>16)&2047)+1,((t>>16)&2047)+1}));
+    run.glyphs.back().compactDrop=drop::text.active;
 }
 inline void drawText(unsigned texture){
     auto& list=ui::source.pending;

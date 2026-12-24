@@ -51,7 +51,7 @@ def inject(name, snippet, include="system"):
     src = path.read_text()
     key = label(name)+"\n"
     marker = "// RTA hook "+name+"\n"
-    if name in ("discClone","discEnd","discBrowser","nativeCommand","hostEvents","goldPickup","lootRoll","enemyUpdate","enemyTarget","enemyDamage","enemyCredit","playerDamage","playerHealth","combatExperience") and marker in src and marker+render(snippet)+"\n" not in src:
+    if name in ("discClone","discEnd","discBrowser","nativeCommand","hostEvents","goldPickup","lootRoll","enemyUpdate","enemyTarget","enemyDamage","enemyCredit","playerDamage","playerHealth","combatExperience","rebornGroundDetails") and marker in src and marker+render(snippet)+"\n" not in src:
         start=src.index(marker)
         end=src.index("#endif\n",start)+7
         if "ps2::room::" not in src[start:end]:
@@ -90,12 +90,19 @@ inject("sceneQuad", "    ps2::scene::finishQuad(c);", "rta_scene")
 # Font layout has no label between resolving a corner and recycling the
 # register. Match one instruction in a verified basic block, never a line
 # number or an unchecked global substitution.
-def layout_value(name, instruction, snippet):
+def layout_value(name, instruction, snippet, *, after=False):
     path = source(name)
     src = path.read_text()
     marker = "// RTA layout "+name+" "+instruction+"\n"
+    hook = "    ps2::scene::"+render(snippet)+";\n"
     if marker in src:
-        return
+        if not after or marker+hook in src:
+            return
+        # Upgrade a generated unit that still captures before the last corner.
+        pos = src.index(marker)
+        if not src.startswith("    ps2::scene::glyph(",pos+len(marker)):
+            raise SystemExit("Unexpected layout hook "+name)
+        src = src[:pos]+src[src.index("\n",pos+len(marker))+1:]
     start = src.index(label(name)+"\n")
     end = src.index("\nL_",start+1)
     if src.count(instruction,start,end)!=1:
@@ -104,7 +111,9 @@ def layout_value(name, instruction, snippet):
     prefix = '#include "ps2/rta_scene.hpp"\n'
     if prefix in src:
         prefix = ""
-    path.write_text(prefix+src[:at]+marker+"    ps2::scene::"+render(snippet)+";\n"+src[at:])
+    if after:
+        at = src.index("\n",at)+1
+    path.write_text(prefix+src[:at]+marker+hook+src[at:])
 
 # A new font run carries its own initial colour before any inline changes.
 layout_value("sceneInitialInk","st32((c.r[9].w[0]), c.r[25].w[0]);","ink(c.r[25].w[0],0x@sceneTextEnd)")
@@ -115,7 +124,7 @@ for mode,dest,uv,xy,uv2,xy2 in (("A",8,4,5,6,7),("B",7,8,5,6,4),("C",4,2,5,6,8),
     name="sceneGlyph"+mode
     layout_value(name,f"st64((c.r[{dest}].w[0]), c.r[{uv}].d[0]);",f"firstUV(c.r[{uv}].w[0])")
     layout_value(name,f"st64((c.r[{dest}].w[0] + 24u), c.r[{xy2}].d[0]);",
-                 f"glyph(c.r[{xy}].w[0],c.r[{uv2}].w[0],c.r[{xy2}].w[0])")
+                 f"glyph(c.r[{xy}].w[0],c.r[{uv2}].w[0],c.r[{xy2}].w[0],c.r[{dest}].w[0])",after=True)
 
 def operand(block,dest,reg,call,width=64):
     lane = 'd' if width==64 else 'w'
@@ -297,7 +306,18 @@ if "rebornStack" in hooks:
     }
 #endif""","rta_room")
 
+# A restored checkpoint can enter the HUD before the title menu selects
+# the regional layout. Establish it before accessing the inventory or prompt.
+for hook in ("rebornStatPanel", "rebornGroundDetails"):
+    if hook in hooks:
+        prompt = "ps2::room::rebornGroundDetails(c);" if hook == "rebornGroundDetails" else ""
+        inject(hook, f"""#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    if(!ps2::room::destinationAddress)ps2::room::destinationAddress=0x@destination;
+    {prompt}
+#endif""", "rta_room")
+
 for hook in ("rebornSets", "rebornArmorClasses", "rebornItemRoll", "rebornItemName", "rebornMerchant",
+             "rebornDamageDelta", "rebornArmorDelta", "rebornModifierDelta", "rebornSockets",
              "rebornTitleColor", "rebornSetTooltip", "rebornTooltipPrice", "rebornCanBuy", "rebornCharge", "rebornSale"):
     if hook in hooks:
         inject(hook, f"""#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))

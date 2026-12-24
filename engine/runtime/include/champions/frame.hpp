@@ -4,6 +4,7 @@
 #include <mutex>
 #include "instances.hpp"
 #include "engine/presentation.hpp"
+#include "engine/nine_slice.hpp"
 #include "engine/ranges.hpp"
 #include "engine/submission.hpp"
 #include "lighting.hpp"
@@ -74,20 +75,27 @@ struct Widget {
     unsigned color;
     float x,y,u,v,X,Y,U,V;
     unsigned left,top,right,bottom,layer{};
-    bool label{};
+    bool label{},compactDrop{},linearPanel{};
     bool isHud(float height)const{return image && !label && x<0 && y<-.5f*height;}
     // Packed sprites and font atlases contain the even rows followed by
     // the odd rows. Normalise the two field offsets before clipping.
     bool progressive(){
-        if(!image || image->height<2 || V<=v || v<0)return false;
+        if(linearPanel || !image || image->height<2 || V<=v || v<0)return false;
+        // Ground icons address the whole packed texture. Their two
+        // fields must be interleaved even at arbitrary output sizes.
+        if(compactDrop && !label){
+            v=0;V=float(image->height);
+            return true;
+        }
         float rows=image->height*.5f;
         float bias=v-std::floor(v);
-        if((bias!=0 && bias!=.25f) || Y-y!=2*(V-v))return false;
+        if((bias!=0 && bias!=.25f) || Y-y!=(compactDrop?1:2)*(V-v))return false;
         // Odd-height PAL panels put the extra row in the second strip.
         bool lower=v>=std::floor(rows);
         float start=(lower?std::floor(rows):0)+bias;
         if(v<start || V>start+rows || (!label && (v!=start || V!=start+rows)))return false;
         float shift=(lower?1.f:0.f)+4*bias;
+        if(compactDrop)shift*=.5f;
         y-=shift;Y-=shift;
         v=2*(v-start);V=2*(V-start);
         return true;
@@ -112,6 +120,26 @@ struct Interface {
         if(mode==2)map.clear();
     }
     std::vector<Widget> sprites;
+    // Regular RGBA panels use linear rows, including atlas subregions.
+    // Disc adapters that issue guest commands can use NineSlice::draw directly.
+    using Panel=engine::ui::NineSlice<std::shared_ptr<const Texture>>;
+    bool panel(const Panel& style,engine::ui::Rect bounds,unsigned layer,
+               unsigned color=0x80808080,engine::ui::Transform transform={}){
+        auto first=sprites.size();
+        if(first>=8192 || layer>=8)return false;
+        bool valid=true;
+        auto emit=[&](const auto& image,engine::ui::Rect dst,engine::ui::Rect src){
+            if(!image || src.left<0 || src.top<0 || src.right>image->width || src.bottom>image->height){
+                valid=false;
+                return;
+            }
+            sprites.push_back({image,color,dst.left,dst.top,src.left,src.top,
+                dst.right,dst.bottom,src.right,src.bottom,0,0,2048,2048,layer,false,false,true});
+        };
+        if(style.draw(bounds,emit,transform,{},8192-first) && valid)return true;
+        sprites.resize(first);
+        return false;
+    }
     // Text arrives in logical coordinates. A run is atomic so a full
     // frame never leaves half a prompt visible. Atlas ownership travels
     // with the frame, independently of the next font selection.
@@ -807,8 +835,9 @@ struct Frame {
             if(q.x==q.X || q.y==q.Y || !q.image || vertices.size()+6>vertexLimit)return;
             // Reconstruct progressive boundaries once for every tile.
             // Preserve the same shared edge after clipping or scaling.
-            float x=std::round(q.x)+w,y=std::round(q.y)+h;
-            float X=std::round(q.X)+w,Y=std::round(q.Y)+h;
+            auto align=[&](float n){return q.compactDrop || q.linearPanel?n:std::round(n);};
+            float x=align(q.x)+w,y=align(q.y)+h;
+            float X=align(q.X)+w,Y=align(q.Y)+h;
             if(x==X || y==Y)return;
             // Overlap the backing tile beneath the transparent final row
             // of the header. The stock list and the cursor stay in place.

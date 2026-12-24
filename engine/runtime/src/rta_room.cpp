@@ -22,6 +22,9 @@ static auto GetTickCount64(){
 }
 #endif
 #include "ps2/rta_room.hpp"
+#include "ps2/rta_drop.hpp"
+#include "engine/nine_slice.hpp"
+#include "ps2/rta_archive.hpp"
 #include "ps2/content.hpp"
 #include "ps2/rta_skills.hpp"
 #include "ps2/rta_items.hpp"
@@ -3018,6 +3021,445 @@ void rebornSets(Cpu &cpu){
         unsigned addr=hero+144+(stat-7)*4;
         st32(addr,ld32(addr)+amount);
     });
+}
+
+// The two discs use the same tooltip stack layout and modifier records.
+namespace {
+bool &groundPreference(){
+    static bool value=[]{
+        auto p=std::getenv("RTA_GROUND_DETAILS");
+        return p && std::strcmp(p,"1")==0;
+    }();
+    return value;
+}
+
+unsigned comparisonItem(unsigned seat,unsigned desc){
+    if(seat>=4 || weaponBase(desc)>=items::count)return 0;
+    unsigned slot=ld8(ld32(desc)+28);
+    if(slot>=16 || slot==8)return 0;
+    auto equipped=[&](unsigned i){return ld32(discAddr::party()+seat*19504+0x43f0+4*i);};
+    for(unsigned i=0;i<17;++i)if(equipped(i)==desc)return 0;
+    unsigned other=equipped(slot);
+    if(other==~0u)other=0;
+    if(!other && (slot==0 || slot==2))other=equipped(2-slot);
+    if(!other && (slot==5 || slot==14))other=equipped(slot+1);
+    if(weaponBase(other)>=items::count)return 0;
+    auto kind=ld8(ld32(other)+28);
+    return kind==slot || ((slot==0 || slot==2) && kind==2-slot)?other:0;
+}
+
+int modifierValue(unsigned desc,unsigned id,unsigned field=0){
+    for(unsigned i=desc+36;i<desc+68;i+=8)
+        if(ld16(i)==id)return static_cast<int16_t>(ld16(i+2+field));
+    return 0;
+}
+
+struct Tooltip {
+    Cpu &cpu;
+    unsigned sp=cpu.r[29].w[0], desc=ld32(sp+2012), other=comparisonItem(ld32(sp+2000),desc);
+    unsigned buffer=sp+176;
+    unsigned armor(unsigned item){return invoke(regional(0x103ec8,0x103efc),item);}
+    std::pair<int,int> damage(unsigned item){
+        nativeProbe::Preserve<8> saved(buffer);
+        invoke(regional(0x104100,0x104134),item,buffer,buffer+4);
+        return {int(ld32(buffer)),int(ld32(buffer+4))};
+    }
+    unsigned invoke(unsigned pc,unsigned a,unsigned b=0,unsigned d=0,unsigned e=0){
+        Cpu c=cpu;
+        c.budget=1000000;
+        set32(c.r[4],a);set32(c.r[5],b);set32(c.r[6],d);set32(c.r[7],e);
+        set32(c.r[31],0x100000);
+        call(c,pc,0);
+        return c.r[2].w[0];
+    }
+    unsigned measure(unsigned ptr,bool ascii=false){
+        return invoke(ascii?regional(0x181a60,0x182190):regional(0x181bf8,0x182368),
+            ld32(regional(0x4f7104,0x4f8a04)),ptr,1000000);
+    }
+    void color(unsigned value){invoke(regional(0x1802e0,0x180818),value,~0u);}
+    void append(int low,int high,bool centered,bool measureOnly=false){
+        if(!low && !high)return;
+        nativeProbe::Preserve<128> scratch(buffer);
+        unsigned x,y,width;
+        if(centered){
+            width=measure(cpu.r[6].w[0]);
+            x=cpu.r[4].w[0];y=cpu.r[5].w[0];
+        }else{
+            bool armor=ld8(ld32(desc)+29)==1;
+            width=measure(sp+32,true);
+            x=ld32(sp+2004)-(armor?11:10);y=ld32(sp+2008)-(armor?3:4);
+        }
+        auto signedValue=[](int n){return (n>0?"+":"")+std::to_string(n);};
+        std::string text="("+signedValue(low);
+        // Share the sign for a uniform range. Split mixed changes so each
+        // endpoint retains its own sign and color, including unchanged ends.
+        bool split=low!=high && !((low>0 && high>0) || (low<0 && high<0));
+        if(split)text+="/";
+        else{
+            if(low!=high)text+="-"+std::to_string(std::abs(high));
+            text+=")";
+        }
+        auto label=[&](unsigned ptr,const std::string &text){
+            unsigned p=ptr;
+            for(char ch:text){st16(p,ch);p+=2;}
+            st16(p,0);
+            return measure(ptr);
+        };
+        unsigned first=label(buffer,text), second=split?label(buffer+64,signedValue(high)+")"):0;
+        unsigned extra=4+first+second;
+        if(centered){
+            x-=extra/2;
+            set32(cpu.r[4],x);
+            x+=width/2;
+            width+=extra;
+        }else{
+            x+=width;
+            width=2*(x+extra-ld32(sp+2004));
+        }
+        if(width>ld32(sp+2024))st32(sp+2024,width);
+        if(measureOnly)return;
+        auto draw=[&](int value,unsigned at,unsigned w,unsigned ptr){
+            color(value>0?0x803a8036u:value<0?0x80252580u:0x80666666u);
+            invoke(regional(0x181ca0,0x182450),at+w/2,y,ptr,1000000);
+        };
+        draw(low,x+4,first,buffer);
+        if(second)draw(high,x+4+first,second,buffer+64);
+        color(0x80000000u | ld32(sp+2016)*0x10101u);
+    }
+};
+}
+
+bool groundDetails(){return groundPreference();}
+void setGroundDetails(bool enabled){
+    groundPreference()=enabled;
+    std::fprintf(stderr,"[rta-ground-details] %d\n",int(enabled));
+}
+
+// The same world-to-clip matrix used by the disc for trails and particles.
+// Convert field coordinates to the shared 640 x 448 HUD, once per draw.
+static bool dropAnchor(unsigned obj,int &x,int &y){
+    float m[16],p[3];
+    std::memcpy(m,g_ram+regional(0x44fdc8,0x4516c8)-0xc88,sizeof m);
+    std::memcpy(p,g_ram+obj+16,sizeof p);
+    auto axis=[&](int i){return p[0]*m[i]+p[1]*m[i+4]+p[2]*m[i+8]+m[i+12];};
+    float w=axis(3);
+    if(!(w>0.01f && std::isfinite(w)))return false;
+    float u=axis(0)/w/regional(640,512),v=axis(1)/w/regional(224,256);
+    if(!(std::abs(u)<=1 && std::abs(v)<=1))return false;
+    x=int(std::lround(320*(1+u)));
+    y=int(std::lround(224*(1+v)));
+    return true;
+}
+
+// The inventory archive is normally unloaded while walking around.
+static unsigned groundIcon(unsigned index){
+    static const auto icons=[]{
+        lmp::Archive inventory("inventry");
+        std::array<std::vector<unsigned char>,3> data;
+        const char *names[]={"tinyweight.tex","tinyab.tex","tinydamage.tex"};
+        for(unsigned i=0;i<data.size();++i){
+            auto b=inventory.get(names[i]);
+            if(b.size()==regional(2208,1888) && lmp::word(b,0)==regional(0x140014,0x160010) &&
+               (lmp::word(b,4)>>16)*16+128==b.size() && lmp::word(b,16)==128)
+                data[i].assign(b.begin(),b.end());
+        }
+        return data;
+    }();
+    auto &data=icons[index];
+    if(data.empty())return 0;
+    unsigned p=drop::start+drop::stride*index;
+    if(ld32(p+16)==p+128 && ld32(p)==lmp::word(data,0) && ld16(p+6)*16+128==data.size())return p;
+    if(std::any_of(g_ram+p,g_ram+p+data.size(),[](auto v){return v!=0;}))return 0;
+    std::memcpy(g_ram+p,data.data(),data.size());
+    st32(p+16,p+128);
+    st32(p+28,~0u);
+    return p;
+}
+
+void rebornGroundDetails(Cpu &cpu){
+    if(!groundDetails() || cpu.r[31].w[0]!=regional(0x1b2c8c,0x1b39d4))return;
+    unsigned seat=cpu.r[6].w[0],obj=cpu.r[18].w[0];
+    if(seat>=4 || !cpu.r[5].w[0] || obj<0x100000 || obj>0x2000000-580 || (obj&3))return;
+    int anchorX,anchorY;
+    if(!itemKey(obj)){
+        // The original named catalogue precedes the ordinary bases. Keep
+        // network item identity unchanged while allowing those drops here.
+        unsigned base=regional(0x3f7650,0x3f8f50),def=ld32(obj+328),table=ld32(obj+72);
+        if((table!=regional(0x511ba8,0x513de8) && table!=regional(0x511c38,0x513e78)) ||
+           def<base-836*64 || def>base-2*64 || (base-def)%64)return;
+    }
+    if(!dropAnchor(obj,anchorX,anchorY))return;
+    // Keep the actual prompt, its input glyph and pickup logic.
+    unsigned desc=obj+328,def=ld32(desc),kind=ld8(def+29);
+    Cpu c=cpu;
+    unsigned sp=c.r[29].w[0]-2208;
+    nativeProbe::Preserve<2208> scratch(sp);
+    set32(c.r[29],sp);c.budget=1000000;
+    st32(sp+2000,seat);st32(sp+2012,desc);st32(sp+2016,110);st32(sp+2024,0);
+    Tooltip t{c};
+    struct Line{std::string text;int low,high;};
+    std::vector<Line> rows;
+    auto scalar=[&](std::string text,int delta=0){rows.push_back({text,delta,delta});};
+    auto range=[](int low,int high){
+        return std::to_string(low)+(low==high?"":"-"+std::to_string(high));
+    };
+    if(kind==1){
+        int n=t.armor(desc);
+        scalar("Armor "+std::to_string(n),t.other?n-int(t.armor(t.other)):0);
+    }else if(kind==0 && ld8(def+28)!=8){
+        auto [lo,hi]=t.damage(desc);
+        auto [a,b]=t.other?t.damage(t.other):std::pair{lo,hi};
+        rows.push_back({"Damage "+range(lo,hi),lo-a,hi-b});
+        unsigned attack=regional(0x103f88,0x103fbc);
+        int bonus=t.invoke(attack,desc);
+        scalar("Attack bonus "+std::to_string(bonus),t.other?bonus-int(t.invoke(attack,t.other)):0);
+    }
+    static constexpr const char *labels[]={
+        "Fire resist","Cold resist","Poison resist","Disease resist","Magic resist",
+        "Health","Mana","Strength","Intelligence","Dexterity","Stamina","Health regen","Mana regen",
+        "Armor bonus","Required level","Required strength","Required intelligence","Required dexterity",
+        "Required stamina","","Attack speed","Fire damage","Cold damage","Poison damage","Lightning damage",
+        "Bug zapper","Bug exploder","Undead bonus","Undead destroy","Critical hit","Stun resist",
+        "Fire burst","Frost burst","Poison burst","Lightning burst","","","","Disease damage",
+        "Requires blunt","Requires slashing","","All resist"};
+    for(unsigned p=desc+36;p<desc+68;p+=8){
+        unsigned id=ld16(p);
+        if(id>=std::size(labels) || !*labels[id] || (id==13 && kind==1))continue;
+        int n=static_cast<int16_t>(ld16(p+2));
+        bool pair=id>=21 && id<=24;
+        int hi=pair?int(ld16(p+4)):n;
+        bool compare=t.other && (id<14 || id>=20) && id!=39 && id!=40;
+        rows.push_back({std::string(labels[id])+" "+range(n,hi),
+            compare?n-modifierValue(t.other,id):0,compare?hi-modifierValue(t.other,id,pair?2:0):0});
+    }
+    auto piece=namedWeapon(desc);
+    if(piece && piece->group){
+        auto gear=equippedItems(discAddr::party()+seat*19504);
+        scalar((piece->setTitle.empty()?"Set":piece->setTitle)+" ("+
+            std::to_string(items::Collection::worn(gear,piece->group))+" equipped)");
+    }
+    set32(c.r[4],seat);set32(c.r[5],desc);set32(c.r[31],0x100000);
+    call(c,regional(0x1b6338,0x1b7060),0);
+    float weight;
+    std::memcpy(&weight,&c.f[0],4);
+    char value[40];
+    std::snprintf(value,sizeof value,"Weight %.1f",double(weight));
+
+
+    // Resolve the same localized, affixed name as the inventory, including
+    // pack overrides. Keep a copy before the shared name buffer is reused.
+    nativeProbe::Preserve<512> savedName(regional(0x564420,0x566e20));
+    unsigned name=t.invoke(regional(0x101e48,0x101e7c),desc,1);
+    std::u16string title;
+    if(name==regional(0x564420,0x566e20)){
+        for(unsigned i=0;i<120 && ld16(name+2*i);++i)title+=char16_t(ld16(name+2*i));
+    }
+    if(title.empty())return;
+    if(ld16(desc+4)>1){
+        auto count=" x"+std::to_string(ld16(desc+4));
+        title.append(count.begin(),count.end());
+    }
+    // Match the inventory title branches at US 1CC318 / EU 1CD048.
+    // An enchanted suffix takes priority over the native special-item flag.
+    constexpr unsigned body=0x806e6e6e;
+    unsigned titleColor=body;
+    if(piece)titleColor=piece->nameColor();
+    else if(ld8(desc+33)!=0xff)titleColor=0x805c2913u;
+    else if(ld64(desc+8)&(1ull<<37))titleColor=0x80004444u;
+    t.invoke(regional(0x1800b8,0x1805f0),ld32(regional(0x4f7104,0x4f8a04)),7,body,~0u);
+    unsigned ptr=sp+400;
+    auto write=[&](const auto &text){
+        unsigned end=ptr;
+        for(auto ch:text){st16(end,static_cast<unsigned short>(ch));end+=2;}
+        st16(end,0);
+        return t.measure(ptr);
+    };
+    std::vector<std::u16string> heading;
+    while(!title.empty()){
+        auto n=title.size();
+        while(n>1 && write(title.substr(0,n))>260)--n;
+        if(n<title.size()){
+            auto space=title.rfind(u' ',n);
+            if(space!=title.npos && space>0)n=space;
+        }
+        heading.push_back(title.substr(0,n));
+        title.erase(0,n);
+        while(!title.empty() && title.front()==u' ')title.erase(0,1);
+        if(heading.size()==3 && !title.empty()){
+            auto &last=heading.back();
+            if(last.size()>3)last.replace(last.size()-3,3,u"...");
+            break;
+        }
+    }
+    unsigned width=0;
+    for(auto &line:heading)width=std::max(width,write(line));
+    auto lineAt=[&](int x,int y){
+        set32(c.r[4],x);set32(c.r[5],y);set32(c.r[6],ptr);
+    };
+    bool gear=kind==1 || (kind==0 && ld8(def+28)!=8);
+    unsigned scales=groundIcon(0),stat=gear?groundIcon(kind==1?1:2):0;
+    std::string mass=scales?value+7:value;
+    constexpr int iconSpace=30; // 11 display units plus a four-unit gap at half scale
+    int massWidth=write(mass),prefix=massWidth+(scales?iconSpace:0);
+    if(gear){
+        if(stat)rows.front().text.erase(0,kind==1?6:7);
+        prefix+=14+(stat?iconSpace:0);
+    }else rows.insert(rows.begin(),{"",0,0});
+    int summary=prefix;
+    for(auto &row:rows){
+        st32(sp+2024,0);
+        unsigned size=write(row.text);
+        lineAt(320,0);
+        t.append(row.low,row.high,true,true);
+        size=std::max(size,ld32(sp+2024));
+        if(&row==&rows.front()){
+            summary+=size;
+            size=summary;
+        }
+        width=std::max(width,size);
+    }
+    constexpr int padding=8,step=12,gap=6;
+    int half=std::max(38,int((std::min(592u,width)+3)/4)+padding+2);
+    int height=2*padding+step*int(heading.size()+rows.size())+gap;
+    int x=std::clamp(anchorX,half+8,632-half);
+    int top=anchorY-16-height;
+    if(top<8 && anchorY+16+height<=374)top=anchorY+16;
+    top=std::clamp(top,8,374-height);
+    // Lay out each run at the centre to avoid clipping before scaling.
+    int y=top+padding;
+    auto draw=[&](int center,int low=0,int high=0){
+        lineAt(center,224);
+        drop::text={true,int(std::lround((x-320)*(regional(640,512)/20.f))),
+            int(std::lround((y-224)*(regional(224,256)/14.f)))};
+        t.append(low,high,true);
+        t.invoke(regional(0x181ca0,0x182450),c.r[4].w[0],224,ptr,1000000);
+        drop::text={};
+    };
+    t.color(titleColor);
+    for(auto &line:heading){write(line);draw(320);y+=step;}
+    t.color(body);
+    int divider=y+gap/2-1;
+    y+=gap;
+    int left=320-summary/2;
+    float iconY=float(y+1);
+    write(mass);
+    draw(left+(scales?iconSpace:0)+massWidth/2);
+    for(auto &row:rows){
+        if(!row.text.empty()){
+            write(row.text);
+            draw(320+(&row==&rows.front()?prefix/2:0),row.low,row.high);
+        }
+        y+=step;
+    }
+    t.invoke(regional(0x180500,0x180aa8),0);
+    auto icon=[&](unsigned tex,int offset){
+        if(!tex)return;
+        c.f[12]=std::bit_cast<unsigned>(x+(offset-320)*.5f);
+        c.f[13]=std::bit_cast<unsigned>(iconY);
+        c.f[14]=std::bit_cast<unsigned>(11.f*regional(640,512)/640.f/ld16(tex));
+        c.f[15]=std::bit_cast<unsigned>(11.f*regional(448,512)/448.f/ld16(tex+2));
+        // Brighten the dark bronze inventory art against the world panel.
+        t.invoke(regional(0x17fb18,0x17ffa8),tex,7,0x80ffffff);
+    };
+    icon(scales,left);
+    icon(stat,left+prefix-iconSpace);
+    // Resolve all nine interfac tiles first. The standard dialog assumes
+    // 32-pixel corners even on a short stack.
+    constexpr const char* names[]={
+        "tiletopleft.tex","tiletop.tex","tiletopright.tex",
+        "tileleft.tex","tilecenter.tex","tileright.tex",
+        "tilebotleft.tex","tilebot.tex","tilebotright.tex"};
+    unsigned tiles[9]{};
+    unsigned archive=t.invoke(regional(0x173558,0x1737e4),regional(0x534090,0x536300));
+    bool framed=archive!=0;
+    for(unsigned i=0;framed && i<9;++i){
+        std::memcpy(g_ram+ptr,names[i],std::strlen(names[i])+1);
+        unsigned entry=t.invoke(regional(0x171de4,0x172070),archive,ptr);
+        unsigned tex=tiles[i]=entry && entry<=0x1fffff8?ld32(entry+4):0;
+        framed=tex && tex<=0x2000000-32 && ld16(tex) && ld16(tex+2);
+    }
+    set32(c.r[8],7);set32(c.r[9],0x38263741);
+    t.invoke(regional(0x17bd30,0x17c118),x-half+padding,divider,x+half-padding,divider+1);
+    if(framed){
+        float sx=regional(640,512)/640.f,sy=regional(448,512)/448.f;
+        using engine::ui::Rect;
+        engine::ui::NineSlice<unsigned> panel;
+        panel.borders={11,11,11,11};
+        for(int i=0;i<9;++i){
+            auto tex=tiles[i];
+            panel.pieces[i]={tex,{0,0,float(ld16(tex)),float(ld16(tex+2))}};
+        }
+        // The disc trim is hollow. Extend its backing under the rails,
+        // following the inner curve of the small corner caps.
+        float l=x-half,r=x+half,a=top,b=top+height;
+        const Rect paper[]={{l+6,a+2,r-6,a+3},{l+4,a+3,r-4,a+5},
+                            {l+2,a+5,r-2,b-5},{l+4,b-5,r-4,b-3},{l+6,b-3,r-6,b-2}};
+        auto sprite=[&](unsigned tex,Rect dst,Rect src){
+            c.f[12]=std::bit_cast<unsigned>(dst.left);
+            c.f[13]=std::bit_cast<unsigned>(dst.top);
+            c.f[14]=std::bit_cast<unsigned>(dst.width()*sx/src.width());
+            c.f[15]=std::bit_cast<unsigned>(dst.height()*sy/src.height());
+            drop::slice={2*(dst.left-320)*sx,(dst.top-224)*sy,
+                         2*(dst.right-320)*sx,(dst.bottom-224)*sy};
+            t.invoke(regional(0x17fb18,0x17ffa8),tex,6,0x80808080);
+            drop::slice={};
+        };
+        if(panel.draw({l,a,r,b},sprite,{},paper))return;
+    }
+    // Inventory-style fallback when the interface archive is unavailable.
+    set32(c.r[8],6);set32(c.r[9],0x80000000);
+    set32(c.r[10],0);set32(c.r[11],0);st32(sp,0);
+    t.invoke(regional(0x17c118,0x17c568),x-half,top,2*half,height);
+}
+
+void rebornSockets(Cpu &cpu){
+    // Both disc layouts supply (75,2), (87,2), (75,14), (87,14).
+    // Translate the native 2x2 grid as a unit, centered beside the stat.
+    // Counted weapons put a quantity line above damage (native offset +2032).
+    unsigned sp=cpu.r[29].w[0];
+    unsigned def=ld32(ld32(sp+2012));
+    // Stat icons stay fixed relative to the center even when long names
+    // widen the panel. The weapon icon sits slightly above the armor icon.
+    constexpr int left=-71;
+    int top=ld8(def+29)==0?int(ld32(sp+2032))-3:-1;
+    set32(cpu.r[16],left-75);
+    set32(cpu.r[17],top-2);
+}
+
+void rebornArmorDelta(Cpu &cpu){
+    Tooltip t{cpu};
+    if(!t.other)return;
+    int delta=int(t.armor(t.desc))-int(t.armor(t.other));
+    t.append(delta,delta,false);
+}
+
+void rebornDamageDelta(Cpu &cpu){
+    Tooltip t{cpu};
+    if(!t.other)return;
+    auto [low,high]=t.damage(t.other);
+    t.append(int(ld32(t.sp+160))-low,int(ld32(t.sp+164))-high,false);
+}
+
+void rebornModifierDelta(Cpu &cpu){
+    // Match the stat renderer's draw sites, never requirements or set text.
+    unsigned ra=cpu.r[31].w[0];
+    if(ra==regional(0x1ca370,0x1cb088)){
+        Tooltip t{cpu};
+        if(t.other){
+            unsigned attack=regional(0x103f88,0x103fbc);
+            int delta=int(t.invoke(attack,t.desc))-int(t.invoke(attack,t.other));
+            t.append(delta,delta,true);
+        }
+        return;
+    }
+    if(ra!=regional(0x1cadec,0x1cbb04) && ra!=regional(0x1caec4,0x1cbbdc))return;
+    unsigned id=cpu.r[17].w[0];
+    if((id>=14 && id<=19) || id==39 || id==40 || id>=43)return;
+    Tooltip t{cpu};
+    if(!t.other)return;
+    auto diff=[&](unsigned field){return modifierValue(t.desc,id,field)-modifierValue(t.other,id,field);};
+    int delta=diff(0);
+    t.append(delta,id>=21 && id<=24?diff(2):delta,true);
 }
 
 // Append to the disc's stat text batch before it closes and sizes the background.

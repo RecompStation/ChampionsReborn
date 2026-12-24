@@ -36,7 +36,11 @@ struct RtaOptions {
     bool showFps=fps::enabled().load();
     int savedMode=0, savedAspect=0, savedScale=1, savedFull=0;
     bool applied=false, resetDone=false;
-    static constexpr int resetRow=-2, assignRow=-3, glyphRow=-4;
+    // Synthetic menu actions share the same input dispatcher across pages.
+    enum Action : int {
+        groundRow=-11, fpsRow, rateRow, downloadRow, chatKeyRow, chatButtonRow,
+        profileRow, glyphRow, assignRow, resetRow
+    };
     const char *ratios[5]={"4:3","16:9","16:10","21:9","32:9"};
     static const char *env(const char *key) {
         const char *v=std::getenv(key); return v?v:"";
@@ -167,6 +171,7 @@ struct RtaOptions {
                 if(modes[i].w==960 && modes[i].h==720)mode=int(i);
             scale=1;aspect=full=0;rateIndex=0;showFps=false;applied=false;
         }
+        if(page==4)room::setGroundDetails(false);
         if(page==7){visual::setShadowQuality(2);visual::setGeometry(0);visual::setTone(0);visual::set(visual::defaults);visual::setApi(visual::automatic);}
         if(page==5){
             confirmCampaign=false;room::chatButton=4;room::resetChat=true;room::profileName="Player";saveOnline();
@@ -1133,8 +1138,8 @@ struct RtaOptions {
             row(-1,"Internal Resolution: "+std::to_string(scale)+"x"+(int(ps2::video_scale())!=scale?(applied?" (next launch)":" (pending)"):""));
             row(-1,full?"Borderless Fullscreen: On":"Borderless Fullscreen: Off");
             if(visual::requested()&visual::nativeMode)
-                row(-9,std::string("Frame rate: ")+(rateIndex?std::to_string(rates[rateIndex])+" FPS":"Original timing")+" (next launch)");
-            row(-10,showFps?"FPS Counter: On":"FPS Counter: Off");
+                row(rateRow,std::string("Frame rate: ")+(rateIndex?std::to_string(rates[rateIndex])+" FPS":"Original timing")+" (next launch)");
+            row(fpsRow,showFps?"FPS Counter: On":"FPS Counter: Off");
             row(-1,applied?"Display Applied":"Apply Display");
             break;
         }
@@ -1150,11 +1155,11 @@ struct RtaOptions {
         case 5:{
             static constexpr const char* combos[]={"Off","Select + A","Select + B","Select + X","Select + Y",
                 "Select + LB","Select + RB","Select + LS","Select + RS"};
-            row(-5,room::editingProfile?"Name: "+draft+"_":"Profile: "+room::profileName);
-            row(-6,std::string("Chat: ")+combos[room::chatButton.load()]);
+            row(profileRow,room::editingProfile?"Name: "+draft+"_":"Profile: "+room::profileName);
+            row(chatButtonRow,std::string("Chat: ")+combos[room::chatButton.load()]);
             std::lock_guard guard(room::chatLabelLock);
-            row(-8,confirmCampaign?"Confirm campaign downloads: On":"Confirm campaign downloads: Off");
-            row(-7,room::captureChat?"Press key or Esc":"Chat key: "+room::chatLabel.substr(0,16));
+            row(downloadRow,confirmCampaign?"Confirm campaign downloads: On":"Confirm campaign downloads: Off");
+            row(chatKeyRow,room::captureChat?"Press key or Esc":"Chat key: "+room::chatLabel.substr(0,16));
             break;
         }
         case 7: case 8: case 9: case 10:{
@@ -1220,7 +1225,10 @@ struct RtaOptions {
             row(-1,"B / Circle or Backspace - Cancel");
             break;
         }
-        case 4: for(int i:{4,8,9,10,11,12})row(i);break;
+        case 4:
+            for(int i:{4,8,9,10,11,12})row(i);
+            row(groundRow,room::groundDetails()?"Ground Item Tooltips: On":"Ground Item Tooltips: Off");
+            break;
         }
         if(page && page<6)row(resetRow,resetDone?"Defaults Restored":"Reset to Default");
         // Temporarily project the selected rows into the game's own menu.
@@ -1346,14 +1354,14 @@ struct RtaOptions {
                 showFps=fps::enabled().load();rateIndex=savedRate;mode=savedMode;aspect=savedAspect;scale=savedScale;full=savedFull;
                 applied=false;
             }
-        } else if(id==-5 && (press&yes)){
+        } else if(page==5 && id==profileRow && (press&yes)){
             draft=room::profileName;room::profileKeys.clear();room::editingProfile=true;consume=yes;
-        } else if(id==-6 && ((press&yes) || (repeat&0xc0a000))){
+        } else if(id==chatButtonRow && ((press&yes) || (repeat&0xc0a000))){
             room::chatButton=(room::chatButton.load()+((repeat&0x408000)?8:1))%9;
             saveOnline();consume=yes|0xc0a000;
-        } else if(id==-8 && ((press&yes) || (repeat&0xc0a000))){
+        } else if(id==downloadRow && ((press&yes) || (repeat&0xc0a000))){
             confirmCampaign=!confirmCampaign;saveOnline();consume=yes|0xc0a000;
-        } else if(id==-7 && (press&yes)){
+        } else if(id==chatKeyRow && (press&yes)){
             room::captureChat=true;consume=yes;
         } else if(id==glyphRow){
             if((press&yes) || (repeat&0xc0a000)){
@@ -1415,6 +1423,11 @@ struct RtaOptions {
             }
             visual::set(bits);
             consume=yes|0xc0a000;
+        } else if(page==4 && id==groundRow){
+            if((press&yes)||(repeat&0xc0a000)){
+                room::setGroundDetails(!room::groundDetails());
+                consume=yes|0xc0a000;
+            }
         } else if(page==2 && id<0){
             int delta=(repeat&0x802000)?1:(repeat&0x408000)?-1:0;
             if(press&yes){consume=yes;delta=1;}
@@ -1425,8 +1438,8 @@ struct RtaOptions {
                 if(index==2)mode=(mode+delta+n)%n;
                 if(index==3)scale=1+(scale-1+delta+4)%4;
                 if(index==4)full=!full;
-                if(id==-9)rateIndex=(int(rateIndex)+delta+int(std::size(rates)))%std::size(rates);
-                else if(id==-10)showFps=!showFps;
+                if(id==rateRow)rateIndex=(int(rateIndex)+delta+int(std::size(rates)))%std::size(rates);
+                else if(id==fpsRow)showFps=!showFps;
                 else if(index>=5 && consume)apply();
             }
         }

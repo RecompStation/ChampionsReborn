@@ -754,6 +754,11 @@ if(NOT EMSCRIPTEN)
     endif()
 endif()
 
+if(NOT EMSCRIPTEN)
+    add_executable(engine_nine_slice_test EXCLUDE_FROM_ALL tests/nine_slice.cpp)
+    target_include_directories(engine_nine_slice_test PRIVATE runtime/include)
+endif()
+
 if(PS2_GENERATED)
     file(GLOB PS2_UNITS CONFIGURE_DEPENDS "${PS2_GENERATED}/*.cpp")
     if(RTA_FAST_COMPILE AND NOT EMSCRIPTEN)

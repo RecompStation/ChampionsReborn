@@ -18,6 +18,7 @@ REPAIR_PACK = None
 RELEASE_ASSETS = None
 SAVE_UPGRADES = ()
 OLD_DONORS = {}
+SAVE_RETIREMENTS = {}
 HEADER = struct.Struct("<4sHH")
 ROW = struct.Struct("<Bhh")
 WEAPON = struct.Struct("<BBBHHBBBB")
@@ -1471,9 +1472,43 @@ def release_history(root):
 
 
 def compatible_items(old,new):
-    # Losing a class assignment is refundable. The definition, slot, rank cap
-    # and all non-skill identities must still be compatible.
-    return all(k.startswith('learn:') or new.get(k)==v for k,v in old.items())
+    # Match by stable ID. Removing a middle skill compacts the contiguous
+    # slot list. A new, unrelated skill cannot inherit a previous slot.
+    old_slots={v[0] for k,v in old.items() if k.startswith('skill:')}
+    retired=any(k.startswith('skill:') and k not in new for k in old)
+    for k,v in old.items():
+        if k.startswith('learn:'):continue
+        if k.startswith('skill:') and retired:
+            if k in new and new[k][1]!=v[1]:return False
+        elif k not in new and v[0] in ('weapon','advanced'):
+            continue
+        elif new.get(k)!=v:return False
+    return not any(k.startswith('skill:') and k not in old and v[0] in old_slots
+                   for k,v in new.items())
+
+
+def retirement(previous, current):
+    """Only carry forward data needed to retire identities from verified sources."""
+    old,new=saved_items(previous),saved_items(current)
+    require(compatible_items(old,new),'Incompatible official save layout.')
+    slots={}
+    tags=set()
+    for key,value in old.items():
+        if key.startswith('skill:'):
+            target=int(new[key][0]) if key in new else 0
+            if target!=int(value[0]):slots[int(value[0])]=target
+        elif key not in new and value[0]=='weapon':
+            _,base,damage,element,low,high=value
+            tags.add((base,struct.pack('<8H',35,damage,0,0x5242,element,low,high,0)))
+        elif key not in new and value[0]=='advanced':
+            tags.add((value[1],struct.pack('<HH',value[2],0x5243)))
+    if not slots and not tags:return None
+    starters={}
+    for row in previous.partition('~')[2].split(';'):
+        if row.startswith('c,'):
+            fields=row.split(',')
+            starters[int(fields[1])]=int(fields[6+list(CLASS_LIMITS).index('starter')])
+    return slots,tuple(sorted(tags)),starters
 
 
 def donor_sources(gameplay):
@@ -1516,8 +1551,16 @@ def distribution(root):
     loader = source.replace(marker, b'RELEASE_HASH = ' + repr(digest).encode())
     upgrades=b'SAVE_UPGRADES = '+b'()'
     require(loader.count(upgrades)==1, 'Missing upgrade marker')
-    loader=loader.replace(upgrades,b'SAVE_UPGRADES = '+repr(compatible_releases(root,blob)).encode())
-    donors={key:rows for key,data in release_history(root).items() if (rows:=donor_sources(data))}
+    compatible=compatible_releases(root,blob)
+    loader=loader.replace(upgrades,b'SAVE_UPGRADES = '+repr(compatible).encode())
+    current=split_names(blob)[0].decode('ascii')
+    history=release_history(root)
+    retirements={key:plan for key in compatible
+                 if (plan:=retirement(history[key],current))}
+    marker=b'SAVE_RETIREMENTS = '+b'{}'
+    require(loader.count(marker)==1, 'Missing retirement marker')
+    loader=loader.replace(marker,b'SAVE_RETIREMENTS = '+repr(retirements).encode())
+    donors={key:rows for key,data in history.items() if (rows:=donor_sources(data))}
     loader=loader.replace(b'OLD_DONORS = '+b'{}',b'OLD_DONORS = '+repr(donors).encode())
     # Keep the recovery copy in the versioned loader, outside editable Content.
     recovery = b'REPAIR_PACK = ' + b'None'

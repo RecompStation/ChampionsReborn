@@ -28,6 +28,14 @@ Use **Choose ISO** on Windows or `./Champions.sh --choose` on Linux to switch. E
 
 To add another verified revision, add a unique ID and game directory to [the catalog](engine/profiles.json) with the disc and boot hashes, size in bytes, languages and SYSTEM.CNF fields. Start with `patchSet` set to `original`. Never reuse US addresses without verifying the new executable. Test with `python engine/tests/rta_profiles.py` and build locally from the matching disc. Keep disc images and generated game files out of Git.
 
+## Windows development launcher
+
+Run `./Build-Launcher.ps1` once in PowerShell with the .NET 10 SDK to create the checkout's
+`ChampionsReborn.exe`. Repeat after launcher source changes. On each game start it computes the
+official gameplay fingerprint from Base, Reborn and `Content/Official`. Save edits and start a
+new game session to pick them up. Gameplay changes in `Content/Expansions` still use separate
+offline progress. Multiplayer peers need matching gameplay fingerprints.
+
 ## Build and publish both setup packages
 
 Run ` .\Release.ps1 ` in PowerShell with the .NET 10 SDK and Python 3. See the [release checklist](RELEASING.md) for versioning, testing, GitHub publishing and rollback.
@@ -53,6 +61,32 @@ Setup adapts missing weapon stances and skill animations from your disc
 to each model. Some grips and foot placements may differ between races.
 
 
+## Import a PCSX2 campaign
+
+Build the matching US or European disc and close PCSX2. In the first launcher
+window, open **Options → Import → Choose card** and select your `.ps2` memory
+card. Check the campaign, party and destination, then choose **Import selected**.
+Open **Load Campaign** to resume an active campaign. For **Completed Game** saves,
+start a new campaign and select **Import** on the race selection screen to use the
+existing characters. Repeat the launcher import for any other slots you want.
+
+The importer copies one whole party to the first empty slot and leaves your card
+and previous save generations untouched. Modified content uses separate offline
+progress. Use a trusted 8, 16, 32 or 64 MB card image. Folder cards, save states,
+`.psu` exports and cross-region conversions are unsupported.
+
+## Reborn gameplay
+
+Both supported editions use Reborn with any graphics preset. Each edition keeps its own Reborn/Progress directory. Legacy progress stays untouched. Build each ISO once with this version. Later manifest edits only require restarting the game.
+
+In Reborn, Wizards of any race can spend a skill point on **Flame Nova** from level 1. Assign it to a shortcut to cast a ring of fire around your character. It costs 12 mana and has a 90-update cooldown. The original Wizard skills remain available. The Reborn Editor supports class assignments and editing the [seven skill trees](ContentEditor/README.md#editing-skill-trees). See the [Skills editor guide](ContentEditor/README.md#skills), [Flame Nova manifest](Content/Official/nova/manifest.json), [five example spells](examples/spellbook/manifest.json) and [Skill Lab](examples/skill-lab/manifest.json) for a conditional passive and a custom Charge variant. The [summon guide](ContentEditor/README.md#creating-a-summon) walks through [Grave Guard](examples/companions/manifest.json), a mixed group of Skeleton Warriors and a Badger.
+
+Player installations load `Content/Reborn.pak` when Reborn gameplay starts. To restore the installed version offline, choose **Options → Gameplay → Repair content packs**. The launcher keeps changed files in a dated folder under `Content Backups` next to the launcher and leaves saves alone. In a Git checkout, repair restores the committed Base, Reborn and Official manifests and moves local expansions and uncommitted extra official pack folders into that backup. Move a test folder back to `Content/Expansions` to enable it again. A valid modified pack runs offline and stores its own saves under `Reborn/Modified/<fingerprint>/Progress`. Restore the standard pack to return to regular Reborn saves and multiplayer.
+
+Compatible official updates keep your existing Reborn progress. The next successful save records the new gameplay version. Local testing saves remain separate. Pack authors can use [the content editor](ContentEditor/README.md) to promote an expansion for the next release.
+
+Reborn adds six named weapons to eligible loot and merchant rolls. Firiona also stocks one extra Emberfang whenever the hub generates fresh weapon stock. Look for Briar, Rimewood, Emberfang, Frostbite, Stormcleaver and Sunbrand. Each uses an existing weapon model and icon with its own damage bonus and elemental effect. It starts with separate progress and does not automatically import characters. Keep matching packs available when reopening saves. Reborn sessions require an updated room service and the same gameplay fingerprint on every client. See the [Reborn manifest](Content/Reborn/manifest.json) and [Vanguard example](examples/vanguard/manifest.json) for the content format.
+
 ## Online Multiplayer (experimental)
 
 Use the same updated build on every device and rebuild each selected disc. Keep the included `rooms.url.txt` beside the launcher. In **New Game → Online Multiplayer**, the host creates a room and shares the four-digit code privately. Set your lobby name and chat bindings in **Online** in the launcher or **Options > Online** in game. Names are unverified. Guests join with that code. In either edition’s lobby, create a character or use **Import Character** to select a saved one. Only import with trusted players. Each player saves their own character.
@@ -74,9 +108,10 @@ Character screen. Lobby Info shows the room code, mode, campaign difficulty
 when applicable, and each player's status. Selecting a new character
 clears readiness until you finish.
 The host can use Select Mode to switch between New Campaign, Load Campaign,
-Arena Co-op and Arena Competitive. Competitive requires at least two players.
-Start Game is available when everyone in the room has a character.
-On an updated room service the host can start alone and stay online.
+Arena Co-op and Arena Competitive. You can select Competitive before a guest
+joins. Start Game requires at least two players in Competitive and a character
+for everyone in any mode. In other modes, an updated room service lets the
+host start alone and stay online.
 If a solo start gets no reply after two seconds, choose Start Solo (Offline)
 to close the room and continue alone. Waiting keeps the room open.
 Starting locks the roster, so wait for any guests before starting.
@@ -125,15 +160,46 @@ dotnet run --project RoomTests -c Release
 
 For mixed two-player gameplay tests, add either `--eu-host` or `--eu-guest` to the launcher defaults test below. Run both directions in the hub, then repeat with `RTA_DISC_TRAVEL=1` and `RTA_DISC_LOOT=5` for Blood1. The updated service negotiates `champions.us200.v1.g1` and accepts `CR60` rooms only under that protocol. Setting `RTA_US_SIMULATION=0` before launching selects legacy edition-specific rooms for troubleshooting.
 
+Run `python engine/tests/rta_import.py` to check private character removal, empty
+equipment markers, spawn points and inventory validation for one to four saved players.
+This test requires a C++20 compiler and no game or save files.
+
 Pass `--large-campaign` to RoomTests to send a full incompressible world
 through four relay seats. For the saved-game test, set `RTA_DISC_IMPORT`
 to a disposable fixture ID and `RTA_TEST_CAMPAIGN_SLOT` to the zero-based
 slot shown first by the save browser. Run RoomTests with
 `--game --launcher-defaults --party-pair --host-import --load-campaign`.
+To create a fresh fixture, run the pair without the import and load flags with
+`RTA_DISC_BROWSER=1` and `RTA_DISC_WRITE=1`, then clear both variables. Use the printed
+guest fixture ID. Create the fixture with both peers on the intended host edition
+(no edition flags for US, both `--eu-host --eu-guest` for EU). Keep the same gameplay
+pack throughout. Test each host with both guest editions and check that both peers
+report the same restored area, difficulty, party size and tick 600 world hash.
+
+For a single-character fixture, add `--verify-import` to compare the complete
+character record received by each peer with the selected save. Include a save
+from a combat area such as Blood1 to exercise enemy simulation at startup.
+The test selects the first browser row. Use a one-slot copy to target a specific
+save. The slot variable selects the comparison file only.
+For a standalone host import omit `--load-campaign`. For a standalone guest
+import omit both `--load-campaign` and `--host-import` and use a fixture from
+the guest edition. Standalone imports start in the hub.
+
+For the Vanguard regression, run `python engine/tests/rta_items.py <fixture-id>`
+with a disposable US hub guest named `b`. The script runs both mixed-edition
+pairings. It prepares a separate test pack with a 137-gold Dawnstrike, isolates
+Rose Tonic from starter potions and checks both peers after use and resale.
+The equipment check calls the disc's damage calculation and stat rebuild.
+For the positive loot check, use a single-character Blood1 fixture with the
+Base, Reborn and example Vanguard packs. Add `--verify-gameplay` to the
+Load Campaign test. It replays 1,000 eligible warmace rolls in the loaded
+area using the same seeds as the hub test.
 
 The network tests start a loopback server, exercise two through four seats,
 verify per-frame input order, simulate UDP loss and check relay-only rooms.
 Run `dotnet run --project RoomTests -c Release -- --launcher-modes` to check launcher defaults. For a two-player test with the same defaults, use `dotnet run --project RoomTests -c Release -- --game --party-pair --launcher-defaults` after building the Windows game with a local `engine/games/rta/disc.iso`. For an EU pair, append `--eu-host --eu-guest` and set `RTA_TEST_EU_DISC` to the European ISO path, or keep one matching European ISO under `isos/`. The four-process `--game` regression test remains available. These tests use isolated saves under `engine/games/rta/room-tests`.
+
+For the Reborn weapon collection, run `python engine/tests/rta_items.py <fixture>` with the ID of a disposable US hub guest save from the browser test. This prepares separate guest copies for both host directions, verifies names and drop records, samples native loot and merchant rolls and checks that Emberfang changes hands after the guest drops it.
 
 Game tests remove their own temporary files on exit, including on failure. For a host import check, set `RTA_DISC_IMPORT` to the 32-character ID of a retained guest save fixture with a single character in slot 1 and append `--host-import` to the two-player command. It checks both peers against the saved alignment and mission flags at difficulty index 1. Guest import fixtures and screenshots requested with `RTA_DISC_SHOTS=1` remain available. Pass `--keep-artifacts` to retain the full run folder for debugging.
 
@@ -157,8 +223,6 @@ a new compact import is skipped. For a larger cache of roughly 6 GiB per
 edition, enable Cache large textures on rebuild in the launcher, apply the
 visual settings and rebuild with at least 10 GiB free. To return to compact
 storage, clear that option, apply and rebuild.
-
-See the [native engine roadmap](NATIVE-ENGINE.md#roadmap) for completed phases, remaining work and verification criteria. Phase 8 provides independent asset previews. Phase 9 adds an opt-in [native gameplay renderer](NATIVE-ENGINE.md#independent-gameplay-frames) for the supported disc profiles. RecompEngine defaults to Original rendering.
 
 Use **Visual** in the launcher or **Options > Visual** in the title and pause menus. Select **Apply visual** in the launcher. In-game changes apply immediately and are saved to the launcher, except that Rendering Mode and HD texture packs take effect on the next start. Anti-aliasing defaults to on. Other effects are opt-in.
 
@@ -262,5 +326,3 @@ asset. Try world/hub or ant.lmp/ant@ant.lmp/attack1. This loads directly
 from the selected ISO. Left drag to orbit, right drag to pan, scroll to
 zoom, Space to pause animation, R to reset and Escape to close. The
 preview builds on demand and large levels can take a while to load.
-
-See [hybrid rendering, scene capture and asset inspection](NATIVE-ENGINE.md) for the optional developer tools, supported disc profiles and rendering comparison tests.

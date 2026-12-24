@@ -74,6 +74,57 @@ try
         try { if ((await http.GetStringAsync($"http://127.0.0.1:{testPort}/health")).Contains("Champions")) break; } catch (HttpRequestException) { }
         await Task.Delay(50);
     }
+    if(args.Contains("--content")){
+        var rulesEnv = new Dictionary<string,string?>();
+        static string Fingerprint(string blob)=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(blob))).ToLowerInvariant();
+        string reference = Fingerprint("1|");
+        if(GameLink.ApprovedContent(rulesEnv,reference))throw new Exception("Missing pack accepted");
+        rulesEnv["RTA_CONTENT_HASH"]=reference;
+        rulesEnv["RTA_CONTENT_V1"]="1|";
+        if(!GameLink.ApprovedContent(rulesEnv,reference))throw new Exception("Official content blocked");
+        rulesEnv["RTA_CONTENT_V1"]="1|trial.test,3,500";
+        if(GameLink.ApprovedContent(rulesEnv,reference))throw new Exception("Stale fingerprint accepted");
+        rulesEnv["RTA_CONTENT_HASH"]=Fingerprint("1|trial.test,3,500");
+        if(GameLink.ApprovedContent(rulesEnv,reference))throw new Exception("Modified content accepted");
+        foreach(bool pal in new[]{true,false}){
+            using var host=new OnlineRoom(true);
+            using var guest=new OnlineRoom(true);
+            var digest=new string('a',64);
+            _=host.Run(url,0,4,"Host",true,pal,true,content:digest);
+            await Wait(()=>host.Joined==1);
+            foreach(string bad in new[]{"", new string('b',64)}){
+                using var other=new OnlineRoom(true);
+                await other.Run(url,host.Code,4,"Other",true,!pal,true,content:bad).WaitAsync(TimeSpan.FromSeconds(10));
+                if(!other.GameplayMismatch || host.Joined!=1)throw new Exception("Accepted different content");
+            }
+            _=guest.Run(url,host.Code,4,"Guest",true,!pal,true,content:digest);
+            await Wait(()=>guest.Joined==2 && host.Joined==2);
+            var card=new byte[16];
+            card[9]=1; card[10]=42;
+            var status=new byte[33];
+            await guest.Stage(card,status);
+            await host.Stage(card,status);
+            for(int i=0;i<300 && !host.Live;i++){
+                await Task.Delay(10);
+                card[1]=1;
+                await host.Stage(card,status);
+                card[1]=0;
+                await guest.Stage(card,status);
+            }
+            await Wait(()=>guest.Live && host.Live);
+            var world=new byte[OnlineRoom.WorldBytes];
+            var hero=new byte[OnlineRoom.CharacterBytes];
+            new Random(42).NextBytes(world);
+            new Random(43).NextBytes(hero);
+            var copies=await Task.WhenAll(host.Campaign(world),guest.Campaign(new byte[world.Length]));
+            var heroes=await Task.WhenAll(host.Import(1,new byte[hero.Length]),guest.Import(1,hero));
+            if(copies.Any(c=>!c.SequenceEqual(world)) || heroes.Any(h=>!h.SequenceEqual(hero)))
+                throw new Exception("Content extension altered native data");
+        }
+        Console.WriteLine("Mixed content membership and transfer checks passed");
+        return;
+    }
     if(args.Contains("--rules")){
         foreach(int version in new[]{1,2}){
             using var host=new OnlineRoom(true);
@@ -431,6 +482,15 @@ try
         string? expectedLoad=null;
         int importer=args.Contains("--host-import") ? 0 : 1;
         if(loadCampaign && importer!=0)throw new Exception("--load-campaign requires --host-import");
+        bool verifyGameplay=args.Contains("--verify-gameplay");
+        if(verifyGameplay && (!pair || !launcherDefaults || arena!=0 ||
+           loadCampaign==args.Contains("--item-collection")))
+            throw new Exception("--verify-gameplay requires a two-player item collection or Blood1 campaign");
+        bool verifyImport=args.Contains("--verify-import");
+        if(verifyImport && (importRun==null || !launcherDefaults || !pair || arena!=0 ||
+           Environment.GetEnvironmentVariable("RTA_DISC_IMPORT_CANCEL")=="1"))
+            throw new Exception("--verify-import requires a saved two-player launcher-defaults import");
+        byte[]? expectedCharacter=null;
         byte[]? leader=null;
         if(importer==0){
             if(importRun==null || !launcherDefaults || Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1" ||
@@ -492,6 +552,10 @@ try
                 if (setup.ExitCode != 0 || !File.Exists(Path.Combine(engine, Snapshot(eu)))) throw new Exception("Missing local lobby state");
             }
         }
+        bool lateGuest=args.Contains("--late-guest");
+        if(lateGuest && (!pair || arena!=3 || !launcherDefaults))
+            throw new Exception("--late-guest requires a competitive launcher-defaults pair");
+        var modeSelected=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var games = new List<(Process proc, GameLink link, Task<string> log)>();
         Environment.SetEnvironmentVariable("RTA_ROOM_URL", url.ToString());
         try
@@ -541,8 +605,8 @@ try
                     if(i==0)for(int k=0;k<54;k++)keys+=$" --press {(arena>0 || !loadCampaign?3800:3100)+100*k}:cross";
                 }
                 // PAL returns from the naming screen earlier. A spare confirmation
-                // on a guest would immediately re-open the import browser.
-                if(Eu(i) && i!=0)keys=keys.Replace(" --press 2760:cross","");
+                // would reopen import for a guest or start a solo host early.
+                if(Eu(i) && (i!=0 || lateGuest))keys=keys.Replace(" --press 2760:cross","");
                 var p = new ProcessStartInfo(Path.Combine(engine, Runner(Eu(i))))
                 {
                     WorkingDirectory = engine,
@@ -564,6 +628,12 @@ try
                 // then wait for the guest to accept the campaign transfer.
                 // Exercise both initial and rerolled idle speech timers past tick 6000.
                 int frameLimit=1800+(arena>0?5000:loadCampaign?6200:travel?10500:Eu(0)!=Eu(1)?11000:8400)+1450*(count-2)+(i==0?0:300);
+                if(args.Contains("--item-collection"))frameLimit=8000;
+                // The host has already completed character creation before the guest boots.
+                if(lateGuest && i==0)frameLimit+=3800;
+                // A saved guest skips creation and can otherwise hit its frame limit
+                // before the host. Keep the guest alive for the disconnect assertion.
+                if(importRun!=null && importer==1 && i==1 && !cancelImport)frameLimit+=2000;
                 if (discLoop && i==(importRun!=null?importer:Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1"?saver:args.Contains("--eu-guest")?1:0) && Environment.GetEnvironmentVariable("RTA_DISC_SHOTS")=="1")
                 {
                     artifacts.KeepShots = true;
@@ -576,6 +646,9 @@ try
                 if(pair && !discLoop && Environment.GetEnvironmentVariable("RTA_NATIVE_GAMEPLAY")=="1")
                     p.Environment["RTA_EVENT_FIXTURE"]="1";
                 if(frameTest) p.Environment["RTA_FRAME_TEST"]="1";
+                if(Environment.GetEnvironmentVariable("RTA_DISC_NOVA")=="1")p.Environment["RTA_SKILL_TRACE"]="1";
+                if(args.Contains("--item-collection"))p.Environment["RTA_TEST_WEAPONS"]="1";
+                if(verifyGameplay && loadCampaign)p.Environment["RTA_TEST_AREA_DROPS"]="1";
                 if(Eu(i))p.Arguments=p.Arguments.Replace($"--frames {frameLimit}",$"--frames {frameLimit+300}");
                 p.Environment["RTA_SAVES"] = pair || frameTest ? Directory.CreateDirectory(Path.Combine(saves, $"peer{i}")).FullName : saves;
                 // Each peer has a unique temporary root in the browser test.
@@ -592,16 +665,17 @@ try
                     string generationPath=Path.Combine(source,version);
                     if(File.ReadAllText(Path.Combine(generationPath,"index.json")).Contains("_slot")!=importing)
                         throw new Exception("Unexpected test generation contents");
-                    if(importing && importer==0){
+                    if(importing && (importer==0 || verifyImport)){
                         using var index=System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(generationPath,"index.json")));
                         int file=index.RootElement.EnumerateArray().Select((row,n)=>(name:row[1].GetString(),n))
                             .Single(entry=>entry.name?.EndsWith($"_slot{campaignSlot}")==true).n;
                         var data=File.ReadAllBytes(Path.Combine(generationPath,$"{file:D3}.sav"));
                         if(data.Length!=0x4bc78 || BitConverter.ToUInt16(data,0x68)!=0x4c30 ||
-                           BitConverter.ToUInt32(data,0x31c)!=1)throw new Exception("Expected one saved host character in the selected slot");
+                           BitConverter.ToUInt32(data,0x31c)!=1)throw new Exception("Expected one saved character in the selected slot");
                         var level=System.Text.Encoding.ASCII.GetString(data,0,Array.IndexOf(data,(byte)0));
                         expectedLoad=$"disc restored campaign {level} difficulty {BitConverter.ToInt32(data,0x6c)} players {count}";
-                        leader=data[0x32e..(0x32e+0x4c30)];
+                        expectedCharacter=data[0x32e..(0x32e+0x4c30)];
+                        if(importer==0)leader=expectedCharacter;
                     }
                     Directory.CreateDirectory(Path.Combine(peer,version));
                     foreach(string file in Directory.GetFiles(generationPath))
@@ -619,6 +693,11 @@ try
                     if(frame<lastTick)area++;
                     lastTick=frame;
                     if(area>0){
+                        if(Environment.GetEnvironmentVariable("RTA_DISC_NOVA")=="1" && frame>=1750 && frame<2050){
+                            wire[12]=(byte)(frame%120<36?32:0);
+                            wire[13]=0;
+                            return;
+                        }
                         if(travel){
                             // The lobby retries Cross until all seats are ready.
                             // Do not mix those host-only presses into the scripted encounter.
@@ -639,7 +718,7 @@ try
                             }
                             return;
                         }
-                        if(Environment.GetEnvironmentVariable("RTA_DISC_DROP")=="1"){
+                        if(args.Contains("--item-collection") || Environment.GetEnvironmentVariable("RTA_DISC_DROP")=="1"){
                             if(seat==1)return;
                             // Walk back from Firiona to the guest's side of the platform.
                             if(frame>=1120 && frame<1190){wire[28]=152;wire[29]=83;}
@@ -687,8 +766,11 @@ try
                     while(await proc.StandardError.ReadLineAsync() is string line)
                     {
                         output.AppendLine(line);
+                        if(lateGuest && line.Contains("lobby selected mode 3 players 1"))
+                            modeSelected.TrySetResult();
                         if(line.Contains("lobby ") || line.Contains("campaign browser") || line.Contains("halt"))Console.WriteLine(line);
-                        if(discLoop && (line.Contains("disc browser") || line.Contains("private save") || line.Contains("disc shop") || line.Contains("unsupported disc") || line.Contains("disc checksum mismatch") ||
+                        if(line.StartsWith("[skills]") || line.StartsWith("[pets]"))Console.WriteLine($"[P{link.TestSlot+1}] {line}");
+                        if(discLoop && (line.Contains("[room] gameplay ") || line.Contains("disc weapon rolls") || line.Contains("disc browser") || line.Contains("private save") || line.Contains("disc shop") || line.Contains("unsupported disc") || line.Contains("disc checksum mismatch") ||
                            line.Contains("controller error") || line.Contains("disc scheduler invalid")))
                             Console.WriteLine($"[P{link.TestSlot+1}] {line}");
                     }
@@ -696,23 +778,88 @@ try
                 }
                 games.Add((proc, link, ReadGameLog()));
                 if (i == 0) await Wait(() => link.CurrentCode > 0);
+                if(i==0 && lateGuest)await modeSelected.Task.WaitAsync(TimeSpan.FromMinutes(3));
             }
             var completed = 0;
             var verifiedSlots = new HashSet<int>();
             byte[]? importedCharacter = null;
-            string? controllerDigest = null;
+            static void VerifyImport(byte[]? packet,byte[]? saved,int slot){
+                if(packet==null || saved==null || packet.Length!=saved.Length)
+                    throw new Exception("Missing imported character or source record");
+                // Disc character packets start with four reserved bytes. A zero byte
+                // is followed by the number of additional zeros in the run.
+                var decoded=new byte[saved.Length];
+                int input=4,output=0;
+                while(output<decoded.Length){
+                    if(input>=packet.Length)throw new Exception("Truncated character record");
+                    byte value=packet[input++];
+                    decoded[output++]=value;
+                    if(value==0){
+                        if(input>=packet.Length)throw new Exception("Truncated character zero run");
+                        output+=packet[input++];
+                    }
+                }
+                if(output!=decoded.Length || packet.AsSpan(input).ContainsAnyExcept((byte)0))
+                    throw new Exception("Invalid character packet length or padding");
+                if(!decoded.AsSpan().SequenceEqual(saved)){
+                    var changed=Enumerable.Range(0,saved.Length).Where(i=>saved[i]!=decoded[i]).ToArray();
+                    throw new Exception($"Imported character differs on P{slot+1} at {changed.Length} bytes: "+
+                        string.Join(", ",changed.Take(20).Select(i=>i.ToString("x"))));
+                }
+                Console.WriteLine($"P{slot+1} matched all {saved.Length} imported character bytes at level {saved[88]}");
+            }
+            string? controllerDigest = null, merchantDigest = null, gameplayResults = null;
             var discChecks = new Dictionary<int,string>();
             foreach (var game in games)
             {
                 await game.proc.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(6));
                 var log = await game.log;
-                Console.WriteLine(string.Join("\n", log.Split('\n').Where(l => l.StartsWith("[room]"))));
+                Console.WriteLine(string.Join("\n", log.Split('\n').Where(l => l.StartsWith("[room]") || l.StartsWith("[skills] cast"))));
                 if(launcherDefaults && Eu(0)!=Eu(1) &&
                    (!log.Contains("US 2.00 simulation negotiated") ||
                     log.Contains("disc checksum mismatch") ||
                     log.Split('\n').Any(line=>line.Contains("character check mismatch mask ") &&
                         !line.TrimEnd().EndsWith("mask 0"))))
                     throw new Exception("Mixed simulation was not negotiated or diverged");
+                if(verifyGameplay){
+                    var results=string.Join("\n",log.Split('\n').Where(line=>line.StartsWith("[room] gameplay ")));
+                    gameplayResults??=results;
+                    if(results!=gameplayResults)throw new Exception("Gameplay results differ between peers");
+                    string[] expected=loadCampaign
+                        ? ["area blood1 Dawnstrike 203/1000"]
+                        : ["area hub Dawnstrike 0/1000", "gear verified damage ",
+                           "start gold 500 items 7", "purchase Dawnstrike gold 363 items 8",
+                           "resale gold 376 items 7", "starting tonic count 2",
+                           "tonic verified count 2 -> 1 hp 1 -> "];
+                    foreach(string check in expected)
+                        if(!log.Contains("[room] gameplay "+check))
+                            throw new Exception($"Missing gameplay result on P{game.link.TestSlot+1} for {check}");
+                }
+                if(args.Contains("--item-collection")){
+                    foreach(var weapon in new[]{"Briar","Emberfang","Frostbite",
+                                                "Rimewood","Stormcleaver","Sunbrand",
+                                                "Brightstone","Dawnstrike","Moon Charm","Rose Tonic",
+                                                "Wardens Boots","Wardens Coat","Wardens Guard"})
+                        if(!log.Contains($"disc weapon P2 {weapon} verified"))
+                            throw new Exception($"Missing or damaged imported weapon {weapon}");
+                    if(!log.Contains("disc guest equipment stamina 28 -> 34 dexterity 24 -> 26"))
+                        throw new Exception("Missing imported Warden bonus or boot stat");
+                    var stock=log.Split('\n').Where(line=>line.StartsWith("[room] disc shop verified ")).ToArray();
+                    foreach(var title in new[]{"Emberfang","Brightstone","Dawnstrike","Moon Charm","Rose Tonic",
+                                               "Wardens Boots","Wardens Coat","Wardens Guard"})
+                        if(!stock.Any(line=>line.StartsWith($"[room] disc shop verified {title} slot ")))
+                            throw new Exception($"Missing shop offer {title}");
+                    if(stock.Length==0 || !log.Contains("disc shop RTA_SHOPS_V3 hub weapon stock "))
+                        throw new Exception("Missing hub shop offer");
+                    var signature=string.Join("\n",stock);
+                    merchantDigest??=signature;
+                    if(merchantDigest!=signature)throw new Exception("Shop slots or weapon data diverged");
+                    if(!log.Contains("disc weapon after pickup P1 Emberfang") ||
+                       log.Contains("disc weapon after pickup P2 Emberfang"))
+                        throw new Exception("Emberfang did not transfer from guest to host");
+                    if(!log.Contains("disc weapon rolls verified"))
+                        throw new Exception("Missing merchant or loot variants");
+                }
             }
             if(count==1){
                 var host=games[0];
@@ -765,6 +912,7 @@ try
                         completed++;
                         continue;
                     }
+                    if(verifyImport)VerifyImport(game.link.TestCharacters[importer],expectedCharacter,slot);
                     if(loadCampaign){
                         if(slot==0 && !log.Contains($"campaign browser row 0 slot {campaignSlot}"))throw new Exception("Missing host slot selection");
                         if(slot==0 && args.Contains("--switch-mode") && log.Split("lobby character selected").Length!=3)
@@ -848,7 +996,7 @@ try
                             var selected=game.link.TestCharacters[importer];
                             if(selected==null || selected.Length!=0x4c30 ||
                                !log.Contains("disc character unpacked ") ||
-                               selected[0]!=0 || (importer==1 && (selected[4]!='b' || selected[5]!=0)) ||
+                               selected[0]!=0 || (!verifyImport && importer==1 && (selected[4]!='b' || selected[5]!=0)) ||
                                (importedCharacter!=null && !selected.AsSpan().SequenceEqual(importedCharacter)))
                                 throw new Exception($"Unexpected P{importer+1} import on P{slot+1}");
                             if(leader!=null){
@@ -892,7 +1040,10 @@ try
                                     // same two counts and stride that the importer reads.
                                     if(data.Length!=0x4bc78 || BitConverter.ToUInt16(data,0x68)!=0x4c30 ||
                                        BitConverter.ToUInt16(data,0x6a)!=1 || BitConverter.ToUInt32(data,0x31c)!=1 ||
-                                       data[0x32e]!='a'+saver || data[0x32f]!=0)
+                                       (verifyImport && slot==importer
+                                         ? !data.AsSpan(0x32e,32).SequenceEqual(expectedCharacter!.AsSpan(0,32)) ||
+                                           !data.AsSpan(0x32e + 0x50,9).SequenceEqual(expectedCharacter.AsSpan(0x50,9))
+                                         : data[0x32e]!='a'+saver || data[0x32f]!=0))
                                         throw new Exception($"Invalid saved party P{slot+1}");
                                     files++;
                                 }
@@ -960,6 +1111,11 @@ try
                                 !log.Contains("disc checkpoint state eb3c53cd 1\n") &&
                                 !log.Contains("disc checkpoint state eb3c53cd 1\r\n"))) ||
                            !log.Contains($"disc upgrade references verified P{slot+1}") ||
+                           (Environment.GetEnvironmentVariable("RTA_DISC_NOVA")=="1" &&
+                               (!log.Contains("Flame Nova learned and assigned P1") ||
+                                !log.Contains("Flame Nova learned and assigned P2") ||
+                                !log.Contains("[skills] cast 102 seat 0 ") ||
+                                !log.Contains("[skills] cast 102 seat 1 "))) ||
                            !log.Contains($"disc skill producer verified P{slot+1}") ||
                            !log.Contains("tick 44 P1 channel 5 type 7") ||
                            !log.Contains("tick 44 P2 channel 5 type 7") ||

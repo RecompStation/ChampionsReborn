@@ -57,9 +57,19 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
     const string prefix = usProtocol + ".g";
     var offered=ctx.WebSockets.WebSocketRequestedProtocols;
     string? rules=staging ? offered.FirstOrDefault(s=>s.StartsWith(prefix,StringComparison.Ordinal)) : null;
+    string content="";
+    int split=rules?.IndexOf(".c",prefix.Length,StringComparison.Ordinal) ?? -1;
+    if(split>=0){
+        content=rules![(split+2)..];
+        if(content.Length!=64 || content.Any(c=>!"0123456789abcdef".Contains(c))){
+            ctx.Response.StatusCode=400;
+            return;
+        }
+    }
+    var versionRule=split<0 ? rules : rules![..split];
     int gameplay=1;
-    if(rules!=null && (!int.TryParse(rules.AsSpan(prefix.Length),out gameplay) ||
-                       gameplay<1 || rules!=prefix+gameplay)){
+    if(versionRule!=null && (!int.TryParse(versionRule.AsSpan(prefix.Length),out gameplay) ||
+                       gameplay<1 || versionRule!=prefix+gameplay)){
         ctx.Response.StatusCode=400;
         return;
     }
@@ -119,7 +129,7 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                         do code = profile.Length==0 ? RandomNumberGenerator.GetInt32(10000000,100000000)
                                                    : RandomNumberGenerator.GetInt32(1000,10000); while (rooms.ContainsKey(code));
                         bool flexible = ctx.Request.Headers["X-Champions-Lobby"] == "flex4";
-                        rooms.Add(code, new Party(flexible ? 4 : buffer[8], staging, simulation, gameplay));
+                        rooms.Add(code, new Party(flexible ? 4 : buffer[8], staging, simulation, gameplay, content));
                     }
                     else {
                         long now=Environment.TickCount64;
@@ -130,7 +140,7 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                         misses[source]=misses.GetValueOrDefault(source)+1;
                         return;
                     }
-                    if(found.Profile != simulation || found.Gameplay!=gameplay){
+                    if(found.Profile != simulation || found.Gameplay!=gameplay || found.Content!=content){
                         misses[source]=misses.GetValueOrDefault(source)+1;
                         me.Text(found.Profile==simulation && me.Versioned ? "GAMEPLAY" : "EDITION");
                         // Leave the queue alive until the guest receives the reason.
@@ -230,9 +240,10 @@ await app.RunAsync();
 await discoveryTask;
 
 enum Simulation { Legacy, LegacyPal, Us200 }
-sealed class Party(int capacity,bool staging,Simulation simulation,int gameplay)
+sealed class Party(int capacity,bool staging,Simulation simulation,int gameplay,string content)
 {
     public readonly Simulation Profile=simulation;
+    public readonly string Content=content;
     public readonly int Gameplay=gameplay;
     // Under gate, before GO only. Live controller slots are immutable.
     public bool RemoveGuest(Player guest){

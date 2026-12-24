@@ -22,6 +22,9 @@ static auto GetTickCount64(){
 }
 #endif
 #include "ps2/rta_room.hpp"
+#include "ps2/content.hpp"
+#include "ps2/rta_skills.hpp"
+#include "ps2/rta_items.hpp"
 #include "iop/sio2.hpp"
 #include "ps2/system.hpp"
 #include "ps2/generated.hpp"
@@ -798,7 +801,9 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
         nativeProbe::observedCount=0;
         useUsSimulation=candidate && request[7]==12 && reply[0]==0xe4;
         nativeProbe::discMode=useUsSimulation || (candidate && request[7]==12 && reply[0]==0xe3);
-        champions::room::usTiming=false;
+        // Loaded campaigns can start in combat just like Arena. Actors cache
+        // rates and AI deadlines before the first area tick in either mode.
+        champions::room::usTiming=useUsSimulation && lobbyState.committed && lobbyState.mode!=0;
         if(useUsSimulation)std::fprintf(stderr,"[room] US 2.00 simulation negotiated\n");
         // The legacy host-event path is US-only. Never use it as a fallback
         // for a PAL session that failed original-loop negotiation.
@@ -1084,6 +1089,104 @@ static unsigned catalogLevel(const unsigned char *name,unsigned size){
 // Shared full level image. Only accept a simple catalog destination.
 // The remaining opaque level script state still requires a trusted host.
 static constexpr unsigned firstPlayer=0x320, playerStride=0x4c3e;
+// Called only after validating the host world. Preserve occupied spawn points
+// and place additional players at the leader, without sharing private heroes.
+static void clearCampaignParty(std::string &world){
+    const unsigned occupied=static_cast<unsigned char>(world[0x6a]);
+    for(unsigned i=0;i<4;++i){
+        char *row=world.data()+firstPlayer+i*playerStride;
+        if(i>=occupied)std::memcpy(row,world.data()+firstPlayer,14);
+        char *hero=row+14;
+        std::memset(hero,0,playerStride-14);
+        // Card index zero is a real item. Empty bags require all 17 slots unequipped.
+        std::memset(hero+0x43f0,0xff,17*sizeof(std::uint32_t));
+    }
+}
+static const items::Collection &itemCollection(){
+    static const auto collection=[]{
+        items::Collection result;
+        const char *env=std::getenv("RTA_CONTENT_V1");
+        std::string_view data=env?env:"";
+        data=data.substr(0,data.find('~'));
+        auto start=data.find('|',2);
+        auto labels=std::getenv("RTA_ITEM_NAMES");
+        std::string_view names=labels?labels:"";
+        names=names.substr(0,names.find('~'));
+        if(start!=data.npos && !result.load(data.substr(start+1),names) &&
+           !result.load(data.substr(start+1)))
+            std::fprintf(stderr,"[RTA_ITEMS_V1] invalid weapon registry\n");
+        return result;
+    }();
+    return collection;
+}
+
+static bool validWeapons(const unsigned char *hero){
+    auto word=[&](unsigned a){return unsigned(hero[a])+(unsigned(hero[a+1])<<8);};
+    const auto &book=skills::registry();
+    unsigned job=book.identity(word(80),word(skills::classOffset)|(word(skills::classOffset+2)<<16));
+    if(job==7)return false;
+    if(auto p=book.profile(job);p && (word(84)>=12 || !(p->races&(1u<<word(84)))))return false;
+    bool learned[skills::skillEnd]={};
+    // clearCampaignParty transmits empty placeholders with zeroed ranks.
+    const bool placeholder=!hero[0] && !hero[88] && !word(0x4b08);
+    for(unsigned i=0;!placeholder && i<48;i++){
+        unsigned id=word(0x4b08+i*4),level=word(0x4b0a+i*4);
+        if(id==65535)break;
+        if(i==47 || !id || id>=skills::skillEnd || learned[id] || !level || level>20)return false;
+        if(id>=102){
+            auto skill=skills::registry().find(id);
+            if(!skill || level>skill->ranks || !skill->allows(job) || word(82) || hero[88]<skill->level+level-1)return false;
+        }
+        learned[id]=true;
+    }
+    for(unsigned i=0;i<8;i++){
+        unsigned id=word(0x4460+i*104);
+        if(id>=102 && id!=65535 && (id>=skills::skillEnd || !learned[id] || skills::registry().find(id)->passive()))return false;
+    }
+    // The card writer converts catalogue pointers to indices. Validate the active
+    // bags only, never stale descriptors past their count.
+    unsigned equipped[17];
+    std::memcpy(equipped,hero+0x43f0,sizeof equipped);
+    for(auto index:equipped){
+        if(index==~0u)continue;
+        if(index/1000>=3)return false;
+        unsigned count;
+        std::memcpy(&count,hero+0x1330+(index/1000)*0x1208,4);
+        if(index%1000>=count)return false;
+    }
+    for(unsigned group=0;group<3;++group){
+        const auto *bag=hero+0x130+group*0x1208;
+        unsigned count;
+        std::memcpy(&count,bag+0x1200,4);
+        if(count>64)return false;
+        for(unsigned i=0;i<count;++i){
+            auto p=bag+i*items::stride;
+            unsigned base;
+            std::memcpy(&base,p,4);
+            if(base>=items::count)return false;
+            const unsigned tag=p[42]+256u*p[43];
+            if(tag!=items::signature && tag!=items::extendedSignature)continue;
+            auto v=itemCollection().identify(base,p);
+            if(!v || v->bag()!=group)return false;
+            const bool worn=std::find(equipped,equipped+17,1000*group+i)!=equipped+17;
+            for(unsigned off=36;off<68;off+=8){
+                const unsigned kind=p[off]+256u*p[off+1], value=p[off+2]+256u*p[off+3];
+                if(kind!=65535 && kind>35)return false;
+                if(kind<14 || kind>19)continue;
+                if(value>255 || (kind==19 && value>7))return false;
+                if(!worn)continue;
+                if(kind==14 && value>hero[88])return false;
+                if(kind==19 && value && value!=unsigned(hero[80])+1)return false;
+                if(kind>=15 && kind<=18){
+                    unsigned stat;
+                    std::memcpy(&stat,hero+144+4*(kind-15),4);
+                    if(stat<value)return false;
+                }
+            }
+        }
+    }
+    return true;
+}
 bool validCampaign(const std::string &data){
     if(data.size()!=0x4bc78)return false;
     auto p=reinterpret_cast<const unsigned char*>(data.data());
@@ -1094,6 +1197,8 @@ bool validCampaign(const std::string &data){
        !std::memcmp(p,"pvp",3) || !std::memcmp(p,"comp",4) ||
        word(0x68)!=0x4c30 || n<1 || n>4 || word(0x31c)!=n || word(0x31e) ||
        word(0x6c)>3 || word(0x6e))return false;
+    for(unsigned i=0;i<n;++i)
+        if(!validWeapons(p+firstPlayer+i*playerStride+14))return false;
     for(unsigned i=0;i<n;++i)for(unsigned j=0;j<3;++j){
         float coord;
         std::memcpy(&coord,p+firstPlayer+i*playerStride+2+j*4,4);
@@ -1245,7 +1350,7 @@ static bool dropPosition(const unsigned char *bytes){
 }
 static unsigned catalogName(unsigned i){
     if(i>=607)return 0;
-    unsigned name=ld32(0x3f7650+64*i);
+    unsigned name=ld32(regional(0x3f7650,0x3f8f50)+64*i);
     return name>=0x100000 && name<=0x2000000-128 && ld8(name) &&
         std::memchr(g_ram+name,0,128)?name:0;
 }
@@ -1394,6 +1499,8 @@ static unsigned hashItem(unsigned index,const unsigned char *p){
         if(i==6 || i==7)continue;
         hash=(hash^p[i])*16777619u;
     }
+    if(items::Collection::marked(p) && !itemCollection().empty())
+        for(unsigned i=36;i<(p[42]==(items::extendedSignature&255)?68u:52u);++i)hash=(hash^p[i])*16777619u;
     return hash?hash:1;
 }
 static unsigned descriptorKey(unsigned desc){
@@ -1651,14 +1758,15 @@ constexpr unsigned padEntry=0x174410, eventFrame=352, frameTag=0x52544145;
 // initialized fields cross the wire. Never copy stack padding or pointers.
 static unsigned catalogWord(unsigned word,bool restore){
     // Both leaf routines operate on just the first descriptor word.
-    unsigned fallback=restore?0x3f7650+word*64:(word-0x3f7650)/64;
+    unsigned base=regional(0x3f7650,0x3f8f50);
+    unsigned fallback=restore?base+word*64:(word-base)/64;
     if(!nativeProbe::intent)return fallback;
     constexpr unsigned scratch=0x1ffdf00;
     nativeProbe::Preserve<4> saved(scratch);
     st32(scratch,word);
     Cpu codec{};codec.budget=128;
     set32(codec.r[4],scratch);set32(codec.r[31],0x100000);
-    call(codec,restore?0x107ec0:0x107ea4,0);
+    call(codec,restore?regional(0x107ec0,0x107ee8):regional(0x107ea4,0x107ecc),0);
     return codec.pc==0x100000 && ld32(scratch)==fallback?ld32(scratch):fallback;
 }
 static bool encodeItem(unsigned desc,unsigned char *out){
@@ -1677,12 +1785,13 @@ static bool decodeItem(unsigned char *in){
     unsigned index;
     std::memcpy(&index,in,4);
     if(!catalogName(index))return false;
+    if(items::Collection::marked(in) && !itemCollection().identify(index,in))return false;
     unsigned def=catalogWord(index,true);
     if(ld8(def+29)>2 || in[6] || in[7] || in[34] || in[35])return false;
     // 1083F8 indexes the 134 models by base plus optional variant.
     unsigned model=ld16(def+52);
     if(in[12]&16)model+=(in[9]>>3)&31;
-    if(model>=134 || !ld32(0x3e9ce0+16*model))return false;
+    if(model>=134 || !ld32(regional(0x3e9ce0,0x3eb5e0)+16*model))return false;
     for(unsigned i=36;i<68;i+=8){
         unsigned slot=in[i]+256u*in[i+1];
         if(slot!=65535 && slot>=607)return false;
@@ -1920,7 +2029,7 @@ static void sendItem(unsigned obj,unsigned desc,unsigned pos,unsigned char comma
     unsigned key=descriptorKey(desc);
     if(quantity<=65535){
         std::memcpy(drop.descriptor+4,&quantity,2);
-        key=hashItem((ld32(desc)-0x3f7650)/64,drop.descriptor);
+        key=hashItem((ld32(desc)-regional(0x3f7650,0x3f8f50))/64,drop.descriptor);
     }
     remember({obj,sequence,drop.id,key});
     for(unsigned char part=0;part<2;++part){
@@ -2659,7 +2768,282 @@ void pickupGranted(Cpu &cpu){
     }
 }
 
+static unsigned weaponBase(unsigned desc){
+    if(desc<0x100000 || desc>0x2000000-items::stride || (desc&3))return items::count;
+    auto offset=ld32(desc)-regional(0x3f7650,0x3f8f50);
+    return offset%64 ? items::count : offset/64;
+}
+
+// Both discs finish generating all three lists here, before their price sort.
+// Reopening the trade UI without restocking bypasses this hook.
+void rebornMerchant(Cpu &){
+    const auto &collection=itemCollection();
+    if(!collection.hasOffers())return;
+    constexpr std::string_view areas[]={"hub","hub2","islgnome","stobonus"};
+    auto level=reinterpret_cast<const char*>(g_ram+regional(0x41b721,0x41d021));
+    unsigned area=0;
+    while(area<4 && std::strncmp(level,areas[area].data(),areas[area].size()+1))++area;
+    if(area==4)return;
+    for(unsigned group=0;group<3;++group){
+        const unsigned stock=discAddr::stock()+group*4616, count=ld32(stock+4608);
+        if(count>=64)continue;
+        auto append=[&](unsigned slot,const items::Variant &v,unsigned units){
+            const unsigned def=regional(0x3f7650,0x3f8f50)+64*v.base;
+            // Existing spear offers still sell single units.
+            unsigned batch=v.base>=61 && v.base<=68?40:items::offerUnits(v.base);
+            if(ld8(def+29)!=group || ld16(def+12)!=batch || units>batch)return false;
+            // Same defaults as the disc item parser, with model variation zero.
+            // Zero padding as well, since both peers hash the complete descriptor.
+            const unsigned item=stock+slot*items::stride;
+            std::memset(g_ram+item,0,items::stride);
+            st32(item,def);
+            st16(item+4,units);
+            // Bits 11..15 hold a variant count in the catalogue but a zero-based
+            // index on an instance. Copying the count selects a missing icon and
+            // the shop grid drops the weapon when measuring its footprint.
+            st64(item+8,(v.potion() || items::enhancement(v.base))?ld64(def+40):ld64(def+40) & ~(31ull<<11));
+            st16(item+32,65535);
+            st16(item+34,slot);
+            std::memcpy(g_ram+item+36,v.effects.data(),32);
+            return true;
+        };
+        const unsigned total=collection.restock(area,count,ld32(discAddr::seed()),append,group);
+        if(total!=count)st32(stock+4608,total);
+        if(!group && os::env("RTA_FRAME_TEST")=="1")
+            std::fprintf(stderr,"[room] disc shop RTA_SHOPS_V3 %s weapon stock %u -> %u\n",level,count,total);
+    }
+}
+
+void rebornItemRoll(Cpu &cpu){
+    auto &collection=itemCollection();
+    if(collection.empty())return;
+    // Success epilogue of the disc generator. Exclude scripted grants and starters.
+    auto sp=cpu.r[29].w[0];
+    if(sp<0x100000 || sp>0x2000000-768)return;
+    auto caller=ld32(sp+760);
+    bool shop=caller==regional(0x1c7dec,0x1c8b04) || caller==regional(0x1c8034,0x1c8d4c) ||
+              caller==regional(0x1c83f0,0x1c9108);
+    if(!shop && caller!=regional(0x1017fc,0x101830) && caller!=regional(0x23bf88,0x23d190) &&
+       caller!=regional(0x292f74,0x2940ec))return;
+    unsigned desc=ld32(sp+592), base=weaponBase(desc);
+    if(!items::supportedBase(base))return;
+    unsigned area=2166136261u;
+    auto level=g_ram+regional(0x41b721,0x41d021);
+    for(unsigned i=0;i<32 && level[i];++i)area=(area^level[i])*16777619u;
+    collection.roll(base,g_ram+desc,shop,ld32(discAddr::seed()),area);
+}
+
+static const items::Variant *namedWeapon(unsigned desc){
+    auto &collection=itemCollection();
+    if(collection.empty())return nullptr;
+    auto base=weaponBase(desc);
+    return items::supportedBase(base) ? collection.identify(base,g_ram+desc) : nullptr;
+}
+
+// After the native class/cloth check, before the level and attribute checks.
+// Leave untagged equipment and packs without an explicit mask on the original path.
+void rebornArmorClasses(Cpu &cpu){
+    auto v=namedWeapon(cpu.r[19].w[0]);
+    if(!v || !v->classMask)return;
+    unsigned hero=cpu.r[20].w[0],offset=hero-discAddr::party();
+    if(offset>=4*19504 || offset%19504)return;
+    unsigned job=ld32(hero+0x50);
+    auto &book=skills::registry();
+    auto actual=book.identity(job,ld32(hero+skills::classOffset));
+    if((v->classMask&128) && actual>=16){
+        auto i=itemCollection().position(v);
+        auto p=book.profile(actual);
+        set32(cpu.r[17],p && i<64 && p->explicitGear[i]?0:1);
+        return;
+    }
+    if(v->classMask&128)job=actual;
+    else if(auto p=book.profile(actual))job=p->equipment;
+    set32(cpu.r[17],job!=7 && job<16 && (v->classMask & (1u<<job)) ? 0 : 1);
+}
+
+// The disc checks only the catalogue and flags when merging stacks.
+bool rebornSeparateStack(Cpu &cpu){
+    if(itemCollection().empty())return false;
+    unsigned a=cpu.r[17].w[0],b=cpu.r[19].w[0];
+    unsigned base=weaponBase(a);
+    if(!(items::projectile(base) || items::enhancement(base) || (base>=61 && base<=68) || (base>=307 && base<=329)) ||
+       base!=weaponBase(b))return false;
+    return itemCollection().separate(base,g_ram+a,g_ram+b);
+}
+
+static items::Collection::Gear equippedItems(unsigned hero){
+    items::Collection::Gear gear{};
+    for(unsigned i=0;i<gear.size();++i){
+        unsigned item=ld32(hero+0x43f0+i*4);
+        if(item)gear[i]=namedWeapon(item);
+    }
+    return gear;
+}
+
+// At entry to the first derived-attribute iteration the disc has already
+// reset the working stats and applied equipment. Never write the saved base.
+void rebornSets(Cpu &cpu){
+    if(cpu.r[6].w[0])return;
+    unsigned hero=cpu.r[16].w[0],offset=hero-discAddr::party();
+    if(offset>=4*19504 || offset%19504)return;
+    const auto &book=skills::registry();
+    book.eachLearned(hero,regional(0x4ef538,0x4f0e38),ld32,ld8,[&](const skills::Skill &skill,unsigned rank){
+        auto s=&skill;
+        if(s->attribute()){
+            unsigned addr=hero+144+(s->type-5)*4;
+            st32(addr,ld32(addr)+s->bonusAt(rank));
+        }
+        for(auto &e:s->effects)if(e.kind>=skills::Effect::Strength){
+            unsigned addr=hero+144+(e.kind-skills::Effect::Strength)*4;
+            st32(addr,ld32(addr)+e.value(rank));
+        }
+    });
+    if(book.advanced && skills::attributeRule)for(unsigned i=0;i<4;i++){
+        unsigned a=hero+144+i*4;
+        st32(a,ld32(a)+skills::attributeRule(offset/19504,i));
+    }
+    if(!itemCollection().hasSets())return;
+    auto gear=equippedItems(hero);
+    items::Collection::bonuses(gear,[&](unsigned stat,unsigned amount){
+        unsigned addr=hero+144+(stat-7)*4;
+        st32(addr,ld32(addr)+amount);
+    });
+}
+
+// Append to the disc's stat text batch before it closes and sizes the background.
+void rebornSetTooltip(Cpu &cpu){
+    if(cpu.r[17].w[0]!=43)return; // last iteration of the disc's modifier loop
+    auto &collection=itemCollection();
+    if(!collection.hasSets())return;
+    unsigned sp=cpu.r[29].w[0];
+    if(sp<0x1000 || sp>0x2000000-0x890)return;
+    auto piece=namedWeapon(ld32(sp+0x7dc));
+    unsigned seat=ld32(sp+0x7d0);
+    if(!piece || !piece->group || seat>=4)return;
+    auto gear=equippedItems(discAddr::party()+seat*19504);
+    unsigned count=items::Collection::worn(gear,piece->group);
+    unsigned x=cpu.r[22].w[0]+cpu.r[23].w[0], y=ld32(sp+0x7d8)+ld32(sp+0x7fc);
+    unsigned lines=regional(0x86a690,0x86d090)+4*seat;
+    unsigned buffer=sp+0x40;
+    nativeProbe::Preserve<128> scratch(buffer);
+    auto draw=[&](std::string text,unsigned color){
+        Cpu c=cpu;
+        auto invoke=[&](unsigned pc,unsigned a,unsigned b,unsigned d,unsigned e){
+            set32(c.r[4],a);set32(c.r[5],b);set32(c.r[6],d);set32(c.r[7],e);
+            set32(c.r[31],0x100000);
+            call(c,pc,0);
+            return c.r[2].w[0];
+        };
+        auto measure=[&](){
+            unsigned p=buffer;
+            for(char ch:text){st16(p,ch);p+=2;}
+            st16(p,0);
+            return invoke(regional(0x181bf8,0x182368),ld32(regional(0x4f7104,0x4f8a04)),buffer,1000000,0);
+        };
+        unsigned width=measure();
+        while(width>ld32(sp+0x7f4) && text.size()>4){
+            text.resize(text.size()-1);
+            text.replace(text.size()-3,3,"...");
+            width=measure();
+        }
+        invoke(regional(0x1802e0,0x180818),color,~0u,0,0);
+        invoke(regional(0x181ca0,0x182450),x,y,buffer,1000000);
+        y+=20;
+        st32(lines,ld32(lines)+1);
+    };
+    // The disc font doubles RGB channels. Values above 0x80 clip to white.
+    constexpr unsigned green=0x803a8036,grey=0x80444444,gold=0x80286880;
+    static constexpr const char *stats[]={"Strength","Intelligence","Dexterity","Stamina"};
+    std::vector<std::pair<const items::Variant*,bool>> members;
+    collection.setMembers(*piece,gear,[&](auto &v,bool worn){members.emplace_back(&v,worn);});
+    // Keep the title and count visible while longer lists cycle in the remaining space.
+    const unsigned perPage=5, rows=unsigned(piece->bonuses.size()+members.size());
+    unsigned pages=(rows+perPage-1)/perPage, page=(frame_count()/240)%pages;
+    draw(piece->setTitle.empty()?"Set":piece->setTitle,gold);
+    std::string header=std::to_string(count)+"/"+std::to_string(members.size())+" equipped";
+    if(pages>1)header+="  ("+std::to_string(page+1)+"/"+std::to_string(pages)+")";
+    draw(header,gold);
+    for(unsigned i=page*perPage;i<rows && i<(page+1)*perPage;++i){
+        if(i<piece->bonuses.size()){
+            auto b=piece->bonuses[i];
+            draw(std::to_string(b.pieces)+" pcs: +"+std::to_string(b.amount)+" "+stats[b.stat-7],
+                 count>=b.pieces?green:grey);
+        }else{
+            auto [v,worn]=members[i-piece->bonuses.size()];
+            draw(v->title,worn?green:grey);
+        }
+    }
+}
+
+// The shop and inventory share this title draw. Use the native text color
+// command after prefix/suffix coloring and before the original title draw.
+void rebornTitleColor(Cpu &cpu){
+    auto v=namedWeapon(cpu.r[18].w[0]);
+    if(!v)return;
+    // Reserve space for the set rows when the tooltip opens below the cursor.
+    if(v->group && int(cpu.r[30].w[0])>120){
+        set32(cpu.r[30],120);
+        set32(cpu.r[5],120);
+    }
+    Cpu color=cpu;
+    set32(color.r[4],v->nameColor());
+    set32(color.r[5],~0u);
+    set32(color.r[6],0);
+    set32(color.r[31],0x100000);
+    call(color,regional(0x1802e0,0x180818),0);
+}
+
+// Override only the final merchant amounts, leaving native generation and
+// sorting alone. The buy check and the synchronized payment use different
+// item registers. Set the multiplier to unity to avoid a second markup.
+static void buyPrice(Cpu &cpu,unsigned desc){
+    auto v=namedWeapon(desc);
+    if(!v || v->price<0)return;
+    set32(cpu.r[2],v->price);
+    cpu.f[20]=0x3f800000;
+}
+void rebornCanBuy(Cpu &cpu){buyPrice(cpu,cpu.r[17].w[0]);}
+void rebornCharge(Cpu &cpu){buyPrice(cpu,cpu.r[16].w[0]);}
+
+void rebornTooltipPrice(Cpu &cpu){
+    auto v=namedWeapon(cpu.r[18].w[0]);
+    if(!v || v->price<0)return;
+    bool selling=ld32(cpu.r[29].w[0]+1092)!=0;
+    float amount=float(selling ? v->price/10 : v->price);
+    std::memcpy(&cpu.f[20],&amount,sizeof(amount));
+}
+void rebornSale(Cpu &cpu){
+    auto v=namedWeapon(cpu.r[16].w[0]);
+    if(v && v->price>=0)set32(cpu.r[6],v->price/10);
+}
+
+void rebornItemName(Cpu &cpu){
+    auto &collection=itemCollection();
+    if(collection.empty())return;
+    unsigned desc=cpu.r[19].w[0], base=weaponBase(desc);
+    auto dest=cpu.r[2].w[0];
+    if(!items::supportedBase(base) || dest!=regional(0x564420,0x566e20))return;
+    // Replace only the UTF-16 name buffer. The game draws the native icon and stat lines.
+    if(auto v=collection.identify(base,g_ram+desc)){
+        for(char c:v->title){st16(dest,c);dest+=2;}
+        st16(dest,0);
+    }
+}
+
+void contentPickup(Cpu &cpu){
+    static const auto registry=[] {
+        content::Registry r;
+        if(auto blob=std::getenv("RTA_CONTENT_V1"); blob && *blob && !r.load(std::string_view(blob).substr(0,std::string_view(blob).find_first_of("|~",2))))
+            std::fprintf(stderr,"[content] invalid gameplay registry\n");
+        return r;
+    }();
+    unsigned amount=cpu.r[6].w[0];
+    auto adjusted=registry.apply(content::Event::pickup,content::Stat::gold,amount,99999999);
+    if(amount!=adjusted)set32(cpu.r[6],adjusted);
+}
+
 bool goldPickup(Cpu &cpu){
+    contentPickup(cpu);
     if(inDiscLoop()){trace.gold+=cpu.r[6].w[0];trace.add(cpu.r[4].w[0]);trace.add(cpu.r[6].w[0]);return false;}
     using namespace nativeProbe;
     if(!gold || !managed || !sequence || state!=playing || loadingArea || ld8(usa.online))return false;
@@ -2817,9 +3201,22 @@ static bool discInventoryCell(unsigned sender,const unsigned char *record){
 // 1BED48 searches the class-specific 48-entry list. 16A924 walks
 // the separate one-based spell registry up to the first null (102).
 // Never let a wire ID index the spell table before checking it.
-static bool discAbility(unsigned seat,unsigned kind,unsigned low,unsigned high){
+static bool discAbility(unsigned seat,unsigned kind,unsigned low,unsigned high,bool assigning=false){
     if(kind==1){
-        if(high || !low || low>=102)return false;
+        if(high || !low)return false;
+        if(low>=102){
+            auto skill=skills::registry().find(low);
+            auto hero=nativeProbe::layout().record+seat*0x4c30;
+            if(!skill || seat>=4 || !skill->allows(skills::registry().identity(ld32(hero+80),ld32(hero+skills::classOffset))) || ld8(hero+88)<skill->level)return false;
+            if(!assigning)return true;
+            if(skill->passive())return false;
+            for(unsigned i=0;i<48;i++){
+                auto at=hero+0x4b08+4*i;
+                if(ld16(at)==65535)break;
+                if(ld16(at)==low)return ld16(at+2)>0 && ld16(at+2)<=skill->ranks;
+            }
+            return false;
+        }
         const unsigned object=ld32(regional(0x41b170,0x41ca70u)+4*low);
         return object==(low<=98?regional(0x6e1470,0x6e3e70u)+104*low:
                         low==99?regional(0x6e3dc8u,0x6e67c8u):low==100?regional(0x6e3f50u,0x6e6950u):regional(0x6e3fb8u,0x6e69b8u));
@@ -2932,7 +3329,7 @@ static bool validDiscCommand(unsigned sender,const unsigned char *tail,unsigned 
                    ld32(cases+4)!=regional(0x1d8d10,0x1d9a20u))return false;
                 unsigned fields[3];
                 std::memcpy(fields,record+6,sizeof fields);
-                return discAbility(sender,fields[0],fields[1],fields[2]);
+                return discAbility(sender,fields[0],fields[1],fields[2],true);
             }
             case 2:
                 return record[1]==4 && record[3]==sender && record[4]<=2 &&
@@ -3525,12 +3922,200 @@ bool presentDiscFrame(Cpu &cpu){
     set32(cpu.r[4],0);set32(cpu.r[31],regional(0x32326c,0x324500u));
     return true;
 }
+// Exercise the loot success hook in the currently loaded level. Use exactly
+// the same eligible warmace and RNG sequence on both discs and in both areas.
+static void verifyAreaDrops(){
+    constexpr unsigned sp=0x1fff000-1024,item=sp+800;
+    nativeProbe::Preserve<1024> scratch(sp);
+    nativeProbe::Preserve<4> rng(discAddr::seed());
+    Cpu roll{};
+    set32(roll.r[29],sp);st32(sp+592,item);st32(sp+760,regional(0x1017fc,0x101830));
+    unsigned hits=0;
+    for(unsigned seed=1;seed<=1000;++seed){
+        std::memset(g_ram+item,0,72);
+        auto def=regional(0x3f7650,0x3f8f50)+64*80;
+        st32(item,def);st16(item+4,1);st64(item+8,ld64(def+40)&~(31ull<<11));
+        for(unsigned j=36;j<68;j+=8)st16(item+j,65535);
+        st32(discAddr::seed(),seed);
+        rebornItemRoll(roll);
+        if(auto v=namedWeapon(item);v && v->title=="Dawnstrike")++hits;
+    }
+    std::fprintf(stderr,"[room] gameplay area %.32s Dawnstrike %u/1000\n",
+                 g_ram+regional(0x41b721,0x41d021),hits);
+}
+
+static unsigned testOffer(){
+    for(unsigned i=0;i<64;++i){
+        auto item=merchantItem(0,i);
+        if(!item)break;
+        if(auto v=namedWeapon(item);v && v->title=="Dawnstrike")return item;
+    }
+    return 0;
+}
+
+// The disposable guest issues ordinary commands. Observe the results on
+// both peers before the existing drop/pickup test moves any inventory.
+static void verifyTransactions(unsigned tick){
+    unsigned hero=discAddr::party()+0x4c30,gold=hero+228,count=hero+0x130+4608;
+    constexpr unsigned top=0x1fff000;
+    nativeProbe::Preserve<4096> stack(top-4096);
+    Cpu c{};c.budget=100000;
+    set32(c.r[29],top);set32(c.r[31],0x100000);set32(c.r[4],1);
+    if(tick==55){
+        st32(gold,500);
+        std::fprintf(stderr,"[room] gameplay start gold %u items %u\n",ld32(gold),ld32(count));
+        unsigned offer=testOffer();
+        if(localSeat==1 && offer){
+            set32(c.r[5],offer);
+            call(c,regional(0x1c5f78,0x1c6c98),0);
+        }
+    }else if(tick==85){
+        unsigned n=ld32(count);
+        auto item=n?discItem(1,0,n-1):0;
+        auto v=item?namedWeapon(item):nullptr;
+        std::fprintf(stderr,"[room] gameplay purchase %s gold %u items %u\n",
+                     v?v->title.c_str():"missing",ld32(gold),n);
+        if(localSeat==1 && v && v->title=="Dawnstrike"){
+            set32(c.r[5],n-1);set32(c.r[6],0);set32(c.r[7],8);
+            set32(c.r[8],74);set32(c.r[9],1);set32(c.r[10],1);
+            call(c,regional(0x1d1330,0x1d2080),0);
+        }
+    }else if(tick==115){
+        std::fprintf(stderr,"[room] gameplay resale gold %u items %u\n",ld32(gold),ld32(count));
+        for(unsigned i=0;i<64;++i){
+            unsigned item=discItem(1,2,i);
+            if(!item)break;
+            if(auto v=namedWeapon(item);v && v->title=="Rose Tonic")
+                std::fprintf(stderr,"[room] gameplay starting tonic count %u\n",ld16(item+4));
+        }
+        // The native quick-use command selects a healing tier by missing HP.
+        st32(hero+172,0x3f800000);st32(hero+180,0);
+        if(localSeat==1){
+            set32(c.r[5],0);set32(c.r[8],~0u);
+            call(c,regional(0x1c55e0,0x1c62d8),0);
+        }
+    }else if(tick==205){
+        float hp;
+        std::memcpy(&hp,g_ram+hero+172,4);
+        for(unsigned i=0;i<64;++i){
+            unsigned item=discItem(1,2,i);
+            if(!item)break;
+            if(auto v=namedWeapon(item);v && v->title=="Rose Tonic")
+                std::fprintf(stderr,"[room] gameplay tonic %s count 2 -> %u hp 1 -> %.2f\n",
+                             hp>1 && ld16(item+4)==1?"verified":"failed",ld16(item+4),hp);
+        }
+    }
+}
+
+// The native stat rebuild touches both player records. Restore the EE
+// snapshot before resuming the scripted multiplayer run.
+static void verifyEquipment(unsigned hero){
+    constexpr unsigned top=0x1fff000, scratch=top+64;
+    unsigned mace=testOffer();
+    if(!mace)return;
+    const std::vector<unsigned char> saved(g_ram,g_ram+0x2000000);
+    auto invoke=[&](unsigned pc,unsigned a=0,unsigned b=0,unsigned d=0,unsigned e=0,unsigned f=0){
+        Cpu c{};c.budget=2000000;
+        set32(c.r[29],top);set32(c.r[31],0x100000);
+        set32(c.r[4],a);set32(c.r[5],b);set32(c.r[6],d);set32(c.r[7],e);set32(c.r[8],f);
+        call(c,pc,0);
+        return c.pc==0x100000;
+    };
+    auto damage=[&](unsigned item){
+        if(!invoke(regional(0x104100,0x104134),item,scratch+80,scratch+84,1))return std::array<unsigned,2>{};
+        // The disc stores its rounded min/max as two integer words.
+        return std::array<unsigned,2>{ld32(scratch+80),ld32(scratch+84)};
+    };
+    // Compare the same model with and without its rolled effects.
+    std::memcpy(g_ram+scratch,g_ram+mace,72);
+    std::memset(g_ram+scratch+36,255,32);
+    auto plain=damage(scratch), enhanced=damage(mace);
+    unsigned boots=hero+0x43f0+10*4, equipped=ld32(boots);
+    st32(boots,0);
+    bool stats=invoke(regional(0x1b6458,0x1b7180));
+    auto stamina=ld32(hero+156),dex=ld32(hero+152);
+    st32(boots,equipped);
+    stats=stats && invoke(regional(0x1b6458,0x1b7180));
+    std::fprintf(stderr,"[room] gameplay gear %s damage %u-%u -> %u-%u stamina %u -> %u dex %u -> %u\n",
+        stats && plain[0]>0 && enhanced[0]>plain[0] && enhanced[1]>plain[1] && ld32(hero+156)==stamina+6 && ld32(hero+152)==dex+2?"verified":"failed",
+        plain[0],plain[1],enhanced[0],enhanced[1],stamina,ld32(hero+156),dex,ld32(hero+152));
+    std::memcpy(g_ram,saved.data(),saved.size());
+}
+
 void finishDiscFrame(){
     if(!loop.running)return;
     using namespace nativeProbe;
     if(!loop.presenting)loop.simulationSeed=ld32(discAddr::seed());
     else st32(discAddr::seed(),loop.simulationSeed);
+    if(!loop.reset && loop.tick==32 && os::env("RTA_FRAME_TEST")=="1" &&
+       (os::env("RTA_TEST_WEAPONS")=="1" || os::env("RTA_TEST_AREA_DROPS")=="1"))verifyAreaDrops();
+    if(!loop.reset && seats==2 && areaKey==0xe48d64ec &&
+       (loop.tick==55 || loop.tick==85 || loop.tick==115 || loop.tick==205) &&
+       os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_TEST_WEAPONS")=="1")verifyTransactions(loop.tick);
     if(!loop.reset && loop.tick==32 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1"){
+        if(!itemCollection().empty() && os::env("RTA_TEST_WEAPONS")=="1"){
+            for(unsigned bag=0;bag<3;++bag)for(unsigned i=0;i<64;++i){
+                unsigned item=merchantItem(bag,i);
+                if(!item)break;
+                auto v=itemCollection().identify(weaponBase(item),g_ram+item);
+                unsigned char packet[10]{};
+                if(v && encodeMerchant(packet,item) && resolveMerchant(packet)==item)
+                    std::fprintf(stderr,"[room] disc shop verified %s slot %u digest %x\n",
+                                 v->title.c_str(),i,itemDigest(item));
+            }
+            // The disposable guest equips two set pieces on the imported card.
+            auto guest=discAddr::party()+0x4c30;
+            std::fprintf(stderr,"[room] disc guest equipment stamina %u -> %u dexterity %u -> %u\n",
+                         ld32(guest+132),ld32(guest+156),ld32(guest+128),ld32(guest+152));
+            verifyEquipment(guest);
+            // Round-trip imported items on scratch memory. No player writes.
+            constexpr unsigned top=0x1fff000;
+            Preserve<16384> scratch(top-16384);
+            Preserve<512> label(regional(0x564420,0x566e20));
+            Preserve<4> rng(discAddr::seed());
+            // Sample actual generator results in scratch storage. Replay both
+            // caller contexts at the success hook without touching the party.
+            unsigned hits[2]{}, generated=0, candidates=0;
+            constexpr unsigned desc=top-128, sp=top-1024;
+            st32(discAddr::seed(),12345);
+            for(unsigned trial=0;trial<512;++trial){
+                Cpu c{};c.budget=2000000;
+                set32(c.r[29],sp); set32(c.r[31],0x100000);
+                set32(c.r[4],desc); set32(c.r[5],500+(trial%16)*500); // item value budget, not level
+                set32(c.r[6],0);set32(c.r[7],~0u);set32(c.r[8],2+trial%7);
+                call(c,regional(0x104ca4,0x104cd4),0);
+                if(c.pc!=0x100000 || c.r[2].w[0]!=1)continue;
+                ++generated;
+                unsigned base=weaponBase(desc);
+                if(base==0 || base==11 || base==15 || base==18 || base==32 || base==33)++candidates;
+                for(unsigned shop=0;shop<2;++shop){
+                    Preserve<72> original(desc);
+                    st32(sp+592,desc);
+                    st32(sp+760,shop?regional(0x1c7dec,0x1c8b04):regional(0x1017fc,0x101830));
+                    rebornItemRoll(c);
+                    if(itemCollection().identify(weaponBase(desc),g_ram+desc))++hits[shop];
+                }
+            }
+            std::fprintf(stderr,"[room] disc weapon rolls %s native %u eligible bases %u loot %u shop %u\n",
+                         hits[0] && hits[1]?"verified":"failed",generated,candidates,hits[0],hits[1]);
+            for(unsigned owner=0;owner<seats;++owner)for(unsigned bag=0;bag<3;++bag)for(unsigned slot=0;slot<64;++slot){
+                auto item=discItem(owner,bag,slot);
+                if(!item)break;
+                auto v=itemCollection().identify(weaponBase(item),g_ram+item);
+                if(!v)continue;
+                unsigned char wire[72];
+                bool valid=encodeItem(item,wire) && decodeItem(wire) &&
+                    itemCollection().identify(weaponBase(item),wire)==v;
+                Cpu c{};c.budget=1000000;
+                set32(c.r[29],top);set32(c.r[31],0x100000);
+                set32(c.r[4],item);set32(c.r[5],1);
+                call(c,regional(0x101e48,0x101e7c),0);
+                valid=valid && c.pc==0x100000 && c.r[2].w[0]==regional(0x564420,0x566e20);
+                for(unsigned i=0;valid && i<=v->title.size();++i)
+                    valid=ld16(c.r[2].w[0]+i*2)==unsigned(v->title[i]);
+                std::fprintf(stderr,"[room] disc weapon P%u %s %s\n",owner+1,v->title.c_str(),valid?"verified":"failed");
+            }
+        }
         for(unsigned bag=0;bag<3;++bag){
             const unsigned item=discItem(localSeat,bag,0);
             if(!item)continue;
@@ -3685,7 +4270,7 @@ void finishDiscFrame(){
         unsigned char skill[54]={0,10,static_cast<unsigned char>(ld32(discAddr::inventoryChannel())),8,7,
                                  static_cast<unsigned char>(localSeat),1,0,1};
         bool valid=validDiscCommand(localSeat,skill) && !validDiscCommand((localSeat+1)%seats,skill);
-        skill[8]=102;
+        skill[8]=skills::skillEnd;
         valid=valid && !validDiscCommand(localSeat,skill);
         skill[8]=0;
         valid=valid && !validDiscCommand(localSeat,skill);
@@ -3724,6 +4309,38 @@ void finishDiscFrame(){
         set32(c.r[7],cls<8?ld32(regional(0x4ef538,0x4f0e38u)+cls*0xa88):0);
         call(c,regional(0x1de3ec,0x1df194u),0);
     }
+    // Exercise real allocation and hotbar messages only in disposable frame tests.
+    if(!loop.reset && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1" &&
+       os::env("RTA_DISC_NOVA")=="1" && skills::registry().find(102)){
+        if(loop.tick==65 || loop.tick==78 || loop.tick==90){
+            bool buy=loop.tick==65;
+            if(buy)for(unsigned i=0;i<seats;i++){
+                auto hero=layout().record+i*0x4c30;
+                st32(hero+80,4);
+                st32(hero+232,1);
+            }
+            constexpr unsigned top=0x1fff000;
+            Preserve<1024> scratch(top-1024);
+            Cpu c{};
+            c.budget=10000;
+            set32(c.r[29],top);set32(c.r[31],0x100000);
+            set32(c.r[4],localSeat);set32(c.r[5],buy?1:7);
+            set32(c.r[6],buy?102:1);set32(c.r[7],102);
+            if(loop.tick==90){
+                set32(c.r[5],0);set32(c.r[6],7);
+                call(c,layout().producer,0);
+            }else call(c,buy?regional(0x1c57b8,0x1c64b0u):regional(0x1de3ec,0x1df194u),0);
+        }
+        if(loop.tick==100)for(unsigned i=0;i<seats;i++){
+            auto hero=layout().record+i*0x4c30;
+            for(unsigned j=0;j<48;j++){
+                unsigned a=hero+0x4b08+j*4;
+                if(ld16(a)==65535)break;
+                if(ld16(a)==102 && ld16(a+2)==1 && !ld32(hero+232) && ld16(hero+0x4460+7*104)==102)
+                    std::fprintf(stderr,"[room] Flame Nova learned and assigned P%u\n",i+1);
+            }
+        }
+    }
     // The retired lobby normally drives gameMiscSync. Run its original
     // reply, cadence and election block while the room owns the roster.
     static const bool checkTest=os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_SUMS")=="1";
@@ -3751,7 +4368,9 @@ void finishDiscFrame(){
             st32(regional(0x506160,0x508338u),1);
             for(unsigned i=0;i<seats;++i)st8(regional(0x4dd70c,0x4df00cu)+i*0x4c30,2);
         }
-        set32(c.r[16],regional(0x506160,0x508338u));set32(c.r[17],0x4f0000);
+        set32(c.r[16],regional(0x506160,0x508338u));
+        // The PAL store at 1E3020 uses a negative displacement.
+        set32(c.r[17],regional(0x4f0000u,0x500000u));
         checkFailed=!interpretRoomSlice(c,regional(0x1e2244,0x1e300cu),regional(0x1e2260,0x1e3028u),regional(0xa4dcc6d6,0x75b23707u),0) ||
                     !interpretRoomCharacterChecks(c);
         if(loop.tick==60 || (loop.tick%240==60 && ld32(discAddr::browser())==3))
@@ -3787,6 +4406,31 @@ void finishDiscFrame(){
             unsigned item=count?discItem(i,2,count-1):0;
             std::fprintf(stderr,"[room] disc drop %u P%u count %u last %x pickups %u\n",
                 loop.tick,i+1,count,item?ld32(item):0,trace.pickups);
+        }
+    }
+    // Drop the second imported weapon using the guest's own inventory command.
+    // The host must pick it up through ordinary synchronized controller inputs.
+    if(!loop.reset && seats==2 && areaKey==0xe48d64ec && (loop.tick==1320 || loop.tick==1700) &&
+       os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_TEST_WEAPONS")=="1"){
+        if(loop.tick==1320 && localSeat==1){
+            const auto item=discItem(1,0,1);
+            if(item && itemCollection().identify(weaponBase(item),g_ram+item)){
+                constexpr unsigned top=0x1fff000;
+                Preserve<4096> stack(top-4096);
+                Cpu c{};c.budget=100000;
+                set32(c.r[29],top);set32(c.r[31],0x100000);
+                set32(c.r[4],1);set32(c.r[5],1);set32(c.r[6],0);
+                set32(c.r[7],8);set32(c.r[8],74);set32(c.r[9],1);
+                call(c,regional(0x1c59d0,0x1c66c8u),0);
+            }
+        }
+        if(loop.tick==1700)for(unsigned owner=0;owner<2;++owner){
+            for(unsigned slot=0;slot<64;++slot){
+                auto item=discItem(owner,0,slot);
+                if(!item)break;
+                if(auto v=itemCollection().identify(weaponBase(item),g_ram+item))
+                    std::fprintf(stderr,"[room] disc weapon after pickup P%u %s\n",owner+1,v->title.c_str());
+            }
         }
     }
     // Stock one real Flawed Soul Gem for the isolated P2 shop route.
@@ -4272,7 +4916,17 @@ static bool validHero(const std::string &s){
     unsigned job,race;
     std::memcpy(&job,s.data()+0x50,4);
     std::memcpy(&race,s.data()+0x54,4);
-    return n && n<32 && s.find('%')>=n && job<7 && race<12 && s[0x58]!=0;
+    return n && n<32 && s.find('%')>=n && job<7 && race<12 && s[0x58]!=0 &&
+           validWeapons(reinterpret_cast<const unsigned char*>(s.data()));
+}
+// The service relays seven bytes per card. Leave the compatibility
+// class in byte 0 and use the reserved byte 5 for the class slot.
+static unsigned lobbyClass(const std::string &row){
+    if(row.size()!=0x4c30)return 0;
+    unsigned tag;
+    std::memcpy(&tag,row.data()+skills::classOffset,sizeof tag);
+    auto id=skills::registry().identity((unsigned char)row[80],tag);
+    return id>=8?id:0;
 }
 bool Lobby::select(std::string row){
     if(!validHero(row))return false;
@@ -4348,7 +5002,7 @@ bool Lobby::launch(){
         if(!exchangeCharacter(i,rows[i]))return false;
         if(!validHero(rows[i]) ||
            rows[i][0x50]+1!=cards[i][0] || (unsigned char)rows[i][0x58]!=cards[i][1] ||
-           rows[i][0x54]!=cards[i][2]){fail();return false;}
+           rows[i][0x54]!=cards[i][2] || lobbyClass(rows[i])!=cards[i][5]){fail();return false;}
     }
     st32(discAddr::players(),seats);
     for(unsigned i=0;i<seats;++i){
@@ -4376,7 +5030,7 @@ void stage(bool start){
         message[5]=1+(unsigned char)campaign[0x6c];
     if(!s.character.empty()){
         message[1]=s.character[0x50]+1;message[2]=s.character[0x58];message[3]=s.character[0x54];
-
+        message[6]=lobbyClass(s.character);
     }
 
     const unsigned action=start && hosting && s.ready()?(s.soloStart==2 && occupied==1?2:1):0;
@@ -4419,13 +5073,7 @@ void poll() {
         if(state==aligning && !campaign.empty()){
             if(!managed || !supportsCampaign() || campaign.size()!=0x4bc78 ||
                (!localSeat && !validCampaign(campaign))){fail();return;}
-            // Never send the old party's character records. Retain spawn
-            // points for occupied seats and use the leader spawn for extras.
-            if(!localSeat)for(unsigned i=0;i<4;++i){
-                char *row=campaign.data()+firstPlayer+i*playerStride;
-                if(i>=unsigned((unsigned char)campaign[0x6a]))std::memcpy(row,campaign.data()+firstPlayer,14);
-                std::memset(row+14,0,playerStride-14);
-            }
+            if(!localSeat)clearCampaignParty(campaign);
             if(!callLauncher(12,0,0,reinterpret_cast<unsigned char*>(campaign.data()))){fail();return;}
             transferPercent=0;
             state=transferring;
@@ -4780,20 +5428,6 @@ void checkCharacters(){
         set32(cpu.r[31],0x100000);
         call(cpu,regional(0x1bdc98,0x1be9b8u),0);
         if(cpu.pc!=0x100000)return;
-        // The disc checksum includes the record address shifted by the seat
-        // and signed bytes of the 17 equipment pointers. Relocate only those
-        // addresses in the result, leaving the actual character untouched.
-        if(champions::room::usTiming && nativeProbe::profile()==&nativeProbe::eu){
-            const unsigned delta=nativeProbe::eu.record-nativeProbe::usa.record;
-            const unsigned base=nativeProbe::eu.record+0x4c30*i;
-            auto &hash=cpu.r[2].w[0];
-            for(unsigned k=0;k<68;k+=4){
-                const unsigned ptr=ld32(base+17392+k);
-                if(ptr-base>=0x4c30)continue;
-                for(unsigned shift:{8u,16u,24u})
-                    hash+=static_cast<std::int8_t>((ptr-delta)>>shift)-static_cast<std::int8_t>(ptr>>shift);
-            }
-        }
         std::memcpy(hashes+4*i,&cpu.r[2].w[0],4);
     }
     if(seats>1 && callLauncher(10,0,0,hashes) && hashes[0]){

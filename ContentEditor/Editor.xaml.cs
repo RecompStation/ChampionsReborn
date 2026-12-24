@@ -1,0 +1,397 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using Microsoft.Win32;
+
+namespace RebornEditor;
+
+public partial class Editor : Window
+{
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        try {
+            var app=new Application();
+            if(args.Length==2 && args[0]=="--check-preview") {
+                app.ShutdownMode=ShutdownMode.OnExplicitShutdown;
+                app.Startup+=async (_,_)=>{
+                    try {await CheckDock(args[1]); app.Shutdown();}
+                    catch(Exception ex) {
+                        File.WriteAllText(Path.Combine(args[1],"failure.log"),ex.ToString());
+                        app.Shutdown(1);
+                    }
+                };
+                return app.Run();
+            }
+            if(args.Length==2 && args[0]=="--check-ui")
+                Environment.SetEnvironmentVariable("REBORN_EDITOR_SMOKE","1");
+            var window=new Editor();
+            if(args.Length==2 && args[0]=="--check-ui") {
+                window.Smoke(args[1]);
+                return 0;
+            }
+            if(args.Length==1) window.Open(Path.GetFullPath(args[0]));
+            return app.Run(window);
+        } catch(Exception e) {
+            if(args.Contains("--check-ui")) File.WriteAllText(Path.Combine(args.Last(),"failure.log"),e.ToString());
+            else MessageBox.Show(e.GetBaseException().Message,"Reborn Editor");
+            return 1;
+        }
+    }
+    JsonObject doc=Pack.New("my_pack"), catalog=Pack.Compiler("catalogue");
+    JsonArray Definitions => doc["definitions"]!.AsArray();
+    string Id => doc["id"]!.ToString();
+    string page="Items", selected="", saved="", path="";
+    byte[]? original;
+    bool updating;
+    readonly Dictionary<string,Button> sections=new();
+    readonly Button save,undo;
+    readonly List<string> history=new();
+    string last="";
+    bool Dirty => doc.ToJsonString()!=saved;
+    string[] Keys(string key) => catalog[key]!.AsArray().Select(n=>n!.ToString()).ToArray();
+    IEnumerable<JsonObject> Items => Definitions.OfType<JsonObject>().Where(n=>n["type"]!=null);
+    string[] Sets => (doc["sets"]?.AsObject() ?? new()).Select(pair=>pair.Key).ToArray();
+    public Editor()
+    {
+        InitializeComponent();
+        Width=Math.Min(Width,SystemParameters.WorkArea.Width);
+        Height=Math.Min(Height,SystemParameters.WorkArea.Height);
+        SizeChanged+=(_,_)=>{
+            Sidebar.Width=ActualWidth<1150?212:250;
+            Preview.Width=Math.Clamp(ActualWidth*.29,280,520);
+        };
+        Actions.Children.Add(Btn("New",New));
+        Actions.Children.Add(Btn("Open…",Choose));
+        undo=Btn("Undo",Undo);
+        undo.ToolTip="Undo the last change to this manifest";
+        Actions.Children.Add(undo);
+        Actions.Children.Add(Btn("Save as…",()=>Save(true)));
+        save=Btn("Save",()=>Save(false));
+        Actions.Children.Add(save);
+        Actions.Children.Add(Btn("Save as expansion…",()=>Save(true,true),true));
+        foreach(string name in new[]{"Items","Shops","Sets","Skills","Trees","Classes","Pack"}) {
+            var button=Btn(name,()=>Navigate(name));
+            button.Margin=new Thickness(3);
+            sections.Add(name,button);
+            Nav.Children.Add(button);
+        }
+        CheckButton.Click+=(_,_)=>Run(()=>ReviewPack(true));
+        Records.SelectionChanged+=(_,_)=>{
+            if(!updating && Records.SelectedItem is ListBoxItem row){
+                selected=(string)row.Tag;
+                Draw();
+            }
+        };
+        Search.TextChanged+=(_,_)=>{if(!updating)Refresh(false);};
+        Closing+=(_,e)=>e.Cancel=!Discard();
+        PreviewKeyDown+=(_,e)=>{
+            if(!Keyboard.Modifiers.HasFlag(ModifierKeys.Control))return;
+            switch(e.Key){
+                case Key.S:Run(()=>Save(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)));break;
+                case Key.O:Run(Choose);break;
+                case Key.N:Run(New);break;
+                default:return;
+            }
+            e.Handled=true;
+        };
+        Navigate("Items");
+        Run(()=>Open(Pack.At("Content/Reborn/manifest.json")));
+    }
+    void Run(Action action)
+    {
+        try { action(); }
+        catch(Exception ex){Message(ex.Message,true);}
+    }
+    void Message(string text,bool error=false)
+    {
+        Status.Foreground=Ink(error?"#A13929":"#176258");
+        Status.Text=text;
+    }
+    bool Confirm(string text) => MessageBox.Show(this,text,"Reborn Editor",MessageBoxButton.YesNo,
+        MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes;
+    bool Discard()=>!Dirty || Confirm("Discard unsaved edits to "+Id+"?");
+    void Undo()
+    {
+        if(history.Count==0)return;
+        last=history[^1];
+        history.RemoveAt(history.Count-1);
+        doc=JsonNode.Parse(last)!.AsObject();
+        Refresh(false);
+    }
+    void Changed()
+    {
+        var now=doc.ToJsonString();
+        if(last!=now){
+            if(last!="")history.Add(last);
+            if(history.Count>100)history.RemoveAt(0);
+            last=now;
+        }
+        undo.IsEnabled=history.Count>0;
+        Title=(Dirty?"●  ":"")+Id+"  /  Reborn Content Editor";
+        PackStatus.Text=LocationOfPack();
+        PackName.Text=Id+"   ·   v"+doc["version"];
+        FileLabel.Text=path==""?"New manifest   /   not saved":path;
+        FileLabel.ToolTip=FileLabel.Text;
+        save.IsEnabled=Dirty || path=="";
+        Message(Dirty?"Unsaved edits   ·   Validate to check all active packs":"Ready   ·   "+Items.Count()+" items in this pack");
+    }
+    void Choose()
+    {
+        var dlg=new OpenFileDialog{Filter="Gameplay manifests|*.json",InitialDirectory=Pack.At("Content")};
+        if(dlg.ShowDialog(this)==true && Discard())Open(dlg.FileName);
+    }
+    void Open(string file)
+    {
+        if(new FileInfo(file).Length>131072)throw new InvalidDataException("Maximum manifest size is 128 KiB.");
+        var bytes=File.ReadAllBytes(file);
+        var loaded=Pack.Read(file);
+        if(!bytes.SequenceEqual(File.ReadAllBytes(file)))throw new IOException("File changed. Try opening it again.");
+        catalog=Pack.Compiler("catalogue");
+        foreach(var rule in loaded["definitions"]!.AsArray())
+            if(rule!["type"] is JsonNode type && catalog["bases"]![type.ToString()]==null)
+                throw new InvalidDataException("Unsupported item family: "+type);
+        doc=loaded;
+        original=bytes;
+        path=file;
+        saved=doc.ToJsonString();
+        history.Clear();last=saved;
+        Navigate(Classes.Length>0?"Classes":!Items.Any() && Skills.Length>0?"Skills":"Items");
+        Run(Validate);
+    }
+    void New()
+    {
+        if(!Discard())return;
+        var id=Ask("New expansion","Pack ID","my_pack");
+        if(id==null)return;
+        Pack.CheckId(id);
+        if(id is "base" or "reborn" || catalog["packs"]![id]!=null)throw new InvalidDataException("An installed pack already uses this ID.");
+        doc=Pack.New(id); path=""; original=null; saved="";
+        history.Clear();last="";
+        Navigate("Items");
+    }
+    string LocationOfPack()
+    {
+        bool Is(string folder)=>string.Equals(path,Pack.At($"Content/{folder}/manifest.json"),StringComparison.OrdinalIgnoreCase);
+        if(Is("Base") || Is("Reborn"))return "Built-in";
+        if(Is($"Official/{Id}"))return "Official";
+        if(Is($"Expansions/{Id}"))return "Testing";
+        return "Draft";
+    }
+    void ShowPackActions()
+    {
+        PackActions.Children.Clear();
+        var status=LocationOfPack();
+        Button action;
+        if(status is "Testing" or "Official"){
+            if(page=="Pack")return; // The distribution card already has this action.
+            action=DistributionButton(status);
+        }else{
+            var testing=catalog["packs"]!.AsObject().Select(p=>p.Key)
+                .Where(key=>key is not ("spellblade" or "nova"))
+                .Where(key=>File.Exists(Pack.At($"Content/Expansions/{key}/manifest.json")))
+                .OrderBy(key=>key).ToArray();
+            if(testing.Length==0)return;
+            void Review(string key){
+                if(!Discard())return;
+                Open(Pack.At($"Content/Expansions/{key}/manifest.json"));
+                Navigate("Pack");
+            }
+            if(testing.Length==1){
+                var label="Open "+testing[0]+" (testing)";
+                action=Btn(label,()=>Review(testing[0]));
+                action.Content=new TextBlock{Text=label,TextTrimming=TextTrimming.CharacterEllipsis};
+            }else{
+                var menu=new ContextMenu();
+                foreach(var key in testing){
+                    var entry=new MenuItem{Header=key};
+                    entry.Click+=(_,_)=>Run(()=>Review(key));
+                    menu.Items.Add(entry);
+                }
+                action=Btn("Open testing pack...",()=>menu.IsOpen=true);
+                menu.PlacementTarget=action;
+            }
+            action.ToolTip="Open an installed testing pack to review it and promote it to official.";
+        }
+        action.Margin=new Thickness(3,7,3,0);
+        action.Padding=new Thickness(6,7,6,7);
+        PackActions.Children.Add(action);
+    }
+    Button DistributionButton(string status)
+    {
+        bool promote=status=="Testing";
+        return Btn(promote?"Promote to official":"Move to testing",()=>MovePack(promote),promote);
+    }
+    void MovePack(bool promote)
+    {
+        if(Dirty)throw new InvalidDataException("Save your changes before moving this pack.");
+        Pack.CheckId(Id);
+        if(LocationOfPack()!=(promote?"Testing":"Official") || Id is "base" or "reborn")
+            throw new InvalidDataException("Open the installed manifest before moving it.");
+        var result=Pack.Compiler(promote?"promote":"demote",Pack.Print(doc));
+        string destination=promote?"Official":"Expansions";
+        string target=Pack.At($"Content/{destination}/{Id}");
+        string message=promote?"Include "+Id+" in future official builds?":"Move "+Id+" to local testing and exclude it from future builds?";
+        if(!result["compatible"]!.GetValue<bool>())
+            message+="\n\nRemoving items can prevent saves from the current official version from loading.";
+        if(!Confirm(message+"\n\nThe entire pack folder will move to "+target))return;
+        Pack.MoveFolder(path,target,original!);
+        path=Path.Combine(target,"manifest.json");
+        catalog=Pack.Compiler("catalogue");
+        Navigate("Pack");
+        Message(promote?"Official source moved. Build a new release to distribute it.":"Moved to local testing.");
+    }
+    void Validate()=>ReviewPack(false);
+    void ReviewPack(bool show)
+    {
+        var result=Pack.Compiler("validate",Pack.Print(doc));
+        var notes=result["warnings"]?.AsArray()??new JsonArray();
+        var message="Valid with installed packs   ·   "+result["size"]+" bytes   ·   "+result["hash"]!.ToString()[..12]+(Dirty?"   ·   Unsaved":"");
+        Message(notes.Count==0?message:$"{message}   ·   {notes.Count} advisories   ·   Validate for details");
+        if(show && notes.Count>0){
+            var body=new StackPanel{Margin=new Thickness(22)};
+            body.Children.Add(Text("Skill review",22,"#215951",true));
+            body.Children.Add(Text("The pack is valid. Check these settings before playtesting.",14));
+            foreach(var note in notes){
+                var line=Text("•  "+note,14,"#793519");
+                line.Margin=new Thickness(0,14,0,0);
+                body.Children.Add(line);
+            }
+            var window=new Window{Title="Validation",Owner=this,Width=540,MaxHeight=Math.Max(350,ActualHeight*.8),
+                SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterOwner,
+                Content=new ScrollViewer{Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
+            var close=Btn("Close",window.Close,true);
+            close.IsCancel=true;close.Margin=new Thickness(0,18,0,0);body.Children.Add(close);
+            window.ShowDialog();
+        }
+    }
+    void Save(bool choose,bool expansion=false)
+    {
+        string json=Pack.Print(doc);
+        Validate();
+        string target=path;
+        if(expansion){
+            Pack.CheckId(Id);
+            if(Id is "reborn" or "base")throw new InvalidDataException("Choose New for a separate expansion. Reborn and Base are built-in packs.");
+            target=Pack.At($"Content/Expansions/{Id}/manifest.json");
+        } else if(choose || path==""){
+            var dlg=new SaveFileDialog{Filter="Gameplay manifest|*.json",FileName="manifest.json",OverwritePrompt=false,
+                InitialDirectory=path==""?Pack.Root:Path.GetDirectoryName(path)!};
+            if(dlg.ShowDialog(this)!=true)return;
+            target=dlg.FileName;
+        }
+        if(!Path.GetExtension(target).Equals(".json",StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Save manifests as .json files.");
+        string relative=Path.GetRelativePath(Pack.At("Content"),target).Replace('\\','/');
+        if(relative.StartsWith("Official/",StringComparison.OrdinalIgnoreCase) &&
+           (!string.Equals(path,target,StringComparison.OrdinalIgnoreCase) || LocationOfPack()!="Official"))
+            throw new InvalidDataException("Save as an expansion first, then use Promote to official on the Pack tab.");
+        if(relative.StartsWith("Expansions/",StringComparison.OrdinalIgnoreCase) &&
+           File.Exists(Pack.At($"Content/Official/{Id}/manifest.json")))
+            throw new InvalidDataException("This ID is official. Use Move to testing on the Pack tab.");
+        if(relative.StartsWith("Expansions/",StringComparison.OrdinalIgnoreCase) && relative!=$"Expansions/{Id}/manifest.json")
+            throw new InvalidDataException("Use Save as expansion to match the folder and pack ID.");
+        if((relative.Equals("Base/manifest.json",StringComparison.OrdinalIgnoreCase) && Id!="base") ||
+           (relative.Equals("Reborn/manifest.json",StringComparison.OrdinalIgnoreCase) && Id!="reborn"))
+            throw new InvalidDataException("This destination belongs to a different built-in pack.");
+        bool same=string.Equals(path,target,StringComparison.OrdinalIgnoreCase);
+        bool exists=File.Exists(target);
+        if(same && !exists)throw new IOException("The original file was moved. Save a new copy.");
+        var before=same?original:exists?File.ReadAllBytes(target):null;
+        if(!same && (exists || expansion) &&
+           !Confirm((exists?"Replace this other manifest without a backup?":"Install this local expansion?")+"\n\n"+target))return;
+        Pack.Write(target,json,before);
+        original=File.ReadAllBytes(target); path=target; saved=doc.ToJsonString();
+        history.Clear();last=saved;
+        catalog=Pack.Compiler("catalogue");
+        if(page=="Pack")Refresh(false);else {ShowPackActions();Changed();}
+        Message("Saved and validated");
+    }
+    void Navigate(string name,string key="")
+    {
+        page=name; selected=key;
+        updating=true; Search.Clear(); updating=false;
+        Refresh();
+    }
+    void Refresh(bool reset=true)
+    {
+        updating=true;
+        foreach(var entry in sections) {
+            entry.Value.Background=Ink(page==entry.Key?"#ECC48A":"#304851");
+            entry.Value.Foreground=Ink(page==entry.Key?"#172B32":"#FFFFFF");
+            entry.Value.BorderBrush=entry.Value.Background;
+        }
+        Records.Items.Clear(); AddPanel.Children.Clear();
+        Search.Visibility=page=="Items"?Visibility.Visible:Visibility.Collapsed;
+        ListTitle.Text=page=="Items"?"ITEMS   /   "+Items.Count()+"     ·     SEARCH":page.ToUpperInvariant();
+        void Row(string id,string title,string description)
+        {
+            var body=new StackPanel();
+            body.Children.Add(Text(title,15,"#FFFFFF",true));
+            body.Children.Add(Text(description,12,"#B7D0D0"));
+            Records.Items.Add(new ListBoxItem{Content=body,Tag=id});
+        }
+        if(page=="Items"){
+            foreach(var item in Items){
+                string key=item["id"]!.ToString();
+                var detail=$"{item["rarity"]}   ·   {item["base"]}";
+                var title=ItemTitle(item);
+                if((key+" "+title+" "+detail+" "+item["type"]).Contains(Search.Text,StringComparison.OrdinalIgnoreCase))
+                    Row(key,title,detail);
+            }
+            AddPanel.Children.Add(Btn("+   Add item",()=>AddItem(),true));
+        }else if(page=="Classes"){
+            foreach(var c in Classes)Row(c["id"]!.ToString(),c["displayName"]!.ToString(),"Custom · "+JobTitle(c["base"]!.ToString()));
+            foreach(var job in NativeJobs)Row(job,JobTitle(job),doc["classOverrides"]?[job]==null?"Original":"Override enabled");
+            AddPanel.Children.Add(Btn("+ Add class",()=>NewClass(),true));
+        }else if(page=="Trees"){
+            foreach(string job in JobKeys)Row(job,JobTitle(job),doc["skillTrees"]?[job] is JsonObject edits && edits.Count>0 ? edits.Count+" node edits" : "Class tree");
+            AddPanel.Children.Add(Btn("+   Add skill",AddSkill,true));
+            AddPanel.Children.Add(Btn("Back to skills",()=>Navigate("Skills")));
+        }else if(page=="Skills"){
+            foreach(var skill in Skills)Row(skill["id"]!.ToString(),skill["displayName"]!.ToString(),
+                $"{ClassLabel(skill)}   ·   Level {skill["level"]}   ·   {SkillType(skill)}");
+            AddPanel.Children.Add(Btn("+   Add skill",AddSkill,true));
+            if(Id!="spellbook" && File.Exists(Pack.At("examples/spellbook/manifest.json")))
+                AddPanel.Children.Add(Btn("Open skill examples",()=>{
+                    if(Discard())Open(Pack.At("examples/spellbook/manifest.json"));
+                }));
+        }else if(page=="Shops"){
+            foreach(string shop in Keys("shops"))
+                Row(shop,shop=="hub"?"Hub  /  Firiona":shop, (doc["merchants"]?[shop]?.AsArray().Count??0)+" offers in this pack");
+        }else if(page=="Sets"){
+            foreach(string key in Sets)Row(key,SetTitle(key),key);
+            AddPanel.Children.Add(Btn("+   New set",AddSet,true));
+        }else Row("settings","Manifest","Identity and dependencies");
+        var match=Records.Items.OfType<ListBoxItem>().FirstOrDefault(x=>(string)x.Tag==selected)
+            ?? Records.Items.OfType<ListBoxItem>().FirstOrDefault();
+        Records.SelectedItem=match;
+        selected=match?.Tag.ToString()??"";
+        if(match!=null)Records.ScrollIntoView(match);
+        updating=false;
+        ShowPackActions();
+        Changed(); Draw(reset);
+    }
+    void Draw(bool reset=true)
+    {
+        Form.Children.Clear();
+        if(page!="Items" || selected=="")Preview.Clear();
+        if(reset)Scroll.ScrollToTop();
+        if(page=="Pack")PackForm();
+        else if(page=="Shops")ShopForm();
+        else if(selected==""){
+            Heading(Search.Text!=""?"No matching items":"No "+page.ToLowerInvariant()+" yet");
+            Hint(Search.Text!=""?"Try a different search.":"Use the add button in the sidebar to create the first entry.");
+        }else if(page=="Sets")SetForm();
+        else if(page=="Skills")SkillForm();
+        else if(page=="Trees")TreeForm();
+        else if(page=="Classes")ClassForm();
+        else ItemForm(Items.First(i=>i["id"]!.ToString()==selected));
+    }
+}

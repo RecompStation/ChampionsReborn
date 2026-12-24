@@ -82,6 +82,8 @@ partial class Champions : Form, IMessageFilter {
         ["l1"]="Left Shift, Mouse X2",["r1"]="F",["l2"]="Q",["r2"]="R",
         ["start"]="Esc",["select"]="Tab, Backspace",["l3"]="X",["r3"]="C",["chat"]="F6"};
     [STAThread] static int Main(string[] args){
+        if(args.Length==1 && args[0]=="--check-development")return GameLink.GameplayHash==null?0:1;
+        if(args.Length==2 && args[0]=="--check-content")return GameLink.GameplayHash==args[1]?0:1;
         ApplicationConfiguration.Initialize();
         var checkFolder=Directory.GetCurrentDirectory();
         try{
@@ -126,7 +128,7 @@ partial class Champions : Form, IMessageFilter {
                     Application.DoEvents();
                     var results=new List<string>{"pass,page,build,paint"};
                     for(int pass=0;pass<7;pass++){
-                        foreach(int id in new[]{1,2,4,5,1,6,0}){
+                        foreach(int id in new[]{1,2,4,7,5,8,1,6,0}){
                             var timer=Stopwatch.StartNew();
                             form.ShowPage(id);
                             double build=timer.Elapsed.TotalMilliseconds;
@@ -186,7 +188,7 @@ partial class Champions : Form, IMessageFilter {
                    DisplayUpdate("[rta-visual] 65536",sample) is not {Visual:NativeMode} ||
                    DisplayUpdate("[rta-visual] 2147483647",sample) is not {Visual:VisualMask} ||
                    DisplayUpdate("[rta-visual] 2147483648",sample)!=null)return 11;
-                foreach(int i in new[]{0,1,2,4,5,6}){
+                foreach(int i in new[]{0,1,2,4,7,5,8,6}){
                     form.ShowPage(i);
                     if(i==2){
                         var b=form.bindings["cross"];
@@ -252,7 +254,7 @@ partial class Champions : Form, IMessageFilter {
                             combo.Update();
                         }
                         CheckEdges();
-                        if(form.categories.Count(b=>b.Visible)!=4 || !form.actionsBar.Visible)return 15;
+                        if(form.categories.Count(b=>b.Visible)!=6 || !form.actionsBar.Visible)return 15;
                         form.rail.MoveTo(int.MaxValue);
                         CheckRepaint();
                         if(form.page.Controls.Cast<Control>().Any(c=>c.Bottom+form.page.Top>form.viewport.Height))return 16;
@@ -355,8 +357,8 @@ partial class Champions : Form, IMessageFilter {
         Btn(this,270,68+extra,112,"Themes",()=>ShowPage(6)).Tag=6;
         Add(this,new Label{Font=new Font("Segoe UI",10,FontStyle.Bold),ForeColor=gold,
             TextAlign=ContentAlignment.MiddleCenter},386,65+extra,123,44,"RecompEngine\n"+LocalTag(home));
-        foreach(var (id,title) in new[]{(1,"Display"),(2,"Controls"),(4,"Online"),(5,"Visuals")}){
-            var category=Btn(this,30+categories.Count*188,126+extra,182,title,()=>ShowPage(id));
+        foreach(var (id,title) in new[]{(1,"Display"),(2,"Controls"),(4,"Online"),(7,"Gameplay"),(5,"Visuals"),(8,"Import")}){
+            var category=Btn(this,30+categories.Count*125,126+extra,120,title,()=>ShowPage(id));
             category.Tag=id;
             categories.Add(category);
         }
@@ -429,7 +431,7 @@ partial class Champions : Form, IMessageFilter {
     // Construct the hidden panels on the UI thread. Yield between groups
     // of native handles so input and painting take priority.
     IEnumerable<Control> PrepareTabs(){
-        foreach(int n in new[]{1,5,2,4}){
+        foreach(int n in new[]{1,5,2,4,7,8}){
             if(tabs.ContainsKey(n))continue;
             var previousView=activeView;
             var view=ViewFor(n);
@@ -470,7 +472,7 @@ partial class Champions : Form, IMessageFilter {
         bool hadStatus=!string.IsNullOrWhiteSpace(status.Text);
         page.Visible=actionsBar.Visible=false;
         onThemes=n==6;
-        optionsOpen=n is 1 or 2 or 4 or 5;
+        optionsOpen=n is 1 or 2 or 4 or 5 or 7 or 8;
         if(optionsOpen)lastOption=n;
         int D(int v)=>(int)Math.Round(v*DeviceDpi/96d);
         viewport.SetBounds(D(30),status.Top-D(optionsOpen?380:436),D(optionsOpen?745:752),D(optionsOpen?308:425));
@@ -504,6 +506,8 @@ partial class Champions : Form, IMessageFilter {
         2=>(DeviceDpi,settings.Pad,settings.XboxGlyphs,File.GetLastWriteTimeUtc(keys)),
         4=>(DeviceDpi,settings.ProfileName,settings.ChatPad,settings.ConfirmCampaignDownloads,File.GetLastWriteTimeUtc(keys)),
         5=>(DeviceDpi,VisualFlags(settings),ToneLevels(settings),settings.ShadowQuality,settings.Geometry,settings.GraphicsApi,settings.FullContent,profile!=null && Unchanged(verified,iso),File.Exists(Path.Combine(engine,@"tools\portable\python\python.exe"))),
+        7=>DeviceDpi,
+        8=>(DeviceDpi,profile,iso,Ready()),
         6=>(DeviceDpi,scene,settings.ShowCharacters,settings.ShuffleThemes),
         _=>throw new ArgumentOutOfRangeException(nameof(n))
     };
@@ -519,7 +523,7 @@ partial class Champions : Form, IMessageFilter {
             actionsBar.SuspendLayout();
             try{
                 BuildPage(n);
-                if(n is 1 or 2 or 4 or 5)activeView.Remember();
+                if(n is 1 or 2 or 4 or 5 or 7)activeView.Remember();
                 activeView.Source=source;
             }finally{
                 page.ResumeLayout(false);
@@ -571,7 +575,9 @@ partial class Champions : Form, IMessageFilter {
         else if(n==4) OnlinePage();
         else if(n==5) VisualPage();
         else if(n==6) ThemePage();
-        if(n is 1 or 2 or 4 or 5){
+        else if(n==7) GameplayPage();
+        else if(n==8) ImportPage();
+        if(n is 1 or 2 or 4 or 5 or 7 or 8){
             foreach(Control child in page.Controls){
                 child.Enter-=RevealSetting;
                 child.Enter+=RevealSetting;
@@ -871,10 +877,40 @@ partial class Champions : Form, IMessageFilter {
         if(preview.ExitCode!=0)throw new InvalidOperationException(log.Trim());
         status.Text="Preview closed.";
     });
+    void GameplayPage(){
+        TextAt(page,0,4,730,"Gameplay settings",15,true);
+        TextAt(page,0,52,735,"Reborn content packs",13,true);
+        TextAt(page,0,100,735,"Online play requires matching official packs.",11);
+        TextAt(page,0,141,735,"Modified packs run offline with separate saves.",11);
+        TextAt(page,0,205,735,"Repair restores the bundled packs and backs up local changes.",10);
+        Btn(actionsBar,0,2,255,"Repair content packs",async ()=>await RepairContent()).Enabled=instance==1;
+    }
+    Task RepairContent()=>Work(async ()=>{
+        var python=Path.Combine(engine,@"tools\portable\python\python.exe");
+        if(!File.Exists(python))throw new InvalidOperationException("Build the game once to install the content repair tools.");
+        const string title="Repair content packs";
+        if(MessageBox.Show(this,"Restore the Reborn content for this version? Changed files and local test expansions will be backed up. Saves will stay untouched.",
+            title,MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+        using var guard=UseBuild(true);
+        status.Text="Checking content packs…";
+        var start=new ProcessStartInfo(python){
+            UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,
+            StandardOutputEncoding=System.Text.Encoding.UTF8,StandardErrorEncoding=System.Text.Encoding.UTF8};
+        foreach(var arg in new[]{"-I","-B","-X","utf8",Path.Combine(engine,"scripts","rta_content.py"),
+                "--repair",Path.Combine(home,"Content")})start.ArgumentList.Add(arg);
+        if(GameLink.GameplayHash!=null)start.ArgumentList.Add(GameLink.GameplayHash);
+        using var job=Process.Start(start) ?? throw new InvalidOperationException("Could not start content repair.");
+        var error=job.StandardError.ReadToEndAsync();
+        var message=(await job.StandardOutput.ReadToEndAsync()).Trim();
+        await job.WaitForExitAsync();
+        if(job.ExitCode!=0)throw new InvalidOperationException((await error).Trim());
+        status.Text=message.Split('\n')[0].Trim();
+        MessageBox.Show(this,message,title,MessageBoxButtons.OK,MessageBoxIcon.Information);
+    });
     void OnlinePage(){
         TextAt(page,0,4,730,"Online settings",15,true);
-        TextAt(page,0,49,170,"Profile name",11);
-        var profile=Add(page,new TextBox{BackColor=slate,ForeColor=Color.White,MaxLength=10},175,48,260,32,settings.ProfileName);
+        TextAt(page,0,49,146,"Profile name",11);
+        var profile=Add(page,new TextBox{BackColor=slate,ForeColor=Color.White,MaxLength=10},152,48,204,32,settings.ProfileName);
         TextAt(page,0,88,740,"Lobby names are unverified. Use 1-10 letters, digits, spaces, underscores or hyphens.",10);
         BindingFields(true);
         TextAt(page,0,195,740,"Click to replace the chat key, right-click to add, middle-click to clear.",10);
@@ -1010,7 +1046,35 @@ partial class Champions : Form, IMessageFilter {
         using var guard=UseBuild(false);
         if(!Ready())throw new Exception("Choose a disc and build the game first.");
         var p=new ProcessStartInfo(exe){WorkingDirectory=engine,UseShellExecute=false,CreateNoWindow=true};
-        var progress=Directory.CreateDirectory(Path.Combine(progressRoot,"Progress")).FullName;
+        var progress=Path.Combine(progressRoot,"Reborn","Progress");
+        bool allowRooms=profile!.Enhanced;
+        {
+            if(!profile!.Enhanced)throw new Exception("Reborn gameplay requires US 2.00 or EU 1.01.");
+            var compile=new ProcessStartInfo(Path.Combine(engine,@"tools\portable\python\python.exe")){
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
+            foreach(var arg in new[]{"-I","-B",Path.Combine(engine,"scripts","rta_content.py"),
+                    Path.Combine(home,"Content"),profile.game,progress,exe})compile.ArgumentList.Add(arg);
+            if(GameLink.GameplayHash!=null)compile.ArgumentList.Add(GameLink.GameplayHash);
+            using var compiler=Process.Start(compile)!;
+            var error=compiler.StandardError.ReadToEndAsync();
+            var result=(await compiler.StandardOutput.ReadToEndAsync()).Trim().Split(' ');
+            await compiler.WaitForExitAsync();
+            if(compiler.ExitCode!=0 || result.Length is not (3 or 4))throw new Exception("Reborn gameplay: "+await error);
+            p.Environment.Remove("RTA_ITEM_NAMES");
+            if(result.Length==4)p.Environment["RTA_ITEM_NAMES"]=result[3];
+            p.Environment["RTA_CONTENT_HASH"]=result[0];
+            p.Environment["RTA_CONTENT_V1"]=result[1];
+            if(!GameLink.ApprovedContent(p.Environment,null))
+                throw new InvalidDataException("Invalid Reborn gameplay data. Restore the setup files.");
+            if(result[2]=="modified"){
+                if(MessageBox.Show(this,"Modified Reborn content detected. Play offline with separate saves?",
+                    "Champions Reborn",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
+                progress=Path.Combine(progressRoot,"Reborn","Modified",result[0],"Progress");
+                allowRooms=false;
+            }else if(result[2]!="official" || !GameLink.ApprovedContent(p.Environment,GameLink.GameplayHash))
+                throw new InvalidDataException("Reborn content and launcher versions differ. Restore the matching setup files.");
+        }
+        Directory.CreateDirectory(progress);
         var session=instance==1 ? progress : Directory.CreateDirectory(saves).FullName;
         p.Environment["RTA_READONLY"]=instance==1?"0":"1";
         foreach(var arg in new[]{"--disc",iso,settings.Full?"--fullscreen":"--window","--game-dir",Path.Combine(engine,"games",profile!.game),"--quick-dir",saves,"--no-record","--memcard",Path.Combine(session,"session")})p.ArgumentList.Add(arg);
@@ -1048,7 +1112,8 @@ partial class Champions : Form, IMessageFilter {
         bool saveError=false;
         p.Environment.Remove("RTA_ROOM_PIPE");
         p.Environment.Remove("RTA_ROOM_CONFIGURED");
-        using var link=profile.Enhanced ? new GameLink(p,File.Exists(Path.Combine(install,"rooms.url.txt"))?install:home,game:profile.game) : null;
+        if(!allowRooms)p.Environment.Remove("RTA_ROOM_URL");
+        using var link=allowRooms ? new GameLink(p,File.Exists(Path.Combine(install,"rooms.url.txt"))?install:home,game:profile.game) : null;
         using var networkLog=new StreamWriter(Path.Combine(saveRoot,"room.log"),append:true){AutoFlush=true};
         using var proc=Process.Start(p)!;WindowState=FormWindowState.Minimized;
         proc.ErrorDataReceived+=(_,e)=>{

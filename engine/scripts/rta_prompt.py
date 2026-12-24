@@ -289,6 +289,21 @@ if "lootRoll" in hooks:
     ):
         inject(name, "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n    "+body+"\n#endif", "rta_room")
 
+if "rebornStack" in hooks:
+    inject("rebornStack", """#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    if(ps2::room::rebornSeparateStack(c)){
+        set32(c.r[21],c.r[21].w[0]+1);
+        goto L_@rebornStackNext;
+    }
+#endif""","rta_room")
+
+for hook in ("rebornSets", "rebornArmorClasses", "rebornItemRoll", "rebornItemName", "rebornMerchant",
+             "rebornTitleColor", "rebornSetTooltip", "rebornTooltipPrice", "rebornCanBuy", "rebornCharge", "rebornSale"):
+    if hook in hooks:
+        inject(hook, f"""#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    ps2::room::{hook}(c);
+#endif""", "rta_room")
+
 if "goldPickup" in hooks:
     inject("goldPickup", """#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
     if (ps2::room::goldPickup(c)) { c.pc=c.r[31].w[0]; return; }
@@ -436,6 +451,10 @@ motion=runpy.run_path(str(Path(__file__).with_name("rta_motion.py")))
 motion["generate"](disc,base/"rta_clips.hpp")
 runpy.run_path(str(Path(__file__).with_name("rta_glyphs.py")))["generate"](
     disc,base/"rta_glyphs.hpp",motion["models"],profile["game"]=="rta-eu-101")
+# The native routine has already excluded shields and checked for circlets.
+# Keep s3 (the wearer) intact and let the game append its own variant.
+inject("armorFamily", """    if(!c.r[2].d[0] && armor::fit(c.r[19].w[0],c.r[29].w[0]))
+        goto L_@armorPrefix;""","rta_armor")
 inject("drawEquipment", """    if(c.r[31].w[0]==0x@playerEquipmentReturn && c.r[10].w[0]==0xffffffffu){
         if(unsigned grip=sandbox_motion::bowGrip(c.r[4].w[0],c.r[7].w[0],c.r[21].w[0])){
             set32(c.r[7],grip);
@@ -663,6 +682,546 @@ def save_browser(text):
     return text
 
 text = unit.read_text()
+# Route spell operands through the extended registry only when the computed
+# address is in the verified table. Leave original code and other data intact.
+def patch_effects(pal):
+    # Apply modifiers before the disc consumes the confirmed damage packet.
+    for unit,addr,call in (('0005',0x116760 if pal else 0x116750,'skills::outgoingHit(c.r[16].w[0],c.f[20],c.r[17].w[0]);'),
+                           ('002C',0x1b3a08 if pal else 0x1b2cc0,'skills::incomingHit(c.r[4].w[0],c.r[31].w[0]);')):
+        path=base/f'unit_{unit}.cpp'
+        text=path.read_text()
+        key=f'L_{addr:08X}:\n'
+        if unit=='0005' and 'skills::outgoingHit(c.r[16].w[0],c.f[20]);' in text:
+            text=text.replace('skills::outgoingHit(c.r[16].w[0],c.f[20]);',call)
+            path.write_text(text)
+        if call not in text:
+            if text.count(key)!=1:raise ValueError(key)
+            path.write_text('#include "ps2/rta_skill_effects.hpp"\n'+text.replace(key,key+'    '+call+'\n'))
+
+    # Each site is a verified basic block or call return in both editions.
+    delta=0x1148 if pal else 0
+    def wave(addr):
+        return addr+delta
+    def label(addr):
+        return f'L_{addr:08X}'
+    sites={
+        0x1d5cd8 if pal else 0x1d4fbc: 'set32(c.r[2],skills::details(c.r[16].w[0],c.r[2].w[0],c.r[21].w[0],c.r[19].w[0]));',
+        0x110d48 if pal else 0x110d30:'if(skills::control(c.r[4].w[0])){c.pc=c.r[31].w[0];return;}',
+        wave(0x316f4c):'''skills::beginWave(c.r[18].w[0]);
+    if(auto s=skills::wave(c.r[18].w[0]); s && (s->shape==2 || s->shape==3))
+        set32(c.r[2],skills::waveRange(c.r[18].w[0],*s));''',
+        wave(0x317640):f'''if(!skills::accepts(c.r[17].w[0],c.r[19].w[0])){{
+        c.r[16].d[0]=c.r[21].d[0];goto {label(wave(0x317838))};
+    }}''',
+        wave(0x3177b0):'skills::hit(c.r[17].w[0],c.r[19].w[0],c.r[18].w[0],c.r[29].w[0]);',
+        wave(0x316e38):'if(auto s=skills::wave(c.r[18].w[0]);s && s->sound==1)set32(c.r[2],0);',
+    }
+    calls={wave(0x316e38):'set32(c.r[5],skills::audio(c.r[18].w[0],c.r[5].w[0],false));'}
+    for addr in (0x317294,0x3173e4,0x317534):
+        calls[wave(addr)]=f'if(skills::skipEmitter(c.r[17].w[0]))goto {label(wave(addr))};\n    set32(c.r[4],skills::particle(c.r[17].w[0],c.r[4].w[0]));'
+    queue=0x16d0c8 if pal else 0x16cfe0
+    blocks={wave(0x3170b4):('    fpu_compare(', 'skills::advance(c.r[17].w[0],c.f[22],c.f[0]);'),
+            queue:('    c.budget -=', '''if(auto s=skills::lookup(c.r[16].w[0]);s && s->animation && skills::actorAddress(c.r[30].w[0])){
+        unsigned actor=c.r[30].w[0],seat=ld32(actor+968);
+        if(seat<4 && c.r[4].w[0]==actor+276){
+            unsigned stance=ld8(skills::party+seat*0x4c30+0x4a86);
+            unsigned row=ld32(actor+36)+104*stance;
+            if(stance<8 && row>=0x80000 && row<0x1fff000){
+                unsigned motion=ld32(row+(s->animation==1?108:s->animation==2?100:s->animation==4?132:s->animation==5?164:116));
+                if(motion)set32(c.r[5],motion);
+            }
+        }
+    }''')}
+    for unitno in sorted({(a-0x100000)//0x4000 for a in (*sites,*calls,*blocks,wave(0x3177fc))}):
+        path=base/f'unit_{unitno:04X}.cpp'
+        text=path.read_text()
+        if '// Modular skill effects' in text:
+            # Upgrade an already generated game as well as clean builds.
+            if 'skills::particle(' in text and 'skills::skipEmitter(' not in text:
+                for addr in (0x317294,0x3173e4,0x317534):
+                    if (wave(addr)-0x100000)//0x4000!=unitno:continue
+                    end=text.index(label(wave(addr))+':')
+                    at=text.rindex('    set32(c.r[4],skills::particle(',0,end)
+                    text=text[:at]+f'    if(skills::skipEmitter(c.r[17].w[0]))goto {label(wave(addr))};\n'+text[at:]
+                path.write_text(text)
+            continue
+        for addr,code in sites.items():
+            if (addr-0x100000)//0x4000!=unitno:continue
+            key=label(addr)+':\n'
+            if text.count(key)!=1:raise ValueError(key)
+            text=text.replace(key,key+'    '+code+'\n')
+        for addr,(key,code) in blocks.items():
+            if (addr-0x100000)//0x4000!=unitno:continue
+            at=text.index(key,text.index(label(addr)+':'))
+            text=text[:at]+'    '+code+'\n'+text[at:]
+        for addr,code in calls.items():
+            if (addr-0x100000)//0x4000!=unitno:continue
+            at=text.index(f'    {{ c.r[31].sd[0] = static_cast<std::int32_t>(0x{addr:08X}u);')
+            text=text[:at]+'    '+code+'\n'+text[at:]
+        if (wave(0x3177fc)-0x100000)//0x4000==unitno:
+            at=text.index(f'0x{wave(0x3177fc):08X}u);')
+            at=text.index('if (depth',at)
+            text=text[:at]+'set32(c.r[5],skills::audio(c.r[17].w[0],c.r[5].w[0],true)); '+text[at:]
+        path.write_text('// Modular skill effects\n#include "ps2/rta_skill_effects.hpp"\n'+text)
+
+
+def patch_trees(pal):
+    if '// RTA class pages' in (base/'unit_002C.cpp').read_text():return
+    # Both the cursor and the drawing code choose a class page.
+    for unit in ('002C','0035'):
+        path=base/f'unit_{unit}.cpp'
+        text=path.read_text()
+        for offset in (18584,19304,20024,20744,21464,22304,23064):
+            reg=19 if unit=='002C' and offset==23064 else 2
+            expr=f'c.r[{reg}].w[0] + {offset+(6400 if pal else 0)}u'
+            if text.count(expr)!=1:raise ValueError('Unexpected class dispatch '+expr)
+            if 'skills::branch('+expr+')' not in text:
+                text=text.replace(expr,'skills::branch('+expr+')')
+        if text!=path.read_text():path.write_text(text)
+
+    # The tooltip stops at END, whereas learning searches all 48 slots.
+    # Start its lookup at the fixed extension slot for imported attributes.
+    path=base/'unit_0035.cpp'
+    text=path.read_text()
+    label='L_001D5B3C:' if pal else 'L_001D4E20:'
+    if '// Imported passive tooltip' not in text:
+        if text.count(label)!=1:raise ValueError(label)
+        text=text.replace(label,label+"""
+    // Imported passive tooltip
+    if(!c.r[18].w[0] && skills::registry().edited){
+        unsigned sp=c.r[29].w[0];
+        unsigned mask=ld32(ld32(sp+4940)+40*ld32(sp+4916)+8);
+        for(unsigned i=40;i<45;i++)if(mask && ld32(c.r[16].w[0]+56*i+40)==mask){
+            set32(c.r[18],i);set32(c.r[17],56*i);break;
+        }
+    }""")
+        path.write_text(text)
+
+    # The original input handler clamps scrolling to a constant per class.
+    path=base/'unit_0033.cpp'
+    text=path.read_text()
+    if '// Expanded tree scrolling' not in text:
+        end='L_001CEA64' if pal else 'L_001CDD2C'
+        site=text.index('    set32(c.r[3], ld32((c.r[5].w[0] + 80u)));',
+                        text.index('set32(c.r[7], 0u + 2239u);  if (t) { goto '+end))
+        site=text.index('\n',site)+1
+        code="""    if(c.r[3].w[0]<7){
+        const auto &branch=skills::registry().branches[c.r[3].w[0]];
+        if(branch.size){
+            unsigned bottom=0;
+            for(unsigned i=0;i<branch.size;i++)
+                if(branch.nodes[i].y>bottom)bottom=branch.nodes[i].y;
+            set32(c.r[7],bottom>170?bottom-170:0);
+            goto SCROLL;
+        }
+    }
+"""
+        path.write_text('// Expanded tree scrolling\n#include "ps2/rta_skills.hpp"\n'+text[:site]+code.replace('SCROLL',end)+text[site:])
+
+    # The disc draws pipes using class-specific, fixed coordinates. Edited pages
+    # draw clipped segments through the same solid rectangle path as the HUD.
+    path=base/'unit_0035.cpp'
+    text=path.read_text()
+    # Evaluate extended prerequisites before the disc's fixed mastery cases.
+    probe='    c.r[5].d[0] = ld64((c.r[16].w[0] + 24u));'
+    done='L_001D6488' if pal else 'L_001D576C'
+    if 'skills::requirements(' not in text:
+        if text.count(probe)!=1 or done+':' not in text:raise ValueError('Skill requirement hook changed')
+        text=text.replace(probe, """    if(auto allowed=skills::requirements(c.r[19].w[0],c.r[16].w[0])){
+        set32(c.r[18],*allowed?1u:0u);
+        goto """+done+""";
+    }
+"""+probe)
+    text=text.replace('if(n.parent==1 ? (id!=60 && id!=61) : n.parent!=p.source+2)continue;',
+                      'if(!n.connects(p.source,id))continue;')
+    if text!=path.read_text():path.write_text(text)
+    if '// Edited skill links' not in text and '// Regional skill pipes' not in text:
+        entry='L_001D670C:' if pal else 'L_001D59F0:'
+        start=text.index(entry)
+        site=text.index('    c.budget -= 20;',text.index('set32(c.r[22], c.r[30].w[0] - c.r[18].w[0]);',start))
+        skip='c.pc=0x001D8298u; [[clang::musttail]] return unit_0036(c,25u,depth);' if pal else 'goto L_001D757C;'
+        text=text[:site]+'''    if(c.r[3].w[0]<7 && skills::registry().branches[c.r[3].w[0]].size){
+        c.r[30].d[0]=c.r[2].d[0]^1ull;
+        '''+skip+'''
+    }
+'''+text[site:]
+        text=text.replace(entry,entry+'\n    // Edited skill links')
+        path.write_text(text)
+    path=base/'unit_001E.cpp'
+    text=path.read_text()
+    if '0x534b4943u' not in text:
+        a=text.index('L_0017AE90:' if pal else 'L_0017AB50:')
+        b=text.index('L_0017B288:' if pal else 'L_0017AF48:',a)
+        block=text[a:b]
+        # Size only the destination rectangle. The second field UV offset
+        # still depends on half the original interleaved texture height.
+        match='ld32(c.r[29].w[0]+256)=='+('0x001D8328u' if pal else '0x001D760Cu')+' && ld32(c.r[29].w[0]+420)==0x534b4943u'
+        width='ld16((c.r[18].w[0]))'
+        block=block.replace(width,'(('+match+') ? '+('42' if pal else '52')+'u : '+width+')')
+        height='set32(c.r[2], c.r[16].w[0] + c.r[2].w[0]);'
+        if block.count(height)!=3:raise ValueError('Skill sprite layout')
+        block=block.replace(height,'if('+match+')set32(c.r[2],'+str(16*(60 if pal else 52))+'u);\n    '+height)
+        path.write_text(text[:a]+block+text[b:])
+
+
+def patch_pipes(pal):
+    path=base/'unit_0035.cpp'
+    text=path.read_text()
+    if '// Regional skill pipes' in text:return
+    start=text.index('    // Edited skill links')
+    end=text.index('    set32(c.r[29], c.r[29].w[0] - 256u);',start)
+    code='''    // Regional skill pipes
+    if(!c.r[11].w[0] && skills::registry().edited){
+        skills::drawPipes(c.r[10].w[0],c.r[4].w[0],int(c.r[7].w[0])+25,183-int(c.r[8].w[0]),
+            [&](int x,int y,int X,int Y,unsigned color){
+                Cpu pen=c;
+                set32(pen.r[4],unsigned(x));set32(pen.r[5],unsigned(y));
+                set32(pen.r[6],unsigned(X));set32(pen.r[7],unsigned(Y));
+                set32(pen.r[8],5);set32(pen.r[9],color);
+                set32(pen.r[31],RETURN_PC);
+                pen.pc=FILL_PC;
+                call(pen,pen.pc,depth+1u);
+            });
+    }
+'''.replace('FILL_PC','0x0017C118u' if pal else '0x0017BD30u').replace('RETURN_PC','0x001D670Cu' if pal else '0x001D59F0u')
+    text=text[:start]+code+text[end:]
+    for limit in (7,16):
+        text=text.replace(f'if(c.r[3].w[0]<{limit} && skills::registry().branches[c.r[3].w[0]].size){{',
+                          'if(!skills::stockPipes(c.r[3].w[0])){')
+    key='if(!skills::stockPipes(c.r[3].w[0])){'
+    end=text.index('    c.budget -= 20;',text.index(key))
+    text=text[:end]+'    set32(c.r[3],skills::registry().base(c.r[3].w[0]));\n'+text[end:]
+    if 'ps2/rta_tree_art.hpp' not in text:text='#include "ps2/rta_tree_art.hpp"\n'+text
+    path.write_text(text)
+
+
+def patch_inventory_layers(pal):
+    # The stock sheet contains all of the old nodes and paths. Omit only
+    # this final background sprite when the layout has been rearranged.
+    path=base/'unit_0035.cpp'
+    text=path.read_text()
+    key='L_001D66A0:' if pal else 'L_001D5984:'
+    end='L_001D66DC' if pal else 'L_001D59C0'
+    if '// Baked tree sheet' not in text:
+        text=text.replace(key,key+f"""
+    // Baked tree sheet
+    if(auto job=skills::pageJob(ld32(c.r[29].w[0]+4940));job!=7 && !skills::stockPipes(job))goto {end};""")
+    text=text.replace('183-int(c.r[8]', '185-int(c.r[8]').replace('set32(pen.r[8],5);','set32(pen.r[8],3);')
+    path.write_text(text)
+    path=base/'unit_0037.cpp'
+    text=path.read_text()
+    key='L_001DEB68:' if pal else 'L_001DDDC8:'
+    if '// Spell wheel name' not in text:
+        text=text.replace(key,key+"""
+    // Spell wheel name. Original skill strings come from the disc.
+    if(auto id=ld16(c.r[17].w[0]);skills::registry().find(id) && skills::install())
+        set32(c.r[2],skills::title(ld32(skills::bank+4*id),c.r[2].w[0]));""")
+        path.write_text(text)
+
+
+def patch_classes(pal):
+    # Both regional equip paths read the compatibility class separately
+    # for cloth, other armor and weapons. Do not mutate the player record.
+    gear=base/'unit_0031.cpp'
+    text=gear.read_text()
+    if '// Class equipment permissions' not in text:
+        end=text.index('// RTA hook rebornArmorClasses')
+        start=text.rindex('    set32(c.r[7], ld32((c.r[19].w[0])));',0,end)
+        block=text[start:end]
+        for reg in (3,2,20):
+            key=f'ld32((c.r[{reg}].w[0] + 80u))'
+            if block.count(key)!=1:raise ValueError('Unexpected equipment class lookup')
+            block=block.replace(key,f'skills::equipmentClass(c.r[{reg}].w[0])')
+        gear.write_text('// Class equipment permissions\n#include "ps2/rta_skill_adapter.hpp"\n'+text[:start]+block+text[end:])
+    title=base/('unit_004A.cpp' if pal else 'unit_0049.cpp')
+    ui=title.read_text()
+    if '// Class medallion' not in ui:
+        key='    rta_options.sandbox.heading(c.r[29].w[0]+16);'
+        if ui.count(key)!=1:raise ValueError('Unexpected class selection hook')
+        code="""
+    // Class medallion. Use the same framed art as the skill tree.
+    if(auto i=ld8(rta_layout::naming);i<4){
+        const auto &pick=rta_options.sandbox.slots[i];
+        auto profile=skills::registry().profile(pick.job);
+        if(pick.choosing && profile && profile->icon){
+            if(auto tex=skills::treeTexture(profile->icon,true);tex && ld16(tex) && ld16(tex+2)){
+                Cpu draw=c;
+                set32(draw.r[4],tex);set32(draw.r[5],7);set32(draw.r[6],0x80808080);
+                draw.f[12]=std::bit_cast<unsigned>(226.f);
+                draw.f[13]=std::bit_cast<unsigned>(profile->name.size()>10?168.f:22.f);
+                draw.f[14]=std::bit_cast<unsigned>((rta_layout::pal?48.f:60.f)/ld16(tex));
+                draw.f[15]=std::bit_cast<unsigned>((rta_layout::pal?68.5714f:60.f)/ld16(tex+2));
+                set32(draw.r[29],c.r[29].w[0]-512);set32(draw.r[31],0x100000);
+                draw.budget=1000000;call(draw,rta_layout::lobbyIcon,0);
+            }
+        }
+    }"""
+        title.write_text('#include "ps2/rta_tree_art.hpp"\n'+ui.replace(key,key+code))
+    for unit in ('002C','0033','0035'):
+        path=base/f'unit_{unit}.cpp'
+        text=path.read_text()
+        if '// RTA class pages' in text:continue
+        if unit=='0033':
+            text=text.replace('branches[c.r[3].w[0]]','branches[skills::registry().identity(c.r[3].w[0],ld32(c.r[5].w[0]+skills::classOffset))]')
+        else:
+            hero='skills::party+c.r[17].w[0]*0x4c30' if unit=='002C' else 'ld32(c.r[29].w[0]+4920u)'
+            for offset in (18584,19304,20024,20744,21464,22304,23064):
+                reg=19 if unit=='002C' and offset==23064 else 2
+                expr=f'skills::branch(c.r[{reg}].w[0] + {offset+(6400 if pal else 0)}u)'
+                if text.count(expr)!=1:raise ValueError('Unexpected class page hook')
+                text=text.replace(expr,expr[:-1]+','+hero+')')
+            if unit=='002C':
+                site=text.index('    c.r[16].d[0] = ld64((c.r[29].w[0] + 16u));',text.index('L_001B3178:' if pal else 'L_001B2430:'))
+                text=text[:site]+'    rta_options.sandbox.finishClass(c.r[19].w[0]);\n'+text[site:]
+            else:
+                entry=text.index('// Edited skill links')
+                site=text.index('    set32(c.r[3], ld32((c.r[3].w[0])));',entry)
+                text=text[:site]+text[site:].replace('    set32(c.r[3], ld32((c.r[3].w[0])));','    set32(c.r[3],skills::classOf(c.r[3].w[0]-80));',1).replace('if(c.r[3].w[0]<7 && skills::registry().branches','if(c.r[3].w[0]<16 && skills::registry().branches',1)
+        path.write_text('// RTA class pages\n'+text)
+    patch_pipes(pal)
+
+
+def patch_companions(pal):
+    # Normal action dispatch uses the same ABI on both discs. Resume at the
+    # original call return so guest preemption still registers each effect once.
+    def add(unit,site,body):
+        path=base/f'unit_{unit:04X}.cpp'
+        text=path.read_text()
+        anchor='L_00'+site+':'
+        if body in text:return
+        if text.count(anchor)!=1:raise ValueError('Companion site changed: '+anchor)
+        if 'ps2/rta_skill_adapter.hpp' not in text:
+            text='#include "ps2/rta_skill_adapter.hpp"\n'+text
+        path.write_text(text.replace(anchor,anchor+'\n    '+body))
+    add(0x78,'2E3348' if pal else '2E21EC','skills::spawnedPet(c.r[21].w[0],c.r[17].w[0],c.r[18].w[0]);')
+    add(0x84,'311B3C' if pal else '3109E0','skills::spawnedPet(c.r[22].w[0],c.r[17].w[0],c.r[18].w[0]);')
+    # The second native check would reject a partial group until all members die.
+    add(0x29,'1A4CA0' if pal else '1A4360',"""if(auto skill=skills::lookup(c.r[19].w[0]);skill && !skill->pets.empty()){
+        unsigned seat=ld32(c.r[17].w[0]+968);
+        set32(c.r[2],seat<4 && skills::petCapacity(seat,*skill));
+    }""")
+    resume='001A4ED0' if pal else '001A45A0'
+    add(0x29,'1A4EA8' if pal else '1A4578',"""if(auto skill=skills::lookup(c.r[19].w[0]);skill && !skill->pets.empty()){
+        if(c.r[17].w[0]==ld32(skills::prediction)){set32(c.r[2],0);goto L_RETURN;}
+        set32(c.r[4],skills::nextPet(c.r[19].w[0],c.r[17].w[0],c.r[2].w[0],c.r[16].w[0],c.r[29].w[0],true));
+        goto petDispatch;
+    }
+    if(false){
+    petDispatch:
+        unsigned obj=c.r[4].w[0];
+        if(!obj){set32(c.r[2],0);goto L_RETURN;}
+        unsigned b=skills::petSeat(ld32(c.r[17].w[0]+968)),method=ld32(obj+96)+16;
+        set32(c.r[4],obj+static_cast<std::int16_t>(ld16(method)));
+        set32(c.r[5],ld32(b+4));set32(c.r[6],c.r[17].w[0]);set32(c.r[7],c.r[29].w[0]);set32(c.r[8],ld32(b+8));
+        set32(c.r[31],0xRETURNu);
+        c.pc=ld32(method+4);call(c,c.pc,depth+1u);
+        if(c.pc!=0xRETURNu)return;
+        goto L_RETURN;
+    }""".replace('RETURN',resume))
+    add(0x29,'1A4F18' if pal else '1A45E8',"""if(auto skill=skills::lookup(c.r[19].w[0]);skill && !skill->pets.empty()){
+        unsigned next=skills::nextPet(c.r[19].w[0],c.r[17].w[0],0,0,c.r[29].w[0],false);
+        if(next){set32(c.r[4],next);goto petDispatch;}
+    }""")
+    add(0x2a,'1ABFB8' if pal else '1AB620',"""if(auto skill=skills::lookup(c.r[16].w[0]);skill && !skill->pets.empty()){
+        unsigned seat=ld32(c.r[30].w[0]+968);
+        set32(c.r[2],seat<4 && skills::petCapacity(seat,*skill));
+    }""")
+
+
+def patch_weapon_casts(pal):
+    # Weapon casts check the selected shortcut before the swing, then commit
+    # in a separate dispatcher. Multifire also reads a literal ID for ammo.
+    def insert(unit,anchor,code):
+        path=base/f'unit_{unit:04X}.cpp'
+        text=path.read_text()
+        # A normal cast already spent its cooldown before reaching the shared dispatcher.
+        legacy="if(c.r[2].w[0] && !skills::ready(c.r[19].w[0],c.r[17].w[0]))set32(c.r[2],0);"
+        if legacy in text:
+            text=text.replace(legacy,"if(c.r[2].w[0] && ld32(c.r[19].w[0]+8)>=7 && !skills::ready(c.r[19].w[0],c.r[17].w[0]))set32(c.r[2],0);")
+            path.write_text(text)
+        if code in text:return
+        if text.count(anchor)!=1:raise ValueError('Weapon skill path changed: '+anchor)
+        path.write_text(text.replace(anchor,anchor+'\n    '+code))
+    insert(0x29,'L_001A79C8:' if pal else 'L_001A7090:', '''if(c.r[2].w[0]){
+        unsigned id=ld16(c.r[18].w[0]+32);
+        if(skills::registry().find(id) && !skills::ready(skills::object(id-102),c.r[30].w[0],false))set32(c.r[2],0);
+    }''')
+    insert(0x29,'L_001A4CA0:' if pal else 'L_001A4360:',
+           'if(c.r[2].w[0] && ld32(c.r[19].w[0]+8)>=7 && !skills::ready(c.r[19].w[0],c.r[17].w[0]))set32(c.r[2],0);')
+    insert(0x2a,'''c.r[3].sd[0] = static_cast<std::int16_t>(ld16((c.r[23].w[0] + 32u)));
+    set32(c.r[2], 0u + 46u);''','''if(auto skill=skills::registry().find(c.r[3].w[0]);skill && skill->native==46){
+        set32(c.r[COUNT],ld32(c.r[29].w[0]+3672));
+        set32(c.r[16],skills::object(skill->slot-102));
+        set32(c.r[2],skills::rank(c.r[17].w[0],skill->slot));
+        goto L_RETURN;
+    }'''.replace('COUNT','21' if pal else '20').replace('RETURN','001A99C8' if pal else '001A9028'))
+
+
+def patch_rank_values(base,pal):
+    path=base/'unit_00B2.cpp'
+    text=path.read_text()
+    if 'skills::statRule(' in text:return
+    for addr in (('003C9EEC','003C9F80') if pal else ('003C85FC','003C8690')):
+        label='L_'+addr+':'
+        if text.count(label)!=1:raise ValueError('Rank calculator moved')
+        text=text.replace(label,label+"""
+    if(auto rule=skills::statRule(c.r[4].w[0],c.r[5].w[0])){
+        unsigned n=c.r[6].w[0];
+        set32(c.r[2],n?rule->at(n):0);
+        c.pc=c.r[31].w[0];return;
+    }""")
+    path.write_text('#include "ps2/rta_skill_adapter.hpp"\n'+text)
+
+
+def patch_combat_rules(base,pal):
+    # Apply at common instruction boundaries, including the EU offline path.
+    sites=[
+        ('003A','1E8E40','1E9BB4','skills::rules::nativeCritical(c.r[20].w[0],c.r[18].w[0]);'),
+        ('002A','1A8190','1A8AE0','skills::rules::haste(c.r[23].w[0],c.f[20]);'),
+        ('002A','1A9FF8','1AA998','skills::rules::haste(c.r[23].w[0],c.f[25]);'),
+        ('002A','1A94A8','1A9E48','skills::rules::discount(c.r[18].w[0],c.f[1]);'),
+        ('0029','1A7230','1A7B68','skills::rules::discount(c.r[20].w[0],c.f[20]);'),
+        ('0034','1D3150','1D3E84','skills::rules::reward(c.r[4].w[0],c.r[5].w[0],skills::rules::Experience);'),
+        ('0037','1DC268','1DD008','skills::rules::reward(c.r[4].w[0],c.r[6].w[0],skills::rules::Gold);')]
+    armor=base/'unit_002D.cpp'
+    text=armor.read_text()
+    anchor='rta_options.sandbox.resist(c.r[19].w[0]);'
+    if 'skills::rules::Armor' not in text:
+        if text.count(anchor)!=1:raise ValueError(anchor)
+        armor.write_text(text.replace(anchor,anchor+'\n    set32(c.r[23],c.r[23].w[0]+skills::rules::playerStat(c.r[19].w[0],skills::rules::Armor));'))
+    for unit,us,eu,code in sites:
+        path=base/f'unit_{unit}.cpp'
+        text=path.read_text()
+        tag='L_00'+(eu if pal else us)+':'
+        if text.count(tag)!=1:raise ValueError(tag)
+        line=tag+'\n    '+code
+        if line not in text:
+            if '#include "ps2/rta_skill_adapter.hpp"' not in text:text='#include "ps2/rta_skill_adapter.hpp"\n'+text
+            path.write_text(text.replace(tag,line))
+
+def patch_skills():
+    # Update pre-existing generated units before the per-site idempotence checks.
+    for index in ('0035','0072','0073','0079','0085','0086'):
+        unit=base/f'unit_{index}.cpp'
+        if not unit.exists():continue
+        old=unit.read_text()
+        updated=old.replace('float(skill->mana)','float(skill->value(0,c.r[5].w[0],skill->mana))')
+        updated=updated.replace('s->range+s->radius','skills::waveRange(c.r[18].w[0],*s)')
+        updated=updated.replace('skills::details(c.r[16].w[0],c.r[2].w[0])','skills::details(c.r[16].w[0],c.r[2].w[0],c.r[21].w[0],c.r[19].w[0])')
+        updated=updated.replace('skills::rankText(c.r[16].w[0],c.r[29].w[0],c.r[21].w[0])','skills::rankText(c.r[16].w[0],c.r[29].w[0],c.r[21].w[0],c.r[19].w[0])')
+        if updated!=old:unit.write_text(updated)
+    patch_rank_values(base,profile["game"]=="rta-eu-101")
+    pal=profile['game']=='rta-eu-101'
+    patch_combat_rules(base,pal)
+    if pal:
+        import runpy
+        runpy.run_path(str(Path(__file__).with_name("rta_simulation.py")))["character_addresses"](base)
+    off=13712 if pal else 20112
+    start=27864 if pal else 21464
+    resume='001D82BC' if pal else '001D75A0'
+    patches={
+        ('1A5B8C' if pal else '1A525C'):'skills::step(c.r[30].w[0]);',
+        ('1D67CC' if pal else '1D5AB0'):'''st32(c.r[29].w[0]+148,
+        skills::nodeIcon(c.r[23].w[0],c.r[21].w[0],c.r[19].w[0],c.r[16].w[0],int(c.r[18].w[0])));''',
+        ('1D8328' if pal else '1D760C'):'''if(unsigned id=ld32(c.r[29].w[0]+148); (id>=300 && id<440) || (id && id<=101) || skills::registry().find(id)){
+        if(auto tex=skills::treeTexture(id)){
+            st32(c.r[29].w[0]+148,0x534b4944u);
+            set32(c.r[2],tex);
+            goto L_RETURN;
+        }
+        if(id>=300)goto L_FRAME_done;
+        st32(c.r[29].w[0]+148,0x534b4943u);
+        unsigned obj=ld32(skills::bank+id*4);
+        unsigned method=ld32(obj+96)+56;
+        set32(c.r[4],obj+static_cast<std::int16_t>(ld16(method)));
+        set32(c.r[31],0xRETURNu);
+        c.pc=ld32(method+4);
+        call(c,c.pc,depth+1u);
+        if(c.pc!=0xRETURNu)return;
+        goto L_RETURN;
+    }
+L_FRAME_done:'''.replace('RETURN',resume).replace('FRAME','001D8328' if pal else '001D760C'),
+        ('1D82F4' if pal else '1D75D8'):'''if(ld32(c.r[29].w[0]+148)==0x534b4944u)set32(c.r[3],128);
+    if(ld32(c.r[29].w[0]+148)==0x534b4943u){
+        set32(c.r[5],c.r[5].w[0]+ICON_X);
+        set32(c.r[6],c.r[6].w[0]+20);
+        set32(c.r[3],c.r[20].w[0]?128:72);
+    }'''.replace('ICON_X','5' if pal else '8'),
+        ('1EB2CC' if pal else '1EA554'):'''if(!c.r[2].w[0]){
+        auto actor=c.r[18].w[0];
+        auto seat=ld32(actor+968);
+        for(unsigned i=0;i<skills::registry().count;i++){
+            auto &s=skills::registry().entries[i];
+            if(s.type!=3 || !skills::eligible(seat,s))continue;
+            if(auto n=skills::rank(seat,s.slot)){
+                set32(c.r[4],skills::object(i));set32(c.r[5],actor);
+                set32(c.r[6],c.r[20].w[0]);set32(c.r[7],n);
+                set32(c.r[31],0xRETURNu);
+                c.pc=0xHANDLERu;
+                call(c,c.pc,depth+1u);
+                if(c.pc!=0xRETURNu)return;
+                goto L_RETURN;
+            }
+        }
+    }'''.replace('RETURN','001EB2E8' if pal else '001EA570').replace('HANDLER','002DEE2C' if pal else '002DDCCC'),
+        ('1D5C88' if pal else '1D4F6C'):'set32(c.r[2],skills::title(c.r[16].w[0],c.r[2].w[0]));',
+        ('1ABFB8' if pal else '1AB620'):'if(c.r[2].w[0] && !skills::ready(c.r[16].w[0],c.r[30].w[0]))set32(c.r[2],0);',
+        ('1C3358' if pal else '1C2648'):'if(c.r[5].w[0]==1 && !skills::learn(c.r[4].w[0],c.r[6].w[0])){c.pc=c.r[31].w[0];return;}',
+    }
+    # The bolt and enchantment use literal costs instead of stat column four.
+    for site in (('2CC470','2E5F44') if pal else ('2CB33C','2E4DCC')):
+        patches[site]='''if(auto skill=skills::lookup(c.r[4].w[0])){
+        c.f[0]=std::bit_cast<unsigned>(float(skill->value(0,c.r[5].w[0],skill->mana)));c.pc=c.r[31].w[0];return;
+    }'''
+    for path in base.glob('unit_*.cpp'):
+        text=path.read_text()
+        if '// Wizard skill registry' in text:
+            # Replace earlier frame hooks in place. The US entry and
+            # sprite draw are in one unit, while PAL splits them in two.
+            for addr,code in patches.items():
+                key='L_00'+addr+':\n'
+                if key not in text or code in text:continue
+                start=text.index(key)+len(key)
+                if addr in ('1D67CC','1D5AB0') and text.startswith('    st32(c.r[29].w[0]+148,',start):
+                    text=text[:start]+text[text.index(';',start)+1:].lstrip('\n')
+                if addr in ('1D8328','1D760C','1D82F4','1D75D8') and '0x534b4943u' in text:
+                    text=text[:start]+text[text.index('\n    }',start)+7:]
+                if code not in text:
+                    text=text.replace(key,key+'    '+code+'\n')
+                    path.write_text(text)
+            continue
+        old=text
+        expr=r'c[.]r\[\d+\][.]w\[0\] - '+str(off)+'u'
+        text=re.sub(expr,lambda m:'skills::address('+m[0]+')',text)
+        if path.stem in ('unit_002C','unit_0035'):
+            key=f'c.r[2].w[0] + {start}u'
+            if text.count(key)!=1:raise ValueError('Wizard skill tree layout changed')
+            text=text.replace(key,'skills::branch('+key+')')
+        for addr,code in patches.items():
+            key='L_00'+addr+':\n'
+            text=text.replace(key,key+'    '+code+'\n')
+        if old!=text:
+            path.write_text('// Wizard skill registry\n#include "ps2/rta_skill_adapter.hpp"\n'+text)
+
+
+    unit=base/('unit_0036.cpp' if pal else 'unit_0035.cpp')
+    text=unit.read_text()
+    if 'ps2/rta_tree_art.hpp' not in text:
+        unit.write_text('#include "ps2/rta_tree_art.hpp"\n'+text)
+    patch_weapon_casts(pal)
+    patch_companions(pal)
+    patch_trees(pal)
+    patch_classes(pal)
+    patch_inventory_layers(pal)
+    patch_effects(pal)
+    path=base/'unit_0035.cpp'
+    content=path.read_text()
+    if 'skills::rankText(' not in content:
+        site='L_001D5D24:' if pal else 'L_001D5008:'
+        if content.count(site)!=1:raise ValueError(site)
+        path.write_text(content.replace(site,site+'\n    skills::rankText(c.r[16].w[0],c.r[29].w[0],c.r[21].w[0],c.r[19].w[0]);'))
+
+
 # During fade-out the original branch loads a second animation value into
 # register 2 in its delay slot. Jumping straight to wait leaves a stale value
 # there and can keep the browser from advancing to the Cancel result.
@@ -681,6 +1240,7 @@ if '// RTA two-step save' in text:
     updated=save_browser(text)
     if updated!=unit.read_text():
         unit.write_text(updated)
+    patch_skills()
     sys.exit(0)
 if '// RTA save prompt' in text:
     raise SystemExit('Regenerate the EE units before updating the old save prompt')
@@ -733,3 +1293,5 @@ if profile["game"] == "rta-eu-101":
     import runpy
     from pathlib import Path
     runpy.run_path(str(Path(__file__).with_name("rta_simulation.py")))["apply"](base)
+
+patch_skills()

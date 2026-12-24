@@ -1,8 +1,10 @@
 """Convert the running game's page stream to atomic generations of individual save files."""
+import hashlib, struct
 import os, sys, time, json, contextlib, re, shutil, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mcformat as mc
+import rta_content
 
 # Container format only. Guest slot bytes and disc-specific filenames stay intact.
 FORMAT = b'1'
@@ -17,6 +19,135 @@ def generation_format(directory):
     except FileNotFoundError:
         return 0  # original unversioned index.json
     return 1
+
+
+# Native attribute indices for masks 16, 64, 512, 131072 and 262144.
+# Both discs use the first matching table entry. A foreign passive uses
+# the reserved index 40 + mask index when importAbility finds no entry.
+MASKS=(16,64,512,131072,262144)
+PASSIVES=((4,3,42,2,5),(5,4,6,43,44),(4,3,5,43,2),(40,4,42,43,3),
+          (2,5,6,43,44),(2,1,3,43,0),(2,1,3,43,0))
+
+
+def refund_plan(gameplay,digest,directory=None):
+    if not gameplay:return {}
+    if hashlib.sha256(gameplay.encode('ascii')).hexdigest()!=digest:
+        raise ValueError('Cannot verify skill assignments for this save.')
+    trees=rta_content.trees
+    previous=[]
+    if directory and (directory/'content.json').exists():
+        old=json.loads((directory/'content.json').read_bytes())['gameplay']
+        if old!=digest:
+            previous=rta_content.OLD_DONORS.get(old,[])
+            if rta_content.RELEASE_HASH is None:
+                cached=directory.parent.parent/'ContentCache'/('official-'+old+'.bin')
+                if cached.is_file() and cached.stat().st_size<=rta_content.PACK_LIMIT:
+                    data=cached.read_bytes()
+                    if hashlib.sha256(data).hexdigest()==old:
+                        previous=rta_content.donor_sources(data.decode('ascii'))
+                else:
+                    history=rta_content.release_history(Path(__file__).resolve().parents[2]/'Content')
+                    previous=rta_content.donor_sources(history.get(old,''))
+    branches={}
+    profiles={}
+    custom=set()
+    active_spells=set()
+    for row in gameplay.partition('~')[2].split(';'):
+        if not row or row.startswith('o,'):continue
+        fields=row.split(',')
+        if fields[0]=='c':
+            profiles[int(fields[1])]=rta_content.parse_class(row.encode('ascii'))
+        elif fields[0]=='t':
+            branches.setdefault(int(fields[1]),set()).add(int(fields[2]))
+        else:
+            custom.add(int(fields[3]))
+            if int(fields[2]) not in (3,5,6,7,8,10):active_spells.add(int(fields[3]))
+    result={}
+    for job,name in [*enumerate(trees.CLASS_IDS),*((i,c['base']) for i,c in profiles.items() if i>=8)]:
+        base=trees.CLASS_IDS.index(name)
+        native=trees.TREES[name]
+        def identity(src):
+            if 102<=src<230:return (src,1)
+            return tuple((native[src] if src<102 else trees.DONORS[src])[:2])
+        pool={identity(i) for i in range(len(native))}|{identity(i) for i in custom}
+        pool.update(identity(i) for j,i in previous if j==job)
+        active={identity(i) for i in branches.get(job,range(len(native)))}
+        if not branches and job==4:active.update(identity(i) for i in custom)
+        removed=pool-active
+        if not removed and job<8 and job not in profiles:continue
+        starters={node[0] for node,level in zip(native,trees.LEVELS[name]) if level==1 and node[1]}
+        if job in profiles:starters.add(profiles[job]['starter'])
+        spells={key for key,kind in removed if kind}
+        attrs={239+PASSIVES[base][MASKS.index(key)] for key,kind in removed if not kind}
+        result[job]=(spells,attrs,starters)
+    if profiles:
+        result['profiles']=profiles
+        result['book']={j:p['starter'] for j,p in profiles.items()
+                        if p['starter'] in active_spells or p['starter'] in rta_content.NATIVE_SKILLS}
+    return result
+
+
+def refund_slot(data,plan):
+    """Build an in-memory card copy. Only a normal save publishes a new generation."""
+    if len(data)!=0x4bc78:return data
+    stride,count=struct.unpack_from('<HH',data,0x68)
+    if stride!=0x4c30 or not 1<=count<=4 or struct.unpack_from('<I',data,0x31c)[0]!=count:return data
+    out=bytearray(data)
+    for seat in range(count):
+        start=0x32e+seat*0x4c3e
+        hero=memoryview(out)[start:start+stride]
+        job=struct.unpack_from('<I',hero,80)[0]
+        if not hero[0] or not hero[88]:continue
+        tag=struct.unpack_from('<I',hero,19500)[0]
+        if tag>>8==0x434c53:
+            profile=plan.get('profiles',{}).get(tag&255)
+            if not profile or tag&255<8 or rta_content.trees.CLASS_IDS.index(profile['base'])!=job:
+                raise ValueError('Missing custom class. Restore the matching content pack.')
+            job=tag&255
+        if job not in plan:continue
+        spells,attrs,starters=plan[job]
+        refund=0
+        seen=set()
+        kept=[]
+        for at in range(0x4b08,0x4bc8,4):
+            spell,rank=struct.unpack_from('<HH',hero,at)
+            if spell==65535:break
+            if not 1<=spell<230 or spell in seen or not 1<=rank<=20:
+                raise ValueError('Invalid learned ranks. Cannot refund skill points safely.')
+            seen.add(spell)
+            if spell in spells:refund+=rank-int(spell in starters)
+            else:kept.append((spell,rank))
+        else:raise ValueError('Unterminated learned skill list.')
+        if len(kept)!=len(seen):
+            for i,entry in enumerate(kept):
+                struct.pack_into('<HH',hero,0x4b08+i*4,*entry)
+            hero[0x4b08+4*len(kept):at]=b'\xff'*(4*(len(seen)-len(kept)))
+        for at in range(0x4460,0x4460+8*104,104):
+            if struct.unpack_from('<H',hero,at)[0] in spells:
+                hero[at-32:at+72]=bytes(32)+b'\xff\xff'+bytes(70)
+        # Earlier custom classes learned their starting spell without a book
+        # entry. Fill one free slot on the in-memory copy and respect later edits.
+        starter=plan.get('book',{}).get(job)
+        if starter and not hero[19499] and any(id==starter for id,_ in kept):
+            book=[struct.unpack_from('<h',hero,0x4460+104*k)[0] for k in range(8)]
+            if starter not in book and -1 in book:
+                at=0x4460+104*book.index(-1)
+                hero[at-32:at+72]=struct.pack('<32sII',b'newstyle',starter,1)+bytes(64)
+            hero[19499]=1
+        # Repair the old ID-only starter even if that build set the migration flag.
+        if starter and any(id==starter for id,_ in kept):
+            for at in range(0x4460,0x4460+8*104,104):
+                if hero[at-32:at+8]==struct.pack('<32sII',b'',starter,1):
+                    hero[at-32:at-23]=b'newstyle\0'
+        for at in attrs:
+            if 1<=hero[at]<=20:
+                refund+=hero[at]
+                hero[at]=0
+        if refund:
+            points=struct.unpack_from('<i',hero,232)[0]
+            if not 0<=points<=0x7fffffff-refund:raise ValueError('Invalid skill point balance.')
+            struct.pack_into('<i',hero,232,points+refund)
+    return bytes(out)
 
 
 def load(root, generation=None, *, prefix=False):
@@ -36,6 +167,8 @@ def load(root, generation=None, *, prefix=False):
                 raise
             return mc.make_card(time.localtime(), items=[], prefix=prefix)
         generation_format(directory)
+        rta_content.validate(directory, os.environ.get("RTA_CONTENT_HASH",""))
+        plan=refund_plan(os.environ.get("RTA_CONTENT_V1"),os.environ.get("RTA_CONTENT_HASH"),directory)
         for i, (kind, name, size) in enumerate(json.loads((directory / 'index.json').read_text())):
             if kind == 'folder':
                 items.append((kind, name))
@@ -43,6 +176,7 @@ def load(root, generation=None, *, prefix=False):
                 data = (directory / f'{i:03}.sav').read_bytes()
                 if len(data) != size:
                     raise ValueError('Incomplete save')
+                if re.search(r'_slot[0-4]$',name):data=refund_slot(data,plan)
                 items.append((kind, name, data))
             else:
                 raise ValueError('Invalid save')
@@ -127,13 +261,34 @@ def sync_folder(path):
                 os.close(fd)
 
 
-def publish(root, items):
+def migrate_original(root, destination, digest):
+    """Explicit one-way copy. Never modify, merge or overwrite progression."""
+    if os.environ.get('RTA_CONTENT_HASH'):
+        raise ValueError("Expected an Original save source")
+    extension = rta_content.extension(digest)
+    version = (root/'current').read_text().strip()
+    if not re.fullmatch('[0-9]{19}', version) or destination.resolve().is_relative_to(root.resolve()):
+        raise ValueError('Invalid migration paths or generation')
+    raw = load(root, version)
+    items = []
+    with contextlib.redirect_stdout(sys.stderr):
+        if mc.check_card('RTA', raw, items) or not items:
+            raise ValueError('Empty or invalid save generation')
+    check_slots(None, items)
+    destination.mkdir(mode=0o700, parents=True, exist_ok=False)
+    return publish(destination, items, migration=extension)
+
+
+def publish(root, items, *, migration=None):
     root.mkdir(parents=True, exist_ok=True)
+    if migration and (root/'current').exists():
+        raise ValueError("Migration requires fresh progression")
     previous = None
     if (root / 'current').exists():
         current = (root / 'current').read_text().strip()
         if not re.fullmatch(r'[0-9]{19}', current):
             raise ValueError('Bad generation')
+        rta_content.validate(root/current, os.environ.get("RTA_CONTENT_HASH",""))
         if generation_format(root / current) == 0:
             # Validate the original before converting on the first successful write.
             # A reset with no surviving generations is still a fresh card.
@@ -152,6 +307,10 @@ def publish(root, items):
                 durable_file(folder / f'{i:03}.sav', data[0])
             manifest.append([kind, name, len(data[0]) if data else 0])
         durable_file(folder / 'index.json', json.dumps(manifest, indent=2).encode())
+        digest = os.environ.get("RTA_CONTENT_HASH")
+        if digest or migration:
+            payload = migration or rta_content.extension(digest)
+            durable_file(folder / 'content.json', json.dumps(payload).encode())
         durable_file(folder / 'format', FORMAT)
         durable_file(stage / 'pointer', version.encode())
         if previous:
@@ -191,6 +350,8 @@ if __name__ == '__main__':
         data = load(root, prefix=True)
         sys.stdout.buffer.write((len(data) // mc.RAW_PAGE).to_bytes(2, 'little'))
         sys.stdout.buffer.write(data)
+    elif sys.argv[1] == 'migrate-copy' and len(sys.argv) == 4:
+        print(migrate_original(root, Path(sys.argv[2]), sys.argv[3]))
     elif sys.argv[1] == 'recover-copy' and len(sys.argv) == 4:
         print(recover_copy(root, sys.argv[2], Path(sys.argv[3])))
     elif sys.argv[1] == 'store-completion':

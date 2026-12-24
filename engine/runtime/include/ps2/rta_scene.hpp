@@ -1,5 +1,7 @@
 #pragma once
 #include "ps2/os.hpp"
+#include "ps2/disc.hpp"
+#include "ps2/rta_archive.hpp"
 #include "champions/content.hpp"
 #include "ps2/cpu.hpp"
 #include "ps2/memory.hpp"
@@ -17,6 +19,7 @@
 #include "ps2/rta_ui.hpp"
 #include "ps2/rta_tracks.hpp"
 #include "ps2/rta_motion_reads.hpp"
+#include "ps2/rta_skill_trails.hpp"
 
 // Scene inputs and the optional native queue handoff run on the EE thread.
 // The GS consumes queued work independently and joins by vblank number on disk.
@@ -172,16 +175,16 @@ inline unsigned wornCount=0;
 inline bridge::Models models{};
 inline unsigned firstJoint{},jointCount{},currentPose{};
 // Relocated model offsets describe ISO mesh sections in LOD-major order.
-inline void selectParts(unsigned model,unsigned hidden,unsigned pose,std::uint64_t variant=0){
+inline void selectParts(unsigned model,std::uint64_t visible,unsigned pose,std::uint64_t variant=0){
     if(!pose || !valid(model,40))return;
     unsigned n=ld8(model+18),levels=ld8(model+38);
-    if(!n || n>32 || !levels || levels>127)return;
+    if(!n || n>64 || !levels || levels>127)return;
     // Use the full-detail ISO mesh. The mask identifies equipped body sections.
     unsigned row=model+40;
     if(!valid(row,4*(n+1)))return;
     unsigned start=ld32(row);
     for(unsigned i=0;i<=n;i++){
-        if(i<n && (hidden&(1u<<i)))continue;
+        if(i<n && (visible&(1ull<<i)))continue;
         unsigned end=ld32(row+4*i),bytes=end-start;
         if(bytes && bytes<=(1u<<20) && bytes>=64 && valid(start,bytes)){
             if(models.parts>=256){++models.rejected;return;}
@@ -417,7 +420,7 @@ struct ActorPool {
         if(!valid(node,8) || ld32(node+4)!=p+8 || !valid(ld32(p+72),48) ||
            !ld8(p+280) || ld8(p+280)>16 || !valid(ld32(p+284),80))return 0;
         auto mesh=[](unsigned m){
-            return valid(m,48) && ld8(m+18) && ld8(m+18)<=32 && ld8(m+38) &&
+            return valid(m,48) && ld8(m+18) && ld8(m+18)<=64 && ld8(m+38) &&
                 valid(ld32(m+40),64) && ld32(m+40)>=m+40 && ld32(m+40)-m<1048576;
         };
         auto vif=[](unsigned name,unsigned length){
@@ -442,11 +445,11 @@ struct ActorPool {
 // Unlisted script subclasses sometimes inherit a standard resident
 // mesh/texture pair. Accept only a complete LOD table whose first section
 // begins with a position stream, never arbitrary words in an object slot.
-inline bool residentPair(unsigned m,unsigned tex){
+inline bool residentPair(unsigned m,unsigned tex,unsigned maxSections=32){
     if(!valid(m,48) || !valid(tex,32) || !ld16(tex) || !ld16(tex+2) ||
        ld16(tex)>1024 || ld16(tex+2)>1024 || !ld16(tex+6))return false;
     unsigned n=ld8(m+18),lod=ld8(m+38);
-    if(!n || n>32 || !lod || lod>127 || !valid(m+40,4*(n+1)))return false;
+    if(!n || n>maxSections || !lod || lod>127 || !valid(m+40,4*(n+1)))return false;
     auto start=ld32(m+40);
     if(start<m+40+4*(n+1) || start-m>1048576 || !valid(start,64) ||
        ld8(start)<3 || ld8(start)>41 || ld32(start)!=(0x04000000u|ld8(start)) ||
@@ -473,12 +476,30 @@ struct PropPool {
         else if(last-first>512*384 || (last-first)%384)return {};
         return pool;
     }
-    struct Item {unsigned mesh,mask,action;bool quarterTurn,physics,pickup{};};
+    struct Item {
+        unsigned mesh;
+        std::uint64_t mask;
+        unsigned action;
+        bool quarterTurn,physics,pickup{};
+    };
     Item lookup(unsigned p)const{
         if(p<start || p>=end || (p-start)%384 || slots.vacant[(p-start)/384])return {};
         auto node=ld32(p+8);
         if(!valid(node,8) || ld32(node+4)!=p+8)return {};
         switch(ld32(p+72)-delta){
+            case 0x511a88:{
+                // Gold lives in a small prop slot. Its mesh and texture are
+                // cached FX resources, independent of the inventory table.
+                unsigned ref=delta?0x6e2bc0:0x6e01c0;
+                unsigned epoch=ld32(delta?0x41d878:0x41bf78);
+                unsigned mesh=ld32(ref+12),amount=ld32(p+128);
+                if(!amount || ld32(ref)!=epoch || ld32(ref+16)!=epoch ||
+                   !valid(mesh,300) || ld8(mesh+18)!=64 ||
+                   !residentPair(mesh,ld32(ref+28),64))return {};
+                // Both editions draw the first min(amount,62)+1 sections.
+                auto mask=(1ull<<(std::min(amount,62u)+1))-1;
+                return {mesh,mask,p+88,true,false,true};
+            }
             case 0x511728:return {ld32(p+76),ld32(p+352),0,true,false};
             case 0x511848:return {ld32(p+92),ld32(p+144),ld8(p+104)?p+100:0,true,false};
             case 0x5117b8:return {ld32(p+88),~0u,0,true,false};
@@ -659,7 +680,7 @@ inline unsigned idlePortrait(PreviewInput& preview,unsigned slot,unsigned race,u
         std::fprintf(stderr,"[portrait] model=%u idle=%.2f joints=%zu slot=%u\n",race,time,rig.bones.size(),slot);
     return unsigned(rig.bones.size());
 }
-inline void selectCharacter(unsigned p,unsigned model,const float (&local)[12],const float (&camera)[16],unsigned mask,unsigned texture=0,unsigned slot=4,unsigned race=~0u,unsigned job=~0u,Presentation mode=Presentation::world){
+inline void selectCharacter(unsigned p,unsigned model,const float (&local)[12],const float (&camera)[16],std::uint64_t mask,unsigned texture=0,unsigned slot=4,unsigned race=~0u,unsigned job=~0u,Presentation mode=Presentation::world){
     auto& pose=models.pose[models.poses];
     if(mode!=Presentation::inventory){
         bridge::Models::project(pose,local,camera);
@@ -748,7 +769,7 @@ inline void place(unsigned object,unsigned model,const float (&view)[16]){
 }
 // WORLD contains interleaved terrain and linked model records. Enumerate
 // the latter even when the old spatial traversal skipped their cells.
-inline void attach(unsigned,unsigned,unsigned,unsigned,unsigned,unsigned=~0u);
+inline void attach(unsigned,unsigned,unsigned,unsigned,unsigned,unsigned=~0u,bool=false);
 // Character creation keeps five cached outfits, with eight part records
 // per outfit. Their keys are race descriptors, independent of actor order.
 struct Preview {
@@ -763,7 +784,7 @@ struct Preview {
         }
         return true;
     }
-    bool hidden(unsigned detail)const{
+    static bool hidden(unsigned record,unsigned detail){
         if(!record)return false;
         auto name=[](unsigned addr){
             if(addr<0x100000 || addr>0x2000000-64)return std::string_view{};
@@ -776,6 +797,7 @@ struct Preview {
             unsigned item=ld32(record+17392+4*slot);
             return valid(item,4)?ld32(item):0u;
         };
+        if(!detail && (race==11 || (race==10 && ld8(record+35)==4)))return false;
         auto head=definition(11);
         if(valid(head,64)){
             auto id=name(ld32(head));
@@ -820,16 +842,16 @@ struct Preview {
     unsigned parts(unsigned body,bool draw)const{
         if(!outfit)return 0;
         unsigned mask=~0u;
-        auto add=[&](unsigned model,unsigned texture){
+        auto add=[&](unsigned model,unsigned texture,bool appearance=false){
             if(!valid(model,40) || !valid(texture,768) || !ld8(model+18) || ld8(model+18)>32)return;
             mask&=~ld32(model);
-            if(draw)attach(model,texture,body,~0u,~0u);
+            if(draw)attach(model,texture,body,~0u,~0u,~0u,appearance);
         };
         unsigned tint=ld8(styles+16);
         for(unsigned j=0;j<2;j++){
             unsigned style=ld8(styles+32*j);
-            if(style<8 && tint<8 && !hidden(j))add(ld32(row+28+32*j+style*4),
-                                     ld32(row+92+j*256+32*style+4*tint));
+            if(style<8 && tint<8 && !hidden(record,j))add(ld32(row+28+32*j+style*4),
+                                     ld32(row+92+j*256+32*style+4*tint),true);
         }
         for(unsigned j=0;j<8;j++){
             unsigned part=outfit+100*j;
@@ -901,9 +923,11 @@ inline void rosterActors(unsigned desc,bool inventory){
             add(m,t,slot==1?1u:~0u,hidden);
         }
         unsigned race=ld32(record+84);
-        if(race==11 || (race==10 && ld8(record+35)==4))
-            add(ld32(p+1352),ld32(p+1368),~0u,~0u);
-        if(race==11 || race==6)add(ld32(p+1356),ld32(p+1364),~0u,~0u);
+        // The race exceptions override headgear. All uncovered heads can
+        // use the two resident models, just as in the import portrait.
+        const unsigned worn=count;
+        if(!Preview::hidden(record,0))add(ld32(p+1352),ld32(p+1368),~0u,~0u);
+        if(!Preview::hidden(record,1))add(ld32(p+1356),ld32(p+1364),~0u,~0u);
         currentPose=0;
         actorRoots[models.poses]=p;
         selectCharacter(p,body,local,camera,mask,ld32(p+1360),i,race,ld32(record+80),
@@ -923,7 +947,7 @@ inline void rosterActors(unsigned desc,bool inventory){
         ++players;
         for(unsigned k=0;k<count;k++){
             auto& a=assets[k];
-            attach(a.model,a.texture,body,a.grip,a.mask,race);
+            attach(a.model,a.texture,body,a.grip,a.mask,race,k>=worn);
             ++gear;
         }
         models.classify(start,champions::EntityKind::equipment,currentPose-1);
@@ -933,6 +957,54 @@ inline void rosterActors(unsigned desc,bool inventory){
     if(stats && players && frame_count()%100==0)
         std::fprintf(stderr,"[roster] players=%u attachments=%u\n",players,gear);
 }
+// Enemy equipment is a separate object linked from the combat record.
+// Its two visibility bits select VIF/TEX pairs in the active weapon bank.
+inline void enemyGear(unsigned p,unsigned body,unsigned archive,bool pal){
+    unsigned gear=ld32(p+80);
+    if(!currentPose || gear<p+968 || gear>p+1280-12 || !valid(gear,12))return;
+    const unsigned type=ld32(gear)-(pal?0x2240u:0u);
+    const bool paired=type==0x50ce70 || type==0x50cda0;
+    if(!paired && type!=0x50cf40)return;
+    unsigned delta=pal?0x1900:0;
+    // Goblins and orcs load weapons separately. Ogres and other
+    // single-bank enemies keep the weapons alongside the body.
+    switch(archive-delta){
+    case 0x500298:case 0x500370:
+        if(ld8(p+1168)>1)return;
+        archive=delta+0x500448+128*ld8(p+1168);break;
+    case 0x501c80:case 0x501df8:
+        archive=ld32(p+1152);
+        if(archive!=delta+0x501f70 && archive!=delta+0x502090)return;
+        break;
+    }
+    auto hand=[&](unsigned index){
+        if(!index || models.poses>=std::size(models.pose) || models.parts>=256)return;
+        if(!valid(archive,8*index+16))return;
+        unsigned row=archive+8*index;
+        auto named=[](unsigned name,const char* suffix){
+            if(!valid(name,80))return false;
+            auto s=reinterpret_cast<const char*>(g_ram+name);
+            auto end=static_cast<const char*>(std::memchr(s,0,80));
+            return end && std::string_view(s,end-s).ends_with(suffix);
+        };
+        unsigned mesh=ld32(row+4),texture=ld32(row+12);
+        if(!named(ld32(row),".vif") || !named(ld32(row+8),".tex") ||
+           mesh==body || !valid(texture,768) || !residentPair(mesh,texture))return;
+        unsigned slot=ld8(mesh+19);
+        unsigned grip=body+16*ld8(body+34)+52*slot;
+        if(slot>=128 || !valid(grip,52) || ld32(grip)>=models.pose[currentPose-1].count)return;
+        unsigned before=models.parts;
+        attach(mesh,texture,body,slot,~0u);
+        static const bool trace=os::env("RTA_ENTITY_TRACE")=="1";
+        if(trace && models.parts>before && frame_count()%100==0)
+            std::fprintf(stderr,"[room] enemy grip %u %s slot %u joint %u\n",unsigned(frame_count()),
+                         reinterpret_cast<const char*>(g_ram+ld32(row)),slot,ld32(grip));
+    };
+    unsigned flags=ld8(gear+4);
+    if(flags&1)hand(ld8(gear+8));
+    if(paired && (flags&2) && gear+152<p+1280)hand(ld8(gear+152));
+}
+#include "ps2/rta_companion_models.hpp"
 inline void residentActors(unsigned desc,unsigned width,unsigned height){
     if(!desc || !directModels() || !valid(ld32(desc),56))return;
     float camera[16];
@@ -941,7 +1013,10 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
     auto pool=ActorPool::read(desc-0xc08);
     unsigned visited=0,drawn=0;
     for(unsigned p=pool.start;p<pool.end;p+=1280){
-        unsigned model=pool.model(p);
+        unsigned member=companions::record(p);
+        // A companion owns a separate rig. Missing or switching native animation
+        // layers must not hide its model between the rise, idle and attack clips.
+        unsigned model=member && !pool.slots.vacant[(p-pool.start)/1280]?ld32(p+72):pool.model(p);
         if(!model || std::find(actorRoots,actorRoots+models.poses,p)!=actorRoots+models.poses)continue;
         float local[12];
         // A live pool record can temporarily lack a renderable transform.
@@ -949,12 +1024,23 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
         if(!characterRoot(p,local)){entities.retain(p,model);continue;}
         // Keep the simulation lifetime independent of frustum membership.
         actorIdentity(p,model);
+        // Uniform cosmetic scale applies to the whole animated rig, including gear.
+        if(member){
+            unsigned scale=ld32(member+36);
+            if(scale>=50 && scale<=175)for(unsigned j=0;j<9;j++)local[j]*=scale*.01f;
+        }
         ++visited;
         champions::Vec center{local[9],local[10],local[11]};
         float radius=std::abs(std::bit_cast<float>(ld32(p+32)));
         float r=std::isfinite(radius)?std::clamp(radius,24.f,160.f):160.f;
         champions::Vec extent{r,r,r};
-        if(!champions::visibleInView({center-extent,center+extent},camera,width,height))continue;
+        if(!member && !champions::visibleInView({center-extent,center+extent},camera,width,height))continue;
+        if(member){
+            if(models.poses<std::size(models.pose) && models.parts<256 &&
+               companions::submit(member,p,model,local,camera)){++drawn;continue;}
+            model=pool.model(p);
+            if(!model)continue;
+        }
         auto preview=Preview::read(p,desc-0xc08);
         if(!preview.ready())continue;
         if(models.poses>=std::size(models.pose) || models.parts>=256 ||
@@ -974,7 +1060,7 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
                 if(end && std::string_view(s,end-s).ends_with(".tex"))texture=image;
             }
         }
-        selectCharacter(p,model,local,camera,preview.outfit?preview.parts(model,false):ld32(p+544),texture,
+        selectCharacter(p,model,local,camera,preview.outfit?preview.parts(model,false):ld64(p+544),texture,
                         4,~0u,~0u,preview.outfit?Presentation::selection:Presentation::world);
         if(!currentPose)continue;
         ++drawn;
@@ -985,6 +1071,7 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
         auto kind=preview.outfit?EntityKind::preview:
             ld32(p+1064)==model?EntityKind::npc:
             ld16(p+562) && valid(ld32(p+36),16)?EntityKind::enemy:EntityKind::actor;
+        if(kind==EntityKind::enemy && ld32(archive+12)==model)enemyGear(p,model,archive,desc==0x4516c8);
         models.classify(first,kind);
         if(models.poses>first+1)models.classify(first+1,EntityKind::equipment,first);
         static const bool trace=os::env("RTA_ENTITY_TRACE")=="1";
@@ -1076,6 +1163,10 @@ inline void residentProps(unsigned desc,unsigned width,unsigned height,champions
         models.identity[models.poses]=objectId;
         models.entity[models.poses].kind=item.pickup?champions::EntityKind::pickup:champions::EntityKind::prop;
         auto& entity=models.entity[models.poses];
+        // Keep tiny coins legible in dark areas using the per-model
+        // lighting override. Other pickups retain the level lighting.
+        if(stride==384 && type==0x511a88)
+            entity.previewLight={{1.f,1.f,1.f},{.55f,.5f,.35f},{-.32f,-.48f,-.81f},true};
         if(stride==384 && type==0x50dc78){
             entity.sampleCrystal=entity.pedestal=true;
             entity.lightOrigin=center;
@@ -1160,13 +1251,15 @@ inline void placements(unsigned desc,unsigned width,unsigned height){
     if(stats && frame_count()%100==0)
         std::fprintf(stderr,"[placement] linked=%u inside=%u ready=%u\n",linked,inside,ready);
 }
-inline void attach(unsigned model,unsigned texture,unsigned owner,unsigned slot,unsigned mask,unsigned race){
+inline void attach(unsigned model,unsigned texture,unsigned owner,unsigned slot,unsigned mask,unsigned race,bool appearance){
     if(!currentPose)return;
     if(!valid(model,40))return;
     // Identical meshes can occur in several armour sets. Bind the instance
     // to its ISO pair before batching, never infer ownership from positions.
-    std::uint64_t variant=valid(texture,768)?
-        signature(model)|(std::uint64_t(signature(texture+512,256))<<32):0;
+    // Some facial-hair palettes share the entire old 256-byte sample.
+    const unsigned sample=appearance && valid(texture,1616)?champions::appearanceSample(g_ram+texture):
+                          valid(texture,768)?signature(texture+512,256):0;
+    std::uint64_t variant=sample?signature(model)|(std::uint64_t(sample)<<32):0;
     unsigned pose=currentPose;
     if(ld8(model+19)!=255 && valid(owner,36) && models.poses<std::size(models.pose)){
         const bool bow=slot==~0u && ld8(model+19)==5;
@@ -1484,6 +1577,113 @@ inline void trail(unsigned data,unsigned trailUV,const std::shared_ptr<ui::Textu
         previous=visible;
     }
 }
+// Small, world-space bursts from confirmed summon events. Read-only on the
+// rendering side, so frame interpolation cannot consume a gameplay event.
+inline void companionNumbers(unsigned seat,unsigned now,const float (&camera)[16]){
+    static const auto digits=[]{
+        constexpr unsigned rows[10][7]={
+            {14,17,19,21,25,17,14},{4,12,4,4,4,4,14},{14,17,1,2,4,8,31},
+            {30,1,1,14,1,1,30},{2,6,10,18,31,2,2},{31,16,16,30,1,1,30},
+            {14,16,16,30,17,17,14},{31,1,2,4,8,8,8},{14,17,17,14,17,17,14},{14,17,17,15,1,1,14}};
+        auto image=std::make_shared<ui::Texture>();
+        image->width=128;image->height=16;
+        for(int y=0;y<16;y++)for(int x=0;x<128;x++){
+            auto lit=[&](int u,int v){
+                u-=2;v-=2;
+                return x/10<10 && u>=0 && u<5 && v>=0 && v<7 && (rows[x/10][v]&(16>>u));
+            };
+            bool edge=false;
+            for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++)edge|=lit(x%10+i,y+j);
+            if(lit(x%10,y))image->rgba.push_back({255,235,161,255});
+            else image->rgba.push_back({25,14,5,static_cast<std::uint8_t>(edge?245:0)});
+        }
+        return image;
+    }();
+    auto& effects=ui::source.pending.effects;
+    for(unsigned i=0;i<7;i++){
+        unsigned a=0x5b000+1024*seat+852+i*24,age=now-ld32(a+4);
+        if(ld32(a)!=0x48495431 || age>=55)continue;
+        champions::display::Particle q{};
+        for(unsigned k=0;k<3;k++)q.origin[k]=std::bit_cast<float>(ld32(a+12+4*k));
+        q.origin[2]+=64+age*.45f;
+        q.tint[0]=q.tint[1]=q.tint[2]=128;q.tint[3]=std::min(128u,(55-age)*9);
+        q.radius=3000;q.additive=false;
+        auto value=std::to_string(ld32(a+8));
+        constexpr float advance=15.f;
+        float dx=-float(value.size()-1)*advance*.5f+(int(i%3)-1)*14.f;
+        for(char digit:value){
+            q.u[0]=(digit-'0')*10+.5f;q.u[1]=q.u[0]+8.f;
+            q.v[0]=.5f;q.v[1]=10.5f;
+            auto size=effects.size();
+            q.sample(0,camera,digits,ui::source.pending);
+            if(effects.size()==size)break;
+            auto& quad=effects.back();
+            float x=(quad.p[0].x+quad.p[3].x)*.5f+dx,y=(quad.p[0].y+quad.p[3].y)*.5f-18*(i%2);
+            for(unsigned j=0;j<4;j++){
+                quad.p[j].x=x+(j&1?9.f:-9.f);
+                quad.p[j].y=y+(j&2?9.f:-9.f);
+            }
+            dx+=advance;
+        }
+    }
+}
+inline const auto& skillSpark(){
+    static const auto spark=[]{
+        auto tex=std::make_shared<ui::Texture>();
+        tex->width=tex->height=32;
+        for(int y=-31;y<32;y+=2)for(int x=-31;x<32;x+=2){
+            auto t=std::max(0.f,1.f-(x*x+y*y)/960.f);
+            tex->rgba.push_back({255,255,255,static_cast<std::uint8_t>(128*t*t)});
+        }
+        return tex;
+    }();
+    return spark;
+}
+inline void skillTrails(const float (&camera)[16]){
+    constexpr unsigned palette[]={0,0xff8b42,0x5de1ff,0xc388ff,0x79ff96,0xffd978,
+        0xff6428,0x8de8ff,0xab92ff,0x83d334,0x47ffc4,0x599fff,0xffaf42,0xffefda};
+    skill_geometry::trails([&](unsigned color,float x,float y,float z,float fade){
+        champions::display::Particle q{};
+        q.origin[0]=x;q.origin[1]=y;q.origin[2]=z;
+        for(unsigned k=0;k<3;k++)q.tint[k]=float(palette[color]>>(16-8*k)&255);
+        q.tint[3]=120*fade;q.radius=1350.f*fade+420.f;q.u[1]=q.v[1]=31.f;
+        q.sample(0,camera,skillSpark(),ui::source.pending);
+    });
+}
+inline void companionBursts(const float (&camera)[16]){
+    if(ld32(0x40400)!=0x314b4252)return;
+    for(unsigned seat=0;seat<4;seat++){
+        unsigned now=ld32(0x40000+3600+4*seat);
+        companionNumbers(seat,now,camera);
+        if(!seat)skillTrails(camera);
+        for(unsigned i=0;i<12;i++){
+            unsigned a=0x5b000+seat*1024+560+i*24;
+            if(ld32(a)!=0x50455431)continue;
+            unsigned age=now-ld32(a+4),kind=ld32(a+8);
+            unsigned duration=kind>>8;
+            kind&=255;
+            if(age>=(duration?duration:40) || !kind || kind>5)continue;
+            if(duration)age%=40;
+            constexpr unsigned colors[]={0,0xff8b42,0x5de1ff,0xc388ff,0x79ff96,0xffd978};
+            for(unsigned j=0;j<14;j++){
+                champions::display::Particle q{};
+                float angle=j*2.39996f+age*.04f;
+                float radius=4+age*(.18f+.1f*(j%4));
+                for(unsigned k=0;k<3;k++){
+                    q.origin[k]=std::bit_cast<float>(ld32(a+12+4*k));
+                    q.tint[k]=float(colors[kind]>>(16-8*k)&255);
+                }
+                q.origin[0]+=std::cos(angle)*radius;
+                q.origin[1]+=std::sin(angle)*radius;
+                q.origin[2]+=5+age*(.25f+.13f*(j%5));
+                q.tint[3]=115-age*2.85f;
+                q.radius=850.f+200.f*(j%3);
+                q.u[1]=q.v[1]=31.f;
+                q.sample(0,camera,skillSpark(),ui::source.pending);
+            }
+        }
+    }
+}
 inline void sceneEffects(unsigned desc){
     if(!directModels() || !desc || !valid(ld32(desc),56))return;
     unsigned delta=desc==0x4516c8?0x2a00:0;
@@ -1514,6 +1714,7 @@ inline void sceneEffects(unsigned desc){
         particles(pool,atlas);
     }
     auto& layer=ui::source.pending;
+    companionBursts(camera);
     if(layer.effects.size()>layer.authoredEffects)
         champions::display::orderParticles(std::span(layer.effects).subspan(layer.authoredEffects));
     std::shared_ptr<ui::Texture> ribbon;
@@ -1708,8 +1909,12 @@ struct InventoryTransition {
             last=frame_count();
         return frame_count()-last<=fields;
     }
-    bool observe(const Roster& r){
-        if(ld32(r.pane)<4 && ld32(r.pane+24)==0 && ld32(r.pane+0x4994)==1){
+    bool observe(const Roster& r,bool turntable){
+        // Sell leaves the owner and tab set even after closing. Pause also
+        // freezes the world. Require a fresh request or a live inventory
+        // before latching the transition, then follow its normal close.
+        const bool requested=bridge::inventoryFields || turntable || ld32(r.pane-0x12c);
+        if(requested && ld32(r.pane)<4 && ld32(r.pane+24)==0 && ld32(r.pane+0x4994)==1){
             if(world!=ld32(r.world) || epoch!=restoreSerial)first=frame_count();
             world=ld32(r.world);
             epoch=restoreSerial;
@@ -1720,6 +1925,57 @@ struct InventoryTransition {
     }
 };
 inline InventoryTransition inventoryTransition;
+
+// Sell borrows the inventory owner and pane flags, but keeps the merchant
+// artwork. Track that artwork across the borrowed pane and the exit fade.
+struct MerchantTransition {
+    // Keep just the last complete menu during the disc's closing feedback.
+    // Widgets share immutable textures with the in-flight display lists.
+    std::vector<champions::display::Widget> menu;
+    unsigned world{};
+    std::uint64_t epoch{},last{},closing{};
+    bool active(const Roster& roster)const{
+        return world && world==ld32(roster.world) && epoch==restoreSerial &&
+               frame_count()-last<=1 && ld32(roster.pane+0x4994)==1;
+    }
+    bool observe(const Roster& roster,ui::List& list,unsigned width,unsigned height){
+        const auto now=frame_count();
+        const bool frozen=ld32(roster.pane+0x4994)==1;
+        const bool continuing=active(roster);
+        if(!continuing && world)*this={};
+        if(!frozen || (!continuing && ld32(roster.pane+24)!=2))return false;
+        if(list.merchantBackdrop(float(width),float(height))){
+            world=ld32(roster.world);
+            epoch=restoreSerial;
+            last=now;
+            // The last field drops the plaque and both arrows while the labels
+            // and divider are still present. Retain the complete composition
+            // for that field, never the contents of a Buy or Sell grid.
+            auto plaque=[&](const auto& q){
+                return !q.layer && q.image && !q.label && q.x<-.75f*width &&
+                       q.X<0 && q.X-q.x>.6f*width && q.y<0 && q.Y>0 &&
+                       q.Y-q.y>.5f*height;
+            };
+            if(std::any_of(list.sprites.begin(),list.sprites.end(),plaque))
+                menu=list.sprites;
+            else if(list.sprites.size()+3==menu.size())
+                list.sprites=menu;
+            else menu.clear();
+            closing=0;
+            return true;
+        }
+        if(!continuing)return false;
+        if(!closing)closing=now;
+        if(now-closing>=48){*this={};return false;}
+        if(!menu.empty()){
+            list.sprites=menu;
+            list.map.clear();
+        }
+        last=now;
+        return true;
+    }
+};
+inline MerchantTransition merchantTransition;
 // The disc also sets its freeze flag for the pause menu. Only follow it
 // directly out of a HUD-free movie in the same world and restore epoch.
 struct CinematicReturn {
@@ -1748,7 +2004,9 @@ inline bool consumeRecord(Cpu& c,bool pal){
     // The inventory turntable and item highlight share one ordered draw
     // list. Keep the original links while a local pane is being built.
     const auto roster=Roster::from(pal?0x450ac0:0x44f1c0);
-    if(linkedPane || bridge::inventoryFields || inventoryTransition.active(roster) || (ld32(roster.pane)<4 && ld32(roster.pane-0x12c))){
+    if(linkedPane || (!merchantTransition.active(roster) &&
+       (bridge::inventoryFields || inventoryTransition.active(roster) ||
+        (ld32(roster.pane)<4 && ld32(roster.pane-0x12c))))){
         linkedPane=true;
         return false;
     }
@@ -1868,8 +2126,10 @@ inline void snapshot(unsigned records,const char* edition){
         if(visual::nativeStartup)motionReads.begin(desc?ld32(desc):0,frame_count(),restoreSerial,motionClips);
         entities.begin(desc?ld32(desc):0,frame_count(),restoreSerial);
         using champions::EntityKind;
-        const bool inventory=ui::source.pending.turntable(float(in.viewWidth),float(in.viewHeight));
-        const bool fading=desc && inventoryTransition.observe(Roster::from(pal?0x450ac0:0x44f1c0));
+        const bool merchant=desc && directModels() && merchantTransition.observe(
+            Roster::from(pal?0x450ac0:0x44f1c0),ui::source.pending,in.viewWidth,in.viewHeight);
+        const bool inventory=!merchant && ui::source.pending.turntable(float(in.viewWidth),float(in.viewHeight));
+        const bool fading=desc && !merchant && inventoryTransition.observe(Roster::from(pal?0x450ac0:0x44f1c0),inventory);
         const auto age=frame_count()-inventoryTransition.first;
         const auto roster=Roster::from(pal?0x450ac0:0x44f1c0);
         auto& uiLayer=ui::source.pending;
@@ -1893,10 +2153,17 @@ inline void snapshot(unsigned records,const char* edition){
             else if(gain<128 && gain==ld32(roster.world-56) && gain==ld32(roster.world-52))
                 uiLayer.worldGain=gain;
         }
+        // The game pauses simulation before setting RGB to zero. Fade the
+        // exposed world during that interval instead of flashing a full-bright
+        // frozen frame followed by black. The disc owns the return ramp.
+        if(merchant && merchantTransition.closing){
+            auto elapsed=frame_count()-merchantTransition.closing;
+            uiLayer.worldGain=std::min(uiLayer.worldGain,128u-4u*unsigned(std::min<std::uint64_t>(32,elapsed+1)));
+        }
         uiLayer.opening=fading && !inventory && ld32(roster.pane)<4 && !detached;
         // Never seed from stale world pixels on an unsolicited menu or restore.
         ui::source.pending.seedInventory=fading && age==0 && bridge::inventoryFields && !detached;
-        ui::source.pending.primeInventory=bridge::inventoryFields || (fading && age<InventoryTransition::fields);
+        ui::source.pending.primeInventory=!merchant && (bridge::inventoryFields || (fading && age<InventoryTransition::fields));
         if(bridge::inventoryFields)--bridge::inventoryFields;
         ui::source.pending.originalInventory=((fading && !returning && age>=InventoryTransition::fields) || (inventory && linkedPane)) && !detached &&
             directModels() && directDevice.load(std::memory_order_relaxed);
@@ -1963,6 +2230,10 @@ inline void snapshot(unsigned records,const char* edition){
         // Carry ownership with this exact frame, never poll RAM on the GPU.
         ui::source.pending.scriptedVideo=desc && !pal &&
             ld32(0x506088)==1 && !ld32(0x506084) && !ld32(0x50602c);
+        if(desc && ld32(pal?0x4f8a20:0x4f7120)==1)
+            ui::source.pending.orderArenaText();
+        // The automap camera indexes the large, corner and off presets.
+        if(desc)ui::source.pending.mapMode(ld32(pal?0x4f9d00:0x4f8400));
         in.interfaceId=ui::exchange.publish(ui::source.pending);
         models.footCount=models.poses=models.joints=models.previewJoints=models.parts=models.rejected=0;
         firstJoint=jointCount=currentPose=0;

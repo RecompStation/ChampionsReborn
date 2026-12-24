@@ -5,10 +5,18 @@ import subprocess
 import zipfile
 
 root = Path(__file__).resolve().parent
+sys.path.insert(0, str(root/"engine/scripts"))
+import rta_content
+reference, pack, loader = rta_content.distribution(root/"Content")
 files = (root / 'release-files.txt').read_text(encoding='utf-8').splitlines()
 if len(files) != len(set(files)):
     raise ValueError('Duplicate release entry')
-files.append('ChampionsReborn.exe')
+# Keep the checkout launcher independent of the fingerprint stamped for players.
+launcher = root/'Launcher/release/ChampionsReborn.exe'
+if not launcher.is_file() or launcher.resolve()!=launcher:
+    raise ValueError('Build the release launcher with Release.ps1 first.')
+if sys.platform == 'win32':
+    subprocess.run([str(launcher), '--check-content', reference], check=True)
 # Match the Linux package. Never bundle credentials or query tokens.
 config = root / 'rooms.url.txt'
 if config.exists():
@@ -19,9 +27,9 @@ for name in files:
     path = (root / name).resolve()
     if not path.is_file() or path.relative_to(root).as_posix() != name:
         raise ValueError(name)
-    if name != 'ChampionsReborn.exe' and (path.suffix.lower() in {
+    if path.suffix.lower() in {
         '.iso', '.ps2', '.elf', '.state', '.sav', '.inputs', '.log', '.path', '.exe', '.dll'
-    } or name.startswith(('engine/games/', 'engine/generated/', 'engine/build/', 'engine/tools/portable/'))):
+    } or name.startswith(('engine/games/', 'engine/generated/', 'engine/build/', 'engine/tools/portable/')):
         raise ValueError(name)
 components = {}
 if sys.platform == "win32" and (root/"engine/tools/portable/env.ps1").is_file():
@@ -34,9 +42,15 @@ if sys.platform == "win32" and (root/"engine/tools/portable/env.ps1").is_file():
 out = root / 'Champions-Setup.zip'
 with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
     for name in files:
-        z.write(root / name, name)
+        if name == "engine/scripts/rta_content.py":
+            z.writestr(name, loader)
+        else:
+            z.write(root / name, name)
+    z.write(launcher, 'ChampionsReborn.exe')
+    z.writestr("Content/Reborn.pak", pack)
     for name, path in components.items():
         z.write(path, name)
+files.extend(["ChampionsReborn.exe","Content/Reborn.pak"])
 files.extend(components)
 with zipfile.ZipFile(out) as z:
     if z.testzip() or z.namelist() != files:

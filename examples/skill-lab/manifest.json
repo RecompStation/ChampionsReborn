@@ -1,0 +1,163 @@
+{
+  "schema": 1,
+  "id": "skill_lab",
+  "version": 1,
+  "requires": {
+    "reborn": 1
+  },
+  "definitions": [],
+  "labels": {},
+  "skills": [
+    {
+      "id": "skill_lab.unleashed_rage",
+      "displayName": "Unleashed Rage",
+      "tree": "warrior",
+      "template": "trait",
+      "slot": 103,
+      "level": 1,
+      "maxRank": 10,
+      "mana": 0,
+      "cooldown": 0,
+      "power": 35,
+      "perRank": 7,
+      "radius": 8,
+      "description": "Below 30 percent health, gain damage and critical chance but take more damage.",
+      "effects": [
+        {
+          "kind": "damagePercent",
+          "event": "learned",
+          "amount": 20,
+          "growth": 3,
+          "chance": 100,
+          "below": 30,
+          "duration": 90,
+          "radius": 12
+        },
+        {
+          "kind": "criticalChance",
+          "event": "learned",
+          "amount": 5,
+          "growth": 1,
+          "chance": 100,
+          "below": 30,
+          "duration": 90,
+          "radius": 12
+        },
+        {
+          "kind": "vulnerability",
+          "event": "learned",
+          "amount": 10,
+          "growth": 0,
+          "chance": 100,
+          "below": 30,
+          "duration": 90,
+          "radius": 12
+        }
+      ],
+      "icon": 58
+    },
+    {
+      "id": "skill_lab.guarded_charge",
+      "displayName": "Guarded Charge",
+      "tree": "warrior",
+      "template": "native",
+      "slot": 104,
+      "level": 1,
+      "maxRank": 10,
+      "mana": 12,
+      "cooldown": 180,
+      "power": 35,
+      "perRank": 7,
+      "radius": 8,
+      "description": "Charge, then take less damage for 150 updates.",
+      "effects": [
+        {
+          "kind": "damageReduction",
+          "event": "afterCast",
+          "amount": 10,
+          "growth": 2,
+          "chance": 100,
+          "below": 100,
+          "duration": 150,
+          "radius": 12
+        }
+      ],
+      "native": 35
+    }
+  ],
+  "skillTrees": {
+    "warrior": {
+      "s103": {
+        "x": 237,
+        "y": 121,
+        "parent": "n1"
+      },
+      "s104": {
+        "x": 17,
+        "y": 746,
+        "parent": "n10"
+      },
+      "n2": {
+        "x": 17,
+        "y": 209
+      },
+      "n3": {
+        "x": 127,
+        "y": 209
+      },
+      "n4": {
+        "x": 237,
+        "y": 209,
+        "parent": "s103"
+      },
+      "n5": {
+        "x": 17,
+        "y": 297
+      },
+      "n6": {
+        "x": 127,
+        "y": 297
+      },
+      "n7": {
+        "x": 237,
+        "y": 297
+      },
+      "n8": {
+        "x": 68,
+        "y": 394
+      },
+      "n9": {
+        "x": 178,
+        "y": 394
+      },
+      "n10": {
+        "x": 17,
+        "y": 482
+      },
+      "n11": {
+        "x": 127,
+        "y": 482
+      },
+      "n12": {
+        "x": 17,
+        "y": 570
+      },
+      "n13": {
+        "x": 237,
+        "y": 570
+      },
+      "n14": {
+        "x": 17,
+        "y": 658
+      },
+      "n15": {
+        "x": 127,
+        "y": 658
+      },
+      "n16": {
+        "x": 237,
+        "y": 658
+      }
+    }
+  }
+}

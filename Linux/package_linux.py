@@ -8,10 +8,13 @@ import subprocess
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root/"engine/scripts"))
+import rta_content
+reference, pack, loader = rta_content.distribution(root/"Content")
 sources = (root / "release-files.txt").read_text(encoding="utf-8").splitlines()
 subprocess.run(["dotnet","publish",str(root/"Linux/Bridge.csproj"),"-c","Release","-r","linux-x64",
                 "--self-contained","true","-p:PublishSingleFile=true","-p:EnableCompressionInSingleFile=true",
-                "-p:DebugType=None","-o",str(root/"Linux/bin/portable")],check=True)
+                f"-p:GameplayHash={reference}","-p:DebugType=None","-o",str(root/"Linux/bin/portable")],check=True)
 assets=json.loads((root/"Linux/obj/project.assets.json").read_text(encoding="utf-8-sig"))
 runtime="Microsoft.NETCore.App.Runtime.linux-x64"
 version=next(dep["version"].strip("[]").split(",")[0] for dep in
@@ -40,6 +43,10 @@ if config.exists():
 archive = root/"Champions-Setup-Linux.tar.gz"
 expected = []
 with tarfile.open(archive,"w:gz") as out:
+    entry = tarfile.TarInfo("Champions-Reborn/Content/Reborn.pak")
+    entry.size = len(pack)
+    expected.append(entry.name)
+    out.addfile(entry, io.BytesIO(pack))
     for name,path in extra.items():
         data=path.read_bytes()
         if name=="Linux/Bridge" and not data.startswith(b"\x7fELF"):
@@ -59,7 +66,7 @@ with tarfile.open(archive,"w:gz") as out:
         if destination in expected:
             raise ValueError(destination)
         expected.append(destination)
-        data=path.read_bytes()
+        data=loader if name=="engine/scripts/rta_content.py" else path.read_bytes()
         if path.suffix in {".py",".sh",".cs",".csproj",".md",".lock"}:
             data=data.replace(b"\r\n",b"\n")
         if name=="Linux/Champions.sh":

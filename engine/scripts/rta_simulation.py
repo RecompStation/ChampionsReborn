@@ -329,6 +329,68 @@ EVENTS = {
 }
 
 
+# EU 26E198 / 2A4768 and US 26D014 / 2A35F8 add a delay to the
+# randomized AI deadline at actor +244. Upgrade cached translations too.
+def arena_deadlines(text, number):
+    if number == 0x81:
+        # The wave countdown starts at three seconds. Enemies become
+        # active with one second left, using a strict less-than comparison.
+        lines = text.splitlines(keepends=True)
+        for label, offset, old, new in (("307208", 12, "150u", "180u"),
+                                        ("306D2C", 19, "51ll", "61ll")):
+            pos = lines.index(f"L_00{label}:\n") + offset
+            value = f"(champions::room::usTiming ? {new} : {old})"
+            if value not in lines[pos]:
+                if lines[pos].count(old) != 1:
+                    raise ValueError(f"Unexpected Arena countdown at {label}")
+                lines[pos] = lines[pos].replace(old, value)
+        return "".join(lines)
+    block = {0x5B: "26E184", 0x69: "2A4754"}.get(number)
+    if block is None:
+        return text
+    lines = text.splitlines(keepends=True)
+    pos = lines.index(f"L_00{block}:\n") + 6
+    old = "c.r[2].w[0] + 33u"
+    new = "c.r[2].w[0] + (champions::room::usTiming ? 40u : 33u)"
+    if new not in lines[pos]:
+        if old not in lines[pos] or "+ 244u)" not in lines[pos+1]:
+            raise ValueError(f"Unexpected AI deadline at {block}")
+        lines[pos] = lines[pos].replace(old, new)
+    return "".join(lines)
+
+
+def character_addresses(base):
+    # Both the room service and the disc's type 10 exchange call this
+    # function. Compare identical characters in the US address space.
+    path = base / "unit_002F.cpp"
+    text = path.read_text()
+    if "// Regional equipment pointers" in text:
+        return
+    start = text.index("L_001BE9B8:")
+    end = text.index("L_001BEC80:", start)
+    code = text[start:end]
+    old = "champions::room::usTiming ? 0x1900u : 0u"
+    result = "set32(c.r[2], c.r[8].w[0] + c.r[4].w[0]);"
+    if code.count(old)!=1 or code.count(result)!=1:
+        raise ValueError("Unexpected PAL character check")
+    # Live records are at 4DA3F0. 2190CC derives saved records from 897FF0.
+    code = code.replace(old, "champions::room::usTiming ? (c.r[10].w[0]>=0x897ff0u ? 0x2a00u : 0x1900u) : 0u")
+    code = code.replace(result, """
+        // Regional equipment pointers are the last 68 bytes summed.
+        if(champions::room::usTiming){
+            unsigned base=c.r[10].w[0];
+            unsigned delta=base>=0x897ff0u ? 0x2a00u : 0x1900u;
+            for(unsigned k=0;k<68;k+=4){
+                unsigned ptr=ld32(base+17392+k);
+                if(ptr-base>=0x4c30)continue;
+                for(unsigned shift:{8u,16u,24u})
+                    c.r[4].w[0]+=static_cast<std::int8_t>((ptr-delta)>>shift)-static_cast<std::int8_t>(ptr>>shift);
+            }
+        }
+        """+result)
+    path.write_text(text[:start]+code+text[end:])
+
+
 def apply(base):
     units = defaultdict(list)
     for row in OPERANDS.splitlines():
@@ -344,9 +406,16 @@ def apply(base):
 
     for number, sites in units.items():
         path = base / f"unit_{number:04X}.cpp"
-        text = path.read_text()
+        original = path.read_text()
+        text = arena_deadlines(original, number)
         prefix = '#include "champions/room_simulation.hpp"\n'
         if text.startswith(prefix):
+            # Upgrade previously patched units without repeating operand patches.
+            old = 'if(ps2::room::inDiscLoop())ps2::room::goldPickup(c);'
+            if old in text and 'ps2::room::contentPickup(c);' not in text:
+                text = text.replace(old,old+'else ps2::room::contentPickup(c);')
+            if text != original:
+                path.write_text(text)
             continue
         lines = text.splitlines()
         labels = {line[4:-1]: i for i, line in enumerate(lines) if line.startswith("L_00")}
@@ -388,4 +457,6 @@ def apply(base):
             if entry in labels:
                 prefix += '#include "ps2/rta_room.hpp"\n'
                 lines[labels[entry]] += f"\n    if(ps2::room::inDiscLoop())ps2::room::{hook}(c);"
+                if hook == "goldPickup":
+                    lines[labels[entry]] += "else ps2::room::contentPickup(c);"
         path.write_text(prefix+"\n".join(lines)+"\n")

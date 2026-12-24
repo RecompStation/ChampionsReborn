@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <AssemblyName>RebornEditor</AssemblyName>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>false</SelfContained>
+    <DebugType>none</DebugType>
+    <ApplicationIcon>../Launcher/crest.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <PreviewSources Include="Preview.cpp;../engine/runtime/include/**/*.hpp" />
+    <Content Include="obj/RebornPreview.exe" Link="RebornPreview.exe" CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true"/>
+  </ItemGroup>
+  <Target Name="BuildPreview" BeforeTargets="PrepareForBuild" Inputs="@(PreviewSources)" Outputs="obj/RebornPreview.exe">
+    <MakeDir Directories="obj" />
+    <Exec Command="&quot;../engine/tools/portable/llvm-mingw/bin/clang++.exe&quot; -std=c++20 -O2 -static -I../engine/runtime/include Preview.cpp -o obj/RebornPreview.exe"/>
+  </Target>
+</Project>

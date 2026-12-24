@@ -1,4 +1,5 @@
 #include "ps2/rta_room.hpp"
+#include "champions/room_simulation.hpp"
 #include "interp.hpp"
 
 #include "ps2/generated.hpp"
@@ -714,6 +715,14 @@ static bool runRoomSlice(Cpu &c, unsigned start, unsigned end, unsigned fingerpr
     for (unsigned n = 0; n < (encoding || decoding ? 600000u : 640u); ++n) {
         if (pc == end || (stop && pc == stop) || (characterChecks && pc==room::regional(0x1e3f18,0x1e4cd8u))) return called == (handler != 0);
         if (pc < start || pc >= end) return false;
+        // Match the translated PAL timing operands in rta_simulation.py.
+        // This checked slice reads the original instruction stream directly.
+        if(characterChecks && champions::room::usTiming && (pc==0x1e4c48 || pc==0x1e4c50)){
+            if(pc==0x1e4c48)set32(c.r[4],240);
+            else set32(c.r[5],60);
+            pc+=4;
+            continue;
+        }
         const auto i = fetch(pc);
         if (i.op == Jalr) {
             if (!handler || called || w(c, i.rs()) != handler) return false;

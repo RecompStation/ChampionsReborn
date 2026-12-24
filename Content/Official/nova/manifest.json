@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "id": "nova",
+  "version": 1,
+  "requires": {
+    "reborn": 1
+  },
+  "definitions": [],
+  "labels": {},
+  "skills": [
+    {
+      "id": "nova.flame_nova",
+      "displayName": "Flame Nova",
+      "tree": "wizard",
+      "template": "fireRing",
+      "slot": 102,
+      "level": 1,
+      "maxRank": 10,
+      "mana": 12,
+      "cooldown": 90,
+      "power": 35,
+      "perRank": 7,
+      "radius": 8
+    }
+  ]
+}

@@ -267,14 +267,21 @@ def run(options, number):
     if number == 1:
         DISC.write_text(str(path))
     shared = SAVES if game == "rta" else SAVES/"Profiles"/profile["id"]
+    if options.build_only:
+        return 0
+    import rta_content
+    shared = shared/"Reborn"
+    digest, payload, status, names = rta_content.launch(ROOT/"Content", game, shared/"Progress", binary,with_names=True)
+    if status == "modified":
+        print("Modified Reborn content detected. Playing offline with separate saves.", flush=True)
+        shared = shared/"Modified"/digest
+        options.offline = True
     progress = shared/"Progress"
     saves.mkdir(parents=True,exist_ok=True)
     session = progress if number==1 else saves
     if number!=1:
         print("Shared progress is read-only here. Save permanently in the first window.")
     progress.mkdir(parents=True, exist_ok=True)
-    if options.build_only:
-        return 0
     settings = data / "display.txt"
     mode,aspect,scale,full = display_settings(data)
     w,h=MODES[mode].split("x")
@@ -282,6 +289,8 @@ def run(options, number):
              RTA_MODES=",".join(MODES),RTA_WIDTH=w,RTA_HEIGHT=h,RTA_ASPECT=RATIOS[aspect],
              RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",RTA_INSTANCE=str(number),PS2_WINDOW_TITLE="Champions - Return to Arms"+suffix+(" (temporary saves)" if number>1 else ""))
     visual=visual_settings(data)
+    env["RTA_CONTENT_HASH"], env["RTA_CONTENT_V1"] = digest, payload
+    env["RTA_ITEM_NAMES"] = names
     env["RTA_VISUAL"]=str(visual)
     env["RTA_SHADOW_QUALITY"]=str(shadow_quality(data))
     env["RTA_GEOMETRY"]=str(geometry_settings(data))
@@ -309,6 +318,8 @@ def run(options, number):
         env["PS2_PAD_LOG"]="1"
     env.pop("RTA_ROOM_CONFIGURED",None)
     env.pop("RTA_ROOM_PIPE",None)
+    if options.offline:
+        env.pop("RTA_ROOM_URL",None)
     cmd=[str(binary),"--disc",str(path),"--fullscreen" if full else "--window",
          "--game-dir","games/"+game,"--quick-dir",str(saves),"--no-record","--memcard",str(session/"session")]
     if aspect:

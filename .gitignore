@@ -1,17 +1,53 @@
 # Local by default. Permit project sources only in reviewed directories.
 /*
 !/.gitignore
+!/examples/
+/examples/*
+!/examples/spellblade/
+/examples/spellblade/*
+!/examples/spellblade/manifest.json
+!/examples/vanguard/
+/examples/vanguard/*
+!/examples/vanguard/manifest.json
+!/examples/spellbook/
+/examples/spellbook/*
+!/examples/spellbook/manifest.json
+!/examples/skill-lab/
+/examples/skill-lab/*
+!/examples/skill-lab/manifest.json
+!/examples/companions/
+/examples/companions/*
+!/examples/companions/manifest.json
+!/Content/
+/Content/*
+!/Content/Base/
+!/Content/Reborn/
+!/Content/Official/
+/Content/Official/*
+!/Content/Official/history.json
+!/Content/Official/*/
+/Content/Official/*/*
+!/Content/Official/*/manifest.json
 !/.gitattributes
 !/LICENSE
 !/README.md
-!/NATIVE-ENGINE.md
 !/README.txt
 !/Build-RTA.ps1
+!/Build-Launcher.ps1
+!/Test-RTA.ps1
 !/package.py
 !/VERSION
 !/Release.ps1
 !/RELEASING.md
 !/UpdateTests.py
+!/ContentEditor/
+/ContentEditor/*
+!/ContentEditor/*.cs
+!/ContentEditor/*.cpp
+!/ContentEditor/*.xaml
+!/ContentEditor/*.csproj
+!/ContentEditor/*.py
+!/ContentEditor/README.md
 !/Linux/
 /Linux/*
 !/Linux/*.py
@@ -65,6 +101,11 @@
 .git-local/
 .archive/
 .private/
+.rta-build/
+.updates/
+.build.lock
+ContentCache/
+room-tests/
 **/games/
 **/generated/
 **/build/
@@ -101,6 +142,11 @@ SCES*
 *.ps2
 *.mcd
 *.mc2
+*.psu
+*.psx
+*.max
+*.cbs
+*.xps
 *.sav
 *.state
 *.sstate
@@ -108,6 +154,8 @@ SCES*
 *.dmp
 *.raw
 *.ppm
+*.pgm
+*.pcm
 *.png
 *.jpg
 *.jpeg
@@ -140,9 +188,11 @@ SCES*
 keys.ini
 settings.json
 
-# Local reverse-engineering notes and diagnostics
+# Private project documentation and development notes
+/Internal/
+
+# Local diagnostics
 /engine/scripts/probe_online.py
-ONLINE-RESEARCH.md
 # Per-installation data, multiplayer checkpoints and private credentials
 rooms.url.txt
 disc.path.json
@@ -154,6 +204,8 @@ id_ed25519
 .idea/
 *.user
 *.pyc
+
+/Content Backups/
 
 # Embedded launcher backgrounds
 !/Launcher/Art/

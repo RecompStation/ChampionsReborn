@@ -1,0 +1,379 @@
+"""Small stdin/stdout adapter to the checkout's content compiler."""
+import json
+import os
+import shutil
+import tempfile
+from pathlib import Path
+import sys
+
+root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root / 'engine/scripts'))
+import rta_content as c
+
+default_content = root / 'Content'
+# Keep UI fixtures independent of the author's installed expansions and skill IDs.
+if __name__ == '__main__' and os.getenv("REBORN_EDITOR_SMOKE") == "1":
+    fixture = tempfile.TemporaryDirectory()
+    default_content = Path(fixture.name) / "Content"
+    for folder in ("Base", "Reborn", "Official/nova"):
+        shutil.copytree(root / "Content" / folder, default_content / folder)
+
+
+def enhancement_properties():
+    # Both verified editions have identical bonuses. Editing also works before a first build.
+    sys.path.insert(0,str(root/'ContentEditor'))
+    import preview
+    for profile in json.loads((root/'engine/profiles.json').read_bytes()):
+        details = {}
+        try:
+            preview.read_catalogue(profile,details)
+            return details
+        except (OSError,ValueError):
+            continue
+    return {}
+
+
+def armor_tiers():
+    # Keep both stat bases per appearance. Circlets have their own 12 helmet models.
+    slots = ('Chest','Boots','Gloves','Helmet','Leggings','Circlet')
+    result = {}
+    for family,(standard,cloth) in enumerate([
+            (235,175),(259,195),(283,215),(529,450)],1):
+        width = 5 if family==4 else 6
+        for grade in range(4):
+            for index,slot in enumerate(slots[:width]):
+                info = dict(slot=slot,tier=f'Tier {family} Variant {grade+1}')
+                result[c.BASES[standard+grade*width+index]] = dict(info,source='standard')
+                if index<5:
+                    result[c.BASES[cloth+grade*5+index]] = dict(info,source='cloth')
+    return result
+
+
+def icon_pixels(data):
+    # ICONS.LMP stores even scanlines first, then odd. PAL has 25x36
+    # visible pixels in a padded 32x40 transfer. Keep the game proportions.
+    import struct
+    if len(data)!=1616 or data[311]!=20:
+        raise ValueError('Unexpected skill texture')
+    w,h=struct.unpack_from('<HH',data)
+    if (w,h) not in ((32,32),(25,36)) or struct.unpack_from('<H',data,352)[0]!=(0x8020 if h==32 else 0x8028):
+        raise ValueError('Unexpected skill icon size')
+    colors=[data[i:i+3]+bytes([min(255,data[i+3]*2)]) for i in range(224,288,4)]
+    out=bytearray()
+    for y in range(32):
+        v=(2*y+1)*h//64
+        start=368+16*(v//2+(h//2)*(v%2))
+        for x in range(32):
+            u=(2*x+1)*w//64
+            index=(data[start+u//2]>>(4*(u%2)))&15
+            out.extend(colors[index])
+    return bytes(out)
+
+
+def skill_icons():
+    import base64
+    import rta_assets
+    icons={str(i):dict(name=name[2:-4]) for i,name in c.SKILL_ICONS.items()}
+    for path in sorted((root/'isos').glob('*.iso')):
+        try:
+            disc=rta_assets.Disc(path)
+            with disc.file:
+                entries=disc.entries('icons.lmp')
+                textures=[disc.read(*entries[name]) for name in c.SKILL_ICONS.values()]
+            for item,pixels in zip(icons.values(),[base64.b64encode(icon_pixels(t)).decode() for t in textures]):
+                item['pixels']=pixels
+            break
+        except (OSError,ValueError,KeyError):
+            continue
+    return icons
+
+
+def skill_text(disc):
+    import re
+    data=disc.read(*disc.files['bg/data/gtext.lmp'])
+    # Keys are padded ASCII. Each English value starts on a UTF-16 boundary.
+    values={}
+    for m in re.finditer(rb'(?<=\0)([a-zA-Z0-9_]+)\0{1,2}(?=[^\0]\0)',data):
+        a=m.end()
+        if not a%2:
+            values[m[1].decode().lower()]=data[a:a+2000].decode('utf-16le','ignore').split('\0')[0]
+    return values
+
+
+def native_columns():
+    import struct
+    for name,table in [('rta',0x41b170),('rta-eu-101',0x41ca70)]:
+        path=root/'engine/games'/name/'explore_ram.bin'
+        if not path.is_file():continue
+        with path.open('rb') as f:
+            result={}
+            for i in sorted(set(c.NATIVE_SKILLS)|c.FIXED_SKILLS):
+                f.seek(table+4*i)
+                at=struct.unpack('<I',f.read(4))[0]
+                if not 0x600000<=at<0x800000:continue
+                f.seek(at+14)
+                data=f.read(42)
+                result[str(i)]=[dict(index=k,base=struct.unpack_from('<h',data,10+2*k)[0],
+                    growth100=round(struct.unpack_from('<f',data,22+4*k)[0]*100))
+                    for k in range(5) if struct.unpack_from('<h',data,2*k)[0]]
+            return result
+    return {}
+
+
+def tree_catalogue():
+    import rta_assets
+    text={}
+    for path in sorted((root/'isos').glob('*.iso')):
+        try:
+            disc=rta_assets.Disc(path)
+            with disc.file:text=skill_text(disc)
+            if text.get('blunt_name'):break
+        except (OSError,KeyError,ValueError):
+            continue
+    result={}
+    for j,job in enumerate(c.trees.CLASS_IDS):
+        nodes=c.trees.TREES[job]
+        result[job]=[]
+        for i,(sid,spell,x,y,parent,key) in enumerate(nodes):
+            k=key.lower()
+            title=text.get(k+'_name') or text.get(k) or {'bindwound':'Bind Wound','dualwield':'Dual Wield',
+                'meditation':'Concentration','blunt':'Blunt Weapons'}.get(k,key)
+            desc=text.get(k+'_desc') or text.get(k+'desc') or text.get(k+'_desc1','')
+            alt=text.get(k+'_desc2','')
+            if alt:desc+=' '+alt
+            cap=20 if spell else {131072:20,262144:20 if j==0 else 1,64:20 if j==0 else 5,16:5,512:5}[sid]
+            result[job].append([sid,spell,x,y,parent,title,dict(level=c.trees.LEVELS[job][i],maxRank=cap,
+                description=desc,warning=text.get(k+'_warn',''),source=job,spell=sid if spell else 1000+c.ABILITY_MASKS.index(sid),ref=230+j*20+i)])
+    return result
+
+
+# Model/texture and idle clips checked on both discs. These actors do not
+# have a verified friendly constructor and cannot be put in a summon group.
+CREATURE_PREVIEWS="amphian ant antqueen archer1 beetle bubonian cthulu cyclops cyclops2 dozekar drachnid droid froglock ghoul goblin g_spawn hag innoruuk kobold ldemon minotaur ogre orc raloszek rat rondo samurai sant scorpion sickcyc snobeast spider udk ulthork warboar wraith".split()
+
+
+def catalogue():
+    bases = {}
+    for i, key in enumerate(c.BASES):
+        family = c.family(i)
+        if family:
+            bases.setdefault(family, []).append(key)
+    packs = {}
+    content = default_content
+    for path in [content/'Base', content/'Reborn', *(content/'Official').glob('*'), *(content/'Expansions').glob('*')]:
+        if path.is_dir() and (path/'manifest.json').is_file():
+            try:
+                info = json.loads((path/'manifest.json').read_bytes())
+                items = {x['id']: x['type'] for x in info['definitions'] if 'type' in x}
+                packs[path.name.lower()] = dict(items=items,version=info['version'],classes=info.get("classes",[]), merchants=info.get('merchants', {}), skillTrees=info.get("skillTrees",{}),skills=info.get("skills",[]),skillSlots=[s['slot'] for s in info.get('skills',[])])
+            except (ValueError, KeyError, TypeError):
+                pass  # Validation reports malformed installed packs separately.
+    stacks = {c.family(i):c.stack_size(i) for i in range(len(c.BASES)) if c.stack_size(i)>1}
+    return dict(creatureStats=sorted(c.CREATURE_STATS),ruleFields=c.RULE_FIELDS,travelFields=c.TRAVEL_FIELDS,startGear=c.START_GEAR,classEnd=c.trees.CLASS_END,baseStats=c.BASE_STATS,creaturePreviews=CREATURE_PREVIEWS,nativeColumns=native_columns(),effectEvents=c.EFFECT_EVENTS,effectKinds=list(c.EFFECT_RULES),effectRules=c.EFFECT_RULES,nativeSkills=c.NATIVE_SKILLS,skillTrees=tree_catalogue(),slotEnd=c.trees.SKILL_END,treeRows=c.trees.AUTO_Y,treeMaxY=c.trees.MAX_Y,skillIcons=skill_icons(),skillChoices=c.SKILL_CHOICES,skillNumbers=c.SKILL_NUMBERS,bases=bases, stacks=stacks, enhancements=enhancement_properties(),armor=armor_tiers(),
+                shops=c.SHOPS, stats=list(c.STATS), tiers=list(c.TIERS),
+                requirements=list(c.REQUIRE), elements=list(c.ELEMENTS), packs=packs)
+
+
+def check_build(sources):
+    c.require(len(sources) <= 32, 'Too many content packs')
+    blob = c.compile_packs(sources.items())
+    c.validate_gameplay(c.split_names(blob)[0])
+    c.require(c.decode_pack(c.encode_pack(blob)) == blob, 'Gameplay pack round trip failed')
+    return blob
+
+
+def skill_warnings(packs, current):
+    """Non-blocking authoring checks. Gameplay validity is enforced by check_build."""
+    warnings=[]
+    classes=c.trees.class_map(packs)
+    bases={i:base for i,base in classes.values()}
+    permissions={p['id']:p.get('equipment',c.trees.CLASS_IDS.index(p['base'])) for pack in packs for p in pack.get('classes',[])}
+    def flag(job,mask):
+        if job in classes:return classes[job][0] if mask&128 else permissions[job]
+        return c.trees.CLASS_IDS.index(job)
+    skills={s['slot']:s for pack in packs for s in pack.get('skills',[])}
+    gear=[g for pack in packs for g in pack['definitions'] if g.get('type') in ('weapon','shield')]
+    for s in current.get('skills',[]):
+        name=s['displayName']
+        if s['level']+s['maxRank']-1>60:
+            warnings.append(f"{name} reaches rank {61-s['level']} at level 60. Lower the unlock level or maximum rank.")
+        if s.get('native') in (34,49,38,41,84,43,44,45,46,47,98,99):
+            n=s['native']
+            need=('a shield' if n in (34,49) else 'a two-handed mace or hammer' if n==38 else
+                  'a melee weapon' if n in (41,84) else 'a throwing axe' if n in (98,99) else 'a bow and arrows')
+            warnings.append(f'{name} uses {need}. Check equipment access for each selected class.')
+            if n in (34,49,43,44,45,46,47):
+                shield=n in (34,49)
+                matches=[g for g in gear if (g['type']=='shield' if shield else
+                         g['type']=='weapon' and g['base'].endswith('bow'))]
+                # A zero or missing mask delegates to the game. Only make a
+                # definite exclusion claim for explicit, published flags.
+                if matches and all(g.get('classMask') for g in matches):
+                    missing=[job for job in c.trees.assignments(s['tree'],classes)
+                             if not any(g['classMask'] & (1<<flag(job,g['classMask'])) or flag(job,g['classMask']) in g.get('classSlots',[]) for g in matches)]
+                    if missing:
+                        category='shields' if shield else 'bows'
+                        warnings.append(f"{name} / {', '.join(missing)} excluded by all custom {category} in these packs. Original equipment may still work.")
+        if s.get('native') in (40,91):
+            warnings.append(f"{name} needs "+('undead targets.' if s['native']==40 else 'nearby corpses.'))
+        if s.get('template')=='fireRing' and s.get('status','none')=='none' and s.get('stacking','refresh')!='refresh':
+            warnings.append(name+' has stacking enabled without a status to stack.')
+        seen=set()
+        for effect in s.get('effects',[]):
+            key=(effect['kind'],effect['event'])
+            if key in seen:warnings.append(f"{name} repeats {key[0]} on {key[1]}. Check for duplicate triggers.")
+            if key[1]=='waveHit' and key[0]==s.get('status') and key[0] in ('burn','poison','slow','freeze'):
+                warnings.append(f"{name} applies {key[0]} through both delivery and wave hit. These share a timer.")
+            seen.add(key)
+        if any(('damageReduction',e) in seen and ('vulnerability',e) in seen for e in c.EFFECT_EVENTS):
+            warnings.append(name+' increases and reduces incoming damage on the same trigger.')
+    # Propagate prerequisite levels through every branch including replacements,
+    # native donors and links to skills supplied by another installed pack.
+    required={}
+    for j,i,x,y,p,*refs in sorted(c.trees.layout(packs),key=lambda row:row[3]):
+        if j==7:continue  # Unassigned slot
+        job=c.trees.CLASS_IDS[j] if j<7 else bases[j]
+        if i in skills:
+            level=skills[i]['level']
+            label=skills[i]['displayName']
+        else:
+            source,index=divmod(i-230,20) if i>=230 else (j,i)
+            origin=c.trees.CLASS_IDS[source] if source<7 else bases[source]
+            level=c.trees.LEVELS[origin][index]
+            label=c.trees.TREES[origin][index][5]
+        if not refs and p>=2:refs=[p-2]
+        if p==c.trees.GROUPED_PARENTS:
+            groups={}
+            for value in refs:
+                g,k=divmod(value,c.trees.GROUP_STRIDE)
+                groups.setdefault(g or -(k+1),[]).append(required[j,k])
+            parent=max(min(levels) for levels in groups.values())
+            refs=[value%c.trees.GROUP_STRIDE for value in refs]
+        else:
+            parent=(max if p==c.trees.ALL_PARENTS else min)((required[j,k] for k in refs),default=1)
+        required[j,i]=max(level,parent)
+        if parent>level and (i in skills or any(k in skills for k in refs) or job in current.get('skillTrees',{})):
+            warnings.append(f'{job} / {label} unlocks at level {level}, but its prerequisite path requires level {parent}.')
+    return list(dict.fromkeys(warnings))
+
+
+def validate(data, action='validate', content=None):
+    content=content or default_content
+    pack = json.loads(data.decode('utf-8-sig'), object_pairs_hook=c.unique)
+    key = pack['id']
+    c.require(c.valid(key), 'Use a lowercase pack ID, starting with a letter (31 characters max).')
+    c.require(len(data) <= 131072, 'Manifest exceeds 128 KiB.')
+    sources = dict(c.inputs(content,'rta'))
+    names = [name for name in sources if name.lower() == key]
+    sources[names[0] if names else key] = data
+    blob=check_build(sources)
+    bundled=dict(c.inputs(content,'rta',bundled=True))
+    installed=next((name for name in bundled if name.lower()==key),None)
+    result=dict(hash=c.gameplay_hash(blob), size=len(blob))
+    if action=='validate':
+        result['warnings']=skill_warnings([json.loads(raw.decode('utf-8-sig')) for raw in sources.values()],pack)
+    if action in ('promote','demote'):
+        c.require(key not in ('base','reborn') and len(names)==1 and
+                  (installed is None)==(action=='promote'), 'Pack location changed. Reopen the manifest.')
+        before=check_build(bundled)
+        if action=='promote':
+            bundled[key]=data
+        else:
+            del bundled[key]
+        after=check_build(bundled)
+        def identities(payload):
+            return c.saved_items(c.split_names(payload)[0].decode('ascii'))
+        result['compatible']=c.compatible_items(identities(before),identities(after))
+    elif installed:
+        bundled[installed]=data
+        check_build(bundled)  # Official sources cannot depend on local tests.
+    return result
+
+
+def rank_preview(request):
+    s=request['skill']
+    caster=request.get('caster',1)
+    c.require(c.number(caster,1,60) and c.number(s['maxRank'],1,20),'Check the caster level and maximum rank.')
+    fields=c.rank_fields(s)
+    curves=s.get('progression',{})
+    t=s['template']
+    pets=s.get('companions',[])
+    details=s.get('description','')
+    line=s.get('rankDescription','')
+    if not details:
+        if pets:
+            details=('Summons {creature} and {creature2} companions to fight alongside you.' if len(pets)==2
+                     else 'Summons {creature} companions to fight alongside you.')
+        elif t=='fireRing':
+            verb=dict(ring='Release an expanding ring',cone='Strike in a cone',bolt='Launch a bolt',
+                      chain='Chain attacks between enemies',cloud='Create a lingering cloud')[s.get('shape','ring')]
+            status=s.get('status','none')
+            details=verb+' dealing {element} damage.'+(' Can '+status+' enemies.' if status!='none' else '')
+        elif t.startswith('passive'):details='Permanently increases an attribute while this skill is learned.'
+        elif t=='trait':
+            events=['while learned','after casting','on cast','when dealing damage','when taking damage','on spell contact','in a party aura']
+            details='Passive effects '+', '.join(dict.fromkeys(events[c.EFFECT_EVENTS.index(e['event'])] for e in s.get('effects',[])))+'.'
+    if t=='trait' and s.get('rules') and not s.get('effects'):
+        if not s.get('description'):details='Passive combat rules while learned.'
+        if not line:line=c.rule_summary(s)
+    if not line:
+        if len(pets)==2:line='{count} x {creature} Lv {level}, {count2} x {creature2} Lv {level2}.'
+        elif pets:
+            line='{count} x {creature} Lv {level}.'
+            if pets[0]['creature']!=90:line+=' Enchant {enchant}%.'
+        elif t.startswith('passive'):line='+{power} '+t[7:]+' while learned.'
+        elif t=='trait':
+            labels=['damage %','crit %','dodge %','guard %','leech %','heal','party heal','freeze','slow %','burn','poison','damage','vulnerability %','STR','INT','DEX','STA']
+            line=', '.join('{effect'+str(i+1)+'} '+labels[list(c.EFFECT_RULES).index(e['kind'])] for i,e in enumerate(s.get('effects',[])))
+        elif t=='fireRing' and (curves or s.get('shape','ring')!='ring' or s.get('element','fire')!='fire' or s.get('status','none')!='none'):
+            shape=s.get('shape','ring')
+            line='{power} {element} power, '+('{range}' if shape in ('bolt','chain') else '{radius}')+' ft {shape}.'
+            if shape=='chain':line+=' Targets {targets}.'
+            if shape=='cloud' or s.get('status','none')!='none':line+=' Duration {duration} ticks.'
+            line+=' Mana {mana}.'
+        elif curves:
+            if t=='native':
+                line=''.join('Stat '+str(col['index']+1)+' {stat'+str(col['index'])+'}. ' for col in s.get('columns',[]) if col['index']<4)
+                if line:line+='Mana {mana}.'
+            elif t=='riposte':line='Counterattack power {power}.'
+            else:line={'heal':'Healing','fireWeapons':'Fire weapon','diseaseBolt':'Disease'}[t]+' power {power}. Mana {mana}.'
+    result=dict(fields=fields,rows=[],details=details,line=line)
+    try:c.rank_data(s)
+    except (ValueError,TypeError,KeyError) as exc:
+        result['problem']=str(exc)
+        curves={}
+    for n in range(1,s['maxRank']+1):
+        row=dict(rank=n,maxRank=s['maxRank'],caster=caster,name=s['displayName'])
+        if t=='fireRing':row.update(element=s.get('element','fire'),shape=s.get('shape','ring'))
+        for k in fields:
+            if k in s:row[k]=s[k]
+            elif k in c.SKILL_NUMBERS:row[k]=c.SKILL_NUMBERS[k][2]
+        if 'power' in fields:row['power']=s['power']+s['perRank']*(n-1)
+        for col in s.get('columns',[]):
+            if col['index']<4:row['stat'+str(col['index'])]=col['base']+((n-1)*col['growth100']+50)//100
+        for i,rule in enumerate(s.get('rules',[])):
+            row['rule'+str(i+1)]=rule.get('amount',20)+(n-1)*rule.get('growth',0)
+        for i,e in enumerate(s.get('effects',[])):row['effect'+str(i+1)]=e['amount']+(n-1)*e['growth']
+        for i,p in enumerate(pets):
+            z='2' if i else ''
+            for k in ('count','limit','seconds','health','damage','guard','size'):row[k+z]=p[k]
+            creature=p['creature']
+            row['creature'+z]='Skeleton Warrior' if creature==11 else 'Badger' if creature==90 else c.PET_NAMES[creature-101]
+            row['level'+z]=[n+(0 if creature==90 else 12),caster,p['level']][p['scaling']]
+            if creature!=90:row['enchant'+z]=5*n
+        row.update({k:c.rank_value(rule,n,caster) for k,rule in curves.items()})
+        result['rows'].append(row)
+    result['tokens']=list(result['rows'][0])
+    if not result.get('problem'):
+        for row in result['rows']:
+            if len(details.format_map(row))>159:result['problem']='Rendered details exceed 159 characters.'
+            if len(line.format_map(row))>500:result['problem']='Rendered rank line exceeds 500 characters.'
+    return result
+
+
+if __name__ == '__main__':
+    try:
+        result = rank_preview(json.load(sys.stdin)) if sys.argv[1]=='ranks' else catalogue() if sys.argv[1] == 'catalogue' else validate(sys.stdin.buffer.read(),sys.argv[1])
+    except Exception as exc:
+        result = {'error': str(exc) or type(exc).__name__}
+    print(json.dumps(result))

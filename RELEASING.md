@@ -8,6 +8,31 @@ Review the entire repository and its history, including branches and tags, for p
 
 Both packagers include rooms.url.txt when present. Before an official release, place the verified public room address in that file at the repository root and check both archives. Keep the local file out of Git. Windows installations keep their own rooms.url.txt beside the original launcher. The room server and player setup have separate release cycles.
 
+## Gameplay content
+
+For local testing, run `./Build-Launcher.ps1` once to install the development launcher at the
+project root. It reads the current official content on each game start. `Release.ps1` publishes
+a separate Windows launcher to `Launcher/release` and packages that copy with the matching
+fingerprint. Running a release build leaves the development executable in place.
+
+Use the editor's **Pack** tab to promote tested expansions. The release compiler combines
+`Content/Base`, `Content/Reborn` and each `Content/Official/<id>/manifest.json` into one
+`Content/Reborn.pak`. It excludes `Content/Expansions`. Commit official manifests and review
+their dependencies. Both setups must come from the same build. Players need the new setup
+for gameplay changes. They can reuse their existing ISO build.
+
+After both packages pass, `Release.ps1` records the official gameplay in
+`Content/Official/history.json`. Include this file in the release commit so future builds
+can recognise earlier versions, including skipped releases. Keep its previous entries.
+Only compatible fingerprints are embedded in the player loader. The source manifests
+and history file stay in the checkout.
+
+An upgrade requires every previous item ID, base and stored modifier signature to remain
+available. New items, shop changes and display names are safe for this check. Removing or
+renaming an ID, changing its base or changing saved effects can prevent an older save from
+loading. Test representative saves before publishing. The next successful save records
+the current version. Keep backups before updating if you may need to roll back.
+
 ## Prepare both downloads
 
 1. Set VERSION to a higher three-part number without a v. The first package is 0.1.0. For the next patch use 0.1.1. Update release-files.txt for new runtime dependencies and Linux/package_linux.py for Linux-specific files.

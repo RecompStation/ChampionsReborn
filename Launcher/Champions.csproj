@@ -22,4 +22,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Art/*.png" LogicalName="Scenery.%(Filename).png" />
   </ItemGroup>
+  <ItemGroup Condition="'$(GameplayHash)' != ''">
+    <AssemblyMetadata Include="GameplayHash" Value="$(GameplayHash)" />
+  </ItemGroup>
 </Project>

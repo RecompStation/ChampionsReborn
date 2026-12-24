@@ -22,6 +22,20 @@ constexpr unsigned inventorySlot(unsigned members,unsigned ready,unsigned owner)
     if(members==1 && ready==1)return 0;
     return members<=4 && owner<members && (ready&(1u<<owner))?owner:4u;
 }
+// SELECT hair and beard TEX packets have upload addresses patched at
+// runtime, including inside the packet at 308 or 1268. Sample only data
+// shared by the archive and the resident texture, including palette bytes
+// that distinguish beard colours with identical middle samples.
+inline unsigned appearanceSample(const std::uint8_t* tex){
+    unsigned hash=2166136261u;
+    auto add=[&](unsigned first,unsigned end){
+        for(unsigned i=first;i<end;++i)hash=(hash^tex[i])*16777619u;
+    };
+    add(224,288);
+    add(512,768);
+    add(1408,1616);
+    return hash;
+}
 struct Lens {float x{},y{},scale{},bias{};};
 struct Actor { Vec position; Id slot,model; std::uint64_t identity{}; };
 struct Worn {Id signature,sample,width,height,slot;};

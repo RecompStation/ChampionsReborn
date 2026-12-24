@@ -35,6 +35,9 @@ def select_release(info, local):
     raise ValueError("Missing Linux release package")
 
 
+MAX_SETUP_BYTES = 96*1024*1024
+
+
 def fetch(url, limit):
     with urlopen(Request(url, headers={"User-Agent":"ChampionsReborn-Launcher/1"}), timeout=12) as response:
         data = response.read(limit+1)
@@ -78,7 +81,7 @@ def install_release(root, base, iso):
     if not iso or not iso.is_file():
         raise ValueError("Choose your ISO first.")
     print(f"Downloading {tag}...", flush=True)
-    data = fetch(f"https://github.com/{REPO}/releases/download/{tag}/{ASSET}", 64*1024*1024)
+    data = fetch(f"https://github.com/{REPO}/releases/download/{tag}/{ASSET}", MAX_SETUP_BYTES)
     if hashlib.sha256(data).hexdigest() != expected:
         raise ValueError("Release checksum mismatch")
     folder = base/".updates"/uuid.uuid4().hex

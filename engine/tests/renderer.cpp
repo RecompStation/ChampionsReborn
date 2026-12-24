@@ -213,6 +213,21 @@ int main(){
             assert(map.vertices[i].color==10*(3-i/6)+order[i%6]);
             assert((map.vertices[i].texture==map.vertices[0].texture)==(i/6!=2));
         }
+        // Full map spans the center, lower and left portions of the screen.
+        grid.map.resize(1);
+        for(auto& p:grid.map[0].p){p.x=-32;p.y=16;}
+        grid.mapMode(0);
+        Frame full;
+        full.w=full.h=128;
+        full.gameplay=full.direct=true;
+        full.appendInterface(grid);
+        assert(full.mapEnd==6);
+        full.layoutInterface(150,false);
+        assert(full.vertices[0].x==-.375f && full.vertices[0].y==-.1875f);
+        grid.mapMode(1);
+        assert(grid.mapPreset==1 && !grid.map.empty());
+        grid.mapMode(2);
+        assert(grid.map.empty());
     }
     using Surface=engine::render::gpu::Surface;
     assert(Surface::needsEdge(Surface::coverage(Surface::Coverage::high)));

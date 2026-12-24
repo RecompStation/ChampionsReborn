@@ -27,8 +27,8 @@ template<class Key,class Value> struct Resources {
         lastUse[key]=++clock;
         return &it->second;
     }
-    template<class Discard> void reserve(unsigned area,Discard discard){
-        while(!cache.empty() && (cache.size()>=256 || residentPixels+area>(4u<<20))){
+    template<class Discard> void reserve(unsigned area,Discard discard,unsigned pixelLimit=4u<<20){
+        while(!cache.empty() && (cache.size()>=256 || residentPixels+area>pixelLimit)){
             auto victim=std::min_element(lastUse.begin(),lastUse.end(),
                 [](auto& a,auto& b){return a.second<b.second;});
             residentPixels-=unsigned(discard(victim->first,cache.at(victim->first)));
@@ -45,10 +45,13 @@ struct MaterialLibrary : Resources<Id,Texture> {
         if(inserted)it->second=engine::render::ContentKey::texture(image);
         return it->second;
     }
-    // Shares the four-megapixel source cache lifetime (two bytes per texel).
+    // The selection carousel keeps several outfits resident at once.
+    // Keep their source textures through both shadow and colour submission.
+    bool previewMaterials{};
+    // Slope textures share the corresponding source cache lifetime.
     std::unordered_map<Id,std::vector<unsigned>> actorSlopes;
     void reserveActor(unsigned area){
-        reserve(area,[&](Id id,const Texture& tex){cutouts.erase(id);textureKeys.erase(id);actorSlopes.erase(id);return tex.rgba.size();});
+        reserve(area,[&](Id id,const Texture& tex){cutouts.erase(id);textureKeys.erase(id);actorSlopes.erase(id);return tex.rgba.size();},previewMaterials?8u<<20:4u<<20);
     }
     std::unordered_set<Id> cutouts;
     // Uniform zero alpha is common on opaque assets. Only classify
@@ -64,7 +67,7 @@ struct MaterialLibrary : Resources<Id,Texture> {
         }
         return clear && solid && solid*8ull>=intermediate;
     }
-    void clearMaterials(){clear();cutouts.clear();textureKeys.clear();actorSlopes.clear();}
+    void clearMaterials(){previewMaterials=false;clear();cutouts.clear();textureKeys.clear();actorSlopes.clear();}
 };
 struct Widget {
     std::shared_ptr<const Texture> image;
@@ -102,6 +105,12 @@ struct Interface {
     std::vector<Emitter> emitters;
     std::vector<LayerQuad> water,effects;
     std::vector<LayerQuad> map;
+    unsigned mapPreset=1;
+    void mapMode(unsigned mode){
+        mapPreset=mode;
+        // The game continues emitting shrinking tiles and icons after Off.
+        if(mode==2)map.clear();
+    }
     std::vector<Widget> sprites;
     // Text arrives in logical coordinates. A run is atomic so a full
     // frame never leaves half a prompt visible. Atlas ownership travels
@@ -115,6 +124,30 @@ struct Interface {
             sprites.push_back(std::move(glyph));
         }
         return true;
+    }
+    // Panels are replayed in reverse. Arena results can submit the shadow
+    // before its ink, either per glyph or as a separate line. Correct only
+    // displaced copies from the same text layer and clipping rectangle.
+    void orderArenaText(){
+        for(size_t i=0;i<sprites.size();++i){
+            auto& ink=sprites[i];
+            if(!ink.label || !ink.image || !(ink.color&0xffffffu))continue;
+            for(size_t j=i;j && i-j<128;){
+                auto& shadow=sprites[--j];
+                if(!shadow.label || shadow.layer!=ink.layer || shadow.image!=ink.image)break;
+                if((shadow.color&0xffffffu) || !(shadow.color>>24) ||
+                   shadow.u!=ink.u || shadow.v!=ink.v || shadow.U!=ink.U || shadow.V!=ink.V ||
+                   shadow.left!=ink.left || shadow.right!=ink.right ||
+                   shadow.top!=ink.top || shadow.bottom!=ink.bottom)continue;
+                float dx=shadow.x-ink.x,dy=shadow.y-ink.y;
+                // Arena offsets the shadow by four screen pixels. The US
+                // interface stores two horizontal units per screen pixel.
+                if(dx<=0 || dy<=0 || dx>8 || dy>6 ||
+                   std::abs(shadow.X-ink.X-dx)>1 || std::abs(shadow.Y-ink.Y-dy)>1)continue;
+                std::swap(ink,shadow);
+                break;
+            }
+        }
     }
     // Inclusive field scissors can overlap the lower border by one or
     // two progressive rows. Selection panels also use tinted modulation.
@@ -194,6 +227,16 @@ struct Interface {
             i=end;
         }
         sprites.resize(write);
+    }
+    // The shop splits its two backing tiles across separate layers, even on Sell.
+    bool merchantBackdrop(float width,float height)const{
+        bool counter=false,arch=false;
+        for(const auto& q:sprites){
+            if(q.label || !q.image || 2*q.image->width!=width || q.X-q.x!=width)continue;
+            counter|=!q.layer && q.x==-width && q.Y-q.y>1.4f*height && q.y<0 && q.y>-.8f*height && q.Y>=height-2;
+            arch|=q.layer==1 && q.x==0 && q.Y-q.y>=1.9f*height;
+        }
+        return counter && arch;
     }
     // The two halves of the equipment screen share a layer. Detect the
     // full-height turntable and the adjacent item panel in logical space.
@@ -466,6 +509,7 @@ struct PresentationClock {
 struct Frame {
     unsigned w{},h{},outputHeight{},sky{},world{},actors{};
     PlayerStatus status[4]{};
+    bool centeredMap{};
     unsigned sprites{},interfaceStart{},glowStart{},panelStart{},foreground{},mapEnd{};
     float scale{},bias{};
     unsigned hazeTint{};
@@ -509,7 +553,7 @@ struct Frame {
     }
     static bool readLayers(const SceneLayer& list,unsigned width,unsigned height,unsigned& mask){
         mask=0;
-        if(list.turntable(float(width),float(height)))return false;
+        if(list.turntable(float(width),float(height)) || list.merchantBackdrop(float(width),float(height)))return false;
         if(!list.map.empty())mask|=automap;
         if(list.authoredEffects)mask|=overlays;
         for(const auto& q:list.sprites){
@@ -557,7 +601,7 @@ struct Frame {
     void clear(){
         presentationGain=1;
         hazeTint=sprites=interfaceStart=0;w=h=outputHeight=sky=world=actors=0;failed=direct=gpuLight=false;detached=dropped=0;
-        motion.clear();mapEnd=0;coverage=0;gameplay=false;zone=tick=epoch=0;
+        motion.clear();centeredMap=false;mapEnd=0;coverage=0;gameplay=false;zone=tick=epoch=0;
         queue.elements.clear();vertices.clear();texels.clear();offsets.clear();edges.clear();
     }
     unsigned bind(std::uint64_t key,render::Image image){
@@ -631,7 +675,8 @@ struct Frame {
         // The map can contain thousands of quads and move as the world
         // scrolls. Pin the entire layer independently of the status panels.
         if(mapEnd>panelStart && mapEnd<=vertices.size()){
-            transform(hud.first(mapEnd-panelStart),.96f,.96f);
+            const float anchor=centeredMap?0.f:.96f;
+            transform(hud.first(mapEnd-panelStart),anchor,anchor);
             hud=hud.subspan(mapEnd-panelStart);
         }
         if(hud.empty() || hud.size()>6*512)return;
@@ -679,6 +724,7 @@ struct Frame {
     }
     using UiImages=std::unordered_map<const Texture*,const Texture*>;
     void appendInterface(const Interface& list,const UiImages* replacements=nullptr){
+        centeredMap=list.mapPreset==0;
         interfaceStart=unsigned(vertices.size());
         std::unordered_map<const Texture*,unsigned> images;
         // Consecutive tiles usually share one page. Cache only within
@@ -691,8 +737,13 @@ struct Frame {
                 !std::isfinite(p.z) || !std::isfinite(p.u) || !std::isfinite(p.v))return;
             if(vertices.size()+6>vertexLimit){++dropped;return;}
             if(map){
-                float x=q.p[0].x+w,y=q.p[0].y+h;
-                if(x<w*1.2f || x>2*w || y<0 || y>h)return;
+                // Both the centered automap and corner map share this layer.
+                // Cull only quads entirely outside the viewport.
+                auto outside=[&](auto test){return std::all_of(std::begin(q.p),std::end(q.p),test);};
+                if(outside([&](auto& p){return p.x < -float(w);}) ||
+                   outside([&](auto& p){return p.x > float(w);}) ||
+                   outside([&](auto& p){return p.y < -float(h);}) ||
+                   outside([&](auto& p){return p.y > float(h);}))return;
             }
             if(lastPage!=q.image.get()){
                 auto [it,fresh]=images.try_emplace(q.image.get(),0);
@@ -748,6 +799,7 @@ struct Frame {
         panelStart=unsigned(vertices.size());
         // The inventory builds its backdrop after the turntable model.
         // Submit the rear panels first and keep labels above the model.
+        const bool merchant=direct && list.merchantBackdrop(float(w),float(h));
         auto panel=[&](const Widget& source){
             auto q=source;
             const bool fields=direct && q.progressive();
@@ -758,6 +810,10 @@ struct Frame {
             float x=std::round(q.x)+w,y=std::round(q.y)+h;
             float X=std::round(q.X)+w,Y=std::round(q.Y)+h;
             if(x==X || y==Y)return;
+            // Overlap the backing tile beneath the transparent final row
+            // of the header. The stock list and the cursor stay in place.
+            if(merchant && !q.layer && x==0 && X==w && Y>=2*h && y>0 && y<h)
+                y-=2;
             float l=std::max(float(q.left),std::min(x,X)),r=std::min(float(q.right),std::max(x,X));
             float t=std::max(float(q.top),std::min(y,Y)),b=std::min(float(q.bottom),std::max(y,Y));
             if(l>=r || t>=b)return;

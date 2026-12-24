@@ -84,10 +84,12 @@ class SceneTests(unittest.TestCase):
         self.assertFalse(meta["bindings"][1]["candidates"])
 
 
-def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecycle=False,checkpoint=False):
+def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecycle=False,checkpoint=False,shop=False):
     game = profile["game"]
     usa = game=="rta"
     frame = 8400 if usa else (9400 if hub else 4100)
+    if shop:
+        frame = 8740
     exe = "ps2run.exe" if os.name=="nt" else "ps2run"
     runner = ENGINE/"build"/("native-"+game)/exe
     args = [runner,"--disc",iso,"--game-dir","games/"+game,"--memcard",folder/"test.ps2",
@@ -107,6 +109,8 @@ def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecy
     delay=1000 if hub and not usa else 0
     for start,stop,step,key in inputs:
         for n in range(start if start==600 else start+delay,min(stop+delay,frame),step):
+            if shop and n>6700:
+                break
             if not party or n<5700+delay:
                 args.extend(["--press",f"{n}:{key}"])
             if party and 1400+delay<=n<5600+delay:
@@ -137,6 +141,20 @@ def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecy
             args.extend(["--press",f"{frame+offset}:{key}:5"])
     env = dict(os.environ,RTA_SCENE_DIR=str(folder),RTA_SCENE_FRAME=str(frame if enabled else 0),
                RTA_NATIVE_MESH="1",RTA_SAVES=str(folder))
+    if shop:
+        import rta_content
+        digest,pack,_ = rta_content.distribution(ENGINE.parent/"Content")
+        gameplay,titles=rta_content.split_names(rta_content.decode_pack(pack))
+        env.update(RTA_CONTENT_HASH=digest,RTA_CONTENT_V1=gameplay.decode(),RTA_ITEM_NAMES=titles,
+                   PS2_NO_LOG_COPY="1",PS2_KEYS=str(folder/"keys.ini"))
+        # First conversation, enter Firiona's shop, buy tab, then hover the sword.
+        args[args.index("--save-state")+1]=f"{frame}:{folder/'shop.state'}"
+        args.extend(["--axis","6810:lx:255:48","--axis","6810:ly:0:48",
+                     "--axis","8660:lx:255:5"])
+        for key in ("7130:square:6 7270:cross:4 7360:cross:6 7440:cross:6 7520:cross:6 "
+                    "7580:cross:6 7640:cross:6 7700:cross:6 7780:cross:6 7890:square:6 "
+                    "8010:cross:7 8100:cross:7 8350:down:6 8400:cross:7 8540:cross:6").split():
+            args.extend(["--press",key])
     if lifecycle:
         env["RTA_LIFECYCLE"]="1"
     if checkpoint:
@@ -904,6 +922,20 @@ def live(iso):
 if __name__=="__main__":
     if len(sys.argv)==1:
         unittest.main()
+    elif sys.argv[1]=="--emberfang":
+        iso=Path(sys.argv[2]).resolve()
+        profile=rta_profile.identify(iso)
+        if profile["game"]!="rta-eu-101":
+            raise ValueError("This input recording requires EU 1.01")
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp)
+            capture(iso,profile,folder,False,hub=True,shop=True)
+            # Stock alone is insufficient. The tooltip is only populated when
+            # the native shop successfully placed the item under the cursor.
+            state=(folder/"shop.state").read_bytes()
+            if "Emberfang\0".encode("utf-16-le") not in state:
+                raise AssertionError("Missing Emberfang tooltip in Firiona's shop")
+            print("Verified Emberfang in Firiona's shop")
     elif sys.argv[1] in ("--checkpoint-audio","--native-route","--native-effects","--native-ranger","--native-selection","--native-inventory","--native-lifecycle"):
         if len(sys.argv)<3:
             sys.exit("Pass at least one built ISO path after the test switch")

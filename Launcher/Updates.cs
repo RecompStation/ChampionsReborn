@@ -53,7 +53,7 @@ partial class Champions {
     Task CheckUpdate(bool auto)=>Work(async ()=>{
         try{
             status.Text="Checking GitHub for updates...";
-            using var http=new HttpClient{Timeout=TimeSpan.FromSeconds(12),MaxResponseContentBufferSize=64*1024*1024};
+            using var http=new HttpClient{Timeout=TimeSpan.FromSeconds(12),MaxResponseContentBufferSize=96*1024*1024};
             http.DefaultRequestHeaders.UserAgent.ParseAdd("ChampionsReborn-Launcher/1");
             using var response=await http.GetAsync($"https://api.github.com/repos/{Repo}/releases/latest");
             if((int)response.StatusCode==404){status.Text="No public release found. You can still play offline.";return;}

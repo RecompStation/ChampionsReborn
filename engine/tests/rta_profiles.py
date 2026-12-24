@@ -12,7 +12,37 @@ import launcher
 import rta_profile as rp
 
 
+CURRENT_RUNTIME = (b'RTA_CLASSES_V2 RTA_UNASSIGNED_V1 RTA_GROUPS_V1 RTA_LINKS_V1 RTA_CONTENT_V1 RTA_ITEMS_V1 RTA_SHOPS_V3 RTA_SKILLS_V2 RTA_TREES_V1 '
+                   b'RTA_SKILL_CAP128_V2 RTA_PASSIVES_V1 RTA_RECIPES_V1 RTA_COMPANIONS_V2 RTA_RANKS_V1')
+
+
 class Profiles(unittest.TestCase):
+    def test_arena_deadlines(self):
+        import rta_simulation as sim
+        for unit, block in ((0x5b, "26E184"), (0x69, "2A4754")):
+            text = (f"L_00{block}:\n" + "instruction\n"*5 +
+                    "set32(c.r[2], c.r[2].w[0] + 33u);\n"
+                    "st32((c.r[17].w[0] + 244u), c.r[2].w[0]);\n")
+            result = sim.arena_deadlines(text, unit)
+            self.assertIn("usTiming ? 40u : 33u", result)
+            self.assertEqual(sim.arena_deadlines(result, unit), result)
+            self.assertEqual(sim.arena_deadlines(text, 0), text)
+            with self.assertRaises(ValueError):
+                sim.arena_deadlines(text.replace("244u", "248u"), unit)
+
+    def test_arena_wave_clock(self):
+        import rta_simulation as sim
+        text = ("L_00307208:\n" + "instruction\n"*11 +
+                "set32(c.r[4], 0u + 150u);\n" +
+                "L_00306D2C:\n" + "instruction\n"*18 +
+                "c.r[2].d[0] = c.r[2].sd[0] < 51ll ? 1ull : 0ull;\n")
+        patched = sim.arena_deadlines(text, 0x81)
+        self.assertIn("usTiming ? 180u : 150u", patched)
+        self.assertIn("usTiming ? 61ll : 51ll", patched)
+        self.assertEqual(sim.arena_deadlines(patched, 0x81), patched)
+        with self.assertRaises(ValueError):
+            sim.arena_deadlines(text.replace("51ll", "50ll"), 0x81)
+
     def test_graphics_api(self):
         self.assertEqual(launcher.graphics_api(self.root),0)
         for saved,want in [("1",1),("2",0),("0",0),("invalid",0)]:
@@ -54,6 +84,82 @@ class Profiles(unittest.TestCase):
         mock = patch.object(rp, "catalog", return_value=list(self.profiles.values()))
         mock.start()
         self.addCleanup(mock.stop)
+
+    def test_linux_gameplay_tab(self):
+        from unittest.mock import MagicMock
+        tk,scenery = MagicMock(),MagicMock()
+        with patch.dict(sys.modules,tkinter=tk,scenery=scenery):
+            import desktop
+            view = MagicMock(data=self.root)
+            desktop.Desktop.gameplay_page(view)
+            view.page.assert_called_with("Gameplay","Gameplay settings")
+            tk.ttk.Combobox.assert_not_called()
+            actions = {call.args[1]: call.args[2] for call in view.button.call_args_list}
+            self.assertEqual(actions,{"Repair content packs":view.repair_content})
+
+    def test_linux_modified_offline_only(self):
+        from types import SimpleNamespace
+        import rta_content as content
+        paths = dict(ROOT=self.root,DATA=self.root,SAVES=self.root/'Saves',DISC=self.root/'disc.path',ENGINE=self.root)
+        reference, official, _ = content.distribution(ROOT/'Content')
+        modified = content.encode_pack(b'1|trial.gold,3,500')
+        (self.root/'rooms.url.txt').write_text('wss://example.invalid/rooms')
+        bridge = self.root/'Linux/Bridge'
+        bridge.parent.mkdir()
+        bridge.touch()
+        pack = self.root/'Content/Reborn.pak'
+        pack.parent.mkdir()
+        binary = self.root/'build/native-rta/ps2run'
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(CURRENT_RUNTIME)
+        binary.chmod(0o700)
+        with patch.multiple(launcher, **paths), patch('updates.manage',return_value=False), \
+             patch.object(content,'RELEASE_HASH',reference), patch.object(launcher,'detect',return_value=self.profiles['rta']), \
+             patch('subprocess.Popen',side_effect=InterruptedError) as launch, \
+             patch.dict(os.environ,RTA_ROOM_URL='stale',RTA_ROOM_PIPE='stale',RTA_ROOM_CONFIGURED='1'):
+            for payload in [official,modified,modified,official]:
+                pack.write_bytes(payload)
+                opts = SimpleNamespace(iso=self.iso,offline=False,rebuild=False,build_only=False)
+                with self.assertRaises(InterruptedError):
+                    launcher.run(opts,1)
+                env = launch.call_args.kwargs['env']
+                self.assertEqual(launch.call_args.args[0][0],str(bridge if payload==official else binary))
+                self.assertEqual('RTA_ROOM_URL' in env,payload==official)
+                self.assertNotIn('RTA_ROOM_PIPE',env)
+                self.assertNotIn('RTA_ROOM_CONFIGURED',env)
+                self.assertEqual('Modified' in Path(env['RTA_SAVES']).parts,payload==modified)
+
+    def test_linux_gameplay_profiles(self):
+        from types import SimpleNamespace
+        options = SimpleNamespace(iso=self.iso, offline=True, rebuild=False, build_only=False)
+        paths = dict(DATA=self.root,SAVES=self.root/'Saves',DISC=self.root/'disc.path',ENGINE=self.root)
+        flag = self.root/'reborn-gameplay'
+        digests = set()
+        roots = set()
+        with patch.multiple(launcher, **paths), patch('updates.manage',return_value=False), \
+             patch('subprocess.Popen',side_effect=InterruptedError) as launch, \
+             patch.dict(os.environ,RTA_CONTENT_HASH='stale',RTA_CONTENT_V1='stale'):
+            for game, data in [('rta',b'US'),('rta-eu-101',b'EU')]:
+                self.iso.write_bytes(data)
+                binary = self.root/'build'/('native-'+game)/'ps2run'
+                binary.parent.mkdir(parents=True)
+                binary.write_bytes(CURRENT_RUNTIME)
+                binary.chmod(0o700)
+                with patch.object(launcher,'detect',return_value=self.profiles[game]):
+                    for enabled in (True,False):
+                        if enabled:
+                            flag.touch()
+                        else:
+                            flag.unlink()
+                        with self.assertRaises(InterruptedError):
+                            launcher.run(options,1)
+                        env = launch.call_args.kwargs['env']
+                        self.assertEqual(len(env['RTA_CONTENT_HASH']),64)
+                        self.assertTrue(env['RTA_CONTENT_V1'].startswith('1|'))
+                        roots.add(env['RTA_SAVES'])
+                        digests.add(env['RTA_CONTENT_HASH'])
+            self.assertEqual(len(digests),1)
+            self.assertEqual(len(roots),2)
 
     def test_content_not_filename(self):
         self.assertEqual(rp.identify(self.iso)["game"], "rta-eu-101")
@@ -102,7 +208,7 @@ class Profiles(unittest.TestCase):
         required = set("""
             nativeCommand hostEvents discCollect discStart discCheckpoint discBrowser discBrowserEnd discEnd discCallbacksEnd discPredict discClone discLastGuest discComm
             campaignPick campaignComplete lobbyPaint lobbyImport lobbyCreate lobbyCancel lobbyFinish
-            poseStart poseDone curveStep curveCommit sceneProjection sceneView
+            armorFamily armorPrefix poseStart poseDone curveStep curveCommit sceneProjection sceneView
             sceneMap sceneIcon scenePanel sceneClip sceneQuad sceneIconEnd
             scenePanelEnd sceneClipEnd sceneInk sceneScissor sceneGlyphA sceneGlyphB
             sceneGlyphC sceneGlyphD sceneTextEnd
@@ -142,6 +248,9 @@ class Profiles(unittest.TestCase):
              patch("subprocess.run") as build, \
              patch("subprocess.Popen") as launch:
             launch.return_value.__enter__.return_value.wait.return_value = 0
+            import shutil
+            for pack in ('Base','Reborn'):
+                shutil.copytree(ROOT/'Content'/pack,self.root/'Content'/pack)
             (self.root/"native-mesh").touch()
             (self.root/"Textures").mkdir()
             index=self.root/"Textures"/"textures_index.tsv"
@@ -155,6 +264,7 @@ class Profiles(unittest.TestCase):
                 binary = self.root/"build"/("native-"+game)/"ps2run"
                 binary.parent.mkdir(parents=True, exist_ok=True)
                 binary.touch(mode=0o755)
+                binary.write_bytes(b"RTA_CONTENT_V1 RTA_SHOPS_V3 RTA_SKILLS_V2")
                 folder = saves if number==1 else self.root/"Instances"/str(number)/"Saves"
                 if game!="rta":
                     folder = folder/"Profiles"/"eu-1.01"
@@ -174,7 +284,7 @@ class Profiles(unittest.TestCase):
                     self.assertEqual(cmd[:3], ["dotnet",str(self.root/"Linux/bin/Release/net10.0/Bridge.dll"),str(binary)])
                 self.assertEqual(cmd[cmd.index("--game-dir")+1], "games/"+game)
                 self.assertEqual(cmd[cmd.index("--quick-dir")+1], str(folder))
-                shared = saves if game=="rta" else saves/"Profiles"/"eu-1.01"
+                shared = (saves if game=="rta" else saves/"Profiles"/"eu-1.01")/"Reborn"
                 env = launch.call_args.kwargs["env"]
                 updated=expected_icons=="xbox"
                 self.assertEqual(env["RTA_SHADOW_QUALITY"],"3" if updated else "2")

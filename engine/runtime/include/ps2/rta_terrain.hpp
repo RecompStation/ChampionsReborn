@@ -198,6 +198,7 @@ struct Terrain : champions::display::MaterialLibrary {
     }
     void reset(Key key){
         clearMaterials();
+        previewPlan=false;
         level=key;sceneName=0;sky={};actors={};fixtures.clear();flames={};strips.clear();depthScale=0;staged.clear();
         drawn=cleared=false;groups.clear();visible.clear();triangles.clear();words=0;
         files.library.collect();files.library.ready.clear();
@@ -654,8 +655,24 @@ struct Terrain : champions::display::MaterialLibrary {
     float focalX{},focalY{};
     bool drawn=false,cleared=false;
     std::size_t words=0;
-    void plan(unsigned w,unsigned h){
+    // Reuse only the projected, unshaded backdrop. Animated characters,
+    // lights, shadows and UI are still submitted on every selection frame.
+    bool previewPlan{};
+    champions::Camera planView{};
+    champions::TerrainLights planLights{};
+    unsigned planWidth{},planHeight{};
+    float planScale{},planBias{};
+    std::uint64_t planRevision{};
+    void plan(unsigned w,unsigned h,std::uint64_t previewRevision=0){
         drawn=false;cleared=false;
+        if(previewRevision && previewPlan && planRevision==previewRevision &&
+           planWidth==w && planHeight==h && planScale==depthScale && planBias==depthBias &&
+           !std::memcmp(&view,&planView,sizeof view) &&
+           !std::memcmp(&localLights,&planLights,sizeof localLights)){
+            const auto bound=bindings();
+            if(std::all_of(groups.begin(),groups.end(),[&](auto& g){return bound.resident(g.material);}))return;
+        }
+        previewPlan=false;
         groups.clear();visible.clear();triangles.clear();triangleIds.clear();words=0;
         if(!w || !h || !depthScale || !view.valid())return;
         spatial.query(world.meshes,[&](auto& box){return inRange(box) && view.visible(box,{});},visible);
@@ -732,6 +749,12 @@ struct Terrain : champions::display::MaterialLibrary {
                     ++groups.back().count;
                 }
             }
+        }
+        if(previewRevision && !triangles.empty()){
+            previewPlan=true;
+            planView=view;planLights=localLights;
+            planWidth=w;planHeight=h;
+            planScale=depthScale;planBias=depthBias;planRevision=previewRevision;
         }
     }
     void render(champions::render::Target& target,const champions::Camera& camera)const{

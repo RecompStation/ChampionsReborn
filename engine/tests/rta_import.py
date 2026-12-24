@@ -3,14 +3,34 @@ import os
 import pathlib
 import subprocess
 import tempfile
+import re
+import sys
 
 root = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root/"scripts"))
+import rta_content as content
+import rta_saves as saves
+
 header = (root/"runtime/include/ps2/rta_party.hpp").read_text()
 # Compile the production serializer and validators together. Only the disc
 # level catalogue is unavailable in this isolated native test.
 source = (root/"runtime/src/rta_room.cpp").read_text()
 campaign = source[source.index("static constexpr unsigned firstPlayer="):
                   source.index("// Resolve only complete local level names.")]
+# Keep the native fallback tables in lockstep with the authoring catalogue.
+trees = content.trees
+rows = [trees.TREES[key] for key in trees.CLASS_IDS]
+for name, expected in (
+    ("initial", content.BASE_STATS),
+    ("native", [[n[0] if n[1] else 0 for n in row] for row in rows]),
+    ("unlock", [trees.LEVELS[key] for key in trees.CLASS_IDS]),
+    ("passive", [[0 if n[1] else saves.MASKS.index(n[0])+1 for n in row] for row in rows]),
+    ("offsets", saves.PASSIVES),
+):
+    table = campaign.split("unsigned "+name+"[7]",1)[1].split("};",1)[0]
+    actual = [list(map(int, row.split(","))) for row in re.findall(r"\{([0-9,]+)\}",table)]
+    assert actual == list(map(list,expected)), name
+
 test = r"""
 #include "ps2/rta_room.hpp"
 #include "ps2/rta_items.hpp"
@@ -37,7 +57,9 @@ static void checkCampaignTransfer(){
             float x=10.0f+i;
             std::memcpy(row+2,&x,4);
             auto hero=row+14;
-            std::memset(hero,0x55,0x4c30);
+            std::memset(hero,0,0x4c30);
+            hero[0]='A';hero[88]=hero[89]=1;
+            hero[120]=55;hero[124]=20;hero[128]=25;hero[132]=35;
             for(unsigned bag=0;bag<3;++bag)std::memset(hero+0x1330+bag*0x1208,0,4);
             std::memset(hero+0x43f0,0xff,17*4);
             std::memset(hero+0x4b08,0xff,2);
@@ -45,6 +67,47 @@ static void checkCampaignTransfer(){
         }
         assert(validCampaign(world));
         auto hero=world.data()+0x32e;
+        auto reject=[&](unsigned at,unsigned char bad){
+            char old=hero[at];hero[at]=char(bad);assert(!validCampaign(world));hero[at]=old;
+        };
+        reject(0,0);reject(0,'%');reject(80,7);reject(82,1);reject(84,12);
+        reject(88,61);reject(89,3);reject(120,56);reject(236,1);reject(123,255);
+        hero[80]=6;hero[236]=10;
+        assert(validCampaign(world));reject(236,11);reject(84,1);
+        hero[80]=hero[236]=0;
+        unsigned tag=skills::classTag|217;
+        std::memcpy(hero+skills::classOffset,&tag,4);
+        hero[236]=5;
+        assert(validCampaign(world));reject(236,6);reject(80,1);reject(skills::classOffset,218);
+        hero[0x4b08]=61;hero[0x4b09]=0;hero[0x4b0a]=1;
+        std::memset(hero+0x4b0c,0xff,2);
+        assert(!validCampaign(world)); // This tree only retained node zero.
+        hero[0x4b08]=60;
+        assert(validCampaign(world));
+        std::memset(hero+0x4b08,0xff,2);
+        std::memset(hero+skills::classOffset,0,4);
+        hero[236]=0;
+        auto equipped=world;
+        auto fighter=equipped.data()+0x32e;
+        fighter[0x1330]=1;fighter[0x130]=15;
+        std::memset(fighter+0x43f0,0,4);
+        assert(itemCollection().applyStartingItem(1,15,reinterpret_cast<unsigned char*>(fighter+0x130)));
+        assert(validCampaign(equipped));
+        fighter[80]=1;
+        assert(!validCampaign(equipped));
+        std::memset(fighter+0x43f0,255,4);
+        assert(validCampaign(equipped)); // Other classes may carry it.
+        fighter[0x130+38]^=1;
+        assert(!validCampaign(equipped));
+        hero[144]=char(220);assert(validCampaign(world));hero[144]=0;
+        hero[0x4b08]=60;hero[0x4b09]=0;hero[0x4b0a]=1;
+        std::memset(hero+0x4b0c,0xff,2);
+        assert(validCampaign(world));reject(0x4b08,23);reject(0x4b0a,2);
+        hero[0x1330]=1;
+        int named=-436;
+        std::memcpy(hero+0x130,&named,4);assert(validCampaign(world));
+        reject(0x130+36,37);
+        std::memset(hero+0x130,0,4);hero[0x1330]=0;
         hero[0x4b08]=102;hero[0x4b09]=0;
         assert(!validCampaign(world));
         std::memset(hero+0x4b08,0xff,2);
@@ -56,7 +119,7 @@ static void checkCampaignTransfer(){
         auto wizard=skillTest.data()+0x32e;
         std::memset(wizard+80,0,4);
         wizard[80]=4;
-        wizard[88]=1;
+        wizard[88]=1;wizard[120]=43;wizard[124]=39;wizard[128]=25;wizard[132]=28;
         auto put=[&](unsigned at,unsigned value){
             wizard[at]=char(value);wizard[at+1]=char(value>>8);
         };
@@ -87,7 +150,13 @@ static void checkCampaignTransfer(){
                 std::memset(index,0,4);
                 assert(!validCampaign(world)); // Index zero cannot point into an empty bag.
                 hero[0x1330]=1;
-                assert(validCampaign(world));  // It remains valid with a real first entry.
+                assert(!validCampaign(world)); // Empty placeholders must remain byte-exact.
+                hero[0]='A';hero[88]=hero[89]=1;
+                hero[120]=55;hero[124]=20;hero[128]=25;hero[132]=35;
+                std::memset(hero+0x4b08,0xff,2);
+                assert(validCampaign(world));  // A real character can equip index zero.
+                std::memset(hero+0x4b08,0,2);
+                hero[0]=hero[88]=hero[89]=hero[120]=hero[124]=hero[128]=hero[132]=0;
                 hero[0x1330]=0;
                 std::memset(index,0xff,4);
             }
@@ -157,6 +226,11 @@ with tempfile.TemporaryDirectory() as tmp:
     compiler=root/"tools/portable/llvm-mingw/bin/clang++.exe"
     subprocess.run([compiler if compiler.exists() else "c++",*(["-static"] if compiler.exists() else []),
                     "-std=c++20","-I",root/"runtime/include",src,"-o",exe],check=True)
+    blade=content.advanced(dict(id="demo.blade",type="weapon",base="shortsword",rarity="rare",
+                                effects={"strength":1},classMask=1,lootBP=0,shopBP=0),{})
+    warden=content.class_row(dict(id="demo.warden",slot=217,base="warrior",displayName="Warden",points=25))
+    shaman=content.class_row(dict(id="shaman",slot=6,base="shaman",displayName="Shaman",points=30,races=1))
     subprocess.run([exe],check=True,env=dict(os.environ,RTA_ITEM_NAMES='',
-        RTA_CONTENT_V1='1|~nova.flame_nova,,0,102,1,10,12,90,35,7,8'))
+        RTA_CONTENT_V1='1|'+content.weapon_rows({"demo.blade":blade}).decode()+
+                       '~nova.flame_nova,,0,102,1,10,12,90,35,7,8;'+shaman.decode()+';'+warden.decode()+';t,4,102,40,40,0;t,217,0,40,40,0'))
     print("Campaign privacy, spawn points, empty slots, invalid indices and native import passed for all seats")

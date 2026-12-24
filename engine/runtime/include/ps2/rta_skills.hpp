@@ -152,7 +152,8 @@ struct ClassProfile {
         healing=0,regen=0,equipment=0,icon=0,starter=0,potions=0,manaPotions=0,weapon=0;
     std::array<unsigned,6> armor{}; // Shield, chest, boots, gloves, head, legs
     std::bitset<64> explicitGear{};
-    std::string name,description;
+    std::array<unsigned,7> startingItems{}; // One-based variant index, weapon then armor order.
+    std::string name,description,assetId;
 };
 struct Registry {
     std::vector<Branch> branches=std::vector<Branch>(classEnd);
@@ -288,7 +289,7 @@ struct Registry {
                 unsigned id;
                 if(next.edited || !read(id,0,classEnd-1) || id==7)return false;
                 auto &p=next.profiles[id];
-                if(p.defined || !read(p.base,0,6) || (id<7 && p.base!=id) || take().empty())return false;
+                if(p.defined || !read(p.base,0,6) || (id<7 && p.base!=id) || (p.assetId=take()).empty())return false;
                 auto text=[&](std::string& dst,unsigned max){
                     auto hex=take();
                     if(hex.size()%2 || hex.size()>max*2)return false;
@@ -313,7 +314,16 @@ struct Registry {
                     for(auto &v:p.armor)if(!read(v,0,608))return false;
                     while(!row.empty()){
                         unsigned i;
-                        if(!read(i,0,63) || p.explicitGear[i])return false;
+                        // 0..63 retain the legacy equipment permission list.
+                        if(!read(i,0,64+7*96-1))return false;
+                        if(i>=64){
+                            unsigned slot=(i-64)/96;
+                            unsigned base=slot?p.armor[slot-1]:p.weapon;
+                            if(!base || base==608 || p.startingItems[slot])return false;
+                            p.startingItems[slot]=(i-64)%96+1;
+                            continue;
+                        }
+                        if(p.explicitGear[i])return false;
                         p.explicitGear.set(i);
                     }
                 }

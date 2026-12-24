@@ -44,7 +44,7 @@ public partial class Editor
         const int all=127;
         var requirements=item["requirements"]?.AsObject();
         int.TryParse(item["classMask"]?.ToString(),out int mask);
-        var menu=new ContextMenu{Placement=PlacementMode.Bottom};
+        var menu=DropdownSearch.Menu();
         var button=Btn("",()=>menu.IsOpen=true);
         menu.PlacementTarget=button;
         button.ContextMenu=menu;

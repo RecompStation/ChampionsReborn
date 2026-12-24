@@ -9,6 +9,7 @@ import sys
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / 'engine/scripts'))
 import rta_content as c
+import rta_pack_art
 
 default_content = root / 'Content'
 # Keep UI fixtures independent of the author's installed expansions and skill IDs.
@@ -165,7 +166,7 @@ def catalogue():
             try:
                 info = json.loads((path/'manifest.json').read_bytes())
                 items = {x['id']: x['type'] for x in info['definitions'] if 'type' in x}
-                packs[path.name.lower()] = dict(items=items,version=info['version'],classes=info.get("classes",[]), merchants=info.get('merchants', {}), skillTrees=info.get("skillTrees",{}),skills=info.get("skills",[]),skillSlots=[s['slot'] for s in info.get('skills',[])])
+                packs[path.name.lower()] = dict(items=items,gear=[x for x in info['definitions'] if x.get('type') in c.CLASS_GEAR or x.get('type')=='throwing weapon'],version=info['version'],classes=info.get("classes",[]), merchants=info.get('merchants', {}), skillTrees=info.get("skillTrees",{}),skills=info.get("skills",[]),skillSlots=[s['slot'] for s in info.get('skills',[])])
             except (ValueError, KeyError, TypeError):
                 pass  # Validation reports malformed installed packs separately.
     stacks = {c.family(i):c.stack_size(i) for i in range(len(c.BASES)) if c.stack_size(i)>1}
@@ -373,7 +374,7 @@ def rank_preview(request):
 
 if __name__ == '__main__':
     try:
-        result = rank_preview(json.load(sys.stdin)) if sys.argv[1]=='ranks' else catalogue() if sys.argv[1] == 'catalogue' else validate(sys.stdin.buffer.read(),sys.argv[1])
+        result = rta_pack_art.library(json.load(sys.stdin)) if sys.argv[1]=="library" else rta_pack_art.preview(json.load(sys.stdin)) if sys.argv[1]=='asset' else rank_preview(json.load(sys.stdin)) if sys.argv[1]=='ranks' else catalogue() if sys.argv[1] == 'catalogue' else validate(sys.stdin.buffer.read(),sys.argv[1])
     except Exception as exc:
         result = {'error': str(exc) or type(exc).__name__}
     print(json.dumps(result))

@@ -1,4 +1,5 @@
 #pragma once
+#include "ps2/rta_pack_art.hpp"
 #include <map>
 #include "ps2/rta_live.hpp"
 #include "ps2/rta_bridge.hpp"
@@ -440,6 +441,7 @@ struct ModelAssets {
         unsigned shared=0,cold=0,skinned=0,grips=0,ordinary=0;
         unsigned bound=0,issued=0,attempts=0,last=~0u;
         std::shared_ptr<champions::display::Rig> rig;
+        bool animated=false;
         for(unsigned i=0;i<data.parts && i<256 && attempts<8192;i++){
             auto& part=data.part[i];
             if(part.pose!=last){
@@ -457,6 +459,13 @@ struct ModelAssets {
                 }
                 if(!rig)rig=evaluate(data,part.pose,frame);
                 if(!rig)continue;
+                animated=false;
+                if(part.castSeat && part.castSeat<=4 && art::clips[part.castSeat-1].anim.load() &&
+                   art::now()-art::clips[part.castSeat-1].start.load()<=60){
+                    auto modified=std::make_shared<Rig>(*rig);
+                    animated=art::animate(*modified,part.castSeat-1);
+                    if(animated)rig=modified;
+                }
                 last=part.pose;
             }
             auto entry=resolve(bank,part);
@@ -468,6 +477,66 @@ struct ModelAssets {
                 continue;
             }
             ++bound;
+            if(auto a=art::byId(part.artModel);a && a->b[0]>=3 && a->b[0]<=6){
+                // A replacement mesh uses the same evaluated socket or skeletal palette.
+                // Split triangle lists at whole triangles for the 83-corner actor stream.
+                for(unsigned start=40;start<a->b.size() && ++attempts<=8192;start+=81*24){
+                    ResidentBatch batch{};
+                    batch.kind=2;batch.stride=3;batch.owner=data.owner(part.pose);
+                    batch.artModel=a->id;batch.artTexture=part.artTexture;
+                    batch.geometry=(uint64_t(a->id)<<32)|start;
+                    batch.previewLight=data.entity[last].previewLight;
+                    batch.count=std::min(81u,unsigned(a->b.size()-start)/24);
+                    Draw projected{};projected.kind=2;projected.projected.slots=batch.count;
+                    for(unsigned j=0;j<batch.count;j++){
+                        unsigned off=start+(j%6>=3 && j%3<2?(j%3?j-1:j+1):j)*24;
+                        auto& c=batch.corners[j];
+                        c.restart=j%3!=2;
+                        float v[3];
+                        for(unsigned k=0;k<3;k++)v[k]=a->f(off+4*k)*a->f(4);
+                        for(unsigned k=0;k<3;k++){
+                            float angle=a->f(20+4*k)*.01745329252f;
+                            float& x=v[(k+1)%3];float& y=v[(k+2)%3];
+                            float prev=x;
+                            x=x*std::cos(angle)-y*std::sin(angle);
+                            y=prev*std::sin(angle)+y*std::cos(angle);
+                        }
+                        unsigned joint=a->u(off+20);
+                        auto m=rig->bones[joint<rig->count?joint:0];
+                        for(unsigned k=0;k<4;k++){
+                            float value=m[12+k];
+                            for(unsigned l=0;l<3;l++)value+=m[4*l+k]*(v[l]+a->f(8+4*l));
+                            projected.projected.clip[j][k]=value;
+                            c.clip[k]=k==2?value*0x1p-46f:value;
+                        }
+                        auto uv=[](float x){return unsigned((x==1.f?1.f:x-std::floor(x))*16383.f);};
+                        c.u=uv(a->f(off+12));c.v=uv(a->f(off+16));c.normal[2]=127;
+                    }
+                    if(!projected.projectStrip(true))continue;
+                    for(unsigned j=0;j<batch.count;j+=3){
+                        auto point=[&](unsigned i){
+                            auto v=batch.corners[i].clip;
+                            return champions::Vec{v[0],v[1],v[3]};
+                        };
+                        auto p=point(j);
+                        auto n=(point(j+1)-p).cross(point(j+2)-p).unit();
+                        if(!n.finite())continue;
+                        if(j%6)n=n*-1.f;
+                        for(unsigned k=j;k<j+3;k++){
+                            auto normal=batch.corners[k].normal;
+                            normal[0]=std::int8_t(n.x*127);normal[1]=std::int8_t(n.y*127);normal[2]=std::int8_t(n.z*127);
+                        }
+                    }
+                    for(unsigned j=0;j<batch.count;j++){
+                        auto& c=batch.corners[j];
+                        c.x=projected.coords[j][0];c.y=projected.coords[j][1];c.z=projected.coords[j][2];
+                    }
+                    if constexpr(std::is_same_v<Emit,std::vector<ResidentBatch>*>)emit->push_back(batch);
+                    else emit(batch);
+                    ++issued;
+                }
+                continue;
+            }
             unsigned cursor=prepared.offsets[i];
             unsigned transientDraws=0;
             for(auto& piece:entry->pieces){
@@ -478,6 +547,7 @@ struct ModelAssets {
                     &prepared.snapshot->draws[cursor++]:nullptr;
                 // A cache reset between preparation and use may have
                 // replaced an entry. Never mix two binding generations.
+                if(animated)packet=nullptr;
                 if(packet && (packet->mesh!=piece.mesh || packet->material!=piece.source))packet=nullptr;
                 const bool native=mesh::terrainPass=="native-only";
                 std::shared_ptr<champions::display::Geometry> imported;
@@ -557,6 +627,7 @@ struct ModelAssets {
                         piece.mesh=imported;
                         piece.key=batch.key;
                     }
+                    batch.artTexture=part.artTexture;
                     batch.owner=data.owner(part.pose);
                     batch.previewLight=entity.previewLight;
                     batch.sampleCrystal=entity.sampleCrystal;

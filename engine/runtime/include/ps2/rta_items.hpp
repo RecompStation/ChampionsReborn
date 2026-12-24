@@ -47,6 +47,7 @@ struct Variant {
     std::array<Word,16> effects{};
     unsigned group{};
     std::string setTitle;
+    std::string assetId{};
     std::vector<SetBonus> bonuses;
     bool addBonus(unsigned n,unsigned k,unsigned value){
         if(n<2 || n>17 || k<7 || k>10 || !value || value>50)return false;
@@ -246,6 +247,7 @@ public:
                 if(lootTotal>10000 || shopTotal>10000)return false;
                 next.push_back({title,base,loot,shop,tier,price,{35,Word(damage),0,signature,Word(element),Word(low),Word(high),0,65535,0,0,0,65535,0,0,0}});
             }
+            next.back().assetId=id;
             if(end==rows.npos)break;
             rows.remove_prefix(end+1);
             if(rows.empty())return false;
@@ -301,6 +303,11 @@ public:
             }
         }
         return used;
+    }
+    bool applyStartingItem(unsigned variant,unsigned base,Byte *item) const {
+        if(!variant || variant>variants.size() || variants[variant-1].base!=base)return false;
+        std::memcpy(item+36,variants[variant-1].effects.data(),32);
+        return true;
     }
     unsigned position(const Variant *v) const {return unsigned(v-variants.data());}
     bool empty() const {return variants.empty();}

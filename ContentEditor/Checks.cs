@@ -32,9 +32,37 @@ public partial class Editor
         Open(Pack.At("examples/spellblade/manifest.json"));
         Check(selected=="spellblade.spellblade","Missing Spellblade");
         Validate();Snapshot("classes");
+        void TestStarter(JsonObject profile){
+            const string id="reborn.emberfang";
+            var kit=Form.Children.OfType<Border>().Select(b=>(StackPanel)b.Child)
+                .SelectMany(card=>card.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>())
+                .SelectMany(row=>row.Children.OfType<StackPanel>()).SelectMany(field=>field.Children.OfType<ComboBox>())
+                .Single(box=>box.Items.OfType<string>().Any(label=>label.EndsWith(" /  "+id)));
+            kit.SelectedItem=kit.Items.OfType<string>().Single(label=>label.EndsWith(" /  "+id));
+            Check(profile["weapon"]?.ToString()==id,"Custom starting weapon was not selected");
+            Validate();
+        }
+        TestStarter(Classes.First());
+        doc["classOverrides"]=new JsonObject{{"warrior",DefaultClass("warrior")}};
+        Navigate("Classes","warrior");
+        TestStarter(doc["classOverrides"]!["warrior"]!.AsObject());
+        var copy=doc.DeepClone().AsObject();
+        Pack.Ref(copy,"reborn.emberfang","example.other");
+        Check(copy["classOverrides"]!["warrior"]!["weapon"]!.ToString()=="example.other" &&
+              copy["classes"]![0]!["weapon"]!.ToString()=="example.other","Starting gear rename failed");
+        Open(Pack.At("examples/spellblade/manifest.json"));
         Navigate("Trees",selected);
         Check(TreeNodes(selected).ContainsKey("s102"),"Missing starter");
         Validate();Snapshot("spellblade-tree");
+        Navigate("Trees","warrior");
+        treeFocus="n4";Draw();
+        const string borrowed="Flame Nova \u00b7 nova \u00b7 s102";
+        TreePicker(borrowed).SelectedItem=borrowed;
+        LibraryClick("+ Add existing");
+        Check(TreeNodes("warrior")["s102"].Local,"Installed skill missing from native tree");
+        Validate();
+        Open(Pack.At("examples/spellblade/manifest.json"));
+        Navigate("Trees","spellblade.spellblade");
         AddClass("copy","warrior","Copy",Classes.First(),selected);
         Check(TreeNodes("spellblade.copy").ContainsKey("s102"),"Copied tree lost its starter");
         Validate();
@@ -248,7 +276,7 @@ public partial class Editor
         trait.Remove("rules");trait.Remove("rankDescription");Draw(false);
         EffectPicker("Summon").SelectedItem="Summon";
         Check(Skills.First()["companions"]?[0]?["creature"]?.ToString()=="11","Missing summon");
-        Check(EffectPicker("Badger").Items.Count==38,"Companion roster incomplete");
+        Check(EffectPicker("Badger").Items.Count==38+AvailableAssets("creature").Count(),"Companion roster incomplete");
         EffectPicker("Ogre").SelectedItem="Ogre";
         Check(Skills.First()["companions"]?[0]?["creature"]?.ToString()=="122","Ogre selection");
         Validate();Snapshot("ogre");
@@ -374,7 +402,7 @@ public partial class Editor
         var iconPicker=Form.Children.OfType<Border>().Select(b=>(StackPanel)b.Child)
             .SelectMany(card=>card.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>())
             .SelectMany(row=>row.Children.OfType<StackPanel>())
-            .SelectMany(field=>field.Children.OfType<ComboBox>()).Single(x=>x.Items.Count==68);
+            .SelectMany(field=>field.Children.OfType<ComboBox>()).Single(x=>x.Items.OfType<IconOption>().Count(o=>o.Asset==null)==68);
         iconPicker.SelectedItem=iconPicker.Items.Cast<IconOption>().Single(x=>x.Id==58);
         Check(Skills.First()["icon"]!.GetValue<int>()==58,"Icon selection failed");
         Validate();
@@ -459,7 +487,14 @@ public partial class Editor
             }
             Check(before==doc.ToJsonString(),"Navigation changed the manifest");
         }
+        doc["assets"]=new JsonObject{["vanguard.sparks"]=new JsonObject{
+            ["kind"]="particle",["emitters"]=new JsonArray(Emitter(),Emitter())}};
+        Navigate("Assets","vanguard.sparks");
+        Check(Studio.Visibility==Visibility.Visible && clock.IsEnabled,"Emitter preview did not start");
+        Validate();Snapshot("assets");
+        doc.Remove("assets");
         Navigate("Items","vanguard.dawnstrike");Snapshot("advanced");
+        Check(!clock.IsEnabled,"Asset preview leaked into item view");
         Navigate("Shops","hub");Snapshot("shops");
         Navigate("Sets");
         var set=doc["sets"]!["vanguard.warden"]!.AsObject();
@@ -530,6 +565,14 @@ public partial class Editor
             grade.SelectedItem="burningfireeye";
             Check(Definitions[0]!["base"]!.ToString()=="burningfireeye","Grade did not update base");
         }
+        catalog["packs"]!["check_shop"]=new JsonObject{["version"]=9,["items"]=new JsonObject{["check_shop.item"]="weapon"}};
+        Navigate("Shops","hub");
+        Check(EffectPicker("check_shop.item").Items.Contains("demo_pack.eye"),"Installed shop item unavailable");
+        AddOffer("hub","check_shop.item");
+        Check((int)doc["requires"]!["check_shop"]! ==9,"Missing shop item dependency");
+        doc["requires"]!.AsObject().Remove("check_shop");
+        doc.Remove("merchants");
+        catalog["packs"]!.AsObject().Remove("check_shop");
         AddOffer("hub","demo_pack.eye");
         Validate();
         doc=Pack.New("demo_pack");
@@ -579,8 +622,21 @@ public partial class Editor
         Open(dest);
         Items.First()["price"]=0;
         Save(false);
+        // Two RGBA colour swatches in a non-interlaced PNG.
+        var swatch=Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8DwHwQBEPgD/U6VwW8AAAAASUVORK5CYII=");
+        var sourceName=Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(swatch))+".png";
+        Directory.CreateDirectory(Path.Combine(stage,"Assets"));
+        File.WriteAllBytes(Path.Combine(stage,"Assets",sourceName),swatch);
+        doc["assets"]=new JsonObject{["demo_pack.tint"]=new JsonObject{["kind"]="texture",["file"]=sourceName,["tint"]="#FFAA22"}};
+        doc["bindings"]=new JsonObject{["demo_pack.example"]=new JsonObject{["texture0"]="demo_pack.tint"}};
+        Navigate("Assets","demo_pack.tint");
+        Check(Uses(selected).Single()==("demo_pack.example","texture0"),"Lost race texture reference");
+        var renamed=doc.DeepClone().AsObject();
+        Pack.RenamePack(renamed,"other");
+        Check(renamed["bindings"]!["other.example"]!["texture0"]!.ToString()=="other.tint","Asset rename failed");
         Items.First()["displayName"]="Updated Guard";
         Save(false);
+        Check(File.ReadAllBytes(Path.Combine(folder,"Assets",sourceName)).SequenceEqual(swatch),"Missing saved asset");
         Check(!Dirty && path==dest,"Save did not update the open manifest");
         Check(Pack.Read(dest).ToJsonString()==doc.ToJsonString(),"Round trip failed");
         Check(!Directory.EnumerateFiles(folder,"*.bak").Any(),"Unexpected manifest backup");

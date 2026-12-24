@@ -114,6 +114,8 @@ public partial class Editor
         var gear=Card("Equipment and starting inventory");
         int eq=c["equipment"]?.GetValue<int>()??Array.IndexOf(NativeJobs,job);
         Line(gear,Field("Equipment permissions",Choice(NativeJobs,NativeJobs[eq],s=>{c["equipment"]=Array.IndexOf(NativeJobs,s);Changed();})),Num("gold","Starting gold",500));
+        var customGear=Items.Concat(catalog["packs"]!.AsObject().Where(p=>p.Key!=Id)
+            .SelectMany(p=>p.Value?["gear"]?.AsArray().OfType<JsonObject>()??[])).ToArray();
         FrameworkElement Kit(string field,string title){
             var choices=new Dictionary<string,int>{{"Class default",0}};
             if(field!="weapon")choices.Add("Unequipped",608);
@@ -124,9 +126,28 @@ public partial class Editor
                 if(tier!=null)label=$"{tier["tier"]} · {label}";
                 choices[label]=number;
             }
-            int selectedId=c[field]?.GetValue<int>()??0;
-            var picker=Choice(choices.Keys,choices.FirstOrDefault(p=>p.Value==selectedId).Key??"Class default",
-                s=>{if(choices[s]==0)c.Remove(field);else c[field]=choices[s];Changed();});
+            var bases=catalog["startGear"]![field]!.AsObject().Select(p=>p.Value!.ToString()).ToHashSet();
+            var variants=new Dictionary<string,string>();
+            foreach(var item in customGear.Where(x=>bases.Contains(x["base"]?.ToString()??""))){
+                string id=item["id"]!.ToString();
+                variants[$"{ItemTitle(item)}  /  {id}"]=id;
+            }
+            string current=c[field]?.ToString()??"0";
+            string? chosen=choices.FirstOrDefault(p=>p.Value.ToString()==current).Key ??
+                variants.FirstOrDefault(p=>p.Value==current).Key;
+            if(chosen==null){
+                chosen="Missing or incompatible  /  "+current;
+                variants[chosen]=current;
+            }
+            var picker=Choice(choices.Keys.Take(field=="weapon"?1:2).Concat(variants.Keys.Order())
+                .Concat(choices.Keys.Skip(field=="weapon"?1:2)),chosen,s=>{
+                if(variants.TryGetValue(s,out var uid)){
+                    RequireItemPack(uid);
+                    c[field]=uid;
+                }else if(choices[s]==0)c.Remove(field);
+                else c[field]=choices[s];
+                Changed();
+            });
             picker.IsTextSearchEnabled=true;
             picker.MaxDropDownHeight=340;
             return Field(title,picker);
@@ -134,7 +155,7 @@ public partial class Editor
         Line(gear,Kit("weapon","Weapon"),Kit("shield","Shield"));
         Line(gear,Kit("chest","Chest"),Kit("leggings","Leggings"));
         Line(gear,Kit("helmet","Head"),Kit("gloves","Gloves"),Kit("boots","Boots"));
-        gear.Children.Add(Text("A bow includes arrows. Shields require a one-handed weapon. Changes apply to new characters.",13));
+        gear.Children.Add(Text("Custom items show their pack ID. Selecting one from another pack adds a dependency. A bow includes arrows. Shields require a one-handed weapon. Changes apply to new characters.",13));
         Line(gear,Num("potions","Healing potions (0 = default)"),Num("manaPotions","Mana potions (0 = default)"));
         var spells=new Dictionary<string,int>{{"Native defaults",0}};
         foreach(var node in TreeNodes(key).Values){
@@ -150,7 +171,7 @@ public partial class Editor
         int starter=c["starter"]?.GetValue<int>()??0;
         gear.Children.Add(Field("Additional starting skill",Choice(spells.Keys,spells.FirstOrDefault(p=>p.Value==starter).Key??"Missing skill",s=>{c["starter"]=spells[s];Changed();})));
         if(native)Form.Children.Add(Btn("Disable override",()=>{
-            doc["classOverrides"]!.AsObject().Remove(key);Changed();Refresh(false);
+            Links.Remove(key);doc["classOverrides"]!.AsObject().Remove(key);Changed();Refresh(false);
         }));
         else Form.Children.Add(Btn("Delete class",()=>{
             int slot=c["slot"]!.GetValue<int>();
@@ -159,7 +180,7 @@ public partial class Editor
             if(!Confirm("Delete "+key+" and its tree? Saves using this class need the previous pack."))return;
             foreach(var skill in Skills.Where(s=>s["tree"]!.ToString()!="all" && Assigned(s).Contains(key)))
                 SetAssignments(skill,Assigned(skill).Where(k=>k!=key));
-            doc["skillTrees"]?.AsObject().Remove(key);doc["classes"]!.AsArray().Remove(c);Navigate("Classes");
+            doc["skillTrees"]?.AsObject().Remove(key);Links.Remove(key);doc["classes"]!.AsArray().Remove(c);Navigate("Classes");
         }));
     }
 }

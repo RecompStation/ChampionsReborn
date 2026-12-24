@@ -1,9 +1,11 @@
 using System;
 using System.IO;
+using System.Text.Json.Nodes;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -24,7 +26,44 @@ public partial class Editor
         ComboBox BasePicker()=>Pickers().First();
         await editor.Preview.Expect("warmace");
         if(BasePicker().Items.Count!=135) throw new Exception("Weapon catalogue size");
-        BasePicker().SelectedItem="deathbow";
+        if(DropdownSearch.Score("Flame Nova","flmnv")<0 || DropdownSearch.Score("Fireball","firebalx")<0 ||
+           DropdownSearch.Score("Fireball","heal")>=0)throw new Exception("Fuzzy search scoring");
+        var menu=DropdownSearch.Menu();
+        menu.PlacementTarget=BasePicker();
+        var keep=new MenuItem{Header="Critical Hit",IsCheckable=true,IsChecked=true};
+        var hide=new MenuItem{Header="Dual Wield"};
+        menu.Items.Add(keep);menu.Items.Add(hide);
+        menu.IsOpen=true;
+        await editor.Dispatcher.InvokeAsync(()=>{},System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        var filter=(TextBox)((Grid)((MenuItem)menu.Items[0]).Header).Children[0];
+        filter.Text="crtht";
+        if(!keep.IsChecked || keep.Visibility!=Visibility.Visible || hide.Visibility!=Visibility.Collapsed)
+            throw new Exception("Multi-select search changed flags");
+        menu.IsOpen=false;
+        // WPF raises Closed after the system menu fade completes.
+        for(int i=0;menu.Items.Count!=2 && i<40;i++)await Task.Delay(25);
+        if(menu.Items.Count!=2 || hide.Visibility!=Visibility.Visible)throw new Exception("Menu search reset");
+        var picker=BasePicker();
+        void ClickPart(RoutedEvent route)=>picker.RaiseEvent(
+            new MouseButtonEventArgs(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Left){RoutedEvent=route});
+        ClickPart(Mouse.PreviewMouseDownEvent);
+        await editor.Dispatcher.InvokeAsync(()=>{},System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        if(DropdownSearch.Active!=null || picker.IsDropDownOpen)throw new Exception("Search opened before release");
+        ClickPart(Mouse.PreviewMouseUpEvent);
+        await editor.Dispatcher.InvokeAsync(()=>{},System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        var popup=DropdownSearch.Active??throw new Exception("Search closed on release");
+        await editor.Dispatcher.InvokeAsync(()=>{},System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        var panel=(StackPanel)((Border)popup.Child).Child;
+        var input=(TextBox)((Grid)panel.Children[0]).Children[0];
+        var matches=(ListBox)panel.Children[1];
+        input.Text="dthbw";
+        if(!popup.IsOpen || matches.SelectedItem?.ToString()!="deathbow")throw new Exception("Search results");
+        input.Text="no such result";
+        if(matches.Items.Count!=0 || editor.Dirty)throw new Exception("Filtering made an edit");
+        input.Text="deathbow";
+        input.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+            PresentationSource.FromVisual(input),0,System.Windows.Input.Key.Enter){RoutedEvent=PreviewKeyDownEvent});
+        if(popup.IsOpen || BasePicker().SelectedItem?.ToString()!="deathbow")throw new Exception("Search commit");
         await editor.Preview.Expect("deathbow");
         editor.Validate();
         editor.Undo();
@@ -71,6 +110,61 @@ public partial class Editor
         var png=new PngBitmapEncoder();
         png.Frames.Add(BitmapFrame.Create(bitmap));
         using(var file=File.Create(Path.Combine(folder,"skill-preview.png")))png.Save(file);
+        editor.Open(Pack.At("Content/Official/nova/manifest.json"));
+        editor.Navigate("Skills","nova.flame_nova");
+        ComboBox Icons()=>Pickers().Single(x=>x.Items.OfType<IconOption>().Any());
+        const string fx="nova.check_particle";
+        (editor.doc["assets"]??=new JsonObject())[fx]=new JsonObject{["kind"]="particle",["emitters"]=new JsonArray(Emitter())};
+        editor.Draw(false);
+        var particles=Pickers().First(x=>x.Items.Contains(fx) && !x.Items.Contains("Default"));
+        string fallback=(string)particles.SelectedItem;
+        particles.SelectedItem=fx;
+        if(editor.Links["nova.flame_nova"]?["cast"]?.ToString()!=fx)throw new Exception("Inline particle selection failed");
+        editor.Validate();
+        Pickers().First(x=>x.Items.Contains(fx) && x.Items.Contains(fallback)).SelectedItem=fallback;
+        if(editor.Links["nova.flame_nova"]?["cast"]!=null)throw new Exception("Native particle did not clear custom cast");
+        editor.Open(Pack.At("Content/Official/nova/manifest.json"));
+        editor.Navigate("Skills","nova.flame_nova");
+        var imported=Icons().Items.OfType<IconOption>().FirstOrDefault(o=>o.Asset is {External:true,AsKind:null});
+        if(imported!=null){
+            if(imported.Image==null)throw new Exception("Missing imported icon thumbnail");
+            Icons().SelectedItem=imported;
+            const string target="nova.flame_nova";
+            string key=editor.Links[target]?["icon"]?.ToString()??throw new Exception("Missing icon binding");
+            if(!key.StartsWith("nova.") || !JsonNode.DeepEquals(editor.AssetLibrary[key],imported.Asset!.Asset) ||
+               (Icons().SelectedItem as IconOption)?.Asset?.Key!=key)throw new Exception("External icon copy failed");
+            editor.Validate();
+            string test=Path.Combine(folder,"IconCopy","manifest.json");
+            editor.CopyAssets(test);
+            File.WriteAllText(test,Pack.Print(editor.doc));
+            editor.Open(test);
+            if((Icons().SelectedItem as IconOption)?.Asset?.Key!=key)throw new Exception("Icon did not reload");
+            Icons().SelectedIndex=0;
+            if(editor.Links[target]?["icon"]!=null)throw new Exception("Default did not clear icon");
+            editor.Undo();
+            if(editor.Dirty || editor.Links[target]?["icon"]?.ToString()!=key)throw new Exception("Icon undo failed");
+        }
+        if(imported?.Asset is AssetChoice source){
+            editor.Open(Pack.At("examples/spellblade/manifest.json"));
+            const string job="spellblade.spellblade";
+            editor.Navigate("Classes",job);
+            var portrait=Icons().Items.OfType<IconOption>().Single(o=>o.Asset?.Key==source.Key);
+            if(portrait.Image==null || portrait.Asset?.AsKind!="portrait")throw new Exception("Missing custom class icon");
+            Icons().SelectedItem=portrait;
+            string local=editor.Links[job]?["portrait"]?.ToString()??throw new Exception("Missing class portrait");
+            if(editor.AssetLibrary[local]?["kind"]?.ToString()!="portrait" ||
+               !JsonNode.DeepEquals(editor.AssetLibrary[local]?["file"],source.Asset["file"]) ||
+               source.Asset["kind"]?.ToString()!="icon")throw new Exception("PNG role conversion failed");
+            editor.Validate();
+            string test=Path.Combine(folder,"PortraitCopy","manifest.json");
+            editor.CopyAssets(test);
+            File.WriteAllText(test,Pack.Print(editor.doc));
+            editor.Open(test);
+            if((Icons().SelectedItem as IconOption)?.Asset?.Key!=local ||
+               !editor.AvailableAssets("icon").Any(x=>x.Key==local && x.AsKind=="icon"))
+                throw new Exception("Class portrait reload or reverse conversion failed");
+            editor.Validate();
+        }
         editor.Close();
     }
 }

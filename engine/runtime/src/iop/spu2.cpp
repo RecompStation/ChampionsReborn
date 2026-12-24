@@ -1,5 +1,6 @@
 #include "champions/platform.hpp"
 #include "ps2/rta_music.hpp"
+#include "ps2/rta_pack_art.hpp"
 #include "engine/voice_mixer.hpp"
 #include <bit>
 #include "ps2/rta_visual.hpp"
@@ -874,6 +875,7 @@ void tick() {
             }
             mix.add(l,r);
         }
+        ps2::art::audio(mix);
         mix.store(out+n*2);
         peak_out = std::max({peak_out, std::abs(static_cast<std::int32_t>(out[n * 2])), std::abs(static_cast<std::int32_t>(out[n * 2 + 1]))});
     }

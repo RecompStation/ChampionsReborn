@@ -75,7 +75,7 @@ public partial class Editor
         else Navigate("Skills",uid);
     }
 
-    sealed record IconOption(int Id,string Label,ImageSource? Image);
+    sealed record IconOption(int Id,string Label,ImageSource? Image,AssetChoice? Asset=null);
     static string IconLabel(string key)=>key switch {
         "ressurect"=>"Resurrect","tagarsinsect"=>"Tagar's Insect","pussstorm"=>"Pus Storm",
         "raiseskeleton"=>"Raise Skeleton","raisearmy"=>"Raise Army","multishot"=>"Multi Shot",
@@ -110,13 +110,28 @@ public partial class Editor
         int donor=new[]{95,55,13,9,4,51,51,51,51,skill["native"]?.GetValue<int>()??1,51}[Math.Max(0,Array.IndexOf(Templates,skill["template"]?.ToString()??""))];
         if(skill["template"]==null)Add(0,"No icon",null);
         else Add(0,"Template default",icons[donor.ToString()]);
+        string target=selected,slot=skill["template"]==null?"portrait":"icon";
+        string? bound=Links[target]?[slot]?.ToString();
+        IconOption? active=null;
+        foreach(var entry in AvailableAssets(slot)){
+            var item=new IconOption(-1,entry.Label,AssetThumbnail(entry),entry);
+            picker.Items.Add(item);
+            if(entry.Key==bound)active=item;
+        }
         foreach(var pair in icons.OrderBy(x=>x.Value!["name"]!.ToString()))
             Add(int.Parse(pair.Key),IconLabel(pair.Value!["name"]!.ToString()),pair.Value);
-        picker.SelectionChanged+=(_,_)=>{
-            if(picker.SelectedItem is not IconOption {Id:int id})return;
-            if(id==0)skill.Remove("icon");else skill["icon"]=id;
-            Changed();
-        };
+        if(active!=null)picker.SelectedItem=active;
+        picker.SelectionChanged+=(_,_)=>Run(()=>{
+            if(picker.SelectedItem is not IconOption option)return;
+            bool redraw=bound!=null || option.Asset!=null;
+            try{
+                BindAsset(target,slot,option.Asset);
+                if(option.Asset==null){
+                    if(option.Id==0)skill.Remove("icon");else skill["icon"]=option.Id;
+                }
+                Changed();
+            }finally{if(redraw)Draw(false);}
+        });
         return picker;
     }
 
@@ -127,12 +142,15 @@ public partial class Editor
         var view=new SkillDiagram(skill);
         FrameworkElement Option(string key,string label){
             var list=choices[key]!.AsArray().Select(x=>x!.ToString()).ToArray();
-            var box=Choice(list.Select(Pretty),Pretty(skill[key]?.ToString()??list[0]),choice=>{
+            var box=ContentChoice(list.Select(Pretty),Pretty(skill[key]?.ToString()??list[0]),choice=>{
                 string value=list.Single(x=>Pretty(x)==choice);
                 if(value==list[0])skill.Remove(key);else skill[key]=value;
                 Changed();view.InvalidateVisual();
                 if(key=="animation")Preview.SetItem("skill:"+value,skill["displayName"]!.ToString());
                 if(key is "status" or "stacking")Draw(false);
+            },key switch{
+                "animation" or "sound"=>key,"impact"=>"impactSound",
+                "particle"=>ActionKey(skill) is "bolt" or "chain"?"travel":"cast",_=>null
             });
             return Field(label,box);
         }
@@ -184,7 +202,7 @@ public partial class Editor
     void ShowMotion(JsonObject skill)
     {
         if(skill["template"]!.ToString().StartsWith("passive") || skill["template"]!.ToString()=="trait")Preview.Clear();
-        else if(SkillType(skill)=="Summon")Preview.SetItem("pet:"+(skill["companions"]?[0]?["creature"]??skill["native"]),skill["displayName"]!.ToString());
+        else if(SkillType(skill)=="Summon")Preview.SetItem("pet:"+(skill["companions"]?[0]?["creature"]??skill["native"]),skill["displayName"]!.ToString(),PreviewSources(skill["id"]!.ToString()));
         else Preview.SetItem("skill:"+(skill["animation"]?.ToString()??"default"),skill["displayName"]!.ToString());
     }
     void SkillForm()
@@ -194,7 +212,7 @@ public partial class Editor
         Heading("Skill",EditPlacement(skill),Btn("Duplicate",()=>NewSkill(skill)),Btn("Delete",()=>{
             if(!Confirm("Remove "+selected+"? This may make existing characters incompatible."))return;
             foreach(var job in Assigned(skill))Detach(skill,job);
-            doc["skills"]!.AsArray().Remove(skill);
+            Links.Remove(selected);doc["skills"]!.AsArray().Remove(skill);
             Navigate("Skills");
         }));
         Hint(selected+"   ·   "+ClassLabel(skill)+"   ·   All races");

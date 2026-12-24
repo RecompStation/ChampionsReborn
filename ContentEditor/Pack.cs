@@ -35,7 +35,7 @@ internal static class Pack
         var stderr = p.StandardError.ReadToEndAsync();
         p.StandardInput.Write(input);
         p.StandardInput.Close();
-        if (!p.WaitForExit(15000)) { p.Kill(); throw new IOException("Content compiler timed out."); }
+        if (!p.WaitForExit(action=="library"?90000:15000)) { p.Kill(); throw new IOException("Content compiler timed out."); }
         if (p.ExitCode != 0) throw new IOException(stderr.Result);
         var result = JsonNode.Parse(stdout.Result)!.AsObject();
         if (result["error"] != null) throw new InvalidDataException(result["error"]!.ToString());
@@ -73,6 +73,11 @@ internal static class Pack
                (skill["icon"] is JsonValue icon && !icon.TryGetValue<int>(out _)))
                 throw new InvalidDataException("Missing or invalid skill identity, slot or icon.");
         }
+        foreach(var entry in doc["assets"]?.AsObject()??new JsonObject()){
+            var asset=entry.Value!.AsObject();
+            if(asset["kind"] is not JsonValue)throw new InvalidDataException("Missing asset type for "+entry.Key);
+        }
+        foreach(var entry in doc["bindings"]?.AsObject()??new JsonObject())entry.Value!.AsObject();
         return doc;
     }
     public static void CheckId(string id, int max=31)
@@ -80,8 +85,20 @@ internal static class Pack
         if (!Regex.IsMatch(id, @"\A[a-z][a-z0-9_]*\z") || id.Length > max)
             throw new InvalidDataException($"Use 1–{max} lowercase letters, digits or underscores. Start with a letter.");
     }
+    public static void GearRef(JsonObject doc,string oldId,string? newId)
+    {
+        var profiles=(doc["classes"]?.AsArray().OfType<JsonObject>()??[])
+            .Concat(doc["classOverrides"]?.AsObject().Select(p=>p.Value!.AsObject())??[]);
+        foreach(var profile in profiles)
+            foreach(var slot in new[]{"weapon","shield","chest","boots","gloves","helmet","leggings"})
+                if(profile[slot]?.ToString()==oldId){
+                    if(newId==null)profile.Remove(slot);
+                    else profile[slot]=newId;
+                }
+    }
     public static void Ref(JsonObject doc, string oldId, string newId)
     {
+        GearRef(doc,oldId,newId);
         foreach(var entry in doc["merchants"]?.AsObject() ?? new JsonObject())
             foreach(var offer in entry.Value!.AsArray())
                 if(offer!["item"]?.ToString()==oldId) offer["item"]=newId;
@@ -100,12 +117,14 @@ internal static class Pack
             rule["id"]=Rename(key);
             Ref(doc,key,Rename(key));
         }
-        foreach(var section in new[]{"sets","labels","skillTrees"})
+        foreach(var section in new[]{"sets","labels","skillTrees","assets","bindings"})
             if(doc[section] is JsonObject map)
                 foreach(string key in map.Select(p=>p.Key).ToArray()) {
                     var value=map[key];
                     map.Remove(key);
                     map.Add(Rename(key),value);
+                    if(section=="bindings" && value is JsonObject slots)
+                        foreach(var slot in slots.Select(p=>p.Key).ToArray())slots[slot]=Rename(slots[slot]!.ToString());
                     if(section=="sets") Ref(doc,key,Rename(key));
                 }
         foreach(var skill in doc["skills"]?.AsArray() ?? new JsonArray())

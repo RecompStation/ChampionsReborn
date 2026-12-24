@@ -104,8 +104,13 @@ class Updates(unittest.TestCase):
                     root = Path(directory)
                     runner = root/"loader.py"
                     runner.write_bytes(script)
+                    for module in ("rta_skill_trees.py","rta_pack_art.py"):
+                        (root/module).write_bytes(read("engine/scripts/"+module))
                     binary = root/"test-runtime"
-                    binary.write_bytes(b"RTA_CONTENT_V1 RTA_ITEMS_V1 RTA_SHOPS_V3")
+                    binary.write_bytes(b"RTA_CONTENT_V1 RTA_ITEMS_V1 RTA_SHOPS_V3 RTA_CLASSES_V2 "
+                                       b"RTA_UNASSIGNED_V1 RTA_GROUPS_V1 RTA_LINKS_V1 RTA_RULES_V2 "
+                                       b"RTA_RULES_V1 RTA_RANKS_V1 RTA_COMPANIONS_V2 RTA_RECIPES_V1 "
+                                       b"RTA_PASSIVES_V1 RTA_SKILL_CAP128_V2 RTA_TREES_V1 RTA_SKILLS_V2")
                     target = root/"Reborn.pak"
                     for game in ("rta","rta-eu-101"):
                         for payload,status in [(pack,"official"),(content.encode_pack(b"1|test.gold,1,2"),"modified"),

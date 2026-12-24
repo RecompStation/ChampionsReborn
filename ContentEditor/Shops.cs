@@ -18,6 +18,13 @@ public partial class Editor
             catalog["packs"]?[id.Split('.')[0]]?["items"]?[id]?.ToString() ?? "";
     }
 
+    void RequireItemPack(string id)
+    {
+        string owner=id.Split('.')[0];
+        if(owner!=Id && catalog["packs"]?[owner]?["version"] is JsonNode version)
+            (doc["requires"]??=new JsonObject())[owner]??=version.DeepClone();
+    }
+
     void AddOffer(string shop,string id)
     {
         doc["merchants"]??=new JsonObject();
@@ -28,6 +35,7 @@ public partial class Editor
         var entry=new JsonObject{["item"]=id,["chance"]=100,["quantity"]=1};
         int units=StackSize(OfferFamily(id));
         if(units>1)entry["stackSize"]=units;
+        RequireItemPack(id);
         offers.Add(entry);
         Navigate("Shops",shop);
     }
@@ -38,14 +46,15 @@ public partial class Editor
         Hint("Extra stock in "+shop+"   /   Each offer rolls once per fresh shop inventory. Prices come from the item.");
         var offers=doc["merchants"]?[shop]?.AsArray()??new JsonArray();
         var ids=Items.Select(i=>i["id"]!.ToString()).ToList();
-        foreach(var dep in doc["requires"]!.AsObject())
-            if(catalog["packs"]![dep.Key]?["items"] is JsonObject list)ids.AddRange(list.Select(x=>x.Key));
+        foreach(var (owner,data) in catalog["packs"]!.AsObject())
+            if(owner!=Id && data?["items"] is JsonObject list)ids.AddRange(list.Select(x=>x.Key));
         var available=ids.Distinct().Where(id=>!offers.Any(o=>o!["item"]?.ToString()==id)).Order().ToArray();
         var add=Card("Add an offer");
+        add.Children.Add(Text("Stocking an item from another pack adds that pack as a dependency.",13));
         if(available.Length>0){
             var choice=Choice(available,available[0]);
-            Line(add,Field("Item from pack or dependency",choice),Field(" ",Btn("+ Add to stock",()=>AddOffer(shop,(string)choice.SelectedItem),true)));
-        }else add.Children.Add(Text("No other items available. Add an item or declare a dependency first."));
+            Line(add,Field("Local or installed item",choice),Field(" ",Btn("+ Add to stock",()=>AddOffer(shop,(string)choice.SelectedItem),true)));
+        }else add.Children.Add(Text("No other items available. Create or install more items first."));
         var capacity=Text("",13);
         capacity.Margin=new Thickness(0,12,0,4);
         add.Children.Add(capacity);
@@ -80,6 +89,7 @@ public partial class Editor
             var card=Card(local==null?id:ItemTitle(local)+"  ·  "+id);
             int max=StackSize(OfferFamily(id));
             var picker=Choice(available.Prepend(id),id,next=>{
+                RequireItemPack(next);
                 offer["item"]=next;
                 int units=StackSize(OfferFamily(next));
                 if(units>1)offer["stackSize"]=units;

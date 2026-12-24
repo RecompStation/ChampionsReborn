@@ -14,7 +14,7 @@ struct TreeArt {
     std::array<Bytes,440> icons{};
     // Use the disc's own interlaced holder transfer and page palette. Invert
     // Texture::load's 8-bit tile addressing to isolate the medallion.
-    static Bytes crop(lmp::Bytes holder,const Texture& page,const Texture& border,int cx,int cy,bool emblem){
+    static Bytes crop(lmp::Bytes holder,const Texture& page,const Texture& border,int cx,int cy,bool emblem,const art::Entry* image=nullptr){
         const unsigned w=lmp::word(holder,1296),h=lmp::word(holder,1300);
         if(!w || w>64 || h>64 || holder.size()<1360+w*h*4)return {};
         Bytes out(holder.begin(),holder.end());
@@ -45,6 +45,11 @@ struct TreeArt {
                 if(emblem && radius>1.f && std::abs(u)>.28f)continue;
                 auto p=radius<.72f ? sample(page,cx+col,cy+row)
                     : sample(border,bx+col,(row<0?root:leaf)+row);
+                if(image && radius<.72f){
+                    unsigned x=unsigned((.5f+u*.58f)*image->w),y=unsigned((.5f+t*.72f)*image->h);
+                    auto pixel=image->pixels[y*image->w+x];
+                    for(unsigned k=0;k<3;k++)p[k]=(pixel[k]*pixel[3]+p[k]*(255-pixel[3]))/255;
+                }
                 if(!p[3])continue;
                 unsigned rgb=p[0]|p[1]<<8|p[2]<<16|unsigned(p[3])<<24;
                 auto [it,fresh]=palette.try_emplace(rgb,unsigned(palette.size()+1));
@@ -77,6 +82,44 @@ struct TreeArt {
         }
         return out;
     }
+    // The HUD reads the disc's compact 4-bit sprite format. Keep its transfer
+    // layout and rebuild the palette and pixels in private slot storage.
+    static Bytes quick(unsigned src,const art::Entry& image){
+        if(!src || src>0x2000000-1152 || ld32(src+176)!=8 || ld32(src+180)!=2 || ld32(src+320)!=32)return {};
+        const unsigned w=ld16(src),h=ld16(src+2),bytes=128+ld16(src+6)*16;
+        if(!((w==32 && h==32 && bytes==1024 && ld32(src+324)==32) ||
+             (w==25 && h==36 && bytes==1152 && ld32(src+324)==40)))return {};
+        Bytes out(g_ram+src,g_ram+src+bytes);
+        std::fill_n(out.begin()+224,64,0);
+        std::fill_n(out.begin()+368,16*ld32(src+324),0);
+        std::array<art::Pixel,1280> grid{};
+        for(unsigned i=0;i<grid.size();++i){
+            float x=(2.f*(i%32)+1)/w-1,y=(2.f*(i/32)+1)/h-1;
+            if(x*x+y*y>1)continue;
+            grid[i]=image.pixels[((2*(i/32)+1)*image.h/(2*h))*image.w+(2*(i%32)+1)*image.w/(2*w)];
+        }
+        // Choose the next colour furthest from the existing palette.
+        std::array<unsigned,1280> error{},index{};
+        for(unsigned n=0;n<=15;++n){
+            size_t best=std::max_element(error.begin(),error.end())-error.begin();
+            art::Pixel p=n?grid[best]:art::Pixel{};
+            for(unsigned k=0;k<4;k++)out[224+n*4+k]=k==3?(p[k]+1)/2:p[k];
+            for(unsigned i=0;i<grid.size();++i){
+                unsigned e=0;
+                for(unsigned k=0;k<4;k++){
+                    int v=int(grid[i][k])-p[k];
+                    e+=v*v*(k==3?3:1);
+                }
+                if(!n || e<error[i]){index[i]=n;error[i]=e;}
+            }
+        }
+        // Wheel widgets draw even scanlines followed by odd scanlines.
+        for(unsigned i=0;i<32*h;i++){
+            unsigned y=i/32,line=y/2+(y%2)*(h/2);
+            out[368+line*16+(i%32)/2]|=index[i]<<((i%2)*4);
+        }
+        return out;
+    }
     explicit TreeArt(bool emblem=false){
         lmp::Archive archive("inventry");
         auto holder=archive.get("spellholdmid.tex");
@@ -103,20 +146,31 @@ struct TreeArt {
         }
     }
 };
-inline unsigned treeTexture(unsigned id,bool emblem=false){
+inline unsigned treeTexture(unsigned id,bool emblem=false,const art::Entry* image=nullptr,unsigned wheel=0){
     auto skill=registry().find(id);
     unsigned glyph=!skill?id:skill->icon?skill->icon:
         (skill->attribute() || skill->type==10)?51:skill->donor();
     // The menu sprite uses linear scanlines, unlike the inventory holder.
     static const TreeArt inventory,menu(true);
     const auto& art=emblem?menu:inventory;
-    if(glyph>=art.icons.size() || art.icons[glyph].empty())return 0;
+    if(!image && skill)image=ps2::art::get(skill->id,"icon",0);
+    static std::map<unsigned,TreeArt::Bytes> custom;
+    unsigned sprite=image?1024+image->id*3+(wheel?2u:unsigned(emblem)):0;
+    if(image && !custom.contains(sprite)){
+        lmp::Archive archive("inventry");
+        auto holder=archive.get("spellholdmid.tex");
+        TreeArt::Texture border;
+        border.load(archive.get("skilltreebarbarian.tex"));
+        if(holder.size()!=(rta_layout::pal?9840:10384) || border.width<100 || border.height<(rta_layout::pal?732u:640u))return 0;
+        custom[sprite]=wheel?TreeArt::quick(wheel,*image):TreeArt::crop(holder,border,border,42,60,emblem,image);
+    }
+    if(!image && (glyph>=art.icons.size() || art.icons[glyph].empty()))return 0;
     // Keep active inventory draws resident until their list has been consumed.
     constexpr unsigned start=0x10000,stride=0x2900,count=(bank-start)/stride;
     struct Slot {unsigned glyph;std::uint64_t tick;};
     static_assert(stride>=10384);
     static Slot slots[count]{};
-    unsigned key=glyph+(emblem?512:0);
+    unsigned key=image?sprite:glyph+(emblem?512:0);
     unsigned best=count;
     auto now=frame_count();
     for(unsigned i=0;i<count;i++){
@@ -133,7 +187,8 @@ inline unsigned treeTexture(unsigned id,bool emblem=false){
     }
     if(best==count)return 0;
     unsigned dst=start+stride*best;
-    auto& bytes=art.icons[glyph];
+    auto& bytes=image?custom[sprite]:art.icons[glyph];
+    if(bytes.empty())return 0;
     std::memcpy(g_ram+dst,bytes.data(),bytes.size());
     st32(dst+16,dst+128);
     st32(dst+28,~0u);

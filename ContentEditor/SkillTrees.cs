@@ -54,11 +54,11 @@ public partial class Editor
             nodes[k]=basis with {Key=k,Name=name,Data=data,Local=mine};
         }
         foreach(var skill in others.SelectMany(p=>p["skills"]!.AsArray().Select(x=>x!.AsObject())).Concat(Skills)
-                     .Where(s=>Assigned(s).Contains(job) || (!NativeJobs.Contains(job) && changes.ContainsKey("s"+s["slot"])))
+                     .Where(s=>Assigned(s).Contains(job) || changes.ContainsKey("s"+s["slot"]))
                      .OrderBy(s=>int.TryParse(s["slot"]?.ToString(),out int n)?n:0)){
             string key="s"+skill["slot"];
             Insert(key,skill["displayName"]!.ToString(),skill,Skills.Any(x=>ReferenceEquals(x,skill)) ||
-                (!NativeJobs.Contains(job) && doc["skillTrees"]?[job]?[key]!=null && !Assigned(skill).Contains(job)));
+                (doc["skillTrees"]?[job]?[key]!=null && !Assigned(skill).Contains(job)));
         }
         foreach(var v in OriginalSkills()){
             var key="a"+v[6]!["ref"];
@@ -202,18 +202,16 @@ public partial class Editor
         foreach(var v in originals.Where(v=>!used.Contains(Identity(v))).OrderBy(v=>v[5]!.ToString()))
             choices[$"{v[5]}{((int)v[1]! ==0?" (passive)":"")} · {JobTitle(v[6]!["source"]!.ToString())} · Lv {v[6]!["level"]}"]="a"+v[6]!["ref"];
         var imported=new Dictionary<string,string>();
-        if(Classes.Any(c=>c["id"]!.ToString()==job)){
-            foreach(var (pack,data) in catalog["packs"]!.AsObject().Where(p=>p.Key!=Id))
-                foreach(var skill in data!["skills"]!.AsArray()){
-                    string k="s"+skill!["slot"];
-                    if(nodes.ContainsKey(k))continue;
-                    choices[$"{skill["displayName"]} · {pack} · {k}"]=k;
-                    imported[k]=pack;
-                }
-        }
+        foreach(var (pack,data) in catalog["packs"]!.AsObject().Where(p=>p.Key!=Id))
+            foreach(var skill in data!["skills"]!.AsArray()){
+                string k="s"+skill!["slot"];
+                if(nodes.ContainsKey(k) || Skills.Any(local=>"s"+local["slot"]==k))continue;
+                choices[$"{skill["displayName"]} · {pack} · {k}"]=k;
+                imported[k]=pack;
+            }
         void RequirePack(string key){
             if(imported.TryGetValue(key,out string? pack))
-                (doc["requires"]??=new JsonObject())[pack]=catalog["packs"]![pack]!["version"]!.DeepClone();
+                (doc["requires"]??=new JsonObject())[pack]??=catalog["packs"]![pack]!["version"]!.DeepClone();
         }
         var available=Skills.Where(s=>!nodes.ContainsKey("s"+s["slot"]) && !Assigned(s).Contains(job)).ToDictionary(s=>"s"+s["slot"]);
         foreach(var (k,s) in available)choices[$"{s["displayName"]} · Share · {k}"]=k;

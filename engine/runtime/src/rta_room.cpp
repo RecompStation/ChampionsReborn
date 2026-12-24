@@ -1038,14 +1038,15 @@ static bool discCharacter(std::string& record,bool encode){
     std::fprintf(stderr,"[room] disc character %s %u bytes\n",encode?"packed":"unpacked",length);
     return true;
 }
+static bool validHero(const std::string&);
 bool exchangeCharacter(unsigned owner,std::string& record){
     if(state!=playing || !managed || owner>=seats || record.size()!=0x4c30)return false;
     if(nativeProbe::discMode){
         const auto original=record;
         if((owner!=localSeat || discCharacter(record,true)) &&
            callLauncher(8,owner,0,reinterpret_cast<unsigned char*>(record.data())) &&
-           discCharacter(record,false) && (owner!=localSeat || original==record))return true;
-    }else if(callLauncher(8,owner,0,reinterpret_cast<unsigned char*>(record.data())))return true;
+           discCharacter(record,false) && (owner!=localSeat || original==record) && validHero(record))return true;
+    }else if(callLauncher(8,owner,0,reinterpret_cast<unsigned char*>(record.data())) && validHero(record))return true;
     fail();
     return false;
 }
@@ -1120,23 +1121,114 @@ static const items::Collection &itemCollection(){
     return collection;
 }
 
-static bool validWeapons(const unsigned char *hero){
+// Wire records use the card layout. Never count equipped or temporary bonuses
+// at +144 against the four permanent attributes at +120.
+static bool validCharacter(const unsigned char *hero,bool allowEmpty){
     auto word=[&](unsigned a){return unsigned(hero[a])+(unsigned(hero[a+1])<<8);};
+    auto dword=[&](unsigned a){return word(a)|(word(a+2)<<16);};
+    if(!hero[0]){
+        if(!allowEmpty)return false;
+        for(unsigned i=0;i<0x4c30;++i)
+            if(hero[i]!=(i>=0x43f0 && i<0x43f0+68?255:0))return false;
+        return true;
+    }
+    auto end=static_cast<const unsigned char*>(std::memchr(hero,0,32));
+    if(!end || std::any_of(hero,end,[](unsigned char ch){return ch<32 || ch=='%';}))return false;
     const auto &book=skills::registry();
-    unsigned job=book.identity(word(80),word(skills::classOffset)|(word(skills::classOffset+2)<<16));
-    if(job==7)return false;
-    if(auto p=book.profile(job);p && (word(84)>=12 || !(p->races&(1u<<word(84)))))return false;
-    bool learned[skills::skillEnd]={};
-    // clearCampaignParty transmits empty placeholders with zeroed ranks.
-    const bool placeholder=!hero[0] && !hero[88] && !word(0x4b08);
-    for(unsigned i=0;!placeholder && i<48;i++){
-        unsigned id=word(0x4b08+i*4),level=word(0x4b0a+i*4);
-        if(id==65535)break;
-        if(i==47 || !id || id>=skills::skillEnd || learned[id] || !level || level>20)return false;
-        if(id>=102){
-            auto skill=skills::registry().find(id);
-            if(!skill || level>skill->ranks || !skill->allows(job) || word(82) || hero[88]<skill->level+level-1)return false;
+    unsigned baseJob=dword(80),race=dword(84),job=book.identity(baseJob,dword(skills::classOffset));
+    if(job==7 || race>=12)return false;
+    auto profile=book.profile(job);
+    if(profile && !(profile->races&(1u<<race)))return false;
+    unsigned level=hero[88],earned=std::max(level,unsigned(hero[89]));
+    if(!level || earned>60 || earned>level+1)return false;
+    // Native tables mirror rta_content.BASE_STATS and rta_skill_trees.
+    static constexpr unsigned initial[7][4]={
+        {35,20,25,35},
+        {26,36,27,26},
+        {28,30,27,30},
+        {28,25,35,27},
+        {23,39,25,28},
+        {32,22,31,30},
+        {26,37,24,28},
+    };
+    unsigned pool=profile?profile->points:20,used=hero[236];
+    for(unsigned i=0;i<4;++i){
+        unsigned stat=dword(120+4*i);
+        if(!stat || stat>999)return false;
+        used+=stat;
+        pool+=profile?profile->stats[i]:initial[baseJob][i];
+    }
+    // Allow permanent campaign rewards. Original completed cards have four
+    // extra points. Do not grant reward headroom on fresh characters.
+    unsigned rewards=earned==1?0:4*(1+(earned-1)/20);
+    if(used>pool+3*(earned-1)+rewards)return false;
+    static constexpr unsigned native[7][20]={
+        {60,61,0,0,2,0,49,53,38,0,35,62,64,41,63,51,9},
+        {60,16,0,34,55,54,10,15,17,20,21,31,39,22,70,69,68},
+        {60,61,4,0,59,6,0,36,67,5,9,11,49,40,97,91,42},
+        {60,48,61,33,46,0,75,44,43,19,32,45,47,50,74,0,93},
+        {60,23,0,37,58,0,1,0,92,96,57,12,8,7,14,52,13,18,56,95},
+        {60,61,79,76,72,0,78,98,81,83,82,71,73,0,0,99,84,77},
+        {60,61,89,0,88,87,0,86,26,90,94,80,0,65,66,85},
+    };
+    static constexpr unsigned unlock[7][20]={
+        {1,1,3,3,5,5,5,8,15,10,15,10,19,10,24,20,15},
+        {1,1,5,5,8,8,8,10,10,10,15,20,15,25,25,25,25},
+        {1,1,3,5,5,8,8,10,12,10,15,15,15,20,22,30,25},
+        {1,1,1,10,3,8,4,5,10,15,12,15,20,20,21,20,25},
+        {1,1,3,5,8,8,10,10,13,9,15,12,18,20,15,23,20,28,25,29},
+        {1,1,1,3,5,8,8,10,10,12,15,15,20,17,17,25,20,25},
+        {1,1,1,5,3,8,9,10,14,15,16,19,20,21,24,26},
+    };
+    // Non-spell passives live in the base class attribute bank, even
+    // when the active tree borrows a node from a different class.
+    static constexpr unsigned passive[7][20]={
+        {0,0,4,1,0,2,0,0,0,5,0,0,0,0,0,0,0},
+        {0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
+        {0,0,0,1,0,0,2,0,0,0,0,0,0,0,0,0,0},
+        {0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,5,0},
+        {0,0,3,0,0,2,0,1,0,0,0,0,0,0,0,0,0,0,0,0},
+        {0,0,0,0,0,2,0,0,0,0,0,0,0,1,5,0,0,0},
+        {0,0,0,3,0,0,2,0,0,0,0,0,1,0,0,0},
+    };
+    static constexpr unsigned offsets[7][5]={
+        {4,3,42,2,5},
+        {5,4,6,43,44},
+        {4,3,5,43,2},
+        {40,4,42,43,3},
+        {2,5,6,43,44},
+        {2,1,3,43,0},
+        {2,1,3,43,0},
+    };
+    auto nativeLevel=[&](unsigned id,unsigned attr=0u){
+        const auto &tree=book.branches[job];
+        unsigned first=61;
+        for(unsigned i=0;i<(tree.size?tree.size:skills::nativeCount[baseJob]);++i){
+            unsigned src=tree.size?tree.nodes[i].source:i,donor=baseJob;
+            if(src>=skills::donorStart){
+                src-=skills::donorStart;
+                donor=src/20;src%=20;
+            }
+            if(donor<7 && src<20 && native[donor][src]==id && passive[donor][src]==attr)
+                first=std::min(first,unlock[donor][src]);
         }
+        return first;
+    };
+    for(unsigned k=0;k<5;++k){
+        auto first=nativeLevel(0,k+1);
+        if(first>60)continue;
+        unsigned rank=hero[239+offsets[baseJob][k]];
+        if(rank && (rank>20 || first+rank-1>earned))return false;
+    }
+    bool learned[skills::skillEnd]={};
+    for(unsigned i=0;i<48;i++){
+        unsigned id=word(0x4b08+i*4),rank=word(0x4b0a+i*4);
+        if(id==65535)break;
+        if(i==47 || !id || id>=skills::skillEnd || learned[id] || !rank || rank>20)return false;
+        if(id>=102){
+            auto skill=book.find(id);
+            if(!skill || rank>skill->ranks || !skill->allows(job) || earned<skill->level+rank-1)return false;
+        }else if(earned<nativeLevel(id)+rank-1)return false;
         learned[id]=true;
     }
     for(unsigned i=0;i<8;i++){
@@ -1163,20 +1255,38 @@ static bool validWeapons(const unsigned char *hero){
             auto p=bag+i*items::stride;
             unsigned base;
             std::memcpy(&base,p,4);
-            if(base>=items::count)return false;
+            // Original named definitions occupy catalogue offsets -836 through -2.
+            if(base>=items::count && !(base>=unsigned(-836) && base<=unsigned(-2)))return false;
+            if(base<items::count && items::supportedBase(base)){
+                unsigned expected=items::weaponBaseId(base)||items::projectile(base)?0:
+                    ((base>=307 && base<=329)||items::enhancement(base)?2:1);
+                if(group!=expected)return false;
+            }
             const unsigned tag=p[42]+256u*p[43];
-            if(tag!=items::signature && tag!=items::extendedSignature)continue;
-            auto v=itemCollection().identify(base,p);
-            if(!v || v->bag()!=group)return false;
+            const bool custom=tag==items::signature || tag==items::extendedSignature;
+            auto v=custom?itemCollection().identify(base,p):nullptr;
+            if(custom && (!v || v->bag()!=group))return false;
             const bool worn=std::find(equipped,equipped+17,1000*group+i)!=equipped+17;
+            unsigned equipment=profile?profile->equipment:baseJob;
+            if(worn && v && v->classMask){
+                unsigned who=v->classMask&128?job:equipment;
+                if(who<16){
+                    if(!(v->classMask&(1u<<who)))return false;
+                }else{
+                    unsigned index=itemCollection().position(v);
+                    if(!profile || index>=64 || !profile->explicitGear[index])return false;
+                }
+            }
             for(unsigned off=36;off<68;off+=8){
                 const unsigned kind=p[off]+256u*p[off+1], value=p[off+2]+256u*p[off+3];
-                if(kind!=65535 && kind>35)return false;
+                if(kind==65535)continue;
+                if(kind>(custom?35u:36u))return false;
+                if(!custom && value>10000 && value<65536-10000)return false;
                 if(kind<14 || kind>19)continue;
-                if(value>255 || (kind==19 && value>7))return false;
+                if(value>255 || (kind==14 && value>60) || (kind==19 && value>7))return false;
                 if(!worn)continue;
-                if(kind==14 && value>hero[88])return false;
-                if(kind==19 && value && value!=unsigned(hero[80])+1)return false;
+                if(kind==14 && value>earned)return false;
+                if(kind==19 && value && value!=equipment+1)return false;
                 if(kind>=15 && kind<=18){
                     unsigned stat;
                     std::memcpy(&stat,hero+144+4*(kind-15),4);
@@ -1198,7 +1308,7 @@ bool validCampaign(const std::string &data){
        word(0x68)!=0x4c30 || n<1 || n>4 || word(0x31c)!=n || word(0x31e) ||
        word(0x6c)>3 || word(0x6e))return false;
     for(unsigned i=0;i<n;++i)
-        if(!validWeapons(p+firstPlayer+i*playerStride+14))return false;
+        if(!validCharacter(p+firstPlayer+i*playerStride+14,true))return false;
     for(unsigned i=0;i<n;++i)for(unsigned j=0;j<3;++j){
         float coord;
         std::memcpy(&coord,p+firstPlayer+i*playerStride+2+j*4,4);
@@ -4910,6 +5020,10 @@ bool Lobby::ready() const {
     for(unsigned i=0;i<occupied;++i)if(!cards[i][0])return false;
     return true;
 }
+void startingItem(unsigned variant,unsigned base,unsigned item){
+    if(item && variant)itemCollection().applyStartingItem(variant,base,g_ram+item);
+}
+
 static bool validHero(const std::string &s){
     if(s.size()!=0x4c30)return false;
     auto n=s.find(char(0));
@@ -4917,7 +5031,7 @@ static bool validHero(const std::string &s){
     std::memcpy(&job,s.data()+0x50,4);
     std::memcpy(&race,s.data()+0x54,4);
     return n && n<32 && s.find('%')>=n && job<7 && race<12 && s[0x58]!=0 &&
-           validWeapons(reinterpret_cast<const unsigned char*>(s.data()));
+           validCharacter(reinterpret_cast<const unsigned char*>(s.data()),false);
 }
 // The service relays seven bytes per card. Leave the compatibility
 // class in byte 0 and use the reserved byte 5 for the class slot.

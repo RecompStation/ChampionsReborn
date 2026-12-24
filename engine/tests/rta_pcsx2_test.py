@@ -23,7 +23,8 @@ def campaign(count=1):
     for i in range(count):
         start = 0x32e+i*0x4c3e
         data[start:start+5] = b"Hero"+bytes([49+i])
-        data[start+88] = 8+i
+        data[start+88] = data[start+89] = 8+i
+        struct.pack_into("<4I",data,start+120,55,20,25,35)
         data[start+0x43f0:start+0x43f0+68] = b"\xff"*68
         data[start+0x1330] = 1
         data[start+0x4b08:start+0x4bc8] = b"\xff"*192
@@ -118,6 +119,37 @@ class ImportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.scan()
         self.assertFalse(self.root.exists())
+
+    def test_active_class_override(self):
+        profile = dict(id="warrior", slot=0, base="warrior", displayName="Warrior", races=2)
+        for mask, error in ((2, "Appearance"), (1, "")):
+            profile["races"] = mask
+            self.launch.return_value = HASH, "1|~"+pc.content.class_row(profile).decode(), "official"
+            view = self.scan()
+            self.assertIn("Reborn", view["destination"])
+            row = next(s for s in view["slots"] if "US" in s["title"])
+            if error:
+                self.assertIn(error, row["error"])
+            else:
+                self.assertFalse(row["error"])
+
+    def test_progression_and_equipment(self):
+        data=bytearray(campaign(1))
+        h=0x32e
+        data[h+88]=data[h+89]=1
+        struct.pack_into("<I",data,h+144,220)
+        struct.pack_into("<I",data,h+0x43f0,0)
+        pc.describe(bytes(data),{b"hub"})
+        for at,fmt,value in [(88,"B",61),(89,"B",3),(120,"I",56),(236,"B",1),
+                             (0x130,"i",235),(0x130+36,"H",37),(0x130+36,"HH",(19,2)),
+                             (0x130+36,"HH",(14,2)),(0x130+36,"HH",(15,221)),
+                             (0x4b08,"HH",(23,1)),(0x4b08,"HH",(60,2)),(243,"B",21)]:
+            with self.subTest(at=at,value=value), self.assertRaises(ValueError):
+                bad=bytearray(data)
+                struct.pack_into("<"+fmt,bad,h+at,*(value if isinstance(value,tuple) else (value,)))
+                pc.describe(bytes(bad),{b"hub"})
+        with self.assertRaisesRegex(ValueError,"Appearance"):
+            pc.describe(bytes(data),{b"hub"},{0:{"races":2}})
 
     def test_original_rank_and_hotbar_bounds(self):
         for offset,value in ((0x4b08,102),(0x4b08,0),(0x4460,102),(0x4b0a,21)):

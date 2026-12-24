@@ -31,6 +31,15 @@ struct Texture {
     }
     void load(Bytes b,bool rawAlpha=false){
         Id size=word(b,0);
+#ifdef REBORN_ASSET_PREVIEW
+        if(size==0x41424752){
+            width=word(b,4);height=word(b,8);
+            require(width && height && width<=2048 && height<=2048 && b.size()==12+width*height*4);
+            rgba.resize(width*height);
+            for(unsigned i=0;i<rgba.size();i++)std::copy_n(b.data()+12+i*4,4,rgba[i].begin());
+            return;
+        }
+#endif
         width=size&65535;height=size>>16;
         require(width && height && width<=2048 && height<=2048);
         Id pitch=0,format=0,x0=0,y0=0,w=0,h=0,colors=0;

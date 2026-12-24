@@ -19,6 +19,7 @@ public partial class Editor : Window
         try {
             var app=new Application();
             if(args.Length==2 && args[0]=="--check-preview") {
+                Environment.SetEnvironmentVariable("REBORN_EDITOR_SMOKE","1");
                 app.ShutdownMode=ShutdownMode.OnExplicitShutdown;
                 app.Startup+=async (_,_)=>{
                     try {await CheckDock(args[1]); app.Shutdown();}
@@ -58,6 +59,7 @@ public partial class Editor : Window
     string[] Keys(string key) => catalog[key]!.AsArray().Select(n=>n!.ToString()).ToArray();
     IEnumerable<JsonObject> Items => Definitions.OfType<JsonObject>().Where(n=>n["type"]!=null);
     string[] Sets => (doc["sets"]?.AsObject() ?? new()).Select(pair=>pair.Key).ToArray();
+    static Editor()=>DropdownSearch.Install();
     public Editor()
     {
         InitializeComponent();
@@ -76,7 +78,7 @@ public partial class Editor : Window
         save=Btn("Save",()=>Save(false));
         Actions.Children.Add(save);
         Actions.Children.Add(Btn("Save as expansion…",()=>Save(true,true),true));
-        foreach(string name in new[]{"Items","Shops","Sets","Skills","Trees","Classes","Pack"}) {
+        foreach(string name in new[]{"Items","Shops","Sets","Skills","Trees","Classes","Assets","Pack"}) {
             var button=Btn(name,()=>Navigate(name));
             button.Margin=new Thickness(3);
             sections.Add(name,button);
@@ -90,6 +92,12 @@ public partial class Editor : Window
             }
         };
         Search.TextChanged+=(_,_)=>{if(!updating)Refresh(false);};
+        Closed+=(_,_)=>{
+            StopStudio();
+            try{if(Directory.Exists(stage) && !File.GetAttributes(stage).HasFlag(FileAttributes.ReparsePoint))
+                Directory.Delete(stage,true);
+            }catch(IOException){}catch(UnauthorizedAccessException){}
+        };
         Closing+=(_,e)=>e.Cancel=!Discard();
         PreviewKeyDown+=(_,e)=>{
             if(!Keyboard.Modifiers.HasFlag(ModifierKeys.Control))return;
@@ -208,7 +216,7 @@ public partial class Editor : Window
                 action=Btn(label,()=>Review(testing[0]));
                 action.Content=new TextBlock{Text=label,TextTrimming=TextTrimming.CharacterEllipsis};
             }else{
-                var menu=new ContextMenu();
+                var menu=DropdownSearch.Menu();
                 foreach(var key in testing){
                     var entry=new MenuItem{Header=key};
                     entry.Click+=(_,_)=>Run(()=>Review(key));
@@ -234,6 +242,7 @@ public partial class Editor : Window
         Pack.CheckId(Id);
         if(LocationOfPack()!=(promote?"Testing":"Official") || Id is "base" or "reborn")
             throw new InvalidDataException("Open the installed manifest before moving it.");
+        CheckAssets();
         var result=Pack.Compiler(promote?"promote":"demote",Pack.Print(doc));
         string destination=promote?"Official":"Expansions";
         string target=Pack.At($"Content/{destination}/{Id}");
@@ -250,6 +259,7 @@ public partial class Editor : Window
     void Validate()=>ReviewPack(false);
     void ReviewPack(bool show)
     {
+        CheckAssets();
         var result=Pack.Compiler("validate",Pack.Print(doc));
         var notes=result["warnings"]?.AsArray()??new JsonArray();
         var message="Valid with installed packs   ·   "+result["size"]+" bytes   ·   "+result["hash"]!.ToString()[..12]+(Dirty?"   ·   Unsaved":"");
@@ -306,6 +316,7 @@ public partial class Editor : Window
         var before=same?original:exists?File.ReadAllBytes(target):null;
         if(!same && (exists || expansion) &&
            !Confirm((exists?"Replace this other manifest without a backup?":"Install this local expansion?")+"\n\n"+target))return;
+        CopyAssets(target);
         Pack.Write(target,json,before);
         original=File.ReadAllBytes(target); path=target; saved=doc.ToJsonString();
         history.Clear();last=saved;
@@ -328,7 +339,7 @@ public partial class Editor : Window
             entry.Value.BorderBrush=entry.Value.Background;
         }
         Records.Items.Clear(); AddPanel.Children.Clear();
-        Search.Visibility=page=="Items"?Visibility.Visible:Visibility.Collapsed;
+        Search.Visibility=page is "Items" or "Assets"?Visibility.Visible:Visibility.Collapsed;
         ListTitle.Text=page=="Items"?"ITEMS   /   "+Items.Count()+"     ·     SEARCH":page.ToUpperInvariant();
         void Row(string id,string title,string description)
         {
@@ -346,6 +357,14 @@ public partial class Editor : Window
                     Row(key,title,detail);
             }
             AddPanel.Children.Add(Btn("+   Add item",()=>AddItem(),true));
+        }else if(page=="Assets"){
+            foreach(var (key,value) in AssetLibrary){
+                string info=value!["kind"]+"   /   "+Uses(key).Count()+" uses";
+                if((key+" "+info).Contains(Search.Text,StringComparison.OrdinalIgnoreCase))Row(key,key[(key.IndexOf('.')+1)..],info);
+            }
+            AddPanel.Children.Add(Btn("+   Import asset",()=>NewAsset(),true));
+            AddPanel.Children.Add(Btn("+   Particle effect",()=>NewAsset(true)));
+            AddPanel.Children.Add(Btn("Copy from pack...",CopyFromPack));
         }else if(page=="Classes"){
             foreach(var c in Classes)Row(c["id"]!.ToString(),c["displayName"]!.ToString(),"Custom · "+JobTitle(c["base"]!.ToString()));
             foreach(var job in NativeJobs)Row(job,JobTitle(job),doc["classOverrides"]?[job]==null?"Original":"Override enabled");
@@ -380,18 +399,29 @@ public partial class Editor : Window
     }
     void Draw(bool reset=true)
     {
+        StopStudio();
+        choices=null;
         Form.Children.Clear();
         if(page!="Items" || selected=="")Preview.Clear();
         if(reset)Scroll.ScrollToTop();
         if(page=="Pack")PackForm();
         else if(page=="Shops")ShopForm();
+        else if(page=="Assets" && selected==""){
+            Heading(Search.Text==""?"Asset library":"No matching assets");
+            Hint("Import art or sound, create a particle effect or copy an asset from a different pack. Select it under Pack assets in Items, Skills or Classes.");
+            Card("Images").Children.Add(Text("RGB or RGBA PNG, 8 bits per channel. Use up to 1024 pixels per side for equipment and 2048 for icons and portraits."));
+            Card("Models and motion").Children.Add(Text("Export binary glTF (.glb) with applied transforms. Use one mesh, triangle faces, and numbered bone_N joints for rigged models. Animations use linear keys."));
+            Card("Audio").Children.Add(Text("16-bit PCM WAV, mono or stereo, up to 15 seconds."));
+        }
         else if(selected==""){
             Heading(Search.Text!=""?"No matching items":"No "+page.ToLowerInvariant()+" yet");
             Hint(Search.Text!=""?"Try a different search.":"Use the add button in the sidebar to create the first entry.");
-        }else if(page=="Sets")SetForm();
+        }else if(page=="Assets")AssetForm();
+        else if(page=="Sets")SetForm();
         else if(page=="Skills")SkillForm();
         else if(page=="Trees")TreeForm();
         else if(page=="Classes")ClassForm();
         else ItemForm(Items.First(i=>i["id"]!.ToString()==selected));
+        if(selected!="" && (page is "Items" or "Skills" or "Classes"))AssetLinks();
     }
 }

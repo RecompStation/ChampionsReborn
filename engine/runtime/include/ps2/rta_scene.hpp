@@ -20,6 +20,9 @@
 #include "ps2/rta_tracks.hpp"
 #include "ps2/rta_motion_reads.hpp"
 #include "ps2/rta_skill_trails.hpp"
+#include "ps2/rta_pack_art.hpp"
+#include "ps2/rta_skills.hpp"
+#include "ps2/rta_items.hpp"
 
 // Scene inputs and the optional native queue handoff run on the EE thread.
 // The GS consumes queued work independently and joins by vblank number on disk.
@@ -193,7 +196,7 @@ inline void selectParts(unsigned model,std::uint64_t visible,unsigned pose,std::
             std::memcpy(part.prefix,g_ram+start,64);
             // Character variants can share an identical first strip and
             // texture but have different strip boundaries near the crown.
-            part.tailOffset=part.tailSignature=0;
+            part.artModel=part.artTexture=part.castSeat=0;part.tailOffset=part.tailSignature=0;
             if((variant>>32) && !unsigned(variant)){
                 for(unsigned off=(bytes-64)&~15u;off && bytes-off<=2048;off-=16){
                     unsigned n=ld8(start+off);
@@ -860,6 +863,46 @@ struct Preview {
         return mask;
     }
 };
+struct ItemArt {unsigned model{},texture{};};
+inline ItemArt itemArt(unsigned item,unsigned race){
+    if(item && valid(item,68) && !art::library().empty()){
+        static const auto collection=[]{
+            room::items::Collection c;
+            auto raw=std::getenv("RTA_CONTENT_V1");
+            std::string_view data=raw?raw:"";
+            data=data.substr(0,data.find('~'));
+            auto bar=data.find('|',2);
+            if(bar!=data.npos)c.load(data.substr(bar+1));
+            return c;
+        }();
+        unsigned base=ld32(item)-(g_options.pal?0x3f8f50:0x3f7650);
+        if(auto v=collection.identify(base/64,g_ram+item)){
+            auto pick=[&](const char* slot,unsigned type){
+                auto p=race>=12?nullptr:art::get(v->assetId,slot+std::to_string(race),type);
+                return art::index(p?p:art::get(v->assetId,slot,type));
+            };
+            return {pick("model",3),pick("texture",1)};
+        }
+    }
+    return {};
+}
+inline void bindItemArt(unsigned first,unsigned item,unsigned race=~0u){
+    if(first>=models.parts)return;
+    auto art=itemArt(item,race);
+    if(art.model)models.parts=first+1;
+    for(unsigned j=first;j<models.parts;j++){
+        models.part[j].artTexture=art.texture;
+        models.part[j].artModel=art.model;
+    }
+}
+inline bool customOutfit(unsigned record){
+    if(art::library().empty())return false;
+    for(unsigned slot:{4,10,9,11,12,13,2,0,1,3}){
+        auto a=itemArt(ld32(record+17392+slot*4),ld32(record+84));
+        if(a.model || a.texture)return true;
+    }
+    return false;
+}
 inline void rosterActors(unsigned desc,bool inventory){
     if(!desc || !directModels())return;
     auto roster=Roster::from(desc-0xc08);
@@ -872,6 +915,9 @@ inline void rosterActors(unsigned desc,bool inventory){
         owner=champions::inventorySlot(ld32(roster.records-16),ready,ld32(roster.pane));
     }
     const bool portrait=owner<4;
+    // The disc portrait cannot consume replacement meshes or diffuse maps.
+    if(portrait && ui::source.pending.originalInventory && customOutfit(roster.records+owner*0x4c30))
+        ui::source.pending.originalInventory=false;
     if(inventory && ui::source.pending.originalInventory){
         // The original pass owns the body and all equipped parts together.
         // Do not sample the substitute idle or advance its private clock.
@@ -895,7 +941,7 @@ inline void rosterActors(unsigned desc,bool inventory){
         // Ten banks, each with four 88-byte resident asset descriptors.
         // Mesh data follows the texture within the same allocation.
         static constexpr unsigned slots[]={4,10,9,11,12,13,2,0,1,3};
-        struct Asset {unsigned model,texture,grip,mask;};
+        struct Asset {unsigned model,texture,grip,mask;unsigned item{};};
         Asset assets[12];
         unsigned count=0,mask=~0u;
         auto add=[&](unsigned m,unsigned t,unsigned grip,unsigned hidden){
@@ -920,7 +966,9 @@ inline void rosterActors(unsigned desc,bool inventory){
                 unsigned row=m+16*ld8(m+33)+16*style;
                 if(valid(row,16))hidden=(hidden|ld32(row))&~ld32(row+8);
             }
+            auto previous=count;
             add(m,t,slot==1?1u:~0u,hidden);
+            if(count>previous)assets[previous].item=item;
         }
         unsigned race=ld32(record+84);
         // The race exceptions override headgear. All uncovered heads can
@@ -930,9 +978,11 @@ inline void rosterActors(unsigned desc,bool inventory){
         if(!Preview::hidden(record,1))add(ld32(p+1356),ld32(p+1364),~0u,~0u);
         currentPose=0;
         actorRoots[models.poses]=p;
+        unsigned firstBody=models.parts;
         selectCharacter(p,body,local,camera,mask,ld32(p+1360),i,race,ld32(record+80),
                         portrait?Presentation::inventory:Presentation::world);
         if(!currentPose)continue;
+        for(unsigned j=firstBody;j<models.parts;j++)models.part[j].castSeat=i+1;
         models.classify(currentPose-1,champions::EntityKind::player);
         if(!inventory){
             // The original light sample uses the centre of the standing
@@ -947,7 +997,9 @@ inline void rosterActors(unsigned desc,bool inventory){
         ++players;
         for(unsigned k=0;k<count;k++){
             auto& a=assets[k];
+            unsigned first=models.parts;
             attach(a.model,a.texture,body,a.grip,a.mask,race,k>=worn);
+            bindItemArt(first,a.item,race);
             ++gear;
         }
         models.classify(start,champions::EntityKind::equipment,currentPose-1);
@@ -1036,8 +1088,21 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
         champions::Vec extent{r,r,r};
         if(!member && !champions::visibleInView({center-extent,center+extent},camera,width,height))continue;
         if(member){
+            unsigned firstPart=models.parts;
             if(models.poses<std::size(models.pose) && models.parts<256 &&
-               companions::submit(member,p,model,local,camera)){++drawn;continue;}
+               companions::submit(member,p,model,local,camera)){
+                if(firstPart<models.parts && !art::library().empty()){
+                    if(auto skill=skills::registry().find(ld32(member+12))){
+                        auto id=art::index(art::get(skill->id,"companion",6));
+                        if(id)models.parts=firstPart+1;
+                        for(unsigned j=firstPart;j<models.parts;j++){
+                            models.part[j].artModel=id;
+                            models.part[j].artTexture=art::index(art::get(skill->id,"texture",1));
+                        }
+                    }
+                }
+                ++drawn;continue;
+            }
             model=pool.model(p);
             if(!model)continue;
         }
@@ -1200,7 +1265,9 @@ inline void residentProps(unsigned desc,unsigned width,unsigned height,champions
         pose.count=actionPose(item.action);
         if(item.action && !pose.count)++unsupported;
         models.joints+=pose.count;
+        unsigned firstPart=models.parts;
         selectParts(item.mesh,item.mask,++models.poses);
+        if(item.pickup && stride==1280)bindItemArt(firstPart,p+328);
         ++drawn;
       }
     }
@@ -1394,7 +1461,7 @@ inline void modelPacket(unsigned packet){
                     if(!currentPose || models.parts>=256){++models.rejected;return;}
                     auto& part=models.part[models.parts++];
                     part.variant=0;part.pose=(attachment?attachment:currentPose)-1;part.bytes=size;
-                    part.tailOffset=part.tailSignature=0;
+                    part.artModel=part.artTexture=part.castSeat=0;part.tailOffset=part.tailSignature=0;
                     std::memcpy(part.prefix,g_ram+src,64);
                 }
             }
@@ -1484,11 +1551,18 @@ inline void particles(const ParticleInput& pool,const std::shared_ptr<ui::Textur
 }
 // Inventory textures are stored in fixed-size linked chunks instead of
 // one contiguous TEX payload. Copy a bounded, complete chain on the EE.
+// The skill tree, class medallions and HUD share the private sprite pool.
+inline bool skillSprite(unsigned p){
+    if(p<0x10000 || p>0x40000-0x2900 || (p-0x10000)%0x2900 || ld32(p+16)!=p+128)return false;
+    unsigned bytes=128+16*ld16(p+6);
+    return bytes==10384 || bytes==9840 || (ld32(p)==0x200020 && bytes==1024) ||
+           (ld32(p)==0x240019 && bytes==1152);
+}
 inline ui::Bytes interfaceTexture(unsigned texture,std::vector<std::uint8_t>& joined){
-    if(!valid(texture,24))return {};
+    if(!valid(texture,24) && !skillSprite(texture))return {};
     unsigned pixels=ld32(texture+16),length=ld16(texture+6)*16;
     if(!length)return {};
-    if(valid(pixels,length))return {g_ram+pixels,length};
+    if(valid(pixels,length) || skillSprite(texture))return {g_ram+pixels,length};
     auto p=ld32(texture+20);
     for(unsigned i=0;i<256 && valid(p,16);++i){
         auto tag=ld32(p),n=(tag&65535)*16;
@@ -1504,7 +1578,7 @@ inline ui::Bytes interfaceTexture(unsigned texture,std::vector<std::uint8_t>& jo
 // Retain continuity across chunks, but break the ribbon at the near plane.
 inline unsigned trailCamera{};
 inline std::shared_ptr<ui::Texture> effectTexture(unsigned texture){
-    if(!valid(texture,24))return {};
+    if(!valid(texture,24) && !skillSprite(texture))return {};
     std::vector<std::uint8_t> joined;
     return ui::source.decode(interfaceTexture(texture,joined),ld32(texture));
 }
@@ -1640,6 +1714,13 @@ inline const auto& skillSpark(){
     return spark;
 }
 inline void skillTrails(const float (&camera)[16]){
+    art::particles([&](float x,float y,float z,const unsigned char* rgb,float size,float fade){
+        champions::display::Particle q{};
+        q.origin[0]=x;q.origin[1]=y;q.origin[2]=z;
+        for(unsigned k=0;k<3;k++)q.tint[k]=rgb[k];
+        q.tint[3]=120*fade;q.radius=1350.f*size;q.u[1]=q.v[1]=31.f;
+        q.sample(0,camera,skillSpark(),ui::source.pending);
+    });
     constexpr unsigned palette[]={0,0xff8b42,0x5de1ff,0xc388ff,0x79ff96,0xffd978,
         0xff6428,0x8de8ff,0xab92ff,0x83d334,0x47ffc4,0x599fff,0xffaf42,0xffefda};
     skill_geometry::trails([&](unsigned color,float x,float y,float z,float fade){
@@ -2032,7 +2113,7 @@ inline bool consumeRecord(Cpu& c,bool pal){
     c.budget-=12;
     if(texture){
         c.budget-=4;
-        if(!valid(texture,8) || ld16(texture+4)>=ld32(pal?0x41da90:0x41c190))texture=0;
+        if((!valid(texture,8) && !skillSprite(texture)) || ld16(texture+4)>=ld32(pal?0x41da90:0x41c190))texture=0;
     }
     st32(counter,index+1);
     st32(entry,c.r[4].w[0]&0x0fffffff);

@@ -1,5 +1,6 @@
 // Process-local preview. Read one length-prefixed CAR1 scene, then respond
 // to camera changes with BGRA pixels. No game files or frames are written.
+#define REBORN_ASSET_PREVIEW
 #include "champions/assets.hpp"
 #include <cstdint>
 #include <fcntl.h>

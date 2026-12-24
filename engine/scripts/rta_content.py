@@ -10,10 +10,12 @@ import struct
 if __name__=="__main__":
     sys.path.insert(0,str(Path(__file__).resolve().parent))
 import rta_skill_trees as trees
+import rta_pack_art
 
 # The packagers stamp player copies. A missing pack must never enable JSON fallback.
 RELEASE_HASH = None
 REPAIR_PACK = None
+RELEASE_ASSETS = None
 SAVE_UPGRADES = ()
 OLD_DONORS = {}
 HEADER = struct.Struct("<4sHH")
@@ -921,6 +923,41 @@ def starting_gear():
 
 START_GEAR=starting_gear()
 
+# The first 64 extension values are reserved for equipment permissions.
+# Higher values select a sorted item variant for each of the seven base slots.
+KIT_FIELDS=('weapon',*START_SLOTS)
+KIT_STRIDE=96
+
+def resolve_kit(profile,pack,items,indices,definitions,access=()):
+    require(type(profile) is dict,'Invalid class profile')
+    row=dict(profile)
+    extra=list(access)
+    for i,field in enumerate(KIT_FIELDS):
+        uid=row.get(field)
+        if not isinstance(uid,str):continue
+        require(uid in items,f'Unknown starting {field}: {uid}')
+        owner=uid.split('.')[0]
+        require(owner==pack['id'] or owner in pack['requires'],f'Missing starting item dependency for {uid}')
+        base=items[uid][0] or 607
+        require(base in START_GEAR[field],f'{uid} cannot be equipped as starting {field}')
+        item=definitions[uid]
+        mask=item.get('classMask',0)
+        if mask:
+            slot=row.get('slot')
+            require(number(slot,0,trees.CLASS_END-1) and row.get('base') in trees.CLASS_IDS,'Invalid class for starting gear')
+            job=slot if mask&128 else row.get('equipment',trees.CLASS_IDS.index(row['base']))
+            require(number(job,0,255) and (bool(mask&(1<<job)) if job<16 else job in item.get('classSlots',[])),
+                    f'{uid} excludes this class from starting equipment')
+        requirements=item.get('requirements',{})
+        if 'class' in requirements:
+            require(row.get('base') in trees.CLASS_IDS and
+                    requirements['class']==row.get('equipment',trees.CLASS_IDS.index(row['base'])),
+                    f'{uid} requires a different equipment class')
+        require(requirements.get('level',1)<=1,f'{uid} must be wearable at level 1')
+        row[field]=base
+        extra.append(64+i*KIT_STRIDE+indices[uid])
+    return class_row(row,extra)
+
 def class_row(c,access=()):
     require(isinstance(c,dict) and not set(c)-set(CLASS_LIMITS)-set(START_SLOTS)-{'id','slot','base','displayName','description'},'Unknown class setting')
     key=c.get('id','')
@@ -958,11 +995,14 @@ def parse_class(row):
     _,slot,base,key,name,desc,*values=row.decode('ascii').split(',')
     extra=values[len(CLASS_LIMITS):]
     access=list(map(int,extra[len(START_SLOTS):]))
-    require(access==sorted(set(access)) and all(0<=v<64 for v in access),REPAIR)
+    require(access==sorted(set(access)) and all(0<=v<64+len(KIT_FIELDS)*KIT_STRIDE for v in access),REPAIR)
+    kit=[(v-64)//KIT_STRIDE for v in access if v>=64]
+    require(len(kit)==len(set(kit)),REPAIR)
     require((len(values)==len(CLASS_LIMITS) or len(extra)>=len(START_SLOTS)) and base.isdigit() and int(base)<7,REPAIR)
     c=dict(slot=int(slot),base=trees.CLASS_IDS[int(base)],id=key,displayName=bytes.fromhex(name).decode('ascii'),
            description=bytes.fromhex(desc).decode('ascii'),**dict(zip(CLASS_LIMITS,map(int,values))))
     c.update(zip(START_SLOTS,map(int,extra)))
+    require(all(c.get(KIT_FIELDS[i],0) not in (0,608) for i in kit),REPAIR)
     require(class_row(c,access)==row,REPAIR)
     return c
 
@@ -974,7 +1014,7 @@ def compile_packs(sources):
     names, set_names = {}, {}
     for name, data in sources:
         pack = json.loads(data.decode('utf-8-sig'), object_pairs_hook=unique)
-        require(type(pack) is dict and set(pack)-{'merchants','sets','skills','skillTrees','skillOverrides','skillBonuses','classes','classOverrides'} == {'id','schema','version','requires','definitions','labels'}
+        require(type(pack) is dict and set(pack)-{'merchants','sets','skills','skillTrees','skillOverrides','skillBonuses','classes','classOverrides','assets','bindings'} == {'id','schema','version','requires','definitions','labels'}
                 and number(pack['schema'], 1, 1), f'Invalid manifest schema in {name}')
         key = pack['id']
         require(valid(key) and key == name.lower() and key not in packs
@@ -1088,18 +1128,19 @@ def compile_packs(sources):
             require(type(ids)==list and ids and all(number(i,16,255) for i in ids) and
                     ids==sorted(set(ids)) and item.get('classMask',0)&128,'Invalid additional equipment classes')
             for i in ids:access.setdefault(i,[]).append(indices[item['id']])
+    definitions={d['id']:d for p in packs.values() for d in p['definitions'] if 'type' in d}
     profiles={}
     for key,pack in packs.items():
         require(type(pack.get('classes',[])) is list and type(pack.get('classOverrides',{})) is dict,'Invalid class collection')
         for c in pack.get('classes',[]):
-            row=class_row(c,sorted(access.get(c.get("slot"),[])) if isinstance(c,dict) and type(c.get("slot"))==int else ())
+            row=resolve_kit(c,pack,items,indices,definitions,sorted(access.get(c.get("slot"),[])) if isinstance(c,dict) and type(c.get("slot"))==int else ())
             require(c['slot']>=8 and c['id'].startswith(key+'.') and c['slot'] not in profiles,'Class slot or pack conflict')
             profiles[c['slot']]=row
         for job,changes in pack.get('classOverrides',{}).items():
             require(job in trees.CLASS_IDS and type(changes) is dict,'Invalid original class override')
             i=trees.CLASS_IDS.index(job)
             require(i not in profiles and not set(changes)&{'slot','base','id'},'Conflicting class override')
-            profiles[i]=class_row(dict(changes,id=job,slot=i,base=job))
+            profiles[i]=resolve_kit(dict(changes,id=job,slot=i,base=job),pack,items,indices,definitions)
     bases={i:parse_class(row)['base'] for i,row in profiles.items() if i>=8}
     require(set(access)<=set(bases),"Item references a missing custom class")
     known=255+sum(1<<i for i in bases)
@@ -1464,6 +1505,10 @@ def distribution(root):
     # Keep the recovery copy in the versioned loader, outside editable Content.
     recovery = b'REPAIR_PACK = ' + b'None'
     require(loader.count(recovery) == 1, 'Missing repair marker')
+    import zlib, base64
+    art=rta_pack_art.bundle(root,inputs(root,'rta',bundled=True))
+    if len(art)>4:
+        loader=loader.replace(b'RELEASE_ASSETS = '+b'None',b'RELEASE_ASSETS = '+repr(base64.b64encode(zlib.compress(art))).encode())
     return digest, pack, loader.replace(recovery, b'REPAIR_PACK = ' + repr(pack).encode())
 
 
@@ -1589,6 +1634,19 @@ def launch(root, game, progress, binary, build_hash=None, *, with_names=False):
                 staged=Path(tmp)/'official'
                 staged.write_bytes(payload.encode('ascii'))
                 staged.replace(target)
+    import zlib, base64
+    if RELEASE_HASH is None:
+        art=rta_pack_art.bundle(root,inputs(root,game))
+    else:
+        art=zlib.decompress(base64.b64decode(RELEASE_ASSETS)) if RELEASE_ASSETS else b'RBA1'
+    shared=progress.parent if digest==reference else progress.parent/'Modified'/digest
+    target=shared/'Reborn.assets'
+    if len(art)>4 or target.exists():
+        shared.mkdir(parents=True,exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=shared) as temp:
+            staged=Path(temp)/'bundle'
+            staged.write_bytes(art)
+            staged.replace(target)
     result = digest, payload, 'official' if digest == reference else 'modified'
     return (*result,names) if with_names else result
 

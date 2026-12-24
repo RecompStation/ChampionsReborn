@@ -126,7 +126,7 @@ public partial class Editor
         string id=selected,type=item["type"]!.ToString();
         bool legacy=item.ContainsKey("damage"),potion=type=="consumable",enhancement=type=="enhancement";
         string basis=item["base"]?.ToString()??"";
-        Preview.SetItem(basis,ItemTitle(item));
+        Preview.SetItem(basis,ItemTitle(item),PreviewSources(id));
         Heading(ItemTitle(item));
         Hint(id+"    /    "+type);
         var actions=new WrapPanel{Margin=new Thickness(0,8,0,0)};
@@ -137,12 +137,13 @@ public partial class Editor
         }));
         actions.Children.Add(Btn("Duplicate",()=>AddItem(item)));
         actions.Children.Add(Btn("Remove",()=>{
-            if(!Confirm("Remove "+id+" and its offers in this manifest?"))return;
+            if(!Confirm("Remove "+id+" and its offers in this manifest? Classes using it will revert that slot to its default."))return;
             foreach(var pair in doc["merchants"]?.AsObject()??new JsonObject()){
                 var offers=pair.Value!.AsArray();
                 foreach(var offer in offers.Where(x=>x!["item"]?.ToString()==id).ToArray())offers.Remove(offer);
             }
-            Definitions.Remove(item);Navigate("Items");
+            Pack.GearRef(doc,id,null);
+            Links.Remove(id);Definitions.Remove(item);Navigate("Items");
         }));
         actions.Children.Add(Btn("Change ID",()=>{
             var name=Ask("Change item ID","Short ID   /   "+Id+".",id.Split('.').Last(),
@@ -150,6 +151,7 @@ public partial class Editor
             if(name==null || Id+"."+name==id)return;
             string key=Qualified(name);
             Pack.Ref(doc,id,key);
+            if(Links[id] is JsonObject slots){Links.Remove(id);Links[key]=slots;}
             item["id"]=key;Navigate("Items",key);
         }));
         Form.Children.Add(actions);

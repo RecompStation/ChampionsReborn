@@ -85,7 +85,7 @@ public partial class Editor
 
     Button PrerequisitePicker(Dictionary<string,TreeNode> nodes,TreeNode current,Action<Action<JsonObject>> change)
     {
-        var menu=new ContextMenu{Placement=PlacementMode.Bottom};
+        var menu=DropdownSearch.Menu();
         var button=Btn("",()=>menu.IsOpen=true);
         menu.PlacementTarget=button;button.ContextMenu=menu;
         string Title(string k)=>nodes.TryGetValue(k,out var n)?n.Name:"Missing "+k;

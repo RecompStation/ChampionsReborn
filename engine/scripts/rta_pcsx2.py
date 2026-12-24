@@ -67,7 +67,36 @@ def levels(profile):
     return {data[i:i+8].split(b"\0")[0] for i in range(0, len(data), 8)}
 
 
-def describe(data, areas):
+def progression(hero, profiles):
+    job, race = struct.unpack_from("<II", hero, 80)
+    level, credited = hero[88:90]
+    earned = max(level, credited)
+    require(job < 7 and race < 12 and 1 <= level <= earned <= 60 and earned <= level+1,
+            "Invalid character class, appearance or level.")
+    profile = profiles.get(job)
+    if profile:
+        require(profile["races"] & (1 << race), "Appearance excluded by this class.")
+    # Level-up writes three points to +236. Spending a point increments
+    # one of the permanent words at +120, never the boosted values at +144.
+    stats = struct.unpack_from("<4I", hero, 120)
+    initial = sum(content.BASE_STATS[job])+20
+    if profile:
+        initial = sum(profile[k] for k in ("strength","intelligence","dexterity","stamina","points"))
+    rewards = 0 if earned == 1 else 4*(1+(earned-1)//20)
+    require(min(stats)>0 and sum(stats)+hero[236] <= initial+3*(earned-1)+rewards,
+            "Attribute points exceed the class and level budget.")
+    name = content.trees.CLASS_IDS[job]
+    unlock = {}
+    for node, first in zip(content.trees.TREES[name],content.trees.LEVELS[name]):
+        if node[1]:
+            unlock[node[0]]=first
+        else:
+            rank=hero[239+saves.PASSIVES[job][saves.MASKS.index(node[0])]]
+            require(not rank or (rank<=20 and first+rank-1<=earned), "Invalid passive rank.")
+    return earned, unlock, profile["equipment"] if profile else job
+
+
+def describe(data, areas, profiles=None):
     require(data is not None and len(data) == 0x4bc78, "Incomplete campaign record.")
     # Completed campaigns use a longer sentinel instead of a level key.
     area = data[:20].partition(b"\0")[0]
@@ -94,6 +123,7 @@ def describe(data, areas):
         require(struct.unpack_from("<I",hero,19500)[0]>>8!=0x434c53,
                 "Use an original PS2 character without a Reborn class tag.")
         name, sep, _ = hero[:32].partition(b"\0")
+        earned, unlock, equipment = progression(hero, profiles or {})
         seen=set()
         for offset in range(0x4b08,0x4bc8,4):
             spell,rank=struct.unpack_from("<hh",hero,offset)
@@ -101,6 +131,8 @@ def describe(data, areas):
                 break
             require(1<=spell<=101 and 1<=rank<=20 and spell not in seen,
                     "Invalid original spell or skill rank.")
+            require(spell in unlock and unlock[spell]+rank-1<=earned,
+                    "Skill rank is unavailable for this class or level.")
             seen.add(spell)
         else:
             raise ValueError("Unterminated skill list.")
@@ -109,8 +141,9 @@ def describe(data, areas):
             require(-1<=spell<=101, "Invalid original hotbar skill.")
         level = hero[88]
         job, race = struct.unpack_from("<II", hero, 80)
-        require(sep and name and min(name) >= 32 and job < 7 and race < 12 and level,
+        require(sep and name and min(name) >= 32 and b"%" not in name and job < 7 and race < 12 and level,
                 "Invalid character name, class, appearance or level.")
+        equipped = struct.unpack_from("<17I", hero, 0x43f0)
         counts = []
         for group in range(3):
             bag = 0x130+group*0x1208
@@ -125,7 +158,23 @@ def describe(data, areas):
                 require(-836 <= base <= -2 or 0 <= base < 607, "Unknown inventory item.")
                 require(struct.unpack_from("<H", hero, item+42)[0] not in (0x5242, 0x5243),
                         "Use an original PS2 save without Reborn item tags.")
-        for index in struct.unpack_from("<17I", hero, 0x43f0):
+                if 0<=base<=562 or base==606:
+                    require(content.inventory_bag(base)==group, "Item in the wrong inventory bag.")
+                worn = group*1000+j in equipped
+                for at in range(item+36,item+68,8):
+                    kind, value = struct.unpack_from("<Hh",hero,at)
+                    if kind==65535:continue
+                    require(kind<=36 and abs(value)<=10000, "Invalid equipment modifier.")
+                    if not 14<=kind<=19:continue
+                    require(0<=value<=255 and (kind!=14 or value<=60) and (kind!=19 or value<=7),
+                            "Invalid equipment requirement.")
+                    if not worn:continue
+                    if kind==14:require(value<=earned, "Equipped item requires a higher level.")
+                    if kind==19:require(value in (0,equipment+1), "Equipped item requires another class.")
+                    if 15<=kind<=18:
+                        stat,=struct.unpack_from("<I",hero,144+4*(kind-15))
+                        require(stat>=value, "Equipped item requires a higher attribute.")
+        for index in equipped:
             bag, slot = divmod(index, 1000)
             require(index == 0xffffffff or (bag < 3 and slot < counts[bag]), "Invalid equipped item.")
         heroes.append(f"{name.decode('cp1252', 'replace')}   ·   Level {level}   ·   {sum(counts)} items")
@@ -165,6 +214,11 @@ def transfer(card, game, progress, binary, reference=None, *, source=None, token
     if status == "modified":
         progress = progress.parent/"Modified"/digest/"Progress"
     version, entries = destination(progress, digest)
+    profiles = {}
+    for row in gameplay.partition('~')[2].split(';'):
+        if row.startswith('c,'):
+            override = content.parse_class(row.encode('ascii'))
+            profiles[override['slot']] = override
     occupied = {item[1] for item in entries}
     target = next((n for n in range(5) if f"{prefix}_slot{n}" not in occupied), None)
     rows = []
@@ -176,7 +230,7 @@ def transfer(card, game, progress, binary, reference=None, *, source=None, token
             row = dict(key=key, title=f"{'US' if edition=='rta' else 'EU'} slot {n+1}", heroes=[], error="")
             try:
                 require(game == edition, "Select the matching edition on Play and reopen this card.")
-                area, row["heroes"] = describe(files[key], areas)
+                area, row["heroes"] = describe(files[key], areas, profiles)
                 row["title"] += "   ·   "+area
                 require(target is not None, "All five Reborn slots are occupied.")
             except ValueError as exc:

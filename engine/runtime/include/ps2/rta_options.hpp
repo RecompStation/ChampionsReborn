@@ -335,21 +335,23 @@ struct RtaOptions {
         static Race ancestry(unsigned model){
             return model<10?Race(model/2):model==10?Vah:model==11?Iksar:None;
         }
+        struct Traits { const char* strengths; const char* weaknesses; };
+        static constexpr Traits traits[]={
+            {"Powerful melee attacks and a wide choice of weapons.","Relies on kills to regain mana."},
+            {"Heals allies and excels against undead.","Limited to blunt weapons."},
+            {"Drains life and spreads disease.","Powerful spells cost a lot of mana."},
+            {"Skilled with bows and blades.","Needs room to make the most of archery."},
+            {"Devastating ranged spells.","Limited weapons and weak melee attacks."},
+            {"Throwing axes and bursts of melee damage.","Blood Lust leaves you vulnerable."},
+            {"Powerful spirit magic.","Less effective with physical attacks."},
+        };
         void describe(unsigned dest){
             unsigned slot=ld8(rta_layout::naming);
             if(slot>=4 || !slots[slot].choosing || slots[slot].job>=skills::classEnd)return;
-            static constexpr const char* traits[]={
-                "Strength: Powerful melee attacks and a wide choice of weapons. Weakness: Relies on kills to regain mana.",
-                "Strength: Heals allies and excels against undead. Weakness: Limited to blunt weapons.",
-                "Strength: Drains life and spreads disease. Weakness: Powerful spells cost a lot of mana.",
-                "Strength: Skilled with bows and blades. Weakness: Needs room to make the most of archery.",
-                "Strength: Devastating ranged spells. Weakness: Limited weapons and weak melee attacks.",
-                "Strength: Throwing axes and bursts of melee damage. Weakness: Blood Lust leaves you vulnerable.",
-                "Strength: Powerful spirit magic. Weakness: Less effective with physical attacks."
-            };
-            auto id=slots[slot].job;
-            auto p=skills::registry().profile(id);
-            writeText(dest,p && !p->description.empty()?p->description.c_str():traits[skills::registry().base(id)]);
+            // The grid renders the two native traits in separate colours.
+            // Free-form pack descriptions still use the original wrapped text.
+            auto p=skills::registry().profile(slots[slot].job);
+            writeText(dest,p?p->description.c_str():"");
         }
         Race passive(unsigned p) const {
             unsigned offset=p-rta_layout::playerRecords;

@@ -22,6 +22,7 @@ inline bool drawClassGrid(Cpu& caller){
         for(auto v:args)set32(c.r[i++],v);
         set32(c.r[29],sp);set32(c.r[31],0x100000);
         c.budget=1000000;call(c,pc,0);
+        return c.r[2].w[0];
     };
     constexpr unsigned gold=0x8055cfff,ivory=0x80cde1ee,green=0x8077d794;
     auto text=[&](unsigned x,unsigned y,unsigned color,const std::string& s){
@@ -74,6 +75,32 @@ inline bool drawClassGrid(Cpu& caller){
     for(unsigned i=0;i<4;++i)
         text(100+120*(i%2),176+18*(i/2),ivory,std::string(labels[i])+"  "+std::to_string(ld8(rec+5+i)));
     text(160,214,green,"Points remaining  "+std::to_string(ld32(rta_layout::naming-0x51)));
+    auto profile=skills::registry().profile(pick.job);
+    if(!profile || profile->description.empty()){
+        const auto& traits=Sandbox::traits[skills::registry().base(pick.job)];
+        unsigned y=239;
+        auto section=[&](const char* heading,unsigned color,std::string_view body){
+            text(160,y,color,heading);
+            y+=17;
+            // Measure whole words with the current edition's creation font.
+            while(!body.empty()){
+                size_t end=body.find(' ');
+                while(end!=std::string_view::npos){
+                    size_t next=body.find(' ',end+1);
+                    Sandbox::writeText(buf,std::string(body.substr(0,next)).c_str());
+                    if(invoke(rta_layout::lobbyMeasure,{ld32(rta_layout::fonts+4),buf,1000000})>232)break;
+                    end=next;
+                }
+                text(160,y,ivory,std::string(body.substr(0,end)));
+                y+=17;
+                if(end==std::string_view::npos)break;
+                body.remove_prefix(end+1);
+            }
+        };
+        section("Strengths",0x806cec68,traits.strengths);
+        y+=5;
+        section("Weaknesses",0x805c5cff,traits.weaknesses);
+    }
     invoke(rta_layout::lobbyColor,{ivory,~0u,0});
     return true;
 }

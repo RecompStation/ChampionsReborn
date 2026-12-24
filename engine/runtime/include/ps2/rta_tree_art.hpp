@@ -50,7 +50,10 @@ struct TreeArt {
                     // opaque interior under the bezel, including its lower seam.
                     unsigned x=unsigned((.5f+u*(badge?.51f:.58f))*image->w);
                     unsigned y=unsigned((.5f+t*(badge?.63f:.72f))*image->h);
-                    if(badge && !p[3])p={35,27,17,255};
+                    // The donor skill has translucent cutouts inside the rim.
+                    // Composite the portrait on a solid backing, never on the
+                    // donor's alpha. Keep the original bezel outside the mask.
+                    if(badge)p={35,27,17,255};
                     auto pixel=image->pixels[y*image->w+x];
                     for(unsigned k=0;k<3;k++)p[k]=(pixel[k]*pixel[3]+p[k]*(255-pixel[3]))/255;
                 }
@@ -64,7 +67,9 @@ struct TreeArt {
                     unsigned best=~0u;
                     for(auto [key,index]:palette){
                         if(index>255)continue;
-                        unsigned error=0;
+                        // A close RGB match from the soft outer rim must not
+                        // reintroduce transparency into an opaque portrait.
+                        unsigned error=badge && p[3]==255 && (key>>24)!=255 ? 1u<<20 : 0;
                         for(int k=0;k<4;k++){
                             int d=int((key>>(k*8))&255)-int(p[k]);
                             error+=d*d;

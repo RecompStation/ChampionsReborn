@@ -108,7 +108,22 @@ partial class Champions : Form, IMessageFilter {
             using var form=new Champions();
             if(args.Contains("--check")){
                 var target=args.SkipWhile(a=>a!="--check").Skip(1).FirstOrDefault()??form.iso;
-                form.Activate(form.InspectDisc(target));
+                var selected=form.InspectDisc(target);
+                // Simulate a staged update without changing the player's selection.
+                var stage=Directory.CreateTempSubdirectory("ChampionsDisc-");
+                var selection=Path.Combine(stage.FullName,"disc.path");
+                try{
+                    SaveDisc(selection,selected);
+                    if(form.CachedDisc(selection,File.ReadAllText(selection))!=selected ||
+                       form.CachedDisc(selection,target+".other")!=null)return 15;
+                    File.WriteAllText(selection+".json",JsonSerializer.Serialize(selected with{Modified=0}));
+                    if(form.CachedDisc(selection,target)!=null)return 15;
+                }finally{
+                    File.Delete(selection+".json");
+                    File.Delete(selection);
+                    stage.Delete();
+                }
+                form.Activate(selected);
                 form.ShowPage(0);
                 using(var progress=new BuildProgress{Size=new Size(752,425)}){
                     progress.Report("53|26|Compiling game   107/205   ~18s left in stage");

@@ -48,11 +48,13 @@ partial class Champions {
         iso=selected.Path;
         verified=selected;
     }
+    static void SaveDisc(string path,CheckedDisc selected){
+        if(!Unchanged(selected,selected.Path))throw new IOException("ISO changed. Please select it again.");
+        File.WriteAllText(path,selected.Path);
+        File.WriteAllText(path+".json",JsonSerializer.Serialize(selected));
+    }
     void Remember(CheckedDisc selected){
-        if(instance==1){
-            File.WriteAllText(disc, selected.Path);
-            File.WriteAllText(disc+".json",JsonSerializer.Serialize(selected));
-        }
+        if(instance==1)SaveDisc(disc,selected);
         Activate(selected);
         ShowPage(0);
     }
@@ -61,11 +63,15 @@ partial class Champions {
         iso=File.ReadAllText(disc).Trim();
         if(!File.Exists(iso) && File.Exists(Path.Combine(home,"isos",Path.GetFileName(iso))))
             iso=Path.Combine(home,"isos",Path.GetFileName(iso));
-        if(!File.Exists(iso) || !File.Exists(disc+".json"))return;
+        if(CachedDisc(disc,iso) is {} selected)Activate(selected);
+    }
+    CheckedDisc? CachedDisc(string path,string file){
+        if(!File.Exists(path+".json"))return null;
         try{
-            var saved=JsonSerializer.Deserialize<CheckedDisc>(File.ReadAllText(disc+".json"));
-            if(saved!=null && Unchanged(saved,iso) && profiles.Any(p=>p.sha256==saved.Hash && p.size==saved.Size))Activate(saved);
+            var saved=JsonSerializer.Deserialize<CheckedDisc>(File.ReadAllText(path+".json"));
+            if(saved!=null && Unchanged(saved,file) && profiles.Any(p=>p.sha256==saved.Hash && p.size==saved.Size))return saved;
         }catch(JsonException){ /* Recheck the ISO when the cache is unreadable. */ }
+        return null;
     }
     async Task StartLauncher(string[] args){
         if(profile==null && File.Exists(iso)){

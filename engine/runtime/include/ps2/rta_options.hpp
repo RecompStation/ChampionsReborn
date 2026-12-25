@@ -753,6 +753,9 @@ struct RtaOptions {
             c.f[15]=std::bit_cast<unsigned>(float(h)*scaleY/ld16(tex+2));
             invoke(rta_layout::lobbyIcon,{tex,layer,0x80808080});
         };
+        // Use one portrait column for all occupied seats. The 34-unit
+        // frame leaves an eight-unit gutter before both text baselines.
+        constexpr unsigned portraitX=32, textX=portraitX+34+8, rowWidth=288;
         bool portrait[4]{};
         std::string titles[4],details[4];
         const unsigned body=ld32(rta_layout::fonts+4);
@@ -774,8 +777,13 @@ struct RtaOptions {
             }
             details[j]=hero.empty()?stats:hero+" - "+stats;
             // Reserve the portrait gutter and keep the class visible on long rows.
-            if(width(details[j])>288){
-                while(!hero.empty() && width(hero+"... - "+stats)>288)hero.pop_back();
+            if(width(titles[j])>rowWidth){
+                auto name=room::lobbyNames[j];
+                while(!name.empty() && width(name+"... - Ready")>rowWidth)name.pop_back();
+                titles[j]=name+"... - Ready";
+            }
+            if(width(details[j])>rowWidth){
+                while(!hero.empty() && width(hero+"... - "+stats)>rowWidth)hero.pop_back();
                 details[j]=hero.empty()?stats:hero+"... - "+stats;
             }
             unsigned name=ld32(rta_layout::portraitNames+4*s.cards[j][2]);
@@ -783,8 +791,7 @@ struct RtaOptions {
             unsigned tex=invoke(rta_layout::portraitLookup,{rta_layout::portraitArchive,name});
             if(!tex || tex>0x1fffffc || ld16(tex)!=(rta_layout::pal?80:100) ||
                ld16(tex+2)!=(rta_layout::pal?114:100))continue;
-            // Centre the head and both labels together using the game's font metrics.
-            const unsigned x=217-(std::min(288u,std::max(width(titles[j]),width(details[j])))+1)/2-40;
+            const unsigned x=portraitX;
             const unsigned y=235+35*j;
             if(!checked){
                 checked=true;
@@ -849,9 +856,12 @@ struct RtaOptions {
             const auto &card=s.cards[j];
             std::string name=room::lobbyNames[j].empty()?"P"+std::to_string(j+1):room::lobbyNames[j];
             if(selected(j)){
-                unsigned x=portrait[j]?217:197;
-                text(x,y-8,green,titles[j]);
-                text(x,y+8,ivory,details[j]);
+                // centerText takes a midpoint in 640-wide menu coordinates.
+                auto seatLine=[&](unsigned row,unsigned color,const std::string& line){
+                    text(portrait[j]?textX+width(line)/2:197,row,color,line);
+                };
+                seatLine(y-8,green,titles[j]);
+                seatLine(y+8,ivory,details[j]);
                 continue;
             }
             std::string state=card[3]?"Creating Character":"Waiting";

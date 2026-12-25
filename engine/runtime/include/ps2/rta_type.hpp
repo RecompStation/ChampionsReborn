@@ -88,6 +88,21 @@ inline void layout(std::span<Widget> line,std::span<const Slot> slots,bool mediu
     bool creation=!medium && !compact && (indent || std::abs(start+(pal?448.f:558.f))<=2) &&
         (rgb==0x316864 || rgb==0x585e5d || rgb==0x325d18 || (rgb>>16)==0x68);
     float row=slots.front().origin;
+    // The import browser and its confirmation sheet print the labels
+    // right-aligned against a tab stop. Values start at the next stop.
+    bool importLabel=table && row>0 && std::abs(line.back().X-(pal?210.f:262.f))<=2;
+    bool importValue=!medium && row>0 && std::abs(start-(pal?244.f:304.f))<=2 &&
+        (table || rgb==0x404092);
+    bool sheetLabel=!medium && rgb==0x316864 && std::abs(line.back().X+(pal?260.f:326.f))<=2 &&
+        row>=(pal?-110.f:-96.f) && row<0;
+    bool sheetValue=!medium && rgb==0x585e5d && std::abs(start+(pal?236.f:296.f))<=2 &&
+        row>=(pal?-110.f:-96.f) && row<0;
+    // paintLobby uses menu x=74. PAL rounds the measured midpoint
+    // and the glyph positions separately, so snap both lines to one edge.
+    float seatStart=pal?-394.f:-492.f;
+    bool seatLine=!medium && row>0 && (rgb==0x77d794 || rgb==0xcde1ee) &&
+        std::abs(start-seatStart)<=4;
+    if(seatLine)start=seatStart;
     bool dialogue=medium && prose(rgb) && row>0;
     // The script adds two leading spaces to the opening line. Match the
     // continuation margin in both passes without moving inline text.
@@ -116,8 +131,9 @@ inline void layout(std::span<Widget> line,std::span<const Slot> slots,bool mediu
     float sx=std::min(width/advance,em*aspect/48.f),sy=em/48.f;
     // Centering each wrapped line independently creates a ragged left edge.
     float x=start;
-    if(slider)x+=width-advance*sx;
-    else if(!table && !creation && !dialogue && !choice)x+=(width-advance*sx)*.5f;
+    if(slider || importLabel || sheetLabel)x+=width-advance*sx;
+    else if(!table && !creation && !dialogue && !choice && !importValue && !sheetValue && !seatLine)
+        x+=(width-advance*sx)*.5f;
     for(size_t i=0;i<line.size();++i){
         auto& q=line[i];
         auto& g=face[slots[i].index];

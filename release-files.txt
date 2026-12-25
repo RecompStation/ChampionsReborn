@@ -548,3 +548,9 @@ engine/runtime/include/ps2/rta_world.hpp
 engine/runtime/include/ps2/rta_room.hpp
 engine/runtime/include/ps2/rta_party.hpp
 engine/runtime/include/ps2/rta_seats.hpp
+engine/host/menu_pointer.hpp
+engine/runtime/include/engine/nine_slice.hpp
+engine/runtime/include/ps2/rta_class_grid.hpp
+engine/runtime/include/ps2/rta_drop.hpp
+engine/runtime/include/ps2/rta_pointer.hpp
+engine/tests/nine_slice.cpp

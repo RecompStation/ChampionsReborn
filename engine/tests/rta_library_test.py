@@ -236,6 +236,30 @@ class Library(unittest.TestCase):
             self.assertEqual(entry["lineage"], founder)
             self.assertEqual(lib.tagged(entry)[88], 27 if key == current else 18)
 
+    def test_native_roster_activation(self):
+        version = lib.save(self.root, items(lib.US, [sample(), sample(25)]))
+        (self.root/version/"roster.txt").unlink()
+        self.session("rta-eu-101")
+        version = lib.pointer(self.root)
+        self.assertEqual(len((self.root/version/"roster.txt").read_bytes().splitlines()), 2)
+        with patch.dict(os.environ, RTA_READONLY="1"):
+            with self.assertRaises(ValueError):
+                lib.manage(self.root, "duplicate", 1, version, native=True)
+        latest = lib.manage(self.root, "new", 1, version, native=True)["version"]
+        with self.assertRaisesRegex(ValueError, "changed"):
+            lib.manage(self.root, "duplicate", 1, version, native=True)
+        book = self.book()
+        self.assertEqual(lib.import_slot(book, book["import"])[P+88], 25)
+        data = bytearray(lib.import_slot(book, book["import"]))
+        data[:12] = b"hub"+bytes(9)
+        data[P+88] += 1
+        saved = lib.save(self.root, items(lib.EU, [data]))
+        self.assertNotEqual(saved, latest)
+        self.assertEqual(len(self.book()["heroes"]), 2)
+        self.assertEqual(len(self.book()["runs"]), 3)
+        lib.manage(self.root, "continue", 1, saved, native=True)
+        self.assertEqual(lib.resume(self.book(), self.book()["visible"][0])[P+88], 26)
+
     def test_branch_one_party_member(self):
         slot = bytearray(sample())
         struct.pack_into("<H", slot, 0x6a, 2)

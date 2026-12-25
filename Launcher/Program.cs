@@ -568,8 +568,9 @@ partial class Champions : Form, IMessageFilter {
                 ?"Experimental: original menus and local play only. Saves are separate."
                 :"Keep the ISO available. Choose ISO to switch editions.");
             TextAt(page,0,294,746,"F11   Fullscreen",10,true);
-            Btn(page,0,354,218,"Play",async ()=>await Run(),true).Enabled=Ready();
-            Btn(page,230,354,212,"Characters",async ()=>await Run(true)).Enabled=Ready() && instance==1;
+            Btn(page,0,354,165,"Play",async ()=>await Run(),true).Enabled=Ready();
+            Btn(page,177,354,165,"Characters",async ()=>await Run(true)).Enabled=Ready() && instance==1;
+            Btn(page,354,354,190,"Game Library",async ()=>await ManageCampaigns()).Enabled=instance==1;
         }else if(n==1){
             TextAt(page,0,8,700,"Display",15,true);
             TextAt(page,0,69,230,"Aspect ratio",11,true);
@@ -1103,6 +1104,11 @@ partial class Champions : Form, IMessageFilter {
             }else if(result[2]!="official" || !GameLink.ApprovedContent(p.Environment,GameLink.GameplayHash))
                 throw new InvalidDataException("Reborn content and launcher versions differ. Restore the matching setup files.");
         }
+        p.Environment.Remove("RTA_CON_PROFILE");
+        try{
+            var donor=await CampaignStatus();
+            if(donor.profile.Length>0)p.Environment["RTA_CON_PROFILE"]=donor.profile;
+        }catch(Exception e){Debug.WriteLine("Optional campaign unavailable: "+e.Message);}
         if(!await PrepareLibrary(p,progress,characters))return;
         Directory.CreateDirectory(progress);
         var session=instance==1 ? progress : Directory.CreateDirectory(saves).FullName;

@@ -552,7 +552,73 @@ struct RtaOptions {
             pick={};
         }
     } sandbox;
-    enum Screen {normal,lobby,codeEntry,waitingRoom,configure,lan,addressEntry,session,invalidWorld,trustHost,modePicker,difficultyPicker,heroPicker};
+    enum Screen {normal,lobby,codeEntry,waitingRoom,configure,lan,addressEntry,session,invalidWorld,trustHost,modePicker,difficultyPicker,heroPicker,campaignPicker,libraryPicker};
+    struct Library {
+        std::vector<std::string> lines;
+        std::string version, message;
+        unsigned start=0, selected=0;
+        enum Step {closed,list,actions,notice} step=closed;
+        static bool available(){
+            return *env("RTA_LIBRARY_SESSION") && *env("RTA_SAVES") && std::string_view(env("RTA_READONLY"))!="1";
+        }
+        void open(){
+            lines.clear();start=selected=0;step=list;version.clear();
+            auto root=std::filesystem::u8path(env("RTA_SAVES"));
+            std::ifstream(root/"current")>>version;
+            if(version.size()!=19 || version.find_first_not_of("0123456789")!=std::string::npos)return;
+            std::ifstream file(root/version/"roster.txt");
+            std::string line;
+            while(std::getline(file,line)){
+                if(line.empty() || line.size()>64 || line.find('%')!=std::string::npos){lines.clear();break;}
+                lines.push_back(line);
+            }
+        }
+        void rows(RtaOptions &ui){
+            if(step==notice)ui.row(-1,message);
+            else if(step==actions){
+                ui.row(-1,"Continue Campaign");
+                ui.row(-1,"New Campaign");
+                ui.row(-1,"Duplicate Character");
+            }else{
+                for(unsigned j=start;j<lines.size() && j<start+5;++j)ui.row(-1,lines[j]);
+                if(lines.size()>5)ui.row(-1,start+5<lines.size()?"Next Page":"First Page");
+                if(!lines.empty())ui.row(-1,"Create Character");
+                else ui.row(-1,"No saved characters");
+            }
+            ui.row(-1,"Back");
+        }
+        void input(unsigned &cursor,unsigned count,bool back,bool online){
+            unsigned i=cursor;
+            cursor=0;
+            if(back || i+1>=count || step==notice){
+                if(step==actions){step=list;cursor=selected-start;}
+                else step=closed;
+                return;
+            }
+            if(step==list){
+                if(lines.empty()){step=closed;return;}
+                if(i<std::min<size_t>(5,lines.size()-start)){
+                    selected=start+i;step=actions;return;
+                }
+                if(i+2!=count){start=start+5<lines.size()?start+5:0;return;}
+                i=3;
+            }
+            if(!select_library_card(i,selected,version)){
+                message="Unavailable - check save or retry";
+            }else if(i==0)message=online?"Host: choose Load Campaign":"Use Load Saved Game at title";
+            else if(i==3)message=online?"Choose Create Character":"Start RTA and create a character";
+            else message=online?"Choose Import Character":"Start RTA and choose Import";
+            step=notice;
+        }
+    } library;
+    // Registration enables asset lookup only. Never start an RTA world for CON.
+    unsigned localPicker=0, localRow=1, requestedMode=0;
+    bool campaignNotice=false, localModeInput=false;
+    const char* campaignLabel(unsigned i) const {
+        if(i)return "Champions Return to Arms";
+        if(!campaignNotice)return "Champions of Norrath";
+        return *env("RTA_CON_PROFILE")?"CON installed - not playable yet":"Add CON ISO in Game Library";
+    }
     RtaParty heroes;
     static constexpr const char *levels[]={"Adventurous","Adventurous","Courageous","Champion"};
     unsigned difficultyCount=0;
@@ -639,6 +705,8 @@ struct RtaOptions {
     // Every lobby subpage borrows the same disc table. Keep pending clicks
     // scoped to the actual page and its current set of actions.
     unsigned pointerPage(unsigned addr) const {
+        if((localPicker && addr==localPicker) || (addr==gameType && screen==libraryPicker))
+            return 0x10000+library.step*4096+library.start;
         if(addr!=gameType)return page;
         return unsigned(screen)*256+count;
     }
@@ -898,6 +966,10 @@ struct RtaOptions {
         }else if(screen==difficultyPicker){
             for(unsigned j=1;j<=difficultyCount;++j)row(-1,levels[j]);
             row(-1,"Back");
+        }else if(screen==libraryPicker){
+            library.rows(*this);
+        }else if(screen==campaignPicker){
+            row(-1,campaignLabel(0));row(-1,campaignLabel(1));row(-1,"Back");
         }else if(screen==modePicker){
             for(unsigned j=0;j<4;++j)row(-1,lobbyModes[j]);
             row(-1,"Back");
@@ -938,6 +1010,7 @@ struct RtaOptions {
                 row(-1,"Create Character");
                 if(room::seat()==1)row(-1,"Select Mode");
                 if(room::seat()==1 && s.mode==0)row(-1,"Select Difficulty");
+                if(Library::available())row(-1,"Characters");
                 row(-1,"Leave Room");
                 return prepareRoomMenu();
             }else{
@@ -999,19 +1072,40 @@ struct RtaOptions {
         auto &s=room::lobbyState;
         bool cancel=back || (yes && i+1==count);
         if(s.active && !s.locked && !s.committed && room::phase()!=room::failed){
-            if(screen==modePicker || screen==difficultyPicker || screen==heroPicker || screen==invalidWorld){
+            if(screen==libraryPicker){
+                room::poll();
+                if(room::phase()==room::failed){show(waitingRoom);return 0;}
+                if(yes || back){
+                    library.input(selection,count,back,true);
+                    if(library.step==Library::closed)show(waitingRoom);
+                }
+                return 0;
+            }
+            if(screen==modePicker || screen==campaignPicker || screen==difficultyPicker || screen==heroPicker || screen==invalidWorld){
                 if(!pickingCampaign){
                     room::poll();
                     if(room::phase()==room::failed){show(waitingRoom);return 0;}
                 }
-                if(cancel)show(waitingRoom);
+                if(screen==campaignPicker){
+                    if(cancel){show(modePicker);selection=requestedMode;}
+                    else if(yes && i==0)campaignNotice=true;
+                    else if(yes && i==1){
+                        if(requestedMode==1){
+                            show(modePicker);selection=1;
+                            pickingCampaign=room::openCampaignBrowser();
+                            if(!pickingCampaign)show(invalidWorld);
+                        }else{
+                            s.mode=0;room::campaign.clear();show(waitingRoom);
+                        }
+                    }
+                }
+                else if(cancel)show(waitingRoom);
                 else if(yes && screen==difficultyPicker && i<difficultyCount){
                     s.newDifficulty=i+1;show(waitingRoom);
                 }
                 else if(yes && screen==modePicker && i<4){
-                    if(i==1){
-                        pickingCampaign=room::openCampaignBrowser();
-                        if(!pickingCampaign)show(invalidWorld);
+                    if(i<2){
+                        requestedMode=i;campaignNotice=false;show(campaignPicker);selection=1;
                     }else{
                         // A host can advertise competitive play before anyone joins.
                         // Lobby::ready and the relay enforce the minimum at start.
@@ -1027,6 +1121,9 @@ struct RtaOptions {
                 return 0;
             }
             if(screen==waitingRoom && yes && !cancel && count>=3){
+                if(i+2==count && Library::available() && labels[i]=="Characters"){
+                    library.open();show(libraryPicker);return 0;
+                }
                 unsigned action=i+(room::seat()==1?0:1);
                 if(action==3 && room::seat()==1){show(modePicker);return 0;}
                 if(action==4 && room::seat()==1 && s.mode==0){
@@ -1110,6 +1207,8 @@ struct RtaOptions {
         return 0;
     }
     void begin(unsigned addr,unsigned input){
+        localModeInput=false;
+        if(addr==title || addr==players || addr==gameType)localPicker=0;
         int newFull=room::changedFull.exchange(-1), newScale=room::changedScale.exchange(-1);
         if(newFull>=0 || newScale>0){
             if(newFull>=0)full=savedFull=newFull;
@@ -1139,6 +1238,23 @@ struct RtaOptions {
             st32(table+16,0);st32(table+20,0);
             auto &s=room::lobbyState;
             labels[0]=!s.committed?"Resume Campaign":s.mode<=1?"Starting...":lobbyModes[s.mode];
+            return;
+        }
+        if(addr==soloModes || addr==partyModes){
+            if(localPicker==addr){
+                table=addr;pad=input;count=0;
+                if(library.step!=Library::closed)library.rows(*this);
+                else{
+                    row(-1,campaignLabel(0));row(-1,campaignLabel(1));
+                    if(Library::available())row(-1,"Characters");
+                }
+                for(unsigned i=0;i<4*(count+1);++i)backup[i]=ld32(addr+4*i);
+                for(unsigned i=1;i<count;++i)
+                    for(unsigned j=0;j<4;++j)st32(addr+16*i+4*j,backup[j]);
+                st32(addr+16*count,0);st32(addr+16*count+4,localRow*257);
+            }else if(input){
+                localModeInput=true;pad=input;table=addr;
+            }
             return;
         }
         if(addr==players){
@@ -1320,6 +1436,36 @@ struct RtaOptions {
     unsigned finish(unsigned index){
         if(rta_party.active)return rta_party.finish(index);
         if(!table)return index;
+        if(localModeInput){
+            localModeInput=false;
+            if(index==0 && (ld32(pad+12)&ld32(rta_layout::yes))){
+                localPicker=table;localRow=1;campaignNotice=false;
+                library.step=Library::closed;
+                st32(pad+12,0);st32(pad+16,0);
+            }
+            table=0;
+            return index;
+        }
+        if(table==localPicker){
+            restore();
+            localRow=index<count?index:0;
+            unsigned press=ld32(pad+12);
+            if(library.step!=Library::closed){
+                bool back=press&ld32(rta_layout::back);
+                if(back || (press&ld32(rta_layout::yes))){
+                    library.input(localRow,count,back,false);
+                    if(library.step==Library::closed)localRow=1;
+                }
+            }
+            else if(press&ld32(rta_layout::back))localPicker=0;
+            else if(press&ld32(rta_layout::yes)){
+                if(localRow==1){localPicker=0;return 0;}
+                if(localRow==2){library.open();localRow=0;}
+                else campaignNotice=true;
+            }
+            st32(pad+12,0);st32(pad+16,0);
+            return 0;
+        }
         if(table==campaignLevels){
             // Let the title complete its normal confirmation and menu cleanup.
             // Choose a valid local row. Lobby::launch installs the agreed value.

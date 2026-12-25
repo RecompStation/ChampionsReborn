@@ -365,7 +365,8 @@ def publish(root, items, *, migration=None, library=None):
         durable_file(folder / 'format', FORMAT)
         if library is not None:
             import rta_library
-            rta_library.read(stage, version)
+            book = rta_library.read(stage, version)
+            durable_file(folder / 'roster.txt', rta_library.roster(book))
         durable_file(stage / 'pointer', version.encode())
         if previous:
             durable_file(stage / BACKUP, previous.encode())
@@ -411,8 +412,13 @@ if __name__ == '__main__':
     root = Path(os.environ['RTA_SAVES'])
     if sys.argv[1] == 'load':
         sys.stdout.buffer.write(load(root))
-    elif sys.argv[1] == 'load-prefix':
-        data = load(root, prefix=True)
+    elif sys.argv[1] in ('load-prefix', 'choose-prefix'):
+        generation = None
+        if sys.argv[1] == 'choose-prefix':
+            import rta_library
+            action, row, version = sys.argv[2:]
+            generation = rta_library.manage(root, action, row, version, native=True)["version"]
+        data = load(root, generation, prefix=True)
         sys.stdout.buffer.write((len(data) // mc.RAW_PAGE).to_bytes(2, 'little'))
         sys.stdout.buffer.write(data)
     elif sys.argv[1] == 'migrate-copy' and len(sys.argv) == 4:

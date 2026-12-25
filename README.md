@@ -21,6 +21,12 @@ Choose your own unmodified ISO, build the game and select Play. Keep the ISO ava
 
 Download the setup for your platform manually. Both 0.3.1 packages exceed the old launcher's 64 MiB download limit. Back up your saves, extract the new package into a fresh writable folder and launch it from there. Choose the same ISO and rebuild. Both editions use Reborn gameplay automatically. Keep your previous installation until you have checked your saves.
 
+### Optional Champions of Norrath disc
+
+Build Return to Arms, then open **Game Library** in the first launcher window to verify a USA or European Champions of Norrath ISO. This indexes both DVD layers locally and leaves Choose ISO and the active RTA build unchanged. Keep the ISO available. If you move it, use Change / Verify ISO. Forget CON ISO unlinks the registration and retains the image, cache and saves.
+
+Rebuild both installed RTA editions after updating. Choose **Modes → player count → Campaign** or **Select Mode → New Campaign / Load Campaign** as lobby host. CON is indexed for development and cannot yet start a game. Return to Arms and Arena remain available without it.
+
 ### Universal saves in this checkout
 
 The first launcher window backs up and imports supported original and Reborn profiles from both regions automatically. Keep your old folders. Use **Characters** to select a run before playing. Continue with **Load Saved Game**, or choose **New Campaign** and use **Import** during character creation or in the lobby. **Duplicate Character** gives an independent copy. Save successfully and close the game before switching. See [Universal saves](engine/docs/universal-saves.md) for transfers, recovery and compatibility.

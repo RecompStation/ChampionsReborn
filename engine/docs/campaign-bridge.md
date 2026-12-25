@@ -1,10 +1,10 @@
 # Champions of Norrath campaign bridge
 
-## Resume here — universal save verification
+## Resume here — B21, Kelethin scene conversion
 
-See the [four-disc audit](campaign-bridge-audit.md) and [S1–S20 verification record](universal-saves.md). Both native RTA regional round trips passed on Windows. The second campaign is simulated. Device checks and end-to-end lobby coverage remain open.
+See the [four-disc audit](campaign-bridge-audit.md) and [S1–S20 verification record](universal-saves.md). Both native RTA regional round trips and a mixed-region RTA lobby test passed on Windows. The second campaign in save tests is simulated. Remote multiplayer and device checks remain open.
 
-The next bridge work is B11, separate optional disc registration. Keep the active RTA ISO unchanged. Track Kelethin terrain decoding and character handoff as prototype gates. Require validated spawn mappings for different Faydark layouts before enabling real CON transfers.
+B11–B20 added optional disc registration, indexing and campaign menus. CON remains unavailable for play. Start B21 with the indexed Kelethin scene and its terrain bank. Resolve the texture decoding failure and character handoff before enabling a playable route. Require validated spawn mappings for different Faydark layouts before enabling real CON transfers.
 
 ## Product decision
 
@@ -20,7 +20,7 @@ Keep RTA's character creation, independent races and classes, level cap, skill t
 | --- | --- |
 | B1–B10 | Complete. The [audit](campaign-bridge-audit.md) supports a limited prototype after S20. |
 | S1–S20 | Universal saves and shared character library. Verify RTA region switching, migration, recovery and independent campaign progress before B11. |
-| B11–B20 | Game Library, separate CON identity and cache, layer-aware resolver, import checks, campaign registry and offline/online selection. A missing or unsupported CON ISO leaves RTA usable. |
+| B11–B20 | Implemented. [Game Library and campaign selection](#game-library-and-campaign-selection) keep CON optional. |
 | B21–B30 | Convert world geometry, materials, lighting, models and animation. Preview a complete starting scene from each donor with both RTA hosts. |
 | B31–B40 | Collision, movement, camera, minimap, doors, breakables, waypoints, procedural areas and transitions. Walk and revisit the first area without losing state. |
 | B41–B50 | Creature definitions, AI, factions, equipment, hit events, boss phases and loot. Defeat a CON enemy with a custom RTA ability. |
@@ -42,6 +42,25 @@ Keep RTA's character creation, independent races and classes, level cap, skill t
 8. **B8** Inventory dialogue, localisation, cutscenes and media. Identify regional differences.
 9. **B9** Audit launcher, save and online assumptions. Design region-independent identities.
 10. **B10** Publish measured compatibility, unresolved blockers and a go/no-go decision for a limited prototype.
+
+## Game Library and campaign selection
+
+| Stage | Implementation |
+| --- | --- |
+| B11 | Game Library in the Windows and Linux launchers registers one optional CON disc at a time. |
+| B12 | Separate US and EU profiles check length, full image hash, layer bases, boot ID and executable hash. |
+| B13 | A local registration under Campaigns points to a versioned metadata cache keyed by disc fingerprint. Changing donors preserves the RTA selection and build. |
+| B14 | Both DVD layers are indexed with absolute extents. Identical repeated files retain their layer addresses. Conflicting copies block registration. |
+| B15 | Resolver reads use the complete outer archive path, nested archive, member and occurrence. EU data and bg/data remain distinct. |
+| B16 | Import verifies 58 distinct world keys and associated texture bank paths. Faydark resolves through the outer GOB stem. |
+| B17 | The registry distinguishes available RTA gameplay, missing CON data and indexed CON data. Failed verification leaves the previous registration in place. |
+| B18 | Solo and local party Campaign menus offer both titles before difficulty. RTA remains the default. |
+| B19 | The lobby host gets the same choice for New Campaign and Load Campaign. Only RTA can start. Both local and lobby menus expose the full shared character library in the primary window. |
+| B20 | Tests exercised both donor registrations against both host identities, read every world member and checked missing, moved and damaged registrations. Both Windows runners passed isolated solo, party and lobby menu probes. |
+
+Run `engine/tests/rta_campaigns_test.py` with both CON ISO paths to repeat the disc checks. Run `engine/tests/rta_armor.py` with each built RTA ISO to repeat the compiled menu probes. Native Windows checks also reached the CON notices, RTA difficulty and character duplication on isolated saves.
+
+The Windows loopback test passed with a US host and EU guest. Both entered RTA gameplay with matching controller digests. The guest retained local control after the host disconnected. Repeat with `dotnet run --project RoomTests/RoomTests.csproj -c Release -- --game --party-pair --launcher-defaults --eu-guest --campaign-picker` after building Rooms and both runners. Remote sessions, Linux and Steam Deck remain unverified. No client receives another player's disc data.
 
 ## Universal saves
 

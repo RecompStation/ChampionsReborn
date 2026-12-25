@@ -4,6 +4,7 @@ Target system: Ubuntu 24.04 on x86-64 with a Vulkan-capable driver. Use a
 fresh writable folder on a Linux filesystem. The build downloads pinned
 graphics libraries and recompiles from your own USA v2.00 or Europe v1.01 disc locally.
 Use ./Champions.sh --choose to switch discs. Both editions share Saves/Reborn/Universal.
+Use Game Library or `./Champions.sh --register-con "/path/to/disc.iso"` to index an optional USA or European Champions of Norrath ISO. Use `./Champions.sh --forget-con` to unlink it. This leaves your RTA disc unchanged. CON gameplay is still in development.
 Use Characters or ./Champions.sh --characters before playing. Continue with
 Load Saved Game or choose Import in character creation for a new run.
 Older profiles are backed up on migration. Transfer the whole Universal folder

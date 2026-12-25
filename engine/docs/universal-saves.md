@@ -11,7 +11,9 @@ Use the first launcher window. **Play** retains the active five-slot view. **Cha
 | Duplicate Character | Use Import as above. The copy has its own ID and future changes stay independent. Only the selected party member is copied. |
 | Create Character | Create a character normally. Other runs stay in Characters. |
 
-Save at a checkpoint and wait for success before exiting or switching. If saving fails, stay in the game and retry. The launcher can only switch committed progress. Continue saving to the same slot to update that run. The game and lobby see the active card view. The full library picker is currently in the launcher. Additional windows use temporary saves.
+Save at a checkpoint and wait for success before exiting or switching. If saving fails, stay in the game and retry. Continue saving to the same slot to update that run. Additional windows use temporary saves.
+
+In the primary window, open **Characters** in the Campaign menu or lobby. Use Next Page for additional runs. Select a character and action to prepare the native card. For Continue, return to the title and choose Load Saved Game, or have the host choose Load Campaign. For New Campaign or Duplicate, choose Import during character creation or Import Character in the lobby. The active card changes only after the save helper succeeds. A pending write or changed library blocks switching. The compact roster is regenerated from the library on upgrade.
 
 ## Migration and transfer
 
@@ -41,7 +43,7 @@ The `rta-1` mapping uses the common little-endian layout of USA 2.00 and Europe 
 | --- | --- |
 | S1–S5 | Original and Reborn profiles inspected in isolation. The two RTA builds share the mapping above. A simulated incompatible layout fails closed. |
 | S6–S10 | Migration of 20 colliding slots, repeated migration, untouched originals, missing content, interruption, corrupted files, unsupported versions, stale session and slot writes, and recovery covered by automated tests. |
-| S11–S15 | Launcher actions feed native Load and Import. A real level 3 Warrior from Field of Strife started a separate Plane of Tranquility run and saved with the same ID. Party duplication is tested per character. The full selector is outside the game. |
+| S11–S15 | Launcher and in-game actions feed native Load and Import. A real level 3 Warrior from Field of Strife started a separate Plane of Tranquility run and saved with the same ID. Both regional runners duplicated a single character with its lineage intact. |
 | S16 | Windows native checkpoint writes passed USA → Europe → USA and Europe → USA → Europe with isolated copies. Gear and skill edits across regions are exercised in synthetic card tests. |
 | S17 | Manual directory copies and the four transfer steps passed locally on Windows. The Windows → Ubuntu → Windows workflow requires a CI run. Physical Linux and Steam Deck validation remains open. |
 | S18–S20 | Simulated Act 3 → RTA → Act 3 → RTA across reloads verifies levels 18, 27 and 35, spent gold, item removal, equipment, skills and isolated quests. Real CON and online verification remain B71–B80 and B81–B90. |

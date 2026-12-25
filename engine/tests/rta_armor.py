@@ -101,6 +101,44 @@ static void capture(Cpu &c,unsigned,unsigned){
     }
     c.pc=c.r[31].w[0];
 }
+static void campaignMenus(){
+    constexpr unsigned pad=0x1fd0000,yes=0x4000,back=0x2000;
+    auto oldYes=ld32(rta_layout::yes),oldBack=ld32(rta_layout::back);
+    st32(rta_layout::yes,yes);st32(rta_layout::back,back);
+    auto &ui=rta_options;
+    auto press=[&](unsigned menu,unsigned row,unsigned button){
+        st32(pad+12,button);st32(pad+16,0);
+        ui.begin(menu,pad);
+        return ui.finish(row);
+    };
+    for(auto menu:{RtaOptions::soloModes,RtaOptions::partyModes}){
+        assert(press(menu,1,yes)==1 && !ui.localPicker);
+        press(menu,0,yes);
+        assert(ui.localPicker==menu && !ld32(pad+12));
+        press(menu,0,yes);
+        assert(ui.campaignNotice && !ld32(pad+12));
+        press(menu,0,back);
+        assert(!ui.localPicker && !ld32(pad+12));
+        press(menu,0,yes);
+        assert(press(menu,1,yes)==0 && ld32(pad+12)==yes && !ui.localPicker);
+    }
+    auto &s=room::lobbyState;
+    s.active=true;s.mode=2;
+    ui.screen=RtaOptions::modePicker;
+    for(auto mode:{1u,0u}){
+        press(RtaOptions::gameType,mode,yes);
+        assert(ui.screen==RtaOptions::campaignPicker && ui.selection==1);
+        press(RtaOptions::gameType,0,yes);
+        assert(ui.campaignNotice && s.mode==2 && room::campaign.empty());
+        press(RtaOptions::gameType,0,back);
+        assert(ui.screen==RtaOptions::modePicker && ui.selection==mode);
+    }
+    press(RtaOptions::gameType,0,yes);
+    press(RtaOptions::gameType,1,yes);
+    assert(s.mode==0 && ui.screen==RtaOptions::waitingRoom);
+    s.active=false;ui.screen=RtaOptions::normal;
+    st32(rta_layout::yes,oldYes);st32(rta_layout::back,oldBack);
+}
 static void groundMenu(unsigned menu){
     constexpr unsigned pad=0x1fd0000,yes=0x4000;
     auto oldYes=ld32(rta_layout::yes),oldBack=ld32(rta_layout::back);
@@ -350,6 +388,7 @@ int main(int argc,char** argv){
     champions::display::Widget icon{atlas,0,0,0,0,.5f,18,12,16,float(atlas->height)};
     icon.compactDrop=true;
     assert(icon.progressive() && icon.v==0 && icon.V==atlas->height);
+    campaignMenus();
     groundMenu(rta_layout::options);
     groundMenu(rta_layout::pauseOptions);
     Cpu merchant{};

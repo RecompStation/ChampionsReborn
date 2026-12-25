@@ -575,7 +575,7 @@ try
         string Disc(bool eu){
             if(!eu)return "--disc games/rta/disc.iso --game-dir games/rta";
             var iso=Environment.GetEnvironmentVariable("RTA_TEST_EU_DISC") ??
-                Directory.GetFiles(Path.Combine(root,"isos"),"*Europe*.iso").Single();
+                Directory.GetFiles(Path.Combine(root,"isos"),"*Arms*Europe*.iso").Single();
             return $"--disc \"{iso}\" --game-dir games/rta-eu-101";
         }
         foreach(bool eu in Enumerable.Range(0,count).Select(Eu).Distinct()){
@@ -631,14 +631,14 @@ try
                 if(frameTest && originalLoop){
                     keys=i==0 ? "--press 850:down --press 900:cross" : "--press 850:cross --press 910:cross";
                     if(loadCampaign && i==0){
-                        // Host a room, then open Select Mode > Load Campaign.
-                        keys+=" --press 1100:down --press 1150:down --press 1200:down --press 1300:cross --press 1350:down --press 1400:cross";
+                        // Host a room, then open Select Mode > Load Campaign > RTA.
+                        keys+=" --press 1100:down --press 1150:down --press 1200:down --press 1300:cross --press 1350:down --press 1400:cross --press 1450:cross";
                         if(args.Contains("--switch-mode")){
                             // Replace the automatically selected hero via Import.
                             keys+=" --press 1750:cross --press 2200:down --press 2300:cross --press 2650:cross --press 2900:cross";
                         }else{
                             // Cancel the browser, reopen it and accept the saved hero.
-                            keys+=" --press 1750:circle --press 1970:cross --press 2240:cross";
+                            keys+=" --press 1750:circle --press 1970:cross --press 2020:cross --press 2240:cross";
                         }
                     }
                     if(i!=0 || !loadCampaign){
@@ -657,8 +657,10 @@ try
                         }
                     }
                     if(i==0 && !loadCampaign && arena==0){
-                        // Select the first unlocked difficulty from the host lobby.
-                        keys+=" --press 3200:down --press 3250:down --press 3300:down --press 3350:down --press 3400:cross --press 3500:cross";
+                        if(args.Contains("--campaign-picker")){
+                            // Try unavailable CON, then select RTA and start with the default difficulty.
+                            keys+=" --press 3200:down --press 3250:down --press 3300:down --press 3400:cross --press 3450:cross --press 3500:up --press 3550:cross --press 3600:down --press 3650:cross";
+                        }else keys+=" --press 3200:down --press 3250:down --press 3300:down --press 3350:down --press 3400:cross --press 3500:cross";
                     }
                     if(i==0 && arena>0){
                         keys+=" --press 3200:down --press 3250:down --press 3300:down --press 3400:cross --press 3450:down --press 3500:down";

@@ -268,6 +268,7 @@ class Desktop:
                 self.auto.set(False)
                 place(check,590,145,154)
                 check.configure(state="disabled")
+            action("Game Library",self.game_library,203,354,190)
             action("Characters",lambda:self.launch("--characters"),414,354,140)
             self.clean=action("Clean rebuild",lambda:self.launch("--build-only","--clean-rebuild"),563,354,181)
         for y,text in ((283,"Rebuild reuses unchanged files. Clean rebuild starts a fresh build from your ISO."
@@ -733,6 +734,36 @@ class Desktop:
             self.clean.configure(state="normal" if built and not self.busy else "disabled")
         self.disc_label.set("ISO: "+profile["label"]+"   ·   Verification runs when you press Play" if profile else "Choose a supported USA v2.00 or Europe v1.01 ISO.")
         self.folder=self.app.SAVES
+
+    def game_library(self):
+        import rta_campaigns
+        donor = rta_campaigns.registry(self.app.CAMPAIGNS, "rta")["con"]
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Champions Reborn | Game Library")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        region = {"con-us":"USA", "con-eu":"Europe"}.get(donor["profile"])
+        title = f"{region} / {donor['worlds']} worlds" if region else "Optional USA or Europe ISO"
+        ttk.Label(dialog, text="Champions of Norrath   /   "+title).pack(anchor="w", padx=20, pady=12)
+        ttk.Label(dialog, text=donor["status"]+"\n"+donor.get("path", "")+
+                  "\nChanging this disc leaves your Return to Arms selection intact.",
+                  wraplength=540).pack(anchor="w", padx=20, pady=10)
+
+        def change():
+            path = filedialog.askopenfilename(parent=dialog, title="Choose Champions of Norrath",
+                                              filetypes=[("Disc image", "*.iso *.ISO")])
+            if path:
+                dialog.destroy()
+                self.start(["--register-con", path])
+
+        def forget():
+            dialog.destroy()
+            self.start(["--forget-con"])
+
+        for label, callback in (("Change / Verify ISO" if region else "Add CON ISO", change),
+                                ("Forget CON ISO", forget), ("Close", dialog.destroy)):
+            if callback != forget or region:
+                ttk.Button(dialog, text=label, command=callback).pack(side="left", padx=12, pady=16)
 
     def launch(self,*args):
         if self.busy:

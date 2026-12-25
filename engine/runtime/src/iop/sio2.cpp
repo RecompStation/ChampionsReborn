@@ -608,10 +608,10 @@ struct SavePipe {
     }
 };
 #endif
-bool rta_transfer(Card &c, bool save) {
+bool rta_transfer(Card &c, bool save, const char* request=nullptr) {
     if(save && os::env("RTA_READONLY")=="1")return true;
     c.data.resize(kCardBytes);
-    const char* operation=!save?"load-prefix":c.completion[0]?"store-completion":"store";
+    const char* operation=request?request:!save?"load-prefix":c.completion[0]?"store-completion":"store";
 #ifdef _WIN32
     SavePipe pipe;
     if(!pipe.open(save,operation))return false;
@@ -1194,6 +1194,25 @@ namespace ps2 {
 // Writes the memory card file if the game changed the card since it was last written. The host calls this wherever the game can end
 // (after the emulation returns, when the window is closed, on Ctrl+C or a crash with hurry set) so that a save is never lost.
 void flush_memory_card(bool hurry) { iop::sio2::flush_cards_now(hurry); }
+
+bool select_library_card(unsigned action, unsigned row, const std::string &generation) {
+#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    using namespace iop::sio2;
+    static constexpr const char* actions[]={"continue","new","duplicate","create"};
+    if(action>=4 || generation.size()!=19 || generation.find_first_not_of("0123456789")!=std::string::npos ||
+       os::env("RTA_LIBRARY_SESSION").empty() || os::env("RTA_READONLY")=="1")return false;
+    load_card();
+    std::lock_guard<std::mutex> hold(g_card.lock);
+    if(!g_card.present || g_card.dirty || g_card.publishing)return false;
+    auto request=std::string("choose-prefix ")+actions[action]+" "+std::to_string(row)+" "+generation;
+    Card next;
+    if(!rta_transfer(next,false,request.c_str()))return false;
+    g_card.data.swap(next.data);
+    return true;
+#else
+    return false;
+#endif
+}
 
 bool memory_card_image(std::vector<std::uint8_t> &out, bool wait) { return iop::sio2::card_image(out, wait); }
 

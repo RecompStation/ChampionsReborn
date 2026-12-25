@@ -440,6 +440,8 @@ def prepare(root):
         book = read(root, version)
         changed = bool(version and upgrade(book, root/version))
         changed |= ensure_lineages(book)
+        if version and not (root/version/"roster.txt").is_file():
+            changed = True
         # Prefer existing Reborn slots before filling spare space with originals.
         for code, source, original in sorted(sources(root), key=lambda s: s[2]):
             changed |= import_profile(root, book, code, source, original)
@@ -536,7 +538,20 @@ def choices(book):
             yield dict(id=key+"/"+hero, label=f"{name} L{h[88]}  [{hero[:6]}]   |   {location}   |   {label}")
 
 
-def manage(root, action, key="", expected=""):
+def roster(book):
+    # Native menus display a compact list. Only the checked library supplies IDs.
+    lines = []
+    for row in choices(book):
+        run, hero = row["id"].split("/")
+        h = tagged(book["heroes"][hero])
+        name = h[:16].partition(b"\0")[0].decode("ascii", "replace")
+        name = re.sub(r"[^a-zA-Z0-9 ._'-]", "?", name)
+        location = book["runs"][run]["checkpoint"] if run else "Import"
+        lines.append(f"{name} L{h[88]} - {location} {run[:4] or hero[:4]}\n")
+    return "".join(lines).encode("ascii")
+
+
+def manage(root, action, key="", expected="", *, native=False):
     with locked(root):
         version = pointer(root)
         book = read(root, version)
@@ -544,6 +559,18 @@ def manage(root, action, key="", expected=""):
             return dict(version=version, runs=list(choices(book)))
         require(expected == version, "The library changed. Reopen Characters.")
         require(action in ("continue", "new", "create", "duplicate"))
+        writer = ""
+        if native:
+            writer = os.environ["RTA_LIBRARY_SESSION"]
+            require(os.environ.get("RTA_READONLY") != "1" and re.fullmatch("[0-9a-f]{32}", writer))
+            require(book["writer"] == writer or version == os.environ.get("RTA_LIBRARY_BASE", ""),
+                    "Another session changed the library.")
+            require(book["gameplay"] == os.environ["RTA_CONTENT_HASH"])
+            require((root/version/"roster.txt").read_bytes() == roster(book))
+            if action != "create":
+                rows = list(choices(book))
+                require(0 <= int(key) < len(rows))
+                key = rows[int(key)]["id"]
         book.pop("import", None)
         book["visible"] = [None]*SLOTS
         if action != "create":
@@ -559,7 +586,11 @@ def manage(root, action, key="", expected=""):
                     hero = register(book, decode(source["record"], HERO),
                                     lineage=source.get("lineage", hero))
                 book["import"] = hero
-        return dict(version=commit(root, book, version))
+        if native:
+            book["last"] = {str(i): sha(data) for i, data in split(projection(book), US)[1].items()}
+            book.pop("slot_revisions", None)
+            book.pop("unmarked", None)
+        return dict(version=commit(root, book, version, writer))
 
 
 if __name__ == "__main__":

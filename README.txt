@@ -315,6 +315,14 @@ can reset. Neither action updates the original save. Save the party in a
 separate slot before leaving to keep an updated copy of a guest character.
 Unplugging a controller alone does not remove its character.
 
+Game Library
+Build Return to Arms and use Game Library in the first window to register
+an optional USA or European Champions of Norrath ISO. This indexes both DVD
+layers locally. Choose ISO still controls Return to Arms. Forget CON ISO
+unlinks the registration and leaves the disc and progress untouched.
+Rebuild installed RTA editions for the Campaign menu and Characters picker.
+CON gameplay is still in development. RTA remains the default campaign.
+
 Saves
 Open Saves > Open save folder, or paste this path into Explorer
 %USERPROFILE%\Saved Games\Champions - Return to Arms

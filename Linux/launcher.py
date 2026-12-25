@@ -14,6 +14,7 @@ sys.path.insert(0, str(ENGINE/"scripts"))
 import rta_profile
 DATA = Path(os.getenv("XDG_DATA_HOME") or Path.home()/".local/share").absolute() / "ChampionsReborn"
 SAVES = DATA / "Saves"
+CAMPAIGNS = SAVES / "Campaigns"
 DISC = DATA / "disc.path"
 MODES = "640x480,960x720,1280x720,1280x960,1920x1080,1920x1200,2560x1080,2560x1440,3440x1440,3840x1080,3840x2160,5120x1440,7680x2160".split(",")
 RATIOS = ["4:3","16:9","16:10","21:9","32:9"]
@@ -203,6 +204,9 @@ def main():
     parser.add_argument("--build-only", action="store_true")
     parser.add_argument("--play", action="store_true", help="Skip the graphical launcher")
     parser.add_argument("--characters", action="store_true", help="Choose a party before playing")
+    library = parser.add_mutually_exclusive_group()
+    library.add_argument("--register-con", type=Path, help="Verify and index an optional CON ISO")
+    library.add_argument("--forget-con", action="store_true", help="Unlink the optional CON ISO")
     parser.add_argument("--choose", action="store_true")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--update",action="store_true",help="Install the latest stable release and rebuild")
@@ -230,6 +234,18 @@ def main():
 
 
 def run(options, number):
+    import rta_campaigns
+    if getattr(options, "register_con", None) or getattr(options, "forget_con", False):
+        if number != 1:
+            raise ValueError("Use the first launcher window to change the game library.")
+        if options.register_con:
+            print("Verifying CON ISO and indexing both DVD layers...", flush=True)
+            rta_campaigns.register(CAMPAIGNS, options.register_con)
+            print("CON verified. 58 worlds indexed. Gameplay is in development.")
+        else:
+            (CAMPAIGNS/"con.json").unlink(missing_ok=True)
+            print("CON unlinked. ISO and saves unchanged.")
+        return 0
     from updates import manage
     if number != 1 and (options.update or options.auto_update or options.rebuild):
         raise ValueError("Close other instances before updating or rebuilding.")
@@ -315,6 +331,10 @@ def run(options, number):
              RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",RTA_INSTANCE=str(number),PS2_WINDOW_TITLE="Champions - Return to Arms"+suffix+(" (temporary saves)" if number>1 else ""))
     visual=visual_settings(data)
     env["RTA_CONTENT_HASH"], env["RTA_CONTENT_V1"] = digest, payload
+    env.pop("RTA_CON_PROFILE", None)
+    donor = rta_campaigns.registry(CAMPAIGNS, game)["con"]
+    if donor["profile"]:
+        env["RTA_CON_PROFILE"] = donor["profile"]
     env["RTA_ITEM_NAMES"] = names
     env["RTA_VISUAL"]=str(visual)
     env["RTA_SHADOW_QUALITY"]=str(shadow_quality(data))

@@ -1227,7 +1227,7 @@ partial class Champions {
         };
         status.TextChanged+=(_,_)=>{if(!switching)Render();};
         ClientSizeChanged+=(_,_)=>Render();
-        Disposed+=(_,_)=>{clock.Dispose();DisposePainting();BackgroundImage?.Dispose();};
+        Disposed+=(_,_)=>{clock.Dispose();DisposePainting();logo.Dispose();BackgroundImage?.Dispose();};
         Render();
         clock.Enabled=!Environment.GetCommandLineArgs().Contains("--check") && SystemInformation.UIEffectsEnabled && SystemInformation.IsMenuAnimationEnabled;
     }
@@ -1271,22 +1271,11 @@ partial class Champions {
             g.DrawString(HasPortrait?portraits[scene]:namesOfThemes[scene],caption,Brushes.Wheat,x+12,y+392);
         }
         if(!string.IsNullOrWhiteSpace(status.Text))PanelFrame(header+495,49);
-        g.TranslateTransform(0,offset);
-        float factor=Math.Min(1,header/92);
-        g.TranslateTransform(202-152*factor,84);
-        g.ScaleTransform(factor,factor);
-        using var title=new Font("Georgia",45,FontStyle.Bold,GraphicsUnit.Pixel);
-        using var subtitle=new Font("Georgia",16,FontStyle.Bold,GraphicsUnit.Pixel);
-        using var metal=new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0,-36,350,46),Color.Ivory,Color.FromArgb(205,144,68),90);
-        metal.InterpolationColors=new System.Drawing.Drawing2D.ColorBlend{
-            Positions=[0f,.42f,.48f,.79f,1f],
-            Colors=[Color.White,Color.Wheat,Color.Peru,Color.Gold,Color.Sienna]};
-        g.DrawString("CHAMPIONS",title,Brushes.SaddleBrown,-4,-37);
-        g.DrawString("CHAMPIONS",title,Brushes.Black,-3,-39);
-        g.DrawString("CHAMPIONS",title,metal,-4,-40);
-        g.DrawString("R E B O R N",subtitle,Brushes.Wheat,104,17);
-        g.DrawLine(Pens.BurlyWood,3,27,93,27);
-        g.DrawLine(Pens.BurlyWood,213,27,301,27);
+        float width=Math.Min(362,header*3);
+        if(width>0){
+            g.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            g.DrawImage(logo,202-width/2,(header-width/3)/2,width,width/3);
+        }
     }
 }
 
@@ -1346,15 +1335,17 @@ partial class Champions {
             }catch(Exception e){characters.Checked=settings.ShowCharacters;Error(e);}
         };
     }
+    readonly Bitmap logo=LoadArtwork("Logo");
+    static Bitmap LoadArtwork(string stem){
+        string name="Scenery."+stem+".png";
+        using var data=typeof(Champions).Assembly.GetManifestResourceStream(name)
+            ?? throw new InvalidDataException("Missing artwork: "+name);
+        using var original=new Bitmap(data);
+        return original.Clone(new Rectangle(0,0,original.Width,original.Height),
+            System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+    }
     void DrawLandscape(Graphics g){
-        Bitmap LoadArt(string suffix){
-            string name="Scenery."+artFiles[scene]+suffix+".png";
-            using var data=typeof(Champions).Assembly.GetManifestResourceStream(name)
-                ?? throw new InvalidDataException("Missing landscape: "+name);
-            using var original=new Bitmap(data);
-            return original.Clone(new Rectangle(0,0,original.Width,original.Height),
-                System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-        }
+        Bitmap LoadArt(string suffix)=>LoadArtwork(artFiles[scene]+suffix);
         painting??=LoadArt(HasPortrait?"Hero":"");
         if(onThemes || !HasPortrait){
             var background=HasPortrait?(landscape??=LoadArt("")):painting;

@@ -2851,6 +2851,52 @@ unsigned rta_font(std::uint32_t *w) {
     return 0;
 }
 
+// PAL language selection precedes the menu. Its two 292-line fields
+// include the plaque in the backdrop itself. Reuse the title buffer until
+// the menu uploads its separate 4x sprite.
+std::uint32_t language_override(const std::uint32_t *w) {
+    if(!rta_text || g_swizzle.empty())return ~0u;
+    const auto begin=std::uint64_t(w[12])<<8;
+    flush_pending_vram_copies_overlapping(begin,begin+512*1024);
+    auto pixel=[&](unsigned x,unsigned y){return convert_texel_1x(w,read_pixel_1x(w+25,x,y));};
+    if((pixel(90,54)&0xffffff)!=0x878886 || (pixel(140,54)&0xffffff)!=0x3eb2e3 ||
+       (pixel(325,54)&0xffffff)!=0x3680a0 || (pixel(410,54)&0xffffff)!=0xb5f7ff)return ~0u;
+    const unsigned offset=kCachedWords+kDecodedWords+(rta_only?0:kDecodedOverrideWords)+(2u<<20);
+    if(titleAtlas==offset || titleAtlas==~0u)return titleAtlas;
+    std::vector<std::uint32_t> src;
+    unsigned width=0,height=0;
+    if(!decode_png_rgba_ps2("assets/champions-reborn.png",width,height,src) || width!=2172 || height!=724)
+        return titleAtlas=~0u;
+    std::vector<std::uint32_t> atlas(512*1024);
+    for(unsigned y=0;y<584;++y)for(unsigned x=0;x<512;++x){
+        unsigned row=y%292;
+        auto color=pixel(x,y);
+        if(x>=32 && x<480 && row>=30 && row<130){
+            // Continue the unlettered stone from below the original logo.
+            color=pixel(x,y+110);
+            if(x>=46 && x<467 && row>=38 && row<120){
+                // Average the plaque over each field pixel before compositing.
+                unsigned x0=22+(x-46)*2128/421,x1=22+(x-45)*2128/421;
+                unsigned y0=89+(row-38)*556/82,y1=89+(row-37)*556/82;
+                unsigned rgb[3]={},alpha=0,total=128*(x1-x0)*(y1-y0);
+                for(unsigned j=y0;j<y1;++j)for(unsigned i=x0;i<x1;++i){
+                    auto ink=src[j*width+i];
+                    unsigned a=ink>>24;
+                    alpha+=a;
+                    for(unsigned c=0;c<3;++c)rgb[c]+=((ink>>(8*c))&255)*a;
+                }
+                for(unsigned c=0;c<3;++c){
+                    unsigned value=(rgb[c]+((color>>(8*c))&255)*(total-alpha)+total/2)/total;
+                    color=(color&~(255u<<(8*c)))|(value<<(8*c));
+                }
+            }
+        }
+        atlas[y*512+x]=color;
+    }
+    wgpuQueueWriteBuffer(g_queue,g_decoded,std::uint64_t(offset)*4,atlas.data(),atlas.size()*4);
+    return titleAtlas=offset;
+}
+
 // Only the two logo strips are stable. The remainder of the page contains
 // unrelated VRAM, so whole-page texture hashes change between frames.
 std::uint32_t title_override(const std::uint32_t *w) {
@@ -2862,7 +2908,7 @@ std::uint32_t title_override(const std::uint32_t *w) {
     const bool pal=first==100 && red(100,22)==69 && red(190,17)==48 && red(240,28)==84;
     if (!pal && !(first==215 && red(100,22)==165 && red(190,17)==218 && red(240,28)==57)) return ~0u;
     const unsigned offset=kCachedWords+kDecodedWords+(rta_only?0:kDecodedOverrideWords)+(2u<<20);
-    if(titleAtlas==0){
+    if(titleAtlas==0 || titleAtlas==offset){
         std::vector<std::uint32_t> atlas(2048*512);
         if(!rebornTitle(pal,false,2048,atlas)){
             titleAtlas=~0u;
@@ -3056,6 +3102,7 @@ void plan_decodes(std::uint32_t prims) {
                     const std::uint32_t ov = resolve_tex_override(w, bw, bh);
                     if (ov != 0xFFFFFFFFu) w[24] = ov;
                     else if (bw==512 && bh==128) w[24]=title_override(w);
+                    else if (bw==512 && bh==1024) w[24]=language_override(w);
                 }
             }
         }

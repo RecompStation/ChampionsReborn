@@ -68,20 +68,43 @@ struct Slot {
     unsigned index;
     float origin,gap;
 };
+// Both the white and tinted passes of dialogue must use the same metrics.
+inline bool prose(unsigned rgb){
+    return rgb==0x808080 || rgb==0x3a5262;
+}
 inline void layout(std::span<Widget> line,std::span<const Slot> slots,bool medium,bool pal){
     bool compact=line.front().compactDrop;
     bool title=scene::hdHeading(line.front().color,medium,slots.front().origin);
     auto& face=faces[title?0:1];
     float scale=compact?.5f:1.f;
-    float em=(medium?22.f:18.f)*(pal?1.14f:1.f)*scale;
+    unsigned rgb=line.front().color&0xffffff;
+    float start=line.front().x;
+    bool centered=std::abs(start+line.back().X)<=4;
+    bool table=!compact && !medium && rgb==0x323c3c && !centered;
+    // Creation uses two fixed left stops for labels and indented lore.
+    bool indent=std::abs(start+(pal?432.f:538.f))<=2;
+    bool creation=!medium && !compact && (indent || std::abs(start+(pal?448.f:558.f))<=2) &&
+        (rgb==0x316864 || rgb==0x585e5d || rgb==0x325d18 || (rgb>>16)==0x68);
+    bool dialogue=medium && !title && prose(rgb) && slots.front().origin>0;
+    // Lore lines advance only 14 NTSC pixels, save rows and stats 17,
+    // dialogue 19. Leave room below the baseline for Lora's descenders.
+    float size=medium?(title?22.f:18.f):15.f;
+    if(dialogue)size=16.f;
+    if(creation && indent && rgb==0x585e5d)size=13.f;
+    if(!medium && (title || compact))size=18.f;
+    float em=size*(pal?1.14f:1.f)*scale;
     float baseline=slots.front().origin+scale*(pal?(medium?24:22):(medium?22:20));
     float advance=0;
     for(auto s:slots)advance+=face[s.index].advance/16.f+s.gap;
     float width=line.back().X-line.front().x;
     // Fit each run to its measured bounds so adjacent values, selection
     // arrows, inline prompts and mouse hit regions stay where the game put them.
-    float sx=std::min(width/advance,em*(pal?1.14f:1.65f)/48.f),sy=em/48.f;
-    float x=line.front().x+(width-advance*sx)*.5f;
+    float aspect=pal?1.14f:1.65f;
+    if(dialogue || creation || table)aspect*=1.17f;
+    float sx=std::min(width/advance,em*aspect/48.f),sy=em/48.f;
+    // Centering each wrapped line independently creates a ragged left edge.
+    float x=start;
+    if(!table && !creation && !dialogue)x+=(width-advance*sx)*.5f;
     for(size_t i=0;i<line.size();++i){
         auto& q=line[i];
         auto& g=face[slots[i].index];
@@ -100,7 +123,9 @@ bool hdHeading(unsigned color,bool medium,float y){
     // The stock UI uses the same gold for headings, help and the bottom
     // legend. Only the top title uses Cinzel. Class traits have distinct inks.
     unsigned rgb=color&0xffffff;
-    return (medium && y<155 && room::naming<0) ||
+    // The medium sheet also carries prose and the name keyboard. The
+    // input poll can pause during navigation, so never select a face by it.
+    return (medium && (rgb==0x446b6a || rgb==0x1d392c)) ||
            rgb==0x55cfff || rgb==0x6cec68 || rgb==0x5c5cff ||
            rgb==0x1e6464 || rgb==0x4ba3d6 || (rgb==0x316864 && y<-100);
 }
@@ -151,7 +176,6 @@ void typeset(unsigned texture,std::span<champions::display::Widget> glyphs){
     // The EE thread owns both the disc metrics and the pending widget list.
     auto& sheet=*sheetFor(h/2);
     sheet.load(font);
-    bool keyboard=medium && room::naming>=0;
     std::vector<Slot> slots;
     auto flush=[&](size_t end){
         if(!slots.empty())type::layout(glyphs.subspan(end-slots.size(),slots.size()),slots,medium,pal);
@@ -170,8 +194,23 @@ void typeset(unsigned texture,std::span<champions::display::Widget> glyphs){
         if(!slots.empty()){
             auto& prev=glyphs[i-1];
             float dx=(q.x-prev.X)/scale;
-            if(keyboard || std::abs(origin-slots.front().origin)>.6f || prev.color!=q.color ||
-               prev.compactDrop!=q.compactDrop || dx<-1 || dx>20 ||
+            // Medium character-creation keys have individual centers. The
+            // selected key pulses in red/green while its blue stays fixed.
+            unsigned rgb=q.color&0xffffff;
+            bool key=medium && (rgb==0x585e5d || (rgb>>16)==0x68);
+            // Preserve the native tab after a save slot number, even when
+            // a wider digit makes the gap look like a regular word space.
+            bool slotTab=rgb==0x323c3c && dx>2 && (slots.size()==2 || slots.size()==3) &&
+                faces[1][slots.back().index].code=='.' &&
+                std::all_of(slots.begin(),slots.end()-1,[](Slot s){
+                    auto c=faces[1][s.index].code;
+                    return c>='0' && c<='9';
+                });
+            // PAL advances overlap the adjacent glyph cell by one native
+            // pixel (two horizontal units). Keep these letters together.
+            if(key || slotTab || std::abs(origin-slots.front().origin)>.6f || prev.color!=q.color ||
+               prev.compactDrop!=q.compactDrop || dx<(pal?-2.f:-1.f) ||
+               dx>(medium && prose(rgb) && origin>0?34:20) ||
                q.left!=prev.left || q.right!=prev.right || q.top!=prev.top || q.bottom!=prev.bottom)
                 flush(i);
             else if(dx>2)gap=14;

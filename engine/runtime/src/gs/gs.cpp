@@ -1,6 +1,7 @@
 #include <chrono>
 #include "gs.hpp"
 #include "ps2/rta_scene.hpp"
+#include "ps2/rta_type.hpp"
 #include "ps2/rta_terrain.hpp"
 #include "champions/glb.hpp"
 

@@ -495,9 +495,12 @@ def check_selection(iso,profile,folder):
     for j in range(26):
         key="right" if j<13 else "left"
         args.extend(["--press",f"{start+80*j}:{key}:5"])
-    env=dict(os.environ,RTA_SAVES=str(folder),RTA_ENTITY_TRACE="1")
+    env=dict(os.environ,RTA_SAVES=str(folder),RTA_ENTITY_TRACE="1",RTA_UI_TRACE="1",RTA_UI_DIR="")
     log=subprocess.run(args,cwd=ENGINE,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                        check=True,timeout=300).stdout
+    # Passing through Modes must bind the built-in logo even without a UI pack.
+    size=b"360x110" if game=="rta" else b"288x125"
+    assert re.search(rb"\[ui-page\] \w+ "+size+rb" label=0 replacement=1",log), "Missing native Reborn logo"
     previews=re.findall(rb"\[entity\].* row=([1-9a-f][0-9a-f]*) .* joints=(\d+)",log)
     sizes={int(n) for _,n in previews}
     assert {60,62,63,64}<=sizes and len({row for row,_ in previews})>=12, previews[-10:]

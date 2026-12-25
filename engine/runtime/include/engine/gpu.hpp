@@ -642,14 +642,18 @@ fn filtered(p:Raster) -> vec4f {
     // Evaluate derivatives outside non-uniform control flow.
     let span=clamp(fwidth(texel),vec4f(0.18),vec4f(1));
     if(outline && magnification>0.0){
-        let distance=(texel-0.5)/span;
-        let coverage=smoothstep(vec4f(-0.65),vec4f(0.65),distance);
         // Colour button artwork shares the type atlas. Do not quantize
         // its RGB channels independently or alter the icon's hue.
         let chroma=max(texel.r,max(texel.g,texel.b))-min(texel.r,min(texel.g,texel.b));
         let neutral=1.0-smoothstep(0.02,0.12,chroma);
         let weight=smoothstep(0.0,0.65,magnification);
-        texel=mix(texel,coverage,weight*vec4f(vec3f(neutral*0.82),0.68));
+        // Pull the outer silhouette in farther than the ink so the dark
+        // rim also narrows. Keep the original falloff on coloured icons.
+        let inset=neutral*weight;
+        let threshold=vec4f(0.5)+inset*vec4f(0.19,0.19,0.19,0.34);
+        let distance=(texel-threshold)/span;
+        let coverage=smoothstep(vec4f(-0.65),vec4f(0.65),distance);
+        texel=mix(texel,coverage,weight*vec4f(vec3f(neutral*0.82),0.68+0.16*inset));
     }
     let lighting=lit(p,texel.rgb,dims);
     var result=vec4f(lighting.rgb,texel.a*lighting.a);

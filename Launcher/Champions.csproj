@@ -21,6 +21,7 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Art/*.png" LogicalName="Scenery.%(Filename).png" />
+    <EmbeddedResource Include="../engine/assets/champions-reborn.png" LogicalName="Scenery.Logo.png" />
   </ItemGroup>
   <ItemGroup Condition="'$(GameplayHash)' != ''">
     <AssemblyMetadata Include="GameplayHash" Value="$(GameplayHash)" />

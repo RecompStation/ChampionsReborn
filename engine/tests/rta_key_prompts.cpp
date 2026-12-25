@@ -1,5 +1,6 @@
 #include "ps2/rta_keys.hpp"
 #include "ps2/rta_pointer.hpp"
+#include "ps2/rta_type_data.hpp"
 #include "rta_glyphs.hpp"
 #include <cassert>
 #include <fstream>
@@ -16,6 +17,22 @@ void check(const char* file,const glyphs::Edit (&edits)[N],unsigned marker,
     std::ifstream in(file,std::ios::binary);
     std::vector<unsigned char> font(std::istreambuf_iterator<char>(in),{});
     const auto original=font;
+    // Each printable disc character maps to both faces. Controller symbols
+    // and the space advance must continue to use the disc layout.
+    for(auto& face:ps2::type::faces){
+        unsigned lastCode=0;
+        for(auto& g:face){
+            assert(g.code>lastCode && g.advance>0);
+            assert(g.x+g.w<=640 && g.y+g.h<=ps2::type::height);
+            lastCode=g.code;
+        }
+        for(unsigned i=532;i<2884;i+=16){
+            unsigned c=font.at(i)+256u*font.at(i+1);
+            bool found=false;
+            for(auto& g:face)found|=g.code==c;
+            assert(found==((c>32 && c<123) || c>=161));
+        }
+    }
     unsigned last=0,writes=0;
     auto draw=[&](bool xbox,bool keys){
         writes=0;

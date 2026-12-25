@@ -138,6 +138,8 @@ class Scenery:
         self.characters = tk.BooleanVar(canvas,characters)
         self.scene = random.randrange(len(THEMES)) if shuffle else self.index
         self.images = {}
+        logo = tk.PhotoImage(master=canvas, file=str(art.parents[1]/"engine/assets/champions-reborn.png"))
+        self.logo = logo.subsample(max(math.ceil(logo.width()/362),math.ceil(logo.height()/header)))
         rng = random.Random(19)
         self.sparks = [rng.randrange(810) for _ in range(21)]
         self.phase = 0
@@ -207,10 +209,5 @@ class Scenery:
             c.create_text(367,h+467,anchor="w",text=hero if characters else title,fill=INK,
                           font=(SERIF,-16,"bold"),tags="art")
         self.images = keep
-        y = h//2-12
-        for offset,color in ((3,"#301607"),(1,"#995326"),(0,"#ffda86")):
-            c.create_text(202,y+offset,text="CHAMPIONS",font=(SERIF,-min(43,h//2),"bold"),fill=color,tags="art")
-        c.create_text(202,y+min(31,h//3),text="R E B O R N",font=(SERIF,-14,"bold"),fill=INK,tags="art")
-        for x in (50,260):
-            c.create_line(x,y+min(31,h//3),x+92,y+min(31,h//3),fill=GOLD,tags="art")
+        c.create_image(202,h//2,image=self.logo,tags="art")
         c.tag_lower("art")

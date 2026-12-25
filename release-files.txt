@@ -434,6 +434,10 @@ engine/runtime/include/ps2/rta_aspect.hpp
 engine/runtime/include/ps2/rta_options.hpp
 engine/runtime/include/ps2/rta_keys.hpp
 engine/runtime/include/ps2/rta_scene.hpp
+engine/runtime/include/ps2/rta_type.hpp
+engine/runtime/include/ps2/rta_type_data.hpp
+engine/runtime/include/ps2/fonts/Cinzel-OFL.txt
+engine/runtime/include/ps2/fonts/Lora-OFL.txt
 engine/runtime/include/ps2/rta_bridge.hpp
 engine/runtime/include/champions/scene.hpp
 engine/runtime/include/champions/animation.hpp

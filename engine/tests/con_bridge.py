@@ -28,10 +28,11 @@ def check(path, viewer, tmp):
         source = audit.Survey(image)
         assert len(source.layers) == 2 and not source.conflicts, source.conflicts
         assert "bg/data/kelethin.gob" in source.files
+        # EU also has data/*.lmp. Select the same archive tree on both discs.
         probes = [("world/kelethin", None),
-                  ("goblin.lmp/goblin", "goblin.lmp/attack1"),
-                  ("we_king.lmp/we_king", "we_king.lmp/we_king_idle"),
-                  ("savepnt.lmp/savepoint", "savepnt.lmp/rise")]
+                  ("bg/data/goblin.lmp/goblin", "bg/data/goblin.lmp/attack1"),
+                  ("bg/data/we_king.lmp/we_king", "bg/data/we_king.lmp/we_king_idle"),
+                  ("bg/data/savepnt.lmp/savepoint", "bg/data/savepnt.lmp/rise")]
         for cache in ("eqcache", "eqcache2", "wcache"):
             key, _ = next(source.equipment(cache))
             probes.append((cache+"/"+key, None))

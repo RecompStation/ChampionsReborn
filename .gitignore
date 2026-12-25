@@ -45,6 +45,7 @@
 !/.github/workflows/
 /.github/workflows/*
 !/.github/workflows/linux-setup.yml
+!/.github/workflows/universal-saves.yml
 !/Linux/*.md
 !/release-files.txt
 !/Rooms/

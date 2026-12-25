@@ -3,8 +3,11 @@
 Target system: Ubuntu 24.04 on x86-64 with a Vulkan-capable driver. Use a
 fresh writable folder on a Linux filesystem. The build downloads pinned
 graphics libraries and recompiles from your own USA v2.00 or Europe v1.01 disc locally.
-Use ./Champions.sh --choose to switch discs. USA keeps its existing saves.
-Europe uses Saves/Profiles/eu-1.01 for separate progress.
+Use ./Champions.sh --choose to switch discs. Both editions share Saves/Reborn/Universal.
+Use Characters or ./Champions.sh --characters before playing. Continue with
+Load Saved Game or choose Import in character creation for a new run.
+Older profiles are backed up on migration. Transfer the whole Universal folder
+with the game closed and back up any existing destination first.
 Both editions include the enhanced menus, camera patches and Online Multiplayer
 rooms. Run ./Champions.sh --rebuild after replacing an older setup. European
 support is experimental. Use matching disc editions for multiplayer tests.
@@ -73,7 +76,7 @@ terminals. Create an online room in one window and join its room code in
 the others before starting. Focus a window to control it. Additional
 instances use Instances/2 through Instances/4 inside the data directory
 for their own settings and logs. Each window reads the same
-edition's progress on startup. Only the first window saves permanently.
+progress on startup. Only the first window saves permanently.
 Use the first window as host. USA v2.00 uses the same relay flow for
 local and remote online sessions.
 Close games before rebuilding.
@@ -303,4 +306,4 @@ Build the matching edition, then close PCSX2. In the first launcher window,
 open Options > Import > Choose card. Select a trusted .ps2 memory card, review
 the party and destination, and choose Import selected. Use Load Campaign for
 active campaigns. For completed games, start a new campaign and choose Import
-at race selection. Imports use empty slots and leave the card untouched.
+at race selection. Imports add a library entry and leave the card untouched.

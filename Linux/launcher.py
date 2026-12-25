@@ -202,6 +202,7 @@ def main():
     parser.add_argument("--clean-rebuild", action="store_true", help="Start a fresh game build without cached objects")
     parser.add_argument("--build-only", action="store_true")
     parser.add_argument("--play", action="store_true", help="Skip the graphical launcher")
+    parser.add_argument("--characters", action="store_true", help="Choose a party before playing")
     parser.add_argument("--choose", action="store_true")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--update",action="store_true",help="Install the latest stable release and rebuild")
@@ -278,17 +279,28 @@ def run(options, number):
         raise ValueError("No executable game build found. Try --rebuild.")
     if number == 1:
         DISC.write_text(str(path))
-    shared = SAVES if game == "rta" else SAVES/"Profiles"/profile["id"]
     if options.build_only:
         return 0
     import rta_content
-    shared = shared/"Reborn"
-    digest, payload, status, names = rta_content.launch(ROOT/"Content", game, shared/"Progress", binary,with_names=True)
+    shared = SAVES/"Reborn"
+    digest, payload, status, names = rta_content.launch(ROOT/"Content", game, shared/"Universal", binary,with_names=True)
     if status == "modified":
         print("Modified Reborn content detected. Playing offline with separate saves.", flush=True)
         shared = shared/"Modified"/digest
         options.offline = True
-    progress = shared/"Progress"
+    progress = shared/"Universal"
+    import rta_library
+    version = ""
+    if number == 1:
+        with rta_library.gameplay(digest, payload):
+            version = rta_library.prepare(progress)
+            if getattr(options, "characters", False):
+                from desktop import choose_characters
+                view = rta_library.manage(progress, "list")
+                choice = choose_characters(view["runs"])
+                if not choice:
+                    return 0
+                version = rta_library.manage(progress, *choice, view["version"])["version"]
     saves.mkdir(parents=True,exist_ok=True)
     session = progress if number==1 else saves
     if number!=1:
@@ -298,6 +310,7 @@ def run(options, number):
     mode,aspect,scale,full = display_settings(data)
     w,h=MODES[mode].split("x")
     env=dict(os.environ,RTA_SAVES=str(progress),RTA_READONLY=str(int(number!=1)),PS2_KEYS=str(data/"keys.ini"),
+             RTA_LIBRARY_SESSION=rta_library.identifier(),RTA_LIBRARY_GAME=game,RTA_LIBRARY_BASE=version,
              RTA_MODES=",".join(MODES),RTA_WIDTH=w,RTA_HEIGHT=h,RTA_ASPECT=RATIOS[aspect],
              RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",RTA_INSTANCE=str(number),PS2_WINDOW_TITLE="Champions - Return to Arms"+suffix+(" (temporary saves)" if number>1 else ""))
     visual=visual_settings(data)

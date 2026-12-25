@@ -21,25 +21,9 @@ Choose your own unmodified ISO, build the game and select Play. Keep the ISO ava
 
 Download the setup for your platform manually. Both 0.3.1 packages exceed the old launcher's 64 MiB download limit. Back up your saves, extract the new package into a fresh writable folder and launch it from there. Choose the same ISO and rebuild. Both editions use Reborn gameplay automatically. Keep your previous installation until you have checked your saves.
 
-**To keep your campaign**, close the game and launcher after building and before playing. Reborn uses a separate progress folder. The following commands copy the current 0.2.2 save generation into a new Reborn folder. They leave the source intact and refuse to overwrite an existing destination. If you already have Reborn progress, keep both folders and do not delete either one.
+### Universal saves in this checkout
 
-Run from the extracted 0.3.1 folder. For Europe, append `Profiles/eu-1.01` to the save root on the first line. Run once per edition you want to bring over.
-
-Windows PowerShell
-
-```powershell
-$root = "$env:USERPROFILE\Saved Games\Champions - Return to Arms"
-& .\engine\tools\portable\python\python.exe -B -c "import sys,pathlib; sys.path.insert(0,'engine/scripts'); import rta_saves as s; p=pathlib.Path(sys.argv[1]); s.migrate_original(p/'Progress',p/'Reborn/Progress',s.rta_content.RELEASE_HASH)" "$root"
-```
-
-Linux or Steam Deck in Desktop Mode (Bash)
-
-```bash
-root="${XDG_DATA_HOME:-$HOME/.local/share}/ChampionsReborn/Saves"
-source Linux/tools.sh
-prepare_tools
-python3 -B -c "import sys,pathlib; sys.path.insert(0,'engine/scripts'); import rta_saves as s; p=pathlib.Path(sys.argv[1]); s.migrate_original(p/'Progress',p/'Reborn/Progress',s.rta_content.RELEASE_HASH)" "$root"
-```
+The first launcher window backs up and imports supported original and Reborn profiles from both regions automatically. Keep your old folders. Use **Characters** to select a run before playing. Continue with **Load Saved Game**, or choose **New Campaign** and use **Import** during character creation or in the lobby. **Duplicate Character** gives an independent copy. Save successfully and close the game before switching. See [Universal saves](engine/docs/universal-saves.md) for transfers, recovery and compatibility.
 
 All online players need the updated launcher. Keep the included `project.json` and `rooms.url.txt` together.
 
@@ -52,7 +36,7 @@ The launchers identify the disc by size and SHA-256. The build also checks SYSTE
 | USA v2.00 NTSC | SLUS_209.73 | Existing enhancements and online rooms |
 | Europe v1.01 PAL | SLES_530.39 | Experimental enhancements and online rooms with original language selection |
 
-Use **Choose ISO** on Windows or `./Champions.sh --choose` on Linux to switch. Each disc has a separate build and progress folder. Existing USA saves stay in place. Display and input preferences are shared. Both editions use the shared menu, camera, save prompt and multiplayer modifications. Rebuild existing installations after replacing setup files. Start a fresh session after updating. Custom labels are English. Updated online rooms can use the same US 2.00 simulation with either disc.
+Use **Choose ISO** on Windows or `./Champions.sh --choose` on Linux to switch. Each disc has a separate build and shares campaign progress. Display and input preferences are shared. Both editions use the shared menu, camera, save prompt and multiplayer modifications. Rebuild existing installations after replacing setup files. Start a fresh session after updating. Custom labels are English. Updated online rooms can use the same US 2.00 simulation with either disc.
 
 To add another verified revision, add a unique ID and game directory to [the catalog](engine/profiles.json) with the disc and boot hashes, size in bytes, languages and SYSTEM.CNF fields. Start with `patchSet` set to `original`. Never reuse US addresses without verifying the new executable. Test with `python engine/tests/rta_profiles.py` and build locally from the matching disc. Keep disc images and generated game files out of Git.
 
@@ -99,14 +83,14 @@ Open **Load Campaign** to resume an active campaign. For **Completed Game** save
 start a new campaign and select **Import** on the race selection screen to use the
 existing characters. Repeat the launcher import for any other slots you want.
 
-The importer copies one whole party to the first empty slot and leaves your card
+The importer copies one whole party into the shared library and leaves your card
 and previous save generations untouched. Modified content uses separate offline
 progress. Use a trusted 8, 16, 32 or 64 MB card image. Folder cards, save states,
 `.psu` exports and cross-region conversions are unsupported.
 
 ## Reborn gameplay
 
-Both supported editions use Reborn with any graphics preset. Each edition keeps its own Reborn/Progress directory. Legacy progress stays untouched. Build each ISO once with this version. Later manifest edits only require restarting the game.
+Both supported editions use Reborn with any graphics preset. Both editions use Reborn/Universal. Legacy progress stays untouched. Build each ISO once with this version. Later manifest edits only require restarting the game.
 
 Reborn starts with the original skills and class trees. Use the [Skills editor](ContentEditor/README.md#skills) to create abilities, [edit the seven trees](ContentEditor/README.md#editing-skill-trees) or [configure a summon](ContentEditor/README.md#creating-a-summon).
 
@@ -116,7 +100,7 @@ Enable **Loot Beams** in **Gameplay** to mark dropped items with a column of lig
 
 Enable **Ground Item Tooltips** under **Options → Gameplay** in game or on the launcher’s **Gameplay** tab to show a compact framed card above the item you can pick up. It uses the inventory icons for weight, armor and damage. The card follows the drop as the camera moves and compares equipment with what you’re wearing. The pickup prompt stays at the bottom of the screen. This is off by default.
 
-Player installations load `Content/Reborn.pak` when Reborn gameplay starts. To restore the installed version offline, choose **Options → Gameplay → Repair content packs**. The launcher keeps changed files in a dated folder under `Content Backups` next to the launcher and leaves saves alone. In a Git checkout, repair restores the committed Base, Reborn and Official manifests and moves local expansions and uncommitted extra official pack folders into that backup. Move a test folder back to `Content/Expansions` to enable it again. A valid modified pack runs offline and stores its own saves under `Reborn/Modified/<fingerprint>/Progress`. Restore the standard pack to return to regular Reborn saves and multiplayer.
+Player installations load `Content/Reborn.pak` when Reborn gameplay starts. To restore the installed version offline, choose **Options → Gameplay → Repair content packs**. The launcher keeps changed files in a dated folder under `Content Backups` next to the launcher and leaves saves alone. In a Git checkout, repair restores the committed Base, Reborn and Official manifests and moves local expansions and uncommitted extra official pack folders into that backup. Move a test folder back to `Content/Expansions` to enable it again. A valid modified pack runs offline and stores its own saves under `Reborn/Modified/<fingerprint>/Universal`. Restore the standard pack to return to regular Reborn saves and multiplayer.
 
 Compatible official updates keep your existing Reborn progress. When an official update removes an item, the game keeps its base item, quantity, sockets and stored bonuses. Pack-only properties such as set bonuses disappear. Removed skills return purchased points and clear their shortcuts. The game applies these changes in memory and keeps the previous save generation for recovery when you next save. Local testing saves remain separate. Pack authors can use [the content editor](ContentEditor/README.md) to promote an expansion for the next release.
 
@@ -178,7 +162,7 @@ If the connection fails, rejoin and select the host's save again.
 
 ### Save compatibility
 
-Opening an old save leaves it unchanged. On the next successful save the game adds a format marker to the new generation and keeps the last unversioned generation outside the rolling backup limit. The file `before-v1` in the progress directory contains that generation number. Use `recover-copy` with this number and a new destination to inspect a recovery copy. A newer or invalid format is rejected. Keep an external backup before downgrading, since older builds do not understand the marker.
+Copy the entire `Reborn/Universal` directory with the game closed. The last ten generations are retained alongside migration backups. Unsupported versions or incompatible packs block loading. Keep an external backup before downgrading. [Recovery instructions](engine/docs/universal-saves.md#recovery).
 
 ## Developer checks
 

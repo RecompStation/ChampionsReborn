@@ -114,10 +114,10 @@ def objects(data):
     return count, types
 
 
-def bank_groups(reader, area):
+def bank_groups(reader, bank_path):
     # Some CON directories occupy several sectors. Payloads need not
     # follow key order, so track the lowest payload offset while walking.
-    at, size = reader.files["bg/data/"+area+".tex"]
+    at, size = reader.files[bank_path]
     raw = reader.read(at, min(size, 1 << 20))
     limit = len(raw)
     groups = {}
@@ -225,9 +225,12 @@ class Survey(assets.Disc):
                 data = self.read(a, n)
                 try:
                     if ext == ".world":
-                        area = Path(path.split(".gob/")[0]).stem
-                        has_bank = "bg/data/"+area+".tex" in self.files
-                        world = geometry(data, bank_groups(self, area) if has_bank else {})
+                        # EU CON uses data/ on layer two. Keep the GOB directory
+                        # and stem even when the nested LMP has a different name.
+                        # Standalone RTA archives (e.g. citadel.lmp) use the same rule.
+                        bank_path = Path(path.partition(".gob/")[0]).with_suffix(".tex").as_posix()
+                        banks = bank_groups(self, bank_path) if bank_path in self.files else {}
+                        world = geometry(data, banks)
                         worlds[path] = world
                         stats.update(world)
                     elif ext == ".scr":

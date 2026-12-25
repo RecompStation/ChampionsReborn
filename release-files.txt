@@ -5,6 +5,7 @@ Launcher/Champions.csproj
 Launcher/Program.cs
 Launcher/DiscProfiles.cs
 Launcher/SaveImport.cs
+Launcher/Library.cs
 Launcher/Updates.cs
 VERSION
 Launcher/OnlineRoom.cs
@@ -38,6 +39,7 @@ engine/runtime/include/ps2/rta_pack_art.hpp
 engine/runtime/include/ps2/rta_skill_adapter.hpp
 engine/runtime/include/ps2/rta_skill_effects.hpp
 engine/scripts/rta_saves.py
+engine/scripts/rta_library.py
 engine/scripts/rta_pcsx2.py
 engine/.gitattributes
 engine/.gitignore

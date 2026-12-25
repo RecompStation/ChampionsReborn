@@ -62,7 +62,10 @@ struct RtaParty {
             if (line.find("\"folder\"") != std::string::npos || line.find("\"file\"") != std::string::npos)
                 ++index;
             unsigned slot;
-            if (!index || std::sscanf(line.c_str(), rta_layout::slotPattern, &slot) != 1 ||
+            // Universal generations use one canonical manifest for both discs.
+            if (!index || (std::sscanf(line.c_str(), rta_layout::slotPattern, &slot) != 1 &&
+                !(std::getenv("RTA_LIBRARY_GAME") &&
+                  std::sscanf(line.c_str(), " \"/BASLUS-20973/BASLUS-20973_slot%u", &slot)==1)) ||
                 slot >= 5 || (campaignSlot>=0 && slot!=unsigned(campaignSlot)))
                 continue;
             char file[16];

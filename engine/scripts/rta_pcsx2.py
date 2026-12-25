@@ -212,8 +212,13 @@ def transfer(card, game, progress, binary, reference=None, *, source=None, token
     areas = levels(profile)
     digest, gameplay, status = content.launch(ENGINE.parent/"Content", game, progress, binary, reference)
     if status == "modified":
-        progress = progress.parent/"Modified"/digest/"Progress"
-    version, entries = destination(progress, digest)
+        progress = progress.parent/"Modified"/digest/progress.name
+    universal = progress.name == "Universal"
+    if universal:
+        import rta_library as library
+        version, entries = library.pointer(progress), []
+    else:
+        version, entries = destination(progress, digest)
     profiles = {}
     for row in gameplay.partition('~')[2].split(';'):
         if row.startswith('c,'):
@@ -240,7 +245,7 @@ def transfer(card, game, progress, binary, reference=None, *, source=None, token
     stamp = hashlib.sha256(repr((signature, game, digest, status, str(progress), version, target)).encode()).hexdigest()
     label = "Official" if status == "official" else "Modified (offline)"
     result = dict(token=stamp, slots=rows, destination=f"{profile['label']}   ·   {label} Reborn   ·   "+
-                  ("No empty slots" if target is None else f"Empty slot {target+1}"))
+                  ("Universal library" if universal else "No empty slots" if target is None else f"Empty slot {target+1}"))
     if source is None:
         return result
     require(token == stamp, "Card, content or destination changed. Preview the card again.")
@@ -249,6 +254,22 @@ def transfer(card, game, progress, binary, reference=None, *, source=None, token
     result["nextStep"] = ("Start a new campaign. On the race selection screen, choose Import."
                           if files[source].startswith(b"gameComplete\0") else
                           "Open Load Campaign in the game to continue.")
+    if universal:
+        with library.gameplay(digest, gameplay):
+            require(library.pointer(progress) == version, "Progress changed. Preview the card again.")
+            generation = library.prepare(progress)
+            with library.locked(progress):
+                book = library.read(progress, generation)
+                plan = saves.refund_plan(gameplay, digest)
+                key = library.ingest(book, saves.refund_slot(files[source], plan), importing=True)
+                for name, path, size in (("config", prefix, 760), ("icon.sys", folder+"/icon.sys", 964),
+                                         ("icon.ico", folder+"/icon.ico", 127848)):
+                    if files.get(path) and len(files[path]) == size:
+                        book["settings"].setdefault(name, library.encode(files[path]))
+                book.pop("import", None)
+                book["visible"] = [key]+[None]*4
+                result["generation"] = library.commit(progress, book, generation)
+        return result
     if folder not in occupied:
         entries.append(("folder", folder))
     # Never replace local settings or copy unrelated games from the card.

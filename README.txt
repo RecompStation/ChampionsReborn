@@ -12,7 +12,7 @@ Create an online room in one window and join its room code in the others.
 Wait for everyone to join before starting. Switch windows to control each
 player. Instance numbers identify local folders, independent of room seats.
 Use the first window as host and save there. Each additional window loads
-the same edition's progress at startup. In-game saves made in extra windows
+the shared progress at startup. In-game saves made in extra windows
 are temporary even when the game reports success. Restart them to see newer
 saves. Snapshots, settings and bindings stay in Instances/2 through Instances/4.
 Older per-instance progress stays on disk and is not automatically merged.
@@ -32,8 +32,11 @@ Getting started
    labels are in English. Mixed US 2.00 and EU 1.01 rooms require an
    updated room service and a rebuilt game on each device.
    Click Rebuild if you previously built the original European menus.
-   Choose ISO again to switch. European saves use the
-   Profiles/eu-1.01 subfolder inside the usual save directory.
+   Choose ISO again to switch. Both editions share saved campaigns.
+   Select Characters before starting to choose a saved party or branch.
+   Continue with Load Saved Game. For New Campaign or Duplicate Character,
+   use Import on the race screen or in the lobby.
+
 4. Click Build game. Allow several minutes. Internet access is needed for
    build tools and libraries. The game is compiled locally. Your disc stays
    on your computer. Keep it in place or use Choose ISO again if moved.
@@ -321,9 +324,10 @@ Use Up and Down to select an existing save or Create New Save Game
 when space is available. Press Cross to select. Replacing an existing
 save requires confirmation. Circle backs out without saving.
 Wait for saving to finish before quitting. The game sees a formatted card in memory.
-Progress contains individual game files, grouped by write, and the current
-version pointer. The latest ten generations are retained. Back up the entire
-Progress folder with the game closed. Do not rename individual files.
+Both editions use Reborn/Universal. The first launcher window copies older
+profiles automatically and keeps backups in Reborn/Universal/Backups.
+Transfer the whole Universal folder with the game closed. Keep a separate
+backup of any existing destination. The latest ten writes are retained.
 The compatibility interface still has the original card capacity.
 Use Play and choose Load Saved Game from the title screen to resume.
 Use the same Windows account for each session.
@@ -371,4 +375,4 @@ Build the matching edition, then close PCSX2. In the first launcher window,
 open Options > Import > Choose card. Select a trusted .ps2 memory card, review
 the party and destination, and choose Import selected. Use Load Campaign for
 active campaigns. For completed games, start a new campaign and choose Import
-at race selection. Imports use empty slots and leave the card untouched.
+at race selection. Imports add a library entry and leave the card untouched.

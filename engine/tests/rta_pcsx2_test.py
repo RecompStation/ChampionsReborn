@@ -60,6 +60,21 @@ class ImportTests(unittest.TestCase):
         key = next(s["key"] for s in preview["slots"] if not s["error"])
         return self.scan(game, source=key, token=preview["token"])
 
+    def test_universal_imports_preserve_both_parties(self):
+        import rta_library as lib
+        self.root = self.folder/"Reborn"/"Universal"
+        with lib.gameplay(HASH, ""):
+            for game in pc.REGIONS:
+                preview = self.scan(game)
+                self.assertFalse(self.root.exists() and game == "rta")
+                result = self.commit(preview, game)
+                self.assertEqual(lib.pointer(self.root), result["generation"])
+            book = lib.read(self.root, lib.pointer(self.root))
+            self.assertEqual(len(book["heroes"]), 8)
+            self.assertEqual(len(book["runs"]), 2)
+            with self.assertRaisesRegex(ValueError, "changed"):
+                self.commit(preview, game)
+
     def test_editions_and_data_only(self):
         raw = self.path.read_bytes()
         for game in pc.REGIONS:

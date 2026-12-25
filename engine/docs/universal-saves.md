@@ -1,0 +1,49 @@
+# Universal saves
+
+## Playing and switching
+
+Use the first launcher window. **Play** retains the active five-slot view. **Characters** shows the full library before launch. Linux also accepts `./Champions.sh --characters`. Each line identifies a character, level, short character ID, checkpoint and source or run ID. Party members share the same run.
+
+| Choice | What to do in the game |
+| --- | --- |
+| Continue Campaign | Load Saved Game resumes the chosen party at its checkpoint with current characters. Completed games are available for import. |
+| New Campaign | Start a campaign, then select Import on the race screen or in the lobby. Pick the staged character. Save at a checkpoint to establish a new run. |
+| Duplicate Character | Use Import as above. The copy has its own ID and future changes stay independent. Only the selected party member is copied. |
+| Create Character | Create a character normally. Other runs stay in Characters. |
+
+Save at a checkpoint and wait for success before exiting or switching. If saving fails, stay in the game and retry. The launcher can only switch committed progress. Continue saving to the same slot to update that run. The game and lobby see the active card view. The full library picker is currently in the launcher. Additional windows use temporary saves.
+
+## Migration and transfer
+
+The first launch copies the current valid generation of each supported older profile once, including original and Reborn Progress under both the main and Profiles/eu-1.01 directories. Close old builds first. Originals remain in place. Backups under `Universal/Backups` are verified before publication. Identical names, multiple copies of one old character and colliding slots remain independent. Only the first five campaigns need fit the card. Select the rest through Characters.
+
+Copy the entire **Universal** directory with all launchers and games closed. Back up an existing destination separately before replacing it. Avoid merging individual files. No cloud provider is needed.
+
+* Windows uses `Saved Games/Champions - Return to Arms/Reborn/Universal`. Use Open save folder to locate redirected profiles.
+* Linux and Steam Deck use `$XDG_DATA_HOME/ChampionsReborn/Saves/Reborn/Universal`, normally `~/.local/share/ChampionsReborn/Saves/Reborn/Universal`.
+* Modified offline packs use `Reborn/Modified/<gameplay fingerprint>/Universal`. Transfer matching packs separately. Restore missing packs before loading. Older official content follows the existing approved migrations. Unknown schemas and incompatible content block loading. Older builds cannot read the library.
+
+## Recovery
+
+Keep an external backup. Ten recent generations are normally retained, plus pinned upgrade history. With all games closed, set `RTA_SAVES` to the absolute Universal directory. From the project root run `python3 -B engine/scripts/rta_saves.py recover-copy GENERATION DESTINATION/Universal`. On Windows use `engine\tools\portable\python\python.exe`. Substitute a known good 19-digit generation folder name and a fresh destination outside the library. The command verifies that generation and writes a separate library with its original gameplay fingerprint. Keep the damaged directory separately and place the verified copy at the original path. Restoring a generation restores the whole party and world history as of that write.
+
+## Format and compatibility
+
+Each new or independently imported character starts a lineage using its own character ID. Duplicate Character copies the lineage ID through every generation while assigning each copy a new character ID and independent progress. On first launch, older characters each start their own lineage, including any earlier duplicates. The library stores this metadata outside the native save records. It has no effect on death, duplication or campaign access.
+
+Schema 1 uses independent 128-bit character and run IDs. Each generation includes a checked library, content fingerprint, card manifest and derived card files. A writer lock, session baseline, per-slot revisions and staged validation protect publication through the current pointer. No absolute paths are needed. Slot records contain a short local handle in unused bytes following the native name terminator. Names alone never merge migrated saves.
+
+The `rta-1` mapping uses the common little-endian layout of USA 2.00 and Europe 1.01. The card directory changes between BASLUS-20973 and BESLES-53039. The 91 checkpoint catalogue keys match. Keep world state, difficulty, coordinates and per-seat return markers with the run. Character records retain the shared native skill IDs, attributes, signed equipment IDs and Reborn pack tags. Positive reserved rows 563 through 605 are treated as campaign-specific. Negative named items remain portable. Bag index changes remap equipment. A full bag can require freeing space before resuming. This classification still needs an all-act item audit. Other layouts require their own mapping before reuse.
+
+## S1–S20 verification record
+
+| Scope | Evidence and remaining checks |
+| --- | --- |
+| S1–S5 | Original and Reborn profiles inspected in isolation. The two RTA builds share the mapping above. A simulated incompatible layout fails closed. |
+| S6–S10 | Migration of 20 colliding slots, repeated migration, untouched originals, missing content, interruption, corrupted files, unsupported versions, stale session and slot writes, and recovery covered by automated tests. |
+| S11–S15 | Launcher actions feed native Load and Import. A real level 3 Warrior from Field of Strife started a separate Plane of Tranquility run and saved with the same ID. Party duplication is tested per character. The full selector is outside the game. |
+| S16 | Windows native checkpoint writes passed USA → Europe → USA and Europe → USA → Europe with isolated copies. Gear and skill edits across regions are exercised in synthetic card tests. |
+| S17 | Manual directory copies and the four transfer steps passed locally on Windows. The Windows → Ubuntu → Windows workflow requires a CI run. Physical Linux and Steam Deck validation remains open. |
+| S18–S20 | Simulated Act 3 → RTA → Act 3 → RTA across reloads verifies levels 18, 27 and 35, spent gold, item removal, equipment, skills and isolated quests. Real CON and online verification remain B71–B80 and B81–B90. |
+
+Run `python3 -B engine/tests/rta_library_test.py` for isolated acceptance tests. Related suites are rta_pcsx2_test.py, rta_save_reset.py, rta_profiles.py and rta_content.py. The transfer workflow contains only synthetic saves.

@@ -8,7 +8,6 @@ partial class Champions : Form, IMessageFilter {
         primaryRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Saved Games","Champions - Return to Arms");
     static int instance=1;
     static string saveRoot=>instance==1 ? primaryRoot : Path.Combine(primaryRoot,"Instances",instance.ToString());
-    string progressRoot=>profile==null || profile.game=="rta" ? primaryRoot : Path.Combine(primaryRoot,"Profiles",profile.id);
     static string prefs=>Path.Combine(saveRoot,"settings.json");
     static string keys=>Path.Combine(saveRoot,"keys.ini");
     static string suffix=>instance==1 ? "" : $" - Instance {instance}";
@@ -570,6 +569,7 @@ partial class Champions : Form, IMessageFilter {
                 :"Keep the ISO available. Choose ISO to switch editions.");
             TextAt(page,0,294,746,"F11   Fullscreen",10,true);
             Btn(page,0,354,218,"Play",async ()=>await Run(),true).Enabled=Ready();
+            Btn(page,230,354,212,"Characters",async ()=>await Run(true)).Enabled=Ready() && instance==1;
         }else if(n==1){
             TextAt(page,0,8,700,"Display",15,true);
             TextAt(page,0,69,230,"Aspect ratio",11,true);
@@ -1071,11 +1071,11 @@ partial class Champions : Form, IMessageFilter {
         proc.Start();proc.BeginOutputReadLine();proc.BeginErrorReadLine();await proc.WaitForExitAsync();
         if(proc.ExitCode!=0)throw new Exception("Build failed. See launcher-build.log in the launcher folder.");
     }
-    Task Run()=>Work(async ()=>{
+    Task Run(bool characters=false)=>Work(async ()=>{
         using var guard=UseBuild(false);
         if(!Ready())throw new Exception("Choose a disc and build the game first.");
         var p=new ProcessStartInfo(exe){WorkingDirectory=engine,UseShellExecute=false,CreateNoWindow=true};
-        var progress=Path.Combine(progressRoot,"Reborn","Progress");
+        var progress=Path.Combine(primaryRoot,"Reborn","Universal");
         bool allowRooms=profile!.Enhanced;
         {
             if(!profile!.Enhanced)throw new Exception("Reborn gameplay requires US 2.00 or EU 1.01.");
@@ -1098,11 +1098,12 @@ partial class Champions : Form, IMessageFilter {
             if(result[2]=="modified"){
                 if(MessageBox.Show(this,"Modified Reborn content detected. Play offline with separate saves?",
                     "Champions Reborn",MessageBoxButtons.YesNo,MessageBoxIcon.Warning)!=DialogResult.Yes)return;
-                progress=Path.Combine(progressRoot,"Reborn","Modified",result[0],"Progress");
+                progress=Path.Combine(primaryRoot,"Reborn","Modified",result[0],"Universal");
                 allowRooms=false;
             }else if(result[2]!="official" || !GameLink.ApprovedContent(p.Environment,GameLink.GameplayHash))
                 throw new InvalidDataException("Reborn content and launcher versions differ. Restore the matching setup files.");
         }
+        if(!await PrepareLibrary(p,progress,characters))return;
         Directory.CreateDirectory(progress);
         var session=instance==1 ? progress : Directory.CreateDirectory(saves).FullName;
         p.Environment["RTA_READONLY"]=instance==1?"0":"1";

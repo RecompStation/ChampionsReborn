@@ -1819,7 +1819,7 @@ def checked(progress, blob, reference, with_names,root=None):
     blob,names=split_names(blob)
     digest=hashlib.sha256(blob).hexdigest()
     if reference and digest != reference:
-        progress = progress.parent/'Modified'/digest/'Progress'
+        progress = progress.parent/'Modified'/digest/progress.name
     if (progress/'current').exists():
         version = (progress/'current').read_text().strip()
         require(re.fullmatch('[0-9]{19}', version), 'Invalid Reborn save pointer')

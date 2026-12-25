@@ -12,7 +12,7 @@ partial class Champions {
             UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true
         };
         foreach(string arg in new[]{"-I","-B",Path.Combine(engine,"scripts","rta_pcsx2.py"),
-                card,profile.game,Path.Combine(progressRoot,"Reborn","Progress"),exe})
+                card,profile.game,Path.Combine(primaryRoot,"Reborn","Universal"),exe})
             start.ArgumentList.Add(arg);
         if(GameLink.GameplayHash is string hash){
             start.ArgumentList.Add("--reference");

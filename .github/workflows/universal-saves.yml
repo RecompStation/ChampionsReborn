@@ -1,0 +1,50 @@
+name: Universal save transfer
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'engine/scripts/rta_*.py'
+      - 'engine/tests/rta_*.py'
+      - '.github/workflows/universal-saves.yml'
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python -B engine/tests/rta_library_test.py
+      - run: python -B engine/tests/rta_transfer.py 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-fixture
+          path: transfer-fixture
+          retention-days: 1
+  linux:
+    needs: windows
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -B engine/tests/rta_library_test.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-fixture
+          path: transfer-fixture
+      - run: python3 -B engine/tests/rta_transfer.py 1
+      - run: python3 -B engine/tests/rta_transfer.py 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-fixture
+          path: transfer-fixture
+          retention-days: 1
+  return:
+    needs: linux
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-fixture
+          path: transfer-fixture
+      - run: python -B engine/tests/rta_transfer.py 3

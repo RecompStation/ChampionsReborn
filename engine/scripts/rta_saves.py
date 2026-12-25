@@ -184,6 +184,9 @@ def refund_slot(data,plan):
 
 
 def load(root, generation=None, *, prefix=False):
+    if root.name == 'Universal':
+        import rta_library
+        return rta_library.card(root, generation, prefix)
     index = root / 'current'
     items = []
     if generation is not None or index.exists():
@@ -221,6 +224,9 @@ def recover_copy(root, generation, destination):
         raise ValueError('Expected a numbered save generation')
     if destination.resolve().is_relative_to(root.resolve()):
         raise ValueError('Recovery must be outside the original progress directory')
+    if root.name == 'Universal':
+        import rta_library
+        return rta_library.recover(root, generation, destination)
     raw = load(root, generation)
     items = []
     with contextlib.redirect_stdout(sys.stderr):
@@ -312,7 +318,9 @@ def migrate_original(root, destination, digest):
     return publish(destination, items, migration=extension)
 
 
-def publish(root, items, *, migration=None):
+def publish(root, items, *, migration=None, library=None):
+    if (root.name == 'Universal') != (library is not None):
+        raise ValueError('Use the universal library writer for universal saves.')
     root.mkdir(parents=True, exist_ok=True)
     if migration and (root/'current').exists():
         raise ValueError("Migration requires fresh progression")
@@ -347,11 +355,17 @@ def publish(root, items, *, migration=None):
                 durable_file(folder / f'{i:03}.sav', data[0])
             manifest.append([kind, name, len(data[0]) if data else 0])
         durable_file(folder / 'index.json', json.dumps(manifest, indent=2).encode())
+        if library is not None:
+            durable_file(folder / 'library.json', library)
+            durable_file(folder / 'library.sha256', hashlib.sha256(library).hexdigest().encode())
         digest = os.environ.get("RTA_CONTENT_HASH")
         if digest or migration:
             payload = migration or rta_content.extension(digest)
             durable_file(folder / 'content.json', json.dumps(payload).encode())
         durable_file(folder / 'format', FORMAT)
+        if library is not None:
+            import rta_library
+            rta_library.read(stage, version)
         durable_file(stage / 'pointer', version.encode())
         if previous:
             durable_file(stage / BACKUP, previous.encode())
@@ -376,7 +390,14 @@ def store(root, raw, completion=None):
             merge_completion(items, completion)
         mc.make_card(time.localtime(), items=items)  # verify it can be loaded again
     check_slots(root, items)
+    if root.name == 'Universal':
+        import rta_library
+        return rta_library.save(root, items)
     version = publish(root, items)
+    rotate(root, version)
+
+
+def rotate(root, version):
     older = sorted(p for p in root.iterdir() if re.fullmatch(r'[0-9]{19}',p.name) and p.name != version and (p/'index.json').is_file())
     pinned = (root / BACKUP).read_text().strip() if (root / BACKUP).is_file() else None
     protected={p.read_text().strip() for p in root.glob('before-upgrade-*') if p.is_file()}

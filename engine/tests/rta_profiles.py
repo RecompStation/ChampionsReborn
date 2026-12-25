@@ -166,7 +166,7 @@ class Profiles(unittest.TestCase):
                         roots.add(env['RTA_SAVES'])
                         digests.add(env['RTA_CONTENT_HASH'])
             self.assertEqual(len(digests),1)
-            self.assertEqual(len(roots),2)
+            self.assertEqual(len(roots),1)
 
     def test_content_not_filename(self):
         self.assertEqual(rp.identify(self.iso)["game"], "rta-eu-101")
@@ -271,7 +271,7 @@ class Profiles(unittest.TestCase):
                 binary = self.root/"build"/("native-"+game)/"ps2run"
                 binary.parent.mkdir(parents=True, exist_ok=True)
                 binary.touch(mode=0o755)
-                binary.write_bytes(b"RTA_CONTENT_V1 RTA_SHOPS_V3 RTA_SKILLS_V2")
+                binary.write_bytes(CURRENT_RUNTIME)
                 folder = saves if number==1 else self.root/"Instances"/str(number)/"Saves"
                 if game!="rta":
                     folder = folder/"Profiles"/"eu-1.01"
@@ -292,7 +292,7 @@ class Profiles(unittest.TestCase):
                     self.assertEqual(cmd[:3], ["dotnet",str(self.root/"Linux/bin/Release/net10.0/Bridge.dll"),str(binary)])
                 self.assertEqual(cmd[cmd.index("--game-dir")+1], "games/"+game)
                 self.assertEqual(cmd[cmd.index("--quick-dir")+1], str(folder))
-                shared = (saves if game=="rta" else saves/"Profiles"/"eu-1.01")/"Reborn"
+                shared = saves/"Reborn"
                 env = launch.call_args.kwargs["env"]
                 updated=expected_icons=="xbox"
                 self.assertEqual(env["RTA_SHADOW_QUALITY"],"3" if updated else "2")
@@ -306,9 +306,10 @@ class Profiles(unittest.TestCase):
                 self.assertEqual(env["RTA_VISUAL"], "2147483647" if updated else "17" if number==1 else "16")
                 self.assertEqual(env.get("PS2_TEX_OVERRIDE_DIR"),str(index) if updated else None)
                 self.assertNotIn("PS2_LOOK",env)
-                self.assertEqual(env["RTA_SAVES"], str(shared/"Progress"))
+                self.assertEqual(env["RTA_SAVES"], str(shared/"Universal"))
+                self.assertEqual(env["RTA_LIBRARY_GAME"],game)
                 self.assertEqual(env["RTA_READONLY"], str(int(number!=1)))
-                session = shared/"Progress" if number==1 else folder
+                session = shared/"Universal" if number==1 else folder
                 self.assertEqual(cmd[cmd.index("--memcard")+1], str(session/"session"))
 
 

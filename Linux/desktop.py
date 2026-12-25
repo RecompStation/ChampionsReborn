@@ -12,6 +12,36 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 from scenery import BG, PANEL, INK, GOLD, SERIF, THEMES, Scenery, styles
+
+
+def choose_characters(runs):
+    window = tk.Tk()
+    window.title("Champions Reborn | Characters")
+    result = []
+    ttk.Label(window, text="Return to Arms   /   Choose a character and campaign").pack(anchor="w", padx=16, pady=12)
+    rows = tk.Listbox(window, width=84, height=12, exportselection=False)
+    for run in runs:
+        rows.insert("end", run["label"])
+    if runs:
+        rows.selection_set(0)
+    rows.pack(fill="both", expand=True, padx=16)
+    ttk.Label(window, text="Continue prepares the party for Load Saved Game. Create opens an empty card.\n"
+              "For New Campaign or Duplicate, choose Import in character creation or the lobby.\n"
+              "Duplicate makes an independent character. Other saves remain in Characters.").pack(anchor="w", padx=16, pady=12)
+
+    def select(action):
+        selected = rows.curselection()
+        if selected or action == "create":
+            result.extend((action, runs[selected[0]]["id"] if selected else ""))
+            window.destroy()
+
+    for title, action in (("Continue Campaign", "continue"), ("New Campaign", "new"),
+                          ("Create Character", "create"), ("Duplicate Character", "duplicate")):
+        ttk.Button(window, text=title, command=lambda a=action: select(a),
+                   state="normal" if runs or action == "create" else "disabled").pack(
+                       side="left", fill="x", expand=True, padx=6, pady=12)
+    window.mainloop()
+    return result
 KEYS = {
     "left_up":"W", "left_down":"S", "left_left":"A", "left_right":"D",
     "cross":"Space, Enter, Keypad Enter", "circle":"E, Middle Mouse",
@@ -238,7 +268,8 @@ class Desktop:
                 self.auto.set(False)
                 place(check,590,145,154)
                 check.configure(state="disabled")
-            self.clean=action("Clean rebuild",lambda:self.launch("--build-only","--clean-rebuild"),556,354,188)
+            action("Characters",lambda:self.launch("--characters"),414,354,140)
+            self.clean=action("Clean rebuild",lambda:self.launch("--build-only","--clean-rebuild"),563,354,181)
         for y,text in ((283,"Rebuild reuses unchanged files. Clean rebuild starts a fresh build from your ISO."
                          if self.number==1 else "Temporary saves in this instance. Use the first window to save permanently."),
                        (313,"Keep the ISO available. Choose ISO to switch editions."),
@@ -514,10 +545,8 @@ class Desktop:
                 if not os.access(binary,os.X_OK):
                     raise ValueError("Build the matching disc on Play first.")
                 folder=self.app.SAVES
-                if game!="rta":
-                    folder=folder/"Profiles"/profile["id"]
                 args=[sys.executable,"-I","-B",self.app.ENGINE/"scripts/rta_pcsx2.py",
-                      card,game,folder/"Reborn/Progress",binary]
+                      card,game,folder/"Reborn/Universal",binary]
                 if source:
                     args.extend(["--source",source,"--token",token])
                 run=subprocess.run(args,capture_output=True,text=True,errors="replace")
@@ -703,8 +732,7 @@ class Desktop:
             self.build.configure(text="Rebuild" if built else "Build game")
             self.clean.configure(state="normal" if built and not self.busy else "disabled")
         self.disc_label.set("ISO: "+profile["label"]+"   ·   Verification runs when you press Play" if profile else "Choose a supported USA v2.00 or Europe v1.01 ISO.")
-        suffix=Path("Profiles")/profile["id"] if profile and profile["game"]!="rta" else Path()
-        self.folder=self.app.SAVES/suffix
+        self.folder=self.app.SAVES
 
     def launch(self,*args):
         if self.busy:

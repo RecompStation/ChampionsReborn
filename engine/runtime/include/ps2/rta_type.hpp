@@ -1,0 +1,183 @@
+#pragma once
+#include "ps2/rta_type_data.hpp"
+#include "ps2/rta_ui.hpp"
+#include "ps2/memory.hpp"
+#include <atomic>
+
+namespace ps2::type {
+using champions::display::Widget;
+
+// Both faces live on a single progressive page. No system fonts, external
+// files or per-frame rasterization. The original atlas still owns prompts.
+inline const auto& atlas(){
+    static const auto page=[]{
+        auto t=std::make_shared<ui::Texture>();
+        t->width=640;t->height=height;
+        t->rgba.resize(t->width*t->height);
+        auto src=coverage;
+        for(auto& face:faces)for(auto& g:face){
+            unsigned left=0;
+            champions::assets::Pixel p{};
+            for(unsigned y=g.y;y<g.y+g.h;++y)for(unsigned x=g.x;x<g.x+g.w;++x){
+                if(!left){
+                    unsigned v=*src++;
+                    left=(v==0 || v==128 || v==255)?1+*src++:1;
+                    auto ink=std::uint8_t(v>128?(v-128)*255/127:0);
+                    p={ink,ink,ink,std::uint8_t(std::min(255u,v*2))};
+                }
+                t->rgba[y*t->width+x]=p;
+                --left;
+            }
+        }
+        return t;
+    }();
+    return page;
+}
+
+struct Metric { unsigned short right,bottom,index; short offset; };
+struct Sheet {
+    std::atomic<bool> ready{};
+    std::unordered_map<unsigned,Metric> boxes;
+    void load(unsigned font){
+        if(ready.load())return;
+        for(unsigned i=0;i<147;i++){
+            unsigned p=font+532+i*16,code=ld16(p);
+            auto it=std::lower_bound(std::begin(faces[0]),std::end(faces[0]),code,
+                [](const Letter& g,unsigned c){return g.code<c;});
+            if(it==std::end(faces[0]) || it->code!=code)continue;
+            unsigned l=ld16(p+2),r=ld16(p+4),t=ld16(p+6),b=ld16(p+8);
+            if(l>=r || r>256 || t>=b || b>ld16(font+2894))continue;
+            boxes.emplace(l+256u*t,Metric{std::uint16_t(r),std::uint16_t(b),
+                          std::uint16_t(it-faces[0]),std::int16_t(ld16(p+10))});
+        }
+        ready.store(true);
+    }
+};
+// One immutable table per edition and size, published from the EE thread.
+inline Sheet* sheetFor(unsigned rows){
+    static Sheet pages[4];
+    switch(rows){
+        case 65:return pages;
+        case 66:return pages+1;
+        case 86:return pages+2;
+        case 89:return pages+3;
+        default:return nullptr;
+    }
+}
+struct Slot {
+    unsigned index;
+    float origin,gap;
+};
+inline void layout(std::span<Widget> line,std::span<const Slot> slots,bool medium,bool pal){
+    bool compact=line.front().compactDrop;
+    bool title=scene::hdHeading(line.front().color,medium,slots.front().origin);
+    auto& face=faces[title?0:1];
+    float scale=compact?.5f:1.f;
+    float em=(medium?22.f:18.f)*(pal?1.14f:1.f)*scale;
+    float baseline=slots.front().origin+scale*(pal?(medium?24:22):(medium?22:20));
+    float advance=0;
+    for(auto s:slots)advance+=face[s.index].advance/16.f+s.gap;
+    float width=line.back().X-line.front().x;
+    // Fit each run to its measured bounds so adjacent values, selection
+    // arrows, inline prompts and mouse hit regions stay where the game put them.
+    float sx=std::min(width/advance,em*(pal?1.14f:1.65f)/48.f),sy=em/48.f;
+    float x=line.front().x+(width-advance*sx)*.5f;
+    for(size_t i=0;i<line.size();++i){
+        auto& q=line[i];
+        auto& g=face[slots[i].index];
+        x+=slots[i].gap*sx;
+        q.x=x+g.left*sx;q.X=q.x+g.w*sx;
+        q.y=baseline+g.top*sy;q.Y=q.y+g.h*sy;
+        q.u=g.x;q.U=g.x+g.w;q.v=g.y;q.V=g.y+g.h;
+        q.image=atlas();q.linearPanel=true;
+        x+=g.advance*sx/16.f;
+    }
+}
+} // namespace ps2::type
+
+namespace ps2::scene {
+bool hdHeading(unsigned color,bool medium,float y){
+    // The stock UI uses the same gold for headings, help and the bottom
+    // legend. Only the top title uses Cinzel. Class traits have distinct inks.
+    unsigned rgb=color&0xffffff;
+    return (medium && y<155 && room::naming<0) ||
+           rgb==0x55cfff || rgb==0x6cec68 || rgb==0x5c5cff ||
+           rgb==0x1e6464 || rgb==0x4ba3d6 || (rgb==0x316864 && y<-100);
+}
+bool hdFontReady(unsigned rows){
+    auto sheet=type::sheetFor(rows);
+    return sheet && sheet->ready.load();
+}
+// Some dialogs and inventory transitions draw through the GS instead of
+// the native widget list. Fit both faces to the disc's existing UV cells.
+// The unused lower half of the 1024-square page holds the title variant.
+void hdFontPage(unsigned rows,std::span<std::uint32_t> page){
+    if(page.size()!=1024*1024 || !hdFontReady(rows))return;
+    auto& atlas=*type::atlas();
+    std::copy_n(page.begin(),4*rows*1024,page.begin()+512*1024);
+    bool pal=rows==66 || rows==86,medium=rows>75;
+    float em=(medium?22.f:18.f)*(pal?1.14f:1.f);
+    for(auto& [pos,m]:type::sheetFor(rows)->boxes){
+        unsigned x=pos%256*4,y=pos/256*2,w=m.right*4-x,h=m.bottom*2-y;
+        float baseline=2.f*((pal?(medium?24:22):(medium?22:20))-m.offset);
+        for(unsigned title=0;title<2;title++){
+            auto& g=type::faces[title?0:1][m.index];
+            // Respect the original baseline. Filling every cell vertically
+            // raises descenders and shrinks letters with ascenders.
+            float sy=em/24.f;
+            if(g.top<0 && baseline>0)sy=std::min(sy,baseline/-g.top);
+            if(g.top+g.h>0 && baseline<h)
+                sy=std::min(sy,(h-baseline)/(g.top+g.h));
+            if(sy<.45f || baseline<=0 || baseline>=h)sy=float(h)/g.h;
+            float top=std::clamp(baseline+g.top*sy,0.f,std::max(0.f,h-g.h*sy));
+            for(unsigned j=0;j<h;j++)for(unsigned i=0;i<w;i++){
+                auto u=g.x+(2*i+1)*g.w/(2*w);
+                int v=int(std::floor((j+.5f-top)/sy));
+                auto& dest=page[(title*512+y+j)*1024+x+i];
+                if(v<0 || v>=g.h){dest=0;continue;}
+                auto p=atlas.rgba[(g.y+v)*atlas.width+u];
+                dest=p[0]*0x10101u|((p[3]+1u)/2<<24);
+            }
+        }
+    }
+}
+void typeset(unsigned texture,std::span<champions::display::Widget> glyphs){
+    using namespace ps2::type;
+    if(glyphs.empty() || texture<2892 || !valid(texture-2892,2916))return;
+    unsigned font=texture-2892,h=glyphs.front().image->height;
+    if(ld16(font)!=147 || ld32(font+16)!=texture || ld16(texture)!=256 || ld16(texture+2)!=h ||
+       (h!=130 && h!=132 && h!=172 && h!=178))return;
+    bool medium=h>150,pal=h==132 || h==172;
+    // The EE thread owns both the disc metrics and the pending widget list.
+    auto& sheet=*sheetFor(h/2);
+    sheet.load(font);
+    bool keyboard=medium && room::naming>=0;
+    std::vector<Slot> slots;
+    auto flush=[&](size_t end){
+        if(!slots.empty())type::layout(glyphs.subspan(end-slots.size(),slots.size()),slots,medium,pal);
+        slots.clear();
+    };
+    for(size_t i=0;i<glyphs.size();++i){
+        auto q=glyphs[i];
+        if(!q.progressive() || q.u<0 || q.u>=256 || q.X<=q.x){flush(i);continue;}
+        auto it=sheet.boxes.find(unsigned(q.u)+256*unsigned(q.v));
+        if(it==sheet.boxes.end() || q.U!=it->second.right || q.V!=it->second.bottom){
+            flush(i);continue;
+        }
+        auto m=it->second;
+        float scale=q.compactDrop?.5f:1.f;
+        float origin=q.y-m.offset*scale,gap=0;
+        if(!slots.empty()){
+            auto& prev=glyphs[i-1];
+            float dx=(q.x-prev.X)/scale;
+            if(keyboard || std::abs(origin-slots.front().origin)>.6f || prev.color!=q.color ||
+               prev.compactDrop!=q.compactDrop || dx<-1 || dx>20 ||
+               q.left!=prev.left || q.right!=prev.right || q.top!=prev.top || q.bottom!=prev.bottom)
+                flush(i);
+            else if(dx>2)gap=14;
+        }
+        slots.push_back({m.index,origin,gap});
+    }
+    flush(glyphs.size());
+}
+}

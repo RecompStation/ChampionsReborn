@@ -2041,10 +2041,17 @@ inline void glyph(unsigned xy,unsigned end,unsigned last,unsigned packet){
         last&65535,last>>16,end&16383,(end>>16)&16383,l&2047,t&2047,((l>>16)&2047)+1,((t>>16)&2047)+1}));
     run.glyphs.back().compactDrop=drop::text.active;
 }
+void typeset(unsigned texture,std::span<champions::display::Widget> glyphs);
+bool hdFontReady(unsigned rows);
+void hdFontPage(unsigned rows,std::span<std::uint32_t> page);
+bool hdHeading(unsigned color,bool medium,float y);
 inline void drawText(unsigned texture){
     auto& list=ui::source.pending;
     auto image=effectTexture(texture);
+    auto first=list.sprites.size();
     if(!list.text(run.glyphs,image))++list.dropped;
+    else if(visual::flags()&visual::scalable)
+        typeset(texture,std::span(list.sprites).subspan(first));
     run.glyphs.clear();run.clip=0x07ff000007ff0000ull;
 }
 // These primitives come from the minimap and effect layout routines.

@@ -2126,15 +2126,56 @@ void loadFinishes(){
         finishes[key]=std::move(entry);
     }
 }
+// The visible plaque excludes the PNG's transparent margins. Both renderers
+// use the same disc placement, but native UI samples a single progressive page.
+bool rebornTitle(bool pal,bool progressive,unsigned pitch,std::vector<std::uint32_t>& atlas){
+    std::vector<std::uint32_t> src;
+    unsigned width=0,height=0;
+    if(!decode_png_rgba_ps2("assets/champions-reborn.png",width,height,src,progressive) ||
+       width!=2172 || height!=724)return false;
+    const unsigned span=4*(pal?279:349),rows=(progressive?8:4)*(pal?54:47);
+    const unsigned top=progressive?24:12,left=4*(pal?4:5);
+    for(unsigned y=0;y<rows;++y){
+        const unsigned sy=89+(2*y+1)*556/(2*rows);
+        auto row=atlas.data()+(top+y)*pitch+left;
+        for(unsigned x=0;x<span;++x)
+            row[x]=src[sy*width+22+(2*x+1)*2128/(2*span)];
+        if(!progressive)std::copy_n(row,span,row+4*(pal?62:54)*pitch);
+    }
+    return true;
+}
+
 // Packs use progressive RGBA pages. Coordinates and glyph metrics always
 // come from the disc, even when a pack supplies a higher density atlas.
 struct UiPack {
     using Texture=champions::display::Texture;
     std::unordered_map<std::uint64_t,Texture> pages;
     std::unordered_set<std::uint64_t> logged;
+    Texture title;
+    bool triedTitle{};
+    static bool titleSize(const Texture& t){
+        return (t.width==360 && t.height==110) || (t.width==288 && t.height==125);
+    }
+    const Texture* menuTitle(std::uint64_t id,const Texture& src){
+        // Only replace the US and PAL title pages, never other sprites of this size.
+        const bool pal=src.width==288;
+        if(id!=(pal?0x1c1bc7bd86d8d7baull:0xeb804a55bac36366ull))return nullptr;
+        if(!triedTitle){
+            triedTitle=true;
+            std::vector<std::uint32_t> words(src.width*src.height*16);
+            if(rebornTitle(pal,true,src.width*4,words)){
+                title.width=src.width*4;
+                title.height=src.height*4;
+                title.rgba.resize(words.size());
+                std::memcpy(title.rgba.data(),words.data(),words.size()*4);
+            }
+        }
+        return title.rgba.empty()?nullptr:&title;
+    }
     bool trace{};
     void load(){
         pages.clear(); logged.clear();
+        title={}; triedTitle=false;
         trace=os::env("RTA_UI_TRACE")=="1";
         auto directory=os::env("RTA_UI_DIR");
         if(directory.empty() || !visual::nativeStartup)return;
@@ -2155,17 +2196,23 @@ struct UiPack {
         }
     }
     void submit(champions::display::Frame& f,const champions::display::Interface& list,bool enabled){
-        if(!f.direct || (!trace && (!enabled || pages.empty())))return f.appendInterface(list);
+        if(!f.direct)return f.appendInterface(list);
+        const bool packs=enabled && !pages.empty();
+        if(!trace && !packs && std::none_of(list.sprites.begin(),list.sprites.end(),
+            [](const auto& q){return q.image && titleSize(*q.image);}))return f.appendInterface(list);
         champions::display::Frame::UiImages selected;
         std::unordered_set<const Texture*> seen;
         size_t budget=f.texels.size();
         for(auto& q:list.sprites){
             auto src=q.image.get();
             if(!src || !src->width || !src->height || !seen.insert(src).second)continue;
+            if(!trace && !packs && !titleSize(*src)){budget+=1+src->rgba.size();continue;}
             auto id=engine::render::ContentKey::texture(src->image());
             auto it=pages.find(id);
-            auto page=it==pages.end()?nullptr:&it->second;
-            if(enabled && page && page->width>=src->width && page->width*src->height==page->height*src->width){
+            const Texture* page=packs && it!=pages.end()?&it->second:nullptr;
+            if(page && (page->width<src->width || page->width*src->height!=page->height*src->width))page=nullptr;
+            if(!page && titleSize(*src))page=menuTitle(id,*src);
+            if(page){
                 selected[src]=page;
                 budget+=1+page->rgba.size();
             }else budget+=1+src->rgba.size();
@@ -2764,7 +2811,8 @@ unsigned rta_font(std::uint32_t *w) {
             // Use the uploaded texel, since the game can be ahead of the drawing thread.
             const unsigned x=palLarge ? 66 : palSmall ? 238 : large ? 135 : 82;
             const unsigned y=palLarge ? 52 : palSmall ? 38 : large ? 53 : 39;
-            const std::uint32_t key=(stride<<8) | read_pixel_1x(w+25,x,y);
+            const bool hd=(visual::flags()&visual::scalable) && scene::hdFontReady(stride);
+            const std::uint32_t key=(hd?0x10000u:0u) | (stride<<8) | read_pixel_1x(w+25,x,y);
             if (rta_font_key[big]!=key) {
                 std::vector<std::uint32_t> atlas(1024*1024);
                 auto weights=[](float t){
@@ -2791,6 +2839,7 @@ unsigned rta_font(std::uint32_t *w) {
                     for(int c=0;c<3;++c) color|=std::uint32_t(std::clamp((rgb[c]/a-128)*1.25f+128.5f,0.f,255.f))<<(8*c);
                     atlas[y*1024+x]=color;
                 }
+                if(hd)scene::hdFontPage(stride,atlas);
                 wgpuQueueWriteBuffer(g_queue,g_decoded,std::uint64_t(offset)*4,atlas.data(),atlas.size()*4);
                 rta_font_key[big]=key;
                 std::fprintf(stderr,"[rta] High-resolution text active (%s)\n",big?"large":"small");
@@ -2814,24 +2863,10 @@ std::uint32_t title_override(const std::uint32_t *w) {
     if (!pal && !(first==215 && red(100,22)==165 && red(190,17)==218 && red(240,28)==57)) return ~0u;
     const unsigned offset=kCachedWords+kDecodedWords+(rta_only?0:kDecodedOverrideWords)+(2u<<20);
     if(titleAtlas==0){
-        std::vector<std::uint32_t> src;
-        unsigned width=0,height=0;
-        if(!decode_png_rgba_ps2("assets/champions-reborn.png",width,height,src) || width!=2172 || height!=724){
+        std::vector<std::uint32_t> atlas(2048*512);
+        if(!rebornTitle(pal,false,2048,atlas)){
             titleAtlas=~0u;
             return ~0u;
-        }
-        // The game draws alternating fields at twice their texture height.
-        // Fit the visible plaque into both UV rectangles at 4x resolution.
-        std::vector<std::uint32_t> atlas(2048*512);
-        const unsigned span=4*(pal?279:349), rows=4*(pal?54:47);
-        for(unsigned y=0;y<rows;++y){
-            const unsigned sy=89+(2*y+1)*556/(2*rows);
-            for(unsigned x=0;x<span;++x){
-                const unsigned sx=22+(2*x+1)*2128/(2*span);
-                const auto color=src[sy*width+sx];
-                for(unsigned field=0;field<2;++field)
-                    atlas[(12+y+field*4*(pal?62:54))*2048+4*(pal?4:5)+x]=color;
-            }
         }
         wgpuQueueWriteBuffer(g_queue,g_decoded,std::uint64_t(offset)*4,atlas.data(),atlas.size()*4);
         titleAtlas=offset | (2u<<28);
@@ -6609,7 +6644,10 @@ static void drawPrimitive(const State &st, const Vertex *v, int count) {
         attrs(rec, 0, v[0], fst, nullptr);
         attrs(rec, 1, v[1], fst, nullptr);
         if(rows) {
-            const int adjust=4-int(v[0].v%16)-(second?int(rows*16):0);
+            // The decoded atlas is 4x. The HD title copy starts at row 512.
+            bool title=cache.font_rows && (rta_font_key[rows>75]&0x10000u) &&
+                       scene::hdHeading(rec[12],rows>75,y0-(rows==66||rows==86?256.f:224.f));
+            const int adjust=4-int(v[0].v%16)-(second?int(rows*16):0)+(title?512*4:0);
             rec[16]=f2u(float(int(v[0].v)+adjust));
             rec[19]=f2u(float(int(v[1].v)+adjust));
         }

@@ -44,6 +44,13 @@ int main(){
         Frame fallback;fallback.direct=true;fallback.w=320;fallback.h=224;
         fallback.appendInterface(layer);
         assert(fallback.vertices.front().texture&0x01000000u);
+        // An arrow in a font cell still needs field reconstruction,
+        // but uses the icon sampler even when HD text is enabled.
+        layer.sprites.back().glyphArt=true;
+        Frame arrow;arrow.direct=true;arrow.w=320;arrow.h=224;
+        arrow.appendInterface(layer);
+        arrow.layoutInterface(100,false,3,16.f/9,true);
+        assert((arrow.vertices.front().texture&0xff000000u)==0x0d000000u);
     }
     PageMirror atlas;
     std::vector<unsigned> words(80*atlas.page+11,42),device(words.size());

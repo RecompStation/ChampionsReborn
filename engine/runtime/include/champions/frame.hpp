@@ -75,7 +75,7 @@ struct Widget {
     unsigned color;
     float x,y,u,v,X,Y,U,V;
     unsigned left,top,right,bottom,layer{};
-    bool label{},compactDrop{},linearPanel{};
+    bool label{},compactDrop{},linearPanel{},glyphArt{};
     bool isHud(float height)const{return image && !label && x<0 && y<-.5f*height;}
     // Packed sprites and font atlases contain the even rows followed by
     // the odd rows. Normalise the two field offsets before clipping.
@@ -863,7 +863,7 @@ struct Frame {
                 float v=sample(q.v,q.V,(d-y)/(Y-y),q.image->height);
                 // Label coverage has a dedicated sampling rule. Keep the original
                 // glyph advances, hit regions and clipping rectangle.
-                return Vtx{a/w-1,1-d/h,1,1,u,v,q.color,(it->second&0xffffffu)|(fields && page==q.image.get()?0x01000000u:0u)|(direct && q.label?0x20000000u:0u)};
+                return Vtx{a/w-1,1-d/h,1,1,u,v,q.color,(it->second&0xffffffu)|(fields && page==q.image.get()?0x01000000u:0u)|(direct && q.label && !q.glyphArt?0x20000000u:0u)};
             };
             const auto tl=vertex(l,t),br=vertex(r,b);
             vertices.insert(vertices.end(),{tl,vertex(r,t),br,tl,br,vertex(l,b)});

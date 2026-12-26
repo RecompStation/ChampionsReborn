@@ -29,9 +29,9 @@ partial class Champions {
         return true;
     }
     void UpdateControls(){
-        Btn(page,394,145,185,"Check for updates",async ()=>await CheckUpdate(false));
+        Btn(page,394,354,185,"Check for updates",async ()=>await CheckUpdate(false));
 
-        var auto=Add(page,new BrassCheck{Checked=File.Exists(automatic)},590,145,155,38,"Auto-update");
+        var auto=Add(page,new BrassCheck{Checked=File.Exists(automatic)},590,354,155,38,"Auto-update");
         auto.Enabled=ProjectSettings.UpdateSource(install,home)!=null;
         auto.Click+=(_,_)=>{
             try{

@@ -56,7 +56,7 @@ def sequence(net,names,folder):
     return path
 
 
-def campaign_speech(net,folder,worlds):
+def campaign_speech(net,folder,worlds,progress=None):
     """Index all seven presentations and room dialogue without joining PCM in memory."""
     import shutil
     room=Room(net.source,"actintro",Progress())
@@ -66,7 +66,8 @@ def campaign_speech(net,folder,worlds):
     signatures=set()
     with temp.open("wb") as out:
         out.write(struct.pack("<4sII",b"CSP4",0,len(tracks)))
-        for clip in tracks:
+        for i,clip in enumerate(tracks):
+            if progress:progress(85+4*i//len(tracks),f"Narration {i+1} of {len(tracks)}")
             narration(room,clip,folder)
             with bank.open("rb") as src:
                 src.seek(-8,2)
@@ -77,7 +78,7 @@ def campaign_speech(net,folder,worlds):
                 src.seek(8)
                 shutil.copyfileobj(src,out)
                 out.seek(-8,1)  # The signature was moved to the front.
-        stage.prepare_speech(net.source,folder,[w for w in worlds if w!="actintro"])
+        stage.prepare_speech(net.source,folder,[w for w in worlds if w!="actintro"],progress=progress)
         with bank.open("rb") as src:
             magic,count=struct.unpack("<4sI",src.read(8))
             require(magic==b"CSP1" and count,"Missing dialogue")

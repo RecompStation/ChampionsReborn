@@ -2,103 +2,155 @@ using System.Diagnostics;
 using System.Text.Json;
 
 partial class Champions {
-    sealed record CampaignInfo(string profile,string? path,string status,int worlds);
+    static string campaignRoot=>Path.Combine(primaryRoot,"Campaigns");
+    static string selection=>Path.Combine(campaignRoot,"selected.path");
+    static string languagePath=>Path.Combine(campaignRoot,"language.txt");
+    static readonly string[] languages=["en","fr","de","es"];
+    sealed record CampaignBuild(string? folder,string profile);
+    string conIso="",language="en";
+    CampaignBuild? campaign;
 
-    sealed class CampaignAssets : IDisposable {
-        public readonly DirectoryInfo Folder=Directory.CreateTempSubdirectory("Reborn-Assets-");
-        public void Dispose(){
-            try{Folder.Delete(true);}
-            catch(Exception e) when(e is IOException or UnauthorizedAccessException){Debug.WriteLine(e);}
-        }
-    }
-
-    async Task<CampaignAssets?> PrepareCampaignAssets(ProcessStartInfo game){
-        game.Environment.Remove("RTA_CON_ASSETS");
-        if(!game.Environment.ContainsKey("RTA_CON_PROFILE"))return null;
-        var assets=new CampaignAssets();
+    static string RegisteredIso(){
         try{
-            status.Text="Preparing Kelethin for Campaign...";
-            await CampaignTool("con_entry_assets.py",iso,assets.Folder.FullName);
-            game.Environment["RTA_CON_ASSETS"]=assets.Folder.FullName;
-            return assets;
-        }catch(Exception e){
-            assets.Dispose();
-            MessageBox.Show(this,"Kelethin is unavailable. Return to Arms will still start.\n"+e.Message,
-                "Game Library",MessageBoxButtons.OK,MessageBoxIcon.Warning);
-            return null;
-        }
+            using var data=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(campaignRoot,"con.json")));
+            return data.RootElement.GetProperty("path").GetString()??"";
+        }catch(Exception e) when(e is IOException or JsonException or KeyNotFoundException or InvalidOperationException or UnauthorizedAccessException){return "";}
     }
 
-    async Task<string> CampaignTool(string script,params string[] action){
-        var python=Path.Combine(engine,@"tools\portable\python\python.exe");
-        if(!File.Exists(python))throw new InvalidOperationException("Build Return to Arms first to install the disc tools.");
-        var start=new ProcessStartInfo(python){
-            UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
-        start.Environment["PS2_KEYS"]=keys;
-        start.Environment["RTA_PAD"]=settings.Pad;
-        start.Environment["RTA_ASPECT"]=ratios[settings.Aspect];
-        start.Environment["RTA_WIDTH"]=settings.WidthPx.ToString();
-        start.Environment["RTA_HEIGHT"]=settings.HeightPx.ToString();
-        start.Environment["RTA_FULL"]=settings.Full?"1":"0";
-        start.Environment["PS2_WINDOW_TITLE"]="Champions Reborn - Champions of Norrath";
-        foreach(var arg in new[]{"-I","-B","-S",Path.Combine(engine,"scripts",script),
-                Path.Combine(primaryRoot,"Campaigns")})
-            start.ArgumentList.Add(arg);
-        foreach(var arg in action)start.ArgumentList.Add(arg);
+    void RestoreCampaign(){
+        conIso=File.Exists(selection)?File.ReadAllText(selection).Trim():RegisteredIso();
+        if(File.Exists(languagePath))language=File.ReadAllText(languagePath).Trim();
+        if(!languages.Contains(language))language="en";
+    }
+
+    async Task<CampaignBuild> CampaignTool(BuildProgress? display=null,bool clean=false){
+        var start=new ProcessStartInfo(Path.Combine(engine,@"tools\portable\python\python.exe")){
+            UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,
+            StandardOutputEncoding=System.Text.Encoding.UTF8,StandardErrorEncoding=System.Text.Encoding.UTF8};
+        start.Environment["PYTHONIOENCODING"]="utf-8";
+        foreach(var arg in new[]{"-I","-B","-S",Path.Combine(engine,"scripts","con_cache.py"),
+                campaignRoot,iso,profile!.game})start.ArgumentList.Add(arg);
+        if(display!=null){
+            start.ArgumentList.Add("--build");
+            start.ArgumentList.Add(conIso);
+            if(clean)start.ArgumentList.Add("--clean");
+        }
         using var process=Process.Start(start)!;
         var errors=process.StandardError.ReadToEndAsync();
-        var result=await process.StandardOutput.ReadToEndAsync();
+        string result="";
+        while(await process.StandardOutput.ReadLineAsync() is string line){
+            if(line.Contains("|CON|"))display?.Report(line);
+            else result=line;
+        }
         await process.WaitForExitAsync();
-        if(process.ExitCode!=0)throw new InvalidDataException((await errors).Trim());
-        return result;
+        string message=(await errors).Trim();
+        if(process.ExitCode!=0)throw new InvalidDataException(message.Length==0?"CON build failed.":message);
+        return JsonSerializer.Deserialize<CampaignBuild>(result)!;
     }
 
-    async Task<CampaignInfo> CampaignStatus(params string[] action)=>
-        JsonSerializer.Deserialize<CampaignInfo>(await CampaignTool("rta_campaigns.py",
-            ["--host",profile?.game??"rta",..action]))!;
+    async Task RefreshCampaign(){
+        campaign=null;
+        if(!Ready() || conIso.Length==0 || conIso!=RegisteredIso())return;
+        try{campaign=await CampaignTool();}
+        catch(Exception e){Debug.WriteLine("Optional campaign unavailable: "+e.Message);}
+    }
 
-    Task ManageCampaigns()=>Work(async ()=>{
-        var donor=await CampaignStatus();
-        bool installed=donor.profile.Length>0;
-        string region=donor.profile=="con-us"?"USA":"Europe";
-        var content=new TableLayoutPanel{AutoScroll=true,ColumnCount=1,RowCount=1};
-        content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-        content.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        content.Controls.Add(new Label{Dock=DockStyle.Top,AutoSize=true,UseMnemonic=false,
-            Text="Return to Arms   /   "+(profile?.label??"Choose ISO on Play")+"\n\nChampions of Norrath   /   "+
-            (installed?region+"   /   "+donor.worlds+" worlds":"Optional USA or Europe ISO")+
-            "\n"+donor.status+"\n"+donor.path+"\n\nChanging this disc leaves your Return to Arms selection intact."});
-        string languagePath=Path.Combine(primaryRoot,"Campaigns","language.txt");
-        string[] codes=["en","fr","de","es"];
-        string code=File.Exists(languagePath)?File.ReadAllText(languagePath).Trim():"en";
-        var language=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=230};
-        language.Items.AddRange(["English","Français","Deutsch","Español"]);
-        language.SelectedIndex=Math.Max(0,Array.IndexOf(codes,code));
-        if(installed){
-            content.Controls.Add(new Label{AutoSize=true,Text="CON subtitles and item names"});
-            content.Controls.Add(language);
+    async Task<bool> MountCampaign(ProcessStartInfo game){
+        game.Environment.Remove("RTA_CON_PROFILE");
+        game.Environment.Remove("RTA_CON_ASSETS");
+        game.Environment["RTA_CON_ROOT"]=campaignRoot;
+        game.Environment["RTA_CON_ENGINE"]=engine;
+        await RefreshCampaign();
+        ShowPage(0);
+        if(campaign?.folder==null){
+            if(conIso.Length!=0)status.Text="CON needs a build. Starting Return to Arms only.";
+            return false;
         }
-        using var dialog=LibraryDialog("Game Library",new Size(760,400),new Size(680,240),content,
-            new Button{Text=installed?"Change / Verify ISO":"Add CON ISO",DialogResult=DialogResult.Yes},
-            new Button{Text="Forget CON ISO",DialogResult=DialogResult.No,Enabled=installed},
-            new Button{Text="Close",DialogResult=DialogResult.Cancel});
-        var choice=dialog.ShowDialog(this);
-        if(installed && codes[language.SelectedIndex]!=code)
-            File.WriteAllText(languagePath,codes[language.SelectedIndex]);
-        switch(choice){
-            case DialogResult.Yes:
-                using(var pick=new OpenFileDialog{Title="Choose Champions of Norrath",Filter="PlayStation 2 image (*.iso)|*.iso",RestoreDirectory=true}){
-                    if(Directory.Exists(Path.Combine(home,"isos")))pick.InitialDirectory=Path.Combine(home,"isos");
-                    if(pick.ShowDialog(this)!=DialogResult.OK)return;
-                    status.Text="Verifying CON ISO and indexing both DVD layers…";
-                    var result=await CampaignStatus("--register",pick.FileName);
-                    status.Text="CON verified. "+result.worlds+" worlds indexed. Gameplay is in development.";
-                }
-                break;
-            case DialogResult.No:
-                await CampaignStatus("--remove");
-                status.Text="CON unlinked. Your ISO and saved games are unchanged.";
-                break;
-        }
+        game.Environment["RTA_CON_PROFILE"]=campaign.profile;
+        game.Environment["RTA_CON_ASSETS"]=campaign.folder;
+        return true;
+    }
+
+    void SelectCampaign(){
+        using var pick=new OpenFileDialog{Title="Choose Champions of Norrath",Filter="PlayStation 2 image (*.iso)|*.iso",RestoreDirectory=true};
+        if(Directory.Exists(Path.Combine(home,"isos")))pick.InitialDirectory=Path.Combine(home,"isos");
+        if(pick.ShowDialog(this)!=DialogResult.OK)return;
+        Directory.CreateDirectory(campaignRoot);
+        File.WriteAllText(selection,pick.FileName);
+        conIso=pick.FileName;
+        campaign=null;
+        ShowPage(0);
+        status.Text=Ready()?"Select Build to prepare Champions of Norrath.":"Build Return to Arms first.";
+    }
+
+    void ForgetCampaign(){
+        using var guard=UseBuild(true);
+        File.Delete(Path.Combine(campaignRoot,"con.json"));
+        File.Delete(selection);
+        campaign=null;
+        conIso="";
+        ShowPage(0);
+        status.Text="CON unlinked. Your ISO, cached files and saves are unchanged.";
+    }
+
+    Task BuildCampaign(bool clean=false)=>Work(async ()=>{
+        if(!Ready())throw new InvalidOperationException("Build Return to Arms first.");
+        using var guard=UseBuild(true);
+        status.Text="Building Champions of Norrath…";
+        int D(int v)=>(int)Math.Round(v*DeviceDpi/96d);
+        using var display=new BuildProgress(true){Bounds=new Rectangle(D(30),status.Top-D(436),D(752),D(425))};
+        Controls.Add(display);
+        display.BringToFront();
+        using var ticker=new System.Windows.Forms.Timer{Interval=1000};
+        ticker.Tick+=(_,_)=>display.Invalidate();
+        ticker.Start();
+        try{
+            campaign=await CampaignTool(display,clean);
+            if(campaign.folder==null)throw new InvalidDataException("No CON build found.");
+        }catch{
+            await RefreshCampaign();
+            throw;
+        }finally{ShowPage(0);}
+        status.Text="Champions of Norrath is ready. Select Play, then Campaign in game.";
     });
+
+    void DiscControls(){
+        void PathBox(int y,string text)=>Add(page,new TextBox{ReadOnly=true,BackColor=slate,
+            ForeColor=Color.White,BorderStyle=BorderStyle.FixedSingle},0,y,744,32,text);
+        bool primary=instance==1,selected=conIso.Length!=0;
+        TextAt(page,0,2,440,"Return To Arms (Required)",13,true);
+        TextAt(page,445,5,299,profile==null?"Choose USA or Europe":profile.label+(Ready()?"  /  Ready":"  /  Build required"));
+        PathBox(36,iso);
+        Btn(page,0,74,174,"Choose ISO",async ()=>await SelectIso());
+        Btn(page,186,74,174,File.Exists(exe)?"Rebuild":"Build",async ()=>await Build()).Enabled=primary && profile!=null && File.Exists(iso);
+        Btn(page,372,74,174,"Clean rebuild",async ()=>await Build(true)).Enabled=primary && profile!=null && File.Exists(iso) && File.Exists(exe);
+        TextAt(page,0,137,560,"Champions of Norrath (Optional, Extra Content)",13,true);
+        TextAt(page,564,140,180,!selected?"Not selected":!File.Exists(conIso)?"ISO missing":campaign?.folder!=null?
+            (campaign.profile=="con-us"?"USA":"Europe")+"  /  Ready":Ready()?"Build required":"Build RTA first");
+        PathBox(171,conIso);
+        Btn(page,0,209,174,"Choose ISO",SelectCampaign).Enabled=primary;
+        bool canBuild=primary && Ready() && File.Exists(conIso);
+        Btn(page,186,209,174,campaign?.folder!=null?"Rebuild":"Build",async ()=>await BuildCampaign(campaign?.folder!=null)).Enabled=canBuild;
+        Btn(page,372,209,174,"Unlink ISO",ForgetCampaign).Enabled=primary && selected;
+        var choice=new BrassCombo();
+        Choice(choice,558,212,186,["English","Français","Deutsch","Español"],Array.IndexOf(languages,language));
+        choice.Enabled=primary && selected;
+        choice.SelectionChangeCommitted+=async (_,_)=>await Work(async ()=>{
+            using var guard=UseBuild(true);
+            Directory.CreateDirectory(campaignRoot);
+            File.WriteAllText(languagePath,languages[choice.SelectedIndex]);
+            language=languages[choice.SelectedIndex];
+            await RefreshCampaign();
+            ShowPage(0);
+            if(campaign?.folder==null)status.Text="Build CON to apply the language change.";
+        });
+        TextAt(page,0,268,744,!primary?"Shared progress is read only. Save in the first window.":
+            !selected?"Build Return to Arms to play. Add Champions of Norrath at any time.":
+            "The language applies to CON subtitles and item names. Keep both ISOs available.");
+        TextAt(page,0,297,744,profile is {Enhanced:false}?"Experimental edition. Original menus and local play only. Saves are separate.":
+            selected && campaign?.folder==null?"Play starts Return to Arms only until CON is built.":"F11   Fullscreen",10,true);
+        Btn(page,0,354,165,"Play",async ()=>await Run(),true).Enabled=Ready();
+        Btn(page,177,354,165,"Characters",async ()=>await Run(true)).Enabled=Ready() && primary;
+        if(primary)UpdateControls();
+    }
 }

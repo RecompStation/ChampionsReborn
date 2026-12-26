@@ -4,18 +4,13 @@ Target system: Ubuntu 24.04 on x86-64 with a Vulkan-capable driver. Use a
 fresh writable folder on a Linux filesystem. The build downloads pinned
 graphics libraries and recompiles from your own USA v2.00 or Europe v1.01 disc locally.
 Use ./Champions.sh --choose to switch discs. Both editions share Saves/Reborn/Universal.
-Use Game Library or `./Champions.sh --register-con "/path/to/disc.iso"` to index an optional USA or European Champions of Norrath ISO. Use `./Champions.sh --forget-con` to unlink it. This leaves your RTA disc unchanged. CON gameplay is still in development.
+On the **Play** tab, choose your required Return To Arms ISO and select **Build**. In the optional Champions of Norrath section, choose a USA or European ISO, select a language and click **Build**. The progress bar tracks verification, areas and audio. Keep both ISOs available.
 
-Rebuild your selected Return to Arms edition once. Choose Play, then
-Modes > player count > Campaign > Champions of Norrath (No Saves).
-Kelethin runs in the same game window with the normal character menus,
-controls and inventory. Registering a CON disc enables native rendering
-for both campaigns while the disc is available. The launcher prepares
-local assets before the title screen.
+The launcher stores generated files under `engine/build/con-assets` by RTA and CON edition. **Play** reuses a valid build. If the disc, language or asset tools change, select **Build** again. **Rebuild** verifies the ISO and regenerates the campaign. **Unlink ISO** keeps the ISO, cached assets and saves. RTA works without CON.
 
-This offline CON test covers Kelethin and the Lesser Faydark lift landing.
-Clear the goblins in Kelethin, then interact with the lift near Thareil.
-Use the lift at the landing to return. The rest of the forest is unfinished.
+For Linux command-line builds use `./Champions.sh "/path/to/rta.iso" --build-con "/path/to/con.iso"` after building RTA. Use `./Champions.sh --forget-con` to unlink CON.
+
+Choose **Play** and then **Modes > player count > Campaign > Champions of Norrath (No Saves)**. Both campaigns use native rendering when the CON build is active. End-to-end campaign testing is ongoing.
 Progress is discarded when you leave the campaign. Machine state snapshots
 are disabled. Use Return to Arms for normal saved gameplay.
 
@@ -27,11 +22,11 @@ Both editions include the enhanced menus, camera patches and Online Multiplayer
 rooms. Run ./Champions.sh --rebuild after replacing an older setup. European
 support is experimental. Use matching disc editions for multiplayer tests.
 
-In **Game Library**, choose English, French, German or Spanish for CON subtitles and item names. The preview reads text from your disc. Missing entries fall back to English. Voice playback stays in English. Different players can use different languages in one room.
+On the **Play** tab, choose English, French, German or Spanish for CON subtitles and item names. The preview reads text from your disc. Missing entries fall back to English. Voice playback stays in English. Different players can use different languages in one room.
 
 ### Online CON preview
 
-Rebuild your RTA edition and register CON in Game Library on each computer. US and EU RTA players can share a room. Everyone needs the same CON edition and matching gameplay updates. The forest layouts differ between CON editions.
+Rebuild your RTA edition and build CON on the Play tab on each computer. US and EU RTA players can share a room. Everyone needs the same CON edition and matching gameplay updates. The forest layouts differ between CON editions.
 
 1. Host a multiplayer room in the primary game window. Choose **Select Mode → New Campaign → Champions of Norrath** and select the difficulty.
 2. Everyone imports or creates a character. Guests choose **Join CON preview**. The host selects **Start Game**. Leave the game running while the exploration window opens.

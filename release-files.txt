@@ -44,6 +44,7 @@ engine/scripts/rta_library.py
 engine/scripts/rta_campaigns.py
 engine/scripts/con_audit.py
 engine/scripts/con_scene.py
+engine/scripts/con_cache.py
 engine/scripts/con_entry_assets.py
 engine/scripts/con_campaign.py
 engine/scripts/con_events.py

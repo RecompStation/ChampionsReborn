@@ -33,6 +33,8 @@ The connected five-act loader route is verified in developer mode. Keep the 54 d
 
 ### P5 continuous playthrough in progress
 
+Paused at the US/US Goblin Caves entrance for launcher work. Preserve current balance. Resume end-to-end progression testing through the normal Campaign menu, using an existing high-level Reborn character via normal import to focus on progression blockers. The fresh hero has not cleared the entrance. Continue through the armor return and Greater Faydark, then verify all five acts and regional combinations.
+
 Run `./Test-Kelethin.ps1 -Automated -HostRegion USA -DonorRegion Europe -Arrival campaign`, varying each region independently. These are regular `ps2run` controller replays from power-on using a fresh disposable card. They supply no imported hero, developer travel list, checkpoint or quest state.
 
 | RTA build | CON archives passed | Village clear observed | Last verified action |
@@ -224,7 +226,7 @@ For N3 through N7, repeat normal entry, travel, quest, save, settings and co-op 
 
 ### Native Kelethin playtest (N2a–N2c, partial)
 
-**Play from the launcher.** Register the CON disc in Game Library. Choose Play, Modes, the player count, Campaign and Champions of Norrath (No Saves). Both campaigns run in one game window. The launcher prepares the donor files before boot. The graphics protocol is fixed at startup, so a registered donor enables native rendering for the run, including RTA. The regional picker switches the level overlay. There is no trial timer in the player path.
+**Play from the launcher.** Choose the CON ISO and select Build on the Play tab after building RTA. Choose Play, Modes, the player count, Campaign and Champions of Norrath (No Saves). Both campaigns run in one game window. The launcher checks a persistent build under `engine/build/con-assets` and skips CON when it needs a build. The graphics protocol is fixed at startup, so a mounted donor enables native rendering for the run, including RTA. The regional picker switches the level overlay. There is no trial timer in the player path.
 
 **N2a save boundary.** The Reborn character card is available for import. Default CON writes use the existing temporary card image. The opt-in N2d trial below has a separate library. Clear that image on campaign changes, invalidate the game card cache and suppress completion writes. State snapshots cannot yet represent this campaign. Keep them disabled during CON. Test RTA after backing out and after playing CON. Manual checkpoint trials use Kelethin. The automated five-act trials also map four fixed donor hubs in isolated libraries.
 
@@ -377,7 +379,7 @@ For P4 and P5, verify the leader and badgers, the goblin caves, armor retrieval 
 
 ### N1 offline Kelethin (historical)
 
-The old offline preview commands remain diagnostic tools. The following results describe that earlier implementation. The Game Library now manages disc registration. Use the in-game Campaign menu for N2 verification.
+The old offline preview commands remain diagnostic tools. The following results describe that earlier implementation. The Play tab now manages disc selection and building. References to Game Library below describe historical interfaces. Use the in-game Campaign menu for N2 verification.
 
 Run `engine/tests/con_native_test.py` with the two installed CON roots and both RTA ISO paths. The test uses disposable saves and the actual regional executables with SDL dummy drivers. Windows passed all four host/donor pairings with two sessions each. The smoke path moves the hero, opens inventory, places the hero next to the guard to check dialogue, pauses, saves and checks movement after reload. The four pairings exercised 4:3, 16:9, 16:10 and 21:9 respectively in test order. Both RTA discs also loaded all twelve race rigs with their starter meshes. Verify physical input, camera framing, readable prompts, speech, frame pacing and fullscreen on hardware separately. Linux runtime testing remains open.
 
@@ -458,7 +460,7 @@ Keep RTA's character creation, independent races and classes, level cap, skill t
 
 | Stage | Implementation |
 | --- | --- |
-| B11 | Game Library in the Windows and Linux launchers registers one optional CON disc at a time. |
+| B11 | The Play tab in the Windows and Linux launchers builds one optional CON disc at a time. |
 | B12 | Separate US and EU profiles check length, full image hash, layer bases, boot ID and executable hash. |
 | B13 | A local registration under Campaigns points to a versioned metadata cache keyed by disc fingerprint. Changing donors preserves the RTA selection and build. |
 | B14 | Both DVD layers are indexed with absolute extents. Identical repeated files retain their layer addresses. Conflicting copies block registration. |
@@ -627,7 +629,7 @@ The test rig, shared resources and leader-directed story remain preview limitati
 | B91 | Editor **Assets → CON playtest** inspects source object, NPC, spawn and trigger counts for all three areas. |
 | B92 | Isolated starts accept area, seed, difficulty, level, starting gold and language. No permanent world or card edits. |
 | B93 | Regional script tests cover the five-act route, quest callbacks and ending branches. The harness supplies some quest conditions and acknowledges save requests. |
-| B94 | Game Library selects English, French, German or Spanish local text with English fallback. Speech stays English. |
+| B94 | The Play tab selects English, French, German or Spanish local text with English fallback. Speech stays English. |
 | B95 | Check NPC pages, quest state, inventory and item names across all four languages per disc. Review longer strings visually, including accented glyphs. |
 | B96 | Patrol HP scales by 50% of base per extra player. One through four players face recruits with 32/48/64/80 HP and soldiers with 94/141/188/235 HP. Solo damage and rewards stay unchanged. Measure time to kill and deaths before final tuning. |
 | B97 | Check all four RTA/CON disc combinations for travel, combat, trading and save switching. |

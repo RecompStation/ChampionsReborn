@@ -123,12 +123,20 @@ partial class Champions : Form, IMessageFilter {
                     stage.Delete();
                 }
                 form.Activate(selected);
+                if(form.Ready() && form.conIso.Length!=0 && form.conIso==RegisteredIso())
+                    form.campaign=Task.Run(()=>form.CampaignTool()).GetAwaiter().GetResult();
                 form.ShowPage(0);
                 using(var progress=new BuildProgress{Size=new Size(752,425)}){
                     progress.Report("53|26|Compiling game   107/205   ~18s left in stage");
                     using var preview=new Bitmap(progress.Width,progress.Height);
                     progress.DrawToBitmap(preview,progress.ClientRectangle);
                     preview.Save(Path.Combine(checkFolder,"build-progress.png"));
+                }
+                using(var progress=new BuildProgress(true){Size=new Size(752,425)}){
+                    progress.Report("55|CON|Area 31 of 60  /  desert");
+                    using var preview=new Bitmap(752,425);
+                    progress.DrawToBitmap(preview,progress.ClientRectangle);
+                    preview.Save(Path.Combine(checkFolder,"con-progress.png"));
                 }
                 using var fixture=JsonDocument.Parse("""{"tag_name":"v1.10.0","draft":false,"prerelease":false,"assets":[{"name":"Champions-Setup-Linux.tar.gz"},{"name":"Champions-Setup.zip","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}""");
                 if(SelectRelease(fixture.RootElement,"v1.9.0")?.Tag!="v1.10.0" ||
@@ -366,6 +374,7 @@ partial class Champions : Form, IMessageFilter {
         AutoScaleMode=AutoScaleMode.None;
         if(File.Exists(prefs)) settings=JsonSerializer.Deserialize<Settings>(File.ReadAllText(prefs))??new();
         RestoreProfile();
+        RestoreCampaign();
         DoubleBuffered=true;
         tabs.Add(0,activeView);
         scene=StartupScene(settings);
@@ -507,7 +516,7 @@ partial class Champions : Form, IMessageFilter {
         }
         status.Text="";
         Populate(n);
-        if(n==0 && !Ready())status.Text=instance==1?"Choose your ISO, then select Build game.":"Build this ISO in the first launcher, then reopen this window.";
+        if(n==0 && !Ready())status.Text=instance==1?"Choose your Return To Arms ISO, then select Build.":"Build this ISO in the first launcher, then reopen this window.";
         if(wasOptions!=optionsOpen || wasThemes!=onThemes || hadStatus || status.Text.Length!=0)redraw();
         page.Visible=true;
         actionsBar.Visible=optionsOpen;
@@ -519,7 +528,7 @@ partial class Champions : Form, IMessageFilter {
     }
     // Only rebuild when inputs used by this particular page have changed.
     object PageSource(int n)=>n switch {
-        0=>(DeviceDpi,iso,profile,Ready(),File.Exists(iso),File.Exists(exe),File.Exists(automatic)),
+        0=>(DeviceDpi,iso,profile,Ready(),conIso,campaign,language,File.Exists(conIso),File.Exists(iso),File.Exists(exe),File.Exists(automatic)),
         1=>(DeviceDpi,settings.Aspect,settings.WidthPx,settings.HeightPx,settings.Scale,settings.Full,settings.ShowFps,settings.RenderHz,VisualFlags(settings)&NativeMode),
         2=>(DeviceDpi,settings.Pad,settings.XboxGlyphs,File.GetLastWriteTimeUtc(keys)),
         4=>(DeviceDpi,settings.ProfileName,settings.ChatPad,settings.ConfirmCampaignDownloads,File.GetLastWriteTimeUtc(keys)),
@@ -556,21 +565,7 @@ partial class Champions : Form, IMessageFilter {
             if(child!=height&&child!=aspect&&child!=scale&&child!=full&&!pads.Contains(child))child.Dispose();
         }
         if(n==0){
-            TextAt(page,0,10,740,(Ready()?"Ready to play":"Set up your game")+suffix,15,true);
-            TextAt(page,0,60,740,profile==null?"ISO: "+Supported:$"ISO: {profile.label}  /  {profile.video}",11,true);
-            Add(page,new TextBox{ReadOnly=true,BackColor=slate,ForeColor=Color.White,BorderStyle=BorderStyle.FixedSingle},0,96,744,32,iso);
-            if(instance==1)UpdateControls();
-            Btn(page,0,145,185,"Choose ISO",async ()=>await SelectIso());
-            Btn(page,197,145,185,File.Exists(exe)?"Rebuild":"Build game",async ()=>await Build()).Enabled=instance==1 && profile!=null && File.Exists(iso);
-            Btn(page,556,354,188,"Clean rebuild",async ()=>await Build(true)).Enabled=instance==1 && profile!=null && File.Exists(iso) && File.Exists(exe);
-            TextAt(page,0,210,750,instance>1 ? "Shared progress (read only). Save permanently in the first window." : "Rebuild reuses unchanged files. Clean rebuild starts a fresh build from your ISO.");
-            TextAt(page,0,240,750,profile is { Enhanced:false }
-                ?"Experimental: original menus and local play only. Saves are separate."
-                :"Keep the ISO available. Choose ISO to switch editions.");
-            TextAt(page,0,294,746,"F11   Fullscreen",10,true);
-            Btn(page,0,354,165,"Play",async ()=>await Run(),true).Enabled=Ready();
-            Btn(page,177,354,165,"Characters",async ()=>await Run(true)).Enabled=Ready() && instance==1;
-            Btn(page,354,354,190,"Game Library",async ()=>await ManageCampaigns()).Enabled=instance==1;
+            DiscControls();
         }else if(n==1){
             TextAt(page,0,8,700,"Display",15,true);
             TextAt(page,0,69,230,"Aspect ratio",11,true);
@@ -999,6 +994,8 @@ partial class Champions : Form, IMessageFilter {
         await Work(async ()=>{
             status.Text="Checking disc SHA-256\u2026";
             Remember(await Task.Run(()=>InspectDisc(pick.FileName)));
+            await RefreshCampaign();
+            ShowPage(0);
         });
     }
     Task Build(bool clean=false)=>Work(async ()=>{
@@ -1007,6 +1004,7 @@ partial class Champions : Form, IMessageFilter {
         using var guard=UseBuild(true);
         await BuildAt(home,clean);
         if(!Ready())throw new Exception("Build incomplete. See launcher-build.log.");
+        await RefreshCampaign();
         ShowPage(0);status.Text="Build finished. Ready to play.";
     });
     sealed class BuildProgress : Panel {
@@ -1016,7 +1014,11 @@ partial class Champions : Form, IMessageFilter {
             (15,"Translate game code"),(22,"Compile engine and game"),(80,"Install game and prepare assets")};
         int percent;
         string detail="Preparing build tools...";
-        public BuildProgress(){
+        readonly bool con;
+        public BuildProgress(bool con=false){
+            this.con=con;
+            if(con)stages=[(1,"Verify disc and check build cache"),(11,"Read world index"),
+                (15,"Build starting areas"),(25,"Build campaign areas"),(85,"Pack audio and verify files")];
             DoubleBuffered=true;
             BackColor=ink;
         }
@@ -1033,7 +1035,7 @@ partial class Champions : Form, IMessageFilter {
             using var title=new Font("Georgia",28,FontStyle.Bold,GraphicsUnit.Pixel);
             using var body=new Font("Segoe UI",19,FontStyle.Regular,GraphicsUnit.Pixel);
             using var accent=new SolidBrush(gold);
-            g.DrawString("Building Champions Reborn",title,accent,32,26);
+            g.DrawString(con?"Building Champions of Norrath":"Building Champions Reborn",title,accent,32,26);
             g.DrawString($"{percent}%",title,accent,622,26);
             for(int i=0;i<stages.Length;i++){
                 bool done=percent>=(i+1<stages.Length?stages[i+1].Start:100);
@@ -1111,13 +1113,7 @@ partial class Champions : Form, IMessageFilter {
             }else if(result[2]!="official" || !GameLink.ApprovedContent(p.Environment,GameLink.GameplayHash))
                 throw new InvalidDataException("Reborn content and launcher versions differ. Restore the matching setup files.");
         }
-        p.Environment.Remove("RTA_CON_PROFILE");
-        p.Environment["RTA_CON_ROOT"]=Path.Combine(primaryRoot,"Campaigns");
-        p.Environment["RTA_CON_ENGINE"]=engine;
-        try{
-            var donor=await CampaignStatus();
-            if(donor.profile.Length>0)p.Environment["RTA_CON_PROFILE"]=donor.profile;
-        }catch(Exception e){Debug.WriteLine("Optional campaign unavailable: "+e.Message);}
+        bool campaignReady=await MountCampaign(p);
         if(!await PrepareLibrary(p,progress,characters))return;
         Directory.CreateDirectory(progress);
         var session=instance==1 ? progress : Directory.CreateDirectory(saves).FullName;
@@ -1136,9 +1132,8 @@ partial class Champions : Form, IMessageFilter {
         p.Environment["RTA_CHAT_PAD"]=settings.ChatPad.ToString();
         p.Environment["RTA_PAD"]=settings.Pad;p.Environment["PS2_SCALE"]=(settings.Scale+1).ToString();
         p.Environment["RTA_TEXT"]="1";
-        using var campaignAssets=await PrepareCampaignAssets(p);
         int visual=VisualFlags(settings);
-        if(campaignAssets!=null)visual|=NativeMode;
+        if(campaignReady)visual|=NativeMode;
         p.Environment["RTA_VISUAL"]=visual.ToString();
         p.Environment["RTA_SHADOW_QUALITY"]=(settings.ShadowQuality is >=1 and <=3?settings.ShadowQuality:2).ToString();
         p.Environment["RTA_GEOMETRY"]=settings.Geometry.ToString();

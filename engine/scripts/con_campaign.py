@@ -67,11 +67,12 @@ def dynamic_markers(net,location):
     return result
 
 
-def assemble(host,source,folder,net=None):
+def assemble(host,source,folder,net=None,*,progress=None):
     net=net or con_routes.Network(source)
     manifest=[]
     unresolved={}
     for location,slot in SLOTS.items():
+        if progress:progress(25+60*len(manifest)//len(SLOTS),f"Area {len(manifest)+1} of {len(SLOTS)}  /  {location}")
         world_id=net.areas[location].world
         room=Room(source,world_id,Progress())
         rows=net.rows[location]
@@ -126,6 +127,7 @@ def assemble(host,source,folder,net=None):
         require(1<=pages<=8,"Unexpected terrain page count")
         manifest.append(f"{slot} {location} {size} {offset} {len(world)} {pages}\n")
     worlds=dict.fromkeys(net.areas[loc].world for loc in DESTINATIONS)
-    con_events.campaign_speech(net,folder,worlds)
+    if progress:progress(85,"Packing narration and dialogue")
+    con_events.campaign_speech(net,folder,worlds,progress=progress)
     (folder/"campaign-unresolved.json").write_text(json.dumps(unresolved,indent=2),encoding="ascii")
     (folder/"campaign.txt").write_text("".join(manifest),encoding="ascii")

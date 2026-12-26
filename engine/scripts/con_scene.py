@@ -499,7 +499,7 @@ def universal(root,host,binary,key=None,version=None,build_hash=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("root", type=Path, help="Game Library Campaigns directory")
+    parser.add_argument("root", type=Path, help="Launcher Campaigns directory")
     parser.add_argument("host", type=Path, help="Return to Arms ISO")
     parser.add_argument("--output", type=Path, help="Write a PPM instead of opening the viewer")
     parser.add_argument("--frame", type=int, default=0)

@@ -76,15 +76,20 @@ def cache_path(root, profile):
     return root/"Cache"/PROFILES[profile][3]/f"index-{SCHEMA}.json"
 
 
-def register(root, path):
+def register(root, path, progress=None):
     path = path.resolve(strict=True)
     before = stamp(path)
     profile = next((k for k, spec in PROFILES.items() if spec[0] == before[0]), None)
     require(profile and path.is_file(), "Choose a supported Champions of Norrath USA or Europe ISO.")
     with path.open("rb") as stream:
         h = hashlib.sha256()
+        last=0
         for block in iter(lambda: stream.read(4 << 20), b""):
             h.update(block)
+            percent=10*stream.tell()//before[0]
+            if progress and percent>last:
+                progress(percent,"Verifying Champions of Norrath ISO")
+                last=percent
     require(h.hexdigest() == PROFILES[profile][3], "ISO verification failed. Use an unmodified CON disc.")
     image = audit.disc.Image(path)
     with closing(image.file):
@@ -121,7 +126,7 @@ def registry(root, host):
         con = dict(profile=index["profile"], path=str(path), worlds=len(index["worlds"]),
                    playable=False, status="Indexed. Choose Modes > Campaign > Champions of Norrath to test Kelethin. Native rendering is enabled while registered. CON progress is temporary.")
     except (OSError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
-        con = dict(profile="", playable=False, status="Add or reverify your CON ISO in Game Library.")
+        con = dict(profile="", playable=False, status="Choose a CON ISO and build it on the Play tab.")
     return {"rta": dict(profile=host, playable=True), "con": con}
 
 

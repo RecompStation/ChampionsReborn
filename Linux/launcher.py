@@ -1,6 +1,5 @@
 """Linux front end. Only the player's PC reads the disc or builds the game."""
 import argparse
-import tempfile
 import json
 import os
 from pathlib import Path
@@ -206,6 +205,7 @@ def main():
     parser.add_argument("--play", action="store_true", help="Skip the graphical launcher")
     parser.add_argument("--characters", action="store_true", help="Choose a party before playing")
     library = parser.add_mutually_exclusive_group()
+    library.add_argument("--build-con", type=Path, help="Build optional CON assets for the selected RTA disc")
     library.add_argument("--register-con", type=Path, help="Verify and index an optional CON ISO")
     library.add_argument("--forget-con", action="store_true", help="Unlink the optional CON ISO")
     library.add_argument("--preview-con", action="store_true", help="Preview Kelethin with the selected RTA disc")
@@ -278,9 +278,11 @@ def run(options, number):
         if options.register_con:
             print("Verifying CON ISO and indexing both DVD layers...", flush=True)
             rta_campaigns.register(CAMPAIGNS, options.register_con)
-            print("CON verified. 58 worlds indexed. Gameplay is in development.")
+            rta_campaigns.atomic(CAMPAIGNS/"selected.path",str(options.register_con.resolve()).encode())
+            print("CON verified. Use --build-con with this ISO to build campaign assets.")
         else:
             (CAMPAIGNS/"con.json").unlink(missing_ok=True)
+            (CAMPAIGNS/"selected.path").unlink(missing_ok=True)
             print("CON unlinked. ISO and saves unchanged.")
         return 0
     from updates import manage
@@ -319,6 +321,21 @@ def run(options, number):
     if profile["patchSet"] == "original":
         options.offline = True
         print("Experimental profile: original menus and local play only.", flush=True)
+    if getattr(options,"build_con",None):
+        if number!=1 or not binary.is_file():
+            raise ValueError("Build Return To Arms in the first launcher window first.")
+        import fcntl,con_cache
+        CAMPAIGNS.mkdir(parents=True,exist_ok=True)
+        with (CAMPAIGNS/".assets.lock").open("a+b") as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            source=options.build_con.resolve()
+            con_cache.report(1,"Checking the selected disc")
+            rta_campaigns.register(CAMPAIGNS,source,con_cache.report)
+            rta_campaigns.atomic(CAMPAIGNS/"selected.path",str(source).encode())
+            con_cache.report(11,"Checking campaign index")
+            con_cache.prepare(CAMPAIGNS,path,game,build=True,clean=True,progress=con_cache.report)
+            con_cache.report(100,"Campaign ready")
+        return 0
     if options.rebuild or options.build_only or not binary.exists():
         if number != 1:
             raise ValueError("Build this ISO in the first instance before opening another.")
@@ -373,17 +390,21 @@ def run(options, number):
     env["RTA_CON_ENGINE"]=str(ENGINE)
     env.pop("RTA_CON_ASSETS", None)
     donor = rta_campaigns.registry(CAMPAIGNS, game)["con"]
-    assets = None
     if donor["profile"]:
-        env["RTA_CON_PROFILE"] = donor["profile"]
-        assets = tempfile.TemporaryDirectory(prefix="Reborn-Assets-")
+        import con_cache,fcntl
         try:
-            subprocess.run([sys.executable, "-I", "-B", "-S", ENGINE/"scripts/con_entry_assets.py",
-                            CAMPAIGNS, path, assets.name], check=True)
-            env["RTA_CON_ASSETS"] = assets.name
-            visual |= NATIVE_MODE
-        except (OSError, subprocess.CalledProcessError) as exc:
-            print("Kelethin unavailable, starting Return to Arms.", exc, file=sys.stderr)
+            assets_lock=(CAMPAIGNS/".assets.lock").open("a+b")
+            fcntl.flock(assets_lock,fcntl.LOCK_SH|fcntl.LOCK_NB)
+            selected=CAMPAIGNS/"selected.path"
+            assets=con_cache.prepare(CAMPAIGNS,path,game)
+            if assets and (not selected.exists() or selected.read_text()==donor["path"]):
+                env["RTA_CON_PROFILE"]=donor["profile"]
+                env["RTA_CON_ASSETS"]=str(assets)
+                visual |= NATIVE_MODE
+            else:
+                print("Build CON on the Play tab to enable it.")
+        except (OSError,ValueError,KeyError,TypeError) as exc:
+            print("CON unavailable, starting Return to Arms.",exc,file=sys.stderr)
     env["RTA_ITEM_NAMES"] = names
     env["RTA_VISUAL"]=str(visual)
     env["RTA_SHADOW_QUALITY"]=str(shadow_quality(data))

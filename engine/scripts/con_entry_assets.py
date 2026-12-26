@@ -587,13 +587,14 @@ def village_text(host,source,key):
     return bank[:offset]+values.ljust(size,b"\0")+bank[offset+size:]
 
 
-def prepare_speech(source, folder, worlds=("kelethin","faydark1")):
+def prepare_speech(source, folder, worlds=("kelethin","faydark1"),progress=None):
     """Keep donor voice offsets out of the host disc's stream tables."""
     from con_story import Dialogue, Progress, Room, dialogue_rows
     seen=set()
     with (folder/"speech.bin").open("wb") as out:
         out.write(b"CSP1"+bytes(4))
-        for world in worlds:
+        for i,world in enumerate(worlds):
+            if progress:progress(89+9*i//len(worlds),f"Dialogue {i+1} of {len(worlds)}  /  {world}")
             room=Room(source,world,Progress())
             voices=Dialogue(room)
             for name in sorted(room.entries):
@@ -613,7 +614,7 @@ def prepare_speech(source, folder, worlds=("kelethin","faydark1")):
         out.write(struct.pack("<I",len(seen)))
 
 
-def prepare(iso, root, folder, arrival="village", *, campaign=False):
+def prepare(iso, root, folder, arrival="village", *, campaign=False, progress=None):
     host = con.assets.Disc(iso)
     source = con.Donor(root)
     try:
@@ -622,8 +623,10 @@ def prepare(iso, root, folder, arrival="village", *, campaign=False):
             import con_routes
             net=con_routes.Network(source)
         else:prepare_speech(source,folder)
+        if progress:progress(15,"Building Goblin Caves and Lesser Faydark")
         prepare_caves(host,source,folder)
         forest_area(host,source,folder,campaign=campaign,net=net)
+        if progress:progress(20,"Building Kelethin and game text")
         start, size = host.archives["bg/data/hub.gob/hub.lmp"]
         if start % 2048 or size != 608592:
             raise ValueError("Unknown host entry")
@@ -639,7 +642,7 @@ def prepare(iso, root, folder, arrival="village", *, campaign=False):
         (folder/"entry.bin").write_bytes(struct.pack("<I",start//2048)+archive)
         if campaign:
             import con_campaign
-            con_campaign.assemble(host,source,folder,net)
+            con_campaign.assemble(host,source,folder,net,progress=progress)
         print(source.index["profile"], spawn, count, flush=True)
     finally:
         host.file.close()

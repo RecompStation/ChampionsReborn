@@ -618,7 +618,7 @@ struct RtaOptions {
     const char* campaignLabel(unsigned i) const {
         if(i)return "Champions Return to Arms";
         if(!campaignNotice)return "Champions of Norrath";
-        return *env("RTA_CON_PROFILE")?"Check CON in Game Library":"Add CON ISO in Game Library";
+        return *env("RTA_CON_PROFILE")?"Rebuild CON in launcher":"Build CON in launcher";
     }
     RtaParty heroes;
     static constexpr const char *levels[]={"Adventurous","Adventurous","Courageous","Champion"};
@@ -1022,7 +1022,7 @@ struct RtaOptions {
                 row(-1,"Create Character");
                 if(room::seat()==1)row(-1,"Select Mode");
                 if(room::seat()==1 && s.mode==0)row(-1,"Select Difficulty");
-                if(room::seat()!=1 && s.con)row(-1,!s.conEdition()?"Install CON in Game Library":
+                if(room::seat()!=1 && s.con)row(-1,!s.conEdition()?"Build CON in launcher":
                     (s.con!=s.conEdition() && s.con!=s.conEdition()+1)?"Different CON edition":
                     s.confirmedCon?"CON accepted":"Join CON preview");
                 if(Library::available())row(-1,"Characters");

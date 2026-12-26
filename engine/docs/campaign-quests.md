@@ -113,6 +113,6 @@ The four fixed hubs each have one donor Savepoint. The library stores the donor 
 
 ### Remaining acceptance
 
-Keep ordinary writes disabled. P5 must verify one continuous run through actual transitions, including populated rooms, quest state and procedural layouts. Never persist a borrowed fay1 or inmine1 slot as a real campaign location.
+Keep ordinary writes disabled. P5 checks gated transitions individually. P8 must verify continuous runs through actual transitions, including populated rooms, quest state and procedural layouts. Never persist a borrowed fay1 or inmine1 slot as a real campaign location.
 
-During P5 verify prerequisites from ordinary play, quest log updates, vendors, all boss outcomes, the loss path and credits without test selectors. The 34 callback checks do not constitute 34 natural playthroughs.
+During P8 verify prerequisites from ordinary play, quest log updates, vendors, all boss outcomes, the loss path and credits without test selectors. The 34 callback checks do not constitute 34 natural playthroughs.

@@ -2,7 +2,9 @@
 
 ## Resume here — campaign-wide integration
 
-**P2 world access is complete for disposable testing across all five acts. P3 populated travel is implemented. [P4 campaign scripts and story events](campaign-quests.md) have been exercised in disposable native replays. Disposable checkpoint tests passed across all five acts on both builds. P5 has reached Lesser Faydark on all four regional combinations and the Goblin Caves entrance fight on US/US. See the [P3 evidence and exceptions](campaign-population.md) before acceptance.** The seven passes below replace the previous act-by-act implementation order. Preserve N1–N3 and the B1–B100 and S1–S20 work. Existing Reborn heroes, character creation, imports, controls, HUD, combat and the playable Kelethin route are regression checks. Do not rebuild them. Keep the existing CON and RTA save isolation until round trips are proven safe. See the [four-disc audit](campaign-bridge-audit.md) and [universal saves](universal-saves.md).
+**Current work is P5, campaign accessibility across all five acts.** Start with the [regional connection checks](campaign-routes.md) and the [P3 exceptions](campaign-population.md). Verify each playable route inside Reborn and group failures by shared system. A continuous run belongs to P8. The furthest normal-menu run reached the Goblin Caves entrance fight on US/US. Keep it as a regression case while testing the rest of the campaign.
+
+P1 and P2 established asset and loader coverage on both discs. P3 populated travel and [P4 quest and event replays](campaign-quests.md) provide a working baseline with open exceptions. Ten disposable checkpoint trials passed across the five acts. Preserve the B1-B100, S1-S20 and N1-N3 work, including Reborn character creation, Universal imports, controls, HUD, combat and the Kelethin route. Keep the original balance and exact encounter identities. Ordinary CON campaign writes remain disabled pending persistence and acceptance checks. See the [four-disc audit](campaign-bridge-audit.md) and [universal saves](universal-saves.md).
 
 | Pass | Work and completion criteria |
 | --- | --- |
@@ -10,13 +12,14 @@
 | P2 · World | Map the level graph, assemble procedural rooms from shared rules, and resolve entry points, collision, transitions and portals. Add developer-only travel inside Reborn using its active character, camera and loader. Use disposable state, preserve the window and keep debug travel out of normal progression. Check every destination and return route on both hosts. |
 | P3 · Reborn systems | Exercise existing character creation and imports throughout CON, including unrestricted race/class combinations, expanded skills, level cap, gear, loot, inventory, shops, input, parties and settings. Map donor-specific actors and effects through shared systems. |
 | P4 · Campaign | Bind quests, scripted encounters, dialogue, cutscenes, bosses, rewards and transitions from opening to ending. Test dependencies and revisit state. Track unsupported script calls by frequency and affected worlds. |
-| P5 · Complete playthrough | Complete Acts 1–5 from the normal Campaign menu with ordinary combat, checkpoints, death recovery and no travel shortcuts. Record route, hero, saves, region pair, build and last verified action. Repeat across regional combinations. |
-| P6 · System-wide fixes | Group defects by root cause and test fixes against every affected area. Prioritize shared rendering, materials, animation, AI, movement, scripting, UI and audio problems. Handle remaining local exceptions after the shared fixes. |
-| P7 · Acceptance | Verify balance, localisation, devices, platforms, clean installs, universal save migration and recovery, cross-campaign progression, local parties and remote co-op. Recheck RTA independently. Prepare release evidence without publishing. |
+| P5 · Campaign accessibility | Verify loading, movement, usable exits, return paths and progression dependencies for every playable area across Acts 1-5. Record presentation-only areas separately. Use independent in-game checks with disposable state. |
+| P6 · System-wide fixes | Group failures by cause, repair shared RecompEngine and Reborn systems first, and retest affected content across acts and regions. Track genuine content exceptions separately. |
+| P7 · Gameplay parity | Check CON behavior alongside Reborn features, including imported heroes, equipment, custom classes, skills, controls, HUD, settings, parties and co-op. Preserve authored balance. Verify cross-campaign saves and recovery in disposable libraries. |
+| P8 · Final acceptance | Complete the campaign through the normal menu without travel shortcuts on all four US/EU host and donor pairings. Verify localisation, devices, platforms, clean installs, save migration and recovery, local parties and remote co-op. Recheck RTA independently. Prepare release evidence without publishing. |
 
 Fix blockers to the current pass immediately, especially crashes, data loss or missing dependencies. Record isolated polish issues with a reproduction and defer them. Run the normal launcher as the gameplay authority. Automated readers and disposable replays supplement it. Ship code and metadata only. Players supply their own discs.
 
-### Work in priority order
+### Existing coverage and open checks
 
 The connected five-act loader route is verified in developer mode. Keep the 54 developer round trips per region as a loading regression check. Track actual quest activation separately from the [regional connection checks](campaign-routes.md).
 
@@ -26,14 +29,20 @@ The connected five-act loader route is verified in developer mode. Keep the 54 d
 4. **P3 · Populate all five acts.** Place enemies, NPCs, loot containers, breakables and other interactive objects through shared Reborn systems. Verify their positions and behavior in game.
 5. **P3 · Verify Reborn features.** Run the [Reborn options checklist](#reborn-options-checklist-for-con) with new and imported heroes across the campaign.
 6. **P4 · Activate campaign scripts.** Bind quest conditions, dialogue, quest items and rewards. Retest gated exits with the required state and verify changes survive revisits. [Script coverage and regional replays](campaign-quests.md) cover all 36 placements, including 34 conditional placements exercised with donor callbacks. Both regional hosts passed the scout revisit, heart, key, gold, ruby and ruby hand-in checks. Keep modeled prerequisites separate from native gameplay evidence.
-7. **P4 · Restore story events.** Exercise scripted encounters, bosses, cinematics, audio and act transitions through the ending. [Native event replays](campaign-quests.md#native-story-and-transfer-replays) cover 18 triggered scenes, four handoffs, the Act III–V outgoing sequences, the US Ant Queen defeat and gated exit, the opening and both endings. Both builds passed the weapon callback through Innoruuk's defeat and victory narration with a copied level 23 hero. Test starts and outstanding encounter exceptions are detailed in the linked report. The continuous route is P5.
+7. **P4 · Restore story events.** Exercise scripted encounters, bosses, cinematics, audio and act transitions through the ending. [Native event replays](campaign-quests.md#native-story-and-transfer-replays) cover 18 triggered scenes, four handoffs, the Act III–V outgoing sequences, the US Ant Queen defeat and gated exit, the opening and both endings. Both builds passed the weapon callback through Innoruuk's defeat and victory narration with a copied level 23 hero. Test starts and outstanding encounter exceptions are detailed in the linked report. The continuous route is P8.
 8. **P4–P5 · Verify persistence.** [Ten disposable native trials passed](campaign-quests.md#five-act-checkpoint-tests), one checkpoint per act on both matching regional builds. Each recovered the saved position, separate unfinished CON and RTA worlds and the updated shared hero after a simulated interrupted write. Keep ordinary CON writes disabled pending continuous campaign verification.
-9. **P5 · Complete the campaign.** Play from the normal Campaign menu through the ending without developer shortcuts. Repeat across regional combinations.
-10. **P6–P7 · Fix and verify.** Group defects by shared cause, retest affected areas, then run the acceptance and release checks above.
 
-### P5 continuous playthrough in progress
+### Next work in priority order
 
-Paused at the US/US Goblin Caves entrance for launcher work. Preserve current balance. Resume end-to-end progression testing through the normal Campaign menu, using an existing high-level Reborn character via normal import to focus on progression blockers. The fresh hero has not cleared the entrance. Continue through the armor return and Greater Faydark, then verify all five acts and regional combinations.
+1. **P5 - Map accessibility.** Reconcile the 98 directed world pairs with the placed areas, alternate exits and procedural layout variants. Reuse the existing loader results. For each host and CON edition record the area, entry, exit, required state, evidence and outcome. Separate loading, walking, interaction, quest activation and return checks. Mark one-way links and presentation sequences explicitly.
+2. **P5 - Test the gaps.** Start with routes where only a loader or callback passed. Approach doors, lifts, ladders, stairs and portals on foot, check collision and arrival position, then verify the intended return or onward path. Check gates before and after their prerequisites, including revisits, act handoffs and the ending. Use disposable in-game starts to reach later acts independently. Record missing actors, blocked routes and untested conditions. Close P5 when every area and required link has a recorded result or a reproducible blocker assigned for repair. Keep blocked routes open until retested.
+3. **P6 - Repair shared systems.** Group visibility failures by actor registration, mesh, material, attachment, animation and culling. Compare affected and working actors across areas before changing individual assets. Apply the same approach to terrain, collision, movement, AI, combat, scripting, equipment, UI and audio. Prioritize crashes, invalid memory reads, save risks and progression blockers. Retest all affected routes and representative unaffected RTA content. Keep missing identities in the unresolved report without substitutes.
+4. **P7 - Verify parity.** Run the [Reborn options checklist](#reborn-options-checklist-for-con) with new and imported heroes. Check inventory, vendors, loot, skills, dialogue, bosses, cinematics, input, settings and multiplayer. Test checkpoint recovery around transitions and pending death callbacks. Verify that an updated hero can resume each separate campaign with the correct world state. Resolve remaining exceptions that block progression or corrupt data.
+5. **P8 - Complete normal runs.** Play from Campaign through the ending and credits with ordinary combat, death recovery and save/resume. Record build, region pair, route, hero, saves and last verified action. No developer travel, injected quest state or combat assistance. Cover the loss path separately. Complete the platform, installation and RTA regression checks above before release preparation.
+
+### P8 normal-menu playthrough evidence and resume point
+
+The US/US fresh hero reached the Goblin Caves entrance fight and has not cleared it. At P8, resume from this evidence or use a high-level Reborn hero through normal Import. Verify the armor return, Greater Faydark and the remaining acts. Preserve the original encounter balance.
 
 Run `./Test-Kelethin.ps1 -Automated -HostRegion USA -DonorRegion Europe -Arrival campaign`, varying each region independently. These are regular `ps2run` controller replays from power-on using a fresh disposable card. They supply no imported hero, developer travel list, checkpoint or quest state.
 
@@ -190,7 +199,7 @@ The loader chooses named and origin-specific markers before defaults. For genera
 
 [Populated travel, commands, results and remaining checks](campaign-population.md) cover both native hosts and the four host/donor placement combinations. The five-act developer route now supports a fresh character, an isolated Universal import and local two-player inventory. Population remains opt-in to preserve the P2 terrain baseline.
 
-**Remaining P3 verification** includes the listed missing identities, seven container floor checks, live effect comparisons and hands-on options checks. Keep these explicit when reporting coverage. In P4 restore the original predicates, presentation and scripted handoffs. P5 still requires uninterrupted play from the ordinary Campaign menu. No full story playthrough or ordinary save writes were enabled by these tests.
+**Remaining P3 verification** includes the listed missing identities, seven container floor checks, live effect comparisons and hands-on options checks. Keep these explicit when reporting coverage. In P4 restore the original predicates, presentation and scripted handoffs. P5 checks individual routes. P8 requires full normal-menu runs. No full story playthrough or ordinary save writes were enabled by these tests.
 
 Reproduce from the repository root with local Campaigns directories. Run the terrain command again with both US paths changed to EU. The inventory writes regional JSON reports beside the reader.
 
@@ -210,7 +219,7 @@ $hosts = Get-ChildItem isos -Filter "*Return*.iso"
 
 ### Existing milestone references
 
-N1 and N2 document native entry and Kelethin. N3–N7 are now playthrough checklists for Acts 1–5 under P5. N8 covers universal saves, N9 co-op and N10 final acceptance under P7. The earlier preview, editor and test routes remain diagnostic evidence only.
+N1 and N2 document native entry and Kelethin. N3–N7 cover Acts 1-5 during P5 route checks and P8 full runs. N8 covers universal saves, N9 co-op and N10 final acceptance under P8. The earlier preview, editor and test routes remain diagnostic evidence only.
 
 ### N2 in-game milestones
 

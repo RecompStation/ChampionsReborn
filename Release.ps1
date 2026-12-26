@@ -1,5 +1,7 @@
 # Run from a reviewed checkout after editing VERSION.
+param([switch]$PrepareOnly)
 $ErrorActionPreference = 'Stop'
+$oldPreview=$env:CHAMPIONS_PREPARE_ONLY
 Push-Location $PSScriptRoot
 try {
     $version = (Get-Content -LiteralPath VERSION -Raw).Trim()
@@ -11,14 +13,20 @@ try {
     } else { 'python' }
     $gameplay = & $python -I -B engine/scripts/rta_content.py --fingerprint Content
     if ($LASTEXITCODE -or $gameplay -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid gameplay reference' }
-    dotnet publish Launcher/Champions.csproj "-p:GameplayHash=$gameplay" -c Release -o Launcher/release "-p:Version=$version"
+    $env:CHAMPIONS_PREPARE_ONLY=if ($PrepareOnly) { '1' } else { '0' }
+    $output=if ($PrepareOnly) { 'engine/build/release-preview' } else { '.' }
+    dotnet publish Launcher/Champions.csproj "-p:GameplayHash=$gameplay" -c Release -o "$output/Launcher/release" "-p:Version=$version"
     if ($LASTEXITCODE) { throw 'Launcher publish failed' }
     foreach ($script in 'package.py','Linux/package_linux.py','engine/tests/rta_build_cache.py','UpdateTests.py') {
         & $python $script
         if ($LASTEXITCODE) { throw "$script failed" }
     }
+    if ($PrepareOnly) {
+        Get-FileHash "$output/Champions-Setup.zip","$output/Champions-Setup-Linux.tar.gz"
+        return
+    }
     & $python -I -B engine/scripts/rta_content.py --record-release Content $gameplay
     if ($LASTEXITCODE) { throw 'Could not record official save compatibility' }
     Write-Host "For GitHub release v$version upload only these two assets"
     Get-FileHash Champions-Setup.zip,Champions-Setup-Linux.tar.gz | Format-List Path,Hash
-} finally { Pop-Location }
+} finally { $env:CHAMPIONS_PREPARE_ONLY=$oldPreview; Pop-Location }

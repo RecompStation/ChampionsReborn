@@ -121,6 +121,22 @@ static void campaignMenus(){
         assert(!ui.localPicker && !ld32(pad+12));
         press(menu,0,yes);
         assert(press(menu,1,yes)==0 && ld32(pad+12)==yes && !ui.localPicker);
+        auto& entry=campaign::kelethin;
+        entry.offset=10;
+        entry.archive={2,3,4};
+        unsigned char data[5]={};
+        entry.overlay(9,data,5);
+        assert(!data[1]);
+        press(menu,0,yes);
+        assert(press(menu,0,yes)==0 && ld32(pad+12)==yes && !ui.localPicker && entry.selected);
+        entry.overlay(9,data,2);
+        entry.overlay(11,data+2,3);
+        assert(!data[0] && data[1]==2 && data[2]==3 && data[3]==4 && !data[4]);
+        press(menu,0,yes);
+        assert(!entry.selected);
+        press(menu,1,yes);
+        assert(!entry.selected && ld32(pad+12)==yes);
+        entry.archive.clear();
     }
     auto &s=room::lobbyState;
     s.active=true;s.mode=2;

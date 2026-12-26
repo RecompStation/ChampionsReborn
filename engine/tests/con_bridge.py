@@ -39,16 +39,15 @@ def check(path, viewer, tmp):
         for key, clip in probes:
             data = tmp / "probe.bin"
             with data.open("wb") as output:
-                audit.assets.build(source, key, output, clip)
+                audit.assets.build(source, key, output, clip, vq=key.startswith("world/"))
             print(path.name, key, flush=True)
             run = subprocess.run([viewer, data], capture_output=True, text=True, timeout=60)
             print(run.stderr.strip())
-            if (key == "world/kelethin" and run.returncode and
-                    run.stderr.strip() == "Invalid or unsupported asset data at line 134"):
-                print("Known limitation: terrain texture bank rejected")
-                continue
             run.check_returncode()
-            assert "1 textures" in run.stderr, run.stderr
+            if key.startswith("world/"):
+                assert "170153 triangles, 544 textures" in run.stderr, run.stderr
+            else:
+                assert "1 textures" in run.stderr, run.stderr
             if clip:
                 assert " 0 animation frames" not in run.stderr, run.stderr
 

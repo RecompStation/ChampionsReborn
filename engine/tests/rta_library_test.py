@@ -59,6 +59,110 @@ class Library(unittest.TestCase):
         os.environ.update(RTA_LIBRARY_SESSION=lib.identifier(), RTA_LIBRARY_GAME=game,
                           RTA_LIBRARY_BASE=lib.prepare(self.root))
 
+    def test_route_checkpoints(self):
+        from con_slots import LOCATIONS, SLOTS
+        trial = self.root.parent
+        trial.mkdir()
+        manifest = trial/"campaign.txt"
+        manifest.write_text("".join(f"{slot} {room} 4096 128 1024 1\n"
+                                    for room, slot in SLOTS.items()))
+        with patch.dict(os.environ, RTA_CON_ASSETS=str(trial), RTA_CON_ROUTE_CHECKPOINTS="1",
+                        RTA_CON_CHECKPOINTS="1", RTA_CON_TEST_HUB=""):
+            self.session()
+            self.assertEqual(len(LOCATIONS),65)
+            for location, slot in LOCATIONS.items():
+                with self.subTest(location=location):
+                    data = slot.encode().ljust(20,b"\0")+sample()[20:]
+                    lib.save(self.root,items(lib.US,[data]),con=True)
+                    book = self.book()
+                    key = book["kelethin_slots"][0]
+                    self.assertEqual(len(book["heroes"]),1)
+                    self.assertEqual(book["runs"][key]["checkpoint"],location)
+                    projected = lib.con_slot(book,key)
+                    self.assertEqual(lib.area(projected),slot)
+                    self.assertEqual(projected[32:P],data[32:P])
+            self.session()
+            second = b"hub".ljust(20,b"\0")+sample(7)[20:]
+            lib.save(self.root,items(lib.US,[projected,second]),con=True)
+            book = self.book()
+            first, other = book["kelethin_slots"][:2]
+            self.assertEqual(first,key)
+            self.assertNotEqual(first,other)
+            self.assertEqual(book["runs"][other]["checkpoint"],"kelethin")
+            self.assertEqual(lib.area(lib.con_slot(book,first)),slot)
+            with patch.dict(os.environ,RTA_CON_ROUTE_CHECKPOINTS=""):
+                with self.assertRaises(ValueError):
+                    lib.check_con_session(book,self.root)
+            with self.assertRaises(ValueError):
+                lib.save(self.root,items(lib.US,[b"bad".ljust(20,b"\0")+sample()[20:]]),con=True)
+            manifest.write_text("")
+            with self.assertRaises(ValueError):
+                lib.check_con_session(book,self.root)
+
+    def test_native_checkpoint_round_trip(self):
+        for room in ("", *lib.CON_HUBS):
+            with self.subTest(room=room), patch.dict(os.environ,RTA_CON_TEST_HUB=room):
+                self.root = self.home/(room or "kelethin")/"Universal"
+                self.session()
+                self.check_round_trip(room)
+
+    def check_round_trip(self,room):
+        # Both host levels are named "hub". Never use that name as identity.
+        village = bytearray(sample())
+        village[0x13418:0x1341c] = b"wood"
+        struct.pack_into("<3f",village,P+36,-1268,615,60)
+        first = lib.save(self.root,items(lib.US,[bytes(village)]),con=True)
+        book = self.book()
+        con = book["kelethin_slots"][0]
+        hero, = book["runs"][con]["party"]
+        self.assertEqual(book["runs"][con]["checkpoint"],room or "hub")
+        if room:
+            self.assertEqual(book["runs"][con]["entry"],"savepoint")
+            with patch.dict(book["runs"][con],entry="unknown"):
+                with self.assertRaises(ValueError):
+                    lib.con_slot(book,con)
+            self.assertEqual(lib.area(lib.decode(book["runs"][con]["world"],lib.SIZE)),room)
+        with patch.dict(os.environ,RTA_CON_TEST_HUB="airhub" if room!="airhub" else "elfhub"):
+            with self.assertRaises(ValueError):
+                lib.card(self.root,first,True,con=True)
+            with self.assertRaises(ValueError):
+                lib.save(self.root,items(lib.US,[bytes(village)]),con=True)
+            self.assertEqual(lib.pointer(self.root),first)
+        self.assertFalse(any(book["visible"]))
+        with self.assertRaises(ValueError):
+            lib.resume(book,con)
+        other = bytearray(lib.import_slot(book,hero))
+        other[:20] = b"hub"+bytes(17)
+        other[0x13418:0x1341c] = b"gate"
+        other[P+88] = 24
+        struct.pack_into("<3f",other,P+36,457,94,-49)
+        self.session("rta-eu-101")
+        lib.save(self.root,items(lib.EU,[bytes(other)]))
+        book = self.book()
+        rta = book["visible"][0]
+        self.assertEqual(list(book["heroes"]),[hero])
+        self.assertEqual(book["runs"][rta]["party"],[hero])
+        slot = lib.split(lib.projection(book,lib.EU,con=True),lib.EU)[1][0]
+        self.assertEqual(slot[P+88],24)
+        self.assertEqual(slot[P+36:P+68],village[P+36:P+68])
+        self.assertEqual(slot[0x13418:0x1341c],b"wood")
+        changed = bytearray(slot)
+        changed[P+88] = 25
+        lib.save(self.root,items(lib.EU,[bytes(changed)]),con=True)
+        restored = lib.resume(self.book(),rta)
+        self.assertEqual(restored[0x13418:0x1341c],b"gate")
+        self.assertEqual(restored[P+36:P+68],other[P+36:P+68])
+        self.assertEqual(restored[P+88],25)
+        current = lib.pointer(self.root)
+        changed[:20] = b"blood1"+bytes(14)
+        with self.assertRaises(ValueError):
+            lib.save(self.root,items(lib.EU,[bytes(changed)]),con=True)
+        self.assertEqual(lib.pointer(self.root),current)
+        dest = self.root.parent/"recovered"/"Universal"
+        recovered = lib.read(dest,lib.recover(self.root,first,dest))
+        self.assertEqual(lib.con_slot(recovered,con)[P+88],18)
+        self.assertEqual(lib.pointer(self.root),current)
+
     def test_migrate_both_regions_and_legacy(self):
         originals = {}
         for code, path, legacy in lib.sources(self.root):

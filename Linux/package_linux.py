@@ -1,5 +1,6 @@
 """Build a Linux setup with Unix permissions and LF scripts."""
 import sys
+import os
 import tarfile
 import re
 import io
@@ -8,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
+OUTPUT = root/"engine/build/release-preview" if os.environ.get("CHAMPIONS_PREPARE_ONLY")=="1" else root
 sys.path.insert(0, str(root/"engine/scripts"))
 import rta_content
 sys.path.insert(0, str(root/"Linux"))
@@ -39,7 +41,7 @@ names.extend(n for n in sources if n.startswith("Launcher/Art/") and n.endswith(
 names.extend(n for n in sources if n.startswith("engine/") and not n.endswith((".cmd",".ps1",".bat")))
 # Bundle only a plain public service address, never credentials or query tokens.
 names.extend(project_files)
-archive = root/"Champions-Setup-Linux.tar.gz"
+archive = OUTPUT/"Champions-Setup-Linux.tar.gz"
 expected = []
 with tarfile.open(archive,"w:gz") as out:
     entry = tarfile.TarInfo("Champions-Reborn/Content/Reborn.pak")

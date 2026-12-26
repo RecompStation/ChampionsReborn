@@ -8,6 +8,7 @@ constexpr unsigned waveBase=0x72000, waveCount=128, waveStride=64;
 constexpr unsigned ruleBase=0x6a000, ruleStride=6144, shotTag=0x50524a31;
 constexpr unsigned liveRecords(unsigned seat){return ruleBase+seat*ruleStride+3072;}
 struct Direction {float x,y;};
+constexpr float waveRadius(unsigned feet){return 12.f*feet;}
 inline Direction lane(float dx,float dy,unsigned index,unsigned count,unsigned degrees){
     if(count<=1)return {dx,dy};
     float angle=(float(index)/(count-1)-.5f)*degrees*.01745329252f;

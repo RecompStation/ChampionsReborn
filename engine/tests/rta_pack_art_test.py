@@ -147,7 +147,10 @@ class Assets(unittest.TestCase):
         import preview
         exe=ROOT/'ContentEditor/out/RebornPreview.exe'
         overrides={k:dict(asset=self.doc['assets'][v],folder=self.folder) for k,v in self.links.items()}
-        discs=list((ROOT/'isos').glob('*.iso'))
+        # CON donors can share the ISO directory with the two RTA hosts.
+        profiles=json.loads((ROOT/'engine/profiles.json').read_bytes())
+        sizes={p['size'] for p in profiles if p['game'] in content.GAMES}
+        discs=[p for p in (ROOT/'isos').glob('*.iso') if p.stat().st_size in sizes]
         self.assertTrue(discs,'--discs requires a local ISO')
         for iso in discs:
             lib=preview.Library(iso)

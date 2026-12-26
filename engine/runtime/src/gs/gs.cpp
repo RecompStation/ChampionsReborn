@@ -283,7 +283,7 @@ static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unuse
     // Preserve camera, model and light tracking on split fields, but
     // don't build terrain, water or character vertices for a partial HUD.
     const bool deferred=enabled && isolated && mesh::nativeFrame && terrain.depthScale &&
-        input->area==terrain.sceneName && !scene::target &&
+        (terrain.donorTerrain || input->area==terrain.sceneName) && !scene::target &&
         gpu::deferInterface(list,input->viewWidth,input->viewHeight,frame,epoch,input->area);
     // Water writes only its own quad colours. Terrain preparation reads the
     // same immutable light map and owns a separate vertex stream.

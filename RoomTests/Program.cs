@@ -137,6 +137,77 @@ try
         Console.WriteLine("Project and capacity checks passed");
         return;
     }
+    if(args.Contains("--con")){
+        var scratch=Directory.CreateTempSubdirectory("con-party-");
+        var python=OperatingSystem.IsWindows()?"engine/tools/portable/python/python.exe":"python3";
+        var setup=new ProcessStartInfo(python){RedirectStandardOutput=true,UseShellExecute=false};
+        foreach(var arg in new[]{"-B","engine/tests/con_party_runner.py",args[1],scratch.FullName})setup.ArgumentList.Add(arg);
+        using var init=Process.Start(setup)!;
+        var digest=(await init.StandardOutput.ReadToEndAsync()).Trim();
+        await init.WaitForExitAsync();
+        if(init.ExitCode!=0 || digest.Length!=64)throw new Exception("Cannot prepare isolated CON test");
+        for(int load=0;load<3;load++){
+            using var host=new OnlineRoom(true);
+            using var guest=new OnlineRoom(true);
+            _=host.Run(url,0,4,"Host",true,false,true,content:digest);
+            await Wait(()=>host.Joined==1);
+            _=guest.Run(url,host.Code,4,"Guest",true,true,true,content:digest);
+            await Wait(()=>guest.Joined==2 && host.Joined==2);
+            using var third=new OnlineRoom(true);
+            using var fourth=new OnlineRoom(true);
+            if(load==2){
+                _=third.Run(url,host.Code,4,"Third",true,false,true,content:digest);
+                await Wait(()=>third.Joined==3 && host.Joined==3);
+                _=fourth.Run(url,host.Code,4,"Fourth",true,true,true,content:digest);
+                await Wait(()=>fourth.Joined==4 && host.Joined==4);
+            }
+            byte code=(byte)(int.Parse(args[4])+Math.Min(load,1));
+            byte[] card=new byte[16],other=new byte[16],reply=new byte[33];
+            card[9]=other[9]=1;
+            card[10]=other[10]=20;
+            card[13]=2;
+            card[15]=code;
+            card[1]=1;
+            for(int i=0;i<350 && !(host.Live && guest.Live);i++){
+                await Task.Delay(10);
+                if(i==12)other[15]=(byte)(code==193?195:193);
+                if(i==24)other[15]=code;
+                await host.Stage(card,reply);
+                await guest.Stage(other,reply);
+                if(load==2){
+                    await third.Stage(other,reply);
+                    await fourth.Stage(other,reply);
+                }
+                if(i<24 && (host.Live || guest.Live))throw new Exception("Missing or mismatched CON guest admitted");
+            }
+            await Wait(()=>guest.Live && host.Live);
+            ProcessStartInfo Peer(string disc){
+                var runner=new ProcessStartInfo(python);
+                runner.Environment["CON_TEST_DROP"]=load==1 && disc==args[3]?"1":"0";
+                foreach(var arg in new[]{"-B","engine/tests/con_party_runner.py",scratch.FullName,disc,digest})runner.ArgumentList.Add(arg);
+                return runner;
+            }
+            var leader=host.RunCon(Peer(args[2]));
+            var client=guest.RunCon(Peer(args[3]));
+            if(load==1){
+                try{await client.WaitAsync(TimeSpan.FromMinutes(4));throw new Exception("Guest stayed connected");}
+                catch(IOException) when(File.Exists(Path.Combine(scratch.FullName,"dropped"))){}
+                guest.Dispose();
+                try{await leader.WaitAsync(TimeSpan.FromSeconds(30));throw new Exception("Host continued after disconnect");}
+                catch(Exception e) when(e is IOException or OperationCanceledException){}
+                Console.WriteLine("CON interrupted session stopped");
+                continue;
+            }
+            if(load==2){
+                await Wait(()=>third.Live && fourth.Live);
+                await Task.WhenAll(leader,client,third.RunCon(Peer(args[2])),fourth.RunCon(Peer(args[3])))
+                    .WaitAsync(TimeSpan.FromMinutes(4));
+            }else await Task.WhenAll(leader,client).WaitAsync(TimeSpan.FromMinutes(4));
+            Console.WriteLine($"CON {(load==0?"new":"rejoin")} passed");
+        }
+        scratch.Delete(true);
+        return;
+    }
     if(args.Contains("--content")){
         var rulesEnv = new Dictionary<string,string?>();
         static string Fingerprint(string blob)=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(

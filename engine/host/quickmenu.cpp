@@ -392,9 +392,11 @@ void Menu::draw_version(int width, int height, const std::string &text, Picture 
     c.text(0, 0, s, text, rgba(255, 238, 187, 205));
 }
 
-void Menu::draw_note(int window_width, int window_height, const std::string &text, Picture &out) {
+void Menu::draw_note(int window_width, int window_height, const std::string &text, Picture &out,
+                     const std::string &second) {
     const int pad = 5;
-    const int units_w = 2 * pad + static_cast<int>(text.size()) * 6, units_h = 2 * pad + 8;
+    const int units_w = 2 * pad + static_cast<int>(std::max(text.size(),second.size())) * 6;
+    const int units_h = 2 * pad + (second.empty() ? 8 : 18);
     const int s = std::clamp(std::min(window_height / 240, window_width * 9 / 10 / units_w), 1, 6);
     out.width = units_w * s;
     out.height = units_h * s;
@@ -408,6 +410,7 @@ void Menu::draw_note(int window_width, int window_height, const std::string &tex
     c.fill(0, 0, frame, out.height, kFrame);
     c.fill(out.width - frame, 0, frame, out.height, kFrame);
     c.text(pad * s, pad * s, s, text, kTitle);
+    if (!second.empty()) c.text(pad * s, (pad + 10) * s, s, second, kTitle);
 }
 
 }  // namespace quickmenu

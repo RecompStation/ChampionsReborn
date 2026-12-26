@@ -119,7 +119,7 @@ def registry(root, host):
     try:
         path, index = load(root)
         con = dict(profile=index["profile"], path=str(path), worlds=len(index["worlds"]),
-                   playable=False, status="Indexed. Campaign gameplay is still in development.")
+                   playable=False, status="Indexed. Choose Modes > Campaign > Champions of Norrath to test Kelethin. Native rendering is enabled while registered. CON progress is temporary.")
     except (OSError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
         con = dict(profile="", playable=False, status="Add or reverify your CON ISO in Game Library.")
     return {"rta": dict(profile=host, playable=True), "con": con}

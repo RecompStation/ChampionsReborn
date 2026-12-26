@@ -20,6 +20,7 @@
 !/Build-RTA.ps1
 !/Build-Launcher.ps1
 !/Test-RTA.ps1
+!/Test-Kelethin.ps1
 !/package.py
 !/VERSION
 !/Release.ps1

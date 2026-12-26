@@ -15,6 +15,16 @@ Save at a checkpoint and wait for success before exiting or switching. If saving
 
 In the primary window, open **Characters** in the Campaign menu or lobby. Use Next Page for additional runs. Select a character and action to prepare the native card. For Continue, return to the title and choose Load Saved Game, or have the host choose Load Campaign. For New Campaign or Duplicate, choose Import during character creation or Import Character in the lobby. The active card changes only after the save helper succeeds. A pending write or changed library blocks switching. The compact roster is regenerated from the library on upgrade.
 
+## Linked CON preview (historical)
+
+The launcher commands below have been retired. Use [the in-game campaign menu](campaign-bridge.md#n2-in-game-milestones) for current tests. Native Kelethin can import a character, but its changes are temporary.
+
+Save a character in RTA, then choose **Game Library → CON Characters** in the first launcher window. Select the character and difficulty. Exit normally to save. Gold, XP, levels, skill points, purchased ranks and allocated attributes apply to the same character in RTA. Spend pending CON attribute points in Character and party. The library remembers these points and your CON skill selection separately from RTA shortcuts. Invited teammates follow and attack in offline play. Only the leader's character record changes. To return to an existing RTA run, use **Characters → Continue Campaign**. For a separate RTA run use **New Campaign** and Import. Return to **CON Characters** to resume your previous CON run.
+
+The library keeps optional `con_runs` records alongside the RTA runs. They never occupy a card slot. CON equipment and consumables stay in the character’s `con_inventory`. They are usable in the linked preview only. Supported RTA gear supplies appearance and base stats where no campaign equipment overrides it. Each journey remembers invited teammates by character ID and skips unavailable members. Quests, claimed rewards and patrol progress belong to the selected difficulty. Each CON edition keeps its own coordinates. The first visit to another edition starts at a safe entrance in the same area.
+
+See the [linked save verification record](campaign-bridge.md#linked-save-milestone) for the tested limits. Standalone **Preview Kelethin** remains independent of this library.
+
 ## Migration and transfer
 
 The first launch copies the current valid generation of each supported older profile once, including original and Reborn Progress under both the main and Profiles/eu-1.01 directories. Close old builds first. Originals remain in place. Backups under `Universal/Backups` are verified before publication. Identical names, multiple copies of one old character and colliding slots remain independent. Only the first five campaigns need fit the card. Select the rest through Characters.

@@ -89,36 +89,12 @@ def skill_icons():
     return icons
 
 
-def skill_text(disc):
-    import re
-    data=disc.read(*disc.files['bg/data/gtext.lmp'])
-    # Keys are padded ASCII. Each English value starts on a UTF-16 boundary.
-    values={}
-    for m in re.finditer(rb'(?<=\0)([a-zA-Z0-9_]+)\0{1,2}(?=[^\0]\0)',data):
-        a=m.end()
-        if not a%2:
-            values[m[1].decode().lower()]=data[a:a+2000].decode('utf-16le','ignore').split('\0')[0]
-    return values
+from rta_equipment import skill_text
 
 
 def native_columns():
-    import struct
-    for name,table in [('rta',0x41b170),('rta-eu-101',0x41ca70)]:
-        path=root/'engine/games'/name/'explore_ram.bin'
-        if not path.is_file():continue
-        with path.open('rb') as f:
-            result={}
-            for i in sorted(set(c.NATIVE_SKILLS)|c.FIXED_SKILLS):
-                f.seek(table+4*i)
-                at=struct.unpack('<I',f.read(4))[0]
-                if not 0x600000<=at<0x800000:continue
-                f.seek(at+14)
-                data=f.read(42)
-                result[str(i)]=[dict(index=k,base=struct.unpack_from('<h',data,10+2*k)[0],
-                    growth100=round(struct.unpack_from('<f',data,22+4*k)[0]*100))
-                    for k in range(5) if struct.unpack_from('<h',data,2*k)[0]]
-            return result
-    return {}
+    from rta_equipment import spell_columns
+    return spell_columns("rta") or spell_columns("rta-eu-101")
 
 
 def tree_catalogue():

@@ -5,6 +5,20 @@ fresh writable folder on a Linux filesystem. The build downloads pinned
 graphics libraries and recompiles from your own USA v2.00 or Europe v1.01 disc locally.
 Use ./Champions.sh --choose to switch discs. Both editions share Saves/Reborn/Universal.
 Use Game Library or `./Champions.sh --register-con "/path/to/disc.iso"` to index an optional USA or European Champions of Norrath ISO. Use `./Champions.sh --forget-con` to unlink it. This leaves your RTA disc unchanged. CON gameplay is still in development.
+
+Rebuild your selected Return to Arms edition once. Choose Play, then
+Modes > player count > Campaign > Champions of Norrath (No Saves).
+Kelethin runs in the same game window with the normal character menus,
+controls and inventory. Registering a CON disc enables native rendering
+for both campaigns while the disc is available. The launcher prepares
+local assets before the title screen.
+
+This offline CON test covers Kelethin and the Lesser Faydark lift landing.
+Clear the goblins in Kelethin, then interact with the lift near Thareil.
+Use the lift at the landing to return. The rest of the forest is unfinished.
+Progress is discarded when you leave the campaign. Machine state snapshots
+are disabled. Use Return to Arms for normal saved gameplay.
+
 Use Characters or ./Champions.sh --characters before playing. Continue with
 Load Saved Game or choose Import in character creation for a new run.
 Older profiles are backed up on migration. Transfer the whole Universal folder
@@ -12,6 +26,20 @@ with the game closed and back up any existing destination first.
 Both editions include the enhanced menus, camera patches and Online Multiplayer
 rooms. Run ./Champions.sh --rebuild after replacing an older setup. European
 support is experimental. Use matching disc editions for multiplayer tests.
+
+In **Game Library**, choose English, French, German or Spanish for CON subtitles and item names. The preview reads text from your disc. Missing entries fall back to English. Voice playback stays in English. Different players can use different languages in one room.
+
+### Online CON preview
+
+Rebuild your RTA edition and register CON in Game Library on each computer. US and EU RTA players can share a room. Everyone needs the same CON edition and matching gameplay updates. The forest layouts differ between CON editions.
+
+1. Host a multiplayer room in the primary game window. Choose **Select Mode → New Campaign → Champions of Norrath** and select the difficulty.
+2. Everyone imports or creates a character. Guests choose **Join CON preview**. The host selects **Start Game**. Leave the game running while the exploration window opens.
+3. Move with **WASD**, attack with **J** or **K**, and press **F** to regroup. The host controls travel, pickups, dialogue (**E** and arrow keys), the journal (**Q**), inventory (**I**) and potions (**H**). The host can exit with **Esc** outside menus. Closing any exploration window ends the session for everyone.
+
+The host keeps one automatic checkpoint per CON edition and difficulty. **New Campaign** replaces that slot after the first synchronized frame and retains one previous copy. After a disconnect, create a fresh room with the same host and choose **Load Campaign → Champions of Norrath** at the same difficulty. Guests reselect characters and regroup near the host.
+
+This preview covers Kelethin and two forest sectors. Party level affects combat. Players use the test model and share resources. Online progress stays separate from CON Characters, offline exploration and RTA saves.
 Keep the ISO in place after building. No Wine or Windows installation is needed.
 
 The release sets up a private Linux compiler, Python, Tk, SDL and build tools
@@ -136,8 +164,8 @@ With less than 2 GiB free the build skips compact conversion and streams from
 the ISO. For an optional cache of roughly 6 GiB per edition, enable **Cache
 large textures on rebuild** in **Visual**, select **Apply visual** and use
 **Rebuild** with at least 10 GiB free. Clear the box, apply and rebuild to
-return to compact storage. **Native animation** adds foot placement and
-secondary motion on verified tail rigs in Reborn Renderer mode.
+return to compact storage. **Dynamic Animations** improves foot placement on
+uneven terrain and adds natural tail movement to supported characters in Reborn Renderer mode.
 
 **Graphics API** works with either renderer. Automatic is the default.
 Linux and Steam Deck also offer Vulkan. Direct3D 12 is Windows-only.

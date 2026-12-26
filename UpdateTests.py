@@ -2,6 +2,7 @@
 import hashlib
 import json
 import sys
+import os
 import subprocess
 import importlib.util
 from pathlib import Path
@@ -12,11 +13,12 @@ from unittest.mock import patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
+OUTPUT = ROOT/"engine/build/release-preview" if os.environ.get("CHAMPIONS_PREPARE_ONLY")=="1" else ROOT
 spec = importlib.util.spec_from_file_location("updates", ROOT/"Linux/updates.py")
 updates = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(updates)
 tag = "v"+(ROOT/"VERSION").read_text().strip()
-data = (ROOT/updates.ASSET).read_bytes()
+data = (OUTPUT/updates.ASSET).read_bytes()
 info = dict(tag_name=tag, draft=False, prerelease=False, assets=[
     dict(name="Champions-Setup.zip"), dict(name=updates.ASSET, digest="sha256:"+hashlib.sha256(data).hexdigest())])
 
@@ -34,7 +36,7 @@ class Updates(unittest.TestCase):
 
     def test_player_entry_points(self):
         # Build scripts and the Linux bridge are internal dependencies.
-        with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as win, tarfile.open(ROOT/updates.ASSET) as linux:
+        with zipfile.ZipFile(OUTPUT/"Champions-Setup.zip") as win, tarfile.open(OUTPUT/updates.ASSET) as linux:
             prefix = "Champions-Reborn/"
             endings = (".exe", ".cmd", ".bat", ".sh")
             self.assertEqual([n for n in win.namelist() if "/" not in n and n.lower().endswith(endings)],
@@ -43,8 +45,8 @@ class Updates(unittest.TestCase):
                               n.count("/") == 1 and n.lower().endswith(endings)], [prefix+"Champions.sh"])
             self.assertEqual(win.read("ChampionsReborn.exe")[:2], b"MZ")
             self.assertTrue(linux.getmember(prefix+"Champions.sh").mode & 0o100)
-            self.assertLessEqual((ROOT/updates.ASSET).stat().st_size,updates.MAX_SETUP_BYTES)
-            self.assertLessEqual((ROOT/"Champions-Setup.zip").stat().st_size,updates.MAX_SETUP_BYTES)
+            self.assertLessEqual((OUTPUT/updates.ASSET).stat().st_size,updates.MAX_SETUP_BYTES)
+            self.assertLessEqual((OUTPUT/"Champions-Setup.zip").stat().st_size,updates.MAX_SETUP_BYTES)
             art = sorted((ROOT/"Launcher/Art").glob("*.png"))
             self.assertTrue(art)
             for path in art:
@@ -55,7 +57,7 @@ class Updates(unittest.TestCase):
             self.assertEqual(win.read(source).replace(b"\r\n", b"\n"), linux.extractfile(prefix+source).read())
 
     def test_linux_portable(self):
-        with tarfile.open(ROOT/updates.ASSET,"r:gz") as archive:
+        with tarfile.open(OUTPUT/updates.ASSET,"r:gz") as archive:
             prefix = "Champions-Reborn/Linux/"
             bridge = archive.getmember(prefix+"Bridge")
             self.assertTrue(bridge.mode & 0o100)
@@ -69,14 +71,14 @@ class Updates(unittest.TestCase):
                 self.assertGreater(archive.getmember(prefix+"dotnet/"+notice).size, 0)
 
     def test_licenses(self):
-        with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as windows, tarfile.open(ROOT/updates.ASSET,"r:gz") as linux:
+        with zipfile.ZipFile(OUTPUT/"Champions-Setup.zip") as windows, tarfile.open(OUTPUT/updates.ASSET,"r:gz") as linux:
             for name in ("LICENSE", "engine/LICENSE", "engine/runtime/src/ipu/NOTICE"):
                 expected = (ROOT/name).read_bytes()
                 self.assertEqual(windows.read(name), expected)
                 self.assertEqual(linux.extractfile("Champions-Reborn/"+name).read(), expected)
 
     def test_project_config(self):
-        with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as win, tarfile.open(ROOT/updates.ASSET) as linux:
+        with zipfile.ZipFile(OUTPUT/"Champions-Setup.zip") as win, tarfile.open(OUTPUT/updates.ASSET) as linux:
             for name in ("project.json","rooms.url.txt"):
                 path=ROOT/name
                 self.assertEqual(path.is_file(), name in win.namelist())
@@ -144,7 +146,7 @@ class Updates(unittest.TestCase):
         finally:
             sys.path.pop(0)
         reference, expected, loader = content.distribution(ROOT/"Content")
-        with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as win, tarfile.open(ROOT/updates.ASSET) as linux:
+        with zipfile.ZipFile(OUTPUT/"Champions-Setup.zip") as win, tarfile.open(OUTPUT/updates.ASSET) as linux:
             prefix = "Champions-Reborn/"
             for names, read, script in (
                 (win.namelist(), win.read, loader),
@@ -195,8 +197,11 @@ class Updates(unittest.TestCase):
         headers = (ROOT/"engine/runtime/include").rglob("*.hpp")
         paths = [p.relative_to(ROOT).as_posix() for p in headers]
         paths += ["engine/tests/renderer.cpp", "engine/tests/frame_audit.py",
-                  "engine/scripts/rta_saves.py"]
-        with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as win, tarfile.open(ROOT/updates.ASSET) as linux:
+                  "engine/scripts/rta_saves.py","engine/scripts/rta_campaigns.py",
+                  "engine/scripts/rta_assets.py","engine/tools/native_assets.cpp"]
+        for pattern in ("scripts/con_*.py","tools/campaign_*.hpp"):
+            paths.extend(p.relative_to(ROOT).as_posix() for p in (ROOT/"engine").glob(pattern))
+        with zipfile.ZipFile(OUTPUT/"Champions-Setup.zip") as win, tarfile.open(OUTPUT/updates.ASSET) as linux:
             for name in paths:
                 expected = (ROOT/name).read_bytes()
                 self.assertEqual(win.read(name), expected, name)
@@ -204,8 +209,8 @@ class Updates(unittest.TestCase):
                                  expected.replace(b"\r\n", b"\n") if name.endswith(".py") else expected, name)
 
     def test_windows(self):
-        with zipfile.ZipFile(ROOT/"Champions-Setup.zip") as z:
-            self.assertEqual(z.read("ChampionsReborn.exe"),(ROOT/"Launcher/release/ChampionsReborn.exe").read_bytes())
+        with zipfile.ZipFile(OUTPUT/"Champions-Setup.zip") as z:
+            self.assertEqual(z.read("ChampionsReborn.exe"),(OUTPUT/"Launcher/release/ChampionsReborn.exe").read_bytes())
             for path in ["VERSION","Launcher/Updates.cs","Build-RTA.ps1"]:
                 self.assertEqual(z.read(path),(ROOT/path).read_bytes())
 
@@ -215,7 +220,7 @@ class Updates(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(sys, "path", sys.path.copy()), \
                 patch.dict(sys.modules, {"updates": updates}), patch.dict(os.environ, {"XDG_DATA_HOME":tmp}):
             root = Path(tmp)/"stage"
-            updates.unpack(ROOT/updates.ASSET, root)
+            updates.unpack(OUTPUT/updates.ASSET, root)
             spec = importlib.util.spec_from_file_location("launcher", root/"Linux/launcher.py")
             launcher = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(launcher)

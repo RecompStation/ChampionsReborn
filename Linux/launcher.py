@@ -1,5 +1,6 @@
 """Linux front end. Only the player's PC reads the disc or builds the game."""
 import argparse
+import tempfile
 import json
 import os
 from pathlib import Path
@@ -207,6 +208,8 @@ def main():
     library = parser.add_mutually_exclusive_group()
     library.add_argument("--register-con", type=Path, help="Verify and index an optional CON ISO")
     library.add_argument("--forget-con", action="store_true", help="Unlink the optional CON ISO")
+    library.add_argument("--preview-con", action="store_true", help="Preview Kelethin with the selected RTA disc")
+    library.add_argument("--con-characters", action="store_true", help="Play the CON preview with a universal character")
     parser.add_argument("--choose", action="store_true")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--update",action="store_true",help="Install the latest stable release and rebuild")
@@ -235,6 +238,40 @@ def main():
 
 def run(options, number):
     import rta_campaigns
+    if getattr(options, "preview_con", False) or getattr(options,"con_characters",False):
+        import con_scene
+        host = options.iso or (Path(DISC.read_text()) if DISC.exists() else None)
+        if not host or not host.is_file():
+            raise ValueError("Choose a Return to Arms ISO first.")
+        game=detect(host, DATA/"disc.profile.json")["game"]
+        binary=ENGINE/"build"/("native-"+game)/"ps2run"
+        data=DATA if number==1 else DATA/"Instances"/str(number)
+        mode,aspect,_,full=display_settings(data)
+        w,h=MODES[mode].split("x")
+        os.environ.update(PS2_KEYS=str(data/"keys.ini"),RTA_PAD=pad_settings(data),
+                          RTA_PAD_EXCLUSIVE="0" if (data/"mixed-input").is_file() else "1",
+                          RTA_ASPECT=RATIOS[aspect],RTA_WIDTH=w,RTA_HEIGHT=h,RTA_FULL=str(full),
+                          PS2_WINDOW_TITLE="Champions Reborn - Champions of Norrath")
+        if getattr(options,"con_characters",False):
+            if number!=1:raise ValueError("Use the primary launcher for universal saves.")
+            import tkinter as tk
+            from tkinter import ttk
+            view=con_scene.universal(CAMPAIGNS,host,binary)
+            if not view["runs"]:raise ValueError("Save a character in Return to Arms first.")
+            window=tk.Tk()
+            window.title("CON preview  |  Shared gold • Preview-only gear • Saves on exit")
+            choice=ttk.Combobox(window,state="readonly",width=80,values=[r["label"] for r in view["runs"]])
+            choice.current(0)
+            choice.pack(fill="x",padx=16,pady=16)
+            picked=[]
+            def select():
+                picked.append(view["runs"][choice.current()]["id"])
+                window.destroy()
+            ttk.Button(window,text="Play with selected character",command=select).pack(pady=12)
+            window.mainloop()
+            if picked:con_scene.universal(CAMPAIGNS,host,binary,picked[0],view["version"])
+        else:con_scene.preview(CAMPAIGNS, host, runner=binary)
+        return 0
     if getattr(options, "register_con", None) or getattr(options, "forget_con", False):
         if number != 1:
             raise ValueError("Use the first launcher window to change the game library.")
@@ -332,9 +369,21 @@ def run(options, number):
     visual=visual_settings(data)
     env["RTA_CONTENT_HASH"], env["RTA_CONTENT_V1"] = digest, payload
     env.pop("RTA_CON_PROFILE", None)
+    env["RTA_CON_ROOT"]=str(CAMPAIGNS)
+    env["RTA_CON_ENGINE"]=str(ENGINE)
+    env.pop("RTA_CON_ASSETS", None)
     donor = rta_campaigns.registry(CAMPAIGNS, game)["con"]
+    assets = None
     if donor["profile"]:
         env["RTA_CON_PROFILE"] = donor["profile"]
+        assets = tempfile.TemporaryDirectory(prefix="Reborn-Assets-")
+        try:
+            subprocess.run([sys.executable, "-I", "-B", "-S", ENGINE/"scripts/con_entry_assets.py",
+                            CAMPAIGNS, path, assets.name], check=True)
+            env["RTA_CON_ASSETS"] = assets.name
+            visual |= NATIVE_MODE
+        except (OSError, subprocess.CalledProcessError) as exc:
+            print("Kelethin unavailable, starting Return to Arms.", exc, file=sys.stderr)
     env["RTA_ITEM_NAMES"] = names
     env["RTA_VISUAL"]=str(visual)
     env["RTA_SHADOW_QUALITY"]=str(shadow_quality(data))

@@ -334,6 +334,11 @@ sealed partial class OnlineRoom : IDisposable
         }
         catch (CryptographicException) { return; }
         int index = BitConverter.ToInt32(payload);
+        if(index==ConPacket){
+            if(from==null && live && snapshot[7] is >=193 and <=196 &&
+               !conInbox[sender].Writer.TryWrite(payload.ToArray()))stop.Cancel();
+            return;
+        }
 #if ROOM_TESTS
         if (index == TestDatagram && from == null && testInbox != null)
         {
@@ -493,11 +498,13 @@ sealed partial class OnlineRoom : IDisposable
                 published=listing;
                 outgoing=[2,..listing];
             }else if(!live && pending!=0 && accepted!=pending &&
+                    (snapshot[7]==0 || ConReady() && card[7]==snapshot[7]) &&
                     card.AsSpan(1).SequenceEqual(snapshot.AsSpan(1+7*seat,7)) &&
                     (seat!=0 || card[0]==snapshot[0])){
                 accepted=pending;
                 outgoing=[3,..BitConverter.GetBytes(pending)];
-            }else if(!live && pending==0 && seat==0 && command[1]==1){
+            }else if(!live && pending==0 && seat==0 && command[1]==1 &&
+                     (snapshot[7]==0 || ConReady())){
                 if(soloDeadline==0){
                     outgoing=[1,(byte)joined,..snapshot];
                     if(CanStartSolo(command))soloDeadline=Environment.TickCount64+2000;
@@ -514,6 +521,77 @@ sealed partial class OnlineRoom : IDisposable
     }
 
     readonly List<(int sender,byte[] packet)> earlyControllers = new();
+    // CON uses only ordered relay delivery. No host file paths or assets on the wire.
+    const int ConPacket=-8101;
+    readonly System.Threading.Channels.Channel<byte[]>[] conInbox=Enumerable.Range(0,4)
+        .Select(_=>System.Threading.Channels.Channel.CreateBounded<byte[]>(8)).ToArray();
+    int conTick;
+    bool ConReady()=>snapshot[0]==0 && snapshot[7] is >=193 and <=196 && joined>=2 &&
+        snapshot[5] is >=2 and <=4 && Enumerable.Range(0,joined).All(i=>
+            snapshot[7*i+7]==snapshot[7] && snapshot[7*i+1] is >=1 and <=7 &&
+            snapshot[7*i+2] is >=1 and <=60 && snapshot[7*i+3]<12 && snapshot[7*i+4]==0);
+
+    internal async Task<byte[]> ConRound(byte[] input){
+        if(!live || !ConReady() || input.Length is 0 or >60)throw new InvalidDataException("Incompatible CON party");
+        var packet=new byte[Payload];
+        BitConverter.TryWriteBytes(packet.AsSpan(),ConPacket);
+        BitConverter.TryWriteBytes(packet.AsSpan(4),conTick++);
+        input.CopyTo(packet,8);
+        for(int i=0;i<players;i++)if(i!=seat)await Send(Encode(i,packet));
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        timeout.CancelAfter(conTick<=3?180000:20000);
+        var result=new byte[input.Length*players];
+        for(int i=0;i<players;i++){
+            var peer=i==seat?packet:await conInbox[i].Reader.ReadAsync(timeout.Token);
+            if(!packet.AsSpan(0,8).SequenceEqual(peer.AsSpan(0,8)))
+                throw new InvalidDataException("Different CON simulation tick");
+            Array.Copy(peer,8,result,i*input.Length,input.Length);
+        }
+        return result;
+    }
+
+    internal async Task RunCon(System.Diagnostics.ProcessStartInfo start){
+        if(!ConReady() || !live)throw new InvalidDataException("Incompatible CON roster");
+        start.ArgumentList.Add(seat.ToString());
+        start.ArgumentList.Add(Convert.ToHexString(snapshot.AsSpan(0,1+7*players)));
+        start.RedirectStandardInput=start.RedirectStandardOutput=true;
+        start.UseShellExecute=false;
+        start.CreateNoWindow=true;
+        using var child=System.Diagnostics.Process.Start(start)??throw new IOException("CON helper unavailable");
+        try{
+            bool sentWorld=false;
+            while(await child.StandardOutput.ReadLineAsync(stop.Token) is string line){
+                if(line=="done"){
+                    await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                    if(child.ExitCode!=0)throw new IOException("CON save failed");
+                    return;
+                }
+                byte[] reply;
+                if(line.StartsWith("world ") && !sentWorld && conTick==1){
+                    sentWorld=true;
+                    byte[] world=new byte[WorldBytes];
+                    var data=Convert.FromHexString(line[6..]);
+                    if(data.Length>world.Length || (seat!=0 && data.Length!=0))throw new InvalidDataException();
+                    data.CopyTo(world,0);
+                    reply=await Campaign(world);
+                }else if(line.StartsWith("sync ") && line.Length<=125){
+                    reply=await ConRound(Convert.FromHexString(line[5..]));
+                }else throw new InvalidDataException("Invalid CON helper message");
+                await child.StandardInput.WriteLineAsync(Convert.ToHexString(reply));
+            }
+            throw new IOException("CON helper closed");
+        }finally{
+            // Let the helper shut down its viewer and remove local scene files on disconnect.
+            if(!child.HasExited){
+                try{
+                    child.StandardInput.Close();
+                    await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(3));
+                }catch(Exception e) when(e is IOException or TimeoutException){
+                    if(!child.HasExited)child.Kill(true);
+                }
+            }
+        }
+    }
     // Called under gate. Each frame has at most three preceding command tails.
     void ReceiveController(int index,int sender,ReadOnlySpan<byte> payload)
     {
@@ -1484,6 +1562,7 @@ sealed partial class OnlineRoom : IDisposable
 // The child process receives a random, same-user pipe name. No local TCP service.
 sealed class GameLink : IDisposable
 {
+    readonly Func<System.Diagnostics.ProcessStartInfo>? conStart;
     readonly NamedPipeServerStream pipe;
     readonly string service;
     readonly string? projectId;
@@ -1524,6 +1603,24 @@ sealed class GameLink : IDisposable
             throw new InvalidDataException("Modified Reborn content requires offline play.");
         ConfigureRoom(start.Environment,game);
         content=start.Environment.TryGetValue("RTA_CONTENT_HASH",out var digest) ? digest??"" : "";
+        start.Environment.Remove("RTA_CON_ONLINE");
+        int discArg=start.ArgumentList.IndexOf("--disc")+1;
+        if(discArg>0 && discArg<start.ArgumentList.Count && content.Length==64 &&
+           start.Environment.TryGetValue("RTA_CON_ENGINE",out var engine) && engine!=null &&
+           start.Environment.TryGetValue("RTA_CON_ROOT",out var campaigns) && campaigns!=null &&
+           start.Environment.ContainsKey("RTA_CON_PROFILE")){
+            string script=Path.Combine(engine,"scripts","con_online.py");
+            if(File.Exists(script)){
+                start.Environment["RTA_CON_ONLINE"]="1";
+                conStart=()=>{
+                    var info=new System.Diagnostics.ProcessStartInfo(OperatingSystem.IsWindows()?
+                        Path.Combine(engine,"tools","portable","python","python.exe"):"python3");
+                    foreach(var arg in new[]{"-I","-B",script,campaigns,start.ArgumentList[discArg],content})
+                        info.ArgumentList.Add(arg);
+                    return info;
+                };
+            }
+        }
         pal=game=="rta-eu-101";
         usSimulation=(pal || game=="rta") && start.Environment.TryGetValue("RTA_US_SIMULATION",out var option) &&
             option=="1" && start.Environment.TryGetValue("RTA_ORIGINAL_LOOP",out var loop) && loop=="1";
@@ -1557,6 +1654,7 @@ sealed class GameLink : IDisposable
     {
         OnlineRoom? room = null;
         Task<byte[]>? transfer = null;
+        Task? conSession=null;
         try
         {
             await pipe.WaitForConnectionAsync();
@@ -1572,6 +1670,7 @@ sealed class GameLink : IDisposable
                     {
                         case 1:
                             room?.Dispose();
+                            conSession=null;
                             transfer=null;
                             room = new OnlineRoom(relayOnly,localCheckpoints);
                             string profile=Encoding.ASCII.GetString(command,2,2)+Encoding.ASCII.GetString(command,8,8);
@@ -1633,7 +1732,20 @@ sealed class GameLink : IDisposable
                                 room=local;
                                 CurrentCode=0;
                             }
-                            await room!.Stage(command,reply,withNames?heroName:null,lobbyNames);
+                            if(conSession==null){
+                                await room!.Stage(command,reply,withNames?heroName:null,lobbyNames);
+                                if(reply[0]==2 && reply[8]!=0){
+                                    if(conStart==null || command[15]!=reply[8])throw new InvalidDataException("CON not accepted");
+                                    conSession=room.RunCon(conStart());
+                                }
+                            }
+                            if(conSession!=null){
+                                // The peer may close its lobby immediately after the final barrier.
+                                reply[8]=command[15];
+                                reply[0]=1;
+                                reply[30]=(byte)(!conSession.IsCompleted?10:conSession.IsCompletedSuccessfully?11:12);
+                                if(conSession.IsFaulted)Console.Error.WriteLine(conSession.Exception?.GetBaseException().Message);
+                            }
                             reply[31]=1;
                             await pipe.WriteAsync(reply);
                             if(withNames)await pipe.WriteAsync(lobbyNames);

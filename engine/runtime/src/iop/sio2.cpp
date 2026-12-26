@@ -4,6 +4,7 @@
 #include "iop.hpp"
 #include "ps2/os.hpp"
 #include "ps2/rta_room.hpp"
+#include "ps2/rta_campaign.hpp"
 #include "ps2/system.hpp"
 
 #include "ps2/state.hpp"
@@ -70,6 +71,7 @@ constexpr std::uint32_t kPageBytes = 528, kPages = 0x4000, kBlockPages = 16;
 constexpr std::size_t kCardBytes = static_cast<std::size_t>(kPageBytes) * kPages;
 
 struct Card {
+    bool con=false; // bind asynchronous writes to the card that produced them
     bool present = false;
     bool looked = false;  // the card file was looked at (once per run: a game resets the IOP several times while it boots)
     std::string file;     // the file this run reads and writes: the one given with --memcard, or the fresh card beside it
@@ -110,15 +112,18 @@ Card g_card;
 // A mirrored write must never modify the image that a later local save,
 // shutdown flush or crash recovery can publish. Access under the card lock.
 struct SessionImage {
-    unsigned revision=0;
+    unsigned revision=0, campaignRevision=0;
     std::vector<std::uint8_t> scratch;
     std::vector<std::uint8_t>& select(Card& card, bool writing){
         const auto& access=room::saveAccess;
-        if(revision!=access.revision || !access.temporary()){
+        const auto& entry=ps2::campaign::kelethin;
+        const bool temporary=entry.selected.load()!=card.con || access.temporary();
+        if(campaignRevision!=entry.revision || revision!=access.revision || !temporary){
             scratch.clear();
+            campaignRevision=entry.revision;
             revision=access.revision;
         }
-        if(writing && access.temporary() && scratch.empty())scratch=card.data;
+        if(writing && temporary && scratch.empty())scratch=card.data;
         return scratch.empty()?card.data:scratch;
     }
 } sessionImage;
@@ -611,6 +616,7 @@ struct SavePipe {
 bool rta_transfer(Card &c, bool save, const char* request=nullptr) {
     if(save && os::env("RTA_READONLY")=="1")return true;
     c.data.resize(kCardBytes);
+    if(c.con && !request)request=save?"store-kelethin":"load-kelethin";
     const char* operation=request?request:!save?"load-prefix":c.completion[0]?"store-completion":"store";
 #ifdef _WIN32
     SavePipe pipe;
@@ -632,8 +638,11 @@ bool rta_transfer(Card &c, bool save, const char* request=nullptr) {
         std::uint8_t count[2]{};
         ok=transfer(count,sizeof count);
         auto bytes=std::size_t(count[0]+256u*count[1])*kPageBytes;
-        ok=ok && bytes && bytes<=kCardBytes && transfer(c.data.data(),bytes);
-        if(ok)std::fill(c.data.begin()+bytes,c.data.end(),0xff);
+        if(ok && !bytes && c.con) c.data.clear(); // identical empty slot sets
+        else {
+            ok=ok && bytes && bytes<=kCardBytes && transfer(c.data.data(),bytes);
+            if(ok)std::fill(c.data.begin()+bytes,c.data.end(),0xff);
+        }
     }
 #ifdef _WIN32
     return pipe.finish() && ok;
@@ -983,6 +992,7 @@ void write_card(bool hurry, bool background=false) {
         try{
             auto snapshot=std::make_unique<Card>();
             snapshot->data=c.data;
+            snapshot->con=c.con;
             std::memcpy(snapshot->completion,c.completion,sizeof c.completion);
             c.publication=std::async(std::launch::async,[image=std::move(snapshot)]{
                 try{return rta_transfer(*image,true);}
@@ -1011,7 +1021,7 @@ void write_card(bool hurry, bool background=false) {
 }
 
 bool record_completion(unsigned flag, const std::uint8_t *config) {
-    if ((flag!=8 && flag!=16 && flag!=32) || os::env("RTA_SAVES").empty() ||
+    if (g_card.con || ps2::campaign::kelethin.selected.load() || (flag!=8 && flag!=16 && flag!=32) || os::env("RTA_SAVES").empty() ||
         os::env("RTA_READONLY")=="1") return false;
     Card &c=g_card;
     std::lock_guard<std::mutex> hold(c.lock);
@@ -1195,15 +1205,37 @@ namespace ps2 {
 // (after the emulation returns, when the window is closed, on Ctrl+C or a crash with hurry set) so that a save is never lost.
 void flush_memory_card(bool hurry) { iop::sio2::flush_cards_now(hurry); }
 
+void switch_campaign_card(bool con) {
+#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    using namespace iop::sio2;
+    load_card();
+    write_card(false);
+    std::lock_guard<std::mutex> hold(g_card.lock);
+    if (!g_card.present || g_card.con==con) return;
+    Card next;
+    next.con=con;
+    if (g_card.dirty || g_card.publishing || !rta_transfer(next,false)) {
+        // Never expose another campaign's slots after a failed swap.
+        g_card.present=false;
+        std::fprintf(stderr,"[campaign] card switch failed, saves disabled\n");
+        return;
+    }
+    if(!next.data.empty()) g_card.data.swap(next.data);
+    g_card.con=con;
+    std::fill_n(g_card.completion,sizeof g_card.completion,0);
+    std::fprintf(stderr,"[campaign] card=%s\n",con?"kelethin":"rta");
+#endif
+}
+
 bool select_library_card(unsigned action, unsigned row, const std::string &generation) {
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
     using namespace iop::sio2;
     static constexpr const char* actions[]={"continue","new","duplicate","create"};
-    if(action>=4 || generation.size()!=19 || generation.find_first_not_of("0123456789")!=std::string::npos ||
+    if(campaign::kelethin.selected.load() || action>=4 || generation.size()!=19 || generation.find_first_not_of("0123456789")!=std::string::npos ||
        os::env("RTA_LIBRARY_SESSION").empty() || os::env("RTA_READONLY")=="1")return false;
     load_card();
     std::lock_guard<std::mutex> hold(g_card.lock);
-    if(!g_card.present || g_card.dirty || g_card.publishing)return false;
+    if(!g_card.present || g_card.con || g_card.dirty || g_card.publishing)return false;
     auto request=std::string("choose-prefix ")+actions[action]+" "+std::to_string(row)+" "+generation;
     Card next;
     if(!rta_transfer(next,false,request.c_str()))return false;

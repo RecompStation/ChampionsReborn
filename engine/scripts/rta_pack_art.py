@@ -254,6 +254,79 @@ def bundle(root,sources,override=None):
                 out+=struct.pack('<II',len(label),len(buf))+label+buf
     return bytes(out)
 
+def bindings(path):
+    """Load the launcher's typed cache. Ignore non-model assets in this view."""
+    if not path.is_file():return {}
+    with path.open("rb") as stream:
+        data=stream.read(LIMIT+1)
+    check(len(data)<=LIMIT and data.startswith(b"RBA1"),"Invalid campaign art cache")
+    pos=4
+    result={}
+    while pos<len(data):
+        check(pos+8<=len(data),"Truncated asset header")
+        n,size=struct.unpack_from("<II",data,pos)
+        pos+=8
+        check(0<n<128 and size>=40 and pos+n+size<=len(data),"Invalid asset length")
+        name=data[pos:pos+n].decode("ascii")
+        pos+=n
+        target,sep,slot=name.partition("/")
+        check(sep and slot in SLOTS,"Unknown asset binding")
+        buf=data[pos:pos+size]
+        pos+=size
+        if not slot.startswith(("texture","model","companion")):continue
+        check(buf[0]<len(KINDS) and KINDS[buf[0]] in SLOTS[slot].split(),"Invalid bound model type")
+        if buf[0]==1:
+            check(size>=48,"Truncated texture")
+            w,h=struct.unpack_from("<II",buf,40)
+            check(0<w<=1024 and 0<h<=1024 and size==48+4*w*h,"Invalid texture dimensions")
+        else:
+            check(0<size-40<=49152*24 and (size-40)%72==0,"Invalid triangle data")
+        result.setdefault(target,{})[slot]=buf
+    return result
+
+
+def material(mesh,image,tex):
+    w,h=struct.unpack_from('<HH',tex)
+    if mesh or image:
+        w,h=struct.unpack_from('<II',image,40) if image else (1,1)
+        data=bytearray(image[48:] if image else bytes([255]*4))
+        for k in range(3):
+            factor=(image[1+k] if image else 255)*(mesh[1+k] if mesh else 255)
+            data[k::4]=data[k::4].translate(bytes(i*factor//65025 for i in range(256)))
+        tex=b'RGBA'+struct.pack('<II',w,h)+data
+    return mesh,tex,w,h
+
+
+def strips(mesh,image,original,w,h,source):
+    if mesh:
+        yield from replacement(mesh,w,h)
+        return
+    for strip in source:
+        if image is not original:
+            tw,th=struct.unpack_from("<HH",original)
+            check(tw and th,"Missing texture dimensions")
+            strip["uv"]=[(u*w/tw,v*h/th) for u,v in strip["uv"]]
+        yield strip
+
+
+def replacement(mesh,w,h):
+    scale,*transform=struct.unpack_from('<7f',mesh,4)
+    for start in range(40,len(mesh),81*24):
+        positions,uv,skin=[],[],[]
+        for x,y,z,u,v,joint in struct.iter_unpack('<5fI',mesh[start:start+81*24]):
+            p=[x*scale,y*scale,z*scale]
+            for k,angle in enumerate(transform[3:]):
+                i,j=(k+1)%3,(k+2)%3
+                c,s=math.cos(math.radians(angle)),math.sin(math.radians(angle))
+                p[i],p[j]=p[i]*c-p[j]*s,p[i]*s+p[j]*c
+            positions.append([p[k]+transform[k] for k in range(3)])
+            uv.append((u*w,v*h))
+            skin.append([(joint,1)])
+        n=len(positions)
+        yield dict(indices=range(n),positions=positions,normals=[(0,0,1)]*n,uv=uv,
+                   skin=skin,triangles=[(i,i+1,i+2) for i in range(0,n,3)])
+
+
 def preview(request):
     a=request['asset']
     return {'compiled':base64.b64encode(cook(a,source(Path(request['folder']),a))).decode()}

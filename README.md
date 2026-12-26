@@ -25,7 +25,30 @@ Download the setup for your platform manually. Both 0.3.1 packages exceed the ol
 
 Build Return to Arms, then open **Game Library** in the first launcher window to verify a USA or European Champions of Norrath ISO. This indexes both DVD layers locally and leaves Choose ISO and the active RTA build unchanged. Keep the ISO available. If you move it, use Change / Verify ISO. Forget CON ISO unlinks the registration and retains the image, cache and saves.
 
-Rebuild both installed RTA editions after updating. Choose **Modes → player count → Campaign** or **Select Mode → New Campaign / Load Campaign** as lobby host. CON is indexed for development and cannot yet start a game. Return to Arms and Arena remain available without it.
+Rebuild your selected Return to Arms edition once. Choose Play, then
+Modes > player count > Campaign > Champions of Norrath (No Saves).
+Kelethin runs in the same game window with the normal character menus,
+controls and inventory. Registering a CON disc enables native rendering
+for both campaigns while the disc is available. The launcher prepares
+local assets before the title screen.
+
+This offline CON test covers Kelethin and the Lesser Faydark lift landing.
+Clear the goblins in Kelethin, then interact with the lift near Thareil.
+Use the lift at the landing to return. The rest of the forest is unfinished.
+Progress is discarded when you leave the campaign. Machine state snapshots
+are disabled. Use Return to Arms for normal saved gameplay.
+
+### Online CON preview
+
+Rebuild your RTA edition and register CON in Game Library on each computer. US and EU RTA players can share a room. Everyone needs the same CON edition and matching gameplay updates. The forest layouts differ between CON editions.
+
+1. Host a multiplayer room in the primary game window. Choose **Select Mode → New Campaign → Champions of Norrath** and select the difficulty.
+2. Everyone imports or creates a character. Guests choose **Join CON preview**. The host selects **Start Game**. Leave the game running while the exploration window opens.
+3. Move with **WASD**, attack with **J** or **K**, and press **F** to regroup. The host controls travel, pickups, dialogue (**E** and arrow keys), the journal (**Q**), inventory (**I**) and potions (**H**). The host can exit with **Esc** outside menus. Closing any exploration window ends the session for everyone.
+
+The host keeps one automatic checkpoint per CON edition and difficulty. **New Campaign** replaces that slot after the first synchronized frame and retains one previous copy. After a disconnect, create a fresh room with the same host and choose **Load Campaign → Champions of Norrath** at the same difficulty. Guests reselect characters and regroup near the host.
+
+This preview covers Kelethin and two forest sectors. Party level affects combat. Players use the test model and share resources. Online progress stays separate from CON Characters, offline exploration and RTA saves.
 
 ### Universal saves in this checkout
 
@@ -239,8 +262,8 @@ See [engine/LICENSE](engine/LICENSE) for the upstream MIT notice and [the player
 
 RecompEngine offers two rendering modes. Original is the default and keeps
 the compatibility renderer. To try the experimental Reborn Renderer, select it
-under Visual > Rendering Mode, apply the change and restart. Native animation
-adds foot placement and tail motion on supported rigs.
+under Visual > Rendering Mode, apply the change and restart. **Dynamic Animations**
+improves foot placement on uneven terrain and adds natural tail movement to supported characters.
 
 Keep your ISO available. The compact asset cache uses about 444 MiB per
 edition and streams large textures from the ISO. With less than 2 GiB free,
@@ -272,7 +295,7 @@ Use **Visual** in the launcher or **Options > Visual** in the title and pause me
   the longest reach. Existing enabled shadow settings start at Medium
   unless a level has been saved. Original renderer keeps Original and
   Enhanced. Casters outside the submitted scene can be missing.
-- **Advanced** keeps Native animation available. Original also offers Native
+- **Advanced** keeps Dynamic Animations available. Original also offers Native
   character meshes, Enhanced geometry and Contact shadows. In the launchers,
   unavailable settings are disabled and retain their values when switching modes.
 

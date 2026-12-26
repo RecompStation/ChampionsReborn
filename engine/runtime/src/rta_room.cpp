@@ -4775,7 +4775,7 @@ void finishDiscFrame(){
             for(unsigned j=0;j<121;++j)intact&=ld8(line+3+j)=='A'+j%26;
             if(intact)std::fprintf(stderr,"[room] disc chat delivered 121 P2\n");
         }
-    }else onlineChat.disable();
+    }else onlineChat.disable(false); // transient disc chat interruption
     if(!loop.reset && loop.tick==120 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1" &&
        os::env("RTA_DISC_POTION")=="1"){
         constexpr unsigned top=0x1fff000;
@@ -5482,6 +5482,10 @@ void join(const std::string &ip) {
 // Keep controller negotiation stopped until everyone commits a character.
 bool Lobby::ready() const {
     if(!occupied || occupied>4 || character.empty())return false;
+    if(con){
+        if(occupied<2 || mode!=0 || !conEdition() || (con!=conEdition() && con!=conEdition()+1))return false;
+        for(unsigned i=0;i<occupied;++i)if(cards[i][6]!=con)return false;
+    }
     if(occupied==1 && (!hosting || localSeat || mode>=3))return false;
     for(unsigned i=0;i<occupied;++i)if(!cards[i][0])return false;
     return true;
@@ -5604,6 +5608,7 @@ void stage(bool start){
     unsigned char message[32]{};
     if(start && s.ready())std::fprintf(stderr,"[room] lobby start seats %u ready %d host %d mode %u\n",occupied,int(s.ready()),int(hosting),s.mode);
     message[0]=s.mode;
+    message[7]=hosting?s.con:s.confirmedCon;
     message[4]=s.creating;
     if(hosting && s.mode==0)message[5]=1+s.newDifficulty;
     if(hosting && s.mode==1 && campaign.size()==0x4bc78)
@@ -5615,17 +5620,32 @@ void stage(bool start){
 
     const unsigned action=start && hosting && s.ready()?(s.soloStart==2 && occupied==1?2:1):0;
     if(!callLauncher(14,action,0,message) ||
-       message[1]>3 || message[0]>3){fail();return;}
+       message[1]>3 || message[0]>3){
+        const bool party=s.con!=0;
+        fail();
+        if(party)lobbyState.conStatus=12;
+        return;
+    }
     s.nameBridge=message[31]==1;
     if(message[0]==3)return;
     if(action==2 && message[0]==2)std::fprintf(stderr,"[room] local solo start confirmed\n");
     s.soloStart=hosting && occupied==1 && message[0]==0?message[30]:0;
-    if(!hosting)s.mode=message[1];
+    if(!hosting){
+        s.mode=message[1];
+        if(s.con!=message[8])s.confirmedCon=0;
+        s.con=message[8];
+    }
+    if(message[30]>=10){
+        s.conStatus=message[30];
+        s.locked=true;
+        if(s.conStatus!=10){fail();lobbyState.conStatus=message[30];}
+        return;
+    }
     if(message[0]==2 && s.mode!=message[1]){fail();return;}
     s.locked=message[0]!=0;
     std::memcpy(s.cards,message+2,sizeof s.cards);
     if(message[0]!=2 || state!=staging)return;
-    if(!s.ready() || (s.mode==1 && hosting && !validCampaign(campaign))){fail();return;}
+    if(s.con || !s.ready() || (s.mode==1 && hosting && !validCampaign(campaign))){fail();return;}
     const unsigned value=s.cards[0][4];
     if(s.mode==0){
         if(value<2 || value>4 || (hosting && (value!=1+s.newDifficulty || s.newDifficulty>s.unlocked()))){
@@ -5932,7 +5952,7 @@ static bool startDiscCampaign(){
 void beginArea() {
 
     if(!managed || state!=playing || loadingArea || !destinationAddress || !ld8(destinationAddress))return;
-    onlineChat.disable();
+    onlineChat.disable(false); // travel can resume the same session
     // Exit Multiplayer counts down in 1DBE14, then 1DBE80 returns
     // only this console to the title. Never hold it at a party barrier.
     if(nativeProbe::discMode && (loop.departing & (1u<<localSeat)) &&

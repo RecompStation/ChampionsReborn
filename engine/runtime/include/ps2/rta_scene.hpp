@@ -1,5 +1,6 @@
 #pragma once
 #include "ps2/os.hpp"
+#include "ps2/rta_campaign.hpp"
 #include "ps2/disc.hpp"
 #include "ps2/rta_archive.hpp"
 #include "ps2/rta_drop.hpp"
@@ -51,6 +52,8 @@ inline auto output(const char *suffix){
     return os::path(os::env("RTA_SCENE_DIR"))/("scene-"+std::to_string(target)+suffix);
 }
 inline bool valid(unsigned p,unsigned bytes){
+    if(p>=campaign::orcResources && p<(campaign::orcVtable+0x200) && campaign::orcInstalled && campaign::kelethin.selected.load())
+        return !(p&3) && bytes<=(campaign::orcVtable+0x200)-p;
     return p>=0x100000 && !(p&3) && p<=0x2000000-bytes;
 }
 template<size_t N> struct Vector {
@@ -435,7 +438,7 @@ struct ActorPool {
             return end && std::string_view(str,end-str).ends_with(".vif");
         };
         unsigned archive=ld32(p+36);
-        if(valid(archive,16) && ld16(p+562) && vif(ld32(archive+8),80) && mesh(ld32(archive+12)))
+        if(valid(archive,16) && (ld16(p+562) || archive==campaign::orcResources) && vif(ld32(archive+8),80) && mesh(ld32(archive+12)))
             return ld32(archive+12);
         // Scripted characters store the archive names inline. Smaller
         // animated ambient actors have a resident mesh/texture pair.
@@ -1009,6 +1012,9 @@ inline void rosterActors(unsigned desc,bool inventory){
             auto value=[&](unsigned off){return std::bit_cast<float>(ld32(p+off));};
             auto& player=models.entity[currentPose-1];
             float height=value(32);
+            if(campaign::kelethin.selected.load() && !i && frame_count()%50==0)
+                std::fprintf(stderr,"[campaign] frame=%llu player=%.2f,%.2f,%.2f\n",
+                    (unsigned long long)frame_count(),value(16),value(20),value(24));
             player.lightOrigin={value(16),value(20),value(24)+height*.5f};
             player.sampleCrystal=height>0 && height<512 && player.lightOrigin.finite();
         }
@@ -1031,11 +1037,12 @@ inline void rosterActors(unsigned desc,bool inventory){
 // Enemy equipment is a separate object linked from the combat record.
 // Its two visibility bits select VIF/TEX pairs in the active weapon bank.
 inline void enemyGear(unsigned p,unsigned body,unsigned archive,bool pal){
+    const bool cleaver=archive==campaign::orcResources && ld32(p+72)==campaign::orcVtable;
     unsigned gear=ld32(p+80);
-    if(!currentPose || gear<p+968 || gear>p+1280-12 || !valid(gear,12))return;
-    const unsigned type=ld32(gear)-(pal?0x2240u:0u);
+    if(!currentPose || (!cleaver && (gear<p+968 || gear>p+1280-12 || !valid(gear,12))))return;
+    const unsigned type=cleaver?0:ld32(gear)-(pal?0x2240u:0u);
     const bool paired=type==0x50ce70 || type==0x50cda0;
-    if(!paired && type!=0x50cf40)return;
+    if(!cleaver && !paired && type!=0x50cf40)return;
     unsigned delta=pal?0x1900:0;
     // Goblins and orcs load weapons separately. Ogres and other
     // single-bank enemies keep the weapons alongside the body.
@@ -1071,6 +1078,7 @@ inline void enemyGear(unsigned p,unsigned body,unsigned archive,bool pal){
             std::fprintf(stderr,"[room] enemy grip %u %s slot %u joint %u\n",unsigned(frame_count()),
                          reinterpret_cast<const char*>(g_ram+ld32(row)),slot,ld32(grip));
     };
+    if(cleaver){hand(15);return;}
     unsigned flags=ld8(gear+4);
     if(flags&1)hand(ld8(gear+8));
     if(paired && (flags&2) && gear+152<p+1280)hand(ld8(gear+152));
@@ -1136,7 +1144,7 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
         // resident model's paired TEX to disambiguate the imported material.
         unsigned texture=ld32(p+1064)==model?ld32(p+1068):0;
         unsigned archive=ld32(p+36);
-        if(!texture && !preview.outfit && ld16(p+562) && valid(archive,24) && ld32(archive+12)==model){
+        if(!texture && !preview.outfit && (ld16(p+562) || archive==campaign::orcResources) && valid(archive,24) && ld32(archive+12)==model){
             unsigned name=ld32(archive+16),image=ld32(archive+20);
             if(valid(name,80) && valid(image,768)){
                 auto s=reinterpret_cast<const char*>(g_ram+name);
@@ -1154,8 +1162,16 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
         using champions::EntityKind;
         auto kind=preview.outfit?EntityKind::preview:
             ld32(p+1064)==model?EntityKind::npc:
-            ld16(p+562) && valid(ld32(p+36),16)?EntityKind::enemy:EntityKind::actor;
+            (ld16(p+562) || archive==campaign::orcResources) && valid(ld32(p+36),16)?EntityKind::enemy:EntityKind::actor;
         if(kind==EntityKind::enemy && ld32(archive+12)==model)enemyGear(p,model,archive,desc==0x4516c8);
+        if(kind==EntityKind::enemy && campaign::kelethin.selected.load() && frame_count()%10==0){
+            const auto name=ld32(archive+8);
+            const char* mesh=ld32(archive+12)==model && valid(name,64)
+                ?reinterpret_cast<const char*>(g_ram+name):"unknown";
+            std::fprintf(stderr,"[campaign-actor] frame=%llu actor=%x serial=%u hp=%.2f max=%.2f mesh=%.64s\n",
+                (unsigned long long)frame_count(),p,ld32(p+72),std::bit_cast<float>(ld32(p+552)),
+                std::bit_cast<float>(ld32(p+556)),mesh);
+        }
         models.classify(first,kind);
         if(models.poses>first+1)models.classify(first+1,EntityKind::equipment,first);
         static const bool trace=os::env("RTA_ENTITY_TRACE")=="1";
@@ -1185,6 +1201,17 @@ inline void residentProps(unsigned desc,unsigned width,unsigned height,champions
       for(unsigned p=stride==384?pool.start:actors.start;p<(stride==384?pool.end:actors.end);p+=stride){
         auto item=stride==384?pool.lookup(p):largeProp(actors,p,desc-0xc08);
         unsigned type=ld32(p+72)-pool.delta;
+        // Observe scripted containers before culling. An offscreen model
+        // must not count as a successful break in the lifecycle test.
+        if(lifecycleTrace && frame_count()%5==0 && stride==384 && !pool.slots.vacant[(p-pool.start)/384]){
+            if(type==0x513330 && (item.mesh || PropPool::broken(p,type)))
+                std::fprintf(stderr,"[container-life] frame=%llu slot=%u model=%.32s state=%u mesh=%x\n",
+                    (unsigned long long)frame_count(),(p-pool.start)/384,
+                    reinterpret_cast<const char*>(g_ram+p+76),ld32(p+316),item.mesh);
+            if(type==0x511d58 && item.physics && PropPool::debris(p))
+                std::fprintf(stderr,"[container-debris] frame=%llu model=%.32s\n",
+                    (unsigned long long)frame_count(),reinterpret_cast<const char*>(g_ram+p+100));
+        }
         // The save point carries a live local light. Its signed colour and
         // inverse squared radius feed the original terrain vertex program.
         if(stride==384 && type==0x50dc78 && item.mesh && lights.count<std::size(lights.sources)){

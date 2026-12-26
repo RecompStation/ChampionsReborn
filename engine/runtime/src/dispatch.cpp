@@ -1,4 +1,5 @@
 #include "interp.hpp"
+#include "ps2/rta_campaign.hpp"
 
 #include "ps2/ee_live.hpp"
 #include "ps2/generated.hpp"
@@ -453,6 +454,8 @@ void dispatch(Cpu &c, std::uint32_t, std::uint32_t depth) {
     const std::uint32_t pc = c.pc;
     if (pc & kUnwind) return;
     if (pc == kHandlerReturn || pc == kIdle) return;
+    if (pc-campaign::orcBase<campaign::orcSize && campaign::orcInstalled)
+        [[clang::musttail]] return interpret(c, 0u, depth);
     if (g_forced.on && interp_forced(pc)) [[clang::musttail]] return interpret(c, 0u, depth);
     const UnitInfo *u = unit_for(pc);
     const std::uint16_t id = u ? u->entries[(pc - u->base) >> 2] : 0;

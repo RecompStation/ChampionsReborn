@@ -14,6 +14,48 @@ from tkinter import ttk, filedialog, messagebox
 from scenery import BG, PANEL, INK, GOLD, SERIF, THEMES, Scenery, styles
 
 
+def attach_tooltip(widget, text):
+    pending = popup = None
+
+    def hide(event):
+        nonlocal pending, popup
+        if pending is not None:
+            widget.after_cancel(pending)
+            pending = None
+        if popup is not None:
+            popup.destroy()
+            popup = None
+
+    def show():
+        nonlocal pending, popup
+        pending = None
+        if not widget.winfo_viewable():
+            return
+        popup = tk.Toplevel(widget)
+        popup.withdraw()
+        popup.overrideredirect(True)
+        tk.Label(popup, text=text, background=PANEL, foreground=INK, justify="left",
+                 wraplength=340, padx=10, pady=6, highlightthickness=1,
+                 highlightbackground=GOLD).pack()
+        popup.update_idletasks()
+        x = min(widget.winfo_rootx(), widget.winfo_screenwidth()-popup.winfo_reqwidth())
+        y = widget.winfo_rooty()+widget.winfo_height()+3
+        if y+popup.winfo_reqheight()>widget.winfo_screenheight():
+            y = widget.winfo_rooty()-popup.winfo_reqheight()-3
+        popup.geometry(f"+{max(0,x)}+{max(0,y)}")
+        popup.deiconify()
+
+    def schedule(event):
+        nonlocal pending
+        hide(event)
+        pending = widget.after(500, show)
+
+    for event in ("<Enter>", "<FocusIn>"):
+        widget.bind(event, schedule, add=True)
+    for event in ("<Leave>", "<FocusOut>", "<Unmap>", "<Escape>", "<ButtonPress>"):
+        widget.bind(event, hide, add=True)
+
+
 def choose_characters(runs):
     window = tk.Tk()
     window.title("Champions Reborn | Characters")
@@ -389,7 +431,7 @@ class Desktop:
         options=[(16,"Anti-aliasing"),(131072,"Anisotropic filtering (Reborn Renderer)"),
                  (32,"HD texture packs (restart)"),
                  (64,"Ambient Occlusion"),(128,"Bloom"),(8192,"Reflections"),(256,"Distance haze"),
-                 (1024,"Native animation")]
+                 (1024,"Dynamic Animations")]
         hybrid_options=[(1,"Native character meshes (Original)"),(512,"Enhanced geometry"),(4,"Contact shadows (Original)")]
         self.visual={}
         self.visual_boxes={}
@@ -402,6 +444,8 @@ class Desktop:
                 box=ttk.Checkbutton(row,text=label,variable=self.visual[flag],width=34)
                 box.pack(side="left")
                 self.visual_boxes[flag]=box
+                if flag==1024:
+                    attach_tooltip(box, "Improves foot placement on uneven terrain and adds natural tail movement to supported characters.")
         variants.pack(fill="x")
         self.hybrid_rows=[self.visual_boxes[f].master for f in (1,4)]
         self.native_rows=[]
@@ -749,6 +793,21 @@ class Desktop:
                   "\nChanging this disc leaves your Return to Arms selection intact.",
                   wraplength=540).pack(anchor="w", padx=20, pady=10)
 
+        if region:
+            languages = ("en", "fr", "de", "es")
+            path = self.app.CAMPAIGNS / "language.txt"
+            try:
+                current = languages.index(path.read_text(encoding="ascii").strip())
+            except (ValueError, OSError):
+                current = 0
+            ttk.Label(dialog, text="CON subtitles and item names").pack(anchor="w", padx=20)
+            language = ttk.Combobox(dialog, state="readonly", values=("English", "Français", "Deutsch", "Español"))
+            language.current(current)
+            language.pack(anchor="w", padx=20, pady=5)
+            def select_language(event):
+                rta_campaigns.atomic(path, languages[language.current()].encode("ascii"))
+            language.bind("<<ComboboxSelected>>", select_language)
+
         def change():
             path = filedialog.askopenfilename(parent=dialog, title="Choose Champions of Norrath",
                                               filetypes=[("Disc image", "*.iso *.ISO")])
@@ -762,7 +821,7 @@ class Desktop:
 
         for label, callback in (("Change / Verify ISO" if region else "Add CON ISO", change),
                                 ("Forget CON ISO", forget), ("Close", dialog.destroy)):
-            if callback != forget or region:
+            if callback == change or callback == dialog.destroy or region:
                 ttk.Button(dialog, text=label, command=callback).pack(side="left", padx=12, pady=16)
 
     def launch(self,*args):

@@ -1,5 +1,6 @@
 #pragma once
 #include "champions/frame.hpp"
+#include "ps2/rta_campaign.hpp"
 #include "champions/heightfield.hpp"
 #include "champions/entities.hpp"
 #include "ps2/rta_live.hpp"
@@ -28,62 +29,8 @@ struct Terrain : champions::display::MaterialLibrary {
         }
         return color;
     }
-    // WORLD grid offsets point into a separate index block. Height data
-    // are shared across rotated and reflected instances.
     bool importCollision(std::span<const Byte> bytes){
-        if(bytes.size()<132)return false;
-        auto data=bytes.data();
-        auto word=[&](unsigned i){return load<unsigned>(data+i);};
-        auto signedWord=[&](unsigned i){return load<int>(data+i);};
-        auto half=[&](unsigned i){return load<std::int16_t>(data+i);};
-        auto fits=[&](unsigned offset,Key size){
-            return offset<=bytes.size() && size<=bytes.size()-offset;
-        };
-        champions::HeightField field;
-        field.originX=signedWord(8);field.originY=signedWord(12);
-        field.inverseCell=std::bit_cast<float>(0x3bccccccu);
-        field.columns=word(16);field.rows=word(20);
-        auto grid=word(24),count=word(28),table=word(32),lists=word(120);
-        Key cells=Key(field.columns)*field.rows;
-        if(field.originX < -65536 || field.originX>65536 || field.originY < -65536 || field.originY>65536)return false;
-        if(!cells || cells>65536 || count>65535 || !fits(table,36ull*count) ||
-           !fits(grid,4*cells) || lists>=grid)return false;
-        std::unordered_map<unsigned,unsigned> sources;
-        constexpr float unit=std::bit_cast<float>(0x38000100u);
-        for(unsigned i=0;i<count;i++){
-            unsigned at=table+i*36,src=word(at+12);
-            if(!fits(src,20))return false;
-            auto w=word(src+8),h=word(src+12);
-            Key n=Key(w)*h;
-            if(!n || n>4194304 || !fits(src+20,2*n))return false;
-            auto [it,fresh]=sources.emplace(src,unsigned(field.heights.size()));
-            if(fresh){
-                if(field.heights.size()+n>4194304)return false;
-                // WORLD stores signed elevation in the upper twelve bits.
-                // Decode once per shared grid for both supported discs.
-                for(unsigned j=0;j<n;j++)field.heights.push_back(half(src+20+2*j)>>4);
-            }
-            int z=signedWord(at+28);
-            if(z<-1000000 || z>1000000)return false;
-            field.patches.push_back({half(at),half(at+2),half(at+4),half(at+6),
-                float(signedWord(at+20)),float(signedWord(at+24)),field.product(half(at+32),unit),field.product(half(at+34),unit),
-                z,bool(word(at+16)&1),signedWord(src),signedWord(src+4),w,h,it->second,half(src+16)});
-        }
-        for(unsigned i=0;i<cells;i++){
-            field.starts.push_back(unsigned(field.indices.size()));
-            auto off=word(grid+4*i);
-            if(off>=grid-lists || off%2)return false;
-            for(unsigned at=lists+off;;at+=2){
-                if(at+2>grid)return false;
-                auto index=load<std::uint16_t>(data+at);
-                if(index==65535)break;
-                if(index>=count || field.indices.size()>=1048576)return false;
-                if(!(word(table+36*index+16)&2))field.indices.push_back(index);
-            }
-        }
-        field.starts.push_back(unsigned(field.indices.size()));
-        collision=std::move(field);
-        return true;
+        return collision.importWorld(bytes);
     }
     void readCollision(const Bank::Placement& place){
         auto start=area(place);
@@ -102,6 +49,7 @@ struct Terrain : champions::display::MaterialLibrary {
     std::array<champions::lighting::Flame,512> flames{};
     // OBJECTS.OB uses a variable record length and a separate string pool.
     // Colours for flames are renderer defaults. Locations come from the ISO.
+    unsigned backdrop{};
     void readLights(const Bank::Placement& place){
         auto offset=load<Key>(place.data()+120);
         auto size=load<Id>(place.data()+128);
@@ -109,9 +57,16 @@ struct Terrain : champions::display::MaterialLibrary {
         files.disc.clear();
         packet.resize(size);
         if(!files.disc.seekg(offset) || !files.disc.read(reinterpret_cast<char*>(packet.data()),size))return;
-        auto data=packet.data();
+        importLights(packet);
+    }
+    void importLights(std::span<const Byte> bytesIn){
+        if(bytesIn.size()<8)return;
+        auto data=bytesIn.data();
+        auto size=bytesIn.size();
         auto count=load<Id>(data),pool=load<Id>(data+4);
         if(pool<8 || pool>size || count>(pool-8)/24)return;
+        const bool auditSupport=donorTerrain && os::env("RTA_ENGINE_STATS")=="1";
+        unsigned checked=0,unsupported=0;
         unsigned at=8;
         for(unsigned i=0;i<count;i++){
             if(at>pool-24)return;
@@ -120,11 +75,32 @@ struct Terrain : champions::display::MaterialLibrary {
             if(bytes<24 || bytes>pool-at || id>=size-pool)return;
             at+=bytes;
             auto text=reinterpret_cast<const char*>(data+pool+id);
-            auto end=static_cast<const char*>(std::memchr(text,0,std::min(80u,size-pool-id)));
+            auto end=static_cast<const char*>(std::memchr(text,0,std::min<std::size_t>(80,size-pool-id)));
             if(!end)continue;
             std::string_view name(text,end-text);
             Vec v{load<float>(p+8),load<float>(p+12),load<float>(p+16)};
+            if(auditSupport && (name=="Player1" || name=="NPC" || name=="Savepoint" ||
+                    name.starts_with("goblin") || name.starts_with("woodelf") || name.starts_with("kelbask"))){
+                // Compare the authored position against the same imported
+                // patches as gameplay. Never snap an actor to an overhead bridge.
+                ++checked;
+                auto floor=collision.floorAt(v.x,v.y,v.z,12);
+                if(!floor || std::abs(*floor-v.z)>12){
+                    ++unsupported;
+                    std::fprintf(stderr,"[campaign] unsupported=%.*s at=%.2f,%.2f,%.2f\n",
+                        int(name.size()),name.data(),v.x,v.y,v.z);
+                }
+            }
             if(!v.finite())continue;
+            if(donorTerrain){
+                if(name=="Ambient_Light")sky.ambient=v;
+                if(name=="Directional_Light")sky.direct=v;
+                if(name=="Directional_LightD")sky.direction=v;
+                if(name=="clearColor"){
+                    auto channel=[](float x){return unsigned(std::clamp(x,0.f,255.f));};
+                    backdrop=channel(v.x)|(channel(v.y)<<8)|(channel(v.z)<<16);
+                }
+            }
             if(name=="charAmbient_Light")actors.ambient=v;
             else if(name=="charDirectional_Light")actors.direct=v;
             else if(name=="charDirectional_LightD")actors.direction=v;
@@ -133,6 +109,7 @@ struct Terrain : champions::display::MaterialLibrary {
                 fixtures.push_back({v+Vec{0,0,torch?12.f:6.f},{86,45,16},torch?68.f:92.f});
             }
         }
+        if(auditSupport)std::fprintf(stderr,"[campaign] placements=%u unsupported=%u\n",checked,unsupported);
     }
     std::unordered_map<Id,Id> strips;
     Bank files;
@@ -199,7 +176,7 @@ struct Terrain : champions::display::MaterialLibrary {
     void reset(Key key){
         clearMaterials();
         previewPlan=false;
-        level=key;sceneName=0;sky={};actors={};fixtures.clear();flames={};strips.clear();depthScale=0;staged.clear();
+        donorTerrain=false;backdrop=0;level=key;sceneName=0;sky={};actors={};fixtures.clear();flames={};strips.clear();depthScale=0;staged.clear();
         drawn=cleared=false;groups.clear();visible.clear();triangles.clear();words=0;
         files.library.collect();files.library.ready.clear();
         collision={};spatial={};world={};world.reset(0);
@@ -389,6 +366,72 @@ struct Terrain : champions::display::MaterialLibrary {
         auto p=files.placements[found->second-1].data();
         return load<Id>(p+76)==count && load<Id>(p+80)==table?found->second:0;
     }
+    bool donorTerrain=false;
+    void loadCampaignArea(bool forest,const campaign::CaveFloor* cave){
+        const auto& entry=campaign::kelethin;
+        champions::assets::Asset asset;
+        auto trip=forest?entry.destination():nullptr;
+        champions::assets::require(!forest || entry.trips.empty() || trip);
+        std::ifstream in(os::path(trip?trip->pages.front():cave?cave->terrain:forest?entry.forestTerrain:entry.terrain),std::ios::binary);
+        asset.load(in);
+        if(trip || (cave && !cave->pages.empty())){
+            auto& pages=trip?trip->pages:cave->pages;
+            // CAQ pages have local texture, mesh, vertex and index numbers.
+            // Keep one scene and one collision grid for the entire visit.
+            asset.vertices.clear();
+            auto& dst=asset.scene;
+            for(size_t i=1;i<pages.size();++i){
+                std::ifstream stream(os::path(pages[i]),std::ios::binary);
+                champions::assets::Asset part;
+                part.load(stream);
+                auto& src=part.scene;
+                Id vertex=Id(dst.vertices.size()),index=Id(dst.indices.size()),base=Id(asset.textures.size());
+                for(auto m:src.meshes){
+                    champions::assets::require(m.material && m.material<=part.textures.size());
+                    m.first+=index;
+                    m.material+=base;
+                    dst.nodes.push_back({champions::Kind::surface,0,Id(dst.meshes.size())});
+                    dst.meshes.push_back(m);
+                }
+                for(auto j:src.indices)dst.indices.push_back(j+vertex);
+                dst.vertices.insert(dst.vertices.end(),src.vertices.begin(),src.vertices.end());
+                for(size_t j=1;j<src.materials.size();++j){
+                    auto mat=src.materials[j];
+                    mat.texture+=base;
+                    dst.materials.push_back(mat);
+                }
+                for(auto& texture:part.textures)asset.textures.push_back(std::move(texture));
+            }
+            std::fprintf(stderr,"[travel] visiting %s pages=%zu\n",trip?trip->name.c_str():cave->location.c_str(),pages.size());
+        }
+        // Asset slot zero is untextured. Live terrain uses dense texture IDs.
+        for(auto& m:asset.scene.meshes){
+            champions::assets::require(m.material && m.material<=asset.textures.size());
+            --m.material;
+        }
+        asset.scene.materials.erase(asset.scene.materials.begin());
+        const auto directory=cave?std::span<const Byte>(cave->archive):forest?std::span<const Byte>(trip?trip->archive:entry.forest):std::span<const Byte>(entry.archive).first(608592);
+        champions::assets::require(importCollision(cave?directory.subspan(cave->worldOffset,cave->worldSize):forest?directory.subspan(15616,1495588):directory.subspan(117248,454184)));
+        auto count=load<Id>(directory.data());
+        champions::assets::require(count<=(directory.size()-4)/12);
+        for(Id i=0;i<count;++i){
+            auto record=directory.data()+4+i*12;
+            auto name=load<Id>(record);
+            if(name>directory.size()-11 || std::memcmp(directory.data()+name,"objects.ob",11))continue;
+            auto offset=load<Id>(record+4),size=load<Id>(record+8);
+            champions::assets::require(offset<=directory.size() && size<=directory.size()-offset);
+            importLights(directory.subspan(offset,size));
+            break;
+        }
+        champions::assets::require(sky.valid() && actors.valid());
+        world=std::move(asset.scene);
+        maps=std::move(asset.textures);
+        images.resize(maps.size());
+        sources.resize(maps.size());
+        for(Id i=0;i<maps.size();++i)publishTerrain(i);
+        std::fprintf(stderr,"[campaign] %s meshes=%zu textures=%zu patches=%zu\n",cave?cave->slot.c_str():forest?"Faydark":"Kelethin",
+            world.meshes.size(),maps.size(),collision.patches.size());
+    }
     void update(Id anchor,const std::string& dir,const std::string& iso){
         if(!anchor){
             if(level && ++framesAway>=30)reset(0);
@@ -400,8 +443,20 @@ struct Terrain : champions::display::MaterialLibrary {
         framesAway=0;
         auto key=area(list[anchor-1]);
         if(!key)return;
-        if(key!=level){
+        const auto areaName=load<Key>(list[anchor-1].data()+68);
+        const bool forest=areaName==0x31796166; // fay1
+        auto cave=campaign::kelethin.cave(areaName);
+        bool donor=campaign::kelethin.selected.load() && (areaName==0x627568 || forest || cave);
+        if(key!=level || donorTerrain!=donor){
             reset(key);
+            donorTerrain=donor;
+            if(donor){
+                sceneName=forest?0x316b726164796166ull:0x6e696874656c656bull; // faydark1 / kelethin
+                if(forest)campaign::kelethin.visitedForest=true;
+                if(cave)sceneName=areaName;
+                loadCampaignArea(forest,cave);
+                return;
+            }
             sceneName=load<Key>(list[anchor-1].data()+68);
             auto light=[&](int pos){
                 auto p=list[anchor-1].data()+pos;
@@ -461,6 +516,8 @@ struct Terrain : champions::display::MaterialLibrary {
         auto onScreen=[&](const champions::Bounds& box){
             return view && (view!=&this->view || inRange(box)) && view->visible(box,{});
         };
+        // All trial textures are resident. There are no RTA bank offsets for these maps.
+        if(donorTerrain)return 0;
         needed.assign(maps.size(),0);
         spatial.query(world.meshes,[&](auto& box){
             auto lo=box.lo-center,hi=box.hi-center;

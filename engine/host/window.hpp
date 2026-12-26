@@ -10,3 +10,4 @@ void while_window_answers(const std::function<void()> &work);
 // reads SDL's events, the keyboard and the game controllers into the console's two controller ports (once a frame in a window
 // run); host/pad_test.cpp calls it without a window
 void poll_input();
+void replay_input_activity(unsigned keys, unsigned buttons);

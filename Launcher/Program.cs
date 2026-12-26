@@ -804,12 +804,19 @@ partial class Champions : Form, IMessageFilter {
             (16,"Anti-aliasing"),(131072,"Anisotropic filtering (Reborn Renderer)"),
             (32,"HD texture packs (restart)"),
             (64,"Ambient Occlusion"),(128,"Bloom"),(8192,"Reflections"),(256,"Distance haze"),
-            (1024,"Native animation"),
+            (1024,"Dynamic Animations"),
             (1,"Native character meshes (Original)"),(512,"Enhanced geometry"),(4,"Contact shadows (Original)")];
         var checks=new Dictionary<int,CheckBox>();
         for(int i=0;i<options.Length;i++){
             var (flag,label)=options[i];
             var box=Add(page,new BrassCheck(),(i%2)*367,121+(i/2)*25,360,25,label);
+            if(flag==1024){
+                const string hint="Improves foot placement on uneven terrain and adds natural tail movement to supported characters.";
+                var tip=new ToolTip{ShowAlways=true,AutoPopDelay=10000};
+                tip.SetToolTip(box,hint);
+                box.AccessibleDescription=hint;
+                box.Disposed+=(_,_)=>tip.Dispose();
+            }
             box.Checked=(flags&flag)!=0;
             checks[flag]=box;
         }
@@ -1105,6 +1112,8 @@ partial class Champions : Form, IMessageFilter {
                 throw new InvalidDataException("Reborn content and launcher versions differ. Restore the matching setup files.");
         }
         p.Environment.Remove("RTA_CON_PROFILE");
+        p.Environment["RTA_CON_ROOT"]=Path.Combine(primaryRoot,"Campaigns");
+        p.Environment["RTA_CON_ENGINE"]=engine;
         try{
             var donor=await CampaignStatus();
             if(donor.profile.Length>0)p.Environment["RTA_CON_PROFILE"]=donor.profile;
@@ -1127,7 +1136,9 @@ partial class Champions : Form, IMessageFilter {
         p.Environment["RTA_CHAT_PAD"]=settings.ChatPad.ToString();
         p.Environment["RTA_PAD"]=settings.Pad;p.Environment["PS2_SCALE"]=(settings.Scale+1).ToString();
         p.Environment["RTA_TEXT"]="1";
+        using var campaignAssets=await PrepareCampaignAssets(p);
         int visual=VisualFlags(settings);
+        if(campaignAssets!=null)visual|=NativeMode;
         p.Environment["RTA_VISUAL"]=visual.ToString();
         p.Environment["RTA_SHADOW_QUALITY"]=(settings.ShadowQuality is >=1 and <=3?settings.ShadowQuality:2).ToString();
         p.Environment["RTA_GEOMETRY"]=settings.Geometry.ToString();
@@ -1174,7 +1185,9 @@ partial class Champions : Form, IMessageFilter {
             }
         };
         proc.BeginErrorReadLine();
-        await proc.WaitForExitAsync();WindowState=FormWindowState.Normal;ShowPage(0);
+        await proc.WaitForExitAsync();
+        WindowState=FormWindowState.Normal;
+        ShowPage(0);
         if(proc.ExitCode!=0)throw new Exception("The game stopped unexpectedly. Check the logs in the game folder.");
     });
 }

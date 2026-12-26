@@ -382,7 +382,7 @@ def publish(root, items, *, migration=None, library=None):
     return version
 
 
-def store(root, raw, completion=None):
+def store(root, raw, completion=None, *, con=False):
     items = []
     with contextlib.redirect_stdout(sys.stderr):
         if len(raw) != 8650752 or not raw.startswith(mc.MAGIC) or mc.check_card('RTA', raw, items):
@@ -393,7 +393,7 @@ def store(root, raw, completion=None):
     check_slots(root, items)
     if root.name == 'Universal':
         import rta_library
-        return rta_library.save(root, items)
+        return rta_library.save(root, items, con=con)
     version = publish(root, items)
     rotate(root, version)
 
@@ -410,7 +410,27 @@ def rotate(root, version):
 
 if __name__ == '__main__':
     root = Path(os.environ['RTA_SAVES'])
-    if sys.argv[1] == 'load':
+    if sys.argv[1] in ('load-kelethin','store-kelethin'):
+        import rta_library
+        if (os.environ.get("RTA_CON_CHECKPOINTS")!="1" or not os.environ.get("RTA_LIBRARY_SESSION")
+                or root!=Path(os.environ["RTA_CON_ASSETS"])/"Universal" or root.is_symlink()
+                or (os.name=="nt" and root.is_junction())):
+            raise ValueError("Expected an isolated Kelethin playtest library.")
+        if sys.argv[1]=="store-kelethin":
+            store(root,sys.stdin.buffer.read(),con=True)
+        else:
+            version = rta_library.pointer(root)
+            book = rta_library.read(root,version)
+            # The title may have just formatted this card. Rebuilding its
+            # identical directory changes allocation while MCMAN is mounted.
+            # A zero prefix requests reuse of the already mounted image.
+            if not any(book["visible"]) and not any(book.get("kelethin_slots",())) and not book.get("import"):
+                sys.stdout.buffer.write(bytes(2))
+                sys.exit(0)
+            data = rta_library.card(root,version,True,con=True)
+            sys.stdout.buffer.write((len(data)//mc.RAW_PAGE).to_bytes(2,"little"))
+            sys.stdout.buffer.write(data)
+    elif sys.argv[1] == 'load':
         sys.stdout.buffer.write(load(root))
     elif sys.argv[1] in ('load-prefix', 'choose-prefix'):
         generation = None

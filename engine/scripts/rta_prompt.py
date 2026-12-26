@@ -57,6 +57,12 @@ def inject(name, snippet, include="system"):
         if "ps2::room::" not in src[start:end]:
             raise SystemExit("Unexpected native command hook")
         src=src[:start]+src[end:]
+    if name=="clearStoryFlags" and marker in src and marker+render(snippet)+"\n" not in src:
+        start=src.index(marker)
+        end=src.index("\n    }\n",start)+7
+        if 'trip->name.starts_with("quest_")' not in src[start:end]:
+            raise SystemExit("Unexpected campaign flag hook")
+        src=src[:start]+src[end:]
     if marker in src:
         if name not in ("importInit","importTick") or marker+render(snippet)+"\n" in src:
             return
@@ -77,6 +83,27 @@ def inject(name, snippet, include="system"):
         prefix = ''
     path.write_text(prefix+src.replace(key,key+marker+render(snippet)+"\n"))
 
+
+# Imported heroes can select RTA's second hub. Both native selectors
+# must agree on the single Kelethin slot while playing CON.
+for hook,reg in (("campaignHubLoad",5),("campaignHubName",2)):
+    inject(hook, f"""    if(ps2::campaign::kelethin.selected.load()){{
+        const auto p=c.r[{reg}].w[0];
+        if(ld32(p)==0x32627568u && ld32(p-8)==0x00627568u){{
+            set32(c.r[{reg}],p-8);
+            std::fprintf(stderr,"[campaign] {hook} hub2 -> hub\\n");
+        }}
+    }}""","rta_campaign")
+
+# Disposable CON routes cross borrowed RTA act boundaries.
+inject("clearStoryFlags", r'''    if(c.r[31].w[0]==0x@worldFlagReturn && ps2::campaign::kelethin.selected.load()){
+        const auto* trip=ps2::campaign::kelethin.destination();
+        if(!ps2::campaign::kelethin.rooms.empty() || (trip && trip->name.starts_with("quest_"))){
+            std::fprintf(stderr,"[campaign] retaining quest flags at %08x\n",c.r[31].w[0]);
+            c.pc=c.r[31].w[0];
+            return;
+        }
+    }''',"rta_campaign")
 
 inject("poseStart", "    if((ps2::visual::flags()&ps2::visual::animation) && ps2::motion_player::initial(c))goto L_@poseDone;", "rta_player")
 inject("curveStep", "    if((ps2::visual::flags()&ps2::visual::animation) && ps2::motion_player::step(c))goto L_@curveCommit;", "rta_player")
@@ -708,6 +735,68 @@ inject('message', '''
             replace("access2",u"Checking saves...");
         }
     }''')
+
+# The successful lookup computes v0 immediately before the common epilogue.
+# Select only the neighbouring alias from a staged village vocabulary.
+unit = source("message")
+src = unit.read_text()
+marker = "// Kelethin location alias"
+if marker not in src:
+    end = f"L_{int(hooks['message'],16)+32:08X}:"
+    start = src.index(label("message"))
+    stop = src.index(end,start)
+    if not src[start:stop].endswith("    c.budget -= 5;\n"):
+        raise SystemExit("Unexpected location lookup")
+    code = '''    if(ps2::campaign::kelethin.selected.load()){
+        const auto key=c.r[29].w[0];
+        if(ld32(key)==0x00627568u){ // hub
+            auto p=c.r[2].w[0];
+            for(unsigned i=0;i<128 && ld16(p);++i)p+=2;
+            if(!ld16(p) && ld16(p+2)==0x6c6bu && ld16(p+4)==0x74u) // klt
+                set32(c.r[2],p+6);
+        }
+    }
+'''
+    unit.write_text('#include "ps2/rta_campaign.hpp"\n'+src[:stop]+marker+'\n'+code+src[stop:])
+
+# Reuse the native 1160-byte pool allocation, then select the donor's
+# constructor directly. Neither the Orc nor Orc2 constructor runs for it.
+factory=unit.with_name("unit_0016.cpp")
+body=factory.read_text()
+marker="// CON SuperOrc factory"
+if marker not in body:
+    delta=12 if profile["video"]=="PAL" else 0
+    compare=f"L_{0x15b200-delta:08X}:"
+    resume=f"0x{0x15b234-delta:08X}u"
+    begin=body.index(compare)+len(compare)
+    invoke=body.index("if (depth < kMaxDepth)",body.index("("+resume+");",begin))
+    body=body[:invoke]+"""if(ps2::campaign::isSuperOrc(PS2_RAM,kRamSize,c.r[16].w[0])){
+        ps2::campaign::installOrc(PS2_RAM);
+        call(c,ps2::campaign::orcBase,depth+1);
+    }else """+body[invoke:]
+    body=body[:begin]+"\n"+marker+"""
+    if(ps2::campaign::isSuperOrc(PS2_RAM,kRamSize,c.r[16].w[0]))set32(c.r[2],0);
+"""+body[begin:]
+    factory.write_text('#include "ps2/rta_campaign.hpp"\n'+body)
+
+# Room-owned dialogue can exceed the shared pre-menu vocabulary. Only
+# consult the mounted WORLD when the original lookup returned its NF: stub.
+src = unit.read_text()
+marker = "// CON room captions"
+if marker not in src:
+    end = f"L_{int(hooks['message'],16)+32:08X}:"
+    pos = src.index(end,src.index(label("message")))+len(end)
+    world = "0x4516c8" if profile["video"]=="PAL" else "0x44fdc8"
+    code = """
+    if(ps2::campaign::kelethin.selected.load()){
+        const auto p=c.r[2].w[0];
+        if(p && ld16(p)=='N' && ld16(p+2)=='F' && ld16(p+4)==':'){
+            if(auto caption=ps2::campaign::kelethin.caption(ps2::PS2_RAM,ps2::kRamSize,ld32(WORLD_ADDR),c.r[29].w[0]))
+                set32(c.r[2],caption);
+        }
+    }
+""".replace("WORLD_ADDR",world)
+    unit.write_text(src[:pos]+"\n"+marker+code+src[pos:])
 
 # Close only the successful new-save notification, using the menu's own fade-out.
 inject('notice', '''

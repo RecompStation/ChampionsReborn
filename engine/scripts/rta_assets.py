@@ -66,6 +66,32 @@ def model(data):
             yield from packets(data,start,end)
 
 
+def equipment_directory(disc, prefix):
+    header = disc.read(*disc.files[prefix+'.hdr'])
+    base, limit = disc.files[prefix+'.dat']
+    count, = struct.unpack_from('<I',header)
+    result = {}
+    if count > (len(header)-4)//12:
+        raise ValueError('Invalid equipment index')
+    for i in range(count):
+        off, key, num = struct.unpack_from('<III', header, 4+i*12)
+        family = header[key:header.index(0,key,key+256)].decode('ascii').lower()
+        if not family or num%2 or off+8*num > len(header):
+            raise ValueError('Invalid equipment group')
+        variants = result.setdefault(family,{})
+        for j in range(0,num,2):
+            variant,n,t,other,m,v = struct.unpack_from('<HHIHHI',header,off+8*j)
+            if variant in variants or variant!=other or not n or not m or t+n!=v or (v+m)*2048>limit:
+                raise ValueError('Invalid equipment extent')
+            variants[variant] = ((base+v*2048,m*2048),(base+t*2048,n*2048))
+    return result
+
+
+def empty_model_texture(tex):
+    # Valid small textures can have the same length and zero sector padding.
+    return len(tex)==1616 and tex[:8]==bytes.fromhex("0000000005004800") and not any(tex[1280:])
+
+
 class Disc:
     def __init__(self,path):
         self.file = path.open("rb")
@@ -97,13 +123,21 @@ class Disc:
         if pack.endswith(".lmp"):
             entries = self.entries(pack)
             return self.read(*entries[name+".vif"]),self.read(*entries[(texture or name)+".tex"])
-        cache,part = key.split("/",1)
-        if cache not in ("eqcache","eqcache2","wcache") or texture:
+        cache,family,variant = key.rsplit("/",2)
+        if "/" not in cache:
+            cache="bg/data/"+cache
+        folder,stem=cache.rsplit("/",1)
+        if folder not in ("bg/data","data") or stem not in ("eqcache","eqcache2","wcache") or texture:
             raise ValueError("Invalid equipment reference")
-        for label,r in self.equipment(cache):
-            if label==part:
-                return self.read(r["offset"],r["length"]),self.read(r["textureOffset"],r["textureLength"])
-        raise ValueError("Unknown equipment variant")
+        if not hasattr(self,"_gear"):
+            self._gear={}
+        if cache not in self._gear:
+            self._gear[cache]=equipment_directory(self,cache)
+        try:
+            mesh,image=self._gear[cache][family][int(variant)]
+        except KeyError as exc:
+            raise ValueError("Unknown equipment variant") from exc
+        return self.read(*mesh),self.read(*image)
 
     def world(self,name):
         path = "bg/data/"+name
@@ -176,8 +210,42 @@ def write_strip(out,strip,material,transform=None):
     out.write(bytes(i for face in strip["triangles"] for i in face))
 
 
-def build(disc,key,out,clip=None,texture=None):
-    out.write(b"CAR1")
+def terrain_banks(placements,banks,seed):
+    keys = {k for _,_,(k,t),_,_ in placements if t}
+    if keys<=banks.keys():
+        return banks
+    result = {}
+    for key in keys:
+        variants = [banks[key*4+i] for i in range(4) if key*4+i in banks]
+        if not variants:
+            raise ValueError(f"Missing sector bank {key}")
+        result[key] = variants[seed%len(variants)]
+    return result
+
+
+def write_terrain(disc,out,data,placements,banks,bank_variant=None):
+    placements=list(placements)
+    groups = {}
+    for _,_,(bank,offset),_,_ in placements:
+        if offset and (bank_variant is None or bank in banks):
+            groups.setdefault(bank,set()).add(offset)
+    put(out,len(groups))
+    refs = {}
+    for bank,offsets in groups.items():
+        blob(out,disc.read(*banks[bank]))
+        put(out,len(offsets))
+        for offset in sorted(offsets):
+            refs[bank,offset] = len(refs)+1
+            put(out,offset)
+    for a,end,pair,transform,_ in placements:
+        if not pair[1] or pair not in refs:  # occlusion helpers or outside selected group
+            continue
+        for strip in packets(data,a,end):
+            write_strip(out,strip,refs.get(pair,0),transform)
+
+
+def build(disc,key,out,clip=None,texture=None,*,vq=False,bank_variant=None,region=None,assembly=None):
+    out.write(b"CAQ1" if vq else b"CAR1")
     if key.startswith("world/"):
         if clip or texture:
             raise ValueError("World geometry has its own materials")
@@ -185,23 +253,30 @@ def build(disc,key,out,clip=None,texture=None):
         name = key[6:]
         data = disc.world(name)
         banks = dict(disc.banks(name))
-        groups = {}
-        for _,_,(bank,offset),_,_ in records(data):
-            if offset:
-                groups.setdefault(bank,set()).add(offset)
-        put(out,len(groups))
-        refs = {}
-        for bank,offsets in groups.items():
-            blob(out,disc.read(*banks[bank]))
-            put(out,len(offsets))
-            for offset in sorted(offsets):
-                refs[bank,offset] = len(refs)+1
-                put(out,offset)
-        for a,end,pair,transform,_ in records(data):
-            if not pair[1]:  # No colour material (occlusion helpers)
-                continue
-            for strip in packets(data,a,end):
-                write_strip(out,strip,refs.get(pair,0),transform)
+        if bank_variant is not None:
+            group, variant = bank_variant
+            refs = {k for _,_,(k,t),_,_ in records(data) if t}
+            if (not vq or not 0<=variant<4 or group not in refs or refs<=banks.keys()
+                    or not refs<={k//4 for k in banks} or 4*group+variant not in banks):
+                raise ValueError("Invalid grouped terrain variant")
+            banks = {group:banks[4*group+variant]}
+        placements = records(data)
+        if assembly:
+            if region or bank_variant is not None:
+                raise ValueError("Cannot crop assembled rooms")
+            placements,banks = assembly(disc,data,records)
+        if vq and region is None and assembly is None and bank_variant is None:
+            # Full CON room sheets use the same grouped bank IDs as a crop.
+            # Resolve only material-bearing sectors and keep the native IDs
+            # for direct layouts. Room rotation remains the assembler's job.
+            placements = list(placements)
+            banks = terrain_banks(placements,banks,0)
+        if region:
+            x,y,radius,seed = region
+            placements = [row for row in placements if row[4][0]<=x+radius and row[4][3]>=x-radius
+                          and row[4][1]<=y+radius and row[4][4]>=y-radius]
+            banks = terrain_banks(placements,banks,seed)
+        write_terrain(disc,out,data,placements,banks,bank_variant)
     else:
         pieces = key.split("+")
         if len(pieces)>64:
@@ -217,7 +292,7 @@ def build(disc,key,out,clip=None,texture=None):
             data,tex = disc.pair(piece,texture)
             # Some effect meshes ship with an empty TEX and a palette only.
             # Keep their geometry, with material zero (untextured).
-            if len(tex)==1616 and tex[:8]==bytes.fromhex("0000000005004800") and not any(tex[1280:]):
+            if empty_model_texture(tex):
                 print("No image payload for "+piece+", rendering untextured",flush=True)
                 material = 0
             else:
@@ -228,8 +303,20 @@ def build(disc,key,out,clip=None,texture=None):
         for tex in textures:
             blob(out,tex)
             put(out,1,0)
+        # Some donor clips omit a terminal attachment. Only fold that
+        # weight into its parent when a companion rig proves the hierarchy.
+        resolve=getattr(disc,"attachment_parent",None)
+        local_clip=motion and resolve and len(pieces)==1 and pieces[0].rsplit("/",1)[0]==archive
+        joints=struct.unpack_from("<I",motion)[0] if local_clip else 0
+        parent=None
         for material,data in models:
             for strip in model(data):
+                if joints:
+                    for weights in strip["skin"]:
+                        for i,(bone,weight) in enumerate(weights):
+                            if bone==joints and weight:
+                                if parent is None:parent=resolve(archive,motion)
+                                weights[i]=(parent,weight)
                 write_strip(out,strip,material)
     put(out,0)
 

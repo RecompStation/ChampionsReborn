@@ -247,19 +247,84 @@ def import_slot(book, hero):
     return bytes(data)
 
 
-def projection(book, code=US):
+CON_LAYOUT = "kelethin-1"
+# Fixed donor hubs, each with exactly one authored Savepoint. Only the
+# disposable card adapter sees the borrowed RTA hub archive name.
+CON_HUBS = ("gnomehub", "beachhub", "elfhub", "airhub")
+CON_HUB_LAYOUT = "con-hub-1"
+
+
+def con_location():
+    room = os.environ.get("RTA_CON_TEST_HUB", "")
+    require(not room or room in CON_HUBS, "Unknown CON checkpoint room.")
+    return room or "hub"
+
+
+# Only the full-campaign disposable replay may use this layout. Never
+# interpret a stock RTA room name as a CON checkpoint outside that session.
+ROUTE_LAYOUT = "con-route-1"
+
+
+def check_con_session(book, root):
+    if os.environ.get("RTA_CON_ROUTE_CHECKPOINTS")=="1":
+        trial=Path(os.environ["RTA_CON_ASSETS"])
+        require(os.environ.get("RTA_CON_CHECKPOINTS")=="1" and
+                not os.environ.get("RTA_CON_TEST_HUB") and
+                root==trial/"Universal" and root.resolve()==root and
+                (trial/"campaign.txt").is_file(), "Expected a disposable campaign library.")
+        from con_slots import SLOTS
+        rows=[line.split() for line in (trial/"campaign.txt").read_text().splitlines()]
+        require(len(rows)==len(SLOTS) and all(len(row)==6 for row in rows) and
+                {row[1]:row[0] for row in rows}==SLOTS, "Campaign slot layout changed.")
+        for key in filter(None,native_slots(book,True)):
+            require(book["runs"][key]["layout"]==ROUTE_LAYOUT,"Different CON checkpoint layout.")
+        return ROUTE_LAYOUT
+    room = con_location()
+    for key in native_slots(book, True):
+        if key:
+            require(book["runs"][key]["layout"]!=ROUTE_LAYOUT and
+                    book["runs"][key]["checkpoint"].lower() == room,
+                    "CON checkpoint belongs to a different staged room.")
+    return room
+
+
+def con_slot(book, key):
+    run = book["runs"][key]
+    if run["layout"]==ROUTE_LAYOUT:
+        from con_slots import LOCATIONS
+        data=resume(book,key,"con",ROUTE_LAYOUT)
+        slot=LOCATIONS.get(area(data))
+        require(slot and run.get("entry")=="savepoint","Unknown CON campaign checkpoint.")
+        return slot.encode().ljust(20,b"\0")+data[20:]
+    if run["layout"] == CON_LAYOUT:
+        data = resume(book, key, "con", CON_LAYOUT)
+        require(area(data).lower()=="hub", "Unsupported Kelethin checkpoint.")
+        return data
+    data = resume(book, key, "con", CON_HUB_LAYOUT)
+    require(area(data) in CON_HUBS and run.get("entry") == "savepoint",
+            "Unknown CON room or entry.")
+    return b"hub".ljust(20, b"\0") + data[20:]
+
+
+def native_slots(book, con):
+    return book.get("kelethin_slots", [None]*SLOTS) if con else book["visible"]
+
+
+def projection(book, code=US, *, con=False):
     folder = "/"+code
     entries = []
     for name, value in book["settings"].items():
         require(name in ("config", "icon.sys", "icon.ico"))
         entries.append(("file", folder+"/"+(code if name == "config" else name), decode(value)))
-    require(len(book["visible"]) == SLOTS)
-    for i, key in enumerate(book["visible"]):
-        if i == 0 and book.get("import"):
+    visible = native_slots(book, con)
+    require(isinstance(visible,list) and len(visible)==SLOTS)
+    for i,key in enumerate(visible):
+        if i == 0 and book.get("import") and (not con or key is None):
             require(key is None)
             entries.append(("file", folder+folder+"_slot0", import_slot(book, book["import"])))
         elif key:
-            entries.append(("file", folder+folder+"_slot"+str(i), resume(book, key)))
+            data = con_slot(book,key) if con else resume(book,key)
+            entries.append(("file", folder+folder+"_slot"+str(i), data))
     return [("folder", folder), *entries] if entries else []
 
 
@@ -296,6 +361,11 @@ def read(root, version):
             for bag, index, row in run["quest"][hero]:
                 require(0 <= bag < 3 and 0 <= index < 64)
                 require(563 <= struct.unpack_from("<i", decode(row, 72))[0] < 606)
+    if "kelethin_slots" in book:
+        projection(book,con=True)
+    if "con_runs" in book:
+        import con_saves
+        con_saves.validate(book)
     # The native lobby reads this view directly. Detect incomplete copies too.
     manifest = json.loads((folder/"index.json").read_bytes())
     items = projection(book)
@@ -450,16 +520,18 @@ def prepare(root):
         return version
 
 
-def card(root, generation, prefix):
+def card(root, generation, prefix, *, con=False):
     version = generation or pointer(root)
     book = read(root, version)
     if version:
         require(book["gameplay"] == os.environ["RTA_CONTENT_HASH"], "Run the launcher to upgrade saves.")
-    items = projection(book, REGIONS[os.environ["RTA_LIBRARY_GAME"]])
+    if con:
+        check_con_session(book,root)
+    items = projection(book, REGIONS[os.environ["RTA_LIBRARY_GAME"]], con=con)
     return mc.make_card(time.localtime(), items=items, prefix=prefix)
 
 
-def save(root, items):
+def save(root, items, *, con=False):
     require(os.environ.get("RTA_READONLY") != "1", "Temporary instance.")
     writer = os.environ["RTA_LIBRARY_SESSION"]
     require(re.fullmatch("[0-9a-f]{32}", writer))
@@ -472,20 +544,24 @@ def save(root, items):
         require(same or version == os.environ.get("RTA_LIBRARY_BASE", ""),
                 "Another session changed the library. Reload before saving.")
         require(not version or book["gameplay"] == os.environ["RTA_CONTENT_HASH"])
+        same = same and book.get("last_con",False)==con
+        if con:
+            room = check_con_session(book,root)
+        visible = book.setdefault("kelethin_slots",[None]*SLOTS) if con else book["visible"]
         before = book["last"] if same else {
-            str(i): sha(data) for i, data in split(projection(book), US)[1].items()}
+            str(i): sha(data) for i, data in split(projection(book,con=con), US)[1].items()}
         def revisions(key):
             return {h: book["heroes"][h]["revision"] for h in book["runs"][key]["party"] if h} if key else {}
         if not same or "slot_revisions" not in book:
-            book["slot_revisions"] = [revisions(key) for key in book["visible"]]
+            book["slot_revisions"] = [revisions(key) for key in visible]
             book["unmarked"] = [[] for _ in range(SLOTS)]
         # Card writes can include unchanged snapshots from other runs. Never
         # copy their old stats over a character updated by the active slot.
-        for i, key in enumerate(book["visible"]):
-            if i == 0 and book.get("import") and (i not in slots or before.get("0") != sha(slots[i])):
+        for i, key in enumerate(visible):
+            if i == 0 and not key and book.get("import") and (i not in slots or before.get("0") != sha(slots[i])):
                 book.pop("import")
             if i not in slots:
-                book["visible"][i] = None
+                visible[i] = None
                 book["slot_revisions"][i] = {}
                 book["unmarked"][i] = []
             elif before.get(str(i)) != sha(slots[i]):
@@ -501,11 +577,33 @@ def save(root, items):
                             prior = tagged(book["heroes"][hero])
                             if data[pos:pos+20] == prior[:20] and data[pos+80:pos+88] == prior[80:88]:
                                 data[pos+20:pos+32] = prior[20:32]
-                current = ingest(book, bytes(data), key)
-                book["visible"][i] = current
+                if con and room==ROUTE_LAYOUT:
+                    from con_slots import BY_SLOT
+                    location=BY_SLOT.get(area(data).lower())
+                    require(location,"Unmapped CON checkpoint archive.")
+                    canonical=location.encode().ljust(20,b"\0")+data[20:]
+                    current=ingest(book,canonical,key,campaign="con",layout=ROUTE_LAYOUT)
+                    book["runs"][current]["entry"]="savepoint"
+                elif con:
+                    require(area(data).lower()=="hub","Unsupported CON checkpoint archive.")
+                    if room == "hub":
+                        current = ingest(book,bytes(data),key,campaign="con",layout=CON_LAYOUT)
+                    else:
+                        # Preserve the native savepoint and all per-seat state.
+                        # Persist the donor identity instead of the staging alias.
+                        canonical = room.encode().ljust(20,b"\0") + data[20:]
+                        current = ingest(book,canonical,key,campaign="con",layout=CON_HUB_LAYOUT)
+                        book["runs"][current]["entry"] = "savepoint"
+                else:
+                    current = ingest(book,bytes(data),key)
+                visible[i] = current
                 book["slot_revisions"][i] = revisions(current)
                 book["unmarked"][i] = [h for pos, h in zip(seats(data), book["runs"][current]["party"])
                                        if h and not any(slots[i][pos+20:pos+32])]
+        if con:
+            book["last_con"] = True
+        else:
+            book.pop("last_con",None)
         book["settings"] = settings
         book["last"] = {str(i): sha(data) for i, data in slots.items()}
         return commit(root, book, version, writer)
@@ -585,8 +683,12 @@ def manage(root, action, key="", expected="", *, native=False):
                     source = book["heroes"][hero]
                     hero = register(book, decode(source["record"], HERO),
                                     lineage=source.get("lineage", hero))
+                    for field in ("con_inventory","con_skill","con_attributes"):
+                        if field in source:
+                            book["heroes"][hero][field] = source[field]
                 book["import"] = hero
         if native:
+            book.pop("last_con",None)
             book["last"] = {str(i): sha(data) for i, data in split(projection(book), US)[1].items()}
             book.pop("slot_revisions", None)
             book.pop("unmarked", None)

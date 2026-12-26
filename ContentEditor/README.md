@@ -2,6 +2,8 @@
 
 Open `RebornEditor.exe` in the checkout. This Windows x64 desktop tool runs independently of the launcher. It needs .NET 10 Desktop Runtime, the checkout's Content and engine folders, and the existing portable Python or Python 3 on PATH. Keep `ContentEditor/compiler.py` in place. The editor does not require an ISO or running game.
 
+Choose **Assets → CON playtest** to inspect registered area metadata and launch a disposable scene. Register a CON disc and select an RTA disc in the launcher first. Choose an area, difficulty, subtitle language, level, world seed and starting gold. The counts cover the full source archive, including alternate layouts. Use the same seed and edition for repeatable comparisons. The viewer reads installed packs. Unsaved editor changes are excluded. Closing it discards the run. This tool cannot edit or redistribute disc assets.
+
 Open a dropdown or type while it has focus to search. You can skip letters and punctuation, so `flmnv` finds `flame_nova`. Click a result or press Enter to choose it. Escape cancels the search. Filtering a checklist keeps the selections you already made.
 
 ## Add art and effects to a pack

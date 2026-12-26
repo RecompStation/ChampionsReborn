@@ -6427,6 +6427,7 @@ void planNativeFrame(unsigned w,unsigned h,const champions::lighting::Frame& lig
     auto& f=native_frame::building;
     f.w=w;f.h=h;
     f.scale=t.depthScale;f.bias=t.depthBias;
+    f.backgroundRGB=t.backdrop;
     if(mesh::terrainPass=="native-only" && t.sky.valid()){
         auto horizon=t.sky.ambient+t.sky.direct*.35f;
         auto channel=[](float v){return unsigned(std::clamp(v,0.f,255.f));};

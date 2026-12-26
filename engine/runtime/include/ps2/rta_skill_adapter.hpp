@@ -1,6 +1,7 @@
 #pragma once
 #include "ps2/memory.hpp"
 #include "ps2/rta_skills.hpp"
+#include "ps2/rta_campaign.hpp"
 #include "ps2/rta_pack_art.hpp"
 #include "ps2/rta_skill_geometry.hpp"
 #include "rta_layout.hpp"
@@ -424,6 +425,23 @@ constexpr unsigned prediction=rta_layout::pal?0x4040bc:0x4027bc;
 namespace rules {inline void update(unsigned,unsigned);}
 inline void step(unsigned actor){
     if(actor==ld32(prediction))return;
+    // The player step runs even with no custom skills installed. Recover
+    // only a live party member on Kelethin's missing-floor sentinel.
+    if(campaign::kelethin.selected.load() && actor>=0x100000 && actor<0x1fff800 &&
+       std::bit_cast<float>(ld32(actor+24))<=-99999.f){
+        constexpr unsigned desc=rta_layout::pal?0x4516c8:0x44fdc8;
+        unsigned seat=ld32(actor+968),world=ld32(desc);
+        if(seat<4 && ld32(party+seat*0x4c30+0x43d8)==actor &&
+           std::bit_cast<float>(ld32(party+seat*0x4c30+172))>0 &&
+           (ld32(desc+0x50)|0x202020u)==0x627568 && world>=0x100000 &&
+           world<0x1ffffc0 && ld32(world)==342 && ld32(world+36)==world+0x69e00){
+            // Donor default arrival on the platform next to Leithkorias.
+            st32(actor+16,std::bit_cast<unsigned>(-1352.1882f));
+            st32(actor+20,std::bit_cast<unsigned>(-2899.8127f));
+            st32(actor+24,std::bit_cast<unsigned>(119.5f));
+            std::fprintf(stderr,"[campaign] Kelethin fall recovery slot=%u\n",seat);
+        }
+    }
     if((!registry().count && !registry().composite) || ld32(marker)!=magic)return;
     unsigned seat=ld32(actor+968);
     if(seat>=4)return;

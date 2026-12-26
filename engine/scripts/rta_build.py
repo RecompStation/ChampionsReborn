@@ -58,6 +58,7 @@ def copy_changed(src, dest, digest=None):
 
 def inputs(engine):
     paths = [engine/"CMakeLists.txt", engine/"profiles.json"]
+    paths.extend((engine/"tools").glob("campaign_*.hpp"))
     for sub in SOURCES:
         paths.extend(p for p in (engine/sub).rglob("*")
                      if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"
@@ -70,7 +71,7 @@ def translation_changed(changed):
     # The cache driver and run-time save helper are not translator inputs.
     ignored = {"scripts/rta_build.py", "scripts/rta_index.py", "scripts/rta_saves.py", "scripts/rta_content.py", "scripts/rta_skill_trees.py", "scripts/rta_pack_art.py", "scripts/rta_progress.py", "scripts/rta_components.py"}
     return any(p.startswith(("scripts/", "recomp/", "tools/")) or p == "profiles.json"
-               for p in changed - ignored)
+               for p in changed - ignored if not p.startswith("tools/campaign_"))
 
 
 def generated_files(work, game):

@@ -16,6 +16,42 @@ import rta_scene as scene
 
 
 class SceneTests(unittest.TestCase):
+    def test_kelethin_encounters(self):
+        import random
+        from con_entry_assets import encounter
+        def group(angle=0,**changes):
+            props = dict(type="2,goblinrecruit,goblinsoldier-ao",chance="1",
+                         radius="60",countmin="3",countmax="3",multitype="1")
+            props.update(changes)
+            return list(encounter(props,(10,20,30),angle,random.Random(1)))
+        self.assertEqual(group(chance="0"),[])
+        self.assertEqual(group(),group())
+        self.assertEqual([actor for actor,_ in group()],["goblinsoldier","goblinrecruit","goblinrecruit"])
+        self.assertEqual([pos for _,pos in group(line="40")],[(-10,20,30),(10,20,30),(30,20,30)])
+        self.assertEqual(group(line="60",countmin="1",countmax="1")[0][1],(10,20,30))
+        import math
+        for (_,pos),y in zip(group(line="40",angle=math.pi/2),(0,20,40)):
+            self.assertAlmostEqual(pos[0],10)
+            self.assertAlmostEqual(pos[1],y)
+        for invalid in [dict(type="2,goblinrecruit"),dict(type="1,unknown"),
+                        dict(countmin="0"),dict(countmax="17"),dict(chance="nan")]:
+            with self.assertRaises(ValueError):
+                group(**invalid)
+
+    def test_generated_bindings(self):
+        import random
+        from con_entry_assets import actor_binding, generated_objects
+        self.assertEqual(actor_binding("cyclopsgreygrey")[0],"cyclopsgrey")
+        self.assertEqual(actor_binding("mummydso-o")[0],"mummydesertsoldier")
+        self.assertEqual(actor_binding("fish3")[1]["lumpname"],"fish")
+        props=dict(type="1,(gobchest;lumpname=gobchest;autochest=1)",
+                   countmin="2",countmax="1",radius="5")
+        group=list(generated_objects(props,(0,0,0),0,random.Random(17)))
+        self.assertIn(len(group),(1,2))
+        self.assertEqual(group[0][3],{"lumpname":"gobchest","autochest":"1"})
+        for name in ("npc","cthulu","(gobchest;lumpname=unknown)","(gobchest;run=script)"):
+            with self.assertRaises(ValueError):actor_binding(name)
+
     def test_portable_headers_do_not_call_guest_runtime(self):
         headers = list((ENGINE / "runtime/include/champions").glob("*.hpp"))
         reusable = list((ENGINE / "runtime/include/engine").rglob("*.hpp"))
@@ -84,7 +120,33 @@ class SceneTests(unittest.TestCase):
         self.assertFalse(meta["bindings"][1]["candidates"])
 
 
-def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecycle=False,checkpoint=False,shop=False):
+def check_party_inventory(log):
+    events=re.findall(rb"\[inventory-owner\] model=(\d+) slot=(\d+)|\[roster\] players=(\d+)",log)
+    owners=[(model,slot) for model,slot,_ in events if model]
+    assert owners==[(b"11",b"0")]*2+[(b"10",b"1")]*3+[(b"11",b"0")],owners
+    assert re.findall(rb"\[inventory-pass\] original=(\d)",log)==[b"1",b"0"]*3
+    assert events[-1][2]==b"2"
+
+
+def kelethin_environment(folder):
+    return dict(RTA_CON_ASSETS=str(folder),RTA_READONLY="1",RTA_ENGINE_STATS="1",
+                RTA_SAVES=str(folder),RTA_LIBRARY_SESSION="",RTA_NATIVE_SCENE="1",
+                RTA_LIVE="0",RTA_ISO_TEXTURES="0",RTA_TERRAIN_PASS="native-only",
+                RTA_VISUAL="65552",RTA_TEXT="1",PS2_NO_LOG_COPY="1")
+
+
+GREETING_TICKS = range(3510,6030,210)
+
+
+def trip_interval(count):
+    return 350 if count>5 else 650
+
+
+def trip_tick(i,count,delay,populated=False):
+    return 3850+delay+i*(300 if populated else trip_interval(count))
+
+
+def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecycle=False,checkpoint=False,shop=False,kelethin=False):
     game = profile["game"]
     usa = game=="rta"
     frame = 8400 if usa else (9400 if hub else 4100)
@@ -102,13 +164,25 @@ def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecy
                   (2500,2650,22,"right:6"),(2700,2830,22,"down:6"),(2900,2910,10,"right:7"),
                   (3000,3700,100,"cross"),(3850,4400,12,"right:5"),(4500,5200,100,"cross"),
                   (5300,5310,10,"up"),(5400,5410,10,"left"),(5500,frame,100,"cross")]
+    importing=kelethin=="links" and folder.name=="Universal"
+    if importing:
+        picker=850 if usa else 1550
+        inputs=[]
+        for start,end in [(600,picker+200),(picker+1500,picker+1800)]:
+            for n in range(start,end,100):
+                args.extend(["--press",f"{n}:cross"])
+        args.extend(["--press",f"{picker}:up:5","--press",f"{picker+350}:triangle:5"])
     if party:
         args.extend(["--press",f"{1050 if usa else 1450}:down:5"])
-    elif hub:
+    elif hub and not kelethin:
         args.extend(["--save-state",f"{frame-100}:{folder/'hub.state'}"])
     delay=1000 if hub and not usa else 0
     for start,stop,step,key in inputs:
         for n in range(start if start==600 else start+delay,min(stop+delay,frame),step):
+            if (not party and kelethin in ("links","travel","baskets","edge","fall","portal","quest","forest","caves","clear","walk","respawn","guard","patrol","greetings","thareil","acceptance") and n>=3200+delay) or (kelethin in ("shop","gear") and n>=5050+delay):
+                break
+            if kelethin=="village" and not party and n>=5200+delay:
+                break
             if shop and n>6700:
                 break
             if not party or n<5700+delay:
@@ -119,7 +193,7 @@ def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecy
         # P1 accepts the handoff. P2 picks Vah Shir and finishes creation.
         for n in (5800,5830):
             args.extend(["--press",f"{n+delay}:p2:right:5"])
-        for n in range(10400,13000,100):
+        for n in range(10400,10500 if kelethin=='links' else 13000,100):
             pad="p2" if n<11400 else "p1"
             args.extend(["--press",f"{n+2*delay}:{pad}:cross"])
         tick=13200+2*delay
@@ -141,6 +215,362 @@ def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecy
             args.extend(["--press",f"{frame+offset}:{key}:5"])
     env = dict(os.environ,RTA_SCENE_DIR=str(folder),RTA_SCENE_FRAME=str(frame if enabled else 0),
                RTA_NATIVE_MESH="1",RTA_SAVES=str(folder))
+    if kelethin=="forest":
+        env["PS2_TRACE_SOUNDS"]="1"
+    if kelethin in ("thareil","greetings","forest"):
+        env.setdefault("PS2_DUMP_AUDIO",str(folder/"speech.wav"))
+    if kelethin=="rta-control":
+        args.extend(["--press",f"{1250 if usa else 1650}:circle:5"])
+        env.update(kelethin_environment(folder))
+    elif kelethin and party and kelethin!="links":
+        args.extend(["--press",f"{1250 if usa else 1650}:up:5"])
+        for offset in (0,200,500,950):
+            args.extend(["--frame-at",str(tick+offset)])
+        env.update(kelethin_environment(folder))
+    elif kelethin=="acceptance":
+        env.update(kelethin_environment(folder))
+        env.update(RTA_LOOT_BEAMS="0",RTA_GROUND_DETAILS="0",RTA_MENU_LOG="1")
+        args.extend(["--press",f"{1250 if usa else 1650}:up:5"])
+        # Enter Pause > Options > Gameplay with both input sources.
+        events = [(3700,"start"),(3900,"down"),(4000,"down"),(4100,"down"),(4180,"cross"),
+                  (4400,"down"),(4460,"down"),(4520,"down"),(4580,"cross")]
+        events.extend((4800+60*i,"down") for i in range(7))
+        events.extend([(5250,"cross"),(5370,"cross"),(5490,"up"),(5570,"cross"),
+                       (5690,"cross"),(5800,"circle"),(5950,"circle"),(6100,"circle")])
+        for tick,key in events:
+            args.extend(["--key-press" if tick==3900 else "--press",f"{tick+delay}:{key}:6"])
+        for tick in (3850,3970,4070,4750,5340,5650,6200,6650):
+            args.extend(["--frame-at",str(tick+delay)])
+        args.extend(["--axis",f"{6300+delay}:ly:255:38"])
+        args[args.index("--frames")+1]=str(6701+delay)
+    elif kelethin=="greetings":
+        env.update(kelethin_environment(folder))
+        args.extend(["--press",f"{1250 if usa else 1650}:up:5"])
+        # Walk west into interaction range before the first Square press.
+        # At the raw village spawn Square can attack instead of talking.
+        if usa:  # PAL already starts closer to the guard.
+            args.extend(["--axis","3370:lx:0:17","--axis","3370:ly:0:17"])
+        for tick in GREETING_TICKS:
+            t = tick+delay
+            args.extend(["--press",f"{t}:square:6","--press",f"{t+105}:cross:6",
+                         "--press",f"{t+150}:cross:6","--frame-at",str(t+85)])
+        # Walk around the guard to Leithkorias on the same platform.
+        for tick,x,duration in ((6100,255,17 if usa else 14),(6140,0,25 if usa else 21)):
+            args.extend(["--axis",f"{tick+delay}:lx:{x}:{duration}",
+                         "--axis",f"{tick+delay}:ly:0:{duration}"])
+        args.extend(["--press",f"{6300+delay}:square:6","--frame-at",str(6250+delay),
+                     "--frame-at",str(6430+delay)])
+        args[args.index("--frames")+1]=str(6701+delay)
+    elif kelethin in ("walk","respawn"):
+        env.update(kelethin_environment(folder))
+        args.extend(["--press",f"{1250 if usa else 1650}:up:5"])
+        def walk(tick,segments):
+            for direction,ntsc in segments:
+                duration = ntsc if usa else round(ntsc*5/6)
+                x,y = {"N":(255,0),"E":(255,255),"W":(0,0)}[direction]
+                args.extend(["--axis",f"{tick+delay}:lx:{x}:{duration}",
+                             "--axis",f"{tick+delay}:ly:{y}:{duration}"])
+                tick += duration
+        # From the original arrival, skirt the opening and take the ramp to Thareil.
+        walk(3350,[("E",38),("N",262),("E",44),("N",145),("W",56),("N",160)])
+        for tick in (4250,4340,4430):
+            args.extend(["--press",f"{tick+delay}:cross:8"])
+        # West of the lift, east of Nenmar's shop, then across the long bridge.
+        walk(4550,[("W",100),("N",170),("E",85),("N",120),("E",96),("N",50),
+                   ("E",48),("N",75),("W",54),("N",150),("W",100),("N",530)])
+        walk(6200,[("E",185)])
+        for tick in range(6220,6800,28):
+            args.extend(["--press",f"{tick+delay}:cross:8"])
+        for tick in (3350,4220,5100,5700,6100,6350,6600,6800):
+            args.extend(["--frame-at",str(tick+delay)])
+        if kelethin=="respawn":
+            # Continue the same attack cadence into the eastern group.
+            for tick in range(6808,8010,28):
+                args.extend(["--press",f"{tick+delay}:cross:8"])
+            for tick in (7300,7600,8050,8750):
+                args.extend(["--frame-at",str(tick+delay)])
+        stop = 8751 if kelethin=="respawn" else 6801
+        args[args.index("--frames")+1]=str(stop+delay)
+    elif kelethin=="patrol":
+        env.update(kelethin_environment(folder))
+        args.extend(["--press",f"{1250 if usa else 1650}:up:5"])
+        for axis in ("lx","ly"):
+            args.extend(["--axis",f"{3820+delay}:{axis}:255:104"])
+        for tick in range(3330,3820,28):
+            args.extend(["--press",f"{tick+delay}:cross:8"])
+        for tick in (3350,3550,3800,3900,4050):
+            args.extend(["--frame-at",str(tick+delay)])
+        args[args.index("--frames")+1]=str(4051+delay)
+    elif kelethin in ("travel","links"):
+        env.update(kelethin_environment(folder),RTA_CON_TRAVEL="1")
+        if importing:
+            import rta_content
+            digest,pack,_=rta_content.distribution(ENGINE.parent/"Content")
+            gameplay,names=rta_content.split_names(rta_content.decode_pack(pack))
+            env.update(RTA_LIBRARY_GAME=game,RTA_CONTENT_HASH=digest,
+                       RTA_CONTENT_V1=gameplay.decode(),RTA_ITEM_NAMES=names)
+        else:
+            args.extend(["--press",f"{1250 if usa else 1650}:up:5"])
+        if party:delay=10500+2*delay
+        visits=len((folder/"travel.txt").read_text().splitlines())
+        steps=visits*(3 if kelethin=="links" else 2)
+        if (folder/"chain.txt").exists():steps=2*visits+1
+        walkfile=folder/"walks.txt"
+        if walkfile.exists():
+            steps-=1  # Finish on the last crossing before returning to the hub.
+            for j,line in enumerate(walkfile.read_text().splitlines()):
+                x,y=((255,255),(255,0),(0,0),(0,255))[int(line.split()[2])]
+                move=trip_tick(j*2,visits,delay)+155
+                for axis,value in (("lx",x),("ly",y)):
+                    duration=36 if usa else 30
+                    args.extend(["--axis",f"{move}:{axis}:{value}:{duration}"])
+                    if j+1<visits:
+                        args.extend(["--axis",f"{move+60}:{axis}:{255-value}:{duration}"])
+        if (folder/"encounter.txt").exists():
+            steps=1
+            for t in range(4000+delay,4450+delay,24):
+                args.extend(["--press",f"{t}:cross:10"])
+        populated=(folder/"population.txt").exists()
+        story=(folder/"story.txt").exists()
+        if story:
+            steps=0
+            args.extend(["--press",f"{3850+delay}:square:6"])
+        if (folder/"reward.txt").exists():
+            if (folder/"reward.txt").read_text()=="ruby":
+                args.extend(["--press",f"{4550+delay}:square:6"])
+            env.update(PS2_CAPTURE_AOT_DIR=str(folder),PS2_CAPTURE_AOT_BASES="0x4d8000",
+                       PS2_CAPTURE_AOT_FRAMES=",".join(str(t+delay) for t in (3700,4300,6150)))
+        if (folder/"leader.txt").exists():
+            for tick in range(6800 if usa else 7240,10500,24):
+                args.extend(["--press",f"{tick}:cross:12"])
+            env.update(RTA_ENTITY_TRACE="1",PS2_CAPTURE_AOT_DIR=str(folder),PS2_CAPTURE_AOT_BASES="0x620000",
+                       PS2_CAPTURE_AOT_FRAMES="7500,10000,10200,10500")
+        if (folder/"boss.txt").exists():
+            # Enter attack range after the eggsack timeline releases control.
+            tick,duration=(5480,105) if usa else (6200,115)
+            args.extend(["--axis",f"{tick}:lx:255:{duration}","--axis",f"{tick}:ly:0:{duration}"])
+            for t in range(tick+duration-5,6290+delay,24):
+                args.extend(["--press",f"{t}:cross:12"])
+            if (folder/"defeat.txt").exists():
+                start=5600 if usa else 6330
+                args.extend(["--axis",f"{6295+delay}:lx:255:1","--axis",f"{6295+delay}:ly:0:1"])
+                for t in range(6291+delay,11000+delay,24):
+                    args.extend(["--press",f"{t}:cross:12"])
+                args.extend(["--axis",f"{start}:lx:255:4800","--axis",f"{start}:ly:0:4800",
+                             "--press",f"{start+5000}:square:6","--press",f"{start+5450}:square:6"])
+        if (folder/"roundtrip.txt").exists():
+            for tick in (4350,5050):
+                args.extend(["--press",f"{tick+delay}:square:6"])
+        transfer=(folder/"transfer.txt").exists()
+        if transfer:
+            from con_events import PRESENTATIONS
+            duration=10000 if (folder/"transfer.txt").read_text() in PRESENTATIONS else 9000
+            env["PS2_DUMP_AUDIO"]=str(folder/"speech.wav")
+            steps=0
+            sequence=folder/"sequence.txt"
+            if sequence.exists():
+                from con_events import SEQUENCES
+                duration=SEQUENCES[sequence.read_text()][2]
+            if (folder/"finale.txt").exists():
+                if usa:args.extend(["--press","4370:square:6"])
+                for tick in (4490,4750,5050,5260,5460,5700):
+                    args.extend(["--press",f"{tick+delay}:cross:6"])
+            if (folder/"victory.txt").exists():
+                duration=15000
+                approach=7910 if usa else 8400
+                length=210 if usa else 1
+                args.extend(["--axis",f"{approach}:lx:255:{length}","--axis",f"{approach}:ly:0:{length}"])
+                for tick in range(approach+30,13000 if usa else 10800,24):
+                    args.extend(["--press",f"{tick}:cross:12"])
+                if not usa:
+                    for tick in range(10800,14300,16):
+                        args.extend(["--press",f"{tick}:cross:10"])
+            for tick in ((3850,) if sequence.exists() or (folder/"finale.txt").exists() else (3850,4350)):
+                args.extend(["--press",f"{tick+delay}:square:6"])
+        quest=folder/"quest.txt"
+        if quest.exists():
+            steps=0
+            for tick in (3850,4250,5400,5900,6900,7400):
+                args.extend(["--press",f"{tick+delay}:square:6"])
+            for tick in ((4460,4660,4900) if quest.read_text()=="quest" else ()):
+                args.extend(["--press",f"{tick+delay}:cross:6"])
+            for axis in ("lx","ly"):
+                args.extend(["--axis",f"{5150+delay}:{axis}:255:36"])
+                if quest.read_text()=="quest":
+                    args.extend(["--axis",f"{6650+delay}:{axis}:255:36"])
+            for tick in (4180,4400,4600,5100,5650):
+                args.extend(["--frame-at",str(tick+delay)])
+        for i in range(steps):
+            if kelethin=="links" and i%3==1 and (folder/"automatic.txt").exists():continue
+            tick=trip_tick(i,visits,delay,populated)
+            args.extend(["--press",f"{tick}:square:6"])
+            if visits<=5:args.extend(["--frame-at",str(tick+500)])
+        if (folder/"defeat.txt").exists():
+            stop=11900+delay
+        elif (folder/"leader.txt").exists():
+            stop=10600
+        elif story:
+            stop=6300+delay
+        elif transfer:
+            stop=duration+delay
+        elif quest.exists():
+            stop=7800+delay
+        else:
+            stop=trip_tick(steps,visits,delay,populated)
+        args[args.index("--frames")+1]=str(stop)
+    elif kelethin in ("guard","thareil"):
+        env.update(kelethin_environment(folder))
+        args.extend(["--press",f"{1250 if usa else 1650}:up:5"])
+        for tick in (3545,3590,3635,4050):
+            args.extend(["--press",f"{tick+delay}:cross:18"])
+        if kelethin=="thareil":
+            # Approach from the village side, as in the quest replay.
+            args.extend(["--axis",f"{4210+delay}:ly:255:{20 if usa else 15}",
+                         "--axis",f"{4210+delay}:lx:{128 if usa else 255}:{20 if usa else 2}",
+                         "--press",f"{4500+delay}:square:6"])
+            for tick in (3450,4000,4600):
+                args.extend(["--frame-at",str(tick+delay)])
+            args[args.index("--frames")+1]=str(4601+delay)
+        else:
+            args.extend(["--axis",f"{4200+delay}:ly:0:52","--axis",f"{4200+delay}:lx:255:52",
+                         "--press",f"{4300+delay}:square:5"])
+            for tick in (3350,3450,3550,3650,3750,4290,4600,5050):
+                args.extend(["--frame-at",str(tick+delay)])
+            args[args.index("--frames")+1]=str(5051+delay)
+    elif kelethin in ("quest","forest","caves","clear"):
+        env.update(kelethin_environment(folder))
+        args.extend(["--press",f"{1250 if usa else 1650}:up:5"])
+        for tick in (3545,3590,3635,4050):
+            args.extend(["--press",f"{tick+delay}:cross:18"])
+        for tick in (3520,3550,3990):
+            args.extend(["--frame-at",str(tick+delay)])
+        if kelethin=="clear":
+            args[0] = runner.with_name("kelethin_clear"+runner.suffix)
+            env.update(RTA_CLEAR_TEST="1")
+            for tick in range(4151,7650,28):
+                args.extend(["--press",f"{tick+delay}:cross:8"])
+            for tick in (4320,5500,7000,7900):
+                args.extend(["--frame-at",str(tick+delay)])
+            delay += 3650
+        else:
+            # Stay on the village side of the lift prompt to target Thareil.
+            args.extend(["--axis",f"{4210+delay}:ly:255:{20 if usa else 31}",
+                         "--axis",f"{4210+delay}:lx:{128 if usa else 255}:{20 if usa else 2}"])
+        args.extend(["--press",f"{4370+delay}:square:6"])
+        # Dismiss the all-clear, descend, walk back to the lift and return.
+        # Repeat the descent to catch quest resets on village reload.
+        args.extend(["--press",f"{4790+delay}:cross:5"])
+        if kelethin=="caves":
+            # Start at the bottom. Climb, approach the stairs from the
+            # east and descend using normal movement and interaction.
+            if not usa:args.extend(["--axis",f"{4885+delay}:ly:0:19"])
+            for tick,x,y,n in ((4910,255,0,52),(5450,255,0,55),(6100,0,0,20 if usa else 26),
+                               (6160,255,0,45 if usa else 34),(6240,0,0,62)):
+                args.extend(["--axis",f"{tick+delay}:lx:{x}:{n}","--axis",f"{tick+delay}:ly:{y}:{n}"])
+            for tick in (5000,5525,6310):
+                args.extend(["--press",f"{tick+delay}:square:5"])
+            for tick in (5350,6000,6305,6650):
+                args.extend(["--frame-at",str(tick+delay)])
+        elif kelethin=="forest":
+            # Walk the southern road, skirting the torch on the west.
+            for tick,x,y,frames in ((4910,255,0,52),(5450,0,255,375 if usa else 315),
+                                    (5830,0,0,38 if usa else 32),(5890,0,255,360 if usa else 300)):
+                args.extend(["--axis",f"{tick+delay}:lx:{x}:{frames}",
+                             "--axis",f"{tick+delay}:ly:{y}:{frames}"])
+            if not usa:
+                args.extend(["--axis",f"{4885+delay}:ly:0:19"])
+            args.extend(["--press",f"{5000+delay}:square:5"])
+            args.extend(["--press",f"{7300+delay}:start:5",
+                         "--axis",f"{7900+delay}:ly:255:95","--axis",f"{7900+delay}:lx:0:95"])
+            for tick in (4740,5350,5850,6200,6600,6900,7100,7200,7500,8200):
+                args.extend(["--frame-at",str(tick+delay)])
+        else:
+            # Walk around the baskets beside the return spawn first.
+            sidestep = 13
+            args.extend(["--axis",f"{6105+delay}:lx:255:{sidestep}",
+                         "--axis",f"{6105+delay}:ly:255:{sidestep}"])
+            if not usa:
+                args.extend(["--axis",f"{4885+delay}:ly:0:19"])
+            for tick,duration in ((4910,52),(5500,45),(6200,52)):
+                args.extend(["--axis",f"{tick+delay}:ly:0:{duration}",
+                             "--axis",f"{tick+delay}:lx:255:{duration}"])
+            for tick in (5000,5700,6350):
+                args.extend(["--press",f"{tick+delay}:square:5"])
+            for tick in (4350,4740,5350,5650,6100,6300,6650):
+                args.extend(["--frame-at",str(tick+delay)])
+        args[args.index("--frames")+1]=str((8301 if kelethin=="forest" else 6701)+delay)
+    elif kelethin=="portal":
+        env.update(kelethin_environment(folder))
+        args.extend(["--press",f"{1250 if usa else 1650}:up:5",
+                     "--axis",f"{3350+delay}:ly:0:18","--press",f"{3700+delay}:square:5"])
+        for tick in (3350,3600,3800,4400):
+            args.extend(["--frame-at",str(tick+delay)])
+        args[args.index("--frames")+1]=str(4401+delay)
+    elif kelethin=="fall":
+        env.update(kelethin_environment(folder))
+        args.extend(["--press",f"{1250 if usa else 1650}:up:5",
+                     "--axis",f"{4550+delay}:ly:255:16"])
+        for tick in (4450,4750):
+            args.extend(["--frame-at",str(tick+delay)])
+        args[args.index("--frames")+1]=str(4801+delay)
+    elif kelethin=="edge":
+        env.update(kelethin_environment(folder))
+        args.extend(["--press",f"{1250 if usa else 1650}:up:5",
+                     # Push toward the platform edge and then walk back in.
+                     "--axis",f"{3300+delay}:ly:255:130","--axis",f"{3300+delay}:lx:0:130",
+                     "--axis",f"{3500+delay}:ly:0:22","--axis",f"{3500+delay}:lx:255:22"])
+        for tick in (3300,3450,3500,3550,3800):
+            args.extend(["--frame-at",str(tick+delay)])
+        args[args.index("--frames")+1]=str(3801+delay)
+    elif kelethin=="baskets":
+        env.update(kelethin_environment(folder),RTA_LIFECYCLE="1")
+        args.extend(["--press",f"{1250 if usa else 1650}:up:5","--axis",f"{3300+delay}:ly:255:12"])
+        for tick in range(3310,3650,40):
+            args.extend(["--press",f"{tick+delay}:cross:20"])
+        for tick in (3300,3450,3500,3550,3650,3800):
+            args.extend(["--frame-at",str(tick+delay)])
+        args[args.index("--frames")+1]=str(3801+delay)
+    elif kelethin:
+        # Approach the arrival NPC, open dialogue, then resume the walk
+        # with the normal confirmation inputs and inspect equipment.
+        talk = 3450 if kelethin in ("shop","gear") else 3810
+        args.extend(["--press",f"{talk+delay}:square:6",
+                     "--frame-at",str(3800+delay),"--frame-at",str(4010+delay)])
+        args.extend(["--press",f"{1250 if usa else 1650}:up:5",
+                     "--axis",f"{frame+10}:ly:255:38",
+                     "--press",f"{frame+100}:select:5","--press",f"{frame+330}:circle:5"])
+        for offset in (80,250,510):
+            args.extend(["--frame-at",str(frame+offset)])
+        args[args.index("--frames")+1]=str(frame+515)
+        if kelethin=="gear":
+            args[0] = runner.with_name("kelethin_clear"+runner.suffix)
+            env.update(RTA_CLEAR_TEST="gear")
+            # Leave Buy, exit the store, then exercise Nenmar's repeat greeting.
+            for tick,key in ((5180,"circle"),(5350,"circle"),(5620,"square"),(6050,"cross"),
+                             (6210,"cross"),(6370,"cross"),(6800,"square")):
+                args.extend(["--press",f"{tick+delay}:{key}:5"])
+            for tick in (5050,5500,6000,6700,6950,7100):
+                args.extend(["--frame-at",str(tick+delay)])
+            args[args.index("--frames")+1]=str(7101+delay)
+        elif kelethin=="shop":
+            for tick in (3350,3450,3550,3650,3750,4700,5050):
+                args.extend(["--frame-at",str(tick+delay)])
+            # Move from the weapon to the fire potion. Buy once, then
+            # attempt a second purchase with insufficient gold.
+            args.extend(["--axis",f"{5060+delay}:ly:0:9",
+                         "--press",f"{5180+delay}:square:5","--press",f"{5330+delay}:square:5"])
+            # Close the denial, switch to Sell, and sell the same potion.
+            for tick,key in ((5650,"cross"),(5780,"circle"),(5920,"down"),(6010,"cross"),(6510,"square")):
+                args.extend(["--press",f"{tick+delay}:{key}:6"])
+            args.extend(["--axis",f"{6350+delay}:lx:0:7","--axis",f"{6365+delay}:ly:0:10"])
+            # Try selling the equipped club. Reject once, then confirm.
+            args.extend(["--axis",f"{6870+delay}:lx:0:6"])
+            for tick,key in ((7090,"square"),(7370,"cross"),(7580,"square"),(7770,"left"),(7960,"cross")):
+                args.extend(["--press",f"{tick+delay}:{key}:6"])
+            for tick in (5150,5260,5470,5600,6470,6800,7000,7270,7500,7900,8250):
+                args.extend(["--frame-at",str(tick+delay)])
+            args[args.index("--frames")+1]=str(8251+delay)
+        env.update(kelethin_environment(folder))
     if shop:
         import rta_content
         digest,pack,_ = rta_content.distribution(ENGINE.parent/"Content")
@@ -963,11 +1393,7 @@ if __name__=="__main__":
                 if sys.argv[1]=="--native-inventory":
                     capture(iso,profile,folder,False,hub=True,ranger=True,party=True)
                     log=(folder/"run.log").read_bytes()
-                    events=re.findall(rb"\[inventory-owner\] model=(\d+) slot=(\d+)|\[roster\] players=(\d+)",log)
-                    owners=[(model,slot) for model,slot,_ in events if model]
-                    assert owners==[(b"11",b"0")]*2+[(b"10",b"1")]*3+[(b"11",b"0")],owners
-                    assert re.findall(rb"\[inventory-pass\] original=(\d)",log)==[b"1",b"0"]*3
-                    assert events[-1][2]==b"2"
+                    check_party_inventory(log)
                     print(profile["game"],"local inventory passed")
                     continue
                 if sys.argv[1]=="--native-selection":

@@ -145,7 +145,7 @@ inline void advance(unsigned w,unsigned &radius,unsigned &maximum){
     unsigned age=ld32(a+4)+1;
     st32(a+4,age);
     float distance=12.f*s->value(4,ld32(a+28),s->range);
-    float size=12.f*s->value(3,ld32(a+28),s->radius);
+    float size=skill_geometry::waveRadius(s->value(3,ld32(a+28),s->radius));
     float step=s->value(5,ld32(a+28),s->speed)*.2f;
     bool done=false;
     switch(s->shape){

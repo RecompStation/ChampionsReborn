@@ -11,6 +11,7 @@ system=(root/"runtime/src/system.cpp").read_text()
 refresh=system[system.index("static void refreshFolderSaveCache()"):system.index("bool load_state(const std::uint8_t *data")]
 test="""
 #include "ps2/rta_room.hpp"
+#include "ps2/rta_campaign.hpp"
 #include <algorithm>
 #include <cassert>
 #include <vector>
@@ -143,6 +144,16 @@ int main(){
     cache_test::verify();
     auto &s=ps2::room::saveAccess;
     auto &c=g_card;
+    c.data.assign(kCardBytes,17);
+    ps2::campaign::kelethin.select(true);
+    send(0x82);send(0x42,99);
+    assert(sessionImage.select(c,false)[0]==99 && c.data[0]==17 && !c.dirty);
+    ps2::campaign::kelethin.select(false);
+    ps2::campaign::kelethin.select(true);
+    assert(sessionImage.select(c,false)[0]==17);
+    ps2::campaign::kelethin.select(false);
+    send(0x42,18);assert(c.dirty && c.data[0]==18);
+    c.dirty=false;
     // Slot 2 is free for the writer but occupied for the observer.
     // The observer must never evaluate its own overwrite decision.
     for(bool native : {false,true})for(unsigned owner=0;owner<4;owner++)for(unsigned result : {1u,2u}){

@@ -1,4 +1,6 @@
 #include "ps2/rta_room.hpp"
+#include "ps2/rta_campaign.hpp"
+#include "ps2/rta_speech.hpp"
 #include "dmac.hpp"
 #include "gs/gif.hpp"
 #include "vif.hpp"
@@ -67,6 +69,7 @@
 
 namespace ps2 {
 
+static void refreshFolderSaveCache(void);
 Cpu g_cpu;
 Options g_options;
 
@@ -188,13 +191,15 @@ void apply_presses() {
         std::uint64_t last = 0;
         for (const Press &p : g_options.presses) if (p.pad == pad) last = std::max<std::uint64_t>(last, p.frame + p.frames);
         if (last && g_frames <= last) {
-            std::uint16_t mask = 0;
+            std::uint16_t mask = 0, keys = 0, buttons = 0;
             std::uint8_t stick = 0;
             for (const Press &p : g_options.presses)
                 if (p.pad == pad && g_frames >= p.frame && g_frames < p.frame + p.frames) {
+                    (p.keyboard ? keys : buttons) |= p.buttons;
                     mask |= p.buttons;
                     stick |= p.stick;
                 }
+            if (!pad && g_options.replay_activity) g_options.replay_activity(keys,buttons);
             if (pad) set_pad_connected(pad, true);
             set_pad_buttons(mask, pad);
             set_pad_axis(2, (stick & 4u) ? 0x00 : (stick & 8u) ? 0xFF : 0x80, pad);
@@ -513,6 +518,14 @@ void update_frame() {
             } else std::fprintf(stderr, "[aot-capture] cannot write %s\n", path.c_str());
         }
     }
+    // The guest caches directory sectors across visits to the title.
+    campaign::speech.update(g_ram,kRamSize,campaign::kelethin.selected.load());
+    static unsigned lastCampaignRevision=0;
+    if(lastCampaignRevision!=campaign::kelethin.revision){
+        lastCampaignRevision=campaign::kelethin.revision;
+        if(campaign::kelethin.checkpoints) switch_campaign_card(campaign::kelethin.selected.load());
+        refreshFolderSaveCache();
+    }
     report_load();
     time_frames();
     apply_presses();
@@ -735,6 +748,9 @@ void path1_vblank_hand_on() {
 }
 
 void machine_state(state::Stream &s) {
+    // Legacy machine states do not identify the donor or its temporary card.
+    if(campaign::kelethin.selected.load())
+        throw std::runtime_error("State snapshots are unavailable during Kelethin testing");
     char magic[8];
     std::memcpy(magic, kStateMagic, sizeof magic);
     s.bytes(magic, sizeof magic);

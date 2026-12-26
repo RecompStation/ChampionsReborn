@@ -2,6 +2,10 @@
 
 Use one stable GitHub release per version, with a Windows ZIP and a Linux tarball. The launchers query the [latest public release](https://api.github.com/repos/RecompStation/ChampionsReborn/releases/latest) without a token. A private repository or a repository without a published stable release can return 404. Publishing a commit or pushing a tag alone does not trigger an update.
 
+## Local rehearsal
+
+Run `./Release.ps1 -PrepareOnly` on Windows to build and verify the current version under `engine/build/release-preview`. This skips recording release history. It does not tag, upload or publish anything. Keep these candidates local. Review the [CON checklist](engine/docs/campaign-bridge.md#preview-release-checklist) before considering public distribution.
+
 ## Before going public
 
 Review the entire repository and its history, including branches and tags, for private data, credentials, generated code, disc content, builds, saves and logs. A .gitignore only affects untracked files. Review redistribution permissions and notices for bundled components. GitHub also provides automatic source archives for the tagged commit.

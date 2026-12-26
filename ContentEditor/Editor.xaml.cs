@@ -364,6 +364,7 @@ public partial class Editor : Window
                 string info=value!["kind"]+"   /   "+Uses(key).Count()+" uses";
                 if((key+" "+info).Contains(Search.Text,StringComparison.OrdinalIgnoreCase))Row(key,key[(key.IndexOf('.')+1)..],info);
             }
+            AddPanel.Children.Add(Btn("CON playtest...",CampaignPreview));
             AddPanel.Children.Add(Btn("+   Import asset",()=>NewAsset(),true));
             AddPanel.Children.Add(Btn("+   Particle effect",()=>NewAsset(true)));
             AddPanel.Children.Add(Btn("Copy from pack...",CopyFromPack));

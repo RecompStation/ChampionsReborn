@@ -203,7 +203,6 @@ def main():
     parser.add_argument("--clean-rebuild", action="store_true", help="Start a fresh game build without cached objects")
     parser.add_argument("--build-only", action="store_true")
     parser.add_argument("--play", action="store_true", help="Skip the graphical launcher")
-    parser.add_argument("--characters", action="store_true", help="Choose a party before playing")
     library = parser.add_mutually_exclusive_group()
     library.add_argument("--build-con", type=Path, help="Build optional CON assets for the selected RTA disc")
     library.add_argument("--register-con", type=Path, help="Verify and index an optional CON ISO")
@@ -364,13 +363,6 @@ def run(options, number):
     if number == 1:
         with rta_library.gameplay(digest, payload):
             version = rta_library.prepare(progress)
-            if getattr(options, "characters", False):
-                from desktop import choose_characters
-                view = rta_library.manage(progress, "list")
-                choice = choose_characters(view["runs"])
-                if not choice:
-                    return 0
-                version = rta_library.manage(progress, *choice, view["version"])["version"]
     saves.mkdir(parents=True,exist_ok=True)
     session = progress if number==1 else saves
     if number!=1:

@@ -59,6 +59,22 @@ class Library(unittest.TestCase):
         os.environ.update(RTA_LIBRARY_SESSION=lib.identifier(), RTA_LIBRARY_GAME=game,
                           RTA_LIBRARY_BASE=lib.prepare(self.root))
 
+    def test_import_roster(self):
+        book = lib.empty()
+        keys = [lib.register(book, sample(i)[P:P+lib.HERO]) for i in range(1,56)]
+        book["import"] = keys[-1]
+        lib.commit(self.root, book, "")
+        version = lib.pointer(self.root)
+        for game in ("rta", "rta-eu-101"):
+            with patch.dict(os.environ, RTA_LIBRARY_GAME=game):
+                rows = lib.import_records(self.root)
+                self.assertEqual([r[88] for r in rows], [55]+list(range(1,55)))
+                self.assertEqual(len({r[20:32] for r in rows}), 55)
+                for r in rows:
+                    self.assertEqual(r[36:68], b"None"+bytes(28))
+                    self.assertEqual(r[68:], sample(r[88])[P+68:P+lib.HERO])
+                self.assertEqual(lib.pointer(self.root), version)
+
     def test_route_checkpoints(self):
         from con_slots import LOCATIONS, SLOTS
         trial = self.root.parent

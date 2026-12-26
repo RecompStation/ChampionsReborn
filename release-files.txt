@@ -42,6 +42,7 @@ engine/runtime/include/ps2/rta_skill_effects.hpp
 engine/scripts/rta_saves.py
 engine/scripts/rta_library.py
 engine/scripts/rta_campaigns.py
+engine/scripts/rta_con_select.py
 engine/scripts/con_audit.py
 engine/scripts/con_scene.py
 engine/scripts/con_cache.py

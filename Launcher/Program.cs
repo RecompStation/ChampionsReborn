@@ -1081,7 +1081,7 @@ partial class Champions : Form, IMessageFilter {
         proc.Start();proc.BeginOutputReadLine();proc.BeginErrorReadLine();await proc.WaitForExitAsync();
         if(proc.ExitCode!=0)throw new Exception("Build failed. See launcher-build.log in the launcher folder.");
     }
-    Task Run(bool characters=false)=>Work(async ()=>{
+    Task Run()=>Work(async ()=>{
         using var guard=UseBuild(false);
         if(!Ready())throw new Exception("Choose a disc and build the game first.");
         var p=new ProcessStartInfo(exe){WorkingDirectory=engine,UseShellExecute=false,CreateNoWindow=true};
@@ -1114,7 +1114,7 @@ partial class Champions : Form, IMessageFilter {
                 throw new InvalidDataException("Reborn content and launcher versions differ. Restore the matching setup files.");
         }
         bool campaignReady=await MountCampaign(p);
-        if(!await PrepareLibrary(p,progress,characters))return;
+        await PrepareLibrary(p,progress);
         Directory.CreateDirectory(progress);
         var session=instance==1 ? progress : Directory.CreateDirectory(saves).FullName;
         p.Environment["RTA_READONLY"]=instance==1?"0":"1";

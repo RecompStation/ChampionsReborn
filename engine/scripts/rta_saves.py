@@ -410,7 +410,13 @@ def rotate(root, version):
 
 if __name__ == '__main__':
     root = Path(os.environ['RTA_SAVES'])
-    if sys.argv[1] in ('load-kelethin','store-kelethin'):
+    if sys.argv[1] == 'import-roster':
+        import rta_library
+        records = rta_library.import_records(root)
+        sys.stdout.buffer.write(len(records).to_bytes(4, "little"))
+        for record in records:
+            sys.stdout.buffer.write(record)
+    elif sys.argv[1] in ('load-kelethin','store-kelethin'):
         import rta_library
         if (os.environ.get("RTA_CON_CHECKPOINTS")!="1" or not os.environ.get("RTA_LIBRARY_SESSION")
                 or root!=Path(os.environ["RTA_CON_ASSETS"])/"Universal" or root.is_symlink()

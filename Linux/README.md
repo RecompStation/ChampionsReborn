@@ -6,7 +6,7 @@ graphics libraries and recompiles from your own USA v2.00 or Europe v1.01 disc l
 Use ./Champions.sh --choose to switch discs. Both editions share Saves/Reborn/Universal.
 On the **Play** tab, choose your required Return To Arms ISO and select **Build**. In the optional Champions of Norrath section, choose a USA or European ISO, select a language and click **Build**. The progress bar tracks verification, areas and audio. Keep both ISOs available.
 
-The launcher stores generated files under `engine/build/con-assets` by RTA and CON edition. **Play** reuses a valid build. If the disc, language or asset tools change, select **Build** again. **Rebuild** verifies the ISO and regenerates the campaign. **Unlink ISO** keeps the ISO, cached assets and saves. RTA works without CON.
+The launcher stores generated files under `engine/build/con-assets` by RTA and CON edition. Use **Choose ISO** to switch between previously built CON editions for the same RTA edition and language. A matching build shows **Ready** immediately. **Play** reuses it. If the disc, language or asset tools change, select **Build** again. **Rebuild** verifies the ISO and regenerates the campaign. **Unlink ISO** keeps the ISO, cached assets and saves. RTA works without CON.
 
 For Linux command-line builds use `./Champions.sh "/path/to/rta.iso" --build-con "/path/to/con.iso"` after building RTA. Use `./Champions.sh --forget-con` to unlink CON.
 
@@ -14,7 +14,7 @@ Choose **Play** and then **Modes > player count > Campaign > Champions of Norrat
 Progress is discarded when you leave the campaign. Machine state snapshots
 are disabled. Use Return to Arms for normal saved gameplay.
 
-Use Characters or ./Champions.sh --characters before playing. Continue with
+Choose Characters in the game to switch campaigns. Continue with
 Load Saved Game or choose Import in character creation for a new run.
 Older profiles are backed up on migration. Transfer the whole Universal folder
 with the game closed and back up any existing destination first.

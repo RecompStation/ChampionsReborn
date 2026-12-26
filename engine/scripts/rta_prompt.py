@@ -63,6 +63,9 @@ def inject(name, snippet, include="system"):
         if 'trip->name.starts_with("quest_")' not in src[start:end]:
             raise SystemExit("Unexpected campaign flag hook")
         src=src[:start]+src[end:]
+    if name=="importRoute" and marker+"    if(partyImport.action==PartyImport::cancel)" in src:
+        src=src.replace(marker,marker+"    partyImport.routeRoster();\n")
+        path.write_text(src)
     if marker in src:
         if name not in ("importInit","importTick") or marker+render(snippet)+"\n" in src:
             return
@@ -228,9 +231,11 @@ else:
         raise SystemExit("Missing import dispatch")
     jump = "[[clang::musttail]] return "+unit_for("importRoute")+"(c, "+case[1]+", depth);"
 inject("importInit", """    partyImport.finish();
-    if(room::phase()==room::playing){
-        partyImport.open(ld8(0x@browserPad));
-        if(partyImport.action==PartyImport::show)st32(0x@command,1);
+    if(room::phase()==room::playing)partyImport.open(ld8(0x@browserPad));
+    if(partyImport.action==PartyImport::show){
+        st32(0x@command,1);
+    }else if(partyImport.action!=PartyImport::cancel){
+        partyImport.loadRoster();
     }""","rta_party")
 inject("importTick", """    if(partyImport.action==PartyImport::show){
         partyImport.update(ld8(0x@browserPad));
@@ -244,7 +249,8 @@ inject("importCancel", """    if(partyImport.action==PartyImport::browsing){
         partyImport.queue(false);
         goto L_@importRoute;
     }""","rta_party")
-inject("importRoute", """    if(partyImport.action==PartyImport::cancel){
+inject("importRoute", """    partyImport.routeRoster();
+    if(partyImport.action==PartyImport::cancel){
         partyImport.finish();
         goto L_@importCancel;
     }

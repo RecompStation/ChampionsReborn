@@ -608,7 +608,7 @@ struct RtaOptions {
                 message="Unavailable - check save or retry";
             }else if(i==0)message=online?"Host: choose Load Campaign":"Use Load Saved Game at title";
             else if(i==3)message=online?"Choose Create Character":"Start RTA and create a character";
-            else message=online?"Choose Import Character":"Start RTA and choose Import";
+            else message=online?"Choose Import Character":"Choose Import in character creation";
             step=notice;
         }
     } library;

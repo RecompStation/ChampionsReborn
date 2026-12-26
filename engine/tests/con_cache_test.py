@@ -1,5 +1,7 @@
 """No media required. Exercise publication and invalidation with a tiny build."""
 from pathlib import Path
+import hashlib
+import json
 import sys
 import tempfile
 import unittest
@@ -8,9 +10,58 @@ from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 import con_cache as cache
 import con_entry_assets
+import rta_con_select as selection
 
 
 class CampaignCache(unittest.TestCase):
+    def test_switch_published_editions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            host=root/"rta.iso"
+            host.write_bytes(b"host")
+            profiles={"con-us":(2,None,None,"us",None),"con-eu":(3,None,None,"eu",None)}
+            discs=cache.discs
+            def pack(iso,source,folder,**kwargs):
+                for name in ("entry.bin","return.bin","campaign.txt","speech.bin","kelethin.caq","faydark.bin"):
+                    (folder/name).write_bytes(b"example")
+            with patch.object(cache,"CACHE",root/"assets"), patch.object(discs,"PROFILES",profiles), \
+                    patch.object(con_entry_assets,"prepare",side_effect=pack) as builder, \
+                    patch.object(discs.audit.disc,"Image") as image, patch.object(discs,"index_disc") as survey:
+                paths={}
+                folders={}
+                # Simulate a pre-upgrade installation with just one active registration.
+                for profile,spec in profiles.items():
+                    path=paths[profile]=root/(profile+".iso")
+                    path.write_bytes(bytes(spec[0]))
+                    index=dict(schema=discs.SCHEMA,profile=profile,digest=spec[3],campaign="con")
+                    payload=json.dumps(index).encode()
+                    discs.atomic(discs.cache_path(root,profile),payload)
+                    record=dict(schema=discs.SCHEMA,path=str(path),profile=profile,stamp=discs.stamp(path),
+                                checksum=hashlib.sha256(payload).hexdigest())
+                    discs.atomic(root/"con.json",json.dumps(record).encode())
+                    folders[profile]=cache.prepare(root,host,"rta",build=True)
+                    if profile=="con-us":
+                        survey.return_value=index
+                for profile in ("con-us","con-eu","con-us","con-eu"):
+                    selection.select(root,paths[profile])
+                    self.assertEqual(discs.load(root)[0],paths[profile])
+                    self.assertEqual((root/"selected.path").read_text(),str(paths[profile]))
+                    self.assertEqual(cache.prepare(root,host,"rta"),folders[profile])
+                self.assertEqual(builder.call_count,2)
+                self.assertEqual(survey.call_count,1)
+                self.assertEqual(image.call_count,1)
+                (root/"con.json").unlink()
+                selection.select(root,paths["con-eu"])
+                self.assertEqual(cache.prepare(root,host,"rta"),folders["con-eu"])
+                changed=root/"other.iso"
+                changed.write_bytes(b"xx")
+                selection.select(root,changed)
+                self.assertNotEqual(discs.load(root)[0],changed)
+                discs.cache_path(root,"con-us").write_bytes(b"bad")
+                selection.select(root,paths["con-us"])
+                self.assertEqual(discs.load(root)[0],paths["con-eu"])
+                self.assertEqual(builder.call_count,2)
+
     def test_publish(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)

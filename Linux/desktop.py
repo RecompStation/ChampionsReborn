@@ -56,34 +56,6 @@ def attach_tooltip(widget, text):
         widget.bind(event, hide, add=True)
 
 
-def choose_characters(runs):
-    window = tk.Tk()
-    window.title("Champions Reborn | Characters")
-    result = []
-    ttk.Label(window, text="Return to Arms   /   Choose a character and campaign").pack(anchor="w", padx=16, pady=12)
-    rows = tk.Listbox(window, width=84, height=12, exportselection=False)
-    for run in runs:
-        rows.insert("end", run["label"])
-    if runs:
-        rows.selection_set(0)
-    rows.pack(fill="both", expand=True, padx=16)
-    ttk.Label(window, text="Continue prepares the party for Load Saved Game. Create opens an empty card.\n"
-              "For New Campaign or Duplicate, choose Import in character creation or the lobby.\n"
-              "Duplicate makes an independent character. Other saves remain in Characters.").pack(anchor="w", padx=16, pady=12)
-
-    def select(action):
-        selected = rows.curselection()
-        if selected or action == "create":
-            result.extend((action, runs[selected[0]]["id"] if selected else ""))
-            window.destroy()
-
-    for title, action in (("Continue Campaign", "continue"), ("New Campaign", "new"),
-                          ("Create Character", "create"), ("Duplicate Character", "duplicate")):
-        ttk.Button(window, text=title, command=lambda a=action: select(a),
-                   state="normal" if runs or action == "create" else "disabled").pack(
-                       side="left", fill="x", expand=True, padx=6, pady=12)
-    window.mainloop()
-    return result
 KEYS = {
     "left_up":"W", "left_down":"S", "left_left":"A", "left_right":"D",
     "cross":"Space, Enter, Keypad Enter", "circle":"E, Middle Mouse",
@@ -310,7 +282,6 @@ class Desktop:
                 self.auto.set(False)
                 place(check,590,354,154)
                 check.configure(state="disabled")
-            action("Characters",lambda:self.launch("--characters"),177,354,165)
             self.clean=action("Clean rebuild",lambda:self.launch("--build-only","--clean-rebuild"),354,109,170)
         action("Open save folder",lambda:subprocess.Popen(["xdg-open",str(self.folder if self.folder.exists() else self.data)]),536,109,208)
         self.con_title=tk.StringVar()
@@ -336,7 +307,7 @@ class Desktop:
         c.create_text(30,self.header+370,text="Keep both ISOs available. Rebuild CON after changing the subtitle and item language."
                       if self.number==1 else "Temporary saves in this instance. Use the first window to save permanently.",
                       anchor="w",tags="Play",fill=INK,font=("DejaVu Sans",-14))
-        action("Play",self.launch,0,354,165,True)
+        action("Play",self.launch,0,354,342,True)
 
     def display_page(self):
         p=self.page("Display","Display settings")
@@ -815,11 +786,20 @@ class Desktop:
         self.folder=self.app.SAVES
 
     def choose_con(self):
-        import rta_campaigns
+        import fcntl, rta_con_select
         name=filedialog.askopenfilename(parent=self.root,title="Choose Champions of Norrath",
             initialdir=str(self.app.ROOT/"isos"),filetypes=[("Disc image","*.iso *.ISO")])
         if name:
-            rta_campaigns.atomic(self.app.CAMPAIGNS/"selected.path",str(Path(name).resolve()).encode())
+            root=self.app.CAMPAIGNS
+            try:
+                root.mkdir(parents=True,exist_ok=True)
+                with (root/".assets.lock").open("a+b") as lock:
+                    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                    rta_con_select.select(root,Path(name))
+            except BlockingIOError:
+                messagebox.showerror("Champions of Norrath","Close the running game or wait for the build to finish.",parent=self.root)
+            except OSError as exc:
+                messagebox.showerror("Champions of Norrath",str(exc),parent=self.root)
             self.refresh()
 
     def launch(self,*args):

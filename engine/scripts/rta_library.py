@@ -235,6 +235,25 @@ def ingest(book, data, run_id=None, *, campaign="rta", layout=LAYOUT, importing=
     return run_id
 
 
+def import_record(entry):
+    # Keep the identity tag and equipment, clearing the source world reference.
+    h = tagged(entry)
+    return h[:36]+b"None"+bytes(28)+h[68:]
+
+
+def import_records(root):
+    version = pointer(root)
+    book = read(root, version)
+    require(not version or book["gameplay"] == os.environ["RTA_CONTENT_HASH"])
+    heroes = list(book["heroes"])
+    # Honour an explicit in-game New Campaign/Duplicate choice without
+    # restricting the list to that hero or the five projected world slots.
+    if book.get("import") in heroes:
+        heroes.remove(book["import"])
+        heroes.insert(0, book["import"])
+    return [import_record(book["heroes"][hero]) for hero in heroes]
+
+
 def import_slot(book, hero):
     # The native browser accepts completed saves for Import without offering
     # them as resumable worlds. Never expose another run's quest inventory.
@@ -242,8 +261,7 @@ def import_slot(book, hero):
     data[:12] = b"gameComplete"
     struct.pack_into("<HHH", data, 0x68, HERO, 1, 1)
     struct.pack_into("<I", data, 0x31c, 1)
-    data[FIRST:FIRST+HERO] = tagged(book["heroes"][hero])
-    data[FIRST+36:FIRST+68] = b"None"+bytes(28)
+    data[FIRST:FIRST+HERO] = import_record(book["heroes"][hero])
     return bytes(data)
 
 

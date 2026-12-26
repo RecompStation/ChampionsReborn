@@ -25,7 +25,7 @@ Download the setup for your platform manually. Both 0.3.1 packages exceed the ol
 
 On the **Play** tab, choose your required Return To Arms ISO and select **Build**. In the optional Champions of Norrath section, choose a USA or European ISO, select a language and click **Build**. The progress bar tracks verification, areas and audio. Keep both ISOs available.
 
-The launcher stores generated files under `engine/build/con-assets` by RTA and CON edition. **Play** reuses a valid build. If the disc, language or asset tools change, select **Build** again. **Rebuild** verifies the ISO and regenerates the campaign. **Unlink ISO** keeps the ISO, cached assets and saves. RTA works without CON.
+The launcher stores generated files under `engine/build/con-assets` by RTA and CON edition. Use **Choose ISO** to switch between previously built CON editions for the same RTA edition and language. A matching build shows **Ready** immediately. **Play** reuses it. If the disc, language or asset tools change, select **Build** again. **Rebuild** verifies the ISO and regenerates the campaign. **Unlink ISO** keeps the ISO, cached assets and saves. RTA works without CON.
 
 Choose **Play** and then **Modes > player count > Campaign > Champions of Norrath (No Saves)**. Both campaigns use native rendering when the CON build is active. End-to-end campaign testing is ongoing.
 Progress is discarded when you leave the campaign. Machine state snapshots
@@ -45,7 +45,7 @@ This preview covers Kelethin and two forest sectors. Party level affects combat.
 
 ### Universal saves in this checkout
 
-The first launcher window backs up and imports supported original and Reborn profiles from both regions automatically. Keep your old folders. Use **Characters** to select a run before playing. Continue with **Load Saved Game**, or choose **New Campaign** and use **Import** during character creation or in the lobby. **Duplicate Character** gives an independent copy. Save successfully and close the game before switching. See [Universal saves](engine/docs/universal-saves.md) for transfers, recovery and compatibility.
+The first launcher window backs up and imports supported original and Reborn profiles from both regions automatically. Keep your old folders. Select **Play** and use **Characters** in the game to select a run. **Import** lists every hero in the active Universal library once, across both games and regions. Continue with **Load Saved Game**, or choose **New Campaign** and use **Import** during character creation or in the lobby. **Duplicate Character** gives an independent copy. Save successfully and close the game before switching. See [Universal saves](engine/docs/universal-saves.md) for transfers, recovery and compatibility.
 
 All online players need the updated launcher. Keep the included `project.json` and `rooms.url.txt` together.
 

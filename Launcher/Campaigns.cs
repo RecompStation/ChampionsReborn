@@ -71,16 +71,27 @@ partial class Champions {
         return true;
     }
 
-    void SelectCampaign(){
+    async Task SelectCampaign(){
         using var pick=new OpenFileDialog{Title="Choose Champions of Norrath",Filter="PlayStation 2 image (*.iso)|*.iso",RestoreDirectory=true};
         if(Directory.Exists(Path.Combine(home,"isos")))pick.InitialDirectory=Path.Combine(home,"isos");
         if(pick.ShowDialog(this)!=DialogResult.OK)return;
-        Directory.CreateDirectory(campaignRoot);
-        File.WriteAllText(selection,pick.FileName);
-        conIso=pick.FileName;
-        campaign=null;
-        ShowPage(0);
-        status.Text=Ready()?"Select Build to prepare Champions of Norrath.":"Build Return to Arms first.";
+        await Work(async ()=>{
+            using var guard=UseBuild(true);
+            status.Text="Checking existing Champions of Norrath builds...";
+            var start=new ProcessStartInfo(Path.Combine(engine,@"tools\portable\python\python.exe")){
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true};
+            foreach(var arg in new[]{"-I","-B","-S",Path.Combine(engine,"scripts","rta_con_select.py"),campaignRoot,pick.FileName})
+                start.ArgumentList.Add(arg);
+            using var process=Process.Start(start)!;
+            var errors=process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            if(process.ExitCode!=0)throw new InvalidDataException((await errors).Trim());
+            conIso=File.ReadAllText(selection).Trim();
+            await RefreshCampaign();
+            ShowPage(0);
+            status.Text=campaign?.folder!=null?"Champions of Norrath is ready. Select Play.":
+                Ready()?"Select Build to prepare Champions of Norrath.":"Build Return to Arms first.";
+        });
     }
 
     void ForgetCampaign(){
@@ -128,7 +139,7 @@ partial class Champions {
         TextAt(page,564,140,180,!selected?"Not selected":!File.Exists(conIso)?"ISO missing":campaign?.folder!=null?
             (campaign.profile=="con-us"?"USA":"Europe")+"  /  Ready":Ready()?"Build required":"Build RTA first");
         PathBox(171,conIso);
-        Btn(page,0,209,174,"Choose ISO",SelectCampaign).Enabled=primary;
+        Btn(page,0,209,174,"Choose ISO",async ()=>await SelectCampaign()).Enabled=primary;
         bool canBuild=primary && Ready() && File.Exists(conIso);
         Btn(page,186,209,174,campaign?.folder!=null?"Rebuild":"Build",async ()=>await BuildCampaign(campaign?.folder!=null)).Enabled=canBuild;
         Btn(page,372,209,174,"Unlink ISO",ForgetCampaign).Enabled=primary && selected;
@@ -149,8 +160,7 @@ partial class Champions {
             "The language applies to CON subtitles and item names. Keep both ISOs available.");
         TextAt(page,0,297,744,profile is {Enhanced:false}?"Experimental edition. Original menus and local play only. Saves are separate.":
             selected && campaign?.folder==null?"Play starts Return to Arms only until CON is built.":"F11   Fullscreen",10,true);
-        Btn(page,0,354,165,"Play",async ()=>await Run(),true).Enabled=Ready();
-        Btn(page,177,354,165,"Characters",async ()=>await Run(true)).Enabled=Ready() && primary;
+        Btn(page,0,354,342,"Play",async ()=>await Run(),true).Enabled=Ready();
         if(primary)UpdateControls();
     }
 }

@@ -2,7 +2,7 @@
 
 ## Playing and switching
 
-Use the first launcher window. **Play** retains the active five-slot view. **Characters** shows the full library before launch. Linux also accepts `./Champions.sh --characters`. Each line identifies a character, level, short character ID, checkpoint and source or run ID. Party members share the same run.
+Use the first launcher window. **Play** retains the active five-slot view. Use **Characters** in the game to manage runs. **Import** reads the latest record for each hero across games and regions independently of those five slots. Re-Scan refreshes the list. The Characters menu shows campaign details. Import shows one row per hero. Independent copies can have the same name. Party members share the same run.
 
 | Choice | What to do in the game |
 | --- | --- |

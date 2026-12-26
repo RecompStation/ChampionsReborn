@@ -13,6 +13,8 @@
 #include <cstdlib>
 
 namespace ps2 {
+bool read_import_roster(std::vector<std::string>& rows);
+
 // Work on a transient serialized level, never on live actor pointers.
 
 struct RtaParty {
@@ -94,6 +96,18 @@ struct RtaParty {
             }
         }
     }
+    void scanImports(){
+        std::vector<std::string> roster;
+        if(player || !read_import_roster(roster)){
+            scan();
+            return;
+        }
+        choices.clear();
+        for(auto& hero:roster){
+            auto level=(unsigned char)hero[89];
+            choices.push_back({characterName(hero)+" L"+std::to_string(level ? level : (unsigned char)hero[88]),std::move(hero)});
+        }
+    }
     bool allowed() {
         return !ld8(rta_layout::online) && members >= 1 && members <= 4 && player < members &&
                (player || members < 4) && ld32(count) == members && ld32(owner) == player &&
@@ -172,7 +186,7 @@ struct RtaParty {
             picker = false;
         else if (press & yes) {
             if (!picker) {
-                scan();
+                scanImports();
                 start = cursor = 0;
                 picker = true;
             } else if (i > rows()) {
@@ -241,6 +255,53 @@ inline thread_local RtaParty rta_party;
 struct PartyImport {
     enum Action { closed, browsing, show, accept, cancel };
     Action action=closed;
+    // The two supported translations share this mode-9 preview layout.
+    // Keep only a moving window in the guest's fixed 50 x 244 byte buffer.
+    static constexpr unsigned tablePtr=rta_layout::browserPad-856, count=rta_layout::browserPad-12;
+    static constexpr unsigned cursor=rta_layout::image+0x4c5c3, capacity=50, stride=244;
+    std::vector<std::string> roster;
+    std::size_t start=0;
+    void previews(unsigned index){
+        unsigned table=ld32(tablePtr);
+        if(!table || table>0x02000000-capacity*stride){
+            roster.clear();
+            return;
+        }
+        unsigned n=unsigned(std::min<std::size_t>(capacity,roster.size()-start));
+        for(unsigned i=0;i<n;++i){
+            unsigned row=table+i*stride;
+            for(unsigned k=0;k<76;++k)st8(row+k,0);
+            st8(row+2,1);
+            for(unsigned k=0;k<168;++k)st8(row+76+k,(unsigned char)roster[start+i][k]);
+        }
+        st8(count,n);
+        st8(cursor,index);
+        st32(rta_layout::command,1);
+    }
+    void loadRoster(){
+        start=0;
+        roster.clear();
+        if(read_import_roster(roster) && !roster.empty())previews(0);
+    }
+    void routeRoster(){
+        if(roster.empty() || (action!=closed && action!=browsing))return;
+        unsigned cmd=ld32(rta_layout::command), index=ld8(cursor);
+        if(cmd==2)loadRoster();
+        else if(cmd==13 && start+index<roster.size()){
+            auto& hero=roster[start+index];
+            for(unsigned k=0;k<hero.size();++k)st8(rta_layout::image+k,(unsigned char)hero[k]);
+            if(action==browsing)queue(true);
+            else action=accept;
+        }else if(cmd==1){
+            if(index==capacity-1 && start+capacity<roster.size()){
+                ++start;
+                previews(index-1);
+            }else if(!index && start){
+                --start;
+                previews(1);
+            }
+        }
+    }
     void open(unsigned slot){
         room::saveAccess.resetBrowser();
         room::importSignal={slot};
@@ -274,6 +335,8 @@ struct PartyImport {
         for(unsigned i=0;i<=std::strlen(message);++i)st16(address+2*i,message[i]);
     }
     void finish(){
+        roster.clear();
+        start=0;
         action=closed;
         room::importSignal={};
     }

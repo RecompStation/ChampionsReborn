@@ -508,7 +508,9 @@ void Menu::draw_note(int window_width, int window_height, const std::string &tex
     out.width = std::min(w,int(std::ceil(std::max(21*em,widest*scale+2*em))));
     out.height = std::min(h,int(std::ceil((1.25f*lines.size()+.94f)*em)));
     out.x = (w-out.width)/2;
-    out.y = std::min(h-out.height,h/20);
+    // Match the difficulty help panel. Reserve the bottom prompt row and
+    // grow wrapped notices and chat drafts upward from the same edge.
+    out.y = std::max(0,h-h/14-out.height);
     out.rgba.resize(std::size_t(out.width)*out.height);
 
     // Feather the dark backing like the difficulty screen's help panel.

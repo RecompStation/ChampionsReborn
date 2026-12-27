@@ -1264,11 +1264,11 @@ void switch_campaign_card(bool con) {
 #endif
 }
 
-static bool read_library_rows(std::vector<std::string>& rows,bool campaigns,std::string* version=nullptr,const char* duplicate=nullptr) {
+static bool read_library_rows(std::vector<std::string>& rows,bool campaigns,std::string* version=nullptr) {
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
     using namespace iop::sio2;
     if(os::env("RTA_LIBRARY_SESSION").empty() || os::env("RTA_SAVES").empty())return false;
-    std::string op=duplicate?std::string("copy-import ")+duplicate:version?"world-list":campaigns?"con-lobby":"import-roster";
+    std::string op=version?"world-list":campaigns?"con-lobby":"import-roster";
 #ifdef _WIN32
     SavePipe pipe;
     if(!pipe.open(false,op.c_str()))return false;
@@ -1304,19 +1304,6 @@ static bool read_library_rows(std::vector<std::string>& rows,bool campaigns,std:
 #else
     return false;
 #endif
-}
-
-bool duplicate_import(std::string& hero){
-    if(hero.size()!=0x4c30 || hero.substr(20,2)!="RB")return false;
-    constexpr char hex[]="0123456789abcdef";
-    std::string token;
-    for(unsigned char c:hero.substr(22,10)){
-        token+=hex[c>>4];token+=hex[c&15];
-    }
-    std::vector<std::string> rows;
-    if(!read_library_rows(rows,false,nullptr,token.c_str()) || rows.size()!=1)return false;
-    hero.swap(rows.front());
-    return true;
 }
 
 bool read_import_roster(std::vector<std::string>& rows){return read_library_rows(rows,false);}

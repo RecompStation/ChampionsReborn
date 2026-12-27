@@ -39,7 +39,7 @@ Rebuild your RTA edition and build CON on the Play tab on each computer. US and 
 
 ### Universal saves in this checkout
 
-The first launcher window backs up and imports supported original and Reborn profiles from both regions automatically. Keep your old folders. Select **Play** and use **Characters** in the game to select a run. **Import** lists every hero in the active Universal library once, across both games and regions. Continue with **Load Saved Game**, or choose **New Campaign** and use **Import** during character creation or in the lobby. **Duplicate Character** gives an independent copy. Save successfully and close the game before switching. See [Universal saves](engine/docs/universal-saves.md) for transfers, recovery and compatibility.
+The first launcher window backs up and imports supported original and Reborn profiles from both regions automatically. Keep your old folders. Use **Load Saved Game** to resume a world. For a new campaign, choose **Import** during character creation or in the lobby to use an existing hero. The same hero shares saved character progress across campaigns and regions. Each world keeps its own quests and checkpoints. Save successfully and close the game before switching. See [Universal saves](engine/docs/universal-saves.md) for transfers, recovery and compatibility.
 
 All online players need the updated launcher. Keep the included `project.json` and `rooms.url.txt` together.
 

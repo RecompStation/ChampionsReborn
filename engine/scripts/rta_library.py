@@ -177,7 +177,7 @@ def checkpoint(book, run_id, campaign, layout, data, party, quest):
     offsets = seats(data)
     require(len(party) == len(offsets))
     require(len(set(filter(None, party))) == sum(bool(p) for p in party),
-            "A character cannot occupy two seats. Duplicate it first.")
+            "A character cannot occupy two seats. Choose a different character.")
     world = bytearray(data)
     for pos, key in zip(offsets, party):
         if key:
@@ -246,7 +246,7 @@ def import_records(root):
     book = read(root, version)
     require(not version or book["gameplay"] == os.environ["RTA_CONTENT_HASH"])
     heroes = list(book["heroes"])
-    # Honour an explicit in-game New Campaign/Duplicate choice without
+    # Honour a previously saved hero selection without
     # restricting the list to that hero or the five projected world slots.
     if book.get("import") in heroes:
         heroes.remove(book["import"])

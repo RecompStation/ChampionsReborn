@@ -781,7 +781,7 @@ Mixed CON layouts are blocked. Run `con_preview_test.py`, `con_story_test.py` an
 11. **S11** Show the same character library after campaign selection in local play and through the existing lobby. Show eligible runs for the selected character and campaign.
 12. **S12** Offer **Continue Campaign** to resume a chosen run with the latest character. Restore only that run's world and quest items.
 13. **S13** Offer **New Campaign** to start a separate run with the selected character while preserving existing runs.
-14. **S14** Offer **Create Character** for a fresh start and **Duplicate Character** for an independent branch with a new ID. Keep existing runs linked to the original.
+14. **S14** Use **Import** for existing heroes and **Create Character** for new ones. Preserve existing independent copies and lineage metadata for future modes. Normal play offers no duplication shortcut.
 15. **S15** Save before switching. If the save fails, keep the current session available for retry. Prevent older snapshots from silently replacing newer character data.
 
 ### S16–S20 · Verify portability before B11

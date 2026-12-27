@@ -330,7 +330,7 @@ class Library(unittest.TestCase):
             offset=50+27*seat
             self.assertEqual(row[offset+20:offset+23],bytes([21+seat,seat+4,seat]))
 
-    def test_duplicate_during_import(self):
+    def test_import_preserves_existing_copies(self):
         lib.save(self.root,items(lib.US,[sample(24)]))
         before=self.book()
         hero,=before["heroes"].values()
@@ -343,6 +343,11 @@ class Library(unittest.TestCase):
         self.assertEqual(record,lib.import_record(copy))
         self.assertNotEqual(copy["token"],hero["token"])
         self.assertEqual(copy["lineage"],hero["lineage"])
+        version=lib.pointer(self.root)
+        for game in ("rta","rta-eu-101"):
+            with patch.dict(os.environ,RTA_LIBRARY_GAME=game):
+                self.assertCountEqual(lib.import_records(self.root),[lib.import_record(hero),record])
+                self.assertEqual(lib.pointer(self.root),version)
         for k,h in before["heroes"].items():
             self.assertEqual(after["heroes"][k],h)
 

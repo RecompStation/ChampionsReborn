@@ -63,9 +63,15 @@ def inject(name, snippet, include="system"):
         if 'trip->name.starts_with("quest_")' not in src[start:end]:
             raise SystemExit("Unexpected campaign flag hook")
         src=src[:start]+src[end:]
-    if name=="importRoute" and marker+"    if(partyImport.action==PartyImport::cancel)" in src:
-        src=src.replace(marker,marker+"    partyImport.routeRoster();\n")
-        path.write_text(src)
+    if name=="importRoute" and marker in src:
+        # Replace the entire cached route, including versions predating routeRoster.
+        start=src.index(marker)
+        tail="    if(partyImport.action==PartyImport::show)set32(c.r[23],2);\n"
+        end=src.index(tail,start)+len(tail)
+        updated=src[:start]+marker+render(snippet)+"\n"+src[end:]
+        if updated!=src:
+            path.write_text(updated)
+        return
     if marker in src:
         if name not in ("importInit","importTick","importCancel") or marker+render(snippet)+"\n" in src:
             return
@@ -74,7 +80,9 @@ def inject(name, snippet, include="system"):
         end=src.index("\n    }\n",start)+7
         if "partyImport." not in src[start:end]:
             raise SystemExit("Unexpected import hook "+name)
-        src=src[:start]+src[end:]
+        # Keep sibling hooks at the same label (lobbyCancel) in their original order.
+        path.write_text(src[:start]+marker+render(snippet)+"\n"+src[end:])
+        return
     if src.count(key)!=1:
         raise SystemExit("Missing or ambiguous hook "+key)
     prefix = f'#include "ps2/{include}.hpp"\n'
@@ -272,11 +280,13 @@ inject("importSelected", """    if(partyImport.action==PartyImport::browsing){
         partyImport.queue(true);
         goto L_@importRoute;
     }""","rta_party")
-inject("importCancel", """    if(importHint.load()!=ImportHint::failed)importHint=ImportHint::hidden;
-    if(partyImport.action==PartyImport::browsing){
+inject("importCancel", """    if(partyImport.action==PartyImport::browsing){
         partyImport.queue(false);
         goto L_@importRoute;
     }""","rta_party")
+# Universal rows already contain the decoded image. Rejoin the disc browser's
+# lobby handoff before the offline player copy bypasses it.
+lobby_route="        if(room::lobbyState.importing)goto L_@lobbyImport;\n" if "lobbyPaint" in hooks else ""
 inject("importRoute", """    partyImport.routeRoster();
     if(partyImport.action==PartyImport::cancel){
         partyImport.finish();
@@ -284,7 +294,7 @@ inject("importRoute", """    partyImport.routeRoster();
     }
     if(partyImport.action==PartyImport::accept){
         partyImport.finish();
-        set32(c.r[5],(0x@image+0x8000u)&0xffff0000u);
+"""+lobby_route+"""        set32(c.r[5],(0x@image+0x8000u)&0xffff0000u);
         goto L_@importCopy;
     }
     if(partyImport.action==PartyImport::show)set32(c.r[23],2);""","rta_party")

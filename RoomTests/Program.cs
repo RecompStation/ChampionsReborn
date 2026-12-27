@@ -634,6 +634,9 @@ try
         var engine = Path.Combine(root, "engine");
         // Recreate a clean pre-lobby test state from the user's local build.
         string? importRun=Environment.GetEnvironmentVariable("RTA_DISC_IMPORT");
+        bool universalImport=args.Contains("--universal-import");
+        if(universalImport && (importRun==null || !pair || !launcherDefaults || args.Contains("--load-campaign") || args.Contains("--verify-import")))
+            throw new Exception("--universal-import requires an isolated Universal fixture and a launcher-defaults pair");
         bool loadCampaign=args.Contains("--load-campaign");
         // Row zero is the most recent save, not necessarily slot zero.
         int campaignSlot=int.Parse(Environment.GetEnvironmentVariable("RTA_TEST_CAMPAIGN_SLOT")??"0");
@@ -680,6 +683,7 @@ try
             p.Environment["RTA_LIBRARY_SESSION"]=Guid.NewGuid().ToString("N");
             p.Environment["RTA_LIBRARY_BASE"]=File.Exists(Path.Combine(path,"current"))
                 ?File.ReadAllText(Path.Combine(path,"current")).Trim():"";
+            if(universalImport)return; // Both peers inherit the fixture's matching gameplay pack.
             p.Environment["RTA_CONTENT_V1"]="1|";
             p.Environment["RTA_CONTENT_HASH"]=Convert.ToHexString(
                 System.Security.Cryptography.SHA256.HashData("1|"u8)).ToLowerInvariant();
@@ -866,9 +870,9 @@ try
                     if(!ulong.TryParse(version,out _))throw new Exception("Bad test generation");
                     string peer=Path.Combine(saves,$"peer{i}");
                     string generationPath=Path.Combine(source,version);
-                    if(File.ReadAllText(Path.Combine(generationPath,"index.json")).Contains("_slot")!=importing)
+                    if(!(universalImport && importing) && File.ReadAllText(Path.Combine(generationPath,"index.json")).Contains("_slot")!=importing)
                         throw new Exception("Unexpected test generation contents");
-                    if(importing && (importer==0 || verifyImport)){
+                    if(importing && !universalImport && (importer==0 || verifyImport)){
                         using var index=System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(generationPath,"index.json")));
                         int file=index.RootElement.EnumerateArray().Select((row,n)=>(name:row[1].GetString(),n))
                             .Single(entry=>entry.name?.EndsWith($"_slot{campaignSlot}")==true).n;
@@ -884,6 +888,25 @@ try
                     foreach(string file in Directory.GetFiles(generationPath))
                         File.Copy(file,Path.Combine(peer,version,Path.GetFileName(file)));
                     File.WriteAllText(Path.Combine(peer,"current"),version);
+                    if(importing && universalImport){
+                        TrialLibrary(p,Eu(i),peer);
+                        // The scripted selection uses the first Universal row. A returning
+                        // host's alignment and mission flags determine the expected hub.
+                        var reader=new ProcessStartInfo(OperatingSystem.IsWindows()
+                            ?Path.Combine(engine,"tools/portable/python/python.exe"):"python3",
+                            "-B scripts/rta_saves.py import-roster"){
+                            WorkingDirectory=engine,UseShellExecute=false,RedirectStandardOutput=true,CreateNoWindow=true
+                        };
+                        reader.Environment["RTA_SAVES"]=peer;
+                        using var roster=Process.Start(reader)!;
+                        using var data=new MemoryStream();
+                        await roster.StandardOutput.BaseStream.CopyToAsync(data);
+                        await roster.WaitForExitAsync();
+                        if(roster.ExitCode!=0 || data.Length<4+0x4c30)
+                            throw new Exception("Expected a Universal roster with matching RTA_CONTENT_HASH and RTA_CONTENT_V1");
+                        expectedCharacter=data.GetBuffer().AsSpan(4,0x4c30).ToArray();
+                        if(importer==0)leader=expectedCharacter;
+                    }
                 }
                 p.Environment["RTA_READONLY"] = i==0 || browserTest?"0":"1";
                 p.Environment["RTA_INSTANCE"] = (i+1).ToString();
@@ -992,7 +1015,8 @@ try
                     while(await proc.StandardError.ReadLineAsync() is string line)
                     {
                         output.AppendLine(line);
-                        if(nativeCon && (line.StartsWith("[room]") || line.StartsWith("[campaign]") ||
+                        if((nativeCon || universalImport) && (line.StartsWith("[room]") || line.StartsWith("[campaign]") ||
+                            line.Contains("library",StringComparison.OrdinalIgnoreCase) ||
                             line.StartsWith("[mc]") || line.Contains("Error:")))
                             Console.WriteLine($"[P{link.TestSlot+1}] {line}");
                         if(lateGuest && line.Contains("lobby selected mode 3 players 1"))
@@ -1191,7 +1215,7 @@ try
                         completed++;
                         continue;
                     }
-                    if(verifyImport)VerifyImport(game.link.TestCharacters[importer],expectedCharacter,slot);
+                    if(verifyImport || (universalImport && !cancelImport))VerifyImport(game.link.TestCharacters[importer],expectedCharacter,slot);
                     if(loadCampaign){
                         if(slot==0 && !log.Contains($"campaign browser row 0 slot {campaignSlot}"))throw new Exception("Missing host slot selection");
                         if(slot==0 && args.Contains("--switch-mode") && log.Split("lobby character selected").Length!=3)
@@ -1275,7 +1299,8 @@ try
                             var selected=game.link.TestCharacters[importer];
                             if(selected==null || selected.Length!=0x4c30 ||
                                !log.Contains("disc character unpacked ") ||
-                               selected[0]!=0 || (!verifyImport && importer==1 && (selected[4]!='b' || selected[5]!=0)) ||
+                               selected[0]!=0 || (!universalImport && !verifyImport && importer==1 && (selected[4]!='b' || selected[5]!=0)) ||
+                               (universalImport && slot==importer && !log.Contains("lobby character selected")) ||
                                (importedCharacter!=null && !selected.AsSpan().SequenceEqual(importedCharacter)))
                                 throw new Exception($"Unexpected P{importer+1} import on P{slot+1}");
                             if(leader!=null){
@@ -1365,9 +1390,12 @@ try
                                log.Contains("unsupported disc command"))
                                 throw new Exception($"Returning campaign diverged on P{slot+1}");
                         }
+                        // The native frame test injects inventory, checkpoint and skill
+                        // commands only in the first hub (area 0xe48d64ec).
+                        bool firstHub=resumedHub=="resumed area e48d64ec";
                         if(!log.Contains("disc loop negotiated") || !log.Contains($"disc scheduler started P{slot+1} ") ||
                            log.Contains("disc scheduler invalid") || log.Contains("disc checksum mismatch") ||
-                           !log.Contains($"disc save handler verified P{slot+1}") ||
+                           (firstHub && !log.Contains($"disc save handler verified P{slot+1}")) ||
                            !log.Contains("disc clock initialized epoch ") ||
                            !log.Contains("disc mismatch flag verified") ||
                            UpgradeFailed(log) ||
@@ -1376,6 +1404,7 @@ try
                                 !log.Contains("tick 1604 P2 channel 5 type 4") ||
                                 !log.Contains("disc pane 1601 owner -1 state 2") ||
                                 !log.Contains("disc pane 1610 owner 1 state 0"))) ||
+                           (firstHub && (
                            !log.Contains($"disc inventory reference verified P{slot+1}") ||
                            !log.Contains($"disc checkpoint activation verified P{slot+1}") ||
                            (Environment.GetEnvironmentVariable("RTA_DISC_CHECKPOINT")=="1" &&
@@ -1397,7 +1426,7 @@ try
                                 !log.Contains("tick 58 P1 channel 3 type 1") ||
                                 !log.Contains("tick 58 P2 channel 3 type 1"))) ||
                            log.Split("disc dispatch tick 34 P1 channel 5 type 9").Length!=3 ||
-                           log.Split("disc dispatch tick 34 P2 channel 5 type 9").Length!=3 ||
+                           log.Split("disc dispatch tick 34 P2 channel 5 type 9").Length!=3)) ||
                            !log.Contains("disc checks verified 1200 ") ||
                            !log.Contains(resumedHub) ||
                            !(Environment.GetEnvironmentVariable("RTA_DISC_TRAVEL")=="1" ?

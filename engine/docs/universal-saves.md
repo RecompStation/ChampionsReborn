@@ -6,7 +6,7 @@ Use the primary launcher window for permanent saves. In local play, **Load Saved
 
 At a checkpoint choose **New Save** for another world, or select an existing world in the same campaign and confirm the overwrite. Wait for success before exiting. If saving fails, stay in the game and retry. A pending write or a changed library can block a selection. Additional windows use temporary saves.
 
-**Import** during character creation reads the latest record for each hero across campaigns and regions. Re-Scan refreshes the list. Accept normally to share the hero's future progress between worlds. Hold **R1 / RB** while accepting in local play to make an independent copy of just that hero. Copies retain their lineage and can have identical names. Importing does not copy campaign progress. Saving at a checkpoint establishes the new world. The separate Characters menu has been retired.
+**Import** uses the selected hero and shares future saved character progress across worlds. Re-Scan refreshes the list. Each campaign keeps its own quests and checkpoints. Saving at a checkpoint establishes the new world. To start with an independent hero, create a new character. Copies made in earlier versions remain separate and playable, even if they share a name.
 
 ## Native CON checkpoints
 
@@ -42,7 +42,7 @@ Keep an external backup. Ten recent generations are normally retained, plus pinn
 
 ## Format and compatibility
 
-Each new or independently imported character starts a lineage using its own character ID. Duplicate Character copies the lineage ID through every generation while assigning each copy a new character ID and independent progress. On first launch, older characters each start their own lineage, including any earlier duplicates. The library stores this metadata outside the native save records. It has no effect on death, duplication or campaign access.
+Each new character starts a lineage using its own character ID. The library retains existing lineage links for future modes. Copies created before lineage tracking have their own lineage. These IDs are stored outside native save records and have no effect on death or campaign access in normal play.
 
 Schema 1 uses independent 128-bit character and run IDs. Each generation includes a checked library, content fingerprint, card manifest and derived card files. A writer lock, session baseline, per-slot revisions and staged validation protect publication through the current pointer. No absolute paths are needed. Slot records contain a short local handle in unused bytes following the native name terminator. Names alone never merge migrated saves.
 

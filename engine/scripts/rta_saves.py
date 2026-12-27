@@ -457,10 +457,6 @@ if __name__ == '__main__':
         data=rta_library.mount_world(root,version,int(index),bool(int(con)),bool(int(saving)))
         sys.stdout.buffer.write((len(data)//mc.RAW_PAGE).to_bytes(2,"little"))
         sys.stdout.buffer.write(data)
-    elif sys.argv[1]=='copy-import':
-        import rta_library
-        record=rta_library.duplicate_import(root,sys.argv[2])
-        sys.stdout.buffer.write((1).to_bytes(4,"little")+record)
     elif sys.argv[1] == 'import-roster':
         import rta_library
         records = rta_library.import_records(root)

@@ -33,9 +33,9 @@ Getting started
    updated room service and a rebuilt game on each device.
    Click Rebuild if you previously built the original European menus.
    Choose ISO again to switch. Both editions share saved campaigns.
-   Select Characters before starting to choose a saved party or branch.
-   Continue with Load Saved Game. For New Campaign or Duplicate Character,
-   use Import on the race screen or in the lobby.
+   Continue a campaign with Load Saved Game.
+   To use an existing hero in a new campaign, choose Import
+   during character creation or in the lobby. Hero progress is shared.
 
 4. Click Build game. Allow several minutes. Internet access is needed for
    build tools and libraries. The game is compiled locally. Your disc stays

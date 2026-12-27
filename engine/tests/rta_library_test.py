@@ -45,7 +45,7 @@ class Library(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.home = Path(tmp.name)
+        self.home = Path(tmp.name).resolve()
         self.root = self.home/"Reborn/Universal"
         env = patch.dict(os.environ, RTA_CONTENT_HASH=DIGEST, RTA_CONTENT_V1="1|",
                          RTA_LIBRARY_GAME="rta", RTA_LIBRARY_SESSION=lib.identifier(),

@@ -110,6 +110,49 @@ class CampaignCache(unittest.TestCase):
                 read(build=True)
                 self.assertFalse(builder.call_args.kwargs["reuse"])
 
+    def test_automatic_host_switch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            donor=root/"donor.iso"
+            donor.touch()
+            hosts={"rta":root/"usa.iso","rta-eu-101":root/"eu.iso"}
+            for host in hosts.values():host.touch()
+            index=dict(profile="con-us",digest="test")
+            def read(game,**opts):
+                return cache.prepare(root,hosts[game],game,**opts)
+            shared=set(cache.REQUIRED)-cache.HOST_FILES
+            def pack(iso,source,folder,*,reuse,host_source,**kwargs):
+                if host_source is not None:
+                    self.assertEqual(shared,reuse)
+                for name in (shared|cache.HOST_FILES)-reuse:
+                    (folder/name).write_bytes(iso.name.encode() if name in cache.HOST_FILES else b"shared")
+            with patch.object(cache,"CACHE",root/"assets"), patch.object(cache.discs,"load",return_value=(donor,index)), \
+                    patch.object(con_entry_assets,"prepare",side_effect=pack) as builder:
+                self.assertIsNone(read("rta",adapt=True))
+                us=read("rta",build=True)
+                self.assertIsNone(read("rta-eu-101"))
+                self.assertTrue(cache.can_adapt(root,hosts["rta-eu-101"],"rta-eu-101"))
+                (root/"language.txt").write_text("fr")
+                self.assertIsNone(read("rta-eu-101",adapt=True))
+                (root/"language.txt").write_text("en")
+                with patch.dict(cache.REVISIONS,speech=9):
+                    self.assertIsNone(read("rta-eu-101",adapt=True))
+                with patch.object(cache.os,"link",side_effect=OSError("unsupported")):
+                    eu=read("rta-eu-101",adapt=True)
+                self.assertTrue(builder.call_args.kwargs["host_source"])
+                for name in shared:
+                    self.assertEqual((us/name).read_bytes(),(eu/name).read_bytes())
+                for name in cache.HOST_FILES:
+                    self.assertNotEqual((us/name).read_bytes(),(eu/name).read_bytes())
+                for _ in range(2):
+                    self.assertEqual(us,read("rta",adapt=True))
+                    self.assertEqual(eu,read("rta-eu-101",adapt=True))
+                self.assertEqual(builder.call_count,2)
+                (eu/"entry.bin").unlink()
+                self.assertIsNone(read("rta-eu-101",adapt=True))
+                self.assertEqual(us,read("rta"))
+                self.assertEqual(builder.call_count,2)
+
     def test_publish(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)

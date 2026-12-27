@@ -770,9 +770,11 @@ class Desktop:
         self.con_path.set(con)
         ready=False
         reasons=[]
+        compatible=False
         if built and con and con==donor.get("path"):
             try:
                 ready=bool(con_cache.prepare(root,path,profile["game"],explain=reasons.append))
+                compatible=not ready and con_cache.can_adapt(root,path,profile["game"])
             except (ValueError,OSError,KeyError,TypeError) as error:
                 reasons.append(str(error))
         self.con_ready=ready
@@ -780,8 +782,10 @@ class Desktop:
             hint="Keep both ISOs available."
             if built and con and not ready:
                 hint=reasons[0] if reasons else "Selected CON ISO has no verified registration."
+            if compatible:
+                hint="Play will prepare the files for this RTA edition using your existing CON build."
             self.canvas.itemconfigure(self.con_hint,text=hint)
-        state="Ready" if ready else "Not selected" if not con else "Build required" if built else "Build RTA first"
+        state="Ready" if ready else "Prepare on Play" if compatible else "Not selected" if not con else "Build required" if built else "Build RTA first"
         self.con_title.set("Champions of Norrath (Optional, Extra Content)   /   "+state)
         if self.number==1:
             self.build.configure(text="Rebuild" if built else "Build")

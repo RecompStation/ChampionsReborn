@@ -1004,7 +1004,7 @@ partial class Champions : Form, IMessageFilter {
         using var guard=UseBuild(true);
         await BuildAt(home,clean);
         if(!Ready())throw new Exception("Build incomplete. See launcher-build.log.");
-        await RefreshCampaign();
+        await RefreshCampaign(locked:true);
         ShowPage(0);status.Text="Build finished. Ready to play.";
     });
     sealed class BuildProgress : Panel {
@@ -1082,6 +1082,7 @@ partial class Champions : Form, IMessageFilter {
         if(proc.ExitCode!=0)throw new Exception("Build failed. See launcher-build.log in the launcher folder.");
     }
     Task Run()=>Work(async ()=>{
+        if(campaign?.folder==null && conIso.Length!=0)await RefreshCampaign();
         using var guard=UseBuild(false);
         if(!Ready())throw new Exception("Choose a disc and build the game first.");
         var p=new ProcessStartInfo(exe){WorkingDirectory=engine,UseShellExecute=false,CreateNoWindow=true};

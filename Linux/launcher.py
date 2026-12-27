@@ -394,7 +394,15 @@ def run(options, number):
             fcntl.flock(assets_lock,fcntl.LOCK_SH|fcntl.LOCK_NB)
             selected=CAMPAIGNS/"selected.path"
             assets=con_cache.prepare(CAMPAIGNS,path,game)
-            if assets and (not selected.exists() or selected.read_text()==donor["path"]):
+            matches=not selected.exists() or selected.read_text()==donor["path"]
+            if not assets and number==1 and matches and con_cache.can_adapt(CAMPAIGNS,path,game):
+                fcntl.flock(assets_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                # Recheck the selection after upgrading the shared lock.
+                if (selected.exists() and selected.read_text()!=donor["path"]) or str(rta_campaigns.load(CAMPAIGNS)[0])!=donor["path"]:
+                    raise ValueError("CON selection changed. Select Play again.")
+                assets=con_cache.prepare(CAMPAIGNS,path,game,adapt=True,progress=con_cache.report)
+                fcntl.flock(assets_lock,fcntl.LOCK_SH)
+            if assets and matches:
                 env["RTA_CON_PROFILE"]=donor["profile"]
                 env["RTA_CON_ASSETS"]=str(assets)
                 visual |= NATIVE_MODE

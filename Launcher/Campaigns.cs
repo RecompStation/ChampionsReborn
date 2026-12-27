@@ -6,7 +6,7 @@ partial class Champions {
     static string selection=>Path.Combine(campaignRoot,"selected.path");
     static string languagePath=>Path.Combine(campaignRoot,"language.txt");
     static readonly string[] languages=["en","fr","de","es"];
-    sealed record CampaignBuild(string? folder,string profile,string reason);
+    sealed record CampaignBuild(string? folder,string profile,string reason,bool compatible=false);
     string conIso="",language="en";
     CampaignBuild? campaign;
 
@@ -23,14 +23,15 @@ partial class Champions {
         if(!languages.Contains(language))language="en";
     }
 
-    async Task<CampaignBuild> CampaignTool(BuildProgress? display=null,bool clean=false){
+    async Task<CampaignBuild> CampaignTool(BuildProgress? display=null,bool clean=false,bool adapt=false){
         var start=new ProcessStartInfo(Path.Combine(engine,@"tools\portable\python\python.exe")){
             UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,
             StandardOutputEncoding=System.Text.Encoding.UTF8,StandardErrorEncoding=System.Text.Encoding.UTF8};
         start.Environment["PYTHONIOENCODING"]="utf-8";
         foreach(var arg in new[]{"-I","-B","-S",Path.Combine(engine,"scripts","con_cache.py"),
                 campaignRoot,iso,profile!.game})start.ArgumentList.Add(arg);
-        if(display!=null){
+        if(adapt)start.ArgumentList.Add("--adapt");
+        else if(display!=null){
             start.ArgumentList.Add("--build");
             start.ArgumentList.Add(conIso);
             if(clean)start.ArgumentList.Add("--clean");
@@ -48,14 +49,22 @@ partial class Champions {
         return JsonSerializer.Deserialize<CampaignBuild>(result)!;
     }
 
-    async Task RefreshCampaign(){
+    async Task RefreshCampaign(bool locked=false,bool adapt=true){
         campaign=null;
         if(!Ready() || conIso.Length==0)return;
         if(conIso!=RegisteredIso()){
             campaign=new(null,"","Selected CON ISO has no verified registration.");
             return;
         }
-        try{campaign=await CampaignTool();}
+        try{
+            campaign=await CampaignTool();
+            if(adapt && instance==1 && campaign.compatible){
+                using var guard=locked?null:UseBuild(true);
+                status.Text="Preparing CON for the selected Return to Arms edition…";
+                campaign=await PrepareCampaign(false,true);
+                status.Text=campaign.folder!=null?"Champions of Norrath is ready.":campaign.reason;
+            }
+        }
         catch(Exception e){campaign=new(null,"",e.Message);}
     }
 
@@ -67,7 +76,7 @@ partial class Champions {
             game.Environment.Remove(key);
         game.Environment["RTA_CON_ROOT"]=campaignRoot;
         game.Environment["RTA_CON_ENGINE"]=engine;
-        await RefreshCampaign();
+        await RefreshCampaign(adapt:false);
         ShowPage(0);
         if(campaign?.folder==null){
             if(conIso.Length!=0)status.Text=campaign?.reason+" Starting Return to Arms only.";
@@ -94,7 +103,7 @@ partial class Champions {
             await process.WaitForExitAsync();
             if(process.ExitCode!=0)throw new InvalidDataException((await errors).Trim());
             conIso=File.ReadAllText(selection).Trim();
-            await RefreshCampaign();
+            await RefreshCampaign(locked:true);
             ShowPage(0);
             status.Text=campaign?.folder!=null?"Champions of Norrath is ready. Select Play.":
                 Ready()?campaign?.reason+" Select Build.":"Build Return to Arms first.";
@@ -115,6 +124,17 @@ partial class Champions {
         if(!Ready())throw new InvalidOperationException("Build Return to Arms first.");
         using var guard=UseBuild(true);
         status.Text="Building Champions of Norrathâ€¦";
+        try{
+            campaign=await PrepareCampaign(clean,false);
+            if(campaign.folder==null)throw new InvalidDataException("No CON build found.");
+        }catch{
+            await RefreshCampaign(adapt:false);
+            throw;
+        }finally{ShowPage(0);}
+        status.Text="Champions of Norrath is ready. Select Play, then Campaign in game.";
+    });
+
+    async Task<CampaignBuild> PrepareCampaign(bool clean,bool adapt){
         int D(int v)=>(int)Math.Round(v*DeviceDpi/96d);
         using var display=new BuildProgress(true){Bounds=new Rectangle(D(30),status.Top-D(436),D(752),D(425))};
         Controls.Add(display);
@@ -122,15 +142,9 @@ partial class Champions {
         using var ticker=new System.Windows.Forms.Timer{Interval=1000};
         ticker.Tick+=(_,_)=>display.Invalidate();
         ticker.Start();
-        try{
-            campaign=await CampaignTool(display,clean);
-            if(campaign.folder==null)throw new InvalidDataException("No CON build found.");
-        }catch{
-            await RefreshCampaign();
-            throw;
-        }finally{ShowPage(0);}
-        status.Text="Champions of Norrath is ready. Select Play, then Campaign in game.";
-    });
+        try{return await CampaignTool(display,clean,adapt);}
+        finally{Controls.Remove(display);}
+    }
 
     void DiscControls(){
         void PathBox(int y,string text)=>Add(page,new TextBox{ReadOnly=true,BackColor=slate,
@@ -158,7 +172,7 @@ partial class Champions {
             Directory.CreateDirectory(campaignRoot);
             File.WriteAllText(languagePath,languages[choice.SelectedIndex]);
             language=languages[choice.SelectedIndex];
-            await RefreshCampaign();
+            await RefreshCampaign(locked:true);
             ShowPage(0);
             if(campaign?.folder==null)status.Text=campaign?.reason+" Select Build.";
         });

@@ -2,6 +2,7 @@
 import argparse
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -113,29 +114,106 @@ def lookup(base,key):
     return inspect_build(base,key).folder
 
 
-def prepare(root,iso,game,*,build=False,clean=False,progress=None,explain=None):
+def companion(key):
+    """Find the other RTA edition's complete build of this exact CON disc."""
+    other="rta-eu-101" if key["host"]=="rta" else "rta"
+    base=CACHE/other/key["profile"]
+    folder=current(base)
+    if not folder or folder.is_symlink():
+        return None
+    try:
+        stamp=json.loads((folder/"manifest.json").read_bytes())["inputs"]["hostStamp"]
+    except (OSError,ValueError,KeyError,TypeError):
+        return None
+    # The other RTA disc need not be mounted. Only the CON data is reused.
+    return lookup(base,dict(key,host=other,hostStamp=stamp))
+
+
+def can_adapt(root,iso,game):
+    key=inputs(root,iso,game)
+    return not current(CACHE/game/key["profile"]) and companion(key) is not None
+
+
+# The two verified RTA translations have different disc offsets, hub and
+# text archives, and executable addresses. The 60 packed rooms are identical
+# for each English donor. Fall back to packing and comparing for new schemas.
+HOST_FILES={"entry.bin","faydark.bin","gtext.lmp","inmine1.bin","inmine2.bin",
+            "nitdung2.bin","cthulu.bin","superorc.bin"}
+
+
+def host_only(key,files):
+    return (key["language"]=="en" and key["revisions"]=={"terrain":1,"speech":1,"campaign":1}
+            and HOST_FILES.issubset(files) and "return.bin" in files)
+
+
+def share(source,target):
+    # Published files are immutable. Never link a file the packer may write.
+    try:
+        os.link(source,target)
+    except OSError:
+        shutil.copy2(source,target)
+
+
+def deduplicate(folder,peer,reuse):
+    # Room files can contain host-specific offsets and text. Only share
+    # those after comparing the actual packed bytes, never by name or size.
+    for dest in folder.iterdir():
+        src=peer/dest.name
+        if dest.name in reuse or not src.is_file() or src.is_symlink():
+            continue
+        if dest.stat().st_size!=src.stat().st_size:
+            continue
+        with dest.open("rb") as left,src.open("rb") as right:
+            if any(block!=right.read(len(block)) for block in iter(lambda:left.read(1024*1024),b"")):
+                continue
+        link=folder/".shared"
+        try:
+            os.link(src,link)
+        except OSError:
+            continue
+        link.replace(dest)
+
+
+def prepare(root,iso,game,*,build=False,clean=False,progress=None,explain=None,adapt=False):
     key=inputs(root,iso,game)
     base=CACHE/game/key["profile"]
     check=inspect_build(base,key)
     if explain is not None:explain(check.reason)
-    if not build or (check.folder and not clean):
+    if check.folder and not clean:
         return check.folder
+    if not build and not adapt:
+        return None
+    peer=companion(key)
+    if not build and (not peer or current(base)):
+        return None
     import con_entry_assets
     base.mkdir(parents=True,exist_ok=True)
     old=current(base)
     target=base/uuid.uuid4().hex
     with tempfile.TemporaryDirectory(prefix="building-",dir=base) as tmp:
         folder=Path(tmp)
-        reuse=() if clean else check.reuse
+        reuse=set() if clean else set(check.reuse)
+        source=check.source
+        adapting=False
+        if peer and not source and not clean:
+            source=peer
+            files=inventory(peer)
+            adapting=host_only(key,files)
+            reuse=(files.keys()-HOST_FILES if adapting else
+                   {n for n in files if group(n) in ("terrain","speech")})
         if reuse:
             if progress:progress(12,f"Reusing {len(reuse)} verified files")
             for name in reuse:
-                shutil.copy2(check.source/name,folder/name)
+                share(source/name,folder/name)
         con_entry_assets.prepare(iso,root,folder,campaign=True,progress=progress,
-                                 reuse=set(reuse),speech_only=check.speech_only and not clean)
+                                 reuse=reuse,speech_only=check.speech_only and not clean,host_source=peer if adapting else None)
         if progress:progress(98,"Checking campaign files")
         if key!=inputs(root,iso,game):
             raise ValueError("Disc or build inputs changed during preparation. Rebuild CON.")
+        if adapting and not HOST_FILES.issubset(inventory(folder)):
+            raise ValueError("Incomplete RTA edition files.")
+        if peer and not adapting:
+            deduplicate(folder,peer,reuse)
         files=inventory(folder)
         for required in REQUIRED:
             if not files.get(required,[0])[0]:
@@ -162,6 +240,7 @@ def main():
     parser.add_argument("iso",type=Path)
     parser.add_argument("game")
     parser.add_argument("--build",type=Path)
+    parser.add_argument("--adapt",action="store_true")
     parser.add_argument("--clean",action="store_true")
     args=parser.parse_args()
     if args.build:
@@ -175,9 +254,10 @@ def main():
         report(11,"Checking campaign index and build cache")
     reasons=[]
     folder=prepare(args.root,args.iso,args.game,build=bool(args.build),clean=args.clean,
-                   progress=report,explain=reasons.append)
-    if args.build:report(100,"Campaign ready")
-    print(json.dumps(dict(folder=str(folder) if folder else None,profile=folder.parent.name if folder else "",reason="" if folder else reasons[0])))
+                   progress=report,explain=reasons.append,adapt=args.adapt)
+    if args.build or (args.adapt and folder and reasons[0]):report(100,"Campaign ready")
+    compatible=not folder and can_adapt(args.root,args.iso,args.game)
+    print(json.dumps(dict(folder=str(folder) if folder else None,profile=folder.parent.name if folder else "",reason="" if folder else reasons[0],compatible=compatible)))
 
 
 if __name__=="__main__":

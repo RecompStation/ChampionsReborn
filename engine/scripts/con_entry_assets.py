@@ -580,7 +580,7 @@ def vocabulary(blob):
         raise ValueError("Unsupported game text layout")
 
 
-def village_text(host,source,key):
+def village_text(host,source,key,*,campaign_bank=None):
     files = source.entries(key)
     from con_story import Script, dialogue_keys
     script = Script(source.read(*files["script.scr"]))
@@ -618,6 +618,20 @@ def village_text(host,source,key):
     alias = b"klt\0"+"Kelethin\0".encode("utf-16-le")
     values = b"".join(row+(alias if row.startswith(b"hub\0") else b"")
                       for row in dict.fromkeys(row for _,row in rows))+b"".join(additions)
+    if campaign_bank is not None:
+        # The room packer appends quest labels after the same village entries
+        # on both hosts. Keep the new host's base bank and its own offsets.
+        previous=campaign_bank.read_bytes()
+        start,length=struct.unpack_from("<II",previous,8)
+        original=previous[start:start+length]
+        boundary=b"".join(additions)
+        if not boundary or original.count(boundary)!=1:
+            raise ValueError("Cannot locate the shared CON vocabulary")
+        labels=list(vocabulary(original.partition(boundary)[2]))
+        present=dict(vocabulary(values))
+        if not labels or any(pool.get(k)!=row or k in present for k,row in labels):
+            raise ValueError("Incompatible CON quest vocabulary")
+        values+=b"".join(row for _,row in labels)
     if len(values)+4>size:
         raise ValueError("Kelethin labels exceed shared text allocation")
     print("Added",len(additions),"Kelethin text entries",flush=True)
@@ -651,7 +665,7 @@ def prepare_speech(source, folder, worlds=("kelethin","faydark1"),progress=None)
         out.write(struct.pack("<I",len(seen)))
 
 
-def prepare(iso, root, folder, arrival="village", *, campaign=False, progress=None, reuse=(), speech_only=False):
+def prepare(iso, root, folder, arrival="village", *, campaign=False, progress=None, reuse=(), speech_only=False, host_source=None):
     host = con.assets.Disc(iso)
     source = con.Donor(root)
     try:
@@ -676,13 +690,19 @@ def prepare(iso, root, folder, arrival="village", *, campaign=False, progress=No
         count = transplant(world, source.world("kelethin"))
         key = source.index["worlds"]["kelethin"][0][0]
         archive,spawn,cleared = village(source,key,world,arrival)
-        (folder/"return.bin").write_bytes(cleared)
-        (folder/"gtext.lmp").write_bytes(village_text(host,source,key))
+        if host_source is None:(folder/"return.bin").write_bytes(cleared)
+        bank=host_source/"gtext.lmp" if host_source is not None else None
+        (folder/"gtext.lmp").write_bytes(village_text(host,source,key,campaign_bank=bank))
         if "kelethin.caq" not in reuse:
             with (folder/"kelethin.caq").open("wb") as out:
                 con.assets.build(source,"world/kelethin",out,vq=True)
         (folder/"entry.bin").write_bytes(struct.pack("<I",start//2048)+archive)
-        if campaign:
+        if host_source is not None:
+            import con_cthulu, con_superorc
+            if progress:progress(75,"Binding actors to this Return to Arms edition")
+            (folder/"cthulu.bin").write_bytes(con_cthulu.generate(source,host))
+            (folder/"superorc.bin").write_bytes(con_superorc.generate(source,host))
+        elif campaign:
             import con_campaign
             con_campaign.assemble(host,source,folder,net,progress=progress,reuse=reuse)
         print(source.index["profile"], spawn, count, flush=True)

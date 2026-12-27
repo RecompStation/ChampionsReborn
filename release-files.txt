@@ -77,6 +77,7 @@ engine/CMakeLists.txt
 engine/LICENSE
 engine/README.md
 engine/assets/champions-reborn.ico
+engine/assets/champions-window.png
 engine/assets/champions-reborn.png
 engine/assets/icon.ico
 engine/assets/logo.svg

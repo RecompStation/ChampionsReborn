@@ -5,8 +5,12 @@
 // Called on the thread that presents (the window thread in a run with threads, the emulation thread in a run with one).
 
 #include <cstdint>
+#include <vector>
 
 namespace ps2::gs::gpu {
+
+// Straight-alpha RGBA pixels for the SDL window, independent of GPU startup.
+std::vector<std::uint32_t> window_icon();
 
 // rgba: straight alpha, red in the low byte, `width` x `height`, its top left corner at x, y in window pixels. nullptr takes it away.
 void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t x, std::uint32_t y);

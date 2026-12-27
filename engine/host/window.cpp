@@ -2567,6 +2567,15 @@ bool open_window(bool fullscreen, bool restoring) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return false;
     }
+#if defined(__linux__) && defined(PS2_CHAMPIONS_WINDOW) && defined(PS2_GPU)
+    auto icon_pixels = ps2::gs::gpu::window_icon();
+    if (!icon_pixels.empty()) {
+        if (auto *icon = SDL_CreateRGBSurfaceWithFormatFrom(icon_pixels.data(), 128, 128, 32, 128 * 4, SDL_PIXELFORMAT_RGBA32)) {
+            SDL_SetWindowIcon(g_window, icon);
+            SDL_FreeSurface(icon);
+        }
+    }
+#endif
     {
         int w,h,x,y;
         SDL_GetWindowSizeInPixels(g_window,&w,&h);

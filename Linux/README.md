@@ -4,6 +4,12 @@ Return to Arms is the main supported campaign. The optional Champions of
 Norrath campaign is experimental. Linux and Steam Deck gameplay remain
 unverified for 0.4.0.
 
+Use the first launcher window for permanent Champions of Norrath checkpoints.
+With a compatible campaign mounted, the menu reads **Champions of Norrath**.
+Additional local windows use temporary progress and show **No Saves**.
+If the first window still shows that warning, close all instances and start
+the latest setup from a fresh folder so an older staged update cannot take over.
+
 Target system: Ubuntu 24.04 on x86-64 with a Vulkan-capable driver. Use a
 fresh writable folder on a Linux filesystem. The build downloads pinned
 graphics libraries and recompiles from your own USA v2.00 or Europe v1.01 disc locally.

@@ -44,6 +44,11 @@ class Updates(unittest.TestCase):
             self.assertEqual([n for n in linux.getnames() if n.startswith(prefix) and
                               n.count("/") == 1 and n.lower().endswith(endings)], [prefix+"Champions.sh"])
             self.assertEqual(win.read("ChampionsReborn.exe")[:2], b"MZ")
+            # Linux uses the exact 128px PNG from the Windows multi-size icon.
+            icon = (ROOT/"engine/assets/champions-window.png").read_bytes()
+            self.assertTrue(icon in (ROOT/"engine/assets/champions-reborn.ico").read_bytes())
+            self.assertTrue(icon in win.read("ChampionsReborn.exe"))
+            self.assertEqual(linux.extractfile(prefix+"engine/assets/champions-window.png").read(), icon)
             self.assertTrue(linux.getmember(prefix+"Champions.sh").mode & 0o100)
             self.assertLessEqual((OUTPUT/updates.ASSET).stat().st_size,updates.MAX_SETUP_BYTES)
             self.assertLessEqual((OUTPUT/"Champions-Setup.zip").stat().st_size,updates.MAX_SETUP_BYTES)
@@ -261,6 +266,93 @@ class Updates(unittest.TestCase):
                     self.assertIs(kwargs["check"],True)
                     self.assertEqual(kwargs["env"]["RTA_FULL_CONTENT"],"1" if extra else "0")
                     (launcher.DATA/"full-content.txt").write_text("1")
+
+    def test_linux_campaign_saves(self):
+        import re
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sys, "path", sys.path.copy()), \
+                patch.dict(sys.modules, {"updates":updates}), \
+                patch.dict(os.environ, XDG_DATA_HOME=tmp, RTA_CON_TRAVEL="1",
+                           RTA_CON_TEST_HUB="stale", RTA_CON_LIBRARY="stale"):
+            if os.name == "nt":
+                sys.modules["fcntl"] = SimpleNamespace(flock=lambda *_: None, LOCK_SH=1, LOCK_NB=4)
+            root = Path(tmp).resolve()/"stage"
+            updates.unpack(OUTPUT/updates.ASSET, root)
+            spec = importlib.util.spec_from_file_location("launcher", root/"Linux/launcher.py")
+            launcher = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(launcher)
+            import rta_campaigns, rta_library, rta_content, con_cache
+            from con_slots import SLOTS
+            sys.path.append(str(ROOT/"engine/tests"))
+            from rta_library_test import DIGEST, sample, items
+            assets = root/"test assets"
+            assets.mkdir()
+            manifest = assets/"campaign.txt"
+            manifest.write_text("".join(f"{slot} {room} 4096 128 1024 1\n" for room,slot in SLOTS.items()))
+            launcher.CAMPAIGNS.mkdir(parents=True)
+            binary = root/"engine/build/native-rta/ps2run"
+            binary.parent.mkdir(parents=True)
+            binary.touch()
+            binary.chmod(0o755)
+            iso = root/"test.iso"
+            iso.touch()
+            options = SimpleNamespace(iso=iso, update=False, auto_update=None, rebuild=False,
+                                      build_only=False, offline=True)
+            donor = dict(profile="con-us", path=str(iso))
+            real_popen = subprocess.Popen
+            launches = []
+            def intercept(cmd, **kwargs):
+                if cmd[0] != str(binary):
+                    return real_popen(cmd, **kwargs)
+                launches.append(kwargs["env"])
+                runner = MagicMock()
+                runner.__enter__.return_value.stderr = []
+                runner.__enter__.return_value.wait.return_value = 0
+                return runner
+            with patch.object(launcher,"detect",return_value=launcher.rta_profile.catalog()[0]), \
+                    patch.object(updates,"manage",return_value=False), \
+                    patch.object(rta_campaigns,"registry",return_value={"con":donor}), \
+                    patch.object(con_cache,"prepare",return_value=assets), \
+                    patch.object(rta_content,"launch",return_value=(DIGEST,"1|","official","")), \
+                    patch.object(subprocess,"Popen",side_effect=intercept):
+                self.assertEqual(launcher.run(options,1),0)
+                # Check the actual Linux launch against the shipped Windows launcher.
+                # Full-content conversion is a build option, not a game option.
+                with zipfile.ZipFile(OUTPUT/"Champions-Setup.zip") as win:
+                    sources = b"\n".join(win.read("Launcher/"+name+".cs")
+                                         for name in ("Program","Campaigns","Library"))
+                keys = {key.decode() for key in re.findall(rb'Environment\["((?:PS2|RTA)_\w+)"\]\s*=',sources)}
+                self.assertIn("RTA_CON_LIBRARY",keys)
+                self.assertFalse(keys - {"RTA_FULL_CONTENT"} - launches[-1].keys())
+                modes = sources.split(b"[][] sizes=[",1)[1].split(b".OrderBy",1)[0]
+                windows_modes = {f"{int(w)}x{int(h)}" for w,h in re.findall(rb"\((\d+),(\d+)\)",modes)}
+                self.assertCountEqual(launches[-1]["RTA_MODES"].split(","),windows_modes)
+                self.assertEqual(launches[-1]["PS2_WINDOW_TITLE"],"Champions Reborn")
+                library = launcher.SAVES/"Reborn/Universal"
+                with patch.dict(os.environ, launches[-1], clear=True):
+                    self.assertTrue(rta_library.permanent_con(library))
+                    rta_library.save(library,items(rta_library.US,[sample()]),con=True)
+                    generation = rta_library.pointer(library)
+                self.assertEqual(launcher.run(options,1),0)
+                self.assertEqual(launches[-1]["RTA_LIBRARY_BASE"],generation)
+                loaded = subprocess.run([sys.executable,"-I","-B","-S","scripts/rta_saves.py","load-kelethin"],
+                                        env=launches[-1],cwd=launcher.ENGINE,capture_output=True,check=True)
+                self.assertGreater(int.from_bytes(loaded.stdout[:2],"little"),0)
+                with patch.dict(os.environ, launches[-1], clear=True):
+                    book = rta_library.read(library,generation)
+                    self.assertEqual(rta_library.check_con_session(book,library),rta_library.ROUTE_LAYOUT)
+                    self.assertEqual(len(book["runs"]),1)
+                self.assertEqual(launcher.run(options,2),0)
+                self.assertEqual(launches[-1]["RTA_READONLY"],"1")
+                self.assertNotIn("RTA_CON_LIBRARY",launches[-1])
+                manifest.write_text("invalid")
+                with self.assertRaisesRegex(ValueError,"Campaign slot layout"):
+                    launcher.run(options,1)
+                donor["profile"] = ""
+                self.assertEqual(launcher.run(options,1),0)
+                self.assertNotIn("RTA_CON_CHECKPOINTS",launches[-1])
+                self.assertEqual(rta_library.pointer(library),generation)
 
     def test_unsafe_tar(self):
         with tempfile.TemporaryDirectory() as tmp:

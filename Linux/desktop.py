@@ -290,7 +290,7 @@ class Desktop:
         place(ttk.Entry(c,textvariable=self.con_path,state="readonly"),0,199,744,32)
         if self.number==1:
             action("Choose ISO…",self.choose_con,0,242,165)
-            self.con_build=action("Build",lambda:self.launch("--build-con",self.con_path.get()),177,242,165)
+            self.con_build=action("Build",lambda:self.launch("--build-con",self.con_path.get(),*(["--clean-rebuild"] if self.con_ready else [])),177,242,165)
             self.unlink=action("Unlink ISO",lambda:self.start(["--forget-con"]),354,242,170)
             self.language=place(ttk.Combobox(c,state="readonly",values=("English","Français","Deutsch","Español")),536,242,208)
             self.codes=("en","fr","de","es")
@@ -304,7 +304,7 @@ class Desktop:
                 rta_campaigns.atomic(path,self.codes[self.language.current()].encode())
                 self.refresh()
             self.language.bind("<<ComboboxSelected>>",set_language)
-        c.create_text(30,self.header+370,text="Keep both ISOs available. Rebuild CON after changing the subtitle and item language."
+        self.con_hint=c.create_text(30,self.header+370,text="Keep both ISOs available."
                       if self.number==1 else "Temporary saves in this instance. Use the first window to save permanently.",
                       anchor="w",tags="Play",fill=INK,font=("DejaVu Sans",-14))
         action("Play",self.launch,0,354,342,True)
@@ -769,11 +769,18 @@ class Desktop:
         con=selected.read_text() if selected.exists() else donor.get("path","")
         self.con_path.set(con)
         ready=False
+        reasons=[]
         if built and con and con==donor.get("path"):
             try:
-                ready=bool(con_cache.prepare(root,path,profile["game"]))
-            except (ValueError,OSError,KeyError,TypeError):
-                pass
+                ready=bool(con_cache.prepare(root,path,profile["game"],explain=reasons.append))
+            except (ValueError,OSError,KeyError,TypeError) as error:
+                reasons.append(str(error))
+        self.con_ready=ready
+        if self.number==1:
+            hint="Keep both ISOs available."
+            if built and con and not ready:
+                hint=reasons[0] if reasons else "Selected CON ISO has no verified registration."
+            self.canvas.itemconfigure(self.con_hint,text=hint)
         state="Ready" if ready else "Not selected" if not con else "Build required" if built else "Build RTA first"
         self.con_title.set("Champions of Norrath (Optional, Extra Content)   /   "+state)
         if self.number==1:

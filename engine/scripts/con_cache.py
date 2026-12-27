@@ -1,6 +1,6 @@
 """Build once per verified host and donor pair. Play only reads published builds."""
 import argparse
-import hashlib
+from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
@@ -16,19 +16,28 @@ import rta_campaigns as discs
 CACHE=SCRIPTS.parent/"build"/"con-assets"
 
 
+# Bump only when the on-disk result must change. Gameplay and renderer
+# edits that consume the same files do not invalidate the campaign.
+# Terrain changes also rebuild the room metadata that references its pages.
+REVISIONS = {"terrain": 1, "speech": 1, "campaign": 1}
+# Legacy builders verified against clean terrain and speech output for
+# these specific pairs. Unknown builders must take the full upgrade path.
+LEGACY = {
+    ("rta","con-us","2133e63c106f3ff8b88d8d4d92c2659c785693a1476031eda03e811be0aa2245"),
+    ("rta","con-eu","2d769dc81d9a6646d9cc207b9fd1cd7c1bbb76b973605c98b1afe34e4abe1bc2"),
+}
+REQUIRED = ("entry.bin","return.bin","campaign.txt","speech.bin","kelethin.caq","faydark.bin")
+
+
 def inputs(root,iso,game):
     if game not in ("rta","rta-eu-101"):
         raise ValueError("Unsupported Return to Arms edition")
     donor,index=discs.load(root)
     language=root/"language.txt"
     code=language.read_text(encoding="ascii").strip() if language.exists() else "en"
-    digest=hashlib.sha256()
-    for src in sorted([*SCRIPTS.glob("con_*.py"),SCRIPTS/"rta_assets.py",SCRIPTS/"rta_campaigns.py"]):
-        digest.update(src.name.encode())
-        digest.update(src.read_bytes())
     return dict(host=game,hostStamp=discs.stamp(iso),profile=index["profile"],
                 disc=index["digest"],donorStamp=discs.stamp(donor),language=code,
-                builder=digest.hexdigest())
+                revisions=REVISIONS.copy())
 
 
 def current(base):
@@ -45,36 +54,90 @@ def inventory(folder):
             if p.name!="manifest.json" and p.is_file() and not p.is_symlink()}
 
 
-def lookup(base,key):
+@dataclass
+class Check:
+    folder: Path | None
+    reason: str = ""
+    reuse: tuple = ()
+    speech_only: bool = False
+    source: Path | None = None
+
+
+def group(name):
+    if name.endswith(".caq"):return "terrain"
+    if name=="speech.bin":return "speech"
+    return "campaign"
+
+
+def inspect_build(base,key):
     folder=current(base)
-    if folder and not folder.is_symlink():
-        try:
-            info=json.loads((folder/"manifest.json").read_bytes())
-            if (info["inputs"]==key and "campaign.txt" in info["files"]
-                    and info["files"]==inventory(folder)):
-                return folder
-        except (OSError,ValueError,KeyError,TypeError):
-            pass
+    if not folder or folder.is_symlink():
+        return Check(None,"No build for this RTA and CON edition pair.")
+    try:
+        info=json.loads((folder/"manifest.json").read_bytes())
+        prev,files=info["inputs"],info["files"]
+        if not isinstance(prev,dict) or not isinstance(files,dict) or not all(k in files for k in REQUIRED):
+            return Check(None,"Incomplete CON manifest.")
+        for field,label in (("host","RTA edition"),("hostStamp","RTA ISO"),
+                            ("profile","CON edition"),("disc","CON disc"),("donorStamp","CON ISO")):
+            if prev.get(field)!=key[field]:
+                return Check(None,label+" changed since the last build.")
+        versions=prev.get("revisions")
+        if versions is None and (key["host"],key["profile"],prev.get("builder")) in LEGACY:
+            versions={"terrain":1,"speech":1,"campaign":0}
+        if not isinstance(versions,dict):
+            return Check(None,"Older CON build needs a one-time compatibility update.")
+        actual=inventory(folder)
+    except (OSError,ValueError,KeyError,TypeError):
+        return Check(None,"Missing or unreadable CON manifest.")
+    changed={k for k,v in key["revisions"].items() if versions.get(k)!=v}
+    reasons=[]
+    if changed:
+        reasons.append("Updated CON "+", ".join(sorted(changed))+" assets")
+    if prev.get("language")!=key["language"]:
+        changed.add("campaign")
+        reasons.append("CON language changed")
+    bad={n for n in files.keys()|actual.keys() if files.get(n)!=actual.get(n) or not actual.get(n,[0])[0]}
+    if bad:
+        reasons.append("Missing or changed file: "+min(bad))
+    if not reasons:return Check(folder)
+    # Only copy known, intact files from the same verified disc pair.
+    # A campaign rebuild always writes its room records and page counts.
+    speech_only=(changed|{group(n) for n in bad})=={"speech"}
+    reuse=tuple(n for n in actual if n not in bad and group(n) not in changed
+                and (speech_only or group(n)!="campaign"))
+    return Check(None,". ".join(reasons)+".",reuse,speech_only,folder)
 
 
-def prepare(root,iso,game,*,build=False,clean=False,progress=None):
+def lookup(base,key):
+    return inspect_build(base,key).folder
+
+
+def prepare(root,iso,game,*,build=False,clean=False,progress=None,explain=None):
     key=inputs(root,iso,game)
     base=CACHE/game/key["profile"]
-    hit=lookup(base,key)
-    if not build or (hit and not clean):
-        return hit
+    check=inspect_build(base,key)
+    if explain is not None:explain(check.reason)
+    if not build or (check.folder and not clean):
+        return check.folder
     import con_entry_assets
     base.mkdir(parents=True,exist_ok=True)
     old=current(base)
     target=base/uuid.uuid4().hex
     with tempfile.TemporaryDirectory(prefix="building-",dir=base) as tmp:
         folder=Path(tmp)
-        con_entry_assets.prepare(iso,root,folder,campaign=True,progress=progress)
+        reuse=() if clean else check.reuse
+        if reuse:
+            if progress:progress(12,f"Reusing {len(reuse)} verified files")
+            for name in reuse:
+                shutil.copy2(check.source/name,folder/name)
+        con_entry_assets.prepare(iso,root,folder,campaign=True,progress=progress,
+                                 reuse=set(reuse),speech_only=check.speech_only and not clean)
         if progress:progress(98,"Checking campaign files")
         if key!=inputs(root,iso,game):
             raise ValueError("Disc or build inputs changed during preparation. Rebuild CON.")
         files=inventory(folder)
-        for required in ("entry.bin","return.bin","campaign.txt","speech.bin","kelethin.caq","faydark.bin"):
+        for required in REQUIRED:
             if not files.get(required,[0])[0]:
                 raise ValueError("Missing campaign file "+required)
         (folder/"manifest.json").write_text(json.dumps(dict(inputs=key,files=files)),encoding="ascii")
@@ -110,9 +173,11 @@ def main():
         if args.clean or args.build.resolve()!=registered:
             discs.register(args.root,args.build,report)
         report(11,"Checking campaign index and build cache")
-    folder=prepare(args.root,args.iso,args.game,build=bool(args.build),clean=args.clean,progress=report)
+    reasons=[]
+    folder=prepare(args.root,args.iso,args.game,build=bool(args.build),clean=args.clean,
+                   progress=report,explain=reasons.append)
     if args.build:report(100,"Campaign ready")
-    print(json.dumps(dict(folder=str(folder) if folder else None,profile=folder.parent.name if folder else "")))
+    print(json.dumps(dict(folder=str(folder) if folder else None,profile=folder.parent.name if folder else "",reason="" if folder else reasons[0])))
 
 
 if __name__=="__main__":

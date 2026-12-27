@@ -6,7 +6,7 @@ partial class Champions {
     static string selection=>Path.Combine(campaignRoot,"selected.path");
     static string languagePath=>Path.Combine(campaignRoot,"language.txt");
     static readonly string[] languages=["en","fr","de","es"];
-    sealed record CampaignBuild(string? folder,string profile);
+    sealed record CampaignBuild(string? folder,string profile,string reason);
     string conIso="",language="en";
     CampaignBuild? campaign;
 
@@ -50,9 +50,13 @@ partial class Champions {
 
     async Task RefreshCampaign(){
         campaign=null;
-        if(!Ready() || conIso.Length==0 || conIso!=RegisteredIso())return;
+        if(!Ready() || conIso.Length==0)return;
+        if(conIso!=RegisteredIso()){
+            campaign=new(null,"","Selected CON ISO has no verified registration.");
+            return;
+        }
         try{campaign=await CampaignTool();}
-        catch(Exception e){Debug.WriteLine("Optional campaign unavailable: "+e.Message);}
+        catch(Exception e){campaign=new(null,"",e.Message);}
     }
 
     async Task<bool> MountCampaign(ProcessStartInfo game){
@@ -66,7 +70,7 @@ partial class Champions {
         await RefreshCampaign();
         ShowPage(0);
         if(campaign?.folder==null){
-            if(conIso.Length!=0)status.Text="CON needs a build. Starting Return to Arms only.";
+            if(conIso.Length!=0)status.Text=campaign?.reason+" Starting Return to Arms only.";
             return false;
         }
         game.Environment["RTA_CON_PROFILE"]=campaign.profile;
@@ -93,7 +97,7 @@ partial class Champions {
             await RefreshCampaign();
             ShowPage(0);
             status.Text=campaign?.folder!=null?"Champions of Norrath is ready. Select Play.":
-                Ready()?"Select Build to prepare Champions of Norrath.":"Build Return to Arms first.";
+                Ready()?campaign?.reason+" Select Build.":"Build Return to Arms first.";
         });
     }
 
@@ -156,13 +160,13 @@ partial class Champions {
             language=languages[choice.SelectedIndex];
             await RefreshCampaign();
             ShowPage(0);
-            if(campaign?.folder==null)status.Text="Build CON to apply the language change.";
+            if(campaign?.folder==null)status.Text=campaign?.reason+" Select Build.";
         });
         TextAt(page,0,268,744,!primary?"Shared progress is read only. Save in the first window.":
             !selected?"Build Return to Arms to play. Add Champions of Norrath at any time.":
             "The language applies to CON subtitles and item names. Keep both ISOs available.");
         TextAt(page,0,297,744,profile is {Enhanced:false}?"Experimental edition. Original menus and local play only. Saves are separate.":
-            selected && campaign?.folder==null?"Play starts Return to Arms only until CON is built.":"F11   Fullscreen",10,true);
+            selected && campaign?.folder==null?campaign?.reason??"Build Return to Arms first.":"F11   Fullscreen",10,true);
         Btn(page,0,354,342,"Play",async ()=>await Run(),true).Enabled=Ready();
         if(primary)UpdateControls();
     }

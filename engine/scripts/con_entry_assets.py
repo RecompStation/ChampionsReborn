@@ -316,7 +316,7 @@ def encode_objects(placements):
     return objects
 
 
-def prepare_caves(host,source,folder):
+def prepare_caves(host,source,folder,*,reuse=()):
     from functools import partial
     from con_caves import SLOTS, LAYOUTS, placements
     from con_forest import collision, terrain
@@ -344,12 +344,13 @@ def prepare_caves(host,source,folder):
         files={name:world,'objects.ob':encode_objects(actors),'script.scr':script,
                'ntsc_dialog.bin':bytes(68),'pal_en_dialog.bin':bytes(68)}
         (folder/(slot+'.bin')).write_bytes(struct.pack('<I',start//2048)+pack_lump(files,size,name,offset))
-        with (folder/(slot+'.caq')).open('wb') as out:
-            con.assets.build(source,'world/goblin1',out,vq=True,
-                                 assembly=partial(terrain,rooms=rooms,area='goblin1'))
+        if slot+'.caq' not in reuse:
+            with (folder/(slot+'.caq')).open('wb') as out:
+                con.assets.build(source,'world/goblin1',out,vq=True,
+                                     assembly=partial(terrain,rooms=rooms,area='goblin1'))
 
 
-def forest_area(host,source,folder,*,campaign=False,net=None):
+def forest_area(host,source,folder,*,campaign=False,net=None,reuse=()):
     if campaign:
         import con_campaign
         markers=con_campaign.dynamic_markers(net,"faydark1")
@@ -446,8 +447,9 @@ def forest_area(host,source,folder,*,campaign=False,net=None):
                            +script[start_data+len(strings):])
     files["script.scr"] = guard_leader_scene(files["script.scr"])
     (folder/"faydark.bin").write_bytes(struct.pack("<I",start//2048)+pack_lump(files,size,guest_torches=True))
-    with (folder/"faydark.caq").open("wb") as out:
-        con.assets.build(source,"world/faydark1",out,vq=True,assembly=partial(con_forest.terrain,rooms=rooms) if rooms else None)
+    if "faydark.caq" not in reuse:
+        with (folder/"faydark.caq").open("wb") as out:
+            con.assets.build(source,"world/faydark1",out,vq=True,assembly=partial(con_forest.terrain,rooms=rooms) if rooms else None)
 
 
 def village_objects(raw, arrival="village", *, spawn_group=encounter):
@@ -649,7 +651,7 @@ def prepare_speech(source, folder, worlds=("kelethin","faydark1"),progress=None)
         out.write(struct.pack("<I",len(seen)))
 
 
-def prepare(iso, root, folder, arrival="village", *, campaign=False, progress=None):
+def prepare(iso, root, folder, arrival="village", *, campaign=False, progress=None, reuse=(), speech_only=False):
     host = con.assets.Disc(iso)
     source = con.Donor(root)
     try:
@@ -657,10 +659,14 @@ def prepare(iso, root, folder, arrival="village", *, campaign=False, progress=No
         if campaign:
             import con_routes
             net=con_routes.Network(source)
+            if speech_only:
+                import con_campaign
+                con_campaign.pack_speech(net,folder,progress)
+                return
         else:prepare_speech(source,folder)
         if progress:progress(15,"Building Goblin Caves and Lesser Faydark")
-        prepare_caves(host,source,folder)
-        forest_area(host,source,folder,campaign=campaign,net=net)
+        prepare_caves(host,source,folder,reuse=reuse)
+        forest_area(host,source,folder,campaign=campaign,net=net,reuse=reuse)
         if progress:progress(20,"Building Kelethin and game text")
         start, size = host.archives["bg/data/hub.gob/hub.lmp"]
         if start % 2048 or size != 608592:
@@ -672,12 +678,13 @@ def prepare(iso, root, folder, arrival="village", *, campaign=False, progress=No
         archive,spawn,cleared = village(source,key,world,arrival)
         (folder/"return.bin").write_bytes(cleared)
         (folder/"gtext.lmp").write_bytes(village_text(host,source,key))
-        with (folder/"kelethin.caq").open("wb") as out:
-            con.assets.build(source,"world/kelethin",out,vq=True)
+        if "kelethin.caq" not in reuse:
+            with (folder/"kelethin.caq").open("wb") as out:
+                con.assets.build(source,"world/kelethin",out,vq=True)
         (folder/"entry.bin").write_bytes(struct.pack("<I",start//2048)+archive)
         if campaign:
             import con_campaign
-            con_campaign.assemble(host,source,folder,net,progress=progress)
+            con_campaign.assemble(host,source,folder,net,progress=progress,reuse=reuse)
         print(source.index["profile"], spawn, count, flush=True)
     finally:
         host.file.close()

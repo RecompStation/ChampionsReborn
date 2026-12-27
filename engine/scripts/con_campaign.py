@@ -67,7 +67,7 @@ def dynamic_markers(net,location):
     return result
 
 
-def assemble(host,source,folder,net=None,*,progress=None):
+def assemble(host,source,folder,net=None,*,progress=None,reuse=()):
     net=net or con_routes.Network(source)
     manifest=[]
     unresolved={}
@@ -123,12 +123,19 @@ def assemble(host,source,folder,net=None,*,progress=None):
         pages=0
         walls=con_layout.closures(plan,rows)
         for _,write in source.terrain_pages(world_id,plan=plan.transforms,translation=(0,0,0),closures=walls):
-            with (folder/f"{stem}-{pages}.caq").open("wb") as out:write(out)
+            name=f"{stem}-{pages}.caq"
+            if name not in reuse:
+                with (folder/name).open("wb") as out:write(out)
             pages+=1
         require(1<=pages<=8,"Unexpected terrain page count")
         manifest.append(f"{slot} {location} {size} {offset} {len(world)} {pages}\n")
+    if "speech.bin" not in reuse:
+        pack_speech(net,folder,progress)
+    (folder/"campaign-unresolved.json").write_text(json.dumps(unresolved,indent=2),encoding="ascii")
+    (folder/"campaign.txt").write_text("".join(manifest),encoding="ascii")
+
+
+def pack_speech(net,folder,progress):
     worlds=dict.fromkeys(net.areas[loc].world for loc in DESTINATIONS)
     if progress:progress(85,"Packing narration and dialogue")
     con_events.campaign_speech(net,folder,worlds,progress=progress)
-    (folder/"campaign-unresolved.json").write_text(json.dumps(unresolved,indent=2),encoding="ascii")
-    (folder/"campaign.txt").write_text("".join(manifest),encoding="ascii")

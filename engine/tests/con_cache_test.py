@@ -62,6 +62,54 @@ class CampaignCache(unittest.TestCase):
                 self.assertEqual(discs.load(root)[0],paths["con-eu"])
                 self.assertEqual(builder.call_count,2)
 
+    def test_incremental_builds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            host=root/"rta.iso"
+            donor=root/"con.iso"
+            host.touch()
+            donor.touch()
+            index=dict(profile="con-us",digest="test")
+            def pack(iso,source,folder,*,reuse,speech_only,**kwargs):
+                self.assertEqual(set(cache.inventory(folder)),reuse)
+                for name in cache.REQUIRED:
+                    if name not in reuse:
+                        (folder/name).write_bytes(b"packed")
+            def read(**kwargs):
+                return cache.prepare(root,host,"rta",**kwargs)
+            with patch.object(cache,"CACHE",root/"assets"), patch.object(cache,"SCRIPTS",root), \
+                    patch.object(cache.discs,"load",return_value=(donor,index)), \
+                    patch.object(con_entry_assets,"prepare",side_effect=pack) as builder:
+                first=read(build=True)
+                (root/"con_story.py").write_text("# runtime-only change")
+                self.assertEqual(read(build=True),first)
+                self.assertEqual(builder.call_count,1)
+                (root/"language.txt").write_text("fr")
+                why=[]
+                self.assertIsNone(read(explain=why.append))
+                self.assertIn("language",why[0])
+                second=read(build=True)
+                self.assertEqual(builder.call_args.kwargs["reuse"],{"kelethin.caq","speech.bin"})
+                (second/"speech.bin").unlink()
+                read(build=True)
+                self.assertTrue(builder.call_args.kwargs["speech_only"])
+                self.assertEqual(builder.call_args.kwargs["reuse"],set(cache.REQUIRED)-{"speech.bin"})
+                with patch.dict(cache.REVISIONS,terrain=2):
+                    read(build=True)
+                    self.assertEqual(builder.call_args.kwargs["reuse"],{"speech.bin"})
+                read(build=True,clean=True)
+                self.assertFalse(builder.call_args.kwargs["reuse"])
+                self.assertFalse(builder.call_args.kwargs["speech_only"])
+                folder=read()
+                manifest=folder/"manifest.json"
+                info=json.loads(manifest.read_bytes())
+                del info["inputs"]["revisions"]
+                info["inputs"]["builder"]="unknown"
+                manifest.write_text(json.dumps(info))
+                self.assertIsNone(read())
+                read(build=True)
+                self.assertFalse(builder.call_args.kwargs["reuse"])
+
     def test_publish(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)

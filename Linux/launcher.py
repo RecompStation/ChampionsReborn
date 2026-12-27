@@ -329,10 +329,15 @@ def run(options, number):
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             source=options.build_con.resolve()
             con_cache.report(1,"Checking the selected disc")
-            rta_campaigns.register(CAMPAIGNS,source,con_cache.report)
+            try:
+                registered,_=rta_campaigns.load(CAMPAIGNS)
+            except (ValueError,OSError,KeyError,TypeError):
+                registered=None
+            if options.clean_rebuild or registered!=source:
+                rta_campaigns.register(CAMPAIGNS,source,con_cache.report)
             rta_campaigns.atomic(CAMPAIGNS/"selected.path",str(source).encode())
             con_cache.report(11,"Checking campaign index")
-            con_cache.prepare(CAMPAIGNS,path,game,build=True,clean=True,progress=con_cache.report)
+            con_cache.prepare(CAMPAIGNS,path,game,build=True,clean=options.clean_rebuild,progress=con_cache.report)
             con_cache.report(100,"Campaign ready")
         return 0
     if options.rebuild or options.build_only or not binary.exists():

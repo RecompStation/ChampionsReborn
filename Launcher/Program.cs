@@ -532,7 +532,7 @@ partial class Champions : Form, IMessageFilter {
         1=>(DeviceDpi,settings.Aspect,settings.WidthPx,settings.HeightPx,settings.Scale,settings.Full,settings.ShowFps,settings.RenderHz,VisualFlags(settings)&NativeMode),
         2=>(DeviceDpi,settings.Pad,settings.XboxGlyphs,File.GetLastWriteTimeUtc(keys)),
         4=>(DeviceDpi,settings.ProfileName,settings.ChatPad,settings.ConfirmCampaignDownloads,File.GetLastWriteTimeUtc(keys)),
-        5=>(DeviceDpi,VisualFlags(settings),ToneLevels(settings),settings.ShadowQuality,settings.Geometry,settings.GraphicsApi,settings.FullContent,profile!=null && Unchanged(verified,iso),File.Exists(Path.Combine(engine,@"tools\portable\python\python.exe"))),
+        5=>(DeviceDpi,VisualFlags(settings),ToneLevels(settings),settings.ShadowQuality,settings.Geometry,settings.GraphicsApi,settings.FullContent),
         7=>(DeviceDpi,settings.GroundDetails,settings.LootBeams),
         8=>(DeviceDpi,profile,iso,Ready()),
         6=>(DeviceDpi,scene,settings.ShowCharacters,settings.ShuffleThemes),
@@ -851,12 +851,6 @@ partial class Champions : Form, IMessageFilter {
         }
         mode.SelectedIndexChanged+=(_,_)=>RefreshMode();
         RefreshMode();
-        var asset=Add(page,new BrassCombo{DropDownStyle=ComboBoxStyle.DropDown},0,318,465,32);
-        asset.Items.AddRange(["world/hub","world/blood1","world/airarena","barrel.lmp/barrel",
-            "ant.lmp/ant@ant.lmp/attack1","wcache/bow/1","eqcache/bm_lethbody/11@ragnar2.lmp/b_idlea"]);
-        asset.SelectedIndex=0;
-        Btn(page,480,314,200,"Preview asset",async ()=>await PreviewAsset(asset.Text)).Enabled=
-            profile!=null && Unchanged(verified,iso) && File.Exists(Path.Combine(engine,@"tools\portable\python\python.exe"));
         var full=Add(page,new BrassCheck(),0,278,485,25,"Cache large textures on rebuild (requires 10 GiB free)");
         full.Checked=settings.FullContent;
         Btn(actionsBar,0,2,186,"Apply visual",()=>{
@@ -889,20 +883,6 @@ partial class Champions : Form, IMessageFilter {
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder.FullName){UseShellExecute=true});
         });
     }
-    Task PreviewAsset(string key)=>Work(async ()=>{
-        if(string.IsNullOrWhiteSpace(key) || !Unchanged(verified,iso))
-            throw new InvalidOperationException("Choose a verified ISO and an asset.");
-        status.Text="Preparing native asset preview...";
-        var args=new ProcessStartInfo(Path.Combine(engine,@"tools\portable\python\python.exe")){
-            WorkingDirectory=engine,UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true
-        };
-        foreach(string arg in new[]{"-B", @"scripts\rta_assets.py","--",iso,key})args.ArgumentList.Add(arg);
-        using var preview=Process.Start(args) ?? throw new InvalidOperationException("Could not start preview.");
-        var log=await preview.StandardError.ReadToEndAsync();
-        await preview.WaitForExitAsync();
-        if(preview.ExitCode!=0)throw new InvalidOperationException(log.Trim());
-        status.Text="Preview closed.";
-    });
     void GameplayPage(){
         TextAt(page,0,4,730,"Gameplay settings",15,true);
         var ground=Add(page,new BrassCheck(),0,46,675,36,"Ground Item Tooltips");

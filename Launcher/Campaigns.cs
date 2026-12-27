@@ -181,7 +181,7 @@ partial class Champions {
             "The language applies to CON subtitles and item names. Keep both ISOs available.");
         TextAt(page,0,297,744,profile is {Enhanced:false}?"Experimental edition. Original menus and local play only. Saves are separate.":
             selected && campaign?.folder==null?campaign?.reason??"Build Return to Arms first.":"F11   Fullscreen",10,true);
-        Btn(page,0,354,342,"Play",async ()=>await Run(),true).Enabled=Ready();
+        Btn(page,0,354,174,"Play",async ()=>await Run(),true).Enabled=Ready();
         if(primary)UpdateControls();
     }
 }

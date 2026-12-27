@@ -242,9 +242,8 @@ class Desktop:
         return b
 
     def choose(self):
-        folder=self.app.ROOT/"isos"
         name=filedialog.askopenfilename(parent=self.root,title="Choose your game ISO",
-            initialdir=str(folder if folder.is_dir() else Path.home()),
+            initialdir=str(self.app.INSTALL_ROOT),
             filetypes=[("Disc image","*.iso *.ISO"),("All files","*")])
         if name:
             self.path.set(name)
@@ -269,9 +268,7 @@ class Desktop:
         if self.number==1:
             self.build=action("Build game",lambda:self.launch("--build-only","--rebuild"),177,109,165)
             action("Check for updates",lambda:self.launch("--update"),394,354,185)
-            base=self.app.ROOT
-            if base.parent.name==".updates":
-                base=base.parent.parent
+            base=self.app.INSTALL_ROOT
             self.auto=tk.BooleanVar(value=(base/".auto-update").exists())
             check=ttk.Checkbutton(c,text="Auto-update",variable=self.auto,
                 command=lambda:self.start(["--auto-update","on" if self.auto.get() else "off"]))
@@ -799,7 +796,7 @@ class Desktop:
     def choose_con(self):
         import fcntl, rta_con_select
         name=filedialog.askopenfilename(parent=self.root,title="Choose Champions of Norrath",
-            initialdir=str(self.app.ROOT/"isos"),filetypes=[("Disc image","*.iso *.ISO")])
+            initialdir=str(self.app.INSTALL_ROOT),filetypes=[("Disc image","*.iso *.ISO")])
         if name:
             root=self.app.CAMPAIGNS
             try:

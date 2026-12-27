@@ -9,6 +9,8 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+# Updated builds run inside .updates, but the user's Champions.sh stays here.
+INSTALL_ROOT = ROOT.parent.parent if ROOT.parent.name == ".updates" else ROOT
 ENGINE = ROOT / "engine"
 sys.path.insert(0, str(ENGINE/"scripts"))
 import rta_profile
@@ -303,7 +305,7 @@ def run(options, number):
             from tkinter import Tk, filedialog
             root = Tk()
             root.withdraw()
-            selected = filedialog.askopenfilename(title="Champions Reborn | Choose ISO", initialdir=str(ROOT/"isos") if (ROOT/"isos").is_dir() else None,
+            selected = filedialog.askopenfilename(title="Champions Reborn | Choose ISO", initialdir=str(INSTALL_ROOT),
                 filetypes=[("Disc image", "*.iso *.ISO"), ("All files","*")])
             root.destroy()
         except (ImportError, RuntimeError) as exc:
@@ -447,7 +449,7 @@ def run(options, number):
     if aspect:
         cmd.append("--widescreen")
     from updates import room_url
-    base = ROOT.parent.parent if ROOT.parent.name == ".updates" else ROOT
+    base = INSTALL_ROOT
     url = room_url(base)
     env.pop("RTA_ROOM_URL",None)
     bridge = ROOT/"Linux/Bridge"

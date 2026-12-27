@@ -1306,10 +1306,7 @@ void menu_paint(bool show_again = true) {
         }
         g_menu.draw(w, h, v, g_menu_picture);
     } else if (chatting) {
-        std::string label="Chat: ";
-        const auto fit=std::size_t(std::max(1,(w*9/10-10)/6-7));
-        if(chatDraft.size()>fit)label="...   ";
-        quickmenu::Menu::draw_note(w,h,label+chatDraft.substr(chatDraft.size()>fit?chatDraft.size()-fit:0)+"_",g_menu_picture);
+        quickmenu::Menu::draw_note(w,h,"Chat: "+chatDraft+"_",g_menu_picture);
     } else if (g_import_hint!=ps2::ImportHint::hidden) {
         quickmenu::Menu::draw_note(w,h,g_import_hint==ps2::ImportHint::copying?
             "Accept to import a separate copy":"Hold R1 / RB while accepting to import a copy",g_menu_picture);

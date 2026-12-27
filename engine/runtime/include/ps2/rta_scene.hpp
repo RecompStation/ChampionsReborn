@@ -441,6 +441,14 @@ struct ActorPool {
         else if(last-first>512*1280 || (last-first)%1280)return {};
         return pool;
     }
+    static bool combatActor(unsigned p,unsigned archive){
+        if(ld16(p+562) || archive==campaign::orcResources || archive==campaign::cthuluResources)return true;
+        // CON uses action state zero for live, idle actors too. The caller
+        // still validates pool ownership, the VIF archive and its mesh.
+        if(!campaign::kelethin.selected.load())return false;
+        float hp=std::bit_cast<float>(ld32(p+552)),maximum=std::bit_cast<float>(ld32(p+556));
+        return hp>0 && maximum>0 && std::isfinite(hp) && std::isfinite(maximum);
+    }
     unsigned model(unsigned p)const{
         if(p<start || p>=end || (p-start)%1280 || slots.vacant[(p-start)/1280])return 0;
         unsigned node=ld32(p+8);
@@ -457,7 +465,7 @@ struct ActorPool {
             return end && std::string_view(str,end-str).ends_with(".vif");
         };
         unsigned archive=ld32(p+36);
-        if(valid(archive,16) && (ld16(p+562) || archive==campaign::orcResources || archive==campaign::cthuluResources) && vif(ld32(archive+8),80) && mesh(ld32(archive+12)))
+        if(valid(archive,16) && ActorPool::combatActor(p,archive) && vif(ld32(archive+8),80) && mesh(ld32(archive+12)))
             return ld32(archive+12);
         // Scripted characters store the archive names inline. Smaller
         // animated ambient actors have a resident mesh/texture pair.
@@ -1164,7 +1172,7 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
         // resident model's paired TEX to disambiguate the imported material.
         unsigned texture=ld32(p+1064)==model?ld32(p+1068):0;
         unsigned archive=ld32(p+36);
-        if(!texture && !preview.outfit && (ld16(p+562) || archive==campaign::orcResources || archive==campaign::cthuluResources) && valid(archive,24) && ld32(archive+12)==model){
+        if(!texture && !preview.outfit && ActorPool::combatActor(p,archive) && valid(archive,24) && ld32(archive+12)==model){
             unsigned name=ld32(archive+16),image=ld32(archive+20);
             if(valid(name,80) && valid(image,768)){
                 auto s=reinterpret_cast<const char*>(g_ram+name);
@@ -1182,7 +1190,7 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
         using champions::EntityKind;
         auto kind=preview.outfit?EntityKind::preview:
             ld32(p+1064)==model?EntityKind::npc:
-            (ld16(p+562) || archive==campaign::orcResources || archive==campaign::cthuluResources) && valid(ld32(p+36),16)?EntityKind::enemy:EntityKind::actor;
+            ActorPool::combatActor(p,archive) && valid(ld32(p+36),16)?EntityKind::enemy:EntityKind::actor;
         if(kind==EntityKind::enemy && ld32(archive+12)==model)enemyGear(p,model,archive,desc==0x4516c8);
         if(kind==EntityKind::enemy && campaign::kelethin.selected.load() && frame_count()%10==0){
             const auto name=ld32(archive+8);

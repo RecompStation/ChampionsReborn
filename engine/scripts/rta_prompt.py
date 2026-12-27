@@ -87,6 +87,33 @@ def inject(name, snippet, include="system"):
     path.write_text(prefix+src.replace(key,key+marker+render(snippet)+"\n"))
 
 
+# CON scripts also use deleteMonster on named collision barriers. RTA's
+# target list contains the barriers, but its monster-only filter skips them.
+# Admit only the Blocker class and keep the native virtual destruction path.
+def patch_blocker_deletion():
+    hook = "deleteMonsterTarget"
+    path = source(hook)
+    src = path.read_text()
+    guard = label(hook) + """
+    set32(c.r[2], ld32((c.r[3].w[0] + 12u)));
+    c.r[2].d[0] = c.r[2].d[0] & 32ull;
+"""
+    updated = guard + render("""    // CON deleteMonster also accepts a named Blocker.
+    if (!c.r[2].d[0] && ps2::campaign::kelethin.selected.load() && c.r[3].w[0]) {
+        const auto vt = ld32(c.r[3].w[0] + 72u);
+        if (vt && ld32(vt + 12u) == 0x@blockerDestructor)
+            c.r[2].d[0] = 32;
+    }
+""")
+    if updated in src:
+        return
+    if src.count(guard) != 1:
+        raise SystemExit("Unexpected deleteMonster target check")
+    path.write_text('#include "ps2/rta_campaign.hpp"\n' + src.replace(guard, updated))
+
+
+patch_blocker_deletion()
+
 # Imported heroes can select RTA's second hub. Both native selectors
 # must agree on the single Kelethin slot while playing CON.
 for hook,reg in (("campaignHubLoad",5),("campaignHubName",2)):

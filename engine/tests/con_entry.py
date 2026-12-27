@@ -664,6 +664,24 @@ def check_faydark_route(log):
     print("Reached the forest leader encounter on foot after returning to Nenmar")
 
 
+def check_actor_visibility(log):
+    """Track live models across idle transitions on the Kelethin replay."""
+    previous={}
+    transitions=set()
+    for frame,actor,hp,mesh,state in re.findall(
+            r"\[campaign-actor\] frame=(\d+) actor=(\w+ serial=\d+) hp=([\d.]+) "
+            r"max=[\d.]+ mesh=(\S+) state=(\d+)",log):
+        if float(hp)<=0:continue
+        # The renderer samples every ten frames. Match the same live instance.
+        key=(actor,mesh)
+        idle=state=="0"
+        if previous.get(key)==(int(frame)-10,not idle):
+            transitions.add(mesh)
+        previous[key]=(int(frame),idle)
+    # Archers are present at the lift even when no enemy enters view.
+    assert "wes_low.vif" in transitions, "Lost the archer model across idle/active render samples"
+    return transitions
+
 def check_journey(iso,profile,donor,folder,*,campaign=False,faydark=False,prepared=None):
     """Play pad events from power-on on the normal runner, with disposable saves."""
     game = profile["game"]
@@ -739,6 +757,7 @@ def check_journey(iso,profile,donor,folder,*,campaign=False,faydark=False,prepar
     assert "fall recovery" not in log
     if campaign:
         import con_campaign
+        check_actor_visibility(log)
         assert f"[campaign] fixed rooms={len(con_campaign.SLOTS)}" in log
         assert log.index("[campaign] speech thar01_006") < log.index("[campaign] Faydark meshes=")
         assert re.search(rf"\[support\] frame={road_end} slot=0 root=-?[.0-9]+ hit=1",log)

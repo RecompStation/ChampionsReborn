@@ -1005,7 +1005,7 @@ struct RtaOptions {
             text(504,181,ivory,"Solo closes room");
         }
         text(197,169,ivory,"Room Code: "+std::to_string(room::code()));
-        text(197,189,ivory,s.con?std::string("CON ")+(s.con==199?"EU":"US")+(campaign::kelethin.checkpoints?"":" - No Saves"):
+        text(197,189,ivory,s.con?std::string("Champions of Norrath")+(campaign::kelethin.checkpoints?"":" - No Saves"):
              std::string("Mode: ")+lobbyModes[s.mode]);
         // The save screen uses one-based difficulty, with zero mapped to Adventurous.
         unsigned difficulty=s.mode==0 && room::seat()==1?1+s.newDifficulty:s.cards[0][4];
@@ -1062,7 +1062,7 @@ struct RtaOptions {
             for(unsigned j=1;j<=difficultyCount;++j)row(-1,levels[j]);
             row(-1,"Back");
         }else if(screen==campaignPicker){
-            row(-1,room::lobbyState.conEdition()?campaign::kelethin.checkpointLabel():campaignLabel(0));
+            row(-1,room::lobbyState.conProtocol()?campaign::kelethin.checkpointLabel():campaignLabel(0));
             row(-1,campaignLabel(1));row(-1,"Back");
         }else if(screen==conSaves){
             for(const auto& save:checkpoints)
@@ -1111,8 +1111,8 @@ struct RtaOptions {
                 row(-1,"Create Character");
                 if(room::seat()==1)row(-1,"Select Mode");
                 if(room::seat()==1 && s.mode==0)row(-1,"Select Difficulty");
-                if(room::seat()!=1 && s.con)row(-1,!s.conEdition()?"Build CON in launcher":
-                    s.con!=s.conEdition()?"Incompatible CON build":
+                if(room::seat()!=1 && s.con)row(-1,!s.conProtocol()?(*env("RTA_CON_PROFILE")?"Rebuild CON in launcher":"Build CON in launcher"):
+                    s.con!=s.conProtocol()?"Incompatible CON build":
                     s.confirmedCon?"CON accepted":campaign::kelethin.joinLabel());
                 row(-1,"Leave Room");
                 return prepareRoomMenu();
@@ -1183,14 +1183,14 @@ struct RtaOptions {
                 if(screen==conSaves){
                     if(cancel){checkpoints.clear();show(campaignPicker);}
                     else if(yes && i<checkpoints.size()){
-                        chooseWorld(checkpoints[i].substr(1),s.conEdition());
+                        chooseWorld(checkpoints[i].substr(1),s.conProtocol());
                         checkpoints.clear();
                     }
                 }
                 else if(screen==campaignPicker){
                     if(cancel){show(modePicker);selection=requestedMode;}
                     else if(yes && i==0){
-                        if(requestedMode==1 && s.conEdition() && campaign::kelethin.checkpoints &&
+                        if(requestedMode==1 && s.conProtocol() && campaign::kelethin.checkpoints &&
                            std::string_view(env("RTA_READONLY"))!="1"){
                             checkpoints.clear();
                             if(read_con_campaigns(checkpoints)){
@@ -1200,8 +1200,8 @@ struct RtaOptions {
                                 });
                             }
                             show(checkpoints.empty()?invalidWorld:conSaves);
-                        }else if(!requestedMode && s.conEdition() && std::string_view(env("RTA_READONLY"))!="1"){
-                            s.mode=0;s.con=s.conEdition();
+                        }else if(!requestedMode && s.conProtocol() && std::string_view(env("RTA_READONLY"))!="1"){
+                            s.mode=0;s.con=s.conProtocol();
                             room::campaign.clear();show(waitingRoom);
                         }else campaignNotice=true;
                     }
@@ -1237,7 +1237,7 @@ struct RtaOptions {
                 return 0;
             }
             if(screen==waitingRoom && yes && !cancel && count>=3){
-                if(room::seat()!=1 && labels[i]==campaign::kelethin.joinLabel() && s.con && s.con==s.conEdition()){
+                if(room::seat()!=1 && labels[i]==campaign::kelethin.joinLabel() && s.con && s.con==s.conProtocol()){
                     s.confirmedCon=s.con;return 0;
                 }
                 unsigned action=i+(room::seat()==1?0:1);
@@ -1316,8 +1316,8 @@ struct RtaOptions {
             if(!s.active && before==room::approve && yes && i==0)room::acceptGuest();
             if(room::phase()==room::playing){
                 if(s.active && s.con){
-                    selectCampaign(true);
-                    std::fprintf(stderr,"[room] native CON selected P%u edition %u\n",room::seat(),s.con);
+                    selectCampaign(true,true);
+                    std::fprintf(stderr,"[room] native CON selected P%u edition %s protocol %u\n",room::seat(),env("RTA_CON_PROFILE"),s.con);
                 }
                 st32(rta_layout::count,room::size());st32(rta_layout::state,4);
                 st32(rta_layout::menu,rta_layout::nextMenu);st32(rta_layout::cursor,0);
@@ -1326,7 +1326,8 @@ struct RtaOptions {
         }
         return 0;
     }
-    static void selectCampaign(bool con){
+    static void selectCampaign(bool con,bool online=false){
+        campaign::kelethin.onlineSimulation=con && online;
         if(campaign::kelethin.selected.load()==con)return;
         // Native CON rooms and isolated quest trips borrow the host's reserved quest rows.
         // Unknown item names otherwise resolve to row zero (shortbow).

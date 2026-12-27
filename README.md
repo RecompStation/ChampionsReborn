@@ -31,11 +31,11 @@ Choose **Play** and then **Modes > player count > Campaign > Champions of Norrat
 
 ### Online CON in development builds
 
-Rebuild your RTA edition and build CON on the Play tab on each computer. US and EU RTA players can share a room. Everyone needs the same CON edition and matching gameplay updates. The forest layouts differ between CON editions.
+Everyone needs an updated launcher and game runner, matching gameplay updates, and a prepared CON campaign. Each player can use either US or European RTA with either US or European CON. If the launcher already shows CON as **Ready**, keep the existing assets. Each player needs only their own discs.
 
 1. Host a multiplayer room in the primary game window. Choose **Select Mode → New Campaign → Champions of Norrath** and select the difficulty.
 2. Everyone imports or creates a character. Guests choose **Join CON**. The host selects **Start Game**. Play continues in the existing game window.
-3. When the host saves, each guest with saves enabled can confirm a separate local checkpoint for solo play. Leave a free CON slot for the first guest save. Wait for everyone to finish saving before continuing. Online CON loading and reconnect are still pending.
+3. When the host saves, each guest with saves enabled can confirm a separate local checkpoint for solo play. Leave a free CON slot for the first guest save. Wait for everyone to finish saving before continuing. To resume, the host creates a fresh room and chooses **Load Campaign** and the saved CON world. Live reconnect remains unverified.
 
 ### Universal saves in this checkout
 

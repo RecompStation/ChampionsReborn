@@ -18,6 +18,7 @@ struct CaveFloor {
     std::vector<std::uint8_t> archive;
     std::string location;
     std::vector<std::string> pages;
+    std::vector<std::uint8_t> onlineArchive;
 };
 struct Trip {
     std::string name;
@@ -58,6 +59,8 @@ struct Entry {
     std::string forestTerrain;
     std::uint64_t forestOffset{};
     std::vector<std::uint8_t> forest;
+    std::vector<std::uint8_t> onlineForest;
+    std::atomic<bool> onlineSimulation{false};
     std::uint64_t textOffset{};
     std::vector<std::uint8_t> text;
     std::uint64_t wizardOffset{};
@@ -98,7 +101,7 @@ struct Entry {
         if(!end || end==ram+key)return 0;
         unsigned len=unsigned(end-(ram+key));
         for(auto& room:rooms){
-            auto& b=room.archive;
+            auto& b=onlineSimulation.load() && !room.onlineArchive.empty()?room.onlineArchive:room.archive;
             auto word=[&](unsigned at){unsigned v;std::memcpy(&v,b.data()+at,4);return v;};
             if(b.size()<16 || word(0)>(b.size()-4)/12)continue;
             for(unsigned i=0;i<word(0);++i){
@@ -161,14 +164,17 @@ struct Entry {
                 }
             }
             auto trip=destination();
-            copyRange(start,data,size,forestOffset,trip?trip->archive:forest);
+            const bool online=onlineSimulation.load();
+            copyRange(start,data,size,forestOffset,trip?trip->archive:
+                      online && !onlineForest.empty()?onlineForest:forest);
             if(trip && !links.empty()){
                 auto& link=links[trip-trips.data()];
                 if(chained && start<link.offset+link.archive.size() && start+size>link.offset)
                     leavingLink=true;
                 copyRange(start,data,size,link.offset,link.archive);
             }
-            for(auto& c:rooms)copyRange(start,data,size,c.offset,c.archive);
+            for(auto& c:rooms)copyRange(start,data,size,c.offset,
+                online && !c.onlineArchive.empty()?c.onlineArchive:c.archive);
             for(auto& c:caves)if(!c.archive.empty())copyRange(start,data,size,c.offset,c.archive);
         }
     }

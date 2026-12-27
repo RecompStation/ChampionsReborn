@@ -1072,6 +1072,22 @@ int main(int argc, char **argv) {
                 }
                 if(!rooms.eof() || entry.rooms.empty())return 1;
                 std::fprintf(stderr,"[campaign] fixed rooms=%zu\n",entry.rooms.size());
+                // The launcher validates both revisions before advertising online play.
+                // Keep the original immutable buffers for later local campaigns.
+                if(ps2::os::env("RTA_CON_ONLINE")=="native-v2" && ps2::os::env("RTA_CON_PROFILE")=="con-eu"){
+                    std::ifstream online(ps2::os::path(ps2::os::env("RTA_CON_OVERLAY")),std::ios::binary);
+                    auto read=[&](auto& bytes,std::size_t size){
+                        bytes.resize(size);
+                        return bool(online.read(reinterpret_cast<char*>(bytes.data()),size));
+                    };
+                    for(auto slot:{"drundar","fay2","storm1","swamp1"}){
+                        auto room=std::find_if(entry.rooms.begin(),entry.rooms.end(),
+                            [&](const auto& c){return c.slot==slot;});
+                        if(room==entry.rooms.end() || !read(room->onlineArchive,room->archive.size()))return 1;
+                    }
+                    if(!read(entry.onlineForest,entry.forest.size()) || online.peek()!=EOF)return 1;
+                    std::fprintf(stderr,"[campaign] online CON simulation ready (5 regional adjustments)\n");
+                }
                 auto portraits=[&](const std::string& slot,std::uint64_t level){
                     std::ifstream file(ps2::os::path(trial)/("bust-"+slot+".lmp"),std::ios::binary);
                     if(!file)return true; // No showBust calls in this area.

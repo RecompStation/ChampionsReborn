@@ -623,7 +623,10 @@ try
         if(decline && !joint)throw new ArgumentException("Declining requires a native host save");
         if(conSave && Environment.GetEnvironmentVariable("RTA_DISC_WRITE")!="1")
             throw new ArgumentException("Native CON checkpoint test requires a write");
-        if(nativeCon && (!pair || !launcherDefaults))
+        bool allEditions=args.Contains("--con-four");
+        if(allEditions && (!nativeCon || pair || conSave || resumeCon!=null || args.Contains("--host-only") || args.Contains("--party-trio")))
+            throw new ArgumentException("--con-four requires a fresh four-player native CON room");
+        if(nativeCon && ((!pair && !allEditions) || !launcherDefaults))
             throw new ArgumentException("--native-con requires --party-pair --launcher-defaults");
         bool frameTest = launcherDefaults || Environment.GetEnvironmentVariable("RTA_FRAME_SYNC")=="1";
         bool originalLoop = launcherDefaults || Environment.GetEnvironmentVariable("RTA_ORIGINAL_LOOP")=="1";
@@ -669,7 +672,23 @@ try
         var testRoot = "games/rta/room-tests/" + Path.GetFileNameWithoutExtension(state);
         var saves = Directory.CreateDirectory(Path.Combine(engine, testRoot)).FullName;
         using var artifacts = new GameTestArtifacts(saves, Path.Combine(engine, state), args.Contains("--keep-artifacts"));
-        bool Eu(int seat) => args.Contains(seat==0 ? "--eu-host" : "--eu-guest");
+        bool Eu(int seat) => allEditions ? seat is 1 or 3 : args.Contains(seat==0 ? "--eu-host" : "--eu-guest");
+        string ConProfile(int seat) => (allEditions ? seat is 1 or 2 : args.Contains("--con-eu") || args.Contains(seat==0?"--con-eu-host":"--con-eu-guest"))
+            ? "con-eu" : "con-us";
+        string ConAssets(int seat){
+            if(allEditions){
+                var cache=Path.Combine(engine,"build","con-assets",Eu(seat)?"rta-eu-101":"rta",ConProfile(seat));
+                var stamp=File.ReadAllText(Path.Combine(cache,"current")).Trim();
+                if(!Guid.TryParseExact(stamp,"N",out _))throw new InvalidDataException("Invalid CON cache");
+                return Path.Combine(cache,stamp);
+            }
+            // An RTA region alone cannot identify the assets for a mixed CON pair.
+            var variable=seat==0?"RTA_TEST_CON_HOST":"RTA_TEST_CON_GUEST";
+            var path=Environment.GetEnvironmentVariable(variable);
+            if(path==null && ConProfile(0)==ConProfile(1))
+                path=Environment.GetEnvironmentVariable(Eu(seat)?"RTA_TEST_CON_EU":"RTA_TEST_CON_US");
+            return path??throw new ArgumentException($"Provide {ConProfile(seat)} assets in {variable}");
+        }
         string Runner(bool eu) => eu ? Environment.GetEnvironmentVariable("RTA_TEST_EU_RUNNER") ?? "build/native-rta-eu-101/ps2run.exe" : runner;
         string Snapshot(bool eu) => eu ? testRoot+"/eu.state" : state;
         string Disc(bool eu){
@@ -742,8 +761,7 @@ try
                     File.Copy(file,Path.Combine(target,version,Path.GetFileName(file)));
                 File.WriteAllText(Path.Combine(target,"current"),version);
             }
-            var source=Environment.GetEnvironmentVariable(Eu(seat)?"RTA_TEST_CON_EU":"RTA_TEST_CON_US")
-                ?? throw new ArgumentException("Provide prepared guest CON assets");
+            var source=ConAssets(seat);
             foreach(var file in Directory.EnumerateFiles(source))
                 if(Path.GetExtension(file) is ".bin" or ".lmp" or ".caq" || Path.GetFileName(file)=="campaign.txt")
                     File.Copy(file,Path.Combine(trial,Path.GetFileName(file)));
@@ -834,6 +852,8 @@ try
                 // Exercise both initial and rerolled idle speech timers past tick 6000.
                 int frameLimit=1800+(arena>0?5000:loadCampaign?6200:travel?10500:Eu(0)!=Eu(1)?11000:8400)+1450*(count-2)+(i==0?0:300);
                 if(args.Contains("--item-collection"))frameLimit=8000;
+                if(nativeCon && args.Contains("--con-smoke") && !conSave && resumeCon==null)
+                    frameLimit=8000+300*i;
                 // End the host runner while P2 still has the private browser open.
                 if(leavePrompt && i==0)frameLimit=7950;
                 // The host has already completed character creation before the guest boots.
@@ -914,9 +934,8 @@ try
                     p.Environment["RTA_VISUAL"]="65552";
                     p.Environment["RTA_ENGINE_STATS"]="1";
                     p.Environment["RTA_NATIVE_SCENE"]="1";
-                    p.Environment["RTA_CON_ASSETS"]=Environment.GetEnvironmentVariable(Eu(i)?"RTA_TEST_CON_EU":"RTA_TEST_CON_US")
-                        ?? throw new ArgumentException("Provide prepared CON assets for each host disc");
-                    p.Environment["RTA_CON_PROFILE"]=args.Contains("--con-eu")?"con-eu":"con-us";
+                    p.Environment["RTA_CON_ASSETS"]=ConAssets(i);
+                    p.Environment["RTA_CON_PROFILE"]=ConProfile(i);
                     if(conSave || resumeCon!=null){
                         p.Environment["RTA_CONTENT_V1"]="1|";
                         p.Environment["RTA_CONTENT_HASH"]=Convert.ToHexString(
@@ -1159,10 +1178,14 @@ try
                     if(nativeCon){
                         if(resumeCon!=null && !log.Contains("disc restored campaign hub difficulty "))
                             throw new Exception($"Native CON resume failed P{slot+1}");
-                        if(!log.Contains($"native CON selected P{slot+1} edition ") ||
+                        var edition=game.proc.StartInfo.Environment["RTA_CON_PROFILE"];
+                        if(!log.Contains($"native CON selected P{slot+1} edition {edition} protocol {OnlineRoom.NativeConProtocol}") ||
+                           log.Contains("online CON simulation ready")!=(edition=="con-eu") ||
                            !log.Contains("[campaign] Kelethin meshes=") ||
-                           !log.Contains("disc checks verified 600 tick") || log.Contains("disc checksum mismatch"))
+                           !log.Contains("disc checks verified 600 tick") || log.Contains("disc checksum mismatch") ||
+                           log.Contains("divergent character mask") || log.Contains("native controller error"))
                             throw new Exception($"Native CON start failed P{slot+1}");
+                        Console.WriteLine($"Verified {edition} P{slot+1}, {VerifyWorld(log)}");
                         if(UpgradeFailed(log))throw new Exception($"Incomplete CON socket upgrade on P{slot+1}");
                         if(joint && !log.Contains(slot==0?"CON host checkpoint committed":"CON guest checkpoint offered P2"))
                             throw new Exception($"No joint checkpoint signal on P{slot+1}");

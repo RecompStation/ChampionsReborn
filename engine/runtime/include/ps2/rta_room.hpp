@@ -115,12 +115,12 @@ struct Lobby {
     bool active=false, creating=false, importing=false, committed=false, locked=false;
     unsigned mode=0, newDifficulty=1;
     unsigned con=0,confirmedCon=0,conStatus=0;
-    unsigned conEdition()const{
+    unsigned conProtocol()const{
         auto profile=std::getenv("RTA_CON_PROFILE");
         auto protocol=std::getenv("RTA_CON_ONLINE");
-        if(!profile || !protocol || std::strcmp(protocol,"native"))return 0;
-        // Distinct from the old preview's 193..196.
-        return !std::strcmp(profile,"con-us")?197:!std::strcmp(profile,"con-eu")?199:0;
+        if(!profile || !protocol || std::strcmp(protocol,"native-v2"))return 0;
+        // 201 shares one simulation. Legacy edition-specific sessions use 197/199.
+        return (!std::strcmp(profile,"con-us") || !std::strcmp(profile,"con-eu")) ? 201 : 0;
     }
     // Launcher response for a host-only start (0 idle, 1 awaiting server, 2 offer local play).
     unsigned soloStart=0;

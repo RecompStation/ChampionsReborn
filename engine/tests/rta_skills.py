@@ -18,8 +18,11 @@ if native:
     sys.argv.remove('--native')
 
 
-con_rooms='--con-rooms' in sys.argv
-if con_rooms:
+mixed_con_rooms='--mixed-con-rooms' in sys.argv
+con_rooms=mixed_con_rooms or '--con-rooms' in sys.argv
+if mixed_con_rooms:
+    sys.argv.remove('--mixed-con-rooms')
+if '--con-rooms' in sys.argv:
     sys.argv.remove('--con-rooms')
 rooms=con_rooms or '--rooms' in sys.argv
 if '--rooms' in sys.argv:
@@ -582,6 +585,11 @@ class Skills(unittest.TestCase):
         command=['dotnet','run','--no-restore','-c','Release','--project','RoomTests','--']
         if con_rooms:
             pairs=[['--native-con'],['--native-con','--eu-host','--eu-guest','--con-eu']]
+            if mixed_con_rooms:
+                # Prepared US RTA/EU CON and EU RTA/US CON directories, respectively.
+                for key in ('RTA_TEST_CON_HOST','RTA_TEST_CON_GUEST'):
+                    self.assertTrue(os.getenv(key), key)
+                pairs=[['--native-con','--con-eu-host','--eu-guest']]
             # Multiple regional suites can have a running apphost. Keep
             # the test binary private and reuse it for the second pair.
             build=self.enterContext(tempfile.TemporaryDirectory(dir=ENGINE/'build'))

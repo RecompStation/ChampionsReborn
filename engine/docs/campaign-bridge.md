@@ -2,6 +2,14 @@
 
 ## Resume here — campaign-wide integration
 
+### P8 cross-region CON multiplayer (implemented, local matrix passed)
+
+1. Native CON uses a shared online simulation. US and European RTA and CON discs can be chosen independently. The launcher checks the local room revisions and each guest still confirms Join CON.
+2. All 16 ordered two-player combinations and a room containing all four builds passed on the Windows local relay. Mixed RTA without CON passed separately.
+3. Mixed clients verified skill casts, summons, chat, a joint checkpoint, guest solo reload and online host resume after reversing CON editions. All save checks used disposable libraries.
+4. Regional archive, dialogue timing, item, script, quest and floor path checks passed separately. See [test details](campaign-parity.md#native-sessions).
+5. Keep the two-PC check deferred. During later P8 play, verify a live loot pickup, forest gate and procedural floor transfer with mixed clients, then reload a later-area checkpoint. Linux and Steam Deck gameplay and reconnect during a write remain unverified.
+
 ### Universal save browser before P8 � steps 1�6 complete
 
 1. Back up each existing library and validate its worlds without modifying the originals.
@@ -312,7 +320,7 @@ For N3 through N7, repeat normal entry, travel, quest, save, settings and co-op 
 
 ### Native Kelethin playtest (N2a–N2c, partial)
 
-For online play, use **Internet Game → New Campaign → Champions of Norrath** with the same CON edition on each client. This opens the native game in the current window. See [P7 co-op testing](campaign-parity.md#native-sessions) for the separate disposable save tests. Online CON loading remains unavailable.
+For online play, choose **Internet Game** and select **New Campaign** or **Load Campaign** for Champions of Norrath. Each player can independently use US or EU RTA and CON. See [co-op testing](campaign-parity.md#native-sessions) for disposable save checks.
 
 **Play from the launcher.** Choose the CON ISO and select Build on the Play tab after building RTA. Choose Play, Modes, the player count, Campaign and Champions of Norrath. Both campaigns run in one game window. The launcher checks a persistent build under `engine/build/con-assets` and skips CON when it needs a build. The graphics protocol is fixed at startup, so a mounted donor enables native rendering for the run, including RTA. The regional picker switches the level overlay. There is no trial timer in the player path.
 
@@ -743,7 +751,7 @@ The test rig, shared resources and leader-directed story remain preview limitati
 | US | EU | Travel and linked saves tested | US host with EU RTA guest |
 | EU | EU | Travel and linked saves tested | EU RTA guest with US host |
 
-Mixed CON layouts are blocked. Run `con_preview_test.py`, `con_story_test.py` and `con_items_test.py` under `engine/tests` with the US and EU Campaigns directories in that order. For `con_scene_test.py` and `con_saves_test.py`, append the two RTA ISO paths. Use the [online test](#online-preview) for both CON discs. Test copies of registrations and saves only.
+The retired preview blocks mixed CON layouts. Use the native P8 checks above for current multiplayer. Run `con_preview_test.py`, `con_story_test.py` and `con_items_test.py` under `engine/tests` with the US and EU Campaigns directories in that order. For `con_scene_test.py` and `con_saves_test.py`, append the two RTA ISO paths. Use the [online test](#online-preview) for both CON discs. Test copies of registrations and saves only.
 
 ### Before a full release
 

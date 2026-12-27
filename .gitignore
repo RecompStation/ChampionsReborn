@@ -66,6 +66,7 @@
 /Launcher/*
 !/Launcher/*.cs
 !/Launcher/*.csproj
+!/Launcher/ConRegions.delta
 !/Launcher/crest.ico
 /engine/*
 !/engine/.gitattributes

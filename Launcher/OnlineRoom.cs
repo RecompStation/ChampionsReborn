@@ -528,7 +528,8 @@ sealed partial class OnlineRoom : IDisposable
     int conTick;
     // Native campaigns stay in the normal controller stream. Older preview
     // clients cannot acknowledge these codes and must never start a peer.
-    bool CampaignReady()=>snapshot[7] is 197 or 199
+    internal const byte NativeConProtocol=201; // Matches Lobby::conProtocol in the game.
+    bool CampaignReady()=>snapshot[7]==NativeConProtocol
         ? snapshot[0]<=1 && joined is >=2 and <=4 && snapshot[5] is >=2 and <=4 &&
           Enumerable.Range(0,joined).All(i=>snapshot[7*i+7]==snapshot[7] && snapshot[7*i+1]!=0)
         : ConReady();
@@ -1569,6 +1570,52 @@ sealed partial class OnlineRoom : IDisposable
 sealed class GameLink : IDisposable
 {
     readonly byte nativeCampaign;
+    readonly FileStream? conOverlay;
+
+    // Derive online simulation data from the player's own local archives.
+    // No room data travels over the relay. Only EU needs an overlay.
+    static FileStream? PrepareCon(string assets,bool eu){
+        using var resource=typeof(GameLink).Assembly.GetManifestResourceStream("ConRegions.delta")
+            ??throw new InvalidDataException("Missing CON compatibility data");
+        using var rules=new BinaryReader(new System.IO.Compression.ZLibStream(resource,System.IO.Compression.CompressionMode.Decompress));
+        FileStream? overlay=null;
+        try{
+            if(eu)overlay=new FileStream(Path.Combine(Path.GetTempPath(),Path.GetRandomFileName()),
+                FileMode.CreateNew,FileAccess.Write,FileShare.Read,65536,FileOptions.SequentialScan);
+            foreach(var name in new[]{"campaign-drundar.bin","campaign-fay2.bin","campaign-storm1.bin","campaign-swamp1.bin","faydark.bin"}){
+                var label=Encoding.ASCII.GetBytes(name+"\0");
+                if(!rules.ReadBytes(label.Length).SequenceEqual(label))throw new InvalidDataException("Invalid CON room order");
+                var source=rules.ReadBytes(32);
+                var target=rules.ReadBytes(32);
+                int length=rules.ReadInt32();
+                using var file=File.OpenRead(Path.Combine(assets,name));
+                if(name=="faydark.bin")file.Position=4; // local disc sector
+                if(length is <=0 or >8388608 || file.Length-file.Position!=length)
+                    throw new InvalidDataException($"Unexpected CON layout in {name}");
+                byte[] data=new byte[length];
+                file.ReadExactly(data);
+                if(!SHA256.HashData(data).SequenceEqual(eu?source:target))
+                    throw new InvalidDataException($"Unexpected CON revision in {name}");
+                byte[] delta=new byte[length];
+                rules.BaseStream.ReadExactly(delta);
+                if(!eu)continue;
+                for(int i=0;i<length;i++)data[i]=unchecked((byte)(data[i]+delta[i]));
+                if(!SHA256.HashData(data).SequenceEqual(target))
+                    throw new InvalidDataException($"Incorrect CON conversion in {name}");
+                overlay!.Write(data);
+            }
+            overlay?.Flush();
+            return overlay;
+        }catch{
+            CloseOverlay(overlay);
+            throw;
+        }
+    }
+    static void CloseOverlay(FileStream? file){
+        if(file==null)return;
+        file.Dispose();
+        try{File.Delete(file.Name);}catch(IOException){ }
+    }
     readonly NamedPipeServerStream pipe;
     readonly string service;
     readonly string? projectId;
@@ -1610,12 +1657,22 @@ sealed class GameLink : IDisposable
         ConfigureRoom(start.Environment,game);
         content=start.Environment.TryGetValue("RTA_CONTENT_HASH",out var digest) ? digest??"" : "";
         start.Environment.Remove("RTA_CON_ONLINE");
+        start.Environment.Remove("RTA_CON_OVERLAY");
         if(start.Environment.TryGetValue("RTA_CON_ASSETS",out var assets) && assets!=null &&
            File.Exists(Path.Combine(assets,"campaign.txt")) &&
            start.Environment.TryGetValue("RTA_CON_PROFILE",out var profile) &&
            start.Environment.TryGetValue("RTA_ORIGINAL_LOOP",out var loopMode) && loopMode=="1"){
-            nativeCampaign=profile switch { "con-us"=>197, "con-eu"=>199, _=>0 };
-            if(nativeCampaign!=0)start.Environment["RTA_CON_ONLINE"]="native";
+            if(profile is "con-us" or "con-eu"){
+                try{
+                    conOverlay=PrepareCon(assets,profile=="con-eu");
+                    if(conOverlay!=null)start.Environment["RTA_CON_OVERLAY"]=conOverlay.Name;
+                    nativeCampaign=OnlineRoom.NativeConProtocol;
+                    start.Environment["RTA_CON_ONLINE"]="native-v2";
+                }catch(Exception ex) when(ex is InvalidDataException or IOException or UnauthorizedAccessException){
+                    Console.Error.WriteLine($"Online CON unavailable: {ex.Message}");
+                    start.Environment["RTA_CON_ONLINE"]="incompatible";
+                }
+            }
         }
         pal=game=="rta-eu-101";
         usSimulation=(pal || game=="rta") && start.Environment.TryGetValue("RTA_US_SIMULATION",out var option) &&
@@ -1793,6 +1850,9 @@ sealed class GameLink : IDisposable
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or OperationCanceledException) { }
         finally { room?.Dispose(); }
     }
-    public void Dispose() => pipe.Dispose();
+    public void Dispose(){
+        pipe.Dispose();
+        CloseOverlay(conOverlay);
+    }
 }
 

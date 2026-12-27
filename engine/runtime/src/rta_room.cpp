@@ -5525,7 +5525,7 @@ void join(const std::string &ip) {
 bool Lobby::ready() const {
     if(!occupied || occupied>4 || character.empty())return false;
     if(con){
-        if(occupied<2 || mode>1 || con!=conEdition())return false;
+        if(occupied<2 || mode>1 || con!=conProtocol())return false;
         for(unsigned i=0;i<occupied;++i)if(cards[i][6]!=con)return false;
     }
     if(occupied==1 && (!hosting || localSeat || mode>=3))return false;

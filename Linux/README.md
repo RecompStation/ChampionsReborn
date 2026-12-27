@@ -24,17 +24,14 @@ support is experimental. Use matching disc editions for multiplayer tests.
 
 On the **Play** tab, choose English, French, German or Spanish for CON subtitles and item names. The preview reads text from your disc. Missing entries fall back to English. Voice playback stays in English. Different players can use different languages in one room.
 
-### Online CON preview
+### Online CON in development builds
 
-Rebuild your RTA edition and build CON on the Play tab on each computer. US and EU RTA players can share a room. Everyone needs the same CON edition and matching gameplay updates. The forest layouts differ between CON editions.
+Everyone needs an updated launcher and game runner, matching gameplay updates, and a prepared CON campaign. Each player can use either US or European RTA with either US or European CON. If the launcher already shows CON as **Ready**, keep the existing assets. Each player needs only their own discs.
 
 1. Host a multiplayer room in the primary game window. Choose **Select Mode → New Campaign → Champions of Norrath** and select the difficulty.
-2. Everyone imports or creates a character. Guests choose **Join CON preview**. The host selects **Start Game**. Leave the game running while the exploration window opens.
-3. Move with **WASD**, attack with **J** or **K**, and press **F** to regroup. The host controls travel, pickups, dialogue (**E** and arrow keys), the journal (**Q**), inventory (**I**) and potions (**H**). The host can exit with **Esc** outside menus. Closing any exploration window ends the session for everyone.
+2. Everyone imports or creates a character. Guests choose **Join CON**. The host selects **Start Game**. Play continues in the existing game window.
+3. When the host saves, each guest with saves enabled can confirm a separate local checkpoint for solo play. Leave a free CON slot for the first guest save. Wait for everyone to finish saving before continuing. To resume, the host creates a fresh room and chooses **Load Campaign** and the saved CON world. Live reconnect remains unverified.
 
-The host keeps one automatic checkpoint per CON edition and difficulty. **New Campaign** replaces that slot after the first synchronized frame and retains one previous copy. After a disconnect, create a fresh room with the same host and choose **Load Campaign → Champions of Norrath** at the same difficulty. Guests reselect characters and regroup near the host.
-
-This preview covers Kelethin and two forest sectors. Party level affects combat. Players use the test model and share resources. Online progress stays separate from CON Characters, offline exploration and RTA saves.
 Keep the ISO in place after building. No Wine or Windows installation is needed.
 
 The release sets up a private Linux compiler, Python, Tk, SDL and build tools

@@ -191,7 +191,7 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=F
                 end+=1600
             elif not eu:
                 end+=25  # US guard lands the lethal hit just before +120.
-            buttons=[(100,"8000"),(550,"4000"),(950,"4000"),(1400,"4000"),(1850,"4000")]
+            buttons=[(100,"8000"),(950,"4000"),(1400,"4000"),(1850,"4000")]
             if cancel:
                 buttons.insert(1,(115,"2000"))
             for t,key in buttons:
@@ -228,8 +228,8 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=F
                 stick(4000,255,255,96 if eu else 146)
                 if not eu:
                     stick(4180,255,0,23)
-                for t in (4400,4800,5150,5500,5900,6250):
-                    press(t+delay,"square:6" if t in (4400,5500) else "cross:6")
+                for t in (4400,4800,5150,5900,6250):
+                    press(t+delay,"square:6" if t==4400 else "cross:6")
                 shots = (2100,4300,5600,6200)
             else:
                 for t,key in ((4100,"start"),(4300,"down"),(4350,"down"),(4450,"cross"),
@@ -237,6 +237,9 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=F
                     press(t+delay,key+":6")
                 if eu:
                     press(4730+delay,"left:6")
+                if campaign:
+                    # The more recent RTA world is first. Select the CON row.
+                    press((5060 if eu else 4660)+delay,"up:6")
                 shots = (4000,4700,5100,6100)
         delay_frames=0 if campaign and stage=="save" else delay
         for t in shots:
@@ -373,7 +376,7 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=F
         assert hero and village["campaign"]=="con" and not any(before["visible"])
         assert village["checkpoint"]==("kelethin" if campaign else room)
         print(village["checkpoint"],"checkpoint saved",flush=True)
-        # Use the regular Characters > New Campaign import projection.
+        # Seed the legacy import preference to cover upgraded libraries.
         lib.manage(root,"new",next(lib.choices(before))["id"],version)
         if not campaign:
             prepare(iso,donor,folder,"village")

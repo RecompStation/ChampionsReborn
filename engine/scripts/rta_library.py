@@ -254,6 +254,32 @@ def import_records(root):
     return [import_record(book["heroes"][hero]) for hero in heroes]
 
 
+def copy_hero(book,hero):
+    source=book["heroes"][hero]
+    copy=register(book,decode(source["record"],HERO),lineage=source.get("lineage",hero))
+    for field in ("con_inventory","con_skill","con_attributes"):
+        if field in source:
+            book["heroes"][copy][field]=source[field]
+    return copy
+
+
+def duplicate_import(root,token):
+    # Only the selected saved hero is copied. Campaign and quest state
+    # continue to belong to their original runs.
+    with locked(root):
+        version=pointer(root)
+        book=read(root,version)
+        writer=os.environ["RTA_LIBRARY_SESSION"]
+        require(os.environ.get("RTA_READONLY")!="1" and re.fullmatch("[0-9a-f]{32}",writer))
+        require(book["writer"]==writer or version==os.environ.get("RTA_LIBRARY_BASE",""))
+        require(book["gameplay"]==os.environ["RTA_CONTENT_HASH"])
+        hero,=[k for k,v in book["heroes"].items() if v["token"]==token]
+        key=copy_hero(book,hero)
+        record=import_record(book["heroes"][key])
+        commit(root,book,version,writer)
+        return record
+
+
 def import_slot(book, hero):
     # The native browser accepts completed saves for Import without offering
     # them as resumable worlds. Never expose another run's quest inventory.
@@ -728,7 +754,7 @@ def card(root, generation, prefix, *, con=False):
     return mc.make_card(time.localtime(), items=items, prefix=prefix)
 
 
-def save(root, items, *, con=False):
+def save(root, items, *, con=False, mount=None):
     require(os.environ.get("RTA_READONLY") != "1", "Temporary instance.")
     writer = os.environ["RTA_LIBRARY_SESSION"]
     require(re.fullmatch("[0-9a-f]{32}", writer))
@@ -745,6 +771,19 @@ def save(root, items, *, con=False):
         same = same and book.get("last_con",False)==con
         if con:
             room = check_con_session(book,root)
+        # Selection is session-only. Bind the card view on the first actual
+        # write, then retain its new run ID through asynchronous retries.
+        if mount is not None:
+            expected,index,saving=mount
+            binding=[writer,expected,index,con,saving]
+            if book.get("world_mount")!=binding:
+                require(expected==(version or "0"*19),"Stale world selection.")
+                require(not con or room==ROUTE_LAYOUT)
+                bind_world(book,index,con,saving)
+                book["world_mount"]=binding
+                same=False
+        else:
+            book.pop("world_mount",None)
         visible = book.setdefault("kelethin_slots",[None]*SLOTS) if con else book["visible"]
         before = book["last"] if same else {
             str(i): sha(data) for i, data in split(projection(book,con=con), US)[1].items()}
@@ -769,7 +808,7 @@ def save(root, items, *, con=False):
                 book["unmarked"][i] = []
             elif before.get(str(i)) != sha(slots[i]):
                 require(revisions(key) == book["slot_revisions"][i],
-                        "This slot has older character data. Reload from Characters before saving.")
+                        "This slot has older character data. Reload the saved game before saving.")
                 data = slots[i]
                 if key and same:
                     # A newly created native hero has no handle until reloaded.
@@ -799,6 +838,7 @@ def save(root, items, *, con=False):
                         book["runs"][current]["entry"] = "savepoint"
                 else:
                     current = ingest(book,bytes(data),key)
+                book["runs"][current]["saved_ns"]=time.time_ns()
                 visible[i] = current
                 book["slot_revisions"][i] = revisions(current)
                 book["unmarked"][i] = [h for pos, h in zip(seats(data), book["runs"][current]["party"])
@@ -852,13 +892,85 @@ def roster(book):
     return "".join(lines).encode("ascii")
 
 
+def worlds(book):
+    # Physical card slots are just a view. A party is one world, even when
+    # several of its heroes also appear in other campaigns.
+    return sorted(book["runs"],key=lambda k: book["runs"][k].get("saved_ns",0),reverse=True)
+
+
+def world_rows(root):
+    with locked(root):
+        version=pointer(root)
+        book=read(root,version)
+        require(not version or book["gameplay"]==os.environ["RTA_CONTENT_HASH"])
+        rows=[]
+        for key in worlds(book):
+            run=book["runs"][key]
+            con=run["campaign"]=="con"
+            location=run["checkpoint"]
+            title={"hub":"Plane of Tranquility","strife":"Field of Strife",
+                   "blood1":"Plane of Blood","kelethin":"Kelethin","faydark1":"Lesser Faydark",
+                   "gameComplete":"Completed Game"}.get(location,location.replace("_"," ").title())
+            # Four fixed 27-byte party records in the existing browser packet.
+            # Keep the Reborn class tag so the host can resolve custom classes.
+            party=bytearray()
+            for hero in filter(None,run["party"]):
+                h=tagged(book["heroes"][hero])
+                name=h[:20].split(bytes(1))[0]
+                party+=re.sub(rb"[^ -~]|%",b"?",name).ljust(20,b"\0")
+                party+=bytes([h[88],h[84],h[80]])+h[19500:19504]
+            require(len(party)<=108)
+            status=2 if run["layout"]!=(ROUTE_LAYOUT if con else LAYOUT) else int(location=="gameComplete")
+            def field(text,n):
+                return re.sub(r"[^ -~]|%","?",text).encode("ascii")[:n-1].ljust(n,bytes(1))
+            difficulty=decode(run["world"],SIZE)[0x6c]
+            stamp=time.strftime("%Y-%m-%d %H:%M",time.localtime(run["saved_ns"]/1e9)) if run.get("saved_ns") else ""
+            rows.append(bytes([con,status])+field(title,48)+party.ljust(108,b"\0")+
+                        bytes([difficulty])+field(stamp,33))
+        return (version or "0"*19).encode()+struct.pack("<I",len(rows))+b"".join(rows)
+
+
+def bind_world(book,index,con,saving):
+    key=None
+    if index>=0:
+        keys=worlds(book)
+        require(index<len(keys))
+        key=keys[index]
+        run=book["runs"][key]
+        require(run["campaign"]==("con" if con else "rta") and
+                run["layout"]==(ROUTE_LAYOUT if con else LAYOUT) and run["checkpoint"]!="gameComplete")
+    else:
+        require(index==-1 and saving)
+    view=[key]+[None]*(SLOTS-1)
+    book.pop("import",None)
+    book["kelethin_slots" if con else "visible"]=view
+
+
+def mount_world(root, expected, index, con, saving):
+    """Bind one checked world to the native browser without deleting other runs."""
+    with locked(root):
+        version=pointer(root)
+        require(expected==(version or "0"*19),"Reopen the save browser.")
+        book=read(root,version)
+        writer=os.environ["RTA_LIBRARY_SESSION"]
+        require(re.fullmatch("[0-9a-f]{32}",writer) and os.environ.get("RTA_READONLY")!="1")
+        require(book["writer"]==writer or version==os.environ.get("RTA_LIBRARY_BASE","") or
+                book.get("guest_write",{}).get("session")==writer,"Another session changed the library.")
+        require(not version or book["gameplay"]==os.environ["RTA_CONTENT_HASH"])
+        if con:
+            require(check_con_session(book,root)==ROUTE_LAYOUT)
+        bind_world(book,index,con,saving)
+        items=projection(book,REGIONS[os.environ["RTA_LIBRARY_GAME"]],con=con)
+        return mc.make_card(time.localtime(),items=items,prefix=True)
+
+
 def manage(root, action, key="", expected="", *, native=False):
     with locked(root):
         version = pointer(root)
         book = read(root, version)
         if action == "list":
             return dict(version=version, runs=list(choices(book)))
-        require(expected == version, "The library changed. Reopen Characters.")
+        require(expected == version, "The library changed. Reopen the save browser.")
         require(action in ("continue", "new", "create", "duplicate"))
         writer = ""
         if native:
@@ -884,12 +996,7 @@ def manage(root, action, key="", expected="", *, native=False):
                 book["visible"][0] = run
             else:
                 if action == "duplicate":
-                    source = book["heroes"][hero]
-                    hero = register(book, decode(source["record"], HERO),
-                                    lineage=source.get("lineage", hero))
-                    for field in ("con_inventory","con_skill","con_attributes"):
-                        if field in source:
-                            book["heroes"][hero][field] = source[field]
+                    hero = copy_hero(book,hero)
                 book["import"] = hero
         if native:
             book.pop("last_con",None)

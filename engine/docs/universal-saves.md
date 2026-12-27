@@ -2,22 +2,15 @@
 
 ## Playing and switching
 
-Use the first launcher window. **Play** retains the active five-slot view. Use **Characters** in the game to manage runs. **Import** reads the latest record for each hero across games and regions independently of those five slots. Re-Scan refreshes the list. The Characters menu shows campaign details. Import shows one row per hero. Independent copies can have the same name. Party members share the same run.
+Use the primary launcher window for permanent saves. In local play, **Load Saved Game** shows both campaigns, five rows per page. Use Up and Down to select a world and Left and Right to switch pages. The game uses the selected world's campaign, party and checkpoint. If CON content is missing, build it in the launcher. A completed game remains available for character import.
 
-| Choice | What to do in the game |
-| --- | --- |
-| Continue Campaign | Load Saved Game resumes the chosen party at its checkpoint with current characters. Completed games are available for import. |
-| New Campaign | Start a campaign, then select Import on the race screen or in the lobby. Pick the staged character. Save at a checkpoint to establish a new run. |
-| Duplicate Character | Use Import as above. The copy has its own ID and future changes stay independent. Only the selected party member is copied. |
-| Create Character | Create a character normally. Other runs stay in Characters. |
+At a checkpoint choose **New Save** for another world, or select an existing world in the same campaign and confirm the overwrite. Wait for success before exiting. If saving fails, stay in the game and retry. A pending write or a changed library can block a selection. Additional windows use temporary saves.
 
-Save at a checkpoint and wait for success before exiting or switching. If saving fails, stay in the game and retry. Continue saving to the same slot to update that run. Additional windows use temporary saves.
-
-In the primary window, open **Characters** in the Campaign menu or lobby. Use Next Page for additional runs. Select a character and action to prepare the native card. For Continue, return to the title and choose Load Saved Game, or have the host choose Load Campaign. For New Campaign or Duplicate, choose Import during character creation or Import Character in the lobby. The active card changes only after the save helper succeeds. A pending write or changed library blocks switching. The compact roster is regenerated from the library on upgrade.
+**Import** during character creation reads the latest record for each hero across campaigns and regions. Re-Scan refreshes the list. Accept normally to share the hero's future progress between worlds. Hold **R1 / RB** while accepting in local play to make an independent copy of just that hero. Copies retain their lineage and can have identical names. Importing does not copy campaign progress. Saving at a checkpoint establishes the new world. The separate Characters menu has been retired.
 
 ## Native CON checkpoints
 
-In the primary development launcher, select Champions of Norrath under Campaign, then use an in-game savepoint. Resume from the CON pause menu. RTA and CON each expose five campaign slots. Their worlds, script variables, return positions and campaign quest records stay separate. A shared hero uses its latest revision on either disc. Use an empty slot for a new run and keep saving to that slot. For independent character changes, duplicate the hero before importing.
+RTA and CON keep their worlds, script variables, return positions and campaign quest records separate. The local browser presents the selected world to the native card reader without limiting the library to the card's five slots. The online lobby has its own loading flow.
 
 The asset cache is independent of the Universal library. Changing or rebuilding a disc does not relocate saves. A development travel route cannot mount the permanent library. Secondary launcher instances remain temporary.
 

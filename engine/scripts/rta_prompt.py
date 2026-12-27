@@ -67,7 +67,7 @@ def inject(name, snippet, include="system"):
         src=src.replace(marker,marker+"    partyImport.routeRoster();\n")
         path.write_text(src)
     if marker in src:
-        if name not in ("importInit","importTick") or marker+render(snippet)+"\n" in src:
+        if name not in ("importInit","importTick","importCancel") or marker+render(snippet)+"\n" in src:
             return
         # Upgrade previously patched translations without regenerating the disc.
         start=src.index(marker)
@@ -245,7 +245,8 @@ inject("importSelected", """    if(partyImport.action==PartyImport::browsing){
         partyImport.queue(true);
         goto L_@importRoute;
     }""","rta_party")
-inject("importCancel", """    if(partyImport.action==PartyImport::browsing){
+inject("importCancel", """    if(importHint.load()!=ImportHint::failed)importHint=ImportHint::hidden;
+    if(partyImport.action==PartyImport::browsing){
         partyImport.queue(false);
         goto L_@importRoute;
     }""","rta_party")
@@ -1558,6 +1559,61 @@ L_FRAME_done:'''.replace('RETURN',resume).replace('FRAME','001D8328' if pal else
         path.write_text(content.replace(site,site+'\n    skills::rankText(c.r[16].w[0],c.r[29].w[0],c.r[21].w[0],c.r[19].w[0]);'))
 
 
+def patch_world_browser():
+    # Both discs dispatch browser state zero before issuing a memory card request.
+    world_unit=source("init")
+    body=world_unit.read_text()
+    pal_world=profile["video"]=="PAL"
+    anchor="L_0021D3A8:\n" if pal_world else "L_0021C520:\n"
+    epilogue="L_0021F580" if pal_world else "L_0021E590"
+    confirm=label("confirm")+"\n"
+    if "// Universal world browser" not in body:
+        if body.count(anchor)!=1 or body.count(confirm)!=1 or epilogue+":" not in body:
+            raise SystemExit("Missing world browser hooks")
+        body=body.replace("thread_local bool rtaChoosingSlot = false;", "thread_local bool rtaChoosingSlot = false, worldSelected = false, worldBound = false;")
+        code="""    // Universal world browser
+        worldSelected=worldBound=false;
+        if(!room::saveAccess.network && !room::lobbyState.active && *RtaOptions::env("RTA_LIBRARY_SESSION") &&
+           std::string_view(RtaOptions::env("RTA_READONLY"))!="1" && !*RtaOptions::env("RTA_CON_TEST_HUB")){
+            auto m=ld32(rta_layout::browser);
+            if(m==3 || m==4){
+                int result=rta_options.worlds.step(c,m==3);
+                if(result<=0){
+                    if(result<0)st32(rta_layout::browser,~0u);
+                    set32(c.r[2],unsigned(result));
+                    goto EPILOGUE;
+                }
+                worldSelected=worldBound=true;
+            }
+        }
+    """.replace("EPILOGUE",epilogue)
+        # Forward only the selected slot. Keep the disc's overwrite confirmation.
+        choose="""    if(worldBound && static_cast<std::int32_t>(ld32(c.r[17].w[0]))>0){
+            rtaChoosingSlot=true;
+            set32(c.r[21],ld32(worldSelected?rta_layout::yes:rta_layout::back));
+            worldSelected=false;
+            set32(c.r[30],0);
+        }
+    """
+        world_unit.write_text(body.replace(anchor,anchor+code).replace(confirm,confirm+choose))
+
+
+def patch_checkpoints():
+    # Defer CON savepoint activation before the browser pauses the simulation.
+    for number,usa,eur,action in (
+        (0x63,0x28dc30,0x28eda4,"if(checkpoint::defer(c.r[4].w[0],c.r[5].w[0])){set32(c.r[2],0);c.pc=c.r[31].w[0];return;}"),
+        (0x29,0x1a525c,0x1a5b8c,"checkpoint::update(c,c.r[30].w[0]);")):
+        path=base/f"unit_{number:04X}.cpp"
+        body=path.read_text()
+        label_pc=eur if profile["video"]=="PAL" else usa
+        anchor=f"L_{label_pc:08X}:\n"
+        if action not in body:
+            if body.count(anchor)!=1:raise SystemExit("Missing savepoint hook")
+            path.write_text('#define RTA_CHECKPOINT_GAME\n#include "ps2/rta_checkpoint.hpp"\n'+
+                            body.replace(anchor,anchor+"    "+action+"\n"))
+
+
+
 # During fade-out the original branch loads a second animation value into
 # register 2 in its delay slot. Jumping straight to wait leaves a stale value
 # there and can keep the browser from advancing to the Cancel result.
@@ -1577,6 +1633,8 @@ if '// RTA two-step save' in text:
     if updated!=unit.read_text():
         unit.write_text(updated)
     patch_skills()
+    patch_checkpoints()
+    patch_world_browser()
     sys.exit(0)
 if '// RTA save prompt' in text:
     raise SystemExit('Regenerate the EE units before updating the old save prompt')
@@ -1631,16 +1689,5 @@ if profile["game"] == "rta-eu-101":
     runpy.run_path(str(Path(__file__).with_name("rta_simulation.py")))["apply"](base)
 
 patch_skills()
-
-# Defer CON savepoint activation before the browser pauses the simulation.
-for number,usa,eur,action in (
-    (0x63,0x28dc30,0x28eda4,"if(checkpoint::defer(c.r[4].w[0],c.r[5].w[0])){set32(c.r[2],0);c.pc=c.r[31].w[0];return;}"),
-    (0x29,0x1a525c,0x1a5b8c,"checkpoint::update(c,c.r[30].w[0]);")):
-    path=base/f"unit_{number:04X}.cpp"
-    body=path.read_text()
-    label_pc=eur if profile["video"]=="PAL" else usa
-    anchor=f"L_{label_pc:08X}:\n"
-    if action not in body:
-        if body.count(anchor)!=1:raise SystemExit("Missing savepoint hook")
-        path.write_text('#define RTA_CHECKPOINT_GAME\n#include "ps2/rta_checkpoint.hpp"\n'+
-                        body.replace(anchor,anchor+"    "+action+"\n"))
+patch_checkpoints()
+patch_world_browser()

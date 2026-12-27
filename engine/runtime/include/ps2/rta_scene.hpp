@@ -2039,6 +2039,7 @@ inline void drawLayout(unsigned texture){
 // Text colour and scissor can change within a single font run.
 struct TextRun {
     unsigned caller{},color{0x80808080},uv{};
+    bool leftAligned{};
     std::uint64_t clip{0x07ff000007ff0000ull};
     std::vector<champions::display::Widget> glyphs;
 };
@@ -2070,6 +2071,7 @@ inline void glyph(unsigned xy,unsigned end,unsigned last,unsigned packet){
     run.glyphs.push_back(ui::widget({{},run.color,xy&65535,xy>>16,run.uv&16383,(run.uv>>16)&16383,
         last&65535,last>>16,end&16383,(end>>16)&16383,l&2047,t&2047,((l>>16)&2047)+1,((t>>16)&2047)+1}));
     run.glyphs.back().compactDrop=drop::text.active;
+    run.glyphs.back().leftAligned=run.leftAligned;
 }
 void typeset(unsigned texture,std::span<champions::display::Widget> glyphs);
 bool hdFontReady(unsigned rows);

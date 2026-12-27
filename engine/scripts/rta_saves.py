@@ -408,7 +408,7 @@ def publish(root, items, *, migration=None, library=None):
     return version
 
 
-def store(root, raw, completion=None, *, con=False, guest=None):
+def store(root, raw, completion=None, *, con=False, guest=None, mount=None):
     items = []
     with contextlib.redirect_stdout(sys.stderr):
         if len(raw) != 8650752 or not raw.startswith(mc.MAGIC) or mc.check_card('RTA', raw, items):
@@ -424,7 +424,7 @@ def store(root, raw, completion=None, *, con=False, guest=None):
         return rta_library.store_guest_card(root,items,*guest)
     if root.name == 'Universal':
         import rta_library
-        return rta_library.save(root, items, con=con)
+        return rta_library.save(root, items, con=con, mount=mount)
     version = publish(root, items)
     rotate(root, version)
 
@@ -443,7 +443,25 @@ def rotate(root, version):
 
 if __name__ == '__main__':
     root = Path(os.environ['RTA_SAVES'])
-    if sys.argv[1] == 'import-roster':
+    if sys.argv[1]=='world-list':
+        import rta_library
+        sys.stdout.buffer.write(rta_library.world_rows(root))
+    elif sys.argv[1]=='store-world':
+        version,index,con,saving=sys.argv[2:]
+        data=sys.stdin.buffer.read(8650752)
+        store(root,data,sys.stdin.buffer.read() or None,con=bool(int(con)),
+              mount=(version,int(index),bool(int(saving))))
+    elif sys.argv[1]=='world-prefix':
+        import rta_library
+        version,index,con,saving=sys.argv[2:]
+        data=rta_library.mount_world(root,version,int(index),bool(int(con)),bool(int(saving)))
+        sys.stdout.buffer.write((len(data)//mc.RAW_PAGE).to_bytes(2,"little"))
+        sys.stdout.buffer.write(data)
+    elif sys.argv[1]=='copy-import':
+        import rta_library
+        record=rta_library.duplicate_import(root,sys.argv[2])
+        sys.stdout.buffer.write((1).to_bytes(4,"little")+record)
+    elif sys.argv[1] == 'import-roster':
         import rta_library
         records = rta_library.import_records(root)
         sys.stdout.buffer.write(len(records).to_bytes(4, "little"))

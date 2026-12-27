@@ -75,7 +75,7 @@ struct Widget {
     unsigned color;
     float x,y,u,v,X,Y,U,V;
     unsigned left,top,right,bottom,layer{};
-    bool label{},compactDrop{},linearPanel{},glyphArt{};
+    bool label{},compactDrop{},linearPanel{},glyphArt{},leftAligned{};
     bool isHud(float height)const{return image && !label && x<0 && y<-.5f*height;}
     // Packed sprites and font atlases contain the even rows followed by
     // the odd rows. Normalise the two field offsets before clipping.

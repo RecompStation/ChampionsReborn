@@ -80,6 +80,7 @@ struct Card {
     std::string file;     // the file this run reads and writes: the one given with --memcard, or the fresh card beside it
     std::string crash_file;  // where the card goes after a crash (never over `file`)
     os::FileLock owner;      // "<--memcard file>.lock", held for the whole run: no second run uses the same card
+    std::string worldMount;
     bool backed_up = false;  // a copy of the card file went to its backups folder on this run (or the newest one there was the same)
     std::chrono::steady_clock::time_point backup_time{};
     std::vector<std::uint8_t> data;
@@ -632,6 +633,11 @@ bool rta_transfer(Card &c, bool save, const char* request=nullptr) {
         guestRequest="store-kelethin "+std::to_string(c.guest);
         request=guestRequest.c_str();
     }
+    std::string mounted;
+    if(save && !request && !c.worldMount.empty()){
+        mounted="store-world "+c.worldMount;
+        request=mounted.c_str();
+    }
     if(c.con && !request)request=save?"store-kelethin":"load-kelethin";
     const char* operation=request?request:!save?"load-prefix":c.completion[0]?"store-completion":"store";
 #ifdef _WIN32
@@ -1016,6 +1022,7 @@ void write_card(bool hurry, bool background=false) {
             auto snapshot=std::make_unique<Card>();
             snapshot->data=c.data;
             snapshot->con=c.con;
+            snapshot->worldMount=c.worldMount;
             snapshot->guest=c.guest;
             snapshot->hostEpoch=c.hostEpoch;
             snapshot->guestIdentity=c.guestIdentity;
@@ -1248,6 +1255,7 @@ void switch_campaign_card(bool con) {
     }
     if(!next.data.empty()) g_card.data.swap(next.data);
     g_card.con=con;
+    g_card.worldMount.clear();
     g_card.guest=0;
     g_card.hostEpoch=0;
     g_card.guestIdentity.clear();
@@ -1256,27 +1264,32 @@ void switch_campaign_card(bool con) {
 #endif
 }
 
-static bool read_library_rows(std::vector<std::string>& rows,bool campaigns) {
+static bool read_library_rows(std::vector<std::string>& rows,bool campaigns,std::string* version=nullptr,const char* duplicate=nullptr) {
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
     using namespace iop::sio2;
     if(os::env("RTA_LIBRARY_SESSION").empty() || os::env("RTA_SAVES").empty())return false;
+    std::string op=duplicate?std::string("copy-import ")+duplicate:version?"world-list":campaigns?"con-lobby":"import-roster";
 #ifdef _WIN32
     SavePipe pipe;
-    if(!pipe.open(false,campaigns?"con-lobby":"import-roster"))return false;
+    if(!pipe.open(false,op.c_str()))return false;
     auto readBytes=[&](std::uint8_t* dst,std::size_t n){return pipe.transfer(false,dst,n);};
 #else
-    FILE *pipe=popen(campaigns?"python3 -I -B -S scripts/rta_saves.py con-lobby":
-                     "python3 -I -B -S scripts/rta_saves.py import-roster","r");
+    FILE *pipe=popen(("python3 -I -B -S scripts/rta_saves.py "+op).c_str(),"r");
     if(!pipe)return false;
     auto readBytes=[&](std::uint8_t* dst,std::size_t n){return std::fread(dst,1,n,pipe)==n;};
 #endif
     std::vector<std::string> result;
     std::uint8_t header[4]{};
-    bool ok=readBytes(header,4);
+    bool ok=true;
+    if(version){
+        version->resize(19);
+        ok=readBytes(reinterpret_cast<std::uint8_t*>(version->data()),19);
+    }
+    ok=ok && readBytes(header,4);
     unsigned count=header[0]+256u*header[1]+65536u*header[2]+16777216u*header[3];
     if(campaigns && count>5)ok=false;
     for(unsigned i=0;ok && i<count;++i){
-        std::string record(campaigns?0x4bc79:0x4c30,0);
+        std::string record(version?192:campaigns?0x4bc79:0x4c30,0);
         ok=readBytes(reinterpret_cast<std::uint8_t*>(record.data()),record.size());
         if(ok)result.push_back(std::move(record));
     }
@@ -1293,22 +1306,49 @@ static bool read_library_rows(std::vector<std::string>& rows,bool campaigns) {
 #endif
 }
 
+bool duplicate_import(std::string& hero){
+    if(hero.size()!=0x4c30 || hero.substr(20,2)!="RB")return false;
+    constexpr char hex[]="0123456789abcdef";
+    std::string token;
+    for(unsigned char c:hero.substr(22,10)){
+        token+=hex[c>>4];token+=hex[c&15];
+    }
+    std::vector<std::string> rows;
+    if(!read_library_rows(rows,false,nullptr,token.c_str()) || rows.size()!=1)return false;
+    hero.swap(rows.front());
+    return true;
+}
+
 bool read_import_roster(std::vector<std::string>& rows){return read_library_rows(rows,false);}
 bool read_con_campaigns(std::vector<std::string>& rows){return read_library_rows(rows,true);}
 
-bool select_library_card(unsigned action, unsigned row, const std::string &generation) {
+bool read_worlds(std::vector<std::string>& rows,std::string& version){
+    return read_library_rows(rows,false,&version);
+}
+
+bool mount_world(int row,bool con,bool saving,const std::string& version){
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
     using namespace iop::sio2;
-    static constexpr const char* actions[]={"continue","new","duplicate","create"};
-    if(campaign::kelethin.selected.load() || action>=4 || generation.size()!=19 || generation.find_first_not_of("0123456789")!=std::string::npos ||
+    if(version.size()!=19 || version.find_first_not_of("0123456789")!=std::string::npos ||
+       (saving && campaign::kelethin.selected.load()!=con) ||
        os::env("RTA_LIBRARY_SESSION").empty() || os::env("RTA_READONLY")=="1")return false;
     load_card();
+    write_card(false);
     std::lock_guard<std::mutex> hold(g_card.lock);
-    if(!g_card.present || g_card.con || g_card.dirty || g_card.publishing)return false;
-    auto request=std::string("choose-prefix ")+actions[action]+" "+std::to_string(row)+" "+generation;
+    if(!g_card.present || g_card.dirty || g_card.publishing)return false;
+    auto binding=version+" "+std::to_string(row)+" "+std::to_string(con)+" "+std::to_string(saving);
     Card next;
-    if(!rta_transfer(next,false,request.c_str()))return false;
+    next.con=con;
+    auto request="world-prefix "+binding;
+    if(!rta_transfer(next,false,request.c_str()) || next.data.empty())return false;
     g_card.data.swap(next.data);
+    g_card.con=con;
+    g_card.guest=0;
+    g_card.hostEpoch=0;
+    g_card.guestIdentity.clear();
+    std::fill_n(g_card.completion,sizeof g_card.completion,0);
+    g_card.worldMount=binding;
+    ++campaign::kelethin.revision; // invalidate the guest directory cache
     return true;
 #else
     return false;

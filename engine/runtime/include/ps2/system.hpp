@@ -203,7 +203,8 @@ void set_audio_sink(std::function<void(const std::int16_t *samples, std::size_t 
 // long for the card (Ctrl+C, a crash).
 void flush_memory_card(bool hurry = false);
 void switch_campaign_card(bool con);
-bool select_library_card(unsigned action, unsigned row, const std::string &generation);
+bool read_worlds(std::vector<std::string>& rows,std::string& version);
+bool mount_world(int row,bool con,bool saving,const std::string& version);
 // A copy of the memory card as the game sees it now (the file may be up to 50 frames behind). false when no card is in use. With
 // wait false the card is given up after a moment if a card command holds it.
 bool memory_card_image(std::vector<std::uint8_t> &out, bool wait);

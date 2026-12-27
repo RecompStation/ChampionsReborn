@@ -553,65 +553,146 @@ struct RtaOptions {
             pick={};
         }
     } sandbox;
-    enum Screen {normal,lobby,codeEntry,waitingRoom,configure,lan,addressEntry,session,invalidWorld,trustHost,modePicker,difficultyPicker,heroPicker,campaignPicker,libraryPicker,conSaves};
-    struct Library {
-        std::vector<std::string> lines;
-        std::string version, message;
-        unsigned start=0, selected=0;
-        enum Step {closed,list,actions,notice} step=closed;
-        static bool available(){
-            return *env("RTA_LIBRARY_SESSION") && *env("RTA_SAVES") && std::string_view(env("RTA_READONLY"))!="1";
-        }
-        void open(){
-            lines.clear();start=selected=0;step=list;version.clear();
-            auto root=std::filesystem::u8path(env("RTA_SAVES"));
-            std::ifstream(root/"current")>>version;
-            if(version.size()!=19 || version.find_first_not_of("0123456789")!=std::string::npos)return;
-            std::ifstream file(root/version/"roster.txt");
-            std::string line;
-            while(std::getline(file,line)){
-                if(line.empty() || line.size()>64 || line.find('%')!=std::string::npos){lines.clear();break;}
-                lines.push_back(line);
+    enum Screen {normal,lobby,codeEntry,waitingRoom,configure,lan,addressEntry,session,invalidWorld,trustHost,modePicker,difficultyPicker,heroPicker,campaignPicker,conSaves};
+    struct WorldBrowser {
+        std::vector<std::string> rows;
+        std::string version,notice;
+        unsigned cursor=0;
+        bool opened=false;
+        // State zero precedes card enumeration. Keep it here until a
+        // checked world has been mounted and the guest cache invalidated.
+        int step(const Cpu& caller,bool saving){
+            const bool con=campaign::kelethin.selected.load();
+            const unsigned press=caller.r[21].w[0],repeat=press|caller.r[30].w[0];
+            if(!opened){
+                opened=true;cursor=0;rows.clear();notice.clear();
+                flush_memory_card();
+                if(!read_worlds(rows,version))notice="Cannot read saves. Back to retry";
+                std::fprintf(stderr,"[worlds] %s rows=%zu frame=%u mode=%u\n",saving?"save":"load",rows.size(),unsigned(frames_run()),ld32(rta_layout::browser));
+            }else if(press&ld32(rta_layout::back)){
+                opened=false;
+                return -1;
             }
-        }
-        void rows(RtaOptions &ui){
-            if(step==notice)ui.row(-1,message);
-            else if(step==actions){
-                ui.row(-1,"Continue Campaign");
-                ui.row(-1,"New Campaign");
-                ui.row(-1,"Duplicate Character");
-            }else{
-                for(unsigned j=start;j<lines.size() && j<start+5;++j)ui.row(-1,lines[j]);
-                if(lines.size()>5)ui.row(-1,start+5<lines.size()?"Next Page":"First Page");
-                if(!lines.empty())ui.row(-1,"Create Character");
-                else ui.row(-1,"No saved characters");
+            const unsigned total=unsigned(rows.size())+saving;
+            const unsigned pageId=0x40000000u+cursor/5*2+saving;
+            int hover=pointer::takeHover(frames_run(),rta_layout::browser,pageId,pointer::Screen::slots);
+            if(hover>=0 && unsigned(hover)<total)cursor=unsigned(hover);
+            if(total && (repeat&0x1001000u))cursor=(cursor+total-1)%total;
+            else if(total && (repeat&0x2004000u))cursor=(cursor+1)%total;
+            else if(total && (repeat&0x802000))cursor=cursor/5+1<(total+4)/5?std::min(cursor+5,total-1):0;
+            else if(total && (repeat&0x408000))cursor=cursor>=5?cursor-5:total-1;
+            const int index=int(cursor)-int(saving);
+            std::string reason;
+            bool target=con;
+            if(total && index>=0){
+                auto& r=rows[index];
+                target=r[0]!=0;
+                if(r[1]==1)reason="Completed - import from character creation";
+                else if(r[1])reason="Requires another campaign layout";
+                else if(saving && target!=con)reason="Cannot overwrite a different campaign";
+                else if(target && (!campaign::kelethin.ready() || !campaign::kelethin.checkpoints))
+                    reason="Build Champions of Norrath in the launcher";
             }
-            ui.row(-1,"Back");
-        }
-        void input(unsigned &cursor,unsigned count,bool back,bool online){
-            unsigned i=cursor;
-            cursor=0;
-            if(back || i+1>=count || step==notice){
-                if(step==actions){step=list;cursor=selected-start;}
-                else step=closed;
-                return;
-            }
-            if(step==list){
-                if(lines.empty()){step=closed;return;}
-                if(i<std::min<size_t>(5,lines.size()-start)){
-                    selected=start+i;step=actions;return;
+            if(total && reason.empty() && notice.empty() && (press&ld32(rta_layout::yes))){
+                // The guest may have just formatted a blank card. Preserve
+                // its allocation while MCMAN still owns the open directory.
+                if((saving && rows.empty()) || mount_world(index,target,saving,version)){
+                    selectCampaign(target);
+                    if(target)std::fprintf(stderr,"[campaign] card=kelethin (world browser)\n");
+                    opened=false;
+                    std::fprintf(stderr,"[worlds] selected=%d campaign=%s\n",index,target?"con":"rta");
+                    return 1;
                 }
-                if(i+2!=count){start=start+5<lines.size()?start+5:0;return;}
-                i=3;
+                notice="Save unavailable. Back to refresh";
             }
-            if(!select_library_card(i,selected,version)){
-                message="Unavailable - check save or retry";
-            }else if(i==0)message=online?"Host: choose Load Campaign":"Use Load Saved Game at title";
-            else if(i==3)message=online?"Choose Create Character":"Start RTA and create a character";
-            else message=online?"Choose Import Character":"Choose Import in character creation";
-            step=notice;
+            Cpu c=caller;
+            const unsigned sp=caller.r[29].w[0]-512,buf=sp+64;
+            auto invoke=[&](unsigned pc,std::initializer_list<unsigned> args){
+                unsigned i=4;
+                for(auto v:args)set32(c.r[i++],v);
+                set32(c.r[29],sp);set32(c.r[31],0x100000);
+                c.budget=1000000;call(c,pc,0);
+            };
+            constexpr unsigned gold=0x8055cfff, ivory=0x80cde1ee;
+            auto text=[&](unsigned x,unsigned y,unsigned color,const std::string& str,bool left=false){
+                Sandbox::writeText(buf,str.substr(0,64).c_str());
+                invoke(rta_layout::lobbyColor,{color,~0u,0});
+                if(!left)invoke(rta_layout::centerText,{x,y,buf,1000000});
+                else {
+                    // Use the same raw text call as centerText, without its half-width offset.
+                    if(rta_layout::pal){x=x*512/640;y=y*256/224;}
+                    // Preserve the column anchor when the HD pass replaces the disc font.
+                    const bool previous=scene::run.leftAligned;
+                    scene::run.leftAligned=true;
+                    invoke(rta_layout::pal?0x181528u:0x180f80u,{x,y,buf,1000000});
+                    scene::run.leftAligned=previous;
+                }
+            };
+            const unsigned first=cursor/5*5;
+            pointer::begin(rta_layout::browser,0x40000000u+first/5*2+saving);
+            auto& menu=pointer::drawing;
+            menu.screen=pointer::Screen::slots;
+            menu.selected=int(cursor);
+            text(320,96,gold,saving?"Save Game":"Load Saved Game");
+            if(!total)text(320,166,ivory,"No saved games");
+            for(unsigned i=first;i<first+5 && i<total;++i){
+                const unsigned y=129+(i-first)*17;
+                menu.rows[menu.count++]={int(i),320,int(y)+13,254};
+                unsigned color=i==cursor?0x80ffffff:ivory;
+                if(!i && saving){
+                    text(98,y,color,"New Save",true);
+                    continue;
+                }
+                auto& row=rows[i-saving];
+                text(77,y,color,std::to_string(i+1-saving)+".");
+                std::string location=row.c_str()+2;
+                if(location.size()>27)location=location.substr(0,24)+"...";
+                text(98,y,color,location,true);
+                std::string stamp=row.c_str()+159;
+                text(411,y,color,stamp.empty()?"-":stamp.substr(0,10));
+                text(520,y,color,stamp.size()<16?"-":stamp.substr(11,5));
+            }
+            pointer::publish(frames_run());
+            if(total>5)text(320,224,ivory,"<   Page "+std::to_string(first/5+1)+" / "+std::to_string((total+4)/5)+"   >");
+            if(total){
+                text(320,244,gold,target?"Champions of Norrath":"Return to Arms");
+                if(index<0)text(320,270,ivory,"Keep all existing saves");
+                else{
+                    auto& row=rows[index];
+                    unsigned count=0;
+                    for(unsigned j=0;j<4;++j){
+                        const auto* hero=reinterpret_cast<const unsigned char*>(row.data()+50+27*j);
+                        if(!hero[20])continue;
+                        unsigned tag=0;
+                        std::memcpy(&tag,hero+23,4);
+                        std::string name(reinterpret_cast<const char*>(hero),20);
+                        if(auto end=name.find(char(0));end!=std::string::npos)name.resize(end);
+                        if(hero[21]<12 && hero[22]<7)
+                            name+=" - "+heroStats(hero[20],hero[21],skills::registry().identity(hero[22],tag));
+                        text(320,299+16*count++,ivory,name);
+                    }
+                    text(234,264,ivory,"Players",true);
+                    text(328,264,ivory,":");
+                    text(344,264,ivory,std::to_string(count),true);
+                    text(234,281,ivory,"Difficulty",true);
+                    text(328,281,ivory,":");
+                    text(344,281,ivory,levels[unsigned(row[158])%4],true);
+                }
+            }
+            text(320,363,ivory,!notice.empty()?notice:!reason.empty()?reason:total?"~  Select      {  Back":"{  Back");
+            invoke(rta_layout::lobbyFlush,{});
+            // The guest draws foreground first, then the selection strip and inset frame.
+            if(total){
+                unsigned y=134+(cursor-first)*17;
+                invoke(rta_layout::pal?0x17c118u:0x17bd30u,{66,y,574,y+17,6,0x60366876});
+            }
+            st32(sp,0);
+            invoke(rta_layout::lobbyPanel,{61,125,519,101,6,0x80616369,0,0});
+            st32(sp,0);
+            invoke(rta_layout::lobbyPanel,{36,89,569,306,6,0x80808080,0,0});
+            return 0;
         }
-    } library;
+    } worlds;
     unsigned localPicker=0, localRow=1, requestedMode=0;
     bool campaignNotice=false, localModeInput=false;
     unsigned conPausePad=0;
@@ -711,8 +792,7 @@ struct RtaOptions {
     // Every lobby subpage borrows the same disc table. Keep pending clicks
     // scoped to the actual page and its current set of actions.
     unsigned pointerPage(unsigned addr) const {
-        if((localPicker && addr==localPicker) || (addr==gameType && screen==libraryPicker))
-            return 0x10000+library.step*4096+library.start;
+        if(localPicker && addr==localPicker)return 0x10000;
         if(addr!=gameType)return page;
         return unsigned(screen)*256+count;
     }
@@ -980,8 +1060,6 @@ struct RtaOptions {
         }else if(screen==difficultyPicker){
             for(unsigned j=1;j<=difficultyCount;++j)row(-1,levels[j]);
             row(-1,"Back");
-        }else if(screen==libraryPicker){
-            library.rows(*this);
         }else if(screen==campaignPicker){
             row(-1,room::lobbyState.conEdition()?campaign::kelethin.checkpointLabel():campaignLabel(0));
             row(-1,campaignLabel(1));row(-1,"Back");
@@ -1035,7 +1113,6 @@ struct RtaOptions {
                 if(room::seat()!=1 && s.con)row(-1,!s.conEdition()?"Build CON in launcher":
                     s.con!=s.conEdition()?"Incompatible CON build":
                     s.confirmedCon?"CON accepted":campaign::kelethin.joinLabel());
-                if(Library::available())row(-1,"Characters");
                 row(-1,"Leave Room");
                 return prepareRoomMenu();
             }else{
@@ -1097,15 +1174,6 @@ struct RtaOptions {
         auto &s=room::lobbyState;
         bool cancel=back || (yes && i+1==count);
         if(s.active && !s.locked && !s.committed && room::phase()!=room::failed){
-            if(screen==libraryPicker){
-                room::poll();
-                if(room::phase()==room::failed){show(waitingRoom);return 0;}
-                if(yes || back){
-                    library.input(selection,count,back,true);
-                    if(library.step==Library::closed)show(waitingRoom);
-                }
-                return 0;
-            }
             if(screen==modePicker || screen==campaignPicker || screen==difficultyPicker || screen==heroPicker || screen==invalidWorld || screen==conSaves){
                 if(!pickingCampaign){
                     room::poll();
@@ -1170,9 +1238,6 @@ struct RtaOptions {
             if(screen==waitingRoom && yes && !cancel && count>=3){
                 if(room::seat()!=1 && labels[i]==campaign::kelethin.joinLabel() && s.con && s.con==s.conEdition()){
                     s.confirmedCon=s.con;return 0;
-                }
-                if(i+2==count && Library::available() && labels[i]=="Characters"){
-                    library.open();show(libraryPicker);return 0;
                 }
                 unsigned action=i+(room::seat()==1?0:1);
                 if(action==3 && room::seat()==1){show(modePicker);return 0;}
@@ -1392,12 +1457,10 @@ struct RtaOptions {
         if(addr==soloModes || addr==partyModes){
             if(localPicker==addr){
                 table=addr;pad=input;count=0;
-                if(library.step!=Library::closed)library.rows(*this);
-                else{
+                {
                     row(-1,campaign::kelethin.ready()
                         ?campaign::kelethin.checkpointLabel():campaignLabel(0));
                     row(-1,campaignLabel(1));
-                    if(Library::available())row(-1,"Characters");
                 }
                 for(unsigned i=0;i<4*(count+1);++i)backup[i]=ld32(addr+4*i);
                 for(unsigned i=1;i<count;++i)
@@ -1605,7 +1668,6 @@ struct RtaOptions {
             if(index==0 && (ld32(pad+12)&ld32(rta_layout::yes))){
                 if(campaign::kelethin.ready())std::fprintf(stderr,"[campaign] picker frame=%llu\n",(unsigned long long)frame_count());
                 localPicker=table;localRow=1;campaignNotice=false;
-                library.step=Library::closed;
                 st32(pad+12,0);st32(pad+16,0);
             }
             table=0;
@@ -1615,14 +1677,7 @@ struct RtaOptions {
             restore();
             localRow=index<count?index:0;
             unsigned press=ld32(pad+12);
-            if(library.step!=Library::closed){
-                bool back=press&ld32(rta_layout::back);
-                if(back || (press&ld32(rta_layout::yes))){
-                    library.input(localRow,count,back,false);
-                    if(library.step==Library::closed)localRow=1;
-                }
-            }
-            else if(press&ld32(rta_layout::back))localPicker=0;
+            if(press&ld32(rta_layout::back))localPicker=0;
             else if(press&ld32(rta_layout::yes)){
                 if(localRow==1 || (localRow==0 && campaign::kelethin.ready())){
                     selectCampaign(localRow==0);
@@ -1630,8 +1685,7 @@ struct RtaOptions {
                     localPicker=0;
                     return 0;
                 }
-                if(localRow==2){library.open();localRow=0;}
-                else campaignNotice=true;
+                campaignNotice=true;
             }
             st32(pad+12,0);st32(pad+16,0);
             return 0;

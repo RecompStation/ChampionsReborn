@@ -131,7 +131,8 @@ inline void layout(std::span<Widget> line,std::span<const Slot> slots,bool mediu
     float sx=std::min(width/advance,em*aspect/48.f),sy=em/48.f;
     // Centering each wrapped line independently creates a ragged left edge.
     float x=start;
-    if(slider || importLabel || sheetLabel)x+=width-advance*sx;
+    if(line.front().leftAligned)x=line.front().x;
+    else if(slider || importLabel || sheetLabel)x+=width-advance*sx;
     else if(!table && !creation && !dialogue && !choice && !importValue && !sheetValue && !seatLine)
         x+=(width-advance*sx)*.5f;
     for(size_t i=0;i<line.size();++i){
@@ -239,7 +240,10 @@ void typeset(unsigned texture,std::span<champions::display::Widget> glyphs){
                 });
             // PAL advances overlap the adjacent glyph cell by one native
             // pixel (two horizontal units). Keep these letters together.
-            if(key || slotTab || std::abs(origin-slots.front().origin)>.6f || prev.color!=q.color ||
+            // A two-digit slot can end within a space of its location. Never
+            // typeset separate columns as a single centered string.
+            if(key || slotTab || prev.leftAligned!=q.leftAligned ||
+               std::abs(origin-slots.front().origin)>.6f || prev.color!=q.color ||
                prev.compactDrop!=q.compactDrop || dx<(pal?-2.f:-1.f) ||
                dx>(medium && prose(rgb) && origin>0?34:20) ||
                q.left!=prev.left || q.right!=prev.right || q.top!=prev.top || q.bottom!=prev.bottom)

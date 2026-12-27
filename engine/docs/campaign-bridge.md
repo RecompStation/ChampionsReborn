@@ -2,7 +2,18 @@
 
 ## Resume here â€” campaign-wide integration
 
-**P8 full runs are paused for five implementation passes.** This order supersedes the historical next steps below. Use focused in-engine reproductions on both editions and disposable libraries. Preserve the normal game window, Reborn systems, original balance and exact actor identities. Keep the separate-PC check deferred.
+### Universal save browser before P8 — steps 1–6 complete
+
+1. Back up each existing library and validate its worlds without modifying the originals.
+2. Keep character imports independent from campaign visibility. Never present an import placeholder as a completed world.
+3. List saved worlds from both campaigns with paging, party and location. Keep unavailable CON entries visible.
+4. Select the matching campaign, resources and save layout before restoring the selected world. Protect other campaigns on overwrite.
+5. Retire the indirect Characters menu. Keep imports available from character creation.
+6. Exercise reboot, overwrite, cross-region and existing-world recovery on disposable libraries. Resume P8 only after these checks.
+
+**Verification.** Backed up and validated the original library with 13 heroes and 11 worlds (10 RTA and Salogeo's CON Kelethin save). The old card view hid saved worlds behind an import placeholder. On disposable copies the native local browser paged through all 11, restored Salogeo, created a twelfth world, and reopened CON from US to EU and RTA from EU to US after restart. Tested overwrite, cancel, missing CON content, normal and R1 copy imports, and first saves on blank cards. Both builds passed pending-kill recovery. See [controls and recovery](universal-saves.md).
+
+**Next — P8 normal runs.** Resume at the US/US Goblin Caves entrance fight. The five repair passes below and the save browser checks are complete. Full campaign acceptance remains open. Keep the separate-PC check deferred, preserve original balance and exact actor identities, and use isolated save copies in the normal game window. Do not publish.
 
 | Order | Work | Evidence required |
 | --- | --- | --- |

@@ -82,6 +82,8 @@ bool frame_capture_requested(std::uint64_t frame) {
 // time; the emulation takes it over once per frame (latch_pads), so a run is the same however the host's timing falls. The recording
 // (quick_keys.inc) notes what was taken over.
 using champions::platform::PadSample;
+static unsigned importCopyPads;
+bool import_copy_held(unsigned pad){return pad<4 && (importCopyPads&(1u<<pad));}
 
 // the quick keys F9 (quick_keys.inc, further down in this file)
 namespace quick {
@@ -302,6 +304,9 @@ void latch_pads() {
     }else if(online && room::phase()!=room::playing){online=false;apply=15;}
 #endif
     quick::pads_hook(pads, apply);
+    importCopyPads=0;
+    for(unsigned i=0;i<4;++i)
+        if(pads[i].connected && (pads[i].buttons&0x800))importCopyPads|=1u<<i;
     if(visual::nativeStartup){
         unsigned select=0;
         for(unsigned i=0;i<4;++i)

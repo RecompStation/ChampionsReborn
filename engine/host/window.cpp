@@ -1,6 +1,7 @@
 #include "ps2/rta_aspect.hpp"
 #include "ps2/rta_campaign.hpp"
 #include "ps2/rta_checkpoint.hpp"
+#include "ps2/rta_import.hpp"
 #include "ps2/rta_seats.hpp"
 #include "ps2/rta_room.hpp"
 #include "ps2/rta_visual.hpp"
@@ -193,6 +194,7 @@ std::string g_title_version;
 bool g_animation_hint=false;
 bool g_waiting_save = false;
 bool g_waiting_rewards = false;
+ps2::ImportHint g_import_hint=ps2::ImportHint::hidden;
 bool g_overlay_on = false;  // g_menu_picture is laid over the game's picture (the menu, or the note)
 std::uint64_t g_script_extra = 0;  // the pad script's clock goes on while the menu is open (the game's frames stand still)
 
@@ -1253,7 +1255,7 @@ void window_pixels(int &w, int &h) {
 // Makes the panel (the menu, or the note after it) for the window's size and hands it to the one who draws (or takes it away).
 void menu_paint(bool show_again = true) {
     if (show_again) g_menu_redraw = true;
-    g_overlay_on = chatting || g_waiting_save || g_waiting_rewards || g_menu.is_open() || !g_note_text.empty() || g_animation_hint || !g_title_version.empty();
+    g_overlay_on = chatting || g_waiting_save || g_waiting_rewards || g_import_hint!=ps2::ImportHint::hidden || g_menu.is_open() || !g_note_text.empty() || g_animation_hint || !g_title_version.empty();
     if (!g_overlay_on) {
 #ifdef PS2_GPU
         if (g_gpu_present) ps2::gs::gpu::set_overlay(nullptr, 0, 0, 0, 0);
@@ -1284,6 +1286,10 @@ void menu_paint(bool show_again = true) {
         const auto fit=std::size_t(std::max(1,(w*9/10-10)/6-7));
         if(chatDraft.size()>fit)label="...   ";
         quickmenu::Menu::draw_note(w,h,label+chatDraft.substr(chatDraft.size()>fit?chatDraft.size()-fit:0)+"_",g_menu_picture);
+    } else if (g_import_hint!=ps2::ImportHint::hidden) {
+        quickmenu::Menu::draw_note(w,h,g_import_hint==ps2::ImportHint::copying?
+            "Accept to import a separate copy":"Hold R1 / RB while accepting to import a copy",g_menu_picture);
+        g_menu_picture.y=0;
     } else if (g_waiting_rewards) {
         quickmenu::Menu::draw_note(w, h, "Waiting for kill rewards before saving...", g_menu_picture, "Back to cancel");
     } else if (g_waiting_save) {
@@ -1689,7 +1695,15 @@ void show_notice() {
         g_note_until = SDL_GetTicks() + 3500;
         if (!g_menu.is_open()) menu_paint(false);
     }
-    if (waiting != g_waiting_save || rewards != g_waiting_rewards) {
+    auto copyHint=ps2::importHint.load();
+    if(copyHint==ps2::ImportHint::failed){
+        ps2::importHint=copyHint=ps2::ImportHint::hidden;
+        g_note_text="Could not copy character. Reopen Import to retry.";
+        g_note_until=SDL_GetTicks()+3500;
+        if(!g_menu.is_open())menu_paint(false);
+    }
+    if (waiting != g_waiting_save || rewards != g_waiting_rewards || g_import_hint!=copyHint) {
+        g_import_hint=copyHint;
         g_waiting_rewards = rewards;
         g_waiting_save = waiting;
         if (!g_menu.is_open()) menu_paint(false);

@@ -265,6 +265,87 @@ class Library(unittest.TestCase):
             self.assertNotEqual(offered[0x13418:0x1341c],b"done")
             self.assertEqual(lib.pointer(self.root),saved)
 
+    def test_world_browser(self):
+        from con_slots import SLOTS
+        assets=self.home/"assets"
+        assets.mkdir()
+        (assets/"campaign.txt").write_text("".join(
+            f"{slot} {room} 4096 128 1024 1\n" for room,slot in SLOTS.items()))
+        with patch.dict(os.environ,RTA_CON_LIBRARY=str(self.root),RTA_CON_ASSETS=str(assets),
+                        RTA_CON_ROUTE_CHECKPOINTS="1",RTA_CON_CHECKPOINTS="1",RTA_CON_TEST_HUB=""):
+            lib.mount_world(self.root,"0"*19,-1,False,True)
+            for n in range(7):
+                if n:
+                    lib.mount_world(self.root,lib.pointer(self.root),-1,False,True)
+                lib.save(self.root,items(lib.US,[sample(n+1)]),mount=(lib.pointer(self.root) or "0"*19,-1,True))
+            lib.save(self.root,items(lib.US,[sample(24)]),con=True)
+            original=self.book()
+            old=lib.pointer(self.root)
+            keys=lib.worlds(original)
+            self.assertEqual(len(keys),8)
+            packet=lib.world_rows(self.root)
+            self.assertEqual(len(packet),23+8*192)
+            row=packet[23:23+192]
+            self.assertEqual(row[0],1)
+            self.assertEqual(row[50:70].rstrip(b"\0"),b"Aesa")
+            self.assertEqual(row[70:73],bytes([24,0,0]))
+            self.assertEqual(row[77:158],bytes(3*27))
+            self.assertEqual(row[158],1)
+            self.assertRegex(row[159:175],rb"\d{4}-\d{2}-\d{2} \d{2}:\d{2}")
+            self.assertEqual(original["runs"][keys[0]]["campaign"],"con")
+            for index,con in ((0,False),(1,True),(8,False)):
+                with self.assertRaises(ValueError):
+                    lib.mount_world(self.root,old,index,con,True)
+            self.assertEqual(lib.pointer(self.root),old)
+            self.session("rta-eu-101")
+            lib.mount_world(self.root,old,7,False,False)
+            self.assertEqual(lib.pointer(self.root),old)
+            updated=bytearray(lib.resume(self.book(),keys[7]))
+            updated[P+88]=20
+            lib.save(self.root,items(lib.REGIONS["rta-eu-101"],[updated]),mount=(old,7,False))
+            with self.assertRaises(ValueError):
+                lib.mount_world(self.root,old,0,True,True)
+            self.session()
+            current=self.book()
+            self.assertEqual(lib.resume(current,keys[7])[P+88],20)
+            self.assertEqual(set(current["runs"]),set(keys))
+            for key in keys[:7]:
+                self.assertEqual(current["runs"][key],original["runs"][key])
+            lib.mount_world(self.root,lib.pointer(self.root),lib.worlds(current).index(keys[0]),True,False)
+            self.assertEqual(lib.con_slot(self.book(),keys[0])[P+88],24)
+
+    def test_world_party_details(self):
+        slot=bytearray(sample())
+        struct.pack_into("<H",slot,0x6a,4)
+        struct.pack_into("<I",slot,0x31c,4)
+        for seat in range(4):
+            pos=P+seat*lib.STRIDE
+            slot[pos:pos+lib.HERO]=sample(21+seat)[P:P+lib.HERO]
+            slot[pos+84]=seat+4
+            slot[pos+80]=seat
+        lib.save(self.root,items(lib.US,[slot]))
+        row=lib.world_rows(self.root)[23:]
+        self.assertEqual(len(row),192)
+        for seat in range(4):
+            offset=50+27*seat
+            self.assertEqual(row[offset+20:offset+23],bytes([21+seat,seat+4,seat]))
+
+    def test_duplicate_during_import(self):
+        lib.save(self.root,items(lib.US,[sample(24)]))
+        before=self.book()
+        hero,=before["heroes"].values()
+        record=lib.duplicate_import(self.root,hero["token"])
+        after=self.book()
+        for field in ("runs","visible","import"):
+            self.assertEqual(before.get(field),after.get(field))
+        key,=after["heroes"].keys()-before["heroes"].keys()
+        copy=after["heroes"][key]
+        self.assertEqual(record,lib.import_record(copy))
+        self.assertNotEqual(copy["token"],hero["token"])
+        self.assertEqual(copy["lineage"],hero["lineage"])
+        for k,h in before["heroes"].items():
+            self.assertEqual(after["heroes"][k],h)
+
     def test_permanent_campaign_recovery(self):
         from con_slots import SLOTS, LOCATIONS
         assets=self.home/"assets"

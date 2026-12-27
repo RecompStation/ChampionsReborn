@@ -1,6 +1,7 @@
 #pragma once
 #include "ps2/system.hpp"
 #include "ps2/rta_room.hpp"
+#include "ps2/rta_import.hpp"
 #include <algorithm>
 #include "ps2/rta_seats.hpp"
 #include <utility>
@@ -13,6 +14,8 @@
 #include <cstdlib>
 
 namespace ps2 {
+bool import_copy_held(unsigned pad);
+bool duplicate_import(std::string& hero);
 bool read_import_roster(std::vector<std::string>& rows);
 bool read_con_campaigns(std::vector<std::string>& rows);
 
@@ -284,12 +287,26 @@ struct PartyImport {
         roster.clear();
         if(read_import_roster(roster) && !roster.empty())previews(0);
     }
+    bool copyHeld() const{
+        return action==closed && !room::lobbyState.active && !room::saveAccess.network &&
+               import_copy_held(ld8(rta_layout::browserPad));
+    }
     void routeRoster(){
         if(roster.empty() || (action!=closed && action!=browsing))return;
         unsigned cmd=ld32(rta_layout::command), index=ld8(cursor);
+        if(cmd==1 && action==closed && !room::lobbyState.active && !room::saveAccess.network)
+            importHint=copyHeld()?ImportHint::copying:ImportHint::available;
         if(cmd==2)loadRoster();
         else if(cmd==13 && start+index<roster.size()){
             auto& hero=roster[start+index];
+            if(copyHeld()){
+                if(!duplicate_import(hero)){
+                    importHint=ImportHint::failed;
+                    action=cancel;
+                    return;
+                }
+                std::fprintf(stderr,"[import] created independent copy\n");
+            }
             for(unsigned k=0;k<hero.size();++k)st8(rta_layout::image+k,(unsigned char)hero[k]);
             if(action==browsing)queue(true);
             else action=accept;
@@ -336,6 +353,7 @@ struct PartyImport {
         for(unsigned i=0;i<=std::strlen(message);++i)st16(address+2*i,message[i]);
     }
     void finish(){
+        if(importHint.load()!=ImportHint::failed)importHint=ImportHint::hidden;
         roster.clear();
         start=0;
         action=closed;

@@ -599,6 +599,29 @@ try
     {
         bool pair = args.Contains("--party-pair");
         bool launcherDefaults = args.Contains("--launcher-defaults");
+        bool nativeCon=args.Contains("--native-con");
+        bool conSave=nativeCon && Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1";
+        bool joint=conSave && Environment.GetEnvironmentVariable("RTA_DISC_HOST_SAVE")=="1";
+        bool decline=args.Contains("--decline-checkpoint");
+        bool leavePrompt=args.Contains("--disconnect-at-checkpoint");
+        if(leavePrompt && (!joint || decline))throw new ArgumentException("Disconnect requires a pending joint save");
+        bool delayGuest=args.Contains("--delay-checkpoint");
+        bool busyGuest=joint && Environment.GetEnvironmentVariable("RTA_DISC_MENU")=="1";
+        static bool UpgradeFailed(string log) =>
+            Environment.GetEnvironmentVariable("RTA_DISC_UPGRADE")=="1" &&
+            (!log.Contains("tick 59 P2 channel 7 type 0") ||
+             !log.Contains("tick 69 P2 channel 5 type 8") ||
+             !log.Contains("tick 69 P2 channel 5 type 0") ||
+             !log.Contains("tick 89 P2 channel 7 type 1") ||
+             !log.Contains("disc shop P2 tick 65 gold 1201 count 4 effects 23 e ffff ffff") ||
+             !log.Contains("disc shop P2 tick 75 gold 1201 count 3 effects 23 e 5 ffff") ||
+             !log.Contains("disc shop P2 tick 95 gold 926 count 3 effects 23 e 5 ffff"));
+        if(delayGuest && (!joint || decline))throw new ArgumentException("Delayed confirmation requires a joint save");
+        if(decline && !joint)throw new ArgumentException("Declining requires a native host save");
+        if(conSave && Environment.GetEnvironmentVariable("RTA_DISC_WRITE")!="1")
+            throw new ArgumentException("Native CON checkpoint test requires a write");
+        if(nativeCon && (!pair || !launcherDefaults))
+            throw new ArgumentException("--native-con requires --party-pair --launcher-defaults");
         bool frameTest = launcherDefaults || Environment.GetEnvironmentVariable("RTA_FRAME_SYNC")=="1";
         bool originalLoop = launcherDefaults || Environment.GetEnvironmentVariable("RTA_ORIGINAL_LOOP")=="1";
         if (pair && Environment.GetEnvironmentVariable("RTA_PARTY_V1") == "0") throw new InvalidOperationException("Pair ownership test requires party mode");
@@ -649,8 +672,18 @@ try
                 Directory.GetFiles(Path.Combine(root,"isos"),"*Arms*Europe*.iso").Single();
             return $"--disc \"{iso}\" --game-dir games/rta-eu-101";
         }
+        void TrialLibrary(ProcessStartInfo p,bool eu,string path){
+            p.Environment["RTA_LIBRARY_GAME"]=eu?"rta-eu-101":"rta";
+            p.Environment["RTA_LIBRARY_SESSION"]=Guid.NewGuid().ToString("N");
+            p.Environment["RTA_LIBRARY_BASE"]=File.Exists(Path.Combine(path,"current"))
+                ?File.ReadAllText(Path.Combine(path,"current")).Trim():"";
+            p.Environment["RTA_CONTENT_V1"]="1|";
+            p.Environment["RTA_CONTENT_HASH"]=Convert.ToHexString(
+                System.Security.Cryptography.SHA256.HashData("1|"u8)).ToLowerInvariant();
+        }
         foreach(bool eu in Enumerable.Range(0,count).Select(Eu).Distinct()){
-            string setupRoot=eu ? Directory.CreateDirectory(Path.Combine(saves,"pal")).FullName : saves;
+            string setupRoot=conSave && (joint || eu==Eu(1))?Directory.CreateDirectory(Path.Combine(saves,eu==Eu(1)?"peer1":"peer0","Universal")).FullName:
+                eu ? Directory.CreateDirectory(Path.Combine(saves,"pal")).FullName : saves;
             string boot=eu ? "--press 250:cross --press 500:start --press 800:start --press 980:down" : "--press 300:start --press 600:down";
             int snapshotFrame=eu ? 1050 : 750;
             var start = new ProcessStartInfo(Path.Combine(engine, Runner(eu)))
@@ -661,6 +694,7 @@ try
                 Arguments = $"{Disc(eu)} --no-record {boot} --save-state {snapshotFrame}:{Snapshot(eu)} --frames {snapshotFrame+10} --memcard {testRoot}/start"
             };
             start.Environment["RTA_SAVES"] = setupRoot;
+            if(conSave && (joint || eu==Eu(1)))TrialLibrary(start,eu,setupRoot);
             start.Environment["PS2_SCALE"] = "1";
             // The initial save-folder setup consumes the scripted title inputs.
             // Warm up only the isolated test directory, then capture on a normal boot.
@@ -685,6 +719,26 @@ try
                 await setup.WaitForExitAsync();
                 if (setup.ExitCode != 0 || !File.Exists(Path.Combine(engine, Snapshot(eu)))) throw new Exception("Missing local lobby state");
             }
+        }
+        // Prepare the disposable guest installation before the host starts
+        // consuming its scripted inputs. Copying a campaign can take minutes.
+        if(conSave)for(int seat=joint?0:1;seat<=1;seat++){
+            var trial=Directory.CreateDirectory(Path.Combine(saves,$"peer{seat}")).FullName;
+            if(seat==0 && Eu(0)==Eu(1)){
+                var initial=Path.Combine(saves,"peer1","Universal");
+                var target=Path.Combine(trial,"Universal");
+                var version=File.ReadAllText(Path.Combine(initial,"current")).Trim();
+                if(!ulong.TryParse(version,out _))throw new Exception("Invalid test generation");
+                Directory.CreateDirectory(Path.Combine(target,version));
+                foreach(var file in Directory.EnumerateFiles(Path.Combine(initial,version)))
+                    File.Copy(file,Path.Combine(target,version,Path.GetFileName(file)));
+                File.WriteAllText(Path.Combine(target,"current"),version);
+            }
+            var source=Environment.GetEnvironmentVariable(Eu(seat)?"RTA_TEST_CON_EU":"RTA_TEST_CON_US")
+                ?? throw new ArgumentException("Provide prepared guest CON assets");
+            foreach(var file in Directory.EnumerateFiles(source))
+                if(Path.GetExtension(file) is ".bin" or ".lmp" or ".caq" || Path.GetFileName(file)=="campaign.txt")
+                    File.Copy(file,Path.Combine(trial,Path.GetFileName(file)));
         }
         bool lateGuest=args.Contains("--late-guest");
         if(lateGuest && (!pair || arena!=3 || !launcherDefaults))
@@ -727,7 +781,12 @@ try
                             for(int k=0;k<5-i;k++)keys+=$" --press {2440+10*k}:right";
                         }
                     }
-                    if(i==0 && !loadCampaign && arena==0){
+                    if(nativeCon){
+                        // Host selects New Campaign -> CON. Guest explicitly accepts.
+                        keys+=i==0
+                            ?" --press 3200:down --press 3250:down --press 3300:down --press 3400:cross --press 3450:cross --press 3500:up --press 3550:cross"
+                            :" --press 3900:down --press 3950:down --press 4000:cross";
+                    }else if(i==0 && !loadCampaign && arena==0){
                         if(args.Contains("--campaign-picker")){
                             // Try unavailable CON, then select RTA and start with the default difficulty.
                             keys+=" --press 3200:down --press 3250:down --press 3300:down --press 3400:cross --press 3450:cross --press 3500:up --press 3550:cross --press 3600:down --press 3650:cross";
@@ -765,6 +824,8 @@ try
                 // Exercise both initial and rerolled idle speech timers past tick 6000.
                 int frameLimit=1800+(arena>0?5000:loadCampaign?6200:travel?10500:Eu(0)!=Eu(1)?11000:8400)+1450*(count-2)+(i==0?0:300);
                 if(args.Contains("--item-collection"))frameLimit=8000;
+                // End the host runner while P2 still has the private browser open.
+                if(leavePrompt && i==0)frameLimit=7950;
                 // The host has already completed character creation before the guest boots.
                 if(lateGuest && i==0)frameLimit+=3800;
                 // A saved guest skips creation and can otherwise hit its frame limit
@@ -789,7 +850,7 @@ try
                 p.Environment["RTA_SAVES"] = pair || frameTest ? Directory.CreateDirectory(Path.Combine(saves, $"peer{i}")).FullName : saves;
                 // Each peer has a unique temporary root in the browser test.
                 bool browserTest=discLoop && Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1";
-                if(browserTest || importRun!=null){
+                if((browserTest && !conSave) || importRun!=null){
                     // The captured lobby has already initialized the card. Give each
                     // isolated peer its own copy of that empty, formatted generation.
                     bool importing=importRun!=null && i==importer;
@@ -820,6 +881,27 @@ try
                 }
                 p.Environment["RTA_READONLY"] = i==0 || browserTest?"0":"1";
                 p.Environment["RTA_INSTANCE"] = (i+1).ToString();
+                if(nativeCon){
+                    p.Environment["RTA_VISUAL"]="65552";
+                    p.Environment["RTA_ENGINE_STATS"]="1";
+                    p.Environment["RTA_NATIVE_SCENE"]="1";
+                    p.Environment["RTA_CON_ASSETS"]=Environment.GetEnvironmentVariable(Eu(i)?"RTA_TEST_CON_EU":"RTA_TEST_CON_US")
+                        ?? throw new ArgumentException("Provide prepared CON assets for each host disc");
+                    p.Environment["RTA_CON_PROFILE"]=args.Contains("--con-eu")?"con-eu":"con-us";
+                    if(conSave){
+                        p.Environment["RTA_CONTENT_V1"]="1|";
+                        p.Environment["RTA_CONTENT_HASH"]=Convert.ToHexString(
+                            System.Security.Cryptography.SHA256.HashData("1|"u8)).ToLowerInvariant();
+                        if(i==1 || joint){
+                            var trial=p.Environment["RTA_SAVES"]!;
+                            p.Environment["RTA_CON_ASSETS"]=trial;
+                            p.Environment["RTA_SAVES"]=Directory.CreateDirectory(Path.Combine(trial,"Universal")).FullName;
+                            TrialLibrary(p,Eu(i),p.Environment["RTA_SAVES"]!);
+                            p.Environment["RTA_CON_CHECKPOINTS"]="1";
+                            p.Environment["RTA_CON_ROUTE_CHECKPOINTS"]="1";
+                        }
+                    }
+                }
                 p.Environment["PS2_SCALE"] = "1";
                 if (i != 0) p.Environment["RTA_ROOM_CODE"] = games[0].link.CurrentCode.ToString();
                 var link = new GameLink(p, root, game:launcherDefaults ? (Eu(i)?"rta-eu-101":"rta") : null);
@@ -866,9 +948,11 @@ try
                         if(frame>=1050 && Environment.GetEnvironmentVariable("RTA_DISC_MENU")=="1"){
                             if(seat==1 && frame>=1200 && frame<1206)wire[13]=1;
                             if(seat==1 && frame>=1510 && frame<1516)wire[12]=32;
-                            return;
+                            if(!busyGuest || (seat==1 && frame<1550))return;
                         }
                         if(frame>=1050 && Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1"){
+                            if(joint && !leavePrompt && seat==1 && frame>=(delayGuest?2600:1600) && frame<(delayGuest?3400:3000) && frame%60<6)
+                                wire[12]=decline?(byte)32:(byte)64;
                             // Leave the one-slot import fixture intact and save to slot two.
                             if(importRun!=null && seat==1 && saver==1 && frame>=1360 && frame<1375 &&
                                Environment.GetEnvironmentVariable("RTA_DISC_WRITE")=="1")wire[13]=64;
@@ -902,6 +986,9 @@ try
                     while(await proc.StandardError.ReadLineAsync() is string line)
                     {
                         output.AppendLine(line);
+                        if(nativeCon && (line.StartsWith("[room]") || line.StartsWith("[campaign]") ||
+                            line.StartsWith("[mc]") || line.Contains("Error:")))
+                            Console.WriteLine($"[P{link.TestSlot+1}] {line}");
                         if(lateGuest && line.Contains("lobby selected mode 3 players 1"))
                             modeSelected.TrySetResult();
                         if(line.Contains("lobby ") || line.Contains("campaign browser") || line.Contains("halt"))Console.WriteLine(line);
@@ -1039,6 +1126,54 @@ try
                        !log.Contains($"P{slot+1} of {count}, 0 direct") ||
                        !log.Contains($"native roster {count} local P{slot+1} verified"))
                         throw new Exception($"Incorrect or duplicate room assignment {slot}");
+                    if(nativeCon){
+                        if(!log.Contains($"native CON selected P{slot+1} edition ") ||
+                           !log.Contains("[campaign] Kelethin meshes=") ||
+                           !log.Contains("disc checks verified 600 tick") || log.Contains("disc checksum mismatch"))
+                            throw new Exception($"Native CON start failed P{slot+1}");
+                        if(UpgradeFailed(log))throw new Exception($"Incomplete CON socket upgrade on P{slot+1}");
+                        if(joint && !log.Contains(slot==0?"CON host checkpoint committed":"CON guest checkpoint offered P2"))
+                            throw new Exception($"No joint checkpoint signal on P{slot+1}");
+                        if(busyGuest && slot==1 &&
+                           (!log.Contains("disc menu 1400 owners 1 -1 ") ||
+                            !log.Contains("disc menu 1500 owners 1 -1 ") ||
+                            !log.Contains("disc menu 1550 owners -1 -1 ") ||
+                            log.IndexOf("CON guest checkpoint offered P2",StringComparison.Ordinal) <
+                            log.IndexOf("disc menu 1500 owners 1 -1 ",StringComparison.Ordinal)))
+                            throw new Exception("Guest save interrupted the inventory");
+                        if(Environment.GetEnvironmentVariable("RTA_DISC_CHAT")=="1" && !log.Contains("disc chat delivered 121 P2"))
+                            throw new Exception($"Incomplete CON chat delivery on P{slot+1}");
+                        if(conSave && (joint || slot==1)){
+                            var library=game.proc.StartInfo.Environment["RTA_SAVES"]!;
+                            if((decline || leavePrompt) && slot==1){
+                                var pointer=Path.Combine(library,"current");
+                                var current=File.Exists(pointer)?File.ReadAllText(pointer).Trim():"";
+                                var continued=leavePrompt
+                                    ? log.Contains("disc browser tick 1700 mode 3 owner 1") &&
+                                      log.IndexOf("disc disconnect retained P2",StringComparison.Ordinal)>
+                                      log.IndexOf("CON guest checkpoint offered P2",StringComparison.Ordinal)
+                                    : log.Contains("disc checks verified 3000 ");
+                                if(current!=game.proc.StartInfo.Environment["RTA_LIBRARY_BASE"] ||
+                                   !continued || log.Contains("folder save failed"))
+                                    throw new Exception("Unconfirmed checkpoint changed the guest library or interrupted play");
+                                completed++;
+                                continue;
+                            }
+                            var version=File.ReadAllText(Path.Combine(library,"current")).Trim();
+                            if(!ulong.TryParse(version,out _))throw new Exception("Bad CON generation");
+                            using var json=System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(library,version,"library.json")));
+                            var book=json.RootElement;
+                            var run=book.GetProperty("runs").EnumerateObject().Single().Value;
+                            var owner=book.GetProperty("heroes").EnumerateObject().Single().Name;
+                            if((slot==1 && owner!=run.GetProperty("shared_guest").GetString()) ||
+                               owner!=run.GetProperty("party")[0].GetString() ||
+                               run.GetProperty("party").GetArrayLength()!=1 || run.GetProperty("checkpoint").GetString()!="kelethin" ||
+                               !log.Contains("disc checks verified 1800 ") || log.Contains("folder save failed"))
+                                throw new Exception("Guest CON checkpoint failed");
+                        }
+                        completed++;
+                        continue;
+                    }
                     if(arena>0){
                         if(!log.Contains($"lobby installed {count} characters mode {arena}") ||
                            !log.Contains("disc campaign launch ") || log.Contains("disc campaign launch hub") ||
@@ -1227,14 +1362,7 @@ try
                            !log.Contains($"disc save handler verified P{slot+1}") ||
                            !log.Contains("disc clock initialized epoch ") ||
                            !log.Contains("disc mismatch flag verified") ||
-                           (Environment.GetEnvironmentVariable("RTA_DISC_UPGRADE")=="1" &&
-                               (!log.Contains("tick 59 P2 channel 7 type 0") ||
-                                !log.Contains("tick 69 P2 channel 5 type 8") ||
-                                !log.Contains("tick 69 P2 channel 5 type 0") ||
-                                !log.Contains("tick 89 P2 channel 7 type 1") ||
-                                !log.Contains("disc shop P2 tick 65 gold 1201 count 4 effects 23 e ffff ffff") ||
-                                !log.Contains("disc shop P2 tick 75 gold 1201 count 3 effects 23 e 5 ffff") ||
-                                !log.Contains("disc shop P2 tick 95 gold 926 count 3 effects 23 e 5 ffff"))) ||
+                           UpgradeFailed(log) ||
                            (Environment.GetEnvironmentVariable("RTA_DISC_PANE")=="1" &&
                                (!log.Contains("disc pane bounds verified") ||
                                 !log.Contains("tick 1604 P2 channel 5 type 4") ||

@@ -3,8 +3,10 @@ import math
 import os
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
+from pathlib import Path
 from unittest.mock import patch
 
 import native_scene
@@ -33,7 +35,6 @@ def stage_hub(iso,donor,folder,room,saving):
     """Use real terrain and the unique authored Savepoint in an isolated hub."""
     import con_entry_assets as stage
     import con_forest
-    import struct
     con=stage.con
     source=con.Donor(donor)
     try:
@@ -120,19 +121,48 @@ def verify_cards(root,version,book,key):
     print("Both regional cards verified for both campaigns",flush=True)
 
 
-def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False):
+def reward_state(scratch,tick,eu):
+    from con_entry import inventory
+    base=0x4da3f0 if eu else 0x4d8af0
+    prefix=Path(scratch)/f"frame_{tick:010}"
+    party=Path(f"{prefix}_004D8000.bin").read_bytes()
+    xp,=struct.unpack_from("<I",party,base-0x4d8000+92)
+    level,gold,bags=inventory(scratch,tick,base)
+    # Same item classes and descriptor offset as the native room itemKey.
+    pool=Path(f"{prefix}_00630000.bin").read_bytes()
+    tables=(0x513de8,0x513e78) if eu else (0x511ba8,0x511c38)
+    start=(0x1cec0 if eu else 0x1a4c0)%1280
+    drops=sorted(pool[p+328:p+334] for p in range(start,len(pool)-1279,1280)
+                 if struct.unpack_from("<I",pool,p+72)[0] in tables)
+    print("Rewards",tick,"level",level,"XP",xp,"gold",gold,"bags",list(map(len,bags)),"ground",len(drops),flush=True)
+    return level,xp,gold,bags,drops
+
+
+def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=False,prepared=None):
+    if prepared and (not campaign or room!="hub"):
+        raise ValueError("Prepared archives require the ordinary campaign opening")
+    if pending and (not campaign or room!="hub"):
+        raise ValueError("Pending death replay requires the campaign opening")
     eu = game!="rta"
     delay = 1000 if eu else 0
     runner = ENGINE/"build"/("native-"+game)/("ps2run.exe" if os.name=="nt" else "ps2run")
     root = folder/"Universal"
     env = checkpoint_environment(game,folder)
+    assets=folder
+    if campaign:
+        assets=prepared or folder/"assets"
+        if not prepared:
+            assets.mkdir()
+        env.update(RTA_CON_LIBRARY=str(root),RTA_CON_ASSETS=str(assets))
     env["RTA_CON_TEST_HUB"]="" if room=="hub" else room
     env["RTA_CON_ROUTE_CHECKPOINTS"]="1" if campaign else ""
     spawns = set()
     remaining = {}
+    dying = set()
+    rewards = {}
 
-    def run(stage,stop):
-        output = folder/stage
+    def run(stage,stop,*,repeat=False):
+        output = folder/("repeat" if repeat else stage)
         output.mkdir()
         args = [runner,"--disc",iso,"--game-dir","games/"+game,"--memcard",root/"session",
                 "--no-record","--frames",str(stop+delay),"--frames-dir",output,
@@ -152,7 +182,8 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False):
                   if line[0]!="e" and (not line.startswith("p1 ") or int(line.split()[1])<end)]
             rows.append(f"p1 {end} 0000 128 128 128 128 255 255 1")
             # Let nearby guards finish their fight and settle death callbacks.
-            end+=1600
+            if not pending:
+                end+=1600
             for t,key in [(100,"8000"),(550,"4000"),(950,"4000"),
                           (1400,"4000"),(1850,"4000")]:
                 rows.append(f"p1 {end+t} {key} 128 128 128 128 255 255 1")
@@ -208,10 +239,15 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False):
             tick=end+1150
         elif campaign and stage=="resume":
             tick=6450 if eu else 5200
+        samples=[tick]
+        if pending and stage=="save":
+            samples.append(stop-101)
+        if pending and stage=="resume":
+            samples.extend([tick+350,stop+delay_frames-101])
         with tempfile.TemporaryDirectory(dir=output) as scratch, (output/"run.log").open("wb") as log:
             subprocess.run(args,cwd=ENGINE,env=dict(os.environ,
-                           PS2_CAPTURE_AOT_DIR=scratch,PS2_CAPTURE_AOT_FRAMES=str(tick),
-                           PS2_CAPTURE_AOT_BASES="0x630000,0x1000000",RTA_LIBRARY_BASE=lib.pointer(root),
+                           PS2_CAPTURE_AOT_DIR=scratch,PS2_CAPTURE_AOT_FRAMES=",".join(map(str,samples)),
+                           PS2_CAPTURE_AOT_BASES=("0x4d8000," if pending else "")+"0x630000,0x1000000",RTA_LIBRARY_BASE=lib.pointer(root),
                            RTA_LIBRARY_SESSION=lib.identifier()),stdout=log,stderr=subprocess.STDOUT,
                            timeout=300,check=True)
             if stage!="rta" and room=="hub":
@@ -222,11 +258,40 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False):
                 alive = sum(hp>0 for hp in roster.values())
                 count = goblin_count(scratch,tick)
                 remaining[stage] = count
+                if pending:
+                    states=[reward_state(scratch,t,eu) for t in samples]
+                    if repeat:
+                        assert states==rewards[stage], "Rewards changed on repeated cold load"
+                    else:
+                        rewards[stage]=states
                 print(stage,"quest count",count,"living",alive,"spawns",len(roster),flush=True)
-                assert len(spawns)==32 and set(roster)==spawns and count==alive
-                if campaign and stage=="resume":
+                assert len(spawns)==32 and set(roster)==spawns
+                if pending and stage=="save":
+                    dying.update(k for k,hp in roster.items() if hp<=0)
+                    assert len(dying)==1 and count==32 and alive==31
+                elif pending:
+                    # A kill is credited only after the guest callback. The
+                    # first load sample can precede it. Follow the same spawn
+                    # until it is credited and require a consistent live count.
+                    previous=remaining["save"]
+                    for t in samples:
+                        actors=goblin_roster(scratch,t,eu)
+                        left=goblin_count(scratch,t)
+                        live={k for k,hp in actors.items() if hp>0}
+                        print("After load",t,"quest",left,"living",len(live),"pending alive",len(dying&live))
+                        assert set(actors)==spawns and 0<len(live)<=left<=previous
+                        previous=left
+                    assert left==len(live)<32 and not dying&live
+                    # These two guard fights differ between discs. Compare
+                    # the same restored encounter before and after it settles.
+                    assert states[0]==rewards["save"][0]
+                    assert states[1][1]>states[0][1] and states[1][:4]==states[2][:4]
+                else:
+                    assert count==alive
+                if campaign and stage=="resume" and not pending:
                     assert count==remaining["save"] and 0<count<32, remaining
         text = (output/"run.log").read_text(errors="replace")
+        assert "unmapped" not in text
         assert "folder save failed" not in text and "card switch failed" not in text
         assert "[campaign] selected="+("rta" if stage=="rta" else "con") in text
         if stage!="rta":
@@ -234,7 +299,13 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False):
         return text
 
     with patch.dict(os.environ,env):
-        prepare(iso,donor,folder,"village" if campaign else "checkpoint",campaign=campaign)
+        if prepared:
+            from con_entry import check_campaign_assets
+            check_campaign_assets(iso,assets)
+        else:
+            prepare(iso,donor,assets,"village" if campaign else "checkpoint",campaign=campaign)
+        if campaign:
+            os.environ["RTA_LIBRARY_BASE"]=lib.prepare(root,launcher=True)
         if room!="hub":
             target=stage_hub(iso,donor,folder,room,True)
         save_log=run("save",5701)
@@ -282,12 +353,20 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False):
         verify_hero(before,recovered_book,key)
         saved_room=recovered_book["runs"][key]["checkpoint"]
         assert saved_room==("kelethin" if campaign else room)
-        os.environ.update(RTA_SAVES=str(root),RTA_CON_ASSETS=str(recovered))
-        prepare(iso,donor,recovered,"village",campaign=campaign)
+        os.environ.update(RTA_SAVES=str(root),RTA_CON_ASSETS=str(assets if campaign else recovered))
+        if campaign:
+            os.environ["RTA_CON_LIBRARY"]=str(root)
+            assert lib.prepare(root,launcher=True)==restored
+        else:
+            prepare(iso,donor,recovered,"village")
         if room!="hub":
             assert stage_hub(iso,donor,recovered,saved_room,False)==target
         verify_cards(root,restored,recovered_book,key)
         log = run("resume",6401)
+        if pending:
+            assert lib.pointer(root)==restored
+            run("resume",6401,repeat=True)
+            assert lib.pointer(root)==restored
         assert log.count("[campaign] village read")==2 and "fall recovery" not in log
         positions=verify_position(save_log,log,campaign=campaign)
         if room=="hub":

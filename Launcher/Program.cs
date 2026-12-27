@@ -1114,6 +1114,11 @@ partial class Champions : Form, IMessageFilter {
                 throw new InvalidDataException("Reborn content and launcher versions differ. Restore the matching setup files.");
         }
         bool campaignReady=await MountCampaign(p);
+        if(campaignReady && instance==1){
+            p.Environment["RTA_CON_LIBRARY"]=Path.GetFullPath(progress);
+            p.Environment["RTA_CON_CHECKPOINTS"]="1";
+            p.Environment["RTA_CON_ROUTE_CHECKPOINTS"]="1";
+        }
         await PrepareLibrary(p,progress);
         Directory.CreateDirectory(progress);
         var session=instance==1 ? progress : Directory.CreateDirectory(saves).FullName;

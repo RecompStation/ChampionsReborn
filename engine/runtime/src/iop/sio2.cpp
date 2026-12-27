@@ -72,6 +72,9 @@ constexpr std::size_t kCardBytes = static_cast<std::size_t>(kPageBytes) * kPages
 
 struct Card {
     bool con=false; // bind asynchronous writes to the card that produced them
+    unsigned guest=0;
+    unsigned hostEpoch=0;
+    std::string guestIdentity;
     bool present = false;
     bool looked = false;  // the card file was looked at (once per run: a game resets the IOP several times while it boots)
     std::string file;     // the file this run reads and writes: the one given with --memcard, or the fresh card beside it
@@ -124,6 +127,13 @@ struct SessionImage {
             revision=access.revision;
         }
         if(writing && temporary && scratch.empty())scratch=card.data;
+        if(writing && !temporary && card.con && access.network && !access.local && access.permitted)
+            card.hostEpoch=room::conSaveEpoch.load()&~1u;
+        if(writing && !temporary && card.con && access.network && access.local){
+            // Bind at write time. Publication may happen after the lobby closes.
+            card.guest=access.local;
+            card.guestIdentity=room::lobbyState.character.substr(0,32);
+        }
         return scratch.empty()?card.data:scratch;
     }
 } sessionImage;
@@ -616,6 +626,12 @@ struct SavePipe {
 bool rta_transfer(Card &c, bool save, const char* request=nullptr) {
     if(save && os::env("RTA_READONLY")=="1")return true;
     c.data.resize(kCardBytes);
+    std::string guestRequest;
+    if(c.con && save && c.guest){
+        if(c.guest>3 || c.guestIdentity.size()!=32 || request || c.completion[0])return false;
+        guestRequest="store-kelethin "+std::to_string(c.guest);
+        request=guestRequest.c_str();
+    }
     if(c.con && !request)request=save?"store-kelethin":"load-kelethin";
     const char* operation=request?request:!save?"load-prefix":c.completion[0]?"store-completion":"store";
 #ifdef _WIN32
@@ -632,7 +648,8 @@ bool rta_transfer(Card &c, bool save, const char* request=nullptr) {
 #endif
     bool ok;
     if(save){
-        ok=transfer(c.data.data(),kCardBytes) && (!c.completion[0] || transfer(c.completion,sizeof c.completion));
+        ok=(guestRequest.empty() || transfer(reinterpret_cast<std::uint8_t*>(c.guestIdentity.data()),32)) &&
+           transfer(c.data.data(),kCardBytes) && (!c.completion[0] || transfer(c.completion,sizeof c.completion));
     }else{
         // Only the trailing wholly erased pages are omitted.
         std::uint8_t count[2]{};
@@ -645,10 +662,16 @@ bool rta_transfer(Card &c, bool save, const char* request=nullptr) {
         }
     }
 #ifdef _WIN32
-    return pipe.finish() && ok;
+    ok=pipe.finish() && ok;
 #else
-    return pclose(pipe)==0 && ok;
+    ok=pclose(pipe)==0 && ok;
 #endif
+    if(ok && c.con && save && !c.guest && c.hostEpoch){
+        unsigned expected=c.hostEpoch;
+        room::conSaveEpoch.compare_exchange_strong(expected,c.hostEpoch|1u);
+        c.hostEpoch=0;
+    }
+    return ok;
 }
 #endif
 
@@ -993,6 +1016,9 @@ void write_card(bool hurry, bool background=false) {
             auto snapshot=std::make_unique<Card>();
             snapshot->data=c.data;
             snapshot->con=c.con;
+            snapshot->guest=c.guest;
+            snapshot->hostEpoch=c.hostEpoch;
+            snapshot->guestIdentity=c.guestIdentity;
             std::memcpy(snapshot->completion,c.completion,sizeof c.completion);
             c.publication=std::async(std::launch::async,[image=std::move(snapshot)]{
                 try{return rta_transfer(*image,true);}
@@ -1222,6 +1248,9 @@ void switch_campaign_card(bool con) {
     }
     if(!next.data.empty()) g_card.data.swap(next.data);
     g_card.con=con;
+    g_card.guest=0;
+    g_card.hostEpoch=0;
+    g_card.guestIdentity.clear();
     std::fill_n(g_card.completion,sizeof g_card.completion,0);
     std::fprintf(stderr,"[campaign] card=%s\n",con?"kelethin":"rta");
 #endif

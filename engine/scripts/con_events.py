@@ -489,12 +489,6 @@ def bind_room(host,net,location,actors,folder,world,slot,room,raw,*,edge=None,de
         import con_superorc
         (folder/"superorc.bin").write_bytes(con_superorc.generate(net.source,host))
     for kind,pos,angle,fields in active:
-        # These full populations cause invalid guest reads during Torch
-        # creation in the borrowed forest slot. Preserve all combat actors.
-        if kind=="Torch" and location in ("cloudt","gothic1","battle3"):
-            counts["deferred:Torch"]+=1
-            counts["effects"]-=1
-            continue
         if kind=="NPC" and not fields.get("dialogscript") and fields.get("name","").lower() in aliases:
             fields.setdefault("lumpname",fields["name"])
             fields["name"]=aliases[fields["name"].lower()]

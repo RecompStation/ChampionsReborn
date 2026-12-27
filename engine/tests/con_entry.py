@@ -251,6 +251,7 @@ def verify(folder, game, arrival, spawn, party=False):
             assert "[campaign] Faydark meshes=" not in log, "Lift opened before the clear"
             assert any(speaker_visible(folder,t+delay) for t in range(3350,3751,100)), "Missing guard dialogue"
         elif arrival=="shop":
+            assert "unmapped" not in log, "Invalid guest access during merchant replay"
             assert speaker_visible(folder,4010+delay), "Missing merchant dialogue"
             # The Buy grid shades unaffordable slots red on the left.
             image = (folder/f"frame_{5050+delay:05}.ppm").read_bytes()
@@ -521,6 +522,19 @@ def check_campaign_assets(iso, folder):
     import con_scene
     from con_entry_assets import vocabulary
     from con_story import Script
+    def check_packets(world, room):
+        count, = struct.unpack_from("<I", world)
+        table, = struct.unpack_from("<I", world, 36)
+        assert count and table+60*count <= len(world), room
+        packet = world[table:table+8]
+        flags = world[table+36:table+40]
+        for at in range(table, table+60*count, 60):
+            assert world[at:at+8] == packet and world[at+36:at+40] == flags, (room, at)
+
+    for name, start, length in (("entry",4+117248,454184), ("return",117248,454184),
+                                ("faydark",4+15616,1495588)):
+        data = (folder/(name+".bin")).read_bytes()
+        check_packets(data[start:start+length], name)
     host = con_scene.assets.Disc(iso)
     try:
         def entries(bank):
@@ -549,12 +563,20 @@ def check_campaign_assets(iso, folder):
         def read(key):
             start,n = files[key]
             return data[start:start+n]
+        check_packets(read(slot+".world"), room)
         script = Script(read("script.scr"))
         targets=transfers[slot]=set()
         for pc,(op,arg,_) in script.ops.items():
             if op==123 and script.imports[arg] in ("newWorld","simpleNewWorld"):
                 targets.add(script.string(script.ops[pc-16][1]))
-        actors=list(con_scene.objects(read("objects.ob")))
+        objects=read("objects.ob")
+        actors=list(con_scene.objects(objects))
+        assert all(k!="Torch" for k,*_ in actors),room
+        # Regression for the Faydark memory fault and the three rooms
+        # that previously had their lights omitted during script binding.
+        torches={"faydark2":13,"cloudt":34,"gothic1":56,"battle3":115}
+        if room in torches:
+            assert struct.unpack_from("<I4s",objects,len(objects)-8)==(torches[room],b"CTF1"),room
         starts = [v.get("from") for k,_,_,v in actors if k=="Player1"]
         leaders.extend((room,v["name"],v.get("dropitem")) for k,_,_,v in actors if k=="SuperOrc")
         for k,_,_,v in actors:
@@ -584,6 +606,29 @@ def check_campaign_assets(iso, folder):
                              ("ruinint1","orcleader2",None),("ruinint2","superorc",None)]
 
 
+def campaign_inputs(folder,game):
+    """Build the ordinary menu, village and wood-elf controller replay."""
+    usa=game=="rta"
+    inputs=Path(__file__).with_name("kelethin-"+game+".pad")
+    start = inputs.read_text().splitlines()[:-1]
+    tail = inputs.with_name("kelethin-return-"+game+".pad").read_text().splitlines()
+    assert int(tail[0].split()[1]) > int(start[-1].split()[1])
+    inputs = folder/"campaign.pad"
+    end = int(tail[-1].split()[1])
+    # Continue from the lift on foot. Use the same approach to the
+    # torch as the southern road regression, without a forest start.
+    road=[]
+    for tick,x,y,duration in ((100,0,255,375 if usa else 315),
+                              (480,0,0,38 if usa else 32),
+                              (540,0,255,360 if usa else 300)):
+        road.extend([f"p1 {end+tick} 0000 128 128 {x} {y} 255 255 1",
+                     f"p1 {end+tick+duration} 0000 128 128 128 128 255 255 1"])
+    road_frames=[end,end+500,end+1250,end+1750]
+    end+=1800
+    inputs.write_bytes(("\n".join(start+tail[:-1]+road+[f"e {end}"])+"\n").encode("ascii"))
+    return inputs,end,road_frames
+
+
 def faydark_inputs(inputs):
     """Append the US field recording to the normal menu and village replay."""
     prefix=inputs.read_text().splitlines()
@@ -605,11 +650,13 @@ def check_faydark_route(log):
     print("Reached the forest leader encounter on foot after returning to Nenmar")
 
 
-def check_journey(iso,profile,donor,folder,*,campaign=False,faydark=False):
+def check_journey(iso,profile,donor,folder,*,campaign=False,faydark=False,prepared=None):
     """Play pad events from power-on on the normal runner, with disposable saves."""
     game = profile["game"]
     usa = game=="rta"
-    prepare(iso,donor,folder,"village",campaign=campaign)
+    assets=prepared or folder
+    if not prepared:
+        prepare(iso,donor,folder,"village",campaign=campaign)
     runner = ENGINE/"build"/("native-"+game)/("ps2run.exe" if os.name=="nt" else "ps2run")
     inputs = Path(__file__).with_name("kelethin-"+game+".pad")
     end = int(inputs.read_text().splitlines()[-1].split()[1])
@@ -617,24 +664,9 @@ def check_journey(iso,profile,donor,folder,*,campaign=False,faydark=False):
               [4350,7800,10500,13500,16000,19000])
     frames.append(end-100)
     if campaign:
-        check_campaign_assets(iso,folder)
-        start = inputs.read_text().splitlines()[:-1]
-        tail = inputs.with_name("kelethin-return-"+game+".pad").read_text().splitlines()
-        assert int(tail[0].split()[1]) > int(start[-1].split()[1])
-        inputs = folder/"campaign.pad"
-        end = int(tail[-1].split()[1])
-        # Continue from the lift on foot. Use the same approach to the
-        # torch as the southern road regression, without a forest start.
-        road=[]
-        for tick,x,y,duration in ((100,0,255,375 if usa else 315),
-                                  (480,0,0,38 if usa else 32),
-                                  (540,0,255,360 if usa else 300)):
-            road.extend([f"p1 {end+tick} 0000 128 128 {x} {y} 255 255 1",
-                         f"p1 {end+tick+duration} 0000 128 128 128 128 255 255 1"])
-        road_frames=[end,end+500,end+1250,end+1750]
-        end+=1800
+        check_campaign_assets(iso,assets)
+        inputs,end,road_frames=campaign_inputs(folder,game)
         road_end=end
-        inputs.write_bytes(("\n".join(start+tail[:-1]+road+[f"e {end}"])+"\n").encode("ascii"))
     if faydark:
         assert campaign and usa
         inputs,end=faydark_inputs(inputs)
@@ -648,9 +680,14 @@ def check_journey(iso,profile,donor,folder,*,campaign=False,faydark=False):
     for frame in frames+(road_frames if campaign else []):
         args.extend(["--frame-at",str(frame)])
     with tempfile.TemporaryDirectory(dir=folder) as scratch:
-        env = dict(os.environ,**native_scene.kelethin_environment(folder),RTA_NATIVE_MESH="1",
+        env = dict(os.environ,**native_scene.kelethin_environment(assets),RTA_NATIVE_MESH="1",
                    PS2_CAPTURE_AOT_DIR=scratch,PS2_CAPTURE_AOT_FRAMES=",".join(map(str,[*frames,*fights])),
                    PS2_CAPTURE_AOT_BASES="0x630000,0x1000000,0x4d8000")
+        if prepared:
+            from con_checkpoint import checkpoint_environment
+            env.update(checkpoint_environment(game,folder))
+            env.update(RTA_CON_ASSETS=str(assets),RTA_CON_LIBRARY=env["RTA_SAVES"],
+                       RTA_CON_ROUTE_CHECKPOINTS="1",RTA_CON_TRAVEL="")
         with (folder/"run.log").open("wb") as log:
             subprocess.run(args,cwd=ENGINE,env=env,stdout=log,stderr=subprocess.STDOUT,
                            check=True,timeout=1800 if faydark else 600)
@@ -681,6 +718,9 @@ def check_journey(iso,profile,donor,folder,*,campaign=False,faydark=False):
             previous = living
     log = (folder/"run.log").read_text(errors="replace")
     assert "[campaign] selected=con" in log
+    if prepared:
+        assert "[campaign] card=kelethin" in log and "card switch failed" not in log
+        assert "folder save failed" not in log
     assert log.count("[campaign] village read")==(2 if faydark else 1)
     assert "fall recovery" not in log
     if campaign:
@@ -1014,15 +1054,71 @@ def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("iso",type=Path)
     parser.add_argument("donor",type=Path)
+    parser.add_argument("--prepared",type=lambda p:Path(p).resolve(),
+                        help="Read a built campaign with an isolated permanent-mode library for the normal menu replay")
     parser.add_argument("--play",action="store_true",help="Run manually in the game window")
-    parser.add_argument("--arrival", choices=("village","patrol","shop","guard","baskets","edge","fall","portal","quest","forest","caves","clear","gear","walk","respawn","journey","campaign","faydark","greetings","thareil","checkpoint","act-checkpoints","campaign-checkpoint","acceptance"),default="village")
+    parser.add_argument("--arrival", choices=("village","patrol","shop","guard","baskets","edge","fall","portal","quest","forest","caves","clear","gear","walk","respawn","journey","campaign","faydark","greetings","thareil","checkpoint","act-checkpoints","campaign-checkpoint","pending-checkpoint","acceptance"),default="village")
     parser.add_argument("--rta-control",action="store_true",help="Back out, reopen Campaign and enter RTA")
     parser.add_argument("--party",action="store_true",help="Replay Reborn's local two-player inventory test")
     parser.add_argument("--import-from",type=Path,help="Exercise a disposable copy of a populated Universal library")
     parser.add_argument("--checkpoints",action="store_true",help="Reuse the isolated Kelethin checkpoint library")
     parser.add_argument("--route",nargs="+",help="Prefix a route with populated to load native actors")
+    parser.add_argument("--roundtrip-at",nargs=2,type=int,metavar=("OUT","BACK"),
+                        help="Interaction frames before regional boot delay in an automated round trip")
+    parser.add_argument("--near-exit",choices=("both","return","west"),
+                        help="Probe local footing on both legs, only the return, or west of the triggers")
+    parser.add_argument("--wait-for-cut",metavar="CLIP",
+                        help="Allow the destination CUT timeline to finish before the return input")
+    parser.add_argument("--revisit-from",nargs=3,type=float,metavar=("X","Y","Z"),
+                        help="Copy the return prompt near a cinematic landing for setup, then test the original on revisit")
+    parser.add_argument("--advance-return",action="store_true",
+                        help="Press Cross during the return wait to test for blocking dialogue")
+    parser.add_argument("--return-approach",choices=("west","east","north","south"),
+                        help="Stage 104 units from the return trigger and walk toward it before pressing")
+    parser.add_argument("--return-placement",type=int,default=1,
+                        help="One-based return trigger for --near-exit return, sharing the same action")
+    parser.add_argument("--return-walk",type=int,metavar="FRAMES",
+                        help="Override the stick duration in local frames before the final return")
+    parser.add_argument("--return-arrival",action="store_true",
+                        help="Start the return walk at the authored reverse arrival")
+    parser.add_argument("--local-outbound",action="store_true",
+                        help="Use narrow footing for the outward prompt before a return walk")
     parser.add_argument("--travel",nargs="+",help="Disposable CON world names in visit order, or all")
     args = parser.parse_args()
+    if args.prepared and (args.play or args.route or args.arrival not in
+                          ("campaign","faydark","campaign-checkpoint","pending-checkpoint")):
+        parser.error("--prepared requires an automated campaign or checkpoint replay")
+    if args.local_outbound and not args.return_approach:
+        parser.error("--local-outbound requires --return-approach")
+    if args.return_arrival and (not args.return_approach or not args.route or len(args.route)!=3):
+        parser.error("--return-arrival requires a two-room return approach")
+    if args.return_walk is not None and (not args.return_approach or not 1<=args.return_walk<=75):
+        parser.error("--return-walk requires --return-approach and 1 to 75 frames")
+    if args.near_exit and (args.play or not args.route or args.route[0]!="roundtrip"):
+        parser.error("--near-exit requires an automated roundtrip")
+    if args.revisit_from and (not args.return_approach or
+                              not all(map(math.isfinite,args.revisit_from))):
+        parser.error("--revisit-from requires a return approach and finite coordinates")
+    if args.revisit_from and not args.wait_for_cut:
+        out,back=args.roundtrip_at or (4350,5050)
+        if back-out<700:
+            parser.error("Allow at least 700 frames for the destination load and Start input")
+    if args.wait_for_cut or args.revisit_from:
+        if args.play or not args.route or len(args.route)!=3 or args.route[0]!="roundtrip":
+            parser.error("Cinematic probes require an automated two-room roundtrip")
+        if args.advance_return and not args.revisit_from:
+            parser.error("Use --wait-for-cut without dialogue inputs")
+    if args.advance_return and not args.return_approach:
+        parser.error("--advance-return requires --return-approach")
+    if args.return_approach and (args.near_exit!="return" or
+            (args.roundtrip_at and args.roundtrip_at[1]-args.roundtrip_at[0]<300)):
+        parser.error("--return-approach requires --near-exit return and at least 300 frames between presses")
+    if args.return_placement!=1 and (args.return_placement<1 or args.near_exit!="return"):
+        parser.error("Choose a positive placement with --near-exit return")
+    if args.roundtrip_at:
+        first,second=args.roundtrip_at
+        if args.play or not args.route or args.route[0]!="roundtrip" or not 4000<=first<second<=6000:
+            parser.error("Choose two increasing frames from 4000 to 6000 for an automated roundtrip")
     populated=args.route and args.route[0]=="populated"
     boss=args.route in (["boss","anthill2"],["defeat","orcleader1"],["defeat","anthill2"],["finale"],["victory"])
     if args.route in (["defeat","orcleader1"],["defeat","anthill2"],["victory"]) and not args.import_from:
@@ -1041,7 +1137,7 @@ def run():
         parser.error("--party requires an automated village or populated route run")
     if args.arrival=="fall" and args.play:
         parser.error("The forced fall requires an automated disposable card")
-    if args.arrival in ("clear","quest","forest","caves","gear","walk","respawn","journey","campaign","faydark","greetings","thareil","checkpoint","act-checkpoints","campaign-checkpoint","acceptance") and args.play:
+    if args.arrival in ("clear","quest","forest","caves","gear","walk","respawn","journey","campaign","faydark","greetings","thareil","checkpoint","act-checkpoints","campaign-checkpoint","pending-checkpoint","acceptance") and args.play:
         parser.error("This test fixture requires -Automated via Test-Kelethin.ps1")
     iso = args.iso.resolve()
     profile = rta_profile.identify(iso)
@@ -1067,12 +1163,106 @@ def run():
                 folder=folder/"Universal"
                 shutil.copytree(args.import_from/version,folder/version)
                 (folder/"current").write_text(version)
-            expected=con_routes.prepare(iso,args.donor.resolve(),folder,args.route,not args.play)
+            if args.near_exit:
+                from unittest.mock import patch
+                from con_gap_test import nearby,return_marker,arrival_start
+                import con_rooms
+                landing=con_routes.landing
+                legs=iter(("out","return"))
+                alternate=None
+                if args.return_placement!=1 or args.return_arrival:
+                    from contextlib import closing
+                    import con_scene
+                    with closing(con_scene.Donor(args.donor.resolve())) as source:
+                        network=con_routes.Network(source)
+                        reverse=[e for e in network.edges if e.method=="push"
+                                 and (e.source,e.target)==(args.route[2],args.route[1])]
+                        if args.return_placement>len(reverse):
+                            parser.error("No such return placement")
+                        alternate=reverse[args.return_placement-1]
+                        if args.return_arrival:
+                            arrival=return_marker(network,alternate)
+                        if (alternate.action,alternate.gate)!=(reverse[0].action,reverse[0].gate):
+                            parser.error("Alternate return must share the original action and predicate")
+                def footing(world,marker,radius):
+                    leg=next(legs)
+                    if args.near_exit=="return" and leg=="out":
+                        if args.local_outbound:
+                            return nearby(world,[marker])
+                        return landing(world,marker,radius)
+                    if leg=="return" and alternate:
+                        marker=con_rooms.Entry(alternate.position,alternate.angle,"","",True,None)
+                    point=marker.position
+                    if args.return_approach:
+                        dx,dy={"west":(1,0),"east":(-1,0),"north":(0,1),"south":(0,-1)}[args.return_approach]
+                        anchor=(point[0]-104*dx,point[1]-104*dy,point[2])
+                        marker=con_rooms.Entry(anchor,0,"","",True,None)
+                        lx=255 if dx+dy>0 else 0
+                        ly=255 if dx-dy>0 else 0
+                        if args.advance_return:
+                            (folder/"advance-return.txt").touch()
+                        (folder/"return-stick.txt").write_text(f"{lx} {ly}")
+                        if args.return_walk:
+                            (folder/"return-walk.txt").write_text(str(args.return_walk))
+                    if args.near_exit=="west":
+                        marker=con_rooms.Entry((point[0]-48,*point[1:]),0,"","",True,None)
+                    pos=arrival_start(world,arrival) if args.return_arrival else nearby(world,[marker])
+                    if args.return_approach and math.dist(anchor,pos)>48:
+                        raise ValueError(f"Unsupported return approach at {anchor}")
+                    print("Trigger",point,"from",pos,flush=True)
+                    return pos
+                from contextlib import ExitStack
+                with ExitStack() as stack:
+                    stack.enter_context(patch.object(con_routes,"landing",footing))
+                    if args.revisit_from:
+                        import con_events
+                        populate=con_events.populate
+                        def setup_return(host,net,edge,actors,*rest):
+                            members=populate(host,net,edge,actors,*rest)
+                            if edge.source==args.route[2]:
+                                selected=alternate or edge
+                                kind,_,angle,fields=next(row for row in actors if row[0]=="PushTrigger"
+                                    and row[3].get("action")==selected.action and tuple(row[1])==selected.position)
+                                if math.dist(args.revisit_from,selected.position)<512:
+                                    raise ValueError("Setup prompt must be separate from the authored exit")
+                                actors.append((kind,tuple(args.revisit_from),angle,fields.copy()))
+                                (folder/"revisit.txt").write_text(" ".join(map(str,args.revisit_from)))
+                            return members
+                        stack.enter_context(patch.object(con_events,"populate",setup_return))
+                    expected=con_routes.prepare(iso,args.donor.resolve(),folder,args.route,True)
+                    if args.revisit_from and not (folder/"revisit.txt").exists():
+                        raise ValueError("No return prompt for revisit")
+            else:
+                expected=con_routes.prepare(iso,args.donor.resolve(),folder,args.route,not args.play)
+            if args.wait_for_cut:
+                from contextlib import closing
+                import con_scene,con_story
+                with closing(con_scene.Donor(args.donor.resolve())) as donor:
+                    room=con_story.Room(donor,args.route[2],con_story.Progress())
+                    duration=max(row[0] for row in room.timeline(args.wait_for_cut))
+                first,back=args.roundtrip_at or (4350,5050)
+                # Preserve the normal load and approach allowance. Use the
+                # longer NTSC frame budget on both builds to cover PAL too.
+                args.roundtrip_at=(first,back+math.ceil(duration*60))
+                (folder/"wait-for-cut.txt").touch()
+                print("Waiting for",args.wait_for_cut,duration,"return frame",args.roundtrip_at[1],flush=True)
+            if args.roundtrip_at:
+                (folder/"interaction-frames.txt").write_text(" ".join(map(str,args.roundtrip_at)))
             if args.play:
                 return play(iso,game,folder,dict(native_scene.kelethin_environment(folder),RTA_CON_TRAVEL="1"),"Temporary route")
             try:
                 native_scene.capture(iso,profile,folder,False,hub=True,kelethin="links",party=args.party,ranger=args.party)
                 con_routes.verify(folder,game,expected,native_scene,party=args.party)
+                if args.return_arrival:
+                    segment=(folder/"run.log").read_text(errors="replace").split("[travel] visiting ")[-2]
+                    points=[tuple(map(float,p.split(","))) for p in
+                            re.findall(r"\[campaign\] frame=\d+ player=(\S+)",segment)]
+                    if not points or math.dist(points[0],arrival.position)>64 or abs(points[0][2]-arrival.position[2])>24:
+                        raise ValueError("Unexpected return landing")
+                    distance=math.dist(points[-1],alternate.position)
+                    if distance>85 or distance>math.dist(points[0],alternate.position)-20:
+                        raise ValueError("Return walk did not reach the requested exit")
+                    print("Return approach",points[0],points[-1],"distance",distance)
                 if args.import_from:
                     assert (folder/"current").read_text()==version
                     assert "[import-preview]" in (folder/"run.log").read_text(errors="replace")
@@ -1114,16 +1304,17 @@ def run():
             trial.mkdir()
             check_checkpoint(iso,game,args.donor.resolve(),trial,room)
         return
-    if args.arrival in ("checkpoint","campaign-checkpoint"):
+    if args.arrival in ("checkpoint","campaign-checkpoint","pending-checkpoint"):
         from con_checkpoint import check_checkpoint
-        return check_checkpoint(iso,game,args.donor.resolve(),folder,campaign=args.arrival=="campaign-checkpoint")
+        return check_checkpoint(iso,game,args.donor.resolve(),folder,campaign=args.arrival!="checkpoint",
+                                pending=args.arrival=="pending-checkpoint",prepared=args.prepared)
     if args.arrival=="faydark":
         import json
         if game!="rta" or json.loads((args.donor/"con.json").read_text())["profile"]!="con-us":
             parser.error("Faydark inputs require US host and US donor")
-        return check_journey(iso,profile,args.donor.resolve(),folder,campaign=True,faydark=True)
+        return check_journey(iso,profile,args.donor.resolve(),folder,campaign=True,faydark=True,prepared=args.prepared)
     if args.arrival in ("journey","campaign"):
-        return check_journey(iso,profile,args.donor.resolve(),folder,campaign=args.arrival=="campaign")
+        return check_journey(iso,profile,args.donor.resolve(),folder,campaign=args.arrival=="campaign",prepared=args.prepared)
     if args.arrival in ("walk","respawn"):
         return check_walk(iso,profile,args.donor.resolve(),folder,args.arrival)
     if args.arrival=="gear":

@@ -109,6 +109,19 @@ struct Terrain : champions::display::MaterialLibrary {
                 fixtures.push_back({v+Vec{0,0,torch?12.f:6.f},{86,45,16},torch?68.f:92.f});
             }
         }
+        // CON decorative torches live after the guest string pool. Older
+        // packs and ordinary RTA levels still use the records above.
+        if(donorTerrain && size-pool>=8 && !std::memcmp(data+size-4,"CTF1",4)){
+            auto n=load<Id>(data+size-8);
+            champions::assets::require(n<=(size-pool-8)/12 && n<=512-fixtures.size());
+            auto xyz=data+size-8-12*n;
+            for(Id i=0;i<n;++i,xyz+=12){
+                Vec v{load<float>(xyz),load<float>(xyz+4),load<float>(xyz+8)};
+                champions::assets::require(v.finite());
+                fixtures.push_back({v+Vec{0,0,12.f},{86,45,16},68.f});
+            }
+            if(auditSupport)std::fprintf(stderr,"[campaign] native torches=%u\n",n);
+        }
         if(auditSupport)std::fprintf(stderr,"[campaign] placements=%u unsupported=%u\n",checked,unsupported);
     }
     std::unordered_map<Id,Id> strips;

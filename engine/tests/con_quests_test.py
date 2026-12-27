@@ -139,7 +139,7 @@ def prerequisites(donor,net,gates):
     print("34 conditional placements changed through donor callbacks")
 
 
-def branches(donor,edge):
+def branches(donor,edge,samples=None):
     # Synthetic flag combinations only for condition coverage. Discover reads
     # behind short-circuit tests as well as the default path.
     todo=[frozenset()]
@@ -155,6 +155,8 @@ def branches(donor,edge):
         opened=room.run(edge.gate)
         assert opened in (0,1) and not room.next_world and state==Progress(flags=dict.fromkeys(flags,1))
         todo.extend(flags|{key} for key in room.keys-flags)
+        if samples is not None:
+            samples[tuple((k,k in flags) for k in sorted(room.keys))] = opened
         results.add(opened)
         if opened and edge.action:
             room.parameter=edge.target

@@ -745,7 +745,7 @@ struct RtaOptions {
         };
         if(campaign::kelethin.selected.load()){
             // Copied slots can differ from the persistent library.
-            line(287,campaign::kelethin.checkpoints?"Kelethin - Test checkpoints":"Kelethin - Temporary saves only");
+            line(287,campaign::kelethin.permanent?"Champions of Norrath":campaign::kelethin.checkpoints?"Kelethin - Test checkpoints":"Kelethin - Temporary saves only");
             return;
         }
         // Card directory order can differ from physical slot order.
@@ -919,7 +919,7 @@ struct RtaOptions {
             text(504,181,ivory,"Solo closes room");
         }
         text(197,169,ivory,"Room Code: "+std::to_string(room::code()));
-        text(197,189,ivory,s.con?std::string("CON ")+(s.con>=195?"EU":"US")+(s.con%2?" - New":" - Resume"):
+        text(197,189,ivory,s.con?std::string("CON ")+(s.con==199?"EU":"US")+(campaign::kelethin.checkpoints?"":" - No Saves"):
              std::string("Mode: ")+lobbyModes[s.mode]);
         // The save screen uses one-based difficulty, with zero mapped to Adventurous.
         unsigned difficulty=s.mode==0 && room::seat()==1?1+s.newDifficulty:s.cards[0][4];
@@ -978,7 +978,9 @@ struct RtaOptions {
         }else if(screen==libraryPicker){
             library.rows(*this);
         }else if(screen==campaignPicker){
-            row(-1,campaignLabel(0));row(-1,campaignLabel(1));row(-1,"Back");
+            row(-1,requestedMode?"CON online load unavailable":
+                room::lobbyState.conEdition()?campaign::kelethin.checkpointLabel():campaignLabel(0));
+            row(-1,campaignLabel(1));row(-1,"Back");
         }else if(screen==modePicker){
             for(unsigned j=0;j<4;++j)row(-1,lobbyModes[j]);
             row(-1,"Back");
@@ -1015,7 +1017,6 @@ struct RtaOptions {
             else if(phase==room::connecting)row(-1,"Connecting...");
             else if(room::lobbyState.active){
                 auto &s=room::lobbyState;
-                if(s.conStatus==10){row(-1,"CON preview running");return prepareRoomMenu();}
                 if(room::seat()==1)row(-1,s.locked || s.committed?"Starting...":
                     s.soloStart==2?"Start Solo (Offline)":s.soloStart==1?"Starting online...":"Start Game");
                 row(-1,badHero?"Retry Import":"Import Character");
@@ -1023,8 +1024,8 @@ struct RtaOptions {
                 if(room::seat()==1)row(-1,"Select Mode");
                 if(room::seat()==1 && s.mode==0)row(-1,"Select Difficulty");
                 if(room::seat()!=1 && s.con)row(-1,!s.conEdition()?"Build CON in launcher":
-                    (s.con!=s.conEdition() && s.con!=s.conEdition()+1)?"Different CON edition":
-                    s.confirmedCon?"CON accepted":"Join CON preview");
+                    s.con!=s.conEdition()?"Incompatible CON build":
+                    s.confirmedCon?"CON accepted":campaign::kelethin.joinLabel());
                 if(Library::available())row(-1,"Characters");
                 row(-1,"Leave Room");
                 return prepareRoomMenu();
@@ -1104,8 +1105,8 @@ struct RtaOptions {
                 if(screen==campaignPicker){
                     if(cancel){show(modePicker);selection=requestedMode;}
                     else if(yes && i==0){
-                        if(s.conEdition() && std::string_view(env("RTA_READONLY"))!="1"){
-                            s.mode=0;s.con=s.conEdition()+requestedMode;
+                        if(!requestedMode && s.conEdition() && std::string_view(env("RTA_READONLY"))!="1"){
+                            s.mode=0;s.con=s.conEdition();
                             room::campaign.clear();show(waitingRoom);
                         }else campaignNotice=true;
                     }
@@ -1142,7 +1143,7 @@ struct RtaOptions {
                 return 0;
             }
             if(screen==waitingRoom && yes && !cancel && count>=3){
-                if(room::seat()!=1 && labels[i]=="Join CON preview"){
+                if(room::seat()!=1 && labels[i]==campaign::kelethin.joinLabel() && s.con && s.con==s.conEdition()){
                     s.confirmedCon=s.con;return 0;
                 }
                 if(i+2==count && Library::available() && labels[i]=="Characters"){
@@ -1223,6 +1224,10 @@ struct RtaOptions {
             }
             if(!s.active && before==room::approve && yes && i==0)room::acceptGuest();
             if(room::phase()==room::playing){
+                if(s.active && s.con){
+                    selectCampaign(true);
+                    std::fprintf(stderr,"[room] native CON selected P%u edition %u\n",room::seat(),s.con);
+                }
                 st32(rta_layout::count,room::size());st32(rta_layout::state,4);
                 st32(rta_layout::menu,rta_layout::nextMenu);st32(rta_layout::cursor,0);
                 heroes.choices.clear();badHero=false;show(normal);
@@ -1365,7 +1370,7 @@ struct RtaOptions {
                 if(library.step!=Library::closed)library.rows(*this);
                 else{
                     row(-1,campaign::kelethin.ready()
-                        ?(campaign::kelethin.checkpoints?"Champions of Norrath (Test)":"Champions of Norrath (No Saves)"):campaignLabel(0));
+                        ?campaign::kelethin.checkpointLabel():campaignLabel(0));
                     row(-1,campaignLabel(1));
                     if(Library::available())row(-1,"Characters");
                 }

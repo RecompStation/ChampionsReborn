@@ -58,7 +58,7 @@ def check_joins(area,layout):
     if tuple(front)!=layout.openings:raise ValueError("Incorrect unmatched sockets")
 
 
-def check_layout(donor,name,world,row,seed):
+def check_layout(donor,name,world,row,seed,closures=None):
     from con_rooms import Rooms,entries
     archive=donor.index["worlds"][name][0][0]
     area=Rooms(donor,name,scene.objects(donor.read(*donor.entries(archive)["objects.ob"])))
@@ -78,7 +78,11 @@ def check_layout(donor,name,world,row,seed):
     row["layout_patches"]=check_collision(placed)
     count,offset=struct.unpack_from("<II",placed,28)
     patches=[struct.unpack_from("<4h",placed,offset+36*i) for i in range(count)]
-    starts=list(entries(area.placed(plan)))
+    objects=list(area.placed(plan))
+    starts=list(entries(objects))
+    if closures is not None:
+        import con_layout
+        closures.extend(con_layout.closures(layout,objects))
     if not starts:raise ValueError("No placed player marker")
     for start in starts:
         x,y,_=start.position
@@ -102,12 +106,13 @@ def worlds(root,reader,folder,selection=None,seed=0,assembled=False):
                 row={"bytes":0,"placements":0,"pages":[]}
                 world=donor.world(name)
                 row["patches"]=check_collision(world)
-                plan=check_layout(donor,name,world,row,seed) if assembled else None
+                closures=[]
+                plan=check_layout(donor,name,world,row,seed,closures) if assembled else None
                 from con_forest import room_at
                 expected=sum(1 for _,_,(bank,offset),_,_ in scene.assets.records(world)
                              if offset and (not plan or room_at((bank%100-50)*720,(bank//100-50)*720,plan)))
                 del world
-                for count,write in donor.terrain_pages(name,seed,plan=plan):
+                for count,write in donor.terrain_pages(name,seed,plan=plan,closures=closures):
                     with path.open("wb") as out:
                         write(out)
                     run=subprocess.run([reader,path],capture_output=True,text=True,timeout=120)

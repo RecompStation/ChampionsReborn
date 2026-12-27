@@ -10,7 +10,7 @@ import sys
 import tempfile
 import wave
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+sys.path[:0]=[str(Path(__file__).resolve().parents[1]/"scripts"),str(Path(__file__).resolve().parent)]
 import con_scene as scene
 import con_story as story
 import con_rooms
@@ -58,7 +58,48 @@ def check_rooms(donor):
     print(donor.index["profile"],markers,"entries,",islands,"source islands,",tiled,"template sheets")
 
 
+def check_push_bindings(donor):
+    import con_routes,con_quests
+    from con_gap_test import arrival_start,return_marker,nearby,scatter_heights,stationary_start
+    net=con_routes.Network(donor)
+    seen=set()
+    direct=0
+    for e in net.edges:
+        key=e.source,e.action,e.target
+        if e.method!="push" or key in seen:continue
+        seen.add(key)
+        room=story.Room(donor,e.source,story.Progress())
+        original=room.script
+        try:
+            raw=con_quests.redirect(bytearray(room.read("script.scr")),original,e,"fay1")
+        except ValueError as err:
+            # Dynamic goblin floor transitions have no literal destination.
+            assert str(err)=="No direct newWorld binding for "+e.action and e.target.startswith("goblin")
+            continue
+        changed=story.Script(raw)
+        operand,=[pc for pc in original.ops if original.ops[pc]!=changed.ops[pc]]
+        assert original.string(original.ops[operand][1])==e.target
+        assert changed.string(changed.ops[operand][1])=="fay1"
+        assert changed.exports==original.exports and changed.imports==original.imports
+        direct+=1
+    assert (direct,len(seen))==(83,96)
+    beach=[e for e in net.edges if e.source=="beachhub" and e.target=="islcaves_rondo"]
+    world=net.plans["beachhub"].collision(donor.world("beachhub"))
+    for e in beach[:2]:
+        marker=con_rooms.Entry(e.position,e.angle,"","",True,None)
+        pos=nearby(world,[marker])
+        assert max(scatter_heights(world,pos))-pos[2]>150
+        try:return_marker(net,e)
+        except ValueError as err:assert "sibling" in str(err)
+        else:raise AssertionError("Buried sibling selected")
+    assert arrival_start(world,return_marker(net,beach[2]))==(-579,1032,0)
+    marker=con_rooms.Entry(beach[2].position,beach[2].angle,"","",True,None)
+    safe=stationary_start(world,marker)
+    assert math.dist(safe,marker.position)<=80 and set(scatter_heights(world,safe))=={0}
+
+
 def check(donor,path):
+    check_push_bindings(donor)
     check_rooms(donor)
     count=exports=0
     scripts={(archive,name) for archive in donor.archives

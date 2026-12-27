@@ -35,6 +35,11 @@ def transplant(world, donor, *, forest=False, layout=None):
     for i in range(1, word(world, 0)):
         at = table + 60*i
         world[at:at+8] = world[table:table+8]
+        # The guest dispatches on the packet flags (+36). In particular
+        # 0x800 expects a named resource with a pointer at +160, not VIF
+        # bytes. Keep the decoder paired with the packet even when the
+        # first placement itself is a named resource (fire2, watbonus).
+        world[at+36:at+40] = world[table+36:table+40]
 
     grid, count, records = struct.unpack_from("<III", donor, 24)
     lists = word(donor, 120)
@@ -75,8 +80,38 @@ def transplant(world, donor, *, forest=False, layout=None):
     return count
 
 
-def pack_lump(files, capacity, world_name="fay1.world", world_at=15616):
+def native_torches(objects):
+    """Keep decorative Torch positions for Reborn without guest actor creation."""
+    count, pool = struct.unpack_from("<II", objects)
+    records = bytearray()
+    lights = bytearray()
+    at = 8
+    for _ in range(count):
+        key, size = struct.unpack_from("<IH", objects, at)
+        if size < 24 or at+size > pool or pool+key >= len(objects):
+            raise ValueError("Invalid campaign object")
+        if objects.startswith(b"Torch\0", pool+key):
+            lights.extend(objects[at+8:at+20])
+        else:
+            records.extend(objects[at:at+size])
+        at += size
+    if at != pool:
+        raise ValueError("Invalid campaign object pool")
+    if not lights:
+        return objects
+    # Preserve all remaining record and string offsets relative to the pool.
+    # rta_terrain.hpp reads the packed float triples and footer separately.
+    n = len(lights)//12
+    return (struct.pack("<II", count-n, 8+len(records)) + records +
+            objects[pool:] + lights + struct.pack("<I4s", n, b"CTF1"))
+
+
+def pack_lump(files, capacity, world_name="fay1.world", world_at=15616, *, guest_torches=False):
     """Build the host's sorted, 128-byte aligned LMP directory."""
+    # The authored opening packs rely on the original actor creation order
+    # for spawn scatter. Generated populations use native lights instead.
+    if not guest_torches and "objects.ob" in files:
+        files = {**files, "objects.ob": native_torches(files["objects.ob"])}
     names = sorted(files)
     data = bytearray(capacity)
     struct.pack_into("<I",data,0,len(names))
@@ -410,7 +445,7 @@ def forest_area(host,source,folder,*,campaign=False,net=None):
     files["script.scr"] = (script[:start_data]+b"".join(strings[i:i+4][::-1] for i in range(0,len(strings),4))
                            +script[start_data+len(strings):])
     files["script.scr"] = guard_leader_scene(files["script.scr"])
-    (folder/"faydark.bin").write_bytes(struct.pack("<I",start//2048)+pack_lump(files,size))
+    (folder/"faydark.bin").write_bytes(struct.pack("<I",start//2048)+pack_lump(files,size,guest_torches=True))
     with (folder/"faydark.caq").open("wb") as out:
         con.assets.build(source,"world/faydark1",out,vq=True,assembly=partial(con_forest.terrain,rooms=rooms) if rooms else None)
 
@@ -505,7 +540,7 @@ def village(source, key, world, arrival):
     sky = {name:source.read(*extent) for name,extent in
            source.entries(key.rsplit("/",1)[0]+"/dome.lmp").items()}
     spawn=list(con_rooms.select(con_rooms.entries(con.objects(files["objects.ob"])),"intro").position)
-    initial = pack_lump(files,0x95800-2048) + pack_lump(sky,965248)
+    initial = pack_lump(files,0x95800-2048,guest_torches=True) + pack_lump(sky,965248)
     # The host restores defeated actors but resets the CON quest variable.
     # On arrival the guard trigger should restore the flag, not repeat the
     # initial warning. Reuse the donor's setv("ke_goblinQuestDone",1) call.
@@ -524,7 +559,7 @@ def village(source, key, world, arrival):
     # three pushes, setv, cleanup and two zero-primary operations.
     script[code+warning+28:code+warning+76] = script[code+setter-24:code+setter+16]+struct.pack("<II",89,89)
     files["script.scr"] = script
-    return initial,spawn,pack_lump(files,0x95800-2048)
+    return initial,spawn,pack_lump(files,0x95800-2048,guest_torches=True)
 
 
 def vocabulary(blob):

@@ -964,9 +964,14 @@ int main(int argc, char **argv) {
         if(!trial.empty()){
             auto hub=ps2::disc::find("bg/data/hub.gob");
             auto& entry=ps2::campaign::kelethin;
-            entry.checkpoints=ps2::os::env("RTA_CON_CHECKPOINTS")=="1" &&
-                ps2::os::env("RTA_READONLY")=="0" && !ps2::os::env("RTA_LIBRARY_SESSION").empty() &&
-                ps2::os::path(ps2::os::env("RTA_SAVES"))==ps2::os::path(trial)/"Universal";
+            const auto saves=ps2::os::path(ps2::os::env("RTA_SAVES"));
+            const bool writable=ps2::os::env("RTA_CON_CHECKPOINTS")=="1" &&
+                ps2::os::env("RTA_READONLY")=="0" && !ps2::os::env("RTA_LIBRARY_SESSION").empty();
+            entry.permanent=writable && saves.is_absolute() && saves.filename()=="Universal" &&
+                saves==ps2::os::path(ps2::os::env("RTA_CON_LIBRARY")) &&
+                ps2::os::env("RTA_CON_ROUTE_CHECKPOINTS")=="1" &&
+                ps2::os::env("RTA_CON_TEST_HUB").empty() && ps2::os::env("RTA_CON_TRAVEL")!="1";
+            entry.checkpoints=entry.permanent || (writable && saves==ps2::os::path(trial)/"Universal");
             std::ifstream input(ps2::os::path(trial)/"entry.bin",std::ios::binary);
             std::uint32_t sector{};
             if(!ps2::visual::nativeStartup || !hub ||
@@ -1033,6 +1038,7 @@ int main(int argc, char **argv) {
                 c.offset=std::uint64_t(sector)*2048;
             }
             std::ifstream rooms(ps2::os::path(trial)/"campaign.txt");
+            if(entry.permanent && !rooms)return 1;
             if(rooms){
                 if(travel || !entry.caves[0].key ||
                    (entry.checkpoints && ps2::os::env("RTA_CON_ROUTE_CHECKPOINTS")!="1"))return 1;

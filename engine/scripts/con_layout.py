@@ -29,12 +29,8 @@ class Layout:
         return collision(world,self.transforms,auto_bounds=True)
 
 
-def barriers(layout,rows,offset=(0,0,0)):
-    """Close unused branches with Reborn's solid Blocker actors.
-
-    A unique quest-bearing terminator cannot be copied to plug another door.
-    Keep the unused sockets in the layout report for later art review.
-    """
+def closures(layout,rows,offset=(0,0,0)):
+    """The same opening, facing and floor for collision and visible masonry."""
     for port in layout.openings:
         x,y=360*port.x,360*port.y
         dx,dy=((1,0),(0,1),(-1,0),(0,-1))[port.side]
@@ -42,9 +38,35 @@ def barriers(layout,rows,offset=(0,0,0)):
         candidates=[p for k,p,_,_ in rows if k==port.kind]
         require(candidates,"No placed marker at "+str(port))
         _,_,z=min(candidates,key=lambda p:(p[0]-x)**2+(p[1]-y)**2)
+        yield x-24*dx+offset[0],y-24*dy+offset[1],z+offset[2],dx,dy,width
+
+
+def barriers(layout,rows,offset=(0,0,0)):
+    """Never duplicate a quest-bearing terminator to close a spare branch."""
+    for x,y,z,dx,dy,width in closures(layout,rows,offset):
         for u in range(30-width,width,60):
-            yield ("Blocker",(x-24*dx-u*dy+offset[0],y-24*dy+u*dx+offset[1],z+offset[2]),
+            yield ("Blocker",(x-u*dy,y+u*dx,z),
                    0,{"radius":"35"})
+
+
+def masonry(closure):
+    """Staggered, bevelled blocks facing back into the playable room."""
+    x,y,z,dx,dy,width=closure
+    for row in range(4):
+        bottom=-48+row*78
+        for column in range(-width-90*(row%2),width,180):
+            left,right=max(column,-width),min(column+180,width)
+            top=bottom+78
+            depth=30+(column//90+row*3)%7
+            # Front, four sloped edges and a top surface. Intersect the
+            # ground on the first course so uneven floors leave no seam.
+            vertices=[]
+            for inset,d in ((0,-20),(6,depth)):
+                for u,h in ((left+inset,bottom+inset),(left+inset,top-inset),
+                            (right-inset,top-inset),(right-inset,bottom+inset)):
+                    vertices.append((x-d*dx-u*dy,y-d*dy+u*dx,z+h))
+            vertices.extend((x+40*dx-u*dy,y+40*dy+u*dx,z+top) for u in (left,right))
+            yield vertices, ((4,5,6,7),(0,1,5,4),(1,2,6,5),(2,3,7,6),(3,0,4,7),(1,8,9,2))
 
 
 def ports(area,key):

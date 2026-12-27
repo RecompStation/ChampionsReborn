@@ -117,8 +117,10 @@ struct Lobby {
     unsigned con=0,confirmedCon=0,conStatus=0;
     unsigned conEdition()const{
         auto profile=std::getenv("RTA_CON_PROFILE");
-        if(!profile || !std::getenv("RTA_CON_ONLINE"))return 0;
-        return !std::strcmp(profile,"con-us")?193:!std::strcmp(profile,"con-eu")?195:0;
+        auto protocol=std::getenv("RTA_CON_ONLINE");
+        if(!profile || !protocol || std::strcmp(protocol,"native"))return 0;
+        // Distinct from the old preview's 193..196. No native resume yet.
+        return !std::strcmp(profile,"con-us")?197:!std::strcmp(profile,"con-eu")?199:0;
     }
     // Launcher response for a host-only start (0 idle, 1 awaiting server, 2 offer local play).
     unsigned soloStart=0;
@@ -173,6 +175,9 @@ struct SaveAccess {
     bool temporary() const {return network && !permitted;}
 };
 inline SaveAccess saveAccess;
+// Even values identify the current area. The low bit marks a confirmed
+// host publication. A late writer cannot signal a different area or room.
+inline std::atomic<unsigned> conSaveEpoch{2};
 
 // Mode 3 runs only on its owner's machine. Broadcast the outcome on the
 // synchronized pad timeline, never a slot number or a card image.

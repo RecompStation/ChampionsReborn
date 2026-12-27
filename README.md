@@ -27,21 +27,15 @@ On the **Play** tab, choose your required Return To Arms ISO and select **Build*
 
 The launcher stores generated files under `engine/build/con-assets` by RTA and CON edition. Use **Choose ISO** to switch between previously built CON editions for the same RTA edition and language. A matching build shows **Ready** immediately. **Play** reuses it. If the disc, language or asset tools change, select **Build** again. **Rebuild** verifies the ISO and regenerates the campaign. **Unlink ISO** keeps the ISO, cached assets and saves. RTA works without CON.
 
-Choose **Play** and then **Modes > player count > Campaign > Champions of Norrath (No Saves)**. Both campaigns use native rendering when the CON build is active. End-to-end campaign testing is ongoing.
-Progress is discarded when you leave the campaign. Machine state snapshots
-are disabled. Use Return to Arms for normal saved gameplay.
+Choose **Play** and then **Modes > player count > Campaign > Champions of Norrath** in the first launcher window. Save at an in-game savepoint. To resume, enter CON and choose **Load Saved Game** from Pause. CON and RTA have separate campaign slots and share character progress. Secondary instances use temporary storage. Machine state snapshots remain disabled for CON. End-to-end campaign testing is ongoing.
 
-### Online CON preview
+### Online CON in development builds
 
 Rebuild your RTA edition and build CON on the Play tab on each computer. US and EU RTA players can share a room. Everyone needs the same CON edition and matching gameplay updates. The forest layouts differ between CON editions.
 
 1. Host a multiplayer room in the primary game window. Choose **Select Mode → New Campaign → Champions of Norrath** and select the difficulty.
-2. Everyone imports or creates a character. Guests choose **Join CON preview**. The host selects **Start Game**. Leave the game running while the exploration window opens.
-3. Move with **WASD**, attack with **J** or **K**, and press **F** to regroup. The host controls travel, pickups, dialogue (**E** and arrow keys), the journal (**Q**), inventory (**I**) and potions (**H**). The host can exit with **Esc** outside menus. Closing any exploration window ends the session for everyone.
-
-The host keeps one automatic checkpoint per CON edition and difficulty. **New Campaign** replaces that slot after the first synchronized frame and retains one previous copy. After a disconnect, create a fresh room with the same host and choose **Load Campaign → Champions of Norrath** at the same difficulty. Guests reselect characters and regroup near the host.
-
-This preview covers Kelethin and two forest sectors. Party level affects combat. Players use the test model and share resources. Online progress stays separate from CON Characters, offline exploration and RTA saves.
+2. Everyone imports or creates a character. Guests choose **Join CON**. The host selects **Start Game**. Play continues in the existing game window.
+3. When the host saves, each guest with saves enabled can confirm a separate local checkpoint for solo play. Leave a free CON slot for the first guest save. Wait for everyone to finish saving before continuing. Online CON loading and reconnect are still pending.
 
 ### Universal saves in this checkout
 

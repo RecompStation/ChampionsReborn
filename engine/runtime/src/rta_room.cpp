@@ -22,6 +22,7 @@ static auto GetTickCount64(){
 }
 #endif
 #include "ps2/rta_room.hpp"
+#include "ps2/rta_campaign.hpp"
 #include "ps2/rta_drop.hpp"
 #include "engine/nine_slice.hpp"
 #include "ps2/rta_archive.hpp"
@@ -3642,6 +3643,7 @@ bool goldPickup(Cpu &cpu){
 // until the original return label, never on the host's C++ call stack.
 namespace {
 struct DiscLoop {
+    unsigned guestOffer=0,lastOffer=0;
     bool collecting=false, running=false, callbacks=false;
     unsigned mask=0, tick=0, completed=0, consumed=0, commands=0;
     unsigned char tails[4][nativeProbe::tailBytes]{}, input[4][8]{}, oldPads[352]{}, rows[4*0x44e0]{}, saved[0x50]{};
@@ -3688,6 +3690,8 @@ void resetDiscLoop(){
     endDiscBrowser();
     endDiscCallbacks();
     if(loop.running){loop.reset=true;return;}
+    conSaveEpoch.store((conSaveEpoch.load()&~1u)+2);
+    loop.guestOffer=loop.lastOffer=0;
     loop.actor=loop.cursor=loop.pending=loop.predictions=0;
     loop.tick=loop.commands=loop.completed=loop.comparisons=0;
     loop.checkReplies=loop.departing=loop.announced=0;
@@ -4103,6 +4107,12 @@ static bool discExchange(unsigned char *pads){
     constexpr unsigned stride=nativeProbe::discStride, base=6316;
     unsigned char wire[4*stride]{};
     std::memcpy(wire,pads,36);
+    // Native disc sessions do not use the legacy pickup-intent marker.
+    // This is only an invitation. Each guest still confirms locally.
+    if(lobbyState.con && !localSeat && (conSaveEpoch.fetch_and(~1u)&1u)){
+        wire[35]=2;
+        std::fprintf(stderr,"[room] CON host checkpoint committed\n");
+    }
     auto local=loop.table+localSeat*0x44e0+base;
     if(loop.tick && !loop.running)
         std::memcpy(wire+36,local+12*(loop.tick&255),12);
@@ -4111,6 +4121,13 @@ static bool discExchange(unsigned char *pads){
     std::memcpy(wire+40,&view,2);
     std::memcpy(wire+48,loop.tails[localSeat],nativeProbe::tailBytes);
     if(!callLauncher(11,stride,0,wire))return false;
+    if(lobbyState.con && wire[35]==2){
+        wire[35]=0;
+        if(localSeat && ps2::campaign::kelethin.checkpoints && loop.tick &&
+           (!loop.lastOffer || loop.tick-loop.lastOffer>=600)){
+            loop.guestOffer=loop.lastOffer=loop.tick;
+        }
+    }
     std::memset(loop.tails,0,sizeof loop.tails);
     for(unsigned i=0;i<seats;++i){
         const auto record=wire+i*stride+36;
@@ -5043,15 +5060,30 @@ void finishDiscFrame(){
             send(regional(0x1c59d0,0x1c66c8u),1,count-1,2,8);
         }
     }
+    auto openSaveBrowser=[&](unsigned owner){
+        constexpr unsigned top=0x1fff000;
+        Preserve<4096> scratch(top-4096);
+        Cpu c{};c.budget=200000;
+        set32(c.r[29],top);set32(c.r[31],0x100000);set32(c.r[4],owner);
+        call(c,regional(0x2175b4,0x2181e4u),0);
+    };
+    // finishDiscFrame follows presentation, with the confirmed input
+    // already consumed. Opening the local browser here cannot replay it.
+    if(loop.guestOffer){
+        if(loop.reset || loop.ending || loop.departing || loop.tick-loop.guestOffer>300)
+            loop.guestOffer=0;
+        else if(!discBrowserActive && ld32(discAddr::browser())==0xffffffffu &&
+                privateSave.owner==4 && importSignal.owner==4 &&
+                ld32(regional(0x4f4074,0x4f5974u))==0xffffffffu &&
+                ld32(regional(0x4f40e8,0x4f59e8u))==0xffffffffu){
+            loop.guestOffer=0;
+            openSaveBrowser(localSeat);
+            std::fprintf(stderr,"[room] CON guest checkpoint offered P%u\n",localSeat+1);
+        }
+    }
     if(!loop.reset && areaKey==0xe48d64ec && loop.tick>=1100 && loop.tick<=1700 &&
        loop.tick%50==0 && os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_BROWSER")=="1"){
-        if(loop.tick==1100){
-            constexpr unsigned top=0x1fff000;
-            Preserve<4096> scratch(top-4096);
-            Cpu c{};c.budget=200000;
-            set32(c.r[29],top);set32(c.r[31],0x100000);set32(c.r[4],os::env("RTA_DISC_HOST_SAVE")=="1"?0:1);
-            call(c,regional(0x2175b4,0x2181e4u),0);
-        }
+        if(loop.tick==1100)openSaveBrowser(os::env("RTA_DISC_HOST_SAVE")=="1"?0:1);
         std::fprintf(stderr,"[room] disc browser tick %u mode %d owner %u stage %u online %u\n",
                      loop.tick,int(ld32(discAddr::browser())),ld8(regional(0x4f923c,0x4fab3cu)),privateSave.stage,ld8(layout().online));
     }
@@ -5483,7 +5515,7 @@ void join(const std::string &ip) {
 bool Lobby::ready() const {
     if(!occupied || occupied>4 || character.empty())return false;
     if(con){
-        if(occupied<2 || mode!=0 || !conEdition() || (con!=conEdition() && con!=conEdition()+1))return false;
+        if(occupied<2 || mode!=0 || con!=conEdition())return false;
         for(unsigned i=0;i<occupied;++i)if(cards[i][6]!=con)return false;
     }
     if(occupied==1 && (!hosting || localSeat || mode>=3))return false;
@@ -5645,7 +5677,9 @@ void stage(bool start){
     s.locked=message[0]!=0;
     std::memcpy(s.cards,message+2,sizeof s.cards);
     if(message[0]!=2 || state!=staging)return;
-    if(s.con || !s.ready() || (s.mode==1 && hosting && !validCampaign(campaign))){fail();return;}
+    if(s.con)std::fprintf(stderr,"[room] native CON commit %u P%u ready %u cards %u/%u difficulty %u seats %u\n",
+        s.con,localSeat+1,unsigned(s.ready()),s.cards[0][6],s.cards[1][6],s.cards[0][4],occupied);
+    if(!s.ready() || (s.mode==1 && hosting && !validCampaign(campaign))){fail();return;}
     const unsigned value=s.cards[0][4];
     if(s.mode==0){
         if(value<2 || value>4 || (hosting && (value!=1+s.newDifficulty || s.newDifficulty>s.unlocked()))){
@@ -5941,9 +5975,11 @@ static bool startDiscCampaign(){
             Cpu probe{};probe.budget=10000;
             set32(probe.r[29],top);set32(probe.r[31],0x100000);
             call(probe,regional(0x1ec300,0x1ed078u),0);
-            if(probe.pc!=0x100000 || probe.r[2].w[0]!=discAddr::levels()+8*(side && route))return false;
+            // CON routes both alignments to Kelethin in the first hub slot.
+            const bool secondHub=!lobbyState.con && side && route;
+            if(probe.pc!=0x100000 || probe.r[2].w[0]!=discAddr::levels()+8*secondHub)return false;
         }
-        std::fprintf(stderr,"[room] disc campaign hub and hub2 verified\n");
+        std::fprintf(stderr,lobbyState.con?"[room] CON shared hub verified\n":"[room] disc campaign hub and hub2 verified\n");
     }
     std::fprintf(stderr,"[room] disc campaign launch %s difficulty %u players %u\n",
                  reinterpret_cast<const char*>(g_ram+destinationAddress),difficulty,seats);

@@ -498,13 +498,13 @@ sealed partial class OnlineRoom : IDisposable
                 published=listing;
                 outgoing=[2,..listing];
             }else if(!live && pending!=0 && accepted!=pending &&
-                    (snapshot[7]==0 || ConReady() && card[7]==snapshot[7]) &&
+                    (snapshot[7]==0 || CampaignReady() && card[7]==snapshot[7]) &&
                     card.AsSpan(1).SequenceEqual(snapshot.AsSpan(1+7*seat,7)) &&
                     (seat!=0 || card[0]==snapshot[0])){
                 accepted=pending;
                 outgoing=[3,..BitConverter.GetBytes(pending)];
             }else if(!live && pending==0 && seat==0 && command[1]==1 &&
-                     (snapshot[7]==0 || ConReady())){
+                     (snapshot[7]==0 || CampaignReady())){
                 if(soloDeadline==0){
                     outgoing=[1,(byte)joined,..snapshot];
                     if(CanStartSolo(command))soloDeadline=Environment.TickCount64+2000;
@@ -526,6 +526,12 @@ sealed partial class OnlineRoom : IDisposable
     readonly System.Threading.Channels.Channel<byte[]>[] conInbox=Enumerable.Range(0,4)
         .Select(_=>System.Threading.Channels.Channel.CreateBounded<byte[]>(8)).ToArray();
     int conTick;
+    // Native campaigns stay in the normal controller stream. Older preview
+    // clients cannot acknowledge these codes and must never start a peer.
+    bool CampaignReady()=>snapshot[7] is 197 or 199
+        ? snapshot[0]==0 && joined is >=2 and <=4 && snapshot[5] is >=2 and <=4 &&
+          Enumerable.Range(0,joined).All(i=>snapshot[7*i+7]==snapshot[7] && snapshot[7*i+1]!=0)
+        : ConReady();
     bool ConReady()=>snapshot[0]==0 && snapshot[7] is >=193 and <=196 && joined>=2 &&
         snapshot[5] is >=2 and <=4 && Enumerable.Range(0,joined).All(i=>
             snapshot[7*i+7]==snapshot[7] && snapshot[7*i+1] is >=1 and <=7 &&
@@ -1562,7 +1568,7 @@ sealed partial class OnlineRoom : IDisposable
 // The child process receives a random, same-user pipe name. No local TCP service.
 sealed class GameLink : IDisposable
 {
-    readonly Func<System.Diagnostics.ProcessStartInfo>? conStart;
+    readonly byte nativeCampaign;
     readonly NamedPipeServerStream pipe;
     readonly string service;
     readonly string? projectId;
@@ -1604,22 +1610,12 @@ sealed class GameLink : IDisposable
         ConfigureRoom(start.Environment,game);
         content=start.Environment.TryGetValue("RTA_CONTENT_HASH",out var digest) ? digest??"" : "";
         start.Environment.Remove("RTA_CON_ONLINE");
-        int discArg=start.ArgumentList.IndexOf("--disc")+1;
-        if(discArg>0 && discArg<start.ArgumentList.Count && content.Length==64 &&
-           start.Environment.TryGetValue("RTA_CON_ENGINE",out var engine) && engine!=null &&
-           start.Environment.TryGetValue("RTA_CON_ROOT",out var campaigns) && campaigns!=null &&
-           start.Environment.ContainsKey("RTA_CON_PROFILE")){
-            string script=Path.Combine(engine,"scripts","con_online.py");
-            if(File.Exists(script)){
-                start.Environment["RTA_CON_ONLINE"]="1";
-                conStart=()=>{
-                    var info=new System.Diagnostics.ProcessStartInfo(OperatingSystem.IsWindows()?
-                        Path.Combine(engine,"tools","portable","python","python.exe"):"python3");
-                    foreach(var arg in new[]{"-I","-B",script,campaigns,start.ArgumentList[discArg],content})
-                        info.ArgumentList.Add(arg);
-                    return info;
-                };
-            }
+        if(start.Environment.TryGetValue("RTA_CON_ASSETS",out var assets) && assets!=null &&
+           File.Exists(Path.Combine(assets,"campaign.txt")) &&
+           start.Environment.TryGetValue("RTA_CON_PROFILE",out var profile) &&
+           start.Environment.TryGetValue("RTA_ORIGINAL_LOOP",out var loopMode) && loopMode=="1"){
+            nativeCampaign=profile switch { "con-us"=>197, "con-eu"=>199, _=>0 };
+            if(nativeCampaign!=0)start.Environment["RTA_CON_ONLINE"]="native";
         }
         pal=game=="rta-eu-101";
         usSimulation=(pal || game=="rta") && start.Environment.TryGetValue("RTA_US_SIMULATION",out var option) &&
@@ -1654,7 +1650,6 @@ sealed class GameLink : IDisposable
     {
         OnlineRoom? room = null;
         Task<byte[]>? transfer = null;
-        Task? conSession=null;
         try
         {
             await pipe.WaitForConnectionAsync();
@@ -1670,7 +1665,6 @@ sealed class GameLink : IDisposable
                     {
                         case 1:
                             room?.Dispose();
-                            conSession=null;
                             transfer=null;
                             room = new OnlineRoom(relayOnly,localCheckpoints);
                             string profile=Encoding.ASCII.GetString(command,2,2)+Encoding.ASCII.GetString(command,8,8);
@@ -1726,26 +1720,18 @@ sealed class GameLink : IDisposable
                             // Negotiate on the first fixed-size reply so older runners
                             // and launchers never see an unexpected pipe payload.
                             bool withNames=command[2]==1;
+                            if(command[15]!=0 && command[15]!=nativeCampaign)
+                                throw new InvalidDataException("Incompatible campaign runner. Rebuild the game.");
                             if(withNames)await pipe.ReadExactlyAsync(heroName);
                             if(command[1]==2 && room!.ConfirmOffline(command) is OnlineRoom local){
                                 room.Dispose();
                                 room=local;
                                 CurrentCode=0;
                             }
-                            if(conSession==null){
-                                await room!.Stage(command,reply,withNames?heroName:null,lobbyNames);
-                                if(reply[0]==2 && reply[8]!=0){
-                                    if(conStart==null || command[15]!=reply[8])throw new InvalidDataException("CON not accepted");
-                                    conSession=room.RunCon(conStart());
-                                }
-                            }
-                            if(conSession!=null){
-                                // The peer may close its lobby immediately after the final barrier.
-                                reply[8]=command[15];
-                                reply[0]=1;
-                                reply[30]=(byte)(!conSession.IsCompleted?10:conSession.IsCompletedSuccessfully?11:12);
-                                if(conSession.IsFaulted)Console.Error.WriteLine(conSession.Exception?.GetBaseException().Message);
-                            }
+                            await room!.Stage(command,reply,withNames?heroName:null,lobbyNames);
+                            if(reply[0]==2 && reply[8]!=0 &&
+                               (reply[8]!=nativeCampaign || command[15]!=reply[8]))
+                                throw new InvalidDataException("Native CON campaign not accepted");
                             reply[31]=1;
                             await pipe.WriteAsync(reply);
                             if(withNames)await pipe.WriteAsync(lobbyNames);

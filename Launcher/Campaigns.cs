@@ -58,6 +58,9 @@ partial class Champions {
     async Task<bool> MountCampaign(ProcessStartInfo game){
         game.Environment.Remove("RTA_CON_PROFILE");
         game.Environment.Remove("RTA_CON_ASSETS");
+        foreach(var key in new[]{"RTA_CON_LIBRARY","RTA_CON_CHECKPOINTS","RTA_CON_ROUTE_CHECKPOINTS",
+                                 "RTA_CON_TRAVEL","RTA_CON_TEST_HUB"})
+            game.Environment.Remove(key);
         game.Environment["RTA_CON_ROOT"]=campaignRoot;
         game.Environment["RTA_CON_ENGINE"]=engine;
         await RefreshCampaign();

@@ -283,13 +283,27 @@ def con_location():
 ROUTE_LAYOUT = "con-route-1"
 
 
+def permanent_con(root):
+    library=os.environ.get("RTA_CON_LIBRARY")
+    if not library:
+        return False
+    require(root.is_absolute() and root.name=="Universal" and root==Path(library)
+            and root.resolve()==root and os.environ.get("RTA_CON_CHECKPOINTS")=="1"
+            and os.environ.get("RTA_CON_ROUTE_CHECKPOINTS")=="1"
+            and not os.environ.get("RTA_CON_TEST_HUB") and os.environ.get("RTA_CON_TRAVEL")!="1"
+            and Path(os.environ["RTA_CON_ASSETS"]).resolve() not in root.parents,
+            "Invalid permanent CON library or developer route.")
+    return True
+
+
 def check_con_session(book, root):
+    permanent=permanent_con(root)
     if os.environ.get("RTA_CON_ROUTE_CHECKPOINTS")=="1":
         trial=Path(os.environ["RTA_CON_ASSETS"])
         require(os.environ.get("RTA_CON_CHECKPOINTS")=="1" and
                 not os.environ.get("RTA_CON_TEST_HUB") and
-                root==trial/"Universal" and root.resolve()==root and
-                (trial/"campaign.txt").is_file(), "Expected a disposable campaign library.")
+                (permanent or root==trial/"Universal" and root.resolve()==root) and
+                (trial/"campaign.txt").is_file(), "Expected a compatible campaign library.")
         from con_slots import SLOTS
         rows=[line.split() for line in (trial/"campaign.txt").read_text().splitlines()]
         require(len(rows)==len(SLOTS) and all(len(row)==6 for row in rows) and
@@ -326,6 +340,125 @@ def con_slot(book, key):
 
 def native_slots(book, con):
     return book.get("kelethin_slots", [None]*SLOTS) if con else book["visible"]
+
+
+def guest_checkpoint(book, local_card, seat, hero, revision, *, previous=None):
+    """Project a synchronized local CON checkpoint into a guest-owned slot.
+
+    Input is the guest's own native snapshot after a confirmed joint save,
+    never a peer's card. Return a card projection without publishing it.
+    Seat indices are zero based and seat zero belongs to the host.
+    """
+    from con_slots import BY_SLOT
+    rows=seats(local_card)
+    require(area(local_card) in BY_SLOT and 0<seat<4 and (len(rows)==1 or seat<len(rows)),
+            "Invalid CON guest checkpoint.")
+    # The original online browser serializes its owner in row zero, even
+    # when the owner is P2-P4. Full party snapshots retain the seat index.
+    pos=rows[0 if len(rows)==1 else seat]
+    record=local_card[pos:pos+HERO]
+    check_hero(record)
+    owner=book["heroes"].get(hero)
+    if hero is None:
+        # A freshly created lobby hero has no Universal identity until reload.
+        require(previous is None and revision==0 and not any(record[20:32]) and 0 in record[:20],
+                "Expected a newly created guest character.")
+    else:
+        require(owner and owner["revision"]==revision, "Reload the guest character before saving.")
+        if previous and not any(record[20:32]):
+            run=book["runs"].get(previous,{})
+            require(run.get("new_guest_seat")==seat and run.get("guest_session")==os.environ.get("RTA_LIBRARY_SESSION")
+                    and run.get("guest_session"), "Unbound guest character.")
+            record=record[:20]+tagged(owner)[20:32]+record[32:]
+        require(record[20:22]==b"RB" and record[22:32].hex()==owner["token"] and
+                0 in record[:20], "Guest character does not match the local seat.")
+    slots=native_slots(book,True)
+    if previous is None:
+        index=next((i for i,key in enumerate(slots) if not key and (i or not book.get("import"))),None)
+    else:
+        run=book["runs"].get(previous)
+        require(previous in slots and run and run.get("shared_guest")==hero and
+                run["party"]==[hero], "Shared campaign changed. Reload before saving.")
+        index=slots.index(previous)
+    require(index is not None, "No free CON slot for the shared checkpoint.")
+    # Each hero is preceded by its own 14-byte return location. Drop all
+    # other seats, including inactive rows left over from larger parties.
+    first=FIRST-14
+    data=bytearray(local_card)
+    data[first:first+4*STRIDE]=local_card[pos-14:pos]+record+bytes(3*STRIDE)
+    struct.pack_into("<H",data,0x6a,1)
+    struct.pack_into("<I",data,0x31c,1)
+    return index,bytes(data)
+
+
+def save_guest(root, local_card, seat, hero, revision, base, *, previous=None, receipt=None):
+    """Commit a confirmed checkpoint. Keep the returned generation and run locally."""
+    from con_slots import BY_SLOT
+    require(os.environ.get("RTA_READONLY")!="1", "Temporary instance.")
+    with locked(root):
+        require(pointer(root)==base, "Guest library changed. Reload before saving.")
+        book=read(root,base)
+        require(not base or book["gameplay"]==os.environ["RTA_CONTENT_HASH"])
+        require(check_con_session(book,root)==ROUTE_LAYOUT)
+        index,data=guest_checkpoint(book,local_card,seat,hero,revision,previous=previous)
+        session=os.environ["RTA_LIBRARY_SESSION"]
+        require(re.fullmatch("[0-9a-f]{32}",session))
+        created=hero is None or (previous and book["runs"][previous].get("new_guest_seat")==seat)
+        if hero is None:
+            clean,_=inventory(data[FIRST:FIRST+HERO])
+            hero=register(book,clean)
+            data=data[:FIRST+20]+tagged(book["heroes"][hero])[20:32]+data[FIRST+32:]
+        location=BY_SLOT[area(data)]
+        canonical=location.encode().ljust(20,b"\0")+data[20:]
+        key=ingest(book,canonical,previous,campaign="con",layout=ROUTE_LAYOUT)
+        run=book["runs"][key]
+        require(run["party"]==[hero] and (previous is None or previous==key))
+        run.update(entry="savepoint",shared_guest=hero)
+        if created:
+            run.update(guest_session=session,new_guest_seat=seat)
+        book.setdefault("kelethin_slots",[None]*SLOTS)[index]=key
+        if receipt is not None:
+            book["guest_write"]=dict(receipt,run=key,session=session)
+        require(con_slot(book,key)==data, "Guest checkpoint failed round-trip validation.")
+        return commit(root,book,base,guest=receipt is not None),key,book["heroes"][hero]["revision"]
+
+
+def store_guest_card(root, items, seat, identity):
+    """Accept one local guest save. Never ingest the other party records."""
+    require(len(identity)==32 and 0 in identity[:20] and 1<=seat<=3)
+    base=pointer(root)
+    book=read(root,base)
+    session=os.environ["RTA_LIBRARY_SESSION"]
+    prior=book.get("guest_write",{})
+    _,slots=split(items,REGIONS[os.environ["RTA_LIBRARY_GAME"]])
+    hashes={str(i):sha(row) for i,row in slots.items()}
+    previous=None
+    if prior.get("session")==session:
+        require(prior["seat"]==seat and prior["identity"]==sha(identity))
+        previous=prior["run"]
+        hero,=book["runs"][previous]["party"]
+        before=prior["hashes"]
+    else:
+        require(base==os.environ.get("RTA_LIBRARY_BASE","") or book["writer"]==session,
+                "Reload the guest library.")
+        before={str(i):sha(row) for i,row in split(projection(book,con=True),US)[1].items()}
+        hero=None
+        if any(identity[20:]):
+            require(identity[20:22]==b"RB")
+            hero=next((k for k,h in book["heroes"].items() if h["token"]==identity[22:].hex()),None)
+            require(hero, "Guest character missing from the local library.")
+    if hashes==before:
+        return base
+    changed=[i for i in slots if hashes[str(i)]!=before.get(str(i))]
+    require(len(changed)==1 and before.keys()<=hashes.keys(), "Ambiguous guest card update.")
+    data=slots[changed[0]]
+    rows=seats(data)
+    row=0 if len(rows)==1 else seat
+    require(row<len(rows) and data[rows[row]:rows[row]+32]==identity,
+            "Guest seat does not match the selected local hero.")
+    revision=book["heroes"][hero]["revision"] if hero else 0
+    receipt=dict(hashes=hashes,seat=seat,identity=sha(identity))
+    return save_guest(root,data,seat,hero,revision,base,previous=previous,receipt=receipt)[0]
 
 
 def projection(book, code=US, *, con=False):
@@ -405,8 +538,10 @@ def ensure_lineages(book):
     return changed
 
 
-def commit(root, book, expected, writer=""):
+def commit(root, book, expected, writer="", *, guest=False):
     require(pointer(root) == expected, "Progress changed. Reload the library and retry.")
+    if not guest:
+        book.pop("guest_write",None)
     ensure_lineages(book)
     items = projection(book)
     saves.check_slots(None, items)
@@ -522,13 +657,57 @@ def upgrade(book, folder):
     return True
 
 
-def prepare(root):
+def intact_generation(folder):
+    try:
+        if (folder/"library.sha256").read_text()!=sha((folder/"library.json").read_bytes()):
+            return False
+        manifest=folder/"integrity.json"
+        return not manifest.exists() or manifest.read_bytes()==saves.library_integrity(folder)
+    except (FileNotFoundError,UnicodeError):
+        return False
+
+
+def launcher_generation(root):
+    # Never roll back a valid but incompatible schema, content pack or
+    # layout. Only repair a missing pointer or demonstrable file damage.
+    try:
+        version=pointer(root)
+    except ValueError:
+        version=None
+    if version=="":
+        return version
+    if version and intact_generation(root/version):
+        return version
+    for name in ("last-good","previous-good"):
+        marker=root/name
+        if not marker.is_file():
+            continue
+        backup=marker.read_bytes().decode("ascii",errors="replace").strip()
+        if backup!=version and re.fullmatch("[0-9]{19}",backup) and intact_generation(root/backup):
+            break
+    else:
+        raise ValueError("Damaged save library. No verified backup is available.")
+    read(root,backup)
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        target=Path(tmp)/"pointer"
+        saves.durable_file(target,backup.encode())
+        target.replace(root/"current")
+        saves.sync_folder(root)
+    print(f"Recovered save generation {backup}. The latest save was damaged. "
+          "Progress since this backup may be missing.",file=sys.stderr)
+    return backup
+
+
+def prepare(root, *, launcher=False):
     with locked(root):
-        version = pointer(root)
+        version = launcher_generation(root) if launcher else pointer(root)
         book = read(root, version)
+        if launcher and permanent_con(root):
+            check_con_session(book,root)
         changed = bool(version and upgrade(book, root/version))
         changed |= ensure_lineages(book)
-        if version and not (root/version/"roster.txt").is_file():
+        if version and (not (root/version/"roster.txt").is_file() or
+                        (root/version/"roster.txt").read_bytes()!=roster(book)):
             changed = True
         # Prefer existing Reborn slots before filling spare space with originals.
         for code, source, original in sorted(sources(root), key=lambda s: s[2]):
@@ -559,7 +738,8 @@ def save(root, items, *, con=False):
         version = pointer(root)
         book = read(root, version)
         same = book["writer"] == writer
-        require(same or version == os.environ.get("RTA_LIBRARY_BASE", ""),
+        require(same or book.get("guest_write",{}).get("session")==writer or
+                version == os.environ.get("RTA_LIBRARY_BASE", ""),
                 "Another session changed the library. Reload before saving.")
         require(not version or book["gameplay"] == os.environ["RTA_CONTENT_HASH"])
         same = same and book.get("last_con",False)==con
@@ -568,6 +748,11 @@ def save(root, items, *, con=False):
         visible = book.setdefault("kelethin_slots",[None]*SLOTS) if con else book["visible"]
         before = book["last"] if same else {
             str(i): sha(data) for i, data in split(projection(book,con=con), US)[1].items()}
+        if con and permanent_con(root):
+            require(all(not key or i in slots for i,key in enumerate(visible)),
+                    "Incomplete CON card. Existing campaigns were preserved.")
+            require(sum(before.get(str(i))!=sha(data) for i,data in slots.items())<=1,
+                    "Ambiguous CON write. Existing campaigns were preserved.")
         def revisions(key):
             return {h: book["heroes"][h]["revision"] for h in book["runs"][key]["party"] if h} if key else {}
         if not same or "slot_revisions" not in book:
@@ -679,7 +864,8 @@ def manage(root, action, key="", expected="", *, native=False):
         if native:
             writer = os.environ["RTA_LIBRARY_SESSION"]
             require(os.environ.get("RTA_READONLY") != "1" and re.fullmatch("[0-9a-f]{32}", writer))
-            require(book["writer"] == writer or version == os.environ.get("RTA_LIBRARY_BASE", ""),
+            require(book["writer"] == writer or book.get("guest_write",{}).get("session")==writer or
+                    version == os.environ.get("RTA_LIBRARY_BASE", ""),
                     "Another session changed the library.")
             require(book["gameplay"] == os.environ["RTA_CONTENT_HASH"])
             require((root/version/"roster.txt").read_bytes() == roster(book))
@@ -716,8 +902,9 @@ def manage(root, action, key="", expected="", *, native=False):
 if __name__ == "__main__":
     try:
         root = Path(sys.argv[1])
-        version = prepare(root)
-        if len(sys.argv) > 2:
+        launcher=sys.argv[2:]==["--launcher"]
+        version = prepare(root,launcher=launcher)
+        if len(sys.argv) > 2 and not launcher:
             print(json.dumps(manage(root, *sys.argv[2:])))
         else:
             print(version)

@@ -6,7 +6,7 @@ param(
     [string]$ImportFrom,
     [string[]]$Travel,
     [string[]]$Route,
-    [ValidateSet('village','patrol','shop','guard','baskets','edge','fall','portal','quest','forest','caves','clear','gear','walk','respawn','journey','campaign','faydark','greetings','thareil','checkpoint','act-checkpoints','campaign-checkpoint','acceptance')][string]$Arrival = 'village',
+    [ValidateSet('village','patrol','shop','guard','baskets','edge','fall','portal','quest','forest','caves','clear','gear','walk','respawn','journey','campaign','faydark','greetings','thareil','checkpoint','act-checkpoints','campaign-checkpoint','pending-checkpoint','acceptance')][string]$Arrival = 'village',
     [switch]$RtaControl,
     [switch]$Party,
     [switch]$Checkpoints,

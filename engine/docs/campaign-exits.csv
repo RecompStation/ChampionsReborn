@@ -1,0 +1,745 @@
+act,host,disc,source,exit_number,target,method,action,entrance,arrival,exit_xyz,entry_xyz,gate,state,reverse,evidence,walk,interaction,activation,return_check,loader_log
+1,US,US,fay2cut,1,orccave3,script,afterGates,,fay2cut,-,-6842.00 -5457.77 3.18,,no exit predicate,direct,loader,script,script,pending,pending,presentationUSA.log
+1,EU,US,fay2cut,1,orccave3,script,afterGates,,fay2cut,-,-6842.00 -5457.77 3.18,,no exit predicate,direct,pending,script,script,pending,pending,
+1,US,US,faydark1,1,faydark2,push,newWorld7ada,,faydark1,1965.93 -295.99 -120.00,-3786.47 6419.40 -120.00,,no exit predicate,direct,loader,pending,pending,pending,pending,secondUSA.log
+1,EU,US,faydark1,1,faydark2,push,newWorld7ada,,faydark1,1965.93 -295.99 -120.00,-3786.47 6419.40 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark1,2,faydark2,push,newWorld7ada,,faydark1,2123.98 -296.37 -120.00,-3786.47 6419.40 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark1,2,faydark2,push,newWorld7ada,,faydark1,2123.98 -296.37 -120.00,-3786.47 6419.40 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark1,3,faydark2,push,newWorld7ada,,faydark1,2047.80 -297.23 -120.00,-3786.47 6419.40 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark1,3,faydark2,push,newWorld7ada,,faydark1,2047.80 -297.23 -120.00,-3786.47 6419.40 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark1,4,faydark2,push,newWorld7ada,,faydark1,1878.39 -296.18 -126.80,-3786.47 6419.40 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark1,4,faydark2,push,newWorld7ada,,faydark1,1878.39 -296.18 -126.80,-3786.47 6419.40 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark1,5,faydark2,zone,newWorld7ada,,faydark1,1670.68 -513.19 -118.01,-3786.47 6419.40 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark1,5,faydark2,zone,newWorld7ada,,faydark1,1670.68 -513.19 -118.01,-3786.47 6419.40 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark1,1,goblin1_f0,push,newWorldffe4,,faydark1,4617.22 4622.03 -212.14,315.18 359.50 1.33,returnebd7,goblinLeader1Dead,direct,"loader, approach only",entrance fight,pending,pending,pending,secondUSA.log
+1,EU,US,faydark1,1,goblin1_f0,push,newWorldffe4,,faydark1,4617.22 4622.03 -212.14,315.18 359.50 1.33,returnebd7,goblinLeader1Dead,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark1,1,goblin1a_0,push,newWorld4471,,faydark1,3297.84 2922.59 -222.15,315.18 5399.50 1.33,,no exit predicate,direct,loader,pending,pending,pending,pending,secondUSA.log
+1,EU,US,faydark1,1,goblin1a_0,push,newWorld4471,,faydark1,3297.84 2922.59 -222.15,315.18 5399.50 1.33,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark1,1,goblin1a_2,push,newWorld4471,,faydark1,5368.89 2217.96 -222.14,315.18 5399.50 1.33,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark1,1,goblin1a_2,push,newWorld4471,,faydark1,5368.89 2217.96 -222.14,315.18 5399.50 1.33,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark1,1,goblin1a_4,push,newWorld4471,,faydark1,1481.67 4494.88 -222.14,315.18 5399.50 1.33,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark1,1,goblin1a_4,push,newWorld4471,,faydark1,1481.67 4494.88 -222.14,315.18 5399.50 1.33,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark1,1,kelethin,push,newWorldd70a,,faydark1,2219.74 1611.03 -120.00,-1297.62 -1364.91 60.00,,no exit predicate,direct,"loader, normal return",normal,normal,normal,normal,secondUSA.log
+1,EU,US,faydark1,1,kelethin,push,newWorldd70a,,faydark1,2219.74 1611.03 -120.00,-1297.62 -1364.91 60.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark2,1,faydark1,push,newWorldae20,,faydark2,-3653.31 6949.22 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,loader,pending,pending,pending,pending,secondUSA.log
+1,EU,US,faydark2,1,faydark1,push,newWorldae20,,faydark2,-3653.31 6949.22 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark2,2,faydark1,push,newWorldae20,,faydark2,-3840.09 6901.92 -114.77,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark2,2,faydark1,push,newWorldae20,,faydark2,-3840.09 6901.92 -114.77,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark2,3,faydark1,push,newWorldae20,,faydark2,-3782.61 6903.71 -119.12,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark2,3,faydark1,push,newWorldae20,,faydark2,-3782.61 6903.71 -119.12,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark2,4,faydark1,push,newWorldae20,,faydark2,-3701.27 6998.21 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark2,4,faydark1,push,newWorldae20,,faydark2,-3701.27 6998.21 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark2,5,faydark1,push,newWorldae20,,faydark2,-3769.11 6956.66 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark2,5,faydark1,push,newWorldae20,,faydark2,-3769.11 6956.66 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark2,6,faydark1,push,newWorldae20,,faydark2,-3721.80 6898.15 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark2,6,faydark1,push,newWorldae20,,faydark2,-3721.80 6898.15 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark2,7,faydark1,push,newWorldae20,,faydark2,-3660.21 6888.08 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark2,7,faydark1,push,newWorldae20,,faydark2,-3660.21 6888.08 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark2,8,faydark1,push,newWorldae20,,faydark2,-3599.08 6937.54 -122.78,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark2,8,faydark1,push,newWorldae20,,faydark2,-3599.08 6937.54 -122.78,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark2,9,faydark1,push,newWorldae20,,faydark2,-3712.33 6953.29 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark2,9,faydark1,push,newWorldae20,,faydark2,-3712.33 6953.29 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark2,10,faydark1,push,newWorldae20,,faydark2,-3824.47 6953.58 -117.23,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark2,10,faydark1,push,newWorldae20,,faydark2,-3824.47 6953.58 -117.23,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark2,11,faydark1,push,newWorldae20,,faydark2,-3879.44 6928.94 -125.85,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark2,11,faydark1,push,newWorldae20,,faydark2,-3879.44 6928.94 -125.85,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark2,12,faydark1,push,newWorldae20,,faydark2,-3571.17 6983.71 -122.96,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark2,12,faydark1,push,newWorldae20,,faydark2,-3571.17 6983.71 -122.96,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark2,13,faydark1,push,newWorldae20,,faydark2,-3627.12 7000.08 -120.42,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark2,13,faydark1,push,newWorldae20,,faydark2,-3627.12 7000.08 -120.42,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark2,14,faydark1,push,newWorldae20,,faydark2,-3747.87 7014.76 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark2,14,faydark1,push,newWorldae20,,faydark2,-3747.87 7014.76 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark2,15,faydark1,push,newWorldae20,,faydark2,-3814.27 7006.31 -121.38,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark2,15,faydark1,push,newWorldae20,,faydark2,-3814.27 7006.31 -121.38,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark2,16,faydark1,push,newWorldae20,,faydark2,-3872.99 6986.88 -123.73,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark2,16,faydark1,push,newWorldae20,,faydark2,-3872.99 6986.88 -123.73,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark2,17,faydark1,zone,newWorldae20,,faydark2,-3937.68 7248.42 -117.30,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark2,17,faydark1,zone,newWorldae20,,faydark2,-3937.68 7248.42 -117.30,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark2,1,faydark3,push,newWorldca39,,faydark2,-599.83 1784.86 -120.00,6122.61 -3361.62 -120.00,returncfdb,oc_openedGates,direct,loader,pending,pending,pending,pending,forestUSA.log
+1,EU,US,faydark2,1,faydark3,push,newWorldca39,,faydark2,-599.83 1784.86 -120.00,6122.61 -3361.62 -120.00,returncfdb,oc_openedGates,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark2,2,faydark3,push,newWorldca39,,faydark2,-598.49 1710.32 -120.00,6122.61 -3361.62 -120.00,returncfdb,oc_openedGates,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark2,2,faydark3,push,newWorldca39,,faydark2,-598.49 1710.32 -120.00,6122.61 -3361.62 -120.00,returncfdb,oc_openedGates,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark2,3,faydark3,zone,newWorldca39,,faydark2,-687.58 1706.37 -121.01,6122.61 -3361.62 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark2,3,faydark3,zone,newWorldca39,,faydark2,-687.58 1706.37 -121.01,6122.61 -3361.62 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark2,1,goblin2_0,push,newWorldfee8,,faydark2,-6068.60 1979.07 -212.14,4700.11 6766.69 1.04,,no exit predicate,direct,loader,pending,pending,pending,pending,forestUSA.log
+1,EU,US,faydark2,1,goblin2_0,push,newWorldfee8,,faydark2,-6068.60 1979.07 -212.14,4700.11 6766.69 1.04,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark2,1,goblin2_2,push,newWorldfee8,,faydark2,-2114.91 5102.06 -203.24,4700.11 6766.69 1.04,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark2,1,goblin2_2,push,newWorldfee8,,faydark2,-2114.91 5102.06 -203.24,4700.11 6766.69 1.04,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark2,1,orccave1,push,newWorld7493,,faydark2,1606.34 5397.00 -130.83,-31.43 -211.68 -33.21,,no exit predicate,direct,loader,pending,pending,pending,pending,forestUSA.log
+1,EU,US,faydark2,1,orccave1,push,newWorld7493,,faydark2,1606.34 5397.00 -130.83,-31.43 -211.68 -33.21,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark3,1,faydark2,push,newWorld7ada,,faydark3,6119.37 -2964.84 -117.02,-600.51 2033.38 -120.00,,no exit predicate,direct,loader,pending,pending,pending,pending,forestUSA.log
+1,EU,US,faydark3,1,faydark2,push,newWorld7ada,,faydark3,6119.37 -2964.84 -117.02,-600.51 2033.38 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark3,2,faydark2,push,newWorld7ada,,faydark3,6116.11 -2869.65 -120.00,-600.51 2033.38 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark3,2,faydark2,push,newWorld7ada,,faydark3,6116.11 -2869.65 -120.00,-600.51 2033.38 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark3,3,faydark2,zone,newWorld7ada,,faydark3,5976.10 -2802.46 -121.34,-600.51 2033.38 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,faydark3,3,faydark2,zone,newWorld7ada,,faydark3,5976.10 -2802.46 -121.34,-600.51 2033.38 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,faydark3,1,ruinint1,push,newWorldcc64,,faydark3,5700.07 -9648.91 -212.15,5377.20 -6917.10 121.54,return4a67,we_metCommander,direct,loader,pending,pending,pending,pending,forestUSA.log
+1,EU,US,faydark3,1,ruinint1,push,newWorldcc64,,faydark3,5700.07 -9648.91 -212.15,5377.20 -6917.10 121.54,return4a67,we_metCommander,direct,pending,pending,pending,pending,pending,
+1,US,US,goblin1_f0,1,faydark1,push,newWorldae20,,goblin1_f0,300.67 471.52 1.21,4614.23 4474.13 -134.31,,no exit predicate,direct,loader,pending,pending,pending,pending,forestUSA.log
+1,EU,US,goblin1_f0,1,faydark1,push,newWorldae20,,goblin1_f0,300.67 471.52 1.21,4614.23 4474.13 -134.31,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,goblin1_f0,1,goblin1_f1,push,newWorld4471,,!!!closestdynamiclevel,1138.29 -2580.15 -92.15,181.49 357.10 0.94,,no exit predicate,direct,loader,pending,pending,pending,pending,forestUSA.log
+1,EU,US,goblin1_f0,1,goblin1_f1,push,newWorld4471,,!!!closestdynamiclevel,1138.29 -2580.15 -92.15,181.49 357.10 0.94,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,goblin1_f1,1,goblin1_f0,push,newWorld4471,,!!!closestdynamiclevel,179.07 466.85 1.15,1041.01 -2376.85 -1.84,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,goblin1_f1,1,goblin1_f0,push,newWorld4471,,!!!closestdynamiclevel,179.07 466.85 1.15,1041.01 -2376.85 -1.84,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,goblin1_f1,1,goblin1_f2,push,newWorld4471,,!!!closestdynamiclevel,3174.47 1624.12 -92.15,420.79 346.89 -0.90,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,goblin1_f1,1,goblin1_f2,push,newWorld4471,,!!!closestdynamiclevel,3174.47 1624.12 -92.15,420.79 346.89 -0.90,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,goblin1_f2,1,goblin1_f1,push,newWorld4471,,!!!closestdynamiclevel,421.76 469.54 1.15,3348.56 1500.69 1.17,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,goblin1_f2,1,goblin1_f1,push,newWorld4471,,!!!closestdynamiclevel,421.76 469.54 1.15,3348.56 1500.69 1.17,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,goblin1a_0,1,faydark1,push,newWorldae20,,!!!closestdynamiclevel,300.67 5511.52 1.21,3300.71 3024.74 -172.14,,no exit predicate,direct,loader,pending,pending,pending,pending,forestUSA.log
+1,EU,US,goblin1a_0,1,faydark1,push,newWorldae20,,!!!closestdynamiclevel,300.67 5511.52 1.21,3300.71 3024.74 -172.14,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,goblin1a_2,1,faydark1,push,newWorldae20,,!!!closestdynamiclevel,300.67 5511.52 1.21,5206.50 2225.81 -142.04,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,goblin1a_2,1,faydark1,push,newWorldae20,,!!!closestdynamiclevel,300.67 5511.52 1.21,5206.50 2225.81 -142.04,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,goblin1a_4,1,faydark1,push,newWorldae20,,!!!closestdynamiclevel,300.67 5511.52 1.21,1602.20 4496.55 -162.15,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,goblin1a_4,1,faydark1,push,newWorldae20,,!!!closestdynamiclevel,300.67 5511.52 1.21,1602.20 4496.55 -162.15,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,goblin2_0,1,faydark2,push,newWorld7ada,,!!!closestdynamiclevel,4741.16 6949.73 1.17,-5925.81 1983.17 -142.04,,no exit predicate,direct,loader,pending,pending,pending,pending,forestUSA.log
+1,EU,US,goblin2_0,1,faydark2,push,newWorld7ada,,!!!closestdynamiclevel,4741.16 6949.73 1.17,-5925.81 1983.17 -142.04,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,goblin2_0,1,goblin2_1,push,newWorld4471,,!!!closestdynamiclevel,3181.71 8340.15 -92.15 | 3181.71 8340.15 -92.15 | 3181.71 8340.15 -92.15 | 4020.15 9058.29 -92.15,4728.38 3956.06 1.13,,no exit predicate,direct,loader,pending,pending,pending,pending,forestUSA.log
+1,EU,US,goblin2_0,1,goblin2_1,push,newWorld4471,,!!!closestdynamiclevel,3181.71 8340.15 -92.15 | 3181.71 8340.15 -92.15 | 3181.71 8340.15 -92.15 | 4020.15 9058.29 -92.15,4728.38 3956.06 1.13,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,goblin2_1,1,goblin2_0,push,newWorld4471,,!!!closestdynamiclevel,4729.56 4068.25 1.17,3278.99 8136.85 -1.84 | 3278.99 8136.85 -1.84 | 3278.99 8136.85 -1.84 | 3816.85 8961.01 -1.84,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,goblin2_1,1,goblin2_0,push,newWorld4471,,!!!closestdynamiclevel,4729.56 4068.25 1.17,3278.99 8136.85 -1.84 | 3278.99 8136.85 -1.84 | 3278.99 8136.85 -1.84 | 3816.85 8961.01 -1.84,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,goblin2_2,1,faydark2,push,newWorld7ada,,!!!closestdynamiclevel,4741.16 6949.73 1.17,-2224.15 5107.87 -152.05,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,goblin2_2,1,faydark2,push,newWorld7ada,,!!!closestdynamiclevel,4741.16 6949.73 1.17,-2224.15 5107.87 -152.05,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,goblin2_2,1,goblin2_3,push,newWorld4471,,!!!closestdynamiclevel,3181.71 8340.15 -92.15 | 3181.71 8340.15 -92.15 | 3181.71 8340.15 -92.15 | 4020.15 9058.29 -92.15,4728.38 3956.06 1.13,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,goblin2_2,1,goblin2_3,push,newWorld4471,,!!!closestdynamiclevel,3181.71 8340.15 -92.15 | 3181.71 8340.15 -92.15 | 3181.71 8340.15 -92.15 | 4020.15 9058.29 -92.15,4728.38 3956.06 1.13,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,goblin2_3,1,goblin2_2,push,newWorld4471,,!!!closestdynamiclevel,4729.56 4068.25 1.17,3278.99 8136.85 -1.84 | 3278.99 8136.85 -1.84 | 3278.99 8136.85 -1.84 | 3816.85 8961.01 -1.84,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,US,goblin2_3,1,goblin2_2,push,newWorld4471,,!!!closestdynamiclevel,4729.56 4068.25 1.17,3278.99 8136.85 -1.84 | 3278.99 8136.85 -1.84 | 3278.99 8136.85 -1.84 | 3816.85 8961.01 -1.84,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,kelethin,1,faydark1,push,newWorldbeaf,,kelethin,-1264.67 -1265.27 38.77,2232.41 1488.76 -120.00,return2937,ke_goblinQuestDone,direct,"loader, normal lift",normal,normal,normal,normal,islandsUSA.log
+1,EU,US,kelethin,1,faydark1,push,newWorldbeaf,,kelethin,-1264.67 -1265.27 38.77,2232.41 1488.76 -120.00,return2937,ke_goblinQuestDone,direct,normal lift,normal,normal,normal,pending,
+1,US,US,orccave1,1,faydark2,push,newWorld8219,,orccave1,-11.74 16.91 -27.66,1600.44 5254.37 -136.08,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthUSA.log
+1,EU,US,orccave1,1,faydark2,push,newWorld8219,,orccave1,-11.74 16.91 -27.66,1600.44 5254.37 -136.08,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,orccave1,1,orccave2,push,newWorldf22d,,orccave1,2938.84 -2818.33 -116.09,-1744.34 323.13 6.09,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthUSA.log
+1,EU,US,orccave1,1,orccave2,push,newWorldf22d,,orccave1,2938.84 -2818.33 -116.09,-1744.34 323.13 6.09,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,orccave2,1,orccave1,push,newWorld7493,,orccave2,-1742.29 458.00 28.00,2826.26 -2814.67 -46.84,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthUSA.log
+1,EU,US,orccave2,1,orccave1,push,newWorld7493,,orccave2,-1742.29 458.00 28.00,2826.26 -2814.67 -46.84,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,orccave2,1,orccave3,push,newWorld1af,,orccave2,-4021.67 -897.29 -116.53,-6777.13 290.81 4.57,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthUSA.log
+1,EU,US,orccave2,1,orccave3,push,newWorld1af,,orccave2,-4021.67 -897.29 -116.53,-6777.13 290.81 4.57,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,orccave3,1,fay2cut,script,fayDelay,,unnamed,-,-1319.68 3672.03 -118.80,,no exit predicate,direct,loader,script,script,pending,pending,presentationUSA.log
+1,EU,US,orccave3,1,fay2cut,script,fayDelay,,unnamed,-,-1319.68 3672.03 -118.80,,no exit predicate,direct,pending,script,script,pending,pending,
+1,US,US,orccave3,1,orccave2,push,newWorld2fb,,orccave3,-6771.17 451.06 31.31,-3785.14 -896.61 -14.54,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthUSA.log
+1,EU,US,orccave3,1,orccave2,push,newWorld2fb,,orccave3,-6771.17 451.06 31.31,-3785.14 -896.61 -14.54,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,ruinint1,1,faydark3,push,newWorldca39,,ruinint1,5306.75 -6789.10 128.53,5701.30 -9891.42 -117.52,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthUSA.log
+1,EU,US,ruinint1,1,faydark3,push,newWorldca39,,ruinint1,5306.75 -6789.10 128.53,5701.30 -9891.42 -117.52,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,US,ruinint1,1,ruinint2,push,newWorld97a1,,ruinint1,4741.03 -7886.77 120.00,3929.38 -4547.99 120.00,return7158,we_metScout,direct,"loader, scout revisit replay",pending,fixture,fixture,fixture,fourthUSA.log
+1,EU,US,ruinint1,1,ruinint2,push,newWorld97a1,,ruinint1,4741.03 -7886.77 120.00,3929.38 -4547.99 120.00,return7158,we_metScout,direct,scout revisit replay,pending,fixture,fixture,fixture,
+1,US,US,ruinint2,1,actintro,script,toAct2,,presentation,-,-,,no exit predicate,presentation,handoff replay,n/a,n/a,script replay,n/a,
+1,EU,US,ruinint2,1,actintro,script,toAct2,,presentation,-,-,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,
+1,US,US,ruinint2,1,ruinint1,push,newWorldcc64,,ruinint2,3871.11 -4399.07 129.67,4683.78 -7934.94 120.00,return9525,we_foundUnderworld,direct,loader,pending,pending,pending,pending,fourthUSA.log
+1,EU,US,ruinint2,1,ruinint1,push,newWorldcc64,,ruinint2,3871.11 -4399.07 129.67,4683.78 -7934.94 120.00,return9525,we_foundUnderworld,direct,pending,pending,pending,pending,pending,
+2,US,US,anthill1,1,anthill2,push,newWorld4e20,,unnamed,-1439.34 4321.82 0.00 | -1439.34 6481.82 0.00 | -1439.34 4321.82 0.00 | -1439.34 4321.82 0.00,-6473.12 -1849.40 -0.27 | -6473.12 -1849.40 -0.27 | -4130.30 -1678.66 -0.43 | -4130.30 -1678.66 -0.43,,no exit predicate,indirect,loader,pending,pending,pending,pending,firstUSA.log
+2,EU,US,anthill1,1,anthill2,push,newWorld4e20,,unnamed,-1439.34 4321.82 0.00 | -1439.34 6481.82 0.00 | -1439.34 4321.82 0.00 | -1439.34 4321.82 0.00,-6473.12 -1849.40 -0.27 | -6473.12 -1849.40 -0.27 | -4130.30 -1678.66 -0.43 | -4130.30 -1678.66 -0.43,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+2,US,US,anthill2,1,gnomehub,push,newWorlda418,,anthill2,-6839.42 5646.41 15.56 | -6839.42 5646.41 15.56 | -4679.42 5646.41 15.56 | -4679.42 5646.41 15.56,4812.89 239.34 -120.00,returnb295,g_killedAntQueen,indirect,"loader, queen defeat replay",pending,fixture,fixture,pending,firstUSA.log
+2,EU,US,anthill2,1,gnomehub,push,newWorlda418,,anthill2,-6839.42 5646.41 15.56 | -6839.42 5646.41 15.56 | -4679.42 5646.41 15.56 | -4679.42 5646.41 15.56,4812.89 239.34 -120.00,returnb295,g_killedAntQueen,indirect,pending,pending,pending,pending,pending,
+2,US,US,battle1,1,battle3,push,newWorld8164,,battle1,-4257.74 3244.24 -71.21,6112.99 -6452.76 -0.00 | 6112.99 -6452.76 -0.00 | 3236.68 -6658.92 -28.14 | 3236.68 -6658.92 -28.14,returnb9f6,g_returnedDaughter,direct,loader,pending,pending,pending,pending,firstUSA.log
+2,EU,US,battle1,1,battle3,push,newWorld8164,,battle1,-4257.74 3244.24 -71.21,6112.99 -6452.76 -0.00 | 6112.99 -6452.76 -0.00 | 3236.68 -6658.92 -28.14 | 3236.68 -6658.92 -28.14,returnb9f6,g_returnedDaughter,direct,pending,pending,pending,pending,pending,
+2,US,US,battle1,1,lava2,push,newWorld7b5a,,battle1,-5398.29 720.62 -28.14,-6419.65 -755.15 0.00,,no exit predicate,direct,loader,pending,pending,pending,pending,firstUSA.log
+2,EU,US,battle1,1,lava2,push,newWorld7b5a,,battle1,-5398.29 720.62 -28.14,-6419.65 -755.15 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+2,US,US,battle3,1,battle1,push,newWorldd77b,,battle3,6119.66 -6889.91 -0.00 | 6119.66 -6889.91 -0.00 | 3239.66 -6889.91 -0.00 | 3239.66 -6889.91 -0.00,-4309.75 2955.70 0.00,returne24f,!s_armycome / s_armycome + s_killedHorsemen,direct,loader,pending,pending,pending,pending,firstUSA.log
+2,EU,US,battle3,1,battle1,push,newWorldd77b,,battle3,6119.66 -6889.91 -0.00 | 6119.66 -6889.91 -0.00 | 3239.66 -6889.91 -0.00 | 3239.66 -6889.91 -0.00,-4309.75 2955.70 0.00,returne24f,!s_armycome / s_armycome + s_killedHorsemen,direct,pending,pending,pending,pending,pending,
+2,US,US,battle3,1,gothic1,push,setEntraaa72,,battle3,6839.36 2742.28 0.00 | 6839.36 2742.28 0.00 | 3959.36 2742.28 0.00 | 3959.36 2742.28 0.00,359.71 4604.17 -0.00,return12ed,s_killedHorsemen,direct,loader,pending,pending,pending,pending,firstUSA.log
+2,EU,US,battle3,1,gothic1,push,setEntraaa72,,battle3,6839.36 2742.28 0.00 | 6839.36 2742.28 0.00 | 3959.36 2742.28 0.00 | 3959.36 2742.28 0.00,359.71 4604.17 -0.00,return12ed,s_killedHorsemen,direct,pending,pending,pending,pending,pending,
+2,US,US,gnomehub,1,actintro,script,toactthree,,presentation,-,-,,no exit predicate,presentation,handoff replay,n/a,n/a,script replay,n/a,
+2,EU,US,gnomehub,1,actintro,script,toactthree,,presentation,-,-,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,
+2,US,US,gnomehub,1,anthill1,push,newWorld715f,,unnamed,4559.06 2030.59 -120.00,1553.58 4515.80 -0.54 | 1553.58 6675.80 -0.54 | 1553.58 4515.80 -0.54 | 1553.58 4515.80 -0.54,,no exit predicate,indirect,loader,pending,pending,pending,pending,forestUSA.log
+2,EU,US,gnomehub,1,anthill1,push,newWorld715f,,unnamed,4559.06 2030.59 -120.00,1553.58 4515.80 -0.54 | 1553.58 6675.80 -0.54 | 1553.58 4515.80 -0.54 | 1553.58 4515.80 -0.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+2,US,US,gnomehub,1,gothic1,push,setEntra39cc,,gnomehub,3299.49 1916.81 -59.75,-2521.11 6099.64 0.00,return8171,!g_openedCell,direct,loader,pending,pending,pending,pending,forestUSA.log
+2,EU,US,gnomehub,1,gothic1,push,setEntra39cc,,gnomehub,3299.49 1916.81 -59.75,-2521.11 6099.64 0.00,return8171,!g_openedCell,direct,pending,pending,pending,pending,pending,
+2,US,US,gnomehub,1,lava2,push,newWorld6d3,,gnomehub,5221.42 -3602.29 -27.57,-5644.73 -777.99 4.80,,no exit predicate,direct,loader,pending,pending,pending,pending,forestUSA.log
+2,EU,US,gnomehub,1,lava2,push,newWorld6d3,,gnomehub,5221.42 -3602.29 -27.57,-5644.73 -777.99 4.80,,no exit predicate,direct,pending,pending,pending,pending,pending,
+2,US,US,gothic1,1,battle3,push,newWorld8164,,gothic1,361.45 4874.09 0.00,6846.65 2389.41 0.00 | 6846.65 2389.41 0.00 | 3966.65 2389.41 0.00 | 3966.65 2389.41 0.00,return9fc0,!g_openedCell,direct,loader,pending,pending,pending,pending,thirdUSA.log
+2,EU,US,gothic1,1,battle3,push,newWorld8164,,gothic1,361.45 4874.09 0.00,6846.65 2389.41 0.00 | 6846.65 2389.41 0.00 | 3966.65 2389.41 0.00 | 3966.65 2389.41 0.00,return9fc0,!g_openedCell,direct,pending,pending,pending,pending,pending,
+2,US,US,gothic1,1,gnomehub,push,newWorlda418,,gothic1,-2521.37 5913.14 0.00,3299.36 1802.29 -120.00,returnbaff,!g_openedCell / g_exitNav + g_openedCell,direct,loader,pending,pending,pending,pending,thirdUSA.log
+2,EU,US,gothic1,1,gnomehub,push,newWorlda418,,gothic1,-2521.37 5913.14 0.00,3299.36 1802.29 -120.00,returnbaff,!g_openedCell / g_exitNav + g_openedCell,direct,pending,pending,pending,pending,pending,
+2,US,US,gothic1,1,gothic2,push,setEntrae0b9,bossroom,bossroom,678.94 7918.50 0.00,-14157.71 -3599.63 120.00,returnbf4b,g_killedVanarhost + !g_openedCell,direct,loader,pending,pending,pending,pending,thirdUSA.log
+2,EU,US,gothic1,1,gothic2,push,setEntrae0b9,bossroom,bossroom,678.94 7918.50 0.00,-14157.71 -3599.63 120.00,returnbf4b,g_killedVanarhost + !g_openedCell,direct,pending,pending,pending,pending,pending,
+2,US,US,gothic1,2,gothic2,push,setEntradb56,maincastle,maincastle,2846.53 14759.58 0.00,-4700.64 6957.11 120.00,return9fc0,!g_openedCell,direct,quest round trip,pending,fixture,fixture,fixture,
+2,EU,US,gothic1,2,gothic2,push,setEntradb56,maincastle,maincastle,2846.53 14759.58 0.00,-4700.64 6957.11 120.00,return9fc0,!g_openedCell,direct,pending,pending,pending,pending,pending,
+2,US,US,gothic2,1,gothic1,push,setEntra91c4,waterway,waterway,-4882.40 6959.44 120.00,2636.01 14764.17 0.00,,no exit predicate,direct,loader,pending,pending,pending,pending,thirdUSA.log
+2,EU,US,gothic2,1,gothic1,push,setEntra91c4,waterway,waterway,-4882.40 6959.44 120.00,2636.01 14764.17 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+2,US,US,gothic2,2,gothic1,push,setEntra93f0,bossbeat,bossbeat,-14365.58 -3602.52 120.00,491.62 7919.62 0.00,returnf425,g_killedVanarhost,direct,pending,pending,pending,pending,pending,
+2,EU,US,gothic2,2,gothic1,push,setEntra93f0,bossbeat,bossbeat,-14365.58 -3602.52 120.00,491.62 7919.62 0.00,returnf425,g_killedVanarhost,direct,pending,pending,pending,pending,pending,
+2,US,US,gothic2,1,nas,push,newWorld6818,,gothic1,-6971.51 3533.24 60.00,-1806.47 3292.88 1.31,returnd84c,g_openDung,direct,loader,pending,pending,pending,pending,thirdUSA.log
+2,EU,US,gothic2,1,nas,push,newWorld6818,,gothic1,-6971.51 3533.24 60.00,-1806.47 3292.88 1.31,returnd84c,g_openDung,direct,pending,pending,pending,pending,pending,
+2,US,US,gothic2,2,nas,script,nas,,gothic1,-,-1806.47 3292.88 1.31,,no exit predicate,direct,pending,script,script,pending,pending,
+2,EU,US,gothic2,2,nas,script,nas,,gothic1,-,-1806.47 3292.88 1.31,,no exit predicate,direct,pending,script,script,pending,pending,
+2,US,US,lava1,1,lava2,push,newWorld6d3,,lava1,412.59 6320.73 -2.38 | 412.59 6320.73 -2.38 | 412.59 6320.73 -2.38 | 3173.12 5961.48 -2.00,-6598.53 2057.90 11.00,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthUSA.log
+2,EU,US,lava1,1,lava2,push,newWorld6d3,,lava1,412.59 6320.73 -2.38 | 412.59 6320.73 -2.38 | 412.59 6320.73 -2.38 | 3173.12 5961.48 -2.00,-6598.53 2057.90 11.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+2,US,US,lava2,1,battle1,push,newWorld98c2,,lava1,-6418.49 -866.50 16.43,-5220.43 729.85 -0.00,return7a10,g_sawWiz,direct,loader,pending,pending,pending,pending,fourthUSA.log
+2,EU,US,lava2,1,battle1,push,newWorld98c2,,lava1,-6418.49 -866.50 16.43,-5220.43 729.85 -0.00,return7a10,g_sawWiz,direct,pending,pending,pending,pending,pending,
+2,US,US,lava2,1,gnomehub,push,newWorld94c3,,lava2,-5475.48 -781.31 -2.46,5221.10 -3368.99 -56.27,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthUSA.log
+2,EU,US,lava2,1,gnomehub,push,newWorld94c3,,lava2,-5475.48 -781.31 -2.46,5221.10 -3368.99 -56.27,,no exit predicate,direct,pending,pending,pending,pending,pending,
+2,US,US,lava2,1,lava1,push,newWorld703e,,lava2,-6599.23 2119.12 46.88,404.62 6412.36 0.08 | 404.62 6412.36 0.08 | 404.62 6412.36 0.08 | 3164.62 6052.36 0.08,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthUSA.log
+2,EU,US,lava2,1,lava1,push,newWorld703e,,lava2,-6599.23 2119.12 46.88,404.62 6412.36 0.08 | 404.62 6412.36 0.08 | 404.62 6412.36 0.08 | 3164.62 6052.36 0.08,,no exit predicate,direct,pending,pending,pending,pending,pending,
+2,US,US,nas,1,gothic2,push,setEntra11f0,,nas,-1735.73 264.49 0.88 | -1736.39 258.50 1.07 | -252.13 1628.83 1.16 | -252.13 1628.83 1.16,-7078.83 4083.45 120.00,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthUSA.log
+2,EU,US,nas,1,gothic2,push,setEntra11f0,,nas,-1735.73 264.49 0.88 | -1736.39 258.50 1.07 | -252.13 1628.83 1.16 | -252.13 1628.83 1.16,-7078.83 4083.45 120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+2,US,US,ruinint3,1,gnomehub,script,tognomes,,ruinint3,-,3591.32 -3133.52 -56.18,,no exit predicate,one-way in graph,loader,script,script,pending,pending,presentationUSA.log
+2,EU,US,ruinint3,1,gnomehub,script,tognomes,,ruinint3,-,3591.32 -3133.52 -56.18,,no exit predicate,one-way in graph,pending,script,script,pending,pending,
+3,US,US,beachcut,1,actintro,script,gotoActIV,,presentation,-,-,,no exit predicate,presentation,handoff replay,n/a,n/a,script replay,n/a,
+3,EU,US,beachcut,1,actintro,script,gotoActIV,,presentation,-,-,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,
+3,US,US,beachhub,1,beachcut,script,revealDavel,,default,-,-122.02 7056.02 0.00,,no exit predicate,one-way in graph,loader,script,script,pending,pending,presentationUSA.log
+3,EU,US,beachhub,1,beachcut,script,revealDavel,,default,-,-122.02 7056.02 0.00,,no exit predicate,one-way in graph,pending,script,script,pending,pending,
+3,US,US,beachhub,1,islcaves_rondo,push,newWorld8e12,,default,-616.32 687.85 0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,loader,pending,pending,pending,pending,beachUSA.log
+3,EU,US,beachhub,1,islcaves_rondo,push,newWorld8e12,,default,-616.32 687.85 0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,US,beachhub,2,islcaves_rondo,push,newWorld8e12,,default,-614.04 751.42 0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,US,beachhub,2,islcaves_rondo,push,newWorld8e12,,default,-614.04 751.42 0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,US,beachhub,3,islcaves_rondo,push,newWorld8e12,,default,-588.62 893.01 -0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,US,beachhub,3,islcaves_rondo,push,newWorld8e12,,default,-588.62 893.01 -0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,US,bronzeht,1,frozesea,zone,newWorld9a32,,unnamed,-6782.73 -415.35 88.28,-309.88 6066.90 7.42,,no exit predicate,direct,loader,pending,pending,pending,pending,beachUSA.log
+3,EU,US,bronzeht,1,frozesea,zone,newWorld9a32,,unnamed,-6782.73 -415.35 88.28,-309.88 6066.90 7.42,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,US,bronzeht,2,frozesea,zone,newWorld9a32,,unnamed,-6878.47 -362.35 -10.00,-309.88 6066.90 7.42,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,US,bronzeht,2,frozesea,zone,newWorld9a32,,unnamed,-6878.47 -362.35 -10.00,-309.88 6066.90 7.42,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,US,bronzeht,1,ocefloor,script,oceanfloor,,bronzeht,-,-1960.95 6834.49 -57.35,,no exit predicate,one-way in graph,loader,script,script,pending,pending,presentationUSA.log
+3,EU,US,bronzeht,1,ocefloor,script,oceanfloor,,bronzeht,-,-1960.95 6834.49 -57.35,,no exit predicate,one-way in graph,pending,script,script,pending,pending,
+3,US,US,cloudt,1,frozesea,portal,,,unnamed,1439.49 -3099.40 0.00,-309.88 6066.90 7.42,returnbacf,ct_LazloAtPortal,one-way in graph,loader,pending,pending,pending,pending,beachUSA.log
+3,EU,US,cloudt,1,frozesea,portal,,,unnamed,1439.49 -3099.40 0.00,-309.88 6066.90 7.42,returnbacf,ct_LazloAtPortal,one-way in graph,pending,pending,pending,pending,pending,
+3,US,US,des1,1,desert,push,newWorlda327,,des1,-6477.29 -7859.72 0.00,2948.40 3069.15 -18.57,return86a7,st_UnlockedTemple,direct,loader,pending,pending,pending,pending,beachUSA.log
+3,EU,US,des1,1,desert,push,newWorlda327,,des1,-6477.29 -7859.72 0.00,2948.40 3069.15 -18.57,return86a7,st_UnlockedTemple,direct,pending,pending,pending,pending,pending,
+3,US,US,des2,1,cloudt,portal,,,des2,-5396.97 9843.79 0.00,1216.59 5026.13 0.00,return49a9,mt_killedMormaz,one-way in graph,loader,pending,pending,pending,pending,beachUSA.log
+3,EU,US,des2,1,cloudt,portal,,,des2,-5396.97 9843.79 0.00,1216.59 5026.13 0.00,return49a9,mt_killedMormaz,one-way in graph,pending,pending,pending,pending,pending,
+3,US,US,des2,1,desert,push,newWorlda327,,des2,-5402.88 6548.78 0.00,2872.57 -1156.36 -3.06,return2a7b,!mt_fightingMormaz,direct,"loader, quest round trip",pending,fixture,fixture,fixture,beachUSA.log
+3,EU,US,des2,1,desert,push,newWorlda327,,des2,-5402.88 6548.78 0.00,2872.57 -1156.36 -3.06,return2a7b,!mt_fightingMormaz,direct,pending,pending,pending,pending,pending,
+3,US,US,desert,1,des1,push,newWorld4baf,,desert,2942.01 3418.40 -71.32,-6482.83 -7716.39 0.00,return8e74,st_UnlockedTemple,direct,loader,pending,pending,pending,pending,beachUSA.log
+3,EU,US,desert,1,des1,push,newWorld4baf,,desert,2942.01 3418.40 -71.32,-6482.83 -7716.39 0.00,return8e74,st_UnlockedTemple,direct,pending,pending,pending,pending,pending,
+3,US,US,desert,1,des2,push,newWorld2611,,desert,2879.68 -1282.82 15.80,-5401.40 6656.56 0.00,,no exit predicate,direct,loader,pending,pending,pending,pending,beachUSA.log
+3,EU,US,desert,1,des2,push,newWorld2611,,desert,2879.68 -1282.82 15.80,-5401.40 6656.56 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,US,desert,1,grass,portal,,,default,2871.90 1049.81 -19.73 | 2871.90 1049.81 -19.73 | 2887.43 1099.03 -19.73 | 2887.43 1099.03 -19.73,-3167.66 3391.68 1.94,return9747,mt_metMormaz,indirect,loader,pending,pending,pending,pending,beachUSA.log
+3,EU,US,desert,1,grass,portal,,,default,2871.90 1049.81 -19.73 | 2871.90 1049.81 -19.73 | 2887.43 1099.03 -19.73 | 2887.43 1099.03 -19.73,-3167.66 3391.68 1.94,return9747,mt_metMormaz,indirect,pending,pending,pending,pending,pending,
+3,US,US,frozesea,1,bronzeht,zone,newWorld1f16,,frozesea,-535.56 6960.50 21.83,-6194.11 -472.01 4.22,,no exit predicate,direct,loader,pending,pending,pending,pending,forestUSA.log
+3,EU,US,frozesea,1,bronzeht,zone,newWorld1f16,,frozesea,-535.56 6960.50 21.83,-6194.11 -472.01 4.22,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,US,grass,1,des1,portal,,,grass,-3478.95 452.75 72.92,-6474.60 -3482.56 -18.00,return523c,open in Boolean probes,indirect,loader,pending,pending,pending,pending,thirdUSA.log
+3,EU,US,grass,1,des1,portal,,,grass,-3478.95 452.75 72.92,-6474.60 -3482.56 -18.00,return523c,open in Boolean probes,indirect,pending,pending,pending,pending,pending,
+3,US,US,island2,1,islcaves_decave1,push,newWorldff72,,default,298.11 -712.07 -0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,loader,pending,pending,pending,pending,thirdUSA.log
+3,EU,US,island2,1,islcaves_decave1,push,newWorldff72,,default,298.11 -712.07 -0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,US,island2,1,islcaves_decave2,push,newWorldf626,,default,1738.89 718.57 0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,US,island2,1,islcaves_decave2,push,newWorldf626,,default,1738.89 718.57 0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,US,island2,1,islcaves_kerriel,push,newWorldb1f9,,default,315.03 964.60 0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,US,island2,1,islcaves_kerriel,push,newWorldb1f9,,default,315.03 964.60 0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,US,islcaves_decave1,1,island2,push,newWorld557,,islcaves_decave1,-6847.62 287.06 -80.96,190.99 -728.90 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,US,islcaves_decave1,1,island2,push,newWorld557,,islcaves_decave1,-6847.62 287.06 -80.96,190.99 -728.90 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,US,islcaves_decave2,1,island2,push,newWorld557,,islcaves_decave2,-6847.62 287.06 -80.96,1837.74 776.52 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,US,islcaves_decave2,1,island2,push,newWorld557,,islcaves_decave2,-6847.62 287.06 -80.96,1837.74 776.52 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,US,islcaves_kerriel,1,island2,push,newWorld557,,islcaves_kerriel,-6847.62 287.06 -80.96,395.03 1040.50 -0.00,,no exit predicate,direct,loader,pending,pending,pending,pending,islandsUSA.log
+3,EU,US,islcaves_kerriel,1,island2,push,newWorld557,,islcaves_kerriel,-6847.62 287.06 -80.96,395.03 1040.50 -0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,US,islcaves_kerriel,1,kerriel,push,newWorld4af3,,islcaves_kerriel,-6842.77 2592.75 -60.00,739.98 862.02 0.00 | 739.98 862.02 0.00 | 739.98 862.02 0.00 | 2834.03 861.04 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,US,islcaves_kerriel,1,kerriel,push,newWorld4af3,,islcaves_kerriel,-6842.77 2592.75 -60.00,739.98 862.02 0.00 | 739.98 862.02 0.00 | 739.98 862.02 0.00 | 2834.03 861.04 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,US,islcaves_rondo,1,beachhub,push,newWorld6c5,,islcaves_rondo,-6855.30 297.30 -79.53,-579.49 1032.28 -0.00,return378,!is_rondoactive + !is_savedRondo / is_savedRondo,direct,loader,pending,pending,pending,pending,islandsUSA.log
+3,EU,US,islcaves_rondo,1,beachhub,push,newWorld6c5,,islcaves_rondo,-6855.30 297.30 -79.53,-579.49 1032.28 -0.00,return378,!is_rondoactive + !is_savedRondo / is_savedRondo,direct,pending,pending,pending,pending,pending,
+3,US,US,islcaves_rondo,1,kerriel,portal,,,islcaves_rondo,-6120.23 -1769.25 -55.79 | -6120.23 -1769.25 -55.79 | -4679.77 3929.25 -55.79 | -4679.77 3929.25 -55.79,2569.07 -1606.50 0.00 | 2569.07 -1606.50 0.00 | 2569.07 -1606.50 0.00 | 4729.07 -1606.50 0.00,return34f3,is_savedRondo,one-way in graph,loader,pending,pending,pending,pending,islandsUSA.log
+3,EU,US,islcaves_rondo,1,kerriel,portal,,,islcaves_rondo,-6120.23 -1769.25 -55.79 | -6120.23 -1769.25 -55.79 | -4679.77 3929.25 -55.79 | -4679.77 3929.25 -55.79,2569.07 -1606.50 0.00 | 2569.07 -1606.50 0.00 | 2569.07 -1606.50 0.00 | 4729.07 -1606.50 0.00,return34f3,is_savedRondo,one-way in graph,pending,pending,pending,pending,pending,
+3,US,US,kerriel,1,islcaves_kerriel,push,newWorldea33,,kerriel,721.71 1007.65 0.00 | 721.71 1007.65 0.00 | 721.71 1007.65 0.00 | 2883.24 1024.04 0.00,-6837.04 2368.70 -80.47,,no exit predicate,direct,loader,pending,pending,pending,pending,islandsUSA.log
+3,EU,US,kerriel,1,islcaves_kerriel,push,newWorldea33,,kerriel,721.71 1007.65 0.00 | 721.71 1007.65 0.00 | 721.71 1007.65 0.00 | 2883.24 1024.04 0.00,-6837.04 2368.70 -80.47,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,US,kerriel,1,oceanc1,push,newWorld79ba,,unnamed,3857.36 -727.42 -30.00 | 3857.36 -727.42 -30.00 | 3857.36 -727.42 -30.00 | 6017.36 -727.42 -30.00,-4016.40 6904.69 -9.64,returnef27,ki_gotblessing,direct,loader,pending,pending,pending,pending,islandsUSA.log
+3,EU,US,kerriel,1,oceanc1,push,newWorld79ba,,unnamed,3857.36 -727.42 -30.00 | 3857.36 -727.42 -30.00 | 3857.36 -727.42 -30.00 | 6017.36 -727.42 -30.00,-4016.40 6904.69 -9.64,returnef27,ki_gotblessing,direct,pending,pending,pending,pending,pending,
+3,US,US,oceanc1,1,desert,portal,,,island2,-1827.33 4354.39 -9.25,-6781.57 6483.01 -16.22,return523c,open in Boolean probes,one-way in graph,loader,pending,pending,pending,pending,fourthUSA.log
+3,EU,US,oceanc1,1,desert,portal,,,island2,-1827.33 4354.39 -9.25,-6781.57 6483.01 -16.22,return523c,open in Boolean probes,one-way in graph,pending,pending,pending,pending,pending,
+3,US,US,oceanc1,1,kerriel,push,newWorld4af3,,oceanc1,-4020.80 7017.70 -0.28,3363.90 -717.51 -12.99 | 3363.90 -717.51 -12.99 | 3363.90 -717.51 -12.99 | 5523.90 -717.51 -12.99,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthUSA.log
+3,EU,US,oceanc1,1,kerriel,push,newWorld4af3,,oceanc1,-4020.80 7017.70 -0.28,3363.90 -717.51 -12.99 | 3363.90 -717.51 -12.99 | 3363.90 -717.51 -12.99 | 5523.90 -717.51 -12.99,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,US,oceanc2,1,ocefloor,push,newWorlde9fb,,oceanc2,-6084.86 -6431.23 -5.14 | -6530.59 -4013.49 8.56 | -4132.64 -6088.39 -4.77 | -4132.64 -6088.39 -4.77,-1507.01 4061.87 -177.24,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthUSA.log
+3,EU,US,oceanc2,1,ocefloor,push,newWorlde9fb,,oceanc2,-6084.86 -6431.23 -5.14 | -6530.59 -4013.49 8.56 | -4132.64 -6088.39 -4.77 | -4132.64 -6088.39 -4.77,-1507.01 4061.87 -177.24,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,US,ocefloor,1,oceanc2,push,newWorld7cc4,,unnamed,-1495.49 4147.51 -213.18,-6142.12 -6421.28 -2.53 | -6555.99 -4142.93 -5.65 | -4137.81 -6168.80 -5.54 | -4137.81 -6168.80 -5.54,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthUSA.log
+3,EU,US,ocefloor,1,oceanc2,push,newWorld7cc4,,unnamed,-1495.49 4147.51 -213.18,-6142.12 -6421.28 -2.53 | -6555.99 -4142.93 -5.65 | -4137.81 -6168.80 -5.54 | -4137.81 -6168.80 -5.54,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,US,arena1,1,elfhub,push,setEntra9711,froma,froma,410.55 291.91 0.00,-116.86 -729.68 0.00,return9d02,eh_killedBeast,direct,loader,pending,pending,pending,pending,firstUSA.log
+4,EU,US,arena1,1,elfhub,push,setEntra9711,froma,froma,410.55 291.91 0.00,-116.86 -729.68 0.00,return9d02,eh_killedBeast,direct,pending,pending,pending,pending,pending,
+4,US,US,arena1,2,elfhub,zone,setEntra9711,froma,froma,422.82 304.35 -0.00,-116.86 -729.68 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,US,arena1,2,elfhub,zone,setEntra9711,froma,froma,422.82 304.35 -0.00,-116.86 -729.68 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,US,elfcut,1,elfhub,script,todarkhub,,default,-,-92.53 -2429.73 0.00,,no exit predicate,one-way in graph,loader,script,script,pending,pending,presentationUSA.log
+4,EU,US,elfcut,1,elfhub,script,todarkhub,,default,-,-92.53 -2429.73 0.00,,no exit predicate,one-way in graph,pending,script,script,pending,pending,
+4,US,US,elfcut,1,garden,zone,newWorld35ce,,unnamed,-2762.04 -21.80 255.63,345.06 6941.31 0.00,,no exit predicate,one-way in graph,loader,pending,pending,pending,pending,beachUSA.log
+4,EU,US,elfcut,1,garden,zone,newWorld35ce,,unnamed,-2762.04 -21.80 255.63,345.06 6941.31 0.00,,no exit predicate,one-way in graph,pending,pending,pending,pending,pending,
+4,US,US,elfhub,1,arena1,zone,ifdbe3,,unnamed,-187.23 -469.05 0.00,-82.50 1.78 -0.00,,no exit predicate,direct,loader,pending,pending,pending,pending,beachUSA.log
+4,EU,US,elfhub,1,arena1,zone,ifdbe3,,unnamed,-187.23 -469.05 0.00,-82.50 1.78 -0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,US,elfhub,1,garden,push,newWorld35ce,,unnamed,-2668.81 -120.04 16.20,345.06 6941.31 0.00,return28c8,eh_opendhate,one-way in graph,loader,pending,pending,pending,pending,beachUSA.log
+4,EU,US,elfhub,1,garden,push,newWorld35ce,,unnamed,-2668.81 -120.04 16.20,345.06 6941.31 0.00,return28c8,eh_opendhate,one-way in graph,pending,pending,pending,pending,pending,
+4,US,US,elfhub,2,garden,zone,newWorld35ce,,unnamed,-2750.69 -14.11 255.63,345.06 6941.31 0.00,,no exit predicate,one-way in graph,pending,pending,pending,pending,pending,
+4,EU,US,elfhub,2,garden,zone,newWorld35ce,,unnamed,-2750.69 -14.11 255.63,345.06 6941.31 0.00,,no exit predicate,one-way in graph,pending,pending,pending,pending,pending,
+4,US,US,elfhub,1,khathuun_katne,push,setEntra3a41,downtile,downtile,1442.44 -148.45 29.33,-823.46 3479.88 -484.50 | -103.46 3479.88 -484.50 | -3720.12 4423.46 -484.50 | -2056.54 8040.12 -484.50,,no exit predicate,direct,loader,pending,pending,pending,pending,beachUSA.log
+4,EU,US,elfhub,1,khathuun_katne,push,setEntra3a41,downtile,downtile,1442.44 -148.45 29.33,-823.46 3479.88 -484.50 | -103.46 3479.88 -484.50 | -3720.12 4423.46 -484.50 | -2056.54 8040.12 -484.50,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,US,elfhub,1,khathuun_katnn,push,setEntrac08b,uptile,uptile,-1436.54 553.28 -128.86,-2522.59 6837.58 -481.80,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,US,elfhub,1,khathuun_katnn,push,setEntrac08b,uptile,uptile,-1436.54 553.28 -128.86,-2522.59 6837.58 -481.80,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,US,elfhub,1,khathuun_katone,push,setEntrac281,downtile,downtile,-1660.99 -714.37 74.19,-823.46 3479.88 -484.50 | -103.46 3479.88 -484.50 | -3720.12 4423.46 -484.50 | -2056.54 8040.12 -484.50,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,US,elfhub,1,khathuun_katone,push,setEntrac281,downtile,downtile,-1660.99 -714.37 74.19,-823.46 3479.88 -484.50 | -103.46 3479.88 -484.50 | -3720.12 4423.46 -484.50 | -2056.54 8040.12 -484.50,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,US,elfhub,2,khathuun_katone,push,setEntra28ce,uptile,uptile,2065.44 -1564.07 -94.95,-2522.59 6837.58 -481.80,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,US,elfhub,2,khathuun_katone,push,setEntra28ce,uptile,uptile,2065.44 -1564.07 -94.95,-2522.59 6837.58 -481.80,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,US,elfhub,1,khathuun_kattwo,push,setEntra23cf,downtile,downtile,-961.48 -1193.60 81.48,-1442.89 3722.58 -480.11 | -122.58 4317.11 -480.11 | -3477.42 5762.89 -480.11 | -717.11 7797.42 -480.11,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,US,elfhub,1,khathuun_kattwo,push,setEntra23cf,downtile,downtile,-961.48 -1193.60 81.48,-1442.89 3722.58 -480.11 | -122.58 4317.11 -480.11 | -3477.42 5762.89 -480.11 | -717.11 7797.42 -480.11,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,US,elfhubn,1,khathuun_katne,push,setEntra286f,uptile,uptile,1713.81 -722.55 -102.25,-2522.59 6837.58 -481.80,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,US,elfhubn,1,khathuun_katne,push,setEntra286f,uptile,uptile,1713.81 -722.55 -102.25,-2522.59 6837.58 -481.80,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,US,elfhubn,1,khathuun_katnn,push,setEntrad325,downtile,downtile,-120.42 1282.38 16.49,-823.46 3479.88 -484.50 | -103.46 3479.88 -484.50 | -3720.12 4423.46 -484.50 | -2056.54 8040.12 -484.50,,no exit predicate,direct,loader,pending,pending,pending,pending,secondUSA.log
+4,EU,US,elfhubn,1,khathuun_katnn,push,setEntrad325,downtile,downtile,-120.42 1282.38 16.49,-823.46 3479.88 -484.50 | -103.46 3479.88 -484.50 | -3720.12 4423.46 -484.50 | -2056.54 8040.12 -484.50,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,US,garden,1,actintro,script,loadHate,,presentation,-,-,,no exit predicate,presentation,handoff replay,n/a,n/a,script replay,n/a,
+4,EU,US,garden,1,actintro,script,loadHate,,presentation,-,-,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,
+4,US,US,khathuun_katne,1,elfhub,push,setEntra1962,katne,katne,-664.31 3481.11 -598.21 | 55.69 3481.11 -598.21 | -3718.89 4264.31 -598.21 | -2215.69 8038.89 -598.21,1440.22 -226.85 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,US,khathuun_katne,1,elfhub,push,setEntra1962,katne,katne,-664.31 3481.11 -598.21 | 55.69 3481.11 -598.21 | -3718.89 4264.31 -598.21 | -2215.69 8038.89 -598.21,1440.22 -226.85 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,US,khathuun_katne,1,elfhubn,push,setEntrabc89,katne,katne,-2622.05 6820.06 -458.81,1559.03 -716.55 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,US,khathuun_katne,1,elfhubn,push,setEntrabc89,katne,katne,-2622.05 6820.06 -458.81,1559.03 -716.55 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,US,khathuun_katnn,1,elfhub,push,setEntraa7d7,katnn,katnn,-2625.79 6842.68 -464.58,-1441.21 365.39 -0.00,,no exit predicate,direct,loader,pending,pending,pending,pending,islandsUSA.log
+4,EU,US,khathuun_katnn,1,elfhub,push,setEntraa7d7,katnn,katnn,-2625.79 6842.68 -464.58,-1441.21 365.39 -0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,US,khathuun_katnn,1,elfhubn,push,setEntra78da,katnn,katnn,-664.01 3457.28 -596.86 | 55.99 3457.28 -596.86 | -3742.72 4264.01 -596.86 | -2215.99 8062.72 -596.86,-121.68 1185.68 0.00,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthUSA.log
+4,EU,US,khathuun_katnn,1,elfhubn,push,setEntra78da,katnn,katnn,-664.01 3457.28 -596.86 | 55.99 3457.28 -596.86 | -3742.72 4264.01 -596.86 | -2215.99 8062.72 -596.86,-121.68 1185.68 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,US,khathuun_katone,1,elfhub,push,setEntra6d19,katonedown,katonedown,-2621.57 6859.78 -461.04,1927.32 -1560.13 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,US,khathuun_katone,1,elfhub,push,setEntra6d19,katonedown,katonedown,-2621.57 6859.78 -461.04,1927.32 -1560.13 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,US,khathuun_katone,2,elfhub,push,setEntrae878,katoneup,katoneup,-663.68 3503.56 -596.63 | 56.32 3503.56 -596.63 | -3696.44 4263.68 -596.63 | -2216.32 8016.44 -596.63,-1581.49 -724.48 45.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,US,khathuun_katone,2,elfhub,push,setEntrae878,katoneup,katoneup,-663.68 3503.56 -596.63 | 56.32 3503.56 -596.63 | -3696.44 4263.68 -596.63 | -2216.32 8016.44 -596.63,-1581.49 -724.48 45.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,US,khathuun_kattwo,1,elfhub,push,setEntra2e95,kattwo,kattwo,-1440.08 3555.33 -589.60 | 44.67 4319.92 -589.60 | -3644.67 5760.08 -589.60 | -719.92 7964.67 -589.60,-956.81 -1098.88 45.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,US,khathuun_kattwo,1,elfhub,push,setEntra2e95,kattwo,kattwo,-1440.08 3555.33 -589.60 | 44.67 4319.92 -589.60 | -3644.67 5760.08 -589.60 | -719.92 7964.67 -589.60,-956.81 -1098.88 45.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+5,US,US,airhub,1,hate1,script,afterport,,airhub,-,5413.05 -7495.66 0.72,,no exit predicate,indirect,loader,script,script,pending,pending,presentationUSA.log
+5,EU,US,airhub,1,hate1,script,afterport,,airhub,-,5413.05 -7495.66 0.72,,no exit predicate,indirect,pending,script,script,pending,pending,
+5,US,US,airhub,1,hate3,script,toInBattle,,unnamed,-,-236.64 -440.61 2.97,,no exit predicate,direct,loader,script,script,pending,pending,presentationUSA.log
+5,EU,US,airhub,1,hate3,script,toInBattle,,unnamed,-,-236.64 -440.61 2.97,,no exit predicate,direct,pending,script,script,pending,pending,
+5,US,US,hate1,1,hate4,push,newWorld8f15,,default,1081.64 -8428.12 4.82,-41.76 798.12 -1.02,returne80f,hp_minionDead,indirect,loader,pending,pending,pending,pending,thirdUSA.log
+5,EU,US,hate1,1,hate4,push,newWorld8f15,,default,1081.64 -8428.12 4.82,-41.76 798.12 -1.02,returne80f,hp_minionDead,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate2,1,airhub,push,newWorld2d91,,hate2,-8220.01 -13492.75 7.09,-120.88 -3407.46 37.00,returncdb2,hp_unlockAirDoor,indirect,loader,pending,pending,pending,pending,thirdUSA.log
+5,EU,US,hate2,1,airhub,push,newWorld2d91,,hate2,-8220.01 -13492.75 7.09,-120.88 -3407.46 37.00,returncdb2,hp_unlockAirDoor,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate3,1,airhub,portal,,,hate3,374.87 -362.88 2.91,-312.23 -1882.90 -0.17,return1149,hp_sealBroken,direct,loader,pending,pending,pending,pending,thirdUSA.log
+5,EU,US,hate3,1,airhub,portal,,,hate3,374.87 -362.88 2.91,-312.23 -1882.90 -0.17,return1149,hp_sealBroken,direct,pending,pending,pending,pending,pending,
+5,US,US,hate3,2,airhub,script,loadAirHub,,hate3,-,-312.23 -1882.90 -0.17,,no exit predicate,direct,pending,script,script,pending,pending,
+5,EU,US,hate3,2,airhub,script,loadAirHub,,hate3,-,-312.23 -1882.90 -0.17,,no exit predicate,direct,pending,script,script,pending,pending,
+5,US,US,hate4,1,airhub,script,loadAirHub,,hate4,-,-120.61 -3413.51 109.00,,no exit predicate,indirect,loader,script,script,pending,pending,presentationUSA.log
+5,EU,US,hate4,1,airhub,script,loadAirHub,,hate4,-,-120.61 -3413.51 109.00,,no exit predicate,indirect,pending,script,script,pending,pending,
+5,US,US,hate4,1,hate2,push,newWorld154e,,hate1 (provisional),978.10 597.85 -0.92,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,loader,pending,pending,pending,pending,thirdUSA.log
+5,EU,US,hate4,1,hate2,push,newWorld154e,,hate1 (provisional),978.10 597.85 -0.92,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,2,hate2,push,newWorld154e,,hate1 (provisional),599.57 -972.86 0.45,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,2,hate2,push,newWorld154e,,hate1 (provisional),599.57 -972.86 0.45,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,3,hate2,push,newWorld154e,,hate1 (provisional),-1090.41 -248.13 0.61,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,3,hate2,push,newWorld154e,,hate1 (provisional),-1090.41 -248.13 0.61,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,4,hate2,push,newWorld154e,,hate1 (provisional),-968.87 599.94 1.46,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,4,hate2,push,newWorld154e,,hate1 (provisional),-968.87 599.94 1.46,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,5,hate2,push,newWorld154e,,hate1 (provisional),-728.14 -1092.31 0.05,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,5,hate2,push,newWorld154e,,hate1 (provisional),-728.14 -1092.31 0.05,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,6,hate2,zone,newWorld154e,,hate1 (provisional),1043.59 665.04 136.21,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,6,hate2,zone,newWorld154e,,hate1 (provisional),1043.59 665.04 136.21,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,7,hate2,zone,newWorld154e,,hate1 (provisional),-1037.51 664.50 144.74,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,7,hate2,zone,newWorld154e,,hate1 (provisional),-1037.51 664.50 144.74,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,8,hate2,zone,newWorld154e,,hate1 (provisional),-1152.67 -177.93 151.79,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,8,hate2,zone,newWorld154e,,hate1 (provisional),-1152.67 -177.93 151.79,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,9,hate2,zone,newWorld154e,,hate1 (provisional),-794.04 -1141.50 143.79,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,9,hate2,zone,newWorld154e,,hate1 (provisional),-794.04 -1141.50 143.79,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,10,hate2,zone,newWorld154e,,hate1 (provisional),527.31 -1036.90 147.75,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,10,hate2,zone,newWorld154e,,hate1 (provisional),527.31 -1036.90 147.75,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,1,hate3,push,newWorld491c,,unnamed,6.26 -1168.34 -2.83,-236.64 -440.61 2.97,,no exit predicate,indirect,loader,pending,pending,pending,pending,thirdUSA.log
+5,EU,US,hate4,1,hate3,push,newWorld491c,,unnamed,6.26 -1168.34 -2.83,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,2,hate3,push,newWorld491c,,unnamed,55.70 -1217.50 -2.65,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,2,hate3,push,newWorld491c,,unnamed,55.70 -1217.50 -2.65,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,3,hate3,push,newWorld491c,,unnamed,62.10 -1263.64 1.78,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,3,hate3,push,newWorld491c,,unnamed,62.10 -1263.64 1.78,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,4,hate3,push,newWorld491c,,unnamed,53.00 -1305.10 -2.57,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,4,hate3,push,newWorld491c,,unnamed,53.00 -1305.10 -2.57,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,5,hate3,push,newWorld491c,,unnamed,31.91 -1349.43 -2.22,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,5,hate3,push,newWorld491c,,unnamed,31.91 -1349.43 -2.22,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,6,hate3,push,newWorld491c,,unnamed,2.03 -1381.58 5.67,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,6,hate3,push,newWorld491c,,unnamed,2.03 -1381.58 5.67,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,7,hate3,push,newWorld491c,,unnamed,-28.96 -1389.21 -4.02,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,7,hate3,push,newWorld491c,,unnamed,-28.96 -1389.21 -4.02,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,8,hate3,push,newWorld491c,,unnamed,-49.15 -1372.77 -0.68,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,8,hate3,push,newWorld491c,,unnamed,-49.15 -1372.77 -0.68,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,9,hate3,push,newWorld491c,,unnamed,-63.62 -1349.02 -10.05,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,9,hate3,push,newWorld491c,,unnamed,-63.62 -1349.02 -10.05,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,10,hate3,push,newWorld491c,,unnamed,-98.87 -1367.15 -1.78,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,10,hate3,push,newWorld491c,,unnamed,-98.87 -1367.15 -1.78,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,11,hate3,push,newWorld491c,,unnamed,-128.91 -1360.07 -1.59,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,11,hate3,push,newWorld491c,,unnamed,-128.91 -1360.07 -1.59,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,12,hate3,push,newWorld491c,,unnamed,-156.24 -1348.90 -2.53,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,12,hate3,push,newWorld491c,,unnamed,-156.24 -1348.90 -2.53,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,13,hate3,push,newWorld491c,,unnamed,-24.55 -1182.78 -4.71,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,13,hate3,push,newWorld491c,,unnamed,-24.55 -1182.78 -4.71,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,14,hate3,push,newWorld491c,,unnamed,35.31 -1186.61 -2.60,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,14,hate3,push,newWorld491c,,unnamed,35.31 -1186.61 -2.60,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,15,hate3,push,newWorld491c,,unnamed,-50.83 -1205.55 -4.53,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,15,hate3,push,newWorld491c,,unnamed,-50.83 -1205.55 -4.53,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,16,hate3,push,newWorld491c,,unnamed,-77.19 -1229.24 -3.05,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,16,hate3,push,newWorld491c,,unnamed,-77.19 -1229.24 -3.05,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,17,hate3,push,newWorld491c,,unnamed,-97.12 -1252.01 -1.83,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,17,hate3,push,newWorld491c,,unnamed,-97.12 -1252.01 -1.83,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,18,hate3,push,newWorld491c,,unnamed,-122.59 -1268.98 1.75,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,18,hate3,push,newWorld491c,,unnamed,-122.59 -1268.98 1.75,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,19,hate3,push,newWorld491c,,unnamed,-149.67 -1282.29 -2.72,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,19,hate3,push,newWorld491c,,unnamed,-149.67 -1282.29 -2.72,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hate4,20,hate3,push,newWorld491c,,unnamed,-164.86 -1315.07 -0.12,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,US,hate4,20,hate3,push,newWorld491c,,unnamed,-164.86 -1315.07 -0.12,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,US,hatecut,1,airhub,script,loadAirplane,,hate4,-,-120.61 -3413.51 109.00,,no exit predicate,one-way in graph,loader,script,script,pending,pending,presentationUSA.log
+5,EU,US,hatecut,1,airhub,script,loadAirplane,,hate4,-,-120.61 -3413.51 109.00,,no exit predicate,one-way in graph,pending,script,script,pending,pending,
+5,US,US,hatecut,1,hate4,push,newWorld8f15,,default,-0.12 95.70 0.68,-41.76 798.12 -1.02,returne80f,hp_minionDead,one-way in graph,loader,pending,pending,pending,pending,thirdUSA.log
+5,EU,US,hatecut,1,hate4,push,newWorld8f15,,default,-0.12 95.70 0.68,-41.76 798.12 -1.02,returne80f,hp_minionDead,one-way in graph,pending,pending,pending,pending,pending,
+handoff,US,US,actintro,1,beachhub,script,toAct3,,default,-,-40.87 7039.59 -0.00,,no exit predicate,presentation,handoff replay,n/a,n/a,script replay,n/a,
+handoff,EU,US,actintro,1,beachhub,script,toAct3,,default,-,-40.87 7039.59 -0.00,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,
+handoff,US,US,actintro,1,elfcut,script,toAct4,,unnamed,-,-2127.18 -130.60 0.00,,no exit predicate,presentation,handoff replay,n/a,n/a,script replay,n/a,
+handoff,EU,US,actintro,1,elfcut,script,toAct4,,unnamed,-,-2127.18 -130.60 0.00,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,
+handoff,US,US,actintro,1,hatecut,script,toAct5,,default,-,0.03 2169.92 2.66,,no exit predicate,presentation,handoff replay,n/a,n/a,script replay,n/a,
+handoff,EU,US,actintro,1,hatecut,script,toAct5,,default,-,0.03 2169.92 2.66,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,
+handoff,US,US,actintro,1,ruinint3,script,toAct2,,unnamed,-,-2387.61 614.75 600.00,,no exit predicate,presentation,handoff replay,n/a,n/a,script replay,n/a,
+handoff,EU,US,actintro,1,ruinint3,script,toAct2,,unnamed,-,-2387.61 614.75 600.00,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,
+selection,US,US,kelsel,1,kelethin,script,bail,,default,-,-1352.19 -2899.81 118.50,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,
+selection,EU,US,kelsel,1,kelethin,script,bail,,default,-,-1352.19 -2899.81 118.50,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,
+selection,US,US,kelsel,1,kelsel2,script,playerSelection,,presentation,-,-,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,
+selection,EU,US,kelsel,1,kelsel2,script,playerSelection,,presentation,-,-,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,
+1,US,EU,fay2cut,1,orccave3,script,afterGates,,fay2cut,-,-6842.00 -5457.77 3.18,,no exit predicate,direct,pending,script,script,pending,pending,
+1,EU,EU,fay2cut,1,orccave3,script,afterGates,,fay2cut,-,-6842.00 -5457.77 3.18,,no exit predicate,direct,loader,script,script,pending,pending,presentationEurope.log
+1,US,EU,faydark1,1,faydark2,push,newWorld7ada,,faydark1,1878.39 -296.18 -126.80,-3786.47 6419.40 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark1,1,faydark2,push,newWorld7ada,,faydark1,1878.39 -296.18 -126.80,-3786.47 6419.40 -120.00,,no exit predicate,direct,loader,pending,pending,pending,pending,secondEurope.log
+1,US,EU,faydark1,2,faydark2,push,newWorld7ada,,faydark1,2047.80 -297.23 -120.00,-3786.47 6419.40 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark1,2,faydark2,push,newWorld7ada,,faydark1,2047.80 -297.23 -120.00,-3786.47 6419.40 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark1,3,faydark2,push,newWorld7ada,,faydark1,2123.98 -296.37 -120.00,-3786.47 6419.40 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark1,3,faydark2,push,newWorld7ada,,faydark1,2123.98 -296.37 -120.00,-3786.47 6419.40 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark1,4,faydark2,push,newWorld7ada,,faydark1,1965.93 -295.99 -120.00,-3786.47 6419.40 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark1,4,faydark2,push,newWorld7ada,,faydark1,1965.93 -295.99 -120.00,-3786.47 6419.40 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark1,5,faydark2,zone,newWorld7ada,,faydark1,1670.68 -513.19 -118.01,-3786.47 6419.40 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark1,5,faydark2,zone,newWorld7ada,,faydark1,1670.68 -513.19 -118.01,-3786.47 6419.40 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark1,1,goblin1_f0,push,newWorldffe4,,faydark1,4617.22 4622.03 -212.14,315.18 359.50 1.33,returnebd7,goblinLeader1Dead,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark1,1,goblin1_f0,push,newWorldffe4,,faydark1,4617.22 4622.03 -212.14,315.18 359.50 1.33,returnebd7,goblinLeader1Dead,direct,loader,pending,pending,pending,pending,secondEurope.log
+1,US,EU,faydark1,1,goblin1a_0,push,newWorld4471,,faydark1,1481.67 4494.88 -222.14,315.18 5399.50 1.33,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark1,1,goblin1a_0,push,newWorld4471,,faydark1,1481.67 4494.88 -222.14,315.18 5399.50 1.33,,no exit predicate,direct,loader,pending,pending,pending,pending,secondEurope.log
+1,US,EU,faydark1,1,goblin1a_2,push,newWorld4471,,faydark1,3297.84 2922.59 -222.15,315.18 5399.50 1.33,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark1,1,goblin1a_2,push,newWorld4471,,faydark1,3297.84 2922.59 -222.15,315.18 5399.50 1.33,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark1,1,goblin1a_4,push,newWorld4471,,faydark1,5362.03 2220.67 -222.14,315.18 5399.50 1.33,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark1,1,goblin1a_4,push,newWorld4471,,faydark1,5362.03 2220.67 -222.14,315.18 5399.50 1.33,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark1,1,kelethin,push,newWorldd70a,,faydark1,2219.74 1611.03 -120.00,-1297.62 -1364.91 60.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark1,1,kelethin,push,newWorldd70a,,faydark1,2219.74 1611.03 -120.00,-1297.62 -1364.91 60.00,,no exit predicate,direct,loader,pending,pending,pending,pending,secondEurope.log
+1,US,EU,faydark2,1,faydark1,push,newWorldae20,,faydark2,-3872.99 6986.88 -123.73,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark2,1,faydark1,push,newWorldae20,,faydark2,-3872.99 6986.88 -123.73,2049.44 48.51 -120.00,,no exit predicate,direct,loader,pending,pending,pending,pending,secondEurope.log
+1,US,EU,faydark2,2,faydark1,push,newWorldae20,,faydark2,-3814.27 7006.31 -121.38,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark2,2,faydark1,push,newWorldae20,,faydark2,-3814.27 7006.31 -121.38,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark2,3,faydark1,push,newWorldae20,,faydark2,-3747.87 7014.76 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark2,3,faydark1,push,newWorldae20,,faydark2,-3747.87 7014.76 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark2,4,faydark1,push,newWorldae20,,faydark2,-3627.12 7000.08 -120.42,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark2,4,faydark1,push,newWorldae20,,faydark2,-3627.12 7000.08 -120.42,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark2,5,faydark1,push,newWorldae20,,faydark2,-3571.17 6983.71 -122.96,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark2,5,faydark1,push,newWorldae20,,faydark2,-3571.17 6983.71 -122.96,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark2,6,faydark1,push,newWorldae20,,faydark2,-3879.44 6928.94 -125.85,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark2,6,faydark1,push,newWorldae20,,faydark2,-3879.44 6928.94 -125.85,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark2,7,faydark1,push,newWorldae20,,faydark2,-3824.47 6953.58 -117.23,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark2,7,faydark1,push,newWorldae20,,faydark2,-3824.47 6953.58 -117.23,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark2,8,faydark1,push,newWorldae20,,faydark2,-3712.33 6953.29 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark2,8,faydark1,push,newWorldae20,,faydark2,-3712.33 6953.29 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark2,9,faydark1,push,newWorldae20,,faydark2,-3599.08 6937.54 -122.78,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark2,9,faydark1,push,newWorldae20,,faydark2,-3599.08 6937.54 -122.78,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark2,10,faydark1,push,newWorldae20,,faydark2,-3660.21 6888.08 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark2,10,faydark1,push,newWorldae20,,faydark2,-3660.21 6888.08 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark2,11,faydark1,push,newWorldae20,,faydark2,-3721.80 6898.15 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark2,11,faydark1,push,newWorldae20,,faydark2,-3721.80 6898.15 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark2,12,faydark1,push,newWorldae20,,faydark2,-3769.11 6956.66 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark2,12,faydark1,push,newWorldae20,,faydark2,-3769.11 6956.66 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark2,13,faydark1,push,newWorldae20,,faydark2,-3701.27 6998.21 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark2,13,faydark1,push,newWorldae20,,faydark2,-3701.27 6998.21 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark2,14,faydark1,push,newWorldae20,,faydark2,-3782.61 6903.71 -119.12,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark2,14,faydark1,push,newWorldae20,,faydark2,-3782.61 6903.71 -119.12,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark2,15,faydark1,push,newWorldae20,,faydark2,-3840.09 6901.92 -114.77,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark2,15,faydark1,push,newWorldae20,,faydark2,-3840.09 6901.92 -114.77,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark2,16,faydark1,push,newWorldae20,,faydark2,-3653.31 6949.22 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark2,16,faydark1,push,newWorldae20,,faydark2,-3653.31 6949.22 -120.00,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark2,17,faydark1,zone,newWorldae20,,faydark2,-3937.68 7248.42 -117.30,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark2,17,faydark1,zone,newWorldae20,,faydark2,-3937.68 7248.42 -117.30,2049.44 48.51 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark2,1,faydark3,push,newWorldca39,,faydark2,-598.49 1710.32 -120.00,6122.61 -3361.62 -120.00,returncfdb,oc_openedGates,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark2,1,faydark3,push,newWorldca39,,faydark2,-598.49 1710.32 -120.00,6122.61 -3361.62 -120.00,returncfdb,oc_openedGates,direct,loader,pending,pending,pending,pending,secondEurope.log
+1,US,EU,faydark2,2,faydark3,push,newWorldca39,,faydark2,-599.83 1784.86 -120.00,6122.61 -3361.62 -120.00,returncfdb,oc_openedGates,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark2,2,faydark3,push,newWorldca39,,faydark2,-599.83 1784.86 -120.00,6122.61 -3361.62 -120.00,returncfdb,oc_openedGates,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark2,3,faydark3,zone,newWorldca39,,faydark2,-687.58 1706.37 -121.01,6122.61 -3361.62 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark2,3,faydark3,zone,newWorldca39,,faydark2,-687.58 1706.37 -121.01,6122.61 -3361.62 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark2,1,goblin2_0,push,newWorldfee8,,faydark2,-6068.60 1979.07 -212.14,4700.11 6766.69 1.04,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark2,1,goblin2_0,push,newWorldfee8,,faydark2,-6068.60 1979.07 -212.14,4700.11 6766.69 1.04,,no exit predicate,direct,loader,pending,pending,pending,pending,secondEurope.log
+1,US,EU,faydark2,1,goblin2_2,push,newWorldfee8,,faydark2,-2114.91 5102.06 -203.24,4700.11 6766.69 1.04,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark2,1,goblin2_2,push,newWorldfee8,,faydark2,-2114.91 5102.06 -203.24,4700.11 6766.69 1.04,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark2,1,orccave1,push,newWorld7493,,faydark2,1606.34 5397.00 -130.83,-31.43 -211.68 -33.21,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark2,1,orccave1,push,newWorld7493,,faydark2,1606.34 5397.00 -130.83,-31.43 -211.68 -33.21,,no exit predicate,direct,loader,pending,pending,pending,pending,secondEurope.log
+1,US,EU,faydark3,1,faydark2,push,newWorld7ada,,faydark3,6119.37 -2964.84 -117.02,-600.51 2033.38 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark3,1,faydark2,push,newWorld7ada,,faydark3,6119.37 -2964.84 -117.02,-600.51 2033.38 -120.00,,no exit predicate,direct,loader,pending,pending,pending,pending,secondEurope.log
+1,US,EU,faydark3,2,faydark2,push,newWorld7ada,,faydark3,6116.11 -2869.65 -120.00,-600.51 2033.38 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark3,2,faydark2,push,newWorld7ada,,faydark3,6116.11 -2869.65 -120.00,-600.51 2033.38 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark3,3,faydark2,zone,newWorld7ada,,faydark3,5976.10 -2802.46 -121.34,-600.51 2033.38 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark3,3,faydark2,zone,newWorld7ada,,faydark3,5976.10 -2802.46 -121.34,-600.51 2033.38 -120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,faydark3,1,ruinint1,push,newWorldcc64,,faydark3,5700.07 -9648.91 -212.15,5377.20 -6917.10 121.54,return4a67,we_metCommander,direct,pending,pending,pending,pending,pending,
+1,EU,EU,faydark3,1,ruinint1,push,newWorldcc64,,faydark3,5700.07 -9648.91 -212.15,5377.20 -6917.10 121.54,return4a67,we_metCommander,direct,loader,pending,pending,pending,pending,secondEurope.log
+1,US,EU,goblin1_f0,1,faydark1,push,newWorldae20,,goblin1_f0,300.67 471.52 1.21,4614.23 4474.13 -134.31,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,goblin1_f0,1,faydark1,push,newWorldae20,,goblin1_f0,300.67 471.52 1.21,4614.23 4474.13 -134.31,,no exit predicate,direct,loader,pending,pending,pending,pending,secondEurope.log
+1,US,EU,goblin1_f0,1,goblin1_f1,push,newWorld4471,,!!!closestdynamiclevel,1138.29 -2580.15 -92.15,181.49 357.10 0.94,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,goblin1_f0,1,goblin1_f1,push,newWorld4471,,!!!closestdynamiclevel,1138.29 -2580.15 -92.15,181.49 357.10 0.94,,no exit predicate,direct,loader,pending,pending,pending,pending,secondEurope.log
+1,US,EU,goblin1_f1,1,goblin1_f0,push,newWorld4471,,!!!closestdynamiclevel,179.07 466.85 1.15,1041.01 -2376.85 -1.84,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,goblin1_f1,1,goblin1_f0,push,newWorld4471,,!!!closestdynamiclevel,179.07 466.85 1.15,1041.01 -2376.85 -1.84,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,goblin1_f1,1,goblin1_f2,push,newWorld4471,,!!!closestdynamiclevel,3174.47 1624.12 -92.15,420.79 346.89 -0.90,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,goblin1_f1,1,goblin1_f2,push,newWorld4471,,!!!closestdynamiclevel,3174.47 1624.12 -92.15,420.79 346.89 -0.90,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,goblin1_f2,1,goblin1_f1,push,newWorld4471,,!!!closestdynamiclevel,421.76 469.54 1.15,3348.56 1500.69 1.17,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,goblin1_f2,1,goblin1_f1,push,newWorld4471,,!!!closestdynamiclevel,421.76 469.54 1.15,3348.56 1500.69 1.17,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,goblin1a_0,1,faydark1,push,newWorldae20,,goblin1a_0,300.67 5511.52 1.21,1602.20 4496.55 -162.15,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,goblin1a_0,1,faydark1,push,newWorldae20,,goblin1a_0,300.67 5511.52 1.21,1602.20 4496.55 -162.15,,no exit predicate,direct,loader,pending,pending,pending,pending,secondEurope.log
+1,US,EU,goblin1a_2,1,faydark1,push,newWorldae20,,goblin1a_2,300.67 5511.52 1.21,3300.71 3024.74 -172.14,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,goblin1a_2,1,faydark1,push,newWorldae20,,goblin1a_2,300.67 5511.52 1.21,3300.71 3024.74 -172.14,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,goblin1a_4,1,faydark1,push,newWorldae20,,goblin1a_4,300.67 5511.52 1.21,5229.48 2213.60 -152.04,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,goblin1a_4,1,faydark1,push,newWorldae20,,goblin1a_4,300.67 5511.52 1.21,5229.48 2213.60 -152.04,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,goblin2_0,1,faydark2,push,newWorld7ada,,goblin2_0,4741.16 6949.73 1.17,-5925.81 1983.17 -142.04,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,goblin2_0,1,faydark2,push,newWorld7ada,,goblin2_0,4741.16 6949.73 1.17,-5925.81 1983.17 -142.04,,no exit predicate,direct,loader,pending,pending,pending,pending,secondEurope.log
+1,US,EU,goblin2_0,1,goblin2_1,push,newWorld4471,,!!!closestdynamiclevel,3181.71 8340.15 -92.15 | 3181.71 8340.15 -92.15 | 3181.71 8340.15 -92.15 | 4020.15 9058.29 -92.15,4728.38 3956.06 1.13,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,goblin2_0,1,goblin2_1,push,newWorld4471,,!!!closestdynamiclevel,3181.71 8340.15 -92.15 | 3181.71 8340.15 -92.15 | 3181.71 8340.15 -92.15 | 4020.15 9058.29 -92.15,4728.38 3956.06 1.13,,no exit predicate,direct,loader,pending,pending,pending,pending,secondEurope.log
+1,US,EU,goblin2_1,1,goblin2_0,push,newWorld4471,,!!!closestdynamiclevel,4729.56 4068.25 1.17,3278.99 8136.85 -1.84 | 3278.99 8136.85 -1.84 | 3278.99 8136.85 -1.84 | 3816.85 8961.01 -1.84,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,goblin2_1,1,goblin2_0,push,newWorld4471,,!!!closestdynamiclevel,4729.56 4068.25 1.17,3278.99 8136.85 -1.84 | 3278.99 8136.85 -1.84 | 3278.99 8136.85 -1.84 | 3816.85 8961.01 -1.84,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,goblin2_2,1,faydark2,push,newWorld7ada,,goblin2_2,4741.16 6949.73 1.17,-2224.15 5107.87 -152.05,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,goblin2_2,1,faydark2,push,newWorld7ada,,goblin2_2,4741.16 6949.73 1.17,-2224.15 5107.87 -152.05,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,goblin2_2,1,goblin2_3,push,newWorld4471,,!!!closestdynamiclevel,3181.71 8340.15 -92.15 | 3181.71 8340.15 -92.15 | 3181.71 8340.15 -92.15 | 4020.15 9058.29 -92.15,4728.38 3956.06 1.13,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,goblin2_2,1,goblin2_3,push,newWorld4471,,!!!closestdynamiclevel,3181.71 8340.15 -92.15 | 3181.71 8340.15 -92.15 | 3181.71 8340.15 -92.15 | 4020.15 9058.29 -92.15,4728.38 3956.06 1.13,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,goblin2_3,1,goblin2_2,push,newWorld4471,,!!!closestdynamiclevel,4729.56 4068.25 1.17,3278.99 8136.85 -1.84 | 3278.99 8136.85 -1.84 | 3278.99 8136.85 -1.84 | 3816.85 8961.01 -1.84,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,goblin2_3,1,goblin2_2,push,newWorld4471,,!!!closestdynamiclevel,4729.56 4068.25 1.17,3278.99 8136.85 -1.84 | 3278.99 8136.85 -1.84 | 3278.99 8136.85 -1.84 | 3816.85 8961.01 -1.84,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,US,EU,kelethin,1,faydark1,push,newWorldbeaf,,kelethin,-1264.67 -1265.27 38.77,2232.41 1488.76 -120.00,return2937,ke_goblinQuestDone,direct,normal lift,normal,normal,normal,pending,
+1,EU,EU,kelethin,1,faydark1,push,newWorldbeaf,,kelethin,-1264.67 -1265.27 38.77,2232.41 1488.76 -120.00,return2937,ke_goblinQuestDone,direct,"loader, normal lift",normal,normal,normal,pending,thirdEurope.log
+1,US,EU,orccave1,1,faydark2,push,newWorld8219,,orccave1,-11.74 16.91 -27.66,1600.44 5254.37 -136.08,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,orccave1,1,faydark2,push,newWorld8219,,orccave1,-11.74 16.91 -27.66,1600.44 5254.37 -136.08,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthEurope.log
+1,US,EU,orccave1,1,orccave2,push,newWorldf22d,,orccave1,2938.84 -2818.33 -116.09,-1744.34 323.13 6.09,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,orccave1,1,orccave2,push,newWorldf22d,,orccave1,2938.84 -2818.33 -116.09,-1744.34 323.13 6.09,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthEurope.log
+1,US,EU,orccave2,1,orccave1,push,newWorld7493,,orccave2,-1742.29 458.00 28.00,2826.26 -2814.67 -46.84,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,orccave2,1,orccave1,push,newWorld7493,,orccave2,-1742.29 458.00 28.00,2826.26 -2814.67 -46.84,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthEurope.log
+1,US,EU,orccave2,1,orccave3,push,newWorld1af,,orccave2,-4021.67 -897.29 -116.53,-6777.13 290.81 4.57,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,orccave2,1,orccave3,push,newWorld1af,,orccave2,-4021.67 -897.29 -116.53,-6777.13 290.81 4.57,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthEurope.log
+1,US,EU,orccave3,1,fay2cut,script,fayDelay,,unnamed,-,-1319.68 3672.03 -118.80,,no exit predicate,direct,pending,script,script,pending,pending,
+1,EU,EU,orccave3,1,fay2cut,script,fayDelay,,unnamed,-,-1319.68 3672.03 -118.80,,no exit predicate,direct,loader,script,script,pending,pending,presentationEurope.log
+1,US,EU,orccave3,1,orccave2,push,newWorld2fb,,orccave3,-6771.17 451.06 31.31,-3785.14 -896.61 -14.54,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,orccave3,1,orccave2,push,newWorld2fb,,orccave3,-6771.17 451.06 31.31,-3785.14 -896.61 -14.54,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthEurope.log
+1,US,EU,ruinint1,1,faydark3,push,newWorldca39,,ruinint1,5306.75 -6789.10 128.53,5701.30 -9891.42 -117.52,,no exit predicate,direct,pending,pending,pending,pending,pending,
+1,EU,EU,ruinint1,1,faydark3,push,newWorldca39,,ruinint1,5306.75 -6789.10 128.53,5701.30 -9891.42 -117.52,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthEurope.log
+1,US,EU,ruinint1,1,ruinint2,push,newWorld97a1,,ruinint1,4741.03 -7886.77 120.00,3929.38 -4547.99 120.00,return7158,we_metScout,direct,scout revisit replay,pending,fixture,fixture,fixture,
+1,EU,EU,ruinint1,1,ruinint2,push,newWorld97a1,,ruinint1,4741.03 -7886.77 120.00,3929.38 -4547.99 120.00,return7158,we_metScout,direct,"loader, scout revisit replay",pending,fixture,fixture,fixture,fourthEurope.log
+1,US,EU,ruinint2,1,actintro,script,toAct2,,presentation,-,-,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,
+1,EU,EU,ruinint2,1,actintro,script,toAct2,,presentation,-,-,,no exit predicate,presentation,handoff replay,n/a,n/a,script replay,n/a,
+1,US,EU,ruinint2,1,ruinint1,push,newWorldcc64,,ruinint2,3871.11 -4399.07 129.67,4683.78 -7934.94 120.00,return9525,we_foundUnderworld,direct,pending,pending,pending,pending,pending,
+1,EU,EU,ruinint2,1,ruinint1,push,newWorldcc64,,ruinint2,3871.11 -4399.07 129.67,4683.78 -7934.94 120.00,return9525,we_foundUnderworld,direct,loader,pending,pending,pending,pending,fourthEurope.log
+2,US,EU,anthill1,1,anthill2,push,newWorld4e20,,unnamed,-1439.34 4321.82 0.00 | -1439.34 6481.82 0.00 | -1439.34 4321.82 0.00 | -1439.34 4321.82 0.00,-6473.12 -1849.40 -0.27 | -6473.12 -1849.40 -0.27 | -4130.30 -1678.66 -0.43 | -4130.30 -1678.66 -0.43,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+2,EU,EU,anthill1,1,anthill2,push,newWorld4e20,,unnamed,-1439.34 4321.82 0.00 | -1439.34 6481.82 0.00 | -1439.34 4321.82 0.00 | -1439.34 4321.82 0.00,-6473.12 -1849.40 -0.27 | -6473.12 -1849.40 -0.27 | -4130.30 -1678.66 -0.43 | -4130.30 -1678.66 -0.43,,no exit predicate,indirect,loader,pending,pending,pending,pending,firstEurope.log
+2,US,EU,anthill2,1,gnomehub,push,newWorlda418,,anthill2,-6839.42 5646.41 15.56 | -6839.42 5646.41 15.56 | -4679.42 5646.41 15.56 | -4679.42 5646.41 15.56,4812.89 239.34 -120.00,returnb295,g_killedAntQueen,indirect,pending,pending,pending,pending,pending,
+2,EU,EU,anthill2,1,gnomehub,push,newWorlda418,,anthill2,-6839.42 5646.41 15.56 | -6839.42 5646.41 15.56 | -4679.42 5646.41 15.56 | -4679.42 5646.41 15.56,4812.89 239.34 -120.00,returnb295,g_killedAntQueen,indirect,loader,pending,pending,pending,pending,firstEurope.log
+2,US,EU,battle1,1,battle3,push,newWorld8164,,battle1,-4257.74 3244.24 -71.21,6112.99 -6452.76 -0.00 | 6112.99 -6452.76 -0.00 | 3236.68 -6658.92 -28.14 | 3236.68 -6658.92 -28.14,returnb9f6,g_returnedDaughter,direct,pending,pending,pending,pending,pending,
+2,EU,EU,battle1,1,battle3,push,newWorld8164,,battle1,-4257.74 3244.24 -71.21,6112.99 -6452.76 -0.00 | 6112.99 -6452.76 -0.00 | 3236.68 -6658.92 -28.14 | 3236.68 -6658.92 -28.14,returnb9f6,g_returnedDaughter,direct,loader,pending,pending,pending,pending,firstEurope.log
+2,US,EU,battle1,1,lava2,push,newWorld7b5a,,battle1,-5398.29 720.62 -28.14,-6419.65 -755.15 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+2,EU,EU,battle1,1,lava2,push,newWorld7b5a,,battle1,-5398.29 720.62 -28.14,-6419.65 -755.15 0.00,,no exit predicate,direct,loader,pending,pending,pending,pending,firstEurope.log
+2,US,EU,battle3,1,battle1,push,newWorldd77b,,battle3,6119.66 -6889.91 -0.00 | 6119.66 -6889.91 -0.00 | 3239.66 -6889.91 -0.00 | 3239.66 -6889.91 -0.00,-4309.75 2955.70 0.00,returne24f,!s_armycome / s_armycome + s_killedHorsemen,direct,pending,pending,pending,pending,pending,
+2,EU,EU,battle3,1,battle1,push,newWorldd77b,,battle3,6119.66 -6889.91 -0.00 | 6119.66 -6889.91 -0.00 | 3239.66 -6889.91 -0.00 | 3239.66 -6889.91 -0.00,-4309.75 2955.70 0.00,returne24f,!s_armycome / s_armycome + s_killedHorsemen,direct,loader,pending,pending,pending,pending,firstEurope.log
+2,US,EU,battle3,1,gothic1,push,setEntraaa72,,battle3,6839.36 2742.28 0.00 | 6839.36 2742.28 0.00 | 3959.36 2742.28 0.00 | 3959.36 2742.28 0.00,359.71 4604.17 -0.00,return12ed,s_killedHorsemen,direct,pending,pending,pending,pending,pending,
+2,EU,EU,battle3,1,gothic1,push,setEntraaa72,,battle3,6839.36 2742.28 0.00 | 6839.36 2742.28 0.00 | 3959.36 2742.28 0.00 | 3959.36 2742.28 0.00,359.71 4604.17 -0.00,return12ed,s_killedHorsemen,direct,loader,pending,pending,pending,pending,firstEurope.log
+2,US,EU,gnomehub,1,actintro,script,toactthree,,presentation,-,-,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,
+2,EU,EU,gnomehub,1,actintro,script,toactthree,,presentation,-,-,,no exit predicate,presentation,handoff replay,n/a,n/a,script replay,n/a,
+2,US,EU,gnomehub,1,anthill1,push,newWorld715f,,unnamed,4559.06 2030.59 -120.00,1553.58 4515.80 -0.54 | 1553.58 6675.80 -0.54 | 1553.58 4515.80 -0.54 | 1553.58 4515.80 -0.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+2,EU,EU,gnomehub,1,anthill1,push,newWorld715f,,unnamed,4559.06 2030.59 -120.00,1553.58 4515.80 -0.54 | 1553.58 6675.80 -0.54 | 1553.58 4515.80 -0.54 | 1553.58 4515.80 -0.54,,no exit predicate,indirect,loader,pending,pending,pending,pending,secondEurope.log
+2,US,EU,gnomehub,1,gothic1,push,setEntra39cc,,gnomehub,3299.49 1916.81 -59.75,-2521.11 6099.64 0.00,return8171,!g_openedCell,direct,pending,pending,pending,pending,pending,
+2,EU,EU,gnomehub,1,gothic1,push,setEntra39cc,,gnomehub,3299.49 1916.81 -59.75,-2521.11 6099.64 0.00,return8171,!g_openedCell,direct,loader,pending,pending,pending,pending,secondEurope.log
+2,US,EU,gnomehub,1,lava2,push,newWorld6d3,,gnomehub,5221.42 -3602.29 -27.57,-5644.73 -777.99 4.80,,no exit predicate,direct,pending,pending,pending,pending,pending,
+2,EU,EU,gnomehub,1,lava2,push,newWorld6d3,,gnomehub,5221.42 -3602.29 -27.57,-5644.73 -777.99 4.80,,no exit predicate,direct,loader,pending,pending,pending,pending,secondEurope.log
+2,US,EU,gothic1,1,battle3,push,newWorld8164,,gothic1,361.45 4874.09 0.00,6846.65 2389.41 0.00 | 6846.65 2389.41 0.00 | 3966.65 2389.41 0.00 | 3966.65 2389.41 0.00,return9fc0,!g_openedCell,direct,pending,pending,pending,pending,pending,
+2,EU,EU,gothic1,1,battle3,push,newWorld8164,,gothic1,361.45 4874.09 0.00,6846.65 2389.41 0.00 | 6846.65 2389.41 0.00 | 3966.65 2389.41 0.00 | 3966.65 2389.41 0.00,return9fc0,!g_openedCell,direct,loader,pending,pending,pending,pending,thirdEurope.log
+2,US,EU,gothic1,1,gnomehub,push,newWorlda418,,gothic1,-2521.37 5913.14 0.00,3299.36 1802.29 -120.00,returnbaff,!g_openedCell / g_exitNav + g_openedCell,direct,pending,pending,pending,pending,pending,
+2,EU,EU,gothic1,1,gnomehub,push,newWorlda418,,gothic1,-2521.37 5913.14 0.00,3299.36 1802.29 -120.00,returnbaff,!g_openedCell / g_exitNav + g_openedCell,direct,loader,pending,pending,pending,pending,thirdEurope.log
+2,US,EU,gothic1,1,gothic2,push,setEntrae0b9,bossroom,bossroom,678.94 7918.50 0.00,-14157.71 -3599.63 120.00,returnbf4b,g_killedVanarhost + !g_openedCell,direct,pending,pending,pending,pending,pending,
+2,EU,EU,gothic1,1,gothic2,push,setEntrae0b9,bossroom,bossroom,678.94 7918.50 0.00,-14157.71 -3599.63 120.00,returnbf4b,g_killedVanarhost + !g_openedCell,direct,loader,pending,pending,pending,pending,thirdEurope.log
+2,US,EU,gothic1,2,gothic2,push,setEntradb56,maincastle,maincastle,2846.53 14759.58 0.00,-4700.64 6957.11 120.00,return9fc0,!g_openedCell,direct,pending,pending,pending,pending,pending,
+2,EU,EU,gothic1,2,gothic2,push,setEntradb56,maincastle,maincastle,2846.53 14759.58 0.00,-4700.64 6957.11 120.00,return9fc0,!g_openedCell,direct,quest round trip,pending,fixture,fixture,fixture,
+2,US,EU,gothic2,1,gothic1,push,setEntra91c4,waterway,waterway,-4882.40 6959.44 120.00,2636.01 14764.17 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+2,EU,EU,gothic2,1,gothic1,push,setEntra91c4,waterway,waterway,-4882.40 6959.44 120.00,2636.01 14764.17 0.00,,no exit predicate,direct,loader,pending,pending,pending,pending,thirdEurope.log
+2,US,EU,gothic2,2,gothic1,push,setEntra93f0,bossbeat,bossbeat,-14365.58 -3602.52 120.00,491.62 7919.62 0.00,returnf425,g_killedVanarhost,direct,pending,pending,pending,pending,pending,
+2,EU,EU,gothic2,2,gothic1,push,setEntra93f0,bossbeat,bossbeat,-14365.58 -3602.52 120.00,491.62 7919.62 0.00,returnf425,g_killedVanarhost,direct,pending,pending,pending,pending,pending,
+2,US,EU,gothic2,1,nas,push,newWorld6818,,gothic1,-6971.51 3533.24 60.00,-1806.47 3292.88 1.31,returnd84c,g_openDung,direct,pending,pending,pending,pending,pending,
+2,EU,EU,gothic2,1,nas,push,newWorld6818,,gothic1,-6971.51 3533.24 60.00,-1806.47 3292.88 1.31,returnd84c,g_openDung,direct,loader,pending,pending,pending,pending,thirdEurope.log
+2,US,EU,gothic2,2,nas,script,nas,,gothic1,-,-1806.47 3292.88 1.31,,no exit predicate,direct,pending,script,script,pending,pending,
+2,EU,EU,gothic2,2,nas,script,nas,,gothic1,-,-1806.47 3292.88 1.31,,no exit predicate,direct,pending,script,script,pending,pending,
+2,US,EU,lava1,1,lava2,push,newWorld6d3,,lava1,412.59 6320.73 -2.38 | 412.59 6320.73 -2.38 | 412.59 6320.73 -2.38 | 3173.12 5961.48 -2.00,-6598.53 2057.90 11.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+2,EU,EU,lava1,1,lava2,push,newWorld6d3,,lava1,412.59 6320.73 -2.38 | 412.59 6320.73 -2.38 | 412.59 6320.73 -2.38 | 3173.12 5961.48 -2.00,-6598.53 2057.90 11.00,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthEurope.log
+2,US,EU,lava2,1,battle1,push,newWorld98c2,,lava1,-6418.49 -866.50 16.43,-5220.43 729.85 -0.00,return7a10,g_sawWiz,direct,pending,pending,pending,pending,pending,
+2,EU,EU,lava2,1,battle1,push,newWorld98c2,,lava1,-6418.49 -866.50 16.43,-5220.43 729.85 -0.00,return7a10,g_sawWiz,direct,loader,pending,pending,pending,pending,fourthEurope.log
+2,US,EU,lava2,1,gnomehub,push,newWorld94c3,,lava2,-5475.48 -781.31 -2.46,5221.10 -3368.99 -56.27,,no exit predicate,direct,pending,pending,pending,pending,pending,
+2,EU,EU,lava2,1,gnomehub,push,newWorld94c3,,lava2,-5475.48 -781.31 -2.46,5221.10 -3368.99 -56.27,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthEurope.log
+2,US,EU,lava2,1,lava1,push,newWorld703e,,lava2,-6599.23 2119.12 46.88,404.62 6412.36 0.08 | 404.62 6412.36 0.08 | 404.62 6412.36 0.08 | 3164.62 6052.36 0.08,,no exit predicate,direct,pending,pending,pending,pending,pending,
+2,EU,EU,lava2,1,lava1,push,newWorld703e,,lava2,-6599.23 2119.12 46.88,404.62 6412.36 0.08 | 404.62 6412.36 0.08 | 404.62 6412.36 0.08 | 3164.62 6052.36 0.08,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthEurope.log
+2,US,EU,nas,1,gothic2,push,setEntra11f0,,nas,-1735.73 264.49 0.88 | -1736.39 258.50 1.07 | -252.13 1628.83 1.16 | -252.13 1628.83 1.16,-7078.83 4083.45 120.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+2,EU,EU,nas,1,gothic2,push,setEntra11f0,,nas,-1735.73 264.49 0.88 | -1736.39 258.50 1.07 | -252.13 1628.83 1.16 | -252.13 1628.83 1.16,-7078.83 4083.45 120.00,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthEurope.log
+2,US,EU,ruinint3,1,gnomehub,script,tognomes,,ruinint3,-,3591.32 -3133.52 -56.18,,no exit predicate,one-way in graph,pending,script,script,pending,pending,
+2,EU,EU,ruinint3,1,gnomehub,script,tognomes,,ruinint3,-,3591.32 -3133.52 -56.18,,no exit predicate,one-way in graph,loader,script,script,pending,pending,presentationEurope.log
+3,US,EU,beachcut,1,actintro,script,gotoActIV,,presentation,-,-,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,
+3,EU,EU,beachcut,1,actintro,script,gotoActIV,,presentation,-,-,,no exit predicate,presentation,handoff replay,n/a,n/a,script replay,n/a,
+3,US,EU,beachhub,1,beachcut,script,revealDavel,,default,-,-122.02 7056.02 0.00,,no exit predicate,one-way in graph,pending,script,script,pending,pending,
+3,EU,EU,beachhub,1,beachcut,script,revealDavel,,default,-,-122.02 7056.02 0.00,,no exit predicate,one-way in graph,loader,script,script,pending,pending,presentationEurope.log
+3,US,EU,beachhub,1,islcaves_rondo,push,newWorld8e12,,default,-616.32 687.85 0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,EU,beachhub,1,islcaves_rondo,push,newWorld8e12,,default,-616.32 687.85 0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,loader,pending,pending,pending,pending,beachEurope.log
+3,US,EU,beachhub,2,islcaves_rondo,push,newWorld8e12,,default,-614.04 751.42 0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,EU,beachhub,2,islcaves_rondo,push,newWorld8e12,,default,-614.04 751.42 0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,EU,beachhub,3,islcaves_rondo,push,newWorld8e12,,default,-588.62 893.01 -0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,EU,beachhub,3,islcaves_rondo,push,newWorld8e12,,default,-588.62 893.01 -0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,EU,bronzeht,1,frozesea,zone,newWorld9a32,,unnamed,-6782.73 -415.35 88.28,-309.88 6066.90 7.42,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,EU,bronzeht,1,frozesea,zone,newWorld9a32,,unnamed,-6782.73 -415.35 88.28,-309.88 6066.90 7.42,,no exit predicate,direct,loader,pending,pending,pending,pending,beachEurope.log
+3,US,EU,bronzeht,2,frozesea,zone,newWorld9a32,,unnamed,-6878.47 -362.35 -10.00,-309.88 6066.90 7.42,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,EU,bronzeht,2,frozesea,zone,newWorld9a32,,unnamed,-6878.47 -362.35 -10.00,-309.88 6066.90 7.42,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,EU,bronzeht,1,ocefloor,script,oceanfloor,,bronzeht,-,-1960.95 6834.49 -57.35,,no exit predicate,one-way in graph,pending,script,script,pending,pending,
+3,EU,EU,bronzeht,1,ocefloor,script,oceanfloor,,bronzeht,-,-1960.95 6834.49 -57.35,,no exit predicate,one-way in graph,loader,script,script,pending,pending,presentationEurope.log
+3,US,EU,cloudt,1,frozesea,portal,,,unnamed,1439.49 -3099.40 0.00,-309.88 6066.90 7.42,returnbacf,ct_LazloAtPortal,one-way in graph,pending,pending,pending,pending,pending,
+3,EU,EU,cloudt,1,frozesea,portal,,,unnamed,1439.49 -3099.40 0.00,-309.88 6066.90 7.42,returnbacf,ct_LazloAtPortal,one-way in graph,loader,pending,pending,pending,pending,beachEurope.log
+3,US,EU,des1,1,desert,push,newWorlda327,,des1,-6477.29 -7859.72 0.00,2948.40 3069.15 -18.57,return86a7,st_UnlockedTemple,direct,pending,pending,pending,pending,pending,
+3,EU,EU,des1,1,desert,push,newWorlda327,,des1,-6477.29 -7859.72 0.00,2948.40 3069.15 -18.57,return86a7,st_UnlockedTemple,direct,loader,pending,pending,pending,pending,beachEurope.log
+3,US,EU,des2,1,cloudt,portal,,,des2,-5396.97 9843.79 0.00,1216.59 5026.13 0.00,return49a9,mt_killedMormaz,one-way in graph,pending,pending,pending,pending,pending,
+3,EU,EU,des2,1,cloudt,portal,,,des2,-5396.97 9843.79 0.00,1216.59 5026.13 0.00,return49a9,mt_killedMormaz,one-way in graph,loader,pending,pending,pending,pending,beachEurope.log
+3,US,EU,des2,1,desert,push,newWorlda327,,des2,-5402.88 6548.78 0.00,2872.57 -1156.36 -3.06,return2a7b,!mt_fightingMormaz,direct,pending,pending,pending,pending,pending,
+3,EU,EU,des2,1,desert,push,newWorlda327,,des2,-5402.88 6548.78 0.00,2872.57 -1156.36 -3.06,return2a7b,!mt_fightingMormaz,direct,"loader, quest round trip",pending,fixture,fixture,fixture,beachEurope.log
+3,US,EU,desert,1,des1,push,newWorld4baf,,desert,2942.01 3418.40 -71.32,-6482.83 -7716.39 0.00,return8e74,st_UnlockedTemple,direct,pending,pending,pending,pending,pending,
+3,EU,EU,desert,1,des1,push,newWorld4baf,,desert,2942.01 3418.40 -71.32,-6482.83 -7716.39 0.00,return8e74,st_UnlockedTemple,direct,loader,pending,pending,pending,pending,beachEurope.log
+3,US,EU,desert,1,des2,push,newWorld2611,,desert,2879.68 -1282.82 15.80,-5401.40 6656.56 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,EU,desert,1,des2,push,newWorld2611,,desert,2879.68 -1282.82 15.80,-5401.40 6656.56 0.00,,no exit predicate,direct,loader,pending,pending,pending,pending,beachEurope.log
+3,US,EU,desert,1,grass,portal,,,default,2871.90 1049.81 -19.73 | 2871.90 1049.81 -19.73 | 2887.43 1099.03 -19.73 | 2887.43 1099.03 -19.73,-3167.66 3391.68 1.94,return9747,mt_metMormaz,indirect,pending,pending,pending,pending,pending,
+3,EU,EU,desert,1,grass,portal,,,default,2871.90 1049.81 -19.73 | 2871.90 1049.81 -19.73 | 2887.43 1099.03 -19.73 | 2887.43 1099.03 -19.73,-3167.66 3391.68 1.94,return9747,mt_metMormaz,indirect,loader,pending,pending,pending,pending,beachEurope.log
+3,US,EU,frozesea,1,bronzeht,zone,newWorld1f16,,frozesea,-535.56 6960.50 21.83,-6194.11 -472.01 4.22,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,EU,frozesea,1,bronzeht,zone,newWorld1f16,,frozesea,-535.56 6960.50 21.83,-6194.11 -472.01 4.22,,no exit predicate,direct,loader,pending,pending,pending,pending,secondEurope.log
+3,US,EU,grass,1,des1,portal,,,grass,-3478.95 452.75 72.92,-6474.60 -3482.56 -18.00,return523c,open in Boolean probes,indirect,pending,pending,pending,pending,pending,
+3,EU,EU,grass,1,des1,portal,,,grass,-3478.95 452.75 72.92,-6474.60 -3482.56 -18.00,return523c,open in Boolean probes,indirect,loader,pending,pending,pending,pending,thirdEurope.log
+3,US,EU,island2,1,islcaves_decave1,push,newWorldff72,,default,298.11 -712.07 -0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,EU,island2,1,islcaves_decave1,push,newWorldff72,,default,298.11 -712.07 -0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,loader,pending,pending,pending,pending,thirdEurope.log
+3,US,EU,island2,1,islcaves_decave2,push,newWorldf626,,default,1738.89 718.57 0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,EU,island2,1,islcaves_decave2,push,newWorldf626,,default,1738.89 718.57 0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,EU,island2,1,islcaves_kerriel,push,newWorldb1f9,,default,315.03 964.60 0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,EU,island2,1,islcaves_kerriel,push,newWorldb1f9,,default,315.03 964.60 0.00,-6810.19 442.32 -60.74,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,EU,islcaves_decave1,1,island2,push,newWorld557,,islcaves_decave1,-6847.62 287.06 -80.96,190.99 -728.90 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,EU,islcaves_decave1,1,island2,push,newWorld557,,islcaves_decave1,-6847.62 287.06 -80.96,190.99 -728.90 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,EU,islcaves_decave2,1,island2,push,newWorld557,,islcaves_decave2,-6847.62 287.06 -80.96,1837.74 776.52 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,EU,islcaves_decave2,1,island2,push,newWorld557,,islcaves_decave2,-6847.62 287.06 -80.96,1837.74 776.52 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,EU,islcaves_kerriel,1,island2,push,newWorld557,,islcaves_kerriel,-6847.62 287.06 -80.96,395.03 1040.50 -0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,EU,islcaves_kerriel,1,island2,push,newWorld557,,islcaves_kerriel,-6847.62 287.06 -80.96,395.03 1040.50 -0.00,,no exit predicate,direct,loader,pending,pending,pending,pending,thirdEurope.log
+3,US,EU,islcaves_kerriel,1,kerriel,push,newWorld4af3,,islcaves_kerriel,-6842.77 2592.75 -60.00,739.98 862.02 0.00 | 739.98 862.02 0.00 | 739.98 862.02 0.00 | 2834.03 861.04 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,EU,islcaves_kerriel,1,kerriel,push,newWorld4af3,,islcaves_kerriel,-6842.77 2592.75 -60.00,739.98 862.02 0.00 | 739.98 862.02 0.00 | 739.98 862.02 0.00 | 2834.03 861.04 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,US,EU,islcaves_rondo,1,beachhub,push,newWorld6c5,,islcaves_rondo,-6855.30 297.30 -79.53,-579.49 1032.28 -0.00,return378,!is_rondoactive + !is_savedRondo / is_savedRondo,direct,pending,pending,pending,pending,pending,
+3,EU,EU,islcaves_rondo,1,beachhub,push,newWorld6c5,,islcaves_rondo,-6855.30 297.30 -79.53,-579.49 1032.28 -0.00,return378,!is_rondoactive + !is_savedRondo / is_savedRondo,direct,loader,pending,pending,pending,pending,thirdEurope.log
+3,US,EU,islcaves_rondo,1,kerriel,portal,,,islcaves_rondo,-6120.23 -1769.25 -55.79 | -6120.23 -1769.25 -55.79 | -4679.77 3929.25 -55.79 | -4679.77 3929.25 -55.79,2569.07 -1606.50 0.00 | 2569.07 -1606.50 0.00 | 2569.07 -1606.50 0.00 | 4729.07 -1606.50 0.00,return34f3,is_savedRondo,one-way in graph,pending,pending,pending,pending,pending,
+3,EU,EU,islcaves_rondo,1,kerriel,portal,,,islcaves_rondo,-6120.23 -1769.25 -55.79 | -6120.23 -1769.25 -55.79 | -4679.77 3929.25 -55.79 | -4679.77 3929.25 -55.79,2569.07 -1606.50 0.00 | 2569.07 -1606.50 0.00 | 2569.07 -1606.50 0.00 | 4729.07 -1606.50 0.00,return34f3,is_savedRondo,one-way in graph,loader,pending,pending,pending,pending,thirdEurope.log
+3,US,EU,kerriel,1,islcaves_kerriel,push,newWorldea33,,kerriel,721.71 1007.65 0.00 | 721.71 1007.65 0.00 | 721.71 1007.65 0.00 | 2883.24 1024.04 0.00,-6837.04 2368.70 -80.47,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,EU,kerriel,1,islcaves_kerriel,push,newWorldea33,,kerriel,721.71 1007.65 0.00 | 721.71 1007.65 0.00 | 721.71 1007.65 0.00 | 2883.24 1024.04 0.00,-6837.04 2368.70 -80.47,,no exit predicate,direct,loader,pending,pending,pending,pending,thirdEurope.log
+3,US,EU,kerriel,1,oceanc1,push,newWorld79ba,,unnamed,3857.36 -727.42 -30.00 | 3857.36 -727.42 -30.00 | 3857.36 -727.42 -30.00 | 6017.36 -727.42 -30.00,-4016.40 6904.69 -9.64,returnef27,ki_gotblessing,direct,pending,pending,pending,pending,pending,
+3,EU,EU,kerriel,1,oceanc1,push,newWorld79ba,,unnamed,3857.36 -727.42 -30.00 | 3857.36 -727.42 -30.00 | 3857.36 -727.42 -30.00 | 6017.36 -727.42 -30.00,-4016.40 6904.69 -9.64,returnef27,ki_gotblessing,direct,loader,pending,pending,pending,pending,thirdEurope.log
+3,US,EU,oceanc1,1,desert,portal,,,island2,-1827.33 4354.39 -9.25,-6781.57 6483.01 -16.22,return523c,open in Boolean probes,one-way in graph,pending,pending,pending,pending,pending,
+3,EU,EU,oceanc1,1,desert,portal,,,island2,-1827.33 4354.39 -9.25,-6781.57 6483.01 -16.22,return523c,open in Boolean probes,one-way in graph,loader,pending,pending,pending,pending,fourthEurope.log
+3,US,EU,oceanc1,1,kerriel,push,newWorld4af3,,oceanc1,-4020.80 7017.70 -0.28,3363.90 -717.51 -12.99 | 3363.90 -717.51 -12.99 | 3363.90 -717.51 -12.99 | 5523.90 -717.51 -12.99,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,EU,oceanc1,1,kerriel,push,newWorld4af3,,oceanc1,-4020.80 7017.70 -0.28,3363.90 -717.51 -12.99 | 3363.90 -717.51 -12.99 | 3363.90 -717.51 -12.99 | 5523.90 -717.51 -12.99,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthEurope.log
+3,US,EU,oceanc2,1,ocefloor,push,newWorlde9fb,,oceanc2,-6084.86 -6431.23 -5.14 | -6530.59 -4013.49 8.56 | -4132.64 -6088.39 -4.77 | -4132.64 -6088.39 -4.77,-1507.01 4061.87 -177.24,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,EU,oceanc2,1,ocefloor,push,newWorlde9fb,,oceanc2,-6084.86 -6431.23 -5.14 | -6530.59 -4013.49 8.56 | -4132.64 -6088.39 -4.77 | -4132.64 -6088.39 -4.77,-1507.01 4061.87 -177.24,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthEurope.log
+3,US,EU,ocefloor,1,oceanc2,push,newWorld7cc4,,unnamed,-1495.49 4147.51 -213.18,-6142.12 -6421.28 -2.53 | -6555.99 -4142.93 -5.65 | -4137.81 -6168.80 -5.54 | -4137.81 -6168.80 -5.54,,no exit predicate,direct,pending,pending,pending,pending,pending,
+3,EU,EU,ocefloor,1,oceanc2,push,newWorld7cc4,,unnamed,-1495.49 4147.51 -213.18,-6142.12 -6421.28 -2.53 | -6555.99 -4142.93 -5.65 | -4137.81 -6168.80 -5.54 | -4137.81 -6168.80 -5.54,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthEurope.log
+4,US,EU,arena1,1,elfhub,push,setEntra9711,froma,froma,410.55 291.91 0.00,-116.86 -729.68 0.00,return9d02,eh_killedBeast,direct,pending,pending,pending,pending,pending,
+4,EU,EU,arena1,1,elfhub,push,setEntra9711,froma,froma,410.55 291.91 0.00,-116.86 -729.68 0.00,return9d02,eh_killedBeast,direct,loader,pending,pending,pending,pending,firstEurope.log
+4,US,EU,arena1,2,elfhub,zone,setEntra9711,froma,froma,422.82 304.35 -0.00,-116.86 -729.68 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,EU,arena1,2,elfhub,zone,setEntra9711,froma,froma,422.82 304.35 -0.00,-116.86 -729.68 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,EU,elfcut,1,elfhub,script,todarkhub,,default,-,-92.53 -2429.73 0.00,,no exit predicate,one-way in graph,pending,script,script,pending,pending,
+4,EU,EU,elfcut,1,elfhub,script,todarkhub,,default,-,-92.53 -2429.73 0.00,,no exit predicate,one-way in graph,loader,script,script,pending,pending,presentationEurope.log
+4,US,EU,elfcut,1,garden,zone,newWorld35ce,,unnamed,-2762.04 -21.80 255.63,345.06 6941.31 0.00,,no exit predicate,one-way in graph,pending,pending,pending,pending,pending,
+4,EU,EU,elfcut,1,garden,zone,newWorld35ce,,unnamed,-2762.04 -21.80 255.63,345.06 6941.31 0.00,,no exit predicate,one-way in graph,loader,pending,pending,pending,pending,beachEurope.log
+4,US,EU,elfhub,1,arena1,zone,ifdbe3,,unnamed,-187.23 -469.05 0.00,-82.50 1.78 -0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,EU,elfhub,1,arena1,zone,ifdbe3,,unnamed,-187.23 -469.05 0.00,-82.50 1.78 -0.00,,no exit predicate,direct,loader,pending,pending,pending,pending,beachEurope.log
+4,US,EU,elfhub,1,garden,push,newWorld35ce,,unnamed,-2668.81 -120.04 16.20,345.06 6941.31 0.00,return28c8,eh_opendhate,one-way in graph,pending,pending,pending,pending,pending,
+4,EU,EU,elfhub,1,garden,push,newWorld35ce,,unnamed,-2668.81 -120.04 16.20,345.06 6941.31 0.00,return28c8,eh_opendhate,one-way in graph,loader,pending,pending,pending,pending,beachEurope.log
+4,US,EU,elfhub,2,garden,zone,newWorld35ce,,unnamed,-2750.69 -14.11 255.63,345.06 6941.31 0.00,,no exit predicate,one-way in graph,pending,pending,pending,pending,pending,
+4,EU,EU,elfhub,2,garden,zone,newWorld35ce,,unnamed,-2750.69 -14.11 255.63,345.06 6941.31 0.00,,no exit predicate,one-way in graph,pending,pending,pending,pending,pending,
+4,US,EU,elfhub,1,khathuun_katne,push,setEntra3a41,downtile,downtile,1442.44 -148.45 29.33,-823.46 3479.88 -484.50 | -103.46 3479.88 -484.50 | -3720.12 4423.46 -484.50 | -2056.54 8040.12 -484.50,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,EU,elfhub,1,khathuun_katne,push,setEntra3a41,downtile,downtile,1442.44 -148.45 29.33,-823.46 3479.88 -484.50 | -103.46 3479.88 -484.50 | -3720.12 4423.46 -484.50 | -2056.54 8040.12 -484.50,,no exit predicate,direct,loader,pending,pending,pending,pending,beachEurope.log
+4,US,EU,elfhub,1,khathuun_katnn,push,setEntrac08b,uptile,uptile,-1436.54 553.28 -128.86,-2522.59 6837.58 -481.80,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,EU,elfhub,1,khathuun_katnn,push,setEntrac08b,uptile,uptile,-1436.54 553.28 -128.86,-2522.59 6837.58 -481.80,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,EU,elfhub,1,khathuun_katone,push,setEntrac281,downtile,downtile,-1660.99 -714.37 74.19,-823.46 3479.88 -484.50 | -103.46 3479.88 -484.50 | -3720.12 4423.46 -484.50 | -2056.54 8040.12 -484.50,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,EU,elfhub,1,khathuun_katone,push,setEntrac281,downtile,downtile,-1660.99 -714.37 74.19,-823.46 3479.88 -484.50 | -103.46 3479.88 -484.50 | -3720.12 4423.46 -484.50 | -2056.54 8040.12 -484.50,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,EU,elfhub,2,khathuun_katone,push,setEntra28ce,uptile,uptile,2065.44 -1564.07 -94.95,-2522.59 6837.58 -481.80,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,EU,elfhub,2,khathuun_katone,push,setEntra28ce,uptile,uptile,2065.44 -1564.07 -94.95,-2522.59 6837.58 -481.80,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,EU,elfhub,1,khathuun_kattwo,push,setEntra23cf,downtile,downtile,-961.48 -1193.60 81.48,-1442.89 3722.58 -480.11 | -122.58 4317.11 -480.11 | -3477.42 5762.89 -480.11 | -717.11 7797.42 -480.11,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,EU,elfhub,1,khathuun_kattwo,push,setEntra23cf,downtile,downtile,-961.48 -1193.60 81.48,-1442.89 3722.58 -480.11 | -122.58 4317.11 -480.11 | -3477.42 5762.89 -480.11 | -717.11 7797.42 -480.11,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,EU,elfhubn,1,khathuun_katne,push,setEntra286f,uptile,uptile,1713.81 -722.55 -102.25,-2522.59 6837.58 -481.80,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,EU,elfhubn,1,khathuun_katne,push,setEntra286f,uptile,uptile,1713.81 -722.55 -102.25,-2522.59 6837.58 -481.80,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,EU,elfhubn,1,khathuun_katnn,push,setEntrad325,downtile,downtile,-120.42 1282.38 16.49,-823.46 3479.88 -484.50 | -103.46 3479.88 -484.50 | -3720.12 4423.46 -484.50 | -2056.54 8040.12 -484.50,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,EU,elfhubn,1,khathuun_katnn,push,setEntrad325,downtile,downtile,-120.42 1282.38 16.49,-823.46 3479.88 -484.50 | -103.46 3479.88 -484.50 | -3720.12 4423.46 -484.50 | -2056.54 8040.12 -484.50,,no exit predicate,direct,loader,pending,pending,pending,pending,secondEurope.log
+4,US,EU,garden,1,actintro,script,loadHate,,presentation,-,-,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,
+4,EU,EU,garden,1,actintro,script,loadHate,,presentation,-,-,,no exit predicate,presentation,handoff replay,n/a,n/a,script replay,n/a,
+4,US,EU,khathuun_katne,1,elfhub,push,setEntra1962,katne,katne,-664.31 3481.11 -598.21 | 55.69 3481.11 -598.21 | -3718.89 4264.31 -598.21 | -2215.69 8038.89 -598.21,1440.22 -226.85 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,EU,khathuun_katne,1,elfhub,push,setEntra1962,katne,katne,-664.31 3481.11 -598.21 | 55.69 3481.11 -598.21 | -3718.89 4264.31 -598.21 | -2215.69 8038.89 -598.21,1440.22 -226.85 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,EU,khathuun_katne,1,elfhubn,push,setEntrabc89,katne,katne,-2622.05 6820.06 -458.81,1559.03 -716.55 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,EU,khathuun_katne,1,elfhubn,push,setEntrabc89,katne,katne,-2622.05 6820.06 -458.81,1559.03 -716.55 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,EU,khathuun_katnn,1,elfhub,push,setEntraa7d7,katnn,katnn,-2625.79 6842.68 -464.58,-1441.21 365.39 -0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,EU,khathuun_katnn,1,elfhub,push,setEntraa7d7,katnn,katnn,-2625.79 6842.68 -464.58,-1441.21 365.39 -0.00,,no exit predicate,direct,loader,pending,pending,pending,pending,thirdEurope.log
+4,US,EU,khathuun_katnn,1,elfhubn,push,setEntra78da,katnn,katnn,-664.01 3457.28 -596.86 | 55.99 3457.28 -596.86 | -3742.72 4264.01 -596.86 | -2215.99 8062.72 -596.86,-121.68 1185.68 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,EU,khathuun_katnn,1,elfhubn,push,setEntra78da,katnn,katnn,-664.01 3457.28 -596.86 | 55.99 3457.28 -596.86 | -3742.72 4264.01 -596.86 | -2215.99 8062.72 -596.86,-121.68 1185.68 0.00,,no exit predicate,direct,loader,pending,pending,pending,pending,fourthEurope.log
+4,US,EU,khathuun_katone,1,elfhub,push,setEntra6d19,katonedown,katonedown,-2621.57 6859.78 -461.04,1927.32 -1560.13 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,EU,khathuun_katone,1,elfhub,push,setEntra6d19,katonedown,katonedown,-2621.57 6859.78 -461.04,1927.32 -1560.13 0.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,EU,khathuun_katone,2,elfhub,push,setEntrae878,katoneup,katoneup,-663.68 3503.56 -596.63 | 56.32 3503.56 -596.63 | -3696.44 4263.68 -596.63 | -2216.32 8016.44 -596.63,-1581.49 -724.48 45.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,EU,khathuun_katone,2,elfhub,push,setEntrae878,katoneup,katoneup,-663.68 3503.56 -596.63 | 56.32 3503.56 -596.63 | -3696.44 4263.68 -596.63 | -2216.32 8016.44 -596.63,-1581.49 -724.48 45.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,US,EU,khathuun_kattwo,1,elfhub,push,setEntra2e95,kattwo,kattwo,-1440.08 3555.33 -589.60 | 44.67 4319.92 -589.60 | -3644.67 5760.08 -589.60 | -719.92 7964.67 -589.60,-956.81 -1098.88 45.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+4,EU,EU,khathuun_kattwo,1,elfhub,push,setEntra2e95,kattwo,kattwo,-1440.08 3555.33 -589.60 | 44.67 4319.92 -589.60 | -3644.67 5760.08 -589.60 | -719.92 7964.67 -589.60,-956.81 -1098.88 45.00,,no exit predicate,direct,pending,pending,pending,pending,pending,
+5,US,EU,airhub,1,hate1,script,afterport,,airhub,-,5413.05 -7495.66 0.72,,no exit predicate,indirect,pending,script,script,pending,pending,
+5,EU,EU,airhub,1,hate1,script,afterport,,airhub,-,5413.05 -7495.66 0.72,,no exit predicate,indirect,loader,script,script,pending,pending,presentationEurope.log
+5,US,EU,airhub,1,hate3,script,toInBattle,,unnamed,-,-236.64 -440.61 2.97,,no exit predicate,direct,pending,script,script,pending,pending,
+5,EU,EU,airhub,1,hate3,script,toInBattle,,unnamed,-,-236.64 -440.61 2.97,,no exit predicate,direct,loader,script,script,pending,pending,presentationEurope.log
+5,US,EU,hate1,1,hate4,push,newWorld8f15,,default,1081.64 -8428.12 4.82,-41.76 798.12 -1.02,returne80f,hp_minionDead,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate1,1,hate4,push,newWorld8f15,,default,1081.64 -8428.12 4.82,-41.76 798.12 -1.02,returne80f,hp_minionDead,indirect,loader,pending,pending,pending,pending,thirdEurope.log
+5,US,EU,hate2,1,airhub,push,newWorld2d91,,hate2,-8220.01 -13492.75 7.09,-120.88 -3407.46 37.00,returncdb2,hp_unlockAirDoor,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate2,1,airhub,push,newWorld2d91,,hate2,-8220.01 -13492.75 7.09,-120.88 -3407.46 37.00,returncdb2,hp_unlockAirDoor,indirect,loader,pending,pending,pending,pending,thirdEurope.log
+5,US,EU,hate3,1,airhub,portal,,,hate3,374.87 -362.88 2.91,-312.23 -1882.90 -0.17,return1149,hp_sealBroken,direct,pending,pending,pending,pending,pending,
+5,EU,EU,hate3,1,airhub,portal,,,hate3,374.87 -362.88 2.91,-312.23 -1882.90 -0.17,return1149,hp_sealBroken,direct,loader,pending,pending,pending,pending,thirdEurope.log
+5,US,EU,hate3,2,airhub,script,loadAirHub,,hate3,-,-312.23 -1882.90 -0.17,,no exit predicate,direct,pending,script,script,pending,pending,
+5,EU,EU,hate3,2,airhub,script,loadAirHub,,hate3,-,-312.23 -1882.90 -0.17,,no exit predicate,direct,pending,script,script,pending,pending,
+5,US,EU,hate4,1,airhub,script,loadAirHub,,hate4,-,-120.61 -3413.51 109.00,,no exit predicate,indirect,pending,script,script,pending,pending,
+5,EU,EU,hate4,1,airhub,script,loadAirHub,,hate4,-,-120.61 -3413.51 109.00,,no exit predicate,indirect,loader,script,script,pending,pending,presentationEurope.log
+5,US,EU,hate4,1,hate2,push,newWorld154e,,hate1 (provisional),978.10 597.85 -0.92,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,1,hate2,push,newWorld154e,,hate1 (provisional),978.10 597.85 -0.92,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,loader,pending,pending,pending,pending,thirdEurope.log
+5,US,EU,hate4,2,hate2,push,newWorld154e,,hate1 (provisional),599.57 -972.86 0.45,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,2,hate2,push,newWorld154e,,hate1 (provisional),599.57 -972.86 0.45,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,3,hate2,push,newWorld154e,,hate1 (provisional),-1090.41 -248.13 0.61,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,3,hate2,push,newWorld154e,,hate1 (provisional),-1090.41 -248.13 0.61,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,4,hate2,push,newWorld154e,,hate1 (provisional),-968.87 599.94 1.46,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,4,hate2,push,newWorld154e,,hate1 (provisional),-968.87 599.94 1.46,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,5,hate2,push,newWorld154e,,hate1 (provisional),-728.14 -1092.31 0.05,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,5,hate2,push,newWorld154e,,hate1 (provisional),-728.14 -1092.31 0.05,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,6,hate2,zone,newWorld154e,,hate1 (provisional),1043.59 665.04 136.21,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,6,hate2,zone,newWorld154e,,hate1 (provisional),1043.59 665.04 136.21,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,7,hate2,zone,newWorld154e,,hate1 (provisional),-1037.51 664.50 144.74,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,7,hate2,zone,newWorld154e,,hate1 (provisional),-1037.51 664.50 144.74,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,8,hate2,zone,newWorld154e,,hate1 (provisional),-1152.67 -177.93 151.79,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,8,hate2,zone,newWorld154e,,hate1 (provisional),-1152.67 -177.93 151.79,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,9,hate2,zone,newWorld154e,,hate1 (provisional),-794.04 -1141.50 143.79,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,9,hate2,zone,newWorld154e,,hate1 (provisional),-794.04 -1141.50 143.79,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,10,hate2,zone,newWorld154e,,hate1 (provisional),527.31 -1036.90 147.75,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,10,hate2,zone,newWorld154e,,hate1 (provisional),527.31 -1036.90 147.75,-6842.25 -7395.53 -0.30 | -6842.25 -7395.53 -0.30 | -6841.40 -7388.63 1.54 | -6841.40 -7388.63 1.54,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,1,hate3,push,newWorld491c,,unnamed,6.26 -1168.34 -2.83,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,1,hate3,push,newWorld491c,,unnamed,6.26 -1168.34 -2.83,-236.64 -440.61 2.97,,no exit predicate,indirect,loader,pending,pending,pending,pending,thirdEurope.log
+5,US,EU,hate4,2,hate3,push,newWorld491c,,unnamed,55.70 -1217.50 -2.65,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,2,hate3,push,newWorld491c,,unnamed,55.70 -1217.50 -2.65,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,3,hate3,push,newWorld491c,,unnamed,62.10 -1263.64 1.78,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,3,hate3,push,newWorld491c,,unnamed,62.10 -1263.64 1.78,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,4,hate3,push,newWorld491c,,unnamed,53.00 -1305.10 -2.57,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,4,hate3,push,newWorld491c,,unnamed,53.00 -1305.10 -2.57,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,5,hate3,push,newWorld491c,,unnamed,31.91 -1349.43 -2.22,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,5,hate3,push,newWorld491c,,unnamed,31.91 -1349.43 -2.22,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,6,hate3,push,newWorld491c,,unnamed,2.03 -1381.58 5.67,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,6,hate3,push,newWorld491c,,unnamed,2.03 -1381.58 5.67,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,7,hate3,push,newWorld491c,,unnamed,-28.96 -1389.21 -4.02,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,7,hate3,push,newWorld491c,,unnamed,-28.96 -1389.21 -4.02,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,8,hate3,push,newWorld491c,,unnamed,-49.15 -1372.77 -0.68,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,8,hate3,push,newWorld491c,,unnamed,-49.15 -1372.77 -0.68,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,9,hate3,push,newWorld491c,,unnamed,-63.62 -1349.02 -10.05,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,9,hate3,push,newWorld491c,,unnamed,-63.62 -1349.02 -10.05,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,10,hate3,push,newWorld491c,,unnamed,-98.87 -1367.15 -1.78,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,10,hate3,push,newWorld491c,,unnamed,-98.87 -1367.15 -1.78,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,11,hate3,push,newWorld491c,,unnamed,-128.91 -1360.07 -1.59,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,11,hate3,push,newWorld491c,,unnamed,-128.91 -1360.07 -1.59,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,12,hate3,push,newWorld491c,,unnamed,-156.24 -1348.90 -2.53,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,12,hate3,push,newWorld491c,,unnamed,-156.24 -1348.90 -2.53,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,13,hate3,push,newWorld491c,,unnamed,-24.55 -1182.78 -4.71,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,13,hate3,push,newWorld491c,,unnamed,-24.55 -1182.78 -4.71,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,14,hate3,push,newWorld491c,,unnamed,35.31 -1186.61 -2.60,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,14,hate3,push,newWorld491c,,unnamed,35.31 -1186.61 -2.60,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,15,hate3,push,newWorld491c,,unnamed,-50.83 -1205.55 -4.53,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,15,hate3,push,newWorld491c,,unnamed,-50.83 -1205.55 -4.53,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,16,hate3,push,newWorld491c,,unnamed,-77.19 -1229.24 -3.05,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,16,hate3,push,newWorld491c,,unnamed,-77.19 -1229.24 -3.05,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,17,hate3,push,newWorld491c,,unnamed,-97.12 -1252.01 -1.83,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,17,hate3,push,newWorld491c,,unnamed,-97.12 -1252.01 -1.83,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,18,hate3,push,newWorld491c,,unnamed,-122.59 -1268.98 1.75,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,18,hate3,push,newWorld491c,,unnamed,-122.59 -1268.98 1.75,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,19,hate3,push,newWorld491c,,unnamed,-149.67 -1282.29 -2.72,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,19,hate3,push,newWorld491c,,unnamed,-149.67 -1282.29 -2.72,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hate4,20,hate3,push,newWorld491c,,unnamed,-164.86 -1315.07 -0.12,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,EU,EU,hate4,20,hate3,push,newWorld491c,,unnamed,-164.86 -1315.07 -0.12,-236.64 -440.61 2.97,,no exit predicate,indirect,pending,pending,pending,pending,pending,
+5,US,EU,hatecut,1,airhub,script,loadAirplane,,hate4,-,-120.61 -3413.51 109.00,,no exit predicate,one-way in graph,pending,script,script,pending,pending,
+5,EU,EU,hatecut,1,airhub,script,loadAirplane,,hate4,-,-120.61 -3413.51 109.00,,no exit predicate,one-way in graph,loader,script,script,pending,pending,presentationEurope.log
+5,US,EU,hatecut,1,hate4,push,newWorld8f15,,default,-0.12 95.70 0.68,-41.76 798.12 -1.02,returne80f,hp_minionDead,one-way in graph,pending,pending,pending,pending,pending,
+5,EU,EU,hatecut,1,hate4,push,newWorld8f15,,default,-0.12 95.70 0.68,-41.76 798.12 -1.02,returne80f,hp_minionDead,one-way in graph,loader,pending,pending,pending,pending,thirdEurope.log
+handoff,US,EU,actintro,1,beachhub,script,toAct3,,default,-,-40.87 7039.59 -0.00,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,
+handoff,EU,EU,actintro,1,beachhub,script,toAct3,,default,-,-40.87 7039.59 -0.00,,no exit predicate,presentation,handoff replay,n/a,n/a,script replay,n/a,
+handoff,US,EU,actintro,1,elfcut,script,toAct4,,unnamed,-,-2127.18 -130.60 0.00,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,
+handoff,EU,EU,actintro,1,elfcut,script,toAct4,,unnamed,-,-2127.18 -130.60 0.00,,no exit predicate,presentation,handoff replay,n/a,n/a,script replay,n/a,
+handoff,US,EU,actintro,1,hatecut,script,toAct5,,default,-,0.03 2169.92 2.66,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,
+handoff,EU,EU,actintro,1,hatecut,script,toAct5,,default,-,0.03 2169.92 2.66,,no exit predicate,presentation,handoff replay,n/a,n/a,script replay,n/a,
+handoff,US,EU,actintro,1,ruinint3,script,toAct2,,unnamed,-,-2387.61 614.75 600.00,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,
+handoff,EU,EU,actintro,1,ruinint3,script,toAct2,,unnamed,-,-2387.61 614.75 600.00,,no exit predicate,presentation,handoff replay,n/a,n/a,script replay,n/a,
+selection,US,EU,kelsel,1,kelethin,script,bail,,default,-,-1352.19 -2899.81 118.50,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,
+selection,EU,EU,kelsel,1,kelethin,script,bail,,default,-,-1352.19 -2899.81 118.50,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,
+selection,US,EU,kelsel,1,kelsel2,script,playerSelection,,presentation,-,-,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,
+selection,EU,EU,kelsel,1,kelsel2,script,playerSelection,,presentation,-,-,,no exit predicate,presentation,pending,n/a,n/a,pending,n/a,

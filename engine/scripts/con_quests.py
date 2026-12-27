@@ -14,9 +14,13 @@ def redirect(raw,script,edge,slot):
     code,data,end,total=struct.unpack_from("<4I",raw,96+12)
     require(end==len(script.strings)+data and total==len(raw)-96,"Bad SCR bounds")
     pc=script.exports[edge.action]
-    for _ in range(16):
+    # Some exits set both an entrance and a quest variable before travel.
+    # Stop at the end of this function, never borrow the next door's call.
+    limit=min((addr for addr in script.exports.values() if addr>pc),default=data-code)
+    while pc<limit and pc in script.ops:
         op,arg,after=script.ops[pc]
-        if op==123 and script.imports[arg]=="newWorld":
+        if op==48 or (op==46 and pc!=script.exports[edge.action]):break
+        if op==123 and script.imports[arg] in ("newWorld","simpleNewWorld"):
             require(script.ops[pc-8][:2]==(39,4) and script.ops[pc-16][0]==39 and
                     script.string(script.ops[pc-16][1])==edge.target,"Unexpected world argument")
             require(slot in ("inmine1","fay1"),"Unknown quest slot")

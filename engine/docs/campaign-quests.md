@@ -84,9 +84,15 @@ The import audit found two printVal calls in battle3, two setupPlayerSel calls a
 
 ### Full campaign checkpoint replay
 
+With a built pack, run `engine/tools/portable/python/python.exe -B engine/tests/con_entry.py RTA_ISO DONOR_INDEX --arrival campaign-checkpoint --prepared ASSET_DIRECTORY` from the project root. Substitute `pending-checkpoint` for the mid-fight case. The runner reads the existing pack and creates a fresh Universal library under the test directory. See [permanent save results](campaign-parity.md#permanent-save-checks).
+
 Run `./Test-Kelethin.ps1 -Automated -Arrival campaign-checkpoint -HostRegion USA -DonorRegion USA` or use Europe for both regions. Use a fresh disposable library. This replay enters through Campaign, walks to the first Kelethin savepoint and waits for nearby guard combat to settle. It saves through the game, imports the hero into RTA, saves again and cold-loads the recovered CON run. It compares the position at card write with the arrival position. Comparing the two sessions at shutdown can include unrelated combat or movement after the menu closes.
 
-The `con-route-1` adapter requires the disposable checkpoint environment, the test-only route flag and a matching campaign manifest. It stores donor locations and projects native names only for the game card. The synthetic library tests cover translation in both directions for 65 locations, including presentation slots. This does not imply that each location has a playable savepoint. Keep ordinary CON saves disabled until cross-area recovery, act transitions and the ending are verified.
+The `con-route-1` adapter requires a matching campaign manifest and either the primary launcher's Universal library or an isolated checkpoint trial. It stores donor locations and projects native names only for the game card. The synthetic library tests cover translation in both directions for 65 locations, including presentation slots. This does not imply that each location has a playable savepoint. The permanent-mode replay uses a separate asset folder, saves CON, imports the hero into RTA and reloads a recovered copy. Live act transitions and the ending still require normal-play verification.
+
+Run the same command with `-Arrival pending-checkpoint` to save during combat. Both matching builds saved 32 quest targets with 31 living and one dying. The test tracks that exact spawn through three samples on each of two cold restores. The US sample initially showed 32 living including that actor, then 30 living with a quest count of 30. Europe showed 31 then 30 and the same final agreement.
+
+Both restores of each checkpoint matched the paused hero and ground items at the first sample. US XP went from 0 to 287 and stayed there. European XP went from 0 to 220 and stayed there. The two restores matched on level, XP, gold, bag identifiers and counts, and ground item identifiers and quantities at every sampled frame. Neither advanced the save generation. The uninterrupted runs reached 507 XP on US and 287 on Europe at their final sample. The guard fights continue independently and those samples do not establish identical kills. Verify reward attribution per enemy before accepting uninterrupted versus restored combat parity.
 
 ### Five-act checkpoint tests
 

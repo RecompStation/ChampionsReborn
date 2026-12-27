@@ -242,7 +242,8 @@ def assemble(host,source,folder,selection,hub_only=False):
         stem="trip-"+name
         (folder/(stem+".bin")).write_bytes(stage.pack_lump(members,size))
         pages=0
-        for _,write in source.terrain_pages(name,plan=layout.transforms,translation=offset):
+        walls=con_layout.closures(layout,rows,offset)
+        for _,write in source.terrain_pages(name,plan=layout.transforms,translation=offset,closures=walls):
             with (folder/f"{stem}-{pages}.caq").open("wb") as out:write(out)
             pages+=1
         if not 1<=pages<=8:raise ValueError("Unexpected page count for "+name)

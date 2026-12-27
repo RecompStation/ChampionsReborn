@@ -1,0 +1,25 @@
+host,disc,source,target,exit_number,group,start,side,frames,progress_units,result
+EU,EU,khathuun_katone,elfhub,2,all,111,west,34,47.3,passed
+EU,EU,goblin2_2,faydark2,1,all,44,north,38,103.4,arrival only
+EU,EU,anthill1,anthill2,1,all,56,east,38,37.9,no transfer
+EU,EU,anthill1,anthill2,1,all,56,north,34,78.7,no transfer
+EU,EU,des2,desert,1,all,81,north,34,,no supported start
+EU,EU,des2,desert,1,all,81,west,34,,no supported start
+EU,EU,islcaves_rondo,beachhub,1,all,91,west,34,91.5,passed
+EU,EU,kerriel,oceanc1,1,all,93,north,38,12.6,short walk
+EU,EU,gnomehub,anthill1,1,floor,2,east,34,51.2,passed
+EU,EU,gnomehub,anthill1,1,floor,2,north,34,61.3,no transfer
+EU,EU,gnomehub,anthill1,1,floor,2,west,34,40.3,passed
+EU,EU,faydark1,goblin1_f0,1,returns,0,north,38,76.2,passed
+US,US,khathuun_katone,elfhub,2,all,111,west,34,49.4,passed
+US,US,goblin2_2,faydark2,1,all,44,north,38,58.1,passed
+US,US,anthill1,anthill2,1,all,56,east,38,28.1,passed
+US,US,anthill1,anthill2,1,all,56,north,34,49.8,no transfer
+US,US,des2,desert,1,all,81,north,34,,no supported start
+US,US,des2,desert,1,all,81,west,34,,no supported start
+US,US,islcaves_rondo,beachhub,1,all,91,west,34,56.1,passed
+US,US,kerriel,oceanc1,1,all,93,north,38,46.7,passed
+US,US,gnomehub,anthill1,1,floor,2,east,34,60.3,passed
+US,US,gnomehub,anthill1,1,floor,2,north,34,34.1,passed
+US,US,gnomehub,anthill1,1,floor,2,west,34,39.2,passed
+US,US,faydark1,goblin1_f0,1,returns,0,north,38,63.3,passed

@@ -16,6 +16,54 @@ import rta_scene as scene
 
 
 class SceneTests(unittest.TestCase):
+    def test_branch_closures(self):
+        import con_layout as layout
+        import con_scene
+        for side in range(4):
+            port=layout.Port("EdgeMarker2",side,1,2)
+            plan=layout.Layout((),(),(),(port,),(),())
+            rows=[(port.kind,(360,720,15),0,{})]
+            offset=(100,-20,7)
+            blockers=list(layout.barriers(plan,rows,offset))
+            self.assertEqual(len(blockers),24)
+            wall,=layout.closures(plan,rows,offset)
+            x,y,z,dx,dy,width=wall
+            self.assertEqual((x+dx*24,y+dy*24,z,width),(460,700,22,720))
+            out=io.BytesIO()
+            con_scene.write_closures(out,[wall],3,64,64)
+            data=out.getvalue()
+            self.assertEqual(struct.unpack_from("<III",data),(24,3,12))
+            # One full-width course and a half-block offset on alternating rows.
+            self.assertEqual(len(data),34*(12+24*40+12*3))
+            self.assertEqual(struct.unpack_from("<3f",data,24),(-dx,-dy,0))
+
+    def test_story_roundtrip_timing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp)
+            self.assertEqual(roundtrip_presses(folder),(4350,5050))
+            self.assertEqual(roundtrip_stop(folder,1000),7300)
+            (folder/"interaction-frames.txt").write_text("4800 11752")
+            self.assertEqual(roundtrip_stop(folder,0),12052)
+            (folder/"revisit.txt").write_text("0 0 0")
+            self.assertEqual(roundtrip_presses(folder),(4800,11752,12652,13452))
+            self.assertEqual(roundtrip_stop(folder,1000),14752)
+
+    def test_native_torches(self):
+        import con_entry_assets as stage
+        import con_scene
+        actors=[("Player1",(0,0,0),0,{"default":"1"}),
+                ("Torch",(-3.5,12,8),0,{"alias":"torch"}),
+                ("PushTrigger",(1,2,3),0,{"action":"next"}),
+                ("Torch",(4,5,-6),0,{})]
+        packed=stage.native_torches(stage.encode_objects(actors))
+        rows=list(con_scene.objects(packed))
+        self.assertEqual([(k,v) for k,_,_,v in rows],[(k,v) for k,_,_,v in actors[::2]])
+        self.assertEqual(struct.unpack_from("<6fI4s",packed,len(packed)-32),
+                         (-3.5,12,8,4,5,-6,2,b"CTF1"))
+        self.assertEqual(stage.native_torches(packed),packed)
+        plain=stage.encode_objects(actors[::2])
+        self.assertEqual(stage.native_torches(plain),plain)
+
     def test_kelethin_encounters(self):
         import random
         from con_entry_assets import encounter
@@ -146,7 +194,19 @@ def trip_tick(i,count,delay,populated=False):
     return 3850+delay+i*(300 if populated else trip_interval(count))
 
 
-def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecycle=False,checkpoint=False,shop=False,kelethin=False):
+def roundtrip_presses(folder):
+    timing=folder/"interaction-frames.txt"
+    out,back=map(int,timing.read_text().split()) if timing.exists() else (4350,5050)
+    if (folder/"revisit.txt").exists():
+        return out,back,back+900,back+1700
+    return out,back
+
+
+def roundtrip_stop(folder,delay):
+    return max(6300,roundtrip_presses(folder)[-1]+300)+delay
+
+
+def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecycle=False,checkpoint=False,shop=False,kelethin=False,*,hd=False,xbox=False):
     game = profile["game"]
     usa = game=="rta"
     frame = 8400 if usa else (9400 if hub else 4100)
@@ -229,6 +289,11 @@ def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecy
         env.update(kelethin_environment(folder))
     elif kelethin=="acceptance":
         env.update(kelethin_environment(folder))
+        # Match rta_visual.hpp's quality selection, including the filter
+        # bits that opt into the scalable typeface.
+        if hd:
+            env["RTA_VISUAL"]=str(int(env["RTA_VISUAL"]) | (1<<19) | (3<<21))
+        env["RTA_GLYPHS"]="xbox" if xbox else "playstation"
         env.update(RTA_LOOT_BEAMS="0",RTA_GROUND_DETAILS="0",RTA_MENU_LOG="1")
         args.extend(["--press",f"{1250 if usa else 1650}:up:5"])
         # Enter Pause > Options > Gameplay with both input sources.
@@ -331,6 +396,12 @@ def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecy
             for t in range(4000+delay,4450+delay,24):
                 args.extend(["--press",f"{t}:cross:10"])
         populated=(folder/"population.txt").exists()
+        if populated and (folder/"walk-exit.txt").exists():
+            # Single P5 approach. Leave time for a stationary sample before
+            # the stick input and a second sample before the interaction.
+            lx,ly,frames=map(int,(folder/"walk-exit.txt").read_text().split())
+            for axis,strength in (("lx",lx),("ly",ly)):
+                args.extend(["--axis",f"{4005+delay}:{axis}:{strength}:{frames}"])
         story=(folder/"story.txt").exists()
         if story:
             steps=0
@@ -359,7 +430,26 @@ def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecy
                 args.extend(["--axis",f"{start}:lx:255:4800","--axis",f"{start}:ly:0:4800",
                              "--press",f"{start+5000}:square:6","--press",f"{start+5450}:square:6"])
         if (folder/"roundtrip.txt").exists():
-            for tick in (4350,5050):
+            presses=roundtrip_presses(folder)
+            if (folder/"revisit.txt").exists():
+                if not (folder/"wait-for-cut.txt").exists():
+                    args.extend(["--press",f"{presses[1]-350+delay}:start:6"])
+            stick=folder/"return-stick.txt"
+            if stick.exists():
+                if (folder/"advance-return.txt").exists():
+                    if (folder/"revisit.txt").exists():
+                        dialogue=range(presses[1]-290,presses[1]-30,16)
+                    else:
+                        dialogue=range(presses[0]+200,presses[1]-180,30)
+                    for tick in dialogue:
+                        args.extend(["--press",f"{tick+delay}:cross:8"])
+                # Keep the same walking time on the 50 Hz and 60 Hz builds.
+                walk=31 if usa else 26
+                if (folder/"return-walk.txt").exists():
+                    walk=int((folder/"return-walk.txt").read_text())
+                for axis,value in zip(("lx","ly"),stick.read_text().split(),strict=True):
+                    args.extend(["--axis",f"{presses[-1]-75+delay}:{axis}:{value}:{walk}"])
+            for tick in presses:
                 args.extend(["--press",f"{tick+delay}:square:6"])
         transfer=(folder/"transfer.txt").exists()
         if transfer:
@@ -403,6 +493,10 @@ def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecy
         for i in range(steps):
             if kelethin=="links" and i%3==1 and (folder/"automatic.txt").exists():continue
             tick=trip_tick(i,visits,delay,populated)
+            if i==2 and (folder/"early-return.txt").exists():
+                # The destination is sampled at this tick before input takes effect.
+                # Never retry a return blindly: another press can leave the hub.
+                tick-=100
             args.extend(["--press",f"{tick}:square:6"])
             if visits<=5:args.extend(["--frame-at",str(tick+500)])
         if (folder/"defeat.txt").exists():
@@ -411,6 +505,8 @@ def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecy
             stop=10600
         elif story:
             stop=6300+delay
+            if (folder/"roundtrip.txt").exists():
+                stop=roundtrip_stop(folder,delay)
         elif transfer:
             stop=duration+delay
         elif quest.exists():
@@ -598,8 +694,33 @@ def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecy
         env.update(PS2_NO_LOG_COPY="1",PS2_KEYS=str(folder/"keys.ini"),
                    PS2_DUMP_AUDIO=str(folder/"continuous.wav"))
     with (folder/"run.log").open("wb") as log:
-        subprocess.run(args,cwd=ENGINE,env=env,stdout=log,stderr=subprocess.STDOUT,
-                       check=True,timeout=600)
+        if kelethin=="links":
+            # A corrupt guest pointer can generate billions of reads in one
+            # replay. Preserve the first trap and stop this child promptly.
+            import time
+            env["PS2_TRAP_UNMAPPED"]="1"
+            with (folder/"run.log").open("rb") as trace, subprocess.Popen(
+                    args,cwd=ENGINE,env=env,stdout=log,stderr=subprocess.STDOUT) as proc:
+                deadline=time.monotonic()+600
+                tail=b""
+                try:
+                    while proc.poll() is None:
+                        block=tail+trace.read(1024*1024)
+                        if b"at unmapped " in block:
+                            raise ValueError("Unmapped guest access during route replay")
+                        tail=block[-16:]
+                        if time.monotonic()>deadline:
+                            raise subprocess.TimeoutExpired(args,600)
+                        if len(block)<1024*1024:
+                            time.sleep(.05)
+                    if proc.returncode:
+                        raise subprocess.CalledProcessError(proc.returncode,args)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+        else:
+            subprocess.run(args,cwd=ENGINE,env=env,stdout=log,stderr=subprocess.STDOUT,
+                           check=True,timeout=600)
     if checkpoint:
         i = args.index("--save-state")
         args[i:i+2] = ["--load-state",state]
@@ -1128,7 +1249,12 @@ def check_effects(iso,profile,folder,state,pipeline=False,enhanced=False,terrain
             env.update(RTA_LIVE=live,RTA_ENGINE_STATS="1",RTA_NATIVE_PREVIEW="1",RTA_NATIVE_SCENE="1")
             (folder/f"scene-{frame}.native.ppm").unlink(missing_ok=True)
             (folder/f"scene-{frame}.terrain.ppm").unlink(missing_ok=True)
-        image=folder/f"frame_{frame:05}.ppm"
+        # gs.cpp seals direct geometry after building it. Legacy display
+        # presents the previous seal before sealing the previous submission.
+        # Keep the scene dump on the same simulation tick in both modes.
+        display_frame=frame+(2 if native_frame and handoff!="native-only" else 0)
+        args[args.index("--frame-at")+1]=str(display_frame)
+        image=folder/f"frame_{display_frame:05}.ppm"
         draw=folder/f"scene-{frame}.draw"
         image.unlink(missing_ok=True)
         draw.unlink(missing_ok=True)
@@ -1175,6 +1301,16 @@ def check_effects(iso,profile,folder,state,pipeline=False,enhanced=False,terrain
         world,counts=capture_frame("native-only",0)
         combined,combined_counts=capture_frame("native",1)
         assert counts==combined_counts and world!=baseline
+        assert replay(bits)==(baseline,source)
+        # Only native-only packs the GPU lighting frame. Keep the lit
+        # geometry comparison above, then isolate HUD coverage under
+        # identical lighting. A lighting change should not count as a HUD.
+        lit_world=world
+        bits &= ~2
+        baseline,source=replay(bits)
+        world,unlit_counts=capture_frame("native-only",0)
+        combined,combined_counts=capture_frame("native",1)
+        assert counts==unlit_counts==combined_counts and world!=baseline and world!=lit_world
         delta=sum(a!=b for a,b in zip(world,combined))
         assert 100<delta<len(world)//3, ("Missing overlay or background covered the world",delta,len(world))
         assert replay(bits)==(baseline,source)

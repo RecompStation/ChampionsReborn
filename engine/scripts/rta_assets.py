@@ -242,6 +242,7 @@ def write_terrain(disc,out,data,placements,banks,bank_variant=None):
             continue
         for strip in packets(data,a,end):
             write_strip(out,strip,refs.get(pair,0),transform)
+    return refs
 
 
 def build(disc,key,out,clip=None,texture=None,*,vq=False,bank_variant=None,region=None,assembly=None):

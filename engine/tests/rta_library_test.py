@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import time
@@ -114,6 +115,259 @@ class Library(unittest.TestCase):
             manifest.write_text("")
             with self.assertRaises(ValueError):
                 lib.check_con_session(book,self.root)
+
+    def test_guest_checkpoint(self):
+        from con_slots import LOCATIONS, SLOTS
+        trial=self.root.parent
+        trial.mkdir()
+        (trial/"campaign.txt").write_text("".join(
+            f"{slot} {room} 4096 128 1024 1\n" for room,slot in SLOTS.items()))
+        with patch.dict(os.environ,RTA_CON_ASSETS=str(trial),RTA_CON_ROUTE_CHECKPOINTS="1",
+                        RTA_CON_CHECKPOINTS="1",RTA_CON_TEST_HUB=""):
+            lib.save(self.root,items(lib.US,[sample()]),con=True)
+            book=self.book()
+            key=book["kelethin_slots"][0]
+            original=book["runs"][key]
+            hero,=original["party"]
+            old=lib.con_slot(book,key)
+            world=bytearray(old)
+            world[:20]=LOCATIONS["beachhub"].encode().ljust(20,b"\0")
+            world[0x13418:0x1341c]=b"trip"
+            world[P:P+lib.HERO]=bytes(lib.HERO)
+            world[P:P+6]=b"Host00"
+            world[P+lib.STRIDE-14:P+4*lib.STRIDE-14]=b"!"*(3*lib.STRIDE)
+            for seat in (1,2,3):
+                struct.pack_into("<H",world,0x6a,seat+1)
+                struct.pack_into("<I",world,0x31c,seat+1)
+                pos=P+seat*lib.STRIDE
+                world[pos-14:pos]=bytes([seat])*14
+                world[pos:pos+lib.HERO]=old[P:P+lib.HERO]
+                world[pos+88]=25
+                struct.pack_into("<3f",world,pos+36,10,20,30)
+                index,solo=lib.guest_checkpoint(book,world,seat,hero,1)
+                self.assertEqual(index,1)
+                self.assertEqual(list(lib.seats(solo)),[P])
+                self.assertEqual(solo[P-14:P+lib.HERO],world[pos-14:pos+lib.HERO])
+                self.assertEqual(solo[P+lib.HERO:P+lib.HERO+3*lib.STRIDE],bytes(3*lib.STRIDE))
+                world[pos:pos+lib.HERO]=bytes(lib.HERO)
+            for invalid in (0,1,3,4):
+                with self.assertRaises(ValueError):
+                    lib.guest_checkpoint(book,world,invalid,hero,1)
+            world[pos:pos+lib.HERO]=solo[P:P+lib.HERO]
+            with self.assertRaises(ValueError):
+                lib.guest_checkpoint(book,world,3,hero,2)
+            with self.assertRaises(ValueError):
+                lib.guest_checkpoint(dict(book,kelethin_slots=[key]*5),world,3,hero,1)
+            self.session("rta-eu-101")
+            base=lib.pointer(self.root)
+            version,shared,revision=lib.save_guest(self.root,world,3,hero,1,base)
+            after=self.book()
+            self.assertEqual(list(after["heroes"]),[hero])
+            self.assertEqual(after["runs"][key],original)
+            copy=after["kelethin_slots"][1]
+            self.assertNotEqual(copy,key)
+            self.assertEqual(after["runs"][copy]["checkpoint"],"beachhub")
+            self.assertEqual(lib.con_slot(after,copy)[0x13418:0x1341c],b"trip")
+            self.assertEqual(lib.con_slot(after,key)[P+88],25)
+            self.assertEqual(copy,shared)
+            with self.assertRaises(ValueError):
+                lib.save_guest(self.root,world,3,hero,revision,base,previous=copy)
+            with self.assertRaises(ValueError):
+                lib.save_guest(self.root,world,3,hero,revision,version,previous=key)
+            self.assertEqual(lib.pointer(self.root),version)
+            world[0x13418:0x1341c]=b"next"
+            _,again,_=lib.save_guest(self.root,world,3,hero,revision,version,previous=copy)
+            self.assertEqual(again,copy)
+            final=self.book()
+            self.assertEqual(final["kelethin_slots"],[key,copy,None,None,None])
+            self.assertEqual(final["runs"][key],original)
+            self.assertEqual(lib.con_slot(final,copy)[0x13418:0x1341c],b"next")
+            # A new character can have the same name as a local one. Bind
+            # only its creation seat until it reloads with a Universal tag.
+            world[pos+20:pos+32]=bytes(12)
+            current=lib.pointer(self.root)
+            version,fresh,revision=lib.save_guest(self.root,world,3,None,0,current)
+            new_hero,=self.book()["runs"][fresh]["party"]
+            self.assertNotEqual(new_hero,hero)
+            world[pos+88]=26
+            with patch.dict(os.environ,RTA_LIBRARY_SESSION=lib.identifier()):
+                with self.assertRaises(ValueError):
+                    lib.save_guest(self.root,world,3,new_hero,revision,version,previous=fresh)
+            lib.save_guest(self.root,world,3,new_hero,revision,version,previous=fresh)
+            updated=self.book()
+            self.assertEqual(lib.con_slot(updated,fresh)[P+88],26)
+            self.assertEqual(lib.con_slot(updated,copy)[P+88],25)
+            self.assertEqual(len(updated["heroes"]),2)
+            self.session()
+            base=lib.pointer(self.root)
+            world[pos:pos+lib.HERO]=lib.con_slot(updated,copy)[P:P+lib.HERO]
+            identity=bytes(world[pos:pos+32])
+            def write(seat,tag):
+                # The guest browser may select an occupied slot. It only
+                # chooses the source record, never the local destination.
+                data=[lib.con_slot(updated,k) for k in (key,copy,fresh)]
+                data[0]=bytes(world)
+                raw=mc.make_card(time.localtime(),items=items(lib.US,data))
+                with contextlib.redirect_stderr(io.StringIO()):
+                    return saves.store(self.root,raw,con=True,guest=(seat,tag))
+            with self.assertRaises(ValueError):
+                write(2,identity)
+            self.assertEqual(lib.pointer(self.root),base)
+            saved=write(3,identity)
+            self.assertEqual(write(3,identity),saved)
+            world[pos+88]=27
+            # Lose the writer on either side of the atomic pointer change.
+            # Replaying the same card after a lost acknowledgement must not
+            # advance the hero a second time or allocate another campaign.
+            replace=Path.replace
+            def interrupt(source,target):
+                if target==self.root/"current":
+                    if published:
+                        replace(source,target)
+                    raise ConnectionAbortedError("guest disconnected")
+                return replace(source,target)
+            before=self.book()
+            for published in (False,True):
+                with patch.object(Path,"replace",interrupt), self.assertRaises(ConnectionAbortedError):
+                    write(3,identity)
+                if not published:
+                    self.assertEqual(lib.pointer(self.root),saved)
+                    self.assertEqual(self.book(),before)
+            committed=lib.pointer(self.root)
+            self.assertNotEqual(committed,saved)
+            self.assertEqual(write(3,identity),committed)
+            guest=self.book()
+            self.assertEqual(guest["runs"][key],original)
+            self.assertEqual(guest["kelethin_slots"][:3],[key,copy,fresh])
+            self.assertIsNone(guest["kelethin_slots"][4])
+            self.assertEqual(lib.con_slot(guest,guest["kelethin_slots"][3])[P+88],27)
+            self.assertEqual(len(guest["heroes"]),2)
+            # Leave the room and save in RTA without restarting the process.
+            lib.save(self.root,items(lib.US,[sample(7)]))
+            self.assertEqual(self.book()["kelethin_slots"],guest["kelethin_slots"])
+            self.assertNotIn("guest_write",self.book())
+
+    def test_permanent_campaign_recovery(self):
+        from con_slots import SLOTS, LOCATIONS
+        assets=self.home/"assets"
+        assets.mkdir()
+        (assets/"campaign.txt").write_text("".join(
+            f"{slot} {room} 4096 128 1024 1\n" for room,slot in SLOTS.items()))
+        with patch.dict(os.environ,RTA_CON_LIBRARY=str(self.root),RTA_CON_ASSETS=str(assets),
+                        RTA_CON_ROUTE_CHECKPOINTS="1",RTA_CON_CHECKPOINTS="1",RTA_CON_TEST_HUB=""):
+            self.assertEqual(lib.prepare(self.root,launcher=True),"")
+            lib.save(self.root,items(lib.US,[sample()]))
+            rta=self.book()["runs"]
+            lib.save(self.root,items(lib.US,[sample(2)]),con=True)
+            initial=self.book()
+            key=initial["kelethin_slots"][0]
+            hero,=initial["runs"][key]["party"]
+            for i,room in enumerate(("faydark1","beachhub","hate3","hate4")):
+                base=lib.pointer(self.root)
+                self.session("rta-eu-101" if i%2==0 else "rta")
+                data=bytearray(lib.con_slot(self.book(),key))
+                data[:20]=LOCATIONS[room].encode().ljust(20,b"\0")
+                data[P+88]=3+i
+                code=lib.EU if i%2==0 else lib.US
+                with self.assertRaises(ValueError):
+                    lib.save(self.root,items(code,[]),con=True)
+                with self.assertRaises(ValueError):
+                    lib.save(self.root,items(code,[bytes(data),sample()]),con=True)
+                self.assertEqual(lib.pointer(self.root),base)
+                lib.save(self.root,items(code,[bytes(data)]),con=True)
+                self.assertEqual((self.root/"previous-good").read_text(),base)
+                latest=lib.prepare(self.root,launcher=True)
+                self.assertEqual(self.book()["runs"][key]["checkpoint"],room)
+                self.assertEqual(self.book()["runs"][key]["party"],[hero])
+                for k,v in rta.items():
+                    self.assertEqual(self.book()["runs"][k],v)
+            with patch.dict(os.environ,RTA_CON_TRAVEL="1"), self.assertRaises(ValueError):
+                lib.prepare(self.root,launcher=True)
+            self.assertEqual(lib.pointer(self.root),latest)
+            (self.root/latest/"library.json").write_bytes(b"{")
+            with contextlib.redirect_stderr(io.StringIO()) as notice:
+                self.assertEqual(lib.prepare(self.root,launcher=True),base)
+            self.assertIn("Recovered",notice.getvalue())
+            self.assertEqual(self.book()["runs"][key]["checkpoint"],"hate3")
+            self.assertEqual((self.root/latest/"library.json").read_bytes(),b"{")
+            self.session()
+            lib.save(self.root,items(lib.US,[lib.con_slot(self.book(),key)]),con=True)
+            intact=lib.pointer(self.root)
+            (self.root/"current").write_bytes(b"bad pointer")
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(lib.prepare(self.root,launcher=True),intact)
+
+    def test_launcher_generation_recovery(self):
+        def launch():
+            env=os.environ.copy()
+            env.pop("RTA_LIBRARY_GAME",None)
+            return subprocess.run([sys.executable,"-I","-B","-S",lib.__file__,self.root,"--launcher"],
+                                  env=env,capture_output=True,text=True,timeout=30)
+
+        lib.save(self.root,items(lib.US,[sample()]))
+        first=lib.pointer(self.root)
+        lib.save(self.root,items(lib.US,[sample(23)]))
+        latest=lib.pointer(self.root)
+        self.assertNotEqual(first,latest)
+        (self.root/"current").unlink()
+        result=launch()
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stdout.strip(),latest)
+        (self.root/latest/"002.sav").write_bytes(b"partial")
+        result=launch()
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn("Recovered",result.stderr)
+        self.assertEqual(result.stdout.strip(),first)
+        (self.root/first/"integrity.json").write_bytes(b"{")
+        result=launch()
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn("No verified backup",result.stderr)
+        self.assertEqual(lib.pointer(self.root),first)
+
+    def test_interrupted_act_handoffs(self):
+        """Reject a partial destination write without losing the previous world."""
+        from con_slots import LOCATIONS, SLOTS
+        trial=self.root.parent
+        trial.mkdir()
+        (trial/"campaign.txt").write_text("".join(
+            f"{slot} {room} 4096 128 1024 1\n" for room,slot in SLOTS.items()))
+        with patch.dict(os.environ,RTA_CON_ASSETS=str(trial),RTA_CON_ROUTE_CHECKPOINTS="1",
+                        RTA_CON_CHECKPOINTS="1",RTA_CON_TEST_HUB=""):
+            lib.save(self.root,items(lib.US,[sample()]),con=True)
+            initial=self.book()
+            key=initial["kelethin_slots"][0]
+            hero,=initial["runs"][key]["party"]
+            self.session("rta-eu-101")
+            other=bytearray(lib.import_slot(initial,hero))
+            other[:20]=b"hub".ljust(20,b"\0")
+            other[P+88]=24
+            other[0x13418:0x1341c]=b"gate"
+            lib.save(self.root,items(lib.EU,[bytes(other)]))
+            book=self.book()
+            rta=book["visible"][0]
+            untouched=book["runs"][rta]
+            for i,room in enumerate(lib.CON_HUBS,1):
+                self.session("rta" if i%2 else "rta-eu-101")
+                code=lib.US if i%2 else lib.EU
+                previous=lib.pointer(self.root)
+                dest=bytearray(lib.con_slot(book,key))
+                dest[:20]=LOCATIONS[room].encode().ljust(20,b"\0")
+                dest[0x13418:0x1341c]=struct.pack("<I",i)
+                dest[P+88]=24+i
+                with self.assertRaises(ValueError):
+                    lib.save(self.root,items(code,[bytes(dest[:-1])]),con=True)
+                self.assertEqual(lib.pointer(self.root),previous)
+                self.assertEqual(self.book(),book)
+                lib.save(self.root,items(code,[bytes(dest)]),con=True)
+                book=self.book()
+                self.assertEqual(book["kelethin_slots"][0],key)
+                self.assertEqual(book["runs"][key]["checkpoint"],room)
+                self.assertEqual(book["runs"][rta],untouched)
+                self.assertEqual(list(book["heroes"]),[hero])
+                self.assertEqual(lib.con_slot(book,key)[0x13418:0x1341c],struct.pack("<I",i))
+                resumed=lib.resume(book,rta)
+                self.assertEqual(resumed[P+88],24+i)
+                self.assertEqual(resumed[0x13418:0x1341c],b"gate")
 
     def test_native_checkpoint_round_trip(self):
         for room in ("", *lib.CON_HUBS):

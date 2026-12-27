@@ -1,0 +1,138 @@
+host,disc,source,target,exit_number,method,group_index,run_start,run_count,in_place,result,batch,previous_attempts
+US,US,faydark1,faydark2,2,push,0,0,8,0,arrival + scratch return,passed,
+US,US,faydark1,faydark2,3,push,1,0,8,0,arrival + scratch return,passed,
+US,US,faydark1,faydark2,4,push,2,0,8,0,arrival + scratch return,passed,
+US,US,faydark2,faydark1,2,push,3,0,8,0,arrival + scratch return,passed,
+US,US,faydark2,faydark1,3,push,4,0,8,0,arrival + scratch return,passed,
+US,US,faydark2,faydark1,4,push,5,0,8,0,arrival + scratch return,passed,
+US,US,faydark2,faydark1,5,push,6,0,8,0,arrival + scratch return,passed,
+US,US,faydark2,faydark1,6,push,7,0,8,0,arrival + scratch return,passed,
+US,US,faydark2,faydark1,7,push,8,8,8,0,arrival + scratch return,passed,
+US,US,faydark2,faydark1,8,push,9,8,8,0,arrival + scratch return,passed,
+US,US,faydark2,faydark1,9,push,10,8,8,0,arrival + scratch return,passed,
+US,US,faydark2,faydark1,10,push,11,8,8,0,arrival + scratch return,passed,
+US,US,faydark2,faydark1,11,push,12,8,8,0,arrival + scratch return,passed,
+US,US,faydark2,faydark1,12,push,13,8,8,0,arrival + scratch return,passed,
+US,US,faydark2,faydark1,13,push,14,8,8,0,arrival + scratch return,passed,
+US,US,faydark2,faydark1,14,push,15,8,8,0,arrival + scratch return,passed,
+US,US,faydark2,faydark1,15,push,16,16,8,0,fall,partial,
+US,US,faydark2,faydark1,16,push,17,17,2,0,arrival + scratch return,passed,17/3/0 arrival + scratch return partial
+US,US,faydark3,faydark2,2,push,18,17,2,0,arrival + scratch return,passed,17/3/0 arrival + scratch return partial
+US,US,goblin2_2,faydark2,1,push,19,19,1,0,arrival only,partial,17/3/0 arrival only partial
+US,US,beachhub,islcaves_rondo,2,push,20,20,4,0,no transfer,partial,
+US,US,beachhub,islcaves_rondo,3,push,21,21,1,0,arrival + scratch return,passed,
+US,US,island2,islcaves_decave2,1,push,22,22,2,0,arrival + scratch return,passed,
+US,US,island2,islcaves_kerriel,1,push,23,22,2,0,arrival + scratch return,passed,
+US,US,islcaves_decave1,island2,1,push,24,24,7,0,arrival + scratch return,partial,24/8/0 arrival + scratch return partial
+US,US,islcaves_decave2,island2,1,push,25,24,7,0,arrival + scratch return,partial,24/8/0 arrival + scratch return partial
+US,US,islcaves_kerriel,kerriel,1,push,26,24,7,0,arrival + scratch return,partial,24/8/0 arrival + scratch return partial
+US,US,elfhub,khathuun_katnn,1,push,27,24,7,0,arrival + scratch return,partial,24/8/0 arrival + scratch return partial
+US,US,elfhub,khathuun_katone,1,push,28,24,7,0,arrival + scratch return,partial,24/8/0 arrival + scratch return partial
+US,US,elfhub,khathuun_katone,2,push,29,24,7,0,arrival + scratch return,partial,24/8/0 arrival + scratch return partial
+US,US,elfhub,khathuun_kattwo,1,push,30,24,7,0,arrival only,partial,24/8/0 arrival + scratch return partial
+US,US,elfhubn,khathuun_katne,1,push,31,31,1,0,arrival + scratch return,passed,24/8/0 arrival only partial
+US,US,khathuun_katne,elfhubn,1,push,32,32,8,0,arrival + scratch return,passed,
+US,US,khathuun_katone,elfhub,1,push,33,32,8,0,arrival + scratch return,passed,
+US,US,khathuun_kattwo,elfhub,1,push,34,32,8,0,arrival + scratch return,passed,
+US,US,hate4,hate2,2,push,35,32,8,0,arrival + scratch return,passed,
+US,US,hate4,hate2,3,push,36,32,8,0,arrival + scratch return,passed,
+US,US,hate4,hate2,4,push,37,32,8,0,arrival + scratch return,passed,
+US,US,hate4,hate2,5,push,38,32,8,0,arrival + scratch return,passed,
+US,US,hate4,hate3,2,push,39,32,8,0,arrival + scratch return,passed,
+US,US,hate4,hate3,3,push,40,40,8,0,arrival + scratch return,passed,
+US,US,hate4,hate3,4,push,41,40,8,0,arrival + scratch return,passed,
+US,US,hate4,hate3,5,push,42,40,8,0,arrival + scratch return,passed,
+US,US,hate4,hate3,6,push,43,40,8,0,arrival + scratch return,passed,
+US,US,hate4,hate3,7,push,44,40,8,0,arrival + scratch return,passed,
+US,US,hate4,hate3,8,push,45,40,8,0,arrival + scratch return,passed,
+US,US,hate4,hate3,9,push,46,40,8,0,arrival + scratch return,passed,
+US,US,hate4,hate3,10,push,47,40,8,0,arrival + scratch return,passed,
+US,US,hate4,hate3,11,push,48,48,8,0,arrival + scratch return,passed,
+US,US,hate4,hate3,12,push,49,48,8,0,arrival + scratch return,passed,
+US,US,hate4,hate3,13,push,50,48,8,0,arrival + scratch return,passed,
+US,US,hate4,hate3,14,push,51,48,8,0,arrival + scratch return,passed,
+US,US,hate4,hate3,15,push,52,48,8,0,arrival + scratch return,passed,
+US,US,hate4,hate3,16,push,53,48,8,0,arrival + scratch return,passed,
+US,US,hate4,hate3,17,push,54,48,8,0,arrival + scratch return,passed,
+US,US,hate4,hate3,18,push,55,48,8,0,arrival + scratch return,passed,
+US,US,hate4,hate3,19,push,56,56,2,0,arrival + scratch return,passed,
+US,US,hate4,hate3,20,push,57,56,2,0,arrival + scratch return,passed,
+US,US,faydark1,faydark2,5,zone,0,0,1,1,arrival + scratch return,passed,0/8/0 arrival + scratch return partial | 0/6/0 arrival + scratch return partial
+US,US,faydark2,faydark1,17,zone,1,1,1,1,arrival + scratch return,passed,0/8/0 arrival + scratch return partial | 0/6/0 arrival + scratch return partial
+US,US,faydark2,faydark3,3,zone,2,2,1,1,arrival only,partial,0/8/0 arrival + scratch return partial | 0/6/0 arrival + scratch return partial
+US,US,faydark3,faydark2,3,zone,3,3,1,1,arrival + scratch return,passed,0/8/0 arrival + scratch return partial | 0/6/0 arrival + scratch return partial
+US,US,arena1,elfhub,2,zone,4,4,1,1,arrival only,partial,0/8/0 arrival + scratch return partial | 0/6/0 arrival only partial
+US,US,hate4,hate2,6,zone,5,5,1,1,arrival + scratch return,passed,0/8/0 arrival + scratch return partial
+US,US,hate4,hate2,7,zone,6,6,1,1,arrival + scratch return,passed,0/8/0 arrival only partial
+US,US,hate4,hate2,8,zone,7,7,1,1,arrival + scratch return,passed,
+US,US,gothic2,nas,2,script,0,0,2,0,arrival + scratch return,passed,
+US,US,hate3,airhub,2,script,1,0,2,0,arrival + scratch return,passed,
+EU,EU,faydark1,faydark2,2,push,0,0,3,0,arrival + scratch return,passed,0/8/0 arrival + scratch return partial
+EU,EU,faydark1,faydark2,3,push,1,0,3,0,arrival + scratch return,passed,0/8/0 arrival + scratch return partial
+EU,EU,faydark1,faydark2,4,push,2,0,3,0,arrival + scratch return,passed,0/8/0 arrival + scratch return partial
+EU,EU,faydark2,faydark1,2,push,3,0,8,0,fall,partial,
+EU,EU,faydark2,faydark1,3,push,4,4,4,0,arrival + scratch return,passed,
+EU,EU,faydark2,faydark1,4,push,5,4,4,0,arrival + scratch return,passed,
+EU,EU,faydark2,faydark1,5,push,6,4,4,0,arrival + scratch return,passed,
+EU,EU,faydark2,faydark1,6,push,7,4,4,0,arrival + scratch return,passed,
+EU,EU,faydark2,faydark1,7,push,8,8,8,0,fall,partial,
+EU,EU,faydark2,faydark1,8,push,9,9,7,0,arrival + scratch return,passed,
+EU,EU,faydark2,faydark1,9,push,10,9,7,0,arrival + scratch return,passed,
+EU,EU,faydark2,faydark1,10,push,11,9,7,0,arrival + scratch return,passed,
+EU,EU,faydark2,faydark1,11,push,12,9,7,0,arrival + scratch return,passed,
+EU,EU,faydark2,faydark1,12,push,13,9,7,0,arrival + scratch return,passed,
+EU,EU,faydark2,faydark1,13,push,14,9,7,0,arrival + scratch return,passed,
+EU,EU,faydark2,faydark1,14,push,15,9,7,0,arrival + scratch return,passed,
+EU,EU,faydark2,faydark1,15,push,16,16,4,0,arrival + scratch return,partial,16/8/0 arrival + scratch return partial
+EU,EU,faydark2,faydark1,16,push,17,16,4,0,arrival + scratch return,partial,16/8/0 arrival + scratch return partial
+EU,EU,faydark3,faydark2,2,push,18,16,4,0,arrival + scratch return,partial,16/8/0 arrival + scratch return partial
+EU,EU,goblin2_2,faydark2,1,push,19,16,4,0,arrival only,partial,16/8/0 arrival + scratch return partial
+EU,EU,beachhub,islcaves_rondo,2,push,20,20,4,0,no transfer,partial,16/8/0 no transfer partial
+EU,EU,beachhub,islcaves_rondo,3,push,21,21,1,0,arrival + scratch return,passed,
+EU,EU,island2,islcaves_decave2,1,push,22,22,1,0,arrival only,partial,22/2/0 arrival + scratch return partial
+EU,EU,island2,islcaves_kerriel,1,push,23,23,1,0,arrival + scratch return,passed,
+EU,EU,islcaves_decave1,island2,1,push,24,24,6,0,arrival + scratch return,partial,24/8/0 arrival + scratch return partial
+EU,EU,islcaves_decave2,island2,1,push,25,24,6,0,arrival + scratch return,partial,24/8/0 arrival + scratch return partial
+EU,EU,islcaves_kerriel,kerriel,1,push,26,24,6,0,arrival + scratch return,partial,24/8/0 arrival + scratch return partial
+EU,EU,elfhub,khathuun_katnn,1,push,27,24,6,0,arrival + scratch return,partial,24/8/0 arrival + scratch return partial
+EU,EU,elfhub,khathuun_katone,1,push,28,24,6,0,no transfer,partial,24/8/0 arrival + scratch return partial
+EU,EU,elfhub,khathuun_katone,2,push,29,24,8,0,arrival + scratch return,partial,
+EU,EU,elfhub,khathuun_kattwo,1,push,30,30,1,0,no transfer,partial,24/8/0 no transfer partial
+EU,EU,elfhubn,khathuun_katne,1,push,31,31,1,0,arrival + scratch return,passed,
+EU,EU,khathuun_katne,elfhubn,1,push,32,32,6,0,arrival + scratch return,partial,32/8/0 arrival + scratch return partial
+EU,EU,khathuun_katone,elfhub,1,push,33,32,6,0,arrival + scratch return,partial,32/8/0 arrival + scratch return partial
+EU,EU,khathuun_katone,elfhub,2,push,34,32,6,0,arrival + scratch return,partial,32/8/0 arrival + scratch return partial
+EU,EU,khathuun_kattwo,elfhub,1,push,35,32,6,0,arrival + scratch return,partial,32/8/0 arrival + scratch return partial
+EU,EU,hate4,hate2,2,push,36,32,8,0,arrival + scratch return,partial,
+EU,EU,hate4,hate2,3,push,37,32,8,0,arrival + scratch return,partial,
+EU,EU,hate4,hate2,4,push,38,38,2,0,arrival + scratch return,passed,
+EU,EU,hate4,hate2,5,push,39,38,2,0,arrival + scratch return,passed,
+EU,EU,hate4,hate3,2,push,40,40,8,0,arrival + scratch return,passed,
+EU,EU,hate4,hate3,3,push,41,40,8,0,arrival + scratch return,passed,
+EU,EU,hate4,hate3,4,push,42,40,8,0,arrival + scratch return,passed,
+EU,EU,hate4,hate3,5,push,43,40,8,0,arrival + scratch return,passed,
+EU,EU,hate4,hate3,6,push,44,40,8,0,arrival + scratch return,passed,
+EU,EU,hate4,hate3,7,push,45,40,8,0,arrival + scratch return,passed,
+EU,EU,hate4,hate3,8,push,46,40,8,0,arrival + scratch return,passed,
+EU,EU,hate4,hate3,9,push,47,40,8,0,arrival + scratch return,passed,
+EU,EU,hate4,hate3,10,push,48,48,8,0,arrival + scratch return,passed,
+EU,EU,hate4,hate3,11,push,49,48,8,0,arrival + scratch return,passed,
+EU,EU,hate4,hate3,12,push,50,48,8,0,arrival + scratch return,passed,
+EU,EU,hate4,hate3,13,push,51,48,8,0,arrival + scratch return,passed,
+EU,EU,hate4,hate3,14,push,52,48,8,0,arrival + scratch return,passed,
+EU,EU,hate4,hate3,15,push,53,48,8,0,arrival + scratch return,passed,
+EU,EU,hate4,hate3,16,push,54,48,8,0,arrival + scratch return,passed,
+EU,EU,hate4,hate3,17,push,55,48,8,0,arrival + scratch return,passed,
+EU,EU,hate4,hate3,18,push,56,56,3,0,arrival + scratch return,passed,
+EU,EU,hate4,hate3,19,push,57,56,3,0,arrival + scratch return,passed,
+EU,EU,hate4,hate3,20,push,58,56,3,0,arrival + scratch return,passed,
+EU,EU,faydark1,faydark2,5,zone,0,0,1,1,arrival + scratch return,passed,0/8/0 arrival + scratch return partial | 0/6/0 arrival + scratch return partial
+EU,EU,faydark2,faydark1,17,zone,1,1,1,1,arrival + scratch return,passed,0/8/0 arrival + scratch return partial | 0/6/0 arrival + scratch return partial
+EU,EU,faydark2,faydark3,3,zone,2,2,1,1,arrival only,partial,0/8/0 arrival + scratch return partial | 0/6/0 arrival + scratch return partial
+EU,EU,faydark3,faydark2,3,zone,3,3,1,1,arrival + scratch return,passed,0/8/0 arrival + scratch return partial | 0/6/0 arrival + scratch return partial
+EU,EU,arena1,elfhub,2,zone,4,4,1,1,arrival only,partial,0/8/0 arrival + scratch return partial | 0/6/0 arrival only partial
+EU,EU,hate4,hate2,6,zone,5,5,1,1,arrival + scratch return,passed,0/8/0 arrival + scratch return partial
+EU,EU,hate4,hate2,7,zone,6,6,1,1,arrival + scratch return,passed,0/8/0 arrival only partial
+EU,EU,hate4,hate2,8,zone,7,7,1,1,arrival + scratch return,passed,
+EU,EU,gothic2,nas,2,script,0,0,2,0,arrival + scratch return,passed,
+EU,EU,hate3,airhub,2,script,1,0,2,0,arrival + scratch return,passed,

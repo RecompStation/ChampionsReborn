@@ -1,0 +1,137 @@
+disc,seed,source,target,exit_number,reverse_number,segments,result
+con-us,fixed,khathuun_katnn,elfhub,1,,,search limit or obstruction
+con-us,fixed,khathuun_katne,elfhub,1,,,search limit or obstruction
+con-us,0,frozesea,bronzeht,1,,,search limit or obstruction
+con-us,0,bronzeht,frozesea,1,,,no supported lane
+con-us,0,bronzeht,frozesea,2,,,no supported lane
+con-us,0,oceanc2,ocefloor,1,1,5,floor detour
+con-us,0,des1,desert,1,,,no supported lane
+con-us,0,elfhub,khathuun_katne,1,,,no supported lane
+con-us,0,elfhubn,khathuun_katne,1,,,search limit or obstruction
+con-us,0,elfhubn,khathuun_katnn,1,,,no supported lane
+con-us,0,elfhub,khathuun_katone,1,,,search limit or obstruction
+con-us,0,elfhub,khathuun_katone,2,,,search limit or obstruction
+con-us,fixed,goblin1_f1,goblin1_f0,1,,,search limit or obstruction
+con-us,0,goblin2_1,goblin2_0,1,,,search limit or obstruction
+con-us,0,goblin2_3,goblin2_2,1,,,search limit or obstruction
+con-us,fixed,goblin1_f2,goblin1_f1,1,,,search limit or obstruction
+con-us,0,nas,gothic2,1,1,27,floor detour
+con-us,0,gothic2,nas,1,1,130,floor detour
+con-us,0,gothic2,nas,2,1,130,floor detour
+con-us,0,orccave3,orccave2,1,,,no supported lane
+con-us,1,frozesea,bronzeht,1,,,search limit or obstruction
+con-us,1,bronzeht,frozesea,1,,,no supported lane
+con-us,1,bronzeht,frozesea,2,,,no supported lane
+con-us,1,oceanc2,ocefloor,1,1,5,floor detour
+con-us,1,des1,desert,1,,,no supported lane
+con-us,1,elfhub,khathuun_katne,1,,,no supported lane
+con-us,1,elfhubn,khathuun_katne,1,,,search limit or obstruction
+con-us,1,elfhubn,khathuun_katnn,1,,,no supported lane
+con-us,1,elfhub,khathuun_katone,1,,,search limit or obstruction
+con-us,1,elfhub,khathuun_katone,2,,,search limit or obstruction
+con-us,1,goblin2_1,goblin2_0,1,,,search limit or obstruction
+con-us,1,goblin2_3,goblin2_2,1,,,search limit or obstruction
+con-us,1,nas,gothic2,1,1,27,floor detour
+con-us,1,gothic2,nas,1,1,129,floor detour
+con-us,1,gothic2,nas,2,1,129,floor detour
+con-us,1,orccave3,orccave2,1,,,no supported lane
+con-us,2,frozesea,bronzeht,1,,,search limit or obstruction
+con-us,2,bronzeht,frozesea,1,,,no supported lane
+con-us,2,bronzeht,frozesea,2,,,no supported lane
+con-us,2,oceanc2,ocefloor,1,1,5,floor detour
+con-us,2,des1,desert,1,,,no supported lane
+con-us,2,elfhub,khathuun_katne,1,,,no supported lane
+con-us,2,elfhubn,khathuun_katne,1,,,search limit or obstruction
+con-us,2,elfhubn,khathuun_katnn,1,,,no supported lane
+con-us,2,elfhub,khathuun_katone,1,,,search limit or obstruction
+con-us,2,elfhub,khathuun_katone,2,,,search limit or obstruction
+con-us,2,goblin2_1,goblin2_0,1,,,search limit or obstruction
+con-us,2,goblin2_3,goblin2_2,1,,,search limit or obstruction
+con-us,2,nas,gothic2,1,1,27,floor detour
+con-us,2,gothic2,nas,1,1,90,floor detour
+con-us,2,gothic2,nas,2,1,90,floor detour
+con-us,2,orccave3,orccave2,1,,,no supported lane
+con-us,3,frozesea,bronzeht,1,,,search limit or obstruction
+con-us,3,bronzeht,frozesea,1,,,no supported lane
+con-us,3,bronzeht,frozesea,2,,,no supported lane
+con-us,3,oceanc2,ocefloor,1,1,5,floor detour
+con-us,3,des1,desert,1,,,no supported lane
+con-us,3,elfhub,khathuun_katne,1,,,no supported lane
+con-us,3,elfhubn,khathuun_katne,1,,,search limit or obstruction
+con-us,3,elfhubn,khathuun_katnn,1,,,no supported lane
+con-us,3,elfhub,khathuun_katone,1,,,search limit or obstruction
+con-us,3,elfhub,khathuun_katone,2,,,search limit or obstruction
+con-us,3,goblin2_1,goblin2_0,1,,,search limit or obstruction
+con-us,3,goblin2_3,goblin2_2,1,,,search limit or obstruction
+con-us,3,nas,gothic2,1,1,27,floor detour
+con-us,3,gothic2,nas,1,1,90,floor detour
+con-us,3,gothic2,nas,2,1,90,floor detour
+con-us,3,orccave3,orccave2,1,,,no supported lane
+con-eu,fixed,khathuun_katnn,elfhub,1,,,search limit or obstruction
+con-eu,fixed,khathuun_katne,elfhub,1,,,search limit or obstruction
+con-eu,0,frozesea,bronzeht,1,,,search limit or obstruction
+con-eu,0,bronzeht,frozesea,1,,,no supported lane
+con-eu,0,bronzeht,frozesea,2,,,no supported lane
+con-eu,0,oceanc2,ocefloor,1,1,5,floor detour
+con-eu,0,des1,desert,1,,,no supported lane
+con-eu,0,elfhub,khathuun_katne,1,,,no supported lane
+con-eu,0,elfhubn,khathuun_katne,1,,,search limit or obstruction
+con-eu,0,elfhubn,khathuun_katnn,1,,,no supported lane
+con-eu,0,elfhub,khathuun_katone,1,,,search limit or obstruction
+con-eu,0,elfhub,khathuun_katone,2,,,search limit or obstruction
+con-eu,fixed,goblin1_f1,goblin1_f0,1,,,search limit or obstruction
+con-eu,0,goblin2_1,goblin2_0,1,,,search limit or obstruction
+con-eu,0,goblin2_3,goblin2_2,1,,,search limit or obstruction
+con-eu,fixed,goblin1_f2,goblin1_f1,1,,,search limit or obstruction
+con-eu,0,nas,gothic2,1,1,27,floor detour
+con-eu,0,gothic2,nas,1,1,130,floor detour
+con-eu,0,gothic2,nas,2,1,130,floor detour
+con-eu,0,orccave3,orccave2,1,,,no supported lane
+con-eu,1,frozesea,bronzeht,1,,,search limit or obstruction
+con-eu,1,bronzeht,frozesea,1,,,no supported lane
+con-eu,1,bronzeht,frozesea,2,,,no supported lane
+con-eu,1,oceanc2,ocefloor,1,1,5,floor detour
+con-eu,1,des1,desert,1,,,no supported lane
+con-eu,1,elfhub,khathuun_katne,1,,,no supported lane
+con-eu,1,elfhubn,khathuun_katne,1,,,search limit or obstruction
+con-eu,1,elfhubn,khathuun_katnn,1,,,no supported lane
+con-eu,1,elfhub,khathuun_katone,1,,,search limit or obstruction
+con-eu,1,elfhub,khathuun_katone,2,,,search limit or obstruction
+con-eu,1,goblin2_1,goblin2_0,1,,,search limit or obstruction
+con-eu,1,goblin2_3,goblin2_2,1,,,search limit or obstruction
+con-eu,1,nas,gothic2,1,1,27,floor detour
+con-eu,1,gothic2,nas,1,1,129,floor detour
+con-eu,1,gothic2,nas,2,1,129,floor detour
+con-eu,1,orccave3,orccave2,1,,,no supported lane
+con-eu,2,frozesea,bronzeht,1,,,search limit or obstruction
+con-eu,2,bronzeht,frozesea,1,,,no supported lane
+con-eu,2,bronzeht,frozesea,2,,,no supported lane
+con-eu,2,oceanc2,ocefloor,1,1,5,floor detour
+con-eu,2,des1,desert,1,,,no supported lane
+con-eu,2,elfhub,khathuun_katne,1,,,no supported lane
+con-eu,2,elfhubn,khathuun_katne,1,,,search limit or obstruction
+con-eu,2,elfhubn,khathuun_katnn,1,,,no supported lane
+con-eu,2,elfhub,khathuun_katone,1,,,search limit or obstruction
+con-eu,2,elfhub,khathuun_katone,2,,,search limit or obstruction
+con-eu,2,goblin2_1,goblin2_0,1,,,search limit or obstruction
+con-eu,2,goblin2_3,goblin2_2,1,,,search limit or obstruction
+con-eu,2,nas,gothic2,1,1,27,floor detour
+con-eu,2,gothic2,nas,1,1,90,floor detour
+con-eu,2,gothic2,nas,2,1,90,floor detour
+con-eu,2,orccave3,orccave2,1,,,no supported lane
+con-eu,3,frozesea,bronzeht,1,,,search limit or obstruction
+con-eu,3,bronzeht,frozesea,1,,,no supported lane
+con-eu,3,bronzeht,frozesea,2,,,no supported lane
+con-eu,3,oceanc2,ocefloor,1,1,5,floor detour
+con-eu,3,des1,desert,1,,,no supported lane
+con-eu,3,elfhub,khathuun_katne,1,,,no supported lane
+con-eu,3,elfhubn,khathuun_katne,1,,,search limit or obstruction
+con-eu,3,elfhubn,khathuun_katnn,1,,,no supported lane
+con-eu,3,elfhub,khathuun_katone,1,,,search limit or obstruction
+con-eu,3,elfhub,khathuun_katone,2,,,search limit or obstruction
+con-eu,3,goblin2_1,goblin2_0,1,,,search limit or obstruction
+con-eu,3,goblin2_3,goblin2_2,1,,,search limit or obstruction
+con-eu,3,nas,gothic2,1,1,27,floor detour
+con-eu,3,gothic2,nas,1,1,90,floor detour
+con-eu,3,gothic2,nas,2,1,90,floor detour
+con-eu,3,orccave3,orccave2,1,,,no supported lane

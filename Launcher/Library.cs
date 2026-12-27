@@ -12,6 +12,11 @@ partial class Champions {
             UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
         foreach(var arg in new[]{"-I","-B","-S",Path.Combine(engine,"scripts","rta_library.py"),path})
             start.ArgumentList.Add(arg);
+        start.ArgumentList.Add("--launcher");
+        foreach(var key in new[]{"RTA_CON_LIBRARY","RTA_CON_ASSETS","RTA_CON_CHECKPOINTS",
+                                 "RTA_CON_ROUTE_CHECKPOINTS","RTA_CON_TRAVEL","RTA_CON_TEST_HUB"})
+            if(game.Environment.TryGetValue(key,out var value))start.Environment[key]=value;
+            else start.Environment.Remove(key);
         foreach(var key in new[]{"RTA_CONTENT_HASH","RTA_CONTENT_V1"})
             start.Environment[key]=game.Environment[key];
         using var process=Process.Start(start)!;
@@ -19,6 +24,9 @@ partial class Champions {
         var result=await process.StandardOutput.ReadToEndAsync();
         await process.WaitForExitAsync();
         if(process.ExitCode!=0)throw new InvalidDataException((await errors).Trim());
+        var notice=(await errors).Trim();
+        if(notice.StartsWith("Recovered ",StringComparison.Ordinal))
+            MessageBox.Show(this,notice,"Save recovery",MessageBoxButtons.OK,MessageBoxIcon.Information);
         game.Environment["RTA_LIBRARY_BASE"]=result.Trim();
     }
 }

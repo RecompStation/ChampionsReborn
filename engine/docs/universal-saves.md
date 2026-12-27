@@ -15,9 +15,17 @@ Save at a checkpoint and wait for success before exiting or switching. If saving
 
 In the primary window, open **Characters** in the Campaign menu or lobby. Use Next Page for additional runs. Select a character and action to prepare the native card. For Continue, return to the title and choose Load Saved Game, or have the host choose Load Campaign. For New Campaign or Duplicate, choose Import during character creation or Import Character in the lobby. The active card changes only after the save helper succeeds. A pending write or changed library blocks switching. The compact roster is regenerated from the library on upgrade.
 
+## Native CON checkpoints
+
+In the primary development launcher, select Champions of Norrath under Campaign, then use an in-game savepoint. Resume from the CON pause menu. RTA and CON each expose five campaign slots. Their worlds, script variables, return positions and campaign quest records stay separate. A shared hero uses its latest revision on either disc. Use an empty slot for a new run and keep saving to that slot. For independent character changes, duplicate the hero before importing.
+
+The asset cache is independent of the Universal library. Changing or rebuilding a disc does not relocate saves. A development travel route cannot mount the permanent library. Secondary launcher instances remain temporary.
+
+Each write verifies and pins the previous numbered generation in `previous-good` before atomically changing `current`. After publication, `last-good` records the latest committed generation so a damaged pointer alone need not lose progress. The launcher can regenerate the character list from an intact library. These are local backups on the same drive. Keep an external copy of the whole Universal folder against disk failure. If the current pointer or generation is damaged, the first launcher checks the backup, restores the pointer and reports the rollback. This restores the **whole library**, including RTA and shared heroes. Progress since that backup can be lost. If no verified backup exists, startup stops without formatting a new card. A content or layout mismatch needs the matching build.
+
 ## Linked CON preview (historical)
 
-The launcher commands below have been retired. Use [the in-game campaign menu](campaign-bridge.md#n2-in-game-milestones) for current tests. Native Kelethin can import a character, but its changes are temporary.
+The launcher commands below have been retired. Use [the in-game campaign menu](campaign-bridge.md#n2-in-game-milestones) for current tests. For current save behavior, see [Native CON checkpoints](#native-con-checkpoints).
 
 Save a character in RTA, then choose **Game Library → CON Characters** in the first launcher window. Select the character and difficulty. Exit normally to save. Gold, XP, levels, skill points, purchased ranks and allocated attributes apply to the same character in RTA. Spend pending CON attribute points in Character and party. The library remembers these points and your CON skill selection separately from RTA shortcuts. Invited teammates follow and attack in offline play. Only the leader's character record changes. To return to an existing RTA run, use **Characters → Continue Campaign**. For a separate RTA run use **New Campaign** and Import. Return to **CON Characters** to resume your previous CON run.
 

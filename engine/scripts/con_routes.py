@@ -265,7 +265,11 @@ def prepare(iso,root,folder,names,probe):
                 require(len(names)==2 and all(name in net.rows for name in names),
                         "Select one gated source and destination")
                 gates=[e for e in net.edges if e.gate and [e.source,e.target]==names]
-                require(1<=placement<=len(gates),"Unknown gated placement")
+                # Preserve existing gated numbering. A two-way push pair can
+                # also have no prerequisite on either side (e.g. ladders).
+                if roundtrip and not gates:
+                    gates=[e for e in net.edges if e.method=="push" and [e.source,e.target]==names]
+                require(1<=placement<=len(gates),"Unknown round trip placement" if roundtrip else "Unknown gated placement")
                 require(story or not probe or names==["ruinint1","ruinint2"],"No replay for this gate")
                 if story:
                     require(bool(net.starts[names[0]]),"No player start in presentation room")
@@ -435,7 +439,8 @@ def prepare(iso,root,folder,names,probe):
                 stem=("link-" if side else "trip-")+key
                 (folder/(stem+".bin")).write_bytes(stage.pack_lump(members,size,slot+".world",o))
                 pages=0
-                for _,write in source.terrain_pages(w,plan=plan.transforms,translation=offset):
+                walls=con_layout.closures(plan,net.rows[location],offset)
+                for _,write in source.terrain_pages(w,plan=plan.transforms,translation=offset,closures=walls):
                     with (folder/f"{stem}-{pages}.caq").open("wb") as out:write(out)
                     pages+=1
                 require(1<=pages<=8,"Invalid page count")
@@ -497,6 +502,8 @@ def verify(folder,game,expected,native,party=False):
         defeat=folder/"defeat.txt"
         leader=(folder/"leader.txt").exists()
         stop=10600 if leader else 6300+delay
+        if (folder/"roundtrip.txt").exists():
+            stop=native.roundtrip_stop(folder,delay)
         if defeat.exists():
             stop=11900+delay
             require(seen==[key for key,_ in expected[:2]],f"Boss gate did not open: {seen}")
@@ -506,10 +513,18 @@ def verify(folder,game,expected,native,party=False):
             require(first and math.dist(tuple(map(float,first[1].split(","))),expected[1][1])<160,
                     "Missing gnome hub arrival")
         elif (folder/"roundtrip.txt").exists():
-            require(seen==[expected[i][0] for i in (0,1,0)],f"Unexpected round trip {seen}")
-            require(log.count("retaining quest flags")>=2,"Quest variables were cleared")
+            revisit=folder/"revisit.txt"
+            order=(0,1,0,1,0) if revisit.exists() else (0,1,0)
+            require(seen==[expected[i][0] for i in order],f"Unexpected round trip {seen}")
+            require(log.count("retaining quest flags")>=len(order)-1,"Quest variables were cleared")
             require("unmapped" not in log,"Invalid access during return")
-            for segment,idx in zip(log.split("[travel] visiting ")[1:],(0,1,0),strict=True):
+            segments=log.split("[travel] visiting ")[1:]
+            if revisit.exists():
+                for segment,anchor in zip(segments[1::2],(tuple(map(float,revisit.read_text().split())),expected[1][1]),strict=True):
+                    samples=re.findall(r"\[campaign\] frame=\d+ player=(\S+)",segment)
+                    require(samples and math.dist(tuple(map(float,samples[-1].split(","))),anchor)<180,
+                            "Return did not use the expected interaction")
+            for segment,idx in zip(segments,order,strict=True):
                 first=re.search(r"\[campaign\] frame=\d+ player=(\S+)",segment)
                 require(first and math.dist(tuple(map(float,first[1].split(","))),expected[idx][1])<160,
                         "Missing hero during return")

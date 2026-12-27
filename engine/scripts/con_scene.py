@@ -127,15 +127,56 @@ class Donor(assets.Disc):
         archive, member, _ = self.index["worlds"][name][0]
         return self.read(*self.entries(archive)[member])
 
-    def terrain_pages(self,name,seed=0,*,plan=None,translation=None):
-        return terrain_pages(self,name,seed,plan=plan,translation=translation)
+    def terrain_pages(self,name,seed=0,*,plan=None,translation=None,closures=()):
+        return terrain_pages(self,name,seed,plan=plan,translation=translation,closures=closures)
 
     def banks(self, name):
         _, _, path = self.index["worlds"][name][0]
         return banks(self, path)
 
 
-def terrain_pages(source,name,seed=0,*,plan=None,translation=None):
+def wall_material(source,banks,batch):
+    # Prefer a broad solid surface. Mixed-alpha foliage, decals and fire
+    # become cutouts in native-only mode. Uniform low alpha is opaque,
+    # matching publishTerrain in rta_terrain.hpp.
+    from collections import Counter
+    sizes=Counter()
+    for start,end,pair,_,_ in batch:
+        sizes[pair]+=end-start
+    for pair,_ in sizes.most_common():
+        bank,entry=pair
+        origin,length=banks[bank]
+        def pointer(at):
+            require(at+4<=length,"Invalid terrain palette pointer")
+            return struct.unpack("<I",source.read(origin+at,4))[0]
+        base=pointer(pointer(entry+16))
+        colors=pointer(base)&65535
+        if not 1<=colors<=256 or base+4+4*colors>length:
+            continue
+        alpha=source.read(origin+base+4,4*colors)[3::4]
+        if max(alpha)<32 or min(alpha)>=32:
+            return pair
+    return sizes.most_common(1)[0][0]
+
+
+def write_closures(out,closures,material,w,h):
+    from con_layout import masonry
+    for closure in closures:
+        for vertices,faces in masonry(closure):
+            assets.put(out,4*len(faces),material,2*len(faces))
+            for face in faces:
+                a,b,c,d=(vertices[i] for i in face)
+                u,v=([q-p for p,q in zip(a,end)] for end in (b,d))
+                normal=[u[i-2]*v[i-1]-u[i-1]*v[i-2] for i in range(3)]
+                length=math.hypot(*normal)
+                normal=[n/length for n in normal]
+                for point,s,t in ((a,0,h),(b,0,0),(c,w,0),(d,w,h)):
+                    out.write(struct.pack("<8f8s",*point,*normal,s,t,bytes((0,255))))
+            for i in range(0,4*len(faces),4):
+                out.write(bytes((i,i+1,i+2,i,i+2,i+3)))
+
+
+def terrain_pages(source,name,seed=0,*,plan=None,translation=None,closures=()):
     """Yield bounded CAQ writers for a complete donor sheet, one variant per sector.
 
     Pages share WORLD coordinates and have independent material tables.
@@ -158,10 +199,18 @@ def terrain_pages(source,name,seed=0,*,plan=None,translation=None):
             rows[i]=(start,end,pair,(matrix,pos),bounds)
     require(rows,"No textured placements in "+name)
     def writer(batch):
+        nonlocal closures
+        walls,closures=tuple(closures),()
         def write(out):
             out.write(b"CAQ1")
             assets.blob(out,b"")
-            assets.write_terrain(source,out,world,batch,banks)
+            refs=assets.write_terrain(source,out,world,batch,banks)
+            if walls:
+                # Reuse the dominant surface from this sheet. No extra
+                # textures, actors, script identities or terrain pages.
+                pair=wall_material(source,banks,batch)
+                dimensions=source.read(banks[pair[0]][0]+pair[1],4)
+                write_closures(out,walls,refs[pair],*struct.unpack("<HH",dimensions))
             assets.put(out,0)
         return write
     batch=[]

@@ -121,7 +121,8 @@ def assemble(host,source,folder,net=None,*,progress=None):
         stem="campaign-"+slot
         (folder/(stem+".bin")).write_bytes(stage.pack_lump(members,size,slot+".world",offset))
         pages=0
-        for _,write in source.terrain_pages(world_id,plan=plan.transforms,translation=(0,0,0)):
+        walls=con_layout.closures(plan,rows)
+        for _,write in source.terrain_pages(world_id,plan=plan.transforms,translation=(0,0,0),closures=walls):
             with (folder/f"{stem}-{pages}.caq").open("wb") as out:write(out)
             pages+=1
         require(1<=pages<=8,"Unexpected terrain page count")

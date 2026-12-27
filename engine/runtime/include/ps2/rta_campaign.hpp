@@ -61,7 +61,14 @@ struct Entry {
     std::uint64_t textOffset{};
     std::vector<std::uint8_t> text;
     std::atomic<bool> selected{false};
-    bool checkpoints=false; // isolated Universal playtests only
+    bool checkpoints=false;
+    bool permanent=false;
+    const char* checkpointLabel() const {
+        return permanent?"Champions of Norrath":checkpoints?"Champions of Norrath (Test)":"Champions of Norrath (No Saves)";
+    }
+    const char* joinLabel() const {
+        return permanent?"Join CON":checkpoints?"Join CON (Test)":"Join CON (No Saves)";
+    }
     unsigned revision=0; // emulation thread, including card I/O
     void select(bool active){
         if(selected.load()==active)return;

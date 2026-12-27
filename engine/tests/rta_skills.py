@@ -18,8 +18,11 @@ if native:
     sys.argv.remove('--native')
 
 
-rooms='--rooms' in sys.argv
-if rooms:
+con_rooms='--con-rooms' in sys.argv
+if con_rooms:
+    sys.argv.remove('--con-rooms')
+rooms=con_rooms or '--rooms' in sys.argv
+if '--rooms' in sys.argv:
     sys.argv.remove('--rooms')
 
 
@@ -575,10 +578,19 @@ class Skills(unittest.TestCase):
         env=dict(os.environ,RTA_DISC_SKILLS='1',RTA_DISC_SUMS='1',RTA_DISC_NOVA='1',
                  RTA_CONTENT_HASH=c.gameplay_hash(self.build()),RTA_CONTENT_V1=data.decode(),
                  RTA_ITEM_NAMES=names)
-        for host in ('--eu-host','--eu-guest'):
-            with self.subTest(host=host):
-                result=subprocess.run(['dotnet','run','--no-restore','-c','Release','--project',
-                        'RoomTests','--','--game','--party-pair','--launcher-defaults',host],
+        pairs=[['--eu-host'],['--eu-guest']]
+        command=['dotnet','run','--no-restore','-c','Release','--project','RoomTests','--']
+        if con_rooms:
+            pairs=[['--native-con'],['--native-con','--eu-host','--eu-guest','--con-eu']]
+            # Multiple regional suites can have a running apphost. Keep
+            # the test binary private and reuse it for the second pair.
+            build=self.enterContext(tempfile.TemporaryDirectory(dir=ENGINE/'build'))
+            subprocess.run(['dotnet','build','--no-restore','-c','Release','RoomTests','-o',build],
+                           cwd=ENGINE.parent,check=True,timeout=120)
+            command=['dotnet',str(Path(build)/'RoomTests.dll')]
+        for flags in pairs:
+            with self.subTest(flags=flags):
+                result=subprocess.run([*command,'--game','--party-pair','--launcher-defaults',*flags],
                         cwd=ENGINE.parent,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                         text=True,errors='replace',timeout=600)
                 self.assertEqual(result.returncode,0,result.stdout[-3000:])

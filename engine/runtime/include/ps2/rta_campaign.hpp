@@ -189,6 +189,25 @@ inline std::vector<std::uint8_t> orcImage;
 inline constexpr unsigned orcResources=orcBase+0x3000, orcVtable=orcBase+0x3400;
 inline std::atomic<bool> orcInstalled{false};
 inline constexpr unsigned cthuluBase=orcBase+orcSize,cthuluResources=cthuluBase+0x3000;
+// One stable UTF-16 buffer per area in the extension after both actor images.
+// A new lookup must not overwrite a caption that is still fading out.
+struct AreaName { const char* slot; char16_t title[32]; };
+template<std::size_t N>
+unsigned areaName(std::uint8_t* ram,unsigned size,unsigned key,const AreaName (&names)[N]){
+    constexpr unsigned base=cthuluBase+orcSize;
+    static_assert(base+64*N<=0x100000);
+    if(!key || key>=size || size<base+64*N)return 0;
+    for(unsigned i=0;i<N;++i){
+        const char* slot=names[i].slot;
+        unsigned j=0;
+        while(j<size-key && slot[j] && ram[key+j]==slot[j])++j;
+        if(j==size-key || slot[j] || ram[key+j])continue;
+        unsigned addr=base+64*i;
+        std::memcpy(ram+addr,names[i].title,sizeof(names[i].title));
+        return addr;
+    }
+    return 0;
+}
 inline std::vector<std::uint8_t> cthuluImage;
 inline std::atomic<bool> cthuluInstalled{false};
 inline bool isCthulu(const std::uint8_t* ram,unsigned size,unsigned key){

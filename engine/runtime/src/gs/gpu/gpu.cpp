@@ -1,6 +1,7 @@
 #include "ps2/rta_aspect.hpp"
 #include "gpu.hpp"
 #include "ps2/rta_ui.hpp"
+#include "ps2/rta_keys.hpp"
 #include "ps2/rta_scene.hpp"
 #include "hwdraw.hpp"
 #include "ps2/rta_mesh.hpp"
@@ -2084,7 +2085,7 @@ void load_tex_index_file(const std::filesystem::path &tsv_path) {
 }
 
 bool rta_text = false;
-std::uint32_t rta_font_key[2] = {};
+std::uint64_t rta_font_key[2] = {};
 bool rta_only = false;
 unsigned titleAtlas = 0;
 // Pack metadata is keyed by the decoded albedo, independent of disc offsets.
@@ -2812,7 +2813,8 @@ unsigned rta_font(std::uint32_t *w) {
             const unsigned x=palLarge ? 66 : palSmall ? 238 : large ? 135 : 82;
             const unsigned y=palLarge ? 52 : palSmall ? 38 : large ? 53 : 39;
             const bool hd=(visual::flags()&visual::scalable) && scene::hdFontReady(stride);
-            const std::uint32_t key=(hd?0x10000u:0u) | (stride<<8) | read_pixel_1x(w+25,x,y);
+            const std::uint64_t key=(hd?0x10000ull|(prompts::iconVersion()<<17):0ull) |
+                                    (stride<<8) | read_pixel_1x(w+25,x,y);
             if (rta_font_key[big]!=key) {
                 std::vector<std::uint32_t> atlas(1024*1024);
                 auto weights=[](float t){

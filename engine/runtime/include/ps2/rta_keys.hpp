@@ -9,8 +9,18 @@ namespace ps2::prompts {
 // Only local SDL input chooses the active device. Never persist it as the
 // controller preference or derive it from synchronized multiplayer pads.
 inline std::atomic<bool> keyboard{false};
+inline std::atomic<bool> xboxIcons{false};
 inline std::atomic<unsigned> labels[10]{};
 inline std::atomic<unsigned> revision{1};
+
+// The active device and key bindings can change without a disc font upload.
+inline std::uint64_t iconVersion(){
+    return keyboard.load() ? (std::uint64_t(revision.load())<<2)|2u : unsigned(xboxIcons.load());
+}
+inline constexpr int iconSlot(unsigned code){
+    return code>=123 && code<=126 ? int(code)-123 :
+           code>=131 && code<=136 ? int(code)-127 : -1;
+}
 
 struct Activity {
     unsigned keys=0, buttons=0;

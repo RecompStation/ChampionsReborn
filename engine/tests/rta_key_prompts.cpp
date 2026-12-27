@@ -1,4 +1,5 @@
 #include "ps2/rta_keys.hpp"
+#include "ps2/rta_hd_icons.hpp"
 #include "ps2/rta_pointer.hpp"
 #include "ps2/rta_type_data.hpp"
 #include "rta_glyphs.hpp"
@@ -10,6 +11,84 @@
 
 using namespace ps2;
 using namespace ps2::prompts;
+
+static void keyboardLayout(){
+    using namespace ps2::prompts::hd;
+    static constexpr const char* keys[]={
+        "A","B","C","D","E","F","G","H","I","J",
+        "K","L","M","N","O","P","Q","R","S","T",
+        "U","V","W","X","Y","Z","1","2","3","4",
+        "5","6","7","8","9","0","-","=","[","]",
+        ";","'",",",".","/","\\","`","ISO","ESC","TAB",
+        "CAP","BSP","LCT","RCT","LAT","RAT","LWN","RWN","APP","PRT",
+        "INS","DEL","HOM","END","PGU","PGD","PAU","SCR","NUM","NEN",
+        "N1","N2","N3","N4","N5","N6","N7","N8","N9","N0",
+        "N/","N*","N-","N+","N.","F1","F2","F3","F4","F5",
+        "F6","F7","F8","F9","F10","F11","F12","F13","F14","F15",
+        "F16","F17","F18","F19","F20","F21","F22","F23","F24","LFT",
+        "UP","DN","RGT","ENT","LSH","RSH","SPC","M4","M5","#",
+        "N,","N=","LMB","MMB","RMB","WU",
+        "WD"
+    };
+    keyboard=true;
+    std::vector<std::vector<Pixel>> seen;
+    for(unsigned start=0;start<std::size(keys);start+=10){
+        unsigned n=std::min(10u,unsigned(std::size(keys))-start);
+        for(unsigned i=0;i<n;i++)labels[i]=pack(keys[start+i]);
+        ++revision;
+        auto page=atlas();
+        for(unsigned i=0;i<n;i++){
+            std::vector<Pixel> ink;
+            for(unsigned j=12;j<tile-12;j++){
+                auto p=page->rgba.begin()+(top(i)+j)*page->width+left(i);
+                ink.insert(ink.end(),p+12,p+tile-12);
+            }
+            assert(std::count_if(ink.begin(),ink.end(),[](auto p){return p[1]>205;})>40);
+            assert(std::find(seen.begin(),seen.end(),ink)==seen.end());
+            seen.push_back(std::move(ink));
+        }
+    }
+}
+
+static void hdIcons(){
+    using namespace ps2::prompts::hd;
+    keyboard=false;
+    xboxIcons=false;
+    auto ps=atlas();
+    xboxIcons=true;
+    auto xb=atlas();
+    keyboard=true;
+    const char* keys[]={"LMB","MMB","RMB","SPC","LSH","ENT","RSH","BSP","E","888"};
+    for(unsigned i=0;i<10;i++)labels[i]=pack(keys[i]);
+    ++revision;
+    auto kb=atlas();
+    for(unsigned i=0;i<10;i++){
+        assert(iconSlot(i<4?123+i:127+i)==int(i));
+        auto cell=[&](auto& page){
+            std::vector<Pixel> pixels;
+            for(unsigned j=0;j<tile;j++){
+                auto p=page->rgba.begin()+(top(i)+j)*page->width+left(i);
+                pixels.insert(pixels.end(),p,p+tile);
+            }
+            assert(!pixels.front()[3] && !pixels.back()[3]);
+            assert(std::count_if(pixels.begin(),pixels.end(),[](auto p){
+                return std::max({p[0],p[1],p[2]})>220 && p[3]==255;
+            })>200);
+            return pixels;
+        };
+        auto a=cell(ps),b=cell(xb),c=cell(kb);
+        assert(a!=b && b!=c && a!=c);
+    }
+    for(unsigned c=127;c<=130;c++)assert(iconSlot(c)<0);
+    assert(atlas()==kb);
+    labels[9]=pack("F12");
+    ++revision;
+    assert(atlas()->rgba!=kb->rgba);
+    keyboard=false;
+    assert(atlas()==xb);
+    xboxIcons=false;
+    assert(atlas()==ps);
+}
 
 template<size_t N>
 void check(const char* file,const glyphs::Edit (&edits)[N],unsigned marker,
@@ -212,6 +291,8 @@ void menuPointer(){
 }
 
 int main(){
+    keyboardLayout();
+    hdIcons();
     menuPointer();
     Activity device;
     int axes[6]{};

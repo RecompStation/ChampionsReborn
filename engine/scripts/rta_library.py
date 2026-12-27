@@ -911,6 +911,9 @@ def world_rows(root):
             title={"hub":"Plane of Tranquility","strife":"Field of Strife",
                    "blood1":"Plane of Blood","kelethin":"Kelethin","faydark1":"Lesser Faydark",
                    "gameComplete":"Completed Game"}.get(location,location.replace("_"," ").title())
+            if con:
+                from con_slots import area_title
+                title=area_title(location) or title
             # Four fixed 27-byte party records in the existing browser packet.
             # Keep the Reborn class tag so the host can resolve custom classes.
             party=bytearray()

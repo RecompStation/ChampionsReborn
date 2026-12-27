@@ -771,27 +771,40 @@ inject('message', '''
     }''')
 
 # The successful lookup computes v0 immediately before the common epilogue.
-# Select only the neighbouring alias from a staged village vocabulary.
+# The host's slot ID must stay intact for travel and saves. Override only
+# the returned display pointer. Refresh older translations on incremental builds.
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from con_slots import LOCATIONS, area_title
 unit = source("message")
 src = unit.read_text()
-marker = "// Kelethin location alias"
-if marker not in src:
-    end = f"L_{int(hooks['message'],16)+32:08X}:"
-    start = src.index(label("message"))
-    stop = src.index(end,start)
-    if not src[start:stop].endswith("    c.budget -= 5;\n"):
-        raise SystemExit("Unexpected location lookup")
-    code = '''    if(ps2::campaign::kelethin.selected.load()){
-        const auto key=c.r[29].w[0];
-        if(ld32(key)==0x00627568u){ // hub
-            auto p=c.r[2].w[0];
-            for(unsigned i=0;i<128 && ld16(p);++i)p+=2;
-            if(!ld16(p) && ld16(p+2)==0x6c6bu && ld16(p+4)==0x74u) // klt
-                set32(c.r[2],p+6);
-        }
+marker = "// CON area names"
+end = f"L_{int(hooks['message'],16)+32:08X}:"
+start = src.index(label("message"))
+stop = src.index(end,start)
+pos = next((src.index(m,start,stop) for m in (marker,"// Kelethin location alias")
+            if m in src[start:stop]),stop)
+if not src[start:pos].endswith("    c.budget -= 5;\n"):
+    raise SystemExit("Unexpected location lookup")
+rows = []
+for location,slot in LOCATIONS.items():
+    title = area_title(location)
+    if not title or not re.fullmatch(r"[a-z0-9]+",slot) or not re.fullmatch(r"[A-Za-z0-9 ']{1,31}",title):
+        raise SystemExit("Unsupported CON area name for "+location)
+    rows.append(f'            {{"{slot}",u"{title}"}},')
+code = '''    if(ps2::campaign::kelethin.selected.load()){
+        static constexpr ps2::campaign::AreaName names[]={
+'''+"\n".join(rows)+'''
+        };
+        if(auto addr=ps2::campaign::areaName(PS2_RAM,kRamSize,c.r[29].w[0],names))
+            set32(c.r[2],addr);
     }
 '''
-    unit.write_text('#include "ps2/rta_campaign.hpp"\n'+src[:stop]+marker+'\n'+code+src[stop:])
+updated=src[:pos]+marker+'\n'+code+src[stop:]
+if '#include "ps2/rta_campaign.hpp"' not in updated:
+    updated='#include "ps2/rta_campaign.hpp"\n'+updated
+if updated!=src:
+    unit.write_text(updated)
 
 # CON Badger constructor, US 1ef064 / EU 1f6fd8. Both donors use the
 # same five float bit patterns. Scope this to the two Creature constructor

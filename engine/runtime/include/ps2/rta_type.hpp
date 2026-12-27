@@ -1,5 +1,6 @@
 #pragma once
-#include "ps2/rta_type_data.hpp"
+#include "ps2/rta_type_atlas.hpp"
+#include "ps2/rta_hd_icons.hpp"
 #include "ps2/rta_ui.hpp"
 #include "ps2/memory.hpp"
 #include <atomic>
@@ -7,46 +8,25 @@
 namespace ps2::type {
 using champions::display::Widget;
 
-// Both faces live on a single progressive page. No system fonts, external
-// files or per-frame rasterization. The original atlas still owns prompts.
-inline const auto& atlas(){
-    static const auto page=[]{
-        auto t=std::make_shared<ui::Texture>();
-        t->width=640;t->height=height;
-        t->rgba.resize(t->width*t->height);
-        auto src=coverage;
-        for(auto& face:faces)for(auto& g:face){
-            unsigned left=0;
-            champions::assets::Pixel p{};
-            for(unsigned y=g.y;y<g.y+g.h;++y)for(unsigned x=g.x;x<g.x+g.w;++x){
-                if(!left){
-                    unsigned v=*src++;
-                    left=(v==0 || v==128 || v==255)?1+*src++:1;
-                    auto ink=std::uint8_t(v>128?(v-128)*255/127:0);
-                    p={ink,ink,ink,std::uint8_t(std::min(255u,v*2))};
-                }
-                t->rgba[y*t->width+x]=p;
-                --left;
-            }
-        }
-        return t;
-    }();
-    return page;
-}
-
 struct Metric { unsigned short right,bottom,index; short offset; };
 struct Sheet {
     std::atomic<bool> ready{};
     std::unordered_map<unsigned,Metric> boxes;
+    std::unordered_map<unsigned,Metric> buttons;
     void load(unsigned font){
         if(ready.load())return;
         for(unsigned i=0;i<147;i++){
             unsigned p=font+532+i*16,code=ld16(p);
             auto it=std::lower_bound(std::begin(faces[0]),std::end(faces[0]),code,
                 [](const Letter& g,unsigned c){return g.code<c;});
-            if(it==std::end(faces[0]) || it->code!=code)continue;
+            int slot=prompts::iconSlot(code);
+            if(slot<0 && (it==std::end(faces[0]) || it->code!=code))continue;
             unsigned l=ld16(p+2),r=ld16(p+4),t=ld16(p+6),b=ld16(p+8);
             if(l>=r || r>256 || t>=b || b>ld16(font+2894))continue;
+            if(slot>=0){
+                buttons.emplace(l+256u*t,Metric{std::uint16_t(r),std::uint16_t(b),std::uint16_t(slot),0});
+                continue;
+            }
             boxes.emplace(l+256u*t,Metric{std::uint16_t(r),std::uint16_t(b),
                           std::uint16_t(it-faces[0]),std::int16_t(ld16(p+10))});
         }
@@ -170,6 +150,22 @@ void hdFontPage(unsigned rows,std::span<std::uint32_t> page){
     std::copy_n(page.begin(),4*rows*1024,page.begin()+512*1024);
     bool pal=rows==66 || rows==86,medium=rows>75;
     float em=(medium?18.f:15.f)*(pal?1.14f:1.f)*type::hdScale;
+    const auto& icons=*prompts::hd::atlas();
+    for(auto& [pos,m]:type::sheetFor(rows)->buttons){
+        unsigned x=pos%256*4,y=pos/256*2,w=m.right*4-x,h=m.bottom*2-y;
+        for(unsigned j=0;j<h;j++)for(unsigned i=0;i<w;i++){
+            // Small GS cells need coverage filtering to retain narrow key strokes.
+            unsigned r=0,g=0,b=0,a=0;
+            for(unsigned sy=1;sy<8;sy+=2)for(unsigned sx=1;sx<8;sx+=2){
+                unsigned u=prompts::hd::left(m.index)+(8*i+sx)*prompts::hd::tile/(8*w);
+                unsigned v=prompts::hd::top(m.index)+(8*j+sy)*prompts::hd::tile/(8*h);
+                auto p=icons.rgba[v*icons.width+u];
+                r+=p[0]*p[3];g+=p[1]*p[3];b+=p[2]*p[3];a+=p[3];
+            }
+            auto at=(y+j)*1024+x+i;
+            page[at]=page[at+512*1024]=a ? (r/a)|((g/a)<<8)|((b/a)<<16)|(((a+16)/32)<<24) : 0;
+        }
+    }
     for(auto& [pos,m]:type::sheetFor(rows)->boxes){
         unsigned x=pos%256*4,y=pos/256*2,w=m.right*4-x,h=m.bottom*2-y;
         float baseline=2.f*((pal?(medium?24:22):(medium?22:20))-m.offset);
@@ -212,12 +208,22 @@ void typeset(unsigned texture,std::span<champions::display::Widget> glyphs){
     for(size_t i=0;i<glyphs.size();++i){
         auto q=glyphs[i];
         if(!q.progressive() || q.u<0 || q.u>=256 || q.X<=q.x){flush(i);continue;}
-        auto it=sheet.boxes.find(unsigned(q.u)+256*unsigned(q.v));
+        unsigned pos=unsigned(q.u)+256*unsigned(q.v);
+        auto it=sheet.boxes.find(pos);
         if(it==sheet.boxes.end() || q.U!=it->second.right || q.V!=it->second.bottom){
-            // Stock arrows and button icons occupy cells on the same page.
-            // Preserve field reconstruction but skip the HD ink threshold.
+            flush(i);
+            auto button=sheet.buttons.find(pos);
+            if(button!=sheet.buttons.end() && q.U==button->second.right && q.V==button->second.bottom){
+                unsigned slot=button->second.index;
+                q.image=prompts::hd::atlas();
+                q.u=prompts::hd::left(slot);q.v=prompts::hd::top(slot);
+                q.U=q.u+prompts::hd::tile;q.V=q.v+prompts::hd::tile;
+                q.linearPanel=true;
+                glyphs[i]=q;
+            }
+            // Keep stock arrows and full-colour prompts out of the text ink filter.
             glyphs[i].glyphArt=true;
-            flush(i);continue;
+            continue;
         }
         auto m=it->second;
         float scale=q.compactDrop?.5f:1.f;

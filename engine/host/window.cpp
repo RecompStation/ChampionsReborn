@@ -592,9 +592,26 @@ std::string prompt_key(int input) {
     case SDL_SCANCODE_PAGEUP:return "PGU";
     case SDL_SCANCODE_PAGEDOWN:return "PGD";
     case SDL_SCANCODE_KP_ENTER:return "NEN";
+    case SDL_SCANCODE_KP_PERIOD:return "N.";
+    case SDL_SCANCODE_KP_COMMA:return "N,";
+    case SDL_SCANCODE_NUMLOCKCLEAR:return "NUM";
+    case SDL_SCANCODE_PRINTSCREEN:return "PRT";
+    case SDL_SCANCODE_LGUI:return "LWN";
+    case SDL_SCANCODE_RGUI:return "RWN";
+    case SDL_SCANCODE_NONUSBACKSLASH:return "ISO";
+    case SDL_SCANCODE_NONUSHASH:return "#";
+    case SDL_SCANCODE_CAPSLOCK:return "CAP";
+    case SDL_SCANCODE_SCROLLLOCK:return "SCR";
+    case SDL_SCANCODE_PAUSE:return "PAU";
+    case SDL_SCANCODE_INSERT:return "INS";
+    case SDL_SCANCODE_DELETE:return "DEL";
+    case SDL_SCANCODE_HOME:return "HOM";
+    case SDL_SCANCODE_APPLICATION:return "APP";
     default:{
         auto name=keymap::input_name(input);
-        if(name.starts_with("Keypad "))return "N"+name.substr(7);
+        if(name.starts_with("Keypad ") && name.size()<=9)return "N"+name.substr(7);
+        // Distinguish unnamed keys and extended keypad keys in three characters.
+        if(name.starts_with("key ") || name.starts_with("Keypad "))return std::to_string(input);
         return name;
     }
     }
@@ -613,22 +630,29 @@ void publish_prompt_keys(){
     if(changed)++ps2::prompts::revision;
 }
 
-void load_keys() {
-    std::string text;
-    bool have = false;
-    if (std::FILE *f = ps2::os::open(g_keys_path, "rb")) {
+bool read_key_file(const std::string& path, std::string& text) {
+    if (std::FILE *f = ps2::os::open(path, "rb")) {
         char buffer[4096];
         std::size_t n;
         while ((n = std::fread(buffer, 1, sizeof buffer, f)) > 0) text.append(buffer, n);
         std::fclose(f);
-        have = true;
-    } else if (std::FILE *out = ps2::os::open(g_keys_path, "w")) {
-        const std::string defaults = keymap::default_file_text();
-        std::fwrite(defaults.data(), 1, defaults.size(), out);
-        std::fclose(out);
-        std::fprintf(stderr, "[keys] wrote %s with the default keys\n", g_keys_path.c_str());
-    } else {
-        std::fprintf(stderr, "[keys] cannot write %s: the default keys are used and cannot be changed\n", g_keys_path.c_str());
+        return true;
+    }
+    return false;
+}
+
+void load_keys() {
+    std::string text;
+    const bool have = read_key_file(g_keys_path, text);
+    if (!have) {
+        if (std::FILE *out = ps2::os::open(g_keys_path, "w")) {
+            const std::string defaults = keymap::default_file_text();
+            std::fwrite(defaults.data(), 1, defaults.size(), out);
+            std::fclose(out);
+            std::fprintf(stderr, "[keys] wrote %s with the default keys\n", g_keys_path.c_str());
+        } else {
+            std::fprintf(stderr, "[keys] cannot write %s: the default keys are used and cannot be changed\n", g_keys_path.c_str());
+        }
     }
     keymap::Config config = keymap::defaults();
     std::vector<std::string> problems;
@@ -2435,7 +2459,18 @@ void poll_input() { poll(); }
 // Headless tests supply mapped actions, after the SDL bindings stage.
 void replay_input_activity(unsigned keys, unsigned buttons) {
     static bool initialized=false;
-    if(!initialized){ publish_prompt_keys(); initialized=true; }
+    if(!initialized){
+        // Replays can test remapped legends without writing defaults or applying video settings.
+        auto path=ps2::os::env("PS2_KEYS");
+        std::string text;
+        if(!path.empty() && read_key_file(path,text)){
+            std::vector<std::string> problems;
+            keymap::parse(text,g_keys,problems);
+            for(auto& problem:problems)std::fprintf(stderr,"[input-replay] %s\n",problem.c_str());
+        }
+        publish_prompt_keys();
+        initialized=true;
+    }
     const int axes[6]{};
     const bool before=ps2::prompts::keyboard.load();
     sample_prompt_activity(0,keys,buttons,axes);

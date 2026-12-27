@@ -74,6 +74,7 @@ struct RtaOptions {
         for(auto &e:edits)st8(font+e.offset,xbox?e.xbox:e.ps);
     }
     void syncGlyphs(){
+        prompts::xboxIcons=xbox;
         updateFont(0,glyphs::medHeight,glyphs::med,glyphs::medMarker,glyphs::medColors,glyphs::medSizes);
         updateFont(1,glyphs::smallHeight,glyphs::small,glyphs::smallMarker,glyphs::smallColors,glyphs::smallSizes);
     }

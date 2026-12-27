@@ -264,7 +264,7 @@ class Desktop:
         self.caption(30,107,self.disc_label,14,INK,"Play")
         self.disc=place(ttk.Entry(c,textvariable=self.path),0,68,744,32)
         self.disc.bind("<FocusOut>",lambda e:self.refresh())
-        action("Choose ISO…",self.choose,0,109,165)
+        action("Choose ISO",self.choose,0,109,165)
         if self.number==1:
             self.build=action("Build game",lambda:self.launch("--build-only","--rebuild"),177,109,165)
             action("Check for updates",lambda:self.launch("--update"),394,354,185)
@@ -286,7 +286,7 @@ class Desktop:
         self.con_path=tk.StringVar()
         place(ttk.Entry(c,textvariable=self.con_path,state="readonly"),0,199,744,32)
         if self.number==1:
-            action("Choose ISO…",self.choose_con,0,242,165)
+            action("Choose ISO",self.choose_con,0,242,165)
             self.con_build=action("Build",lambda:self.launch("--build-con",self.con_path.get(),*(["--clean-rebuild"] if self.con_ready else [])),177,242,165)
             self.unlink=action("Unlink ISO",lambda:self.start(["--forget-con"]),354,242,170)
             self.language=place(ttk.Combobox(c,state="readonly",values=("English","Français","Deutsch","Español")),536,242,208)

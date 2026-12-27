@@ -28,7 +28,7 @@ struct Patrol {
     bool cleared()const{return stage==2;}
     int weaponBonus{},armorBonus{},maxMana=60,tier=1,levelBonus=0;
     // Standalone preview and room sessions retain their original combat defaults.
-    enum Cast {None,Attack,Heal,Ward,Control,Drain,Poison,Summon,Charge};
+    enum Cast {NoCast,Attack,Heal,Ward,Control,Drain,Poison,Summon,Charge};
     struct Ally {
         Vec position{};
         int life=100,capacity=100,guard=0;

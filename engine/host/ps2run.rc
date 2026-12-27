@@ -1,6 +1,6 @@
 // SDL uses the executable's first icon for the window and taskbar.
 #ifdef PS2_CHAMPIONS_WINDOW
-1 ICON "../../Launcher/crest.ico"
+1 ICON "../assets/champions-reborn.ico"
 #else
 1 ICON "../assets/icon.ico"
 #endif

@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['Linux/**', 'engine/runtime/**', 'engine/host/**', 'engine/CMakeLists.txt', 'engine/tests/renderer.cpp', 'engine/tests/frame_audit.py', 'engine/tests/native_pipeline.cpp', 'engine/tests/scheduler.cpp', 'engine/tests/read_ahead.cpp', 'engine/tests/music.cpp', 'engine/tests/environmental_return.cpp', 'engine/tests/dialogue.cpp', 'engine/tests/media_clock.cpp', 'engine/tests/scene_submission.cpp', 'release-files.txt', '.github/workflows/linux-setup.yml']
+    paths: ['Linux/**', 'engine/runtime/**', 'engine/host/**', 'engine/tools/campaign_*.hpp', 'engine/CMakeLists.txt', 'engine/tests/renderer.cpp', 'engine/tests/frame_audit.py', 'engine/tests/native_pipeline.cpp', 'engine/tests/scheduler.cpp', 'engine/tests/read_ahead.cpp', 'engine/tests/music.cpp', 'engine/tests/environmental_return.cpp', 'engine/tests/dialogue.cpp', 'engine/tests/media_clock.cpp', 'engine/tests/scene_submission.cpp', 'release-files.txt', '.github/workflows/linux-setup.yml']
 permissions:
   contents: read
 jobs:
@@ -45,9 +45,10 @@ jobs:
           PY
           cd engine
           scripts/setup.sh --native-only
-          mkdir -p build/fixture
-          echo 'void fixture() {}' > build/fixture/test.cpp
-          cmake -S . -B build/check -DPS2_GENERATED="$PWD/build/fixture" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$CXX"
+          # The rta directory name enables the Champions window and its campaign headers under SDL/X11.
+          mkdir -p build/fixture/rta
+          echo 'void fixture() {}' > build/fixture/rta/test.cpp
+          cmake -S . -B build/check -DPS2_GENERATED="$PWD/build/fixture/rta" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER="$CXX"
           ninja -C build/check -j3 ps2padtest champions_mpeg
           "$CXX" -std=c++20 -Iruntime/include tests/native_pipeline.cpp -o build/native_pipeline
           build/native_pipeline

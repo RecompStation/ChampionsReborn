@@ -78,14 +78,14 @@ static void fight(Journey& trip,bool capture=false){
     step(1);
     assert(p.health==93);
     // Resolve linked effects at the same reachable contact, without affecting the trip.
-    for(int kind=Patrol::None;kind<=Patrol::Charge;++kind){
+    for(int kind=Patrol::NoCast;kind<=Patrol::Charge;++kind){
         auto probe=p;
         probe.linked=true;
         probe.cast=kind;
         probe.health=60;
         probe.nova={7,90,12,30};
         auto previous=w.player;
-        if(kind==Patrol::None){
+        if(kind==Patrol::NoCast){
             assert(!probe.start(w,true) && probe.mana==60);
             continue;
         }

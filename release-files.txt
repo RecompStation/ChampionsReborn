@@ -12,7 +12,6 @@ VERSION
 CHANGELOG.md
 Launcher/ConRegions.delta
 Launcher/OnlineRoom.cs
-Launcher/crest.ico
 Launcher/Art/Disease.png
 Launcher/Art/Faydwer.png
 Launcher/Art/Hall.png
@@ -77,6 +76,7 @@ engine/.gitignore
 engine/CMakeLists.txt
 engine/LICENSE
 engine/README.md
+engine/assets/champions-reborn.ico
 engine/assets/champions-reborn.png
 engine/assets/icon.ico
 engine/assets/logo.svg

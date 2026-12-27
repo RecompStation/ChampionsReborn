@@ -28,9 +28,13 @@ The library keeps optional `con_runs` records alongside the RTA runs. They never
 
 See the [linked save verification record](campaign-bridge.md#linked-save-milestone) for the tested limits. Standalone **Preview Kelethin** remains independent of this library.
 
+## 0.4.0 upgrade rehearsal
+
+On Windows, both extracted 0.3.1 packages opened disposable legacy profiles with their own content loaders. Each 0.4.0 loader then migrated four profile sources into 11 heroes and 10 worlds. A second preparation retained the same generation. All 36 original profile files per trial, including settings.json and keys.ini, matched their original hashes. Blank profiles remained empty. The Linux archive was exercised with Python on Windows. Linux startup, filesystem permissions and gameplay remain open.
+
 ## Migration and transfer
 
-The first launch copies the current valid generation of each supported older profile once, including original and Reborn Progress under both the main and Profiles/eu-1.01 directories. Close old builds first. Originals remain in place. Backups under `Universal/Backups` are verified before publication. Identical names, multiple copies of one old character and colliding slots remain independent. Only the first five campaigns need fit the card. Select the rest through Characters.
+The first launch copies the current valid generation of each supported older profile once, including original and Reborn Progress under both the main and Profiles/eu-1.01 directories. Close old builds first. Originals remain in place. Backups under `Universal/Backups` are verified before publication. Identical names, multiple copies of one old character and colliding slots remain independent. Use Left and Right in Load Saved Game to reach additional worlds.
 
 Copy the entire **Universal** directory with all launchers and games closed. Back up an existing destination separately before replacing it. Avoid merging individual files. No cloud provider is needed.
 

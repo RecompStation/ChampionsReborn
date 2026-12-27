@@ -17,6 +17,7 @@
 !/LICENSE
 !/README.md
 !/README.txt
+!/CHANGELOG.md
 !/Build-RTA.ps1
 !/Build-Launcher.ps1
 !/Test-RTA.ps1

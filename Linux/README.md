@@ -1,5 +1,9 @@
 # Champions Reborn for Linux (experimental)
 
+Return to Arms is the main supported campaign. The optional Champions of
+Norrath campaign is experimental. Linux and Steam Deck gameplay remain
+unverified for 0.4.0.
+
 Target system: Ubuntu 24.04 on x86-64 with a Vulkan-capable driver. Use a
 fresh writable folder on a Linux filesystem. The build downloads pinned
 graphics libraries and recompiles from your own USA v2.00 or Europe v1.01 disc locally.

@@ -142,7 +142,8 @@ class Updates(unittest.TestCase):
     def test_setup_dependencies(self):
         # Both setups build from source on a cache miss. Catch new modules
         # and headers omitted from the shared hand-maintained manifest.
-        required = {"VERSION", "CHANGELOG.md", "Launcher/ConRegions.delta"}
+        required = {"VERSION", "CHANGELOG.md", "Launcher/ConRegions.delta",
+                    "engine/host/main.cpp", "engine/host/campaign_lump.hpp"}
         for folder, pattern in (("engine/runtime/include/ps2", "rta_*.hpp"),
                                 ("engine/scripts", "con_*.py"), ("engine/scripts", "rta_*.py")):
             required.update(p.relative_to(ROOT).as_posix() for p in (ROOT/folder).glob(pattern))

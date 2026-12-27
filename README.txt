@@ -2,6 +2,8 @@ Champions - Return to Arms | Windows x64 | Experimental build
 =============================================================
 
 Use ChampionsReborn.exe for setup, Play, local co-op and Online Multiplayer.
+Return to Arms is the main supported campaign. The optional Champions of
+Norrath campaign is experimental. See CHANGELOG.md for testing limits.
 USA v2.00 and Europe v1.01 both use the original online gameplay loop over the
 room relay. Use the same updated build on every device.
 

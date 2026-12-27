@@ -1,5 +1,6 @@
 // Exercise the native disc reader across online, offline and RTA transitions.
 #include "ps2/rta_campaign.hpp"
+#include "../host/campaign_lump.hpp"
 #include <cassert>
 #include <fstream>
 #include <filesystem>
@@ -15,6 +16,27 @@ Bytes read(const std::filesystem::path& root, const char* name) {
 
 int main(int argc,char** argv) {
     assert(argc==3);
+    for(int i=1;i<=2;++i){
+        std::filesystem::path root(argv[i]);
+        std::ifstream manifest(root/"campaign.txt");
+        std::string slot,location;
+        unsigned size,offset,length,pages,checked=0;
+        while(manifest>>slot>>location>>size>>offset>>length>>pages){
+            auto bytes=read(root,("campaign-"+slot+".bin").c_str());
+            assert(bytes.size()==size);
+            auto original=bytes;
+            assert(ps2::campaign::worldFirst(bytes,offset,length));
+            auto word=[&](size_t at){unsigned v;std::memcpy(&v,bytes.data()+at,4);return v;};
+            assert(word(8)==offset && word(12)==length);
+            assert(std::equal(bytes.begin()+4+12*word(0),bytes.end(),original.begin()+4+12*word(0)));
+            for(unsigned j=1;j<word(0);++j)assert(word(8+12*j)>word(8+12*(j-1)));
+            auto once=bytes;
+            assert(ps2::campaign::worldFirst(bytes,offset,length) && bytes==once);
+            assert(!ps2::campaign::worldFirst(bytes,offset+1,length));
+            ++checked;
+        }
+        assert(manifest.eof() && checked==60);
+    }
     ps2::campaign::Entry entry;
     entry.forestOffset=4096;
     entry.forest=read(argv[1],"faydark.bin");

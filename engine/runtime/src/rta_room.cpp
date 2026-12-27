@@ -4984,7 +4984,10 @@ void finishDiscFrame(){
     if(checkTest && loop.tick<=1050 && !loop.checkReplies && ld8(regional(0x86aaa8,0x86d4a8u))==seats && loop.tick%240==90)
         std::fprintf(stderr,"[room] disc sums %u received %u error %u\n",
                      loop.tick,seats,ld32(regional(0x4f7144,0x4f8a44u)));
-    if(!loop.reset && seats==2 && areaKey==0xe48d64ec && loop.tick>=1300 && loop.tick<=1700 &&
+    // A disposable CON world-picker trial can start outside the opening hub.
+    static const bool worldProbe=os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_TEST_WORLD_PROBE")=="1";
+    const bool probeArea=areaKey==0xe48d64ec || (lobbyState.con && worldProbe);
+    if(!loop.reset && seats==2 && probeArea && loop.tick>=1300 && loop.tick<=1700 &&
        loop.tick%10==0 && os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_DROP")=="1"){
         const unsigned top=0x1fff000,stock=discAddr::stock()+2*0x1208;
         Preserve<4096> scratch(top-4096);
@@ -5091,7 +5094,7 @@ void finishDiscFrame(){
             std::fprintf(stderr,"[room] CON guest checkpoint offered P%u\n",localSeat+1);
         }
     }
-    if(!loop.reset && areaKey==0xe48d64ec && loop.tick>=1100 && loop.tick<=1700 &&
+    if(!loop.reset && probeArea && loop.tick>=1100 && loop.tick<=1700 &&
        loop.tick%50==0 && os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_BROWSER")=="1"){
         if(loop.tick==1100)openSaveBrowser(os::env("RTA_DISC_HOST_SAVE")=="1"?0:1);
         std::fprintf(stderr,"[room] disc browser tick %u mode %d owner %u stage %u online %u\n",

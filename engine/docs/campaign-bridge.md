@@ -2,15 +2,21 @@
 
 ## Resume here â€” campaign-wide integration
 
+### 0.4.0 local review
+
+Return to Arms is the main supported campaign. Champions of Norrath is experimental. Continue with targeted tests of shared systems and exceptions across regional pairings. The US/US normal-menu route is paused in the Forest Ruins of Faydark after the gate and restart checks. Retain the post-gate save. A full run to credits, two physical PCs, Steam Deck checks, optional polish and Hardcore are deferred. Linux gameplay remains unverified.
+
+See the [Act III reproduction and regional checks](campaign-parity.md#040-candidate-checks) and the [migration record](universal-saves.md#040-upgrade-rehearsal). Keep the two local setups unpublished pending review. Do not record a release in the content history.
+
 ### P8 cross-region CON multiplayer (implemented, local matrix passed)
 
 1. Native CON uses a shared online simulation. US and European RTA and CON discs can be chosen independently. The launcher checks the local room revisions and each guest still confirms Join CON.
 2. All 16 ordered two-player combinations and a room containing all four builds passed on the Windows local relay. Mixed RTA without CON passed separately.
 3. Mixed clients verified skill casts, summons, chat, a joint checkpoint, guest solo reload and online host resume after reversing CON editions. All save checks used disposable libraries.
 4. Regional archive, dialogue timing, item, script, quest and floor path checks passed separately. See [test details](campaign-parity.md#native-sessions).
-5. Keep the two-PC check deferred. During later P8 play, verify a live loot pickup, forest gate and procedural floor transfer with mixed clients, then reload a later-area checkpoint. Linux and Steam Deck gameplay and reconnect during a write remain unverified.
+5. The [Act II trials](campaign-parity.md#native-sessions) covered a guest gem drop, host pickup, joint overwrite and cold guest reload. Act III checkpoint loading passed after the archive fix. Follow up with ordinary combat loot, the forest gate, procedural transfers and reconnect during a write. Keep separate PCs, Linux gameplay and Steam Deck gameplay open.
 
-### Universal save browser before P8 — steps 1–6 complete
+### Universal save browser before P8 ï¿½ steps 1ï¿½6 complete
 
 1. Back up each existing library and validate its worlds without modifying the originals.
 2. Keep character imports independent from campaign visibility. Never present an import placeholder as a completed world.
@@ -19,7 +25,7 @@
 5. Retire the indirect Characters menu. Keep imports available from character creation.
 6. Exercise reboot, overwrite, cross-region and existing-world recovery on disposable libraries. Resume P8 only after these checks.
 
-**Verification.** Backed up and validated the original library with 13 heroes and 11 worlds (10 RTA and Salogeo's CON Kelethin save). The old card view hid saved worlds behind an import placeholder. On disposable copies the native local browser paged through all 11, restored Salogeo, created a twelfth world, and reopened CON from US to EU and RTA from EU to US after restart. Tested overwrite, cancel, missing CON content, normal and R1 copy imports, and first saves on blank cards. Both builds passed pending-kill recovery. See [controls and recovery](universal-saves.md).
+**Verification.** Backed up and validated the original library with 13 heroes and 11 worlds (10 RTA and Salogeo's CON Kelethin save). The old card view hid saved worlds behind an import placeholder. On disposable copies the native local browser paged through all 11, restored Salogeo, created a twelfth world, and reopened CON from US to EU and RTA from EU to US after restart. Tested overwrite, cancel, missing CON content, normal imports and the former copy option (retired before 0.4.0), and first saves on blank cards. Both builds passed pending-kill recovery. See [controls and recovery](universal-saves.md).
 
 **Next - P8 targeted checks.** Start with [shared systems and campaign exceptions](#p8-targeted-checks-and-release-acceptance). The five repair passes and save browser checks are complete. The US/US normal route is paused at the Forest Ruins. Preserve the post-gate save below for regression tests. Keep the separate-PC check deferred, use disposable libraries, preserve original balance and exact actor identities, and do not publish.
 
@@ -91,8 +97,8 @@ All 13 potential one-way placements transferred in disposable fixtures on all fo
 1. **Review implementation gaps.** Reconcile [P5 failures and missing evidence](campaign-gap-results.md), [actor coverage](campaign-population.md), [story exceptions](campaign-quests.md) and [P7 parity](campaign-parity.md). Group open items by shared cause. Distinguish missing implementation, reproduced failures and untested content. Repair crashes, save risks and progression blockers first. Keep a reproduction and a passing comparison for each shared fix.
 2. **Expand automated coverage across Acts I-V.** Reuse the [exit checklist](campaign-exits.csv) and existing in-game replays across all four host/disc pairings. Prioritize unverified branches, entry points, return travel and act handoffs. Check loading, player control, interaction and resulting quest state separately. Retest affected paths and an unaffected RTA case after each shared fix. Record the build, pairing, fixture, expected result and actual result. Keep staged checks separate from ordinary campaign evidence.
 3. **Check unique encounters and presentation.** Target bosses, conditional scripts, one-way transitions, cinematics, alternate endings and the loss path with focused replays. Verify the expected actor, trigger, reward and next objective. Compare representative scenes for visibility, animation, lighting, fog, dialogue timing, HUD, minimap and quest icons. Fix shared rendering or gameplay behavior first. Track genuine content exceptions individually.
-4. **Verify persistence across boundaries.** Save and cold-load on both sides of act transitions. Check party, checkpoint, quest flags, unlocked exits and one-time rewards. In local play, save CON in Act III, import the linked hero into RTA, progress and save, then resume CON. Advance and save in CON and resume RTA. Check the same hero ID, latest level, XP, skills, gold and portable equipment in each direction. Keep each world's position, objectives and campaign-only items separate. Verify the R1/RB import hint and held state visually, then confirm an independent copy can progress without changing the original.
-5. **Final release testing only.** Complete one continuous normal-menu campaign on a documented pairing from character selection through credits. Use ordinary combat, death recovery and save/resume, with no developer travel, injected quest state or combat assistance. Record the build, pairing, hero, saves and last verified action. Keep platform, installation, localisation, migration, multiplayer and independent RTA checks open until verified. The separate-PC check remains deferred. Prepare evidence without publishing.
+4. **Verify persistence across boundaries.** Save and cold-load on both sides of act transitions. Check party, checkpoint, quest flags, unlocked exits and one-time rewards. In local play, save CON in Act III, import the linked hero into RTA, progress and save, then resume CON. Advance and save in CON and resume RTA. Check the same hero ID, latest level, XP, skills, gold and portable equipment in each direction. Keep each world's position, objectives and campaign-only items separate. Use ordinary Import only. Verify that existing duplicates remain independently playable.
+5. **Deferred beyond experimental 0.4.0.** Complete one continuous normal-menu campaign on a documented pairing from character selection through credits. Use ordinary combat, death recovery and save/resume, with no developer travel, injected quest state or combat assistance. Record the build, pairing, hero, saves and last verified action. Keep platform, installation, localisation, migration, multiplayer and independent RTA checks open until verified. The separate-PC check remains deferred. Prepare evidence without publishing.
 
 ### P8 normal-menu playthrough evidence and resume point
 

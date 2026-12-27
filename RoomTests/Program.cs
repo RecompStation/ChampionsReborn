@@ -604,6 +604,8 @@ try
         if(worldFixture!=null && (!pair || !launcherDefaults))
             throw new ArgumentException("Use --world-picker with --party-pair --launcher-defaults");
         bool conSave=nativeCon && Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1";
+        bool skipIntro=nativeCon && worldFixture!=null && args.Contains("--skip-intro");
+        var transferTarget=nativeCon && worldFixture!=null ? Environment.GetEnvironmentVariable("RTA_TEST_CON_DESTINATION") : null;
         var resumeCon=Environment.GetEnvironmentVariable("RTA_TEST_CON_RESUME");
         if(resumeCon!=null && (!nativeCon || conSave || !Guid.TryParseExact(resumeCon,"N",out _)))
             throw new ArgumentException("Use a retained native CON lobby ID without the save probe");
@@ -945,10 +947,13 @@ try
                     p.Environment["RTA_NATIVE_SCENE"]="1";
                     p.Environment["RTA_CON_ASSETS"]=ConAssets(i);
                     p.Environment["RTA_CON_PROFILE"]=ConProfile(i);
+                    if(worldFixture!=null)p.Environment["RTA_TEST_WORLD_PROBE"]="1";
                     if(conSave || resumeCon!=null){
-                        p.Environment["RTA_CONTENT_V1"]="1|";
-                        p.Environment["RTA_CONTENT_HASH"]=Convert.ToHexString(
-                            System.Security.Cryptography.SHA256.HashData("1|"u8)).ToLowerInvariant();
+                        if(worldFixture==null){
+                            p.Environment["RTA_CONTENT_V1"]="1|";
+                            p.Environment["RTA_CONTENT_HASH"]=Convert.ToHexString(
+                                System.Security.Cryptography.SHA256.HashData("1|"u8)).ToLowerInvariant();
+                        }
                         if(i==1 || joint || resumeCon!=null){
                             var trial=p.Environment["RTA_SAVES"]!;
                             p.Environment["RTA_CON_ASSETS"]=trial;
@@ -972,7 +977,10 @@ try
                     p.Environment["RTA_SAVES"]=target;
                     TrialLibrary(p,Eu(i),target);
                     if(nativeCon){
-                        p.Environment["RTA_CON_LIBRARY"]=target;
+                        // Joint saves already use a disposable library directly under
+                        // the copied asset directory. Never mark it as permanent.
+                        if(joint)p.Environment.Remove("RTA_CON_LIBRARY");
+                        else p.Environment["RTA_CON_LIBRARY"]=target;
                         p.Environment["RTA_CON_CHECKPOINTS"]="1";
                         p.Environment["RTA_CON_ROUTE_CHECKPOINTS"]="1";
                     }
@@ -983,13 +991,29 @@ try
                     int frame=BitConverter.ToInt32(wire,4);
                     if(frame<lastTick)area++;
                     lastTick=frame;
+                    if(transferTarget!=null){
+                        // Same Square interaction as the offline exit replay.
+                        wire[12]=(byte)(seat==0 && frame>=700 && frame<1600 && frame%60<6 ? 128 : 0);
+                        wire[13]=0;
+                        return;
+                    }
+                    // Some staged hub saves still have their first-visit cinematic.
+                    if(skipIntro && frame>=500 && frame<506){
+                        wire[12]=0;
+                        wire[13]=8;
+                        return;
+                    }
                     if(nativeCon && worldFixture!=null && Environment.GetEnvironmentVariable("RTA_DISC_DROP")=="1"){
                         wire[12]=wire[13]=0;
+                        if(seat==0 && frame>=1340 && frame<1410)wire[28]=160;
+                        if(seat==0 && frame>=1410 && frame<1550)wire[28]=96;
+                        if(seat==0 && frame>=1550 && frame<1620)wire[28]=160;
                         if(seat==0 && frame>=1370 && frame<1670 && frame%25<6)wire[12]=128;
                         if(seat==0 && frame>=1830 && frame<2250 && frame%60<6)wire[12]=64;
                         return;
                     }
-                    if(area>0){
+                    // Direct restores can start the first area without a tick wrap.
+                    if(area>0 || (worldFixture!=null && conSave && frame>=1050)){
                         if(Environment.GetEnvironmentVariable("RTA_DISC_NOVA")=="1" && frame>=1750 && frame<2050){
                             wire[12]=(byte)(frame%120<36?32:0);
                             wire[13]=0;
@@ -1038,6 +1062,10 @@ try
                             if(seat==saver && frame>=1200 && frame<1700 && frame%60<6 &&
                                (importRun==null || saver!=1 || frame>=1260 && frame<1320 || frame>=1440))
                                 wire[12]=Environment.GetEnvironmentVariable("RTA_DISC_WRITE")=="1"?(byte)64:(byte)32;
+                            // The restored disposable host card already occupies slot one.
+                            // Its overwrite confirmation requires Square, not another Cross.
+                            if(worldFixture!=null && joint && seat==0 && frame>=1500 && frame<1680 && frame%60<6)
+                                wire[12]=128;
                             return;
                         }
                         // Left stick residual, after the neutral predictor.
@@ -1229,6 +1257,18 @@ try
                            log.Contains("divergent character mask") || log.Contains("native controller error"))
                             throw new Exception($"Native CON start failed P{slot+1}");
                         Console.WriteLine($"Verified {edition} P{slot+1}, {VerifyWorld(log)}");
+                        if(transferTarget!=null){
+                            var arrival=log.LastIndexOf($"[campaign] {transferTarget} meshes=",StringComparison.Ordinal);
+                            if(arrival<0 || !log[..arrival].Contains("resumed area ") ||
+                               !log[arrival..].Contains("resumed area ") || !log[arrival..].Contains("disc checks verified 600 tick"))
+                                throw new Exception($"Unverified CON transfer to {transferTarget} on P{slot+1}");
+                        }
+                        if(worldFixture!=null && Environment.GetEnvironmentVariable("RTA_DISC_DROP")=="1" &&
+                           (!log.Contains("disc drop 1310 P2 count 4 last 3fd050 pickups 0") ||
+                            !log.Contains("disc drop 1330 P2 count 3 ") ||
+                            !log.Contains("disc drop 1700 P1 count 4 last 3fd050 pickups 1") ||
+                            !log.Contains("disc drop 1700 P2 count 3 ")))
+                            throw new Exception($"Unverified CON pickup on P{slot+1}");
                         if(UpgradeFailed(log))throw new Exception($"Incomplete CON socket upgrade on P{slot+1}");
                         if(joint && !log.Contains(slot==0?"CON host checkpoint committed":"CON guest checkpoint offered P2"))
                             throw new Exception($"No joint checkpoint signal on P{slot+1}");
@@ -1261,11 +1301,21 @@ try
                             if(!ulong.TryParse(version,out _))throw new Exception("Bad CON generation");
                             using var json=System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(library,version,"library.json")));
                             var book=json.RootElement;
-                            var run=book.GetProperty("runs").EnumerateObject().Single().Value;
+                            var checkpoint=worldFixture==null?"kelethin":Environment.GetEnvironmentVariable("RTA_TEST_CON_CHECKPOINT")
+                                ?? throw new Exception("Supply RTA_TEST_CON_CHECKPOINT for a saved world");
+                            var runs=book.GetProperty("runs").EnumerateObject().Select(row=>row.Value).ToArray();
+                            if(slot==0 && worldFixture!=null){
+                                if(version==game.proc.StartInfo.Environment["RTA_LIBRARY_BASE"] ||
+                                   !runs.Any(row=>row.GetProperty("checkpoint").GetString()==checkpoint) ||
+                                   log.Contains("folder save failed"))throw new Exception("Host world checkpoint failed");
+                                completed++;
+                                continue;
+                            }
+                            var run=runs.Single();
                             var owner=book.GetProperty("heroes").EnumerateObject().Single().Name;
                             if((slot==1 && owner!=run.GetProperty("shared_guest").GetString()) ||
                                owner!=run.GetProperty("party")[0].GetString() ||
-                               run.GetProperty("party").GetArrayLength()!=1 || run.GetProperty("checkpoint").GetString()!="kelethin" ||
+                               run.GetProperty("party").GetArrayLength()!=1 || run.GetProperty("checkpoint").GetString()!=checkpoint ||
                                !log.Contains("disc checks verified 1800 ") || log.Contains("folder save failed"))
                                 throw new Exception("Guest CON checkpoint failed");
                         }

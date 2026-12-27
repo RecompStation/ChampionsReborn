@@ -88,6 +88,7 @@ engine/docs/aot-window-capture.md
 engine/docs/disc-boot.md
 engine/docs/vu0-native.md
 engine/host/big_stack_thread.hpp
+engine/host/campaign_lump.hpp
 engine/host/crash.cpp
 engine/host/crash.hpp
 engine/host/keymap.cpp

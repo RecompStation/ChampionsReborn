@@ -1,4 +1,5 @@
 #include "crash.hpp"
+#include "campaign_lump.hpp"
 #include "ps2/rta_campaign.hpp"
 #include "ps2/rta_speech.hpp"
 #include "ps2/rta_visual.hpp"
@@ -1087,6 +1088,13 @@ int main(int argc, char **argv) {
                     }
                     if(!read(entry.onlineForest,entry.forest.size()) || online.peek()!=EOF)return 1;
                     std::fprintf(stderr,"[campaign] online CON simulation ready (5 regional adjustments)\n");
+                }
+                for(auto& room:entry.rooms){
+                    if(!ps2::campaign::worldFirst(room.archive,room.worldOffset,room.worldSize) ||
+                       (!room.onlineArchive.empty() && !ps2::campaign::worldFirst(room.onlineArchive,room.worldOffset,room.worldSize))){
+                        std::fprintf(stderr,"[campaign] invalid directory for %s\n",room.slot.c_str());
+                        return 1;
+                    }
                 }
                 auto portraits=[&](const std::string& slot,std::uint64_t level){
                     std::ifstream file(ps2::os::path(trial)/("bust-"+slot+".lmp"),std::ios::binary);

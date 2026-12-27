@@ -8144,6 +8144,14 @@ void updateFpsPanel(){
     uploadPanel(fpsPanel,pixels.data(),w,h,x,y);
 }
 }
+std::vector<std::uint32_t> window_icon() {
+    std::uint32_t w{}, h{};
+    std::vector<std::uint32_t> rgba;
+    if (!decode_png_rgba_ps2("assets/champions-window.png", w, h, rgba, true) || w != 128 || h != 128)
+        return {};
+    return rgba;
+}
+
 void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height, std::uint32_t x, std::uint32_t y) {
     post::drain();
     if (!rgba || !width || !height || !g_surface) {

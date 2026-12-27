@@ -843,10 +843,17 @@ class Desktop:
                     command,stdin=self.lock,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                     text=True,errors="replace",env=env,cwd=self.app.ROOT) as job:
                 playing=False
+                warned=False
                 tail=deque(maxlen=20)
                 for line in job.stdout:
                     line=line.strip()
                     if playing:
+                        if not warned and line.startswith(("[rta] Save folder", "[mc] cannot write",
+                                                           "[mc] folder save failed", "[campaign] card switch failed")):
+                            warned=True
+                            log.write(line+"\n")
+                            log.flush()
+                            self.messages.put(("save-warning",line))
                         if line:
                             tail.append(line)
                         continue
@@ -897,12 +904,32 @@ class Desktop:
         label(34,350,detail)
         c.create_text(570,350,anchor="nw",fill=INK,font=("sans",-19),tags="elapsed")
 
+    def reload_game_settings(self):
+        self.fps.set(self.app.show_fps(self.data))
+        self.rate.current(self.app.RENDER_RATES.index(self.app.render_hz(self.data)))
+        self.ground_details.set(self.app.ground_details(self.data))
+        self.loot_beams.set(self.app.loot_beams(self.data))
+        self.confirm_campaign.set(self.app.confirm_campaign(self.data))
+        self.profile.set(self.app.profile_name(self.data))
+        self.chat.current(self.app.chat_pad(self.data))
+        for k,v in key_map(self.data/"keys.ini").items():
+            (self.chat_key if k=="chat" else self.fields[k]).set(v)
+        mode,aspect,scale,full=self.app.display_settings(self.data)
+        for box,index in zip(self.choices,(mode,aspect,scale-1)):
+            box.current(index)
+        self.full.set(bool(full))
+
     def poll(self):
         for _ in range(500):
             try:
                 line=self.messages.get_nowait()
             except queue.Empty:
                 break
+            if isinstance(line,tuple) and line[0]=="save-warning":
+                messagebox.showwarning("Champions Reborn",
+                    "Progress may not be saved. Check folder permissions and free space before quitting.\n\n"+line[1],
+                    parent=self.root)
+                continue
             if isinstance(line,str) and line.startswith("Modified Reborn content detected."):
                 messagebox.showwarning("Champions Reborn",line,parent=self.root)
             if isinstance(line,int) or line=="Starting game...":
@@ -920,20 +947,13 @@ class Desktop:
                 self.card_selected()
                 self.load_visual()
                 self.glyphs.current(int(self.app.glyph_settings(self.data)=="xbox"))
+                if self.status.get()=="Starting game...":
+                    self.reload_game_settings()
                 if line:
                     messagebox.showerror("Champions Reborn",f"{self.status.get()}\n\nSetup log: {self.log}",parent=self.root)
                     self.status.set("Could not complete the operation")
                 elif self.status.get()=="Starting game...":
                     self.status.set("Ready")
-                    self.confirm_campaign.set(self.app.confirm_campaign(self.data))
-                    self.profile.set(self.app.profile_name(self.data))
-                    self.chat.current(self.app.chat_pad(self.data))
-                    for k,v in key_map(self.data/"keys.ini").items():
-                        (self.chat_key if k=="chat" else self.fields[k]).set(v)
-                    mode,aspect,scale,full=self.app.display_settings(self.data)
-                    for box,index in zip(self.choices,(mode,aspect,scale-1)):
-                        box.current(index)
-                    self.full.set(bool(full))
                 elif self.status.get().startswith("Installed "):
                     messagebox.showinfo("Champions Reborn","Update installed. Reopen Champions.sh to use it.",parent=self.root)
                     self.root.destroy()
@@ -963,7 +983,7 @@ class Desktop:
 
 
 def show(app,number,lock):
-    root=tk.Tk()
+    root=app.window_root()
     Desktop(root,app,number,lock)
     root.mainloop()
     return 0

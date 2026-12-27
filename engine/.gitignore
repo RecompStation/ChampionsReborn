@@ -60,6 +60,7 @@ __pycache__/
 # A picture that is not from a game can still be added with `git add -f`.
 *.png
 !assets/champions-reborn.png
+!assets/champions-window.png
 *.jpg
 *.jpeg
 *.gif

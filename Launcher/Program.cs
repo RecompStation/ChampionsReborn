@@ -1160,9 +1160,11 @@ partial class Champions : Form, IMessageFilter {
                     if(DisplayUpdate(msg,settings) is Settings update)Save(update);
                 }catch(Exception ex){Error(ex);}});
             }
-            if(e.Data is string line && (line.Contains("[rta] Save folder")||line.Contains("[mc] cannot write"))&&!saveError){
+            if(!saveError && e.Data is string line && (line.StartsWith("[rta] Save folder") ||
+                line.StartsWith("[mc] cannot write") || line.StartsWith("[mc] folder save failed") ||
+                line.StartsWith("[campaign] card switch failed"))){
                 saveError=true;
-                BeginInvoke(()=>MessageBox.Show("Game saves are unavailable. Check folder permissions and available space.","Champions",MessageBoxButtons.OK,MessageBoxIcon.Warning));
+                BeginInvoke(()=>MessageBox.Show("Progress may not be saved. Check folder permissions and free space before quitting.","Champions",MessageBoxButtons.OK,MessageBoxIcon.Warning));
             }
         };
         proc.BeginErrorReadLine();

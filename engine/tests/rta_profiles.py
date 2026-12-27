@@ -64,6 +64,40 @@ class Profiles(unittest.TestCase):
         (self.root/"visual.txt").write_text("2147483648")
         self.assertEqual(launcher.visual_settings(self.root),0)
 
+    def test_linux_display_indexes(self):
+        legacy = ("640x480,960x720,1280x720,1280x960,1920x1080,1920x1200,2560x1080,"
+                  "2560x1440,3440x1440,3840x1080,3840x2160,5120x1440,7680x2160")
+        self.assertEqual(launcher.MODES[:13],legacy.split(","))
+        self.assertIn("1280x800",launcher.MODES)
+        self.assertFalse(launcher.valid_display(len(launcher.MODES),1,1,0))
+        self.assertFalse(launcher.valid_display(1,5,1,0))
+        self.assertFalse(launcher.valid_display(1,1,0,0))
+
+    def test_linux_game_notifications(self):
+        import queue
+        from unittest.mock import MagicMock
+        with patch.dict(sys.modules, tkinter=MagicMock(), scenery=MagicMock()):
+            import desktop
+            view = MagicMock(data=self.root,app=launcher,number=1,log=self.root/"launcher.log",
+                             messages=queue.SimpleQueue(),build_panel=None)
+            view.status.get.return_value="Starting game..."
+            view.reload_game_settings.side_effect=lambda: desktop.Desktop.reload_game_settings(view)
+            for filename,value in (("render-hz",120),("fps",1),("ground-details",1),("loot-beams",1)):
+                (self.root/(filename+".txt")).write_text(str(value))
+            with patch("subprocess.Popen") as child:
+                job=child.return_value.__enter__.return_value
+                job.stdout=["Starting game...", "[mc] folder save failed, retaining in-memory progress for retry",
+                            "[mc] folder save failed", "[room] other output"]
+                job.wait.return_value=0
+                desktop.Desktop.worker(view,[])
+            desktop.Desktop.poll(view)
+            desktop.messagebox.showwarning.assert_called_once()
+            self.assertIn("[mc] folder save failed",view.log.read_text())
+            view.fps.set.assert_called_with(True)
+            view.rate.current.assert_called_with(launcher.RENDER_RATES.index(120))
+            view.ground_details.set.assert_called_with(True)
+            view.loot_beams.set.assert_called_with(True)
+
     def test_button_icons(self):
         pref=self.root/"glyphs.txt"
         self.assertEqual(launcher.glyph_settings(self.root),"playstation")

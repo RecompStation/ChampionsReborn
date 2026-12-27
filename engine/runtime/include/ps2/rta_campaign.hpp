@@ -62,6 +62,15 @@ struct Entry {
     std::vector<std::uint8_t> text;
     std::uint64_t wizardOffset{};
     std::vector<std::uint8_t> wizard;
+    // The host's bust archive is smaller than CON's full portrait set.
+    // Select the script-specific bank when the corresponding level loads.
+    struct CounterBank {
+        std::uint64_t level;
+        std::vector<std::uint8_t> bytes;
+    };
+    std::uint64_t counterOffset{};
+    std::vector<CounterBank> counters;
+    std::atomic<int> activeCounter{-1};
     std::atomic<bool> selected{false};
     bool checkpoints=false;
     bool permanent=false;
@@ -125,6 +134,10 @@ struct Entry {
         // The title loads the shared vocabulary before campaign selection.
         if(!text.empty())copyRange(start,data,size,textOffset,text);
         if(selected.load()){
+            for(unsigned i=0;i<counters.size();++i)
+                if(start<=counters[i].level && start+size>counters[i].level)activeCounter=int(i);
+            if(int i=activeCounter.load();i>=0)
+                copyRange(start,data,size,counterOffset,counters[i].bytes);
             if(!wizard.empty())copyRange(start,data,size,wizardOffset,wizard);
             copyRange(start,data,size,offset,archive);
             if(start<=offset && start+size>offset)

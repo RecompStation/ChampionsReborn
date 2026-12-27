@@ -1,6 +1,7 @@
 #pragma once
 #include "ps2/os.hpp"
 #include "ps2/rta_campaign.hpp"
+#include "ps2/rta_speech.hpp"
 #include "ps2/disc.hpp"
 #include "ps2/rta_archive.hpp"
 #include "ps2/rta_drop.hpp"
@@ -249,7 +250,7 @@ struct MotionClip {
 };
 inline MotionClip motionClips[32];
 inline MotionReads motionReads;
-inline unsigned actionPose(unsigned skeleton,const float* root=nullptr,unsigned slot=4,unsigned race=~0u,unsigned job=~0u,PreviewInput* preview=nullptr){
+inline unsigned actionPose(unsigned skeleton,const float* root=nullptr,unsigned slot=4,unsigned race=~0u,unsigned job=~0u,PreviewInput* preview=nullptr,unsigned npc=0){
     if(!valid(skeleton,40))return 0;
     unsigned layers=ld8(skeleton+4);
     if(!layers || layers>16 || !valid(skeleton,8+layers*32))return 0;
@@ -339,6 +340,22 @@ inline unsigned actionPose(unsigned skeleton,const float* root=nullptr,unsigned 
     }
     if(!base || !models.fits(unsigned(base->bones.size()),preview!=nullptr))return 0;
     auto& rig=*base;
+    // Use the speaker's authored motion only on its matching skeleton.
+    // Keep the simulation root so a looping gesture cannot move the NPC.
+    auto& speech=campaign::speech;
+    if(npc && speech.speaker && campaign::kelethin.selected.load()){
+        const auto& t=*speech.speaker;
+        auto match=[&](unsigned offset,const char* key){
+            return !std::strncmp(reinterpret_cast<const char*>(g_ram+npc+offset),key,32);
+        };
+        if(match(1076,t.name) && match(968,t.archive) &&
+           std::equal(rig.bones.begin(),rig.bones.end(),t.rig.bones.begin(),t.rig.bones.end(),
+                      [](auto& a,auto& b){return a.parent==b.parent;}) &&
+           t.rig.sample(float(speech.ticks%t.rig.frames),local)){
+            Rig::blend(state,local,unsigned(rig.bones.size()),1,std::min(1.f,speech.ticks/6.f),false,false);
+            if(!speech.ticks)std::fprintf(stderr,"[campaign] talk %.32s\n",t.name);
+        }
+    }
     champions::Transform world[64];
     auto palette=preview?preview->palette:std::span<champions::Transform>(world);
     if(!rig.compose(state,palette))return 0;
@@ -717,7 +734,8 @@ inline void selectCharacter(unsigned p,unsigned model,const float (&local)[12],c
     models.identity[models.poses]=actorIdentity(p,model);
     models.entity[models.poses].origin={local[9],local[10],local[11]};
     if(mode==Presentation::world){
-        pose.count=actionPose(p+276,slot<4?local:nullptr,slot,race,job);
+        pose.count=actionPose(p+276,slot<4?local:nullptr,slot,race,job,nullptr,
+                              slot==4 && ld32(p+1064)==model?p:0);
     }else{
         // Selection actors supply their own scripted entrance and camera.
         // Inventory uses an isolated idle clock and a character-space view.

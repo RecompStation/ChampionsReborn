@@ -1072,6 +1072,17 @@ int main(int argc, char **argv) {
                 }
                 if(!rooms.eof() || entry.rooms.empty())return 1;
                 std::fprintf(stderr,"[campaign] fixed rooms=%zu\n",entry.rooms.size());
+                auto portraits=[&](const std::string& slot,std::uint64_t level){
+                    std::ifstream file(ps2::os::path(trial)/("bust-"+slot+".lmp"),std::ios::binary);
+                    if(!file)return true; // No showBust calls in this area.
+                    auto bank=ps2::disc::find("bg/data/bust.lmp");
+                    if(!bank || !bank->size || bank->size>1024*1024)return false;
+                    entry.counterOffset=std::uint64_t(bank->sector)*2048;
+                    auto& bytes=entry.counters.emplace_back(level,std::vector<std::uint8_t>(bank->size)).bytes;
+                    return file.read(reinterpret_cast<char*>(bytes.data()),bytes.size()) && file.peek()==EOF;
+                };
+                if(!portraits("hub",entry.offset))return 1;
+                for(auto& c:entry.rooms)if(!portraits(c.slot,c.offset))return 1;
             }
             // Each disposable route pairs the Faydark source with a second
             // native area. Latch both archives for the entire round trip.
@@ -1153,6 +1164,11 @@ int main(int argc, char **argv) {
                     std::fprintf(stderr,"[campaign] Invalid Cthulu module\n");
                     return 1;
                 }
+            }
+            std::ifstream talks(ps2::os::path(trial)/"talk.bin",std::ios::binary);
+            if(talks && !ps2::campaign::speech.loadTalk(std::move(talks))){
+                std::fprintf(stderr,"[campaign] Invalid CON talk bank\n");
+                return 1;
             }
             std::ifstream voices(ps2::os::path(trial)/"speech.bin",std::ios::binary);
             if(voices && !ps2::campaign::speech.load(std::move(voices),name=="SLES_530.39")){

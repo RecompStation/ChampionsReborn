@@ -380,6 +380,7 @@ struct Terrain : champions::display::MaterialLibrary {
         return load<Id>(p+76)==count && load<Id>(p+80)==table?found->second:0;
     }
     bool donorTerrain=false;
+    Id backgroundStart=champions::none;
     void loadCampaignArea(bool forest,const campaign::CaveFloor* cave){
         const auto& entry=campaign::kelethin;
         champions::assets::Asset asset;
@@ -387,8 +388,17 @@ struct Terrain : champions::display::MaterialLibrary {
         champions::assets::require(!forest || entry.trips.empty() || trip);
         std::ifstream in(os::path(trip?trip->pages.front():cave?cave->terrain:forest?entry.forestTerrain:entry.terrain),std::ios::binary);
         asset.load(in);
-        if(trip || (cave && !cave->pages.empty())){
-            auto& pages=trip?trip->pages:cave->pages;
+        backgroundStart=champions::none;
+        std::vector<std::string> pages;
+        if(trip)pages=trip->pages;
+        else if(cave)pages=cave->pages;
+        if(pages.empty())pages.push_back(cave?cave->terrain:forest?entry.forestTerrain:entry.terrain);
+        const auto backgroundPage=pages.size();
+        if(!trip){
+            auto file=os::path(pages.front()).parent_path()/("background-"+(cave?cave->slot:std::string(forest?"fay1":"hub"))+".car");
+            if(std::ifstream(file,std::ios::binary))pages.push_back(os::utf8(file));
+        }
+        if(pages.size()>1){
             // CAQ pages have local texture, mesh, vertex and index numbers.
             // Keep one scene and one collision grid for the entire visit.
             asset.vertices.clear();
@@ -399,12 +409,24 @@ struct Terrain : champions::display::MaterialLibrary {
                 part.load(stream);
                 auto& src=part.scene;
                 Id vertex=Id(dst.vertices.size()),index=Id(dst.indices.size()),base=Id(asset.textures.size());
+                if(i==backgroundPage)backgroundStart=base;
                 for(auto m:src.meshes){
                     champions::assets::require(m.material && m.material<=part.textures.size());
                     m.first+=index;
                     m.material+=base;
                     dst.nodes.push_back({champions::Kind::surface,0,Id(dst.meshes.size())});
                     dst.meshes.push_back(m);
+                }
+                if(base==backgroundStart){
+                    // Fade the lowest layers into the area haze, leaving
+                    // the crowns darker. Do not relight distant tree cards.
+                    champions::Bounds extent;
+                    for(auto& v:src.vertices)extent.add(v.position);
+                    for(auto& v:src.vertices){
+                        float height=(v.position.z-extent.lo.z)/std::max(1.f,extent.hi.z-extent.lo.z);
+                        Byte light=Byte(128-42*height);
+                        v.color={light,light,light,128};
+                    }
                 }
                 for(auto j:src.indices)dst.indices.push_back(j+vertex);
                 dst.vertices.insert(dst.vertices.end(),src.vertices.begin(),src.vertices.end());
@@ -415,7 +437,7 @@ struct Terrain : champions::display::MaterialLibrary {
                 }
                 for(auto& texture:part.textures)asset.textures.push_back(std::move(texture));
             }
-            std::fprintf(stderr,"[travel] visiting %s pages=%zu\n",trip?trip->name.c_str():cave->location.c_str(),pages.size());
+            if(trip || cave)std::fprintf(stderr,"[travel] visiting %s pages=%zu\n",trip?trip->name.c_str():cave->location.c_str(),pages.size());
         }
         // Asset slot zero is untextured. Live terrain uses dense texture IDs.
         for(auto& m:asset.scene.meshes){
@@ -439,6 +461,11 @@ struct Terrain : champions::display::MaterialLibrary {
         champions::assets::require(sky.valid() && actors.valid());
         world=std::move(asset.scene);
         maps=std::move(asset.textures);
+        // Background placements are already far below the walkable layer.
+        // Preserve the coverage channel when mixing in the area's haze.
+        for(Id i=backgroundStart;i<maps.size();++i)
+            for(auto& pixel:maps[i].rgba)for(unsigned k=0;k<3;++k)
+                pixel[k]=Byte((pixel[k]+3*((backdrop>>(8*k))&255))/4);
         images.resize(maps.size());
         sources.resize(maps.size());
         for(Id i=0;i<maps.size();++i)publishTerrain(i);
@@ -519,7 +546,7 @@ struct Terrain : champions::display::MaterialLibrary {
     // camera can see across the entire level in XY. Avoid reserving the
     // terrain cache for meshes entirely beyond its depth range.
     bool inRange(const champions::Bounds& box)const{
-        if(depthScale<=0 || depthBias>=1)return true;
+        if(depthScale<=0 || depthBias>=1 || (donorTerrain && backgroundStart!=champions::none))return true;
         const auto& z=view.pose.z;
         auto nearest=box.corner((z.x<0?1:0)|(z.y<0?2:0)|(z.z<0?4:0));
         return z.dot(nearest-view.pose.origin)<=depthScale/(1.f-depthBias)+.01f;
@@ -754,10 +781,11 @@ struct Terrain : champions::display::MaterialLibrary {
         // Adjacent strip triangles share vertices. Scope reuse to this camera
         // and light sample. Colliding indices simply recompute the corner.
         const float nearZ=std::max(.1f,depthScale/(65535.f-depthBias));
+        bool background=false;
         auto project=[&](auto& p){
             float z=depthScale/p.z+depthBias;
             p={std::floor(16*w*view.fx*p.x/p.z)/16+w,std::floor(16*h*view.fy*p.y/p.z)/16+h,
-               std::min(65535.f,std::floor(z))};
+               background?std::clamp(std::floor(z),1.f,65535.f):std::min(65535.f,std::floor(z))};
             return p.finite() && p.z>=1 && std::abs(p.x)<32768 && std::abs(p.y)<32768;
         };
         std::array<Id,128> tags{};
@@ -765,6 +793,7 @@ struct Terrain : champions::display::MaterialLibrary {
         for(auto i:visible){
             auto& m=world.meshes[i];
             auto mat=world.materials[m.material];
+            background=donorTerrain && m.material>=backgroundStart;
             if(groups.empty() || groups.back().material!=m.material){
                 groups.push_back({Id(triangles.size()),0,m.material});
                 words+=1+images[m.material].rgba.size();

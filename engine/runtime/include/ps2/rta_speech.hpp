@@ -1,5 +1,6 @@
 #pragma once
 #include "champions/platform.hpp"
+#include "champions/animation.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
@@ -11,6 +12,26 @@
 
 namespace ps2::campaign {
 struct Speech {
+    struct Talk {
+        char name[32], archive[32], subtitle[16], key[16];
+        champions::animation::Rig rig;
+    };
+    std::vector<Talk> talks;
+    const Talk* speaker{};
+    unsigned ticks{}, duration{};
+    bool loadTalk(std::ifstream in){
+        while(in.peek()!=EOF){
+            Talk t{};
+            unsigned size{};
+            if(talks.size()>=4096 || !in.read(t.name,32) || !in.read(t.archive,32) ||
+               !in.read(t.subtitle,16) || !in.read(t.key,16) ||
+               !in.read(reinterpret_cast<char*>(&size),4) || size>16777216)return false;
+            std::vector<std::uint8_t> bytes(size);
+            if(!in.read(reinterpret_cast<char*>(bytes.data()),size))return false;
+            if(t.rig.load(bytes) && t.rig.frames)talks.push_back(std::move(t));
+        }
+        return true;
+    }
     struct Clip {
         char subtitle[16], key[16];
         std::uint32_t rate{}, samples{}, events{}, end{};
@@ -130,9 +151,19 @@ struct Speech {
         if(!rowSlot) return;
         std::uint32_t row{};
         if(selected && rowSlot+4<=size) std::memcpy(&row,ram+rowSlot,4);
+        // DBIN is selected before the camera swoop. The dialogue menu's
+        // active word becomes nonzero when its first page is revealed.
         if(selected && !row) row=cinematic(ram,size);
-        else lastCut=0;
-        if(row==previous) return;
+        else {
+            lastCut=0;
+            if(row && !ram[rowSlot-184])row=0;
+        }
+        if(row==previous){
+            if(speaker && ++ticks>=duration)speaker=nullptr;
+            return;
+        }
+        ticks=0;
+        speaker=nullptr;
         previous=row;
         unsigned index=0;
         if(narrationRow-row<narrations){
@@ -163,7 +194,15 @@ struct Speech {
                 std::fprintf(stderr,"[campaign] Failed reading %.16s\n",c.key);
                 data.reset();
                 index=0;
-            }else std::fprintf(stderr,"[campaign] speech %.16s\n",c.key);
+            }else{
+                std::fprintf(stderr,"[campaign] speech %.16s\n",c.key);
+                for(const auto& t:talks)
+                    if(!std::strncmp(t.subtitle,c.subtitle,16) && !std::strncmp(t.key,c.key,16)){
+                        speaker=&t;
+                        duration=unsigned(std::uint64_t(c.samples)*(rowSlot==0x8e5760?50:60)/c.rate);
+                        break;
+                    }
+            }
         }
         std::atomic_store(&pending,std::move(data));
         command.store(((command.load()+65536u)&0xffff0000u)|index);

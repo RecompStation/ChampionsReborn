@@ -120,12 +120,13 @@ class CampaignCache(unittest.TestCase):
             index=dict(profile="con-us",digest="test")
             def read(game,**opts):
                 return cache.prepare(root,hosts[game],game,**opts)
-            shared=set(cache.REQUIRED)-cache.HOST_FILES
+            shared=(set(cache.REQUIRED)-cache.HOST_FILES)|{"talk.bin","background-hub.car"}
+            regional=cache.HOST_FILES|{"bust-hub.lmp"}
             def pack(iso,source,folder,*,reuse,host_source,**kwargs):
                 if host_source is not None:
                     self.assertEqual(shared,reuse)
-                for name in (shared|cache.HOST_FILES)-reuse:
-                    (folder/name).write_bytes(iso.name.encode() if name in cache.HOST_FILES else b"shared")
+                for name in (shared|regional)-reuse:
+                    (folder/name).write_bytes(iso.name.encode() if name in regional else b"shared")
             with patch.object(cache,"CACHE",root/"assets"), patch.object(cache.discs,"load",return_value=(donor,index)), \
                     patch.object(con_entry_assets,"prepare",side_effect=pack) as builder:
                 self.assertIsNone(read("rta",adapt=True))
@@ -142,7 +143,7 @@ class CampaignCache(unittest.TestCase):
                 self.assertTrue(builder.call_args.kwargs["host_source"])
                 for name in shared:
                     self.assertEqual((us/name).read_bytes(),(eu/name).read_bytes())
-                for name in cache.HOST_FILES:
+                for name in regional:
                     self.assertNotEqual((us/name).read_bytes(),(eu/name).read_bytes())
                 for _ in range(2):
                     self.assertEqual(us,read("rta",adapt=True))

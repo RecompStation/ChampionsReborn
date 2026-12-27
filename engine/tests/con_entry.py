@@ -535,6 +535,16 @@ def check_campaign_assets(iso, folder):
                                 ("faydark",4+15616,1495588)):
         data = (folder/(name+".bin")).read_bytes()
         check_packets(data[start:start+length], name)
+        if name in ("entry","return"):
+            world=data[start:start+length]
+            atlas,rooms,tiles=struct.unpack_from("<II12xI",world,108)
+            assert not rooms and struct.unpack_from("<4h",world,tiles)==(25,28,32,61)
+            assert max(world[atlas+227:atlas+288:4])>=100
+    with (folder/"background-hub.car").open("rb") as bank:
+        assert bank.read(4)==b"CAR1"
+    talks=(folder/"talk.bin").read_bytes()
+    assert b"thar01_001" in talks and b"nenm01_003" in talks
+    assert b"bust_gob.tex" in (folder/"bust-hub.lmp").read_bytes()
     host = con_scene.assets.Disc(iso)
     try:
         def entries(bank):
@@ -565,6 +575,10 @@ def check_campaign_assets(iso, folder):
             return data[start:start+n]
         check_packets(read(slot+".world"), room)
         script = Script(read("script.scr"))
+        portraits=set(re.findall(rb"bust_\w+\.tex",script.strings,re.I))
+        if portraits:
+            bank=(folder/f"bust-{slot}.lmp").read_bytes()
+            assert all(key.lower() in bank for key in portraits),room
         targets=transfers[slot]=set()
         for pc,(op,arg,_) in script.ops.items():
             if op==123 and script.imports[arg] in ("newWorld","simpleNewWorld"):

@@ -2,6 +2,7 @@
 import math
 from pathlib import Path
 import random
+import re
 import struct
 import sys
 
@@ -74,10 +75,114 @@ def transplant(world, donor, *, forest=False, layout=None):
         struct.pack_into("<I", patches, at+12, locations[src])
     world[patch_base:patch_base+len(patches)] = patches
     world[8:24] = donor[8:24]
+    # Fixed WORLDs store the automap as a header and two-byte tiles at
+    # +128, often sharing the beginning of the collision lists. The RTA
+    # reader copies these into its own 216-wide exploration buffer.
+    atlas,rooms=struct.unpack_from("<II",donor,108)
+    tiles=word(donor,128)
+    if atlas and tiles and not rooms:
+        _,_,width,height=struct.unpack_from("<hhHH",donor,tiles)
+        size=8+2*width*height
+        tex_size=128+16*struct.unpack_from("<H",donor,atlas+6)[0]
+        if max(width,height)>216 or tiles+size>len(donor) or atlas+tex_size>len(donor):
+            raise ValueError("Invalid fixed automap")
+        texture=bytearray(donor[atlas:atlas+tex_size])
+        # The donor's 4-bit map uses a dim additive palette. Reborn
+        # composites over the world with straight alpha.
+        if (texture[4]==0x45 and len(texture)>=288 and word(texture,16)==128
+                and word(texture,208)==0x8004 and max(texture[227:288:4])<=32):
+            for at in range(227,288,4):
+                texture[at]=min(128,texture[at]*5)
+        struct.pack_into("<III",world,108,emit(texture),0,0)
+        struct.pack_into("<I",world,128,emit(donor[tiles:tiles+size]))
     index = emit(donor[lists:end])
     struct.pack_into("<III", world, 24, index+grid-lists, count, patch_base)
     struct.pack_into("<I", world, 120, index)
     return count
+
+
+def background_page(source,world,path):
+    """Expand static background links into a native render-only page."""
+    instances=[]
+    models={}
+    textures={}
+    for i in range(word(world,0)):
+        at=word(world,36)+60*i
+        flags=word(world,at+36)
+        if not flags&2048:continue
+        ref=word(world,at)
+        if not word(world,ref+172)&8:continue
+        def name(p):
+            return world[p:p+80].split(b"\0")[0].decode("ascii").lower()
+        key=f"bg/data/{name(ref)}.lmp/{name(ref+80)}"
+        if key not in models:
+            mesh,texture=source.pair(key)
+            material=textures.setdefault(texture,len(textures)+1)
+            models[key]=material,list(con.assets.model(mesh))
+        x,y,z,_,c,s=struct.unpack_from("<iiiHhh",world,at+40)
+        if flags&1:
+            u,v=(-1 if c&1 else 1),(-1 if c&2 else 1)
+            matrix=(0,v,u,0) if c&4 else (u,0,0,v)
+        else:
+            sign=-1 if flags&64 else 1
+            matrix=c/32767,-sign*s/32767,s/32767,sign*c/32767
+        instances.append((key,matrix,(x/4,y/4,z/4)))
+    if not instances:return
+    with path.open("wb") as out:
+        out.write(b"CAR1")
+        con.assets.put(out,0,len(textures))
+        for texture in textures:
+            con.assets.blob(out,texture)
+            con.assets.put(out,1,0)
+        for key,(a,b,c,d),(x,y,z) in instances:
+            material,strips=models[key]
+            for strip in strips:
+                points=[(a*u+b*v+x,c*u+d*v+y,h+z) for u,v,h in strip["positions"]]
+                normals=[(a*u+b*v,c*u+d*v,h) for u,v,h in strip["normals"]]
+                con.assets.write_strip(out,dict(strip,positions=points,normals=normals),material)
+        con.assets.put(out,0)
+
+
+def presentation_assets(host,source,folder,network,*,counters_only=False):
+    """Bind the campaign presentation to authored world, script and NPC records."""
+    from con_slots import SLOTS
+    from con_story import Script
+    path="bg/data/bust.lmp"
+    controls={n:host.read(*v) for n,v in host.entries(path).items() if not n.startswith("bust_")}
+    images=source.entries(path)
+    talks={}
+    for location,slot in {"kelethin":"hub",**SLOTS}.items():
+        world=network.areas[location].world
+        if not counters_only and not network.plans[location].transforms:
+            background_page(source,source.world(world),folder/f"background-{slot}.car")
+        key=source.index["worlds"][world][0][0]
+        entries=source.entries(key)
+        script=Script(source.read(*entries["script.scr"]))
+        names={n.decode("ascii").lower() for n in re.findall(rb"bust_\w+\.tex",script.strings,re.I)}
+        if names:
+            files={n:source.read(*images[n]) for n in names}
+            (folder/f"bust-{slot}.lmp").write_bytes(pack_lump(controls|files,host.archives[path][1]))
+        if counters_only:continue
+        for kind,_,_,props in con.objects(source.read(*entries["objects.ob"])):
+            if kind!="NPC" or not props.get("name"):continue
+            name=props["name"].lower()
+            archive=props.get("lumpname",name).lower()+".lmp"
+            bank="bg/data/"+archive
+            if name+".dbin" not in entries or bank not in source.archives:continue
+            clip=props.get("talkname","talk").lower()+".anm"
+            resource=source.entries(bank).get(clip)
+            if not resource:continue
+            rows=source.read(*entries[name+".dbin"])
+            for offset in range(0,len(rows)-1095,1096):
+                keys=rows[offset+33:offset+65]
+                if keys[16]:talks[name,archive,keys]=resource
+
+    if counters_only:return
+    with (folder/"talk.bin").open("wb") as out:
+        for (name,archive,keys),resource in sorted(talks.items()):
+            clip=source.read(*resource)
+            out.write(struct.pack("<32s32s32sI",name.encode(),archive.encode(),keys,len(clip)))
+            out.write(clip)
 
 
 def native_torches(objects):
@@ -702,9 +807,11 @@ def prepare(iso, root, folder, arrival="village", *, campaign=False, progress=No
             if progress:progress(75,"Binding actors to this Return to Arms edition")
             (folder/"cthulu.bin").write_bytes(con_cthulu.generate(source,host))
             (folder/"superorc.bin").write_bytes(con_superorc.generate(source,host))
+            presentation_assets(host,source,folder,net,counters_only=True)
         elif campaign:
             import con_campaign
             con_campaign.assemble(host,source,folder,net,progress=progress,reuse=reuse)
+            presentation_assets(host,source,folder,net)
         print(source.index["profile"], spawn, count, flush=True)
     finally:
         host.file.close()

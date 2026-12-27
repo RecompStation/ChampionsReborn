@@ -66,6 +66,20 @@ def png(raw):
             out[y*w*4+k:(y+1)*w*4:4]=pixels[start+k:start+row:stride]
     return struct.pack('<II',w,h)+out
 
+def packed_normal(n,matrix=None):
+    # Inverse transpose of the bind transform's linear part. Ignore translation.
+    if matrix is not None:
+        a,b,c=(matrix[i:i+3] for i in (0,4,8))
+        def cross(x,y):
+            return tuple(x[(k+1)%3]*y[(k+2)%3]-x[(k+2)%3]*y[(k+1)%3] for k in range(3))
+        cols=cross(b,c),cross(c,a),cross(a,b)
+        det=sum(x*y for x,y in zip(a,cols[0]))
+        check(math.isfinite(det) and det!=0,'Singular normal transform')
+        n=tuple(sum(n[i]*cols[i][k] for i in range(3))/det for k in range(3))
+    length=math.hypot(*n)
+    check(math.isfinite(length) and length>0,'Invalid vertex normal')
+    return tuple(round(127*x/length) for x in n)
+
 def glb(raw,anim):
     magic,v,n,m,tag=struct.unpack_from('<4sIII4s',raw)
     check(magic==b'glTF' and tag==b'JSON' and v==2 and n==len(raw),'Use binary glTF 2.0')
@@ -121,6 +135,9 @@ def glb(raw,anim):
         attrs=p['attributes']
         check(('JOINTS_0' in attrs)==('WEIGHTS_0' in attrs) and 'JOINTS_1' not in attrs and 'WEIGHTS_1' not in attrs,'Use one joint and weight set')
         pos=read(attrs['POSITION'],'VEC3')
+        normals=read(attrs['NORMAL'],'VEC3') if 'NORMAL' in attrs else None
+        check(normals is None or len(normals)==len(pos),'Normal and position counts differ')
+        packed=[(0,0,0)]*len(pos)
         uv=read(attrs['TEXCOORD_0'],'VEC2') if 'TEXCOORD_0' in attrs else [(0,0)]*len(pos)
         check(len(uv)==len(pos),'UV and position counts differ')
         joints=[0]*len(pos)
@@ -141,15 +158,21 @@ def glb(raw,anim):
                 if inverse:
                     matrix=inverse[ix]
                     pos[j]=tuple(sum(matrix[4*k+l]*v for k,v in enumerate(pos[j]+(1,))) for l in range(3))
+                    if normals:
+                        packed[j]=packed_normal(normals[j],matrix)
                 match=re.fullmatch(r'(?:bone|joint)_?(\d+)',obj['nodes'][node].get('name',''),re.I)
                 check(match and int(match[1])<64,'Use numbered bone_N joints')
                 joints[j]=int(match[1])
+        if normals and ('JOINTS_0' not in attrs or not inverse):
+            packed=list(map(packed_normal,normals))
         indices=read(p['indices'],'SCALAR',(5121,5123,5125)) if 'indices' in p else list(enumerate(pos))
         check(len(indices)%3==0 and len(result)+len(indices)*24<=24*49152,'Limit meshes to 16384 triangles')
         for ix in indices:
             j=ix[0]
             check(j<len(pos),'Triangle index outside vertex list')
-            result+=struct.pack('<5fI',*map(num,pos[j]+uv[j]),joints[j])
+            # Preserve the 24-byte stride. Legacy records have three zero bytes
+            # above the joint index, an impossible encoded unit vector.
+            result+=struct.pack('<5fB3b',*map(num,pos[j]+uv[j]),joints[j],*packed[j])
     check(result,'Empty geometry')
     return result
 
@@ -312,18 +335,22 @@ def strips(mesh,image,original,w,h,source):
 def replacement(mesh,w,h):
     scale,*transform=struct.unpack_from('<7f',mesh,4)
     for start in range(40,len(mesh),81*24):
-        positions,uv,skin=[],[],[]
-        for x,y,z,u,v,joint in struct.iter_unpack('<5fI',mesh[start:start+81*24]):
+        positions,uv,skin,normals=[],[],[],[]
+        for x,y,z,u,v,joint,nx,ny,nz in struct.iter_unpack('<5fB3b',mesh[start:start+81*24]):
             p=[x*scale,y*scale,z*scale]
+            n=[nx,ny,nz]
             for k,angle in enumerate(transform[3:]):
                 i,j=(k+1)%3,(k+2)%3
                 c,s=math.cos(math.radians(angle)),math.sin(math.radians(angle))
                 p[i],p[j]=p[i]*c-p[j]*s,p[i]*s+p[j]*c
+                n[i],n[j]=n[i]*c-n[j]*s,n[i]*s+n[j]*c
+            length=math.hypot(*n)
+            normals.append(tuple(q/length for q in n) if length else (0,0,1))
             positions.append([p[k]+transform[k] for k in range(3)])
             uv.append((u*w,v*h))
             skin.append([(joint,1)])
         n=len(positions)
-        yield dict(indices=range(n),positions=positions,normals=[(0,0,1)]*n,uv=uv,
+        yield dict(indices=range(n),positions=positions,normals=normals,uv=uv,
                    skin=skin,triangles=[(i,i+1,i+2) for i in range(0,n,3)])
 
 

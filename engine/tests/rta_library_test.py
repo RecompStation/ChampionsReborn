@@ -293,6 +293,17 @@ class Library(unittest.TestCase):
             self.assertEqual(row[158],1)
             self.assertRegex(row[159:175],rb"\d{4}-\d{2}-\d{2} \d{2}:\d{2}")
             self.assertEqual(original["runs"][keys[0]]["campaign"],"con")
+            # The multiplayer picker filters by campaign, retaining the original
+            # generation and index even for worlds outside the card projection.
+            for index,key in enumerate(keys):
+                con=index==0
+                expected=lib.con_slot(original,key) if con else lib.resume(original,key)
+                self.assertEqual(lib.mount_world(self.root,old,index,con,False,lobby=True),expected)
+            self.assertEqual(self.book(),original)
+            with self.assertRaises(ValueError):
+                lib.mount_world(self.root,old,7,True,False,lobby=True)
+            with self.assertRaises(ValueError):
+                lib.mount_world(self.root,"0"*19,0,True,False,lobby=True)
             for index,con in ((0,False),(1,True),(8,False)):
                 with self.assertRaises(ValueError):
                     lib.mount_world(self.root,old,index,con,True)

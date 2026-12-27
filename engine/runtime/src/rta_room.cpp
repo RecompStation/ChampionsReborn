@@ -1310,7 +1310,7 @@ bool validCampaign(const std::string &data){
     if(!end || !catalogLevel(p,unsigned(end-p)+1) || p[0x14] ||
        !std::memcmp(p,"pvp",3) || !std::memcmp(p,"comp",4) ||
        word(0x68)!=0x4c30 || n<1 || n>4 || word(0x31c)!=n || word(0x31e) ||
-       word(0x6c)>3 || word(0x6e))return false;
+       word(0x6c)>3)return false;
     for(unsigned i=0;i<n;++i)
         if(!validCharacter(p+firstPlayer+i*playerStride+14,true))return false;
     for(unsigned i=0;i<n;++i)for(unsigned j=0;j<3;++j){
@@ -5832,7 +5832,8 @@ static bool loadDiscCampaign(unsigned sp){
     st8(regional(0x4f8f28,0x4fa828u),1);
     st32(regional(0x41b4f8,0x41cdf8u),0);st8(regional(0x4d8a08,0x4da308u),1);st8(regional(0x4039c0,0x4052c0u),1);
     if(!invoke(regional(0x221d60,0x222edcu),0) || ld32(discAddr::players())!=seats ||
-       ld32(discAddr::difficulty())!=ld32(image+0x6c) ||
+       // The disc reads difficulty at +0x6c and a separate signed halfword at +0x6e.
+       ld32(discAddr::difficulty())!=ld8(image+0x6c) ||
        std::strncmp(reinterpret_cast<const char*>(g_ram+destinationAddress),campaign.c_str(),9))return false;
     std::fprintf(stderr,"[room] disc restored campaign %s difficulty %u players %u\n",
                  campaign.c_str(),ld32(discAddr::difficulty()),seats);

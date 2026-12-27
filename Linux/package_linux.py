@@ -34,7 +34,7 @@ if sys.platform == "linux":
                     "python3 -I engine/scripts/rta_components.py package"], cwd=root, check=True)
     for name in ("eerecomp", "vurecomp", "libps2runtime.a", "manifest.json"):
         extra["engine/prebuilt/linux/"+name] = root/"engine/build/package-linux"/name
-names = ["VERSION","Linux/tools.sh","Linux/tools.lock", "Linux/updates.py", "LICENSE", "Launcher/OnlineRoom.cs", "Launcher/ConRegions.delta", "Linux/Bridge.csproj",
+names = ["VERSION","CHANGELOG.md","Linux/tools.sh","Linux/tools.lock", "Linux/updates.py", "LICENSE", "Launcher/OnlineRoom.cs", "Launcher/ConRegions.delta", "Linux/Bridge.csproj",
          "Linux/Bridge.cs", "Linux/launcher.py", "Linux/desktop.py", "Linux/README.md", "Linux/Champions.sh"]
 names.append("Linux/scenery.py")
 names.extend(n for n in sources if n.startswith("Launcher/Art/") and n.endswith(".png"))

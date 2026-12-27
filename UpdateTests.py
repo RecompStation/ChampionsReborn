@@ -139,6 +139,22 @@ class Updates(unittest.TestCase):
         finally:
             sys.path.pop(0)
 
+    def test_setup_dependencies(self):
+        # Both setups build from source on a cache miss. Catch new modules
+        # and headers omitted from the shared hand-maintained manifest.
+        required = {"VERSION", "CHANGELOG.md", "Launcher/ConRegions.delta"}
+        for folder, pattern in (("engine/runtime/include/ps2", "rta_*.hpp"),
+                                ("engine/scripts", "con_*.py"), ("engine/scripts", "rta_*.py")):
+            required.update(p.relative_to(ROOT).as_posix() for p in (ROOT/folder).glob(pattern))
+        required.discard("engine/scripts/rta_content.py")  # Generated loader checked below.
+        with zipfile.ZipFile(OUTPUT/"Champions-Setup.zip") as win, tarfile.open(OUTPUT/updates.ASSET) as linux:
+            for name in sorted(required):
+                expected = (ROOT/name).read_bytes()
+                self.assertEqual(win.read(name), expected, name)
+                if name.endswith((".py", ".md")):
+                    expected = expected.replace(b"\r\n", b"\n")
+                self.assertEqual(linux.extractfile("Champions-Reborn/"+name).read(), expected, name)
+
     def test_content_integrity(self):
         sys.path.insert(0,str(ROOT/"engine/scripts"))
         try:

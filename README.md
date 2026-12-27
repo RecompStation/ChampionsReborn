@@ -19,17 +19,19 @@ Choose your own unmodified ISO, build the game and select Play. Keep the ISO ava
 
 ### Upgrading from 0.2.2
 
-Download the setup for your platform manually. Both 0.3.1 packages exceed the old launcher's 64 MiB download limit. Back up your saves, extract the new package into a fresh writable folder and launch it from there. Choose the same ISO and rebuild. Both editions use Reborn gameplay automatically. Keep your previous installation until you have checked your saves.
+Download the setup for your platform manually. Both 0.4.0 packages exceed the old launcher's 64 MiB download limit. Back up your saves, extract the new package into a fresh writable folder and launch it from there. Choose the same ISO and rebuild. Both editions use Reborn gameplay automatically. Keep your previous installation until you have checked your saves.
+
+For 0.3.1 upgrades, see [the upgrade notes](CHANGELOG.md).
 
 ### Optional Champions of Norrath disc
 
 On the **Play** tab, choose your required Return To Arms ISO and select **Build**. In the optional Champions of Norrath section, choose a USA or European ISO, select a language and click **Build**. The progress bar tracks verification, areas and audio. Keep both ISOs available.
 
-The launcher stores generated files under `engine/build/con-assets` by RTA and CON edition. Use **Choose ISO** to switch between previously built CON editions for the same RTA edition and language. A matching build shows **Ready** immediately. **Play** reuses it. If the disc, language or asset tools change, select **Build** again. **Rebuild** verifies the ISO and regenerates the campaign. **Unlink ISO** keeps the ISO, cached assets and saves. RTA works without CON.
+The launcher stores generated files under `engine/build/con-assets` by RTA and CON edition. Use **Choose ISO** to switch between previously built CON editions with compatible cached data. A matching build shows **Ready** immediately. **Play** reuses it. If the disc, language or asset tools change, select **Build** again. **Rebuild** verifies the ISO and regenerates the campaign. **Unlink ISO** keeps the ISO, cached assets and saves. RTA works without CON.
 
-Choose **Play** and then **Modes > player count > Campaign > Champions of Norrath** in the first launcher window. Save at an in-game savepoint. To resume, enter CON and choose **Load Saved Game** from Pause. CON and RTA have separate campaign slots and share character progress. Secondary instances use temporary storage. Machine state snapshots remain disabled for CON. End-to-end campaign testing is ongoing.
+Choose **Play** and then **Modes > player count > Campaign > Champions of Norrath** in the first launcher window. Save at an in-game savepoint. To resume, choose **Load Saved Game** and select the saved world. CON and RTA have separate campaign slots and share character progress. Secondary instances use temporary storage. Machine state snapshots remain disabled for CON. End-to-end campaign testing is ongoing.
 
-### Online CON in development builds
+### Online CON (experimental)
 
 Everyone needs an updated launcher and game runner, matching gameplay updates, and a prepared CON campaign. Each player can use either US or European RTA with either US or European CON. If the launcher already shows CON as **Ready**, keep the existing assets. Each player needs only their own discs.
 
@@ -37,7 +39,7 @@ Everyone needs an updated launcher and game runner, matching gameplay updates, a
 2. Everyone imports or creates a character. Guests choose **Join CON**. The host selects **Start Game**. Play continues in the existing game window.
 3. When the host saves, each guest with saves enabled can confirm a separate local checkpoint for solo play. Leave a free CON slot for the first guest save. Wait for everyone to finish saving before continuing. To resume, the host creates a fresh room and chooses **Load Campaign** and the saved CON world. Live reconnect remains unverified.
 
-### Universal saves in this checkout
+### Universal saves
 
 The first launcher window backs up and imports supported original and Reborn profiles from both regions automatically. Keep your old folders. Use **Load Saved Game** to resume a world. For a new campaign, choose **Import** during character creation or in the lobby to use an existing hero. The same hero shares saved character progress across campaigns and regions. Each world keeps its own quests and checkpoints. Save successfully and close the game before switching. See [Universal saves](engine/docs/universal-saves.md) for transfers, recovery and compatibility.
 

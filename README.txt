@@ -138,12 +138,6 @@ Packs are local and make no changes to the ISO or saves.
 
 The game still handles effects, menus and gameplay timing.
 
-Under Visual, select an example or type an asset key and choose Preview
-asset. Try world/hub or ant.lmp/ant@ant.lmp/attack1. This loads directly
-from the selected ISO. Left drag to orbit, right drag to pan, scroll to
-zoom, Space to pause animation, R to reset and Escape to close. The
-preview builds on demand and large levels can take a while to load.
-
 
 For optional HD packs, open the Textures folder from the launcher and put
 textures_index.tsv and the corresponding PNGs there. Enable HD texture
@@ -315,49 +309,25 @@ can reset. Neither action updates the original save. Save the party in a
 separate slot before leaving to keep an updated copy of a guest character.
 Unplugging a controller alone does not remove its character.
 
-Game Library
-Build Return to Arms and use Game Library in the first window to register
-an optional USA or European Champions of Norrath ISO. This indexes both DVD
-layers locally. Choose ISO still controls Return to Arms. Forget CON ISO
-unlinks the registration and leaves the disc and progress untouched.
-Rebuild your selected Return to Arms edition once. Choose Play, then
-Modes > player count > Campaign > Champions of Norrath (No Saves).
-Kelethin runs in the same game window with the normal character menus,
-controls and inventory. Registering a CON disc enables native rendering
-for both campaigns while the disc is available. The launcher prepares
-local assets before the title screen.
+Optional Champions of Norrath disc
 
-CON is in development. This offline test covers Kelethin. Progress is
-temporary and will be discarded on leaving the campaign. Machine state
-snapshots and travel to the forest are unavailable. Use Return to Arms
-for normal saved gameplay.
+On the Play tab, choose your required Return To Arms ISO and select Build. In the optional Champions of Norrath section, choose a USA or European ISO, select a language and click Build. The progress bar tracks verification, areas and audio. Keep both ISOs available.
 
-Online CON preview
+The launcher stores generated files under engine/build/con-assets by RTA and CON edition. Use Choose ISO to switch between previously built CON editions with compatible cached data. A matching build shows Ready immediately. Play reuses it. If the disc, language or asset tools change, select Build again. Rebuild verifies the ISO and regenerates the campaign. Unlink ISO keeps the ISO, cached assets and saves. RTA works without CON.
 
-Rebuild your RTA edition and register CON in Game Library on each computer.
-US and EU RTA players can share a room. Everyone needs the same CON edition
-and matching gameplay updates. The forest layouts differ between CON
-editions.
+Choose Play and then Modes > player count > Campaign > Champions of Norrath in the first launcher window. Save at an in-game savepoint. To resume, choose Load Saved Game and select the saved world. CON and RTA have separate campaign slots and share character progress. Secondary instances use temporary storage. Machine state snapshots remain disabled for CON. End-to-end campaign testing is ongoing.
 
-1. Host a multiplayer room in the primary game window. Choose Select Mode >
-New Campaign > Champions of Norrath and select the difficulty.
-2. Everyone imports or creates a character. Guests choose Join CON preview.
-The host selects Start Game. Leave the game running while the exploration
-window opens.
-3. Move with WASD, attack with J or K, and press F to regroup. The host
-controls travel, pickups, dialogue (E and arrow keys), the journal (Q),
-inventory (I) and potions (H). The host can exit with Esc outside menus.
-Closing any exploration window ends the session for everyone.
+Online CON (experimental)
 
-The host keeps one automatic checkpoint per CON edition and difficulty. New
-Campaign replaces that slot after the first synchronized frame and retains
-one previous copy. After a disconnect, create a fresh room with the same
-host and choose Load Campaign > Champions of Norrath at the same
-difficulty. Guests reselect characters and regroup near the host.
+Everyone needs an updated launcher and game runner, matching gameplay updates, and a prepared CON campaign. Each player can use either US or European RTA with either US or European CON. If the launcher already shows CON as Ready, keep the existing assets. Each player needs only their own discs.
 
-This preview covers Kelethin and two forest sectors. Party level affects
-combat. Players use the test model and share resources. Online progress
-stays separate from CON Characters, offline exploration and RTA saves.
+1. Host a multiplayer room in the primary game window. Choose Select Mode > New Campaign > Champions of Norrath and select the difficulty.
+2. Everyone imports or creates a character. Guests choose Join CON. The host selects Start Game. Play continues in the existing game window.
+3. When the host saves, each guest with saves enabled can confirm a separate local checkpoint for solo play. Leave a free CON slot for the first guest save. Wait for everyone to finish saving before continuing. To resume, the host creates a fresh room and chooses Load Campaign and the saved CON world. Live reconnect remains unverified.
+
+Universal saves
+
+The first launcher window backs up and imports supported original and Reborn profiles from both regions automatically. Keep your old folders. Use Load Saved Game to resume a world. For a new campaign, choose Import during character creation or in the lobby to use an existing hero. The same hero shares saved character progress across campaigns and regions. Each world keeps its own quests and checkpoints. Save successfully and close the game before switching. See CHANGELOG.md for upgrade instructions.
 
 Saves
 Open Saves > Open save folder, or paste this path into Explorer

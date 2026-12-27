@@ -4,6 +4,8 @@
 
 Use the primary launcher window for permanent saves. In local play, **Load Saved Game** shows both campaigns, five rows per page. Use Up and Down to select a world and Left and Right to switch pages. The game uses the selected world's campaign, party and checkpoint. If CON content is missing, build it in the launcher. A completed game remains available for character import.
 
+In multiplayer, the host chooses **Select Mode > Load Campaign** and then **Champions of Norrath** or **Return to Arms**. The same browser lists that campaign's worlds, five per page. Completed games remain available for character import. Guests select their own heroes. If the host library changes before starting, reselect the world from the updated list.
+
 At a checkpoint choose **New Save** for another world, or select an existing world in the same campaign and confirm the overwrite. Wait for success before exiting. If saving fails, stay in the game and retry. A pending write or a changed library can block a selection. Additional windows use temporary saves.
 
 **Import** uses the selected hero and shares future saved character progress across worlds. Re-Scan refreshes the list. Each campaign keeps its own quests and checkpoints. Saving at a checkpoint establishes the new world. To start with an independent hero, create a new character. Copies made in earlier versions remain separate and playable, even if they share a name.

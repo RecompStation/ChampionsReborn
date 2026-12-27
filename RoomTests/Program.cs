@@ -600,6 +600,9 @@ try
         bool pair = args.Contains("--party-pair");
         bool launcherDefaults = args.Contains("--launcher-defaults");
         bool nativeCon=args.Contains("--native-con");
+        var worldFixture=args.Contains("--world-picker") ? Environment.GetEnvironmentVariable("RTA_TEST_WORLD_LIBRARY") ?? throw new ArgumentException("Missing test library") : null;
+        if(worldFixture!=null && (!pair || !launcherDefaults))
+            throw new ArgumentException("Use --world-picker with --party-pair --launcher-defaults");
         bool conSave=nativeCon && Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1";
         var resumeCon=Environment.GetEnvironmentVariable("RTA_TEST_CON_RESUME");
         if(resumeCon!=null && (!nativeCon || conSave || !Guid.TryParseExact(resumeCon,"N",out _)))
@@ -702,7 +705,7 @@ try
             p.Environment["RTA_LIBRARY_SESSION"]=Guid.NewGuid().ToString("N");
             p.Environment["RTA_LIBRARY_BASE"]=File.Exists(Path.Combine(path,"current"))
                 ?File.ReadAllText(Path.Combine(path,"current")).Trim():"";
-            if(universalImport)return; // Both peers inherit the fixture's matching gameplay pack.
+            if(universalImport || worldFixture!=null)return; // Both peers inherit the fixture's matching gameplay pack.
             p.Environment["RTA_CONTENT_V1"]="1|";
             p.Environment["RTA_CONTENT_HASH"]=Convert.ToHexString(
                 System.Security.Cryptography.SHA256.HashData("1|"u8)).ToLowerInvariant();
@@ -807,7 +810,13 @@ try
                             for(int k=0;k<5-i;k++)keys+=$" --press {2440+10*k}:right";
                         }
                     }
-                    if(nativeCon){
+                    if(worldFixture!=null && i==0){
+                        keys+=" --press 3200:down --press 3250:down --press 3300:down --press 3400:cross --press 3450:down --press 3500:cross";
+                        if(nativeCon)keys+=" --press 3550:up";
+                        keys+=" --press 3600:cross";
+                        if(args.Contains("--second-page"))keys+=" --press 3700:right";
+                        keys+=" --press 3750:cross";
+                    }else if(nativeCon){
                         // Host selects New Campaign -> CON. Guest explicitly accepts.
                         keys+=i==0 && resumeCon!=null
                             ?" --press 3200:down --press 3250:down --press 3300:down --press 3400:cross --press 3450:down --press 3500:cross --press 3550:up --press 3600:cross --press 3650:cross --press 3700:cross"
@@ -852,7 +861,7 @@ try
                 // Exercise both initial and rerolled idle speech timers past tick 6000.
                 int frameLimit=1800+(arena>0?5000:loadCampaign?6200:travel?10500:Eu(0)!=Eu(1)?11000:8400)+1450*(count-2)+(i==0?0:300);
                 if(args.Contains("--item-collection"))frameLimit=8000;
-                if(nativeCon && args.Contains("--con-smoke") && !conSave && resumeCon==null)
+                if((nativeCon || worldFixture!=null) && args.Contains("--con-smoke") && !conSave && resumeCon==null)
                     frameLimit=8000+300*i;
                 // End the host runner while P2 still has the private browser open.
                 if(leavePrompt && i==0)frameLimit=7950;
@@ -952,12 +961,34 @@ try
                 }
                 p.Environment["PS2_SCALE"] = "1";
                 if (i != 0) p.Environment["RTA_ROOM_CODE"] = games[0].link.CurrentCode.ToString();
+                if(worldFixture!=null && i==0){
+                    var target=Directory.CreateDirectory(Path.Combine(saves,"peer0","Universal")).FullName;
+                    var version=File.ReadAllText(Path.Combine(worldFixture,"current")).Trim();
+                    if(version.Length!=19 || !version.All(char.IsAsciiDigit))throw new Exception("Invalid fixture");
+                    Directory.CreateDirectory(Path.Combine(target,version));
+                    foreach(var file in Directory.EnumerateFiles(Path.Combine(worldFixture,version)))
+                        File.Copy(file,Path.Combine(target,version,Path.GetFileName(file)));
+                    File.WriteAllText(Path.Combine(target,"current"),version);
+                    p.Environment["RTA_SAVES"]=target;
+                    TrialLibrary(p,Eu(i),target);
+                    if(nativeCon){
+                        p.Environment["RTA_CON_LIBRARY"]=target;
+                        p.Environment["RTA_CON_CHECKPOINTS"]="1";
+                        p.Environment["RTA_CON_ROUTE_CHECKPOINTS"]="1";
+                    }
+                }
                 var link = new GameLink(p, root, game:launcherDefaults ? (Eu(i)?"rta-eu-101":"rta") : null);
                 int lastTick=0,area=0;
                 if(discLoop) link.TestButtons = (seat, wire) => {
                     int frame=BitConverter.ToInt32(wire,4);
                     if(frame<lastTick)area++;
                     lastTick=frame;
+                    if(nativeCon && worldFixture!=null && Environment.GetEnvironmentVariable("RTA_DISC_DROP")=="1"){
+                        wire[12]=wire[13]=0;
+                        if(seat==0 && frame>=1370 && frame<1670 && frame%25<6)wire[12]=128;
+                        if(seat==0 && frame>=1830 && frame<2250 && frame%60<6)wire[12]=64;
+                        return;
+                    }
                     if(area>0){
                         if(Environment.GetEnvironmentVariable("RTA_DISC_NOVA")=="1" && frame>=1750 && frame<2050){
                             wire[12]=(byte)(frame%120<36?32:0);
@@ -1034,7 +1065,7 @@ try
                     while(await proc.StandardError.ReadLineAsync() is string line)
                     {
                         output.AppendLine(line);
-                        if((nativeCon || universalImport) && (line.StartsWith("[room]") || line.StartsWith("[campaign]") ||
+                        if((nativeCon || universalImport || worldFixture!=null) && (line.StartsWith("[worlds]") || line.StartsWith("[room]") || line.StartsWith("[campaign]") ||
                             line.Contains("library",StringComparison.OrdinalIgnoreCase) ||
                             line.StartsWith("[mc]") || line.Contains("Error:")))
                             Console.WriteLine($"[P{link.TestSlot+1}] {line}");
@@ -1086,6 +1117,8 @@ try
             {
                 await game.proc.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(6));
                 var log = await game.log;
+                if(args.Contains("--keep-artifacts"))
+                    File.WriteAllText(Path.Combine(saves,$"client-{game.proc.Id}.log"),log);
                 Console.WriteLine(string.Join("\n", log.Split('\n').Where(l => l.StartsWith("[room]") || l.StartsWith("[skills] cast"))));
                 if(launcherDefaults && Eu(0)!=Eu(1) &&
                    (!log.Contains("US 2.00 simulation negotiated") ||
@@ -1175,13 +1208,23 @@ try
                        !log.Contains($"P{slot+1} of {count}, 0 direct") ||
                        !log.Contains($"native roster {count} local P{slot+1} verified"))
                         throw new Exception($"Incorrect or duplicate room assignment {slot}");
+                    if(worldFixture!=null){
+                        if((slot==0 && !log.Contains("[room] lobby world ")) ||
+                           log.Contains("folder save failed") || !log.Contains("disc restored campaign ") || !log.Contains("disc checks verified 600 tick") ||
+                           log.Contains("disc checksum mismatch"))throw new Exception("Universal lobby load failed");
+                        if(!nativeCon){
+                            Console.WriteLine($"Verified RTA P{slot+1}, {VerifyWorld(log)}");
+                            completed++;
+                            continue;
+                        }
+                    }
                     if(nativeCon){
                         if(resumeCon!=null && !log.Contains("disc restored campaign hub difficulty "))
                             throw new Exception($"Native CON resume failed P{slot+1}");
                         var edition=game.proc.StartInfo.Environment["RTA_CON_PROFILE"];
                         if(!log.Contains($"native CON selected P{slot+1} edition {edition} protocol {OnlineRoom.NativeConProtocol}") ||
                            log.Contains("online CON simulation ready")!=(edition=="con-eu") ||
-                           !log.Contains("[campaign] Kelethin meshes=") ||
+                           !log.Contains($"[campaign] {(worldFixture==null ? "Kelethin" : Environment.GetEnvironmentVariable("RTA_TEST_CON_SCENE") ?? "Kelethin")} meshes=") ||
                            !log.Contains("disc checks verified 600 tick") || log.Contains("disc checksum mismatch") ||
                            log.Contains("divergent character mask") || log.Contains("native controller error"))
                             throw new Exception($"Native CON start failed P{slot+1}");

@@ -6,25 +6,22 @@ graphics libraries and recompiles from your own USA v2.00 or Europe v1.01 disc l
 Use ./Champions.sh --choose to switch discs. Both editions share Saves/Reborn/Universal.
 On the **Play** tab, choose your required Return To Arms ISO and select **Build**. In the optional Champions of Norrath section, choose a USA or European ISO, select a language and click **Build**. The progress bar tracks verification, areas and audio. Keep both ISOs available.
 
-The launcher stores generated files under `engine/build/con-assets` by RTA and CON edition. Use **Choose ISO** to switch between previously built CON editions for the same RTA edition and language. A matching build shows **Ready** immediately. **Play** reuses it. If the disc, language or asset tools change, select **Build** again. **Rebuild** verifies the ISO and regenerates the campaign. **Unlink ISO** keeps the ISO, cached assets and saves. RTA works without CON.
+The launcher stores generated files under `engine/build/con-assets` by RTA and CON edition. Use **Choose ISO** to switch between previously built CON editions with compatible cached data. A matching build shows **Ready** immediately. **Play** reuses it. If the disc, language or asset tools change, select **Build** again. **Rebuild** verifies the ISO and regenerates the campaign. **Unlink ISO** keeps the ISO, cached assets and saves. RTA works without CON.
 
 For Linux command-line builds use `./Champions.sh "/path/to/rta.iso" --build-con "/path/to/con.iso"` after building RTA. Use `./Champions.sh --forget-con` to unlink CON.
 
-Choose **Play** and then **Modes > player count > Campaign > Champions of Norrath (No Saves)**. Both campaigns use native rendering when the CON build is active. End-to-end campaign testing is ongoing.
-Progress is discarded when you leave the campaign. Machine state snapshots
-are disabled. Use Return to Arms for normal saved gameplay.
+Choose **Play** and then **Modes > player count > Campaign > Champions of Norrath** in the first launcher window. Save at an in-game savepoint. To resume, choose **Load Saved Game** and select the saved world. CON and RTA have separate campaign slots and share character progress. Secondary instances use temporary storage. Machine state snapshots remain disabled for CON. End-to-end campaign testing is ongoing.
 
-Choose Characters in the game to switch campaigns. Continue with
-Load Saved Game or choose Import in character creation for a new run.
+For upgrades, see CHANGELOG.md. Use Import to start a new game with a saved hero.
 Older profiles are backed up on migration. Transfer the whole Universal folder
 with the game closed and back up any existing destination first.
 Both editions include the enhanced menus, camera patches and Online Multiplayer
 rooms. Run ./Champions.sh --rebuild after replacing an older setup. European
-support is experimental. Use matching disc editions for multiplayer tests.
+support is experimental. Use matching gameplay updates for multiplayer.
 
 On the **Play** tab, choose English, French, German or Spanish for CON subtitles and item names. The preview reads text from your disc. Missing entries fall back to English. Voice playback stays in English. Different players can use different languages in one room.
 
-### Online CON in development builds
+### Online CON (experimental)
 
 Everyone needs an updated launcher and game runner, matching gameplay updates, and a prepared CON campaign. Each player can use either US or European RTA with either US or European CON. If the launcher already shows CON as **Ready**, keep the existing assets. Each player needs only their own discs.
 

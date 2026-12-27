@@ -488,20 +488,28 @@ struct ModelAssets {
                     batch.previewLight=data.entity[last].previewLight;
                     batch.count=std::min(81u,unsigned(a->b.size()-start)/24);
                     Draw projected{};projected.kind=2;projected.projected.slots=batch.count;
+                    bool authored[81]{};
                     for(unsigned j=0;j<batch.count;j++){
                         unsigned off=start+(j%6>=3 && j%3<2?(j%3?j-1:j+1):j)*24;
                         auto& c=batch.corners[j];
                         c.restart=j%3!=2;
-                        float v[3];
-                        for(unsigned k=0;k<3;k++)v[k]=a->f(off+4*k)*a->f(4);
+                        float v[3],normal[3];
+                        for(unsigned k=0;k<3;k++){
+                            v[k]=a->f(off+4*k)*a->f(4);
+                            normal[k]=std::int8_t(a->b[off+21+k]);
+                        }
                         for(unsigned k=0;k<3;k++){
                             float angle=a->f(20+4*k)*.01745329252f;
                             float& x=v[(k+1)%3];float& y=v[(k+2)%3];
                             float prev=x;
                             x=x*std::cos(angle)-y*std::sin(angle);
                             y=prev*std::sin(angle)+y*std::cos(angle);
+                            float& nx=normal[(k+1)%3];float& ny=normal[(k+2)%3];
+                            prev=nx;
+                            nx=nx*std::cos(angle)-ny*std::sin(angle);
+                            ny=prev*std::sin(angle)+ny*std::cos(angle);
                         }
-                        unsigned joint=a->u(off+20);
+                        unsigned joint=a->b[off+20];
                         auto m=rig->bones[joint<rig->count?joint:0];
                         for(unsigned k=0;k<4;k++){
                             float value=m[12+k];
@@ -511,9 +519,23 @@ struct ModelAssets {
                         }
                         auto uv=[](float x){return unsigned((x==1.f?1.f:x-std::floor(x))*16383.f);};
                         c.u=uv(a->f(off+12));c.v=uv(a->f(off+16));c.normal[2]=127;
+                        if(normal[0] || normal[1] || normal[2]){
+                            // Same scale removal and camera W axis as rta_mesh.hpp.
+                            auto axis=[&](unsigned k){
+                                float x=m[k],y=m[4+k],z=m[8+k];
+                                float scale=std::sqrt(x*x+y*y+z*z);
+                                return scale>0?(normal[0]*x+normal[1]*y+normal[2]*z)/scale:0.f;
+                            };
+                            auto n=champions::Vec{axis(0),axis(1),axis(3)}.unit();
+                            if(n.finite() && n.dot(n)>.5f){
+                                c.normal[0]=std::int8_t(n.x*127);c.normal[1]=std::int8_t(n.y*127);c.normal[2]=std::int8_t(n.z*127);
+                                authored[j]=true;
+                            }
+                        }
                     }
                     if(!projected.projectStrip(true))continue;
                     for(unsigned j=0;j<batch.count;j+=3){
+                        if(authored[j] && authored[j+1] && authored[j+2])continue;
                         auto point=[&](unsigned i){
                             auto v=batch.corners[i].clip;
                             return champions::Vec{v[0],v[1],v[3]};
@@ -523,6 +545,7 @@ struct ModelAssets {
                         if(!n.finite())continue;
                         if(j%6)n=n*-1.f;
                         for(unsigned k=j;k<j+3;k++){
+                            if(authored[k])continue;
                             auto normal=batch.corners[k].normal;
                             normal[0]=std::int8_t(n.x*127);normal[1]=std::int8_t(n.y*127);normal[2]=std::int8_t(n.z*127);
                         }

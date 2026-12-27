@@ -949,7 +949,7 @@ def bind_world(book,index,con,saving):
     book["kelethin_slots" if con else "visible"]=view
 
 
-def mount_world(root, expected, index, con, saving):
+def mount_world(root, expected, index, con, saving, *, lobby=False):
     """Bind one checked world to the native browser without deleting other runs."""
     with locked(root):
         version=pointer(root)
@@ -963,6 +963,12 @@ def mount_world(root, expected, index, con, saving):
         if con:
             require(check_con_session(book,root)==ROUTE_LAYOUT)
         bind_world(book,index,con,saving)
+        if lobby:
+            # Serialize only the selected world. Never install a guest card or
+            # persist the temporary binding on the hosting player's library.
+            require(not saving and index>=0)
+            key=native_slots(book,con)[0]
+            return con_slot(book,key) if con else resume(book,key)
         items=projection(book,REGIONS[os.environ["RTA_LIBRARY_GAME"]],con=con)
         return mc.make_card(time.localtime(),items=items,prefix=True)
 

@@ -1617,6 +1617,18 @@ def patch_world_browser():
     anchor="L_0021D3A8:\n" if pal_world else "L_0021C520:\n"
     epilogue="L_0021F580" if pal_world else "L_0021E590"
     confirm=label("confirm")+"\n"
+    lobby_code="""        if(rta_options.pickingCampaign && room::lobbyState.active &&
+           ld32(rta_layout::browser)==4 && *RtaOptions::env("RTA_LIBRARY_SESSION")){
+            int result=rta_options.worlds.step(c,false,&rta_options);
+            if(result<0)st32(rta_layout::browser,~0u);
+            set32(c.r[2],unsigned(result));
+            goto EPILOGUE;
+        }
+""".replace("EPILOGUE",epilogue)
+    marker="        worldSelected=worldBound=false;\n"
+    if "// Universal world browser" in body and "worlds.step(c,false,&rta_options)" not in body:
+        if body.count(marker)!=1:raise SystemExit("Missing lobby world hook")
+        world_unit.write_text(body.replace(marker,marker+lobby_code))
     if "// Universal world browser" not in body:
         if body.count(anchor)!=1 or body.count(confirm)!=1 or epilogue+":" not in body:
             raise SystemExit("Missing world browser hooks")
@@ -1645,7 +1657,7 @@ def patch_world_browser():
             set32(c.r[30],0);
         }
     """
-        world_unit.write_text(body.replace(anchor,anchor+code).replace(confirm,confirm+choose))
+        world_unit.write_text(body.replace(anchor,anchor+code.replace(marker,marker+lobby_code)).replace(confirm,confirm+choose))
 
 
 def patch_checkpoints():

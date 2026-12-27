@@ -9,6 +9,8 @@ Launcher/Library.cs
 Launcher/Campaigns.cs
 Launcher/Updates.cs
 VERSION
+CHANGELOG.md
+Launcher/ConRegions.delta
 Launcher/OnlineRoom.cs
 Launcher/crest.ico
 Launcher/Art/Disease.png
@@ -27,6 +29,9 @@ engine/scripts/rta_content.py
 engine/scripts/rta_skill_trees.py
 engine/scripts/rta_pack_art.py
 engine/runtime/include/ps2/content.hpp
+engine/runtime/include/ps2/rta_checkpoint.hpp
+engine/runtime/include/ps2/rta_hd_icons.hpp
+engine/runtime/include/ps2/rta_type_atlas.hpp
 engine/runtime/include/ps2/rta_armor.hpp
 engine/runtime/include/ps2/rta_items.hpp
 engine/runtime/include/ps2/rta_skills.hpp
@@ -45,6 +50,7 @@ engine/scripts/rta_campaigns.py
 engine/scripts/rta_con_select.py
 engine/scripts/con_audit.py
 engine/scripts/con_scene.py
+engine/scripts/con_cthulu.py
 engine/scripts/con_cache.py
 engine/scripts/con_entry_assets.py
 engine/scripts/con_campaign.py

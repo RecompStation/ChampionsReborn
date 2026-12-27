@@ -42,7 +42,17 @@ struct Entry {
             for(size_t i=40;i<b.size();i+=step){
                 if(b[0]==7 && (i>=40+8*24 || !u(i+4) || u(i+4)>64 || !(f(i+16)>0)))return false;
                 if(b[0]==9 && (u(i)>=64 || u(i+4)>1))return false;
-                if(b[0]<7 && u(i+20)>=64)return false;
+                if(b[0]<7){
+                    // Joint byte followed by a signed unit normal. Old packs
+                    // stored the joint as a little-endian 32-bit integer.
+                    if(b[i+20]>=64)return false;
+                    int length2=0;
+                    for(unsigned k=21;k<24;k++){
+                        int x=std::int8_t(b[i+k]);
+                        length2+=x*x;
+                    }
+                    if(length2 && (length2<126*126 || length2>128*128))return false;
+                }
                 for(unsigned j=b[0]>=7?8:0;j<(b[0]<7?20:step);j+=4)
                     if(!std::isfinite(f(i+j))||std::abs(f(i+j))>10000)return false;
             }

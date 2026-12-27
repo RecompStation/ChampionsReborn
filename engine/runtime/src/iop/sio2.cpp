@@ -1072,7 +1072,11 @@ bool record_completion(unsigned flag, const std::uint8_t *config) {
 void flush_cards() {
     Card &c = g_card;
     test_hook(c);
-    const bool ready=c.dirty && c.quiet.fetch_add(1)+1>=50;
+    // An online overwrite can pause for more than 50 frames between
+    // removing the old directory entry and finishing its replacement.
+    // Let the owner finish the save before publishing a CON card.
+    const bool overwriting=c.con && room::saveAccess.network && room::saveAccess.permitted;
+    const bool ready=c.dirty && !overwriting && c.quiet.fetch_add(1)+1>=50;
     if(ready || c.publishing)write_card(false,true);
 }
 
@@ -1264,11 +1268,11 @@ void switch_campaign_card(bool con) {
 #endif
 }
 
-static bool read_library_rows(std::vector<std::string>& rows,bool campaigns,std::string* version=nullptr) {
+static bool read_library_rows(std::vector<std::string>& rows,const std::string& op,std::string* version=nullptr) {
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
     using namespace iop::sio2;
     if(os::env("RTA_LIBRARY_SESSION").empty() || os::env("RTA_SAVES").empty())return false;
-    std::string op=version?"world-list":campaigns?"con-lobby":"import-roster";
+    const bool campaign=op.starts_with("lobby-world ");
 #ifdef _WIN32
     SavePipe pipe;
     if(!pipe.open(false,op.c_str()))return false;
@@ -1287,9 +1291,9 @@ static bool read_library_rows(std::vector<std::string>& rows,bool campaigns,std:
     }
     ok=ok && readBytes(header,4);
     unsigned count=header[0]+256u*header[1]+65536u*header[2]+16777216u*header[3];
-    if(campaigns && count>5)ok=false;
+    if(campaign && count!=1)ok=false;
     for(unsigned i=0;ok && i<count;++i){
-        std::string record(version?192:campaigns?0x4bc79:0x4c30,0);
+        std::string record(version?192:campaign?0x4bc78:0x4c30,0);
         ok=readBytes(reinterpret_cast<std::uint8_t*>(record.data()),record.size());
         if(ok)result.push_back(std::move(record));
     }
@@ -1306,11 +1310,17 @@ static bool read_library_rows(std::vector<std::string>& rows,bool campaigns,std:
 #endif
 }
 
-bool read_import_roster(std::vector<std::string>& rows){return read_library_rows(rows,false);}
-bool read_con_campaigns(std::vector<std::string>& rows){return read_library_rows(rows,true);}
+bool read_import_roster(std::vector<std::string>& rows){return read_library_rows(rows,"import-roster");}
+bool read_lobby_world(std::string& world,unsigned index,bool con,const std::string& version){
+    if(version.size()!=19 || version.find_first_not_of("0123456789")!=std::string::npos)return false;
+    std::vector<std::string> rows;
+    if(!read_library_rows(rows,"lobby-world "+version+" "+std::to_string(index)+" "+std::to_string(con)))return false;
+    world=std::move(rows.front());
+    return true;
+}
 
 bool read_worlds(std::vector<std::string>& rows,std::string& version){
-    return read_library_rows(rows,false,&version);
+    return read_library_rows(rows,"world-list",&version);
 }
 
 bool mount_world(int row,bool con,bool saving,const std::string& version){

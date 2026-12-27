@@ -202,10 +202,10 @@ class Library(unittest.TestCase):
             base=lib.pointer(self.root)
             world[pos:pos+lib.HERO]=lib.con_slot(updated,copy)[P:P+lib.HERO]
             identity=bytes(world[pos:pos+32])
-            def write(seat,tag):
+            def write(seat,tag,source=updated):
                 # The guest browser may select an occupied slot. It only
                 # chooses the source record, never the local destination.
-                data=[lib.con_slot(updated,k) for k in (key,copy,fresh)]
+                data=[lib.con_slot(source,k) for k in source["kelethin_slots"] if k]
                 data[0]=bytes(world)
                 raw=mc.make_card(time.localtime(),items=items(lib.US,data))
                 with contextlib.redirect_stderr(io.StringIO()):
@@ -246,6 +246,24 @@ class Library(unittest.TestCase):
             lib.save(self.root,items(lib.US,[sample(7)]))
             self.assertEqual(self.book()["kelethin_slots"],guest["kelethin_slots"])
             self.assertNotIn("guest_write",self.book())
+            # Rejoin with the latest hero. A quest change between offer and
+            # confirmation belongs to the new shared world only.
+            self.session()
+            prior=self.book()
+            last=prior["kelethin_slots"][3]
+            world[pos:pos+lib.HERO]=lib.con_slot(prior,last)[P:P+lib.HERO]
+            offered=bytes(world)
+            world[0x13418:0x1341c]=b"done"
+            saved=write(3,bytes(world[pos:pos+32]),prior)
+            joined=self.book()
+            self.assertEqual(joined["kelethin_slots"][:4],prior["kelethin_slots"][:4])
+            self.assertEqual(joined["runs"][last],prior["runs"][last])
+            self.assertEqual(joined["visible"],prior["visible"])
+            new=joined["kelethin_slots"][4]
+            self.assertEqual(joined["runs"][new]["party"],[hero])
+            self.assertEqual(lib.con_slot(joined,new)[0x13418:0x1341c],b"done")
+            self.assertNotEqual(offered[0x13418:0x1341c],b"done")
+            self.assertEqual(lib.pointer(self.root),saved)
 
     def test_permanent_campaign_recovery(self):
         from con_slots import SLOTS, LOCATIONS

@@ -90,9 +90,20 @@ Run `./Test-Kelethin.ps1 -Automated -Arrival campaign-checkpoint -HostRegion USA
 
 The `con-route-1` adapter requires a matching campaign manifest and either the primary launcher's Universal library or an isolated checkpoint trial. It stores donor locations and projects native names only for the game card. The synthetic library tests cover translation in both directions for 65 locations, including presentation slots. This does not imply that each location has a playable savepoint. The permanent-mode replay uses a separate asset folder, saves CON, imports the hero into RTA and reloads a recovered copy. Live act transitions and the ending still require normal-play verification.
 
-Run the same command with `-Arrival pending-checkpoint` to save during combat. Both matching builds saved 32 quest targets with 31 living and one dying. The test tracks that exact spawn through three samples on each of two cold restores. The US sample initially showed 32 living including that actor, then 30 living with a quest count of 30. Europe showed 31 then 30 and the same final agreement.
+Run the same command with `-Arrival pending-checkpoint` to request a save during combat. The US route waits 25 extra frames so both requests occur during the same goblin's death. Check 32 quest targets and 31 living enemies before activation. The original reward callback must precede the browser, with 31 quest targets, 31 living enemies and 67 XP at the paused sample. Use two cold loads to check the saved kill never respawns or pays twice. Compare owned inventory with the checkpoint and compare ground drops between repeated loads separately.
 
-Both restores of each checkpoint matched the paused hero and ground items at the first sample. US XP went from 0 to 287 and stayed there. European XP went from 0 to 220 and stayed there. The two restores matched on level, XP, gold, bag identifiers and counts, and ground item identifiers and quantities at every sampled frame. Neither advanced the save generation. The uninterrupted runs reached 507 XP on US and 287 on Europe at their final sample. The guard fights continue independently and those samples do not establish identical kills. Verify reward attribution per enemy before accepting uninterrupted versus restored combat parity.
+### Pending kill attribution
+
+Before the fix, the following runs exposed a lost award. The pending checkpoint test enables `RTA_CON_REWARD_TRACE` to record the original spawn coordinates and XP argument at the native Creature award call. It checks for duplicate credits, compares the sum with the hero XP change and matches credits to spawn coordinates across replays.
+
+| Build | Uninterrupted | Restored | Finding |
+| --- | --- | --- | --- |
+| US/US | 507 XP, three defeated | 287 XP, two defeated | Both shared spawns credited 67 and 220. The extra 220 came from a third enemy. |
+| EU/EU | 287 XP, two defeated | 220 XP, same two defeated | The pending spawn `c46eea9a4491c2be42f1a26d` gave 67 XP only on the uninterrupted path. The other spawn gave 220 on both paths. |
+
+CON now defers savepoint activation while lethal damage callbacks are pending. The world continues to simulate. The overlay explains the wait and Back cancels the request. The regular browser opens only after settlement. A wait longer than 300 simulation ticks cancels with a notice. A change of world, active hero or savepoint invalidates the request. XP amounts still come from the game.
+
+Both matching pairs passed two cold restores with the same owned inventory, gold, XP and drop sequence across retries. Neither replay paid the saved kill again or advanced the library generation. The EU wait took 45 ticks. Run `con_entry.py RTA_ISO DONOR --arrival cancel-checkpoint` to press Back during the wait and verify the campaign slots stay empty. US waited 30 ticks. Each initial reload retained the 67 XP with 31 living enemies and 31 remaining targets. Both later reached 287 XP. The US uninterrupted fight included another 220 XP for a third enemy. An uncollected ground item present in the paused sample was absent on initial reload on each edition. Keep loose loot persistence separate from owned inventory.
 
 ### Five-act checkpoint tests
 

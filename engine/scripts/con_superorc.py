@@ -54,7 +54,7 @@ FIELDS={180:188,184:192,188:196,200:208,202:210,204:212,224:220,
         **{i:i+24 for i in range(1056,1072,2)}}
 
 
-def generate(source,host):
+def host_image(host):
     import disc
     from pathlib import Path
     image=disc.Image(Path(host.file.name))
@@ -63,9 +63,12 @@ def generate(source,host):
                            if k.lower() in ("sles_530.39","slus_209.73"))
     finally:
         image.file.close()
-    pal=name=="sles_530.39"
+    return name=="sles_530.39",host.read(pos,size)
+
+
+def generate(source,host):
+    pal,exe=host_image(host)
     european="sles_523.25" in source.files
-    exe=host.read(pos,size)
     elf=source.read(*source.files["sles_523.25" if european else "slus_205.65"])
     if european:
         start,state,end,table=0x233cd8,0x234968,0x234d80,0x4896e0

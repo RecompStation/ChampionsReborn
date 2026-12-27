@@ -553,7 +553,7 @@ struct RtaOptions {
             pick={};
         }
     } sandbox;
-    enum Screen {normal,lobby,codeEntry,waitingRoom,configure,lan,addressEntry,session,invalidWorld,trustHost,modePicker,difficultyPicker,heroPicker,campaignPicker,libraryPicker};
+    enum Screen {normal,lobby,codeEntry,waitingRoom,configure,lan,addressEntry,session,invalidWorld,trustHost,modePicker,difficultyPicker,heroPicker,campaignPicker,libraryPicker,conSaves};
     struct Library {
         std::vector<std::string> lines;
         std::string version, message;
@@ -639,6 +639,7 @@ struct RtaOptions {
         selection=0;
     }
     bool pickingCampaign=false;
+    std::vector<std::string> checkpoints;
     bool pickCampaign(unsigned result){
         if(!pickingCampaign || screen!=modePicker || !room::lobbyState.active || ld32(rta_layout::browser)!=4)return false;
         if(result==0xffffffffu){
@@ -663,8 +664,13 @@ struct RtaOptions {
         std::fprintf(stderr,"[room] campaign browser row %u slot %u\n",row,slot);
         saved.scan(slot);
         if(saved.choices.empty())return true;
+        chooseWorld(std::move(saved.choices.front().record),0);
+        return true; // have the disc close the browser through its Back path
+    }
+    void chooseWorld(std::string world,unsigned edition){
         auto &s=room::lobbyState;
-        room::campaign=std::move(saved.choices.front().record);
+        s.con=edition;
+        room::campaign=std::move(world);
         s.mode=1;s.character.clear();
         heroes.choices.clear();
         unsigned n=(unsigned char)room::campaign[0x6a];
@@ -674,7 +680,6 @@ struct RtaOptions {
         }
         screen=n==1?waitingRoom:heroPicker;
         badHero=n==1 && !s.select(heroes.choices.front().record);
-        return true; // have the disc close the browser through its Back path
     }
     unsigned invite=0;
     std::string typed;
@@ -978,9 +983,13 @@ struct RtaOptions {
         }else if(screen==libraryPicker){
             library.rows(*this);
         }else if(screen==campaignPicker){
-            row(-1,requestedMode?"CON online load unavailable":
-                room::lobbyState.conEdition()?campaign::kelethin.checkpointLabel():campaignLabel(0));
+            row(-1,room::lobbyState.conEdition()?campaign::kelethin.checkpointLabel():campaignLabel(0));
             row(-1,campaignLabel(1));row(-1,"Back");
+        }else if(screen==conSaves){
+            for(const auto& save:checkpoints)
+                row(-1,"Slot "+std::to_string(1+int(save[0]))+"  "+
+                       heroName(save.substr(1+RtaParty::first+14,0x4c30)));
+            row(-1,"Back");
         }else if(screen==modePicker){
             for(unsigned j=0;j<4;++j)row(-1,lobbyModes[j]);
             row(-1,"Back");
@@ -1097,27 +1106,43 @@ struct RtaOptions {
                 }
                 return 0;
             }
-            if(screen==modePicker || screen==campaignPicker || screen==difficultyPicker || screen==heroPicker || screen==invalidWorld){
+            if(screen==modePicker || screen==campaignPicker || screen==difficultyPicker || screen==heroPicker || screen==invalidWorld || screen==conSaves){
                 if(!pickingCampaign){
                     room::poll();
                     if(room::phase()==room::failed){show(waitingRoom);return 0;}
                 }
-                if(screen==campaignPicker){
+                if(screen==conSaves){
+                    if(cancel){checkpoints.clear();show(campaignPicker);}
+                    else if(yes && i<checkpoints.size()){
+                        chooseWorld(checkpoints[i].substr(1),s.conEdition());
+                        checkpoints.clear();
+                    }
+                }
+                else if(screen==campaignPicker){
                     if(cancel){show(modePicker);selection=requestedMode;}
                     else if(yes && i==0){
-                        if(!requestedMode && s.conEdition() && std::string_view(env("RTA_READONLY"))!="1"){
+                        if(requestedMode==1 && s.conEdition() && campaign::kelethin.checkpoints &&
+                           std::string_view(env("RTA_READONLY"))!="1"){
+                            checkpoints.clear();
+                            if(read_con_campaigns(checkpoints)){
+                                std::erase_if(checkpoints,[](const auto& save){
+                                    return save.size()!=1+RtaParty::size || unsigned(save[0])>=5 ||
+                                           !room::validCampaign(save.substr(1));
+                                });
+                            }
+                            show(checkpoints.empty()?invalidWorld:conSaves);
+                        }else if(!requestedMode && s.conEdition() && std::string_view(env("RTA_READONLY"))!="1"){
                             s.mode=0;s.con=s.conEdition();
                             room::campaign.clear();show(waitingRoom);
                         }else campaignNotice=true;
                     }
                     else if(yes && i==1){
-                        s.con=0;
                         if(requestedMode==1){
                             show(modePicker);selection=1;
                             pickingCampaign=room::openCampaignBrowser();
                             if(!pickingCampaign)show(invalidWorld);
                         }else{
-                            s.mode=0;room::campaign.clear();show(waitingRoom);
+                            s.con=0;s.mode=0;room::campaign.clear();show(waitingRoom);
                         }
                     }
                 }

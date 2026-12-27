@@ -2627,6 +2627,16 @@ static bool read(unsigned obj,Enemy &e){
 } // namespace battle
 
 bool combatExperience(Cpu &cpu){
+    // The Creature damage handler retains the victim in s2 on both discs.
+    // Record the original spawn independently of the actor pool slot.
+    const unsigned caller=cpu.r[31].w[0],victim=cpu.r[18].w[0];
+    if((caller==0x1121f0 || caller==0x112208) && victim>=0x100000 &&
+       victim<=0x2000000-960 && ps2::campaign::kelethin.selected.load() &&
+       os::env("RTA_CON_REWARD_TRACE")=="1"){
+        std::fprintf(stderr,"[campaign-xp] seat=%u amount=%u spawn=%08x%08x%08x max=%08x\n",
+            cpu.r[4].w[0],cpu.r[5].w[0],ld32(victim+948),ld32(victim+952),
+            ld32(victim+956),ld32(victim+556));
+    }
     if(inDiscLoop()){++trace.awards;trace.add(cpu.r[4].w[0]);trace.add(cpu.r[5].w[0]);return false;}
     // Keep scripted grants, quest rewards and the replay itself local.
     unsigned ret=cpu.r[31].w[0];
@@ -5515,7 +5525,7 @@ void join(const std::string &ip) {
 bool Lobby::ready() const {
     if(!occupied || occupied>4 || character.empty())return false;
     if(con){
-        if(occupied<2 || mode!=0 || con!=conEdition())return false;
+        if(occupied<2 || mode>1 || con!=conEdition())return false;
         for(unsigned i=0;i<occupied;++i)if(cards[i][6]!=con)return false;
     }
     if(occupied==1 && (!hosting || localSeat || mode>=3))return false;
@@ -5663,8 +5673,9 @@ void stage(bool start){
     if(action==2 && message[0]==2)std::fprintf(stderr,"[room] local solo start confirmed\n");
     s.soloStart=hosting && occupied==1 && message[0]==0?message[30]:0;
     if(!hosting){
+        unsigned previousMode=s.mode;
         s.mode=message[1];
-        if(s.con!=message[8])s.confirmedCon=0;
+        if(s.con!=message[8] || previousMode!=s.mode)s.confirmedCon=0;
         s.con=message[8];
     }
     if(message[30]>=10){

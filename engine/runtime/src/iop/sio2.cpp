@@ -1256,16 +1256,17 @@ void switch_campaign_card(bool con) {
 #endif
 }
 
-bool read_import_roster(std::vector<std::string>& rows) {
+static bool read_library_rows(std::vector<std::string>& rows,bool campaigns) {
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
     using namespace iop::sio2;
     if(os::env("RTA_LIBRARY_SESSION").empty() || os::env("RTA_SAVES").empty())return false;
 #ifdef _WIN32
     SavePipe pipe;
-    if(!pipe.open(false,"import-roster"))return false;
+    if(!pipe.open(false,campaigns?"con-lobby":"import-roster"))return false;
     auto readBytes=[&](std::uint8_t* dst,std::size_t n){return pipe.transfer(false,dst,n);};
 #else
-    FILE *pipe=popen("python3 -I -B -S scripts/rta_saves.py import-roster","r");
+    FILE *pipe=popen(campaigns?"python3 -I -B -S scripts/rta_saves.py con-lobby":
+                     "python3 -I -B -S scripts/rta_saves.py import-roster","r");
     if(!pipe)return false;
     auto readBytes=[&](std::uint8_t* dst,std::size_t n){return std::fread(dst,1,n,pipe)==n;};
 #endif
@@ -1273,10 +1274,11 @@ bool read_import_roster(std::vector<std::string>& rows) {
     std::uint8_t header[4]{};
     bool ok=readBytes(header,4);
     unsigned count=header[0]+256u*header[1]+65536u*header[2]+16777216u*header[3];
+    if(campaigns && count>5)ok=false;
     for(unsigned i=0;ok && i<count;++i){
-        std::string hero(0x4c30,0);
-        ok=readBytes(reinterpret_cast<std::uint8_t*>(hero.data()),hero.size());
-        if(ok)result.push_back(std::move(hero));
+        std::string record(campaigns?0x4bc79:0x4c30,0);
+        ok=readBytes(reinterpret_cast<std::uint8_t*>(record.data()),record.size());
+        if(ok)result.push_back(std::move(record));
     }
 #ifdef _WIN32
     ok=pipe.finish() && ok;
@@ -1284,12 +1286,15 @@ bool read_import_roster(std::vector<std::string>& rows) {
     ok=pclose(pipe)==0 && ok;
 #endif
     if(ok)rows.swap(result);
-    else std::fprintf(stderr,"Could not read Universal import roster. Using memory card.\n");
+    else std::fprintf(stderr,"Could not read Universal library records.\n");
     return ok;
 #else
     return false;
 #endif
 }
+
+bool read_import_roster(std::vector<std::string>& rows){return read_library_rows(rows,false);}
+bool read_con_campaigns(std::vector<std::string>& rows){return read_library_rows(rows,true);}
 
 bool select_library_card(unsigned action, unsigned row, const std::string &generation) {
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))

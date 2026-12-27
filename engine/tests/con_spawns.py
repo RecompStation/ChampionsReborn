@@ -51,7 +51,11 @@ def host_registry(iso):
                     authored.update(k.lower() for k,_,_,_ in scene.objects(disc.read(start,size)))
         evidence={}
         for actor,family in entry.ACTORS.items():
-            if actor in authored:evidence[actor]="host placement"
+            if actor=="cthulu":
+                require({"cthulu.vif","cthulu.tex","spit.anm","death.anm"}<=disc.entries("bg/data/cthulu.lmp").keys(),
+                        "Missing Cthulu resources")
+                evidence[actor]="CON guest module"
+            elif actor in authored:evidence[actor]="host placement"
             elif actor in factory:evidence[actor]="factory"
             elif factory.get(family)==0 and actor.startswith(family) and actor.encode()+b"\0" in image.lower():
                 evidence[actor]="family and variant"
@@ -81,7 +85,7 @@ def inspect(donor,hosts):
                 types,*_=entry.spawn_spec(props)
                 missing=False
                 for token in types:
-                    if token in {"npc","cthulu"}:
+                    if token=="npc":
                         unresolved.append(dict(archive=archive,position=pos,actor=token))
                         missing=True
                         continue

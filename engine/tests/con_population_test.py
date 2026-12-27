@@ -4,6 +4,7 @@ from contextlib import closing
 from pathlib import Path
 import math
 import sys
+import tempfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 import con_entry_assets as stage
@@ -15,9 +16,21 @@ import con_scene
 def inspect(host,donor):
     net=con_routes.Network(donor)
     totals=Counter()
+    cthulu=0
     for location,rows in net.rows.items():
         world=net.plans[location].collision(donor.world(location.split("_")[0]))
+        if location=="lava2":
+            from con_events import wizard_resources
+            with tempfile.TemporaryDirectory() as tmp:
+                issues=[]
+                rows=wizard_resources(host,donor,Path(tmp),rows,issues)
+                assert [i["reason"] for i in issues]==["missing-dialog:g_wizard"]
+                assert (Path(tmp)/"wizard.lmp").stat().st_size==host.archives["bg/data/g_gneric.lmp"][1]
         original,counts=con_population.populate(host,rows,(0,0,0),world=world)
+        cthulu+=sum(k=="cthulu" for k,*_ in original)
+        if location=="lava2":
+            assert any(k=="NPC" and f.get("name")=="g_wizard" and f.get("lumpname")=="g_gneric"
+                       for k,_,_,f in original)
         delta=(435,-829,153)
         moved,again=con_population.populate(host,rows,delta,world=world)
         assert counts==again
@@ -36,10 +49,10 @@ def inspect(host,donor):
             if ":" in key:print(location,key,counts[key])
         totals.update(counts)
     assert len(net.rows)==71
-    assert totals["unbound:cthulu"]==18 and totals["unbound:npc"]==1
-    assert totals["missing:g_wizard"]==1 and not totals["path-dependent"]
-    assert not any(key.startswith("check-floor:") and key.split(":")[1].lower()
-                   in set(stage.ACTORS)-con_population.LOOT for key in totals)
+    assert not totals["unbound:cthulu"] and totals["unbound:npc"]==1
+    assert cthulu==43 and not totals["missing:g_wizard"] and not totals["path-dependent"]
+    assert totals["recovered-container"]==7
+    assert {k:v for k,v in totals.items() if k.startswith("check-floor:")}=={"check-floor:NPC":1}
     for key in ("combat","loot","critters","npc","effects","breakables","interactive","paths"):
         assert totals[key]>0,key
     print(donor.index["profile"],len(net.rows),"layouts",dict(totals))

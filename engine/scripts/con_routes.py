@@ -348,7 +348,7 @@ def prepare(iso,root,folder,names,probe):
                 elif incoming:
                     avoid=[]
                     if populated and probe:
-                        placed,_=con_population.populate(host,net.rows[location],(0,0,0))
+                        placed,_=con_population.populate(host,net.rows[location],(0,0,0),world=plan.collision(world))
                         avoid=[p for k,p,_,_ in placed if k.lower() in stage.ACTORS
                                and math.dist(marker.position,p)<960]
                     pos=landing(plan.collision(world),marker,384 if avoid else 128,avoid)
@@ -400,7 +400,13 @@ def prepare(iso,root,folder,names,probe):
                 else:
                     actors.append(("PushTrigger",point,edge.angle if edge else 0,props))
                 if populated:
-                    extra,counts=con_population.populate(host,net.rows[location],offset,world=plan.collision(world))
+                    rows=net.rows[location]
+                    if location=="lava2":
+                        from con_events import wizard_resources
+                        rows=wizard_resources(host,source,folder,rows,None)
+                    extra,counts=con_population.populate(host,rows,offset,world=plan.collision(world))
+                    import con_cthulu
+                    con_cthulu.stage(host,source,folder,extra)
                     actors.extend(extra)
                     print("Population",location,dict(counts),flush=True)
                 start,size=host.archives[f"bg/data/{slot}.gob/{slot}.lmp"]

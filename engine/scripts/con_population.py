@@ -25,9 +25,20 @@ def grounded(world):
     """Keep supported placements and repair group scatter at floor edges."""
     from con_travel import surfaces
     patches,sample=surfaces(world)
-    def resolve(pos):
+    def resolve(pos,footprint=0):
         x,y,z=pos
-        local=[p for p in patches if p[0]-64<=x<=p[2]+64 and p[1]-64<=y<=p[3]+64]
+        margin=64+footprint
+        local=[p for p in patches if p[0]-margin<=x<=p[2]+margin and p[1]-margin<=y<=p[3]+margin]
+        if footprint:
+            # A centre sample can leave a wide creature straddling a void.
+            # Prefer a supported ring on the same storey before normal fallback.
+            ring=[(i*footprint,j*footprint) for i in (-1,0,1) for j in (-1,0,1)]
+            for radius in (0,8,16,24,32,40,48,56,64):
+                for dx,dy in ((0,0),) if not radius else ((1,0),(-1,0),(0,1),(0,-1),(1,1),(-1,1),(1,-1),(-1,-1)):
+                    a,b=round(x)+radius*dx,round(y)+radius*dy
+                    if all((h:=sample(local,a+i,b+j,z+12)) is not None and abs(h-z)<=32 for i,j in ring):
+                        floor=sample(local,a,b,z+12)
+                        return pos if not radius and 0<=z-floor<9 else (a,b,floor+4)
         for radius in (0,4,8,12,16,24,32,40,48,56,64):
             for dx,dy in ((0,0),) if not radius else ((1,0),(-1,0),(0,1),(0,-1),(1,1),(-1,1),(1,-1),(-1,-1)):
                 a,b=round(x)+radius*dx,round(y)+radius*dy
@@ -44,6 +55,44 @@ def grounded(world):
             floor=sample(local,a,b,z)
             if floor is not None and 20<z-floor<=32:return a,b,floor
         return None
+    return resolve
+
+
+def container_landing(world,rows):
+    """Recover buried loot along the approach to an authored navigation point."""
+    from con_travel import surfaces
+    patches,sample=surfaces(world)
+    routes=[tuple(map(round,p)) for kind,p,_,_ in rows if kind=="zzRoutepoint"]
+    def resolve(pos,placed):
+        x,y,z=map(round,pos)
+        near=sorted(((a-x)**2+(b-y)**2,a,b,h) for a,b,h in routes
+                    if abs(h-z)<=180 and (a-x)**2+(b-y)**2<=540**2)
+        local=[p for p in patches if p[0]-560<=x<=p[2]+560 and p[1]-560<=y<=p[3]+560]
+        # Search the connected walkable surface, including around corners.
+        # Reject a high ceiling or another storey directly above a marker.
+        stride=8
+        directions=((1,0),(-1,0),(0,1),(0,-1))
+        for _,a,b,h in near:
+            base=sample(local,a,b,h+8)
+            if base is None or abs(base-h)>12:continue
+            queue=[(a,b,base)]
+            seen={(a,b)}
+            best=None
+            for u,v,floor in queue:
+                distance=(u-x)**2+(v-y)**2
+                if distance<=180**2 and (best is None or distance<best[0]):
+                    clear=not any(abs(floor-r)<24 and (u-p)**2+(v-q)**2<32**2 for p,q,r in placed)
+                    if clear and all((w:=sample(local,u+12*dx,v+12*dy,floor)) is not None and abs(w-floor)<=8
+                                     for dx,dy in directions):
+                        best=(distance,(u,v,floor))
+                for dx,dy in directions:
+                    i,j=u+stride*dx,v+stride*dy
+                    if (i,j) in seen or (i-x)**2+(j-y)**2>540**2:continue
+                    w=sample(local,i,j,floor)
+                    if w is not None and abs(w-floor)<=8 and abs(w-h)<=20:
+                        seen.add((i,j))
+                        queue.append((i,j,w))
+            if best is not None:return best[1]
     return resolve
 
 
@@ -64,14 +113,23 @@ def populate(host,rows,offset,seed=1,world=None,story=False,issues=None):
     combat=random.Random(seed)
     loot=random.Random(seed)
     resolve=grounded(world) if world is not None else None
+    recover=None
+    containers=[]
     actors=[]
     counts=Counter()
 
     def place(kind,pos,angle,props):
+        nonlocal recover
         # Wall-mounted pictures retain their authored height and orientation.
         if resolve and not kind.lower().startswith("gothpic") and (kind.lower() in stage.ACTORS or kind in DIRECT or kind=="NPC"
                         or "autocontainer" in props or "autochest" in props):
-            supported=resolve(pos)
+            supported=resolve(pos,48 if kind.lower()=="cthulu" else 0)
+            if kind.lower()=="chest" or "autocontainer" in props or "autochest" in props:
+                if supported is None:
+                    if recover is None:recover=container_landing(world,rows)
+                    supported=recover(pos,containers)
+                    if supported is not None:counts["recovered-container"]+=1
+                containers.append(supported or pos)
             if supported is None:counts["check-floor:"+kind]+=1
             elif supported!=pos:
                 pos=supported
@@ -129,7 +187,7 @@ def populate(host,rows,offset,seed=1,world=None,story=False,issues=None):
         if kind in stage.SPAWNERS:
             if not props:continue
             types,*_=stage.spawn_spec(props)
-            missing={"npc","cthulu"}.intersection(types)
+            missing={"npc"}.intersection(types)
             if missing:
                 unavailable("unbound:"+",".join(sorted(missing)),kind,pos,props)
                 continue
@@ -175,3 +233,14 @@ def verify_encounter(log,name):
         health[key]=float(hp)
     print(name,len(health),"actors",len(hits),"damaged",flush=True)
     require(hits,"No enemy health change in "+name)
+    if name=="khathuun":
+        # The chosen landing is at local zero on the cave floor. A bad
+        # collision radius previously let other living actors fall ~600 units.
+        heights=[float(z) for hp,z in re.findall(
+            r"hp=([\d.-]+) max=[\d.]+ mesh=cthulu\.vif state=\d+ xyz=[\d.-]+,[\d.-]+,([\d.-]+)",visit)
+            if float(hp)>0]
+        require(heights and min(heights)>-100,"Cthulu dropped through the encounter floor")
+        deaths={(actor,serial,maximum) for actor,serial,hp,maximum in re.findall(
+            r"campaign-actor\] frame=\d+ actor=(\w+) serial=(\d+) hp=([\d.-]+) max=([\d.]+) mesh=cthulu\.vif state=20\b",visit)
+            if float(hp)<=0}
+        require(hits & deaths,"No damaged Cthulu entered its death state")

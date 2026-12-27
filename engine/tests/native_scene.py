@@ -393,7 +393,9 @@ def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecy
                         args.extend(["--axis",f"{move+60}:{axis}:{255-value}:{duration}"])
         if (folder/"encounter.txt").exists():
             steps=1
-            for t in range(4000+delay,4450+delay,24):
+            khathuun=(folder/"encounter.txt").read_text()=="khathuun"
+            combat_end=5600 if khathuun else 4450
+            for t in range((3950 if khathuun else 4000)+delay,combat_end+delay,18 if khathuun else 24):
                 args.extend(["--press",f"{t}:cross:10"])
         populated=(folder/"population.txt").exists()
         if populated and (folder/"walk-exit.txt").exists():
@@ -513,6 +515,8 @@ def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecy
             stop=7800+delay
         else:
             stop=trip_tick(steps,visits,delay,populated)
+            if (folder/"encounter.txt").exists():
+                stop=max(stop,combat_end+delay+50)
         args[args.index("--frames")+1]=str(stop)
     elif kelethin in ("guard","thareil"):
         env.update(kelethin_environment(folder))

@@ -161,7 +161,7 @@ FAMILIES={
     "maledarkelf":"maledarkelfarcher maledarkelfassassin maledarkelfstar maledarkelfknight maledarkelfspear maledarkelfsoldier",
     "femaledarkelf":"femaledarkelfsoldier femaledarkelfnecro",
 }
-ACTORS={key:key for key in """ant ghoul skeleton snobadge maledarkelf scorpion femaledarkelf
+ACTORS={key:key for key in """cthulu ant ghoul skeleton snobadge maledarkelf scorpion femaledarkelf
     firebeetle badger ulthork barrel vampire cyclopsgrey demon froglock seamonster
     ghulblue bbeetle chest chestcav gold lavamonster lbeetle watskel orc powderkeg blackwidow""".split()}
 ACTORS.update((key,base) for base,variants in FAMILIES.items() for key in variants.split())

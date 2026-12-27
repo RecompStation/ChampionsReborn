@@ -356,6 +356,24 @@ def check_return(donor,host,net,edge,folder):
     assert destinations==["fay1"],edge
 
 
+def check_hatecut(net):
+    # The conditional return is separate from the automatic Act 5 handoff.
+    assert set(net.rows)-{w for edge in net.edges for w in (edge.source,edge.target)}=={
+        "intro","islcave1","hatein1","hateex1"}
+    assert {(e.source,e.target,e.action,e.gate) for e in net.edges
+            if "hatecut" in (e.source,e.target)}=={
+        ("actintro","hatecut","toAct5",""),
+        ("hatecut","airhub","loadAirplane",""),
+        ("hatecut","hate4","newWorld8f15","returne80f")}
+    rows=net.rows["hatecut"]
+    assert [kind for kind,_,_,v in rows if v.get("deathscript")=="setvc9ec"]==["TestLocation"]
+    assert [v.get("wait") for kind,_,_,v in rows if kind=="Minion"]==["1"]
+    room=Room(net.source,"hatecut",Progress())
+    assert not room.run("returne80f")
+    room.run("setvc9ec")
+    assert room.state.flags["hp_minionDead"]==1 and room.run("returne80f")
+
+
 def campaign_transfers(donor):
     total=0
     for world in con_campaign.SLOTS:
@@ -412,6 +430,7 @@ if __name__=="__main__":
             print(path,len(gates),"placements, constant under Boolean inputs",fixed)
             assert len(gates)==36 and set(fixed)=={("grass","des1"),("oceanc1","desert")}
             campaign_transfers(donor)
+            check_hatecut(net)
             finale_callbacks(donor,net)
             item_operands(donor)
             prerequisites(donor,net,gates)

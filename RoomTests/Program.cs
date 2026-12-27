@@ -601,6 +601,9 @@ try
         bool launcherDefaults = args.Contains("--launcher-defaults");
         bool nativeCon=args.Contains("--native-con");
         bool conSave=nativeCon && Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1";
+        var resumeCon=Environment.GetEnvironmentVariable("RTA_TEST_CON_RESUME");
+        if(resumeCon!=null && (!nativeCon || conSave || !Guid.TryParseExact(resumeCon,"N",out _)))
+            throw new ArgumentException("Use a retained native CON lobby ID without the save probe");
         bool joint=conSave && Environment.GetEnvironmentVariable("RTA_DISC_HOST_SAVE")=="1";
         bool decline=args.Contains("--decline-checkpoint");
         bool leavePrompt=args.Contains("--disconnect-at-checkpoint");
@@ -722,11 +725,12 @@ try
         }
         // Prepare the disposable guest installation before the host starts
         // consuming its scripted inputs. Copying a campaign can take minutes.
-        if(conSave)for(int seat=joint?0:1;seat<=1;seat++){
+        if(conSave || resumeCon!=null)for(int seat=joint || resumeCon!=null?0:1;seat<=1;seat++){
             var trial=Directory.CreateDirectory(Path.Combine(saves,$"peer{seat}")).FullName;
-            if(seat==0 && Eu(0)==Eu(1)){
-                var initial=Path.Combine(saves,"peer1","Universal");
-                var target=Path.Combine(trial,"Universal");
+            if(seat==0 && (resumeCon!=null || Eu(0)==Eu(1))){
+                var initial=resumeCon!=null?Path.Combine(engine,"games/rta/room-tests","lobby-"+resumeCon,"peer0","Universal"):
+                    Path.Combine(saves,"peer1","Universal");
+                var target=Directory.CreateDirectory(Path.Combine(trial,"Universal")).FullName;
                 var version=File.ReadAllText(Path.Combine(initial,"current")).Trim();
                 if(!ulong.TryParse(version,out _))throw new Exception("Invalid test generation");
                 Directory.CreateDirectory(Path.Combine(target,version));
@@ -783,7 +787,9 @@ try
                     }
                     if(nativeCon){
                         // Host selects New Campaign -> CON. Guest explicitly accepts.
-                        keys+=i==0
+                        keys+=i==0 && resumeCon!=null
+                            ?" --press 3200:down --press 3250:down --press 3300:down --press 3400:cross --press 3450:down --press 3500:cross --press 3550:up --press 3600:cross --press 3650:cross --press 3700:cross"
+                            :i==0
                             ?" --press 3200:down --press 3250:down --press 3300:down --press 3400:cross --press 3450:cross --press 3500:up --press 3550:cross"
                             :" --press 3900:down --press 3950:down --press 4000:cross";
                     }else if(i==0 && !loadCampaign && arena==0){
@@ -888,11 +894,11 @@ try
                     p.Environment["RTA_CON_ASSETS"]=Environment.GetEnvironmentVariable(Eu(i)?"RTA_TEST_CON_EU":"RTA_TEST_CON_US")
                         ?? throw new ArgumentException("Provide prepared CON assets for each host disc");
                     p.Environment["RTA_CON_PROFILE"]=args.Contains("--con-eu")?"con-eu":"con-us";
-                    if(conSave){
+                    if(conSave || resumeCon!=null){
                         p.Environment["RTA_CONTENT_V1"]="1|";
                         p.Environment["RTA_CONTENT_HASH"]=Convert.ToHexString(
                             System.Security.Cryptography.SHA256.HashData("1|"u8)).ToLowerInvariant();
-                        if(i==1 || joint){
+                        if(i==1 || joint || resumeCon!=null){
                             var trial=p.Environment["RTA_SAVES"]!;
                             p.Environment["RTA_CON_ASSETS"]=trial;
                             p.Environment["RTA_SAVES"]=Directory.CreateDirectory(Path.Combine(trial,"Universal")).FullName;
@@ -1127,6 +1133,8 @@ try
                        !log.Contains($"native roster {count} local P{slot+1} verified"))
                         throw new Exception($"Incorrect or duplicate room assignment {slot}");
                     if(nativeCon){
+                        if(resumeCon!=null && !log.Contains("disc restored campaign hub difficulty "))
+                            throw new Exception($"Native CON resume failed P{slot+1}");
                         if(!log.Contains($"native CON selected P{slot+1} edition ") ||
                            !log.Contains("[campaign] Kelethin meshes=") ||
                            !log.Contains("disc checks verified 600 tick") || log.Contains("disc checksum mismatch"))

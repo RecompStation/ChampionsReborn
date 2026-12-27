@@ -14,6 +14,7 @@
 
 namespace ps2 {
 bool read_import_roster(std::vector<std::string>& rows);
+bool read_con_campaigns(std::vector<std::string>& rows);
 
 // Work on a transient serialized level, never on live actor pointers.
 

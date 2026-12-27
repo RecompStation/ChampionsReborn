@@ -52,6 +52,8 @@ inline auto output(const char *suffix){
     return os::path(os::env("RTA_SCENE_DIR"))/("scene-"+std::to_string(target)+suffix);
 }
 inline bool valid(unsigned p,unsigned bytes){
+    if(p>=campaign::cthuluResources && p<campaign::cthuluResources+0x600 && campaign::cthuluInstalled && campaign::kelethin.selected.load())
+        return !(p&3) && bytes<=campaign::cthuluResources+0x600-p;
     if(p>=campaign::orcResources && p<(campaign::orcVtable+0x200) && campaign::orcInstalled && campaign::kelethin.selected.load())
         return !(p&3) && bytes<=(campaign::orcVtable+0x200)-p;
     return p>=0x100000 && !(p&3) && p<=0x2000000-bytes;
@@ -438,7 +440,7 @@ struct ActorPool {
             return end && std::string_view(str,end-str).ends_with(".vif");
         };
         unsigned archive=ld32(p+36);
-        if(valid(archive,16) && (ld16(p+562) || archive==campaign::orcResources) && vif(ld32(archive+8),80) && mesh(ld32(archive+12)))
+        if(valid(archive,16) && (ld16(p+562) || archive==campaign::orcResources || archive==campaign::cthuluResources) && vif(ld32(archive+8),80) && mesh(ld32(archive+12)))
             return ld32(archive+12);
         // Scripted characters store the archive names inline. Smaller
         // animated ambient actors have a resident mesh/texture pair.
@@ -1144,7 +1146,7 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
         // resident model's paired TEX to disambiguate the imported material.
         unsigned texture=ld32(p+1064)==model?ld32(p+1068):0;
         unsigned archive=ld32(p+36);
-        if(!texture && !preview.outfit && (ld16(p+562) || archive==campaign::orcResources) && valid(archive,24) && ld32(archive+12)==model){
+        if(!texture && !preview.outfit && (ld16(p+562) || archive==campaign::orcResources || archive==campaign::cthuluResources) && valid(archive,24) && ld32(archive+12)==model){
             unsigned name=ld32(archive+16),image=ld32(archive+20);
             if(valid(name,80) && valid(image,768)){
                 auto s=reinterpret_cast<const char*>(g_ram+name);
@@ -1162,15 +1164,16 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
         using champions::EntityKind;
         auto kind=preview.outfit?EntityKind::preview:
             ld32(p+1064)==model?EntityKind::npc:
-            (ld16(p+562) || archive==campaign::orcResources) && valid(ld32(p+36),16)?EntityKind::enemy:EntityKind::actor;
+            (ld16(p+562) || archive==campaign::orcResources || archive==campaign::cthuluResources) && valid(ld32(p+36),16)?EntityKind::enemy:EntityKind::actor;
         if(kind==EntityKind::enemy && ld32(archive+12)==model)enemyGear(p,model,archive,desc==0x4516c8);
         if(kind==EntityKind::enemy && campaign::kelethin.selected.load() && frame_count()%10==0){
             const auto name=ld32(archive+8);
             const char* mesh=ld32(archive+12)==model && valid(name,64)
                 ?reinterpret_cast<const char*>(g_ram+name):"unknown";
-            std::fprintf(stderr,"[campaign-actor] frame=%llu actor=%x serial=%u hp=%.2f max=%.2f mesh=%.64s\n",
+            std::fprintf(stderr,"[campaign-actor] frame=%llu actor=%x serial=%u hp=%.2f max=%.2f mesh=%.64s state=%u xyz=%.1f,%.1f,%.1f\n",
                 (unsigned long long)frame_count(),p,ld32(p+72),std::bit_cast<float>(ld32(p+552)),
-                std::bit_cast<float>(ld32(p+556)),mesh);
+                std::bit_cast<float>(ld32(p+556)),mesh,ld16(p+562),std::bit_cast<float>(ld32(p+16)),
+                std::bit_cast<float>(ld32(p+20)),std::bit_cast<float>(ld32(p+24)));
         }
         models.classify(first,kind);
         if(models.poses>first+1)models.classify(first+1,EntityKind::equipment,first);

@@ -193,16 +193,22 @@ def assemble(host,source,folder,selection,hub_only=False):
         # for inspection, never use this policy for story transfers.
         donor=source.world(name)
         if encounter:
-            placed,_=con_population.populate(host,rows,(0,0,0))
             from con_routes import landing
             grid=layout.collision(donor)
+            placed,_=con_population.populate(host,rows,(0,0,0),world=grid)
+            approaches=[]
             for kind,xyz,angle,props in placed:
                 if kind.lower() not in stage.ACTORS or kind.lower() in con_population.LOOT:continue
-                approach=(xyz[0]-85,xyz[1],xyz[2])
-                try:point=landing(grid,con_rooms.Entry(approach,angle,"","",True,None),32)
+                distance=45 if kind.lower()=="cthulu" else 85
+                approach=(xyz[0]-distance,xyz[1],xyz[2])
+                try:candidate=landing(grid,con_rooms.Entry(approach,angle,"","",True,None),32)
                 except ValueError:continue
-                if math.dist(approach,point)<32:break
-            else:raise ValueError("No supported enemy spawn in "+name)
+                error=math.dist(approach,candidate)
+                if error<32:
+                    approaches.append((error,candidate,kind,xyz))
+                    if kind.lower()!="cthulu" or error<4:break
+            if not approaches:raise ValueError("No supported enemy spawn in "+name)
+            _,point,kind,xyz=min(approaches,key=lambda a:a[0])
             print("Encounter",name,kind,xyz,point,flush=True)
             (folder/"encounter.txt").write_text(name)
         elif walking:
@@ -234,7 +240,12 @@ def assemble(host,source,folder,selection,hub_only=False):
         stage.transplant(world,collision,forest=True)
         extra=list(con_layout.barriers(layout,rows,offset))
         if populated:
+            if name=="lava2":
+                from con_events import wizard_resources
+                rows=wizard_resources(host,source,folder,rows,None)
             actors,counts=con_population.populate(host,rows,offset,world=layout.collision(donor))
+            import con_cthulu
+            con_cthulu.stage(host,source,folder,actors)
             extra.extend(actors)
             print("Population",name,dict(counts),flush=True)
         members=files(rows,extra=extra)

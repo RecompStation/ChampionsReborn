@@ -1,5 +1,6 @@
 #include "ps2/rta_aspect.hpp"
 #include "ps2/rta_campaign.hpp"
+#include "ps2/rta_checkpoint.hpp"
 #include "ps2/rta_seats.hpp"
 #include "ps2/rta_room.hpp"
 #include "ps2/rta_visual.hpp"
@@ -191,6 +192,7 @@ Uint32 g_note_until = 0;
 std::string g_title_version;
 bool g_animation_hint=false;
 bool g_waiting_save = false;
+bool g_waiting_rewards = false;
 bool g_overlay_on = false;  // g_menu_picture is laid over the game's picture (the menu, or the note)
 std::uint64_t g_script_extra = 0;  // the pad script's clock goes on while the menu is open (the game's frames stand still)
 
@@ -1251,7 +1253,7 @@ void window_pixels(int &w, int &h) {
 // Makes the panel (the menu, or the note after it) for the window's size and hands it to the one who draws (or takes it away).
 void menu_paint(bool show_again = true) {
     if (show_again) g_menu_redraw = true;
-    g_overlay_on = chatting || g_waiting_save || g_menu.is_open() || !g_note_text.empty() || g_animation_hint || !g_title_version.empty();
+    g_overlay_on = chatting || g_waiting_save || g_waiting_rewards || g_menu.is_open() || !g_note_text.empty() || g_animation_hint || !g_title_version.empty();
     if (!g_overlay_on) {
 #ifdef PS2_GPU
         if (g_gpu_present) ps2::gs::gpu::set_overlay(nullptr, 0, 0, 0, 0);
@@ -1282,6 +1284,8 @@ void menu_paint(bool show_again = true) {
         const auto fit=std::size_t(std::max(1,(w*9/10-10)/6-7));
         if(chatDraft.size()>fit)label="...   ";
         quickmenu::Menu::draw_note(w,h,label+chatDraft.substr(chatDraft.size()>fit?chatDraft.size()-fit:0)+"_",g_menu_picture);
+    } else if (g_waiting_rewards) {
+        quickmenu::Menu::draw_note(w, h, "Waiting for kill rewards before saving...", g_menu_picture, "Back to cancel");
     } else if (g_waiting_save) {
         quickmenu::Menu::draw_note(w, h, "Waiting for player to save...", g_menu_picture);
     } else if (!g_note_text.empty()) {
@@ -1679,7 +1683,14 @@ void show_notice() {
         refresh_title();
     }
     const bool waiting = ps2::room::waitingForSave.load();
-    if (waiting != g_waiting_save) {
+    const bool rewards = ps2::checkpoint::waiting.load();
+    if (ps2::checkpoint::timedOut.exchange(false)) {
+        g_note_text = "Rewards still pending. Save cancelled. Try again.";
+        g_note_until = SDL_GetTicks() + 3500;
+        if (!g_menu.is_open()) menu_paint(false);
+    }
+    if (waiting != g_waiting_save || rewards != g_waiting_rewards) {
+        g_waiting_rewards = rewards;
         g_waiting_save = waiting;
         if (!g_menu.is_open()) menu_paint(false);
     }

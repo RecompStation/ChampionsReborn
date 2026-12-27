@@ -431,6 +431,33 @@ def populate(host,net,edge,actors,folder,world,slot="fay1"):
     return bind_room(host,net,edge.source,actors,folder,world,slot,room,raw,edge=edge)
 
 
+def wizard_resources(host,source,folder,rows,issues):
+    """Use the unused generic gnome archive slot for the donor's cutscene NPC."""
+    result=[]
+    for kind,pos,angle,fields in rows:
+        if kind=="NPC" and fields.get("name")=="g_wizard":
+            raw=bytearray(source.read(*source.files["bg/data/g_wizard.lmp"]))
+            size=host.archives["bg/data/g_gneric.lmp"][1]
+            require(len(raw)==132892 and size==447920 and stage.word(raw,0)==7,
+                    "Unexpected wizard or carrier archive")
+            # Alias only the resource directory. Keep the object name for
+            # show/deleteMonster and leave the actual mesh and clips intact.
+            for i,ext in enumerate((b".tex",b".vif",b"_idle.anm")):
+                at=stage.word(raw,4+i*12)
+                require(raw.startswith(b"g_wizard"+ext+b"\0",at),"Unexpected wizard resource")
+                raw[at:at+8]=b"g_gneric"
+            (folder/"wizard.lmp").write_bytes(raw.ljust(size,b"\0"))
+            if issues is not None:
+                issues.append(dict(reason="missing-dialog:g_wizard",kind=kind,
+                                   position=pos,fields=dict(fields)))
+            # Both discs supply wizcut.dbin but no g_wizard.dbin.
+            fields=dict(fields,lumpname="g_gneric")
+            fields.pop("dialogscript",None)
+            fields["showname"]=fields["showname"].rstrip(' "')
+        result.append((kind,pos,angle,fields))
+    return result
+
+
 def bind_room(host,net,location,actors,folder,world,slot,room,raw,*,edge=None,destinations=None,issues=None):
     """Keep the whole event graph for gameplay, or one edge for a pair replay."""
     import con_population
@@ -484,7 +511,11 @@ def bind_room(host,net,location,actors,folder,world,slot,room,raw,*,edge=None,de
             struct.pack_into("<I",raw,at,stage.word(raw,at)+len(literal))
     strings=b"\0".join(rename.get(word.lower(),word) for word in strings.split(b"\0"))
     raw[data:end]=b"".join(strings[i:i+4][::-1] for i in range(0,len(strings),4))
+    if location=="lava2" and "g_wizard.dbin" not in room.entries:
+        rows=wizard_resources(host,net.source,folder,rows,issues)
     active,counts=con_population.populate(host,rows,(0,0,0),world=world,story=True,issues=issues)
+    import con_cthulu
+    con_cthulu.stage(host,net.source,folder,active)
     if any(k=="SuperOrc" for k,*_ in active) and not (folder/"superorc.bin").exists():
         import con_superorc
         (folder/"superorc.bin").write_bytes(con_superorc.generate(net.source,host))

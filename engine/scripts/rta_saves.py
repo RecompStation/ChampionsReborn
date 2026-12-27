@@ -449,14 +449,27 @@ if __name__ == '__main__':
         sys.stdout.buffer.write(len(records).to_bytes(4, "little"))
         for record in records:
             sys.stdout.buffer.write(record)
-    elif sys.argv[1] in ('load-kelethin','store-kelethin'):
+    elif sys.argv[1] in ('load-kelethin','store-kelethin','con-lobby'):
         import rta_library
         if (os.environ.get("RTA_CON_CHECKPOINTS")!="1" or not os.environ.get("RTA_LIBRARY_SESSION")
                 or (not rta_library.permanent_con(root) and root!=Path(os.environ["RTA_CON_ASSETS"])/"Universal")
                 or root.is_symlink()
                 or (os.name=="nt" and root.is_junction())):
             raise ValueError("Invalid CON checkpoint library.")
-        if sys.argv[1]=="store-kelethin":
+        if sys.argv[1]=="con-lobby":
+            # One immutable generation for both the labels and the selected
+            # world. Never offer the synthetic import preview as a campaign.
+            with rta_library.locked(root):
+                version=rta_library.pointer(root)
+                book=rta_library.read(root,version)
+                if version and book["gameplay"]!=os.environ["RTA_CONTENT_HASH"]:
+                    raise ValueError("Run the launcher to upgrade saves.")
+                rta_library.check_con_session(book,root)
+                rows=[bytes([i])+rta_library.con_slot(book,key)
+                      for i,key in enumerate(rta_library.native_slots(book,True)) if key]
+            sys.stdout.buffer.write(len(rows).to_bytes(4,"little"))
+            for row in rows:sys.stdout.buffer.write(row)
+        elif sys.argv[1]=="store-kelethin":
             guest=None
             if len(sys.argv)>2:
                 if len(sys.argv)!=3 or sys.argv[2] not in ("1","2","3"):

@@ -138,9 +138,11 @@ def reward_state(scratch,tick,eu):
     return level,xp,gold,bags,drops
 
 
-def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=False,prepared=None):
+def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=False,cancel=False,prepared=None):
     if prepared and (not campaign or room!="hub"):
         raise ValueError("Prepared archives require the ordinary campaign opening")
+    if cancel and not pending:
+        raise ValueError("Cancellation requires a pending checkpoint")
     if pending and (not campaign or room!="hub"):
         raise ValueError("Pending death replay requires the campaign opening")
     eu = game!="rta"
@@ -148,6 +150,7 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=F
     runner = ENGINE/"build"/("native-"+game)/("ps2run.exe" if os.name=="nt" else "ps2run")
     root = folder/"Universal"
     env = checkpoint_environment(game,folder)
+    if pending:env["RTA_CON_REWARD_TRACE"]="1"
     assets=folder
     if campaign:
         assets=prepared or folder/"assets"
@@ -159,7 +162,9 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=F
     spawns = set()
     remaining = {}
     dying = set()
+    uninterrupted = set()
     rewards = {}
+    awards = {}
 
     def run(stage,stop,*,repeat=False):
         output = folder/("repeat" if repeat else stage)
@@ -184,8 +189,12 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=F
             # Let nearby guards finish their fight and settle death callbacks.
             if not pending:
                 end+=1600
-            for t,key in [(100,"8000"),(550,"4000"),(950,"4000"),
-                          (1400,"4000"),(1850,"4000")]:
+            elif not eu:
+                end+=25  # US guard lands the lethal hit just before +120.
+            buttons=[(100,"8000"),(550,"4000"),(950,"4000"),(1400,"4000"),(1850,"4000")]
+            if cancel:
+                buttons.insert(1,(115,"2000"))
+            for t,key in buttons:
                 rows.append(f"p1 {end+t} {key} 128 128 128 128 255 255 1")
                 rows.append(f"p1 {end+t+6} 0000 128 128 128 128 255 255 1")
             stop=end+2351
@@ -193,7 +202,7 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=F
             trial.write_text("\n".join(rows+[f"e {stop-1}"])+"\n")
             args.extend(["--replay",trial])
             args[args.index("--frames")+1]=str(stop)
-            shots=(end+60,end+350,end+800,end+2200)
+            shots=(end+115 if pending else end+60,end+350,end+800,end+2200)
         elif stage=="save":
             for t in range(600,2000+delay,100):
                 press(t)
@@ -236,7 +245,7 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=F
         # Sample the paused save and the first populated frame after load.
         # Village guards keep fighting independently once the menu closes.
         if campaign and stage=="save":
-            tick=end+1150
+            tick=end+(800 if pending else 1150)
         elif campaign and stage=="resume":
             tick=6450 if eu else 5200
         samples=[tick]
@@ -244,12 +253,21 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=F
             samples.append(stop-101)
         if pending and stage=="resume":
             samples.extend([tick+350,stop+delay_frames-101])
+        captures=samples+([end+95] if pending and stage=="save" else [])
         with tempfile.TemporaryDirectory(dir=output) as scratch, (output/"run.log").open("wb") as log:
             subprocess.run(args,cwd=ENGINE,env=dict(os.environ,
-                           PS2_CAPTURE_AOT_DIR=scratch,PS2_CAPTURE_AOT_FRAMES=",".join(map(str,samples)),
+                           PS2_CAPTURE_AOT_DIR=scratch,PS2_CAPTURE_AOT_FRAMES=",".join(map(str,captures)),
                            PS2_CAPTURE_AOT_BASES=("0x4d8000," if pending else "")+"0x630000,0x1000000",RTA_LIBRARY_BASE=lib.pointer(root),
                            RTA_LIBRARY_SESSION=lib.identifier()),stdout=log,stderr=subprocess.STDOUT,
                            timeout=300,check=True)
+            if cancel:
+                log.flush()
+                text=(output/"run.log").read_text(errors="replace")
+                assert text.index("[checkpoint] waiting") < text.index("[checkpoint] wait cancelled")
+                assert "[checkpoint] kill credit settled" not in text
+                assert "folder save committed" not in text.split("[checkpoint] waiting",1)[1]
+                assert "unmapped" not in text and "folder save failed" not in text
+                return text
             if stage!="rta" and room=="hub":
                 from con_entry import goblin_count, goblin_roster
                 roster = goblin_roster(scratch,tick,eu)
@@ -267,8 +285,16 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=F
                 print(stage,"quest count",count,"living",alive,"spawns",len(roster),flush=True)
                 assert len(spawns)==32 and set(roster)==spawns
                 if pending and stage=="save":
-                    dying.update(k for k,hp in roster.items() if hp<=0)
-                    assert len(dying)==1 and count==32 and alive==31
+                    before_request=goblin_roster(scratch,end+95,eu)
+                    dying.update(k for k,hp in before_request.items() if hp<=0)
+                    assert len(dying)==1 and goblin_count(scratch,end+95)==32
+                    assert count==alive==31 and states[0][1]==67
+                    assert all(roster[k]<=0 for k in dying)
+                    settled=goblin_roster(scratch,samples[-1],eu)
+                    uninterrupted.update(k for k,v in settled.items() if v<=0)
+                    assert set(settled)==spawns and dying<=uninterrupted
+                    assert goblin_count(scratch,samples[-1])==len(spawns-uninterrupted)
+                    print("Uninterrupted defeated",len(uninterrupted),flush=True)
                 elif pending:
                     # A kill is credited only after the guest callback. The
                     # first load sample can precede it. Follow the same spawn
@@ -282,15 +308,40 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=F
                         assert set(actors)==spawns and 0<len(live)<=left<=previous
                         previous=left
                     assert left==len(live)<32 and not dying&live
+                    print("Restored defeated",len(spawns-live),"same spawns",
+                          spawns-live==uninterrupted,"XP difference",
+                          states[-1][1]-rewards["save"][-1][1],flush=True)
                     # These two guard fights differ between discs. Compare
                     # the same restored encounter before and after it settles.
-                    assert states[0]==rewards["save"][0]
-                    assert states[1][1]>states[0][1] and states[1][:4]==states[2][:4]
+                    # Compare owned items, not uncollected ground effects.
+                    # The repeat run still compares every drop at each tick.
+                    assert states[0][:4]==rewards["save"][0][:4]
+                    assert count==alive==remaining["save"] and not dying & {k for k,h in roster.items() if h>0}
+                    assert states[1][1]>=states[0][1] and states[1][:4]==states[2][:4]
                 else:
                     assert count==alive
                 if campaign and stage=="resume" and not pending:
                     assert count==remaining["save"] and 0<count<32, remaining
         text = (output/"run.log").read_text(errors="replace")
+        if pending and stage!="rta":
+            credited={}
+            for amount,spawn in re.findall(r"\[campaign-xp\] seat=0 amount=(\d+) spawn=([0-9a-f]{24})",text):
+                key=struct.pack("<III",*(int(spawn[i:i+8],16) for i in (0,8,16)))
+                assert key in spawns and key not in credited,"Unknown or duplicate kill credit"
+                credited[key]=int(amount)
+            if stage=="save":
+                assert text.index("[checkpoint] waiting") < text.index("[campaign-xp]") < text.index("[checkpoint] kill credit settled") < text.rindex("folder save committed")
+                assert sum(credited[k] for k in dying)==states[0][1]
+            else:
+                assert dying.isdisjoint(credited),"Reload paid the saved kill twice"
+            assert sum(credited.values())==states[-1][1]-(states[0][1] if stage=="resume" else 0)
+            assert awards.setdefault(stage,credited)==credited
+            if stage=="resume":
+                for key in credited.keys() & awards["save"].keys():
+                    assert credited[key]==awards["save"][key]
+                print("Uninterrupted-only awards",
+                      [v for k,v in awards["save"].items() if k not in credited and k not in dying],
+                      "saved kill retained",states[0][1],flush=True)
         assert "unmapped" not in text
         assert "folder save failed" not in text and "card switch failed" not in text
         assert "[campaign] selected="+("rta" if stage=="rta" else "con") in text
@@ -309,6 +360,11 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=F
         if room!="hub":
             target=stage_hub(iso,donor,folder,room,True)
         save_log=run("save",5701)
+        if cancel:
+            assert "[campaign-xp]" in save_log
+            assert not any(lib.native_slots(lib.read(root,lib.pointer(root)),True))
+            print(game,"Back cancelled pending save without writing a campaign slot")
+            return
         version = lib.pointer(root)
         before = lib.read(root,version)
         key = before["kelethin_slots"][0]

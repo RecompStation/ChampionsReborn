@@ -1104,6 +1104,15 @@ int main(int argc, char **argv) {
                 }
                 if(!links.eof() || entry.links.size()!=entry.trips.size())return 1;
             }
+            std::ifstream wizard(ps2::os::path(trial)/"wizard.lmp",std::ios::binary);
+            if(wizard){
+                auto slot=ps2::disc::find("bg/data/g_gneric.lmp");
+                if(!slot || slot->size!=447920)return 1;
+                entry.wizardOffset=std::uint64_t(slot->sector)*2048;
+                entry.wizard.resize(slot->size);
+                if(!wizard.read(reinterpret_cast<char*>(entry.wizard.data()),entry.wizard.size()) ||
+                   wizard.peek()!=EOF)return 1;
+            }
             auto words=ps2::disc::find("bg/data/gtext.lmp");
             std::ifstream text(ps2::os::path(trial)/"gtext.lmp",std::ios::binary);
             if(!words || !words->size || words->size>2*1024*1024)return 1;
@@ -1132,6 +1141,16 @@ int main(int argc, char **argv) {
                 if(!orc.read(reinterpret_cast<char*>(image.data()),image.size()) || orc.peek()!=EOF ||
                    !ps2::campaign::validOrcImage(name=="SLES_530.39")){
                     std::fprintf(stderr,"[campaign] Invalid SuperOrc module\n");
+                    return 1;
+                }
+            }
+            std::ifstream creature(ps2::os::path(trial)/"cthulu.bin",std::ios::binary);
+            if(creature){
+                auto& image=ps2::campaign::cthuluImage;
+                image.resize(ps2::campaign::orcSize);
+                if(!creature.read(reinterpret_cast<char*>(image.data()),image.size()) || creature.peek()!=EOF ||
+                   !ps2::campaign::validCthuluImage(name=="SLES_530.39")){
+                    std::fprintf(stderr,"[campaign] Invalid Cthulu module\n");
                     return 1;
                 }
             }

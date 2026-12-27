@@ -1,5 +1,14 @@
 # P5 in-game accessibility checks
 
+## Current repair evidence
+
+The older counts below describe the original failures. The new archive scan resolves 6,998 US and 6,654 EU groups. The remaining Ocefloor record at approximately (-796, 8201, -123) contains only chance, radius, count and `1,npc`. Neither edition names an actor. Keep the unresolved record and never spawn a substitute.
+
+* Across all four pairings, 71 layouts now include 2,566 combat placements and 91 NPCs each. The 18 previously unresolved Khathuun groups contribute 43 Cthulu placements. Use `con_entry.py RTA_ISO DONOR --travel encounter khathuun` to require damage and a death on the same Cthulu mesh. This is a disposable encounter, separate from campaign acceptance.
+* Lava2 now stages the source wizard archive using an unused host resource slot. The object retains its name for the wizard script. The source supplies wizcut.dbin but no g_wizard.dbin. Keep interactive speech unresolved. Inspect the elevated wizard in the cinematic before changing its authored height.
+* Seven previously unsupported containers found locally connected placements in Des1, Frozesea and Gothic2. Each regional route audit found 98 pairs, 309 floor paths, eight terminal walls and 18 closed branches. These are geometry results, not new native exit passes.
+* On both discs the Act 5 transfer enters Hatecut and loadAirplane leads to Airhub. The conditional push back to Hate4 checks hp_minionDead. Only a TestLocation marker owns setvc9ec. The waiting Minion has no such property. The script test verifies both branches but a live marker death remains unproven. The route graph has no links to hateex1, hatein1, intro or islcave1. Do not add synthetic connections.
+
 P5 remains open. Use the [baseline map](campaign-accessibility.md) for the full inventory and the [passed fixture list](campaign-gap-checks.csv) for the exact placements verified in this sweep. Join on host, disc, source, target and exit number. A missing row means no complete passing fixture in this set. Several checks overlap.
 
 ## P6 shared repairs and P5 retests

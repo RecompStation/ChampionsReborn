@@ -1057,7 +1057,7 @@ def run():
     parser.add_argument("--prepared",type=lambda p:Path(p).resolve(),
                         help="Read a built campaign with an isolated permanent-mode library for the normal menu replay")
     parser.add_argument("--play",action="store_true",help="Run manually in the game window")
-    parser.add_argument("--arrival", choices=("village","patrol","shop","guard","baskets","edge","fall","portal","quest","forest","caves","clear","gear","walk","respawn","journey","campaign","faydark","greetings","thareil","checkpoint","act-checkpoints","campaign-checkpoint","pending-checkpoint","acceptance"),default="village")
+    parser.add_argument("--arrival", choices=("village","patrol","shop","guard","baskets","edge","fall","portal","quest","forest","caves","clear","gear","walk","respawn","journey","campaign","faydark","greetings","thareil","checkpoint","act-checkpoints","campaign-checkpoint","pending-checkpoint","cancel-checkpoint","acceptance"),default="village")
     parser.add_argument("--rta-control",action="store_true",help="Back out, reopen Campaign and enter RTA")
     parser.add_argument("--party",action="store_true",help="Replay Reborn's local two-player inventory test")
     parser.add_argument("--import-from",type=Path,help="Exercise a disposable copy of a populated Universal library")
@@ -1086,7 +1086,7 @@ def run():
     parser.add_argument("--travel",nargs="+",help="Disposable CON world names in visit order, or all")
     args = parser.parse_args()
     if args.prepared and (args.play or args.route or args.arrival not in
-                          ("campaign","faydark","campaign-checkpoint","pending-checkpoint")):
+                          ("campaign","faydark","campaign-checkpoint","pending-checkpoint","cancel-checkpoint")):
         parser.error("--prepared requires an automated campaign or checkpoint replay")
     if args.local_outbound and not args.return_approach:
         parser.error("--local-outbound requires --return-approach")
@@ -1137,7 +1137,7 @@ def run():
         parser.error("--party requires an automated village or populated route run")
     if args.arrival=="fall" and args.play:
         parser.error("The forced fall requires an automated disposable card")
-    if args.arrival in ("clear","quest","forest","caves","gear","walk","respawn","journey","campaign","faydark","greetings","thareil","checkpoint","act-checkpoints","campaign-checkpoint","pending-checkpoint","acceptance") and args.play:
+    if args.arrival in ("clear","quest","forest","caves","gear","walk","respawn","journey","campaign","faydark","greetings","thareil","checkpoint","act-checkpoints","campaign-checkpoint","pending-checkpoint","cancel-checkpoint","acceptance") and args.play:
         parser.error("This test fixture requires -Automated via Test-Kelethin.ps1")
     iso = args.iso.resolve()
     profile = rta_profile.identify(iso)
@@ -1304,10 +1304,11 @@ def run():
             trial.mkdir()
             check_checkpoint(iso,game,args.donor.resolve(),trial,room)
         return
-    if args.arrival in ("checkpoint","campaign-checkpoint","pending-checkpoint"):
+    if args.arrival in ("checkpoint","campaign-checkpoint","pending-checkpoint","cancel-checkpoint"):
         from con_checkpoint import check_checkpoint
         return check_checkpoint(iso,game,args.donor.resolve(),folder,campaign=args.arrival!="checkpoint",
-                                pending=args.arrival=="pending-checkpoint",prepared=args.prepared)
+                                pending=args.arrival in ("pending-checkpoint","cancel-checkpoint"),
+                                cancel=args.arrival=="cancel-checkpoint",prepared=args.prepared)
     if args.arrival=="faydark":
         import json
         if game!="rta" or json.loads((args.donor/"con.json").read_text())["profile"]!="con-us":

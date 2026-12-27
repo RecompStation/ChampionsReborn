@@ -60,6 +60,8 @@ struct Entry {
     std::vector<std::uint8_t> forest;
     std::uint64_t textOffset{};
     std::vector<std::uint8_t> text;
+    std::uint64_t wizardOffset{};
+    std::vector<std::uint8_t> wizard;
     std::atomic<bool> selected{false};
     bool checkpoints=false;
     bool permanent=false;
@@ -123,6 +125,7 @@ struct Entry {
         // The title loads the shared vocabulary before campaign selection.
         if(!text.empty())copyRange(start,data,size,textOffset,text);
         if(selected.load()){
+            if(!wizard.empty())copyRange(start,data,size,wizardOffset,wizard);
             copyRange(start,data,size,offset,archive);
             if(start<=offset && start+size>offset)
                 std::fprintf(stderr,"[campaign] village read cleared=%d\n",int(visitedForest.load()));
@@ -172,6 +175,26 @@ inline constexpr unsigned orcBase=0xe0000, orcSize=0x4000;
 inline std::vector<std::uint8_t> orcImage;
 inline constexpr unsigned orcResources=orcBase+0x3000, orcVtable=orcBase+0x3400;
 inline std::atomic<bool> orcInstalled{false};
+inline constexpr unsigned cthuluBase=orcBase+orcSize,cthuluResources=cthuluBase+0x3000;
+inline std::vector<std::uint8_t> cthuluImage;
+inline std::atomic<bool> cthuluInstalled{false};
+inline bool isCthulu(const std::uint8_t* ram,unsigned size,unsigned key){
+    return kelethin.selected.load() && size>=cthuluBase+orcSize && key && key<=size-7 &&
+           !std::memcmp(ram+key,"cthulu",7) && cthuluImage.size()==orcSize;
+}
+inline void installCthulu(std::uint8_t* ram){
+    if(cthuluInstalled && !std::memcmp(ram+cthuluBase,cthuluImage.data(),16))return;
+    std::memcpy(ram+cthuluBase,cthuluImage.data(),orcSize);
+    cthuluInstalled=true;
+    std::fprintf(stderr,"[campaign] Cthulu module installed\n");
+}
+inline bool validCthuluImage(bool pal){
+    if(cthuluImage.size()!=orcSize)return false;
+    std::uint64_t hash=0xcbf29ce484222325ull;
+    for(auto byte:cthuluImage)hash=(hash^byte)*0x100000001b3ull;
+    return pal ? (hash==0xe61c483a863a05d3ull || hash==0x2455e669adcdeb8cull)
+               : (hash==0x40bb90d805f71502ull || hash==0xb8355631dc3c0ab9ull);
+}
 // Reject stale staging files and images built for another host ABI.
 inline bool validOrcImage(bool pal){
     if(orcImage.size()!=orcSize)return false;

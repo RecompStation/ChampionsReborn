@@ -529,7 +529,7 @@ sealed partial class OnlineRoom : IDisposable
     // Native campaigns stay in the normal controller stream. Older preview
     // clients cannot acknowledge these codes and must never start a peer.
     bool CampaignReady()=>snapshot[7] is 197 or 199
-        ? snapshot[0]==0 && joined is >=2 and <=4 && snapshot[5] is >=2 and <=4 &&
+        ? snapshot[0]<=1 && joined is >=2 and <=4 && snapshot[5] is >=2 and <=4 &&
           Enumerable.Range(0,joined).All(i=>snapshot[7*i+7]==snapshot[7] && snapshot[7*i+1]!=0)
         : ConReady();
     bool ConReady()=>snapshot[0]==0 && snapshot[7] is >=193 and <=196 && joined>=2 &&

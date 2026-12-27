@@ -119,7 +119,7 @@ struct Lobby {
         auto profile=std::getenv("RTA_CON_PROFILE");
         auto protocol=std::getenv("RTA_CON_ONLINE");
         if(!profile || !protocol || std::strcmp(protocol,"native"))return 0;
-        // Distinct from the old preview's 193..196. No native resume yet.
+        // Distinct from the old preview's 193..196.
         return !std::strcmp(profile,"con-us")?197:!std::strcmp(profile,"con-eu")?199:0;
     }
     // Launcher response for a host-only start (0 idle, 1 awaiting server, 2 offer local play).

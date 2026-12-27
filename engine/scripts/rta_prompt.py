@@ -765,6 +765,65 @@ if marker not in src:
 '''
     unit.write_text('#include "ps2/rta_campaign.hpp"\n'+src[:stop]+marker+'\n'+code+src[stop:])
 
+# CON Badger constructor, US 1ef064 / EU 1f6fd8. Both donors use the
+# same five float bit patterns. Scope this to the two Creature constructor
+# calls into setParameters and the saved Badger return address, leaving
+# other species, subsequent rescaling and ordinary RTA games untouched.
+creature=base/"unit_0002.cpp"
+body=creature.read_text()
+marker="// CON Badger parameters"
+if marker not in body:
+    pal=profile["video"]=="PAL"
+    delta=40 if pal else 0
+    entry=f"L_{0x10a620+delta:08X}:"
+    for pc in (0x10a1dc+delta,0x10a20c+delta):
+        if f"0x{pc:08X}u);" not in body:
+            raise SystemExit("Unexpected Creature constructor")
+    begin=body.index(entry)+len(entry)
+    code=f"""
+    {marker}
+    if((c.r[31].w[0]==0x{0x10a1dc+delta:x}u || c.r[31].w[0]==0x{0x10a20c+delta:x}u) &&
+       ps2::campaign::kelethin.selected.load() &&
+       ld32(c.r[29].w[0]+72)==0x{0x24527c if pal else 0x24408c:x}u){{
+        // Saved s0 holds the Badger variant. The live level name is
+        // layout + 0x85. Developer destinations can borrow the fay1 slot.
+        constexpr unsigned level=0x{int(addresses["layout"],16)+0x85:x}u;
+        bool snow=ld32(c.r[29].w[0]+48)==1;
+        bool forest=ld32(level)==0x31796166u && !ld8(level+4) &&
+                    !ps2::campaign::kelethin.destination();
+        constexpr unsigned params[][5]={{
+            {{0x41200000,0x40866666,0x40200000,0x3fe66666,0x40000000}},
+            {{0x41a00000,0x40933333,0x40400000,0x40400000,0x40900000}},
+            {{0x40c00000,0x404ccccc,0x40400000,0x3fe66666,0x40000000}}
+        }};
+        std::copy_n(params[snow?2:forest?1:0],5,&c.f[12]);
+    }}
+"""
+    # setParameters has its own 96-byte frame by the time eRand returns.
+    # Use CON's exponent and six rolls (US 1093ec..109430) with the same
+    # guest RNG and powf. Rejoin before the Reborn difficulty modifiers.
+    saved=f"""ps2::campaign::kelethin.selected.load() &&
+       (ld32(c.r[29].w[0]+32)==0x{0x10a1dc+delta:x}u ||
+        ld32(c.r[29].w[0]+32)==0x{0x10a20c+delta:x}u) &&
+       ld32(c.r[29].w[0]+168)==0x{0x24527c if pal else 0x24408c:x}u"""
+    result=f"L_{0x10a794+delta:08X}:"
+    resume="L_0010A7FC" if pal else "L_0010A7E0"
+    roll=body.index(result)+len(result)
+    power=body.index("    c.budget -= 8;",body.index(f"L_{0x10a774+delta:08X}:"))
+    if power>=roll or resume+":" not in body:
+        raise SystemExit("Unexpected Creature health calculation")
+    body=body[:roll]+f"""
+    if({saved}){{
+        unsigned factor=18u+c.r[16].w[0]%6u;
+        // Exact float encodings of 18..23, with the EE multiply.
+        c.f[20]=c.f[0];
+        c.f[0]=fp::ee::mul(c.fcr31,c.f[20],0x41800000u+((factor-16u)<<19));
+        goto {resume};
+    }}
+"""+body[roll:]
+    body=body[:power]+f"    if({saved})c.f[13]=0x3f4cccccu;\n"+body[power:]
+    creature.write_text('#include "ps2/rta_campaign.hpp"\n'+body[:begin]+code+body[begin:])
+
 # Reuse the native 1160-byte pool allocation, then select the donor's
 # constructor directly. Neither the Orc nor Orc2 constructor runs for it.
 factory=unit.with_name("unit_0016.cpp")
@@ -783,7 +842,20 @@ if marker not in body:
     body=body[:begin]+"\n"+marker+"""
     if(ps2::campaign::isSuperOrc(PS2_RAM,kRamSize,c.r[16].w[0]))set32(c.r[2],0);
 """+body[begin:]
-    factory.write_text('#include "ps2/rta_campaign.hpp"\n'+body)
+    body='#include "ps2/rta_campaign.hpp"\n'+body
+
+# Also upgrade a cached translation with the earlier SuperOrc hook.
+if "ps2::campaign::isCthulu(" not in body:
+    condition="if(ps2::campaign::isSuperOrc(PS2_RAM,kRamSize,c.r[16].w[0]))"
+    if body.count(condition)!=2:
+        raise SystemExit("Unexpected CON actor factory")
+    body=body.replace(condition+"set32",condition[:-1]+""" ||
+       ps2::campaign::isCthulu(PS2_RAM,kRamSize,c.r[16].w[0]))set32""")
+    body=body.replace(condition+"{","""if(ps2::campaign::isCthulu(PS2_RAM,kRamSize,c.r[16].w[0])){
+        ps2::campaign::installCthulu(PS2_RAM);
+        call(c,ps2::campaign::cthuluBase,depth+1);
+    }else """+condition+"{")
+    factory.write_text(body)
 
 # Room-owned dialogue can exceed the shared pre-menu vocabulary. Only
 # consult the mounted WORLD when the original lookup returned its NF: stub.
@@ -1559,3 +1631,16 @@ if profile["game"] == "rta-eu-101":
     runpy.run_path(str(Path(__file__).with_name("rta_simulation.py")))["apply"](base)
 
 patch_skills()
+
+# Defer CON savepoint activation before the browser pauses the simulation.
+for number,usa,eur,action in (
+    (0x63,0x28dc30,0x28eda4,"if(checkpoint::defer(c.r[4].w[0],c.r[5].w[0])){set32(c.r[2],0);c.pc=c.r[31].w[0];return;}"),
+    (0x29,0x1a525c,0x1a5b8c,"checkpoint::update(c,c.r[30].w[0]);")):
+    path=base/f"unit_{number:04X}.cpp"
+    body=path.read_text()
+    label_pc=eur if profile["video"]=="PAL" else usa
+    anchor=f"L_{label_pc:08X}:\n"
+    if action not in body:
+        if body.count(anchor)!=1:raise SystemExit("Missing savepoint hook")
+        path.write_text('#define RTA_CHECKPOINT_GAME\n#include "ps2/rta_checkpoint.hpp"\n'+
+                        body.replace(anchor,anchor+"    "+action+"\n"))

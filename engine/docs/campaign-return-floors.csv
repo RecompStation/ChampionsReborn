@@ -1,0 +1,1065 @@
+disc,seed,source,target,exit_number,reverse_number,distance,result
+con-us,fixed,islcaves_rondo,beachhub,1,1,346,clear
+con-us,fixed,islcaves_rondo,beachhub,1,2,283,clear
+con-us,fixed,islcaves_rondo,beachhub,1,3,139,clear
+con-us,fixed,airhub,hate3,1,1,617,clear
+con-us,fixed,gothic1,gnomehub,1,1,115,clear
+con-us,fixed,lava2,gnomehub,1,1,217,clear
+con-us,fixed,elfhub,arena1,1,1,572,clear
+con-us,fixed,elfhub,arena1,1,2,588,clear
+con-us,fixed,arena1,elfhub,1,1,270,clear
+con-us,fixed,arena1,elfhub,2,1,270,clear
+con-us,fixed,khathuun_katnn,elfhub,1,1,229,trace review
+con-us,fixed,khathuun_katne,elfhub,1,1,121,trace review
+con-us,fixed,khathuun_katone,elfhub,1,1,3671,trace review
+con-us,fixed,khathuun_katone,elfhub,1,2,167,clear
+con-us,fixed,khathuun_katone,elfhub,2,1,66,clear
+con-us,fixed,khathuun_katone,elfhub,2,2,3744,trace review
+con-us,fixed,khathuun_kattwo,elfhub,1,1,64,clear
+con-us,0,battle3,battle1,1,1,300,clear
+con-us,0,lava2,battle1,1,1,180,clear
+con-us,0,battle1,lava2,1,1,111,clear
+con-us,0,gnomehub,lava2,1,1,170,clear
+con-us,0,lava1,lava2,1,1,32,clear
+con-us,0,battle1,battle3,1,1,438,clear
+con-us,0,gothic1,battle3,1,1,353,clear
+con-us,0,battle3,gothic1,1,1,270,clear
+con-us,0,gnomehub,gothic1,1,1,187,clear
+con-us,0,gothic2,gothic1,1,1,7119,trace review
+con-us,0,gothic2,gothic1,1,2,211,clear
+con-us,0,gothic2,gothic1,2,1,187,clear
+con-us,0,gothic2,gothic1,2,2,7234,trace review
+con-us,0,beachhub,islcaves_rondo,1,1,153,clear
+con-us,0,beachhub,islcaves_rondo,2,1,153,clear
+con-us,0,beachhub,islcaves_rondo,3,1,153,clear
+con-us,0,frozesea,bronzeht,1,1,606,trace review
+con-us,0,frozesea,bronzeht,1,2,,endpoint review
+con-us,0,bronzeht,frozesea,1,1,,endpoint review
+con-us,0,bronzeht,frozesea,2,1,,endpoint review
+con-us,0,oceanc2,ocefloor,1,1,97,trace review
+con-us,0,desert,des1,1,1,144,clear
+con-us,0,des1,desert,1,1,,endpoint review
+con-us,0,des2,desert,1,1,128,clear
+con-us,0,desert,des2,1,1,108,clear
+con-us,0,elfhub,khathuun_katne,1,1,,endpoint review
+con-us,0,elfhubn,khathuun_katne,1,1,165,trace review
+con-us,0,elfhub,khathuun_katnn,1,1,104,clear
+con-us,0,elfhubn,khathuun_katnn,1,1,,endpoint review
+con-us,0,elfhub,khathuun_kattwo,1,1,200,clear
+con-us,0,elfhub,khathuun_katone,1,1,3821,trace review
+con-us,0,elfhub,khathuun_katone,1,2,,endpoint review
+con-us,0,elfhub,khathuun_katone,2,1,101,trace review
+con-us,0,elfhub,khathuun_katone,2,2,,endpoint review
+con-us,fixed,khathuun_katnn,elfhubn,1,1,80,clear
+con-us,fixed,khathuun_katne,elfhubn,1,1,186,clear
+con-us,0,orccave2,orccave3,1,1,163,clear
+con-us,fixed,faydark2,faydark1,1,1,355,clear
+con-us,fixed,faydark2,faydark1,1,2,353,trace review
+con-us,fixed,faydark2,faydark1,1,3,346,clear
+con-us,fixed,faydark2,faydark1,1,4,385,clear
+con-us,fixed,faydark2,faydark1,1,5,704,trace review
+con-us,fixed,faydark2,faydark1,2,1,355,clear
+con-us,fixed,faydark2,faydark1,2,2,353,trace review
+con-us,fixed,faydark2,faydark1,2,3,346,clear
+con-us,fixed,faydark2,faydark1,2,4,385,clear
+con-us,fixed,faydark2,faydark1,2,5,704,trace review
+con-us,fixed,faydark2,faydark1,3,1,355,clear
+con-us,fixed,faydark2,faydark1,3,2,353,trace review
+con-us,fixed,faydark2,faydark1,3,3,346,clear
+con-us,fixed,faydark2,faydark1,3,4,385,clear
+con-us,fixed,faydark2,faydark1,3,5,704,trace review
+con-us,fixed,faydark2,faydark1,4,1,355,clear
+con-us,fixed,faydark2,faydark1,4,2,353,trace review
+con-us,fixed,faydark2,faydark1,4,3,346,clear
+con-us,fixed,faydark2,faydark1,4,4,385,clear
+con-us,fixed,faydark2,faydark1,4,5,704,trace review
+con-us,fixed,faydark2,faydark1,5,1,355,clear
+con-us,fixed,faydark2,faydark1,5,2,353,trace review
+con-us,fixed,faydark2,faydark1,5,3,346,clear
+con-us,fixed,faydark2,faydark1,5,4,385,clear
+con-us,fixed,faydark2,faydark1,5,5,704,trace review
+con-us,fixed,faydark2,faydark1,6,1,355,clear
+con-us,fixed,faydark2,faydark1,6,2,353,trace review
+con-us,fixed,faydark2,faydark1,6,3,346,clear
+con-us,fixed,faydark2,faydark1,6,4,385,clear
+con-us,fixed,faydark2,faydark1,6,5,704,trace review
+con-us,fixed,faydark2,faydark1,7,1,355,clear
+con-us,fixed,faydark2,faydark1,7,2,353,trace review
+con-us,fixed,faydark2,faydark1,7,3,346,clear
+con-us,fixed,faydark2,faydark1,7,4,385,clear
+con-us,fixed,faydark2,faydark1,7,5,704,trace review
+con-us,fixed,faydark2,faydark1,8,1,355,clear
+con-us,fixed,faydark2,faydark1,8,2,353,trace review
+con-us,fixed,faydark2,faydark1,8,3,346,clear
+con-us,fixed,faydark2,faydark1,8,4,385,clear
+con-us,fixed,faydark2,faydark1,8,5,704,trace review
+con-us,fixed,faydark2,faydark1,9,1,355,clear
+con-us,fixed,faydark2,faydark1,9,2,353,trace review
+con-us,fixed,faydark2,faydark1,9,3,346,clear
+con-us,fixed,faydark2,faydark1,9,4,385,clear
+con-us,fixed,faydark2,faydark1,9,5,704,trace review
+con-us,fixed,faydark2,faydark1,10,1,355,clear
+con-us,fixed,faydark2,faydark1,10,2,353,trace review
+con-us,fixed,faydark2,faydark1,10,3,346,clear
+con-us,fixed,faydark2,faydark1,10,4,385,clear
+con-us,fixed,faydark2,faydark1,10,5,704,trace review
+con-us,fixed,faydark2,faydark1,11,1,355,clear
+con-us,fixed,faydark2,faydark1,11,2,353,trace review
+con-us,fixed,faydark2,faydark1,11,3,346,clear
+con-us,fixed,faydark2,faydark1,11,4,385,clear
+con-us,fixed,faydark2,faydark1,11,5,704,trace review
+con-us,fixed,faydark2,faydark1,12,1,355,clear
+con-us,fixed,faydark2,faydark1,12,2,353,trace review
+con-us,fixed,faydark2,faydark1,12,3,346,clear
+con-us,fixed,faydark2,faydark1,12,4,385,clear
+con-us,fixed,faydark2,faydark1,12,5,704,trace review
+con-us,fixed,faydark2,faydark1,13,1,355,clear
+con-us,fixed,faydark2,faydark1,13,2,353,trace review
+con-us,fixed,faydark2,faydark1,13,3,346,clear
+con-us,fixed,faydark2,faydark1,13,4,385,clear
+con-us,fixed,faydark2,faydark1,13,5,704,trace review
+con-us,fixed,faydark2,faydark1,14,1,355,clear
+con-us,fixed,faydark2,faydark1,14,2,353,trace review
+con-us,fixed,faydark2,faydark1,14,3,346,clear
+con-us,fixed,faydark2,faydark1,14,4,385,clear
+con-us,fixed,faydark2,faydark1,14,5,704,trace review
+con-us,fixed,faydark2,faydark1,15,1,355,clear
+con-us,fixed,faydark2,faydark1,15,2,353,trace review
+con-us,fixed,faydark2,faydark1,15,3,346,clear
+con-us,fixed,faydark2,faydark1,15,4,385,clear
+con-us,fixed,faydark2,faydark1,15,5,704,trace review
+con-us,fixed,faydark2,faydark1,16,1,355,clear
+con-us,fixed,faydark2,faydark1,16,2,353,trace review
+con-us,fixed,faydark2,faydark1,16,3,346,clear
+con-us,fixed,faydark2,faydark1,16,4,385,clear
+con-us,fixed,faydark2,faydark1,16,5,704,trace review
+con-us,fixed,faydark2,faydark1,17,1,355,clear
+con-us,fixed,faydark2,faydark1,17,2,353,trace review
+con-us,fixed,faydark2,faydark1,17,3,346,clear
+con-us,fixed,faydark2,faydark1,17,4,385,clear
+con-us,fixed,faydark2,faydark1,17,5,704,trace review
+con-us,fixed,goblin1_f0,faydark1,1,1,168,clear
+con-us,fixed,goblin1a_0,faydark1,1,1,118,clear
+con-us,fixed,goblin1a_2,faydark1,1,1,182,clear
+con-us,fixed,goblin1a_4,faydark1,1,1,134,clear
+con-us,fixed,kelethin,faydark1,1,1,123,clear
+con-us,fixed,faydark1,faydark2,1,1,546,clear
+con-us,fixed,faydark1,faydark2,1,2,486,clear
+con-us,fixed,faydark1,faydark2,1,3,485,clear
+con-us,fixed,faydark1,faydark2,1,4,585,clear
+con-us,fixed,faydark1,faydark2,1,5,538,clear
+con-us,fixed,faydark1,faydark2,1,6,483,clear
+con-us,fixed,faydark1,faydark2,1,7,486,clear
+con-us,fixed,faydark1,faydark2,1,8,552,clear
+con-us,fixed,faydark1,faydark2,1,9,539,clear
+con-us,fixed,faydark1,faydark2,1,10,536,clear
+con-us,fixed,faydark1,faydark2,1,11,518,clear
+con-us,fixed,faydark1,faydark2,1,12,605,clear
+con-us,fixed,faydark1,faydark2,1,13,602,clear
+con-us,fixed,faydark1,faydark2,1,14,597,clear
+con-us,fixed,faydark1,faydark2,1,15,588,clear
+con-us,fixed,faydark1,faydark2,1,16,575,clear
+con-us,fixed,faydark1,faydark2,1,17,840,trace review
+con-us,fixed,faydark1,faydark2,2,1,546,clear
+con-us,fixed,faydark1,faydark2,2,2,486,clear
+con-us,fixed,faydark1,faydark2,2,3,485,clear
+con-us,fixed,faydark1,faydark2,2,4,585,clear
+con-us,fixed,faydark1,faydark2,2,5,538,clear
+con-us,fixed,faydark1,faydark2,2,6,483,clear
+con-us,fixed,faydark1,faydark2,2,7,486,clear
+con-us,fixed,faydark1,faydark2,2,8,552,clear
+con-us,fixed,faydark1,faydark2,2,9,539,clear
+con-us,fixed,faydark1,faydark2,2,10,536,clear
+con-us,fixed,faydark1,faydark2,2,11,518,clear
+con-us,fixed,faydark1,faydark2,2,12,605,clear
+con-us,fixed,faydark1,faydark2,2,13,602,clear
+con-us,fixed,faydark1,faydark2,2,14,597,clear
+con-us,fixed,faydark1,faydark2,2,15,588,clear
+con-us,fixed,faydark1,faydark2,2,16,575,clear
+con-us,fixed,faydark1,faydark2,2,17,840,trace review
+con-us,fixed,faydark1,faydark2,3,1,546,clear
+con-us,fixed,faydark1,faydark2,3,2,486,clear
+con-us,fixed,faydark1,faydark2,3,3,485,clear
+con-us,fixed,faydark1,faydark2,3,4,585,clear
+con-us,fixed,faydark1,faydark2,3,5,538,clear
+con-us,fixed,faydark1,faydark2,3,6,483,clear
+con-us,fixed,faydark1,faydark2,3,7,486,clear
+con-us,fixed,faydark1,faydark2,3,8,552,clear
+con-us,fixed,faydark1,faydark2,3,9,539,clear
+con-us,fixed,faydark1,faydark2,3,10,536,clear
+con-us,fixed,faydark1,faydark2,3,11,518,clear
+con-us,fixed,faydark1,faydark2,3,12,605,clear
+con-us,fixed,faydark1,faydark2,3,13,602,clear
+con-us,fixed,faydark1,faydark2,3,14,597,clear
+con-us,fixed,faydark1,faydark2,3,15,588,clear
+con-us,fixed,faydark1,faydark2,3,16,575,clear
+con-us,fixed,faydark1,faydark2,3,17,840,trace review
+con-us,fixed,faydark1,faydark2,4,1,546,clear
+con-us,fixed,faydark1,faydark2,4,2,486,clear
+con-us,fixed,faydark1,faydark2,4,3,485,clear
+con-us,fixed,faydark1,faydark2,4,4,585,clear
+con-us,fixed,faydark1,faydark2,4,5,538,clear
+con-us,fixed,faydark1,faydark2,4,6,483,clear
+con-us,fixed,faydark1,faydark2,4,7,486,clear
+con-us,fixed,faydark1,faydark2,4,8,552,clear
+con-us,fixed,faydark1,faydark2,4,9,539,clear
+con-us,fixed,faydark1,faydark2,4,10,536,clear
+con-us,fixed,faydark1,faydark2,4,11,518,clear
+con-us,fixed,faydark1,faydark2,4,12,605,clear
+con-us,fixed,faydark1,faydark2,4,13,602,clear
+con-us,fixed,faydark1,faydark2,4,14,597,clear
+con-us,fixed,faydark1,faydark2,4,15,588,clear
+con-us,fixed,faydark1,faydark2,4,16,575,clear
+con-us,fixed,faydark1,faydark2,4,17,840,trace review
+con-us,fixed,faydark1,faydark2,5,1,546,clear
+con-us,fixed,faydark1,faydark2,5,2,486,clear
+con-us,fixed,faydark1,faydark2,5,3,485,clear
+con-us,fixed,faydark1,faydark2,5,4,585,clear
+con-us,fixed,faydark1,faydark2,5,5,538,clear
+con-us,fixed,faydark1,faydark2,5,6,483,clear
+con-us,fixed,faydark1,faydark2,5,7,486,clear
+con-us,fixed,faydark1,faydark2,5,8,552,clear
+con-us,fixed,faydark1,faydark2,5,9,539,clear
+con-us,fixed,faydark1,faydark2,5,10,536,clear
+con-us,fixed,faydark1,faydark2,5,11,518,clear
+con-us,fixed,faydark1,faydark2,5,12,605,clear
+con-us,fixed,faydark1,faydark2,5,13,602,clear
+con-us,fixed,faydark1,faydark2,5,14,597,clear
+con-us,fixed,faydark1,faydark2,5,15,588,clear
+con-us,fixed,faydark1,faydark2,5,16,575,clear
+con-us,fixed,faydark1,faydark2,5,17,840,trace review
+con-us,fixed,faydark3,faydark2,1,1,249,clear
+con-us,fixed,faydark3,faydark2,1,2,323,clear
+con-us,fixed,faydark3,faydark2,1,3,338,trace review
+con-us,fixed,faydark3,faydark2,2,1,249,clear
+con-us,fixed,faydark3,faydark2,2,2,323,clear
+con-us,fixed,faydark3,faydark2,2,3,338,trace review
+con-us,fixed,faydark3,faydark2,3,1,249,clear
+con-us,fixed,faydark3,faydark2,3,2,323,clear
+con-us,fixed,faydark3,faydark2,3,3,338,trace review
+con-us,fixed,goblin2_0,faydark2,1,1,159,clear
+con-us,fixed,goblin2_2,faydark2,1,1,120,clear
+con-us,fixed,orccave1,faydark2,1,1,111,clear
+con-us,0,faydark1,goblin1a_0,1,1,114,clear
+con-us,0,faydark1,goblin1a_2,1,1,114,clear
+con-us,0,faydark1,goblin1a_4,1,1,114,clear
+con-us,fixed,faydark1,kelethin,1,1,107,clear
+con-us,fixed,faydark1,goblin1_f0,1,1,114,clear
+con-us,fixed,goblin1_f1,goblin1_f0,1,1,242,trace review
+con-us,0,faydark2,goblin2_0,1,1,188,clear
+con-us,0,goblin2_1,goblin2_0,1,1,242,trace review
+con-us,0,faydark2,faydark3,1,1,397,clear
+con-us,0,faydark2,faydark3,1,2,492,clear
+con-us,0,faydark2,faydark3,1,3,579,trace review
+con-us,0,faydark2,faydark3,2,1,397,clear
+con-us,0,faydark2,faydark3,2,2,492,clear
+con-us,0,faydark2,faydark3,2,3,579,trace review
+con-us,0,faydark2,faydark3,3,1,397,clear
+con-us,0,faydark2,faydark3,3,2,492,clear
+con-us,0,faydark2,faydark3,3,3,579,trace review
+con-us,0,ruinint1,faydark3,1,1,259,clear
+con-us,0,faydark2,orccave1,1,1,230,clear
+con-us,0,orccave2,orccave1,1,1,148,clear
+con-us,0,faydark2,goblin2_2,1,1,188,clear
+con-us,0,goblin2_3,goblin2_2,1,1,242,trace review
+con-us,0,faydark3,ruinint1,1,1,132,clear
+con-us,0,ruinint2,ruinint1,1,1,63,clear
+con-us,fixed,goblin1_f0,goblin1_f1,1,1,110,clear
+con-us,fixed,goblin1_f2,goblin1_f1,1,1,233,trace review
+con-us,fixed,goblin1_f1,goblin1_f2,1,1,123,clear
+con-us,0,goblin2_0,goblin2_1,1,1,112,clear
+con-us,0,goblin2_2,goblin2_3,1,1,112,clear
+con-us,0,gothic1,gothic2,1,1,14043,trace review
+con-us,0,gothic1,gothic2,1,2,209,clear
+con-us,0,gothic1,gothic2,2,1,181,clear
+con-us,0,gothic1,gothic2,2,2,14315,trace review
+con-us,0,nas,gothic2,1,1,564,trace review
+con-us,0,gothic2,nas,1,1,3030,trace review
+con-us,0,gothic2,nas,2,1,3030,trace review
+con-us,0,islcaves_kerriel,island2,1,1,110,clear
+con-us,0,islcaves_decave1,island2,1,1,108,clear
+con-us,0,islcaves_decave2,island2,1,1,115,clear
+con-us,0,island2,islcaves_decave1,1,1,160,clear
+con-us,0,island2,islcaves_kerriel,1,1,160,clear
+con-us,0,kerriel,islcaves_kerriel,1,1,224,clear
+con-us,0,island2,islcaves_decave2,1,1,160,clear
+con-us,0,islcaves_kerriel,kerriel,1,1,147,clear
+con-us,0,oceanc1,kerriel,1,1,496,clear
+con-us,0,kerriel,oceanc1,1,1,113,clear
+con-us,0,lava2,lava1,1,1,91,clear
+con-us,0,ocefloor,oceanc2,1,1,58,clear
+con-us,0,orccave1,orccave2,1,1,137,clear
+con-us,0,orccave3,orccave2,1,1,,endpoint review
+con-us,0,ruinint1,ruinint2,1,1,160,clear
+con-us,1,battle3,battle1,1,1,300,clear
+con-us,1,lava2,battle1,1,1,180,clear
+con-us,1,battle1,lava2,1,1,111,clear
+con-us,1,gnomehub,lava2,1,1,170,clear
+con-us,1,lava1,lava2,1,1,32,clear
+con-us,1,battle1,battle3,1,1,438,clear
+con-us,1,gothic1,battle3,1,1,353,clear
+con-us,1,battle3,gothic1,1,1,270,clear
+con-us,1,gnomehub,gothic1,1,1,187,clear
+con-us,1,gothic2,gothic1,1,1,7119,trace review
+con-us,1,gothic2,gothic1,1,2,211,clear
+con-us,1,gothic2,gothic1,2,1,187,clear
+con-us,1,gothic2,gothic1,2,2,7234,trace review
+con-us,1,beachhub,islcaves_rondo,1,1,153,clear
+con-us,1,beachhub,islcaves_rondo,2,1,153,clear
+con-us,1,beachhub,islcaves_rondo,3,1,153,clear
+con-us,1,frozesea,bronzeht,1,1,606,trace review
+con-us,1,frozesea,bronzeht,1,2,,endpoint review
+con-us,1,bronzeht,frozesea,1,1,,endpoint review
+con-us,1,bronzeht,frozesea,2,1,,endpoint review
+con-us,1,oceanc2,ocefloor,1,1,97,trace review
+con-us,1,desert,des1,1,1,144,clear
+con-us,1,des1,desert,1,1,,endpoint review
+con-us,1,des2,desert,1,1,128,clear
+con-us,1,desert,des2,1,1,108,clear
+con-us,1,elfhub,khathuun_katne,1,1,,endpoint review
+con-us,1,elfhubn,khathuun_katne,1,1,165,trace review
+con-us,1,elfhub,khathuun_katnn,1,1,104,clear
+con-us,1,elfhubn,khathuun_katnn,1,1,,endpoint review
+con-us,1,elfhub,khathuun_kattwo,1,1,200,clear
+con-us,1,elfhub,khathuun_katone,1,1,4206,trace review
+con-us,1,elfhub,khathuun_katone,1,2,,endpoint review
+con-us,1,elfhub,khathuun_katone,2,1,101,trace review
+con-us,1,elfhub,khathuun_katone,2,2,,endpoint review
+con-us,1,orccave2,orccave3,1,1,163,clear
+con-us,1,faydark1,goblin1a_0,1,1,114,clear
+con-us,1,faydark1,goblin1a_2,1,1,114,clear
+con-us,1,faydark1,goblin1a_4,1,1,114,clear
+con-us,1,faydark2,goblin2_0,1,1,188,clear
+con-us,1,goblin2_1,goblin2_0,1,1,242,trace review
+con-us,1,faydark2,faydark3,1,1,397,clear
+con-us,1,faydark2,faydark3,1,2,492,clear
+con-us,1,faydark2,faydark3,1,3,579,trace review
+con-us,1,faydark2,faydark3,2,1,397,clear
+con-us,1,faydark2,faydark3,2,2,492,clear
+con-us,1,faydark2,faydark3,2,3,579,trace review
+con-us,1,faydark2,faydark3,3,1,397,clear
+con-us,1,faydark2,faydark3,3,2,492,clear
+con-us,1,faydark2,faydark3,3,3,579,trace review
+con-us,1,ruinint1,faydark3,1,1,259,clear
+con-us,1,faydark2,orccave1,1,1,230,clear
+con-us,1,orccave2,orccave1,1,1,148,clear
+con-us,1,faydark2,goblin2_2,1,1,188,clear
+con-us,1,goblin2_3,goblin2_2,1,1,242,trace review
+con-us,1,faydark3,ruinint1,1,1,132,clear
+con-us,1,ruinint2,ruinint1,1,1,63,clear
+con-us,1,goblin2_0,goblin2_1,1,1,112,clear
+con-us,1,goblin2_2,goblin2_3,1,1,112,clear
+con-us,1,gothic1,gothic2,1,1,14043,trace review
+con-us,1,gothic1,gothic2,1,2,209,clear
+con-us,1,gothic1,gothic2,2,1,181,clear
+con-us,1,gothic1,gothic2,2,2,14315,trace review
+con-us,1,nas,gothic2,1,1,564,trace review
+con-us,1,gothic2,nas,1,1,3035,trace review
+con-us,1,gothic2,nas,2,1,3035,trace review
+con-us,1,islcaves_kerriel,island2,1,1,110,clear
+con-us,1,islcaves_decave1,island2,1,1,108,clear
+con-us,1,islcaves_decave2,island2,1,1,115,clear
+con-us,1,island2,islcaves_decave1,1,1,160,clear
+con-us,1,island2,islcaves_kerriel,1,1,160,clear
+con-us,1,kerriel,islcaves_kerriel,1,1,224,clear
+con-us,1,island2,islcaves_decave2,1,1,160,clear
+con-us,1,islcaves_kerriel,kerriel,1,1,147,clear
+con-us,1,oceanc1,kerriel,1,1,496,clear
+con-us,1,kerriel,oceanc1,1,1,113,clear
+con-us,1,lava2,lava1,1,1,91,clear
+con-us,1,ocefloor,oceanc2,1,1,133,clear
+con-us,1,orccave1,orccave2,1,1,137,clear
+con-us,1,orccave3,orccave2,1,1,,endpoint review
+con-us,1,ruinint1,ruinint2,1,1,160,clear
+con-us,2,battle3,battle1,1,1,300,clear
+con-us,2,lava2,battle1,1,1,180,clear
+con-us,2,battle1,lava2,1,1,111,clear
+con-us,2,gnomehub,lava2,1,1,170,clear
+con-us,2,lava1,lava2,1,1,32,clear
+con-us,2,battle1,battle3,1,1,231,clear
+con-us,2,gothic1,battle3,1,1,353,clear
+con-us,2,battle3,gothic1,1,1,270,clear
+con-us,2,gnomehub,gothic1,1,1,187,clear
+con-us,2,gothic2,gothic1,1,1,7119,trace review
+con-us,2,gothic2,gothic1,1,2,211,clear
+con-us,2,gothic2,gothic1,2,1,187,clear
+con-us,2,gothic2,gothic1,2,2,7234,trace review
+con-us,2,beachhub,islcaves_rondo,1,1,153,clear
+con-us,2,beachhub,islcaves_rondo,2,1,153,clear
+con-us,2,beachhub,islcaves_rondo,3,1,153,clear
+con-us,2,frozesea,bronzeht,1,1,606,trace review
+con-us,2,frozesea,bronzeht,1,2,,endpoint review
+con-us,2,bronzeht,frozesea,1,1,,endpoint review
+con-us,2,bronzeht,frozesea,2,1,,endpoint review
+con-us,2,oceanc2,ocefloor,1,1,97,trace review
+con-us,2,desert,des1,1,1,144,clear
+con-us,2,des1,desert,1,1,,endpoint review
+con-us,2,des2,desert,1,1,128,clear
+con-us,2,desert,des2,1,1,108,clear
+con-us,2,elfhub,khathuun_katne,1,1,,endpoint review
+con-us,2,elfhubn,khathuun_katne,1,1,165,trace review
+con-us,2,elfhub,khathuun_katnn,1,1,104,clear
+con-us,2,elfhubn,khathuun_katnn,1,1,,endpoint review
+con-us,2,elfhub,khathuun_kattwo,1,1,200,clear
+con-us,2,elfhub,khathuun_katone,1,1,2680,trace review
+con-us,2,elfhub,khathuun_katone,1,2,,endpoint review
+con-us,2,elfhub,khathuun_katone,2,1,101,trace review
+con-us,2,elfhub,khathuun_katone,2,2,,endpoint review
+con-us,2,orccave2,orccave3,1,1,163,clear
+con-us,2,faydark1,goblin1a_0,1,1,114,clear
+con-us,2,faydark1,goblin1a_2,1,1,114,clear
+con-us,2,faydark1,goblin1a_4,1,1,114,clear
+con-us,2,faydark2,goblin2_0,1,1,188,clear
+con-us,2,goblin2_1,goblin2_0,1,1,242,trace review
+con-us,2,faydark2,faydark3,1,1,397,clear
+con-us,2,faydark2,faydark3,1,2,492,clear
+con-us,2,faydark2,faydark3,1,3,579,trace review
+con-us,2,faydark2,faydark3,2,1,397,clear
+con-us,2,faydark2,faydark3,2,2,492,clear
+con-us,2,faydark2,faydark3,2,3,579,trace review
+con-us,2,faydark2,faydark3,3,1,397,clear
+con-us,2,faydark2,faydark3,3,2,492,clear
+con-us,2,faydark2,faydark3,3,3,579,trace review
+con-us,2,ruinint1,faydark3,1,1,259,clear
+con-us,2,faydark2,orccave1,1,1,230,clear
+con-us,2,orccave2,orccave1,1,1,148,clear
+con-us,2,faydark2,goblin2_2,1,1,188,clear
+con-us,2,goblin2_3,goblin2_2,1,1,242,trace review
+con-us,2,faydark3,ruinint1,1,1,132,clear
+con-us,2,ruinint2,ruinint1,1,1,63,clear
+con-us,2,goblin2_0,goblin2_1,1,1,112,clear
+con-us,2,goblin2_2,goblin2_3,1,1,112,clear
+con-us,2,gothic1,gothic2,1,1,14043,trace review
+con-us,2,gothic1,gothic2,1,2,209,clear
+con-us,2,gothic1,gothic2,2,1,181,clear
+con-us,2,gothic1,gothic2,2,2,14315,trace review
+con-us,2,nas,gothic2,1,1,564,trace review
+con-us,2,gothic2,nas,1,1,2277,trace review
+con-us,2,gothic2,nas,2,1,2277,trace review
+con-us,2,islcaves_kerriel,island2,1,1,110,clear
+con-us,2,islcaves_decave1,island2,1,1,108,clear
+con-us,2,islcaves_decave2,island2,1,1,115,clear
+con-us,2,island2,islcaves_decave1,1,1,160,clear
+con-us,2,island2,islcaves_kerriel,1,1,160,clear
+con-us,2,kerriel,islcaves_kerriel,1,1,224,clear
+con-us,2,island2,islcaves_decave2,1,1,160,clear
+con-us,2,islcaves_kerriel,kerriel,1,1,147,clear
+con-us,2,oceanc1,kerriel,1,1,496,clear
+con-us,2,kerriel,oceanc1,1,1,113,clear
+con-us,2,lava2,lava1,1,1,91,clear
+con-us,2,ocefloor,oceanc2,1,1,81,clear
+con-us,2,orccave1,orccave2,1,1,137,clear
+con-us,2,orccave3,orccave2,1,1,,endpoint review
+con-us,2,ruinint1,ruinint2,1,1,160,clear
+con-us,3,battle3,battle1,1,1,300,clear
+con-us,3,lava2,battle1,1,1,180,clear
+con-us,3,battle1,lava2,1,1,111,clear
+con-us,3,gnomehub,lava2,1,1,170,clear
+con-us,3,lava1,lava2,1,1,32,clear
+con-us,3,battle1,battle3,1,1,231,clear
+con-us,3,gothic1,battle3,1,1,353,clear
+con-us,3,battle3,gothic1,1,1,270,clear
+con-us,3,gnomehub,gothic1,1,1,187,clear
+con-us,3,gothic2,gothic1,1,1,7119,trace review
+con-us,3,gothic2,gothic1,1,2,211,clear
+con-us,3,gothic2,gothic1,2,1,187,clear
+con-us,3,gothic2,gothic1,2,2,7234,trace review
+con-us,3,beachhub,islcaves_rondo,1,1,153,clear
+con-us,3,beachhub,islcaves_rondo,2,1,153,clear
+con-us,3,beachhub,islcaves_rondo,3,1,153,clear
+con-us,3,frozesea,bronzeht,1,1,606,trace review
+con-us,3,frozesea,bronzeht,1,2,,endpoint review
+con-us,3,bronzeht,frozesea,1,1,,endpoint review
+con-us,3,bronzeht,frozesea,2,1,,endpoint review
+con-us,3,oceanc2,ocefloor,1,1,97,trace review
+con-us,3,desert,des1,1,1,144,clear
+con-us,3,des1,desert,1,1,,endpoint review
+con-us,3,des2,desert,1,1,128,clear
+con-us,3,desert,des2,1,1,108,clear
+con-us,3,elfhub,khathuun_katne,1,1,,endpoint review
+con-us,3,elfhubn,khathuun_katne,1,1,165,trace review
+con-us,3,elfhub,khathuun_katnn,1,1,104,clear
+con-us,3,elfhubn,khathuun_katnn,1,1,,endpoint review
+con-us,3,elfhub,khathuun_kattwo,1,1,200,clear
+con-us,3,elfhub,khathuun_katone,1,1,1301,trace review
+con-us,3,elfhub,khathuun_katone,1,2,,endpoint review
+con-us,3,elfhub,khathuun_katone,2,1,101,trace review
+con-us,3,elfhub,khathuun_katone,2,2,,endpoint review
+con-us,3,orccave2,orccave3,1,1,163,clear
+con-us,3,faydark1,goblin1a_0,1,1,114,clear
+con-us,3,faydark1,goblin1a_2,1,1,114,clear
+con-us,3,faydark1,goblin1a_4,1,1,114,clear
+con-us,3,faydark2,goblin2_0,1,1,188,clear
+con-us,3,goblin2_1,goblin2_0,1,1,242,trace review
+con-us,3,faydark2,faydark3,1,1,397,clear
+con-us,3,faydark2,faydark3,1,2,492,clear
+con-us,3,faydark2,faydark3,1,3,579,trace review
+con-us,3,faydark2,faydark3,2,1,397,clear
+con-us,3,faydark2,faydark3,2,2,492,clear
+con-us,3,faydark2,faydark3,2,3,579,trace review
+con-us,3,faydark2,faydark3,3,1,397,clear
+con-us,3,faydark2,faydark3,3,2,492,clear
+con-us,3,faydark2,faydark3,3,3,579,trace review
+con-us,3,ruinint1,faydark3,1,1,259,clear
+con-us,3,faydark2,orccave1,1,1,230,clear
+con-us,3,orccave2,orccave1,1,1,148,clear
+con-us,3,faydark2,goblin2_2,1,1,188,clear
+con-us,3,goblin2_3,goblin2_2,1,1,242,trace review
+con-us,3,faydark3,ruinint1,1,1,132,clear
+con-us,3,ruinint2,ruinint1,1,1,63,clear
+con-us,3,goblin2_0,goblin2_1,1,1,112,clear
+con-us,3,goblin2_2,goblin2_3,1,1,112,clear
+con-us,3,gothic1,gothic2,1,1,14043,trace review
+con-us,3,gothic1,gothic2,1,2,209,clear
+con-us,3,gothic1,gothic2,2,1,181,clear
+con-us,3,gothic1,gothic2,2,2,14315,trace review
+con-us,3,nas,gothic2,1,1,564,trace review
+con-us,3,gothic2,nas,1,1,2277,trace review
+con-us,3,gothic2,nas,2,1,2277,trace review
+con-us,3,islcaves_kerriel,island2,1,1,110,clear
+con-us,3,islcaves_decave1,island2,1,1,108,clear
+con-us,3,islcaves_decave2,island2,1,1,115,clear
+con-us,3,island2,islcaves_decave1,1,1,160,clear
+con-us,3,island2,islcaves_kerriel,1,1,160,clear
+con-us,3,kerriel,islcaves_kerriel,1,1,224,clear
+con-us,3,island2,islcaves_decave2,1,1,160,clear
+con-us,3,islcaves_kerriel,kerriel,1,1,170,clear
+con-us,3,oceanc1,kerriel,1,1,496,clear
+con-us,3,kerriel,oceanc1,1,1,113,clear
+con-us,3,lava2,lava1,1,1,91,clear
+con-us,3,ocefloor,oceanc2,1,1,81,clear
+con-us,3,orccave1,orccave2,1,1,137,clear
+con-us,3,orccave3,orccave2,1,1,,endpoint review
+con-us,3,ruinint1,ruinint2,1,1,160,clear
+con-eu,fixed,islcaves_rondo,beachhub,1,1,346,clear
+con-eu,fixed,islcaves_rondo,beachhub,1,2,283,clear
+con-eu,fixed,islcaves_rondo,beachhub,1,3,139,clear
+con-eu,fixed,airhub,hate3,1,1,617,clear
+con-eu,fixed,gothic1,gnomehub,1,1,115,clear
+con-eu,fixed,lava2,gnomehub,1,1,217,clear
+con-eu,fixed,elfhub,arena1,1,1,572,clear
+con-eu,fixed,elfhub,arena1,1,2,588,clear
+con-eu,fixed,arena1,elfhub,1,1,270,clear
+con-eu,fixed,arena1,elfhub,2,1,270,clear
+con-eu,fixed,khathuun_katnn,elfhub,1,1,229,trace review
+con-eu,fixed,khathuun_katne,elfhub,1,1,121,trace review
+con-eu,fixed,khathuun_katone,elfhub,1,1,3671,trace review
+con-eu,fixed,khathuun_katone,elfhub,1,2,167,clear
+con-eu,fixed,khathuun_katone,elfhub,2,1,66,clear
+con-eu,fixed,khathuun_katone,elfhub,2,2,3744,trace review
+con-eu,fixed,khathuun_kattwo,elfhub,1,1,64,clear
+con-eu,0,battle3,battle1,1,1,300,clear
+con-eu,0,lava2,battle1,1,1,180,clear
+con-eu,0,battle1,lava2,1,1,111,clear
+con-eu,0,gnomehub,lava2,1,1,170,clear
+con-eu,0,lava1,lava2,1,1,32,clear
+con-eu,0,battle1,battle3,1,1,438,clear
+con-eu,0,gothic1,battle3,1,1,353,clear
+con-eu,0,battle3,gothic1,1,1,270,clear
+con-eu,0,gnomehub,gothic1,1,1,187,clear
+con-eu,0,gothic2,gothic1,1,1,7119,trace review
+con-eu,0,gothic2,gothic1,1,2,211,clear
+con-eu,0,gothic2,gothic1,2,1,187,clear
+con-eu,0,gothic2,gothic1,2,2,7234,trace review
+con-eu,0,beachhub,islcaves_rondo,1,1,153,clear
+con-eu,0,beachhub,islcaves_rondo,2,1,153,clear
+con-eu,0,beachhub,islcaves_rondo,3,1,153,clear
+con-eu,0,frozesea,bronzeht,1,1,606,trace review
+con-eu,0,frozesea,bronzeht,1,2,,endpoint review
+con-eu,0,bronzeht,frozesea,1,1,,endpoint review
+con-eu,0,bronzeht,frozesea,2,1,,endpoint review
+con-eu,0,oceanc2,ocefloor,1,1,97,trace review
+con-eu,0,desert,des1,1,1,144,clear
+con-eu,0,des1,desert,1,1,,endpoint review
+con-eu,0,des2,desert,1,1,128,clear
+con-eu,0,desert,des2,1,1,108,clear
+con-eu,0,elfhub,khathuun_katne,1,1,,endpoint review
+con-eu,0,elfhubn,khathuun_katne,1,1,165,trace review
+con-eu,0,elfhub,khathuun_katnn,1,1,104,clear
+con-eu,0,elfhubn,khathuun_katnn,1,1,,endpoint review
+con-eu,0,elfhub,khathuun_kattwo,1,1,200,clear
+con-eu,0,elfhub,khathuun_katone,1,1,3821,trace review
+con-eu,0,elfhub,khathuun_katone,1,2,,endpoint review
+con-eu,0,elfhub,khathuun_katone,2,1,101,trace review
+con-eu,0,elfhub,khathuun_katone,2,2,,endpoint review
+con-eu,fixed,khathuun_katnn,elfhubn,1,1,80,clear
+con-eu,fixed,khathuun_katne,elfhubn,1,1,186,clear
+con-eu,0,orccave2,orccave3,1,1,163,clear
+con-eu,fixed,faydark2,faydark1,1,1,385,clear
+con-eu,fixed,faydark2,faydark1,1,2,346,clear
+con-eu,fixed,faydark2,faydark1,1,3,353,trace review
+con-eu,fixed,faydark2,faydark1,1,4,355,clear
+con-eu,fixed,faydark2,faydark1,1,5,704,trace review
+con-eu,fixed,faydark2,faydark1,2,1,385,clear
+con-eu,fixed,faydark2,faydark1,2,2,346,clear
+con-eu,fixed,faydark2,faydark1,2,3,353,trace review
+con-eu,fixed,faydark2,faydark1,2,4,355,clear
+con-eu,fixed,faydark2,faydark1,2,5,704,trace review
+con-eu,fixed,faydark2,faydark1,3,1,385,clear
+con-eu,fixed,faydark2,faydark1,3,2,346,clear
+con-eu,fixed,faydark2,faydark1,3,3,353,trace review
+con-eu,fixed,faydark2,faydark1,3,4,355,clear
+con-eu,fixed,faydark2,faydark1,3,5,704,trace review
+con-eu,fixed,faydark2,faydark1,4,1,385,clear
+con-eu,fixed,faydark2,faydark1,4,2,346,clear
+con-eu,fixed,faydark2,faydark1,4,3,353,trace review
+con-eu,fixed,faydark2,faydark1,4,4,355,clear
+con-eu,fixed,faydark2,faydark1,4,5,704,trace review
+con-eu,fixed,faydark2,faydark1,5,1,385,clear
+con-eu,fixed,faydark2,faydark1,5,2,346,clear
+con-eu,fixed,faydark2,faydark1,5,3,353,trace review
+con-eu,fixed,faydark2,faydark1,5,4,355,clear
+con-eu,fixed,faydark2,faydark1,5,5,704,trace review
+con-eu,fixed,faydark2,faydark1,6,1,385,clear
+con-eu,fixed,faydark2,faydark1,6,2,346,clear
+con-eu,fixed,faydark2,faydark1,6,3,353,trace review
+con-eu,fixed,faydark2,faydark1,6,4,355,clear
+con-eu,fixed,faydark2,faydark1,6,5,704,trace review
+con-eu,fixed,faydark2,faydark1,7,1,385,clear
+con-eu,fixed,faydark2,faydark1,7,2,346,clear
+con-eu,fixed,faydark2,faydark1,7,3,353,trace review
+con-eu,fixed,faydark2,faydark1,7,4,355,clear
+con-eu,fixed,faydark2,faydark1,7,5,704,trace review
+con-eu,fixed,faydark2,faydark1,8,1,385,clear
+con-eu,fixed,faydark2,faydark1,8,2,346,clear
+con-eu,fixed,faydark2,faydark1,8,3,353,trace review
+con-eu,fixed,faydark2,faydark1,8,4,355,clear
+con-eu,fixed,faydark2,faydark1,8,5,704,trace review
+con-eu,fixed,faydark2,faydark1,9,1,385,clear
+con-eu,fixed,faydark2,faydark1,9,2,346,clear
+con-eu,fixed,faydark2,faydark1,9,3,353,trace review
+con-eu,fixed,faydark2,faydark1,9,4,355,clear
+con-eu,fixed,faydark2,faydark1,9,5,704,trace review
+con-eu,fixed,faydark2,faydark1,10,1,385,clear
+con-eu,fixed,faydark2,faydark1,10,2,346,clear
+con-eu,fixed,faydark2,faydark1,10,3,353,trace review
+con-eu,fixed,faydark2,faydark1,10,4,355,clear
+con-eu,fixed,faydark2,faydark1,10,5,704,trace review
+con-eu,fixed,faydark2,faydark1,11,1,385,clear
+con-eu,fixed,faydark2,faydark1,11,2,346,clear
+con-eu,fixed,faydark2,faydark1,11,3,353,trace review
+con-eu,fixed,faydark2,faydark1,11,4,355,clear
+con-eu,fixed,faydark2,faydark1,11,5,704,trace review
+con-eu,fixed,faydark2,faydark1,12,1,385,clear
+con-eu,fixed,faydark2,faydark1,12,2,346,clear
+con-eu,fixed,faydark2,faydark1,12,3,353,trace review
+con-eu,fixed,faydark2,faydark1,12,4,355,clear
+con-eu,fixed,faydark2,faydark1,12,5,704,trace review
+con-eu,fixed,faydark2,faydark1,13,1,385,clear
+con-eu,fixed,faydark2,faydark1,13,2,346,clear
+con-eu,fixed,faydark2,faydark1,13,3,353,trace review
+con-eu,fixed,faydark2,faydark1,13,4,355,clear
+con-eu,fixed,faydark2,faydark1,13,5,704,trace review
+con-eu,fixed,faydark2,faydark1,14,1,385,clear
+con-eu,fixed,faydark2,faydark1,14,2,346,clear
+con-eu,fixed,faydark2,faydark1,14,3,353,trace review
+con-eu,fixed,faydark2,faydark1,14,4,355,clear
+con-eu,fixed,faydark2,faydark1,14,5,704,trace review
+con-eu,fixed,faydark2,faydark1,15,1,385,clear
+con-eu,fixed,faydark2,faydark1,15,2,346,clear
+con-eu,fixed,faydark2,faydark1,15,3,353,trace review
+con-eu,fixed,faydark2,faydark1,15,4,355,clear
+con-eu,fixed,faydark2,faydark1,15,5,704,trace review
+con-eu,fixed,faydark2,faydark1,16,1,385,clear
+con-eu,fixed,faydark2,faydark1,16,2,346,clear
+con-eu,fixed,faydark2,faydark1,16,3,353,trace review
+con-eu,fixed,faydark2,faydark1,16,4,355,clear
+con-eu,fixed,faydark2,faydark1,16,5,704,trace review
+con-eu,fixed,faydark2,faydark1,17,1,385,clear
+con-eu,fixed,faydark2,faydark1,17,2,346,clear
+con-eu,fixed,faydark2,faydark1,17,3,353,trace review
+con-eu,fixed,faydark2,faydark1,17,4,355,clear
+con-eu,fixed,faydark2,faydark1,17,5,704,trace review
+con-eu,fixed,goblin1_f0,faydark1,1,1,168,clear
+con-eu,fixed,goblin1a_0,faydark1,1,1,134,clear
+con-eu,fixed,goblin1a_2,faydark1,1,1,118,clear
+con-eu,fixed,goblin1a_4,faydark1,1,1,150,clear
+con-eu,fixed,kelethin,faydark1,1,1,123,clear
+con-eu,fixed,faydark1,goblin1_f0,1,1,114,clear
+con-eu,fixed,goblin1_f1,goblin1_f0,1,1,242,trace review
+con-eu,0,faydark1,goblin1a_0,1,1,114,clear
+con-eu,fixed,faydark1,kelethin,1,1,107,clear
+con-eu,0,faydark1,goblin1a_2,1,1,114,clear
+con-eu,fixed,faydark1,faydark2,1,1,575,clear
+con-eu,fixed,faydark1,faydark2,1,2,588,clear
+con-eu,fixed,faydark1,faydark2,1,3,597,clear
+con-eu,fixed,faydark1,faydark2,1,4,602,clear
+con-eu,fixed,faydark1,faydark2,1,5,605,clear
+con-eu,fixed,faydark1,faydark2,1,6,518,clear
+con-eu,fixed,faydark1,faydark2,1,7,536,clear
+con-eu,fixed,faydark1,faydark2,1,8,539,clear
+con-eu,fixed,faydark1,faydark2,1,9,552,clear
+con-eu,fixed,faydark1,faydark2,1,10,486,clear
+con-eu,fixed,faydark1,faydark2,1,11,483,clear
+con-eu,fixed,faydark1,faydark2,1,12,538,clear
+con-eu,fixed,faydark1,faydark2,1,13,585,clear
+con-eu,fixed,faydark1,faydark2,1,14,485,clear
+con-eu,fixed,faydark1,faydark2,1,15,486,clear
+con-eu,fixed,faydark1,faydark2,1,16,546,clear
+con-eu,fixed,faydark1,faydark2,1,17,840,trace review
+con-eu,fixed,faydark1,faydark2,2,1,575,clear
+con-eu,fixed,faydark1,faydark2,2,2,588,clear
+con-eu,fixed,faydark1,faydark2,2,3,597,clear
+con-eu,fixed,faydark1,faydark2,2,4,602,clear
+con-eu,fixed,faydark1,faydark2,2,5,605,clear
+con-eu,fixed,faydark1,faydark2,2,6,518,clear
+con-eu,fixed,faydark1,faydark2,2,7,536,clear
+con-eu,fixed,faydark1,faydark2,2,8,539,clear
+con-eu,fixed,faydark1,faydark2,2,9,552,clear
+con-eu,fixed,faydark1,faydark2,2,10,486,clear
+con-eu,fixed,faydark1,faydark2,2,11,483,clear
+con-eu,fixed,faydark1,faydark2,2,12,538,clear
+con-eu,fixed,faydark1,faydark2,2,13,585,clear
+con-eu,fixed,faydark1,faydark2,2,14,485,clear
+con-eu,fixed,faydark1,faydark2,2,15,486,clear
+con-eu,fixed,faydark1,faydark2,2,16,546,clear
+con-eu,fixed,faydark1,faydark2,2,17,840,trace review
+con-eu,fixed,faydark1,faydark2,3,1,575,clear
+con-eu,fixed,faydark1,faydark2,3,2,588,clear
+con-eu,fixed,faydark1,faydark2,3,3,597,clear
+con-eu,fixed,faydark1,faydark2,3,4,602,clear
+con-eu,fixed,faydark1,faydark2,3,5,605,clear
+con-eu,fixed,faydark1,faydark2,3,6,518,clear
+con-eu,fixed,faydark1,faydark2,3,7,536,clear
+con-eu,fixed,faydark1,faydark2,3,8,539,clear
+con-eu,fixed,faydark1,faydark2,3,9,552,clear
+con-eu,fixed,faydark1,faydark2,3,10,486,clear
+con-eu,fixed,faydark1,faydark2,3,11,483,clear
+con-eu,fixed,faydark1,faydark2,3,12,538,clear
+con-eu,fixed,faydark1,faydark2,3,13,585,clear
+con-eu,fixed,faydark1,faydark2,3,14,485,clear
+con-eu,fixed,faydark1,faydark2,3,15,486,clear
+con-eu,fixed,faydark1,faydark2,3,16,546,clear
+con-eu,fixed,faydark1,faydark2,3,17,840,trace review
+con-eu,fixed,faydark1,faydark2,4,1,575,clear
+con-eu,fixed,faydark1,faydark2,4,2,588,clear
+con-eu,fixed,faydark1,faydark2,4,3,597,clear
+con-eu,fixed,faydark1,faydark2,4,4,602,clear
+con-eu,fixed,faydark1,faydark2,4,5,605,clear
+con-eu,fixed,faydark1,faydark2,4,6,518,clear
+con-eu,fixed,faydark1,faydark2,4,7,536,clear
+con-eu,fixed,faydark1,faydark2,4,8,539,clear
+con-eu,fixed,faydark1,faydark2,4,9,552,clear
+con-eu,fixed,faydark1,faydark2,4,10,486,clear
+con-eu,fixed,faydark1,faydark2,4,11,483,clear
+con-eu,fixed,faydark1,faydark2,4,12,538,clear
+con-eu,fixed,faydark1,faydark2,4,13,585,clear
+con-eu,fixed,faydark1,faydark2,4,14,485,clear
+con-eu,fixed,faydark1,faydark2,4,15,486,clear
+con-eu,fixed,faydark1,faydark2,4,16,546,clear
+con-eu,fixed,faydark1,faydark2,4,17,840,trace review
+con-eu,fixed,faydark1,faydark2,5,1,575,clear
+con-eu,fixed,faydark1,faydark2,5,2,588,clear
+con-eu,fixed,faydark1,faydark2,5,3,597,clear
+con-eu,fixed,faydark1,faydark2,5,4,602,clear
+con-eu,fixed,faydark1,faydark2,5,5,605,clear
+con-eu,fixed,faydark1,faydark2,5,6,518,clear
+con-eu,fixed,faydark1,faydark2,5,7,536,clear
+con-eu,fixed,faydark1,faydark2,5,8,539,clear
+con-eu,fixed,faydark1,faydark2,5,9,552,clear
+con-eu,fixed,faydark1,faydark2,5,10,486,clear
+con-eu,fixed,faydark1,faydark2,5,11,483,clear
+con-eu,fixed,faydark1,faydark2,5,12,538,clear
+con-eu,fixed,faydark1,faydark2,5,13,585,clear
+con-eu,fixed,faydark1,faydark2,5,14,485,clear
+con-eu,fixed,faydark1,faydark2,5,15,486,clear
+con-eu,fixed,faydark1,faydark2,5,16,546,clear
+con-eu,fixed,faydark1,faydark2,5,17,840,trace review
+con-eu,fixed,faydark3,faydark2,1,1,323,clear
+con-eu,fixed,faydark3,faydark2,1,2,249,clear
+con-eu,fixed,faydark3,faydark2,1,3,338,trace review
+con-eu,fixed,faydark3,faydark2,2,1,323,clear
+con-eu,fixed,faydark3,faydark2,2,2,249,clear
+con-eu,fixed,faydark3,faydark2,2,3,338,trace review
+con-eu,fixed,faydark3,faydark2,3,1,323,clear
+con-eu,fixed,faydark3,faydark2,3,2,249,clear
+con-eu,fixed,faydark3,faydark2,3,3,338,trace review
+con-eu,fixed,goblin2_0,faydark2,1,1,159,clear
+con-eu,fixed,goblin2_2,faydark2,1,1,120,clear
+con-eu,fixed,orccave1,faydark2,1,1,111,clear
+con-eu,0,faydark1,goblin1a_4,1,1,114,clear
+con-eu,0,faydark2,goblin2_0,1,1,188,clear
+con-eu,0,goblin2_1,goblin2_0,1,1,242,trace review
+con-eu,0,faydark2,orccave1,1,1,230,clear
+con-eu,0,orccave2,orccave1,1,1,148,clear
+con-eu,0,faydark2,faydark3,1,1,397,clear
+con-eu,0,faydark2,faydark3,1,2,492,clear
+con-eu,0,faydark2,faydark3,1,3,579,trace review
+con-eu,0,faydark2,faydark3,2,1,397,clear
+con-eu,0,faydark2,faydark3,2,2,492,clear
+con-eu,0,faydark2,faydark3,2,3,579,trace review
+con-eu,0,faydark2,faydark3,3,1,397,clear
+con-eu,0,faydark2,faydark3,3,2,492,clear
+con-eu,0,faydark2,faydark3,3,3,579,trace review
+con-eu,0,ruinint1,faydark3,1,1,259,clear
+con-eu,0,faydark2,goblin2_2,1,1,188,clear
+con-eu,0,goblin2_3,goblin2_2,1,1,242,trace review
+con-eu,0,faydark3,ruinint1,1,1,132,clear
+con-eu,0,ruinint2,ruinint1,1,1,63,clear
+con-eu,fixed,goblin1_f0,goblin1_f1,1,1,110,clear
+con-eu,fixed,goblin1_f2,goblin1_f1,1,1,233,trace review
+con-eu,fixed,goblin1_f1,goblin1_f2,1,1,123,clear
+con-eu,0,goblin2_0,goblin2_1,1,1,112,clear
+con-eu,0,goblin2_2,goblin2_3,1,1,112,clear
+con-eu,0,gothic1,gothic2,1,1,14043,trace review
+con-eu,0,gothic1,gothic2,1,2,209,clear
+con-eu,0,gothic1,gothic2,2,1,181,clear
+con-eu,0,gothic1,gothic2,2,2,14315,trace review
+con-eu,0,nas,gothic2,1,1,564,trace review
+con-eu,0,gothic2,nas,1,1,3030,trace review
+con-eu,0,gothic2,nas,2,1,3030,trace review
+con-eu,0,islcaves_kerriel,island2,1,1,110,clear
+con-eu,0,islcaves_decave1,island2,1,1,108,clear
+con-eu,0,islcaves_decave2,island2,1,1,115,clear
+con-eu,0,island2,islcaves_decave1,1,1,160,clear
+con-eu,0,island2,islcaves_kerriel,1,1,160,clear
+con-eu,0,kerriel,islcaves_kerriel,1,1,224,clear
+con-eu,0,island2,islcaves_decave2,1,1,160,clear
+con-eu,0,islcaves_kerriel,kerriel,1,1,147,clear
+con-eu,0,oceanc1,kerriel,1,1,496,clear
+con-eu,0,kerriel,oceanc1,1,1,113,clear
+con-eu,0,lava2,lava1,1,1,91,clear
+con-eu,0,ocefloor,oceanc2,1,1,58,clear
+con-eu,0,orccave1,orccave2,1,1,137,clear
+con-eu,0,orccave3,orccave2,1,1,,endpoint review
+con-eu,0,ruinint1,ruinint2,1,1,160,clear
+con-eu,1,battle3,battle1,1,1,300,clear
+con-eu,1,lava2,battle1,1,1,180,clear
+con-eu,1,battle1,lava2,1,1,111,clear
+con-eu,1,gnomehub,lava2,1,1,170,clear
+con-eu,1,lava1,lava2,1,1,32,clear
+con-eu,1,battle1,battle3,1,1,438,clear
+con-eu,1,gothic1,battle3,1,1,353,clear
+con-eu,1,battle3,gothic1,1,1,270,clear
+con-eu,1,gnomehub,gothic1,1,1,187,clear
+con-eu,1,gothic2,gothic1,1,1,7119,trace review
+con-eu,1,gothic2,gothic1,1,2,211,clear
+con-eu,1,gothic2,gothic1,2,1,187,clear
+con-eu,1,gothic2,gothic1,2,2,7234,trace review
+con-eu,1,beachhub,islcaves_rondo,1,1,153,clear
+con-eu,1,beachhub,islcaves_rondo,2,1,153,clear
+con-eu,1,beachhub,islcaves_rondo,3,1,153,clear
+con-eu,1,frozesea,bronzeht,1,1,606,trace review
+con-eu,1,frozesea,bronzeht,1,2,,endpoint review
+con-eu,1,bronzeht,frozesea,1,1,,endpoint review
+con-eu,1,bronzeht,frozesea,2,1,,endpoint review
+con-eu,1,oceanc2,ocefloor,1,1,97,trace review
+con-eu,1,desert,des1,1,1,144,clear
+con-eu,1,des1,desert,1,1,,endpoint review
+con-eu,1,des2,desert,1,1,128,clear
+con-eu,1,desert,des2,1,1,108,clear
+con-eu,1,elfhub,khathuun_katne,1,1,,endpoint review
+con-eu,1,elfhubn,khathuun_katne,1,1,165,trace review
+con-eu,1,elfhub,khathuun_katnn,1,1,104,clear
+con-eu,1,elfhubn,khathuun_katnn,1,1,,endpoint review
+con-eu,1,elfhub,khathuun_kattwo,1,1,200,clear
+con-eu,1,elfhub,khathuun_katone,1,1,4206,trace review
+con-eu,1,elfhub,khathuun_katone,1,2,,endpoint review
+con-eu,1,elfhub,khathuun_katone,2,1,101,trace review
+con-eu,1,elfhub,khathuun_katone,2,2,,endpoint review
+con-eu,1,orccave2,orccave3,1,1,163,clear
+con-eu,1,faydark1,goblin1a_0,1,1,114,clear
+con-eu,1,faydark1,goblin1a_2,1,1,114,clear
+con-eu,1,faydark1,goblin1a_4,1,1,114,clear
+con-eu,1,faydark2,goblin2_0,1,1,188,clear
+con-eu,1,goblin2_1,goblin2_0,1,1,242,trace review
+con-eu,1,faydark2,orccave1,1,1,230,clear
+con-eu,1,orccave2,orccave1,1,1,148,clear
+con-eu,1,faydark2,faydark3,1,1,397,clear
+con-eu,1,faydark2,faydark3,1,2,492,clear
+con-eu,1,faydark2,faydark3,1,3,579,trace review
+con-eu,1,faydark2,faydark3,2,1,397,clear
+con-eu,1,faydark2,faydark3,2,2,492,clear
+con-eu,1,faydark2,faydark3,2,3,579,trace review
+con-eu,1,faydark2,faydark3,3,1,397,clear
+con-eu,1,faydark2,faydark3,3,2,492,clear
+con-eu,1,faydark2,faydark3,3,3,579,trace review
+con-eu,1,ruinint1,faydark3,1,1,259,clear
+con-eu,1,faydark2,goblin2_2,1,1,188,clear
+con-eu,1,goblin2_3,goblin2_2,1,1,242,trace review
+con-eu,1,faydark3,ruinint1,1,1,132,clear
+con-eu,1,ruinint2,ruinint1,1,1,63,clear
+con-eu,1,goblin2_0,goblin2_1,1,1,112,clear
+con-eu,1,goblin2_2,goblin2_3,1,1,112,clear
+con-eu,1,gothic1,gothic2,1,1,14043,trace review
+con-eu,1,gothic1,gothic2,1,2,209,clear
+con-eu,1,gothic1,gothic2,2,1,181,clear
+con-eu,1,gothic1,gothic2,2,2,14315,trace review
+con-eu,1,nas,gothic2,1,1,564,trace review
+con-eu,1,gothic2,nas,1,1,3035,trace review
+con-eu,1,gothic2,nas,2,1,3035,trace review
+con-eu,1,islcaves_kerriel,island2,1,1,110,clear
+con-eu,1,islcaves_decave1,island2,1,1,108,clear
+con-eu,1,islcaves_decave2,island2,1,1,115,clear
+con-eu,1,island2,islcaves_decave1,1,1,160,clear
+con-eu,1,island2,islcaves_kerriel,1,1,160,clear
+con-eu,1,kerriel,islcaves_kerriel,1,1,224,clear
+con-eu,1,island2,islcaves_decave2,1,1,160,clear
+con-eu,1,islcaves_kerriel,kerriel,1,1,147,clear
+con-eu,1,oceanc1,kerriel,1,1,496,clear
+con-eu,1,kerriel,oceanc1,1,1,113,clear
+con-eu,1,lava2,lava1,1,1,91,clear
+con-eu,1,ocefloor,oceanc2,1,1,133,clear
+con-eu,1,orccave1,orccave2,1,1,137,clear
+con-eu,1,orccave3,orccave2,1,1,,endpoint review
+con-eu,1,ruinint1,ruinint2,1,1,160,clear
+con-eu,2,battle3,battle1,1,1,300,clear
+con-eu,2,lava2,battle1,1,1,180,clear
+con-eu,2,battle1,lava2,1,1,111,clear
+con-eu,2,gnomehub,lava2,1,1,170,clear
+con-eu,2,lava1,lava2,1,1,32,clear
+con-eu,2,battle1,battle3,1,1,231,clear
+con-eu,2,gothic1,battle3,1,1,353,clear
+con-eu,2,battle3,gothic1,1,1,270,clear
+con-eu,2,gnomehub,gothic1,1,1,187,clear
+con-eu,2,gothic2,gothic1,1,1,7119,trace review
+con-eu,2,gothic2,gothic1,1,2,211,clear
+con-eu,2,gothic2,gothic1,2,1,187,clear
+con-eu,2,gothic2,gothic1,2,2,7234,trace review
+con-eu,2,beachhub,islcaves_rondo,1,1,153,clear
+con-eu,2,beachhub,islcaves_rondo,2,1,153,clear
+con-eu,2,beachhub,islcaves_rondo,3,1,153,clear
+con-eu,2,frozesea,bronzeht,1,1,606,trace review
+con-eu,2,frozesea,bronzeht,1,2,,endpoint review
+con-eu,2,bronzeht,frozesea,1,1,,endpoint review
+con-eu,2,bronzeht,frozesea,2,1,,endpoint review
+con-eu,2,oceanc2,ocefloor,1,1,97,trace review
+con-eu,2,desert,des1,1,1,144,clear
+con-eu,2,des1,desert,1,1,,endpoint review
+con-eu,2,des2,desert,1,1,128,clear
+con-eu,2,desert,des2,1,1,108,clear
+con-eu,2,elfhub,khathuun_katne,1,1,,endpoint review
+con-eu,2,elfhubn,khathuun_katne,1,1,165,trace review
+con-eu,2,elfhub,khathuun_katnn,1,1,104,clear
+con-eu,2,elfhubn,khathuun_katnn,1,1,,endpoint review
+con-eu,2,elfhub,khathuun_kattwo,1,1,200,clear
+con-eu,2,elfhub,khathuun_katone,1,1,2680,trace review
+con-eu,2,elfhub,khathuun_katone,1,2,,endpoint review
+con-eu,2,elfhub,khathuun_katone,2,1,101,trace review
+con-eu,2,elfhub,khathuun_katone,2,2,,endpoint review
+con-eu,2,orccave2,orccave3,1,1,163,clear
+con-eu,2,faydark1,goblin1a_0,1,1,114,clear
+con-eu,2,faydark1,goblin1a_2,1,1,114,clear
+con-eu,2,faydark1,goblin1a_4,1,1,114,clear
+con-eu,2,faydark2,goblin2_0,1,1,188,clear
+con-eu,2,goblin2_1,goblin2_0,1,1,242,trace review
+con-eu,2,faydark2,orccave1,1,1,230,clear
+con-eu,2,orccave2,orccave1,1,1,148,clear
+con-eu,2,faydark2,faydark3,1,1,397,clear
+con-eu,2,faydark2,faydark3,1,2,492,clear
+con-eu,2,faydark2,faydark3,1,3,579,trace review
+con-eu,2,faydark2,faydark3,2,1,397,clear
+con-eu,2,faydark2,faydark3,2,2,492,clear
+con-eu,2,faydark2,faydark3,2,3,579,trace review
+con-eu,2,faydark2,faydark3,3,1,397,clear
+con-eu,2,faydark2,faydark3,3,2,492,clear
+con-eu,2,faydark2,faydark3,3,3,579,trace review
+con-eu,2,ruinint1,faydark3,1,1,259,clear
+con-eu,2,faydark2,goblin2_2,1,1,188,clear
+con-eu,2,goblin2_3,goblin2_2,1,1,242,trace review
+con-eu,2,faydark3,ruinint1,1,1,132,clear
+con-eu,2,ruinint2,ruinint1,1,1,63,clear
+con-eu,2,goblin2_0,goblin2_1,1,1,112,clear
+con-eu,2,goblin2_2,goblin2_3,1,1,112,clear
+con-eu,2,gothic1,gothic2,1,1,14043,trace review
+con-eu,2,gothic1,gothic2,1,2,209,clear
+con-eu,2,gothic1,gothic2,2,1,181,clear
+con-eu,2,gothic1,gothic2,2,2,14315,trace review
+con-eu,2,nas,gothic2,1,1,564,trace review
+con-eu,2,gothic2,nas,1,1,2277,trace review
+con-eu,2,gothic2,nas,2,1,2277,trace review
+con-eu,2,islcaves_kerriel,island2,1,1,110,clear
+con-eu,2,islcaves_decave1,island2,1,1,108,clear
+con-eu,2,islcaves_decave2,island2,1,1,115,clear
+con-eu,2,island2,islcaves_decave1,1,1,160,clear
+con-eu,2,island2,islcaves_kerriel,1,1,160,clear
+con-eu,2,kerriel,islcaves_kerriel,1,1,224,clear
+con-eu,2,island2,islcaves_decave2,1,1,160,clear
+con-eu,2,islcaves_kerriel,kerriel,1,1,147,clear
+con-eu,2,oceanc1,kerriel,1,1,496,clear
+con-eu,2,kerriel,oceanc1,1,1,113,clear
+con-eu,2,lava2,lava1,1,1,91,clear
+con-eu,2,ocefloor,oceanc2,1,1,81,clear
+con-eu,2,orccave1,orccave2,1,1,137,clear
+con-eu,2,orccave3,orccave2,1,1,,endpoint review
+con-eu,2,ruinint1,ruinint2,1,1,160,clear
+con-eu,3,battle3,battle1,1,1,300,clear
+con-eu,3,lava2,battle1,1,1,180,clear
+con-eu,3,battle1,lava2,1,1,111,clear
+con-eu,3,gnomehub,lava2,1,1,170,clear
+con-eu,3,lava1,lava2,1,1,32,clear
+con-eu,3,battle1,battle3,1,1,231,clear
+con-eu,3,gothic1,battle3,1,1,353,clear
+con-eu,3,battle3,gothic1,1,1,270,clear
+con-eu,3,gnomehub,gothic1,1,1,187,clear
+con-eu,3,gothic2,gothic1,1,1,7119,trace review
+con-eu,3,gothic2,gothic1,1,2,211,clear
+con-eu,3,gothic2,gothic1,2,1,187,clear
+con-eu,3,gothic2,gothic1,2,2,7234,trace review
+con-eu,3,beachhub,islcaves_rondo,1,1,153,clear
+con-eu,3,beachhub,islcaves_rondo,2,1,153,clear
+con-eu,3,beachhub,islcaves_rondo,3,1,153,clear
+con-eu,3,frozesea,bronzeht,1,1,606,trace review
+con-eu,3,frozesea,bronzeht,1,2,,endpoint review
+con-eu,3,bronzeht,frozesea,1,1,,endpoint review
+con-eu,3,bronzeht,frozesea,2,1,,endpoint review
+con-eu,3,oceanc2,ocefloor,1,1,97,trace review
+con-eu,3,desert,des1,1,1,144,clear
+con-eu,3,des1,desert,1,1,,endpoint review
+con-eu,3,des2,desert,1,1,128,clear
+con-eu,3,desert,des2,1,1,108,clear
+con-eu,3,elfhub,khathuun_katne,1,1,,endpoint review
+con-eu,3,elfhubn,khathuun_katne,1,1,165,trace review
+con-eu,3,elfhub,khathuun_katnn,1,1,104,clear
+con-eu,3,elfhubn,khathuun_katnn,1,1,,endpoint review
+con-eu,3,elfhub,khathuun_kattwo,1,1,200,clear
+con-eu,3,elfhub,khathuun_katone,1,1,1301,trace review
+con-eu,3,elfhub,khathuun_katone,1,2,,endpoint review
+con-eu,3,elfhub,khathuun_katone,2,1,101,trace review
+con-eu,3,elfhub,khathuun_katone,2,2,,endpoint review
+con-eu,3,orccave2,orccave3,1,1,163,clear
+con-eu,3,faydark1,goblin1a_0,1,1,114,clear
+con-eu,3,faydark1,goblin1a_2,1,1,114,clear
+con-eu,3,faydark1,goblin1a_4,1,1,114,clear
+con-eu,3,faydark2,goblin2_0,1,1,188,clear
+con-eu,3,goblin2_1,goblin2_0,1,1,242,trace review
+con-eu,3,faydark2,orccave1,1,1,230,clear
+con-eu,3,orccave2,orccave1,1,1,148,clear
+con-eu,3,faydark2,faydark3,1,1,397,clear
+con-eu,3,faydark2,faydark3,1,2,492,clear
+con-eu,3,faydark2,faydark3,1,3,579,trace review
+con-eu,3,faydark2,faydark3,2,1,397,clear
+con-eu,3,faydark2,faydark3,2,2,492,clear
+con-eu,3,faydark2,faydark3,2,3,579,trace review
+con-eu,3,faydark2,faydark3,3,1,397,clear
+con-eu,3,faydark2,faydark3,3,2,492,clear
+con-eu,3,faydark2,faydark3,3,3,579,trace review
+con-eu,3,ruinint1,faydark3,1,1,259,clear
+con-eu,3,faydark2,goblin2_2,1,1,188,clear
+con-eu,3,goblin2_3,goblin2_2,1,1,242,trace review
+con-eu,3,faydark3,ruinint1,1,1,132,clear
+con-eu,3,ruinint2,ruinint1,1,1,63,clear
+con-eu,3,goblin2_0,goblin2_1,1,1,112,clear
+con-eu,3,goblin2_2,goblin2_3,1,1,112,clear
+con-eu,3,gothic1,gothic2,1,1,14043,trace review
+con-eu,3,gothic1,gothic2,1,2,209,clear
+con-eu,3,gothic1,gothic2,2,1,181,clear
+con-eu,3,gothic1,gothic2,2,2,14315,trace review
+con-eu,3,nas,gothic2,1,1,564,trace review
+con-eu,3,gothic2,nas,1,1,2277,trace review
+con-eu,3,gothic2,nas,2,1,2277,trace review
+con-eu,3,islcaves_kerriel,island2,1,1,110,clear
+con-eu,3,islcaves_decave1,island2,1,1,108,clear
+con-eu,3,islcaves_decave2,island2,1,1,115,clear
+con-eu,3,island2,islcaves_decave1,1,1,160,clear
+con-eu,3,island2,islcaves_kerriel,1,1,160,clear
+con-eu,3,kerriel,islcaves_kerriel,1,1,224,clear
+con-eu,3,island2,islcaves_decave2,1,1,160,clear
+con-eu,3,islcaves_kerriel,kerriel,1,1,170,clear
+con-eu,3,oceanc1,kerriel,1,1,496,clear
+con-eu,3,kerriel,oceanc1,1,1,113,clear
+con-eu,3,lava2,lava1,1,1,91,clear
+con-eu,3,ocefloor,oceanc2,1,1,81,clear
+con-eu,3,orccave1,orccave2,1,1,137,clear
+con-eu,3,orccave3,orccave2,1,1,,endpoint review
+con-eu,3,ruinint1,ruinint2,1,1,160,clear

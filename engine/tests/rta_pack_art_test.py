@@ -132,6 +132,21 @@ class Assets(unittest.TestCase):
         with self.assertRaises(ValueError):
             art.source(self.folder,dict(kind='texture',file='../invalid.png'))
 
+    def test_normals(self):
+        def normals(obj):
+            obj['accessors'].append(dict(bufferView=0,componentType=5126,type='VEC3',count=3,byteOffset=12))
+            obj['meshes'][0]['primitives'][0]['attributes']['NORMAL']=3
+        mesh=art.cook(dict(kind='armor',roll=90),glb(normals))
+        self.assertEqual(len(mesh),112)
+        strip=next(art.replacement(mesh,1,1))
+        for got,want in zip(strip['normals'],[(0,1,0),(-1,0,0),(-1,0,0)]):
+            for a,b in zip(got,want):self.assertAlmostEqual(a,b)
+        old=art.cook(dict(kind='armor'),glb())
+        self.assertEqual(next(art.replacement(old,1,1))['normals'],[(0,0,1)]*3)
+        self.assertEqual(art.packed_normal((1,1,0),(2,0,0,0,0,1,0,0,0,0,1,0,5,6,7,1)),(57,114,0))
+        with self.assertRaises(ValueError):art.packed_normal((0,0,0))
+        with self.assertRaises(ValueError):art.packed_normal((0,float('nan'),0))
+
     def test_types(self):
         self.assertEqual(len(art.cook(dict(kind='animation'),glb())),96)
         for role in ('weapon','armor','shield','creature'):
@@ -147,7 +162,10 @@ class Assets(unittest.TestCase):
         import preview
         exe=ROOT/'ContentEditor/out/RebornPreview.exe'
         overrides={k:dict(asset=self.doc['assets'][v],folder=self.folder) for k,v in self.links.items()}
-        discs=list((ROOT/'isos').glob('*.iso'))
+        # CON donors can share the ISO directory with the two RTA hosts.
+        profiles=json.loads((ROOT/'engine/profiles.json').read_bytes())
+        sizes={p['size'] for p in profiles if p['game'] in content.GAMES}
+        discs=[p for p in (ROOT/'isos').glob('*.iso') if p.stat().st_size in sizes]
         self.assertTrue(discs,'--discs requires a local ISO')
         for iso in discs:
             lib=preview.Library(iso)

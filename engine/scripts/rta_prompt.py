@@ -57,15 +57,32 @@ def inject(name, snippet, include="system"):
         if "ps2::room::" not in src[start:end]:
             raise SystemExit("Unexpected native command hook")
         src=src[:start]+src[end:]
+    if name=="clearStoryFlags" and marker in src and marker+render(snippet)+"\n" not in src:
+        start=src.index(marker)
+        end=src.index("\n    }\n",start)+7
+        if 'trip->name.starts_with("quest_")' not in src[start:end]:
+            raise SystemExit("Unexpected campaign flag hook")
+        src=src[:start]+src[end:]
+    if name=="importRoute" and marker in src:
+        # Replace the entire cached route, including versions predating routeRoster.
+        start=src.index(marker)
+        tail="    if(partyImport.action==PartyImport::show)set32(c.r[23],2);\n"
+        end=src.index(tail,start)+len(tail)
+        updated=src[:start]+marker+render(snippet)+"\n"+src[end:]
+        if updated!=src:
+            path.write_text(updated)
+        return
     if marker in src:
-        if name not in ("importInit","importTick") or marker+render(snippet)+"\n" in src:
+        if name not in ("importInit","importTick","importCancel") or marker+render(snippet)+"\n" in src:
             return
         # Upgrade previously patched translations without regenerating the disc.
         start=src.index(marker)
         end=src.index("\n    }\n",start)+7
         if "partyImport." not in src[start:end]:
             raise SystemExit("Unexpected import hook "+name)
-        src=src[:start]+src[end:]
+        # Keep sibling hooks at the same label (lobbyCancel) in their original order.
+        path.write_text(src[:start]+marker+render(snippet)+"\n"+src[end:])
+        return
     if src.count(key)!=1:
         raise SystemExit("Missing or ambiguous hook "+key)
     prefix = f'#include "ps2/{include}.hpp"\n'
@@ -77,6 +94,54 @@ def inject(name, snippet, include="system"):
         prefix = ''
     path.write_text(prefix+src.replace(key,key+marker+render(snippet)+"\n"))
 
+
+# CON scripts also use deleteMonster on named collision barriers. RTA's
+# target list contains the barriers, but its monster-only filter skips them.
+# Admit only the Blocker class and keep the native virtual destruction path.
+def patch_blocker_deletion():
+    hook = "deleteMonsterTarget"
+    path = source(hook)
+    src = path.read_text()
+    guard = label(hook) + """
+    set32(c.r[2], ld32((c.r[3].w[0] + 12u)));
+    c.r[2].d[0] = c.r[2].d[0] & 32ull;
+"""
+    updated = guard + render("""    // CON deleteMonster also accepts a named Blocker.
+    if (!c.r[2].d[0] && ps2::campaign::kelethin.selected.load() && c.r[3].w[0]) {
+        const auto vt = ld32(c.r[3].w[0] + 72u);
+        if (vt && ld32(vt + 12u) == 0x@blockerDestructor)
+            c.r[2].d[0] = 32;
+    }
+""")
+    if updated in src:
+        return
+    if src.count(guard) != 1:
+        raise SystemExit("Unexpected deleteMonster target check")
+    path.write_text('#include "ps2/rta_campaign.hpp"\n' + src.replace(guard, updated))
+
+
+patch_blocker_deletion()
+
+# Imported heroes can select RTA's second hub. Both native selectors
+# must agree on the single Kelethin slot while playing CON.
+for hook,reg in (("campaignHubLoad",5),("campaignHubName",2)):
+    inject(hook, f"""    if(ps2::campaign::kelethin.selected.load()){{
+        const auto p=c.r[{reg}].w[0];
+        if(ld32(p)==0x32627568u && ld32(p-8)==0x00627568u){{
+            set32(c.r[{reg}],p-8);
+            std::fprintf(stderr,"[campaign] {hook} hub2 -> hub\\n");
+        }}
+    }}""","rta_campaign")
+
+# Disposable CON routes cross borrowed RTA act boundaries.
+inject("clearStoryFlags", r'''    if(c.r[31].w[0]==0x@worldFlagReturn && ps2::campaign::kelethin.selected.load()){
+        const auto* trip=ps2::campaign::kelethin.destination();
+        if(!ps2::campaign::kelethin.rooms.empty() || (trip && trip->name.starts_with("quest_"))){
+            std::fprintf(stderr,"[campaign] retaining quest flags at %08x\n",c.r[31].w[0]);
+            c.pc=c.r[31].w[0];
+            return;
+        }
+    }''',"rta_campaign")
 
 inject("poseStart", "    if((ps2::visual::flags()&ps2::visual::animation) && ps2::motion_player::initial(c))goto L_@poseDone;", "rta_player")
 inject("curveStep", "    if((ps2::visual::flags()&ps2::visual::animation) && ps2::motion_player::step(c))goto L_@curveCommit;", "rta_player")
@@ -201,9 +266,11 @@ else:
         raise SystemExit("Missing import dispatch")
     jump = "[[clang::musttail]] return "+unit_for("importRoute")+"(c, "+case[1]+", depth);"
 inject("importInit", """    partyImport.finish();
-    if(room::phase()==room::playing){
-        partyImport.open(ld8(0x@browserPad));
-        if(partyImport.action==PartyImport::show)st32(0x@command,1);
+    if(room::phase()==room::playing)partyImport.open(ld8(0x@browserPad));
+    if(partyImport.action==PartyImport::show){
+        st32(0x@command,1);
+    }else if(partyImport.action!=PartyImport::cancel){
+        partyImport.loadRoster();
     }""","rta_party")
 inject("importTick", """    if(partyImport.action==PartyImport::show){
         partyImport.update(ld8(0x@browserPad));
@@ -217,13 +284,17 @@ inject("importCancel", """    if(partyImport.action==PartyImport::browsing){
         partyImport.queue(false);
         goto L_@importRoute;
     }""","rta_party")
-inject("importRoute", """    if(partyImport.action==PartyImport::cancel){
+# Universal rows already contain the decoded image. Rejoin the disc browser's
+# lobby handoff before the offline player copy bypasses it.
+lobby_route="        if(room::lobbyState.importing)goto L_@lobbyImport;\n" if "lobbyPaint" in hooks else ""
+inject("importRoute", """    partyImport.routeRoster();
+    if(partyImport.action==PartyImport::cancel){
         partyImport.finish();
         goto L_@importCancel;
     }
     if(partyImport.action==PartyImport::accept){
         partyImport.finish();
-        set32(c.r[5],(0x@image+0x8000u)&0xffff0000u);
+"""+lobby_route+"""        set32(c.r[5],(0x@image+0x8000u)&0xffff0000u);
         goto L_@importCopy;
     }
     if(partyImport.action==PartyImport::show)set32(c.r[23],2);""","rta_party")
@@ -708,6 +779,153 @@ inject('message', '''
             replace("access2",u"Checking saves...");
         }
     }''')
+
+# The successful lookup computes v0 immediately before the common epilogue.
+# The host's slot ID must stay intact for travel and saves. Override only
+# the returned display pointer. Refresh older translations on incremental builds.
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from con_slots import LOCATIONS, area_title
+unit = source("message")
+src = unit.read_text()
+marker = "// CON area names"
+end = f"L_{int(hooks['message'],16)+32:08X}:"
+start = src.index(label("message"))
+stop = src.index(end,start)
+pos = next((src.index(m,start,stop) for m in (marker,"// Kelethin location alias")
+            if m in src[start:stop]),stop)
+if not src[start:pos].endswith("    c.budget -= 5;\n"):
+    raise SystemExit("Unexpected location lookup")
+rows = []
+for location,slot in LOCATIONS.items():
+    title = area_title(location)
+    if not title or not re.fullmatch(r"[a-z0-9]+",slot) or not re.fullmatch(r"[A-Za-z0-9 ']{1,31}",title):
+        raise SystemExit("Unsupported CON area name for "+location)
+    rows.append(f'            {{"{slot}",u"{title}"}},')
+code = '''    if(ps2::campaign::kelethin.selected.load()){
+        static constexpr ps2::campaign::AreaName names[]={
+'''+"\n".join(rows)+'''
+        };
+        if(auto addr=ps2::campaign::areaName(PS2_RAM,kRamSize,c.r[29].w[0],names))
+            set32(c.r[2],addr);
+    }
+'''
+updated=src[:pos]+marker+'\n'+code+src[stop:]
+if '#include "ps2/rta_campaign.hpp"' not in updated:
+    updated='#include "ps2/rta_campaign.hpp"\n'+updated
+if updated!=src:
+    unit.write_text(updated)
+
+# CON Badger constructor, US 1ef064 / EU 1f6fd8. Both donors use the
+# same five float bit patterns. Scope this to the two Creature constructor
+# calls into setParameters and the saved Badger return address, leaving
+# other species, subsequent rescaling and ordinary RTA games untouched.
+creature=base/"unit_0002.cpp"
+body=creature.read_text()
+marker="// CON Badger parameters"
+if marker not in body:
+    pal=profile["video"]=="PAL"
+    delta=40 if pal else 0
+    entry=f"L_{0x10a620+delta:08X}:"
+    for pc in (0x10a1dc+delta,0x10a20c+delta):
+        if f"0x{pc:08X}u);" not in body:
+            raise SystemExit("Unexpected Creature constructor")
+    begin=body.index(entry)+len(entry)
+    code=f"""
+    {marker}
+    if((c.r[31].w[0]==0x{0x10a1dc+delta:x}u || c.r[31].w[0]==0x{0x10a20c+delta:x}u) &&
+       ps2::campaign::kelethin.selected.load() &&
+       ld32(c.r[29].w[0]+72)==0x{0x24527c if pal else 0x24408c:x}u){{
+        // Saved s0 holds the Badger variant. The live level name is
+        // layout + 0x85. Developer destinations can borrow the fay1 slot.
+        constexpr unsigned level=0x{int(addresses["layout"],16)+0x85:x}u;
+        bool snow=ld32(c.r[29].w[0]+48)==1;
+        bool forest=ld32(level)==0x31796166u && !ld8(level+4) &&
+                    !ps2::campaign::kelethin.destination();
+        constexpr unsigned params[][5]={{
+            {{0x41200000,0x40866666,0x40200000,0x3fe66666,0x40000000}},
+            {{0x41a00000,0x40933333,0x40400000,0x40400000,0x40900000}},
+            {{0x40c00000,0x404ccccc,0x40400000,0x3fe66666,0x40000000}}
+        }};
+        std::copy_n(params[snow?2:forest?1:0],5,&c.f[12]);
+    }}
+"""
+    # setParameters has its own 96-byte frame by the time eRand returns.
+    # Use CON's exponent and six rolls (US 1093ec..109430) with the same
+    # guest RNG and powf. Rejoin before the Reborn difficulty modifiers.
+    saved=f"""ps2::campaign::kelethin.selected.load() &&
+       (ld32(c.r[29].w[0]+32)==0x{0x10a1dc+delta:x}u ||
+        ld32(c.r[29].w[0]+32)==0x{0x10a20c+delta:x}u) &&
+       ld32(c.r[29].w[0]+168)==0x{0x24527c if pal else 0x24408c:x}u"""
+    result=f"L_{0x10a794+delta:08X}:"
+    resume="L_0010A7FC" if pal else "L_0010A7E0"
+    roll=body.index(result)+len(result)
+    power=body.index("    c.budget -= 8;",body.index(f"L_{0x10a774+delta:08X}:"))
+    if power>=roll or resume+":" not in body:
+        raise SystemExit("Unexpected Creature health calculation")
+    body=body[:roll]+f"""
+    if({saved}){{
+        unsigned factor=18u+c.r[16].w[0]%6u;
+        // Exact float encodings of 18..23, with the EE multiply.
+        c.f[20]=c.f[0];
+        c.f[0]=fp::ee::mul(c.fcr31,c.f[20],0x41800000u+((factor-16u)<<19));
+        goto {resume};
+    }}
+"""+body[roll:]
+    body=body[:power]+f"    if({saved})c.f[13]=0x3f4cccccu;\n"+body[power:]
+    creature.write_text('#include "ps2/rta_campaign.hpp"\n'+body[:begin]+code+body[begin:])
+
+# Reuse the native 1160-byte pool allocation, then select the donor's
+# constructor directly. Neither the Orc nor Orc2 constructor runs for it.
+factory=unit.with_name("unit_0016.cpp")
+body=factory.read_text()
+marker="// CON SuperOrc factory"
+if marker not in body:
+    delta=12 if profile["video"]=="PAL" else 0
+    compare=f"L_{0x15b200-delta:08X}:"
+    resume=f"0x{0x15b234-delta:08X}u"
+    begin=body.index(compare)+len(compare)
+    invoke=body.index("if (depth < kMaxDepth)",body.index("("+resume+");",begin))
+    body=body[:invoke]+"""if(ps2::campaign::isSuperOrc(PS2_RAM,kRamSize,c.r[16].w[0])){
+        ps2::campaign::installOrc(PS2_RAM);
+        call(c,ps2::campaign::orcBase,depth+1);
+    }else """+body[invoke:]
+    body=body[:begin]+"\n"+marker+"""
+    if(ps2::campaign::isSuperOrc(PS2_RAM,kRamSize,c.r[16].w[0]))set32(c.r[2],0);
+"""+body[begin:]
+    body='#include "ps2/rta_campaign.hpp"\n'+body
+
+# Also upgrade a cached translation with the earlier SuperOrc hook.
+if "ps2::campaign::isCthulu(" not in body:
+    condition="if(ps2::campaign::isSuperOrc(PS2_RAM,kRamSize,c.r[16].w[0]))"
+    if body.count(condition)!=2:
+        raise SystemExit("Unexpected CON actor factory")
+    body=body.replace(condition+"set32",condition[:-1]+""" ||
+       ps2::campaign::isCthulu(PS2_RAM,kRamSize,c.r[16].w[0]))set32""")
+    body=body.replace(condition+"{","""if(ps2::campaign::isCthulu(PS2_RAM,kRamSize,c.r[16].w[0])){
+        ps2::campaign::installCthulu(PS2_RAM);
+        call(c,ps2::campaign::cthuluBase,depth+1);
+    }else """+condition+"{")
+    factory.write_text(body)
+
+# Room-owned dialogue can exceed the shared pre-menu vocabulary. Only
+# consult the mounted WORLD when the original lookup returned its NF: stub.
+src = unit.read_text()
+marker = "// CON room captions"
+if marker not in src:
+    end = f"L_{int(hooks['message'],16)+32:08X}:"
+    pos = src.index(end,src.index(label("message")))+len(end)
+    world = "0x4516c8" if profile["video"]=="PAL" else "0x44fdc8"
+    code = """
+    if(ps2::campaign::kelethin.selected.load()){
+        const auto p=c.r[2].w[0];
+        if(p && ld16(p)=='N' && ld16(p+2)=='F' && ld16(p+4)==':'){
+            if(auto caption=ps2::campaign::kelethin.caption(ps2::PS2_RAM,ps2::kRamSize,ld32(WORLD_ADDR),c.r[29].w[0]))
+                set32(c.r[2],caption);
+        }
+    }
+""".replace("WORLD_ADDR",world)
+    unit.write_text(src[:pos]+"\n"+marker+code+src[pos:])
 
 # Close only the successful new-save notification, using the menu's own fade-out.
 inject('notice', '''
@@ -1391,6 +1609,73 @@ L_FRAME_done:'''.replace('RETURN',resume).replace('FRAME','001D8328' if pal else
         path.write_text(content.replace(site,site+'\n    skills::rankText(c.r[16].w[0],c.r[29].w[0],c.r[21].w[0],c.r[19].w[0]);'))
 
 
+def patch_world_browser():
+    # Both discs dispatch browser state zero before issuing a memory card request.
+    world_unit=source("init")
+    body=world_unit.read_text()
+    pal_world=profile["video"]=="PAL"
+    anchor="L_0021D3A8:\n" if pal_world else "L_0021C520:\n"
+    epilogue="L_0021F580" if pal_world else "L_0021E590"
+    confirm=label("confirm")+"\n"
+    lobby_code="""        if(rta_options.pickingCampaign && room::lobbyState.active &&
+           ld32(rta_layout::browser)==4 && *RtaOptions::env("RTA_LIBRARY_SESSION")){
+            int result=rta_options.worlds.step(c,false,&rta_options);
+            if(result<0)st32(rta_layout::browser,~0u);
+            set32(c.r[2],unsigned(result));
+            goto EPILOGUE;
+        }
+""".replace("EPILOGUE",epilogue)
+    marker="        worldSelected=worldBound=false;\n"
+    if "// Universal world browser" in body and "worlds.step(c,false,&rta_options)" not in body:
+        if body.count(marker)!=1:raise SystemExit("Missing lobby world hook")
+        world_unit.write_text(body.replace(marker,marker+lobby_code))
+    if "// Universal world browser" not in body:
+        if body.count(anchor)!=1 or body.count(confirm)!=1 or epilogue+":" not in body:
+            raise SystemExit("Missing world browser hooks")
+        body=body.replace("thread_local bool rtaChoosingSlot = false;", "thread_local bool rtaChoosingSlot = false, worldSelected = false, worldBound = false;")
+        code="""    // Universal world browser
+        worldSelected=worldBound=false;
+        if(!room::saveAccess.network && !room::lobbyState.active && *RtaOptions::env("RTA_LIBRARY_SESSION") &&
+           std::string_view(RtaOptions::env("RTA_READONLY"))!="1" && !*RtaOptions::env("RTA_CON_TEST_HUB")){
+            auto m=ld32(rta_layout::browser);
+            if(m==3 || m==4){
+                int result=rta_options.worlds.step(c,m==3);
+                if(result<=0){
+                    if(result<0)st32(rta_layout::browser,~0u);
+                    set32(c.r[2],unsigned(result));
+                    goto EPILOGUE;
+                }
+                worldSelected=worldBound=true;
+            }
+        }
+    """.replace("EPILOGUE",epilogue)
+        # Forward only the selected slot. Keep the disc's overwrite confirmation.
+        choose="""    if(worldBound && static_cast<std::int32_t>(ld32(c.r[17].w[0]))>0){
+            rtaChoosingSlot=true;
+            set32(c.r[21],ld32(worldSelected?rta_layout::yes:rta_layout::back));
+            worldSelected=false;
+            set32(c.r[30],0);
+        }
+    """
+        world_unit.write_text(body.replace(anchor,anchor+code.replace(marker,marker+lobby_code)).replace(confirm,confirm+choose))
+
+
+def patch_checkpoints():
+    # Defer CON savepoint activation before the browser pauses the simulation.
+    for number,usa,eur,action in (
+        (0x63,0x28dc30,0x28eda4,"if(checkpoint::defer(c.r[4].w[0],c.r[5].w[0])){set32(c.r[2],0);c.pc=c.r[31].w[0];return;}"),
+        (0x29,0x1a525c,0x1a5b8c,"checkpoint::update(c,c.r[30].w[0]);")):
+        path=base/f"unit_{number:04X}.cpp"
+        body=path.read_text()
+        label_pc=eur if profile["video"]=="PAL" else usa
+        anchor=f"L_{label_pc:08X}:\n"
+        if action not in body:
+            if body.count(anchor)!=1:raise SystemExit("Missing savepoint hook")
+            path.write_text('#define RTA_CHECKPOINT_GAME\n#include "ps2/rta_checkpoint.hpp"\n'+
+                            body.replace(anchor,anchor+"    "+action+"\n"))
+
+
+
 # During fade-out the original branch loads a second animation value into
 # register 2 in its delay slot. Jumping straight to wait leaves a stale value
 # there and can keep the browser from advancing to the Cancel result.
@@ -1410,6 +1695,8 @@ if '// RTA two-step save' in text:
     if updated!=unit.read_text():
         unit.write_text(updated)
     patch_skills()
+    patch_checkpoints()
+    patch_world_browser()
     sys.exit(0)
 if '// RTA save prompt' in text:
     raise SystemExit('Regenerate the EE units before updating the old save prompt')
@@ -1464,3 +1751,5 @@ if profile["game"] == "rta-eu-101":
     runpy.run_path(str(Path(__file__).with_name("rta_simulation.py")))["apply"](base)
 
 patch_skills()
+patch_checkpoints()
+patch_world_browser()

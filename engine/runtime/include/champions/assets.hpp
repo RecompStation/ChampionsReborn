@@ -31,7 +31,7 @@ struct Texture {
     }
     void load(Bytes b,bool rawAlpha=false){
         Id size=word(b,0);
-#ifdef REBORN_ASSET_PREVIEW
+#if defined(REBORN_ASSET_PREVIEW) || defined(PS2_CHAMPIONS_WINDOW)
         if(size==0x41424752){
             width=word(b,4);height=word(b,8);
             require(width && height && width<=2048 && height<=2048 && b.size()==12+width*height*4);
@@ -62,6 +62,7 @@ struct Texture {
                     case 81:x0=d&2047;y0=(d>>16)&2047;break;
                     case 82:w=a&4095;h=d&4095;break;
                     case 83:require(a==0);break;
+                    case 98:break; // GS LABEL synchronization, no image payload
                     default:throw std::runtime_error("Unknown texture transfer");
                     }
                 }
@@ -120,6 +121,109 @@ struct Texture {
         }
     }
 
+    // CON terrain uses two canonical codes. The first expands the shared
+    // dictionary of 2x2 texels. The second selects vectors in sparse tiles.
+    void vqTerrain(Bytes bank,Id entry){
+        struct Stream {
+            Bytes data;
+            std::size_t bit;
+            Id take(int n){
+                require(n>0 && n<=24 && bit+n<=data.size()*8);
+                Id value=0;
+                while(n--){
+                    value=(value<<1)|((data[bit/8]>>(7-bit%8))&1);
+                    ++bit;
+                }
+                return value;
+            }
+        };
+        struct Code {
+            Id first{},last{};
+            std::array<Id,33> start{},symbol{};
+            void load(Bytes data,std::size_t& at){
+                first=word(data,at);at+=4;
+                require(first<=32);
+                for(Id n=first;;n++){
+                    Id prefix=word(data,at),index=word(data,at+4);at+=8;
+                    if(index==0xffffffff)break;
+                    // A one-colour palette has a zero-bit code and no payload.
+                    require(n<=32 && (n==first?(!prefix&&!index):first && prefix>=start[n-1]));
+                    start[n]=prefix;symbol[n]=index;last=n;
+                }
+                require(first?last>=first:!last);
+            }
+            Id next(Stream& stream)const{
+                Id code=0;
+                for(Id n=1;n<=last;n++){
+                    code=code*2+stream.take(1);
+                    if(n>=first && (n==last || code<(start[n+1]>>(32-n)))){
+                        Id offset=code-(start[n]>>(32-n));
+                        require(offset<=65535 && symbol[n]<=65535);
+                        return symbol[n]+offset;
+                    }
+                }
+                return 0;
+            }
+        };
+        require(entry>=64 && entry%64==0 && entry/64<=word(bank,0) && entry<=bank.size());
+        Id size=word(bank,entry);
+        width=size&65535;height=size>>16;
+        require(width && height && width<=2048 && height<=2048);
+        rgba.assign(width*height,Pixel{});
+        std::size_t at=word(bank,entry+16),base=word(bank,at);
+        Id header=word(bank,base),colors=header&65535,count=header>>16;
+        // Some CON sheets mix VQ banks and the indexed terrain format
+        // already handled by Reborn. Confirm the legacy alphabet first.
+        // The first palette pixel can also look like valid VQ counts.
+        const bool dictionary=colors && colors<=256 && count && count<=40960 &&
+            base+8+4*colors<=bank.size() && word(bank,base+4+4*colors)<=32;
+        if(!dictionary && base+3076<=bank.size() && word(bank,base+3072)>=256 && word(bank,base+3072)<=270){
+            terrain(bank,entry);
+            return;
+        }
+        require(colors && colors<=256 && count && count<=40960);
+        std::size_t cursor=base+4+4*colors;
+        Code palette,vectors;
+        palette.load(bank,cursor);
+        vectors.load(bank,cursor);
+        Stream dict{bank,cursor*8};
+        std::vector<Pixel> table(count*4);
+        for(auto& pixel:table){
+            Id index=palette.next(dict);
+            require(index<colors);
+            Id p=word(bank,base+4+4*index);
+            pixel={std::uint8_t(p),std::uint8_t(p>>8),std::uint8_t(p>>16),
+                   std::uint8_t(std::min(255u,(p>>24)*2))};
+        }
+        Stream tiles{bank,(at+4)*8};
+        const Id cols=(width+15)/16,rows=(height+15)/16;
+        auto bits=[](Id n){int k=0;do{++k;}while(n>>=1);return k;};
+        int nx=bits(cols),ny=bits(rows);
+        Id remaining=cols*rows;
+        for(;;){
+            Id left=tiles.take(nx),top=tiles.take(ny),right=tiles.take(nx),bottom=tiles.take(ny);
+            if(right<left)break;
+            require(left<right && top<bottom && right<=cols && bottom<=rows);
+            for(Id y=top*16;y<bottom*16;y+=16)for(Id x=left*16;x<right*16;x+=16){
+                require(remaining--);
+                Stream shared{bank,0};
+                bool reuse=tiles.take(1);
+                if(reuse){
+                    shared.bit=tiles.take(24);
+                    require(!shared.take(1));
+                }
+                auto& src=reuse?shared:tiles;
+                for(Id j=y;j<std::min(y+16,height);j+=2)for(Id i=x;i<std::min(x+16,width);i+=2){
+                    Id vector=vectors.next(src);
+                    require(vector<count);
+                    for(Id k=0;k<4;k++){
+                        Id u=i+k%2,v=j+k/2;
+                        if(u<width && v<height)rgba[v*width+u]=table[4*vector+k];
+                    }
+                }
+            }
+        }
+    }
     // World texture banks contain sparse rectangles of 16x16 tiles.
     // Each palette has its own Huffman codes and per-index predictors.
     void terrain(Bytes bank,Id entry,bool rawAlpha=false){
@@ -218,10 +322,11 @@ struct Asset {
     animation::Rig rig;
     Scene scene;
     Bounds bounds;
-    void load(std::istream& in){
+    void load(std::istream& in,bool embedded=false){
         *this=Asset{};
         Reader r{in};
-        require(r.number()==0x31524143); // CAR1
+        Id format=r.number();
+        require(format==0x31524143 || format==0x31514143); // CAR1 or CAQ1 (VQ terrain)
         scene.reset(0);
         auto motion=r.blob();
         if(!motion.empty())require(rig.load(motion));
@@ -235,7 +340,8 @@ struct Asset {
             for(Id k=0;k<count;k++){
                 Id offset=r.number();
                 Texture image;
-                if(offset)image.terrain(bytes,offset);
+                if(format==0x31514143)image.vqTerrain(bytes,offset);
+                else if(offset)image.terrain(bytes,offset);
                 else image.load(bytes);
                 pixels+=image.width*image.height;
                 require(pixels<=100663296);
@@ -267,10 +373,19 @@ struct Asset {
                 scene.indices.push_back(first+j);
             }
         }
-        require(!scene.indices.empty() && in.peek()==std::char_traits<char>::eof());
+        require(!scene.indices.empty() && (embedded || in.peek()==std::char_traits<char>::eof()));
         sample(0);
     }
-    void sample(float frame){
+    struct Lighting {
+        Vec ambient,key,direction,fill,secondary;
+        Pixel shade(Vec normal)const{
+            Vec color=ambient+key*std::max(0.f,direction.dot(normal))
+                              +fill*std::max(0.f,secondary.dot(normal));
+            auto channel=[](float c){return std::uint8_t(std::clamp(c,0.f,255.f));};
+            return {channel(color.x),channel(color.y),channel(color.z),255};
+        }
+    };
+    void sample(float frame,const Lighting* lights=nullptr){
         std::array<Transform,64> palette;
         bool animated=!rig.bones.empty();
         if(animated)require(rig.evaluate(frame,palette));
@@ -290,6 +405,7 @@ struct Asset {
             float light=normal.unit().dot({.36f,-.48f,.8f});
             auto shade=std::uint8_t(std::clamp(99.f+57.f*light,0.f,255.f));
             v.color={shade,shade,shade,255};
+            if(lights)v.color=lights->shade(scene.nodes.front().local.rotate(normal.unit()));
             bounds.add(v.position);
         }
         for(auto& m:scene.meshes){
@@ -298,10 +414,10 @@ struct Asset {
                 m.bounds.add(scene.vertices[scene.indices[j]].position);
         }
     }
-    void draw(render::Target& target,const Camera& camera)const{
+    void draw(render::Target& target,const Camera& camera,bool overlay=false,Pixel background={})const{
         std::vector<render::Image> maps;
         for(auto& t:textures)maps.push_back(t.image());
-        target.draw(scene,camera,maps);
+        target.draw(scene,camera,maps,overlay,background);
     }
     Camera view(float yaw,float pitch,float zoom=1)const{
         Vec center=(bounds.lo+bounds.hi)*.5f,d=bounds.hi-bounds.lo;

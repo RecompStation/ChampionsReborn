@@ -6,6 +6,18 @@
 
 int main(){
     using namespace ps2;
+    art::Entry armor;
+    armor.b.resize(40+3*24);
+    armor.b[0]=5;
+    assert(armor.decode()); // Legacy joint words
+    armor.b[60]=63;
+    armor.b[61]=std::uint8_t(-127);
+    assert(armor.decode());
+    armor.b[60]=64;
+    assert(!armor.decode());
+    armor.b[60]=0;
+    armor.b[61]=1;
+    assert(!armor.decode());
     auto profile=skills::registry().profile(8);
     assert(profile && profile->assetId=="spellblade.spellblade");
     auto portrait=art::get(profile->assetId,"portrait",2);

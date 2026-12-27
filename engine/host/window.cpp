@@ -1,4 +1,6 @@
 #include "ps2/rta_aspect.hpp"
+#include "ps2/rta_campaign.hpp"
+#include "ps2/rta_checkpoint.hpp"
 #include "ps2/rta_seats.hpp"
 #include "ps2/rta_room.hpp"
 #include "ps2/rta_visual.hpp"
@@ -188,7 +190,9 @@ bool g_sharp_locked = false;
 std::string g_note_text;  // not empty while the note is up
 Uint32 g_note_until = 0;
 std::string g_title_version;
+bool g_animation_hint=false;
 bool g_waiting_save = false;
+bool g_waiting_rewards = false;
 bool g_overlay_on = false;  // g_menu_picture is laid over the game's picture (the menu, or the note)
 std::uint64_t g_script_extra = 0;  // the pad script's clock goes on while the menu is open (the game's frames stand still)
 
@@ -223,6 +227,11 @@ void refresh_title() {
     }
     if (!g_notice_text.empty()) title = g_notice_text + "   |   " + title;
     if (!g_game_title.empty()) title = g_game_title + "   |   " + title;
+    auto& travel=ps2::campaign::kelethin;
+    if(travel.selected && !travel.trips.empty()){
+        auto here=travel.destination();
+        title=(here?"[Visiting "+here->name:"[PgUp/PgDn to choose - "+travel.trips[travel.choice.load()].name)+"] "+title;
+    }
     SDL_SetWindowTitle(g_window, title.c_str());
 }
 
@@ -581,9 +590,26 @@ std::string prompt_key(int input) {
     case SDL_SCANCODE_PAGEUP:return "PGU";
     case SDL_SCANCODE_PAGEDOWN:return "PGD";
     case SDL_SCANCODE_KP_ENTER:return "NEN";
+    case SDL_SCANCODE_KP_PERIOD:return "N.";
+    case SDL_SCANCODE_KP_COMMA:return "N,";
+    case SDL_SCANCODE_NUMLOCKCLEAR:return "NUM";
+    case SDL_SCANCODE_PRINTSCREEN:return "PRT";
+    case SDL_SCANCODE_LGUI:return "LWN";
+    case SDL_SCANCODE_RGUI:return "RWN";
+    case SDL_SCANCODE_NONUSBACKSLASH:return "ISO";
+    case SDL_SCANCODE_NONUSHASH:return "#";
+    case SDL_SCANCODE_CAPSLOCK:return "CAP";
+    case SDL_SCANCODE_SCROLLLOCK:return "SCR";
+    case SDL_SCANCODE_PAUSE:return "PAU";
+    case SDL_SCANCODE_INSERT:return "INS";
+    case SDL_SCANCODE_DELETE:return "DEL";
+    case SDL_SCANCODE_HOME:return "HOM";
+    case SDL_SCANCODE_APPLICATION:return "APP";
     default:{
         auto name=keymap::input_name(input);
-        if(name.starts_with("Keypad "))return "N"+name.substr(7);
+        if(name.starts_with("Keypad ") && name.size()<=9)return "N"+name.substr(7);
+        // Distinguish unnamed keys and extended keypad keys in three characters.
+        if(name.starts_with("key ") || name.starts_with("Keypad "))return std::to_string(input);
         return name;
     }
     }
@@ -602,22 +628,29 @@ void publish_prompt_keys(){
     if(changed)++ps2::prompts::revision;
 }
 
-void load_keys() {
-    std::string text;
-    bool have = false;
-    if (std::FILE *f = ps2::os::open(g_keys_path, "rb")) {
+bool read_key_file(const std::string& path, std::string& text) {
+    if (std::FILE *f = ps2::os::open(path, "rb")) {
         char buffer[4096];
         std::size_t n;
         while ((n = std::fread(buffer, 1, sizeof buffer, f)) > 0) text.append(buffer, n);
         std::fclose(f);
-        have = true;
-    } else if (std::FILE *out = ps2::os::open(g_keys_path, "w")) {
-        const std::string defaults = keymap::default_file_text();
-        std::fwrite(defaults.data(), 1, defaults.size(), out);
-        std::fclose(out);
-        std::fprintf(stderr, "[keys] wrote %s with the default keys\n", g_keys_path.c_str());
-    } else {
-        std::fprintf(stderr, "[keys] cannot write %s: the default keys are used and cannot be changed\n", g_keys_path.c_str());
+        return true;
+    }
+    return false;
+}
+
+void load_keys() {
+    std::string text;
+    const bool have = read_key_file(g_keys_path, text);
+    if (!have) {
+        if (std::FILE *out = ps2::os::open(g_keys_path, "w")) {
+            const std::string defaults = keymap::default_file_text();
+            std::fwrite(defaults.data(), 1, defaults.size(), out);
+            std::fclose(out);
+            std::fprintf(stderr, "[keys] wrote %s with the default keys\n", g_keys_path.c_str());
+        } else {
+            std::fprintf(stderr, "[keys] cannot write %s: the default keys are used and cannot be changed\n", g_keys_path.c_str());
+        }
     }
     keymap::Config config = keymap::defaults();
     std::vector<std::string> problems;
@@ -798,9 +831,11 @@ void set_notice(const std::string &text);
 static bool textHeld[SDL_NUM_SCANCODES]{};
 static bool chatting=false;
 static std::string chatDraft;
+static unsigned draftSession=0;
 int mouse_input(Uint8 button);
 static SDL_Scancode openingKey=SDL_SCANCODE_UNKNOWN;
 static void begin_chat(){
+    draftSession=ps2::room::onlineChat.session.load();
     chatting=true;
     openingKey=SDL_SCANCODE_UNKNOWN;
     const auto *keys=SDL_GetKeyboardState(nullptr);
@@ -869,7 +904,7 @@ static bool text_event(const SDL_Event &e){
             if(sc==SDL_SCANCODE_BACKSPACE && !chatDraft.empty())chatDraft.pop_back();
             if(!e.key.repeat && sc==SDL_SCANCODE_ESCAPE)cancel_chat();
             if(!e.key.repeat && (sc==SDL_SCANCODE_RETURN || sc==SDL_SCANCODE_KP_ENTER)){
-                if(can_chat() && onlineChat.submit(chatDraft))
+                if(can_chat() && onlineChat.submit(chatDraft,draftSession))
                     cancel_chat();
             }
             return true;
@@ -1029,6 +1064,18 @@ void pollAssignment() {
     rtaAssignment=assignmentDone;
 }
 
+struct CampaignPad {
+    unsigned buttons{};
+    int x{},y{},rx{},ry{};
+};
+CampaignPad campaignPad;
+bool campaignActive=false;
+void sample_prompt_activity(int port,unsigned keys,unsigned buttons,const int (&axes)[6]) {
+    static ps2::prompts::Activity activity[4];
+    activity[port].sample(ps2::room::naming>=0 || ps2::room::enteringCode ||
+                          ps2::room::enteringAddress ? 0 : keys,buttons,axes);
+}
+
 void poll_port(int port) {
     static bool plugged[4] = {};
     SDL_GameController *pad = seatPad(port);
@@ -1115,10 +1162,8 @@ void poll_port(int port) {
         stick(pad, SDL_CONTROLLER_AXIS_LEFTX, SDL_CONTROLLER_AXIS_LEFTY, lx, ly);
         stick(pad, SDL_CONTROLLER_AXIS_RIGHTX, SDL_CONTROLLER_AXIS_RIGHTY, rx, ry);
     }
-    static ps2::prompts::Activity activity[4];
     if(active && gameplay && !g_menu.is_open() && !g_block_input[port])
-        activity[port].sample(ps2::room::naming>=0 || ps2::room::enteringCode ||
-                              ps2::room::enteringAddress ? 0 : keyActions,padButtons,axes);
+        sample_prompt_activity(port,keyActions,padButtons,axes);
     if(menuPointer.active && useKeyboard){
         if(!active || !gameplay || g_block_input[port] || !ps2::prompts::keyboard || pressed || keyActions)
             menuPointer.cancel();
@@ -1143,6 +1188,10 @@ void poll_port(int port) {
         l2 = r2 = 0xFF;
     } else {
         rumble(port);  // while the game waits its rumble is not sent again, so it stops after 200 ms
+    }
+    if(campaignActive && !port){
+        campaignPad={pressed,lx-128,128-ly,rx-128,128-ry};
+        return;
     }
     static std::uint64_t last[4] = {~0ull, ~0ull, ~0ull, ~0ull};
     const std::uint64_t state = pressed | (static_cast<std::uint64_t>(rx) << 16) | (static_cast<std::uint64_t>(ry) << 24) | (static_cast<std::uint64_t>(lx) << 32) |
@@ -1228,7 +1277,7 @@ void window_pixels(int &w, int &h) {
 // Makes the panel (the menu, or the note after it) for the window's size and hands it to the one who draws (or takes it away).
 void menu_paint(bool show_again = true) {
     if (show_again) g_menu_redraw = true;
-    g_overlay_on = chatting || g_waiting_save || g_menu.is_open() || !g_note_text.empty() || !g_title_version.empty();
+    g_overlay_on = chatting || g_waiting_save || g_waiting_rewards || g_menu.is_open() || !g_note_text.empty() || g_animation_hint || !g_title_version.empty();
     if (!g_overlay_on) {
 #ifdef PS2_GPU
         if (g_gpu_present) ps2::gs::gpu::set_overlay(nullptr, 0, 0, 0, 0);
@@ -1255,14 +1304,16 @@ void menu_paint(bool show_again = true) {
         }
         g_menu.draw(w, h, v, g_menu_picture);
     } else if (chatting) {
-        std::string label="Chat: ";
-        const auto fit=std::size_t(std::max(1,(w*9/10-10)/6-7));
-        if(chatDraft.size()>fit)label="...   ";
-        quickmenu::Menu::draw_note(w,h,label+chatDraft.substr(chatDraft.size()>fit?chatDraft.size()-fit:0)+"_",g_menu_picture);
+        quickmenu::Menu::draw_note(w,h,"Chat: "+chatDraft+"_",g_menu_picture);
+    } else if (g_waiting_rewards) {
+        quickmenu::Menu::draw_note(w, h, "Waiting for kill rewards before saving...", g_menu_picture, "Back to cancel");
     } else if (g_waiting_save) {
         quickmenu::Menu::draw_note(w, h, "Waiting for player to save...", g_menu_picture);
     } else if (!g_note_text.empty()) {
         quickmenu::Menu::draw_note(w, h, g_note_text, g_menu_picture);
+    } else if (g_animation_hint) {
+        quickmenu::Menu::draw_note(w, h, "Improves foot placement on uneven terrain and",
+                                   g_menu_picture, "adds natural tail movement to supported characters.");
     } else {
         quickmenu::Menu::draw_version(w, h, g_title_version, g_menu_picture);
     }
@@ -1635,8 +1686,32 @@ bool menu_event(const SDL_Event &e) {
 }
 
 void show_notice() {
+    // This is the normal window and quick-menu overlay, including fullscreen.
+    static std::string lastTrip;
+    auto& travel=ps2::campaign::kelethin;
+    if(travel.selected && !travel.trips.empty()){
+        auto here=travel.destination();
+        auto label=here?"Visiting "+here->name:"PgUp/PgDn - "+travel.trips[travel.choice.load()].name;
+        if(label!=lastTrip && !g_menu.is_open()){
+            lastTrip=label;
+            g_note_text=label;
+            g_note_until=SDL_GetTicks()+3500;
+            refresh_title();
+            menu_paint(false);
+        }
+    }else if(!lastTrip.empty()){
+        lastTrip.clear();
+        refresh_title();
+    }
     const bool waiting = ps2::room::waitingForSave.load();
-    if (waiting != g_waiting_save) {
+    const bool rewards = ps2::checkpoint::waiting.load();
+    if (ps2::checkpoint::timedOut.exchange(false)) {
+        g_note_text = "Rewards still pending. Save cancelled. Try again.";
+        g_note_until = SDL_GetTicks() + 3500;
+        if (!g_menu.is_open()) menu_paint(false);
+    }
+    if (waiting != g_waiting_save || rewards != g_waiting_rewards) {
+        g_waiting_rewards = rewards;
         g_waiting_save = waiting;
         if (!g_menu.is_open()) menu_paint(false);
     }
@@ -1650,6 +1725,12 @@ void show_notice() {
     }();
     const auto last = ps2::room::titleFrame.load();
     const auto now = ps2::frames_run() + 1;
+    const auto hintFrame = ps2::visual::animationHintFrame.load();
+    const bool hint = hintFrame && now >= hintFrame && now - hintFrame <= 4;
+    if (hint != g_animation_hint) {
+        g_animation_hint = hint;
+        if (!g_menu.is_open() && g_note_text.empty()) menu_paint(false);
+    }
     const bool visible = last && now >= last && now - last <= 4 && !version.empty();
     if (visible != !g_title_version.empty()) {
         g_title_version = visible ? version : std::string{};
@@ -1727,7 +1808,8 @@ void poll() {
     static Uint32 lastChatReady=0;
     const Uint32 chatNow=SDL_GetTicks();
     if(!chatting || can_chat())lastChatReady=chatNow;
-    if(chatting && (g_menu.is_open() || chatNow-lastChatReady>=500))cancel_chat();
+    if(chatting && (draftSession!=ps2::room::onlineChat.session ||
+                    g_menu.is_open() || chatNow-lastChatReady>=500))cancel_chat();
     if(ps2::room::resetChat.exchange(false)){
         g_keys.inputs[keymap::Chat]={SDL_SCANCODE_F6};
         write_key_lines({keymap::Chat});
@@ -1799,6 +1881,14 @@ void poll() {
             continue;
         }
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) toggle_fullscreen();
+        auto& travel=ps2::campaign::kelethin;
+        if(e.type==SDL_KEYDOWN && !e.key.repeat && !g_menu.is_open() && travel.selected && !travel.trips.empty() &&
+           !travel.destination() && (e.key.keysym.scancode==SDL_SCANCODE_PAGEUP ||
+                                     e.key.keysym.scancode==SDL_SCANCODE_PAGEDOWN)){
+            unsigned n=unsigned(travel.trips.size());
+            travel.choice=(travel.choice.load()+(e.key.keysym.scancode==SDL_SCANCODE_PAGEUP?n-1:1))%n;
+            continue;
+        }
         // F1 the quick menu (menu_event), F9 "something is wrong here" (the game's own buttons: keys.ini,
         // host/keymap.cpp); a help key of the player's own shows the key card at once
         if (e.type == SDL_KEYDOWN && !e.key.repeat) {
@@ -2349,6 +2439,30 @@ void finish_audio() {
 
 void poll_input() { poll(); }
 
+// Headless tests supply mapped actions, after the SDL bindings stage.
+void replay_input_activity(unsigned keys, unsigned buttons) {
+    static bool initialized=false;
+    if(!initialized){
+        // Replays can test remapped legends without writing defaults or applying video settings.
+        auto path=ps2::os::env("PS2_KEYS");
+        std::string text;
+        if(!path.empty() && read_key_file(path,text)){
+            std::vector<std::string> problems;
+            keymap::parse(text,g_keys,problems);
+            for(auto& problem:problems)std::fprintf(stderr,"[input-replay] %s\n",problem.c_str());
+        }
+        publish_prompt_keys();
+        initialized=true;
+    }
+    const int axes[6]{};
+    const bool before=ps2::prompts::keyboard.load();
+    sample_prompt_activity(0,keys,buttons,axes);
+    if(before!=ps2::prompts::keyboard.load())
+        std::fprintf(stderr,"[input-replay] prompts=%s\n",before?"pad":"keyboard");
+}
+
+#include "campaign_game.hpp"
+
 // Between open_window and run_window the runner loads what earlier runs compiled (the live vector programs and translated code windows,
 // main.cpp). That can take long: on one player's PC a single library of the cache took 11 s to load (a virus scanner most likely) and the
 // window took no message for about a minute. Windows marks such a window "not responding" after 5 s and ends the program when it is clicked
@@ -2483,6 +2597,12 @@ bool open_window(bool fullscreen, bool restoring) {
     }
 #endif
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
+    if(campaignActive){
+        // Campaign dialogue owns the audio device. No emulated SPU or card is running.
+        for(int i=0;i<SDL_NumJoysticks();++i)if(SDL_IsGameController(i))open_pad(i);
+        SDL_ShowCursor(SDL_DISABLE);
+        return true;
+    }
     SDL_AudioSpec want{}, have{};
     want.freq = 48000;
     want.format = AUDIO_S16SYS;

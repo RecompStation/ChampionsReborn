@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <vector>
 #include <cstring>
+#include <cstdlib>
 namespace ps2 {
 struct Cpu;
 
@@ -45,16 +46,19 @@ struct OnlineChat {
     std::atomic<bool> available{false};
     std::mutex lock;
     std::string pending;
-    void disable(){
+    std::atomic<unsigned> session{0};
+    void disable(bool endSession=true){
         std::lock_guard guard(lock);
         available=false;
+        if(endSession)++session;
         pending.clear();
     }
-    bool submit(const std::string &text){
+    bool submit(const std::string &text){return submit(text,session.load());}
+    bool submit(const std::string &text,unsigned draftSession){
         if(text.size()>limit || text.find_first_not_of(' ')==std::string::npos)return false;
         for(unsigned char c:text)if(!allowed(c))return false;
         std::lock_guard guard(lock);
-        if(!available || !pending.empty())return false;
+        if(!available || draftSession!=session || !pending.empty())return false;
         pending=text;
         return true;
     }
@@ -110,6 +114,14 @@ inline void receiveName(unsigned char *sample,unsigned seat){
 struct Lobby {
     bool active=false, creating=false, importing=false, committed=false, locked=false;
     unsigned mode=0, newDifficulty=1;
+    unsigned con=0,confirmedCon=0,conStatus=0;
+    unsigned conProtocol()const{
+        auto profile=std::getenv("RTA_CON_PROFILE");
+        auto protocol=std::getenv("RTA_CON_ONLINE");
+        if(!profile || !protocol || std::strcmp(protocol,"native-v2"))return 0;
+        // 201 shares one simulation. Legacy edition-specific sessions use 197/199.
+        return (!std::strcmp(profile,"con-us") || !std::strcmp(profile,"con-eu")) ? 201 : 0;
+    }
     // Launcher response for a host-only start (0 idle, 1 awaiting server, 2 offer local play).
     unsigned soloStart=0;
     // Optional display names, separate from the gameplay readiness snapshot.
@@ -163,6 +175,9 @@ struct SaveAccess {
     bool temporary() const {return network && !permitted;}
 };
 inline SaveAccess saveAccess;
+// Even values identify the current area. The low bit marks a confirmed
+// host publication. A late writer cannot signal a different area or room.
+inline std::atomic<unsigned> conSaveEpoch{2};
 
 // Mode 3 runs only on its owner's machine. Broadcast the outcome on the
 // synchronized pad timeline, never a slot number or a card image.

@@ -1,4 +1,5 @@
 #include "ps2/disc.hpp"
+#include "ps2/rta_campaign.hpp"
 #include "ps2/disc_bundle.hpp"
 #include "ps2/hitch.hpp"
 #include "ps2/os.hpp"
@@ -203,6 +204,7 @@ bool read(std::uint32_t sector, std::uint32_t count, void *out) {
     if (cost::on()) cost::g_disc_bytes += want;
     const auto started = hitch::on() ? hitch::Clock::now() : hitch::Clock::time_point{};
     const std::size_t got = g_reader(static_cast<std::uint64_t>(sector) * kSector, out, want);
+    campaign::kelethin.overlay(std::uint64_t(sector)*kSector,out,got);
     if (hitch::on()) {  // PS2_HITCH_LOG=<ms>: a disc read that held the game up (one third of the limit, since a frame has other work too)
         const double ms = hitch::ms_since(started);
         if (ms > hitch::threshold_ms() / 3) std::fprintf(stderr, "[hitch] disc read of %u sectors at sector %u (%.1f MB) took %.1f ms\n", count, sector, want / 1048576.0, ms);

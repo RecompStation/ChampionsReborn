@@ -5,6 +5,7 @@
 #include <cstdio>
 
 namespace ps2::visual {
+inline std::atomic<unsigned long long> animationHintFrame{0};
 // Stable launcher protocol across editions. Never serialize device state
 // into guest checkpoints or overwrite the preference after a fallback.
 enum Api : unsigned { automatic, vulkan, d3d12, other };

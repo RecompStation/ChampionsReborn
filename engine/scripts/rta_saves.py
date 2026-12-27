@@ -318,6 +318,14 @@ def migrate_original(root, destination, digest):
     return publish(destination, items, migration=extension)
 
 
+def library_integrity(folder):
+    # roster.txt is a derived menu view that prepare() can regenerate.
+    names=["library.json","library.sha256","index.json","content.json","format"]
+    names.extend(sorted(p.name for p in folder.glob("*.sav")))
+    return json.dumps({name:hashlib.sha256((folder/name).read_bytes()).hexdigest()
+                       for name in names},sort_keys=True).encode()
+
+
 def publish(root, items, *, migration=None, library=None):
     if (root.name == 'Universal') != (library is not None):
         raise ValueError('Use the universal library writer for universal saves.')
@@ -365,7 +373,19 @@ def publish(root, items, *, migration=None, library=None):
         durable_file(folder / 'format', FORMAT)
         if library is not None:
             import rta_library
-            rta_library.read(stage, version)
+            book = rta_library.read(stage, version)
+            durable_file(folder / 'roster.txt', rta_library.roster(book))
+            durable_file(folder/'integrity.json',library_integrity(folder))
+            durable_file(stage/'last-good',version.encode())
+            if (root/'current').exists():
+                # The current generation is immutable. Verify and pin it
+                # before publishing its successor, even on a campaign switch.
+                rta_library.read(root,current)
+                if not rta_library.intact_generation(root/current):
+                    raise ValueError("Current library changed on disk. Restart to recover before saving.")
+                durable_file(stage/'previous-good',current.encode())
+                (stage/'previous-good').replace(root/'previous-good')
+                sync_folder(root)
         durable_file(stage / 'pointer', version.encode())
         if previous:
             durable_file(stage / BACKUP, previous.encode())
@@ -378,10 +398,17 @@ def publish(root, items, *, migration=None, library=None):
         sync_folder(root)
         (stage / 'pointer').replace(root / 'current')
         sync_folder(root)
+        if library is not None:
+            # A redundant pointer lets the launcher recover a damaged
+            # current file without losing an otherwise intact newest save.
+            # Never point it at a generation before the commit succeeds.
+            with contextlib.suppress(OSError):
+                (stage/'last-good').replace(root/'last-good')
+                sync_folder(root)
     return version
 
 
-def store(root, raw, completion=None):
+def store(root, raw, completion=None, *, con=False, guest=None, mount=None):
     items = []
     with contextlib.redirect_stdout(sys.stderr):
         if len(raw) != 8650752 or not raw.startswith(mc.MAGIC) or mc.check_card('RTA', raw, items):
@@ -390,9 +417,14 @@ def store(root, raw, completion=None):
             merge_completion(items, completion)
         mc.make_card(time.localtime(), items=items)  # verify it can be loaded again
     check_slots(root, items)
+    if guest is not None:
+        if not con or root.name!="Universal" or completion is not None:
+            raise ValueError("Guest saves require an isolated CON library.")
+        import rta_library
+        return rta_library.store_guest_card(root,items,*guest)
     if root.name == 'Universal':
         import rta_library
-        return rta_library.save(root, items)
+        return rta_library.save(root, items, con=con, mount=mount)
     version = publish(root, items)
     rotate(root, version)
 
@@ -401,6 +433,8 @@ def rotate(root, version):
     older = sorted(p for p in root.iterdir() if re.fullmatch(r'[0-9]{19}',p.name) and p.name != version and (p/'index.json').is_file())
     pinned = (root / BACKUP).read_text().strip() if (root / BACKUP).is_file() else None
     protected={p.read_text().strip() for p in root.glob('before-upgrade-*') if p.is_file()}
+    if (root/'previous-good').is_file():
+        protected.add((root/'previous-good').read_text().strip())
     for p in older[:-9]:
         if p.name == pinned or p.name in protected:
             continue
@@ -409,10 +443,66 @@ def rotate(root, version):
 
 if __name__ == '__main__':
     root = Path(os.environ['RTA_SAVES'])
-    if sys.argv[1] == 'load':
+    if sys.argv[1]=='world-list':
+        import rta_library
+        sys.stdout.buffer.write(rta_library.world_rows(root))
+    elif sys.argv[1]=='lobby-world':
+        import rta_library
+        version,index,con=sys.argv[2:]
+        data=rta_library.mount_world(root,version,int(index),bool(int(con)),False,lobby=True)
+        sys.stdout.buffer.write((1).to_bytes(4,'little')+data)
+    elif sys.argv[1]=='store-world':
+        version,index,con,saving=sys.argv[2:]
+        data=sys.stdin.buffer.read(8650752)
+        store(root,data,sys.stdin.buffer.read() or None,con=bool(int(con)),
+              mount=(version,int(index),bool(int(saving))))
+    elif sys.argv[1]=='world-prefix':
+        import rta_library
+        version,index,con,saving=sys.argv[2:]
+        data=rta_library.mount_world(root,version,int(index),bool(int(con)),bool(int(saving)))
+        sys.stdout.buffer.write((len(data)//mc.RAW_PAGE).to_bytes(2,"little"))
+        sys.stdout.buffer.write(data)
+    elif sys.argv[1] == 'import-roster':
+        import rta_library
+        records = rta_library.import_records(root)
+        sys.stdout.buffer.write(len(records).to_bytes(4, "little"))
+        for record in records:
+            sys.stdout.buffer.write(record)
+    elif sys.argv[1] in ('load-kelethin','store-kelethin'):
+        import rta_library
+        if (os.environ.get("RTA_CON_CHECKPOINTS")!="1" or not os.environ.get("RTA_LIBRARY_SESSION")
+                or (not rta_library.permanent_con(root) and root!=Path(os.environ["RTA_CON_ASSETS"])/"Universal")
+                or root.is_symlink()
+                or (os.name=="nt" and root.is_junction())):
+            raise ValueError("Invalid CON checkpoint library.")
+        if sys.argv[1]=="store-kelethin":
+            guest=None
+            if len(sys.argv)>2:
+                if len(sys.argv)!=3 or sys.argv[2] not in ("1","2","3"):
+                    raise ValueError("Invalid guest seat.")
+                guest=(int(sys.argv[2]),sys.stdin.buffer.read(32))
+            store(root,sys.stdin.buffer.read(),con=True,guest=guest)
+        else:
+            version = rta_library.pointer(root)
+            book = rta_library.read(root,version)
+            # The title may have just formatted this card. Rebuilding its
+            # identical directory changes allocation while MCMAN is mounted.
+            # A zero prefix requests reuse of the already mounted image.
+            if not any(book["visible"]) and not any(book.get("kelethin_slots",())) and not book.get("import"):
+                sys.stdout.buffer.write(bytes(2))
+                sys.exit(0)
+            data = rta_library.card(root,version,True,con=True)
+            sys.stdout.buffer.write((len(data)//mc.RAW_PAGE).to_bytes(2,"little"))
+            sys.stdout.buffer.write(data)
+    elif sys.argv[1] == 'load':
         sys.stdout.buffer.write(load(root))
-    elif sys.argv[1] == 'load-prefix':
-        data = load(root, prefix=True)
+    elif sys.argv[1] in ('load-prefix', 'choose-prefix'):
+        generation = None
+        if sys.argv[1] == 'choose-prefix':
+            import rta_library
+            action, row, version = sys.argv[2:]
+            generation = rta_library.manage(root, action, row, version, native=True)["version"]
+        data = load(root, generation, prefix=True)
         sys.stdout.buffer.write((len(data) // mc.RAW_PAGE).to_bytes(2, 'little'))
         sys.stdout.buffer.write(data)
     elif sys.argv[1] == 'migrate-copy' and len(sys.argv) == 4:

@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup><Compile Include="../Launcher/OnlineRoom.cs" Link="OnlineRoom.cs" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="../Launcher/ConRegions.delta" LogicalName="ConRegions.delta" /></ItemGroup>
   <ItemGroup Condition="'$(GameplayHash)' != ''">
     <AssemblyMetadata Include="GameplayHash" Value="$(GameplayHash)" />
   </ItemGroup>

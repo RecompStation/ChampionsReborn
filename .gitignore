@@ -17,9 +17,11 @@
 !/LICENSE
 !/README.md
 !/README.txt
+!/CHANGELOG.md
 !/Build-RTA.ps1
 !/Build-Launcher.ps1
 !/Test-RTA.ps1
+!/Test-Kelethin.ps1
 !/package.py
 !/VERSION
 !/Release.ps1
@@ -65,7 +67,7 @@
 /Launcher/*
 !/Launcher/*.cs
 !/Launcher/*.csproj
-!/Launcher/crest.ico
+!/Launcher/ConRegions.delta
 /engine/*
 !/engine/.gitattributes
 !/engine/.gitignore

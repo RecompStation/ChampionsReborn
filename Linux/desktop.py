@@ -14,34 +14,48 @@ from tkinter import ttk, filedialog, messagebox
 from scenery import BG, PANEL, INK, GOLD, SERIF, THEMES, Scenery, styles
 
 
-def choose_characters(runs):
-    window = tk.Tk()
-    window.title("Champions Reborn | Characters")
-    result = []
-    ttk.Label(window, text="Return to Arms   /   Choose a character and campaign").pack(anchor="w", padx=16, pady=12)
-    rows = tk.Listbox(window, width=84, height=12, exportselection=False)
-    for run in runs:
-        rows.insert("end", run["label"])
-    if runs:
-        rows.selection_set(0)
-    rows.pack(fill="both", expand=True, padx=16)
-    ttk.Label(window, text="Continue prepares the party for Load Saved Game. Create opens an empty card.\n"
-              "For New Campaign or Duplicate, choose Import in character creation or the lobby.\n"
-              "Duplicate makes an independent character. Other saves remain in Characters.").pack(anchor="w", padx=16, pady=12)
+def attach_tooltip(widget, text):
+    pending = popup = None
 
-    def select(action):
-        selected = rows.curselection()
-        if selected or action == "create":
-            result.extend((action, runs[selected[0]]["id"] if selected else ""))
-            window.destroy()
+    def hide(event):
+        nonlocal pending, popup
+        if pending is not None:
+            widget.after_cancel(pending)
+            pending = None
+        if popup is not None:
+            popup.destroy()
+            popup = None
 
-    for title, action in (("Continue Campaign", "continue"), ("New Campaign", "new"),
-                          ("Create Character", "create"), ("Duplicate Character", "duplicate")):
-        ttk.Button(window, text=title, command=lambda a=action: select(a),
-                   state="normal" if runs or action == "create" else "disabled").pack(
-                       side="left", fill="x", expand=True, padx=6, pady=12)
-    window.mainloop()
-    return result
+    def show():
+        nonlocal pending, popup
+        pending = None
+        if not widget.winfo_viewable():
+            return
+        popup = tk.Toplevel(widget)
+        popup.withdraw()
+        popup.overrideredirect(True)
+        tk.Label(popup, text=text, background=PANEL, foreground=INK, justify="left",
+                 wraplength=340, padx=10, pady=6, highlightthickness=1,
+                 highlightbackground=GOLD).pack()
+        popup.update_idletasks()
+        x = min(widget.winfo_rootx(), widget.winfo_screenwidth()-popup.winfo_reqwidth())
+        y = widget.winfo_rooty()+widget.winfo_height()+3
+        if y+popup.winfo_reqheight()>widget.winfo_screenheight():
+            y = widget.winfo_rooty()-popup.winfo_reqheight()-3
+        popup.geometry(f"+{max(0,x)}+{max(0,y)}")
+        popup.deiconify()
+
+    def schedule(event):
+        nonlocal pending
+        hide(event)
+        pending = widget.after(500, show)
+
+    for event in ("<Enter>", "<FocusIn>"):
+        widget.bind(event, schedule, add=True)
+    for event in ("<Leave>", "<FocusOut>", "<Unmap>", "<Escape>", "<ButtonPress>"):
+        widget.bind(event, hide, add=True)
+
+
 KEYS = {
     "left_up":"W", "left_down":"S", "left_left":"A", "left_right":"D",
     "cross":"Space, Enter, Keypad Enter", "circle":"E, Middle Mouse",
@@ -228,9 +242,8 @@ class Desktop:
         return b
 
     def choose(self):
-        folder=self.app.ROOT/"isos"
         name=filedialog.askopenfilename(parent=self.root,title="Choose your game ISO",
-            initialdir=str(folder if folder.is_dir() else Path.home()),
+            initialdir=str(self.app.INSTALL_ROOT),
             filetypes=[("Disc image","*.iso *.ISO"),("All files","*")])
         if name:
             self.path.set(name)
@@ -247,37 +260,51 @@ class Desktop:
             b=ttk.Button(c,text=text,command=fn,style="Gold.TButton" if primary else "TButton")
             self.actions.append(b)
             return place(b,x,y,w)
-        self.caption(30,88,self.heading,21,GOLD,"Play")
-        self.caption(30,135,self.disc_label,15,GOLD,"Play")
-        self.disc=place(ttk.Entry(c,textvariable=self.path),0,96,744,32)
+        self.caption(30,80,self.heading,18,GOLD,"Play")
+        self.caption(30,107,self.disc_label,14,INK,"Play")
+        self.disc=place(ttk.Entry(c,textvariable=self.path),0,68,744,32)
         self.disc.bind("<FocusOut>",lambda e:self.refresh())
-        action("Choose ISO…",self.choose,0,145,185)
+        action("Choose ISO",self.choose,0,109,165)
         if self.number==1:
-            self.build=action("Build game",lambda:self.launch("--build-only","--rebuild"),197,145,185)
-            action("Check for updates",lambda:self.launch("--update"),394,145,185)
-            base=self.app.ROOT
-            if base.parent.name==".updates":
-                base=base.parent.parent
+            self.build=action("Build game",lambda:self.launch("--build-only","--rebuild"),177,109,165)
+            action("Check for updates",lambda:self.launch("--update"),394,354,185)
+            base=self.app.INSTALL_ROOT
             self.auto=tk.BooleanVar(value=(base/".auto-update").exists())
             check=ttk.Checkbutton(c,text="Auto-update",variable=self.auto,
                 command=lambda:self.start(["--auto-update","on" if self.auto.get() else "off"]))
             from updates import project
             if (project(base) or ("",""))[1] and not (base/".git").exists():
-                self.actions.append(place(check,590,145,154))
+                self.actions.append(place(check,590,354,154))
             else:
                 self.auto.set(False)
-                place(check,590,145,154)
+                place(check,590,354,154)
                 check.configure(state="disabled")
-            action("Characters",lambda:self.launch("--characters"),414,354,140)
-            self.clean=action("Clean rebuild",lambda:self.launch("--build-only","--clean-rebuild"),563,354,181)
-        for y,text in ((283,"Rebuild reuses unchanged files. Clean rebuild starts a fresh build from your ISO."
-                         if self.number==1 else "Temporary saves in this instance. Use the first window to save permanently."),
-                       (313,"Keep the ISO available. Choose ISO to switch editions."),
-                       (366,"F11   Fullscreen")):
-            c.create_text(30,self.header+y,text=text,anchor="w",tags="Play",fill=GOLD if y==366 else INK,
-                          font=("DejaVu Sans",-14,"bold" if y==366 else "normal"))
-        action("Play",self.launch,0,354,189,True)
-        action("Open save folder",lambda:subprocess.Popen(["xdg-open",str(self.folder if self.folder.exists() else self.data)]),200,354,205)
+            self.clean=action("Clean rebuild",lambda:self.launch("--build-only","--clean-rebuild"),354,109,170)
+        action("Open save folder",lambda:subprocess.Popen(["xdg-open",str(self.folder if self.folder.exists() else self.data)]),536,109,208)
+        self.con_title=tk.StringVar()
+        self.caption(30,239,self.con_title,17,GOLD,"Play")
+        self.con_path=tk.StringVar()
+        place(ttk.Entry(c,textvariable=self.con_path,state="readonly"),0,199,744,32)
+        if self.number==1:
+            action("Choose ISO",self.choose_con,0,242,165)
+            self.con_build=action("Build",lambda:self.launch("--build-con",self.con_path.get(),*(["--clean-rebuild"] if self.con_ready else [])),177,242,165)
+            self.unlink=action("Unlink ISO",lambda:self.start(["--forget-con"]),354,242,170)
+            self.language=place(ttk.Combobox(c,state="readonly",values=("English","Français","Deutsch","Español")),536,242,208)
+            self.codes=("en","fr","de","es")
+            path=self.app.CAMPAIGNS/"language.txt"
+            try:
+                self.language.current(self.codes.index(path.read_text().strip()))
+            except (ValueError,OSError):
+                self.language.current(0)
+            def set_language(event):
+                import rta_campaigns
+                rta_campaigns.atomic(path,self.codes[self.language.current()].encode())
+                self.refresh()
+            self.language.bind("<<ComboboxSelected>>",set_language)
+        self.con_hint=c.create_text(30,self.header+370,text="Keep both ISOs available."
+                      if self.number==1 else "Temporary saves in this instance. Use the first window to save permanently.",
+                      anchor="w",tags="Play",fill=INK,font=("DejaVu Sans",-14))
+        action("Play",self.launch,0,354,342,True)
 
     def display_page(self):
         p=self.page("Display","Display settings")
@@ -388,7 +415,7 @@ class Desktop:
         options=[(16,"Anti-aliasing"),(131072,"Anisotropic filtering (Reborn Renderer)"),
                  (32,"HD texture packs (restart)"),
                  (64,"Ambient Occlusion"),(128,"Bloom"),(8192,"Reflections"),(256,"Distance haze"),
-                 (1024,"Native animation")]
+                 (1024,"Dynamic Animations")]
         hybrid_options=[(1,"Native character meshes (Original)"),(512,"Enhanced geometry"),(4,"Contact shadows (Original)")]
         self.visual={}
         self.visual_boxes={}
@@ -401,6 +428,8 @@ class Desktop:
                 box=ttk.Checkbutton(row,text=label,variable=self.visual[flag],width=34)
                 box.pack(side="left")
                 self.visual_boxes[flag]=box
+                if flag==1024:
+                    attach_tooltip(box, "Improves foot placement on uneven terrain and adds natural tail movement to supported characters.")
         variants.pack(fill="x")
         self.hybrid_rows=[self.visual_boxes[f].master for f in (1,4)]
         self.native_rows=[]
@@ -532,6 +561,7 @@ class Desktop:
         for b in self.actions:
             b.configure(state="disabled")
         self.disc.configure(state="disabled")
+        if self.number==1:self.language.configure(state="disabled")
         result=queue.Queue()
 
         def worker():
@@ -727,12 +757,58 @@ class Desktop:
             if len(matches)==1:
                 profile=matches[0]
         built=profile and (self.app.ENGINE/"build"/("native-"+profile["game"])/"ps2run").is_file()
-        self.heading.set("Ready to play" if built else "Set up your game")
+        self.heading.set("Return To Arms (Required)")
+        self.disc_label.set(profile["label"]+("   /   Ready" if built else "   /   Build required") if profile else "Choose a supported USA or Europe ISO.")
+        import con_cache,rta_campaigns
+        root=self.app.CAMPAIGNS
+        selected=root/"selected.path"
+        donor=rta_campaigns.registry(root,"rta")["con"]
+        con=selected.read_text() if selected.exists() else donor.get("path","")
+        self.con_path.set(con)
+        ready=False
+        reasons=[]
+        compatible=False
+        if built and con and con==donor.get("path"):
+            try:
+                ready=bool(con_cache.prepare(root,path,profile["game"],explain=reasons.append))
+                compatible=not ready and con_cache.can_adapt(root,path,profile["game"])
+            except (ValueError,OSError,KeyError,TypeError) as error:
+                reasons.append(str(error))
+        self.con_ready=ready
         if self.number==1:
-            self.build.configure(text="Rebuild" if built else "Build game")
+            hint="Keep both ISOs available."
+            if built and con and not ready:
+                hint=reasons[0] if reasons else "Selected CON ISO has no verified registration."
+            if compatible:
+                hint="Play will prepare the files for this RTA edition using your existing CON build."
+            self.canvas.itemconfigure(self.con_hint,text=hint)
+        state="Ready" if ready else "Prepare on Play" if compatible else "Not selected" if not con else "Build required" if built else "Build RTA first"
+        self.con_title.set("Champions of Norrath (Optional, Extra Content)   /   "+state)
+        if self.number==1:
+            self.build.configure(text="Rebuild" if built else "Build")
             self.clean.configure(state="normal" if built and not self.busy else "disabled")
-        self.disc_label.set("ISO: "+profile["label"]+"   ·   Verification runs when you press Play" if profile else "Choose a supported USA v2.00 or Europe v1.01 ISO.")
+            self.con_build.configure(text="Rebuild" if ready else "Build",
+                state="normal" if built and Path(con).is_file() and not self.busy else "disabled")
+            self.unlink.configure(state="normal" if con and not self.busy else "disabled")
+            self.language.configure(state="readonly" if con and not self.busy else "disabled")
         self.folder=self.app.SAVES
+
+    def choose_con(self):
+        import fcntl, rta_con_select
+        name=filedialog.askopenfilename(parent=self.root,title="Choose Champions of Norrath",
+            initialdir=str(self.app.INSTALL_ROOT),filetypes=[("Disc image","*.iso *.ISO")])
+        if name:
+            root=self.app.CAMPAIGNS
+            try:
+                root.mkdir(parents=True,exist_ok=True)
+                with (root/".assets.lock").open("a+b") as lock:
+                    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                    rta_con_select.select(root,Path(name))
+            except BlockingIOError:
+                messagebox.showerror("Champions of Norrath","Close the running game or wait for the build to finish.",parent=self.root)
+            except OSError as exc:
+                messagebox.showerror("Champions of Norrath",str(exc),parent=self.root)
+            self.refresh()
 
     def launch(self,*args):
         if self.busy:
@@ -789,7 +865,7 @@ class Desktop:
             self.messages.put(str(exc))
             self.messages.put(1)
 
-    def build_progress(self,percent,detail):
+    def build_progress(self,percent,detail,con=False):
         if self.build_panel is None:
             self.bar.stop()
             self.bar.configure(mode="determinate")
@@ -803,10 +879,13 @@ class Desktop:
         def label(x,y,text,color=GOLD,title=False):
             c.create_text(x,y,text=text,anchor="nw",fill=color,
                           font=(SERIF,-28,"bold") if title else ("sans",-19))
-        label(34,26,"Building Champions Reborn",title=True)
+        label(34,26,"Building Champions of Norrath" if con else "Building Champions Reborn",title=True)
         label(622,26,f"{percent}%",title=True)
         stages=((1,"Verify disc and check build cache"),(10,"Prepare tools and asset index"),
                 (15,"Translate game code"),(22,"Compile engine and game"),(80,"Install game and prepare assets"))
+        if con:
+            stages=((1,"Verify disc and check build cache"),(11,"Read world index"),(15,"Build starting areas"),
+                    (25,"Build campaign areas"),(85,"Pack audio and verify files"))
         for i,(start,name) in enumerate(stages):
             done=percent>=(stages[i+1][0] if i+1<len(stages) else 100)
             active=not done and percent>=start
@@ -859,6 +938,10 @@ class Desktop:
                     messagebox.showinfo("Champions Reborn","Update installed. Reopen Champions.sh to use it.",parent=self.root)
                     self.root.destroy()
                 return
+            campaign=re.fullmatch(r"(\d+)\|CON\|(.+)",line)
+            if campaign:
+                self.build_progress(int(campaign[1]),campaign[2],True)
+                continue
             match=re.fullmatch(r"\[build-progress\] (\d+)\|\d+\|(.+)",line)
             if match and int(match[1])<=100:
                 self.build_progress(int(match[1]),match[2])

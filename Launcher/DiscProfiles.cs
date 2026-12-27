@@ -80,6 +80,7 @@ partial class Champions {
                 Remember(await Task.Run(()=>InspectDisc(iso)));
             });
         }
+        if(conIso.Length!=0)await Work(async ()=>{await RefreshCampaign();ShowPage(0);});
         if(instance==1 && args.Length==0 && File.Exists(automatic) && profile!=null)await CheckUpdate(true);
     }
 }

@@ -10,6 +10,12 @@
 /tools/*
 !/tools/ps2_disc_toolkit/
 !/tools/native_assets.cpp
+!/tools/campaign_preview.hpp
+!/tools/campaign_walk.hpp
+!/tools/campaign_travel.hpp
+!/tools/campaign_combat.hpp
+!/tools/campaign_story.hpp
+!/tools/campaign_party.hpp
 /build/
 
 *.ppm

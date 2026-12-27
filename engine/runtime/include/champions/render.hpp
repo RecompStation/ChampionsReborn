@@ -101,10 +101,15 @@ class Target {
     }
 public:
     std::vector<Pixel> pixels;
+    Id width()const{return w;}
+    Id height()const{return h;}
     Target(Id width,Id height):w(width),h(height),depth(std::size_t(w)*h),pixels(depth.size()){}
-    void draw(const Scene& s,const Camera& view,std::span<const Image> maps={}){
-        std::fill(depth.begin(),depth.end(),0.f);
-        std::fill(pixels.begin(),pixels.end(),Pixel{});
+    void clearDepth(){std::fill(depth.begin(),depth.end(),0.f);}
+    void draw(const Scene& s,const Camera& view,std::span<const Image> maps={},bool overlay=false,Pixel background={}){
+        if(!overlay){
+            clearDepth();
+            std::fill(pixels.begin(),pixels.end(),background);
+        }
         if(!view.valid())return;
         const engine::render::MaterialBindings bindings{0,s.materials,maps};
         s.visit(view,[&](Id,const Transform& t,const Mesh& m){

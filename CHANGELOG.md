@@ -1,0 +1,18 @@
+# Champions Reborn 0.4.0 candidate
+
+- Return to Arms remains the required game. Add a US or European Champions of Norrath disc on the Play tab for the experimental five-act campaign. Previously prepared compatible assets can be reused.
+- Universal Saves lists both campaigns under Load Saved Game. Use Import during character creation or in the lobby to bring an existing hero into a new campaign. Saving updates that hero across worlds. Quests and checkpoints stay with each world. Earlier duplicates remain separate and playable.
+- Online rooms support mixed US and European discs. Hosts can load saved campaigns. Guests can keep a local CON checkpoint when saving is enabled.
+- HD UI adds keyboard and controller glyphs, revised text spacing and in-game help panels.
+
+## Upgrading from 0.3.1
+
+Close the game and back up your entire save folder, including settings. Extract the setup into a fresh writable directory under the same user account. Select the same RTA disc and build. Use the first launcher window for migration. Check your worlds and characters before retiring the old installation. Keep the backup for rollback.
+
+## Testing limits
+
+Return to Arms remains the main supported campaign. In experimental CON, a US/US normal-menu run reached the Forest Ruins of Faydark and verified the gates after restart. Targeted checks in later acts do not establish a continuous run through the credits.
+
+Windows tests on one PC covered all 16 ordered host/guest disc combinations at Kelethin and a mixed four-player room. A mixed Act II pair picked up a guest-dropped test gem, saved together and restored the guest checkpoint solo. A staged approach to the Lava 2 exit synchronized both players after travel. The staged Anthill approach remains unresolved. Rebuild the RTA runner for the Act III Water’s Edge checkpoint fix.
+
+Ordinary later-act routes and enemy loot, live reconnect, separate PCs, Linux gameplay and Steam Deck gameplay remain unverified. Machine snapshots are disabled in CON. Additional local instances use temporary progress.

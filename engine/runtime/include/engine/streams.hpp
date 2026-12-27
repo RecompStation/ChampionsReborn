@@ -140,6 +140,7 @@ struct Batch {
     std::array<unsigned,16> extension{};
     const AtlasOffsets* offsets{};
     float presentationGain=1;
+    unsigned backgroundRGB{}; // Low byte red, then green and blue.
     unsigned tone=1; // Saturation in bits 0-2, contrast in bits 3-5.
     bool valid()const{
         return !vertices.empty() && vertices.size()<=vertexLimit && !texels.empty() &&

@@ -329,6 +329,15 @@ EVENTS = {
 }
 
 
+def checkpoint_trace(text):
+    # Allow the single-player CON checkpoint replay to audit the same
+    # awards as US. Keep every other PAL event restricted to lockstep.
+    old="if(ps2::room::inDiscLoop())ps2::room::combatExperience(c);"
+    if old not in text:return text
+    return text.replace('#include "ps2/rta_room.hpp"','#include "ps2/rta_room.hpp"\n#include "ps2/os.hpp"',1).replace(old,
+        'if(ps2::room::inDiscLoop() || ps2::os::env("RTA_CON_REWARD_TRACE")=="1")ps2::room::combatExperience(c);')
+
+
 # EU 26E198 / 2A4768 and US 26D014 / 2A35F8 add a delay to the
 # randomized AI deadline at actor +244. Upgrade cached translations too.
 def arena_deadlines(text, number):
@@ -414,6 +423,7 @@ def apply(base):
             old = 'if(ps2::room::inDiscLoop())ps2::room::goldPickup(c);'
             if old in text and 'ps2::room::contentPickup(c);' not in text:
                 text = text.replace(old,old+'else ps2::room::contentPickup(c);')
+            text=checkpoint_trace(text)
             if text != original:
                 path.write_text(text)
             continue
@@ -459,4 +469,4 @@ def apply(base):
                 lines[labels[entry]] += f"\n    if(ps2::room::inDiscLoop())ps2::room::{hook}(c);"
                 if hook == "goldPickup":
                     lines[labels[entry]] += "else ps2::room::contentPickup(c);"
-        path.write_text(prefix+"\n".join(lines)+"\n")
+        path.write_text(checkpoint_trace(prefix+"\n".join(lines)+"\n"))

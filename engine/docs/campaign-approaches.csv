@@ -1,0 +1,105 @@
+disc,seed,source,target,exit_number,steps,reverse_number,method,radius,x,y,z,horizontal,vertical,result
+con-us,fixed,khathuun_katnn,elfhub,1,15,1,push,48,-1453,509,-87,46.8,42,near trigger
+con-us,fixed,khathuun_katne,elfhub,1,3,1,push,48,1440,-191,3,43.0,-26,near trigger
+con-us,0,frozesea,bronzeht,1,30,2,zone,163,-6554,-556,22,160.8,32,near trigger
+con-us,0,bronzeht,frozesea,1,56,1,zone,112,-370,6739,11,108.4,-11,near trigger
+con-us,0,bronzeht,frozesea,2,56,1,zone,112,-370,6739,11,108.4,-11,near trigger
+con-us,0,des1,desert,1,26,1,push,48,2936,3381,-29,37.5,42,near trigger
+con-us,0,elfhub,khathuun_katne,1,10,1,push,48,-703,3504,-555,45.3,43,near trigger
+con-us,0,elfhubn,khathuun_katne,1,7,1,push,48,-2591,6790,-453,43.1,6,near trigger
+con-us,0,elfhubn,khathuun_katnn,1,14,1,push,48,-691,3492,-568,44.2,29,near trigger
+con-us,0,elfhub,khathuun_katone,1,10,2,push,48,-703,3504,-555,39.0,42,near trigger
+con-us,0,elfhub,khathuun_katone,2,6,1,push,48,-2579,6862,-478,43.0,-17,near trigger
+con-us,fixed,goblin1_f1,goblin1_f0,1,13,1,push,48,1137,-2533,-62,47.0,30,near trigger
+con-us,0,goblin2_1,goblin2_0,1,13,1,push,48,3183,8293,-62,47.0,30,near trigger
+con-us,0,goblin2_3,goblin2_2,1,13,1,push,48,3183,8293,-62,47.0,30,near trigger
+con-us,fixed,goblin1_f2,goblin1_f1,1,15,1,push,48,3217,1621,-62,43.1,30,near trigger
+con-us,0,orccave3,orccave2,1,,,,,,,,,,review
+con-us,1,frozesea,bronzeht,1,30,2,zone,163,-6554,-556,22,160.8,32,near trigger
+con-us,1,bronzeht,frozesea,1,56,1,zone,112,-370,6739,11,108.4,-11,near trigger
+con-us,1,bronzeht,frozesea,2,56,1,zone,112,-370,6739,11,108.4,-11,near trigger
+con-us,1,des1,desert,1,26,1,push,48,2936,3381,-29,37.5,42,near trigger
+con-us,1,elfhub,khathuun_katne,1,10,1,push,48,17,3504,-555,45.3,43,near trigger
+con-us,1,elfhubn,khathuun_katne,1,7,1,push,48,-2591,6790,-453,43.1,6,near trigger
+con-us,1,elfhubn,khathuun_katnn,1,14,1,push,48,29,3492,-568,44.2,29,near trigger
+con-us,1,elfhub,khathuun_katone,1,10,2,push,48,17,3504,-555,39.0,42,near trigger
+con-us,1,elfhub,khathuun_katone,2,6,1,push,48,-2579,6862,-478,43.0,-17,near trigger
+con-us,1,goblin2_1,goblin2_0,1,13,1,push,48,3183,8293,-62,47.0,30,near trigger
+con-us,1,goblin2_3,goblin2_2,1,13,1,push,48,3183,8293,-62,47.0,30,near trigger
+con-us,1,orccave3,orccave2,1,,,,,,,,,,review
+con-us,2,frozesea,bronzeht,1,30,2,zone,163,-6554,-556,22,160.8,32,near trigger
+con-us,2,bronzeht,frozesea,1,56,1,zone,112,-370,6739,11,108.4,-11,near trigger
+con-us,2,bronzeht,frozesea,2,56,1,zone,112,-370,6739,11,108.4,-11,near trigger
+con-us,2,des1,desert,1,26,1,push,48,2936,3381,-29,37.5,42,near trigger
+con-us,2,elfhub,khathuun_katne,1,10,1,push,48,-3696,4303,-555,45.3,43,near trigger
+con-us,2,elfhubn,khathuun_katne,1,7,1,push,48,-2591,6790,-453,43.1,6,near trigger
+con-us,2,elfhubn,khathuun_katnn,1,14,1,push,48,-3708,4291,-568,44.2,29,near trigger
+con-us,2,elfhub,khathuun_katone,1,10,2,push,48,-3696,4303,-555,39.0,42,near trigger
+con-us,2,elfhub,khathuun_katone,2,6,1,push,48,-2579,6862,-478,43.0,-17,near trigger
+con-us,2,goblin2_1,goblin2_0,1,13,1,push,48,3183,8293,-62,47.0,30,near trigger
+con-us,2,goblin2_3,goblin2_2,1,13,1,push,48,3183,8293,-62,47.0,30,near trigger
+con-us,2,orccave3,orccave2,1,,,,,,,,,,review
+con-us,3,frozesea,bronzeht,1,30,2,zone,163,-6554,-556,22,160.8,32,near trigger
+con-us,3,bronzeht,frozesea,1,56,1,zone,112,-370,6739,11,108.4,-11,near trigger
+con-us,3,bronzeht,frozesea,2,56,1,zone,112,-370,6739,11,108.4,-11,near trigger
+con-us,3,des1,desert,1,26,1,push,48,2936,3381,-29,37.5,42,near trigger
+con-us,3,elfhub,khathuun_katne,1,10,1,push,48,-2177,8016,-555,45.3,43,near trigger
+con-us,3,elfhubn,khathuun_katne,1,7,1,push,48,-2591,6790,-453,43.1,6,near trigger
+con-us,3,elfhubn,khathuun_katnn,1,14,1,push,48,-2189,8028,-568,44.2,29,near trigger
+con-us,3,elfhub,khathuun_katone,1,10,2,push,48,-2177,8016,-555,39.0,42,near trigger
+con-us,3,elfhub,khathuun_katone,2,6,1,push,48,-2579,6862,-478,43.0,-17,near trigger
+con-us,3,goblin2_1,goblin2_0,1,13,1,push,48,3973,9057,-62,47.0,30,near trigger
+con-us,3,goblin2_3,goblin2_2,1,13,1,push,48,3973,9057,-62,47.0,30,near trigger
+con-us,3,orccave3,orccave2,1,,,,,,,,,,review
+con-eu,fixed,khathuun_katnn,elfhub,1,15,1,push,48,-1453,509,-87,46.8,42,near trigger
+con-eu,fixed,khathuun_katne,elfhub,1,3,1,push,48,1440,-191,3,43.0,-26,near trigger
+con-eu,0,frozesea,bronzeht,1,30,2,zone,163,-6554,-556,22,160.8,32,near trigger
+con-eu,0,bronzeht,frozesea,1,56,1,zone,112,-370,6739,11,108.4,-11,near trigger
+con-eu,0,bronzeht,frozesea,2,56,1,zone,112,-370,6739,11,108.4,-11,near trigger
+con-eu,0,des1,desert,1,26,1,push,48,2936,3381,-29,37.5,42,near trigger
+con-eu,0,elfhub,khathuun_katne,1,10,1,push,48,-703,3504,-555,45.3,43,near trigger
+con-eu,0,elfhubn,khathuun_katne,1,7,1,push,48,-2591,6790,-453,43.1,6,near trigger
+con-eu,0,elfhubn,khathuun_katnn,1,14,1,push,48,-691,3492,-568,44.2,29,near trigger
+con-eu,0,elfhub,khathuun_katone,1,10,2,push,48,-703,3504,-555,39.0,42,near trigger
+con-eu,0,elfhub,khathuun_katone,2,6,1,push,48,-2579,6862,-478,43.0,-17,near trigger
+con-eu,fixed,goblin1_f1,goblin1_f0,1,13,1,push,48,1137,-2533,-62,47.0,30,near trigger
+con-eu,0,goblin2_1,goblin2_0,1,13,1,push,48,3183,8293,-62,47.0,30,near trigger
+con-eu,0,goblin2_3,goblin2_2,1,13,1,push,48,3183,8293,-62,47.0,30,near trigger
+con-eu,fixed,goblin1_f2,goblin1_f1,1,15,1,push,48,3217,1621,-62,43.1,30,near trigger
+con-eu,0,orccave3,orccave2,1,,,,,,,,,,review
+con-eu,1,frozesea,bronzeht,1,30,2,zone,163,-6554,-556,22,160.8,32,near trigger
+con-eu,1,bronzeht,frozesea,1,56,1,zone,112,-370,6739,11,108.4,-11,near trigger
+con-eu,1,bronzeht,frozesea,2,56,1,zone,112,-370,6739,11,108.4,-11,near trigger
+con-eu,1,des1,desert,1,26,1,push,48,2936,3381,-29,37.5,42,near trigger
+con-eu,1,elfhub,khathuun_katne,1,10,1,push,48,17,3504,-555,45.3,43,near trigger
+con-eu,1,elfhubn,khathuun_katne,1,7,1,push,48,-2591,6790,-453,43.1,6,near trigger
+con-eu,1,elfhubn,khathuun_katnn,1,14,1,push,48,29,3492,-568,44.2,29,near trigger
+con-eu,1,elfhub,khathuun_katone,1,10,2,push,48,17,3504,-555,39.0,42,near trigger
+con-eu,1,elfhub,khathuun_katone,2,6,1,push,48,-2579,6862,-478,43.0,-17,near trigger
+con-eu,1,goblin2_1,goblin2_0,1,13,1,push,48,3183,8293,-62,47.0,30,near trigger
+con-eu,1,goblin2_3,goblin2_2,1,13,1,push,48,3183,8293,-62,47.0,30,near trigger
+con-eu,1,orccave3,orccave2,1,,,,,,,,,,review
+con-eu,2,frozesea,bronzeht,1,30,2,zone,163,-6554,-556,22,160.8,32,near trigger
+con-eu,2,bronzeht,frozesea,1,56,1,zone,112,-370,6739,11,108.4,-11,near trigger
+con-eu,2,bronzeht,frozesea,2,56,1,zone,112,-370,6739,11,108.4,-11,near trigger
+con-eu,2,des1,desert,1,26,1,push,48,2936,3381,-29,37.5,42,near trigger
+con-eu,2,elfhub,khathuun_katne,1,10,1,push,48,-3696,4303,-555,45.3,43,near trigger
+con-eu,2,elfhubn,khathuun_katne,1,7,1,push,48,-2591,6790,-453,43.1,6,near trigger
+con-eu,2,elfhubn,khathuun_katnn,1,14,1,push,48,-3708,4291,-568,44.2,29,near trigger
+con-eu,2,elfhub,khathuun_katone,1,10,2,push,48,-3696,4303,-555,39.0,42,near trigger
+con-eu,2,elfhub,khathuun_katone,2,6,1,push,48,-2579,6862,-478,43.0,-17,near trigger
+con-eu,2,goblin2_1,goblin2_0,1,13,1,push,48,3183,8293,-62,47.0,30,near trigger
+con-eu,2,goblin2_3,goblin2_2,1,13,1,push,48,3183,8293,-62,47.0,30,near trigger
+con-eu,2,orccave3,orccave2,1,,,,,,,,,,review
+con-eu,3,frozesea,bronzeht,1,30,2,zone,163,-6554,-556,22,160.8,32,near trigger
+con-eu,3,bronzeht,frozesea,1,56,1,zone,112,-370,6739,11,108.4,-11,near trigger
+con-eu,3,bronzeht,frozesea,2,56,1,zone,112,-370,6739,11,108.4,-11,near trigger
+con-eu,3,des1,desert,1,26,1,push,48,2936,3381,-29,37.5,42,near trigger
+con-eu,3,elfhub,khathuun_katne,1,10,1,push,48,-2177,8016,-555,45.3,43,near trigger
+con-eu,3,elfhubn,khathuun_katne,1,7,1,push,48,-2591,6790,-453,43.1,6,near trigger
+con-eu,3,elfhubn,khathuun_katnn,1,14,1,push,48,-2189,8028,-568,44.2,29,near trigger
+con-eu,3,elfhub,khathuun_katone,1,10,2,push,48,-2177,8016,-555,39.0,42,near trigger
+con-eu,3,elfhub,khathuun_katone,2,6,1,push,48,-2579,6862,-478,43.0,-17,near trigger
+con-eu,3,goblin2_1,goblin2_0,1,13,1,push,48,3973,9057,-62,47.0,30,near trigger
+con-eu,3,goblin2_3,goblin2_2,1,13,1,push,48,3973,9057,-62,47.0,30,near trigger
+con-eu,3,orccave3,orccave2,1,,,,,,,,,,review

@@ -66,6 +66,12 @@ static void checkCampaignTransfer(){
             for(unsigned slot=0;slot<8;slot++)std::memset(hero+0x4460+104*slot,0xff,2);
         }
         assert(validCampaign(world));
+        // The disc reads the halfword at +0x6e separately from difficulty.
+        world[0x6e]=9;
+        assert(validCampaign(world));
+        world[0x6c]=4;
+        assert(!validCampaign(world));
+        world[0x6c]=1;
         auto hero=world.data()+0x32e;
         auto reject=[&](unsigned at,unsigned char bad){
             char old=hero[at];hero[at]=char(bad);assert(!validCampaign(world));hero[at]=old;
@@ -165,7 +171,9 @@ static void checkCampaignTransfer(){
 }
 }
 namespace room = ps2::room;
-namespace rta_layout { constexpr unsigned image=0,command=1; }
+namespace rta_layout { constexpr unsigned image=0,command=1,browserPad=1024; }
+unsigned ld32(unsigned){return 0;}
+bool read_import_roster(std::vector<std::string>&){return false;}
 unsigned local;
 std::string wire, memory(0x4c30,0), text;
 void st32(unsigned address,unsigned value){assert(address==1 && value==1);}

@@ -255,13 +255,22 @@ int main() {
         key(SDL_SCANCODE_KP_ENTER);
         check(chat.take().size()==121,"chat caps native message length");
         key(SDL_SCANCODE_F6);
+        type("brief pause");
+        chat.disable(false);
+        pump();
+        chat.available=true;
+        key(SDL_SCANCODE_RETURN);
+        check(chat.take()=="brief pause","short disc interruption preserves the draft");
+        key(SDL_SCANCODE_F6);
         type("old session");
         chat.disable();
         pump();
         chat.available=true;
         key(SDL_SCANCODE_RETURN);
         check(chat.take().empty(),"disconnect discards draft");
-        if(ps2::os::env("RTA_CHAT_PAD")=="4"){
+        {
+            // This standalone target does not construct the in-game options menu.
+            const int previous=ps2::room::chatButton.exchange(4);
             button(0,SDL_CONTROLLER_BUTTON_BACK,true);
             button(0,SDL_CONTROLLER_BUTTON_Y,true);
             check(!buttons(poll_state(0)),"chat chord consumes Select and Triangle");
@@ -271,6 +280,7 @@ int main() {
             type("hello");
             key(SDL_SCANCODE_RETURN);
             check(chat.take()=="hello" && !buttons(poll_state(0)),"controller opens chat without Select tap");
+            ps2::room::chatButton=previous;
         }
         chat.disable();
     }
@@ -299,12 +309,15 @@ int main() {
         check(buttons(poll_state(0)) == 0, "%-24s released", e.name);
     }
     button(0, SDL_CONTROLLER_BUTTON_GUIDE, true);
-    // the Guide / Xbox / PS button has no PS2 button; it opens the quick menu (since 2026-10-26), which keeps every button from the game
-    // until it is closed, and pressing Guide again closes it
-    check(buttons(poll_state(0)) == 0, "Guide/Xbox/PS button: no PS2 button (it has none; it opens the quick menu)");
+    // Only the generic engine build opens its own quick menu on Guide.
+    check(buttons(poll_state(0)) == 0, "Guide/Xbox/PS button: no PS2 button");
     button(0, SDL_CONTROLLER_BUTTON_GUIDE, false);
     button(0, SDL_CONTROLLER_BUTTON_A, true);
+#ifdef PS2_CHAMPIONS_WINDOW
+    check(buttons(poll_state(0)) == (1u<<14), "Reborn Guide leaves Cross available to the game");
+#else
     check(buttons(poll_state(0)) == 0, "quick menu open: the game gets no button");
+#endif
     button(0, SDL_CONTROLLER_BUTTON_A, false);
     button(0, SDL_CONTROLLER_BUTTON_GUIDE, true);
     button(0, SDL_CONTROLLER_BUTTON_GUIDE, false);

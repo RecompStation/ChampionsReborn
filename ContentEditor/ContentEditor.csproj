@@ -9,7 +9,7 @@
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>false</SelfContained>
     <DebugType>none</DebugType>
-    <ApplicationIcon>../Launcher/crest.ico</ApplicationIcon>
+    <ApplicationIcon>../engine/assets/champions-reborn.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <PreviewSources Include="Preview.cpp;../engine/runtime/include/**/*.hpp" />

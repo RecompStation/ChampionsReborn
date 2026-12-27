@@ -1,6 +1,7 @@
 #include "champions/platform.hpp"
 #include "ps2/rta_music.hpp"
 #include "ps2/rta_pack_art.hpp"
+#include "ps2/rta_speech.hpp"
 #include "engine/voice_mixer.hpp"
 #include <bit>
 #include "ps2/rta_visual.hpp"
@@ -333,6 +334,17 @@ struct MenuEffect {
 MenuEffect effect;
 
 void key_on(Voice &v) {
+    static const bool traceSounds=os::env("PS2_TRACE_SOUNDS")=="1";
+    if(traceSounds){
+        // Fingerprint encoded data after the initial blank ADPCM block.
+        std::uint32_t hash=2166136261u;
+        for(unsigned i=8;i<136;++i){
+            const auto w=g_ram[(v.ssa+i)&kRamMask];
+            hash=(hash^(w&255))*16777619u;
+            hash=(hash^(w>>8))*16777619u;
+        }
+        std::fprintf(stderr,"[spu2] sound %08x pitch=%u\n",hash,unsigned(v.pitch));
+    }
     effect.begin(v);
     v.key_on = false;
     v.lsax_written = false;
@@ -876,6 +888,7 @@ void tick() {
             mix.add(l,r);
         }
         ps2::art::audio(mix);
+        ps2::campaign::speech.audio(mix);
         mix.store(out+n*2);
         peak_out = std::max({peak_out, std::abs(static_cast<std::int32_t>(out[n * 2])), std::abs(static_cast<std::int32_t>(out[n * 2 + 1]))});
     }

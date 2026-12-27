@@ -1,0 +1,49 @@
+host,disc,source,target,footing,reverse_number,out_frame,back_frame,out_distance,back_distance,arrival_xyz,result
+US,US,des2,desert,both,1,5200,6000,29.1,18.7,"2879.12,-1249.29,15.00",passed
+US,US,des2,desert,default,1,4800,5700,29.1,30.4,"2894.27,-1256.84,15.00",outward only
+US,US,des2,desert,default,1,5200,6000,29.1,18.7,"2879.12,-1249.29,15.00",passed
+US,US,des2,desert,default,1,4350,5050,29.1,17.1,"2873.50,-1255.60,15.00",passed
+US,US,gnomehub,gothic1,both,1,5200,6000,29.0,,,no crossing
+US,US,gnomehub,gothic1,west,1,4350,5050,49.0,,,no crossing
+US,US,gnomehub,gothic1,default,1,4800,5700,29.0,,,no crossing
+US,US,gnomehub,gothic1,default,1,5200,6000,29.0,,,no crossing
+US,US,gnomehub,gothic1,default,1,4350,5050,29.0,,,no crossing
+US,US,gothic1,gnomehub,both,1,5200,6000,24.8,22.3,"3293.12,1937.96,-57.00",outward only
+US,US,gothic1,gnomehub,west,1,4350,5050,30.1,49.0,"3251.00,1917.00,-53.00",outward only
+US,US,gothic1,gnomehub,default,1,4800,5700,21.5,22.3,"3293.12,1937.96,-57.00",outward only
+US,US,gothic1,gnomehub,default,1,5200,6000,21.5,22.3,"3293.12,1937.96,-57.00",outward only
+US,US,gothic1,gnomehub,default,1,4350,5050,21.5,25.6,"3302.56,1942.20,-58.00",outward only
+US,US,islcaves_rondo,beachhub,both,1,5200,6000,16.8,,,no crossing
+US,US,islcaves_rondo,beachhub,return,2,4800,5700,72.9,187.2,"-662.00,751.00,181.00",outward only
+US,US,islcaves_rondo,beachhub,return,2,5200,6000,72.9,,"-662.00,751.00,181.00",late outward
+US,US,islcaves_rondo,beachhub,return,3,4800,5700,72.9,16.9,"-594.04,909.00,0.00",outward only
+US,US,islcaves_rondo,beachhub,return,3,5200,6000,72.9,,"-588.08,922.51,0.00",late outward
+US,US,islcaves_rondo,beachhub,return,1,4800,5700,72.9,181.3,"-632.00,664.00,179.00",outward only
+US,US,islcaves_rondo,beachhub,return,1,5200,6000,72.9,,"-632.00,664.00,179.00",late outward
+US,US,islcaves_rondo,beachhub,default,1,4800,5700,72.9,206.3,"-812.45,623.80,-2.00",outward only
+US,US,islcaves_rondo,beachhub,default,1,5200,6000,72.9,,"-804.56,626.86,-2.00",late outward
+US,US,islcaves_rondo,beachhub,default,1,4350,5050,72.9,,,no crossing
+EU,EU,des2,desert,both,1,5200,6000,11.0,34.0,"2855.37,-1259.63,15.00",outward only
+EU,EU,des2,desert,default,1,4800,5700,11.0,34.0,"2855.37,-1259.63,15.00",outward only
+EU,EU,des2,desert,default,1,5200,6000,11.0,34.0,"2855.37,-1259.63,15.00",outward only
+EU,EU,des2,desert,default,1,4350,5050,11.0,34.0,"2855.37,-1259.63,15.00",passed
+EU,EU,gnomehub,gothic1,both,1,5200,6000,21.4,,,no crossing
+EU,EU,gnomehub,gothic1,west,1,4350,5050,49.0,,,no crossing
+EU,EU,gnomehub,gothic1,default,1,4800,5700,21.4,,,no crossing
+EU,EU,gnomehub,gothic1,default,1,5200,6000,21.4,,,no crossing
+EU,EU,gnomehub,gothic1,default,1,4350,5050,21.4,,,no crossing
+EU,EU,gothic1,gnomehub,both,1,5200,6000,33.0,27.0,"3297.86,1943.66,-58.00",outward only
+EU,EU,gothic1,gnomehub,west,1,4350,5050,27.2,49.0,"3251.00,1917.00,-53.00",outward only
+EU,EU,gothic1,gnomehub,default,1,4800,5700,47.8,27.0,"3297.86,1943.66,-58.00",outward only
+EU,EU,gothic1,gnomehub,default,1,5200,6000,47.8,27.0,"3297.86,1943.66,-58.00",outward only
+EU,EU,gothic1,gnomehub,default,1,4350,5050,47.8,35.0,"3322.14,1890.21,-57.00",outward only
+EU,EU,islcaves_rondo,beachhub,both,1,5200,6000,22.2,,,no crossing
+EU,EU,islcaves_rondo,beachhub,return,2,4800,5700,59.9,,"-662.00,751.00,181.00",late outward
+EU,EU,islcaves_rondo,beachhub,return,2,5200,6000,59.9,187.2,"-662.00,751.00,181.00",outward only
+EU,EU,islcaves_rondo,beachhub,return,3,4800,5700,59.9,,"-595.84,910.66,0.00",late outward
+EU,EU,islcaves_rondo,beachhub,return,3,5200,6000,59.9,21.3,"-594.92,913.32,0.00",outward only
+EU,EU,islcaves_rondo,beachhub,return,1,4800,5700,59.9,,"-632.00,664.00,179.00",late outward
+EU,EU,islcaves_rondo,beachhub,return,1,5200,6000,59.9,181.3,"-632.00,664.00,179.00",outward only
+EU,EU,islcaves_rondo,beachhub,default,1,4800,5700,59.9,,"-813.27,625.90,-2.00",late outward
+EU,EU,islcaves_rondo,beachhub,default,1,5200,6000,59.9,184.6,"-794.62,640.22,-1.00",outward only
+EU,EU,islcaves_rondo,beachhub,default,1,4350,5050,59.9,,,no crossing

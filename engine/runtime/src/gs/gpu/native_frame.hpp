@@ -71,6 +71,7 @@ static void draw(const Frame& f,unsigned w,unsigned h,unsigned at,bool overlay,b
         layers?f.interfaceStart:end,layers?f.glowStart:end,
         f.sprites?f.panelStart:end,f.sprites?f.foreground:end,
         f.direct && f.world?visual::flags():0u,f.scale,f.bias,f.hazeTint};
+    batch.backgroundRGB=f.backgroundRGB;
     batch.presentationGain=f.presentationGain;
     batch.tone=visual::tone();
     static const bool compact=os::env("RTA_VK_GEOMETRY")!="0";

@@ -9,11 +9,14 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+# Updated builds run inside .updates, but the user's Champions.sh stays here.
+INSTALL_ROOT = ROOT.parent.parent if ROOT.parent.name == ".updates" else ROOT
 ENGINE = ROOT / "engine"
 sys.path.insert(0, str(ENGINE/"scripts"))
 import rta_profile
 DATA = Path(os.getenv("XDG_DATA_HOME") or Path.home()/".local/share").absolute() / "ChampionsReborn"
 SAVES = DATA / "Saves"
+CAMPAIGNS = SAVES / "Campaigns"
 DISC = DATA / "disc.path"
 MODES = "640x480,960x720,1280x720,1280x960,1920x1080,1920x1200,2560x1080,2560x1440,3440x1440,3840x1080,3840x2160,5120x1440,7680x2160".split(",")
 RATIOS = ["4:3","16:9","16:10","21:9","32:9"]
@@ -202,7 +205,12 @@ def main():
     parser.add_argument("--clean-rebuild", action="store_true", help="Start a fresh game build without cached objects")
     parser.add_argument("--build-only", action="store_true")
     parser.add_argument("--play", action="store_true", help="Skip the graphical launcher")
-    parser.add_argument("--characters", action="store_true", help="Choose a party before playing")
+    library = parser.add_mutually_exclusive_group()
+    library.add_argument("--build-con", type=Path, help="Build optional CON assets for the selected RTA disc")
+    library.add_argument("--register-con", type=Path, help="Verify and index an optional CON ISO")
+    library.add_argument("--forget-con", action="store_true", help="Unlink the optional CON ISO")
+    library.add_argument("--preview-con", action="store_true", help="Preview Kelethin with the selected RTA disc")
+    library.add_argument("--con-characters", action="store_true", help="Play the CON preview with a universal character")
     parser.add_argument("--choose", action="store_true")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--update",action="store_true",help="Install the latest stable release and rebuild")
@@ -230,6 +238,54 @@ def main():
 
 
 def run(options, number):
+    import rta_campaigns
+    if getattr(options, "preview_con", False) or getattr(options,"con_characters",False):
+        import con_scene
+        host = options.iso or (Path(DISC.read_text()) if DISC.exists() else None)
+        if not host or not host.is_file():
+            raise ValueError("Choose a Return to Arms ISO first.")
+        game=detect(host, DATA/"disc.profile.json")["game"]
+        binary=ENGINE/"build"/("native-"+game)/"ps2run"
+        data=DATA if number==1 else DATA/"Instances"/str(number)
+        mode,aspect,_,full=display_settings(data)
+        w,h=MODES[mode].split("x")
+        os.environ.update(PS2_KEYS=str(data/"keys.ini"),RTA_PAD=pad_settings(data),
+                          RTA_PAD_EXCLUSIVE="0" if (data/"mixed-input").is_file() else "1",
+                          RTA_ASPECT=RATIOS[aspect],RTA_WIDTH=w,RTA_HEIGHT=h,RTA_FULL=str(full),
+                          PS2_WINDOW_TITLE="Champions Reborn - Champions of Norrath")
+        if getattr(options,"con_characters",False):
+            if number!=1:raise ValueError("Use the primary launcher for universal saves.")
+            import tkinter as tk
+            from tkinter import ttk
+            view=con_scene.universal(CAMPAIGNS,host,binary)
+            if not view["runs"]:raise ValueError("Save a character in Return to Arms first.")
+            window=tk.Tk()
+            window.title("CON preview  |  Shared gold • Preview-only gear • Saves on exit")
+            choice=ttk.Combobox(window,state="readonly",width=80,values=[r["label"] for r in view["runs"]])
+            choice.current(0)
+            choice.pack(fill="x",padx=16,pady=16)
+            picked=[]
+            def select():
+                picked.append(view["runs"][choice.current()]["id"])
+                window.destroy()
+            ttk.Button(window,text="Play with selected character",command=select).pack(pady=12)
+            window.mainloop()
+            if picked:con_scene.universal(CAMPAIGNS,host,binary,picked[0],view["version"])
+        else:con_scene.preview(CAMPAIGNS, host, runner=binary)
+        return 0
+    if getattr(options, "register_con", None) or getattr(options, "forget_con", False):
+        if number != 1:
+            raise ValueError("Use the first launcher window to change the game library.")
+        if options.register_con:
+            print("Verifying CON ISO and indexing both DVD layers...", flush=True)
+            rta_campaigns.register(CAMPAIGNS, options.register_con)
+            rta_campaigns.atomic(CAMPAIGNS/"selected.path",str(options.register_con.resolve()).encode())
+            print("CON verified. Use --build-con with this ISO to build campaign assets.")
+        else:
+            (CAMPAIGNS/"con.json").unlink(missing_ok=True)
+            (CAMPAIGNS/"selected.path").unlink(missing_ok=True)
+            print("CON unlinked. ISO and saves unchanged.")
+        return 0
     from updates import manage
     if number != 1 and (options.update or options.auto_update or options.rebuild):
         raise ValueError("Close other instances before updating or rebuilding.")
@@ -249,7 +305,7 @@ def run(options, number):
             from tkinter import Tk, filedialog
             root = Tk()
             root.withdraw()
-            selected = filedialog.askopenfilename(title="Champions Reborn | Choose ISO", initialdir=str(ROOT/"isos") if (ROOT/"isos").is_dir() else None,
+            selected = filedialog.askopenfilename(title="Champions Reborn | Choose ISO", initialdir=str(INSTALL_ROOT),
                 filetypes=[("Disc image", "*.iso *.ISO"), ("All files","*")])
             root.destroy()
         except (ImportError, RuntimeError) as exc:
@@ -266,6 +322,26 @@ def run(options, number):
     if profile["patchSet"] == "original":
         options.offline = True
         print("Experimental profile: original menus and local play only.", flush=True)
+    if getattr(options,"build_con",None):
+        if number!=1 or not binary.is_file():
+            raise ValueError("Build Return To Arms in the first launcher window first.")
+        import fcntl,con_cache
+        CAMPAIGNS.mkdir(parents=True,exist_ok=True)
+        with (CAMPAIGNS/".assets.lock").open("a+b") as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            source=options.build_con.resolve()
+            con_cache.report(1,"Checking the selected disc")
+            try:
+                registered,_=rta_campaigns.load(CAMPAIGNS)
+            except (ValueError,OSError,KeyError,TypeError):
+                registered=None
+            if options.clean_rebuild or registered!=source:
+                rta_campaigns.register(CAMPAIGNS,source,con_cache.report)
+            rta_campaigns.atomic(CAMPAIGNS/"selected.path",str(source).encode())
+            con_cache.report(11,"Checking campaign index")
+            con_cache.prepare(CAMPAIGNS,path,game,build=True,clean=options.clean_rebuild,progress=con_cache.report)
+            con_cache.report(100,"Campaign ready")
+        return 0
     if options.rebuild or options.build_only or not binary.exists():
         if number != 1:
             raise ValueError("Build this ISO in the first instance before opening another.")
@@ -294,13 +370,6 @@ def run(options, number):
     if number == 1:
         with rta_library.gameplay(digest, payload):
             version = rta_library.prepare(progress)
-            if getattr(options, "characters", False):
-                from desktop import choose_characters
-                view = rta_library.manage(progress, "list")
-                choice = choose_characters(view["runs"])
-                if not choice:
-                    return 0
-                version = rta_library.manage(progress, *choice, view["version"])["version"]
     saves.mkdir(parents=True,exist_ok=True)
     session = progress if number==1 else saves
     if number!=1:
@@ -315,6 +384,34 @@ def run(options, number):
              RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",RTA_INSTANCE=str(number),PS2_WINDOW_TITLE="Champions - Return to Arms"+suffix+(" (temporary saves)" if number>1 else ""))
     visual=visual_settings(data)
     env["RTA_CONTENT_HASH"], env["RTA_CONTENT_V1"] = digest, payload
+    env.pop("RTA_CON_PROFILE", None)
+    env["RTA_CON_ROOT"]=str(CAMPAIGNS)
+    env["RTA_CON_ENGINE"]=str(ENGINE)
+    env.pop("RTA_CON_ASSETS", None)
+    donor = rta_campaigns.registry(CAMPAIGNS, game)["con"]
+    if donor["profile"]:
+        import con_cache,fcntl
+        try:
+            assets_lock=(CAMPAIGNS/".assets.lock").open("a+b")
+            fcntl.flock(assets_lock,fcntl.LOCK_SH|fcntl.LOCK_NB)
+            selected=CAMPAIGNS/"selected.path"
+            assets=con_cache.prepare(CAMPAIGNS,path,game)
+            matches=not selected.exists() or selected.read_text()==donor["path"]
+            if not assets and number==1 and matches and con_cache.can_adapt(CAMPAIGNS,path,game):
+                fcntl.flock(assets_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                # Recheck the selection after upgrading the shared lock.
+                if (selected.exists() and selected.read_text()!=donor["path"]) or str(rta_campaigns.load(CAMPAIGNS)[0])!=donor["path"]:
+                    raise ValueError("CON selection changed. Select Play again.")
+                assets=con_cache.prepare(CAMPAIGNS,path,game,adapt=True,progress=con_cache.report)
+                fcntl.flock(assets_lock,fcntl.LOCK_SH)
+            if assets and matches:
+                env["RTA_CON_PROFILE"]=donor["profile"]
+                env["RTA_CON_ASSETS"]=str(assets)
+                visual |= NATIVE_MODE
+            else:
+                print("Build CON on the Play tab to enable it.")
+        except (OSError,ValueError,KeyError,TypeError) as exc:
+            print("CON unavailable, starting Return to Arms.",exc,file=sys.stderr)
     env["RTA_ITEM_NAMES"] = names
     env["RTA_VISUAL"]=str(visual)
     env["RTA_SHADOW_QUALITY"]=str(shadow_quality(data))
@@ -352,7 +449,7 @@ def run(options, number):
     if aspect:
         cmd.append("--widescreen")
     from updates import room_url
-    base = ROOT.parent.parent if ROOT.parent.name == ".updates" else ROOT
+    base = INSTALL_ROOT
     url = room_url(base)
     env.pop("RTA_ROOM_URL",None)
     bridge = ROOT/"Linux/Bridge"

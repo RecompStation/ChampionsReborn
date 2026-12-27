@@ -1,0 +1,204 @@
+"""No media required. Exercise publication and invalidation with a tiny build."""
+from pathlib import Path
+import hashlib
+import json
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+import con_cache as cache
+import con_entry_assets
+import rta_con_select as selection
+
+
+class CampaignCache(unittest.TestCase):
+    def test_switch_published_editions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            host=root/"rta.iso"
+            host.write_bytes(b"host")
+            profiles={"con-us":(2,None,None,"us",None),"con-eu":(3,None,None,"eu",None)}
+            discs=cache.discs
+            def pack(iso,source,folder,**kwargs):
+                for name in ("entry.bin","return.bin","campaign.txt","speech.bin","kelethin.caq","faydark.bin"):
+                    (folder/name).write_bytes(b"example")
+            with patch.object(cache,"CACHE",root/"assets"), patch.object(discs,"PROFILES",profiles), \
+                    patch.object(con_entry_assets,"prepare",side_effect=pack) as builder, \
+                    patch.object(discs.audit.disc,"Image") as image, patch.object(discs,"index_disc") as survey:
+                paths={}
+                folders={}
+                # Simulate a pre-upgrade installation with just one active registration.
+                for profile,spec in profiles.items():
+                    path=paths[profile]=root/(profile+".iso")
+                    path.write_bytes(bytes(spec[0]))
+                    index=dict(schema=discs.SCHEMA,profile=profile,digest=spec[3],campaign="con")
+                    payload=json.dumps(index).encode()
+                    discs.atomic(discs.cache_path(root,profile),payload)
+                    record=dict(schema=discs.SCHEMA,path=str(path),profile=profile,stamp=discs.stamp(path),
+                                checksum=hashlib.sha256(payload).hexdigest())
+                    discs.atomic(root/"con.json",json.dumps(record).encode())
+                    folders[profile]=cache.prepare(root,host,"rta",build=True)
+                    if profile=="con-us":
+                        survey.return_value=index
+                for profile in ("con-us","con-eu","con-us","con-eu"):
+                    selection.select(root,paths[profile])
+                    self.assertEqual(discs.load(root)[0],paths[profile])
+                    self.assertEqual((root/"selected.path").read_text(),str(paths[profile]))
+                    self.assertEqual(cache.prepare(root,host,"rta"),folders[profile])
+                self.assertEqual(builder.call_count,2)
+                self.assertEqual(survey.call_count,1)
+                self.assertEqual(image.call_count,1)
+                (root/"con.json").unlink()
+                selection.select(root,paths["con-eu"])
+                self.assertEqual(cache.prepare(root,host,"rta"),folders["con-eu"])
+                changed=root/"other.iso"
+                changed.write_bytes(b"xx")
+                selection.select(root,changed)
+                self.assertNotEqual(discs.load(root)[0],changed)
+                discs.cache_path(root,"con-us").write_bytes(b"bad")
+                selection.select(root,paths["con-us"])
+                self.assertEqual(discs.load(root)[0],paths["con-eu"])
+                self.assertEqual(builder.call_count,2)
+
+    def test_incremental_builds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            host=root/"rta.iso"
+            donor=root/"con.iso"
+            host.touch()
+            donor.touch()
+            index=dict(profile="con-us",digest="test")
+            def pack(iso,source,folder,*,reuse,speech_only,**kwargs):
+                self.assertEqual(set(cache.inventory(folder)),reuse)
+                for name in cache.REQUIRED:
+                    if name not in reuse:
+                        (folder/name).write_bytes(b"packed")
+            def read(**kwargs):
+                return cache.prepare(root,host,"rta",**kwargs)
+            with patch.object(cache,"CACHE",root/"assets"), patch.object(cache,"SCRIPTS",root), \
+                    patch.object(cache.discs,"load",return_value=(donor,index)), \
+                    patch.object(con_entry_assets,"prepare",side_effect=pack) as builder:
+                first=read(build=True)
+                (root/"con_story.py").write_text("# runtime-only change")
+                self.assertEqual(read(build=True),first)
+                self.assertEqual(builder.call_count,1)
+                (root/"language.txt").write_text("fr")
+                why=[]
+                self.assertIsNone(read(explain=why.append))
+                self.assertIn("language",why[0])
+                second=read(build=True)
+                self.assertEqual(builder.call_args.kwargs["reuse"],{"kelethin.caq","speech.bin"})
+                (second/"speech.bin").unlink()
+                read(build=True)
+                self.assertTrue(builder.call_args.kwargs["speech_only"])
+                self.assertEqual(builder.call_args.kwargs["reuse"],set(cache.REQUIRED)-{"speech.bin"})
+                with patch.dict(cache.REVISIONS,terrain=2):
+                    read(build=True)
+                    self.assertEqual(builder.call_args.kwargs["reuse"],{"speech.bin"})
+                read(build=True,clean=True)
+                self.assertFalse(builder.call_args.kwargs["reuse"])
+                self.assertFalse(builder.call_args.kwargs["speech_only"])
+                folder=read()
+                manifest=folder/"manifest.json"
+                info=json.loads(manifest.read_bytes())
+                del info["inputs"]["revisions"]
+                info["inputs"]["builder"]="unknown"
+                manifest.write_text(json.dumps(info))
+                self.assertIsNone(read())
+                read(build=True)
+                self.assertFalse(builder.call_args.kwargs["reuse"])
+
+    def test_automatic_host_switch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            donor=root/"donor.iso"
+            donor.touch()
+            hosts={"rta":root/"usa.iso","rta-eu-101":root/"eu.iso"}
+            for host in hosts.values():host.touch()
+            index=dict(profile="con-us",digest="test")
+            def read(game,**opts):
+                return cache.prepare(root,hosts[game],game,**opts)
+            shared=(set(cache.REQUIRED)-cache.HOST_FILES)|{"talk.bin","background-hub.car"}
+            regional=cache.HOST_FILES|{"bust-hub.lmp"}
+            def pack(iso,source,folder,*,reuse,host_source,**kwargs):
+                if host_source is not None:
+                    self.assertEqual(shared,reuse)
+                for name in (shared|regional)-reuse:
+                    (folder/name).write_bytes(iso.name.encode() if name in regional else b"shared")
+            with patch.object(cache,"CACHE",root/"assets"), patch.object(cache.discs,"load",return_value=(donor,index)), \
+                    patch.object(con_entry_assets,"prepare",side_effect=pack) as builder:
+                self.assertIsNone(read("rta",adapt=True))
+                us=read("rta",build=True)
+                self.assertIsNone(read("rta-eu-101"))
+                self.assertTrue(cache.can_adapt(root,hosts["rta-eu-101"],"rta-eu-101"))
+                (root/"language.txt").write_text("fr")
+                self.assertIsNone(read("rta-eu-101",adapt=True))
+                (root/"language.txt").write_text("en")
+                with patch.dict(cache.REVISIONS,speech=9):
+                    self.assertIsNone(read("rta-eu-101",adapt=True))
+                with patch.object(cache.os,"link",side_effect=OSError("unsupported")):
+                    eu=read("rta-eu-101",adapt=True)
+                self.assertTrue(builder.call_args.kwargs["host_source"])
+                for name in shared:
+                    self.assertEqual((us/name).read_bytes(),(eu/name).read_bytes())
+                for name in regional:
+                    self.assertNotEqual((us/name).read_bytes(),(eu/name).read_bytes())
+                for _ in range(2):
+                    self.assertEqual(us,read("rta",adapt=True))
+                    self.assertEqual(eu,read("rta-eu-101",adapt=True))
+                self.assertEqual(builder.call_count,2)
+                (eu/"entry.bin").unlink()
+                self.assertIsNone(read("rta-eu-101",adapt=True))
+                self.assertEqual(us,read("rta"))
+                self.assertEqual(builder.call_count,2)
+
+    def test_publish(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            host=root/"rta.iso"
+            donor=root/"con.iso"
+            host.write_bytes(b"host")
+            donor.write_bytes(b"source")
+            index=dict(profile="con-us",digest="test")
+            def pack(iso,source,folder,**kwargs):
+                for name in ("entry.bin","return.bin","campaign.txt","speech.bin","kelethin.caq","faydark.bin"):
+                    (folder/name).write_bytes(b"example")
+            def read(**kwargs):
+                return cache.prepare(root,host,"rta",**kwargs)
+            with patch.object(cache,"CACHE",root/"cache"),patch.object(cache.discs,"load",return_value=(donor,index)),patch.object(con_entry_assets,"prepare",side_effect=pack) as builder:
+                self.assertIsNone(read())
+                self.assertFalse(builder.called)
+                first=read(build=True)
+                self.assertEqual(first,read())
+                self.assertEqual(first,read(build=True))
+                self.assertEqual(builder.call_count,1)
+                self.assertIsNone(cache.prepare(root,host,"rta-eu-101"))
+                (root/"language.txt").write_text("fr")
+                self.assertIsNone(read())
+                (root/"language.txt").write_text("en")
+                self.assertEqual(first,read())
+                builder.side_effect=OSError("interrupted")
+                with self.assertRaises(OSError):
+                    read(build=True,clean=True)
+                self.assertEqual(first,read())
+                builder.side_effect=pack
+                second=read(build=True,clean=True)
+                self.assertNotEqual(first,second)
+                self.assertFalse(first.exists())
+                (second/"speech.bin").write_bytes(b"x")
+                self.assertIsNone(read())
+                third=read(build=True)
+                (third/"entry.bin").unlink()
+                self.assertIsNone(read())
+                read(build=True)
+                host.write_bytes(b"changed host")
+                self.assertIsNone(read())
+                read(build=True)
+                donor.write_bytes(b"changed donor")
+                self.assertIsNone(read())
+
+
+if __name__=="__main__":
+    unittest.main()

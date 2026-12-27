@@ -1,10 +1,12 @@
 from pathlib import Path
 import re
 import sys
+import os
 import subprocess
 import zipfile
 
 root = Path(__file__).resolve().parent
+OUTPUT = root/"engine/build/release-preview" if os.environ.get("CHAMPIONS_PREPARE_ONLY")=="1" else root
 sys.path.insert(0, str(root/"engine/scripts"))
 import rta_content
 sys.path.insert(0, str(root/"Linux"))
@@ -15,7 +17,7 @@ files = (root / 'release-files.txt').read_text(encoding='utf-8').splitlines()
 if len(files) != len(set(files)):
     raise ValueError('Duplicate release entry')
 # Keep the checkout launcher independent of the fingerprint stamped for players.
-launcher = root/'Launcher/release/ChampionsReborn.exe'
+launcher = OUTPUT/'Launcher/release/ChampionsReborn.exe'
 if not launcher.is_file() or launcher.resolve()!=launcher:
     raise ValueError('Build the release launcher with Release.ps1 first.')
 if sys.platform == 'win32':
@@ -38,7 +40,7 @@ if sys.platform == "win32" and (root/"engine/tools/portable/env.ps1").is_file():
                    cwd=root, check=True)
     for name in ("eerecomp.exe", "vurecomp.exe", "libps2runtime.a", "manifest.json"):
         components["engine/prebuilt/win32/"+name] = root/"engine/build/package-win32"/name
-out = root / 'Champions-Setup.zip'
+out = OUTPUT / 'Champions-Setup.zip'
 with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
     for name in files:
         if name == "engine/scripts/rta_content.py":
@@ -59,7 +61,7 @@ print(len(files), 'files verified')
 # A different artifact for operators. Never copy deployment secrets or builds.
 if (root / 'Rooms').is_dir():
     server = ['Rooms.csproj', 'Program.cs', 'Dockerfile', 'compose.yaml', 'Caddyfile', 'README.md']
-    archive = root / 'Champions-Rooms.zip'
+    archive = OUTPUT / 'Champions-Rooms.zip'
     with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as z:
         for name in server:
             path = root / 'Rooms' / name

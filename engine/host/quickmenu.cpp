@@ -1,4 +1,7 @@
 #include "quickmenu.hpp"
+#include "ps2/rta_type_atlas.hpp"
+#include <cmath>
+#include <string_view>
 
 #include <algorithm>
 #include <cstring>
@@ -392,22 +395,143 @@ void Menu::draw_version(int width, int height, const std::string &text, Picture 
     c.text(0, 0, s, text, rgba(255, 238, 187, 205));
 }
 
-void Menu::draw_note(int window_width, int window_height, const std::string &text, Picture &out) {
-    const int pad = 5;
-    const int units_w = 2 * pad + static_cast<int>(text.size()) * 6, units_h = 2 * pad + 8;
-    const int s = std::clamp(std::min(window_height / 240, window_width * 9 / 10 / units_w), 1, 6);
-    out.width = units_w * s;
-    out.height = units_h * s;
-    out.x = std::max(0, (window_width - out.width) / 2);
-    out.y = std::max(0, window_height / 20);
-    out.rgba.assign(static_cast<std::size_t>(out.width) * out.height, kPanel);
-    Canvas c{out};
-    const int frame = std::max(1, s / 2);
-    c.fill(0, 0, out.width, frame, kFrame);
-    c.fill(0, out.height - frame, out.width, frame, kFrame);
-    c.fill(0, 0, frame, out.height, kFrame);
-    c.fill(out.width - frame, 0, frame, out.height, kFrame);
-    c.text(pad * s, pad * s, s, text, kTitle);
+namespace {
+// The HD body face has a 48-pixel em and advances in sixteenths of a pixel.
+// Chat permits four more printable ASCII characters than the disc font.
+const ps2::type::Letter& note_glyph(unsigned char c) {
+    return ps2::type::faces[1][(c >= 33 && c <= 122 ? c : '?') - 33];
+}
+
+float advance(unsigned char c) {
+    if (c == ' ') return 12;
+    if (c >= 123 && c <= 126) return 30;
+    return note_glyph(c).advance / 16.f;
+}
+
+struct NoteLine {
+    std::string_view text;
+    float width;
+};
+
+void wrap_note(std::vector<NoteLine>& lines, std::string_view text, float limit) {
+    while (!text.empty()) {
+        float width = 0, wordWidth = 0;
+        size_t n = 0, space = 0;
+        while (n < text.size()) {
+            float next = width + advance(text[n]);
+            if (text[n] == ' ') { space = n; wordWidth = width; }
+            if (n && next > limit) break;
+            width = next;
+            ++n;
+        }
+        if (n < text.size() && space) {
+            // Fill the line when the next word is itself wider than a line.
+            float word = width - wordWidth - advance(' ');
+            for (auto i=n;i<text.size() && text[i]!=' ' && word<=limit;++i)
+                word += advance(text[i]);
+            if (word<=limit) { n = space; width = wordWidth; }
+        }
+        lines.push_back({text.substr(0,n),width});
+        text.remove_prefix(n);
+        if (!text.empty() && text.front() == ' ') text.remove_prefix(1);
+    }
+}
+
+// Composite the coloured interior and black outline together. Both the GPU
+// and SDL expect straight alpha, including where the panel shows through.
+void note_pixel(std::uint32_t& dst, float alpha, float ink) {
+    if (alpha <= 0) return;
+    float behind = (dst >> 24) * (1.f - alpha);
+    float a = behind + alpha * 255;
+    auto channel = [&](int shift, int tint) {
+        return int((tint * 255 * ink + ((dst >> shift) & 255) * behind) / a + .5f);
+    };
+    dst = rgba(channel(0,191),channel(8,194),channel(16,103),int(a+.5f));
+}
+
+// Braces, vertical bar and tilde have no entries on the game's font sheet.
+// Draw their strokes in the same em space, including the dark keyline.
+float punctuation_distance(unsigned char c, float u, float v) {
+    float x=u-15, y=v-22;
+    if (c=='|') return std::max(std::abs(x)-1.45f,std::abs(y)-19);
+    if (c=='~') return std::max(std::abs(x)-11,std::abs(y-3-2.5f*std::sin(x*.28f))-1.8f);
+    if (c=='}') x=-x;
+    y=std::abs(y);
+    float bend=std::clamp((y-12)/6,0.f,1.f);
+    float stroke=std::abs(x+1+6*std::exp(-y*y/8)-7*bend*bend)-1.7f;
+    return std::max(stroke,y-19);
+}
+
+void note_letter(Picture& out, unsigned char c, float x, float baseline, float scale) {
+    if (c == ' ') return;
+    const auto& font = *ps2::type::atlas();
+    const auto& g = note_glyph(c);
+    bool extra = c >= 123 && c <= 126;
+    float left = x + (extra ? 0 : g.left) * scale;
+    float top = baseline + (extra ? -36 : g.top) * scale;
+    int width = extra ? 30 : g.w, height = extra ? 44 : g.h;
+    for (int j = std::max(0,int(top)); j < out.height && j < top + height*scale; ++j) {
+        float v = (j+.5f-top)/scale - .5f;
+        for (int i = std::max(0,int(left)); i < out.width && i < left + width*scale; ++i) {
+            float u = (i+.5f-left)/scale - .5f;
+            auto& dst = out.rgba[j*out.width+i];
+            if (extra) {
+                float edge = .5f - punctuation_distance(c,u,v)*scale;
+                note_pixel(dst,std::clamp(edge+1.7f*scale,0.f,1.f),std::clamp(edge,0.f,1.f));
+                continue;
+            }
+            if (u<0 || v<0 || u>=width-1 || v>=height-1) continue;
+            auto p = &font.rgba[(g.y+int(v))*font.width+g.x+int(u)];
+            auto sample = [&](int ch) {
+                auto row = [&](int k) {
+                    return std::lerp(float(p[k][ch]),float(p[k+1][ch]),u-int(u));
+                };
+                return std::lerp(row(0),row(font.width),v-int(v))/255.f;
+            };
+            note_pixel(dst,sample(3),sample(0));
+        }
+    }
+}
+} // namespace
+
+void Menu::draw_note(int window_width, int window_height, const std::string &text, Picture &out,
+                     const std::string &second) {
+    const int w = std::max(1,window_width), h = std::max(1,window_height);
+    const float em = std::max(1.f,std::min(h/30.f,w/46.f));
+    const float scale = em/48;
+    const float limit = (w*.88f-2*em)/scale;
+    std::vector<NoteLine> lines;
+    wrap_note(lines,text,limit);
+    wrap_note(lines,second,limit);
+    float widest = 0;
+    for (auto line : lines) widest = std::max(widest,line.width);
+    out.width = std::min(w,int(std::ceil(std::max(21*em,widest*scale+2*em))));
+    out.height = std::min(h,int(std::ceil((1.25f*lines.size()+.94f)*em)));
+    out.x = (w-out.width)/2;
+    // Match the difficulty help panel. Reserve the bottom prompt row and
+    // grow wrapped notices and chat drafts upward from the same edge.
+    out.y = std::max(0,h-h/14-out.height);
+    out.rgba.resize(std::size_t(out.width)*out.height);
+
+    // Feather the dark backing like the difficulty screen's help panel.
+    float radius = em*.56f;
+    for (int y=0;y<out.height;++y) {
+        float dy = std::max(0.f,radius-std::min(y,out.height-1-y));
+        for (int x=0;x<out.width;++x) {
+            float dx = std::max(0.f,radius-std::min(x,out.width-1-x));
+            float t = std::clamp((radius-std::sqrt(dx*dx+dy*dy))/(em*.24f),0.f,1.f);
+            out.rgba[y*out.width+x] = rgba(6,6,9,int(158*t*t*(3-2*t)));
+        }
+    }
+    float baseline = em*1.37f;
+    for (auto line : lines) {
+        float x = (out.width-line.width*scale)*.5f;
+        for (unsigned char c : line.text) {
+            note_letter(out,c,x,baseline,scale);
+            x += advance(c)*scale;
+        }
+        baseline += 1.25f*em;
+    }
 }
 
 }  // namespace quickmenu

@@ -1688,7 +1688,8 @@ struct Device {
             wgpuCommandEncoderCopyBufferToBuffer(enc,g_scratch,4ull*(at+(h/2)*w+(1+2*i)*w/8),params,16+4*i,4);
         WGPURenderPassColorAttachment ca=WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
         ca.view=cv;ca.loadOp=WGPULoadOp_Clear;ca.storeOp=WGPUStoreOp_Store;
-        ca.clearValue={0,0,0,1};
+        auto rgb=f.backgroundRGB;
+        ca.clearValue={double(rgb&255)/255,double((rgb>>8)&255)/255,double((rgb>>16)&255)/255,1};
         WGPURenderPassDepthStencilAttachment da=WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
         da.view=dv;da.depthClearValue=0;
         da.depthLoadOp=WGPULoadOp_Clear;da.depthStoreOp=(filter || screens)?WGPUStoreOp_Store:WGPUStoreOp_Discard;

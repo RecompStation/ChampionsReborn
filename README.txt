@@ -2,6 +2,8 @@ Champions - Return to Arms | Windows x64 | Experimental build
 =============================================================
 
 Use ChampionsReborn.exe for setup, Play, local co-op and Online Multiplayer.
+Return to Arms is the main supported campaign. The optional Champions of
+Norrath campaign is experimental. See CHANGELOG.md for testing limits.
 USA v2.00 and Europe v1.01 both use the original online gameplay loop over the
 room relay. Use the same updated build on every device.
 
@@ -33,9 +35,9 @@ Getting started
    updated room service and a rebuilt game on each device.
    Click Rebuild if you previously built the original European menus.
    Choose ISO again to switch. Both editions share saved campaigns.
-   Select Characters before starting to choose a saved party or branch.
-   Continue with Load Saved Game. For New Campaign or Duplicate Character,
-   use Import on the race screen or in the lobby.
+   Continue a campaign with Load Saved Game.
+   To use an existing hero in a new campaign, choose Import
+   during character creation or in the lobby. Hero progress is shared.
 
 4. Click Build game. Allow several minutes. Internet access is needed for
    build tools and libraries. The game is compiled locally. Your disc stays
@@ -48,8 +50,8 @@ Getting started
 Visual settings
 RecompEngine offers two rendering modes. Original is the default and keeps
 the compatibility renderer. To try the experimental Reborn Renderer, select it
-under Visual > Rendering Mode, apply the change and restart. Native animation
-adds foot placement and tail motion on supported rigs.
+under Visual > Rendering Mode, apply the change and restart. Dynamic Animations
+improves foot placement on uneven terrain and adds natural tail movement to supported characters.
 
 With Reborn Renderer selected, open Display > Frame rate in the launcher
 or in game. Choose Original timing (default) or a target of 90, 120, 144,
@@ -137,12 +139,6 @@ Set strength to 0 to disable detail on a material. Restart after editing.
 Packs are local and make no changes to the ISO or saves.
 
 The game still handles effects, menus and gameplay timing.
-
-Under Visual, select an example or type an asset key and choose Preview
-asset. Try world/hub or ant.lmp/ant@ant.lmp/attack1. This loads directly
-from the selected ISO. Left drag to orbit, right drag to pan, scroll to
-zoom, Space to pause animation, R to reset and Escape to close. The
-preview builds on demand and large levels can take a while to load.
 
 
 For optional HD packs, open the Textures folder from the launcher and put
@@ -314,6 +310,26 @@ Each change reloads the area from an in-memory snapshot. Temporary events
 can reset. Neither action updates the original save. Save the party in a
 separate slot before leaving to keep an updated copy of a guest character.
 Unplugging a controller alone does not remove its character.
+
+Optional Champions of Norrath disc
+
+On the Play tab, choose your required Return To Arms ISO and select Build. In the optional Champions of Norrath section, choose a USA or European ISO, select a language and click Build. The progress bar tracks verification, areas and audio. Keep both ISOs available.
+
+The launcher stores generated files under engine/build/con-assets by RTA and CON edition. Use Choose ISO to switch between previously built CON editions with compatible cached data. A matching build shows Ready immediately. Play reuses it. If the disc, language or asset tools change, select Build again. Rebuild verifies the ISO and regenerates the campaign. Unlink ISO keeps the ISO, cached assets and saves. RTA works without CON.
+
+Choose Play and then Modes > player count > Campaign > Champions of Norrath in the first launcher window. Save at an in-game savepoint. To resume, choose Load Saved Game and select the saved world. CON and RTA have separate campaign slots and share character progress. Secondary instances use temporary storage. Machine state snapshots remain disabled for CON. End-to-end campaign testing is ongoing.
+
+Online CON (experimental)
+
+Everyone needs an updated launcher and game runner, matching gameplay updates, and a prepared CON campaign. Each player can use either US or European RTA with either US or European CON. If the launcher already shows CON as Ready, keep the existing assets. Each player needs only their own discs.
+
+1. Host a multiplayer room in the primary game window. Choose Select Mode > New Campaign > Champions of Norrath and select the difficulty.
+2. Everyone imports or creates a character. Guests choose Join CON. The host selects Start Game. Play continues in the existing game window.
+3. When the host saves, each guest with saves enabled can confirm a separate local checkpoint for solo play. Leave a free CON slot for the first guest save. Wait for everyone to finish saving before continuing. To resume, the host creates a fresh room and chooses Load Campaign and the saved CON world. Live reconnect remains unverified.
+
+Universal saves
+
+The first launcher window backs up and imports supported original and Reborn profiles from both regions automatically. Keep your old folders. Use Load Saved Game to resume a world. For a new campaign, choose Import during character creation or in the lobby to use an existing hero. The same hero shares saved character progress across campaigns and regions. Each world keeps its own quests and checkpoints. Save successfully and close the game before switching. See CHANGELOG.md for upgrade instructions.
 
 Saves
 Open Saves > Open save folder, or paste this path into Explorer

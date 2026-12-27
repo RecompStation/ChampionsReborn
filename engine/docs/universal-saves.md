@@ -2,20 +2,39 @@
 
 ## Playing and switching
 
-Use the first launcher window. **Play** retains the active five-slot view. **Characters** shows the full library before launch. Linux also accepts `./Champions.sh --characters`. Each line identifies a character, level, short character ID, checkpoint and source or run ID. Party members share the same run.
+Use the primary launcher window for permanent saves. In local play, **Load Saved Game** shows both campaigns, five rows per page. Use Up and Down to select a world and Left and Right to switch pages. The game uses the selected world's campaign, party and checkpoint. If CON content is missing, build it in the launcher. A completed game remains available for character import.
 
-| Choice | What to do in the game |
-| --- | --- |
-| Continue Campaign | Load Saved Game resumes the chosen party at its checkpoint with current characters. Completed games are available for import. |
-| New Campaign | Start a campaign, then select Import on the race screen or in the lobby. Pick the staged character. Save at a checkpoint to establish a new run. |
-| Duplicate Character | Use Import as above. The copy has its own ID and future changes stay independent. Only the selected party member is copied. |
-| Create Character | Create a character normally. Other runs stay in Characters. |
+In multiplayer, the host chooses **Select Mode > Load Campaign** and then **Champions of Norrath** or **Return to Arms**. The same browser lists that campaign's worlds, five per page. Completed games remain available for character import. Guests select their own heroes. If the host library changes before starting, reselect the world from the updated list.
 
-Save at a checkpoint and wait for success before exiting or switching. If saving fails, stay in the game and retry. The launcher can only switch committed progress. Continue saving to the same slot to update that run. The game and lobby see the active card view. The full library picker is currently in the launcher. Additional windows use temporary saves.
+At a checkpoint choose **New Save** for another world, or select an existing world in the same campaign and confirm the overwrite. Wait for success before exiting. If saving fails, stay in the game and retry. A pending write or a changed library can block a selection. Additional windows use temporary saves.
+
+**Import** uses the selected hero and shares future saved character progress across worlds. Re-Scan refreshes the list. Each campaign keeps its own quests and checkpoints. Saving at a checkpoint establishes the new world. To start with an independent hero, create a new character. Copies made in earlier versions remain separate and playable, even if they share a name.
+
+## Native CON checkpoints
+
+RTA and CON keep their worlds, script variables, return positions and campaign quest records separate. The local browser presents the selected world to the native card reader without limiting the library to the card's five slots. The online lobby has its own loading flow.
+
+The asset cache is independent of the Universal library. Changing or rebuilding a disc does not relocate saves. A development travel route cannot mount the permanent library. Secondary launcher instances remain temporary.
+
+Each write verifies and pins the previous numbered generation in `previous-good` before atomically changing `current`. After publication, `last-good` records the latest committed generation so a damaged pointer alone need not lose progress. The launcher can regenerate the character list from an intact library. These are local backups on the same drive. Keep an external copy of the whole Universal folder against disk failure. If the current pointer or generation is damaged, the first launcher checks the backup, restores the pointer and reports the rollback. This restores the **whole library**, including RTA and shared heroes. Progress since that backup can be lost. If no verified backup exists, startup stops without formatting a new card. A content or layout mismatch needs the matching build.
+
+## Linked CON preview (historical)
+
+The launcher commands below have been retired. Use [the in-game campaign menu](campaign-bridge.md#n2-in-game-milestones) for current tests. For current save behavior, see [Native CON checkpoints](#native-con-checkpoints).
+
+Save a character in RTA, then choose **Game Library → CON Characters** in the first launcher window. Select the character and difficulty. Exit normally to save. Gold, XP, levels, skill points, purchased ranks and allocated attributes apply to the same character in RTA. Spend pending CON attribute points in Character and party. The library remembers these points and your CON skill selection separately from RTA shortcuts. Invited teammates follow and attack in offline play. Only the leader's character record changes. To return to an existing RTA run, use **Characters → Continue Campaign**. For a separate RTA run use **New Campaign** and Import. Return to **CON Characters** to resume your previous CON run.
+
+The library keeps optional `con_runs` records alongside the RTA runs. They never occupy a card slot. CON equipment and consumables stay in the character’s `con_inventory`. They are usable in the linked preview only. Supported RTA gear supplies appearance and base stats where no campaign equipment overrides it. Each journey remembers invited teammates by character ID and skips unavailable members. Quests, claimed rewards and patrol progress belong to the selected difficulty. Each CON edition keeps its own coordinates. The first visit to another edition starts at a safe entrance in the same area.
+
+See the [linked save verification record](campaign-bridge.md#linked-save-milestone) for the tested limits. Standalone **Preview Kelethin** remains independent of this library.
+
+## 0.4.0 upgrade rehearsal
+
+On Windows, both extracted 0.3.1 packages opened disposable legacy profiles with their own content loaders. Each 0.4.0 loader then migrated four profile sources into 11 heroes and 10 worlds. A second preparation retained the same generation. All 36 original profile files per trial, including settings.json and keys.ini, matched their original hashes. Blank profiles remained empty. The Linux archive was exercised with Python on Windows. Linux startup, filesystem permissions and gameplay remain open.
 
 ## Migration and transfer
 
-The first launch copies the current valid generation of each supported older profile once, including original and Reborn Progress under both the main and Profiles/eu-1.01 directories. Close old builds first. Originals remain in place. Backups under `Universal/Backups` are verified before publication. Identical names, multiple copies of one old character and colliding slots remain independent. Only the first five campaigns need fit the card. Select the rest through Characters.
+The first launch copies the current valid generation of each supported older profile once, including original and Reborn Progress under both the main and Profiles/eu-1.01 directories. Close old builds first. Originals remain in place. Backups under `Universal/Backups` are verified before publication. Identical names, multiple copies of one old character and colliding slots remain independent. Use Left and Right in Load Saved Game to reach additional worlds.
 
 Copy the entire **Universal** directory with all launchers and games closed. Back up an existing destination separately before replacing it. Avoid merging individual files. No cloud provider is needed.
 
@@ -29,7 +48,7 @@ Keep an external backup. Ten recent generations are normally retained, plus pinn
 
 ## Format and compatibility
 
-Each new or independently imported character starts a lineage using its own character ID. Duplicate Character copies the lineage ID through every generation while assigning each copy a new character ID and independent progress. On first launch, older characters each start their own lineage, including any earlier duplicates. The library stores this metadata outside the native save records. It has no effect on death, duplication or campaign access.
+Each new character starts a lineage using its own character ID. The library retains existing lineage links for future modes. Copies created before lineage tracking have their own lineage. These IDs are stored outside native save records and have no effect on death or campaign access in normal play.
 
 Schema 1 uses independent 128-bit character and run IDs. Each generation includes a checked library, content fingerprint, card manifest and derived card files. A writer lock, session baseline, per-slot revisions and staged validation protect publication through the current pointer. No absolute paths are needed. Slot records contain a short local handle in unused bytes following the native name terminator. Names alone never merge migrated saves.
 
@@ -41,7 +60,7 @@ The `rta-1` mapping uses the common little-endian layout of USA 2.00 and Europe 
 | --- | --- |
 | S1–S5 | Original and Reborn profiles inspected in isolation. The two RTA builds share the mapping above. A simulated incompatible layout fails closed. |
 | S6–S10 | Migration of 20 colliding slots, repeated migration, untouched originals, missing content, interruption, corrupted files, unsupported versions, stale session and slot writes, and recovery covered by automated tests. |
-| S11–S15 | Launcher actions feed native Load and Import. A real level 3 Warrior from Field of Strife started a separate Plane of Tranquility run and saved with the same ID. Party duplication is tested per character. The full selector is outside the game. |
+| S11–S15 | Launcher and in-game actions feed native Load and Import. A real level 3 Warrior from Field of Strife started a separate Plane of Tranquility run and saved with the same ID. Both regional runners duplicated a single character with its lineage intact. |
 | S16 | Windows native checkpoint writes passed USA → Europe → USA and Europe → USA → Europe with isolated copies. Gear and skill edits across regions are exercised in synthetic card tests. |
 | S17 | Manual directory copies and the four transfer steps passed locally on Windows. The Windows → Ubuntu → Windows workflow requires a CI run. Physical Linux and Steam Deck validation remains open. |
 | S18–S20 | Simulated Act 3 → RTA → Act 3 → RTA across reloads verifies levels 18, 27 and 35, spent gold, item removal, equipment, skills and isolated quests. Real CON and online verification remain B71–B80 and B81–B90. |

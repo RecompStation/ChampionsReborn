@@ -1,5 +1,6 @@
 #pragma once
 #include "rta_glyphs.hpp"
+#include "ps2/rta_campaign.hpp"
 #include "ps2/rta_keys.hpp"
 #include "ps2/rta_pointer.hpp"
 #include "ps2/rta_scene.hpp"
@@ -73,6 +74,7 @@ struct RtaOptions {
         for(auto &e:edits)st8(font+e.offset,xbox?e.xbox:e.ps);
     }
     void syncGlyphs(){
+        prompts::xboxIcons=xbox;
         updateFont(0,glyphs::medHeight,glyphs::med,glyphs::medMarker,glyphs::medColors,glyphs::medSizes);
         updateFont(1,glyphs::smallHeight,glyphs::small,glyphs::smallMarker,glyphs::smallColors,glyphs::smallSizes);
     }
@@ -552,7 +554,187 @@ struct RtaOptions {
             pick={};
         }
     } sandbox;
-    enum Screen {normal,lobby,codeEntry,waitingRoom,configure,lan,addressEntry,session,invalidWorld,trustHost,modePicker,difficultyPicker,heroPicker};
+    enum Screen {normal,lobby,codeEntry,waitingRoom,configure,lan,addressEntry,session,invalidWorld,trustHost,modePicker,difficultyPicker,heroPicker,campaignPicker};
+    struct WorldBrowser {
+        std::vector<std::string> rows;
+        std::string version,notice;
+        unsigned cursor=0;
+        bool opened=false;
+        // State zero precedes card enumeration. Keep it here until a
+        // checked world has been mounted and the guest cache invalidated.
+        std::vector<unsigned> libraryIndex;
+        int step(const Cpu& caller,bool saving,RtaOptions* lobby=nullptr){
+            const bool con=campaign::kelethin.selected.load();
+            const unsigned press=caller.r[21].w[0],repeat=press|caller.r[30].w[0];
+            if(!opened){
+                opened=true;cursor=0;rows.clear();notice.clear();
+                flush_memory_card();
+                if(!read_worlds(rows,version))notice="Cannot read saves. Back to retry";
+                if(lobby){
+                    libraryIndex.clear();
+                    for(unsigned j=0;j<rows.size();++j){
+                        if(bool(rows[j][0])!=lobby->lobbyCon)continue;
+                        unsigned dest=unsigned(libraryIndex.size());
+                        if(dest!=j)rows[dest]=std::move(rows[j]);
+                        libraryIndex.push_back(j);
+                    }
+                    rows.resize(libraryIndex.size());
+                }
+                std::fprintf(stderr,"[worlds] %s rows=%zu frame=%u mode=%u\n",saving?"save":"load",rows.size(),unsigned(frames_run()),ld32(rta_layout::browser));
+            }else if(press&ld32(rta_layout::back)){
+                if(lobby){lobby->pickingCampaign=false;lobby->screen=campaignPicker;lobby->selection=lobby->lobbyCon?0:1;}
+                opened=false;
+                return -1;
+            }
+            const unsigned total=unsigned(rows.size())+saving;
+            const unsigned pageId=0x40000000u+cursor/5*2+saving;
+            int hover=pointer::takeHover(frames_run(),rta_layout::browser,pageId,pointer::Screen::slots);
+            const unsigned previous=cursor;
+            if(hover>=0 && unsigned(hover)<total)cursor=unsigned(hover);
+            if(total && (repeat&0x1001000u))cursor=(cursor+total-1)%total;
+            else if(total && (repeat&0x2004000u))cursor=(cursor+1)%total;
+            else if(total && (repeat&0x802000))cursor=cursor/5+1<(total+4)/5?std::min(cursor+5,total-1):0;
+            else if(total && (repeat&0x408000))cursor=cursor>=5?cursor-5:total-1;
+            if(cursor!=previous && lobby && !rows.empty())notice.clear();
+            const int index=int(cursor)-int(saving);
+            std::string reason;
+            bool target=con;
+            if(total && index>=0){
+                auto& r=rows[index];
+                target=r[0]!=0;
+                if(r[1]==1)reason="Completed - import from character creation";
+                else if(r[1])reason="Requires another campaign layout";
+                else if(saving && target!=con)reason="Cannot overwrite a different campaign";
+                else if(target && (!campaign::kelethin.ready() || !campaign::kelethin.checkpoints))
+                    reason="Build Champions of Norrath in the launcher";
+            }
+            if(total && reason.empty() && notice.empty() && (press&ld32(rta_layout::yes))){
+                if(lobby){
+                    std::string data;
+                    unsigned protocol=target?room::lobbyState.conProtocol():0;
+                    if(!read_lobby_world(data,libraryIndex[index],target,version))
+                        notice="Save unavailable. Back to refresh";
+                    else if((target && !protocol) || !room::validCampaign(data))
+                        notice="This save is incompatible with online play";
+                    else{
+                        std::fprintf(stderr,"[room] lobby world %u campaign=%s rows=%u\n",libraryIndex[index],target?"con":"rta",total);
+                        lobby->hostWorld=libraryIndex[index];
+                        lobby->hostVersion=version;
+                        lobby->pickingCampaign=false;
+                        lobby->selection=0;
+                        lobby->chooseWorld(std::move(data),protocol);
+                        opened=false;
+                        return -1; // close the native browser without loading a local game
+                    }
+                }else{
+                    // The guest may have just formatted a blank card. Preserve
+                    // its allocation while MCMAN still owns the open directory.
+                    if((saving && rows.empty()) || mount_world(index,target,saving,version)){
+                        selectCampaign(target);
+                        if(target)std::fprintf(stderr,"[campaign] card=kelethin (world browser)\n");
+                        opened=false;
+                        std::fprintf(stderr,"[worlds] selected=%d campaign=%s\n",index,target?"con":"rta");
+                        return 1;
+                    }
+                    notice="Save unavailable. Back to refresh";
+                }
+            }
+            Cpu c=caller;
+            const unsigned sp=caller.r[29].w[0]-512,buf=sp+64;
+            auto invoke=[&](unsigned pc,std::initializer_list<unsigned> args){
+                unsigned i=4;
+                for(auto v:args)set32(c.r[i++],v);
+                set32(c.r[29],sp);set32(c.r[31],0x100000);
+                c.budget=1000000;call(c,pc,0);
+            };
+            constexpr unsigned gold=0x8055cfff, ivory=0x80cde1ee;
+            auto text=[&](unsigned x,unsigned y,unsigned color,const std::string& str,bool left=false){
+                Sandbox::writeText(buf,str.substr(0,64).c_str());
+                invoke(rta_layout::lobbyColor,{color,~0u,0});
+                if(!left)invoke(rta_layout::centerText,{x,y,buf,1000000});
+                else {
+                    // Use the same raw text call as centerText, without its half-width offset.
+                    if(rta_layout::pal){x=x*512/640;y=y*256/224;}
+                    // Preserve the column anchor when the HD pass replaces the disc font.
+                    const bool previous=scene::run.leftAligned;
+                    scene::run.leftAligned=true;
+                    invoke(rta_layout::pal?0x181528u:0x180f80u,{x,y,buf,1000000});
+                    scene::run.leftAligned=previous;
+                }
+            };
+            const unsigned first=cursor/5*5;
+            pointer::begin(rta_layout::browser,0x40000000u+first/5*2+saving);
+            auto& menu=pointer::drawing;
+            menu.screen=pointer::Screen::slots;
+            menu.selected=int(cursor);
+            text(320,96,gold,saving?"Save Game":"Load Saved Game");
+            if(!total)text(320,166,ivory,"No saved games");
+            for(unsigned i=first;i<first+5 && i<total;++i){
+                const unsigned y=129+(i-first)*17;
+                menu.rows[menu.count++]={int(i),320,int(y)+13,254};
+                unsigned color=i==cursor?0x80ffffff:ivory;
+                if(!i && saving){
+                    text(98,y,color,"New Save",true);
+                    continue;
+                }
+                auto& row=rows[i-saving];
+                text(77,y,color,std::to_string(i+1-saving)+".");
+                std::string location=row.c_str()+2;
+                if(location.size()>27)location=location.substr(0,24)+"...";
+                text(98,y,color,location,true);
+                std::string stamp=row.c_str()+159;
+                text(411,y,color,stamp.empty()?"-":stamp.substr(0,10));
+                text(520,y,color,stamp.size()<16?"-":stamp.substr(11,5));
+            }
+            pointer::publish(frames_run());
+            if(total>5)text(320,224,ivory,"<   Page "+std::to_string(first/5+1)+" / "+std::to_string((total+4)/5)+"   >");
+            if(total){
+                text(320,244,gold,target?"Champions of Norrath":"Return to Arms");
+                if(index<0)text(320,270,ivory,"Keep all existing saves");
+                else{
+                    auto& row=rows[index];
+                    unsigned count=0;
+                    for(unsigned j=0;j<4;++j){
+                        const auto* hero=reinterpret_cast<const unsigned char*>(row.data()+50+27*j);
+                        if(!hero[20])continue;
+                        unsigned tag=0;
+                        std::memcpy(&tag,hero+23,4);
+                        std::string name(reinterpret_cast<const char*>(hero),20);
+                        if(auto end=name.find(char(0));end!=std::string::npos)name.resize(end);
+                        if(hero[21]<12 && hero[22]<7)
+                            name+=" - "+heroStats(hero[20],hero[21],skills::registry().identity(hero[22],tag));
+                        text(320,299+16*count++,ivory,name);
+                    }
+                    text(234,264,ivory,"Players",true);
+                    text(328,264,ivory,":");
+                    text(344,264,ivory,std::to_string(count),true);
+                    text(234,281,ivory,"Difficulty",true);
+                    text(328,281,ivory,":");
+                    text(344,281,ivory,levels[unsigned(row[158])%4],true);
+                }
+            }
+            text(320,363,ivory,!notice.empty()?notice:!reason.empty()?reason:total?"~  Select      {  Back":"{  Back");
+            invoke(rta_layout::lobbyFlush,{});
+            // The guest draws foreground first, then the selection strip and inset frame.
+            if(total){
+                unsigned y=134+(cursor-first)*17;
+                invoke(rta_layout::pal?0x17c118u:0x17bd30u,{66,y,574,y+17,6,0x60366876});
+            }
+            st32(sp,0);
+            invoke(rta_layout::lobbyPanel,{61,125,519,101,6,0x80616369,0,0});
+            st32(sp,0);
+            invoke(rta_layout::lobbyPanel,{36,89,569,306,6,0x80808080,0,0});
+            return 0;
+        }
+    } worlds;
+    unsigned localPicker=0, localRow=1, requestedMode=0;
+    bool campaignNotice=false, localModeInput=false;
+    unsigned conPausePad=0;
+    const char* campaignLabel(unsigned i) const {
+        if(i)return "Champions Return to Arms";
+        if(!campaignNotice)return "Champions of Norrath";
+        return *env("RTA_CON_PROFILE")?"Rebuild CON in launcher":"Build CON in launcher";
+    }
     RtaParty heroes;
     static constexpr const char *levels[]={"Adventurous","Adventurous","Courageous","Champion"};
     unsigned difficultyCount=0;
@@ -572,6 +754,16 @@ struct RtaOptions {
         selection=0;
     }
     bool pickingCampaign=false;
+    bool lobbyCon=false;
+    unsigned hostWorld=0;
+    std::string hostVersion;
+    void openWorldPicker(bool con){
+        lobbyCon=con;
+        screen=modePicker;selection=1;
+        worlds.opened=false;
+        pickingCampaign=room::openCampaignBrowser();
+        if(!pickingCampaign){screen=invalidWorld;selection=0;}
+    }
     bool pickCampaign(unsigned result){
         if(!pickingCampaign || screen!=modePicker || !room::lobbyState.active || ld32(rta_layout::browser)!=4)return false;
         if(result==0xffffffffu){
@@ -596,8 +788,13 @@ struct RtaOptions {
         std::fprintf(stderr,"[room] campaign browser row %u slot %u\n",row,slot);
         saved.scan(slot);
         if(saved.choices.empty())return true;
+        chooseWorld(std::move(saved.choices.front().record),0);
+        return true; // have the disc close the browser through its Back path
+    }
+    void chooseWorld(std::string world,unsigned edition){
         auto &s=room::lobbyState;
-        room::campaign=std::move(saved.choices.front().record);
+        s.con=edition;
+        room::campaign=std::move(world);
         s.mode=1;s.character.clear();
         heroes.choices.clear();
         unsigned n=(unsigned char)room::campaign[0x6a];
@@ -607,7 +804,6 @@ struct RtaOptions {
         }
         screen=n==1?waitingRoom:heroPicker;
         badHero=n==1 && !s.select(heroes.choices.front().record);
-        return true; // have the disc close the browser through its Back path
     }
     unsigned invite=0;
     std::string typed;
@@ -639,6 +835,7 @@ struct RtaOptions {
     // Every lobby subpage borrows the same disc table. Keep pending clicks
     // scoped to the actual page and its current set of actions.
     unsigned pointerPage(unsigned addr) const {
+        if(localPicker && addr==localPicker)return 0x10000;
         if(addr!=gameType)return page;
         return unsigned(screen)*256+count;
     }
@@ -663,6 +860,22 @@ struct RtaOptions {
     void drawSaveDetails(const Cpu& caller){
         const unsigned mode=ld32(rta_layout::browser), row=ld32(rta_layout::slots);
         if((mode!=3 && mode!=4) || row>=5)return;
+        auto line=[&](unsigned y,const char* value){
+            // Submit in the current font batch so the browser controls the fade.
+            Cpu c=caller;
+            const unsigned sp=caller.r[29].w[0]-512,buf=sp+64;
+            sandbox.writeText(buf,value);
+            set32(c.r[4],320);set32(c.r[5],y);
+            set32(c.r[6],buf);set32(c.r[7],1000000);
+            set32(c.r[29],sp);set32(c.r[31],0x100000);
+            c.budget=1000000;
+            call(c,rta_layout::centerText,0);
+        };
+        if(campaign::kelethin.selected.load()){
+            // Copied slots can differ from the persistent library.
+            line(287,campaign::kelethin.permanent?"Champions of Norrath":campaign::kelethin.checkpoints?"Kelethin - Test checkpoints":"Kelethin - Temporary saves only");
+            return;
+        }
         // Card directory order can differ from physical slot order.
         char file[33]{};
         for(unsigned i=0;i<32;++i)file[i]=char(ld8(rta_layout::slotFiles+64*row+i));
@@ -687,17 +900,7 @@ struct RtaOptions {
         }
         const auto& rows=saveDetails[slot];
         if(rows.empty() || rows.size()>4 || rows.size()!=ld16(rta_layout::slotHeaders+112*row+0x6a))return;
-        Cpu c=caller;
-        const unsigned sp=caller.r[29].w[0]-512,buf=sp+64;
-        // Submit in the current font batch so the browser controls the fade.
-        for(unsigned i=0;i<rows.size();++i){
-            sandbox.writeText(buf,rows[i].c_str());
-            set32(c.r[4],320);set32(c.r[5],287+18*i);
-            set32(c.r[6],buf);set32(c.r[7],1000000);
-            set32(c.r[29],sp);set32(c.r[31],0x100000);
-            c.budget=1000000;
-            call(c,rta_layout::centerText,0);
-        }
+        for(unsigned i=0;i<rows.size();++i)line(287+18*i,rows[i].c_str());
     }
     bool paintLobby(Cpu &caller){
         auto &s=room::lobbyState;
@@ -766,7 +969,8 @@ struct RtaOptions {
         for(unsigned j=0;j<players;++j){
             if(!selected(j))continue;
             const auto& card=s.cards[j];
-            titles[j]=(room::lobbyNames[j].empty()?"P"+std::to_string(j+1):room::lobbyNames[j])+" - Ready";
+            const std::string suffix=s.con && card[6]!=s.con?" - Confirm CON":" - Ready";
+            titles[j]=(room::lobbyNames[j].empty()?"P"+std::to_string(j+1):room::lobbyNames[j])+suffix;
             unsigned tag=card[5]?skills::classTag|card[5]:0;
             const auto stats=heroStats(card[1],card[2],skills::registry().identity(card[0]-1,tag));
             std::string hero;
@@ -779,8 +983,8 @@ struct RtaOptions {
             // Reserve the portrait gutter and keep the class visible on long rows.
             if(width(titles[j])>rowWidth){
                 auto name=room::lobbyNames[j];
-                while(!name.empty() && width(name+"... - Ready")>rowWidth)name.pop_back();
-                titles[j]=name+"... - Ready";
+                while(!name.empty() && width(name+"..."+suffix)>rowWidth)name.pop_back();
+                titles[j]=name+"..."+suffix;
             }
             if(width(details[j])>rowWidth){
                 while(!hero.empty() && width(hero+"... - "+stats)>rowWidth)hero.pop_back();
@@ -843,7 +1047,8 @@ struct RtaOptions {
             text(504,181,ivory,"Solo closes room");
         }
         text(197,169,ivory,"Room Code: "+std::to_string(room::code()));
-        text(197,189,ivory,std::string("Mode: ")+lobbyModes[s.mode]);
+        text(197,189,ivory,s.con?std::string("Champions of Norrath")+(campaign::kelethin.checkpoints?"":" - No Saves"):
+             std::string("Mode: ")+lobbyModes[s.mode]);
         // The save screen uses one-based difficulty, with zero mapped to Adventurous.
         unsigned difficulty=s.mode==0 && room::seat()==1?1+s.newDifficulty:s.cards[0][4];
         if(s.mode<=1 && difficulty && difficulty<=4)
@@ -898,6 +1103,9 @@ struct RtaOptions {
         }else if(screen==difficultyPicker){
             for(unsigned j=1;j<=difficultyCount;++j)row(-1,levels[j]);
             row(-1,"Back");
+        }else if(screen==campaignPicker){
+            row(-1,room::lobbyState.conProtocol()?campaign::kelethin.checkpointLabel():campaignLabel(0));
+            row(-1,campaignLabel(1));row(-1,"Back");
         }else if(screen==modePicker){
             for(unsigned j=0;j<4;++j)row(-1,lobbyModes[j]);
             row(-1,"Back");
@@ -928,7 +1136,9 @@ struct RtaOptions {
             if(phase==room::transferring)row(-1,room::campaignProgress()
                 ? "Campaign "+std::to_string(room::campaignProgress())+"%" : "Transferring campaign...");
             else if(phase==room::checkingStart)row(-1,"Checking campaign...");
-            else if(phase==room::failed)row(-1,room::gameplayMismatch?"Gameplay or content mismatch":room::editionMismatch?"Different game edition":"Room unavailable");
+            else if(phase==room::failed)row(-1,room::lobbyState.conStatus==11?"CON session ended":
+                room::lobbyState.conStatus==12?"Check CON disc, save or room":
+                room::gameplayMismatch?"Gameplay or content mismatch":room::editionMismatch?"Different game edition":"Room unavailable");
             else if(phase==room::connecting)row(-1,"Connecting...");
             else if(room::lobbyState.active){
                 auto &s=room::lobbyState;
@@ -938,6 +1148,9 @@ struct RtaOptions {
                 row(-1,"Create Character");
                 if(room::seat()==1)row(-1,"Select Mode");
                 if(room::seat()==1 && s.mode==0)row(-1,"Select Difficulty");
+                if(room::seat()!=1 && s.con)row(-1,!s.conProtocol()?(*env("RTA_CON_PROFILE")?"Rebuild CON in launcher":"Build CON in launcher"):
+                    s.con!=s.conProtocol()?"Incompatible CON build":
+                    s.confirmedCon?"CON accepted":campaign::kelethin.joinLabel());
                 row(-1,"Leave Room");
                 return prepareRoomMenu();
             }else{
@@ -999,23 +1212,41 @@ struct RtaOptions {
         auto &s=room::lobbyState;
         bool cancel=back || (yes && i+1==count);
         if(s.active && !s.locked && !s.committed && room::phase()!=room::failed){
-            if(screen==modePicker || screen==difficultyPicker || screen==heroPicker || screen==invalidWorld){
+            if(screen==modePicker || screen==campaignPicker || screen==difficultyPicker || screen==heroPicker || screen==invalidWorld){
                 if(!pickingCampaign){
                     room::poll();
                     if(room::phase()==room::failed){show(waitingRoom);return 0;}
                 }
-                if(cancel)show(waitingRoom);
+                if(screen==campaignPicker){
+                    if(cancel){show(modePicker);selection=requestedMode;}
+                    else if(yes && i==0){
+                        if(requestedMode==1 && s.conProtocol() && campaign::kelethin.checkpoints &&
+                           std::string_view(env("RTA_READONLY"))!="1"){
+                            openWorldPicker(true);
+                        }else if(!requestedMode && s.conProtocol() && std::string_view(env("RTA_READONLY"))!="1"){
+                            s.mode=0;s.con=s.conProtocol();
+                            room::campaign.clear();show(waitingRoom);
+                        }else campaignNotice=true;
+                    }
+                    else if(yes && i==1){
+                        if(requestedMode==1){
+                            openWorldPicker(false);
+                        }else{
+                            s.con=0;s.mode=0;room::campaign.clear();show(waitingRoom);
+                        }
+                    }
+                }
+                else if(cancel)show(waitingRoom);
                 else if(yes && screen==difficultyPicker && i<difficultyCount){
                     s.newDifficulty=i+1;show(waitingRoom);
                 }
                 else if(yes && screen==modePicker && i<4){
-                    if(i==1){
-                        pickingCampaign=room::openCampaignBrowser();
-                        if(!pickingCampaign)show(invalidWorld);
+                    if(i<2){
+                        requestedMode=i;campaignNotice=false;show(campaignPicker);selection=1;
                     }else{
                         // A host can advertise competitive play before anyone joins.
                         // Lobby::ready and the relay enforce the minimum at start.
-                        s.mode=i;room::campaign.clear();show(waitingRoom);
+                        s.con=0;s.mode=i;room::campaign.clear();show(waitingRoom);
                         std::fprintf(stderr,"[room] lobby selected mode %u players %u\n",s.mode,room::joined());
                     }
                 }else if(yes && screen==heroPicker){
@@ -1027,6 +1258,9 @@ struct RtaOptions {
                 return 0;
             }
             if(screen==waitingRoom && yes && !cancel && count>=3){
+                if(room::seat()!=1 && labels[i]==campaign::kelethin.joinLabel() && s.con && s.con==s.conProtocol()){
+                    s.confirmedCon=s.con;return 0;
+                }
                 unsigned action=i+(room::seat()==1?0:1);
                 if(action==3 && room::seat()==1){show(modePicker);return 0;}
                 if(action==4 && room::seat()==1 && s.mode==0){
@@ -1102,6 +1336,18 @@ struct RtaOptions {
             }
             if(!s.active && before==room::approve && yes && i==0)room::acceptGuest();
             if(room::phase()==room::playing){
+                // Host writes must target the selected Universal run even if
+                // the card previously showed another world or an import preview.
+                if(s.active && room::seat()==1 && s.mode==1 && !hostVersion.empty() &&
+                   !mount_world(hostWorld,s.con!=0,false,hostVersion)){
+                    std::fprintf(stderr,"[room] host world changed before launch\n");
+                    room::close();show(invalidWorld);return 0;
+                }
+                hostVersion.clear();
+                if(s.active && s.con){
+                    selectCampaign(true,true);
+                    std::fprintf(stderr,"[room] native CON selected P%u edition %s protocol %u\n",room::seat(),env("RTA_CON_PROFILE"),s.con);
+                }
                 st32(rta_layout::count,room::size());st32(rta_layout::state,4);
                 st32(rta_layout::menu,rta_layout::nextMenu);st32(rta_layout::cursor,0);
                 heroes.choices.clear();badHero=false;show(normal);
@@ -1109,7 +1355,105 @@ struct RtaOptions {
         }
         return 0;
     }
+    static void selectCampaign(bool con,bool online=false){
+        campaign::kelethin.onlineSimulation=con && online;
+        if(campaign::kelethin.selected.load()==con)return;
+        // Native CON rooms and isolated quest trips borrow the host's reserved quest rows.
+        // Unknown item names otherwise resolve to row zero (shortbow).
+        // shell, bloodvine and cellkey already have their own host rows.
+        auto& trips=campaign::kelethin.trips;
+        if(!campaign::kelethin.rooms.empty() || (!trips.empty() && trips.front().name.starts_with("quest_"))){
+            constexpr unsigned defs=rta_layout::pal?0x3f8f50:0x3f7650;
+            constexpr const char* stock[]={"bloodstonewar","bloodstoneinn","bloodstoneisl",
+                "bloodstonewat","bloodstonetor","bloodstonedis","bloodstoneval",
+                "bloodstonefir","bloodstonesto","bloodstonenit","bloodstonefay"};
+            constexpr const char* keys[]={"kitten","raftpart","trinketpart","elfdraught",
+                "mistruby","exchanger","battleplans","horn","heart","godpart","godpart2"};
+            static_assert(sizeof(stock)==sizeof(keys));
+            bool valid=true;
+            for(unsigned i=0;i<sizeof(keys)/sizeof(*keys);++i){
+                unsigned row=defs+(593+i)*64,p=ld32(row);
+                if(p<0x500000 || p>0x550000 || ld8(row+29)!=2){valid=false;break;}
+                auto from=con?stock[i]:keys[i];
+                for(unsigned j=0;j<=std::strlen(from);++j)
+                    if(ld8(p+j)!=unsigned(from[j]))valid=false;
+            }
+            if(valid){
+                for(unsigned i=0;i<sizeof(keys)/sizeof(*keys);++i){
+                    unsigned p=ld32(defs+(593+i)*64);
+                    auto to=con?keys[i]:stock[i];
+                    for(unsigned j=0;j<=std::strlen(to);++j)st8(p+j,to[j]);
+                }
+                std::fprintf(stderr,"[campaign] quest inventory=%s\n",con?"con":"rta");
+            }else std::fprintf(stderr,"[campaign] unexpected quest definitions\n");
+        }
+        // The fay1 archive slot normally belongs to a late RTA zone.
+        // Use the opening campaign difficulty in Lesser Faydark only.
+        constexpr unsigned tier=rta_layout::pal?0x4f9924:0x4f8024;
+        constexpr unsigned name=rta_layout::pal?0x53fec8:0x53d9b8;
+        if(ld32(tier-4)==name && ld32(name)==0x31796166 &&
+           ld32(tier)==(con?0x21fu:0x202u)){
+            st32(tier,con?0x202u:0x21fu);
+            std::fprintf(stderr,"[campaign] fay1 tier=%u\n",ld32(tier)&255);
+        }
+        // Goblin caves use three independent Reborn area slots. Check the
+        // native name and stock difficulty before touching either region.
+        for(unsigned i=0;i<3;++i){
+            auto& cave=campaign::kelethin.caves[i];
+            if(!cave.key)continue;
+            constexpr int delta[]={-0xc00,-0xbd0,0x120};
+            constexpr unsigned stock[]={0x205,0x206,0x222};
+            unsigned at=tier+delta[i], p=ld32(at-4);
+            const unsigned level=campaign::kelethin.rooms.empty()?0x203u+i:0x203u;
+            if(p>0x530000 && p<0x550000 && ld32(p)==unsigned(cave.key) &&
+               ld32(p+4)==unsigned(cave.key>>32) && ld32(at)==(con?stock[i]:level)){
+                st32(at,con?level:stock[i]);
+                std::fprintf(stderr,"[campaign] %s tier=%u\n",cave.slot.c_str(),ld32(at)&255);
+            }
+        }
+        // Match each host slot and its original tier before applying the
+        // CON difficulty. Presentation rooms and generated lower floors
+        // inherit their destination or parent tier where no donor row exists.
+        if(!campaign::kelethin.rooms.empty()){
+            struct Zone { int row; unsigned stock, level; const char* slot; };
+            static constexpr Zone zones[]={
+                {1,31,4,"fay2"},{-65,4,5,"innovat1"},{-62,6,6,"innovat2"},
+                {-66,3,6,"boar1"},{-16,24,6,"fire4"},{2,31,6,"fay3"},
+                {-19,21,7,"fire1"},{-18,22,7,"fire2"},{-15,24,7,"fire5"},
+                {-17,23,7,"fire3"},{-70,2,7,"drundar"},{-11,25,8,"storm1"},
+                {-7,28,8,"storm2"},{-49,11,8,"wat1"},{-25,20,9,"valor"},
+                {-32,17,9,"swamp1"},{-31,17,9,"swamp2"},{-6,28,10,"storm3"},
+                {-4,27,10,"storm5"},{-30,18,10,"dis2"},{-38,14,11,"tormentb"},
+                {-37,15,11,"torment2"},{-50,11,11,"islgoth"},{-56,9,12,"islsm1"},
+                {-58,7,12,"islc1"},{-57,8,12,"islc2"},{-53,10,12,"islsm3a"},
+                {-51,10,13,"islgnome"},{-48,12,16,"watg2a"},{-47,12,16,"watg2b"},
+                {-46,12,16,"watg2c"},{-35,16,13,"tormedal"},{-45,12,13,"wate2a"},
+                {-44,12,12,"wate2b"},{-43,12,12,"wate2c"},{-39,13,14,"tormenta"},
+                {-36,16,15,"torment3"},{-10,26,15,"storm1a"},{7,34,16,"nit2"},
+                {-72,2,16,"strife"},{-73,1,16,"blood1"},{-69,3,17,"drunare"},
+                {-9,26,17,"storm1b"},{-34,16,18,"pvptor"},{-33,16,18,"torbonus"},
+                {4,32,18,"nit1"},{8,33,18,"nitdung4"},{13,34,18,"bossevil"},
+                {-71,3,18,"drunarm"},{11,34,18,"nitbonus"},{14,34,19,"bossgood"},
+                {-8,26,20,"storm1c"},{-55,9,18,"islsm2a"},{-23,30,2,"honor"},
+                {-20,30,2,"honor2"},{-59,2,3,"innpit"},{-40,12,4,"watbonus"},
+                {-3,1,4,"stomedal"},{-22,30,4,"valmedal"},{-1,29,4,"stobonus"}};
+            for(const auto& z:zones){
+                unsigned at=tier+z.row*48,p=ld32(at-4);
+                if(p<0x500000 || p>0x550000 || ld32(at)!=(0x200u+(con?z.stock:z.level)))continue;
+                unsigned j=0;
+                while(z.slot[j] && ld8(p+j)==unsigned(z.slot[j]))++j;
+                if(!z.slot[j] && !ld8(p+j))st32(at,0x200u+(con?z.level:z.stock));
+            }
+        }
+        campaign::kelethin.select(con);
+    }
     void begin(unsigned addr,unsigned input){
+        localModeInput=false;
+        conPausePad=addr==RtaParty::pause && campaign::kelethin.selected.load()?input:0;
+        if(addr==title || addr==players || addr==gameType){
+            localPicker=0;
+            selectCampaign(false);
+        }
         int newFull=room::changedFull.exchange(-1), newScale=room::changedScale.exchange(-1);
         if(newFull>=0 || newScale>0){
             if(newFull>=0)full=savedFull=newFull;
@@ -1141,13 +1485,30 @@ struct RtaOptions {
             labels[0]=!s.committed?"Resume Campaign":s.mode<=1?"Starting...":lobbyModes[s.mode];
             return;
         }
+        if(addr==soloModes || addr==partyModes){
+            if(localPicker==addr){
+                table=addr;pad=input;count=0;
+                {
+                    row(-1,campaign::kelethin.ready()
+                        ?campaign::kelethin.checkpointLabel():campaignLabel(0));
+                    row(-1,campaignLabel(1));
+                }
+                for(unsigned i=0;i<4*(count+1);++i)backup[i]=ld32(addr+4*i);
+                for(unsigned i=1;i<count;++i)
+                    for(unsigned j=0;j<4;++j)st32(addr+16*i+4*j,backup[j]);
+                st32(addr+16*count,0);st32(addr+16*count+4,localRow*257);
+            }else if(input){
+                localModeInput=true;pad=input;table=addr;
+            }
+            return;
+        }
         if(addr==players){
             // Skip the retired Normal Game / Internet Game page on Back.
             if(input && (ld32(input+12)&ld32(rta_layout::back)))st32(rta_layout::state,1);
             return;
         }
         if(addr==title && (screen!=normal || room::phase()!=room::idle)){
-            room::close();pickingCampaign=false;screen=normal;
+            room::close();pickingCampaign=false;hostVersion.clear();screen=normal;
         }
         if(addr==RtaParty::pause){
             if(room::phase()==room::playing)room::drewPause=true;
@@ -1169,6 +1530,7 @@ struct RtaOptions {
         if(addr!=rta_layout::options && addr!=rta_layout::pauseOptions)return;
         auto now=frames_run();
         if(owner!=addr || now<last || now-last>5){page=cursor=0;resetDone=false;rtaAssignment=0;room::editingProfile=false;room::captureChat=false;}
+        if(!input)visual::animationHintFrame.store(page==10 && cursor==0 ? now+1 : 0);
         last=now;owner=table=addr;pad=input;count=0;
         switch(page){
         case 0: for(auto name:{"Audio","Display","Controls","Gameplay","Online","Visual"})row(-1,name);break;
@@ -1238,7 +1600,7 @@ struct RtaOptions {
                 toggle(visual::haze,"Distance haze");
                 if(native)toggle(visual::water,"Enhanced water");
             }else{
-                toggle(visual::animation,"Native animation");
+                toggle(visual::animation,"Dynamic Animations");
                 if(native){
                     toggle(visual::detail,"Normal mapping");
                     toggle(visual::surfaces,"PBR materials");
@@ -1290,6 +1652,11 @@ struct RtaOptions {
     }
     void label(unsigned entry,unsigned dest){
         // The local import picker temporarily reuses the pause table.
+        if(entry==RtaParty::pause+2*16 && campaign::kelethin.selected.load() && !campaign::kelethin.checkpoints &&
+           !(rta_party.active && rta_party.picker)){
+            sandbox.writeText(dest,"Load via Main Menu");
+            return;
+        }
         if(entry==RtaParty::pause+8*16 && !(rta_party.active && rta_party.picker)){
             sandbox.writeText(dest,"Quit to Main Menu");
             return;
@@ -1318,8 +1685,42 @@ struct RtaOptions {
         table=0;
     }
     unsigned finish(unsigned index){
+        // Pause Load would treat an RTA slot as a Kelethin checkpoint.
+        // The import sub-menu borrows this table and must remain selectable.
+        if(conPausePad && !campaign::kelethin.checkpoints && index==2 && !(rta_party.active && rta_party.picker)){
+            const auto yes=ld32(rta_layout::yes);
+            for(auto offset:{12u,16u})st32(conPausePad+offset,ld32(conPausePad+offset)&~yes);
+        }
         if(rta_party.active)return rta_party.finish(index);
         if(!table)return index;
+        if(localModeInput){
+            localModeInput=false;
+            selectCampaign(false);
+            if(index==0 && (ld32(pad+12)&ld32(rta_layout::yes))){
+                if(campaign::kelethin.ready())std::fprintf(stderr,"[campaign] picker frame=%llu\n",(unsigned long long)frame_count());
+                localPicker=table;localRow=1;campaignNotice=false;
+                st32(pad+12,0);st32(pad+16,0);
+            }
+            table=0;
+            return index;
+        }
+        if(table==localPicker){
+            restore();
+            localRow=index<count?index:0;
+            unsigned press=ld32(pad+12);
+            if(press&ld32(rta_layout::back))localPicker=0;
+            else if(press&ld32(rta_layout::yes)){
+                if(localRow==1 || (localRow==0 && campaign::kelethin.ready())){
+                    selectCampaign(localRow==0);
+                    if(campaign::kelethin.ready())std::fprintf(stderr,"[campaign] selected=%s\n",localRow?"rta":"con");
+                    localPicker=0;
+                    return 0;
+                }
+                campaignNotice=true;
+            }
+            st32(pad+12,0);st32(pad+16,0);
+            return 0;
+        }
         if(table==campaignLevels){
             // Let the title complete its normal confirmation and menu cleanup.
             // Choose a valid local row. Lobby::launch installs the agreed value.

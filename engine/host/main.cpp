@@ -1,4 +1,9 @@
 #include "crash.hpp"
+#include "campaign_lump.hpp"
+#include "ps2/rta_campaign.hpp"
+#include "ps2/rta_speech.hpp"
+#include "ps2/rta_visual.hpp"
+#include <fstream>
 #include "ps2/crash.hpp"
 #include "ps2/disc.hpp"
 #include "ps2/disc_bundle.hpp"
@@ -6,6 +11,9 @@
 #include "ps2/os.hpp"
 namespace ps2::live { int cook(const std::string&,const std::string&,const std::string&); }
 #include "ps2/system.hpp"
+#ifdef PS2_KELETHIN_TEST
+#include "../tests/kelethin_clear.hpp"
+#endif
 #include "ps2/ee_live.hpp"
 #include "ps2/vu_live.hpp"
 #include "switch_file.hpp"
@@ -117,6 +125,9 @@ int usage() {
                  "usage: ps2run [elf] [--arg text]... [--frames n] [--ntsc] [--misses file]\n"
                  "              [--disc image.iso] [--memcard card.ps2] [--pal | --ntsc] [--trace-syscalls] [--trace-io] [--trace-threads]\n"
                  "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n] [--frame-at n]...\n"
+#ifdef PS2_WINDOW
+                 "              [--key-press frame:button[:frames]]... (headless mapped keyboard action)\n"
+#endif
                  "              [--press frame:[p1:|p2:|p3:|p4:]button[+button][:frames]]... [--window] [--fullscreen]\n"
                  "              [--save-state frame:file] [--load-state file] [--quick-dir dir] [--widescreen] [--patches file]\n"
                  "              [--record file] [--no-record] [--replay file [--replay-continue]] [--rtc seconds] [--game-dir dir]\n");
@@ -763,6 +774,10 @@ int main(int argc, char **argv) {
     }
 #endif
 #ifdef CHAMPIONS_VIDEO
+    if(argc==2 && (std::string_view(argv[1])=="--con-play" || std::string_view(argv[1])=="--con-smoke")){
+        extern int run_campaign(bool);
+        return run_campaign(std::string_view(argv[1])=="--con-smoke");
+    }
     if(argc==3 && (std::string_view(argv[1])=="--check-disc-movie" || std::string_view(argv[1])=="--play-disc-movie")){
         extern int discMovie(const char*,bool);
         return discMovie(argv[2],std::string_view(argv[1])=="--check-disc-movie");
@@ -890,6 +905,15 @@ int main(int argc, char **argv) {
         else if (a == "--trace-iop-hle") ps2::g_options.trace_iop_hle = true;
         else if (a == "--frames-dir" && i + 1 < argc) ps2::g_options.frames_dir = argv[++i];
         else if (a == "--frame-at" && i + 1 < argc) ps2::g_options.frame_capture_frames.push_back(std::strtoull(argv[++i], nullptr, 10));
+#ifdef PS2_WINDOW
+        else if (a == "--key-press" && i + 1 < argc) {
+            ps2::Press press;
+            if (!ps2::parse_press(argv[++i], press) || press.pad || press.stick) return usage();
+            press.keyboard = true;
+            ps2::g_options.replay_activity = replay_input_activity;
+            ps2::g_options.presses.push_back(press);
+        }
+#endif
         else if (a == "--press" && i + 1 < argc) {
             ps2::Press press;
             if (!ps2::parse_press(argv[++i], press)) return usage();
@@ -923,6 +947,7 @@ int main(int argc, char **argv) {
     }
 #ifdef PS2_WINDOW
     if (use_self_bundle && !window && ps2::g_options.max_frames == 0) window = true;  // a double-click plays
+    if (window && ps2::g_options.replay_activity) return usage();
 #endif
     std::sort(ps2::g_options.frame_capture_frames.begin(), ps2::g_options.frame_capture_frames.end());
     ps2::g_options.frame_capture_frames.erase(
@@ -936,6 +961,202 @@ int main(int argc, char **argv) {
             std::fprintf(stderr, "[elf] cannot open disc image %s\n", ps2::g_options.disc_path.c_str());
             return 1;
         }
+        auto trial=ps2::os::env("RTA_CON_ASSETS");
+        if(!trial.empty()){
+            auto hub=ps2::disc::find("bg/data/hub.gob");
+            auto& entry=ps2::campaign::kelethin;
+            const auto saves=ps2::os::path(ps2::os::env("RTA_SAVES"));
+            const bool writable=ps2::os::env("RTA_CON_CHECKPOINTS")=="1" &&
+                ps2::os::env("RTA_READONLY")=="0" && !ps2::os::env("RTA_LIBRARY_SESSION").empty();
+            entry.permanent=writable && saves.is_absolute() && saves.filename()=="Universal" &&
+                saves==ps2::os::path(ps2::os::env("RTA_CON_LIBRARY")) &&
+                ps2::os::env("RTA_CON_ROUTE_CHECKPOINTS")=="1" &&
+                ps2::os::env("RTA_CON_TEST_HUB").empty() && ps2::os::env("RTA_CON_TRAVEL")!="1";
+            entry.checkpoints=entry.permanent || (writable && saves==ps2::os::path(trial)/"Universal");
+            std::ifstream input(ps2::os::path(trial)/"entry.bin",std::ios::binary);
+            std::uint32_t sector{};
+            if(!ps2::visual::nativeStartup || !hub ||
+               !input.read(reinterpret_cast<char*>(&sector),4) || sector!=hub->sector+1 ||
+               hub->size<0x95800+965248)return 1;
+            entry.offset=std::uint64_t(sector)*2048;
+            entry.terrain=trial+"/kelethin.caq";
+            // Trial covers the level and its sky dome, both within the host GOB.
+            entry.archive.resize(0x95800-2048+965248);
+            if(!input.read(reinterpret_cast<char*>(entry.archive.data()),entry.archive.size()) ||
+               input.peek()!=EOF || !std::ifstream(ps2::os::path(entry.terrain),std::ios::binary))return 1;
+            std::ifstream cleared(ps2::os::path(trial)/"return.bin",std::ios::binary);
+            entry.clearedVillage.resize(0x95800-2048);
+            if(!cleared.read(reinterpret_cast<char*>(entry.clearedVillage.data()),entry.clearedVillage.size()) ||
+               cleared.peek()!=EOF)return 1;
+            auto fay=ps2::disc::find("bg/data/fay1.gob");
+            std::ifstream forest(ps2::os::path(trial)/"faydark.bin",std::ios::binary);
+            entry.forestTerrain=trial+"/faydark.caq";
+            entry.forest.resize(1543668);
+            bool travel=ps2::os::env("RTA_CON_TRAVEL")=="1";
+            if(!fay || fay->size<2048+entry.forest.size())return 1;
+            if(!travel && (
+               !forest.read(reinterpret_cast<char*>(&sector),4) || sector!=fay->sector+1 ||
+               !forest.read(reinterpret_cast<char*>(entry.forest.data()),entry.forest.size()) ||
+               forest.peek()!=EOF || !std::ifstream(ps2::os::path(entry.forestTerrain),std::ios::binary)))return 1;
+            entry.forestOffset=std::uint64_t(fay->sector+1)*2048;
+            if(travel){
+                if(entry.checkpoints || ps2::os::env("RTA_READONLY")!="1" ||
+                   !ps2::os::env("RTA_LIBRARY_SESSION").empty() ||
+                   ps2::os::path(ps2::os::env("RTA_SAVES"))!=ps2::os::path(trial))return 1;
+                std::ifstream routes(ps2::os::path(trial)/"travel.txt");
+                std::string name;
+                while(routes>>name){
+                    unsigned pages{};
+                    if(entry.trips.size()>=64 || name.size()>24 ||
+                       name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_")!=std::string::npos ||
+                       !(routes>>pages) || !pages || pages>8)return 1;
+                    auto& trip=entry.trips.emplace_back();
+                    trip.name=name;
+                    auto stem=trial+"/trip-"+name;
+                    std::ifstream bin(ps2::os::path(stem+".bin"),std::ios::binary);
+                    trip.archive.resize(entry.forest.size());
+                    if(!bin.read(reinterpret_cast<char*>(trip.archive.data()),trip.archive.size()) ||
+                       bin.peek()!=EOF)return 1;
+                    for(unsigned i=0;i<pages;++i){
+                        auto path=stem+"-"+std::to_string(i)+".caq";
+                        if(!std::ifstream(ps2::os::path(path),std::ios::binary))return 1;
+                        trip.pages.push_back(path);
+                    }
+                }
+                if(entry.trips.empty() || !routes.eof())return 1;
+            }
+            for(auto& c:entry.caves){
+                auto path=trial+"/"+c.slot;
+                std::ifstream floor(ps2::os::path(path+".bin"),std::ios::binary);
+                if(!floor && &c==entry.caves)break; // previous Kelethin-only builds
+                auto gob=ps2::disc::find((std::string("bg/data/")+c.slot+".gob").c_str());
+                c.terrain=path+".caq";
+                c.archive.resize(c.size);
+                if(!gob || gob->size<2048+c.size || !floor.read(reinterpret_cast<char*>(&sector),4) ||
+                   sector!=gob->sector+1 || !floor.read(reinterpret_cast<char*>(c.archive.data()),c.size) ||
+                   floor.peek()!=EOF || !std::ifstream(ps2::os::path(c.terrain),std::ios::binary))return 1;
+                std::memcpy(&c.key,c.slot.data(),c.slot.size());
+                c.offset=std::uint64_t(sector)*2048;
+            }
+            std::ifstream rooms(ps2::os::path(trial)/"campaign.txt");
+            if(entry.permanent && !rooms)return 1;
+            if(rooms){
+                if(travel || !entry.caves[0].key ||
+                   (entry.checkpoints && ps2::os::env("RTA_CON_ROUTE_CHECKPOINTS")!="1"))return 1;
+                std::string slot,room;
+                while(rooms>>slot){
+                    unsigned pages{};
+                    ps2::campaign::CaveFloor c{};
+                    if(slot.size()>8 || slot.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789")!=std::string::npos ||
+                       slot=="hub" || slot=="fay1" || entry.rooms.size()>=80 ||
+                       !(rooms>>room>>c.size>>c.worldOffset>>c.worldSize>>pages) ||
+                       room.size()>24 || room.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_")!=std::string::npos ||
+                       !pages || pages>8 || c.size>8*1024*1024 || c.worldSize<128 ||
+                       c.worldSize>c.size || c.worldOffset>c.size-c.worldSize)return 1;
+                    c.slot=slot;
+                    c.location=room;
+                    std::memcpy(&c.key,slot.data(),slot.size());
+                    auto gob=ps2::disc::find(("bg/data/"+slot+".gob").c_str());
+                    auto stem=trial+"/campaign-"+slot;
+                    std::ifstream data(ps2::os::path(stem+".bin"),std::ios::binary);
+                    if(!gob || gob->size<2048+c.size || entry.cave(c.key))return 1;
+                    c.offset=std::uint64_t(gob->sector+1)*2048;
+                    c.archive.resize(c.size);
+                    if(!data.read(reinterpret_cast<char*>(c.archive.data()),c.size) || data.peek()!=EOF)return 1;
+                    for(unsigned i=0;i<pages;++i){
+                        auto file=stem+"-"+std::to_string(i)+".caq";
+                        if(!std::ifstream(ps2::os::path(file),std::ios::binary))return 1;
+                        c.pages.push_back(file);
+                    }
+                    c.terrain=c.pages.front();
+                    entry.rooms.push_back(std::move(c));
+                }
+                if(!rooms.eof() || entry.rooms.empty())return 1;
+                std::fprintf(stderr,"[campaign] fixed rooms=%zu\n",entry.rooms.size());
+                // The launcher validates both revisions before advertising online play.
+                // Keep the original immutable buffers for later local campaigns.
+                if(ps2::os::env("RTA_CON_ONLINE")=="native-v2" && ps2::os::env("RTA_CON_PROFILE")=="con-eu"){
+                    std::ifstream online(ps2::os::path(ps2::os::env("RTA_CON_OVERLAY")),std::ios::binary);
+                    auto read=[&](auto& bytes,std::size_t size){
+                        bytes.resize(size);
+                        return bool(online.read(reinterpret_cast<char*>(bytes.data()),size));
+                    };
+                    for(auto slot:{"drundar","fay2","storm1","swamp1"}){
+                        auto room=std::find_if(entry.rooms.begin(),entry.rooms.end(),
+                            [&](const auto& c){return c.slot==slot;});
+                        if(room==entry.rooms.end() || !read(room->onlineArchive,room->archive.size()))return 1;
+                    }
+                    if(!read(entry.onlineForest,entry.forest.size()) || online.peek()!=EOF)return 1;
+                    std::fprintf(stderr,"[campaign] online CON simulation ready (5 regional adjustments)\n");
+                }
+                for(auto& room:entry.rooms){
+                    if(!ps2::campaign::worldFirst(room.archive,room.worldOffset,room.worldSize) ||
+                       (!room.onlineArchive.empty() && !ps2::campaign::worldFirst(room.onlineArchive,room.worldOffset,room.worldSize))){
+                        std::fprintf(stderr,"[campaign] invalid directory for %s\n",room.slot.c_str());
+                        return 1;
+                    }
+                }
+                auto portraits=[&](const std::string& slot,std::uint64_t level){
+                    std::ifstream file(ps2::os::path(trial)/("bust-"+slot+".lmp"),std::ios::binary);
+                    if(!file)return true; // No showBust calls in this area.
+                    auto bank=ps2::disc::find("bg/data/bust.lmp");
+                    if(!bank || !bank->size || bank->size>1024*1024)return false;
+                    entry.counterOffset=std::uint64_t(bank->sector)*2048;
+                    auto& bytes=entry.counters.emplace_back(level,std::vector<std::uint8_t>(bank->size)).bytes;
+                    return file.read(reinterpret_cast<char*>(bytes.data()),bytes.size()) && file.peek()==EOF;
+                };
+                if(!portraits("hub",entry.offset))return 1;
+                for(auto& c:entry.rooms)if(!portraits(c.slot,c.offset))return 1;
+            }
+            // Each disposable route pairs the Faydark source with a second
+            // native area. Latch both archives for the entire round trip.
+            std::ifstream links(ps2::os::path(trial)/"links.txt");
+            if(links){
+                if(!travel || entry.caves[0].key)return 1;
+                entry.chained=std::ifstream(ps2::os::path(trial)/"chain.txt").good();
+                auto gob=ps2::disc::find("bg/data/inmine1.gob");
+                std::string location;
+                while(links>>location){
+                    unsigned pages{};
+                    if(location.size()>32 || location.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_")!=std::string::npos ||
+                       entry.links.size()>=entry.trips.size() || !(links>>pages) || !pages || pages>8)return 1;
+                    auto c=entry.caves[0];
+                    c.location=location;
+                    std::memcpy(&c.key,c.slot.data(),c.slot.size());
+                    auto stem=trial+"/link-"+location;
+                    std::ifstream data(ps2::os::path(stem+".bin"),std::ios::binary);
+                    c.archive.resize(c.size);
+                    if(!gob || gob->size<2048+c.size || !data.read(reinterpret_cast<char*>(c.archive.data()),c.size)
+                       || data.peek()!=EOF)return 1;
+                    c.offset=std::uint64_t(gob->sector+1)*2048;
+                    for(unsigned i=0;i<pages;i++){
+                        auto file=stem+"-"+std::to_string(i)+".caq";
+                        if(!std::ifstream(ps2::os::path(file),std::ios::binary))return 1;
+                        c.pages.push_back(file);
+                    }
+                    c.terrain=c.pages.front();
+                    entry.links.push_back(std::move(c));
+                }
+                if(!links.eof() || entry.links.size()!=entry.trips.size())return 1;
+            }
+            std::ifstream wizard(ps2::os::path(trial)/"wizard.lmp",std::ios::binary);
+            if(wizard){
+                auto slot=ps2::disc::find("bg/data/g_gneric.lmp");
+                if(!slot || slot->size!=447920)return 1;
+                entry.wizardOffset=std::uint64_t(slot->sector)*2048;
+                entry.wizard.resize(slot->size);
+                if(!wizard.read(reinterpret_cast<char*>(entry.wizard.data()),entry.wizard.size()) ||
+                   wizard.peek()!=EOF)return 1;
+            }
+            auto words=ps2::disc::find("bg/data/gtext.lmp");
+            std::ifstream text(ps2::os::path(trial)/"gtext.lmp",std::ios::binary);
+            if(!words || !words->size || words->size>2*1024*1024)return 1;
+            entry.textOffset=std::uint64_t(words->sector)*2048;
+            entry.text.resize(words->size);
+            if(!text.read(reinterpret_cast<char*>(entry.text.data()),entry.text.size()) ||
+               text.peek()!=EOF)return 1;
+            std::fprintf(stderr,"[campaign] Kelethin assets ready\n");
+        }
         std::string why;
         if (!ps2::disc::read_boot_elf(program, disc_elf, why)) {
             std::fprintf(stderr, "[elf] %s\n", why.c_str());
@@ -947,6 +1168,38 @@ int main(int argc, char **argv) {
         std::replace(name.begin(), name.end(), '\\', '/');
         name = name.substr(name.find_last_of("/:") + 1);
         name = name.substr(0, name.find(';'));
+        if(!trial.empty()){
+            std::ifstream orc(ps2::os::path(trial)/"superorc.bin",std::ios::binary);
+            if(orc){
+                auto& image=ps2::campaign::orcImage;
+                image.resize(ps2::campaign::orcSize);
+                if(!orc.read(reinterpret_cast<char*>(image.data()),image.size()) || orc.peek()!=EOF ||
+                   !ps2::campaign::validOrcImage(name=="SLES_530.39")){
+                    std::fprintf(stderr,"[campaign] Invalid SuperOrc module\n");
+                    return 1;
+                }
+            }
+            std::ifstream creature(ps2::os::path(trial)/"cthulu.bin",std::ios::binary);
+            if(creature){
+                auto& image=ps2::campaign::cthuluImage;
+                image.resize(ps2::campaign::orcSize);
+                if(!creature.read(reinterpret_cast<char*>(image.data()),image.size()) || creature.peek()!=EOF ||
+                   !ps2::campaign::validCthuluImage(name=="SLES_530.39")){
+                    std::fprintf(stderr,"[campaign] Invalid Cthulu module\n");
+                    return 1;
+                }
+            }
+            std::ifstream talks(ps2::os::path(trial)/"talk.bin",std::ios::binary);
+            if(talks && !ps2::campaign::speech.loadTalk(std::move(talks))){
+                std::fprintf(stderr,"[campaign] Invalid CON talk bank\n");
+                return 1;
+            }
+            std::ifstream voices(ps2::os::path(trial)/"speech.bin",std::ios::binary);
+            if(voices && !ps2::campaign::speech.load(std::move(voices),name=="SLES_530.39")){
+                std::fprintf(stderr,"[campaign] Invalid CON speech bank\n");
+                return 1;
+            }
+        }
         program_location = use_self_bundle ? bundle_info.exe_path
                                            : ps2::os::utf8(ps2::os::path(ps2::g_options.disc_path).parent_path() / ps2::os::path(name));
         std::fprintf(stderr, "[elf] read %s from disc (%zu bytes)\n", program.c_str(), disc_elf.size());
@@ -1055,6 +1308,16 @@ int main(int argc, char **argv) {
         // A window run records the pad (docs/replay.md) unless PS2_RECORD=0 or --no-record; a replay never records.
         const bool replaying = !ps2::g_options.replay_path.empty();
         ps2::g_options.auto_record = window && !no_record && !replaying && ps2::os::env("PS2_RECORD") != "0";
+#ifdef PS2_KELETHIN_TEST
+        const auto fixture = ps2::os::env("RTA_CLEAR_TEST");
+        if (!window && (fixture == "1" || fixture == "gear") && ps2::os::env("RTA_READONLY") == "1") {
+            auto present = ps2::g_options.on_vblank;
+            ps2::g_options.on_vblank = [present] {
+                ps2::clear_test_step();
+                if (present) present();
+            };
+        }
+#endif
         if (replaying) {
             if (!ps2::replay_begin()) return 5;
         } else {

@@ -75,7 +75,7 @@ struct Widget {
     unsigned color;
     float x,y,u,v,X,Y,U,V;
     unsigned left,top,right,bottom,layer{};
-    bool label{},compactDrop{},linearPanel{},glyphArt{};
+    bool label{},compactDrop{},linearPanel{},glyphArt{},leftAligned{};
     bool isHud(float height)const{return image && !label && x<0 && y<-.5f*height;}
     // Packed sprites and font atlases contain the even rows followed by
     // the odd rows. Normalise the two field offsets before clipping.
@@ -540,7 +540,7 @@ struct Frame {
     bool centeredMap{};
     unsigned sprites{},interfaceStart{},glowStart{},panelStart{},foreground{},mapEnd{};
     float scale{},bias{};
-    unsigned hazeTint{};
+    unsigned hazeTint{},backgroundRGB{};
     bool gpuLight{};
     void packLighting(const lighting::Frame& light,unsigned flags,unsigned cascades){
         if(!light.ready || !texels.empty() || !light.camera.valid())return;
@@ -628,7 +628,7 @@ struct Frame {
     std::unordered_map<std::uint64_t,unsigned> offsets;
     void clear(){
         presentationGain=1;
-        hazeTint=sprites=interfaceStart=0;w=h=outputHeight=sky=world=actors=0;failed=direct=gpuLight=false;detached=dropped=0;
+        backgroundRGB=hazeTint=sprites=interfaceStart=0;w=h=outputHeight=sky=world=actors=0;failed=direct=gpuLight=false;detached=dropped=0;
         motion.clear();centeredMap=false;mapEnd=0;coverage=0;gameplay=false;zone=tick=epoch=0;
         queue.elements.clear();vertices.clear();texels.clear();offsets.clear();edges.clear();
     }

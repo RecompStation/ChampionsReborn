@@ -1,16 +1,38 @@
 # Champions Reborn for Linux (experimental)
 
+Return to Arms is the main supported campaign. The optional Champions of
+Norrath campaign is experimental. Linux and Steam Deck gameplay remain
+unverified for 0.4.0.
+
 Target system: Ubuntu 24.04 on x86-64 with a Vulkan-capable driver. Use a
 fresh writable folder on a Linux filesystem. The build downloads pinned
 graphics libraries and recompiles from your own USA v2.00 or Europe v1.01 disc locally.
 Use ./Champions.sh --choose to switch discs. Both editions share Saves/Reborn/Universal.
-Use Characters or ./Champions.sh --characters before playing. Continue with
-Load Saved Game or choose Import in character creation for a new run.
+On the **Play** tab, choose your required Return To Arms ISO and select **Build**. In the optional Champions of Norrath section, choose a USA or European ISO, select a language and click **Build**. The progress bar tracks verification, areas and audio. Keep both ISOs available.
+
+The launcher stores generated files under `engine/build/con-assets` by RTA and CON edition. Use **Choose ISO** to switch between previously built CON editions with compatible cached data. A matching build shows **Ready** immediately. **Play** reuses it. If the disc, language or asset tools change, select **Build** again. **Rebuild** verifies the ISO and regenerates the campaign. **Unlink ISO** keeps the ISO, cached assets and saves. RTA works without CON.
+
+For Linux command-line builds use `./Champions.sh "/path/to/rta.iso" --build-con "/path/to/con.iso"` after building RTA. Use `./Champions.sh --forget-con` to unlink CON.
+
+Choose **Play** and then **Modes > player count > Campaign > Champions of Norrath** in the first launcher window. Save at an in-game savepoint. To resume, choose **Load Saved Game** and select the saved world. CON and RTA have separate campaign slots and share character progress. Secondary instances use temporary storage. Machine state snapshots remain disabled for CON. End-to-end campaign testing is ongoing.
+
+For upgrades, see CHANGELOG.md. Use Import to start a new game with a saved hero.
 Older profiles are backed up on migration. Transfer the whole Universal folder
 with the game closed and back up any existing destination first.
 Both editions include the enhanced menus, camera patches and Online Multiplayer
 rooms. Run ./Champions.sh --rebuild after replacing an older setup. European
-support is experimental. Use matching disc editions for multiplayer tests.
+support is experimental. Use matching gameplay updates for multiplayer.
+
+On the **Play** tab, choose English, French, German or Spanish for CON subtitles and item names. The preview reads text from your disc. Missing entries fall back to English. Voice playback stays in English. Different players can use different languages in one room.
+
+### Online CON (experimental)
+
+Everyone needs an updated launcher and game runner, matching gameplay updates, and a prepared CON campaign. Each player can use either US or European RTA with either US or European CON. If the launcher already shows CON as **Ready**, keep the existing assets. Each player needs only their own discs.
+
+1. Host a multiplayer room in the primary game window. Choose **Select Mode → New Campaign → Champions of Norrath** and select the difficulty.
+2. Everyone imports or creates a character. Guests choose **Join CON**. The host selects **Start Game**. Play continues in the existing game window.
+3. When the host saves, each guest with saves enabled can confirm a separate local checkpoint for solo play. Leave a free CON slot for the first guest save. Wait for everyone to finish saving before continuing. To resume, the host creates a fresh room and chooses **Load Campaign** and the saved CON world. Live reconnect remains unverified.
+
 Keep the ISO in place after building. No Wine or Windows installation is needed.
 
 The release sets up a private Linux compiler, Python, Tk, SDL and build tools
@@ -135,8 +157,8 @@ With less than 2 GiB free the build skips compact conversion and streams from
 the ISO. For an optional cache of roughly 6 GiB per edition, enable **Cache
 large textures on rebuild** in **Visual**, select **Apply visual** and use
 **Rebuild** with at least 10 GiB free. Clear the box, apply and rebuild to
-return to compact storage. **Native animation** adds foot placement and
-secondary motion on verified tail rigs in Reborn Renderer mode.
+return to compact storage. **Dynamic Animations** improves foot placement on
+uneven terrain and adds natural tail movement to supported characters in Reborn Renderer mode.
 
 **Graphics API** works with either renderer. Automatic is the default.
 Linux and Steam Deck also offer Vulkan. Direct3D 12 is Windows-only.

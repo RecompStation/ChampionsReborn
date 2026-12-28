@@ -114,6 +114,60 @@ class Updates(unittest.TestCase):
         self.assertGreater(scene.phase, 0)
         canvas.after.assert_called_with(60, scene.animate)
 
+    def test_linux_desktop_auto_update(self):
+        import queue
+        from unittest.mock import Mock
+        tk = Mock()
+        with tarfile.open(OUTPUT/updates.ASSET) as archive:
+            source = archive.extractfile("Champions-Reborn/Linux/desktop.py").read()
+        namespace = {}
+        with patch.dict(sys.modules, {"tkinter": tk, "scenery": Mock()}):
+            exec(compile(source, "Linux/desktop.py", "exec"), namespace)
+        desktop = namespace["Desktop"]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(os, "execvpe") as restart:
+            base = Path(tmp).resolve()
+            iso = base/"Return to Arms.iso"
+            window = Mock()
+            window.app.INSTALL_ROOT = base
+            window.path.get.return_value = str(iso)
+            window.update_checked = window.startup_update = False
+            window.auto.get.return_value = True
+            window.number = 1
+            desktop.check_on_startup(window)  # Missing ISO must not open a picker.
+            iso.touch()
+            window.number = 2
+            desktop.check_on_startup(window)
+            window.number = 1
+            window.auto.get.return_value = False
+            desktop.check_on_startup(window)
+            window.start.assert_not_called()
+            window.auto.get.return_value = True
+            desktop.check_on_startup(window)
+            desktop.check_on_startup(window)
+            window.start.assert_called_once_with([str(iso), "--update"])
+
+            window.actions = []
+            window.build_panel = None
+            window.messages = queue.SimpleQueue()
+            window.status.get.side_effect = lambda: window.status.set.call_args.args[0]
+            for status, code in [("No newer stable version available.", 0), ("Offline", 1)]:
+                window.startup_update = True
+                window.messages.put(status)
+                window.messages.put(code)
+                desktop.poll(window)
+                self.assertFalse(window.busy)
+                restart.assert_not_called()
+                tk.messagebox.showerror.assert_not_called()
+            window.startup_update = True
+            window.messages.put(f"Installed {tag}.")
+            window.messages.put(0)
+            restart.side_effect = SystemExit
+            with self.assertRaises(SystemExit):
+                desktop.poll(window)
+            self.assertEqual(restart.call_args.args[1], ["bash", str(base/"Champions.sh")])
+            self.assertEqual(restart.call_args.args[2]["RTA_UPDATED"], "1")
+            tk.messagebox.showinfo.assert_not_called()
+
     def test_linux_portable(self):
         with tarfile.open(OUTPUT/updates.ASSET,"r:gz") as archive:
             prefix = "Champions-Reborn/Linux/"

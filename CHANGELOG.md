@@ -1,3 +1,16 @@
+# Champions Reborn 0.4.4
+
+- Fixed **Auto-update** on Linux and Steam Deck. With Auto-update enabled and the saved Return to Arms ISO available, the first launcher window now checks for updates when it opens. You no longer need to press Play.
+- After installing a newer stable release, the launcher reopens automatically. If the check fails, you can keep playing the current build or retry with **Check for updates**.
+
+## Updating from 0.4.3 or earlier
+
+On Linux and Steam Deck, use **Check for updates** once to install 0.4.4, then reopen the original **Champions.sh**. Leave **Auto-update** enabled for future releases.
+
+The Universal Save format is unchanged. Everyone in a multiplayer room should use the same version.
+
+Return to Arms remains the main supported campaign. Champions of Norrath is experimental. Native Linux and Steam Deck gameplay remain unverified for this version.
+
 # Champions Reborn 0.4.3
 
 - Fixed a Linux launcher error that could show `'__tk__messagebox'` when an update finished or another dialog opened. The background animation now pauses while the dialog has focus.

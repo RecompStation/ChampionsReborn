@@ -146,6 +146,21 @@ class Desktop:
         for event in ("<Button-4>","<Button-5>","<MouseWheel>"):
             root.bind(event,self.scroll)
         root.bind("<FocusIn>",self.reveal,add=True)
+        self.startup_update = False
+        self.update_checked = bool(os.environ.get("RTA_UPDATED"))
+        self.check_on_startup()
+
+    def check_on_startup(self):
+        if self.number != 1 or self.update_checked or not self.auto.get():
+            return
+        iso = Path(self.path.get()).expanduser()
+        if not iso.is_file():
+            self.status.set("Choose a Return to Arms ISO to enable automatic updates.")
+            return
+        # Use the normal worker and inherited instance lock. An explicit update
+        # exits after checking or building, without starting the game.
+        self.startup_update = self.update_checked = True
+        self.start([str(iso.resolve()), "--update"])
 
     def caption(self,x,y,var,size=14,color=INK,tag="footer"):
         item=self.canvas.create_text(x,self.header+y,anchor="w",fill=color,tags=tag,
@@ -834,6 +849,9 @@ class Desktop:
 
     def worker(self,args):
         env=dict(os.environ,RTA_LAUNCH_SLOT=str(self.number),PYTHONUNBUFFERED="1")
+        if self.update_checked:
+            # Explicit --update still works. Play should not check a second time.
+            env["RTA_UPDATED"]="1"
         if args[:1]==["--asset-preview"]:
             command=[sys.executable,"-B","-u",str(self.app.ROOT/"engine/scripts/rta_assets.py"),"--",*args[1:]]
         else:
@@ -937,6 +955,8 @@ class Desktop:
                     self.build_panel.destroy()
                     self.build_panel=None
             if isinstance(line,int):
+                automatic = self.startup_update
+                self.startup_update = False
                 self.busy=False
                 self.bar.stop()
                 self.root.deiconify()
@@ -949,12 +969,22 @@ class Desktop:
                 self.glyphs.current(int(self.app.glyph_settings(self.data)=="xbox"))
                 if self.status.get()=="Starting game...":
                     self.reload_game_settings()
-                if line:
+                if line and automatic:
+                    self.status.set("Auto-update skipped. You can still play or retry with Check for updates.")
+                elif line:
                     messagebox.showerror("Champions Reborn",f"{self.status.get()}\n\nSetup log: {self.log}",parent=self.root)
                     self.status.set("Could not complete the operation")
                 elif self.status.get()=="Starting game...":
                     self.status.set("Ready")
                 elif self.status.get().startswith("Installed "):
+                    if automatic:
+                        # Re-enter through the original script so its project and
+                        # activation checks select the newly installed stage.
+                        try:
+                            os.execvpe("bash", ["bash", str(self.app.INSTALL_ROOT/"Champions.sh")],
+                                       dict(os.environ, RTA_UPDATED="1"))
+                        except OSError:
+                            pass  # Manual reopen below if the shell is unavailable.
                     messagebox.showinfo("Champions Reborn","Update installed. Reopen Champions.sh to use it.",parent=self.root)
                     self.root.destroy()
                 return

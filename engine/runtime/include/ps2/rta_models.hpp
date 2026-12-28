@@ -172,7 +172,7 @@ struct ModelAssets {
         return !e.pieces.empty();
     }
     static Key partKey(const bridge::Models::Part& part){
-        Key hash=part.bytes^part.variant^(Key(part.tailOffset)<<32)^part.tailSignature;
+        Key hash=part.bytes^part.variant^(Key(part.tailOffset)<<32)^part.tailSignature^part.appearanceMesh;
         for(auto byte:part.prefix)hash=(hash^byte)*1099511628211ull;
         return hash;
     }
@@ -180,7 +180,7 @@ struct ModelAssets {
         auto it=entries.find(hash);
         if(it==entries.end())return nullptr;
         auto& key=it->second.key;
-        return key.variant==part.variant && key.bytes==part.bytes &&
+        return key.variant==part.variant && key.bytes==part.bytes && key.appearanceMesh==part.appearanceMesh &&
                key.tailOffset==part.tailOffset && key.tailSignature==part.tailSignature &&
                !std::memcmp(key.prefix,part.prefix,64)?&it->second:nullptr;
     }
@@ -202,7 +202,7 @@ struct ModelAssets {
         // the prior texture and prefix fallbacks for older content caches.
         const bool anchored=part.tailOffset && !bank.segments.empty();
         unsigned skin=champions::none;
-        for(unsigned pass=part.variant?0:1;pass<(anchored?3u:2u);pass++){
+        for(unsigned pass=part.variant?0:1;pass<(anchored || part.appearanceMesh?3u:2u);pass++){
             it=begin;
             // Repeated first edges are common. Search the bounded bucket
             // once per distinct extent instead of stopping at the 32nd probe.
@@ -226,6 +226,20 @@ struct ModelAssets {
                 if(kind==1 && (part.variant>>32)){
                     material=archiveMaterial(bank,unsigned(end-bank.gear.begin()-1),unsigned(part.variant>>32));
                     if(!pass && material==champions::none)continue;
+                }
+                if(part.appearanceMesh && pass<2){
+                    // SELECT chooses style and colour independently. High Elf
+                    // hair 2c has the dark palette but different bone indices
+                    // from the selected style. Keep its colour for pass two.
+                    if(kind!=1)continue;
+                    Byte sample[bridge::Models::Part::appearanceBytes];
+                    unsigned size=std::min(part.bytes,part.appearanceBytes);
+                    bank.disc.clear();
+                    if(!bank.disc.seekg(at) || !bank.disc.read(reinterpret_cast<char*>(sample),size) ||
+                       std::memcmp(sample,p,64))continue;
+                    if(!pass && skin==champions::none)skin=material;
+                    if(champions::content::check(sample,size)!=part.appearanceMesh)continue;
+                    if(pass && material==champions::none)material=skin;
                 }
                 if(anchored && pass<2){
                     // A different body archive can own the equipped skin.

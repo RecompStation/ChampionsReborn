@@ -186,7 +186,7 @@ inline unsigned wornCount=0;
 inline bridge::Models models{};
 inline unsigned firstJoint{},jointCount{},currentPose{};
 // Relocated model offsets describe ISO mesh sections in LOD-major order.
-inline void selectParts(unsigned model,std::uint64_t visible,unsigned pose,std::uint64_t variant=0){
+inline void selectParts(unsigned model,std::uint64_t visible,unsigned pose,std::uint64_t variant=0,bool appearance=false){
     if(!pose || !valid(model,40))return;
     unsigned n=ld8(model+18),levels=ld8(model+38);
     if(!n || n>64 || !levels || levels>127)return;
@@ -202,6 +202,7 @@ inline void selectParts(unsigned model,std::uint64_t visible,unsigned pose,std::
             auto& part=models.part[models.parts++];
             part.variant=variant;part.pose=pose-1;part.bytes=bytes;
             std::memcpy(part.prefix,g_ram+start,64);
+            part.appearanceMesh=appearance?champions::content::check(g_ram+start,std::min(bytes,part.appearanceBytes)):0;
             // Character variants can share an identical first strip and
             // texture but have different strip boundaries near the crown.
             part.artModel=part.artTexture=part.castSeat=0;part.tailOffset=part.tailSignature=0;
@@ -1454,7 +1455,7 @@ inline void attach(unsigned model,unsigned texture,unsigned owner,unsigned slot,
             pose=++models.poses;
         }
     }
-    selectParts(model,mask,pose,variant);
+    selectParts(model,mask,pose,variant,appearance);
 }
 inline unsigned packetReads{};
 inline void modelPacket(unsigned packet){
@@ -1538,6 +1539,7 @@ inline void modelPacket(unsigned packet){
                     part.variant=0;part.pose=(attachment?attachment:currentPose)-1;part.bytes=size;
                     part.artModel=part.artTexture=part.castSeat=0;part.tailOffset=part.tailSignature=0;
                     std::memcpy(part.prefix,g_ram+src,64);
+                    part.appearanceMesh=0;
                 }
             }
             at+=16;

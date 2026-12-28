@@ -133,6 +133,39 @@ static void models(ps2::live::Bank& bank){
     assert(sections && skins && !missing);
 }
 
+// SELECT uses the style's first mesh for all three tints. The last TEX
+// belongs to another VIF with an identical position prefix but different bones.
+static void highElfHair(ps2::live::Bank& bank,char** addresses){
+    using namespace ps2::live;
+    ModelAssets assets;
+    auto read=[&](Key at,auto& bytes){
+        bank.disc.clear();
+        bank.disc.seekg(at);
+        if(!bank.disc.read(reinterpret_cast<char*>(bytes),sizeof bytes))throw std::runtime_error("Hair fixture read failed");
+    };
+    Key base=std::stoull(addresses[0]);
+    Byte header[48],tex[1616];
+    read(base,header);
+    ps2::bridge::Models::Part part{};
+    auto offset=load<unsigned>(header+40);
+    part.bytes=load<unsigned>(header+44)-offset;
+    Byte mesh[decltype(part)::appearanceBytes];
+    assert(part.bytes>=sizeof mesh);
+    read(base+offset,mesh);
+    std::memcpy(part.prefix,mesh,sizeof part.prefix);
+    part.appearanceMesh=champions::content::check(mesh,sizeof mesh);
+    for(unsigned i=1;i<=3;i++){
+        Key texture=std::stoull(addresses[i]);
+        read(texture,tex);
+        part.variant=(Key(champions::appearanceSample(tex))<<32)|champions::content::check(header,40);
+        auto entry=assets.resolve(bank,part);
+        assert(entry && !entry->pieces.empty());
+        assert(entry->pieces.front().strip.location==base+offset+8);
+        assert(entry->material<bank.gear.size());
+        assert(load<Key>(bank.gear[entry->material].data()+24)==texture);
+    }
+}
+
 int main(int argc,char** argv){
     if(argc<4)return 2;
     ps2::live::Terrain t;
@@ -157,9 +190,15 @@ int main(int argc,char** argv){
     t.reset(0);
     assert(!t.residentPixels && t.lastUse.empty() && t.cutouts.empty());
     t.files.open(argv[1],argv[2],!ps2::mesh::actorPass);
+    int first=3;
+    if(argc>=8 && std::string_view(argv[3])=="--hair"){
+        highElfHair(t.files,argv+4);
+        first=8;
+        if(argc==first)return 0;
+    }
     if(ps2::mesh::actorPass)models(t.files);
     assert(!t.files.placements.empty());
-    for(int k=3;k<argc;k++){
+    for(int k=first;k<argc;k++){
         auto key=std::stoull(argv[k]);
         unsigned i=0;
         for(auto& p:t.files.placements){

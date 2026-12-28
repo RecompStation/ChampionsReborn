@@ -149,7 +149,15 @@ struct ModelFrame {
         m[14]=std::ldexp(32768.f,46);
         m[15]=1.f;
     }
-    struct Part {std::uint64_t variant;unsigned pose,bytes;std::uint8_t prefix[64];unsigned tailOffset{},tailSignature{},artModel{},artTexture{},castSeat{};};
+    struct Part {
+        std::uint64_t variant;
+        unsigned pose,bytes;
+        std::uint8_t prefix[64];
+        unsigned tailOffset{},tailSignature{},artModel{},artTexture{},castSeat{};
+        // Include the first strip's skin weights, beyond the position prefix.
+        static constexpr unsigned appearanceBytes=1024;
+        unsigned appearanceMesh{};
+    };
     unsigned poses{},joints{},parts{},rejected{};
     std::uint64_t identity[256]{};
     animation::Foot feet[8]{};

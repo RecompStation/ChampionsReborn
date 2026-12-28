@@ -18,6 +18,7 @@ def function(name):
 test = r"""
 #include "champions/entities.hpp"
 #include "champions/content.hpp"
+#include <atomic>
 #include <cassert>
 #include <cstring>
 #include <fstream>
@@ -29,6 +30,12 @@ unsigned ld32(unsigned p){return ld16(p)|(ld16(p+2)<<16);}
 std::uint64_t ld64(unsigned p){return ld32(p)|(std::uint64_t(ld32(p+4))<<32);}
 void put(unsigned p,unsigned v){std::memcpy(g_ram+p,&v,4);}
 namespace os { std::string_view env(const char*){return {};} }
+// The isolated RTA scene has no CON actors installed in low memory.
+namespace campaign {
+constexpr unsigned orcResources=0xe3000,orcVtable=0xe3400,cthuluResources=0xe7000;
+constexpr bool orcInstalled=false,cthuluInstalled=false;
+struct { std::atomic<bool> selected{false}; } kelethin;
+}
 namespace sandbox_motion {
 constexpr bool rotations=false;
 bool missingBow(std::span<const std::uint8_t>,std::span<const std::uint8_t>,unsigned,unsigned,unsigned&,float*){return false;}

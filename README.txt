@@ -53,6 +53,10 @@ Game and press Square / Xbox X (F by default). Delete save only keeps heroes for
 Import. Toggle a hero to DELETE HERO before confirming to remove them too.
 Heroes used by other saves are protected.
 
+In local Import, highlight a character and press Square / Xbox X (F by
+default). The prompt starts on Cancel. Select Delete Character and confirm.
+Characters used by any save in either campaign are protected.
+
 Visual settings
 RecompEngine offers two rendering modes. Original is the default and keeps
 the compatibility renderer. To try the experimental Reborn Renderer, select it

@@ -241,17 +241,28 @@ def import_record(entry):
     return h[:36]+b"None"+bytes(28)+h[68:]
 
 
-def import_records(root):
-    version = pointer(root)
-    book = read(root, version)
-    require(not version or book["gameplay"] == os.environ["RTA_CONTENT_HASH"])
+def import_keys(book):
     heroes = list(book["heroes"])
     # Honour a previously saved hero selection without
     # restricting the list to that hero or the five projected world slots.
     if book.get("import") in heroes:
         heroes.remove(book["import"])
         heroes.insert(0, book["import"])
-    return [import_record(book["heroes"][hero]) for hero in heroes]
+    return heroes
+
+
+def import_records(root, *, browser=False):
+    version = pointer(root)
+    book = read(root, version)
+    require(not version or book["gameplay"] == os.environ["RTA_CONTENT_HASH"])
+    heroes = import_keys(book)
+    records = [import_record(book["heroes"][hero]) for hero in heroes]
+    if not browser:
+        return records
+    used, _ = hero_usage(book)
+    return (version or "0"*19).encode(), [
+        record + hero.encode("ascii") + bytes([hero in used])
+        for hero, record in zip(heroes, records)]
 
 
 def copy_hero(book,hero):
@@ -898,7 +909,7 @@ def worlds(book):
     return sorted(book["runs"],key=lambda k: book["runs"][k].get("saved_ns",0),reverse=True)
 
 
-def exclusive_heroes(book):
+def hero_usage(book):
     # Count identities, including worlds outside the five projected slots.
     seen, shared = set(), set()
     for run in book["runs"].values():
@@ -909,7 +920,11 @@ def exclusive_heroes(book):
     for run in book.get("con_runs", {}).values():
         shared.add(run["hero"])
         shared.update(run.get("companions", []))
-    return seen - shared
+    return seen | shared, seen - shared
+
+
+def exclusive_heroes(book):
+    return hero_usage(book)[1]
 
 
 def world_rows(root):
@@ -977,6 +992,21 @@ def checked_browser(root, expected):
             book.get("guest_write",{}).get("session")==writer,"Another session changed the library.")
     require(not version or book["gameplay"]==os.environ["RTA_CONTENT_HASH"])
     return book,writer
+
+
+def delete_character(root, expected, hero, card_con):
+    """Delete only an unreferenced identity from the displayed generation."""
+    with locked(root):
+        book,writer=checked_browser(root,expected)
+        used,_=hero_usage(book)
+        require(hero in book["heroes"] and hero not in used,"Character in use or missing.")
+        if book.get("import")==hero:
+            del book["import"]
+        del book["heroes"][hero]
+        items=projection(book,REGIONS[os.environ["RTA_LIBRARY_GAME"]],con=card_con)
+        card=mc.make_card(time.localtime(),items=items,prefix=True)
+        commit(root,book,expected,writer)
+        return card
 
 
 def delete_world(root, expected, index, con, mask, card_con):

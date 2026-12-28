@@ -2,7 +2,7 @@
 
 Return to Arms is the main supported campaign. The optional Champions of
 Norrath campaign is experimental. Linux and Steam Deck gameplay remain
-unverified for 0.4.4.
+unverified for 0.4.5.
 
 Use the first launcher window for permanent Champions of Norrath checkpoints.
 With a compatible campaign mounted, the menu reads **Champions of Norrath**.
@@ -27,6 +27,8 @@ For Linux command-line builds use `./Champions.sh "/path/to/rta.iso" --build-con
 Choose **Play** and then **Modes > player count > Campaign > Champions of Norrath** in the first launcher window. Save at an in-game savepoint. To resume, choose **Load Saved Game** and select the saved world. CON and RTA have separate campaign slots and share character progress. Secondary instances use temporary storage. Machine state snapshots remain disabled for CON. End-to-end campaign testing is ongoing.
 
 In the primary local window, highlight a save in **Save Game** or **Load Saved Game** and press **Square / Xbox X** (**F** by default). Choose **Delete save only** to keep heroes for Import. Toggle a hero to **DELETE HERO** before confirming to remove them too. Heroes used by other saves are protected.
+
+In local **Import**, highlight a character and press **Square / Xbox X** (**F** by default). The prompt starts on **Cancel**. Select **Delete Character** and confirm. Characters used by any save in either campaign are protected.
 
 For upgrades, see CHANGELOG.md. Use Import to start a new game with a saved hero.
 Older profiles are backed up on migration. Transfer the whole Universal folder

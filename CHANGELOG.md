@@ -1,3 +1,12 @@
+# Champions Reborn 0.4.5
+
+- Added **Delete Character** to the local **Import** screen. Highlight a character and press **Square / Xbox X** or **F** on the keyboard. The confirmation starts on **Cancel**. Characters used by a save or checkpoint in either campaign are protected.
+- Champions of Norrath now reuses compatible campaign files after launcher updates on Windows and Linux. If files are missing or damaged, use **Build** to reuse what is still valid. **Rebuild** regenerates the entire campaign.
+
+The Universal Save format is unchanged. Everyone in a multiplayer room should use the same version.
+
+Return to Arms remains the main supported campaign. Champions of Norrath is experimental. The Import changes were tested on Windows with the US and European editions. Native Linux and Steam Deck gameplay remain unverified for this version.
+
 # Champions Reborn 0.4.4
 
 - Fixed **Auto-update** on Linux and Steam Deck. With Auto-update enabled and the saved Return to Arms ISO available, the first launcher window now checks for updates when it opens. You no longer need to press Play.

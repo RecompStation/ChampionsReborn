@@ -325,6 +325,41 @@ class Library(unittest.TestCase):
             lib.mount_world(self.root,lib.pointer(self.root),lib.worlds(current).index(keys[0]),True,False)
             self.assertEqual(lib.con_slot(self.book(),keys[0])[P+88],24)
 
+    def test_delete_import_character(self):
+        book=lib.empty()
+        first=lib.register(book,sample()[P:P+lib.HERO])
+        second=lib.copy_hero(book,first)
+        book["import"]=second
+        old=lib.commit(self.root,book,"",os.environ["RTA_LIBRARY_SESSION"])
+        version,rows=lib.import_records(self.root,browser=True)
+        self.assertEqual(version,old.encode())
+        self.assertEqual([r[lib.HERO:] for r in rows],[k.encode()+b"\0" for k in (second,first)])
+        for env in (dict(RTA_READONLY="1"),dict(RTA_LIBRARY_SESSION=lib.identifier())):
+            with patch.dict(os.environ,**env),self.assertRaises(ValueError):
+                lib.delete_character(self.root,old,second,False)
+        self.assertTrue(lib.delete_character(self.root,old,second,False))
+        self.assertNotIn("import",self.book())
+        self.assertEqual(list(self.book()["heroes"]),[first])
+        with self.assertRaises(ValueError):
+            lib.delete_character(self.root,old,first,False)
+        self.session("rta-eu-101")
+        lib.delete_character(self.root,lib.pointer(self.root),first,True)
+        self.assertEqual(lib.import_records(self.root),[])
+
+    def test_import_protects_unmounted_worlds(self):
+        book=lib.empty()
+        for campaign in ("rta","con"):
+            lib.ingest(book,sample(),campaign=campaign)
+        old=lib.commit(self.root,book,"",os.environ["RTA_LIBRARY_SESSION"])
+        _,rows=lib.import_records(self.root,browser=True)
+        self.assertEqual([r[-1] for r in rows],[1,1])
+        for key in book["heroes"]:
+            with self.assertRaises(ValueError):
+                lib.delete_character(self.root,old,key,False)
+        self.assertEqual(lib.pointer(self.root),old)
+        book["con_runs"]={"route":{"hero":"owner","companions":["guest"]}}
+        self.assertTrue({"owner","guest"} <= lib.hero_usage(book)[0])
+
     def test_delete_world(self):
         lib.save(self.root,items(lib.US,[sample()]))
         old=lib.pointer(self.root)

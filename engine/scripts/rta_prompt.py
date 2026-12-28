@@ -273,8 +273,8 @@ inject("importInit", """    partyImport.finish();
     }else if(partyImport.action!=PartyImport::cancel){
         partyImport.loadRoster();
     }""","rta_party")
-inject("importTick", """    if(partyImport.action==PartyImport::show){
-        partyImport.update(ld8(0x@browserPad));
+inject("importTick", """    if(partyImport.action==PartyImport::show || partyImport.deleteStep(c.r[18].w[0])){
+        if(partyImport.action==PartyImport::show)partyImport.update(ld8(0x@browserPad));
         """+jump+"""
     }""","rta_party")
 inject("importSelected", """    if(partyImport.action==PartyImport::browsing){
@@ -288,7 +288,8 @@ inject("importCancel", """    if(partyImport.action==PartyImport::browsing){
 # Universal rows already contain the decoded image. Rejoin the disc browser's
 # lobby handoff before the offline player copy bypasses it.
 lobby_route="        if(room::lobbyState.importing)goto L_@lobbyImport;\n" if "lobbyPaint" in hooks else ""
-inject("importRoute", """    partyImport.routeRoster();
+inject("importRoute", """    if(partyImport.drawDelete(c))goto L_@importReturn;
+    partyImport.routeRoster();
     if(partyImport.action==PartyImport::cancel){
         partyImport.finish();
         goto L_@importCancel;

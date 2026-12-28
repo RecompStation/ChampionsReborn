@@ -51,6 +51,8 @@ The first launcher window backs up and imports supported original and Reborn pro
 
 To delete a world in local play, highlight it in **Save Game** or **Load Saved Game** and press **Square / Xbox X** (**F** by default). Choose **Delete save only** to keep the party available through Import. To remove a hero too, toggle their name to **DELETE HERO** before confirming. Heroes used by other saves are protected.
 
+In local **Import**, highlight a character and press **Square / Xbox X** (**F** by default). The prompt starts on **Cancel**. Select **Delete Character** and confirm. Characters used by any save in either campaign are protected.
+
 All online players need the updated launcher. Keep the included `project.json` and `rooms.url.txt` together.
 
 ## Disc profiles in this checkout

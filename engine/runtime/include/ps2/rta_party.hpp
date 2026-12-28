@@ -1,5 +1,6 @@
 #pragma once
 #include "ps2/system.hpp"
+#include "ps2/rta_keys.hpp"
 #include "ps2/rta_room.hpp"
 #include <algorithm>
 #include "ps2/rta_seats.hpp"
@@ -14,6 +15,8 @@
 
 namespace ps2 {
 bool read_import_roster(std::vector<std::string>& rows);
+bool read_import_browser(std::vector<std::string>& rows,std::string& version);
+bool delete_character(const std::string& version,const std::string& hero);
 bool read_lobby_world(std::string& world,unsigned index,bool con,const std::string& version);
 
 // Work on a transient serialized level, never on live actor pointers.
@@ -262,6 +265,17 @@ struct PartyImport {
     static constexpr unsigned cursor=rta_layout::image+0x4c5c3, capacity=50, stride=244;
     std::vector<std::string> roster;
     std::size_t start=0;
+    struct Identity { std::string key; bool used; };
+    std::vector<Identity> identities;
+    std::string version;
+    enum Dialog { none, confirm, protectedHero, failed } dialog=none;
+    bool erase=false;
+    std::size_t target=0;
+    bool localBrowser() const {
+        const char* readonly=std::getenv("RTA_READONLY");
+        return action==closed && room::phase()==room::idle && !room::lobbyState.importing &&
+               !ld8(rta_layout::online) && !replay_active() && (!readonly || std::strcmp(readonly,"1"));
+    }
     void previews(unsigned index){
         unsigned table=ld32(tablePtr);
         if(!table || table>0x02000000-capacity*stride){
@@ -279,10 +293,94 @@ struct PartyImport {
         st8(cursor,index);
         st32(rta_layout::command,1);
     }
-    void loadRoster(){
+    void loadRoster(std::size_t selection=0){
         start=0;
         roster.clear();
-        if(read_import_roster(roster) && !roster.empty())previews(0);
+        identities.clear();
+        if(localBrowser() && read_import_browser(roster,version)){
+            for(auto& row:roster){
+                identities.push_back({row.substr(0x4c30,32),row.back()!=0});
+                row.resize(0x4c30);
+            }
+        }else if(!read_import_roster(roster))return;
+        if(roster.empty())return;
+        selection=std::min(selection,roster.size()-1);
+        if(selection>=capacity)start=selection-capacity+1;
+        previews(unsigned(selection-start));
+    }
+    bool canManage() const {
+        return !roster.empty() && identities.size()==roster.size() && localBrowser() &&
+               ld32(rta_layout::command)==1 && start+ld8(cursor)<roster.size();
+    }
+    bool deleteStep(unsigned press){
+        if(dialog==none){
+            if(!(press&(prompts::keyboard.load()?0x08u:0x80u)) || !canManage())return false;
+            target=start+ld8(cursor);
+            dialog=identities[target].used?protectedHero:confirm;
+            erase=false;
+        }else if(dialog==failed){
+            if(press&(ld32(rta_layout::yes)|ld32(rta_layout::back))){
+                dialog=none;
+                action=cancel;
+            }
+        }else if(press&ld32(rta_layout::back)){
+            dialog=none;
+        }else if(press&ld32(rta_layout::yes)){
+            const bool remove=dialog==confirm && erase;
+            dialog=none;
+            if(remove){
+                if(!canManage() || target!=start+ld8(cursor) ||
+                   !delete_character(version,identities[target].key))dialog=failed;
+                else{
+                    loadRoster(target);
+                    if(roster.empty())action=cancel;
+                }
+            }
+        }else if(dialog==confirm && (press&(0x1001000u|0x2004000u)))erase=!erase;
+        return true;
+    }
+    bool drawDelete(const Cpu& caller){
+        if(dialog==none && !canManage())return false;
+        Cpu c=caller;
+        const unsigned sp=caller.r[29].w[0]-512,buf=sp+64;
+        auto invoke=[&](unsigned pc,std::initializer_list<unsigned> args){
+            unsigned i=4;
+            for(auto v:args)set32(c.r[i++],v);
+            set32(c.r[29],sp);set32(c.r[31],0x100000);
+            c.budget=1000000;call(c,pc,0);
+        };
+        constexpr unsigned gold=0x8055cfff, ivory=0x80cde1ee;
+        // The disc sets up its font later, after the Import route hook.
+        invoke(rta_layout::lobbyFont,{ld32(rta_layout::fonts+4),7,ivory,~0u});
+        auto text=[&](unsigned y,unsigned color,const std::string& label){
+            for(unsigned i=0;i<=label.size();++i)st16(buf+i*2,(unsigned char)label[i]);
+            invoke(rta_layout::lobbyColor,{color,~0u,0});
+            invoke(rta_layout::centerText,{320,y,buf,1000000});
+        };
+        if(dialog==none){
+            text(403,ivory,prompts::keyboard.load()?"\205  Delete Character":"}  Delete Character");
+            invoke(rta_layout::lobbyFlush,{});
+            return false;
+        }
+        if(dialog==confirm){
+            text(138,gold,"Delete Character?");
+            text(170,ivory,RtaParty::characterName(roster[target]));
+            text(198,ivory,"This cannot be undone.");
+            text(237,erase?ivory:0x80ffffff,"Cancel");
+            text(265,erase?0x80ffffff:ivory,"Delete Character");
+            text(310,gold,"~  Confirm      {  Cancel");
+        }else{
+            text(175,gold,dialog==failed?"Check saves and reopen Import":"Character is used by a saved game");
+            text(258,ivory,"{  Back");
+        }
+        invoke(rta_layout::lobbyFlush,{});
+        if(dialog==confirm){
+            unsigned y=erase?270:242;
+            invoke(rta_layout::pal?0x17c118u:0x17bd30u,{120,y,520,y+19,6,0x60366876});
+        }
+        st32(sp,0);
+        invoke(rta_layout::lobbyPanel,{64,120,512,226,6,0x80808080,0,0});
+        return true;
     }
     void routeRoster(){
         if(roster.empty() || (action!=closed && action!=browsing))return;
@@ -336,6 +434,8 @@ struct PartyImport {
         for(unsigned i=0;i<=std::strlen(message);++i)st16(address+2*i,message[i]);
     }
     void finish(){
+        dialog=none;
+        identities.clear();
         roster.clear();
         start=0;
         action=closed;

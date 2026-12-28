@@ -1293,7 +1293,7 @@ static bool read_library_rows(std::vector<std::string>& rows,const std::string& 
     unsigned count=header[0]+256u*header[1]+65536u*header[2]+16777216u*header[3];
     if(campaign && count!=1)ok=false;
     for(unsigned i=0;ok && i<count;++i){
-        std::string record(version?192:campaign?0x4bc78:0x4c30,0);
+        std::string record(op=="import-browser"?0x4c30+33:version?192:campaign?0x4bc78:0x4c30,0);
         ok=readBytes(reinterpret_cast<std::uint8_t*>(record.data()),record.size());
         if(ok)result.push_back(std::move(record));
     }
@@ -1311,6 +1311,9 @@ static bool read_library_rows(std::vector<std::string>& rows,const std::string& 
 }
 
 bool read_import_roster(std::vector<std::string>& rows){return read_library_rows(rows,"import-roster");}
+bool read_import_browser(std::vector<std::string>& rows,std::string& version){
+    return read_library_rows(rows,"import-browser",&version);
+}
 bool read_lobby_world(std::string& world,unsigned index,bool con,const std::string& version){
     if(version.size()!=19 || version.find_first_not_of("0123456789")!=std::string::npos)return false;
     std::vector<std::string> rows;
@@ -1323,7 +1326,7 @@ bool read_worlds(std::vector<std::string>& rows,std::string& version){
     return read_library_rows(rows,"world-list",&version);
 }
 
-static bool browser_card(int row,bool con,bool saving,const std::string& version,int deleteMask){
+static bool browser_card(int row,bool con,bool saving,const std::string& version,int deleteMask,const std::string& hero={}){
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
     using namespace iop::sio2;
     if(version.size()!=19 || version.find_first_not_of("0123456789")!=std::string::npos ||
@@ -1340,6 +1343,7 @@ static bool browser_card(int row,bool con,bool saving,const std::string& version
     next.con=deleting?g_card.con:con;
     binding+=deleting?" "+std::to_string(deleteMask)+" "+std::to_string(next.con):" "+std::to_string(saving);
     auto request=(deleting?"delete-world ":"world-prefix ")+binding;
+    if(!hero.empty())request="delete-character "+version+" "+hero+" "+std::to_string(next.con);
     if(!rta_transfer(next,false,request.c_str()) || next.data.empty())return false;
     g_card.data.swap(next.data);
     g_card.con=next.con;
@@ -1361,6 +1365,11 @@ bool mount_world(int row,bool con,bool saving,const std::string& version){
 
 bool delete_world(int row,bool con,unsigned mask,const std::string& version){
     return mask<16 && browser_card(row,con,false,version,int(mask));
+}
+
+bool delete_character(const std::string& version,const std::string& hero){
+    return hero.size()==32 && hero.find_first_not_of("0123456789abcdef")==std::string::npos &&
+           browser_card(0,false,false,version,0,hero);
 }
 
 bool memory_card_image(std::vector<std::uint8_t> &out, bool wait) { return iop::sio2::card_image(out, wait); }

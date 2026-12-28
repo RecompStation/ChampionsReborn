@@ -456,9 +456,12 @@ if __name__ == '__main__':
         data=sys.stdin.buffer.read(8650752)
         store(root,data,sys.stdin.buffer.read() or None,con=bool(int(con)),
               mount=(version,int(index),bool(int(saving))))
-    elif sys.argv[1] in ('world-prefix','delete-world'):
+    elif sys.argv[1] in ('world-prefix','delete-world','delete-character'):
         import rta_library
-        if sys.argv[1]=='delete-world':
+        if sys.argv[1]=='delete-character':
+            version,hero,card_con=sys.argv[2:]
+            data=rta_library.delete_character(root,version,hero,bool(int(card_con)))
+        elif sys.argv[1]=='delete-world':
             version,index,con,mask,card_con=sys.argv[2:]
             data=rta_library.delete_world(root,version,int(index),bool(int(con)),int(mask),bool(int(card_con)))
         else:
@@ -466,9 +469,13 @@ if __name__ == '__main__':
             data=rta_library.mount_world(root,version,int(index),bool(int(con)),bool(int(saving)))
         sys.stdout.buffer.write((len(data)//mc.RAW_PAGE).to_bytes(2,"little"))
         sys.stdout.buffer.write(data)
-    elif sys.argv[1] == 'import-roster':
+    elif sys.argv[1] in ('import-roster','import-browser'):
         import rta_library
-        records = rta_library.import_records(root)
+        if sys.argv[1]=='import-browser':
+            version,records=rta_library.import_records(root,browser=True)
+            sys.stdout.buffer.write(version)
+        else:
+            records=rta_library.import_records(root)
         sys.stdout.buffer.write(len(records).to_bytes(4, "little"))
         for record in records:
             sys.stdout.buffer.write(record)

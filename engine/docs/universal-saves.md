@@ -6,6 +6,8 @@ In the primary window during local play, highlight an existing world in **Save G
 
 Only heroes with no other saved world appear as choices. Toggle each hero you also want to remove from Import to **DELETE HERO**, then choose **Delete save and marked heroes**. Back cancels the entire operation. Other worlds and independent copies stay intact. Deleting a save during play leaves the current party in memory. Saving that party again can create a new record.
 
+In local **Import**, highlight a character and press **Square / Xbox X** (**F** by default). The prompt starts on **Cancel**. Select **Delete Character** and confirm. Characters used by any save in either campaign are protected.
+
 ## Playing and switching
 
 Use the primary launcher window for permanent saves. In local play, **Load Saved Game** shows both campaigns, five rows per page. Use Up and Down to select a world and Left and Right to switch pages. The game uses the selected world's campaign, party and checkpoint. If CON content is missing, build it in the launcher. A completed game remains available for character import.

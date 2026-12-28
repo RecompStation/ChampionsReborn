@@ -1,3 +1,15 @@
+# Champions Reborn 0.4.2
+
+- Restored save deletion in **Save Game** and **Load Saved Game**. In the primary window during local play, highlight a save and press **Square** on PlayStation, **X** on Xbox or **F** on keyboard by default.
+- Choose **Delete save only** to keep the heroes available through Import. To remove a hero too, toggle their name to **DELETE HERO** before confirming. Heroes still used by another save are protected. The confirmation opens on **Cancel**.
+- Updated in-game player selection, controller warnings, startup, save and load messages, and legacy network prompts for both US and European editions. The changes cover English, French, German and Spanish.
+
+## Updating from 0.4.1
+
+Close the game and back up your saves and settings. Install the update and rebuild Return to Arms to apply the in-game changes. Use the same version for everyone in a multiplayer room. The Universal Save format is unchanged.
+
+Return to Arms remains the main supported campaign. Champions of Norrath is experimental. Linux and Steam Deck gameplay remain unverified for this version.
+
 # Champions Reborn 0.4.1
 
 - Restored stereo background music in 58 Champions of Norrath areas using tracks from your own disc.

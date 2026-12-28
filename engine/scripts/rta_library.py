@@ -201,7 +201,7 @@ def resume(book, key, campaign="rta", layout=LAYOUT):
     return bytes(data)
 
 
-def ingest(book, data, run_id=None, *, campaign="rta", layout=LAYOUT, importing=False):
+def ingest(book, data, run_id=None, *, campaign="rta", layout=LAYOUT, importing=False, overwrite=False):
     # Never infer identity from names, slot numbers or matching legacy records.
     lookup = {} if importing else {v["token"]: k for k, v in book["heroes"].items()}
     party, quest = [], {}
@@ -228,7 +228,7 @@ def ingest(book, data, run_id=None, *, campaign="rta", layout=LAYOUT, importing=
     if run_id:
         old = book["runs"][run_id]
         require((old["campaign"], old["layout"]) == (campaign, layout))
-        if not set(filter(None, party)).intersection(old["party"]):
+        if not overwrite and not set(filter(None, party)).intersection(old["party"]):
             run_id = None  # Keep the displaced party accessible from the library.
     run_id = run_id or identifier()
     checkpoint(book, run_id, campaign, layout, data, party, quest)
@@ -784,13 +784,20 @@ def save(root, items, *, con=False, mount=None):
             room = check_con_session(book,root)
         # Selection is session-only. Bind the card view on the first actual
         # write, then retain its new run ID through asynchronous retries.
+        retained=[]
         if mount is not None:
             expected,index,saving=mount
             binding=[writer,expected,index,con,saving]
             if book.get("world_mount")!=binding:
                 require(expected==(version or "0"*19),"Stale world selection.")
                 require(not con or room==ROUTE_LAYOUT)
+                previous=native_slots(book,con)
                 bind_world(book,index,con,saving)
+                # Remounting projects the selected world into slot zero.
+                # Carry untagged seats only from that exact world and session.
+                selected=native_slots(book,con)[0]
+                if same and saving and selected and selected in previous and "unmarked" in book:
+                    retained=book["unmarked"][previous.index(selected)]
                 book["world_mount"]=binding
                 same=False
         else:
@@ -808,6 +815,7 @@ def save(root, items, *, con=False, mount=None):
         if not same or "slot_revisions" not in book:
             book["slot_revisions"] = [revisions(key) for key in visible]
             book["unmarked"] = [[] for _ in range(SLOTS)]
+            book["unmarked"][0] = retained
         # Card writes can include unchanged snapshots from other runs. Never
         # copy their old stats over a character updated by the active slot.
         for i, key in enumerate(visible):
@@ -821,7 +829,8 @@ def save(root, items, *, con=False, mount=None):
                 require(revisions(key) == book["slot_revisions"][i],
                         "This slot has older character data. Reload the saved game before saving.")
                 data = slots[i]
-                if key and same:
+                overwrite=bool(mount is not None and saving and index>=0 and i==0 and key)
+                if key and book["unmarked"][i]:
                     # A newly created native hero has no handle until reloaded.
                     # Retain the binding for subsequent writes of the same seat.
                     data = bytearray(data)
@@ -835,7 +844,7 @@ def save(root, items, *, con=False, mount=None):
                     location=BY_SLOT.get(area(data).lower())
                     require(location,"Unmapped CON checkpoint archive.")
                     canonical=location.encode().ljust(20,b"\0")+data[20:]
-                    current=ingest(book,canonical,key,campaign="con",layout=ROUTE_LAYOUT)
+                    current=ingest(book,canonical,key,campaign="con",layout=ROUTE_LAYOUT,overwrite=overwrite)
                     book["runs"][current]["entry"]="savepoint"
                 elif con:
                     require(area(data).lower()=="hub","Unsupported CON checkpoint archive.")
@@ -848,7 +857,7 @@ def save(root, items, *, con=False, mount=None):
                         current = ingest(book,canonical,key,campaign="con",layout=CON_HUB_LAYOUT)
                         book["runs"][current]["entry"] = "savepoint"
                 else:
-                    current = ingest(book,bytes(data),key)
+                    current = ingest(book,bytes(data),key,overwrite=overwrite)
                 book["runs"][current]["saved_ns"]=time.time_ns()
                 visible[i] = current
                 book["slot_revisions"][i] = revisions(current)

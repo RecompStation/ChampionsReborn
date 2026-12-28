@@ -1965,6 +1965,56 @@ inline void originalLoot(const Cpu &cpu,bool pal){
         }
     });
 }
+// RTA can replay the entire disc list for Gate. CON needs the same live
+// prop in the native pass because the disc list has no donor terrain.
+inline void drawGateBeam(unsigned p,unsigned elapsed,const float (&m)[16],champions::display::Interface& layer){
+    float pos[3];
+    std::memcpy(pos,g_ram+p+16,sizeof pos);
+    static const auto rays=[]{
+        auto tex=std::make_shared<ui::Texture>();
+        tex->width=32;tex->height=64;
+        for(int j=0;j<64;j++)for(int i=0;i<32;i++){
+            float u=(i-15.5f)/16.f,v=j/63.f;
+            float a=(.50f+.50f*std::pow(1.f-std::abs(u),4.f))*v*v*(3-2*v);
+            tex->rgba.push_back({255,255,255,static_cast<std::uint8_t>(255*a)});
+        }
+        return tex;
+    }();
+    const float phase=elapsed*.045f;
+    for(unsigned i=0;i<24 && layer.effects.size()<8192;i++){
+        champions::display::LayerQuad q{};
+        q.image=rays;q.additive=true;
+        float height=133.f+14.f*std::sin(i*2.4f+phase*3);
+        bool visible=true;
+        for(unsigned k=0;k<4;k++){
+            bool base=k&2;
+            float angle=phase+(i+(k&1))*6.2831853f/24;
+            float r=base?21.f:29.f;
+            float x=pos[0]+r*std::cos(angle),y=pos[1]+r*std::sin(angle),z=pos[2]+(base?1.f:height);
+            auto project=[&](int j){return m[12+j]+x*m[j]+y*m[4+j]+z*m[8+j];};
+            float d=project(3);
+            if(!(d>12 && d<10000)){visible=false;break;}
+            float X=project(0)/d,Y=project(1)/d,Z=project(2)/d;
+            if(!(std::abs(X)<1200 && std::abs(Y)<700 && std::isfinite(Z))){visible=false;break;}
+            q.p[k]={X,Y,k&1?31.f:0.f,base?63.f:0.f,0x80c82a16u,std::clamp(Z*16.f/65535.f,0.f,1.f)};
+        }
+        if(visible)layer.effects.push_back(q);
+    }
+}
+inline bool gateBeam(unsigned matrix,const float (*camera)[16]=nullptr){
+    auto pool=PropPool::read(matrix);
+    bool active=false;
+    for(unsigned p=pool.start;p<pool.end;p+=384){
+        if(pool.slots.vacant[(p-pool.start)/384] || ld32(p+72)!=0x50ecf8+pool.delta)continue;
+        auto link=ld32(p+8);
+        unsigned remaining=ld32(p+80),duration=ld32(p+76);
+        if(!valid(link,8) || ld32(link+4)!=p+8 || !remaining || remaining>duration)continue;
+        if(!camera)return true;
+        active=true;
+        drawGateBeam(p,duration-remaining,*camera,ui::source.pending);
+    }
+    return active;
+}
 inline void sceneEffects(unsigned desc){
     if(!directModels() || !desc || !valid(ld32(desc),56))return;
     unsigned delta=desc==0x4516c8?0x2a00:0;
@@ -1995,6 +2045,7 @@ inline void sceneEffects(unsigned desc){
         particles(pool,atlas);
     }
     auto& layer=ui::source.pending;
+    if(campaign::kelethin.selected.load())gateBeam(desc-0xc08,&camera);
     companionBursts(camera);
     lootEffects(desc,camera,layer);
     if(layer.effects.size()>layer.authoredEffects)
@@ -2177,17 +2228,6 @@ inline void fill(const Cpu& c,unsigned caller){
 inline std::atomic<bool> directDevice{false};
 inline unsigned detached{};
 inline bool linkedPane{},linkedEffect{};
-// The pause-menu Gate beam lives in the scripted prop pool, outside
-// the billboard rings. Leave its entire ordered GS list intact.
-inline bool gateBeam(unsigned matrix){
-    auto pool=PropPool::read(matrix);
-    for(unsigned p=pool.start;p<pool.end;p+=384){
-        if(pool.slots.vacant[(p-pool.start)/384] || ld32(p+72)!=0x50ecf8+pool.delta)continue;
-        auto link=ld32(p+8);
-        if(valid(link,8) && ld32(link+4)==p+8 && ld32(p+80) && ld32(p+80)<=ld32(p+76))return true;
-    }
-    return false;
-}
 // The accepted inventory transition outlives the pane on close. The disc
 // then raises the world RGB multipliers from black to 0x80. Follow those
 // signals only for a confirmed inventory, never an unrelated area fade.
@@ -2319,7 +2359,9 @@ inline bool consumeRecord(Cpu& c,bool pal){
     // The loading thread owns its GS list through the final semaphore
     // handshake (USA 3224d8, PAL 3236e4). Keep both banks linked.
     if(!detached && (!ld32(roster.world) || ld8(pal?0x508268:0x506094)==1))linkedEffect=true;
-    if(!detached && !linkedEffect && valid(ld32(roster.world),56)){
+    // CON terrain exists only in the native scene. Keep it live through
+    // the Gate cast until the loading thread takes over above.
+    if(!detached && !linkedEffect && !campaign::kelethin.selected.load() && valid(ld32(roster.world),56)){
         linkedEffect=gateBeam(pal?0x450ac0:0x44f1c0);
     }
     if(linkedEffect)return false;

@@ -76,6 +76,41 @@ class Library(unittest.TestCase):
                     self.assertEqual(r[68:], sample(r[88])[P+68:P+lib.HERO])
                 self.assertEqual(lib.pointer(self.root), version)
 
+    def test_browser_overwrite_new_hero(self):
+        from con_slots import SLOTS
+        trial=self.root.parent
+        trial.mkdir()
+        (trial/"campaign.txt").write_text("".join(
+            f"{slot} {room} 4096 128 1024 1\n" for room,slot in SLOTS.items()))
+        with patch.dict(os.environ,RTA_CON_ASSETS=str(trial),RTA_CON_ROUTE_CHECKPOINTS="1",
+                        RTA_CON_CHECKPOINTS="1",RTA_CON_TEST_HUB=""):
+            for con in (True,False):
+                with self.subTest(con=con):
+                    self.session()
+                    def write(data,index):
+                        version=lib.pointer(self.root) or "0"*19
+                        lib.mount_world(self.root,version,index,con,True)
+                        lib.save(self.root,items(lib.US,[data]),con=con,mount=(version,index,True))
+                    write(sample(),-1)
+                    before=self.book()
+                    key=lib.worlds(before)[0]
+                    hero,=before["runs"][key]["party"]
+                    for level in (19,20):
+                        write(sample(level),0)
+                        after=self.book()
+                        self.assertEqual(set(after["runs"]),set(before["runs"]))
+                        self.assertEqual(set(after["heroes"]),set(before["heroes"]))
+                        self.assertEqual(after["runs"][key]["party"],[hero])
+                        self.assertEqual(lib.tagged(after["heroes"][hero])[88],level)
+                    self.session()
+                    write(sample(2),0)
+                    other=self.book()
+                    self.assertEqual(set(other["runs"]),set(before["runs"]))
+                    self.assertNotEqual(other["runs"][key]["party"],[hero])
+                    self.assertEqual(lib.tagged(other["heroes"][hero])[88],20)
+                    write(sample(3),-1)
+                    self.assertEqual(len(self.book()["runs"]),len(before["runs"])+1)
+
     def test_route_checkpoints(self):
         from con_slots import LOCATIONS, SLOTS
         trial = self.root.parent

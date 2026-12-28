@@ -329,7 +329,10 @@ static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unuse
         if(enabled && isolated)
             gpu::drawInterface(list,input->viewWidth,input->viewHeight,frame,epoch);
         mark("objects");
-        if(isolated)gpu::sealNativeFrame(frame,epoch,input?input->area:0);
+        // The inventory fade compares against the rendered zone. In CON
+        // the guest reports the staging area (hub/fay1) instead.
+        if(isolated)gpu::sealNativeFrame(frame,epoch,anchor && terrain.donorTerrain?
+                                        terrain.sceneName:(input?input->area:0));
         mark("seal");
     }
 #endif

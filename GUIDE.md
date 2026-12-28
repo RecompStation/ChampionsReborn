@@ -1,0 +1,367 @@
+# Champions Reborn player and developer guide
+
+Unofficial, experimental x64 port based on [PS2 Native Recomp](https://github.com/exoteric33/ps2-native-recomp) at commit b33a00b495a58476b037090f9ff30070fd18a61c.
+
+## Play
+
+In list menus, multiplayer lobbies and the save/load browser, move the mouse to highlight a row, left-click to choose it and right-click to go back. Scroll to move between rows or hold Shift and scroll to adjust a value. In inventory and shops, move the mouse inside the item panel to steer the in-game pointer. Switching to a controller restores normal controller navigation. Typing a character name leaves your controller preference alone.
+
+Choose PlayStation (default) or Xbox under Controls > Button icons in the launcher and select Apply controls. You can also save your controller preference in Options > Controls > Button Icons in game. Press a bound keyboard key or mouse button to show keycaps for each action's first binding (a spacebar for Space, an up arrow for Shift and a highlighted mouse button for clicks). Use the controller again to restore your chosen icons. Prompts follow local input and leave bindings unchanged.
+
+Download the [setup package](https://github.com/RecompStation/ChampionsReborn/releases/latest) for your platform. Extract it into a writable folder. Use the same launcher for setup, solo play, local co-op and Online Multiplayer.
+
+| Platform | Package | Start here |
+| --- | --- | --- |
+| Windows x64 | Champions-Setup.zip | Run `ChampionsReborn.exe` with the .NET 10 Desktop Runtime installed. |
+| Linux x86-64 | Champions-Setup-Linux.tar.gz | Run `./Champions.sh` in the extracted Champions-Reborn folder. |
+
+Choose your own unmodified ISO, build the game and select Play. Keep the ISO available. The first build downloads tools and libraries. See the [Windows player guide](README.txt) and [Linux instructions](Linux/README.md) for controls, saves and prerequisites.
+
+### Upgrading from 0.2.2
+
+Download the setup for your platform manually. Both 0.4.0 packages exceed the old launcher's 64 MiB download limit. Back up your saves, extract the new package into a fresh writable folder and launch it from there. Choose the same ISO and rebuild. Both editions use Reborn gameplay automatically. Keep your previous installation until you have checked your saves.
+
+For 0.3.1 upgrades, see [the upgrade notes](CHANGELOG.md).
+
+### Experimental Champions of Norrath campaign
+
+Return to Arms is the main supported campaign. The optional campaign has targeted tests across all five acts. A continuous playthrough through the credits remains unverified.
+
+On the **Play** tab, choose your required Return To Arms ISO and select **Build**. In the optional Champions of Norrath section, choose a USA or European ISO, select a language and click **Build**. The progress bar tracks verification, areas and audio. Keep both ISOs available.
+
+The launcher stores generated files under `engine/build/con-assets` by RTA and CON edition. Use **Choose ISO** to switch between previously built CON editions with compatible cached data. A matching build shows **Ready** immediately. **Play** reuses it. If the disc, language or asset tools change, select **Build** again. **Rebuild** verifies the ISO and regenerates the campaign. **Unlink ISO** keeps the ISO, cached assets and saves. RTA works without CON.
+
+Choose **Play** and then **Modes > player count > Campaign > Champions of Norrath** in the first launcher window. Save at an in-game savepoint. To resume, choose **Load Saved Game** and select the saved world. CON and RTA have separate campaign slots and share character progress. Secondary instances use temporary storage. Machine state snapshots remain disabled for CON. End-to-end campaign testing is ongoing.
+
+### Online CON (experimental)
+
+Everyone needs an updated launcher and game runner, matching gameplay updates, and a prepared CON campaign. Each player can use either US or European RTA with either US or European CON. If the launcher already shows CON as **Ready**, keep the existing assets. Each player needs only their own discs.
+
+1. Host a multiplayer room in the primary game window. Choose **Select Mode → New Campaign → Champions of Norrath** and select the difficulty.
+2. Everyone imports or creates a character. Guests choose **Join CON**. The host selects **Start Game**. Play continues in the existing game window.
+3. When the host saves, each guest with saves enabled can confirm a separate local checkpoint for solo play. Leave a free CON slot for the first guest save. Wait for everyone to finish saving before continuing. To resume, the host creates a fresh room and chooses **Load Campaign** and the saved CON world. Live reconnect remains unverified.
+
+### Universal saves
+
+The first launcher window backs up and imports supported original and Reborn profiles from both regions automatically. Keep your old folders. Use **Load Saved Game** to resume a world. For a new campaign, choose **Import** during character creation or in the lobby to use an existing hero. The same hero shares saved character progress across campaigns and regions. Each world keeps its own quests and checkpoints. Save successfully and close the game before switching. See [Universal saves](engine/docs/universal-saves.md) for transfers, recovery and compatibility.
+
+All online players need the updated launcher. Keep the included `project.json` and `rooms.url.txt` together.
+
+## Disc profiles in this checkout
+
+The launchers identify the disc by size and SHA-256. The build also checks SYSTEM.CNF and the boot executable before translation.
+
+| Disc | Boot file | Support |
+| --- | --- | --- |
+| USA v2.00 NTSC | SLUS_209.73 | Existing enhancements and online rooms |
+| Europe v1.01 PAL | SLES_530.39 | Experimental enhancements and online rooms with original language selection |
+
+Use **Choose ISO** on Windows or `./Champions.sh --choose` on Linux to switch. Each disc has a separate build and shares campaign progress. Display and input preferences are shared. Both editions use the shared menu, camera, save prompt and multiplayer modifications. Rebuild existing installations after replacing setup files. Start a fresh session after updating. Custom labels are English. Updated online rooms can use the same US 2.00 simulation with either disc.
+
+To add another verified revision, add a unique ID and game directory to [the catalog](engine/profiles.json) with the disc and boot hashes, size in bytes, languages and SYSTEM.CNF fields. Start with `patchSet` set to `original`. Never reuse US addresses without verifying the new executable. Test with `python engine/tests/rta_profiles.py` and build locally from the matching disc. Keep disc images and generated game files out of Git.
+
+## Windows development launcher
+
+Run `./Build-Launcher.ps1` once in PowerShell with the .NET 10 SDK to create the checkout's
+`ChampionsReborn.exe`. Repeat after launcher source changes. On each game start it computes the
+official gameplay fingerprint from Base, Reborn and `Content/Official`. Save edits and start a
+new game session to pick them up. Gameplay changes in `Content/Expansions` still use separate
+offline progress. Multiplayer peers need matching gameplay fingerprints.
+
+## Build and publish both setup packages
+
+Run ` .\Release.ps1 ` in PowerShell with the .NET 10 SDK and Python 3. See the [release checklist](RELEASING.md) for versioning, testing, GitHub publishing and rollback.
+
+## Linux setup (experimental)
+
+Maintainers need Python 3 and the .NET 10 SDK to run `python3 Linux/package_linux.py`.
+Players get a self-contained online bridge and automatic local tool setup on first launch.
+Extract into a fresh folder on x86-64 Linux and run `./Champions.sh`.
+See [Linux instructions](Linux/README.md) for prerequisites and online play.
+
+## Local play
+
+Choose **Modes**, select one to four players, then choose **Campaign** or **The Arena - Co-op**. **The Arena - Competitive** appears for parties of two or more.
+
+In Campaign and both Arena modes, choose a race and appearance, then
+hover over a badge or move in four directions to preview the class and its
+starting stats. The grid shows eight classes per page. Move past the last
+badge to see more classes. Click or confirm to allocate points. Back resets the points and returns to
+class selection. Race determines your passive, shown on the stats screen.
+Existing characters keep their race and class and receive the passive
+automatically when loaded or imported. This applies locally and online.
+Setup adapts missing weapon stances and skill animations from your disc
+to each model. Some grips and foot placements may differ between races.
+
+
+## Import a PCSX2 campaign
+
+Build the matching US or European disc and close PCSX2. In the first launcher
+window, open **Options → Import → Choose card** and select your `.ps2` memory
+card. Check the campaign, party and destination, then choose **Import selected**.
+Open **Load Campaign** to resume an active campaign. For **Completed Game** saves,
+start a new campaign and select **Import** on the race selection screen to use the
+existing characters. Repeat the launcher import for any other slots you want.
+
+The importer copies one whole party into the shared library and leaves your card
+and previous save generations untouched. Modified content uses separate offline
+progress. Use a trusted 8, 16, 32 or 64 MB card image. Folder cards, save states,
+`.psu` exports and cross-region conversions are unsupported.
+
+## Reborn gameplay
+
+Both supported editions use Reborn with any graphics preset. Both editions use Reborn/Universal. Legacy progress stays untouched. Build each ISO once with this version. Later manifest edits only require restarting the game.
+
+Reborn starts with the original skills and class trees. Use the [Skills editor](ContentEditor/README.md#skills) to create abilities, [edit the seven trees](ContentEditor/README.md#editing-skill-trees) or [configure a summon](ContentEditor/README.md#creating-a-summon).
+
+Equipment tooltips compare armor, weapon damage and listed bonuses with the item in the same equipped slot. Green numbers show gains and red numbers show losses. For two damage differences, the first compares minimum damage and the second compares maximum damage.
+
+Enable **Loot Beams** in **Gameplay** to mark dropped items with a column of light and rising sparks in the item name’s rarity colour. This optional effect works independently of tooltips and is off by default.
+
+Enable **Ground Item Tooltips** under **Options → Gameplay** in game or on the launcher’s **Gameplay** tab to show a compact framed card above the item you can pick up. It uses the inventory icons for weight, armor and damage. The card follows the drop as the camera moves and compares equipment with what you’re wearing. The pickup prompt stays at the bottom of the screen. This is off by default.
+
+Player installations load `Content/Reborn.pak` when Reborn gameplay starts. To restore the installed version offline, choose **Options → Gameplay → Repair content packs**. The launcher keeps changed files in a dated folder under `Content Backups` next to the launcher and leaves saves alone. In a Git checkout, repair restores the committed Base, Reborn and Official manifests and moves local expansions and uncommitted extra official pack folders into that backup. Move a test folder back to `Content/Expansions` to enable it again. A valid modified pack runs offline and stores its own saves under `Reborn/Modified/<fingerprint>/Universal`. Restore the standard pack to return to regular Reborn saves and multiplayer.
+
+Compatible official updates keep your existing Reborn progress. When an official update removes an item, the game keeps its base item, quantity, sockets and stored bonuses. Pack-only properties such as set bonuses disappear. Removed skills return purchased points and clear their shortcuts. The game applies these changes in memory and keeps the previous save generation for recovery when you next save. Local testing saves remain separate. Pack authors can use [the content editor](ContentEditor/README.md) to promote an expansion for the next release.
+
+The [Reborn manifest](Content/Reborn/manifest.json) starts empty. The default pack adds no items or shop offers. Reborn uses separate progress. Keep matching packs available when reopening saves. Multiplayer requires the same gameplay fingerprint on every client.
+
+## Online Multiplayer (experimental)
+
+Use the same updated build on every device and rebuild each selected disc. Keep both project.json and rooms.url.txt beside the launcher. To switch servers, replace the address in rooms.url.txt with a compatible operator's wss://hostname/rooms address and restart. Older launchers without project identification require a fresh setup for strict servers. Fork maintainers should follow the [independent project setup](Rooms/README.md#configure-an-independent-fork). Fresh clones have no default relay or update source. In **New Game → Online Multiplayer**, the host creates a room and shares the four-digit code privately. Set your lobby name and chat bindings in **Online** in the launcher or **Options > Online** in game. Names are unverified. Guests join with that code. In either edition’s lobby, create a character or use **Import Character** to select a saved one. Only import with trusted players. Each player saves their own character.
+
+US 2.00 and EU 1.01 players can join the same relay room when the service and both clients support the US 2.00 simulation. Each player uses their own disc, language and save folder. Offline play retains the original edition timing. Older edition-aware servers keep US and EU sessions separate. If you see **Different game edition**, check that everyone has rebuilt and that the service is current. Start a fresh session after updating. The separate Direct LAN option supports two players.
+
+**Gameplay version mismatch** means the room uses different gameplay rules. Install matching gameplay updates, rebuild each local disc and start a fresh room. Graphics settings can differ. In an updated lobby a guest can leave and a replacement can join before Start Game. Once play begins, a disconnect ends the online session. If you see a sync warning, return to the title screen and rejoin from your last good save before saving again.
+
+For a new online campaign, have the host import the character whose
+progress you want to follow. Select the same difficulty as before.
+The game starts at a hub and uses the host character's mission unlocks
+at the Planar Gateway. Choosing a side and completing a mission are
+separate milestones. Import does not resume a mid-level checkpoint.
+
+Online rooms use the updated room service. All players need
+the same build. Join Existing Game works for every mode. In the lobby,
+use Lobby Options to create a character or open the original Import
+Character screen. Lobby Info shows the room code, mode, campaign difficulty
+when applicable, and each player's status. Selecting a new character
+clears readiness until you finish.
+The host can use Select Mode to switch between New Campaign, Load Campaign,
+Arena Co-op and Arena Competitive. You can select Competitive before a guest
+joins. Start Game requires at least two players in Competitive and a character
+for everyone in any mode. In other modes, an updated room service lets the
+host start alone and stay online.
+If a solo start gets no reply after two seconds, choose Start Solo (Offline)
+to close the room and continue alone. Waiting keeps the room open.
+Starting locks the roster, so wait for any guests before starting.
+For New Campaign, the host can use Select Difficulty to choose an unlocked
+difficulty up to Champion. Adventurous is the default. Load Campaign uses
+the difficulty stored in the save. Start Game takes the party directly into
+either campaign. Arena keeps its own setup screens.
+
+When an online campaign ends, the host and each guest earn the original
+difficulty unlock on their own device. Save your character separately.
+This unlock does not authorize any save slot writes. Secondary instances
+using the same local save folder remain read-only.
+
+Load Campaign is experimental. Host a room, then choose Select Mode > Load Campaign.
+Pick a slot in the original Load Game screen. A single character is selected
+automatically. For a party save, pick one of its characters. To follow the
+same mission progress, use the original leader.
+Guests receive the campaign automatically by default. Enable Confirm
+campaign downloads in Online settings to be asked first. Only join trusted
+hosts. Campaigns include game scripts that cannot be fully validated.
+The game restores
+the saved world and difficulty with the current party. Loading does
+not install the host's save on guests' devices. Save separately as usual.
+Use a spare slot while testing. Only supported campaign levels appear.
+Use the same updated build on every device. Load Campaign on both editions
+supports the full campaign record, including saves over 64 KiB compressed.
+Wait for the transfer and verification to finish before leaving the lobby.
+If the connection fails, rejoin and select the host's save again.
+
+### Save compatibility
+
+Copy the entire `Reborn/Universal` directory with the game closed. The last ten generations are retained alongside migration backups. Unsupported versions or incompatible packs block loading. Keep an external backup before downgrading. [Recovery instructions](engine/docs/universal-saves.md#recovery).
+
+## Developer checks
+
+The launcher negotiates capabilities with all peers. Look for `disc loop negotiated` in `room.log`. To diagnose a USA v2.00 regression using the previous protocol, set `RTA_ORIGINAL_LOOP=0` on all devices before opening the same launcher. Clear the variable to restore defaults. Keep legacy party settings consistent across peers. Operators can [self-host the room service](Rooms/README.md).
+
+From the repository root, build and test the service with the .NET 10 SDK.
+
+```powershell
+dotnet build Rooms -c Release
+dotnet run --project RoomTests -c Release -- --rules
+dotnet run --project RoomTests -c Release -- --editions
+dotnet run --project RoomTests -c Release
+```
+
+For mixed two-player gameplay tests, add either `--eu-host` or `--eu-guest` to the launcher defaults test below. Run both directions in the hub, then repeat with `RTA_DISC_TRAVEL=1` and `RTA_DISC_LOOT=5` for Blood1. The updated service negotiates `champions.us200.v1.g1` and accepts `CR60` rooms only under that protocol. Setting `RTA_US_SIMULATION=0` before launching selects legacy edition-specific rooms for troubleshooting.
+
+Run `python engine/tests/rta_import.py` to check private character removal, empty
+equipment markers, spawn points and inventory validation for one to four saved players.
+This test requires a C++20 compiler and no game or save files.
+
+Pass `--large-campaign` to RoomTests to send a full incompressible world
+through four relay seats. For the saved-game test, set `RTA_DISC_IMPORT`
+to a disposable fixture ID and `RTA_TEST_CAMPAIGN_SLOT` to the zero-based
+slot shown first by the save browser. Run RoomTests with
+`--game --launcher-defaults --party-pair --host-import --load-campaign`.
+To create a fresh fixture, run the pair without the import and load flags with
+`RTA_DISC_BROWSER=1` and `RTA_DISC_WRITE=1`, then clear both variables. Use the printed
+guest fixture ID. Create the fixture with both peers on the intended host edition
+(no edition flags for US, both `--eu-host --eu-guest` for EU). Keep the same gameplay
+pack throughout. Test each host with both guest editions and check that both peers
+report the same restored area, difficulty, party size and tick 600 world hash.
+
+For a single-character fixture, add `--verify-import` to compare the complete
+character record received by each peer with the selected save. Include a save
+from a combat area such as Blood1 to exercise enemy simulation at startup.
+The test selects the first browser row. Use a one-slot copy to target a specific
+save. The slot variable selects the comparison file only.
+For a standalone host import omit `--load-campaign`. For a standalone guest
+import omit both `--load-campaign` and `--host-import` and use a fixture from
+the guest edition. Standalone imports start in the hub.
+
+For the Vanguard regression, run `python engine/tests/rta_items.py <fixture-id>`
+with a disposable US hub guest named `b`. The script runs both mixed-edition
+pairings. It prepares a separate test pack with a 137-gold Dawnstrike, isolates
+Rose Tonic from starter potions and checks both peers after use and resale.
+The equipment check calls the disc's damage calculation and stat rebuild.
+For the positive loot check, use a single-character Blood1 fixture with the
+Base and the Reborn and Vanguard test fixtures. Add `--verify-gameplay` to the
+Load Campaign test. It replays 1,000 eligible warmace rolls in the loaded
+area using the same seeds as the hub test.
+
+The network tests start a loopback server, exercise two through four seats,
+verify per-frame input order, simulate UDP loss and check relay-only rooms.
+Run `dotnet run --project RoomTests -c Release -- --launcher-modes` to check launcher defaults. For a two-player test with the same defaults, use `dotnet run --project RoomTests -c Release -- --game --party-pair --launcher-defaults` after building the Windows game with a local `engine/games/rta/disc.iso`. For an EU pair, append `--eu-host --eu-guest` and set `RTA_TEST_EU_DISC` to the European ISO path, or keep one matching European ISO under `isos/`. The four-process `--game` regression test remains available. These tests use isolated saves under `engine/games/rta/room-tests`.
+
+For the test-only Reborn weapon collection, run `python engine/tests/rta_items.py <fixture>` with the ID of a disposable US hub guest save from the browser test. This prepares separate guest copies for both host directions, verifies names and drop records, samples native loot and merchant rolls and checks that Emberfang changes hands after the guest drops it.
+
+Game tests remove their own temporary files on exit, including on failure. For a host import check, set `RTA_DISC_IMPORT` to the 32-character ID of a retained guest save fixture with a single character in slot 1 and append `--host-import` to the two-player command. It checks both peers against the saved alignment and mission flags at difficulty index 1. Guest import fixtures and screenshots requested with `RTA_DISC_SHOTS=1` remain available. Pass `--keep-artifacts` to retain the full run folder for debugging.
+
+Windows and Linux builds keep the current compiler cache per ISO edition. Under the build lock, the builder removes superseded caches and abandoned temporary builds it can identify as its own. Unrecognized folders and installed versions in `.updates` are left alone.
+Running package.py also creates Champions-Rooms.zip when Rooms is present.
+
+## Attribution
+
+See [engine/LICENSE](engine/LICENSE) for the upstream MIT notice and [the player guide](README.txt) for widescreen credits. Game data is supplied locally by the player.
+
+## Native engine development
+
+RecompEngine offers two rendering modes. Original is the default and keeps
+the compatibility renderer. To try the experimental Reborn Renderer, select it
+under Visual > Rendering Mode, apply the change and restart. **Dynamic Animations**
+improves foot placement on uneven terrain and adds natural tail movement to supported characters.
+
+Keep your ISO available. The compact asset cache uses about 444 MiB per
+edition and streams large textures from the ISO. With less than 2 GiB free,
+a new compact import is skipped. For a larger cache of roughly 6 GiB per
+edition, enable Cache large textures on rebuild in the launcher, apply the
+visual settings and rebuild with at least 10 GiB free. To return to compact
+storage, clear that option, apply and rebuild.
+
+Use **Visual** in the launcher or **Options > Visual** in the title and pause menus. Select **Apply visual** in the launcher. In-game changes apply immediately and are saved to the launcher, except that Rendering Mode and HD texture packs take effect on the next start. Anti-aliasing defaults to on. Other effects are opt-in.
+
+- **Effects quality** changes the cost of enabled effects. Low skips local GPU
+  shadows and reduces reflection steps and fullscreen filter work.
+- **Image quality** includes Anti-aliasing (formerly Edge smoothing), Color Boost Level,
+  Contrast Level, HD texture packs and, in Reborn Renderer mode, Anisotropic filtering. The
+  latter builds mipmaps for opaque terrain and takes up to four samples.
+  Anti-aliasing runs during presentation. Reborn High also smooths depth edges before drawing the HUD.
+- **Color Boost Level** increases saturation. **Contrast Level** increases
+  contrast around the midpoint while keeping black and white fixed. Levels
+  1–5 add 10%, 20%, 30%, 40% or 50% respectively. Existing Low, Medium and
+  High settings map to levels 1–3. Both controls default to Off and apply
+  live under Options → Visual → Image quality in both renderers.
+- **Lighting and effects** groups Lighting, Shadows, Ambient Occlusion, Bloom,
+  Reflections and Distance haze. Enhanced lighting selects the
+  previous World lighting effect. Dynamic selects the local light option.
+  Existing combined lighting settings persist until you change Lighting.
+- **Shadows** in Reborn Renderer offers Original, Low, Medium and High.
+  Original disables the extra GPU shadows. Low uses one compact map.
+  Medium blends two maps to extend coverage and High uses three for
+  the longest reach. Existing enabled shadow settings start at Medium
+  unless a level has been saved. Original renderer keeps Original and
+  Enhanced. Casters outside the submitted scene can be missing.
+- **Advanced** keeps Dynamic Animations available. Original also offers Native
+  character meshes, Enhanced geometry and Contact shadows. In the launchers,
+  unavailable settings are disabled and retain their values when switching modes.
+
+**Geometry smoothing** is available with Reborn Renderer in the launcher's
+Visual settings and under Options → Visual → Advanced in game. It defaults
+to Off. Low, Medium and High allow up to 4, 9 and 16 triangles per source
+triangle on supported animated bodies. Try Low first on slower GPUs.
+The effect is most visible during close-up dialogue. Distant characters use
+less detail, and separate weapons, equipment, scenery and HUD geometry stay
+unchanged. No texture packs or ISO changes are required.
+
+**Reset all Visual settings** on the main Visual page restores Original and the defaults.
+
+**Graphics API** works with either renderer. Automatic is the default.
+Windows also offers Vulkan and Direct3D 12. Linux and Steam Deck offer Vulkan.
+Apply in the launcher or change the preference in the in-game Visual menu.
+Restart the game to switch. The menu shows the running API when it differs
+from the preference. A startup fallback leaves the saved choice intact.
+Unset the strict PS2_GPU_BACKEND override to use the selector.
+
+RecompEngine defaults to **Original** under **Rendering Mode**. This is the
+compatibility renderer. Choose **Reborn Renderer** (experimental)
+in Visual and select **Apply visual** to use the independent renderer on the next
+launch. No other switches are required. In **Options > Visual**, confirm the
+mode or press left or right to change it. Restart the game when prompted.
+The **Enhanced geometry** setting applies only to Original mode.
+
+With Reborn Renderer selected, open Display > Frame rate in the launcher
+or in game. Choose Original timing (default) or a target of 90, 120, 144,
+165 or 240 FPS and apply the change. Restart the game for it to take effect.
+Higher targets interpolate supported camera and character motion. Gameplay
+keeps its original timing. Actual frame rates depend on hardware and scene.
+
+In Reborn Renderer, enable **PBR materials** in Visual settings (Advanced
+in game) for richer highlights on supported surfaces. This reuses the old
+Surface materials preference. Normal mapping and Reflections remain separate.
+Try Medium shadows first. Choose High for more detail near the camera
+and longer shadow coverage. Dynamic lighting with High Effects quality
+can add a 512 x 512 local shadow where a stable light qualifies.
+Both disc editions work without an extra material pack.
+Enhanced water keeps the original lava map colour and ripple motion without
+applying clear-water refraction or shoreline foam to that map.
+
+For smoother silhouettes in Reborn, enable **Anti-aliasing** with **Effects
+quality** set to High. Low keeps presentation smoothing only. **Anisotropic
+filtering** reduces shimmer on eligible terrain at either quality level.
+Turn it off separately to reduce texture sampling cost.
+
+For softer fire particles and local volumetric light, select **Dynamic**
+under Lighting and turn on **Distance haze** in Reborn Renderer. High
+integrates up to eight nearby lights per pixel, Low up to two. The effect
+is intentionally subtle and depends on the scene. Turn Distance haze off
+to keep dynamic surface lighting alone. Existing profiles with both options
+enabled get the new effect automatically.
+
+In Reborn Renderer, **Reflections** adds screen-space reflections on supported
+glossy surfaces, keeping the environment estimate when rays leave the view.
+**Enhanced water** uses the game's ripple grid for highlights, refraction,
+depth-dependent colour and soft edges. Enable both to reflect nearby objects
+in water. **Effects quality** on High adds foam on disturbed shallow edges.
+Low skips foam and reduces reflection sampling. Both switches are in the
+launcher Visuals page and under **Visual > Lighting and effects** in game.
+Water requires a supported ripple surface. Painted water and movies are unchanged.
+
+Enhanced geometry streams level geometry from your ISO and uses disc textures
+for matching terrain and worn equipment. Dynamic lighting reads each level's
+light direction and colour. Shadows and reflections can include nearby scenery
+outside your view. In Original mode unsupported draws use the original path. Native
+animation decodes supported motion clips and skins character meshes.
+Both are experimental and off by default. You can switch either one
+during play. Like Native meshes, they use additional CPU time and memory.
+The game still handles effects, menus and gameplay timing.
+
+Under Visual, select an example or type an asset key and choose Preview
+asset. Try world/hub or ant.lmp/ant@ant.lmp/attack1. This loads directly
+from the selected ISO. Left drag to orbit, right drag to pan, scroll to
+zoom, Space to pause animation, R to reset and Escape to close. The
+preview builds on demand and large levels can take a while to load.

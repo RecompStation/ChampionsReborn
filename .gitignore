@@ -15,6 +15,7 @@
 !/Content/Official/*/manifest.json
 !/.gitattributes
 !/LICENSE
+!/GUIDE.md
 !/README.md
 !/README.txt
 !/CHANGELOG.md

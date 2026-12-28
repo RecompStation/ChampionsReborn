@@ -7,7 +7,7 @@ You'll need your own unmodified **Champions: Return to Arms** ISO (USA v2.00 or 
 | Platform | Download | Start the launcher |
 | --- | --- | --- |
 | Windows x64 | [Champions-Setup.zip](https://github.com/RecompStation/ChampionsReborn/releases/latest/download/Champions-Setup.zip) | Install the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) (x64), then run `ChampionsReborn.exe`. |
-| Linux x86-64 / Steam Deck | [Champions-Setup-Linux.tar.gz](https://github.com/RecompStation/ChampionsReborn/releases/latest/download/Champions-Setup-Linux.tar.gz) | Open a terminal in the extracted `Champions-Reborn` folder and run `./Champions.sh`. |
+| Linux x86-64 / Steam Deck | [Champions-Setup-Linux.tar.gz](https://github.com/RecompStation/ChampionsReborn/releases/latest/download/Champions-Setup-Linux.tar.gz) | Open the extracted `Champions-Reborn` folder and run `./Champions.sh`. |
 
 1. Download the package for your platform and extract it into a new writable folder.
 2. Start the launcher as shown above.

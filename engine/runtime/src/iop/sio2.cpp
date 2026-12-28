@@ -1323,7 +1323,7 @@ bool read_worlds(std::vector<std::string>& rows,std::string& version){
     return read_library_rows(rows,"world-list",&version);
 }
 
-bool mount_world(int row,bool con,bool saving,const std::string& version){
+static bool browser_card(int row,bool con,bool saving,const std::string& version,int deleteMask){
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
     using namespace iop::sio2;
     if(version.size()!=19 || version.find_first_not_of("0123456789")!=std::string::npos ||
@@ -1333,23 +1333,34 @@ bool mount_world(int row,bool con,bool saving,const std::string& version){
     write_card(false);
     std::lock_guard<std::mutex> hold(g_card.lock);
     if(!g_card.present || g_card.dirty || g_card.publishing)return false;
-    auto binding=version+" "+std::to_string(row)+" "+std::to_string(con)+" "+std::to_string(saving);
+    const bool deleting=deleteMask>=0;
+    if(deleting && (row<0 || g_card.guest))return false;
+    auto binding=version+" "+std::to_string(row)+" "+std::to_string(con);
     Card next;
-    next.con=con;
-    auto request="world-prefix "+binding;
+    next.con=deleting?g_card.con:con;
+    binding+=deleting?" "+std::to_string(deleteMask)+" "+std::to_string(next.con):" "+std::to_string(saving);
+    auto request=(deleting?"delete-world ":"world-prefix ")+binding;
     if(!rta_transfer(next,false,request.c_str()) || next.data.empty())return false;
     g_card.data.swap(next.data);
-    g_card.con=con;
+    g_card.con=next.con;
     g_card.guest=0;
     g_card.hostEpoch=0;
     g_card.guestIdentity.clear();
     std::fill_n(g_card.completion,sizeof g_card.completion,0);
-    g_card.worldMount=binding;
+    g_card.worldMount=deleting?"":binding;
     ++campaign::kelethin.revision; // invalidate the guest directory cache
     return true;
 #else
     return false;
 #endif
+}
+
+bool mount_world(int row,bool con,bool saving,const std::string& version){
+    return browser_card(row,con,saving,version,-1);
+}
+
+bool delete_world(int row,bool con,unsigned mask,const std::string& version){
+    return mask<16 && browser_card(row,con,false,version,int(mask));
 }
 
 bool memory_card_image(std::vector<std::uint8_t> &out, bool wait) { return iop::sio2::card_image(out, wait); }

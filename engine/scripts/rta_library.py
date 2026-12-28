@@ -898,12 +898,27 @@ def worlds(book):
     return sorted(book["runs"],key=lambda k: book["runs"][k].get("saved_ns",0),reverse=True)
 
 
+def exclusive_heroes(book):
+    # Count identities, including worlds outside the five projected slots.
+    seen, shared = set(), set()
+    for run in book["runs"].values():
+        for hero in filter(None, run["party"]):
+            if hero in seen:
+                shared.add(hero)
+            seen.add(hero)
+    for run in book.get("con_runs", {}).values():
+        shared.add(run["hero"])
+        shared.update(run.get("companions", []))
+    return seen - shared
+
+
 def world_rows(root):
     with locked(root):
         version=pointer(root)
         book=read(root,version)
         require(not version or book["gameplay"]==os.environ["RTA_CONTENT_HASH"])
         rows=[]
+        exclusive=exclusive_heroes(book)
         for key in worlds(book):
             run=book["runs"][key]
             con=run["campaign"]=="con"
@@ -917,7 +932,10 @@ def world_rows(root):
             # Four fixed 27-byte party records in the existing browser packet.
             # Keep the Reborn class tag so the host can resolve custom classes.
             party=bytearray()
-            for hero in filter(None,run["party"]):
+            mask=0
+            for j,hero in enumerate(filter(None,run["party"])):
+                if hero in exclusive:
+                    mask |= 1 << j
                 h=tagged(book["heroes"][hero])
                 name=h[:20].split(bytes(1))[0]
                 party+=re.sub(rb"[^ -~]|%",b"?",name).ljust(20,b"\0")
@@ -929,7 +947,7 @@ def world_rows(root):
             difficulty=decode(run["world"],SIZE)[0x6c]
             stamp=time.strftime("%Y-%m-%d %H:%M",time.localtime(run["saved_ns"]/1e9)) if run.get("saved_ns") else ""
             rows.append(bytes([con,status])+field(title,48)+party.ljust(108,b"\0")+
-                        bytes([difficulty])+field(stamp,33))
+                        bytes([difficulty])+field(stamp,32)+bytes([mask]))
         return (version or "0"*19).encode()+struct.pack("<I",len(rows))+b"".join(rows)
 
 
@@ -949,17 +967,53 @@ def bind_world(book,index,con,saving):
     book["kelethin_slots" if con else "visible"]=view
 
 
+def checked_browser(root, expected):
+    version=pointer(root)
+    require(expected==(version or "0"*19),"Reopen the save browser.")
+    book=read(root,version)
+    writer=os.environ["RTA_LIBRARY_SESSION"]
+    require(re.fullmatch("[0-9a-f]{32}",writer) and os.environ.get("RTA_READONLY")!="1")
+    require(book["writer"]==writer or version==os.environ.get("RTA_LIBRARY_BASE","") or
+            book.get("guest_write",{}).get("session")==writer,"Another session changed the library.")
+    require(not version or book["gameplay"]==os.environ["RTA_CONTENT_HASH"])
+    return book,writer
+
+
+def delete_world(root, expected, index, con, mask, card_con):
+    """Remove one world and only explicitly selected last-use heroes."""
+    with locked(root):
+        book,writer=checked_browser(root,expected)
+        keys=worlds(book)
+        require(0<=index<len(keys))
+        key=keys[index]
+        run=book["runs"][key]
+        require(run["campaign"]==("con" if con else "rta"))
+        party=list(filter(None,run["party"]))
+        require(0<=mask<1<<len(party))
+        remove={h for j,h in enumerate(party) if mask & (1<<j)}
+        require(remove<=exclusive_heroes(book),"A hero still has another save.")
+        del book["runs"][key]
+        for hero in remove:
+            del book["heroes"][hero]
+        for name in ("visible","kelethin_slots"):
+            if name in book:
+                book[name]=[None if k==key else k for k in book[name]]
+        # Reopen with an unbound card. Never let a later write target a
+        # different world that happened to occupy the same physical slot.
+        bind_world(book,-1,card_con,True)
+        for name in ("world_mount","slot_revisions","unmarked"):
+            book.pop(name,None)
+        book.update(last={},last_con=card_con)
+        items=projection(book,REGIONS[os.environ["RTA_LIBRARY_GAME"]],con=card_con)
+        card=mc.make_card(time.localtime(),items=items,prefix=True)
+        commit(root,book,expected,writer)
+        return card
+
+
 def mount_world(root, expected, index, con, saving, *, lobby=False):
     """Bind one checked world to the native browser without deleting other runs."""
     with locked(root):
-        version=pointer(root)
-        require(expected==(version or "0"*19),"Reopen the save browser.")
-        book=read(root,version)
-        writer=os.environ["RTA_LIBRARY_SESSION"]
-        require(re.fullmatch("[0-9a-f]{32}",writer) and os.environ.get("RTA_READONLY")!="1")
-        require(book["writer"]==writer or version==os.environ.get("RTA_LIBRARY_BASE","") or
-                book.get("guest_write",{}).get("session")==writer,"Another session changed the library.")
-        require(not version or book["gameplay"]==os.environ["RTA_CONTENT_HASH"])
+        book,_=checked_browser(root,expected)
         if con:
             require(check_con_session(book,root)==ROUTE_LAYOUT)
         bind_world(book,index,con,saving)

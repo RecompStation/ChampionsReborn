@@ -47,6 +47,12 @@ Getting started
 5. Click Play to start normally. For saved progress choose Load Saved Game
    from the title screen.
 
+Deleting saves
+In the primary local window, highlight a save in Save Game or Load Saved
+Game and press Square / Xbox X (F by default). Delete save only keeps heroes for
+Import. Toggle a hero to DELETE HERO before confirming to remove them too.
+Heroes used by other saves are protected.
+
 Visual settings
 RecompEngine offers two rendering modes. Original is the default and keeps
 the compatibility renderer. To try the experimental Reborn Renderer, select it

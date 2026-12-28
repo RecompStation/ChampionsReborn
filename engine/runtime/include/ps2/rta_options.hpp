@@ -279,7 +279,7 @@ struct RtaOptions {
             return true;
         }
         static void writeText(unsigned dest,const char* text){
-            while(*text){st16(dest,*text++);dest+=2;}
+            while(*text){st16(dest,static_cast<unsigned char>(*text++));dest+=2;}
             st16(dest,0);
         }
         static constexpr const char* jobs[]={"Warrior","Cleric","Shadow Knight","Ranger","Wizard","Berserker","Shaman"};
@@ -556,6 +556,8 @@ struct RtaOptions {
     } sandbox;
     enum Screen {normal,lobby,codeEntry,waitingRoom,configure,lan,addressEntry,session,invalidWorld,trustHost,modePicker,difficultyPicker,heroPicker,campaignPicker};
     struct WorldBrowser {
+        bool deleting=false;
+        unsigned choice=0,removeHeroes=0;
         std::vector<std::string> rows;
         std::string version,notice;
         unsigned cursor=0;
@@ -567,7 +569,7 @@ struct RtaOptions {
             const bool con=campaign::kelethin.selected.load();
             const unsigned press=caller.r[21].w[0],repeat=press|caller.r[30].w[0];
             if(!opened){
-                opened=true;cursor=0;rows.clear();notice.clear();
+                opened=true;deleting=false;cursor=0;rows.clear();notice.clear();
                 flush_memory_card();
                 if(!read_worlds(rows,version))notice="Cannot read saves. Back to retry";
                 if(lobby){
@@ -582,20 +584,23 @@ struct RtaOptions {
                 }
                 std::fprintf(stderr,"[worlds] %s rows=%zu frame=%u mode=%u\n",saving?"save":"load",rows.size(),unsigned(frames_run()),ld32(rta_layout::browser));
             }else if(press&ld32(rta_layout::back)){
+                if(deleting){deleting=false;return 0;}
                 if(lobby){lobby->pickingCampaign=false;lobby->screen=campaignPicker;lobby->selection=lobby->lobbyCon?0:1;}
                 opened=false;
                 return -1;
             }
             const unsigned total=unsigned(rows.size())+saving;
             const unsigned pageId=0x40000000u+cursor/5*2+saving;
-            int hover=pointer::takeHover(frames_run(),rta_layout::browser,pageId,pointer::Screen::slots);
-            const unsigned previous=cursor;
-            if(hover>=0 && unsigned(hover)<total)cursor=unsigned(hover);
-            if(total && (repeat&0x1001000u))cursor=(cursor+total-1)%total;
-            else if(total && (repeat&0x2004000u))cursor=(cursor+1)%total;
-            else if(total && (repeat&0x802000))cursor=cursor/5+1<(total+4)/5?std::min(cursor+5,total-1):0;
-            else if(total && (repeat&0x408000))cursor=cursor>=5?cursor-5:total-1;
-            if(cursor!=previous && lobby && !rows.empty())notice.clear();
+            if(!deleting && total){
+                int hover=pointer::takeHover(frames_run(),rta_layout::browser,pageId,pointer::Screen::slots);
+                const unsigned previous=cursor;
+                if(hover>=0 && unsigned(hover)<total)cursor=unsigned(hover);
+                if(repeat&0x1001000u)cursor=(cursor+total-1)%total;
+                else if(repeat&0x2004000u)cursor=(cursor+1)%total;
+                else if(repeat&0x802000)cursor=cursor/5+1<(total+4)/5?std::min(cursor+5,total-1):0;
+                else if(repeat&0x408000)cursor=cursor>=5?cursor-5:total-1;
+                if(cursor!=previous && lobby)notice.clear();
+            }
             const int index=int(cursor)-int(saving);
             std::string reason;
             bool target=con;
@@ -608,7 +613,39 @@ struct RtaOptions {
                 else if(target && (!campaign::kelethin.ready() || !campaign::kelethin.checkpoints))
                     reason="Build Champions of Norrath in the launcher";
             }
-            if(total && reason.empty() && notice.empty() && (press&ld32(rta_layout::yes))){
+            const bool canDelete=!lobby && total && index>=0 && notice.empty() && !replay_active();
+            const bool accept=press&ld32(rta_layout::yes);
+            constexpr unsigned deletePage=0x50000000u;
+            unsigned seats[4]{},eligible=0;
+            if(!canDelete)deleting=false;
+            // Square / X on a pad. Keep the keyboard R1 binding (F) because
+            // the keyboard Square binding is also the primary mouse click.
+            const bool keyboard=prompts::keyboard.load();
+            const unsigned deleteButton=keyboard?0x08u:0x80u;
+            if(canDelete && !deleting && (press&deleteButton)){
+                deleting=true;
+                choice=removeHeroes=0;
+                return 0;
+            }
+            if(deleting){
+                for(unsigned j=0;j<4;++j)
+                    if(rows[index][191]&(1u<<j))seats[eligible++]=j;
+                int hit=pointer::takeHover(frames_run(),rta_layout::browser,deletePage,pointer::Screen::list);
+                if(hit>=0 && unsigned(hit)<=eligible+1)choice=unsigned(hit);
+                if(press&0x1001000u)choice=choice?choice-1:eligible+1;
+                else if(press&0x2004000u)choice=(choice+1)%(eligible+2);
+                else if(accept){
+                    if(!choice){deleting=false;return 0;}
+                    if(choice<=eligible)removeHeroes^=1u<<seats[choice-1];
+                    else{
+                        deleting=false;
+                        if(!delete_world(index,target,removeHeroes,version))
+                            notice="Check saves. Back to refresh";
+                        else opened=false; // re-read sorted rows and generation
+                        return 0;
+                    }
+                }
+            }else if(total && reason.empty() && notice.empty() && accept){
                 if(lobby){
                     std::string data;
                     unsigned protocol=target?room::lobbyState.conProtocol():0;
@@ -663,6 +700,39 @@ struct RtaOptions {
                 }
             };
             const unsigned first=cursor/5*5;
+            if(deleting){
+                const auto& row=rows[index];
+                pointer::begin(rta_layout::browser,deletePage);
+                auto& menu=pointer::drawing;
+                menu.selected=int(choice);
+                text(320,96,gold,"Delete save "+std::to_string(index+1)+"?");
+                text(320,125,ivory,target?"Champions of Norrath":"Return to Arms");
+                text(320,145,ivory,std::string(row.c_str()+2).substr(0,32));
+                text(320,165,ivory,row.c_str()+159);
+                text(320,190,gold,"Heroes in other saves are always kept");
+                for(unsigned i=0;i<=eligible+1;++i){
+                    unsigned y=216+i*23;
+                    std::string label="Cancel";
+                    if(i==eligible+1)label=removeHeroes?"Delete save and marked heroes":"Delete save only";
+                    else if(i){
+                        unsigned j=seats[i-1];
+                        label=std::string(row.data()+50+27*j,20);
+                        if(auto end=label.find(char(0));end!=std::string::npos)label.resize(end);
+                        if(label.size()>14)label=label.substr(0,11)+"...";
+                        label="P"+std::to_string(j+1)+"  "+label+((removeHeroes&(1u<<j))?" - DELETE HERO":" - Keep for Import");
+                    }
+                    menu.rows[menu.count++]={int(i),320,int(y)+13,250};
+                    text(320,y,i==choice?0x80ffffff:ivory,label);
+                }
+                pointer::publish(frames_run());
+                text(320,363,ivory,choice && choice<=eligible?"~  Toggle hero      {  Cancel":"~  Confirm      {  Cancel");
+                invoke(rta_layout::lobbyFlush,{});
+                unsigned y=221+choice*23;
+                invoke(rta_layout::pal?0x17c118u:0x17bd30u,{66,y,574,y+19,6,0x60366876});
+                st32(sp,0);
+                invoke(rta_layout::lobbyPanel,{36,89,569,306,6,0x80808080,0,0});
+                return 0;
+            }
             pointer::begin(rta_layout::browser,0x40000000u+first/5*2+saving);
             auto& menu=pointer::drawing;
             menu.screen=pointer::Screen::slots;
@@ -687,7 +757,7 @@ struct RtaOptions {
                 text(520,y,color,stamp.size()<16?"-":stamp.substr(11,5));
             }
             pointer::publish(frames_run());
-            if(total>5)text(320,224,ivory,"<   Page "+std::to_string(first/5+1)+" / "+std::to_string((total+4)/5)+"   >");
+            if(total>5 && !(canDelete && !reason.empty()))text(320,224,ivory,"<   Page "+std::to_string(first/5+1)+" / "+std::to_string((total+4)/5)+"   >");
             if(total){
                 text(320,244,gold,target?"Champions of Norrath":"Return to Arms");
                 if(index<0)text(320,270,ivory,"Keep all existing saves");
@@ -713,7 +783,10 @@ struct RtaOptions {
                     text(344,281,ivory,levels[unsigned(row[158])%4],true);
                 }
             }
-            text(320,363,ivory,!notice.empty()?notice:!reason.empty()?reason:total?"~  Select      {  Back":"{  Back");
+            const char* deleteHint=keyboard?"\205  Delete":"}  Delete";
+            if(canDelete && !reason.empty())text(320,224,ivory,deleteHint);
+            text(320,363,ivory,!notice.empty()?notice:!reason.empty()?reason:canDelete?
+                 std::string("~  Select      ")+deleteHint+"      {  Back":total?"~  Select      {  Back":"{  Back");
             invoke(rta_layout::lobbyFlush,{});
             // The guest draws foreground first, then the selection strip and inset frame.
             if(total){

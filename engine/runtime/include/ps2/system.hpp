@@ -205,6 +205,7 @@ void flush_memory_card(bool hurry = false);
 void switch_campaign_card(bool con);
 bool read_worlds(std::vector<std::string>& rows,std::string& version);
 bool mount_world(int row,bool con,bool saving,const std::string& version);
+bool delete_world(int row,bool con,unsigned mask,const std::string& version);
 // A copy of the memory card as the game sees it now (the file may be up to 50 frames behind). false when no card is in use. With
 // wait false the card is given up after a moment if a card command holds it.
 bool memory_card_image(std::vector<std::uint8_t> &out, bool wait);

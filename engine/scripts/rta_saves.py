@@ -456,10 +456,14 @@ if __name__ == '__main__':
         data=sys.stdin.buffer.read(8650752)
         store(root,data,sys.stdin.buffer.read() or None,con=bool(int(con)),
               mount=(version,int(index),bool(int(saving))))
-    elif sys.argv[1]=='world-prefix':
+    elif sys.argv[1] in ('world-prefix','delete-world'):
         import rta_library
-        version,index,con,saving=sys.argv[2:]
-        data=rta_library.mount_world(root,version,int(index),bool(int(con)),bool(int(saving)))
+        if sys.argv[1]=='delete-world':
+            version,index,con,mask,card_con=sys.argv[2:]
+            data=rta_library.delete_world(root,version,int(index),bool(int(con)),int(mask),bool(int(card_con)))
+        else:
+            version,index,con,saving=sys.argv[2:]
+            data=rta_library.mount_world(root,version,int(index),bool(int(con)),bool(int(saving)))
         sys.stdout.buffer.write((len(data)//mc.RAW_PAGE).to_bytes(2,"little"))
         sys.stdout.buffer.write(data)
     elif sys.argv[1] == 'import-roster':

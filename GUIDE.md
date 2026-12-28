@@ -47,6 +47,8 @@ Everyone needs an updated launcher and game runner, matching gameplay updates, a
 
 The first launcher window backs up and imports supported original and Reborn profiles from both regions automatically. Keep your old folders. Use **Load Saved Game** to resume a world. For a new campaign, choose **Import** during character creation or in the lobby to use an existing hero. The same hero shares saved character progress across campaigns and regions. Each world keeps its own quests and checkpoints. Save successfully and close the game before switching. See [Universal saves](engine/docs/universal-saves.md) for transfers, recovery and compatibility.
 
+To delete a world in local play, highlight it in **Save Game** or **Load Saved Game** and press **Square / Xbox X** (**F** by default). Choose **Delete save only** to keep the party available through Import. To remove a hero too, toggle their name to **DELETE HERO** before confirming. Heroes used by other saves are protected.
+
 All online players need the updated launcher. Keep the included `project.json` and `rooms.url.txt` together.
 
 ## Disc profiles in this checkout

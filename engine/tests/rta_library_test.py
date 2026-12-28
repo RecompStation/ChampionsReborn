@@ -325,6 +325,61 @@ class Library(unittest.TestCase):
             lib.mount_world(self.root,lib.pointer(self.root),lib.worlds(current).index(keys[0]),True,False)
             self.assertEqual(lib.con_slot(self.book(),keys[0])[P+88],24)
 
+    def test_delete_world(self):
+        lib.save(self.root,items(lib.US,[sample()]))
+        old=lib.pointer(self.root)
+        original=self.book()
+        for index,con,mask in [(-1,False,0),(1,False,0),(0,True,0),(0,False,2),(0,False,-1)]:
+            with self.assertRaises(ValueError):
+                lib.delete_world(self.root,old,index,con,mask,False)
+        for env in (dict(RTA_READONLY="1"),dict(RTA_LIBRARY_SESSION=lib.identifier())):
+            with patch.dict(os.environ,**env),self.assertRaises(ValueError):
+                lib.delete_world(self.root,old,0,False,0,False)
+        self.assertEqual(lib.pointer(self.root),old)
+        self.session("rta-eu-101")
+        self.assertTrue(lib.delete_world(self.root,old,0,False,0,False))
+        self.assertEqual(self.book()["runs"],{})
+        self.assertEqual(self.book()["heroes"],original["heroes"])
+        self.assertEqual(len(lib.import_records(self.root)),1)
+        self.assertEqual(lib.read(self.root,old),original)
+        lib.save(self.root,items(lib.EU,[sample()]))
+        with self.assertRaises(ValueError):
+            lib.delete_world(self.root,old,0,False,1,False)
+        lib.delete_world(self.root,lib.pointer(self.root),0,False,1,False)
+        lib.save(self.root,items(lib.EU,[]))
+        self.assertEqual(self.book()["runs"],{})
+        self.assertEqual(self.book()["heroes"],original["heroes"])
+
+    def test_delete_party_protects_shared_hero(self):
+        slot=bytearray(sample())
+        struct.pack_into("<H",slot,0x6a,3)
+        struct.pack_into("<I",slot,0x31c,3)
+        for i in (1,2):
+            pos=P+i*lib.STRIDE
+            slot[pos:pos+lib.HERO]=sample(19+i)[P:P+lib.HERO]
+        lib.save(self.root,items(lib.US,[slot]))
+        book=self.book()
+        key=book["visible"][0]
+        shared,keep,remove=book["runs"][key]["party"]
+        duplicate=lib.copy_hero(book,remove)
+        single=bytearray(sample())
+        single[P:P+lib.HERO]=lib.tagged(book["heroes"][shared])
+        other=lib.ingest(book,single,campaign="con",layout=lib.CON_LAYOUT)
+        book["kelethin_slots"]=[other]+[None]*4
+        old=lib.commit(self.root,book,lib.pointer(self.root),os.environ["RTA_LIBRARY_SESSION"])
+        index=lib.worlds(book).index(key)
+        self.assertEqual(lib.world_rows(self.root)[23+192*index+191],6)
+        with self.assertRaises(ValueError):
+            lib.delete_world(self.root,old,index,False,5,False)
+        self.assertEqual(lib.pointer(self.root),old)
+        lib.delete_world(self.root,old,index,False,4,False)
+        self.assertEqual(set(self.book()["heroes"]),{shared,keep,duplicate})
+        self.assertEqual(self.book()["runs"],{other:book["runs"][other]})
+        self.assertEqual(lib.world_rows(self.root)[-1],1)
+        lib.delete_world(self.root,lib.pointer(self.root),0,True,1,True)
+        self.assertEqual(set(self.book()["heroes"]),{keep,duplicate})
+        self.assertEqual(self.book()["kelethin_slots"],[None]*5)
+
     def test_world_party_details(self):
         slot=bytearray(sample())
         struct.pack_into("<H",slot,0x6a,4)

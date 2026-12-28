@@ -24,6 +24,8 @@ For Linux command-line builds use `./Champions.sh "/path/to/rta.iso" --build-con
 
 Choose **Play** and then **Modes > player count > Campaign > Champions of Norrath** in the first launcher window. Save at an in-game savepoint. To resume, choose **Load Saved Game** and select the saved world. CON and RTA have separate campaign slots and share character progress. Secondary instances use temporary storage. Machine state snapshots remain disabled for CON. End-to-end campaign testing is ongoing.
 
+In the primary local window, highlight a save in **Save Game** or **Load Saved Game** and press **Square / Xbox X** (**F** by default). Choose **Delete save only** to keep heroes for Import. Toggle a hero to **DELETE HERO** before confirming to remove them too. Heroes used by other saves are protected.
+
 For upgrades, see CHANGELOG.md. Use Import to start a new game with a saved hero.
 Older profiles are backed up on migration. Transfer the whole Universal folder
 with the game closed and back up any existing destination first.

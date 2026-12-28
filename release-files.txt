@@ -309,6 +309,7 @@ engine/runtime/include/engine/timing.hpp
 engine/runtime/include/engine/voice_mixer.hpp
 engine/runtime/include/ps2/rta_motion_reads.hpp
 engine/runtime/include/ps2/rta_music.hpp
+engine/runtime/include/ps2/rta_con_music.hpp
 engine/tests/dialogue.cpp
 engine/tests/environmental_return.cpp
 engine/tests/media_clock.cpp

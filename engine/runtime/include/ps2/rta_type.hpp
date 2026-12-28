@@ -62,12 +62,20 @@ inline void layout(std::span<Widget> line,std::span<const Slot> slots,bool mediu
     unsigned rgb=line.front().color&0xffffff;
     float start=line.front().x;
     bool centered=std::abs(start+line.back().X)<=4;
+    // The level-up pulse passes through the table tint. Keep corner
+    // numbers centered at the normal digit width throughout the pulse.
+    float row=slots.front().origin;
     bool table=!compact && !medium && rgb==0x323c3c && !centered;
+    if(table && slots.size()<=3 && std::abs(row)>(pal?128.f:112.f) &&
+       std::abs((start+line.back().X)*.5f)>(pal?200.f:250.f) &&
+       std::all_of(slots.begin(),slots.end(),[&](Slot s){
+           auto code=face[s.index].code;
+           return code>='0' && code<='9';
+       }))table=false;
     // Creation uses two fixed left stops for labels and indented lore.
     bool indent=std::abs(start+(pal?432.f:538.f))<=2;
     bool creation=!medium && !compact && (indent || std::abs(start+(pal?448.f:558.f))<=2) &&
         (rgb==0x316864 || rgb==0x585e5d || rgb==0x325d18 || (rgb>>16)==0x68);
-    float row=slots.front().origin;
     // The import browser and its confirmation sheet print the labels
     // right-aligned against a tab stop. Values start at the next stop.
     bool importLabel=table && row>0 && std::abs(line.back().X-(pal?210.f:262.f))<=2;

@@ -22,7 +22,7 @@ class CampaignCache(unittest.TestCase):
             profiles={"con-us":(2,None,None,"us",None),"con-eu":(3,None,None,"eu",None)}
             discs=cache.discs
             def pack(iso,source,folder,**kwargs):
-                for name in ("entry.bin","return.bin","campaign.txt","speech.bin","kelethin.caq","faydark.bin"):
+                for name in cache.REQUIRED:
                     (folder/name).write_bytes(b"example")
             with patch.object(cache,"CACHE",root/"assets"), patch.object(discs,"PROFILES",profiles), \
                     patch.object(con_entry_assets,"prepare",side_effect=pack) as builder, \
@@ -70,7 +70,7 @@ class CampaignCache(unittest.TestCase):
             host.touch()
             donor.touch()
             index=dict(profile="con-us",digest="test")
-            def pack(iso,source,folder,*,reuse,speech_only,**kwargs):
+            def pack(iso,source,folder,*,reuse,audio_only,**kwargs):
                 self.assertEqual(set(cache.inventory(folder)),reuse)
                 for name in cache.REQUIRED:
                     if name not in reuse:
@@ -89,17 +89,27 @@ class CampaignCache(unittest.TestCase):
                 self.assertIsNone(read(explain=why.append))
                 self.assertIn("language",why[0])
                 second=read(build=True)
-                self.assertEqual(builder.call_args.kwargs["reuse"],{"kelethin.caq","speech.bin"})
+                self.assertEqual(builder.call_args.kwargs["reuse"],{"kelethin.caq","speech.bin","music.bin"})
+                # An existing 0.4.0 cache has neither a music revision nor a bank.
+                manifest=second/"manifest.json"
+                old=json.loads(manifest.read_bytes())
+                del old["inputs"]["revisions"]["music"],old["files"]["music.bin"]
+                (second/"music.bin").unlink()
+                manifest.write_text(json.dumps(old))
+                self.assertIsNone(read())
+                second=read(build=True)
+                self.assertTrue(builder.call_args.kwargs["audio_only"])
+                self.assertEqual(builder.call_args.kwargs["reuse"],set(cache.REQUIRED)-{"music.bin"})
                 (second/"speech.bin").unlink()
                 read(build=True)
-                self.assertTrue(builder.call_args.kwargs["speech_only"])
+                self.assertTrue(builder.call_args.kwargs["audio_only"])
                 self.assertEqual(builder.call_args.kwargs["reuse"],set(cache.REQUIRED)-{"speech.bin"})
                 with patch.dict(cache.REVISIONS,terrain=2):
                     read(build=True)
-                    self.assertEqual(builder.call_args.kwargs["reuse"],{"speech.bin"})
+                    self.assertEqual(builder.call_args.kwargs["reuse"],{"speech.bin","music.bin"})
                 read(build=True,clean=True)
                 self.assertFalse(builder.call_args.kwargs["reuse"])
-                self.assertFalse(builder.call_args.kwargs["speech_only"])
+                self.assertFalse(builder.call_args.kwargs["audio_only"])
                 folder=read()
                 manifest=folder/"manifest.json"
                 info=json.loads(manifest.read_bytes())
@@ -163,7 +173,7 @@ class CampaignCache(unittest.TestCase):
             donor.write_bytes(b"source")
             index=dict(profile="con-us",digest="test")
             def pack(iso,source,folder,**kwargs):
-                for name in ("entry.bin","return.bin","campaign.txt","speech.bin","kelethin.caq","faydark.bin"):
+                for name in cache.REQUIRED:
                     (folder/name).write_bytes(b"example")
             def read(**kwargs):
                 return cache.prepare(root,host,"rta",**kwargs)

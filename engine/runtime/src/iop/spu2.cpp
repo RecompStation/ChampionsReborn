@@ -2,6 +2,8 @@
 #include "ps2/rta_music.hpp"
 #include "ps2/rta_pack_art.hpp"
 #include "ps2/rta_speech.hpp"
+#include "ps2/rta_campaign.hpp"
+#include "ps2/rta_con_music.hpp"
 #include "engine/voice_mixer.hpp"
 #include <bit>
 #include "ps2/rta_visual.hpp"
@@ -553,6 +555,7 @@ struct MusicStats {
     std::uint64_t frames{}, audible{}, refills{}, wraps{};
 };
 MusicStats musicStats[2];
+std::uint64_t levelAudible[2]{};
 
 bool render_music(Voice& v, unsigned voice, const Routing& route,
                   std::int32_t (*dry)[2], std::int32_t (*wet)[2]) {
@@ -876,8 +879,14 @@ void tick() {
         }
     }
     std::int32_t peak_pre[2] = {}, peak_out = 0;  // for the problem report: the loudest sample before and after the master volume
+    std::int16_t background[kBatch*2]{};
+    if(ps2::campaign::kelethin.selected.load()){
+        ps2::campaign::levelMusic.render(background);
+        if(effect.trace)for(unsigned i=0;i<kBatch*2;++i)levelAudible[i%2]+=background[i]!=0;
+    }
     for (unsigned n = 0; n < kBatch; ++n) {
         champions::platform::StereoMix mix;
+        mix.add(background[n*2],background[n*2+1]);
         for (int c = 0; c < 2; ++c) {
             peak_pre[c] = std::max({peak_pre[c], std::abs(sum[c][n][0]), std::abs(sum[c][n][1])});
             const std::int32_t l = sum[c][n][0] * master(g_cores[c].mvol[0]) >> 15, r = sum[c][n][1] * master(g_cores[c].mvol[1]) >> 15;
@@ -1162,6 +1171,7 @@ void reset() {
     effect.starts=effect.rejects=effect.batches=effect.nonzero=effect.overlap=0;
     effect.musicMask=effect.effectMask=0;
     musicStats[0] = musicStats[1] = {};
+    levelAudible[0]=levelAudible[1]=0;
     kernel::register_job(kernel::kJobSpuTick, [](const kernel::Job &) { tick(); });
     std::fill(g_ram.begin(), g_ram.end(), 0);
     for (Core &k : g_cores) k = Core{};
@@ -1305,6 +1315,8 @@ void dump_audio(const char *) {
         std::fprintf(stderr,"[voices] starts=%u rejects=%u batches=%u nonzero=%u overlap=%u\n",
                      effect.starts,effect.rejects,effect.batches,effect.nonzero,effect.overlap);
         rta_music::bank.report();
+        std::fprintf(stderr,"[campaign] level music nonzero L=%llu R=%llu\n",
+                     static_cast<unsigned long long>(levelAudible[0]),static_cast<unsigned long long>(levelAudible[1]));
         for (const auto& m : musicStats)
             std::fprintf(stderr, "[music] frames=%llu nonzero=%llu refills=%llu wraps=%llu\n",
                 static_cast<unsigned long long>(m.frames), static_cast<unsigned long long>(m.audible),

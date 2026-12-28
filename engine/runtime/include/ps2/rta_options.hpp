@@ -969,7 +969,7 @@ struct RtaOptions {
         for(unsigned j=0;j<players;++j){
             if(!selected(j))continue;
             const auto& card=s.cards[j];
-            const std::string suffix=s.con && card[6]!=s.con?" - Confirm CON":" - Ready";
+            const std::string suffix=s.con && card[6]!=s.con?" - Waiting for CON":" - Ready";
             titles[j]=(room::lobbyNames[j].empty()?"P"+std::to_string(j+1):room::lobbyNames[j])+suffix;
             unsigned tag=card[5]?skills::classTag|card[5]:0;
             const auto stats=heroStats(card[1],card[2],skills::registry().identity(card[0]-1,tag));
@@ -1148,9 +1148,9 @@ struct RtaOptions {
                 row(-1,"Create Character");
                 if(room::seat()==1)row(-1,"Select Mode");
                 if(room::seat()==1 && s.mode==0)row(-1,"Select Difficulty");
-                if(room::seat()!=1 && s.con)row(-1,!s.conProtocol()?(*env("RTA_CON_PROFILE")?"Rebuild CON in launcher":"Build CON in launcher"):
-                    s.con!=s.conProtocol()?"Incompatible CON build":
-                    s.confirmedCon?"CON accepted":campaign::kelethin.joinLabel());
+                if(room::seat()!=1 && s.con && s.con!=s.conProtocol())
+                    row(-1,s.conProtocol()?"Incompatible CON build":
+                        *env("RTA_CON_PROFILE")?"Rebuild CON in launcher":"Build CON in launcher");
                 row(-1,"Leave Room");
                 return prepareRoomMenu();
             }else{
@@ -1258,9 +1258,6 @@ struct RtaOptions {
                 return 0;
             }
             if(screen==waitingRoom && yes && !cancel && count>=3){
-                if(room::seat()!=1 && labels[i]==campaign::kelethin.joinLabel() && s.con && s.con==s.conProtocol()){
-                    s.confirmedCon=s.con;return 0;
-                }
                 unsigned action=i+(room::seat()==1?0:1);
                 if(action==3 && room::seat()==1){show(modePicker);return 0;}
                 if(action==4 && room::seat()==1 && s.mode==0){

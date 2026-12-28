@@ -2,6 +2,7 @@
 #include "campaign_lump.hpp"
 #include "ps2/rta_campaign.hpp"
 #include "ps2/rta_speech.hpp"
+#include "ps2/rta_con_music.hpp"
 #include "ps2/rta_visual.hpp"
 #include <fstream>
 #include "ps2/crash.hpp"
@@ -1194,6 +1195,9 @@ int main(int argc, char **argv) {
                 std::fprintf(stderr,"[campaign] Invalid CON talk bank\n");
                 return 1;
             }
+            std::ifstream music(ps2::os::path(trial)/"music.bin",std::ios::binary);
+            if(!music || !ps2::campaign::levelMusic.load(std::move(music)))
+                std::fprintf(stderr,"[campaign] Missing or invalid level music, rebuild CON\n");
             std::ifstream voices(ps2::os::path(trial)/"speech.bin",std::ios::binary);
             if(voices && !ps2::campaign::speech.load(std::move(voices),name=="SLES_530.39")){
                 std::fprintf(stderr,"[campaign] Invalid CON speech bank\n");

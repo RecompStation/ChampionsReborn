@@ -20,14 +20,14 @@ CACHE=SCRIPTS.parent/"build"/"con-assets"
 # Bump only when the on-disk result must change. Gameplay and renderer
 # edits that consume the same files do not invalidate the campaign.
 # Terrain changes also rebuild the room metadata that references its pages.
-REVISIONS = {"terrain": 1, "speech": 1, "campaign": 2}
+REVISIONS = {"terrain": 1, "speech": 1, "campaign": 2, "music": 1}
 # Legacy builders verified against clean terrain and speech output for
 # these specific pairs. Unknown builders must take the full upgrade path.
 LEGACY = {
     ("rta","con-us","2133e63c106f3ff8b88d8d4d92c2659c785693a1476031eda03e811be0aa2245"),
     ("rta","con-eu","2d769dc81d9a6646d9cc207b9fd1cd7c1bbb76b973605c98b1afe34e4abe1bc2"),
 }
-REQUIRED = ("entry.bin","return.bin","campaign.txt","speech.bin","kelethin.caq","faydark.bin")
+REQUIRED = ("entry.bin","return.bin","campaign.txt","speech.bin","kelethin.caq","faydark.bin","music.bin")
 
 
 def inputs(root,iso,game):
@@ -60,11 +60,12 @@ class Check:
     folder: Path | None
     reason: str = ""
     reuse: tuple = ()
-    speech_only: bool = False
+    audio_only: bool = False
     source: Path | None = None
 
 
 def group(name):
+    if name=="music.bin":return "music"
     if name.endswith(".caq"):return "terrain"
     if name=="speech.bin":return "speech"
     return "campaign"
@@ -77,7 +78,7 @@ def inspect_build(base,key):
     try:
         info=json.loads((folder/"manifest.json").read_bytes())
         prev,files=info["inputs"],info["files"]
-        if not isinstance(prev,dict) or not isinstance(files,dict) or not all(k in files for k in REQUIRED):
+        if not isinstance(prev,dict) or not isinstance(files,dict) or not all(k in files for k in REQUIRED if k!="music.bin"):
             return Check(None,"Incomplete CON manifest.")
         for field,label in (("host","RTA edition"),("hostStamp","RTA ISO"),
                             ("profile","CON edition"),("disc","CON disc"),("donorStamp","CON ISO")):
@@ -92,6 +93,7 @@ def inspect_build(base,key):
     except (OSError,ValueError,KeyError,TypeError):
         return Check(None,"Missing or unreadable CON manifest.")
     changed={k for k,v in key["revisions"].items() if versions.get(k)!=v}
+    if "music.bin" not in files:changed.add("music")
     reasons=[]
     if changed:
         reasons.append("Updated CON "+", ".join(sorted(changed))+" assets")
@@ -104,10 +106,10 @@ def inspect_build(base,key):
     if not reasons:return Check(folder)
     # Only copy known, intact files from the same verified disc pair.
     # A campaign rebuild always writes its room records and page counts.
-    speech_only=(changed|{group(n) for n in bad})=={"speech"}
+    audio_only=(changed|{group(n) for n in bad})<={"speech","music"}
     reuse=tuple(n for n in actual if n not in bad and group(n) not in changed
-                and (speech_only or group(n)!="campaign"))
-    return Check(None,". ".join(reasons)+".",reuse,speech_only,folder)
+                and (audio_only or group(n)!="campaign"))
+    return Check(None,". ".join(reasons)+".",reuse,audio_only,folder)
 
 
 def lookup(base,key):
@@ -142,7 +144,7 @@ HOST_FILES={"entry.bin","faydark.bin","gtext.lmp","inmine1.bin","inmine2.bin",
 
 
 def host_only(key,files):
-    return (key["language"]=="en" and key["revisions"]=={"terrain":1,"speech":1,"campaign":2}
+    return (key["language"]=="en" and key["revisions"]=={"terrain":1,"speech":1,"campaign":2,"music":1}
             and HOST_FILES.issubset(files) and "return.bin" in files)
 
 
@@ -200,13 +202,13 @@ def prepare(root,iso,game,*,build=False,clean=False,progress=None,explain=None,a
             files=inventory(peer)
             adapting=host_only(key,files)
             reuse=({n for n in files.keys()-HOST_FILES if not n.startswith("bust-")} if adapting else
-                   {n for n in files if group(n) in ("terrain","speech")})
+                   {n for n in files if group(n) in ("terrain","speech","music")})
         if reuse:
             if progress:progress(12,f"Reusing {len(reuse)} verified files")
             for name in reuse:
                 share(source/name,folder/name)
         con_entry_assets.prepare(iso,root,folder,campaign=True,progress=progress,
-                                 reuse=reuse,speech_only=check.speech_only and not clean,host_source=peer if adapting else None)
+                                 reuse=reuse,audio_only=check.audio_only and not clean,host_source=peer if adapting else None)
         if progress:progress(98,"Checking campaign files")
         if key!=inputs(root,iso,game):
             raise ValueError("Disc or build inputs changed during preparation. Rebuild CON.")

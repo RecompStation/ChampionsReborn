@@ -10,7 +10,7 @@ See the [Act III reproduction and regional checks](campaign-parity.md#040-candid
 
 ### P8 cross-region CON multiplayer (implemented, local matrix passed)
 
-1. Native CON uses a shared online simulation. US and European RTA and CON discs can be chosen independently. The launcher checks the local room revisions and each guest still confirms Join CON.
+1. Native CON uses a shared online simulation. US and European RTA and CON discs can be chosen independently. The launcher checks the local room revisions. Compatible guests acknowledge the selected campaign automatically.
 2. All 16 ordered two-player combinations and a room containing all four builds passed on the Windows local relay. Mixed RTA without CON passed separately.
 3. Mixed clients verified skill casts, summons, chat, a joint checkpoint, guest solo reload and online host resume after reversing CON editions. All save checks used disposable libraries.
 4. Regional archive, dialogue timing, item, script, quest and floor path checks passed separately. See [test details](campaign-parity.md#native-sessions).

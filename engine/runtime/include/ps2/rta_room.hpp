@@ -114,7 +114,7 @@ inline void receiveName(unsigned char *sample,unsigned seat){
 struct Lobby {
     bool active=false, creating=false, importing=false, committed=false, locked=false;
     unsigned mode=0, newDifficulty=1;
-    unsigned con=0,confirmedCon=0,conStatus=0;
+    unsigned con=0,conStatus=0;
     unsigned conProtocol()const{
         auto profile=std::getenv("RTA_CON_PROFILE");
         auto protocol=std::getenv("RTA_CON_ONLINE");

@@ -1,6 +1,7 @@
 #pragma once
 #include "champions/frame.hpp"
 #include "ps2/rta_campaign.hpp"
+#include "ps2/rta_con_music.hpp"
 #include "champions/heightfield.hpp"
 #include "champions/entities.hpp"
 #include "ps2/rta_live.hpp"
@@ -187,6 +188,7 @@ struct Terrain : champions::display::MaterialLibrary {
         return {image,cutouts.contains(id)};
     }
     void reset(Key key){
+        if(donorTerrain)campaign::levelMusic.stop();
         clearMaterials();
         previewPlan=false;
         donorTerrain=false;backdrop=0;level=key;sceneName=0;sky={};actors={};fixtures.clear();flames={};strips.clear();depthScale=0;staged.clear();
@@ -495,6 +497,7 @@ struct Terrain : champions::display::MaterialLibrary {
                 if(forest)campaign::kelethin.visitedForest=true;
                 if(cave)sceneName=areaName;
                 loadCampaignArea(forest,cave);
+                campaign::levelMusic.select(areaName);
                 return;
             }
             sceneName=load<Key>(list[anchor-1].data()+68);

@@ -4051,6 +4051,17 @@ static bool discBatch(unsigned sender,unsigned char *tail,DiscStage stage,unsign
         std::memcpy(single+2,record,size);
         const bool upgrade=size==18 && record[0]<16 && record[0]==ld32(discAddr::inventoryChannel()) && record[2]==8;
         if(upgrade?!discUpgrade(sender,record,left,stage):!validDiscCommand(sender,single,speaker)){
+            // Cross can reach the local dialogue producer while another player
+            // owns the scene (e.g. when confirming a save). Consume only a
+            // well-formed local page/choice input. Keep peer validation strict.
+            if(stage==DiscStage::send && sender==localSeat && sender<seats &&
+               record[0]==ld32(discAddr::dialogChannel()) && record[1] &&
+               (record[2]==1 || record[2]==2) && hostCategory(single+2)==4){
+                std::memmove(record,record+size,left-size);
+                tail[1]-=size;
+                std::memset(tail+2+tail[1],0,size);
+                continue;
+            }
             std::fprintf(stderr,"[room] unsupported disc command P%u channel %u size %u type %u\n",
                          sender+1,record[0],record[1],single[4]);
             return false;
@@ -4086,6 +4097,23 @@ static bool discBatch(unsigned sender,unsigned char *tail,DiscStage stage,unsign
         offset+=size;
     }
     return true;
+}
+// Exercise the local producer and remote validator without sending test inputs.
+static bool testDialogueOverlap(){
+    const auto channel=static_cast<unsigned char>(ld32(discAddr::dialogChannel()));
+    const unsigned speaker=loop.speaker, closing=loop.closingSeats;
+    loop.speaker=(localSeat+1)%seats;
+    loop.closingSeats=(1u<<seats)-1;
+    unsigned char advance[nativeProbe::tailBytes]={0,3,channel,1,1};
+    unsigned char batch[nativeProbe::tailBytes]={0,10,channel,1,1,channel,2,2,255,channel,1,4};
+    unsigned char malformed[nativeProbe::tailBytes]={0,4,channel,2,2,42};
+    bool ok=!validDiscCommand(localSeat,advance) && validDiscCommand(loop.speaker,advance) &&
+            !validDiscCommand(loop.speaker,malformed) &&
+            discBatch(localSeat,advance,DiscStage::send) && !advance[1] &&
+            discBatch(localSeat,batch,DiscStage::send) && batch[1]==3 && batch[4]==4 &&
+            discBatch(localSeat,batch,DiscStage::validate);
+    loop.speaker=speaker;loop.closingSeats=closing;
+    return ok;
 }
 static bool collectDiscCommand(){
     auto tail=loop.tails[localSeat];
@@ -4774,6 +4802,8 @@ void finishDiscFrame(){
             if(inventory.pc!=0x100000){loop.reset=true;break;}
         }
     }
+    if(loop.tick==100 && seats>1 && lobbyState.con && os::env("RTA_FRAME_TEST")=="1" && testDialogueOverlap())
+        std::fprintf(stderr,"[room] verified overlapping dialogue input P%u\n",localSeat+1);
     const bool testChat=areaKey==0xe48d64ec && (loop.tick==94 || loop.tick==100) &&
                         os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_CHAT")=="1";
     if(!loop.reset && !loop.ending && !discBrowserActive && !(loop.departing & (1u<<localSeat)) &&
@@ -5653,7 +5683,8 @@ void stage(bool start){
     unsigned char message[32]{};
     if(start && s.ready())std::fprintf(stderr,"[room] lobby start seats %u ready %d host %d mode %u\n",occupied,int(s.ready()),int(hosting),s.mode);
     message[0]=s.mode;
-    message[7]=hosting?s.con:s.confirmedCon;
+    // Advertise only a locally prepared campaign matching the host's current selection.
+    message[7]=hosting || (s.mode<=1 && s.con==s.conProtocol()) ? s.con : 0;
     message[4]=s.creating;
     if(hosting && s.mode==0)message[5]=1+s.newDifficulty;
     if(hosting && s.mode==1 && campaign.size()==0x4bc78)
@@ -5676,9 +5707,7 @@ void stage(bool start){
     if(action==2 && message[0]==2)std::fprintf(stderr,"[room] local solo start confirmed\n");
     s.soloStart=hosting && occupied==1 && message[0]==0?message[30]:0;
     if(!hosting){
-        unsigned previousMode=s.mode;
         s.mode=message[1];
-        if(s.con!=message[8] || previousMode!=s.mode)s.confirmedCon=0;
         s.con=message[8];
     }
     if(message[30]>=10){

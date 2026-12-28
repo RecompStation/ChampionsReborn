@@ -70,7 +70,7 @@ class StereoStream {
     std::int16_t pcm[2][28]{};
 public:
     std::size_t frames{};
-    bool open(std::span<const std::uint8_t> data,std::size_t interleave){
+    bool open(std::span<const std::uint8_t> data,std::size_t interleave,bool allowUnmarked=false){
         *this={};
         if(!interleave || interleave%16 || interleave>data.size()/2 ||
            data.size()%(2*interleave) || data.size()>SIZE_MAX/2)return false;
@@ -78,6 +78,7 @@ public:
         for(std::size_t i=0;i<data.size();i+=2*interleave){
             for(std::size_t j=i;j<i+interleave;j+=16){
                 if(data[j+1]!=data[j+interleave+1])return false;
+                if(data[j+1])allowUnmarked=false;
                 if(data[j+1]==7){
                     source=data;stride=interleave;frames=count;
                     return frames!=0;
@@ -85,7 +86,10 @@ public:
                 count+=28;
             }
         }
-        return false;
+        // Some level streams have an exact directory length and no flags.
+        if(!allowUnmarked)return false;
+        source=data;stride=interleave;frames=count;
+        return true;
     }
     std::size_t read(std::span<std::int16_t> dst){
         auto n=std::min(dst.size()/2,frames-cursor);

@@ -152,6 +152,11 @@ int main(int argc,char** argv){
         assert(!stream.read(samples));
         bytes[49]=0;
         assert(!stream.open(bytes,16) && !stream.read(samples));
+        bytes[33]=bytes[49]=0;
+        assert(!stream.open(bytes,16));
+        assert(stream.open(bytes,16,true) && stream.frames==56);
+        bytes[33]=bytes[49]=1;
+        assert(!stream.open(bytes,16,true));
         StereoMix mix;
         std::int16_t result[28];
         mix.add(30000,-32000);mix.add(5000,-1000);mix.store(result);

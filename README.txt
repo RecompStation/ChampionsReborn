@@ -315,6 +315,8 @@ Optional Champions of Norrath disc
 
 On the Play tab, choose your required Return To Arms ISO and select Build. In the optional Champions of Norrath section, choose a USA or European ISO, select a language and click Build. The progress bar tracks verification, areas and audio. Keep both ISOs available.
 
+For level music, build Return to Arms with the updated runner, then select Build for Champions of Norrath once. The launcher prepares the music from your own disc and reuses compatible campaign files.
+
 The launcher stores generated files under engine/build/con-assets by RTA and CON edition. Use Choose ISO to switch between previously built CON editions with compatible cached data. A matching build shows Ready immediately. Play reuses it. If the disc, language or asset tools change, select Build again. Rebuild verifies the ISO and regenerates the campaign. Unlink ISO keeps the ISO, cached assets and saves. RTA works without CON.
 
 Choose Play and then Modes > player count > Campaign > Champions of Norrath in the first launcher window. Save at an in-game savepoint. To resume, choose Load Saved Game and select the saved world. CON and RTA have separate campaign slots and share character progress. Secondary instances use temporary storage. Machine state snapshots remain disabled for CON. End-to-end campaign testing is ongoing.
@@ -324,7 +326,7 @@ Online CON (experimental)
 Everyone needs an updated launcher and game runner, matching gameplay updates, and a prepared CON campaign. Each player can use either US or European RTA with either US or European CON. If the launcher already shows CON as Ready, keep the existing assets. Each player needs only their own discs.
 
 1. Host a multiplayer room in the primary game window. Choose Select Mode > New Campaign > Champions of Norrath and select the difficulty.
-2. Everyone imports or creates a character. Guests choose Join CON. The host selects Start Game. Play continues in the existing game window.
+2. Everyone imports or creates a character. Guests with a compatible campaign join automatically. If the lobby shows No Saves, progress in that window is temporary. The host selects Start Game. Play continues in the existing game window.
 3. When the host saves, each guest with saves enabled can confirm a separate local checkpoint for solo play. Leave a free CON slot for the first guest save. Wait for everyone to finish saving before continuing. To resume, the host creates a fresh room and chooses Load Campaign and the saved CON world. Live reconnect remains unverified.
 
 Universal saves

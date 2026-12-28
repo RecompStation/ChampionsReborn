@@ -770,15 +770,56 @@ def prepare_speech(source, folder, worlds=("kelethin","faydark1"),progress=None)
         out.write(struct.pack("<I",len(seen)))
 
 
-def prepare(iso, root, folder, arrival="village", *, campaign=False, progress=None, reuse=(), speech_only=False, host_source=None):
+def prepare_music(source, folder):
+    """Keep the selected disc's stereo streams compressed and share repeated tracks."""
+    import hashlib
+    from con_slots import LOCATIONS
+    eu=source.index["profile"]=="con-eu"
+    rows=[]
+    offsets={}
+    with (folder/"music.bin").open("wb") as out:
+        out.seek(8+16*len(LOCATIONS)*2)
+        for location,slot in LOCATIONS.items():
+            archive=source.index["worlds"][location.split("_")[0]][0][0]
+            index=source.read(*source.entries(archive)[("pal" if eu else "ntsc")+"_dialog.bin"])
+            if len(index)%80:raise ValueError("Bad CON audio index")
+            names={i:index[i:i+64].split(b"\0")[0].lower() for i in range(0,len(index)-80,80)}
+            # Do not start battle or cinematic cues as background music.
+            tracks=[i for i,n in names.items() if n.startswith(b"mx_env_")]
+            if not tracks:tracks=[i for i,n in names.items() if n.startswith(b"mx_theme_")]
+            if len(tracks)>2:raise ValueError("Unexpected CON music playlist")
+            for i in tracks:
+                bank,size=source.files[archive.split(".gob/")[0]+(".pat" if eu else ".vat")]
+                start,rate,flags=struct.unpack_from("<III",index,i+64)
+                end=word(index,i+144)
+                if not (rate==48000 and flags==1 and start<end<=size and
+                        (end-start)%2048==0 and end-start<=8*1024*1024):
+                    raise ValueError("Invalid CON music range in "+location)
+                data=source.read(bank+start,end-start)
+                digest=hashlib.sha256(data).digest()
+                if digest not in offsets:
+                    offsets[digest]=out.tell()
+                    out.write(data)
+                rows.append((slot.encode("ascii"),offsets[digest],len(data)))
+        if not rows:raise ValueError("Missing CON level music")
+        out.seek(0)
+        out.write(struct.pack("<4sI",b"CMX1",len(rows)))
+        for row in rows:out.write(struct.pack("<8sII",*row))
+
+
+def prepare(iso, root, folder, arrival="village", *, campaign=False, progress=None, reuse=(), audio_only=False, host_source=None):
     host = con.assets.Disc(iso)
     source = con.Donor(root)
     try:
         net=None
         if campaign:
+            if "music.bin" not in reuse:
+                if progress:progress(14,"Preparing level music")
+                prepare_music(source,folder)
+            if audio_only and "speech.bin" in reuse:return
             import con_routes
             net=con_routes.Network(source)
-            if speech_only:
+            if audio_only:
                 import con_campaign
                 con_campaign.pack_speech(net,folder,progress)
                 return

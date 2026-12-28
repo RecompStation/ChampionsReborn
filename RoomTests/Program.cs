@@ -819,12 +819,10 @@ try
                         if(args.Contains("--second-page"))keys+=" --press 3700:right";
                         keys+=" --press 3750:cross";
                     }else if(nativeCon){
-                        // Host selects New Campaign -> CON. Guest explicitly accepts.
-                        keys+=i==0 && resumeCon!=null
+                        // Guests send no lobby input after character selection.
+                        if(i==0)keys+=resumeCon!=null
                             ?" --press 3200:down --press 3250:down --press 3300:down --press 3400:cross --press 3450:down --press 3500:cross --press 3550:up --press 3600:cross --press 3650:cross --press 3700:cross"
-                            :i==0
-                            ?" --press 3200:down --press 3250:down --press 3300:down --press 3400:cross --press 3450:cross --press 3500:up --press 3550:cross"
-                            :" --press 3900:down --press 3950:down --press 4000:cross";
+                            :" --press 3200:down --press 3250:down --press 3300:down --press 3400:cross --press 3450:cross --press 3500:up --press 3550:cross";
                     }else if(i==0 && !loadCampaign && arena==0){
                         if(args.Contains("--campaign-picker")){
                             // Try unavailable CON, then select RTA and start with the default difficulty.
@@ -1251,6 +1249,7 @@ try
                             throw new Exception($"Native CON resume failed P{slot+1}");
                         var edition=game.proc.StartInfo.Environment["RTA_CON_PROFILE"];
                         if(!log.Contains($"native CON selected P{slot+1} edition {edition} protocol {OnlineRoom.NativeConProtocol}") ||
+                           !log.Contains($"verified overlapping dialogue input P{slot+1}") ||
                            log.Contains("online CON simulation ready")!=(edition=="con-eu") ||
                            !log.Contains($"[campaign] {(worldFixture==null ? "Kelethin" : Environment.GetEnvironmentVariable("RTA_TEST_CON_SCENE") ?? "Kelethin")} meshes=") ||
                            !log.Contains("disc checks verified 600 tick") || log.Contains("disc checksum mismatch") ||

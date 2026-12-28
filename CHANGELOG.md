@@ -1,3 +1,13 @@
+# Champions Reborn 0.4.6
+
+- In both campaigns, **Overwrite** now updates only the selected save slot. **New Save** still creates a separate entry. Any duplicates from earlier versions remain available.
+- In Champions of Norrath, the surrounding level stays visible while casting a Gate Scroll and fades with the rest of the scene when opening the inventory.
+- Fixed a hairstyle that could float behind a female High Elf when changing hair colour during character creation.
+
+Use **Check for updates** in the launcher. The Universal Save format is unchanged. Heroes still share progression across saves, while each save keeps its own campaign progress and checkpoint. Everyone in a multiplayer room should use the same version.
+
+Return to Arms remains the main supported campaign. Champions of Norrath is experimental. Gate Scroll and inventory transitions were tested on Windows with the US and European editions. Native Linux and Steam Deck gameplay remain unverified for this version.
+
 # Champions Reborn 0.4.5
 
 - Added **Delete Character** to the local **Import** screen. Highlight a character and press **Square / Xbox X** or **F** on the keyboard. The confirmation starts on **Cancel**. Characters used by a save or checkpoint in either campaign are protected.

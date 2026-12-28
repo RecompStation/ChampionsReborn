@@ -192,12 +192,22 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(["clang++", "-std=c++20", "-I", root / "runtime/include", cpp, "-o", exe], check=True)
     subprocess.run([exe], check=True)
     for path in sys.argv[1:]:
-        from rta_assets import Disc, scene
+        from rta_assets import Disc, packets, scene
         disc = Disc(Path(path))
         entries = disc.entries("ogre.lmp")
         data = folder / "equipment.bin"
         with data.open("wb") as out:
             fx = disc.entries("fx.lmp")
+            # Check submitGate's fixed strip layout against the general VIF
+            # decoder, including the closing triangle at the texture seam.
+            cylinder = disc.read(*fx["cylinder.vif"])
+            assert len(cylinder) == 4992
+            assert struct.unpack_from("<HH", disc.read(*fx["cylinder.tex"])) == (80, 50)
+            for start in range(384, len(cylinder), 768):
+                strip, = packets(cylinder, start, start + 768)
+                assert strip["indices"] == [0, 1, *range(3, 32), 2, 0, 2, 1]
+                assert strip["uv"][31] == strip["uv"][33]
+                assert len(strip["triangles"]) == 32
             pile = bytearray(disc.read(*fx["goldpile.vif"]))
             assert len(pile) <= 65536 and pile[18] == 64
             for offset in range(40, 40+65*4, 4):

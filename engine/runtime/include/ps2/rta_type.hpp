@@ -246,12 +246,18 @@ void typeset(unsigned texture,std::span<champions::display::Widget> glyphs){
                 (rgb==0x585e5d || (q.color>>16)==0x5f68);
             // Preserve the native tab after a save slot number, even when
             // a wider digit makes the gap look like a regular word space.
+            auto last=faces[1][slots.back().index].code;
             bool slotTab=rgb==0x323c3c && dx>2 && (slots.size()==2 || slots.size()==3) &&
-                faces[1][slots.back().index].code=='.' &&
+                last=='.' &&
                 std::all_of(slots.begin(),slots.end()-1,[](Slot s){
                     auto c=faces[1][s.index].code;
                     return c>='0' && c<='9';
                 });
+            // Hints sometimes put two eight-pixel spaces after a sentence.
+            // Splitting there centres the two halves independently. Keep
+            // the native slot tab above and wider column gaps separate.
+            bool sentence=slots.size()>1 && (last=='.' || last=='!' || last=='?');
+            float maxGap=(sentence || (medium && prose(rgb) && origin>0))?34.f:20.f;
             // PAL advances overlap the adjacent glyph cell by one native
             // pixel (two horizontal units). Keep these letters together.
             // A two-digit slot can end within a space of its location. Never
@@ -259,7 +265,7 @@ void typeset(unsigned texture,std::span<champions::display::Widget> glyphs){
             if(key || slotTab || prev.leftAligned!=q.leftAligned ||
                std::abs(origin-slots.front().origin)>.6f || prev.color!=q.color ||
                prev.compactDrop!=q.compactDrop || dx<(pal?-2.f:-1.f) ||
-               dx>(medium && prose(rgb) && origin>0?34:20) ||
+               dx>maxGap ||
                q.left!=prev.left || q.right!=prev.right || q.top!=prev.top || q.bottom!=prev.bottom)
                 flush(i);
             else if(dx>2)gap=14;

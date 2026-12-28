@@ -1965,55 +1965,51 @@ inline void originalLoot(const Cpu &cpu,bool pal){
         }
     });
 }
-// RTA can replay the entire disc list for Gate. CON needs the same live
-// prop in the native pass because the disc list has no donor terrain.
-inline void drawGateBeam(unsigned p,unsigned elapsed,const float (&m)[16],champions::display::Interface& layer){
-    float pos[3];
-    std::memcpy(pos,g_ram+p+16,sizeof pos);
-    static const auto rays=[]{
-        auto tex=std::make_shared<ui::Texture>();
-        tex->width=32;tex->height=64;
-        for(int j=0;j<64;j++)for(int i=0;i<32;i++){
-            float u=(i-15.5f)/16.f,v=j/63.f;
-            float a=(.50f+.50f*std::pow(1.f-std::abs(u),4.f))*v*v*(3-2*v);
-            tex->rgba.push_back({255,255,255,static_cast<std::uint8_t>(255*a)});
-        }
-        return tex;
-    }();
-    const float phase=elapsed*.045f;
-    for(unsigned i=0;i<24 && layer.effects.size()<8192;i++){
+// At sceneSubmit the effect routine still owns its projected matrix at
+// sp, the VIF in s4 and the texture in a2. Only the three Gate calls
+// have the casting routine's faded RGB values above this stack frame.
+inline void submitGate(const Cpu& c,bool pal){
+    unsigned sp=c.r[29].w[0],mesh=c.r[20].w[0],tex=c.r[6].w[0];
+    if(!valid(sp,182))return;
+    unsigned caller=ld32(sp+152);
+    if(pal ? (caller!=0x1f3ea4 && caller!=0x1f3f2c && caller!=0x1f3fd8)
+           : (caller!=0x1f311c && caller!=0x1f31a4 && caller!=0x1f3250))return;
+    if(!valid(mesh,4992) || !valid(tex,24) || ld32(tex)!=0x00320050)return;
+    auto image=effectTexture(tex);
+    auto& effects=ui::source.pending.effects;
+    if(!image || effects.size()+96>8192)return;
+    float m[16];
+    std::memcpy(m,g_ram+sp,sizeof m);
+    unsigned color=0x80000000u;
+    for(unsigned i=0;i<3;i++)color|=std::min(255u,unsigned(ld16(sp+176+2*i)))<<(8*i);
+    // cylinder.vif has six stacked strips, each with sixteen pairs of
+    // vertices. The seam reuses the first pair with the final U coordinate.
+    // UV slot 33 repeats the previous corner to restart the strip.
+    for(unsigned band=0;band<6;band++){
+        unsigned strip=mesh+384+band*768;
+        if(ld32(strip)!=0x04000020 || ld32(strip+4)!=0x69208000 || ld32(strip+556)!=0x6523c081)return;
         champions::display::LayerQuad q{};
-        q.image=rays;q.additive=true;
-        float height=133.f+14.f*std::sin(i*2.4f+phase*3);
-        bool visible=true;
-        for(unsigned k=0;k<4;k++){
-            bool base=k&2;
-            float angle=phase+(i+(k&1))*6.2831853f/24;
-            float r=base?21.f:29.f;
-            float x=pos[0]+r*std::cos(angle),y=pos[1]+r*std::sin(angle),z=pos[2]+(base?1.f:height);
-            auto project=[&](int j){return m[12+j]+x*m[j]+y*m[4+j]+z*m[8+j];};
+        q.image=image;q.additive=true;
+        for(unsigned j=0;j<34;j++){
+            // The scatter table puts vertex 2 at the far side of the seam.
+            unsigned index=j>=32?j-32:j==31?2:j<2?j:j+1;
+            unsigned v=strip+8+6*index,uv=strip+560+4*(j==33?34:j);
+            auto project=[&](int k){
+                float f=m[12+k];
+                for(unsigned a=0;a<3;a++)f+=std::int16_t(ld16(v+a*2))*m[a*4+k]/16.f;
+                return f;
+            };
             float d=project(3);
-            if(!(d>12 && d<10000)){visible=false;break;}
-            float X=project(0)/d,Y=project(1)/d,Z=project(2)/d;
-            if(!(std::abs(X)<1200 && std::abs(Y)<700 && std::isfinite(Z))){visible=false;break;}
-            q.p[k]={X,Y,k&1?31.f:0.f,base?63.f:0.f,0x80c82a16u,std::clamp(Z*16.f/65535.f,0.f,1.f)};
+            if(!(d>1 && d<10000))return;
+            float x=project(0)/d,y=project(1)/d,z=std::ldexp(project(2)/d,-46)/65535.f;
+            if(!(std::abs(x)<2400 && std::abs(y)<1400 && std::isfinite(z)))return;
+            q.p[2+(j&1)]={x,y,ld16(uv)/16.f,ld16(uv+2)/16.f,color,std::clamp(z,0.f,1.f)};
+            if(j&1){
+                if(j>1)effects.push_back(q);
+                q.p[0]=q.p[2];q.p[1]=q.p[3];
+            }
         }
-        if(visible)layer.effects.push_back(q);
     }
-}
-inline bool gateBeam(unsigned matrix,const float (*camera)[16]=nullptr){
-    auto pool=PropPool::read(matrix);
-    bool active=false;
-    for(unsigned p=pool.start;p<pool.end;p+=384){
-        if(pool.slots.vacant[(p-pool.start)/384] || ld32(p+72)!=0x50ecf8+pool.delta)continue;
-        auto link=ld32(p+8);
-        unsigned remaining=ld32(p+80),duration=ld32(p+76);
-        if(!valid(link,8) || ld32(link+4)!=p+8 || !remaining || remaining>duration)continue;
-        if(!camera)return true;
-        active=true;
-        drawGateBeam(p,duration-remaining,*camera,ui::source.pending);
-    }
-    return active;
 }
 inline void sceneEffects(unsigned desc){
     if(!directModels() || !desc || !valid(ld32(desc),56))return;
@@ -2045,7 +2041,6 @@ inline void sceneEffects(unsigned desc){
         particles(pool,atlas);
     }
     auto& layer=ui::source.pending;
-    if(campaign::kelethin.selected.load())gateBeam(desc-0xc08,&camera);
     companionBursts(camera);
     lootEffects(desc,camera,layer);
     if(layer.effects.size()>layer.authoredEffects)
@@ -2228,6 +2223,17 @@ inline void fill(const Cpu& c,unsigned caller){
 inline std::atomic<bool> directDevice{false};
 inline unsigned detached{};
 inline bool linkedPane{},linkedEffect{};
+// The pause-menu Gate beam lives in the scripted prop pool, outside
+// the billboard rings. Leave its entire ordered GS list intact.
+inline bool gateBeam(unsigned matrix){
+    auto pool=PropPool::read(matrix);
+    for(unsigned p=pool.start;p<pool.end;p+=384){
+        if(pool.slots.vacant[(p-pool.start)/384] || ld32(p+72)!=0x50ecf8+pool.delta)continue;
+        auto link=ld32(p+8);
+        if(valid(link,8) && ld32(link+4)==p+8 && ld32(p+80) && ld32(p+80)<=ld32(p+76))return true;
+    }
+    return false;
+}
 // The accepted inventory transition outlives the pane on close. The disc
 // then raises the world RGB multipliers from black to 0x80. Follow those
 // signals only for a confirmed inventory, never an unrelated area fade.
@@ -2410,6 +2416,8 @@ inline void finishLayout(unsigned caller,unsigned texture,unsigned depth){
     }
 }
 inline void submit(const Cpu &c,unsigned equipmentReturn,unsigned playerReturn,unsigned records){
+    if((c.r[31].w[0]==0x178bf4 || c.r[31].w[0]==0x178f34) && directModels() && campaign::kelethin.selected.load())
+        submitGate(c,c.r[31].w[0]==0x178f34);
     if(!directModels() && mesh::nativeFrame && bridge::enabled() && (visual::flags()&visual::renderer)){
         // Developer comparison with the original overlay.
         modelPacket(c.r[4].w[0]);

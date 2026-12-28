@@ -1,13 +1,65 @@
 // Exercise the actual HD layout without starting the disc reader.
 namespace ps2::scene {
 bool hdHeading(unsigned,bool,float);
-bool valid(unsigned,unsigned){return false;}
+bool valid(unsigned p,unsigned n){return p==4096 && n<=2916;}
 }
 #include "ps2/rta_type.hpp"
 #include <cassert>
 #include <cstdio>
+#include <fstream>
 
-int main(){
+namespace ps2 {
+std::uint8_t g_ram[8192],g_spr[kScratchpadSize];
+std::uint16_t slow_ld16(unsigned){std::abort();}
+std::uint32_t slow_ld32(unsigned){std::abort();}
+}
+
+// Run the HD grouping pass against the actual disc font metrics.
+static void hintSpacing(const char* path){
+    using namespace ps2;
+    constexpr unsigned font=4096,texture=font+2892;
+    std::ifstream input(path,std::ios::binary);
+    input.read(reinterpret_cast<char*>(g_ram+font),2916);
+    assert(input);
+    store<unsigned>(g_ram+font+16,texture);
+    auto image=std::make_shared<champions::assets::Texture>();
+    image->height=ld16(texture+2);
+    auto draw=[&](std::string_view text,float y,unsigned color=0x80808080){
+        std::vector<type::Widget> line;
+        float x=-350;
+        for(char c:text){
+            unsigned m=font+532;
+            while(m<font+2884 && ld16(m)!=unsigned(c))m+=16;
+            assert(m<font+2884);
+            if(c!=' '){
+                type::Widget q{};
+                q.image=image;q.label=true;q.color=color;
+                q.u=ld16(m+2);q.U=ld16(m+4);
+                q.v=ld16(m+6)*.5f;q.V=ld16(m+8)*.5f;
+                q.x=x;q.X=x+2*(q.U-q.u);
+                q.y=y+std::int16_t(ld16(m+10));q.Y=q.y+2*(q.V-q.v);
+                line.push_back(q);
+            }
+            x+=2*ld16(m+12);
+        }
+        scene::typeset(texture,line);
+        for(auto& q:line)assert(q.linearPanel);
+        return line;
+    };
+    for(float y:{-90.f,40.f}){
+        auto single=draw("Gate scrolls are very useful. They will",y);
+        auto twice=draw("Gate scrolls are very useful.  They will",y);
+        auto gap=[](const auto& line){return line.at(25).x-line.at(24).X;};
+        assert(std::abs(gap(single)-gap(twice))<.1f);
+        assert(gap(draw("Gate scrolls are very useful.    They will",y))>gap(single)+20);
+    }
+    auto slot=draw("1.  Kelethin",40,0x80323c3c);
+    assert(slot.at(2).x-slot.at(1).X>20);
+    std::printf("HD sentence spacing and save tab passed for %s\n",path);
+}
+
+int main(int argc,char** argv){
+    for(int i=1;i<argc;i++)hintSpacing(argv[i]);
     using namespace ps2::type;
     auto draw=[](bool pal,float x,float y,unsigned digits,unsigned color){
         std::vector<Widget> line(digits);

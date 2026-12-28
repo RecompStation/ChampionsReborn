@@ -69,6 +69,10 @@ def check(iso):
         subprocess.run(command+["-std=c++20","-I",str(root),"-I",str(engine/"runtime/include"),
                                 str(engine/"tests/rta_key_prompts.cpp"),"-o",str(exe)],check=True)
         subprocess.run([str(exe)],cwd=root,check=True)
+        layout=root/"layout.exe"
+        subprocess.run(command+["-std=c++20","-I",str(root),"-I",str(engine/"runtime/include"),
+                                str(engine/"tests/rta_level_text.cpp"),"-o",str(layout)],check=True)
+        subprocess.run([str(layout),"med","small"],cwd=root,check=True)
     print(iso.name,"passed")
 
 

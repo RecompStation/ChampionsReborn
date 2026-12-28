@@ -453,6 +453,7 @@ engine/scripts/rta_vu.py
 engine/scripts/rta_components.py
 engine/scripts/rta_profile.py
 engine/scripts/rta_prompt.py
+engine/scripts/rta_messages.py
 engine/scripts/rta_simulation.py
 engine/scripts/rta_motion.py
 engine/scripts/rta_scene.py

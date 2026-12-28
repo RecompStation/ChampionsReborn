@@ -73,13 +73,14 @@ def inject(name, snippet, include="system"):
             path.write_text(updated)
         return
     if marker in src:
-        if name not in ("importInit","importTick","importCancel") or marker+render(snippet)+"\n" in src:
+        if name not in ("message","importInit","importTick","importCancel") or marker+render(snippet)+"\n" in src:
             return
         # Upgrade previously patched translations without regenerating the disc.
         start=src.index(marker)
         end=src.index("\n    }\n",start)+7
-        if "partyImport." not in src[start:end]:
-            raise SystemExit("Unexpected import hook "+name)
+        expected="const auto addr =" if name=="message" else "partyImport."
+        if expected not in src[start:end]:
+            raise SystemExit("Unexpected hook "+name)
         # Keep sibling hooks at the same label (lobbyCancel) in their original order.
         path.write_text(src[:start]+marker+render(snippet)+"\n"+src[end:])
         return
@@ -756,35 +757,13 @@ for number, aspect_count, inverse_count in profile['projectionUnits']:
             src=src.replace(value,f'ps2::rta_inventory({value},0x{new}0000u)')
     unit.write_text('#include "ps2/rta_aspect.hpp"\n'+src)
 
-# Replace only successful lookups of the English status messages. Leave failures actionable.
-inject('message', '''
-    if (c.r[2].d[0] == 0) {
-        const auto key = c.r[29].w[0];
-        const auto addr = (ld32(c.r[17].w[0]) + c.r[18].w[0] + 2u) & ~1u;
-        auto replace = [&](const char *name, const char16_t *value) {
-            unsigned i=0;
-            while(name[i] && ld8(key+i)==name[i]) ++i;
-            if (name[i] || ld8(key+i)) return;
-            for(i=0;value[i];++i) if (!ld16(addr+2*i)) return;
-            for(i=0;value[i];++i) st16(addr+2*i,value[i]);
-            st16(addr+2*i,0);
-        };
-        if (ld8(key)=='M' || ld8(key)=='m' || ld8(key)=='a') {
-            replace("MemcardPS2",u"Game progress");
-            replace("Memcard3SaveMsg",u"Saving progress...");
-            replace("Memcard2SaveMsg",u"Saving progress...");
-            replace("Memcard2OverwriteMsg",u"Updating save...");
-            replace("MemcardSaveConfig2",u"Saving settings...");
-            replace("memcardLoadGame",u"Loading game...");
-            replace("access2",u"Checking saves...");
-        }
-    }''')
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import rta_messages
+inject("message", rta_messages.hook(disc, motion["models"]))
 
 # The successful lookup computes v0 immediately before the common epilogue.
 # The host's slot ID must stay intact for travel and saves. Override only
 # the returned display pointer. Refresh older translations on incremental builds.
-from pathlib import Path
-sys.path.insert(0,str(Path(__file__).resolve().parent))
 from con_slots import LOCATIONS, area_title
 unit = source("message")
 src = unit.read_text()
@@ -813,6 +792,8 @@ code = '''    if(ps2::campaign::kelethin.selected.load()){
 updated=src[:pos]+marker+'\n'+code+src[stop:]
 if '#include "ps2/rta_campaign.hpp"' not in updated:
     updated='#include "ps2/rta_campaign.hpp"\n'+updated
+if '#include <string_view>' not in updated:
+    updated='#include <algorithm>\n#include <iterator>\n#include <string_view>\n'+updated
 if updated!=src:
     unit.write_text(updated)
 
@@ -957,13 +938,17 @@ def string_at(offset, message):
         for (unsigned i=0; i<sizeof(prompt)/2; ++i) st16(dest+2*i,prompt[i]);
         set32(c.r[2],dest);'''
 
-# MemcardNoLevels2 has just been formatted into the browser's UTF-16
-# scratch buffer. Keep the original centered drawing call and Back action.
-inject("emptyLoad", """    {
-        constexpr char16_t message[] = u"No Champions: Return to Arms save data found";
-        const auto dest = c.r[16].w[0];
-        for (unsigned i=0; i<sizeof(message)/2; ++i) st16(dest+2*i,message[i]);
-    }""")
+# The localized MemcardNoLevels2 lookup now handles the empty browser.
+# Retire the previous English-only override on incremental builds too.
+empty_unit = source("emptyLoad")
+src = empty_unit.read_text()
+marker = "// RTA hook emptyLoad\n"
+if marker in src:
+    start = src.index(marker)
+    stop = src.index("\n    }\n", start)+7
+    if "No Champions: Return to Arms save data found" not in src[start:stop]:
+        raise SystemExit("Unexpected empty save browser hook")
+    empty_unit.write_text(src[:start]+src[stop:])
 
 def card_pointer(text):
     # The active slot is absolute. The first visible row lives next to

@@ -1,4 +1,17 @@
-# Champions Reborn 0.4.0 candidate
+# Champions Reborn 0.4.1
+
+- Restored stereo background music in 58 Champions of Norrath areas using tracks from your own disc.
+- Compatible guests now join Norrath campaigns automatically. The lobby still checks each player's build and shows **No Saves** for temporary sessions. Guests still choose whether to save a local checkpoint.
+- Fixed a multiplayer disconnect that could occur when one player confirmed a save while another started dialogue. Only the player who started the dialogue can advance it.
+- Fixed the level number shifting sideways during the HUD glow animation.
+
+## Updating from 0.4.0
+
+Back up your saves and settings. Update everyone in the room to 0.4.1 and rebuild Return to Arms. For Norrath music, select **Build** in the Champions of Norrath section once. Compatible campaign files are reused. This patch keeps the existing save format.
+
+Return to Arms remains the main supported campaign. Champions of Norrath is experimental. Scripted boss music, a full campaign run, two-PC multiplayer and Linux and Steam Deck gameplay remain unverified.
+
+# Champions Reborn 0.4.0
 
 - Return to Arms remains the required game. Add a US or European Champions of Norrath disc on the Play tab for the experimental five-act campaign. Previously prepared compatible assets can be reused.
 - Universal Saves lists both campaigns under Load Saved Game. Use Import during character creation or in the lobby to bring an existing hero into a new campaign. Saving updates that hero across worlds. Quests and checkpoints stay with each world. Earlier duplicates remain separate and playable.

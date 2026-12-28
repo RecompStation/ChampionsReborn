@@ -19,7 +19,7 @@ Choose your own unmodified ISO, build the game and select Play. Keep the ISO ava
 
 ### Upgrading from 0.2.2
 
-Download the setup for your platform manually. Both 0.4.0 packages exceed the old launcher's 64 MiB download limit. Back up your saves, extract the new package into a fresh writable folder and launch it from there. Choose the same ISO and rebuild. Both editions use Reborn gameplay automatically. Keep your previous installation until you have checked your saves.
+Download the setup for your platform manually. Both current packages exceed the old launcher's 64 MiB download limit. Back up your saves, extract the new package into a fresh writable folder and launch it from there. Choose the same ISO and rebuild. Both editions use Reborn gameplay automatically. Keep your previous installation until you have checked your saves.
 
 For 0.3.1 upgrades, see [the upgrade notes](CHANGELOG.md).
 

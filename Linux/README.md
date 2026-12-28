@@ -2,7 +2,7 @@
 
 Return to Arms is the main supported campaign. The optional Champions of
 Norrath campaign is experimental. Linux and Steam Deck gameplay remain
-unverified for 0.4.0.
+unverified for 0.4.1.
 
 Use the first launcher window for permanent Champions of Norrath checkpoints.
 With a compatible campaign mounted, the menu reads **Champions of Norrath**.

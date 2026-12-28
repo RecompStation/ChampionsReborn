@@ -45,6 +45,12 @@ sealed record ProjectSettings(string Id, string Repository)
     }
 }
 
+// Last byte of the launcher reply. Older runners already reject any nonzero status.
+sealed class RoomFailure(byte status,string detail) : IOException(detail)
+{
+    public byte Status { get; } = status;
+}
+
 sealed partial class OnlineRoom : IDisposable
 {
     // Each encrypted packet carries the most recent eight controller samples.
@@ -1359,12 +1365,14 @@ sealed partial class OnlineRoom : IDisposable
                 if (i == seat || (seat != 0 && i != 0)) continue;
                 while (true)
                 {
-                    if (Failed || Environment.TickCount64 >= until) throw new IOException("Area transition timed out");
+                    if (Failed) throw new RoomFailure(4,$"Link closed during travel phase {kind}, P{i+1}, generation {generation}");
+                    if (Environment.TickCount64 >= until)
+                        throw new RoomFailure(2,$"Travel timed out phase {kind}, waiting for P{i+1}, generation {generation}, area {area:X8}, tick {tick}");
                     if (travel.TryGetValue((kind, i), out var m) && m.id == generation)
                     {
                         travel.Remove((kind, i));
                         if (m.area != area || (kind == Travel ? Math.Abs((long)m.start - tick - Gap) > CatchUp + Delay : m.start != start))
-                            throw new IOException("Area transition mismatch");
+                            throw new RoomFailure(3,$"Travel mismatch phase {kind}, P{i+1}, generation {generation}, area {area:X8}/{m.area:X8}, start {start}/{m.start}");
                         start = m.start;
                         break;
                     }
@@ -1503,7 +1511,7 @@ sealed partial class OnlineRoom : IDisposable
                         if (stoppedAt[i] >= 0 && required >= stoppedAt[i])
                         {
                             if (required - stoppedAt[i] >= CatchUp)
-                                throw new IOException("Local game did not reach the area loader");
+                                throw new RoomFailure(3,$"Loader not reached after P{i+1} stopped at {stoppedAt[i]}, required {required}, area {stoppedArea[i]:X8}");
                             if(original)result[Slot(i)*FrameSize+35]=1;
                             else Neutral.CopyTo(result, Slot(i) * 8);
                             break;
@@ -1516,7 +1524,9 @@ sealed partial class OnlineRoom : IDisposable
 
                             break;
                         }
-                        if (Failed || Environment.TickCount64 > until) throw new IOException();
+                        if (Failed) throw new RoomFailure(4,$"Link closed waiting for P{i+1} input {required}, generation {generation}");
+                        if (Environment.TickCount64 > until)
+                            throw new RoomFailure(2,$"Timed out waiting for P{i+1} input {required}, generation {generation}");
                         if (Monitor.Wait(gate, 80)) continue;
                     }
                     // Re-send history on the reliable path if UDP stops working.
@@ -1843,6 +1853,7 @@ sealed class GameLink : IDisposable
                     Console.Error.WriteLine($"[room] operation {command[0]} failed ({ex.Message})");
                     room?.Dispose();
                     Array.Fill(reply, (byte)255);
+                    if(ex is RoomFailure failure)reply[32]=failure.Status;
                 }
                 await pipe.WriteAsync(reply);
             }

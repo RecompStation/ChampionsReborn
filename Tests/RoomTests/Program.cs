@@ -598,6 +598,7 @@ try
     else if (args.Contains("--game"))
     {
         bool pair = args.Contains("--party-pair");
+        bool equipReplay=Environment.GetEnvironmentVariable("RTA_DISC_EQUIP")=="1";
         bool launcherDefaults = args.Contains("--launcher-defaults");
         bool nativeCon=args.Contains("--native-con");
         var worldFixture=args.Contains("--world-picker") ? Environment.GetEnvironmentVariable("RTA_TEST_WORLD_LIBRARY") ?? throw new ArgumentException("Missing test library") : null;
@@ -861,6 +862,7 @@ try
                 // Exercise both initial and rerolled idle speech timers past tick 6000.
                 int frameLimit=1800+(arena>0?5000:loadCampaign?6200:travel?10500:Eu(0)!=Eu(1)?11000:8400)+1450*(count-2)+(i==0?0:300);
                 if(args.Contains("--item-collection"))frameLimit=8000;
+                if(equipReplay)frameLimit=8000+300*i;
                 if((nativeCon || worldFixture!=null) && args.Contains("--con-smoke") && !conSave && resumeCon==null)
                     frameLimit=8000+300*i;
                 // End the host runner while P2 still has the private browser open.
@@ -989,6 +991,14 @@ try
                     int frame=BitConverter.ToInt32(wire,4);
                     if(frame<lastTick)area++;
                     lastTick=frame;
+                    if(equipReplay && frame>=1050){
+                        wire[12]=wire[13]=0;
+                        if(seat==0){
+                            if(frame>=1200 && frame<1206)wire[13]=1;
+                            if(frame>=1800 && frame<1806)wire[12]=32;
+                        }
+                        return;
+                    }
                     if(transferTarget!=null){
                         // Same Square interaction as the offline exit replay.
                         wire[12]=(byte)(seat==0 && frame>=700 && frame<1600 && frame%60<6 ? 128 : 0);
@@ -1229,6 +1239,15 @@ try
                     // Concurrent guest processes can join in a different order.
                     // Compare the native seat to the room assignment, never the PID order.
                     int slot = game.link.TestSlot;
+                    if(equipReplay &&
+                       ((slot==1 && !log.Contains("equipment padding ignored P2")) ||
+                        !log.Contains($"verified overlapping dialogue input P{slot+1}") ||
+                        !log.Contains("equipment identity verified") ||
+                        !log.Contains("stable stock identity verified") ||
+                        !log.Contains("disc upgrade references verified") ||
+                        log.Split('\n').Count(l=>l.TrimEnd().EndsWith("P1 channel 5 type 1"))!=4 ||
+                        !log.Contains("disc checks verified 2100 ") || log.Contains("unsupported disc command")))
+                        throw new Exception($"Equipment replay incomplete P{slot+1}");
                     if(slot<0 || slot>=count || !verifiedSlots.Add(slot) ||
                        (slot==0)!=(game.proc==games[0].proc) ||
                        !log.Contains($"P{slot+1} of {count}, 0 direct") ||

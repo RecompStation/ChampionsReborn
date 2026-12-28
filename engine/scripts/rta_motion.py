@@ -26,15 +26,15 @@ def archives(iso):
     return models(iso,MODELS,'.anm')
 
 
-def bow_rotations(bodies):
-    # Match the male/female Barbarian stance donors. Only borrow rotation.
+def grip_templates(bodies):
+    # Slots 3..6 are the drawn arrow, bundle, bow and long weapon.
     for key in ('bm','bf'):
         body = bodies[key]
-        base = body[0x22]*16
-        grip = base+5*52
-        if not body[grip:grip+4] == body[base+52:base+56] or not body[grip]:
-            raise ValueError('Unexpected bow attachment on '+key)
-        yield struct.unpack_from('<9I',body,grip+4)
+        base = body[34]*16
+        rows = [struct.unpack_from('<13I',body,base+i*52) for i in range(7)]
+        if rows[4][0]!=12 or rows[5][0]!=rows[1][0] or rows[6][0]!=rows[0][0]:
+            raise ValueError('Unexpected equipment attachments on '+key)
+        yield rows[3:]
 
 
 @lru_cache(maxsize=128)
@@ -217,9 +217,12 @@ def generate(iso,target):
         for i in range(0,len(data),64):
             lines.append('    "'+''.join(f'\\x{x:02x}' for x in data[i:i+64])+'"')
         lines.append('    },')
-    lines.append('};\ninline constexpr unsigned bowRotation[2][9] = {')
-    for rotation in bow_rotations(next(models(iso,['select'],'_bodyv1.vif'))):
-        lines.append('    {'+','.join(hex(x) for x in rotation)+'},')
+    lines.append('};\ninline constexpr unsigned gripTemplates[2][4][13] = {')
+    for templates in grip_templates(next(models(iso,['select'],'_bodyv1.vif'))):
+        lines.append('    {')
+        for template in templates:
+            lines.append('        {'+','.join(hex(x) for x in template)+'},')
+        lines.append('    },')
     lines.append('};\n')
     text = '\n'.join(lines)
     if not target.exists() or target.read_text() != text:

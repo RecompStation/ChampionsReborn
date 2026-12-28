@@ -1938,12 +1938,8 @@ void poll() {
     // The Champions caption is fixed, so use the in-game notice layer.
     static bool warnedCharacter=false;
     bool mismatch=(ps2::room::nativeEvents.load() & 512u)!=0;
-    if (ps2::room::disconnected.exchange(false)) {
-        bool area=ps2::room::areaFailed.exchange(false);
-        g_note_text=ps2::room::syncFailed.exchange(false) ?
-            "Out of sync - rejoin before saving" :
-            area ? "Area sync failed - rejoin from title" :
-                   "Room closed - rejoin from title";
+    if (const char* notice=ps2::room::roomNotice.exchange(nullptr)) {
+        g_note_text=notice;
         g_note_until=SDL_GetTicks()+6500;
         if(!g_menu.is_open())menu_paint(false);
     } else if(mismatch && !warnedCharacter){

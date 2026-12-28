@@ -42,19 +42,28 @@ static void retargetAdapter(){
     assert(!test(bank+16));
     skills={};stances={};pages[0]={};
 
-    unsigned rotation[2][9]{};
-    rotation[0][0]=rotation[0][4]=rotation[0][8]=0x3f800000;
-    rotations=rotation;
-    std::uint8_t bow[52]{},hand[52]{42};
+    unsigned grips[2][4][13]{};
+    for(auto& group:grips)for(auto& grip:group){
+        grip[0]=12;
+        grip[1]=grip[5]=grip[9]=0x3f800000;
+    }
+    templates=grips;
+    std::uint8_t sockets[7*52]{61};
+    sockets[52]=42;
     float local[12]{},shift=3;
-    std::memcpy(hand+40,&shift,4);
+    std::memcpy(sockets+52+40,&shift,4);
     unsigned joint=0;
-    assert(!missingBow(bow,hand,11,42,joint,local));
-    assert(missingBow(bow,hand,11,64,joint,local));
+    assert(!missingGrip(sockets,5,11,42,joint,local));
+    assert(missingGrip(sockets,5,11,64,joint,local));
     assert(joint==42 && local[0]==1 && local[9]==shift);
-    bow[51]=1;
-    assert(!missingBow(bow,hand,11,64,joint,local));
-    rotations=nullptr;
+    assert(missingGrip(sockets,3,6,64,joint,local) && joint==61);
+    assert(missingGrip(sockets,4,7,64,joint,local) && joint==12);
+    assert(missingGrip(sockets,6,4,64,joint,local) && joint==61);
+    assert(!missingGrip(sockets,6,12,64,joint,local));
+    assert(!missingGrip(Bytes{sockets,363},6,4,64,joint,local));
+    sockets[363]=1;
+    assert(!missingGrip(sockets,6,4,64,joint,local));
+    templates=nullptr;
 }
 
 

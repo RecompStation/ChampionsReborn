@@ -101,6 +101,23 @@ def reserve_instance():
     raise ValueError("Four Champions instances are already open.")
 
 
+def cleanup_updates():
+    if not (INSTALL_ROOT/".updates").is_dir() or (INSTALL_ROOT/".git").exists():
+        return
+    import fcntl
+    from update_cleanup import cleanup
+    # Never retire an older installation while another launcher or game
+    # holds a slot. GUI workers and --build-only skip this entry point.
+    try:
+        with ExitStack() as locks:
+            for n in range(2,5):
+                handle=locks.enter_context((DATA/f".instance-{n}.lock").open("a+b"))
+                fcntl.flock(handle,fcntl.LOCK_EX | fcntl.LOCK_NB)
+            cleanup(ROOT)
+    except OSError as exc:
+        print(f"Update cleanup deferred: {exc}",file=sys.stderr)
+
+
 NATIVE_MODE=1<<16
 VISUAL_MASK=(1<<31)-1
 
@@ -286,6 +303,8 @@ def main():
         return run(options,int(slot))
     number, handle = reserve_instance()
     with handle:
+        if number == 1:
+            cleanup_updates()
         if len(sys.argv)==1 and (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
             from desktop import show
             return show(sys.modules[__name__], number, handle)

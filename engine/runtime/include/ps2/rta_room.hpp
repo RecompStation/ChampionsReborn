@@ -11,8 +11,8 @@ namespace ps2 {
 struct Cpu;
 
 namespace room {
-inline std::atomic<bool> enteringAddress{false}, disconnected{false};
-inline std::atomic<bool> syncFailed{false};
+inline std::atomic<bool> enteringAddress{false};
+inline std::atomic<const char*> roomNotice{nullptr};
 inline std::atomic<unsigned> pastedIP{0};
 bool supportsCampaign();
 bool openCampaignBrowser();
@@ -356,7 +356,6 @@ void checkpoint();
 bool exchangeCharacter(unsigned owner, std::string& record);
 void beginArea();
 void finishArea();
-inline std::atomic<bool> areaFailed{false};
 void acceptGuest();
 void close();
 bool sync(unsigned char (&pads)[4][8]);

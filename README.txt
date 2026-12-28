@@ -400,7 +400,10 @@ If the packaged components do not match, the launcher builds from source.
 To free compiler cache space, close all games and launchers and remove
 only .rta-build/win32. Keep .rta-build/con-assets to avoid rebuilding CON.
 This leaves installed games and saves intact. The next RTA build takes longer.
-Older builds stay in .updates. If you need to return to the original
+The first launcher keeps the current and previous working update in .updates
+and removes older builds and failed attempts on startup. Close other instances
+to let cleanup run. The original installation stays in place.
+If you need to return to the original
 installation, close the game and launcher, rename .auto-update if present,
 and rename .updates/current to current.disabled.
 

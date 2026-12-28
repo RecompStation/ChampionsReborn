@@ -74,6 +74,7 @@ partial class Champions {
         return null;
     }
     async Task StartLauncher(string[] args){
+        if(instance==1 && Directory.Exists(updates))await Work(CleanupUpdates);
         if(profile==null && File.Exists(iso)){
             await Work(async ()=>{
                 status.Text="Identifying ISO...";

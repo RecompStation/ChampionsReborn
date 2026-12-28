@@ -556,7 +556,7 @@ runpy.run_path(str(Path(__file__).with_name("rta_glyphs.py")))["generate"](
 inject("armorFamily", """    if(!c.r[2].d[0] && armor::fit(c.r[19].w[0],c.r[29].w[0]))
         goto L_@armorPrefix;""","rta_armor")
 inject("drawEquipment", """    if(c.r[31].w[0]==0x@playerEquipmentReturn && c.r[10].w[0]==0xffffffffu){
-        if(unsigned grip=sandbox_motion::bowGrip(c.r[4].w[0],c.r[7].w[0],c.r[21].w[0])){
+        if(unsigned grip=sandbox_motion::weaponGrip(c.r[4].w[0],c.r[7].w[0],c.r[21].w[0])){
             set32(c.r[7],grip);
             set32(c.r[10],0);
         }

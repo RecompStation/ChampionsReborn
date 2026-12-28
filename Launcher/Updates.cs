@@ -14,6 +14,28 @@ partial class Champions {
     static readonly Regex tagFormat=new(@"^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$",RegexOptions.CultureInvariant);
     static string LocalTag(string dir)=>"v"+File.ReadAllText(Path.Combine(dir,"VERSION")).Trim();
     static bool Checkout=>Directory.Exists(Path.Combine(install,".git")) || File.Exists(Path.Combine(install,".git"));
+    static async Task CleanupUpdates(){
+        if(instance!=1 || Checkout || !Directory.Exists(updates))return;
+        try{
+            // Old launchers hold these slots through game exit, too.
+            for(int n=2;n<=4;n++){
+                if(Mutex.TryOpenExisting(@"Local\RTAChampionsLauncher"+n,out var other)){
+                    other.Dispose();
+                    return;
+                }
+            }
+            if(ProjectSettings.UpdateSource(install,home)==null)return;
+            var python=Path.Combine(engine,@"tools\portable\python\python.exe");
+            if(!File.Exists(python))return;
+            var start=new ProcessStartInfo(python){UseShellExecute=false,CreateNoWindow=true};
+            foreach(var arg in new[]{"-I","-B",Path.Combine(engine,"scripts","update_cleanup.py")})
+                start.ArgumentList.Add(arg);
+            using var job=Process.Start(start);
+            if(job!=null)await job.WaitForExitAsync();
+        }catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception){
+            Debug.WriteLine(ex);
+        }
+    }
     static bool Redirect(string[] args){
         if(here.Parent?.Name==".updates" || !File.Exists(current))return false;
         string id=File.ReadAllText(current).Trim();
@@ -81,6 +103,7 @@ partial class Champions {
             var id=Guid.NewGuid().ToString("N");
             var stage=Path.Combine(updates,id);
             Directory.CreateDirectory(stage);
+            File.WriteAllText(Path.Combine(stage,".pending"),here.Parent?.Name==".updates" ? here.Name : "-");
             await Task.Run(()=>{
                 using var zip=new ZipArchive(new MemoryStream(bytes));
                 if(zip.Entries.Sum(e=>e.Length)>512L*1024*1024)throw new InvalidDataException("Setup too large.");
@@ -94,6 +117,7 @@ partial class Champions {
             // The new launcher restores its selection from the staged folder.
             SaveDisc(Path.Combine(stage,"disc.path"),verified!);
             if(ProjectSettings.UpdateSource(install,stage)!=project)throw new InvalidDataException("Project changed during update.");
+            File.Move(Path.Combine(stage,".pending"),Path.Combine(stage,".previous"));
             var next=current+"."+id;
             File.WriteAllText(next,id);
             var start=new ProcessStartInfo(Path.Combine(stage,LauncherFile)){UseShellExecute=false};

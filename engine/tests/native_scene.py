@@ -263,8 +263,8 @@ def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecy
                            (750,"select"),(880,"circle")]:
             args.extend(["--press",f"{tick+offset}:{key}:5"])
     if ranger:
-        # Change the default Iksar class before leaving the class picker.
-        for n in range(1550 if usa else 1950, 1610 if usa else 2010, 20):
+        # Wait for Appearance to close before choosing Ranger from Shaman.
+        for n in range(1650 if usa else 2050, 1710 if usa else 2110, 20):
             args.extend(["--press",f"{n}:left:5"])
     if lifecycle:
         # Exit through the pause menu to repopulate the original intro pool.

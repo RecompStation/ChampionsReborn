@@ -25,18 +25,22 @@ struct Clip {
 // Only the generated game module owns these tables. Treat the simulation's
 // writable event headers as selectors, never as a source of track addresses.
 inline std::span<const Clip> skills,stances,portraits;
-inline const unsigned (*rotations)[9]{};
+inline const unsigned (*templates)[4][13]{};
 using Bytes=std::span<const std::uint8_t>;
-// Mirror the game's bowGrip override without allocating or writing a guest bank.
-inline bool missingBow(Bytes bow,Bytes hand,unsigned model,unsigned bones,unsigned& joint,float (&local)[12]){
-    if(model>=12 || !rotations || bow.size()!=52 || hand.size()!=52)return false;
-    for(auto byte:bow)if(byte)return false;
+// Both draw paths use the same bind-space transform. Only fill completely
+// blank player sockets. Hand-held items follow the wearer's own hand, while
+// the arrow bundle uses the common spine joint and its back offset.
+inline bool missingGrip(Bytes sockets,unsigned slot,unsigned model,unsigned bones,unsigned& joint,float (&local)[12]){
+    if(model>=12 || !templates || slot<3 || slot>6 || sockets.size()<(slot+1)*52)return false;
+    for(auto byte:sockets.subspan(slot*52,52))if(byte)return false;
+    const auto& donor=templates[model<10 && (model&1)][slot-3];
+    const auto* anchor=slot==4?reinterpret_cast<const std::uint8_t*>(donor):sockets.data()+(slot==5?52:0);
     unsigned index;
-    std::memcpy(&index,hand.data(),4);
+    std::memcpy(&index,anchor,4);
     if(!index || index>=64 || index>=bones)return false;
     float matrix[12];
-    std::memcpy(matrix,rotations[model<10 && (model&1)],36);
-    std::memcpy(matrix+9,hand.data()+40,12);
+    std::memcpy(matrix,donor+1,36);
+    std::memcpy(matrix+9,anchor+40,12);
     for(auto v:matrix)if(!std::isfinite(v))return false;
     joint=index;
     std::memcpy(local,matrix,sizeof matrix);

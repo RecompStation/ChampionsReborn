@@ -1,3 +1,4 @@
+#include <source_location>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -74,6 +75,15 @@ constexpr int INVALID_HANDLE_VALUE=-1;
 bool managed=false, loadingArea=false;
 
 unsigned areaKey=0;
+// Set by the failing operation, consumed once by fail(). Only string literals
+// cross from the simulation thread to the window.
+const char *problem=nullptr;
+constexpr const char *areaProblem="Area sync failed - rejoin from title";
+constexpr const char *commandProblem="Action sync failed - rejoin from title";
+constexpr const char *itemProblem="Item sync failed - rejoin from title";
+constexpr const char *inputProblem="Input sync failed - rejoin from title";
+constexpr const char *timeoutProblem="Room timed out - rejoin from title";
+constexpr const char *linkProblem="Connection lost - rejoin from title";
 unsigned seats=2, occupied=0, localSeat=0, invitation=0;
 // Same-machine peers can start hundreds of emulated frames apart. Match only
 // siblings using the same edition's user save directory and per-room link.
@@ -736,14 +746,17 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
             std::fprintf(stderr,"[room] native queue probe unavailable\n");
         }
     }
+    // A guest can wait twice for 29s (offer, load). Resume also includes
+    // the 8s party handshake. Do not cut either exchange short at 32s.
+    const int waitMs=op==6?64000:op==7?42000:32000;
 #ifdef _WIN32
-    auto transfer=[](bool write,unsigned char *bytes,DWORD size){
+    auto transfer=[waitMs](bool write,unsigned char *bytes,DWORD size){
         while(size){
             OVERLAPPED io{};
             DWORD done=0;
             BOOL ok=write?WriteFile(bridge,bytes,size,&done,&io):ReadFile(bridge,bytes,size,&done,&io);
             if(!ok && GetLastError()==ERROR_IO_PENDING){
-                if(WaitForSingleObject(bridge,32000)!=WAIT_OBJECT_0){
+                if(WaitForSingleObject(bridge,waitMs)!=WAIT_OBJECT_0){
                     CancelIoEx(bridge,&io);
                     GetOverlappedResult(bridge,&io,&done,TRUE);
                     return false;
@@ -757,7 +770,13 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
         return true;
     };
 #else
-    auto transfer=[](bool write,unsigned char *bytes,size_t size){
+    auto transfer=[waitMs](bool write,unsigned char *bytes,size_t size){
+        if(!write && waitMs>32000){
+            pollfd fd{bridge,POLLIN,0};
+            int ready;
+            do{ready=poll(&fd,1,waitMs);}while(ready<0 && errno==EINTR);
+            if(ready<=0)return false;
+        }
         while(size){
             auto n=write?send(bridge,bytes,size,MSG_NOSIGNAL):recv(bridge,bytes,size,0);
             if(n<0 && errno==EINTR)continue;
@@ -788,9 +807,19 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
         ::close(bridge);
 #endif
         bridge=INVALID_HANDLE_VALUE;
+        std::fprintf(stderr,"[room] bridge transfer failed op=%u input=%u P%u area=%08x\n",op,sequence,localSeat+1,areaKey);
+        if(op==11 || op==4)problem=linkProblem;
         return false;
     }
-    if(reply[32])return false;
+    if(reply[32]){
+        std::fprintf(stderr,"[room] bridge rejected op=%u status=%u input=%u P%u area=%08x\n",
+                     op,reply[32],sequence,localSeat+1,areaKey);
+        if(op==6 || op==7 || op==11 || op==4){
+            problem=reply[32]==2?timeoutProblem:reply[32]==3?areaProblem:
+                    reply[32]==4?linkProblem:op==6 || op==7?areaProblem:inputProblem;
+        }
+        return false;
+    }
     if(op==11 || op==12)return true;
     if(op==13){
         if(reply[0]==0){transferPercent=reply[1];return true;}
@@ -931,11 +960,14 @@ constexpr int WSAEWOULDBLOCK=EWOULDBLOCK;
 #endif
 unsigned disconnectDiscRoster();
 unsigned survivor=4;
-void fail() {
+void fail(const char* fallback="Room session ended - rejoin from title",
+          std::source_location source=std::source_location::current()) {
     onlineChat.disable();
-    if (state == playing)
-        disconnected = true;
-    std::fprintf(stderr, "[room] connection ended at input %u (socket %d)\n", sequence, WSAGetLastError());
+    const char* reason=problem?problem:fallback;
+    problem=nullptr;
+    if(state==playing)roomNotice.store(reason);
+    std::fprintf(stderr,"[room] connection ended at input %u local=P%u seats=%u area=%08x phase=%u site=%s:%u reason=%s\n",
+                 sequence,localSeat+1,seats,areaKey,unsigned(state),source.function_name(),source.line(),reason);
     const unsigned remaining=state==playing && nativeProbe::discMode ? disconnectDiscRoster() : 4;
     close();
     survivor=remaining;
@@ -1073,7 +1105,7 @@ unsigned joined(){return occupied;}
 unsigned code(){return invitation;}
 void openRoom(unsigned players,unsigned code,bool lobby){
     close();
-    syncFailed=false;
+    problem=nullptr;
     editionMismatch=gameplayMismatch=false;
     lobbyState.active=lobby;
     hosting=code==0;managed=true;
@@ -1363,16 +1395,26 @@ static unsigned merchantItem(unsigned group,unsigned index){
     unsigned address=list+72*index, definition=ld32(address);
     return definition>=0x100000 && definition<=0x1ffff80 ? address : 0;
 }
-static unsigned itemDigest(unsigned address){
-    unsigned hash=2166136261u;
-    // The first word is a pointer into the local 607-entry definition table.
-    // Use the US wire representation so existing US peers agree as well.
+static void writeItemFields(unsigned desc,unsigned index,unsigned char *out){
+    std::memset(out,0,72);
+    std::memcpy(out,&index,4);
+    std::memcpy(out+4,g_ram+desc+4,2);
+    std::memcpy(out+8,g_ram+desc+8,26);
+    for(unsigned i=36;i<68;i+=8)
+        std::memcpy(out+i,g_ram+desc+i,ld16(desc+i)==65535?2:8);
+}
+// Use the same initialized fields for pickups, stock, upgrades and equipment.
+// The wire carries the independently checked bag/slot outside this descriptor.
+static unsigned itemDigest(unsigned address,unsigned slot=0){
     unsigned definition=ld32(address);
     const unsigned base=regional(0x3f7650,0x3f8f50);
     if(definition-base<607*64 && (definition-base)%64==0)
         definition=0x3f7650+(definition-base);
-    for(unsigned i=0;i<4;++i)hash=(hash^((definition>>(8*i))&255))*16777619u;
-    for(unsigned i=4;i<72;++i)hash=(hash^ld8(address+i))*16777619u;
+    unsigned char fields[72];
+    writeItemFields(address,definition,fields);
+    fields[34]=static_cast<unsigned char>(slot);
+    unsigned hash=2166136261u;
+    for(auto byte:fields)hash=(hash^byte)*16777619u;
     return hash;
 }
 static bool encodeMerchant(unsigned char *packet,unsigned local){
@@ -1885,13 +1927,7 @@ static unsigned catalogWord(unsigned word,bool restore){
 }
 static bool encodeItem(unsigned desc,unsigned char *out){
     if(desc<0x100000 || desc>0x2000000-72 || (desc&3) || !descriptorKey(desc))return false;
-    unsigned index=catalogWord(ld32(desc),false);
-    std::memset(out,0,72);
-    std::memcpy(out,&index,4);
-    std::memcpy(out+4,g_ram+desc+4,2);
-    std::memcpy(out+8,g_ram+desc+8,26);
-    for(unsigned i=36;i<68;i+=8)
-        std::memcpy(out+i,g_ram+desc+i,ld16(desc+i)==65535?2:8);
+    writeItemFields(desc,catalogWord(ld32(desc),false),out);
     return true;
 }
 
@@ -3749,32 +3785,62 @@ static unsigned resolveCheckpoint(unsigned value,bool sending){
 // 1C1868 and 1C1CB0 index each player's bags by the definition byte
 // at +1D. Each bag is 64 72-byte items, count, then four bytes of padding.
 // 1C4310 trusts the bag and item indices, so validate before dispatch.
-static unsigned discItem(unsigned owner,unsigned bag,unsigned slot){
-    if(owner>=seats || owner>=4 || bag>=3 || slot>=64)return 0;
+static unsigned discItem(unsigned owner,unsigned bag,unsigned slot,const char** reason=nullptr){
+    auto reject=[&](const char* why){if(reason)*reason=why;return 0u;};
+    if(owner>=seats || owner>=4 || bag>=3 || slot>=64)return reject("bounds");
     const unsigned base=nativeProbe::layout().record+owner*0x4c30+0x130+bag*0x1208;
     const unsigned count=ld32(base+0x1200);
-    if(count>64 || slot>=count)return 0;
+    if(count>64 || slot>=count)return reject("bag-count");
     const unsigned item=base+slot*72, def=ld32(item);
-    if(def<0x100000 || def>0x1ffff80 || (def&3) || ld8(def+0x1d)!=bag ||
-       ld16(item+0x22)!=slot)return 0;
+    if(def<0x100000 || def>0x1ffff80 || (def&3))return reject("definition");
+    if(ld8(def+0x1d)!=bag)return reject("bag-kind");
+    if(ld16(item+0x22)!=slot)return reject("slot-index");
     return item;
 }
-// 1C5800 / 1C5840 use an EE reference. On the relay identify the
-// verified slot and item, then rebuild the reference on the receiving EE.
-static unsigned discEquipment(unsigned owner,const unsigned char *record,bool sending){
-    if(owner>=seats || record[1]!=8 || (record[2]!=1 && record[2]!=2) ||
-       record[4]!=owner || record[5] || record[3]>(record[2]==1?1u:0u))return 0;
+// Keep the same wire layout (24-bit item check, two bag bits, six slot bits).
+// Only hash fields sent by the loot serializer. Scratch bytes and the unused
+// payload of empty effect slots can differ even on two identical inventories.
+static unsigned equipmentToken(unsigned item,unsigned bag,unsigned slot){
+    const unsigned offset=ld32(item)-regional(0x3f7650,0x3f8f50);
+    if(offset>=items::count*64 || (offset&63))return 0;
+    unsigned hash=itemDigest(item,slot);
+    // Zero is the invalid-reference sentinel, including for bag 0 slot 0.
+    unsigned token=(hash&0xffffff00u)|(bag<<6)|slot;
+    return token?token:0x100u;
+}
+// 1C5800 / 1C5840 use an EE reference. Rebuild it only after checking
+// the sender, bag, slot and canonical descriptor on this machine.
+static unsigned discEquipment(unsigned owner,const unsigned char *record,bool sending,
+                              const char* stage=nullptr){
+    unsigned bag=0,slot=0;
+    auto reject=[&](const char* why,unsigned received=0,unsigned expected=0){
+        if(stage)std::fprintf(stderr,
+            "[room] equipment rejected stage=%s reason=%s local=P%u sender=P%u input=%u tick=%u area=%08x type=%u bag=%u slot=%u received=%08x expected=%08x\n",
+            stage,why,localSeat+1,owner+1,sequence,loop.tick,areaKey,record[2],bag,slot,received,expected);
+        return 0u;
+    };
+    if(owner>=seats || owner>=4 || record[1]!=8 || (record[2]!=1 && record[2]!=2) ||
+       record[4]!=owner || record[5] || record[3]>(record[2]==1?1u:0u))return reject("header");
     unsigned value;
     std::memcpy(&value,record+6,4);
     if(sending){
         const unsigned base=nativeProbe::layout().record+owner*0x4c30+0x130;
-        if(value<base)return 0;
-        unsigned offset=value-base, bag=offset/0x1208, slot=offset%0x1208/72;
-        if(discItem(owner,bag,slot)!=value)return 0;
-        return (itemDigest(value)&0xffffff00u)|(bag<<6)|slot;
+        if(value<base)return reject("reference");
+        unsigned offset=value-base;
+        bag=offset/0x1208;
+        slot=offset%0x1208/72;
+    }else{
+        bag=(value>>6)&3;
+        slot=value&63;
     }
-    unsigned item=discItem(owner,(value>>6)&3,value&63);
-    return item && !((itemDigest(item)^value)&0xffffff00u) ? item : 0;
+    const char* reason=nullptr;
+    unsigned item=discItem(owner,bag,slot,&reason);
+    if(!item)return reject(reason);
+    if(sending && item!=value)return reject("alignment");
+    unsigned token=equipmentToken(item,bag,slot);
+    if(!token)return reject("catalog");
+    if(!sending && token!=value)return reject("item-check",value,token);
+    return sending?token:item;
 }
 // 1C5D70 (sell) forwards the same payload as 1BFDE8 to 1C4310.
 // 1BFC80 initializes four UI lists, three bags, nine pages and 75 cells.
@@ -3842,7 +3908,8 @@ static bool discAuthority(unsigned sender,unsigned leaving=4){
     call(c,regional(0x13d668,0x13d6b0u),0);
     return c.pc==0x100000 && c.r[2].w[0]==1;
 }
-static bool validDiscCommand(unsigned sender,const unsigned char *tail,unsigned speaker=loop.speaker){
+static bool validDiscCommand(unsigned sender,const unsigned char *tail,unsigned speaker=loop.speaker,
+                             const char* stage=nullptr){
     const auto *record=tail+2;
     if(sender>=seats || tail[0] || tail[1]<2 || tail[1]>nativeProbe::commandBytes || record[1]+2!=tail[1] ||
        record[0]>=16)return false;
@@ -3874,7 +3941,7 @@ static bool validDiscCommand(unsigned sender,const unsigned char *tail,unsigned 
                    ld32(discAddr::inventoryCases()+16)==regional(0x1bfe80,0x1c0b90u);
         if(record[2]==1 || record[2]==2)
             return ld32(discAddr::inventoryCases()+record[2]*4)==(record[2]==1?regional(0x1bfe38u,0x1c0b48u):regional(0x1bfe60u,0x1c0b70u)) &&
-                   discEquipment(sender,record,false);
+                   discEquipment(sender,record,false,stage);
         if(record[1]<3 || record[3]!=sender)return false;
         if(record[2]==0 && ld32(discAddr::inventoryCases())==regional(0x1bfde8,0x1c0af8u))
             return discInventoryCell(sender,record);
@@ -4016,16 +4083,37 @@ static bool discUpgrade(unsigned sender,unsigned char *record,unsigned left,Disc
     }
     return true;
 }
-static bool discBatch(unsigned sender,unsigned char *tail,DiscStage stage,unsigned *pending=nullptr){
+static bool discBatch(unsigned sender,unsigned char *tail,DiscStage stage,unsigned *pending=nullptr,unsigned *failedOffset=nullptr){
     if(tail[0] || tail[1]<2 || tail[1]>nativeProbe::commandBytes)return false;
     // Validate in consumer order without committing a partial batch.
     unsigned speaker=loop.speaker;
+    unsigned exits=loop.departing,announced=loop.announced;
+    const bool local=stage==DiscStage::send && sender==localSeat && sender<seats;
+    const char* phase=stage==DiscStage::send?"send":stage==DiscStage::validate?"receive":"dispatch";
     for(unsigned offset=0;offset<tail[1];){
+        if(failedOffset)*failedOffset=offset;
         unsigned left=tail[1]-offset;
         if(left<2)return false;
         auto record=tail+2+offset;
         unsigned size=record[1]+2;
         if(size>left)return false;
+        auto discard=[&](const char* why){
+            std::fprintf(stderr,"[room] ignored local action reason=%s P%u tick=%u input=%u channel=%u type=%u\n",
+                         why,sender+1,loop.tick,sequence,record[0],record[1]?unsigned(record[2]):256u);
+            std::memmove(record,record+size,left-size);
+            tail[1]-=size;
+            std::memset(tail+2+tail[1],0,size);
+        };
+        // The exit countdown may emit the same request more than once.
+        // Suppress only a local repeat of an already accepted retirement.
+        if(local && size==4 && record[0]==3 && record[0]==ld32(nativeProbe::layout().selector)){
+            if(record[2]==6 && record[3]==sender && (exits&(1u<<sender))){
+                discard("duplicate-exit");continue;
+            }
+            if(record[2]==4 && record[3]<seats && record[3]!=sender && (announced&(1u<<record[3]))){
+                discard("duplicate-retirement");continue;
+            }
+        }
         const bool equipment=size==10 && record[0]==ld32(discAddr::inventoryChannel()) &&
                              (record[2]==1 || record[2]==2);
         const bool merchant=size==10 && record[0]==ld32(discAddr::merchantChannel()) && !record[2];
@@ -4038,33 +4126,54 @@ static bool discBatch(unsigned sender,unsigned char *tail,DiscStage stage,unsign
                 if(!key)return false;
                 std::memcpy(record+6,&key,4);
             }else if(equipment){
-                unsigned token=discEquipment(sender,record,true);
-                if(!token)return false;
+                unsigned token=discEquipment(sender,record,true,"send");
+                if(!token){
+                    // A single stale local request can be cancelled before any
+                    // peer sees it. Never drop part of a batch or a received
+                    // command: either would let peers apply different actions.
+                    if(!local || tail[1]!=size)return false;
+                    discard("invalid-equipment");
+                    return true;
+                }
                 std::memcpy(record+6,&token,4);
             }else if(merchant){
-                unsigned local;
-                std::memcpy(&local,record+6,4);
-                if(record[4] || record[5] || !encodeMerchant(record,local))return false;
+                unsigned stockItem;
+                std::memcpy(&stockItem,record+6,4);
+                if(record[4] || record[5])return false;
+                if(!encodeMerchant(record,stockItem)){
+                    if(sender!=localSeat || record[3]!=sender || tail[1]!=size)return false;
+                    discard("stale-stock");return true;
+                }
             }
         }
         unsigned char single[nativeProbe::tailBytes]={0,static_cast<unsigned char>(size)};
         std::memcpy(single+2,record,size);
         const bool upgrade=size==18 && record[0]<16 && record[0]==ld32(discAddr::inventoryChannel()) && record[2]==8;
-        if(upgrade?!discUpgrade(sender,record,left,stage):!validDiscCommand(sender,single,speaker)){
+        if(upgrade?!discUpgrade(sender,record,left,stage):!validDiscCommand(sender,single,speaker,
+                stage==DiscStage::send?"encode":stage==DiscStage::validate?"receive":"dispatch")){
             // Cross can reach the local dialogue producer while another player
             // owns the scene (e.g. when confirming a save). Consume only a
             // well-formed local page/choice input. Keep peer validation strict.
-            if(stage==DiscStage::send && sender==localSeat && sender<seats &&
-               record[0]==ld32(discAddr::dialogChannel()) && record[1] &&
-               (record[2]==1 || record[2]==2) && hostCategory(single+2)==4){
-                std::memmove(record,record+size,left-size);
-                tail[1]-=size;
-                std::memset(tail+2+tail[1],0,size);
-                continue;
+            if(local && record[0]==ld32(discAddr::dialogChannel()) && record[1] &&
+               hostCategory(single+2)==4 && (record[2]==1 || record[2]==2 ||
+               ((record[2]==3 || record[2]==4) && (speaker>=seats || !(loop.closingSeats&(1u<<sender)))))){
+                discard("stale-dialogue");continue;
             }
+            // An upgrade and consumption of its gem form one transaction.
+            // Cancel only a complete, isolated local pair, never just one half.
+            if(local && upgrade && !offset && left==33 && record[3]==sender && record[18]==record[0] &&
+               record[19]==13 && !record[20] && record[21]==sender && record[32]==2){
+                size=33;discard("stale-upgrade");return true;
+            }
+            std::fprintf(stderr,"[room] rejected action stage=%s local=P%u sender=P%u input=%u tick=%u area=%08x offset=%u bytes=%u speaker=%u departing=%x announced=%x\n",
+                         phase,localSeat+1,sender+1,sequence,loop.tick,areaKey,offset,tail[1],speaker,exits,announced);
             std::fprintf(stderr,"[room] unsupported disc command P%u channel %u size %u type %u\n",
                          sender+1,record[0],record[1],single[4]);
             return false;
+        }
+        if(local && record[0]==3 && size==4 && record[3]<seats){
+            if(record[2]==6)exits|=1u<<sender;
+            if(record[2]==4)announced|=1u<<record[3];
         }
         // 1D90A4 counts messages, not unique players. Validate the
         // entire frame against one outstanding request before dispatch.
@@ -4098,6 +4207,17 @@ static bool discBatch(unsigned sender,unsigned char *tail,DiscStage stage,unsign
     }
     return true;
 }
+static bool liveBatch(unsigned sender,unsigned char* tail,DiscStage stage,unsigned* pending=nullptr){
+    unsigned offset=0;
+    if(discBatch(sender,tail,stage,pending,&offset))return true;
+    unsigned channel=tail[1]>=offset+2?tail[offset+2]:256u;
+    problem=channel==ld32(discAddr::inventoryChannel()) || channel==ld32(discAddr::merchantChannel()) ?
+            itemProblem:channel==ld32(discAddr::dialogChannel())?"Dialogue sync failed - rejoin from title":
+            channel==3 && tail[1]>=offset+4 && (tail[offset+4]==4 || tail[offset+4]==6)?"Party exit failed - rejoin from title":commandProblem;
+    std::fprintf(stderr,"[room] batch failed stage=%u sender=P%u tick=%u bytes=%u channel=%u\n",
+                 unsigned(stage),sender+1,loop.tick,tail[1],channel);
+    return false;
+}
 // Exercise the local producer and remote validator without sending test inputs.
 static bool testDialogueOverlap(){
     const auto channel=static_cast<unsigned char>(ld32(discAddr::dialogChannel()));
@@ -4112,7 +4232,19 @@ static bool testDialogueOverlap(){
             discBatch(localSeat,advance,DiscStage::send) && !advance[1] &&
             discBatch(localSeat,batch,DiscStage::send) && batch[1]==3 && batch[4]==4 &&
             discBatch(localSeat,batch,DiscStage::validate);
+    loop.speaker=4;loop.closingSeats=0;
+    unsigned char late[nativeProbe::tailBytes]={0,3,channel,1,3};
+    ok=ok && !validDiscCommand(localSeat,late) && discBatch(localSeat,late,DiscStage::send) && !late[1];
     loop.speaker=speaker;loop.closingSeats=closing;
+    const unsigned departing=loop.departing,announced=loop.announced;
+    const auto other=static_cast<unsigned char>((localSeat+1)%seats);
+    loop.departing=(1u<<localSeat)|(1u<<other);
+    loop.announced=1u<<other;
+    unsigned char repeated[nativeProbe::tailBytes]={0,8,3,2,6,(unsigned char)localSeat,3,2,4,other};
+    unsigned char wrongSeat[nativeProbe::tailBytes]={0,4,3,2,6,(unsigned char)localSeat};
+    ok=ok && !validDiscCommand(other,wrongSeat) &&
+       discBatch(localSeat,repeated,DiscStage::send) && !repeated[1];
+    loop.departing=departing;loop.announced=announced;
     return ok;
 }
 static bool collectDiscCommand(){
@@ -4136,7 +4268,7 @@ static bool collectDiscCommand(){
         first=(first+size)&8191;
         count-=size;
     }
-    if(!discBatch(localSeat,tail,DiscStage::send))return false;
+    if(!liveBatch(localSeat,tail,DiscStage::send))return false;
     std::memcpy(row+0x44b0,&first,4);
     return true;
 }
@@ -4172,7 +4304,7 @@ static bool discExchange(unsigned char *pads){
         std::memcpy(&nativeProbe::session.rawView[i],record+4,2);
         std::memcpy(pads+36*i,wire+i*stride,36);
         if(record[13]){
-            if(!discBatch(i,record+12,DiscStage::validate))return false;
+            if(!liveBatch(i,record+12,DiscStage::validate))return false;
             std::memcpy(loop.tails[i],record+12,nativeProbe::tailBytes);
         }
         unsigned tick;
@@ -4182,7 +4314,7 @@ static bool discExchange(unsigned char *pads){
         // comparing the players who are still simulating together.
         if(loop.departing & ((1u<<i)|(1u<<localSeat)))continue;
         if(tick>loop.tick || loop.tick-tick>=256){
-            syncFailed=true;
+            problem="Out of sync - rejoin before saving";
             std::fprintf(stderr,"[room] checksum outside history P%u tick %u current %u area %08x\n",i+1,tick,loop.tick,areaKey);
             return false;
         }
@@ -4196,7 +4328,7 @@ static bool discExchange(unsigned char *pads){
         // The game skips unmatched ring slots. A relayed record must
         // actually match the local epoch before it can count as verified.
         if(ld32(scratch)!=tick){
-            syncFailed=true;
+            problem="Out of sync - rejoin before saving";
             std::fprintf(stderr,"[room] disc checksum stale P%u tick %u recorded %u area %08x\n",i+1,tick,ld32(scratch),areaKey);
             return false;
         }
@@ -4218,7 +4350,7 @@ static bool discExchange(unsigned char *pads){
         }
         if(!compare())return false;
         if(ld8(scratch+31)){
-            syncFailed=true;
+            problem="Out of sync - rejoin before saving";
             std::fprintf(stderr,"[room] disc checksum mismatch P%u tick %u local %08x remote %08x area %08x seat %u input %u\n",
                          i+1,tick,ld32(scratch+8),ld32(scratch+20),areaKey,localSeat+1,sequence);
             return false;
@@ -4378,7 +4510,7 @@ bool startDiscFrame(Cpu &cpu){
     for(unsigned i=0;i<seats;++i){
         auto tail=loop.tails[i];
         if(!tail[1])continue;
-        if(!discBatch(i,tail,DiscStage::dispatch,&pending)){fail();return false;}
+        if(!liveBatch(i,tail,DiscStage::dispatch,&pending)){fail();return false;}
     }
     loop.checkReplies=pending;
     if(!loop.tick){
@@ -4678,6 +4810,45 @@ void finishDiscFrame(){
     using namespace nativeProbe;
     if(!loop.presenting)loop.simulationSeed=ld32(discAddr::seed());
     else st32(discAddr::seed(),loop.simulationSeed);
+    // Replay four equipment requests through the real disc producer. Simulate
+    // different allocator residue on the guest for only the last request.
+    if(!loop.reset && seats==2 && loop.tick>=1300 && loop.tick<=1600 && loop.tick%100==0 &&
+       os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_EQUIP")=="1"){
+        const auto item=discItem(0,1,0);
+        if(item && loop.tick==1300){
+            Preserve<72> savedItem(item);
+            unsigned char record[]={static_cast<unsigned char>(ld32(discAddr::inventoryChannel())),8,1,0,0,0,0,0,0,0};
+            const auto token=equipmentToken(item,1,0);
+            std::memcpy(record+6,&token,4);
+            auto resolves=[&](){return discEquipment(0,record,false)==item;};
+            bool ok=resolves() && !discEquipment(1,record,false);
+            st8(item+68,ld8(item+68)^1);
+            for(unsigned j=36;j<68;j+=8)
+                if(ld16(item+j)==65535)st8(item+j+2,ld8(item+j+2)^1);
+            ok=ok && resolves();
+            for(unsigned j:{4u,8u,34u,36u}){
+                const auto value=ld8(item+j);
+                st8(item+j,value^1);
+                ok=ok && !resolves();
+                st8(item+j,value);
+            }
+            if(ok)std::fprintf(stderr,"[room] equipment identity verified\n");
+        }
+        if(item && localSeat==1 && loop.tick==1600){
+            const auto token=equipmentToken(item,1,0);
+            st8(item+6,ld8(item+6)^1);
+            if(token && token==equipmentToken(item,1,0))
+                std::fprintf(stderr,"[room] equipment padding ignored P2\n");
+        }
+        if(item && !localSeat){
+            constexpr unsigned top=0x1fff000;
+            Preserve<4096> scratch(top-4096);
+            Cpu c{};c.budget=200000;
+            set32(c.r[29],top);set32(c.r[31],0x100000);
+            set32(c.r[4],0);set32(c.r[5],item);set32(c.r[6],0);
+            call(c,regional(0x1c5800,0x1c64f8u),0); // Eight-byte equip producer in both editions.
+        }
+    }
     if(!loop.reset && loop.tick==32 && os::env("RTA_FRAME_TEST")=="1" &&
        (os::env("RTA_TEST_WEAPONS")=="1" || os::env("RTA_TEST_AREA_DROPS")=="1"))verifyAreaDrops();
     if(!loop.reset && seats==2 && areaKey==0xe48d64ec &&
@@ -4802,7 +4973,7 @@ void finishDiscFrame(){
             if(inventory.pc!=0x100000){loop.reset=true;break;}
         }
     }
-    if(loop.tick==100 && seats>1 && lobbyState.con && os::env("RTA_FRAME_TEST")=="1" && testDialogueOverlap())
+    if(loop.tick==100 && seats>1 && os::env("RTA_FRAME_TEST")=="1" && testDialogueOverlap())
         std::fprintf(stderr,"[room] verified overlapping dialogue input P%u\n",localSeat+1);
     const bool testChat=areaKey==0xe48d64ec && (loop.tick==94 || loop.tick==100) &&
                         os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_CHAT")=="1";
@@ -4873,6 +5044,18 @@ void finishDiscFrame(){
         }
     }
     if(!loop.reset && loop.tick==38 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1"){
+        const auto stock=discAddr::stock();
+        Preserve<72> stockItem(stock);
+        Preserve<4> stockCount(stock+4608);
+        st32(stock+4608,1);st32(stock,regional(0x3f7650,0x3f8f50));
+        st16(stock+36,65535);
+        unsigned char purchase[10]{};
+        bool same=encodeMerchant(purchase,stock);
+        st8(stock+6,ld8(stock+6)^1);st8(stock+40,ld8(stock+40)^1);
+        same=same && resolveMerchant(purchase)==stock;
+        st8(stock+8,ld8(stock+8)^1);
+        if(same && !resolveMerchant(purchase))
+            std::fprintf(stderr,"[room] stable stock identity verified P%u\n",localSeat+1);
         const unsigned bag=layout().record+localSeat*0x4c30+0x130;
         constexpr unsigned def=0x1ffdf00;
         Preserve<128> defs(def);
@@ -4893,6 +5076,13 @@ void finishDiscFrame(){
         bool ok=!discUpgrade(localSeat,pair+2,18,DiscStage::send) &&
                 discBatch(localSeat,pair,DiscStage::send) &&
                 discBatch(localSeat,pair,DiscStage::validate);
+        // Unused payload must not invalidate a gem placement. A different
+        // active effect must still be rejected before either half runs.
+        st8(target+6,23);st8(target+68,42);
+        ok=ok && discUpgrade(localSeat,pair+2,33,DiscStage::validate);
+        st8(target+36,1);
+        ok=ok && !discUpgrade(localSeat,pair+2,33,DiscStage::validate);
+        st8(target+36,0);
         pair[12]=255;
         ok=ok && !discUpgrade(localSeat,pair+2,33,DiscStage::validate);
         pair[12]=0;
@@ -5219,7 +5409,7 @@ void finishDiscFrame(){
                      localSeat+1,ld16(regional(0x4f6948,0x4f8248u)),after);
     }
     if(loop.reset)resetDiscLoop();
-    else if(invalid)fail(); // Restore the borrowed game globals before disconnecting.
+    else if(invalid)fail("World sync failed - rejoin from title"); // Restore the borrowed game globals before disconnecting.
 }
 
 bool dispatchHostEvents(Cpu &cpu){
@@ -5782,7 +5972,7 @@ void poll() {
     if (state != connecting && state != approve)
         return;
     if (GetTickCount64() > deadline)
-        return fail();
+        return fail(timeoutProblem);
 #ifdef _WIN32
     WSAPOLLFD p{peer, POLLRDNORM, 0};
     int ready=WSAPoll(&p,1,0);
@@ -6043,7 +6233,7 @@ void beginArea() {
     }
     if(!startDiscCampaign()){
         std::fprintf(stderr,"[room] disc campaign launch failed\n");
-        areaFailed=true;fail();return;
+        fail(areaProblem);return;
     }
     // Compare the locally resolved destination before committing travel.
     areaKey=2166136261u;
@@ -6053,7 +6243,7 @@ void beginArea() {
         areaKey=(areaKey^b)*16777619u;
     }
     std::fprintf(stderr,"[room] input %u requesting area %08x\n",sequence,areaKey);
-    if(!callLauncher(6,0,areaKey)){areaFailed=true;fail();return;}
+    if(!callLauncher(6,0,areaKey)){fail(areaProblem);return;}
     resetLoot();
     battle::clear();
     loadingArea=true;
@@ -6066,7 +6256,7 @@ void finishArea() {
     resetDiscLoop();
     std::fprintf(stderr,"[room] input %u ready for area %08x\n",sequence,areaKey);
     areaSamples=0;
-    if(!callLauncher(7,0,areaKey) || (nativeProbe::controllers && !nativeProbe::session.begin())){areaFailed=true;fail();return;}
+    if(!callLauncher(7,0,areaKey) || (nativeProbe::controllers && !nativeProbe::session.begin())){fail(areaProblem);return;}
     localTick=0;
     std::fprintf(stderr,"[room] input %u resumed area %08x\n",sequence,areaKey);
 }
@@ -6213,7 +6403,7 @@ bool sync(unsigned char (&pads)[4][8]) {
         if(nativeProbe::discMode && loopExperiment()){
             auto sample=loop.future[(nativeProbe::session.sent+1)&3];
             std::memcpy(sample,one,8);
-            if(!nativeProbe::packPad(sample)){fail();return false;}
+            if(!nativeProbe::packPad(sample)){fail(inputProblem);return false;}
         }
         importSignal.send(one,localSeat);
         privateSave.send(one,localSeat);
@@ -6234,7 +6424,7 @@ bool sync(unsigned char (&pads)[4][8]) {
             if(nativeProbe::intent && nativeProbe::itemPromptTick &&
                sequence-nativeProbe::itemPromptTick<=3 && privateSave.owner==4 &&
                importSignal.owner==4)frames[35]=2+(nativeProbe::promptId<=253?nativeProbe::promptId:0);
-            if(encoded && !(nativeProbe::discMode?discExchange(frames):callLauncher(11,0,0,frames))){fail();return false;}
+            if(encoded && !(nativeProbe::discMode?discExchange(frames):callLauncher(11,0,0,frames))){fail(inputProblem);return false;}
             if(nativeProbe::intent)for(unsigned i=0;i<seats;++i){
                 auto &flag=frames[36*i+35];
                 nativeProbe::pickupPressed[i]=flag>=2;
@@ -6243,7 +6433,7 @@ bool sync(unsigned char (&pads)[4][8]) {
             }
             if(!encoded || !stream.process(frames,&pads[0][0],false,tails)){
                 std::fprintf(stderr,"[room] native controller error sent %u played %u\n",stream.sent,stream.played);
-                fail();return false;
+                fail(inputProblem);return false;
             }
             if(tails)std::memcpy(loop.view,stream.rawView,sizeof loop.view);
             if(stream.played && stream.played%300==0)

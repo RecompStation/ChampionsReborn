@@ -36,10 +36,8 @@ constexpr unsigned orcResources=0xe3000,orcVtable=0xe3400,cthuluResources=0xe700
 constexpr bool orcInstalled=false,cthuluInstalled=false;
 struct { std::atomic<bool> selected{false}; } kelethin;
 }
-namespace sandbox_motion {
-constexpr bool rotations=false;
-bool missingBow(std::span<const std::uint8_t>,std::span<const std::uint8_t>,unsigned,unsigned,unsigned&,float*){return false;}
-}
+#include "ps2/rta_tracks.hpp"
+namespace sandbox_motion=ps2::sandbox_motion;
 unsigned frame_count(){return 1;}
 champions::ModelFrame models{};
 unsigned currentPose=1;

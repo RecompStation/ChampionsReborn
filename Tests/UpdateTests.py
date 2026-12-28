@@ -54,6 +54,121 @@ class TrialCleanup(unittest.TestCase):
             self.assertTrue((kept/"run.log").exists())
 
 
+class UpdateRetention(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0,str(ROOT/"engine/scripts"))
+        try:
+            import update_cleanup
+            self.policy = update_cleanup
+        finally:
+            sys.path.pop(0)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        (self.base/"project.json").write_bytes((ROOT/"project.json").read_bytes())
+        self.folder = self.base/".updates"
+        self.folder.mkdir()
+
+    def stage(self, number, windows=True, complete=True):
+        path = self.folder/f"{number:032x}"
+        path.mkdir()
+        (path/"project.json").write_bytes((self.base/"project.json").read_bytes())
+        (path/"VERSION").write_text(f"0.4.{number}")
+        (path/("ChampionsReborn.exe" if windows else "Champions.sh")).touch()
+        if complete:
+            build = path/"engine/build/native-rta-eu-101"
+            build.mkdir(parents=True)
+            (build/("ps2run.exe" if windows else "ps2run")).touch()
+        return path
+
+    def test_legacy_windows(self):
+        stages = [self.stage(i) for i in range(1,8)]
+        current = stages[-1]
+        (self.folder/"current").write_text(current.name)
+        shared = self.base/".rta-build/native.pack"
+        shared.parent.mkdir()
+        shared.write_bytes(b"shared")
+        os.link(shared,stages[0]/"engine/native.pack")
+        self.policy.cleanup(current,True)
+        self.policy.cleanup(current,True)
+        self.assertEqual([s for s in stages if s.exists()],stages[-2:])
+        self.assertEqual(shared.read_bytes(),b"shared")
+
+    def test_recorded_linux_and_failed_attempt(self):
+        old,previous,unused,current = [self.stage(i,False) for i in (1,2,3,4)]
+        (self.folder/"current").write_text(current.name)
+        (current/".previous").write_text(previous.name)
+        interrupted = self.folder/("e"*32)
+        interrupted.mkdir()
+        (interrupted/".pending").write_text(current.name)
+        (interrupted/"download.tar.gz").touch()
+        self.policy.cleanup(current,False)
+        self.assertFalse(any(p.exists() for p in (old,unused,interrupted)))
+        self.assertTrue(previous.exists() and current.exists())
+
+    def test_defer_and_retry(self):
+        old,previous,current = [self.stage(i) for i in (1,9,11)]
+        failed = self.stage(10,complete=False)
+        (self.folder/"current").write_text(current.name)
+        source = old/"engine/build/con-assets/rta/con-us/current"
+        source.parent.mkdir(parents=True)
+        source.touch()
+        self.policy.cleanup(previous,True)
+        self.assertTrue(failed.exists())
+        self.policy.cleanup(current,True)
+        self.assertTrue(source.exists() and previous.exists())
+        self.assertFalse(failed.exists())
+        shared = self.base/".rta-build/con-assets/rta/con-us/current"
+        shared.parent.mkdir(parents=True)
+        shared.touch()
+        with patch.object(self.policy,"in_use",return_value=True):
+            self.policy.cleanup(current,True)
+        self.assertTrue(old.exists())
+        self.policy.cleanup(current,True)
+        self.assertFalse(old.exists())
+        self.assertTrue(shared.exists() and previous.exists())
+
+    def test_skip_unknown_or_unsafe(self):
+        user,foreign,unknown,old,previous,current = [self.stage(i) for i in range(6)]
+        (user/"engine/user.iso").touch()
+        (foreign/"project.json").write_text("{}")
+        (unknown/"custom").mkdir()
+        (self.folder/"current").write_text(current.name)
+        (current/".previous").write_text("../outside")
+        self.policy.cleanup(current,True)
+        self.assertTrue(old.exists())
+        (current/".previous").write_text(previous.name)
+        self.policy.cleanup(current,True)
+        self.assertFalse(old.exists())
+        self.assertTrue(all(p.exists() for p in (user,foreign,unknown,previous,current)))
+
+    def test_first_install_and_failed_first_update(self):
+        (self.base/"Champions.sh").touch()
+        (self.base/"VERSION").write_text("0.4.1")
+        failed = self.stage(2,False,False)
+        (failed/".pending").write_text("-")
+        unrelated = self.stage(3,False)
+        self.policy.cleanup(self.base,False)
+        self.assertFalse(failed.exists())
+        self.assertTrue(unrelated.exists())
+        self.assertTrue((self.base/"Champions.sh").exists())
+
+    def test_missing_build_or_changed_pointer(self):
+        old,previous,current = [self.stage(i) for i in (1,2,3)]
+        marker = self.folder/"current"
+        marker.write_text(current.name)
+        def change_active(stage):
+            marker.write_text(old.name)
+            return True
+        with patch.object(self.policy,"safe_tree",side_effect=change_active):
+            self.policy.cleanup(current,True)
+        self.assertTrue(old.exists())
+        marker.write_text(current.name)
+        (current/"engine/build/native-rta-eu-101/ps2run.exe").unlink()
+        self.policy.cleanup(current,True)
+        self.assertTrue(old.exists() and previous.exists())
+
+
 class Updates(unittest.TestCase):
     def test_selection(self):
         self.assertEqual(updates.select_release(info,"v0.0.0")[0],tag)
@@ -326,6 +441,7 @@ class Updates(unittest.TestCase):
         headers = (ROOT/"engine/runtime/include").rglob("*.hpp")
         paths = [p.relative_to(ROOT).as_posix() for p in headers]
         paths += ["engine/tests/fixtures/packs/nova/manifest.json",
+                  "engine/scripts/update_cleanup.py",
                   "engine/scripts/rta_saves.py","engine/scripts/rta_campaigns.py",
                   "engine/scripts/rta_assets.py","engine/tools/native_assets.cpp"]
         for pattern in ("scripts/con_*.py","tools/campaign_*.hpp"):
@@ -504,6 +620,7 @@ class Updates(unittest.TestCase):
                     else:
                         folder=updates.install_release(root,root,iso)
                         self.assertEqual(marker.read_text(),folder.name)
+                        self.assertEqual((folder/".previous").read_text(),"-")
                         self.assertTrue(iso.exists())
 
 

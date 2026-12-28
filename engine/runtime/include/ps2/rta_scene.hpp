@@ -827,7 +827,7 @@ inline void attach(unsigned,unsigned,unsigned,unsigned,unsigned,unsigned=~0u,boo
 // Character creation keeps five cached outfits, with eight part records
 // per outfit. Their keys are race descriptors, independent of actor order.
 struct Preview {
-    unsigned row{},styles{},outfit{},record{};
+    unsigned row{},styles{},outfit{},record{},modelIndex{~0u};
     bool ready()const{
         // During a save check the selection actor already has its new
         // body but may still be blending from the previous race's rig.
@@ -882,14 +882,14 @@ struct Preview {
             unsigned styles=offset?0x8e55c0u:0x8e2bc0u;
             // Slot zero holds the imported outfit. The save's race
             // selects the hair and facial details, independent of class.
+            unsigned look=race?(race<=2?12-race:race-3):ld8(styles+0xd1);
             if(!race){
-                unsigned look=ld8(styles+0xd1);
                 if(look>=12)return {};
                 row+=620*(look==11?1:look==10?2:look+3);
             }
             unsigned slot=ld8(styles+65);
             unsigned record=!race && slot<4?Roster::from(matrix).records+slot*0x4c30:0;
-            return {row,styles+race,cache+800*i,record};
+            return {row,styles+race,cache+800*i,record,look};
         }
         return {};
     }
@@ -899,7 +899,7 @@ struct Preview {
         auto add=[&](unsigned model,unsigned texture,bool appearance=false){
             if(!valid(model,40) || !valid(texture,768) || !ld8(model+18) || ld8(model+18)>32)return;
             mask&=~ld32(model);
-            if(draw)attach(model,texture,body,~0u,~0u,~0u,appearance);
+            if(draw)attach(model,texture,body,~0u,~0u,modelIndex,appearance);
         };
         unsigned tint=ld8(styles+16);
         for(unsigned j=0;j<2;j++){
@@ -1405,7 +1405,7 @@ inline void attach(unsigned model,unsigned texture,unsigned owner,unsigned slot,
     std::uint64_t variant=sample?signature(model)|(std::uint64_t(sample)<<32):0;
     unsigned pose=currentPose;
     if(ld8(model+19)!=255 && valid(owner,36) && models.poses<std::size(models.pose)){
-        const bool bow=slot==~0u && ld8(model+19)==5;
+        const bool automatic=slot==~0u;
         if(slot==~0u)slot=ld8(model+19);
         if(slot>=128)return;
         unsigned grip=owner+16*ld8(owner+34)+52*slot;
@@ -1414,16 +1414,15 @@ inline void attach(unsigned model,unsigned texture,unsigned owner,unsigned slot,
         bool borrowed=false;
         engine::render::Socket socket{ld32(grip)};
         std::memcpy(socket.local,g_ram+grip+4,sizeof socket.local);
-        if(bow && race<12 && ld8(owner+34) && sandbox_motion::rotations){
-            unsigned hand=grip-4*52;
-            if(sandbox_motion::missingBow({g_ram+grip,52},{g_ram+hand,52},race,parent.count,
-                                          socket.joint,socket.local)){
-                borrowed=true;
-                static bool reported=false;
-                if(!reported && os::env("RTA_ENGINE_STATS")=="1"){
-                    std::fprintf(stderr,"[bow-socket] model=%u joint=%u\n",race,socket.joint);
-                    reported=true;
-                }
+        if(automatic && race<12 && slot>=3 && slot<=6 && ld8(owner+34)){
+            unsigned base=grip-52*slot;
+            borrowed=sandbox_motion::missingGrip({g_ram+base,(slot+1)*52},slot,race,parent.count,
+                                                  socket.joint,socket.local);
+            static bool reported[7]{};
+            if(borrowed && !reported[slot] && os::env("RTA_ENGINE_STATS")=="1"){
+                std::fprintf(stderr,"[%s-socket] model=%u joint=%u grip=%u\n",
+                             slot==5?"bow":"weapon",race,socket.joint,slot);
+                reported[slot]=true;
             }
         }
         unsigned index=socket.joint;
@@ -1436,7 +1435,7 @@ inline void attach(unsigned model,unsigned texture,unsigned owner,unsigned slot,
             // On the Iksar neutral idle the borrowed bow points into the
             // screen. Turn its basis about the hand to match the Wood Elf
             // portrait yaw, preserving the grip position and gameplay socket.
-            if(borrowed && race==11 && models.entity[currentPose-1].portraitIdle){
+            if(borrowed && slot==5 && race==11 && models.entity[currentPose-1].portraitIdle){
                 constexpr float yaw=-.60f;
                 float c=std::cos(yaw),s=std::sin(yaw);
                 for(unsigned k=0;k<9;k+=3){

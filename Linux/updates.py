@@ -129,6 +129,7 @@ def install_release(root, base, iso):
         raise ValueError("Release checksum mismatch")
     folder = base/".updates"/uuid.uuid4().hex
     folder.mkdir(parents=True)
+    (folder/".pending").write_text(root.name if root.parent==folder.parent else "-")
     archive = folder/"download.tar.gz"
     archive.write_bytes(data)
     unpack(archive, folder)
@@ -147,6 +148,7 @@ def install_release(root, base, iso):
     # Keep the local config byte-identical for the pre-Python shell guard,
     # even if the publisher changed formatting or the display name.
     (folder/"project.json").write_bytes((base/"project.json").read_bytes())
+    (folder/".pending").replace(folder/".previous")
     marker = folder/"activate"
     marker.write_text(folder.name)
     marker.replace(folder.parent/"current")

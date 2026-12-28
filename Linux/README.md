@@ -2,7 +2,7 @@
 
 Return to Arms is the main supported campaign. The optional Champions of
 Norrath campaign is experimental. Linux and Steam Deck gameplay remain
-unverified for 0.4.7.
+unverified for 0.4.8.
 
 Use the first launcher window for permanent Champions of Norrath checkpoints.
 With a compatible campaign mounted, the menu reads **Champions of Norrath**.
@@ -330,8 +330,11 @@ When the first launcher window opens with a saved Return to Arms ISO,
 it checks for updates, builds any newer stable version and reopens the
 launcher automatically. A failed check leaves the current build available.
 Use --auto-update off to disable it. Offline mode skips automatic checks.
-Keep launching the original script and keep your ISO available. Updates
-retain older builds in .updates. The first build with 0.1.6 creates a local
+Keep launching the original script and keep your ISO available. On startup
+the first launcher keeps the current and previous working update in .updates
+and removes older builds and failed attempts. Close other instances to let
+cleanup run. The original installation stays in place.
+The first build with 0.1.6 creates a local
 cache per ISO edition in .rta-build. Updates and --rebuild reuse unchanged
 files. A new compiler or missing cache can require a full build.
 Builds automatically remove superseded and failed temporary cache folders.

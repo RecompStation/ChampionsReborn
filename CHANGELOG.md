@@ -1,3 +1,14 @@
+# Champions Reborn 0.4.8
+
+- Fixed multiplayer disconnects during equipment changes, merchant purchases and gem upgrades in both campaigns. Players can now use the same item even when unused data differs between machines.
+- Repeated exit requests and late dialogue confirmations are ignored locally. The game also waits longer for the launcher to finish area transitions. New notices and room logs help distinguish a timeout, a lost connection and a synchronization failure.
+- Fixed invisible weapons, including the High Elf Wizard's starting weapon, when a character model lacks the expected weapon attachment.
+- Windows and Linux launchers now clean up older updates and failed attempts on startup, keeping the current and previous working versions. The original installation stays in place.
+
+Use **Check for updates** on every player's launcher before playing together. Keep your ISOs available and let the launcher rebuild when prompted. Close extra launcher instances so cleanup can run. The Universal Save format is unchanged.
+
+Champions of Norrath remains experimental. Local multiplayer tests on Windows covered both campaigns in US and European editions, plus mixed-region travel, combat and loot in Return to Arms. Separate PCs, native Linux gameplay and Steam Deck gameplay remain unverified for this patch.
+
 # Champions Reborn 0.4.7
 
 - Gate Scrolls in Champions of Norrath now use the original three rotating layers, texture and fade timing from Return to Arms. The surrounding level stays visible during the cast.

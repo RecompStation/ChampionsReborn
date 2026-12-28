@@ -225,15 +225,15 @@ class Library:
         def socket(model,index):
             return struct.unpack_from('<I12f',model,model[34]*16+index*52)
         grip=socket(body,slot)
-        if grip[0]:
+        if any(body[body[34]*16+slot*52:body[34]*16+(slot+1)*52]):
             return grip
-        if slot not in (5,6):
+        if slot not in (3,4,5,6):
             raise ValueError('Missing attachment point for '+prefix)
-        # Missing bow or polearm socket. Retain the wearer's own hand
-        # joint and translation, borrowing only the Barbarian rotation.
+        # Match sandbox_motion::missingGrip in both live draw paths.
         hand=socket(body,1 if slot==5 else 0)
         donor='bf' if prefix.endswith('f') else 'bm'
         ref=socket(self.disc.pair('select.lmp/'+donor+'_bodyv1')[0],slot)
+        if slot==4:return ref
         return (hand[0],*ref[1:10],*hand[10:])
 
 def attach(strip,grip):

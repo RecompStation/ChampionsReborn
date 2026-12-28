@@ -1,26 +1,56 @@
 """Audit the locally converted Sandbox skill clips. Pass one or more ISO paths."""
 from pathlib import Path
 import sys
+import math
+import struct
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
 import rta_motion as motion
+import rta_equipment as eq
 
 
 def check(iso):
-    # Check both body archives used for player and menu rendering.
-    for bodies in motion.models(iso,['select','select2'],'_bodyv1.vif'):
-        assert len(bodies) == 12
-        rotations = list(motion.bow_rotations(bodies))
-        assert all(len(r)==9 and any(r) for r in rotations)
-        missing = set()
-        for key,body in bodies.items():
-            start = body[0x22]*16
-            if not any(body[start+5*52:start+6*52]):
-                missing.add(key)
-                hand = body[start+52:start+104]
-                assert len(hand)==52 and 0 < int.from_bytes(hand[:4],'little') < 64
-                assert any(hand[40:])
-        assert missing == {'im','hem','em','ef'},missing
+    library = eq.Library(iso)
+    disc = library.disc
+    attached = set()
+    long_weapons = set()
+    for name in library.meshes:
+        if eq.content.family(eq.content.BASES.index(name)) not in ('weapon','shield','throwing weapon','throwable potion'):
+            continue
+        choices = library.choices(name)
+        assert set(choices)==set(eq.PREFIXES),name
+        key,variants = choices['hem']
+        assert variants and all(pair==(key,variants) for pair in choices.values())
+        for variant in variants:
+            mesh,_ = library.objects[key][variant]
+            slot = disc.read(mesh[0],20)[19]
+            assert slot<7,(name,variant,slot)
+            attached.add(slot)
+            if slot==6:long_weapons.add(name)
+    assert 'staff' in long_weapons and attached=={0,1,2,5,6}
+    # Check every body variant, including quivers and drawn arrows.
+    for archive in ('select.lmp','select2.lmp'):
+        missing = {i:set() for i in range(7)}
+        for name,extent in disc.entries(archive).items():
+            if '_bodyv' not in name or not name.endswith('.vif'):continue
+            prefix = name.split('_')[0]
+            body = disc.read(*extent)
+            start = body[34]*16
+            for slot in range(7):
+                raw = body[start+52*slot:start+52*(slot+1)]
+                grip = library.grip(body,prefix,slot)
+                if any(raw):
+                    assert grip==struct.unpack('<I12f',raw)
+                else:
+                    missing[slot].add(prefix)
+                    anchor = start+(52 if slot==5 else 0)
+                    assert grip[0]==(12 if slot==4 else body[anchor])
+                assert 0<grip[0]<64 and all(map(math.isfinite,grip)),(name,slot)
+                a,b,c,d,e,f,g,h,i = grip[1:10]
+                assert abs(a*(e*i-f*h)-b*(d*i-f*g)+c*(d*h-e*g))>0.5,(name,slot)
+        assert missing=={0:set(),1:set(),2:set(),3:{'im','hem','em'},
+                         4:{'im','hem','em','ef'},5:{'im','hem','em','ef'},6:{'hem'}},missing
+    print(iso.name,len(long_weapons),'long weapon bases checked across all player sockets')
     rigs = list(motion.archives(iso))
     count = 0
     stance_count = 0

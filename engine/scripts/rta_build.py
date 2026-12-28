@@ -70,7 +70,7 @@ def inputs(engine):
 def translation_changed(changed):
     # Launcher cache, disc selection and save helpers do not feed translation.
     ignored = {"scripts/rta_build.py", "scripts/rta_index.py", "scripts/rta_saves.py", "scripts/rta_content.py", "scripts/rta_skill_trees.py", "scripts/rta_pack_art.py", "scripts/rta_progress.py", "scripts/rta_components.py"}
-    ignored.update({"scripts/con_cache.py", "scripts/rta_con_select.py"})
+    ignored.update({"scripts/con_cache.py", "scripts/rta_con_select.py", "scripts/update_cleanup.py"})
     return any(p.startswith(("scripts/", "recomp/", "tools/")) or p == "profiles.json"
                for p in changed - ignored if not p.startswith("tools/campaign_"))
 

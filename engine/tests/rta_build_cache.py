@@ -12,7 +12,7 @@ import rta_build as cache
 
 class Incremental(unittest.TestCase):
     def test_campaign_cache_does_not_retranslate_rta(self):
-        changed={"scripts/rta_build.py","scripts/con_cache.py","scripts/rta_con_select.py"}
+        changed={"scripts/rta_build.py","scripts/con_cache.py","scripts/rta_con_select.py","scripts/update_cleanup.py"}
         self.assertFalse(cache.translation_changed(changed))
         self.assertTrue(cache.translation_changed(changed | {"scripts/rta_profile.py"}))
 

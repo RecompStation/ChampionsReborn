@@ -18,7 +18,9 @@ On the **Play** tab, choose your required Return To Arms ISO and select **Build*
 
 For level music, build Return to Arms with the updated runner, then select Build for Champions of Norrath once. The launcher prepares the music from your own disc and reuses compatible campaign files.
 
-The launcher stores generated files under `engine/build/con-assets` by RTA and CON edition. Use **Choose ISO** to switch between previously built CON editions with compatible cached data. A matching build shows **Ready** immediately. **Play** reuses it. If the disc, language or asset tools change, select **Build** again. **Rebuild** verifies the ISO and regenerates the campaign. **Unlink ISO** keeps the ISO, cached assets and saves. RTA works without CON.
+After the first CON build, keep using the original launcher and keep both ISOs available. Updated launchers share `.rta-build/con-assets` in the installation folder. They can reuse compatible files from the original `engine/build/con-assets` folder and earlier updates. Windows prepares them in the first launcher window. On Linux, **Prepare on Play** means you can press **Play** without selecting **Build**.
+
+Each RTA and CON edition pair has its own cache. **Build** reuses compatible files after a language change or a damaged file. **Rebuild** verifies the ISO and regenerates the entire campaign. **Unlink ISO** keeps the ISO, cached assets and saves. RTA works without CON.
 
 For Linux command-line builds use `./Champions.sh "/path/to/rta.iso" --build-con "/path/to/con.iso"` after building RTA. Use `./Champions.sh --forget-con` to unlink CON.
 
@@ -332,8 +334,9 @@ cache per ISO edition in .rta-build. Updates and --rebuild reuse unchanged
 files. A new compiler or missing cache can require a full build.
 Builds automatically remove superseded and failed temporary cache folders.
 Use ./Champions.sh --clean-rebuild to start fresh. To reclaim cache space,
-close games and launchers and remove .rta-build. Installed games and saves
-stay in place. The next build takes longer.
+close games and launchers and remove only .rta-build/linux. Keep
+.rta-build/con-assets to avoid rebuilding CON. Installed games and saves
+stay in place. The next RTA build takes longer.
 
 Import a PCSX2 campaign
 -----------------------

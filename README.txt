@@ -323,7 +323,13 @@ On the Play tab, choose your required Return To Arms ISO and select Build. In th
 
 For level music, build Return to Arms with the updated runner, then select Build for Champions of Norrath once. The launcher prepares the music from your own disc and reuses compatible campaign files.
 
-The launcher stores generated files under engine/build/con-assets by RTA and CON edition. Use Choose ISO to switch between previously built CON editions with compatible cached data. A matching build shows Ready immediately. Play reuses it. If the disc, language or asset tools change, select Build again. Rebuild verifies the ISO and regenerates the campaign. Unlink ISO keeps the ISO, cached assets and saves. RTA works without CON.
+After building CON, keep both ISOs available and use the original launcher.
+Updates share .rta-build/con-assets by RTA and CON edition. The first
+launcher window reuses compatible files from the original installation
+and earlier updates. Choose ISO to return to a previously built edition.
+Build reuses compatible files after a language change or a damaged file.
+Rebuild verifies the ISO and regenerates the campaign. Unlink ISO keeps
+the ISO, cached assets and saves. RTA works without CON.
 
 Choose Play and then Modes > player count > Campaign > Champions of Norrath in the first launcher window. Save at an in-game savepoint. To resume, choose Load Saved Game and select the saved world. CON and RTA have separate campaign slots and share character progress. Secondary instances use temporary storage. Machine state snapshots remain disabled for CON. End-to-end campaign testing is ongoing.
 
@@ -387,8 +393,9 @@ shows completed Ninja tasks and an estimate for that stage only. Timings
 are in launcher-build.log. Compatible translator tools and RecompEngine
 are reused across editions. Game code and assets come from your own ISO.
 If the packaged components do not match, the launcher builds from source.
-To free cache space, close all games and launchers and remove .rta-build.
-This leaves installed games and saves intact. The next build takes longer.
+To free compiler cache space, close all games and launchers and remove
+only .rta-build/win32. Keep .rta-build/con-assets to avoid rebuilding CON.
+This leaves installed games and saves intact. The next RTA build takes longer.
 Older builds stay in .updates. If you need to return to the original
 installation, close the game and launcher, rename .auto-update if present,
 and rename .updates/current to current.disabled.

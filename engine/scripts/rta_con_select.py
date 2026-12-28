@@ -17,9 +17,11 @@ def registration(root, profile):
 def previously_built(profile, stamp):
     # Older launchers retained the verified ISO stamp only in each published
     # build after another region replaced con.json. Never trust size alone.
-    for game in ("rta", "rta-eu-101"):
-        folder = con_cache.current(con_cache.CACHE/game/profile)
-        if not folder or folder.is_symlink():
+    pairs = ((game, base) for game in ("rta", "rta-eu-101")
+             for base in con_cache.candidates(game, profile))
+    for game, base in pairs:
+        folder = con_cache.current(base)
+        if not folder or not con_cache.real_directory(folder):
             continue
         try:
             key = json.loads((folder/"manifest.json").read_bytes())["inputs"]

@@ -13,8 +13,38 @@ import uuid
 SCRIPTS=Path(__file__).resolve().parent
 sys.path.insert(0,str(SCRIPTS))
 import rta_campaigns as discs
+from rta_build import installation, real_directory
 
-CACHE=SCRIPTS.parent/"build"/"con-assets"
+ROOT=SCRIPTS.parent.parent
+INSTALL=installation(ROOT)
+# Keep standalone builds in their original location. All updates share a
+# separate cache so rolling back never requires modifying the original build.
+CACHE=(INSTALL/".rta-build" if INSTALL!=ROOT else ROOT/"engine/build")/"con-assets"
+
+
+def candidates(game,profile):
+    """Only read older installations. Publish exclusively under CACHE."""
+    yield CACHE/game/profile
+    if INSTALL==ROOT:
+        return
+    updates=INSTALL/".updates"
+    try:
+        project=json.loads((INSTALL/"project.json").read_bytes())
+        stages=list(updates.iterdir())
+    except (OSError,ValueError):
+        return
+    for stage in [INSTALL,*stages]:
+        try:
+            if stage!=INSTALL:
+                if not re.fullmatch("[0-9a-f]{32}",stage.name) or not real_directory(stage):
+                    continue
+                if json.loads((stage/"project.json").read_bytes())!=project:
+                    continue
+            base=stage/"engine/build/con-assets"/game/profile
+            if base.is_dir() and base.resolve()==base:
+                yield base
+        except (OSError,ValueError,RuntimeError):
+            continue
 
 
 # Bump only when the on-disk result must change. Gameplay and renderer
@@ -62,6 +92,8 @@ class Check:
     reuse: tuple = ()
     audio_only: bool = False
     source: Path | None = None
+    migrate: bool = False
+    upgrade: bool = False
 
 
 def group(name):
@@ -73,7 +105,7 @@ def group(name):
 
 def inspect_build(base,key):
     folder=current(base)
-    if not folder or folder.is_symlink():
+    if not folder or not real_directory(folder):
         return Check(None,"No build for this RTA and CON edition pair.")
     try:
         info=json.loads((folder/"manifest.json").read_bytes())
@@ -103,13 +135,33 @@ def inspect_build(base,key):
     bad={n for n in files.keys()|actual.keys() if files.get(n)!=actual.get(n) or not actual.get(n,[0])[0]}
     if bad:
         reasons.append("Missing or changed file: "+min(bad))
-    if not reasons:return Check(folder)
+    if not reasons:return Check(folder,reuse=tuple(actual))
     # Only copy known, intact files from the same verified disc pair.
     # A campaign rebuild always writes its room records and page counts.
     audio_only=(changed|{group(n) for n in bad})<={"speech","music"}
     reuse=tuple(n for n in actual if n not in bad and group(n) not in changed
                 and (audio_only or group(n)!="campaign"))
-    return Check(None,". ".join(reasons)+".",reuse,audio_only,folder)
+    return Check(None,". ".join(reasons)+".",reuse,audio_only,folder,
+                 upgrade=bool(changed) and not bad and prev.get("language")==key["language"])
+
+
+def inspect_pair(key):
+    bases=candidates(key["host"],key["profile"])
+    base=next(bases)
+    best=inspect_build(base,key)
+    if best.folder or current(base):
+        return best
+    # First use after upgrading an older installation. Prefer a complete
+    # match, otherwise salvage intact groups for an incremental build.
+    for older in bases:
+        check=inspect_build(older,key)
+        if check.folder:
+            return Check(None,"Compatible CON build from a previous update.",
+                         check.reuse,source=check.folder,migrate=True)
+        if ((check.upgrade,len(check.reuse))>(best.upgrade,len(best.reuse))
+                or (not best.source and check.source)):
+            best=check
+    return best
 
 
 def lookup(base,key):
@@ -119,21 +171,30 @@ def lookup(base,key):
 def companion(key):
     """Find the other RTA edition's complete build of this exact CON disc."""
     other="rta-eu-101" if key["host"]=="rta" else "rta"
-    base=CACHE/other/key["profile"]
-    folder=current(base)
-    if not folder or folder.is_symlink():
-        return None
-    try:
-        stamp=json.loads((folder/"manifest.json").read_bytes())["inputs"]["hostStamp"]
-    except (OSError,ValueError,KeyError,TypeError):
-        return None
-    # The other RTA disc need not be mounted. Only the CON data is reused.
-    return lookup(base,dict(key,host=other,hostStamp=stamp))
+    for base in candidates(other,key["profile"]):
+        folder=current(base)
+        if not folder or not real_directory(folder):
+            continue
+        try:
+            stamp=json.loads((folder/"manifest.json").read_bytes())["inputs"]["hostStamp"]
+        except (OSError,ValueError,KeyError,TypeError):
+            continue
+        # The other RTA disc need not be mounted. Only the CON data is reused.
+        match=lookup(base,dict(key,host=other,hostStamp=stamp))
+        if match:
+            return match
+
+
+def can_switch_host(key,check):
+    # A broken build of this pair needs explicit repair. Do not silently
+    # substitute another edition while deciding whether to mount CON.
+    return not check.source and not current(CACHE/key["host"]/key["profile"])
 
 
 def can_adapt(root,iso,game):
     key=inputs(root,iso,game)
-    return not current(CACHE/game/key["profile"]) and companion(key) is not None
+    check=inspect_pair(key)
+    return check.migrate or check.upgrade or (can_switch_host(key,check) and companion(key) is not None)
 
 
 # The two verified RTA translations have different disc offsets, hub and
@@ -179,16 +240,21 @@ def deduplicate(folder,peer,reuse):
 def prepare(root,iso,game,*,build=False,clean=False,progress=None,explain=None,adapt=False):
     key=inputs(root,iso,game)
     base=CACHE/game/key["profile"]
-    check=inspect_build(base,key)
+    check=inspect_pair(key)
     if explain is not None:explain(check.reason)
     if check.folder and not clean:
         return check.folder
     if not build and not adapt:
         return None
-    peer=companion(key)
-    if not build and (not peer or current(base)):
-        return None
-    import con_entry_assets
+    peer=None
+    if build and (clean or not check.migrate):
+        peer=companion(key)
+    elif not build and not (check.migrate or check.upgrade):
+        if not can_switch_host(key,check):
+            return None
+        peer=companion(key)
+        if not peer:
+            return None
     base.mkdir(parents=True,exist_ok=True)
     old=current(base)
     target=base/uuid.uuid4().hex
@@ -207,8 +273,10 @@ def prepare(root,iso,game,*,build=False,clean=False,progress=None,explain=None,a
             if progress:progress(12,f"Reusing {len(reuse)} verified files")
             for name in reuse:
                 share(source/name,folder/name)
-        con_entry_assets.prepare(iso,root,folder,campaign=True,progress=progress,
-                                 reuse=reuse,audio_only=check.audio_only and not clean,host_source=peer if adapting else None)
+        if not check.migrate or clean:
+            import con_entry_assets
+            con_entry_assets.prepare(iso,root,folder,campaign=True,progress=progress,
+                                     reuse=reuse,audio_only=check.audio_only and not clean,host_source=peer if adapting else None)
         if progress:progress(98,"Checking campaign files")
         if key!=inputs(root,iso,game):
             raise ValueError("Disc or build inputs changed during preparation. Rebuild CON.")
@@ -227,7 +295,7 @@ def prepare(root,iso,game,*,build=False,clean=False,progress=None,explain=None,a
     except OSError:
         shutil.rmtree(target,ignore_errors=True)
         raise
-    if old and not old.is_symlink():
+    if old and real_directory(old):
         shutil.rmtree(old,ignore_errors=True)
     return target
 

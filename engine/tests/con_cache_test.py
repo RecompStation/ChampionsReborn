@@ -14,6 +14,63 @@ import rta_con_select as selection
 
 
 class CampaignCache(unittest.TestCase):
+    def test_update_stages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp).resolve()
+            host,donor=base/"rta.iso",base/"con.iso"
+            host.touch()
+            donor.touch()
+            old,stage,next_stage=[base/".updates"/(c*32) for c in "abc"]
+            for path in (base,old,stage,next_stage):
+                path.mkdir(parents=True,exist_ok=True)
+                (path/"project.json").write_text('{"projectId":"test"}')
+            index=dict(profile="con-us",digest=cache.discs.PROFILES["con-us"][3])
+            shared=base/".rta-build/con-assets"
+            def pack(iso,source,folder,*,reuse,**kwargs):
+                for name in set(cache.REQUIRED)-reuse:
+                    (folder/name).write_bytes(b"new")
+            def read(**kwargs):
+                return cache.prepare(base,host,"rta",**kwargs)
+            with patch.object(cache.discs,"load",return_value=(donor,index)), \
+                    patch.object(con_entry_assets,"prepare",side_effect=pack) as builder, \
+                    patch.multiple(cache,ROOT=stage,INSTALL=base,CACHE=shared):
+                with patch.object(cache,"CACHE",old/"engine/build/con-assets"):
+                    original=read(build=True)
+                builder.reset_mock()
+                (old/"project.json").write_text("{}")
+                self.assertFalse(cache.can_adapt(base,host,"rta"))
+                (old/"project.json").write_bytes((base/"project.json").read_bytes())
+                self.assertTrue(selection.previously_built("con-us",cache.discs.stamp(donor)))
+                self.assertTrue(cache.can_adapt(base,host,"rta"))
+                self.assertIsNone(read())  # Read-only launcher probes cannot publish.
+                self.assertFalse(shared.exists())
+                with patch.object(cache.os,"link",side_effect=OSError("unsupported")):
+                    migrated=read(adapt=True)
+                self.assertTrue(migrated.is_relative_to(shared))
+                self.assertTrue(original.is_dir())
+                for name in cache.REQUIRED:
+                    self.assertEqual((migrated/name).read_bytes(),(original/name).read_bytes())
+                old.rename(base/"retired")
+                with patch.object(cache,"ROOT",next_stage):
+                    self.assertEqual(read(),migrated)
+                    self.assertEqual(read(build=True),migrated)
+                builder.assert_not_called()
+                with patch.dict(cache.REVISIONS,music=2):
+                    self.assertTrue(cache.can_adapt(base,host,"rta"))
+                    with patch.object(con_entry_assets,"prepare",side_effect=OSError("interrupted")):
+                        with self.assertRaises(OSError):
+                            read(adapt=True)
+                    self.assertEqual(cache.current(migrated.parent),migrated)
+                    updated=read(adapt=True)
+                    self.assertTrue(builder.call_args.kwargs["audio_only"])
+                    self.assertEqual(set(cache.REQUIRED)-{"music.bin"},builder.call_args.kwargs["reuse"])
+                    self.assertEqual(read(),updated)
+                    (updated/"entry.bin").unlink()
+                    self.assertFalse(cache.can_adapt(base,host,"rta"))
+                    self.assertIsNone(read(adapt=True))
+                    read(build=True)
+                    self.assertEqual(builder.call_args.kwargs["reuse"],{"kelethin.caq","speech.bin","music.bin"})
+
     def test_switch_published_editions(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp).resolve()

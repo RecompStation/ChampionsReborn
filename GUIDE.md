@@ -31,7 +31,9 @@ On the **Play** tab, choose your required Return To Arms ISO and select **Build*
 
 For level music, build Return to Arms with the updated runner, then select Build for Champions of Norrath once. The launcher prepares the music from your own disc and reuses compatible campaign files.
 
-The launcher stores generated files under `engine/build/con-assets` by RTA and CON edition. Use **Choose ISO** to switch between previously built CON editions with compatible cached data. A matching build shows **Ready** immediately. **Play** reuses it. If the disc, language or asset tools change, select **Build** again. **Rebuild** verifies the ISO and regenerates the campaign. **Unlink ISO** keeps the ISO, cached assets and saves. RTA works without CON.
+After the first CON build, keep using the original launcher and keep both ISOs available. Updated launchers share `.rta-build/con-assets` in the installation folder. They can reuse compatible files from the original `engine/build/con-assets` folder and earlier updates. Windows prepares them in the first launcher window. On Linux, **Prepare on Play** means you can press **Play** without selecting **Build**.
+
+Each RTA and CON edition pair has its own cache. **Build** reuses compatible files after a language change or a damaged file. **Rebuild** verifies the ISO and regenerates the entire campaign. **Unlink ISO** keeps the ISO, cached assets and saves. RTA works without CON.
 
 Choose **Play** and then **Modes > player count > Campaign > Champions of Norrath** in the first launcher window. Save at an in-game savepoint. To resume, choose **Load Saved Game** and select the saved world. CON and RTA have separate campaign slots and share character progress. Secondary instances use temporary storage. Machine state snapshots remain disabled for CON. End-to-end campaign testing is ongoing.
 

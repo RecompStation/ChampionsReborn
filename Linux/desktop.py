@@ -795,7 +795,7 @@ class Desktop:
             if built and con and not ready:
                 hint=reasons[0] if reasons else "Selected CON ISO has no verified registration."
             if compatible:
-                hint="Play will prepare the files for this RTA edition using your existing CON build."
+                hint="Play will reuse your CON build and prepare any updated files."
             self.canvas.itemconfigure(self.con_hint,text=hint)
         state="Ready" if ready else "Prepare on Play" if compatible else "Not selected" if not con else "Build required" if built else "Build RTA first"
         self.con_title.set("Champions of Norrath (Optional, Extra Content)   /   "+state)

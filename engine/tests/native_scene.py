@@ -241,7 +241,7 @@ def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecy
         for n in range(start if start==600 else start+delay,min(stop+delay,frame),step):
             if (not party and kelethin in ("links","travel","baskets","edge","fall","portal","quest","forest","caves","clear","walk","respawn","guard","patrol","greetings","thareil","acceptance") and n>=3200+delay) or (kelethin in ("shop","gear") and n>=5050+delay):
                 break
-            if kelethin=="village" and not party and n>=5200+delay:
+            if kelethin=="village" and not party and n>=3200+delay:
                 break
             if shop and n>6700:
                 break
@@ -634,10 +634,20 @@ def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecy
         # Approach the arrival NPC, open dialogue, then resume the walk
         # with the normal confirmation inputs and inspect equipment.
         talk = 3450 if kelethin in ("shop","gear") else 3810
+        if kelethin=="village" and not party:
+            # Match the guard approach used by the greetings replay. Creation
+            # inputs continuing into gameplay can move us out of talk range.
+            if usa:
+                args.extend(["--axis","3370:lx:0:17","--axis","3370:ly:0:17"])
+            for tick in (4110,4250,4400):
+                args.extend(["--press",f"{tick+delay}:cross:6"])
         args.extend(["--press",f"{talk+delay}:square:6",
                      "--frame-at",str(3800+delay),"--frame-at",str(4010+delay)])
+        # PAL covers more distance per frame. End on the guard platform
+        # before opening inventory, as in the US replay.
+        walk = 26 if kelethin=="village" and not usa and not party else 38
         args.extend(["--press",f"{1250 if usa else 1650}:up:5",
-                     "--axis",f"{frame+10}:ly:255:38",
+                     "--axis",f"{frame+10}:ly:255:{walk}",
                      "--press",f"{frame+100}:select:5","--press",f"{frame+330}:circle:5"])
         for offset in (80,250,510):
             args.extend(["--frame-at",str(frame+offset)])

@@ -15,9 +15,9 @@ On both regional hosts the game cleared its script variables on the borrowed wor
 Run these from the repository root with freshly patched enhanced builds. Use `-HostRegion Europe` for the European executable and `-DonorRegion USA` or `-DonorRegion Europe` to select a different donor.
 
 ```powershell
-./Test-Kelethin.ps1 -Automated -Route locked,ruinint1,ruinint2
-./Test-Kelethin.ps1 -Automated -Route quest,ruinint1,ruinint2
-./Test-Kelethin.ps1 -Automated -Route ruinint1,ruinint2
+./Tests/Test-Kelethin.ps1 -Automated -Route locked,ruinint1,ruinint2
+./Tests/Test-Kelethin.ps1 -Automated -Route quest,ruinint1,ruinint2
+./Tests/Test-Kelethin.ps1 -Automated -Route ruinint1,ruinint2
 engine/tools/portable/python/python.exe -B engine/tests/con_quests_test.py engine/build/con-test-us engine/build/con-test-eu
 ```
 
@@ -36,11 +36,11 @@ The regional host tables have no absent imported names in the scanned world scri
 Use the existing Reborn executable and the same disposable library as the gate tests. No extra game window or editor is needed.
 
 ```powershell
-./Test-Kelethin.ps1 -Route story,anthill2,gnomehub
-./Test-Kelethin.ps1 -Automated -Route story,anthill2,gnomehub,eggsack
-./Test-Kelethin.ps1 -Automated -Route story,des2,cloudt,mormazintro
-./Test-Kelethin.ps1 -Automated -Route transfer,2
-./Test-Kelethin.ps1 -Automated -HostRegion Europe -Route transfer,goodend
+./Tests/Test-Kelethin.ps1 -Route story,anthill2,gnomehub
+./Tests/Test-Kelethin.ps1 -Automated -Route story,anthill2,gnomehub,eggsack
+./Tests/Test-Kelethin.ps1 -Automated -Route story,des2,cloudt,mormazintro
+./Tests/Test-Kelethin.ps1 -Automated -Route transfer,2
+./Tests/Test-Kelethin.ps1 -Automated -HostRegion Europe -Route transfer,goodend
 ```
 
 A story pair keeps the authored start and preStart scripts, original coordinates, scene markers, wait flags, triggers, death callbacks, shops and available dialogue. The selected exit points at the paired destination. The destination still uses the test return link. An automated third argument naming a cinematic starts the hero on supported ground inside its original trigger. The check compares the running CUT event count and last timestamp, checks arrival and rejects unmapped memory reads and falls below the world. Entry alone does not establish completion or boss damage. Both regional packing tests exercise all 36 placements and check 18 distinct trigger callbacks against the original CUT bytes.
@@ -50,19 +50,19 @@ Transfers 2 through 5 start at the original outgoing script callback. The automa
 ### Replays and evidence
 
 ```powershell
-./Test-Kelethin.ps1 -Automated -Route roundtrip,des2,desert
-./Test-Kelethin.ps1 -Automated -Route roundtrip,gothic1,gothic2,2
-./Test-Kelethin.ps1 -Automated -Route sequence,2
-./Test-Kelethin.ps1 -Automated -Route sequence,3
-./Test-Kelethin.ps1 -Automated -Route sequence,4
-./Test-Kelethin.ps1 -Automated -Route sequence,5
-./Test-Kelethin.ps1 -Automated -Route reward,heart
-./Test-Kelethin.ps1 -Automated -Route reward,key
-./Test-Kelethin.ps1 -Automated -Route reward,gold
-./Test-Kelethin.ps1 -Automated -Route reward,ruby
-./Test-Kelethin.ps1 -Automated -Route boss,anthill2
-./Test-Kelethin.ps1 -Automated -Route defeat,anthill2 -ImportFrom $library
-./Test-Kelethin.ps1 -Automated -Route defeat,orcleader1 -ImportFrom $library
+./Tests/Test-Kelethin.ps1 -Automated -Route roundtrip,des2,desert
+./Tests/Test-Kelethin.ps1 -Automated -Route roundtrip,gothic1,gothic2,2
+./Tests/Test-Kelethin.ps1 -Automated -Route sequence,2
+./Tests/Test-Kelethin.ps1 -Automated -Route sequence,3
+./Tests/Test-Kelethin.ps1 -Automated -Route sequence,4
+./Tests/Test-Kelethin.ps1 -Automated -Route sequence,5
+./Tests/Test-Kelethin.ps1 -Automated -Route reward,heart
+./Tests/Test-Kelethin.ps1 -Automated -Route reward,key
+./Tests/Test-Kelethin.ps1 -Automated -Route reward,gold
+./Tests/Test-Kelethin.ps1 -Automated -Route reward,ruby
+./Tests/Test-Kelethin.ps1 -Automated -Route boss,anthill2
+./Tests/Test-Kelethin.ps1 -Automated -Route defeat,anthill2 -ImportFrom $library
+./Tests/Test-Kelethin.ps1 -Automated -Route defeat,orcleader1 -ImportFrom $library
 ```
 
 - Both matching regional builds entered all 18 triggered scenes, completed the two return trips above, and played the outgoing scenes, act narration and arrival together for Acts III, IV and V. Sequence 2 verifies the Spider Queen scene, the exact spidboss archive, the deathscript binding and activation of spiderboss.vif on both builds. The replay stops at the fight. Omit -Automated to play through the conditional ladder. Transfer 2 checks the subsequent handoff separately.
@@ -74,9 +74,9 @@ Transfers 2 through 5 start at the original outgoing script callback. The automa
 
 ### Final battle
 
-Run `./Test-Kelethin.ps1 -Automated -Route finale` on either host. This test starts the air hub at pickUpWeapon, stages Firiona nearby with the original DBIN under a private alias and advances her two lines. Her choice callback travels to Hate 3. Since the first visit was skipped, the replay uses weapon possession for the first-meeting check so the introductory scene cannot overwrite final2. The normal boss activation still depends on ap_gotWeapon. Both builds played Firiona's lines, entered final2, played Innoruuk's voice and registered innoruuk.vif as a combat actor. The death adapter in this room points to the staged actintro slot. The independent `transfer,goodend` probe exercised the callback and stereo narration on both builds. Neither test awards campaign completion.
+Run `./Tests/Test-Kelethin.ps1 -Automated -Route finale` on either host. This test starts the air hub at pickUpWeapon, stages Firiona nearby with the original DBIN under a private alias and advances her two lines. Her choice callback travels to Hate 3. Since the first visit was skipped, the replay uses weapon possession for the first-meeting check so the introductory scene cannot overwrite final2. The normal boss activation still depends on ap_gotWeapon. Both builds played Firiona's lines, entered final2, played Innoruuk's voice and registered innoruuk.vif as a combat actor. The death adapter in this room points to the staged actintro slot. The independent `transfer,goodend` probe exercised the callback and stereo narration on both builds. Neither test awards campaign completion.
 
-`./Test-Kelethin.ps1 -Automated -Route victory -ImportFrom $library` continues through the fight using normal controller inputs. A copied level 23 melee hero passed on both US and Europe. The checks require the same actor and serial to go from positive to nonpositive health, the three rooms in order, the good ending narration after leaving the boss room, and both stereo channels in the mixer. The one-second samples correlated at 1.0 for each channel. This covers the weapon callback through the start of the win presentation. It does not verify the credits, configuration unlocks or a completion save. A different build or hero may need different controller timing.
+`./Tests/Test-Kelethin.ps1 -Automated -Route victory -ImportFrom $library` continues through the fight using normal controller inputs. A copied level 23 melee hero passed on both US and Europe. The checks require the same actor and serial to go from positive to nonpositive health, the three rooms in order, the good ending narration after leaving the boss room, and both stereo channels in the mixer. The one-second samples correlated at 1.0 for each channel. This covers the weapon callback through the start of the win presentation. It does not verify the credits, configuration unlocks or a completion save. A different build or hero may need different controller timing.
 
 ### Host script differences
 
@@ -86,7 +86,7 @@ The import audit found two printVal calls in battle3, two setupPlayerSel calls a
 
 With a built pack, run `engine/tools/portable/python/python.exe -B engine/tests/con_entry.py RTA_ISO DONOR_INDEX --arrival campaign-checkpoint --prepared ASSET_DIRECTORY` from the project root. Substitute `pending-checkpoint` for the mid-fight case. The runner reads the existing pack and creates a fresh Universal library under the test directory. See [permanent save results](campaign-parity.md#permanent-save-checks).
 
-Run `./Test-Kelethin.ps1 -Automated -Arrival campaign-checkpoint -HostRegion USA -DonorRegion USA` or use Europe for both regions. Use a fresh disposable library. This replay enters through Campaign, walks to the first Kelethin savepoint and waits for nearby guard combat to settle. It saves through the game, imports the hero into RTA, saves again and cold-loads the recovered CON run. It compares the position at card write with the arrival position. Comparing the two sessions at shutdown can include unrelated combat or movement after the menu closes.
+Run `./Tests/Test-Kelethin.ps1 -Automated -Arrival campaign-checkpoint -HostRegion USA -DonorRegion USA` or use Europe for both regions. Use a fresh disposable library. This replay enters through Campaign, walks to the first Kelethin savepoint and waits for nearby guard combat to settle. It saves through the game, imports the hero into RTA, saves again and cold-loads the recovered CON run. It compares the position at card write with the arrival position. Comparing the two sessions at shutdown can include unrelated combat or movement after the menu closes.
 
 The `con-route-1` adapter requires a matching campaign manifest and either the primary launcher's Universal library or an isolated checkpoint trial. It stores donor locations and projects native names only for the game card. The synthetic library tests cover translation in both directions for 65 locations, including presentation slots. This does not imply that each location has a playable savepoint. The permanent-mode replay uses a separate asset folder, saves CON, imports the hero into RTA and reloads a recovered copy. Live act transitions and the ending still require normal-play verification.
 
@@ -112,8 +112,8 @@ All ten native trials passed on matching US and European builds. Each restored t
 Run from the project root with locally indexed discs and built regional runners.
 
 ```powershell
-./Test-Kelethin.ps1 -Automated -Arrival act-checkpoints -HostRegion USA
-./Test-Kelethin.ps1 -Automated -Arrival act-checkpoints -HostRegion Europe
+./Tests/Test-Kelethin.ps1 -Automated -Arrival act-checkpoints -HostRegion USA
+./Tests/Test-Kelethin.ps1 -Automated -Arrival act-checkpoints -HostRegion Europe
 ```
 
 Each act gets a fresh disposable Universal library. The three native processes per case use the regular savepoint, RTA import and save, then the pause menu load after recovery. The test deliberately damages a **copy** of the newest generation and restores the previous intact generation into another directory. It compares both runs and the shared character, checks the updated hero bytes in the CON slot, and reads the serialized US and European memory cards for both campaigns. The loaded player must return within one world unit of the previous session's final position.

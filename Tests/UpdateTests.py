@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT/"engine/build/release-preview" if os.environ.get("CHAMPIONS_PREPARE_ONLY")=="1" else ROOT
 spec = importlib.util.spec_from_file_location("updates", ROOT/"Linux/updates.py")
 updates = importlib.util.module_from_spec(spec)
@@ -21,6 +21,37 @@ tag = "v"+(ROOT/"VERSION").read_text().strip()
 data = (OUTPUT/updates.ASSET).read_bytes()
 info = dict(tag_name=tag, draft=False, prerelease=False, assets=[
     dict(name="Champions-Setup.zip"), dict(name=updates.ASSET, digest="sha256:"+hashlib.sha256(data).hexdigest())])
+
+
+class TrialCleanup(unittest.TestCase):
+    def test_cleanup_scope(self):
+        sys.path.insert(0, str(ROOT/"engine/tests"))
+        try:
+            from trial_artifacts import trial_directory
+        finally:
+            sys.path.pop(0)
+        with tempfile.TemporaryDirectory() as tmp:
+            build = Path(tmp)
+            fixture = build/"kelethin-playtest"
+            fixture.mkdir()
+            with trial_directory(build, "kelethin-") as success:
+                (success/"capture").touch()
+            self.assertFalse(success.exists())
+            with self.assertRaises(AssertionError):
+                with trial_directory(build, "kelethin-") as failed:
+                    (failed/"run.log").touch()
+                    raise AssertionError("simulated failure")
+            with trial_directory(build, "travel-", keep=True) as kept:
+                (kept/"run.log").touch()
+            with trial_directory(build, "road-", preserve=("Universal",)) as road:
+                (road/"Universal").mkdir()
+                (road/"Universal/current").touch()
+                (road/"capture").touch()
+            self.assertTrue((road/"Universal/current").exists())
+            self.assertFalse((road/"capture").exists())
+            self.assertTrue(fixture.exists())
+            self.assertTrue((failed/"run.log").exists())
+            self.assertTrue((kept/"run.log").exists())
 
 
 class Updates(unittest.TestCase):
@@ -60,6 +91,28 @@ class Updates(unittest.TestCase):
                 self.assertGreater(linux.getmember(prefix+name).size, 0)
             source = "Launcher/OnlineRoom.cs"
             self.assertEqual(win.read(source).replace(b"\r\n", b"\n"), linux.extractfile(prefix+source).read())
+
+    def test_linux_update_dialog_focus(self):
+        # Exercise the shipped animation without a display or system Tk.
+        from unittest.mock import Mock
+        with tarfile.open(OUTPUT/updates.ASSET) as archive:
+            source = archive.extractfile("Champions-Reborn/Linux/scenery.py").read()
+        namespace = {}
+        with patch.dict(sys.modules, {"tkinter": Mock()}):
+            exec(compile(source, "Linux/scenery.py", "exec"), namespace)
+        scene = object.__new__(namespace["Scenery"])
+        scene.canvas = canvas = Mock()
+        scene.scene, scene.phase, scene.sparks = 0, 0, []
+        canvas.winfo_viewable.return_value = True
+        canvas.focus_displayof.side_effect = [KeyError("__tk__messagebox"), None, canvas]
+        scene.animate()
+        self.assertEqual(scene.phase, 0)
+        canvas.after.assert_called_once_with(500, scene.animate)
+        canvas.after.call_args.args[1]()
+        self.assertEqual(scene.phase, 0)
+        canvas.after.call_args.args[1]()
+        self.assertGreater(scene.phase, 0)
+        canvas.after.assert_called_with(60, scene.animate)
 
     def test_linux_portable(self):
         with tarfile.open(OUTPUT/updates.ASSET,"r:gz") as archive:
@@ -218,12 +271,18 @@ class Updates(unittest.TestCase):
         # relying on an older installation to supply missing headers.
         headers = (ROOT/"engine/runtime/include").rglob("*.hpp")
         paths = [p.relative_to(ROOT).as_posix() for p in headers]
-        paths += ["engine/tests/renderer.cpp", "engine/tests/frame_audit.py",
+        paths += ["engine/tests/fixtures/packs/nova/manifest.json",
                   "engine/scripts/rta_saves.py","engine/scripts/rta_campaigns.py",
                   "engine/scripts/rta_assets.py","engine/tools/native_assets.cpp"]
         for pattern in ("scripts/con_*.py","tools/campaign_*.hpp"):
             paths.extend(p.relative_to(ROOT).as_posix() for p in (ROOT/"engine").glob(pattern))
         with zipfile.ZipFile(OUTPUT/"Champions-Setup.zip") as win, tarfile.open(OUTPUT/updates.ASSET) as linux:
+            for names in (win.namelist(), [n.removeprefix("Champions-Reborn/") for n in linux.getnames()]):
+                for name in names:
+                    if name.startswith("engine/tests/") and not name.endswith("/"):
+                        self.assertEqual(name, "engine/tests/fixtures/packs/nova/manifest.json")
+                    self.assertNotIn(name, ("engine/scripts/gow2_health.py", "engine/scripts/gt4_core.py",
+                                             "engine/scripts/build_web.sh", "engine/scripts/speedcheck.py"))
             for name in paths:
                 expected = (ROOT/name).read_bytes()
                 self.assertEqual(win.read(name), expected, name)

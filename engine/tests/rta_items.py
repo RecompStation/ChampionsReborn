@@ -115,7 +115,7 @@ if __name__=='__main__':
             target = root/('lobby-'+run)
             Path(staging).rename(target)
             try:
-                subprocess.run(['dotnet','run','-c','Release','--project','RoomTests','--',
+                subprocess.run(['dotnet','run','-c','Release','--project','Tests/RoomTests','--',
                                 '--game','--party-pair','--launcher-defaults','--item-collection','--verify-import','--verify-gameplay',
                                 '--eu-guest' if european else '--eu-host'],cwd=ROOT,check=True,
                                env=dict(os.environ,RTA_DISC_IMPORT=run))

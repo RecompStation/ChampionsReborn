@@ -5,13 +5,13 @@
 Use the installed donor indexes and local RTA discs. Run these commands from the repository root. Add `-HostRegion Europe` for PAL or set `-DonorRegion` independently.
 
 ```powershell
-./Test-Kelethin.ps1 -Route populated,acts
-./Test-Kelethin.ps1 -Travel populated,garden,hate1
-./Test-Kelethin.ps1 -Automated -Route populated,acts
-./Test-Kelethin.ps1 -Automated -Route populated,acts -Party
-./Test-Kelethin.ps1 -Automated -Route populated,acts -ImportFrom $library
-./Test-Kelethin.ps1 -Automated -Travel encounter,anthill1
-./Test-Kelethin.ps1 -Automated -Travel populated,walk,island2
+./Tests/Test-Kelethin.ps1 -Route populated,acts
+./Tests/Test-Kelethin.ps1 -Travel populated,garden,hate1
+./Tests/Test-Kelethin.ps1 -Automated -Route populated,acts
+./Tests/Test-Kelethin.ps1 -Automated -Route populated,acts -Party
+./Tests/Test-Kelethin.ps1 -Automated -Route populated,acts -ImportFrom $library
+./Tests/Test-Kelethin.ps1 -Automated -Travel encounter,anthill1
+./Tests/Test-Kelethin.ps1 -Automated -Travel populated,walk,island2
 ```
 
 For the import test set `$library` to the directory containing the Universal library's `current` pointer. The test copies only that generation into the isolated travel directory. Reborn mounts the temporary library read-only with no library session. The ordinary campaign and original library are untouched.

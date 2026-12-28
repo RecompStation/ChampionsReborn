@@ -10,6 +10,7 @@ import struct
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from trial_artifacts import trial_directory
 import native_scene
 from native_scene import ENGINE, rta_profile
 from con_entry_assets import prepare
@@ -1085,6 +1086,7 @@ def verify_travel(folder,game,home,arrivals):
 
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--keep-artifacts", action="store_true", help="Keep successful trial files")
     parser.add_argument("iso",type=Path)
     parser.add_argument("donor",type=Path)
     parser.add_argument("--prepared",type=lambda p:Path(p).resolve(),
@@ -1171,7 +1173,7 @@ def run():
     if args.arrival=="fall" and args.play:
         parser.error("The forced fall requires an automated disposable card")
     if args.arrival in ("clear","quest","forest","caves","gear","walk","respawn","journey","campaign","faydark","greetings","thareil","checkpoint","act-checkpoints","campaign-checkpoint","pending-checkpoint","cancel-checkpoint","acceptance") and args.play:
-        parser.error("This test fixture requires -Automated via Test-Kelethin.ps1")
+        parser.error("This test fixture requires -Automated via Tests/Test-Kelethin.ps1")
     iso = args.iso.resolve()
     profile = rta_profile.identify(iso)
     game = profile["game"]
@@ -1186,8 +1188,7 @@ def run():
             return play(iso,game,folder,env,"isolated checkpoints")
     if args.route:
         import con_routes
-        with tempfile.TemporaryDirectory(prefix="routes-",dir=ENGINE/"build") as temp:
-            folder=Path(temp).resolve()
+        with trial_directory(ENGINE/"build", "routes-", args.keep_artifacts) as folder:
             if args.import_from:
                 import shutil
                 version=(args.import_from/"current").read_text().strip()
@@ -1283,48 +1284,37 @@ def run():
                 (folder/"interaction-frames.txt").write_text(" ".join(map(str,args.roundtrip_at)))
             if args.play:
                 return play(iso,game,folder,dict(native_scene.kelethin_environment(folder),RTA_CON_TRAVEL="1"),"Temporary route")
-            try:
-                native_scene.capture(iso,profile,folder,False,hub=True,kelethin="links",party=args.party,ranger=args.party)
-                con_routes.verify(folder,game,expected,native_scene,party=args.party)
-                if args.return_arrival:
-                    segment=(folder/"run.log").read_text(errors="replace").split("[travel] visiting ")[-2]
-                    points=[tuple(map(float,p.split(","))) for p in
-                            re.findall(r"\[campaign\] frame=\d+ player=(\S+)",segment)]
-                    if not points or math.dist(points[0],arrival.position)>64 or abs(points[0][2]-arrival.position[2])>24:
-                        raise ValueError("Unexpected return landing")
-                    distance=math.dist(points[-1],alternate.position)
-                    if distance>85 or distance>math.dist(points[0],alternate.position)-20:
-                        raise ValueError("Return walk did not reach the requested exit")
-                    print("Return approach",points[0],points[-1],"distance",distance)
-                if args.import_from:
-                    assert (folder/"current").read_text()==version
-                    assert "[import-preview]" in (folder/"run.log").read_text(errors="replace")
-            finally:
-                log=folder/"run.log"
-                if log.exists():
-                    output=Path(temp).with_suffix(".log")
-                    log.replace(output)
-                    print("Route log",output,flush=True)
+            native_scene.capture(iso,profile,folder,False,hub=True,kelethin="links",party=args.party,ranger=args.party)
+            con_routes.verify(folder,game,expected,native_scene,party=args.party)
+            if args.return_arrival:
+                segment=(folder/"run.log").read_text(errors="replace").split("[travel] visiting ")[-2]
+                points=[tuple(map(float,p.split(","))) for p in
+                        re.findall(r"\[campaign\] frame=\d+ player=(\S+)",segment)]
+                if not points or math.dist(points[0],arrival.position)>64 or abs(points[0][2]-arrival.position[2])>24:
+                    raise ValueError("Unexpected return landing")
+                distance=math.dist(points[-1],alternate.position)
+                if distance>85 or distance>math.dist(points[0],alternate.position)-20:
+                    raise ValueError("Return walk did not reach the requested exit")
+                print("Return approach",points[0],points[-1],"distance",distance)
+            if args.import_from:
+                assert (folder/"current").read_text()==version
+                assert "[import-preview]" in (folder/"run.log").read_text(errors="replace")
             return
     if args.travel:
         import con_travel
         # A full trip set is several GB. Discard it with the scratch card.
-        with tempfile.TemporaryDirectory(prefix="travel-",dir=ENGINE/"build") as temp:
-            folder=Path(temp).resolve()
+        with trial_directory(ENGINE/"build", "travel-", args.keep_artifacts) as folder:
             home,arrivals=con_travel.prepare(iso,args.donor.resolve(),folder,args.travel)
             if args.play:
                 return play(iso,game,folder,dict(native_scene.kelethin_environment(folder),RTA_CON_TRAVEL="1"),
                             "Temporary travel - PgUp/PgDn")
-            try:
-                native_scene.capture(iso,profile,folder,False,hub=True,kelethin="travel")
-                return verify_travel(folder,game,home,arrivals)
-            finally:
-                log=folder/"run.log"
-                if log.exists():
-                    output=folder.parent/(folder.name+".log")
-                    log.replace(output)
-                    print("Travel log",output,flush=True)
-    folder = Path(tempfile.mkdtemp(prefix="kelethin-",dir=ENGINE/"build")).resolve()
+            native_scene.capture(iso,profile,folder,False,hub=True,kelethin="travel")
+            return verify_travel(folder,game,home,arrivals)
+    with trial_directory(ENGINE/"build", "kelethin-", args.keep_artifacts) as folder:
+        return run_trial(args, parser, iso, profile, game, folder)
+
+
+def run_trial(args, parser, iso, profile, game, folder):
     print("Isolated test directory", folder, flush=True)
     if args.arrival in ("clear","gear"):
         test_runner = ENGINE/"build"/("native-"+game)/("kelethin_clear.exe" if os.name=="nt" else "kelethin_clear")

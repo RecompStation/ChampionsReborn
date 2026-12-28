@@ -85,7 +85,7 @@ def package():
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         work = Path(tmp)
-        for name in (home/"release-files.txt").read_text().splitlines():
+        for name in (home/"Packaging/release-files.txt").read_text().splitlines():
             if name.startswith("engine/"):
                 path = work/Path(name).relative_to("engine")
                 path.parent.mkdir(parents=True, exist_ok=True)

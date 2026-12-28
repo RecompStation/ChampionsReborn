@@ -196,9 +196,9 @@ From the repository root, build and test the service with the .NET 10 SDK.
 
 ```powershell
 dotnet build Rooms -c Release
-dotnet run --project RoomTests -c Release -- --rules
-dotnet run --project RoomTests -c Release -- --editions
-dotnet run --project RoomTests -c Release
+dotnet run --project Tests/RoomTests -c Release -- --rules
+dotnet run --project Tests/RoomTests -c Release -- --editions
+dotnet run --project Tests/RoomTests -c Release
 ```
 
 For mixed two-player gameplay tests, add either `--eu-host` or `--eu-guest` to the launcher defaults test below. Run both directions in the hub, then repeat with `RTA_DISC_TRAVEL=1` and `RTA_DISC_LOOT=5` for Blood1. The updated service negotiates `champions.us200.v1.g1` and accepts `CR60` rooms only under that protocol. Setting `RTA_US_SIMULATION=0` before launching selects legacy edition-specific rooms for troubleshooting.
@@ -240,14 +240,14 @@ area using the same seeds as the hub test.
 
 The network tests start a loopback server, exercise two through four seats,
 verify per-frame input order, simulate UDP loss and check relay-only rooms.
-Run `dotnet run --project RoomTests -c Release -- --launcher-modes` to check launcher defaults. For a two-player test with the same defaults, use `dotnet run --project RoomTests -c Release -- --game --party-pair --launcher-defaults` after building the Windows game with a local `engine/games/rta/disc.iso`. For an EU pair, append `--eu-host --eu-guest` and set `RTA_TEST_EU_DISC` to the European ISO path, or keep one matching European ISO under `isos/`. The four-process `--game` regression test remains available. These tests use isolated saves under `engine/games/rta/room-tests`.
+Run `dotnet run --project Tests/RoomTests -c Release -- --launcher-modes` to check launcher defaults. For a two-player test with the same defaults, use `dotnet run --project Tests/RoomTests -c Release -- --game --party-pair --launcher-defaults` after building the Windows game with a local `engine/games/rta/disc.iso`. For an EU pair, append `--eu-host --eu-guest` and set `RTA_TEST_EU_DISC` to the European ISO path, or keep one matching European ISO under `isos/`. The four-process `--game` regression test remains available. These tests use isolated saves under `engine/games/rta/room-tests`.
 
 For the test-only Reborn weapon collection, run `python engine/tests/rta_items.py <fixture>` with the ID of a disposable US hub guest save from the browser test. This prepares separate guest copies for both host directions, verifies names and drop records, samples native loot and merchant rolls and checks that Emberfang changes hands after the guest drops it.
 
 Game tests remove their own temporary files on exit, including on failure. For a host import check, set `RTA_DISC_IMPORT` to the 32-character ID of a retained guest save fixture with a single character in slot 1 and append `--host-import` to the two-player command. It checks both peers against the saved alignment and mission flags at difficulty index 1. Guest import fixtures and screenshots requested with `RTA_DISC_SHOTS=1` remain available. Pass `--keep-artifacts` to retain the full run folder for debugging.
 
 Windows and Linux builds keep the current compiler cache per ISO edition. Under the build lock, the builder removes superseded caches and abandoned temporary builds it can identify as its own. Unrecognized folders and installed versions in `.updates` are left alone.
-Running package.py also creates Champions-Rooms.zip when Rooms is present.
+Running Packaging/package.py also creates Champions-Rooms.zip when Rooms is present.
 
 ## Attribution
 

@@ -147,7 +147,14 @@ class Scenery:
 
     def animate(self):
         c = self.canvas
-        moving = c.winfo_viewable() and c.focus_displayof() and self.scene!=3
+        moving = c.winfo_viewable() and self.scene != 3
+        if moving:
+            try:
+                moving = c.focus_displayof() is not None
+            except KeyError:
+                # Tk owns modal dialogs such as .__tk__messagebox. They have
+                # no Python widget for Tkinter to look up. Retry after dismissal.
+                moving = False
         if moving:
             self.phase = (self.phase+.8)%180
             for i,x in enumerate(self.sparks):

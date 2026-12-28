@@ -6,6 +6,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
-  <ItemGroup><Compile Include="../Launcher/OnlineRoom.cs" Link="OnlineRoom.cs" /></ItemGroup>
-  <ItemGroup><EmbeddedResource Include="../Launcher/ConRegions.delta" LogicalName="ConRegions.delta" /></ItemGroup>
+  <ItemGroup><Compile Include="../../Launcher/OnlineRoom.cs" Link="OnlineRoom.cs" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="../../Launcher/ConRegions.delta" LogicalName="ConRegions.delta" /></ItemGroup>
 </Project>

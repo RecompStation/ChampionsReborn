@@ -12,6 +12,7 @@ import tempfile
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
+from trial_artifacts import trial_directory
 from con_entry import ENGINE, campaign_inputs, faydark_inputs, rta_profile
 from con_checkpoint import checkpoint_environment, lib
 
@@ -391,6 +392,7 @@ def check(iso, assets, output,source=None,clear=False,greater=None,river=None,or
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--keep-artifacts", action="store_true", help="Keep successful trial files")
     parser.add_argument("iso",type=Path)
     parser.add_argument("assets",type=Path)
     parser.add_argument("--import-from",type=Path,
@@ -412,6 +414,8 @@ if __name__=="__main__":
         parser.error("Choose one starting library")
     if args.clear and not args.import_from:
         parser.error("--clear requires --import-from")
-    folder=Path(tempfile.mkdtemp(prefix="road-checkpoint-",dir=ENGINE/"build")).resolve()
-    print(folder,flush=True)
-    check(args.iso.resolve(),args.assets.resolve(),folder,args.import_from,args.clear,args.greater_from,args.river_from,args.orc_from,args.depths_from,args.gate_from,args.return_to_forest)
+    # Later stages cold-load the Universal library from the preceding stage.
+    with trial_directory(ENGINE/"build", "road-checkpoint-", args.keep_artifacts,
+                         preserve=("Universal",)) as folder:
+        print(folder,flush=True)
+        check(args.iso.resolve(),args.assets.resolve(),folder,args.import_from,args.clear,args.greater_from,args.river_from,args.orc_from,args.depths_from,args.gate_from,args.return_to_forest)

@@ -165,7 +165,7 @@ def main():
                 inputs.append((profile['game'],elf,profile['game']!='rta',seat,count))
     check(inputs,"No extracted disc found")
     packets=[Machine(elf,pal,seat).build(seat,count) for _,elf,pal,seat,count in inputs]
-    result=subprocess.run(['dotnet','RoomTests/bin/Release/net10.0/RoomTests.dll','--native-datagrams'],
+    result=subprocess.run(['dotnet','Tests/RoomTests/bin/Release/net10.0/RoomTests.dll','--native-datagrams'],
         input=''.join(p.hex()+'\n' for p in packets),capture_output=True,text=True,timeout=60)
     check(result.returncode==0,result.stderr)
     returned=[bytes.fromhex(line[9:]) for line in result.stdout.splitlines() if line.startswith('DATAGRAM ')]

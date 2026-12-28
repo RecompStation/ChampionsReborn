@@ -5,7 +5,7 @@ import os
 import subprocess
 import zipfile
 
-root = Path(__file__).resolve().parent
+root = Path(__file__).resolve().parents[1]
 OUTPUT = root/"engine/build/release-preview" if os.environ.get("CHAMPIONS_PREPARE_ONLY")=="1" else root
 sys.path.insert(0, str(root/"engine/scripts"))
 import rta_content
@@ -13,7 +13,7 @@ sys.path.insert(0, str(root/"Linux"))
 from project_package import settings
 project_files = settings(root)
 reference, pack, loader = rta_content.distribution(root/"Content")
-files = (root / 'release-files.txt').read_text(encoding='utf-8').splitlines()
+files = (root / 'Packaging/release-files.txt').read_text(encoding='utf-8').splitlines()
 if len(files) != len(set(files)):
     raise ValueError('Duplicate release entry')
 # Keep the checkout launcher independent of the fingerprint stamped for players.

@@ -1,8 +1,9 @@
 param([switch]$KeepArtifacts)
 
 $previousSaves = $env:RTA_SAVES
+$success = $false
 $run = $null
-Push-Location -LiteralPath (Join-Path $PSScriptRoot engine) -ErrorAction Stop
+Push-Location -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) engine) -ErrorAction Stop
 try {
     $build = (Resolve-Path -LiteralPath .\build -ErrorAction Stop).Path
     $id = "smoke-$([Guid]::NewGuid().ToString('N'))"
@@ -18,13 +19,14 @@ try {
     foreach($k in 0..5){$a+=@('--press',"$($k*22+2700):down:6")}
     $a+=@('--press','2900:right:7')
     foreach($n in 30..58){$a+=@('--press',"$($n*100):cross",'--press',"$($n*100+50):start")}
-    .\build\native-rta\ps2run.exe --disc games/rta/disc.iso --game-dir games/rta --memcard (Join-Path $run.FullName test.ps2) --frames 6000 --frames-dir $frames.FullName --frame-every 300 @a 2>&1 | Out-File $log
+    .\build\native-rta\ps2run.exe --no-record --disc games/rta/disc.iso --game-dir games/rta --memcard (Join-Path $run.FullName test.ps2) --frames 6000 --frames-dir $frames.FullName --frame-every 300 @a 2>&1 | Out-File $log
     Get-Content $log -Tail 4
     if ($LASTEXITCODE -ne 0) { throw "Smoke test failed ($LASTEXITCODE)" }
+    $success = $true
 } finally {
     $env:RTA_SAVES = $previousSaves
     Pop-Location
-    if ($run -and $KeepArtifacts) {
+    if ($run -and ($KeepArtifacts -or !$success)) {
         Write-Host "Test artifacts in $($run.FullName)"
     } elseif ($run) {
         $run.Refresh()

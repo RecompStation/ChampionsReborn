@@ -13,7 +13,7 @@ PAIRS = ("uu", "ue", "eu", "ee")  # RTA first, then CON
 
 def play(case):
     env = {k:v for k,v in os.environ.items() if not k.startswith(("RTA_DISC_", "RTA_TEST_CON_"))}
-    cmd = ["dotnet", "RoomTests/bin/Release/net10.0/RoomTests.dll",
+    cmd = ["dotnet", "Tests/RoomTests/bin/Release/net10.0/RoomTests.dll",
            "--game", "--party-pair", "--launcher-defaults", "--native-con", "--con-smoke"]
     for seat, (rta, con) in zip(("host","guest"), (case[:2], case[2:])):
         if rta == "e":

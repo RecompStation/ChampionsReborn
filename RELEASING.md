@@ -39,7 +39,7 @@ the current version. Keep backups before updating if you may need to roll back.
 
 ## Prepare both downloads
 
-1. Set VERSION to a higher three-part number without a v. The first package is 0.1.0. For the next patch use 0.1.1. Update release-files.txt for new runtime dependencies and Linux/package_linux.py for Linux-specific files.
+1. Set VERSION to a higher three-part number without a v. The first package is 0.1.0. For the next patch use 0.1.1. Update Packaging/release-files.txt for new runtime dependencies and Linux/package_linux.py for Linux-specific files.
 2. Close Champions. From PowerShell at the project root with the .NET 10 SDK and Python 3 installed, run:
 
    ~~~powershell

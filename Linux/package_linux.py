@@ -16,7 +16,7 @@ sys.path.insert(0, str(root/"Linux"))
 from project_package import settings
 project_files = settings(root)
 reference, pack, loader = rta_content.distribution(root/"Content")
-sources = (root / "release-files.txt").read_text(encoding="utf-8").splitlines()
+sources = (root / "Packaging/release-files.txt").read_text(encoding="utf-8").splitlines()
 subprocess.run(["dotnet","publish",str(root/"Linux/Bridge.csproj"),"-c","Release","-r","linux-x64",
                 "--self-contained","true","-p:PublishSingleFile=true","-p:EnableCompressionInSingleFile=true",
                 f"-p:GameplayHash={reference}","-p:DebugType=None","-o",str(root/"Linux/bin/portable")],check=True)

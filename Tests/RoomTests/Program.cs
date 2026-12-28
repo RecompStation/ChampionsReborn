@@ -1143,8 +1143,7 @@ try
             {
                 await game.proc.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(6));
                 var log = await game.log;
-                if(args.Contains("--keep-artifacts"))
-                    File.WriteAllText(Path.Combine(saves,$"client-{game.proc.Id}.log"),log);
+                File.WriteAllText(Path.Combine(saves,$"client-{game.proc.Id}.log"),log);
                 Console.WriteLine(string.Join("\n", log.Split('\n').Where(l => l.StartsWith("[room]") || l.StartsWith("[skills] cast"))));
                 if(launcherDefaults && Eu(0)!=Eu(1) &&
                    (!log.Contains("US 2.00 simulation negotiated") ||
@@ -1204,6 +1203,7 @@ try
                 if(log.Contains("local solo start confirmed")!=(legacyRoom!=null))
                     throw new Exception("Unexpected solo start path");
                 Console.WriteLine(legacyRoom==null?"Online host-only campaign verified":"Confirmed offline fallback verified");
+                artifacts.Passed = true;
                 return;
             }
             string talker=Environment.GetEnvironmentVariable("RTA_DISC_GUEST")=="1"?"P2":"P1";
@@ -1670,6 +1670,7 @@ try
             }
             if(frameTest && controllerDigest!=null && completed==count) Console.WriteLine($"Verified {count} relay seats with matching controller digest {controllerDigest}");
             if (completed != count) throw new Exception(frameTest ? $"Native controller test passed for {completed}/{count} players" : pair ? "Pair ownership test failed" : "Not all games reached 300 input frames");
+            artifacts.Passed = true;
         }
         finally
         {
@@ -1959,6 +1960,7 @@ sealed partial class OnlineRoom
 
 sealed class GameTestArtifacts(string root, string state, bool keep) : IDisposable
 {
+    public bool Passed { get; set; }
     public bool KeepFixture { get; set; }
     public bool KeepShots { get; set; }
 
@@ -1966,6 +1968,10 @@ sealed class GameTestArtifacts(string root, string state, bool keep) : IDisposab
     {
         try
         {
+            if (!Passed) {
+                Console.Error.WriteLine($"Failed test retained in {root}");
+                return;
+            }
             File.Delete(state);
             File.Delete(Path.Combine(root,"eu.state"));
             if (keep || KeepShots) Console.WriteLine($"Test artifacts in {root}");

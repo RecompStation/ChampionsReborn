@@ -582,7 +582,7 @@ class Skills(unittest.TestCase):
                  RTA_CONTENT_HASH=c.gameplay_hash(self.build()),RTA_CONTENT_V1=data.decode(),
                  RTA_ITEM_NAMES=names)
         pairs=[['--eu-host'],['--eu-guest']]
-        command=['dotnet','run','--no-restore','-c','Release','--project','RoomTests','--']
+        command=['dotnet','run','--no-restore','-c','Release','--project','Tests/RoomTests','--']
         if con_rooms:
             pairs=[['--native-con'],['--native-con','--eu-host','--eu-guest','--con-eu']]
             if mixed_con_rooms:
@@ -593,7 +593,7 @@ class Skills(unittest.TestCase):
             # Multiple regional suites can have a running apphost. Keep
             # the test binary private and reuse it for the second pair.
             build=self.enterContext(tempfile.TemporaryDirectory(dir=ENGINE/'build'))
-            subprocess.run(['dotnet','build','--no-restore','-c','Release','RoomTests','-o',build],
+            subprocess.run(['dotnet','build','--no-restore','-c','Release','Tests/RoomTests','-o',build],
                            cwd=ENGINE.parent,check=True,timeout=120)
             command=['dotnet',str(Path(build)/'RoomTests.dll')]
         for flags in pairs:

@@ -17,7 +17,7 @@ try {
     $output=if ($PrepareOnly) { 'engine/build/release-preview' } else { '.' }
     dotnet publish Launcher/Champions.csproj "-p:GameplayHash=$gameplay" -c Release -o "$output/Launcher/release" "-p:Version=$version"
     if ($LASTEXITCODE) { throw 'Launcher publish failed' }
-    foreach ($script in 'package.py','Linux/package_linux.py','engine/tests/rta_build_cache.py','UpdateTests.py') {
+    foreach ($script in 'Packaging/package.py','Linux/package_linux.py','engine/tests/rta_build_cache.py','Tests/UpdateTests.py') {
         & $python $script
         if ($LASTEXITCODE) { throw "$script failed" }
     }

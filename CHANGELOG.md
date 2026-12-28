@@ -1,3 +1,16 @@
+# Champions Reborn 0.4.3
+
+- Fixed a Linux launcher error that could show `'__tk__messagebox'` when an update finished or another dialog opened. The background animation now pauses while the dialog has focus.
+- Reduced the Windows and Linux setup downloads by removing developer tests and unrelated tools.
+
+## Updating from 0.4.1 or 0.4.2
+
+Close the game and back up your saves and settings before updating. On Linux and Steam Deck, the old launcher can still show the popup during this update. If the status says **Installed v0.4.3**, dismiss the dialogs and reopen the original **Champions.sh**. Check that the launcher shows **0.4.3**.
+
+The Universal Save format is unchanged. All players in a multiplayer room should use the same version.
+
+Return to Arms remains the main supported campaign. Champions of Norrath is experimental. Native Linux and Steam Deck gameplay remain unverified for this version.
+
 # Champions Reborn 0.4.2
 
 - Restored save deletion in **Save Game** and **Load Saved Game**. In the primary window during local play, highlight a save and press **Square** on PlayStation, **X** on Xbox or **F** on keyboard by default.

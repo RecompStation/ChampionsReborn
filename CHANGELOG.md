@@ -1,3 +1,12 @@
+# Champions Reborn 0.4.7
+
+- Gate Scrolls in Champions of Norrath now use the original three rotating layers, texture and fade timing from Return to Arms. The surrounding level stays visible during the cast.
+- Fixed large gaps between sentences in HD text, including the Gate Scroll hint in Return to Arms. Save screen columns keep their original spacing.
+
+Use **Check for updates** in the launcher. The Universal Save format is unchanged. Everyone in a multiplayer room should use the same version.
+
+Champions of Norrath remains experimental. Gate Scrolls were tested on Windows with the US and European editions. HD spacing was checked with both editions’ fonts. The exact hint popup still needs visual confirmation in-game. Native Linux and Steam Deck gameplay remain unverified for this version.
+
 # Champions Reborn 0.4.6
 
 - In both campaigns, **Overwrite** now updates only the selected save slot. **New Save** still creates a separate entry. Any duplicates from earlier versions remain available.

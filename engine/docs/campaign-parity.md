@@ -1,5 +1,12 @@
 # P7 · Reborn gameplay parity
 
+See the [active roadmap](campaign-bridge.md#active-roadmap) for current priorities.
+
+<details>
+<summary>Historical parity checks and reproduction steps</summary>
+
+Use these results to investigate reported issues. Earlier acceptance checklists are archived.
+
 ## Level music after 0.4.0
 
 Build the runner and prepare CON once. The audio upgrade reuses existing terrain, speech and room files. The local music bank uses each area's environmental cues (37 slots) or its act theme (21 slots). Seven slots have neither. Battle and story cues still need separate script coverage. No music files belong in a setup archive.
@@ -78,3 +85,5 @@ The joint save probe opens the browser directly. The occupied slot needs Square 
 ## Remaining acceptance
 
 Verify quest changes during confirmation, later rooms, reconnect, imported hero progression and mid-save network disconnect. Both regional launcher `--check` runs passed simulated key rebinding and display checks. Test physical remaps, mouse input, text entry, HUD and settings persistence, live cosmetics, further ability and socket combinations, comparison panels and loot effects. Keep [P5 exceptions](campaign-gap-results.md) open for exact actor and script repairs. Preserve authored balance. Use [targeted checks across all four pairings](campaign-bridge.md#p8-targeted-checks-and-release-acceptance) and reserve one full campaign run for final release testing.
+
+</details>

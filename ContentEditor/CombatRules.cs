@@ -37,7 +37,7 @@ public partial class Editor
             return Field($"{label}  ·  {bounds[0]}–{bounds[1]}",input);
         }
         var intro=Card("Combat rules");
-        intro.Children.Add(Text("Rules run in order. On hit uses credited damage from attacks and spells. Secondary blasts do not trigger more hits. Timings use 60 updates per second.",13));
+        intro.Children.Add(Text("Rules run in order. Hits include attacks and spells. Secondary blasts don’t trigger hits. 60 ticks = 1 second.",13));
         void Add(JsonObject rule){
             (skill["rules"]??=new JsonArray()).AsArray().Add(rule);Changed();Draw(false);
             Scroll.UpdateLayout();
@@ -45,7 +45,8 @@ public partial class Editor
             if(card!=null)Scroll.ScrollToVerticalOffset(card.TranslatePoint(new Point(),Form).Y);
         }
         if((rules?.Count??0)<8)Line(intro,
-            Btn("+ Hit explosion",()=>Add(new(){["event"]="onHit",["action"]="explosion",["visual"]="embers"}),true),
+            Btn("Build a rule…",()=>GuideRule(Add),true),
+            Btn("+ Hit explosion",()=>Add(new(){["event"]="onHit",["action"]="explosion",["visual"]="embers"})),
             Btn("+ Mastery",()=>Add(new(){["event"]="learned",["action"]="damagePercent",["weapon"]="sword"})),
             Btn("+ Rule",()=>Add(new(){["event"]="onHurt",["action"]="heal"})));
         if((rules?.Count??0)<8){
@@ -76,6 +77,9 @@ public partial class Editor
             bool targeted=selectable && Get("recipient")!="self";
             var panel=Card($"Rule {i+1}   ·   {Words(trigger)}   →   {Words(action)}");
             ((Border)panel.Parent).Tag=r;
+            var sentence=Text(RuleSummary(r),15,"#263E46",true);
+            panel.Children.Add(sentence);
+            panel.AddHandler(TextBox.TextChangedEvent,new TextChangedEventHandler((_,_)=>sentence.Text=RuleSummary(r)));
             void ResetDelivery(){
                 r.Remove("delivery");r.Remove("trail");r.Remove("afterFx");
             }
@@ -94,8 +98,8 @@ public partial class Editor
                 }else r.Remove("origin");
             }
             var events=Choices("event").Where(v=>(v!="onContact" || template=="fireRing") && (v!="onCast" || active)).ToArray();
-            Line(panel,Select(r,"event","Trigger",events,ResetTrigger),
-                Select(r,"action","Action",actions.Where(a=>!learned || Modifier(a)).ToArray(),()=>{
+            Line(panel,Select(r,"event","When",events,ResetTrigger),
+                Select(r,"action","Then",actions.Where(a=>!learned || Modifier(a)).ToArray(),()=>{
                     ResetDelivery();r.Remove("recipient");r.Remove("change");r.Remove("footprint");
                     r["amount"]=Get("action")=="freeze"?1:10;r.Remove("growth");
                     r["origin"]=Get("action")=="dash"?"nearestEnemy":enemy?"struckEnemy":"caster";
@@ -185,7 +189,7 @@ public partial class Editor
                     panel.Children.Add(pulses);RefreshPulses();
                 }
             }
-            panel.Children.Add(Text("Conditions   ·   Zero disables a threshold. All checks every enabled condition. Any needs one.",13));
+            panel.Children.Add(Text("Conditions   ·   Set a limit to 0 to turn it off.",13));
             Line(panel,Select(r,"match","Match"),Select(r,"weapon","Equipment"));
             if(Get("match") is "weaponAndAny" or "weaponOrAll")
                 panel.Children.Add(Text(Get("match")=="weaponAndAny"?"Requires the selected equipment and at least one enabled threshold or status.":"Requires the selected equipment or every enabled threshold and status.",12));
@@ -204,7 +208,7 @@ public partial class Editor
         schema=catalog["travelFields"]!.AsObject();
         var areaCard=Card("Targeting and impact");
         if(template!="fireRing"){
-            areaCard.Children.Add(Text("Original actions keep their built-in effects. Aim turns the caster. Use On cast rules to add effects at another location, or replace the action for full control over delivery and visuals.",13));
+            areaCard.Children.Add(Text("Aim turns the caster. Use On cast for extra effects at another location.",13));
             var deliveries=new[]{"ring","cone","bolt","chain","cloud"};
             string delivery=deliveries[0];
             Line(areaCard,Field("Replacement delivery",Choice(deliveries.Select(Words),Words(delivery),v=>delivery=deliveries.Single(x=>Words(x)==v))),
@@ -227,6 +231,7 @@ public partial class Editor
         if((t["facing"]?.ToString()??"unchanged")!="unchanged" ||
            (skill["companions"]!=null && (t["origin"]?.ToString()??"caster")!="caster"))
             Line(areaCard,Value(t,"aimRange","Aim / summon range (ft)"));
+        Section(SkillPage.Art);
         var stages=Card("Visual stages");
         ((Border)stages.Parent).Tag=t;
         if(template=="fireRing")stages.Children.Add(Text("Automatic uses the particle preset. Cones follow the selected arc and each fan lane has a separate trail. Hidden hides only the travelling effect.",12));

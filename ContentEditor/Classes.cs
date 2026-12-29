@@ -27,7 +27,7 @@ public partial class Editor
         Pack.CheckId(name);
         string key=Id+"."+name;
         int slot=Enumerable.Range(8,(int)catalog["classEnd"]!-8).FirstOrDefault(i=>!AllClasses.Any(c=>c["slot"]!.ToString()==i.ToString()));
-        if(slot==0 || JobKeys.Contains(key))throw new InvalidOperationException("Choose a unique class ID and a free class slot.");
+        if(slot==0 || TreeKeys.Contains(key))throw new InvalidOperationException("Choose a unique class ID and a free class slot.");
         var c=source?.DeepClone().AsObject()??DefaultClass(job);
         c["id"]=key;c["slot"]=slot;c["base"]=job;c["displayName"]=Pretty(name).Replace('_',' ');
         if(source==null)switch(template){
@@ -66,9 +66,15 @@ public partial class Editor
         bool native=NativeJobs.Contains(key);
         var c=native?doc["classOverrides"]?[key]?.AsObject():Classes.First(o=>o["id"]!.ToString()==key);
         Heading(native?JobTitle(key):c!["displayName"]!.ToString(),Btn("Duplicate",()=>NewClass(c,key)),Btn("Edit tree",()=>Navigate("Trees",key),true));
+        var specs=Specializations.Where(s=>s["class"]!.ToString()==key).ToArray();
+        if(specs.Length>0){
+            var links=new WrapPanel();
+            foreach(var spec in specs)links.Children.Add(Btn(spec["displayName"]!.ToString(),()=>Navigate("Trees",spec["id"]!.ToString())));
+            Card("Specializations").Children.Add(links);
+        }
         if(c==null){
-            Hint("Original class · Overrides are off. Duplicate to create an independent class or enable settings for this class.");
-            Form.Children.Add(Btn("Enable original class override",()=>{
+            Hint("Duplicate to create a class, or edit this class for your pack.");
+            Form.Children.Add(Btn("Edit for this pack",()=>{
                 (doc["classOverrides"]??=new JsonObject()).AsObject()[key]=DefaultClass(key);Changed();Draw(false);
             }));return;
         }
@@ -170,17 +176,21 @@ public partial class Editor
         }
         int starter=c["starter"]?.GetValue<int>()??0;
         gear.Children.Add(Field("Additional starting skill",Choice(spells.Keys,spells.FirstOrDefault(p=>p.Value==starter).Key??"Missing skill",s=>{c["starter"]=spells[s];Changed();})));
-        if(native)Form.Children.Add(Btn("Disable override",()=>{
+        if(native)Form.Children.Add(Btn("Restore original class",()=>{
             Links.Remove(key);doc["classOverrides"]!.AsObject().Remove(key);Changed();Refresh(false);
         }));
-        else Form.Children.Add(Btn("Delete class",()=>{
+        else Form.Children.Add(Btn("Delete class",()=>RemoveClassEntry(key,c)));
+    }
+    void RemoveClassEntry(string key,JsonObject c){
+            if(AllSpecializations.Any(s=>s["class"]!.ToString()==key))
+                throw new InvalidOperationException("Move or delete this class’s specializations first.");
             int slot=c["slot"]!.GetValue<int>();
             var restricted=Items.FirstOrDefault(x=>slot<16?((x["classMask"]?.GetValue<int>()??0)&(1<<slot))!=0:x["classSlots"]?.AsArray().Any(v=>(int)v! ==slot)==true);
             if(restricted!=null)throw new InvalidOperationException($"Remove this class from {ItemTitle(restricted)} before deleting it.");
-            if(!Confirm("Delete "+key+" and its tree? Saves using this class need the previous pack."))return;
+        ConfirmRemoval("Classes",key,()=>{
             foreach(var skill in Skills.Where(s=>s["tree"]!.ToString()!="all" && Assigned(s).Contains(key)))
                 SetAssignments(skill,Assigned(skill).Where(k=>k!=key));
             doc["skillTrees"]?.AsObject().Remove(key);Links.Remove(key);doc["classes"]!.AsArray().Remove(c);Navigate("Classes");
-        }));
+        });
     }
 }

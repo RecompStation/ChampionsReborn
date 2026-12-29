@@ -32,6 +32,16 @@
 !/Tests/*.ps1
 !/Tests/README.md
 !/Tests/UpdateTests.py
+!/Tests/Fixtures/
+/Tests/Fixtures/*
+!/Tests/Fixtures/Reborn/
+/Tests/Fixtures/Reborn/*
+!/Tests/Fixtures/Reborn/manifest.json
+!/Tests/Fixtures/packs/
+/Tests/Fixtures/packs/*
+!/Tests/Fixtures/packs/*/
+/Tests/Fixtures/packs/*/*
+!/Tests/Fixtures/packs/*/manifest.json
 !/Tests/RoomTests/
 /Tests/RoomTests/*
 !/Tests/RoomTests/RoomTests.csproj

@@ -16,8 +16,11 @@ default_content = root / 'Content'
 if __name__ == '__main__' and os.getenv("REBORN_EDITOR_SMOKE") == "1":
     fixture = tempfile.TemporaryDirectory()
     default_content = Path(fixture.name) / "Content"
-    for folder in ("Base", "Reborn", "Official/nova"):
-        shutil.copytree(root / "Content" / folder if folder == "Base" else root / "engine/tests/fixtures/packs" / Path(folder).name, default_content / folder)
+    fixtures = root / "Tests/Fixtures"
+    shutil.copytree(root / "Content/Base", default_content / "Base")
+    shutil.copytree(fixtures / "Reborn", default_content / "Reborn")
+    shutil.copytree(fixtures / "packs/nova", default_content / "Official/nova")
+    shutil.copytree(fixtures / "packs", default_content / "Expansions/_samples")
 
 
 def enhancement_properties():
@@ -129,6 +132,120 @@ def tree_catalogue():
 CREATURE_PREVIEWS="amphian ant antqueen archer1 beetle bubonian cthulu cyclops cyclops2 dozekar drachnid droid froglock ghoul goblin g_spawn hag innoruuk kobold ldemon minotaur ogre orc raloszek rat rondo samurai sant scorpion sickcyc snobeast spider udk ulthork warboar wraith".split()
 
 
+def samples(content):
+    library = content/'Expansions'/'_samples'
+    # A locally authored pack can be disabled and restored without a template.
+    folders = {}
+    for parent in (library, content/'Expansions', content/'DisabledSamples'):
+        if c.linked(parent):
+            continue
+        for folder in sorted(parent.glob('*')):
+            key = folder.name.replace('-', '_') if parent == library else folder.name
+            if not c.valid(key) or key in ('base', 'reborn') or c.linked(folder) or not (folder/'manifest.json').is_file():
+                continue
+            folders.setdefault(key, folder.name)
+    for key, name in sorted(folders.items()):
+        active = content/'Expansions'/key
+        parked = content/'DisabledSamples'/key
+        yield dict(id=key, folder=name, enabled=(active/'manifest.json').is_file(),
+                   saved=parked.exists(), official=(content/'Official'/key).exists())
+
+
+def check_switch(entry, content, sources, details=None):
+    """Preview the same checks that run immediately before the actual move."""
+    key, enable = entry['id'], not entry['enabled']
+    active = content/'Expansions'/key
+    parked = content/'DisabledSamples'/key
+    template = content/'Expansions'/'_samples'/entry['folder']
+    source, target = (parked, active) if enable else (active, parked)
+    fresh = enable and not entry['saved']
+    if fresh:
+        source = template
+    manifest = source/'manifest.json'
+    for path in (active.parent, parked.parent, active, parked, template, manifest):
+        c.require(not c.linked(path), 'Cannot move linked sample paths.')
+    c.require(not target.exists() or (target.is_dir() and not any(target.iterdir())),
+              'Another copy already exists in ' + str(target))
+    sources = sources.copy()
+    if enable:
+        c.require(manifest.stat().st_size <= 131072, 'This pack is too large (128 KiB maximum).')
+        data = manifest.read_bytes()
+        info = json.loads(data.decode('utf-8-sig'), object_pairs_hook=c.unique)
+        c.require(info['id'] == key, 'Pack ID differs from folder.')
+        c.require(key not in sources, 'A pack with this ID is already installed.')
+        sources[key] = data
+    else:
+        data = sources.pop(key)
+    if details is not None:
+        try:
+            pack = json.loads(data)
+            if isinstance(pack, dict) and isinstance(pack.get('requires'), dict):
+                details['requires'] = pack['requires']
+                details['version'] = pack.get('version')
+        except ValueError:
+            pass  # An unreadable active pack can still be disabled.
+    # Check the resulting set before moving any files, including dependents and slot conflicts.
+    try:
+        check_build(sources)
+    except ValueError as exc:
+        if enable and str(exc) == 'Duplicate skill slot or ID':
+            for name, raw in sources.items():
+                if name == key:
+                    continue
+                slots = {s['slot'] for s in json.loads(raw).get('skills', [])}
+                for skill in info.get('skills', []):
+                    if skill['slot'] in slots:
+                        raise ValueError(f"Skill number {skill['slot']} is already used by {name}.") from exc
+        raise
+    return source, target, fresh
+
+
+def test_packs(content):
+    sources = dict(c.inputs(content, 'rta'))
+    rows = list(samples(content))
+    # The launcher uses the gameplay fingerprint, not the number of folders.
+    # Art-only changes can share the standard library.
+    result = dict(rows=rows)
+    try:
+        official = check_build(dict(c.inputs(content, 'rta', bundled=True)))
+        result['modified'] = c.gameplay_hash(check_build(sources)) != c.gameplay_hash(official)
+    except (ValueError, TypeError, KeyError, OSError, IndexError, AttributeError) as exc:
+        result['problem'] = str(exc) or 'Check installed packs.'
+    for row in rows:
+        if row['official']:
+            continue
+        try:
+            check_switch(row, content, sources, row)
+        except (ValueError, TypeError, KeyError, OSError, IndexError, AttributeError) as exc:
+            row['blocked'] = str(exc) or 'Check this pack before switching.'
+    return result
+
+
+def toggle_sample(request, content):
+    key, enable = request['id'], request['enable']
+    entry = next((row for row in samples(content) if row['id'] == key), None)
+    c.require(entry and not entry['official'] and type(enable) is bool and entry['enabled'] != enable,
+              'Pack status changed. Refresh Test packs.')
+    source, target, fresh = check_switch(entry, content, dict(c.inputs(content, 'rta')))
+    target.parent.mkdir(exist_ok=True)
+    if fresh:
+        template = source
+        c.require(not any(c.linked(p) for p in template.rglob('*')), 'Linked sample asset.')
+        staging = content/'DisabledSamples'
+        staging.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=staging) as temp:
+            source = Path(temp)/key
+            shutil.copytree(template, source)
+            if target.exists():
+                target.rmdir()
+            source.rename(target)
+    else:
+        if target.exists():
+            target.rmdir()
+        source.rename(target)
+    return {}
+
+
 def catalogue():
     bases = {}
     for i, key in enumerate(c.BASES):
@@ -142,11 +259,14 @@ def catalogue():
             try:
                 info = json.loads((path/'manifest.json').read_bytes())
                 items = {x['id']: x['type'] for x in info['definitions'] if 'type' in x}
-                packs[path.name.lower()] = dict(items=items,gear=[x for x in info['definitions'] if x.get('type') in c.CLASS_GEAR or x.get('type')=='throwing weapon'],version=info['version'],classes=info.get("classes",[]), merchants=info.get('merchants', {}), skillTrees=info.get("skillTrees",{}),skills=info.get("skills",[]),skillSlots=[s['slot'] for s in info.get('skills',[])])
+                packs[path.name.lower()] = dict(items=items,gear=[x for x in info['definitions'] if x.get('type') in c.CLASS_GEAR or x.get('type')=='throwing weapon'],version=info['version'],classes=info.get("classes",[]),
+                    specializations=info.get("specializations",[]), specializationLevel=info.get("specializationLevel"),
+                    classOverrides=info.get('classOverrides',{}), bindings=info.get('bindings',{}),
+                    merchants=info.get('merchants', {}), skillTrees=info.get("skillTrees",{}),skills=info.get("skills",[]),skillSlots=[s['slot'] for s in info.get('skills',[])])
             except (ValueError, KeyError, TypeError):
                 pass  # Validation reports malformed installed packs separately.
     stacks = {c.family(i):c.stack_size(i) for i in range(len(c.BASES)) if c.stack_size(i)>1}
-    return dict(creatureStats=sorted(c.CREATURE_STATS),ruleFields=c.RULE_FIELDS,travelFields=c.TRAVEL_FIELDS,startGear=c.START_GEAR,classEnd=c.trees.CLASS_END,baseStats=c.BASE_STATS,creaturePreviews=CREATURE_PREVIEWS,nativeColumns=native_columns(),effectEvents=c.EFFECT_EVENTS,effectKinds=list(c.EFFECT_RULES),effectRules=c.EFFECT_RULES,nativeSkills=c.NATIVE_SKILLS,skillTrees=tree_catalogue(),slotEnd=c.trees.SKILL_END,treeRows=c.trees.AUTO_Y,treeMaxY=c.trees.MAX_Y,skillIcons=skill_icons(),skillChoices=c.SKILL_CHOICES,skillNumbers=c.SKILL_NUMBERS,bases=bases, stacks=stacks, enhancements=enhancement_properties(),armor=armor_tiers(),
+    return dict(samples=list(samples(default_content)),creatureStats=sorted(c.CREATURE_STATS),ruleFields=c.RULE_FIELDS,travelFields=c.TRAVEL_FIELDS,startGear=c.START_GEAR,classEnd=c.trees.CLASS_END,baseStats=c.BASE_STATS,creaturePreviews=CREATURE_PREVIEWS,nativeColumns=native_columns(),effectEvents=c.EFFECT_EVENTS,effectKinds=list(c.EFFECT_RULES),effectRules=c.EFFECT_RULES,nativeSkills=c.NATIVE_SKILLS,skillTrees=tree_catalogue(),slotEnd=c.trees.SKILL_END,treeRows=c.trees.AUTO_Y,treeMaxY=c.trees.MAX_Y,skillIcons=skill_icons(),skillChoices=c.SKILL_CHOICES,skillNumbers=c.SKILL_NUMBERS,bases=bases, stacks=stacks, enhancements=enhancement_properties(),armor=armor_tiers(),
                 shops=c.SHOPS, stats=list(c.STATS), tiers=list(c.TIERS), rarityColors=c.RARITY_COLORS,
                 requirements=list(c.REQUIRE), elements=list(c.ELEMENTS), packs=packs)
 
@@ -159,26 +279,36 @@ def check_build(sources):
     return blob
 
 
-def skill_warnings(packs, current):
+def skill_warnings(packs, current, issues=None):
     """Non-blocking authoring checks. Gameplay validity is enforced by check_build."""
     warnings=[]
+    def warn(message):
+        warnings.append(message)
+        if issues is not None:
+            issue = dict(message=message, page=page, key=record)
+            if issue not in issues:
+                issues.append(issue)
     classes=c.trees.class_map(packs)
+    specs=c.trees.specialization_map(packs)
     bases={i:base for i,base in classes.values()}
+    bases.update({i:key for key,(i,_) in specs.items()})
     permissions={p['id']:p.get('equipment',c.trees.CLASS_IDS.index(p['base'])) for pack in packs for p in pack.get('classes',[])}
     def flag(job,mask):
+        if job in specs:job=specs[job][1]
         if job in classes:return classes[job][0] if mask&128 else permissions[job]
         return c.trees.CLASS_IDS.index(job)
     skills={s['slot']:s for pack in packs for s in pack.get('skills',[])}
     gear=[g for pack in packs for g in pack['definitions'] if g.get('type') in ('weapon','shield')]
     for s in current.get('skills',[]):
+        page, record = 'Skills', s['id']
         name=s['displayName']
         if s['level']+s['maxRank']-1>60:
-            warnings.append(f"{name} reaches rank {61-s['level']} at level 60. Lower the unlock level or maximum rank.")
+            warn(f"{name} reaches rank {61-s['level']} at level 60. Lower the unlock level or maximum rank.")
         if s.get('native') in (34,49,38,41,84,43,44,45,46,47,98,99):
             n=s['native']
             need=('a shield' if n in (34,49) else 'a two-handed mace or hammer' if n==38 else
                   'a melee weapon' if n in (41,84) else 'a throwing axe' if n in (98,99) else 'a bow and arrows')
-            warnings.append(f'{name} uses {need}. Check equipment access for each selected class.')
+            warn(f'{name} uses {need}. Check equipment access for each selected class.')
             if n in (34,49,43,44,45,46,47):
                 shield=n in (34,49)
                 matches=[g for g in gear if (g['type']=='shield' if shield else
@@ -186,24 +316,24 @@ def skill_warnings(packs, current):
                 # A zero or missing mask delegates to the game. Only make a
                 # definite exclusion claim for explicit, published flags.
                 if matches and all(g.get('classMask') for g in matches):
-                    missing=[job for job in c.trees.assignments(s['tree'],classes)
+                    missing=[job for job in c.trees.assignments(s['tree'],classes,specs)
                              if not any(g['classMask'] & (1<<flag(job,g['classMask'])) or flag(job,g['classMask']) in g.get('classSlots',[]) for g in matches)]
                     if missing:
                         category='shields' if shield else 'bows'
-                        warnings.append(f"{name} / {', '.join(missing)} excluded by all custom {category} in these packs. Original equipment may still work.")
+                        warn(f"{name} / {', '.join(missing)} excluded by all custom {category} in these packs. Original equipment may still work.")
         if s.get('native') in (40,91):
-            warnings.append(f"{name} needs "+('undead targets.' if s['native']==40 else 'nearby corpses.'))
+            warn(f"{name} needs "+('undead targets.' if s['native']==40 else 'nearby corpses.'))
         if s.get('template')=='fireRing' and s.get('status','none')=='none' and s.get('stacking','refresh')!='refresh':
-            warnings.append(name+' has stacking enabled without a status to stack.')
+            warn(name+' has stacking enabled without a status to stack.')
         seen=set()
         for effect in s.get('effects',[]):
             key=(effect['kind'],effect['event'])
-            if key in seen:warnings.append(f"{name} repeats {key[0]} on {key[1]}. Check for duplicate triggers.")
+            if key in seen:warn(f"{name} repeats {key[0]} on {key[1]}. Check for duplicate triggers.")
             if key[1]=='waveHit' and key[0]==s.get('status') and key[0] in ('burn','poison','slow','freeze'):
-                warnings.append(f"{name} applies {key[0]} through both delivery and wave hit. These share a timer.")
+                warn(f"{name} applies {key[0]} through both delivery and wave hit. These share a timer.")
             seen.add(key)
         if any(('damageReduction',e) in seen and ('vulnerability',e) in seen for e in c.EFFECT_EVENTS):
-            warnings.append(name+' increases and reduces incoming damage on the same trigger.')
+            warn(name+' increases and reduces incoming damage on the same trigger.')
     # Propagate prerequisite levels through every branch including replacements,
     # native donors and links to skills supplied by another installed pack.
     required={}
@@ -229,8 +359,9 @@ def skill_warnings(packs, current):
         else:
             parent=(max if p==c.trees.ALL_PARENTS else min)((required[j,k] for k in refs),default=1)
         required[j,i]=max(level,parent)
+        page, record = 'Trees', next((key for key,(slot,_) in classes.items() if slot==j),job)
         if parent>level and (i in skills or any(k in skills for k in refs) or job in current.get('skillTrees',{})):
-            warnings.append(f'{job} / {label} unlocks at level {level}, but its prerequisite path requires level {parent}.')
+            warn(f'{job} / {label} unlocks at level {level}, but its prerequisite path requires level {parent}.')
     return list(dict.fromkeys(warnings))
 
 
@@ -248,7 +379,8 @@ def validate(data, action='validate', content=None):
     installed=next((name for name in bundled if name.lower()==key),None)
     result=dict(hash=c.gameplay_hash(blob), size=len(blob))
     if action=='validate':
-        result['warnings']=skill_warnings([json.loads(raw.decode('utf-8-sig')) for raw in sources.values()],pack)
+        result['issues']=[]
+        result['warnings']=skill_warnings([json.loads(raw.decode('utf-8-sig')) for raw in sources.values()],pack,result['issues'])
     if action in ('promote','demote'):
         c.require(key not in ('base','reborn') and len(names)==1 and
                   (installed is None)==(action=='promote'), 'Pack location changed. Reopen the manifest.')
@@ -350,7 +482,12 @@ def rank_preview(request):
 
 if __name__ == '__main__':
     try:
-        result = rta_pack_art.library(json.load(sys.stdin)) if sys.argv[1]=="library" else rta_pack_art.preview(json.load(sys.stdin)) if sys.argv[1]=='asset' else rank_preview(json.load(sys.stdin)) if sys.argv[1]=='ranks' else catalogue() if sys.argv[1] == 'catalogue' else validate(sys.stdin.buffer.read(),sys.argv[1])
+        if sys.argv[1] == "sample":
+            result = toggle_sample(json.load(sys.stdin), default_content)
+        elif sys.argv[1] == "test-packs":
+            result = test_packs(default_content)
+        else:
+            result = rta_pack_art.library(json.load(sys.stdin)) if sys.argv[1]=="library" else rta_pack_art.preview(json.load(sys.stdin)) if sys.argv[1]=='asset' else rank_preview(json.load(sys.stdin)) if sys.argv[1]=='ranks' else catalogue() if sys.argv[1] == 'catalogue' else validate(sys.stdin.buffer.read(),sys.argv[1])
     except Exception as exc:
         result = {'error': str(exc) or type(exc).__name__}
     print(json.dumps(result))

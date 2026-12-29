@@ -26,36 +26,14 @@ public partial class Editor
     };
 
     void AddSkill()=>NewSkill(null);
-    void NewSkill(JsonObject? source)
-    {
-        var choices=SkillTypes.ToDictionary(pair=>pair.Key,pair=>pair.Value[0]);
-        choices["Badger summon"]="90";
-        choices["Attribute bonus"]="passiveStrength";
-        choices["Chain spell"]="chain";
-        var examples=catalog["packs"]!.AsObject().Where(p=>p.Key!=Id)
-            .SelectMany(p=>p.Value!["skills"]!.AsArray()).Select(s=>s!.AsObject())
-            .Concat(Skills).Where(s=>s["template"]?.ToString()!="riposte")
-            .DistinctBy(s=>s["id"]!.ToString()).ToDictionary(s=>$"Copy · {s["displayName"]} ({s["id"]})");
-        var picker=Choice(choices.Keys.Concat(examples.Keys),"Area spell");
-        var key=source==null
-            ?Ask("New skill","Skill ID without pack prefix","new_skill",Field("Starting template",picker))
-            :Ask("Duplicate skill","New skill ID without pack prefix","skill_copy",
-                Text("Copies class access, effects, progression and text. Each tree gets a separate new node.",13));
-        if(key==null)return;
-        var label=(string)picker.SelectedItem;
-        if(source==null && examples.TryGetValue(label,out var example)){
-            var copy=example.DeepClone().AsObject();
-            copy["tree"]=page=="Trees"?selected:"all";
-            CreateSkill(key,copy,"");
-        }else CreateSkill(key,source,choices[label]);
-    }
-    void CreateSkill(string key,JsonObject? source,string action)
+    void NewSkill(JsonObject? source)=>SkillWizard("Area spell",source);
+    void CreateSkill(string key,JsonObject? source,string action,string? label=null,string? tree=null)
     {
         Pack.CheckId(key);
         if(source?["template"]?.ToString()=="riposte")
             throw new InvalidOperationException("Only one custom riposte can be active. Share this skill through Class trees instead.");
         var uid=Id+"."+key;
-        if(Skills.Any(x=>x["id"]!.ToString()==uid))throw new InvalidOperationException("This skill already exists.");
+        if(Specialization(uid)!=null || Skills.Any(x=>x["id"]!.ToString()==uid))throw new InvalidOperationException("Choose an unused skill ID.");
         var slots=Skills.Select(x=>x["slot"]!.GetValue<int>()).ToHashSet();
         foreach(var pack in catalog["packs"]!.AsObject())
             if(pack.Key!=Id)foreach(var slotId in pack.Value!["skillSlots"]!.AsArray())slots.Add(slotId!.GetValue<int>());
@@ -67,11 +45,12 @@ public partial class Editor
             ["power"]=35,["perRank"]=7,["radius"]=8
         };
         skill["slot"]=slot;skill["id"]=uid;
-        string name=Pretty(key);
+        if(tree!=null)skill["tree"]=tree;
+        string name=label??Pretty(key);
         skill["displayName"]=name[..Math.Min(name.Length,27)].Trim();
         if(source==null)ConfigureAction(skill,action);
         (doc["skills"]??=new JsonArray()).AsArray().Add(skill);
-        if(page=="Trees"){treeFocus="s"+slot;Navigate("Trees",selected);}
+        if(page=="Trees" && selected!="" && (tree==null || tree==selected)){treeFocus="s"+slot;Navigate("Trees",selected);}
         else Navigate("Skills",uid);
     }
 
@@ -107,7 +86,7 @@ public partial class Editor
             picker.Items.Add(item);
             if(id==(skill["icon"]?.GetValue<int>()??0))picker.SelectedItem=item;
         }
-        int donor=new[]{95,55,13,9,4,51,51,51,51,skill["native"]?.GetValue<int>()??1,51}[Math.Max(0,Array.IndexOf(Templates,skill["template"]?.ToString()??""))];
+        int donor=SkillIconId(skill);
         if(skill["template"]==null)Add(0,"No icon",null);
         else Add(0,"Template default",icons[donor.ToString()]);
         string target=selected,slot=skill["template"]==null?"portrait":"icon";
@@ -132,6 +111,9 @@ public partial class Editor
                 Changed();
             }finally{if(redraw)Draw(false);}
         });
+        ChooseGalleryOption(picker,picker.Items.Cast<IconOption>().Select((o,i)=>new LibraryEntry("Icons",i.ToString(),
+            o.Label,"Skill icon",o.Asset==null?OriginalSource:o.Asset.External?"Other packs":CurrentSource,
+            Icon:o.Image,Asset:o.Asset)).ToArray(),"Choose icon");
         return picker;
     }
 
@@ -165,7 +147,8 @@ public partial class Editor
             };
             return Field($"{label}  ·  {limits[0]}–{limits[1]}",box);
         }
-        var presentation=Card("Presentation");
+        Section(SkillPage.Art);
+        var presentation=Card("Icon and animation");
         var description=new TextBox{Text=skill["description"]?.ToString()??"",MaxLength=144};
         description.TextChanged+=(_,_)=>{
             if(description.Text=="")skill.Remove("description");else skill["description"]=description.Text;
@@ -174,7 +157,7 @@ public partial class Editor
         if(template.StartsWith("passive") || template is "trait" or "riposte")
             Line(presentation,Field("Skill icon",IconPicker(skill)));
         else Line(presentation,Field("Skill icon",IconPicker(skill)),Option("animation","Casting motion"));
-        Line(presentation,Field(template.StartsWith("passive")?"Details text  ·  optional":"Details text  ·  leave empty for the original description",description));
+        Line(presentation,Field(template.StartsWith("passive")?"Description (optional)":"Description (blank uses original)",description));
         if(template!="fireRing")return;
         var area=Card("Delivery and visuals");
         area.Children.Add(view);
@@ -188,6 +171,7 @@ public partial class Editor
         if(shape is "bolt" or "chain")Line(area,Amount("range","Range (ft)"));
         if(shape=="chain")Line(area,Amount("targets","Chain hits"));
         if(shape=="cloud" || status!="none")Line(area,Amount("duration",shape=="cloud"?"Cloud and status duration":"Status duration (ticks)"));
+        Section(SkillPage.Effects);
         var secondary=Card("Secondary effects");
         Line(secondary,Option("trigger","Condition"),Amount("chance","Chance (%)"),Amount("bonus","Extra damage"));
         Line(secondary,Option("status","Status"),Amount("drain","Heal on hit (%)"));
@@ -196,7 +180,7 @@ public partial class Editor
             Line(secondary,Option("stacking","Repeated applications"));
             if((skill["stacking"]?.ToString()??"refresh")!="refresh")Line(secondary,Amount("stacks","Stack limit"));
         }
-        secondary.Children.Add(Text("Wounded checks the caster below half health. Finisher checks the target below half health. First affects the first hit only. Burn and poison deal damage every 30 ticks.",13));
+        secondary.Children.Add(Text("Wounded: caster below half health. Finisher: target below half health. Burn and poison hit twice per second.",13));
     }
 
     void ShowMotion(JsonObject skill)
@@ -209,17 +193,16 @@ public partial class Editor
     {
         var skill=Skills.Single(s=>s["id"]!.ToString()==selected);
         ShowMotion(skill);
-        Heading("Skill",EditPlacement(skill),Btn("Duplicate",()=>NewSkill(skill)),Btn("Delete",()=>{
-            if(!Confirm("Remove "+selected+"? This may make existing characters incompatible."))return;
-            foreach(var job in Assigned(skill))Detach(skill,job);
-            Links.Remove(selected);doc["skills"]!.AsArray().Remove(skill);
-            Navigate("Skills");
-        }));
-        Hint(selected+"   ·   "+ClassLabel(skill)+"   ·   All races");
-        var summary=Text("",14,"#215951",true);
-        var basics=Card("Identity and progression");
+        skillPages.Clear();
+        if(shownSkill!=selected)skillPage=SkillPage.Basics;
+        shownSkill=selected;
+        var title=Heading(skill["displayName"]!.ToString(),EditPlacement(skill),Btn("Duplicate",()=>NewSkill(skill)),Btn("Delete",()=>RemoveSkill(skill)));
+        Hint(DescribeSkill(skill));
+        Section(SkillPage.Basics);
+        var summary=new RankGraph();
+        var basics=Card("Skill basics");
         var name=new TextBox{Text=skill["displayName"]!.ToString(),MaxLength=27};
-        name.TextChanged+=(_,_)=>{skill["displayName"]=name.Text;Changed();ShowMotion(skill);};
+        name.TextChanged+=(_,_)=>{title.Text=name.Text;skill["displayName"]=name.Text;Changed();ShowMotion(skill);};
         name.TextChanged+=(_,_)=>{
             if(Records.SelectedItem is ListBoxItem {Content:StackPanel body} && body.Children[0] is TextBlock label)
                 label.Text=name.Text;
@@ -235,38 +218,49 @@ public partial class Editor
                 ? $"Rank {count} requires level {(long)first+count-1}. Characters can only reach level 60." : "";
             unlock.Visibility=unlock.Text==""?Visibility.Collapsed:Visibility.Visible;
         }
-        Line(basics,Number(skill,"slot","Save slot  ·  102–229"),Number(skill,"level","Unlock level  ·  1–60",extra:CheckLevel),
+        Line(basics,Number(skill,"level","Unlock level  ·  1–60",extra:CheckLevel),
             Number(skill,"maxRank","Ranks  ·  1–20",extra:()=>{Update();CheckLevel();}));
         basics.Children.Add(unlock);CheckLevel();
-        basics.Children.Add(Text("Keep published slots stable. Allocate consecutive slots across all packs, starting with Flame Nova at 102.",13));
+        Section(SkillPage.Advanced);
+        var save=Card("Save compatibility");
+        save.Children.Add(Text("Skill ID   ·   "+selected,13));
+        save.Children.Add(Number(skill,"slot","Skill number  ·  102–229"));
+        save.Children.Add(Text("Keep this number to preserve learned ranks. Use consecutive numbers across packs, starting at 102.",13));
+        Section(SkillPage.Power);
         var rankPanel=Card("Rank progression");
-        rankPanel.Children.Add(Text($"Overrides   {skill["progression"]?.AsObject().Count??0}    ·    Rank text   {(skill["rankDescription"]==null?"Automatic":"Custom")}",13));
-        rankPanel.Children.Add(Btn("Edit progression and descriptions…",()=>RankEditor(skill),true));
+        if(skill["progression"] is JsonObject curves && curves.Count>0)
+            rankPanel.Children.Add(Text("Custom progression: "+string.Join(", ",curves.Select(v=>Words(v.Key))),13));
+        rankPanel.Children.Add(Btn("Edit ranks and descriptions…",()=>RankEditor(skill),true));
         if(SkillType(skill)=="Summon")SummonForm(skill);
         else if(template=="native")NativeForm(skill);
+        Section(SkillPage.Effects);
         CombatForm(skill,template);
         CompositeForm(skill,template);
         Effects(skill,template);
+        Section(SkillPage.Art);
         if(template is "trait" or "native")return;
-        var effects=Card(attribute?"Passive bonus":"Casting and scaling");
+        Section(SkillPage.Power);
+        var effects=Card(attribute?"Passive bonus":"Power and cost");
         bool passive=template=="riposte" || attribute;
-        if(!passive)Line(effects,Number(skill,"mana","Mana cost"),Number(skill,"cooldown","Cooldown in ticks"));
+        if(!passive)Line(effects,Number(skill,"mana","Mana cost"),Cooldown(skill));
 
         void Update(){
             int Get(string k)=>int.TryParse(skill[k]?.ToString(),out var n)?n:0;
-            if(attribute){
-                summary.Text=string.Join("     ",Enumerable.Range(1,Math.Clamp(Get("maxRank"),1,20))
-                    .Select(i=>$"Rank {i}   +{Get("power")+(long)(i-1)*Get("perRank")}"));
+            int ranks=Get("maxRank");
+            if(ranks<1 || ranks>20 || Get("power")<=0 || Get("perRank")<0){
+                summary.Visibility=Visibility.Collapsed;
                 return;
             }
-            summary.Text=$"Rank 1   {Get("power")}      ·      Rank {Get("maxRank")}   {Get("power")+((long)Get("maxRank")-1)*Get("perRank")}";
+            summary.Plot(attribute?"Bonus":"Power",Enumerable.Range(0,ranks)
+                .Select(i=>Get("power")+(long)i*Get("perRank")).ToArray());
         }
         Line(effects,Number(skill,"power",attribute?"Bonus at rank 1":"Base power",extra:Update),Number(skill,"perRank",attribute?"Bonus per extra rank":"Power per rank",extra:Update));
         if(template=="fireRing")Line(effects,Number(skill,"radius",ActionKey(skill)=="chain"?"Jump distance (ft)":ActionKey(skill)=="bolt"?"Hit radius (ft)":"Radius in feet  ·  1–30"));
         if(skill["progression"]?["power"]!=null)
-            effects.Children.Add(Text("Power uses your rank override. Open Rank progression for the effective values.",13));
+            effects.Children.Add(Text("Custom power is active. Open Edit ranks to see the values.",13));
         else effects.Children.Add(summary);
         Update();
+        Section(SkillPage.Art);
         effects.Children.Add(Text(template switch{
             "fireRing"=>"Power scales with rank. Choose the action above, then adjust its element and particles.",
             "heal"=>"Restores a percentage of the caster’s health and heals nearby allies.",

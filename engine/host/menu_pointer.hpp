@@ -154,7 +154,10 @@ public:
                 int dx=goal.x-menu.tip.x,dy=goal.y-menu.tip.y;
                 int tolerance=menu.network?4:1;
                 if(std::abs(dx)<=tolerance && std::abs(dy)<=tolerance){
-                    if(choose)command=Action::accept;
+                    if(choose){
+                        ps2::pointer::inventoryClick(menu.table,frame);
+                        command=Action::accept;
+                    }
                     goal={};choose=false;
                 }else if(menu.network){
                     // Only send ordinary stick input in synchronized games.

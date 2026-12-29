@@ -178,11 +178,37 @@ def class_map(packs):
     return result
 
 
-def assignments(value,classes=None):
+def specialization_map(packs):
+    packs=list(packs)
+    classes=class_map(packs)
+    result={}
+    used=set()
+    for pack in packs:
+        entries=pack.get('specializations',[])
+        if type(entries)!=list:raise ValueError('Expected a specialization list')
+        for spec in entries:
+            if type(spec)!=dict or set(spec)-{'slot','class','displayName','description','id'}:
+                raise ValueError('Invalid specialization definition')
+            key,slot,owner=spec.get('id'),spec.get('slot'),spec.get('class')
+            if not isinstance(key,str) or not key.startswith(pack['id']+'.') or key in classes or key in result:
+                raise ValueError('Invalid or duplicate specialization ID')
+            if type(slot)!=int or not 1<=slot<=255 or slot in used:
+                raise ValueError('Use a unique specialization slot from 1 to 255')
+            if not isinstance(owner,str) or owner not in CLASS_IDS and owner not in classes:
+                raise ValueError(f'{key} needs an installed class')
+            if owner in classes and not owner.startswith(pack['id']+'.') and owner.split('.')[0] not in pack['requires']:
+                raise ValueError(f'{key} requires the pack owning {owner}')
+            used.add(slot)
+            result[key]=(CLASS_END+slot,owner)
+    return result
+
+
+def assignments(value,classes=None,specs=None):
     if value=='none':return ()
     ids=CLASS_IDS+tuple(classes or ())
     if value=='all':
         return ids
+    ids+=tuple(specs or ())
     keys=value if isinstance(value,list) else [value]
     if not keys or any(not isinstance(k,str) or k not in ids for k in keys):
         raise ValueError('Choose at least one registered class ID or All classes')
@@ -202,13 +228,19 @@ def layout(packs):
     edits={}
     packs=list(packs)
     classes=class_map(packs)
+    specs=specialization_map(packs)
     for pack in packs:
         for skill in pack.get('skills',[]):
-            skills[skill['slot']]=assignments(skill['tree'],classes)
+            jobs=assignments(skill['tree'],classes,specs)
+            if any(j in specs and not j.startswith(pack['id']+'.') for j in jobs):
+                raise ValueError('Place shared skills from the pack that owns the specialization')
+            skills[skill['slot']]=jobs
         changes=pack.get('skillTrees',{})
         if type(changes)!=dict:raise ValueError('Expected skillTrees object')
         for job,values in changes.items():
-            if job not in TREES and job not in classes or type(values)!=dict:raise ValueError('Unknown tree '+job)
+            if job not in TREES and job not in classes and job not in specs or type(values)!=dict:raise ValueError('Unknown tree '+job)
+            if job in specs and not job.startswith(pack['id']+'.'):
+                raise ValueError('Edit a specialization in its owning pack')
             dest=edits.setdefault(job,{})
             for key,edit in values.items():
                 if key in dest or type(edit)!=dict or set(edit)-{'x','y','parent','replace','match','groups','removed'}:
@@ -219,26 +251,30 @@ def layout(packs):
     owners={'s'+str(s['slot']):p['id'] for p in packs for s in p.get('skills',[])}
     for p in packs:
         for name,changes in p.get('skillTrees',{}).items():
+            if name in specs:
+                for key in changes:
+                    if key in owners and owners[key]!=p['id'] and owners[key] not in p.get('requires',{}):
+                        raise ValueError(f'{name} requires the pack owning {key}')
             if name not in TREES:continue
             for key in changes:
                 if key in owners and owners[key] in p.get('requires',{}):
                     slot=int(key[1:])
                     if name not in skills[slot]:skills[slot]+=(name,)
-    for name in classes:
+    for name in (*classes,*specs):
         for key in edits.get(name,{}):
             if key.startswith('s') and key[1:].isdigit() and int(key[1:]) in skills:
                 slot=int(key[1:])
                 if name not in skills[slot]:skills[slot]+= (name,)
-    if not classes and not edits and all(jobs==('wizard',) for jobs in skills.values()) and len(skills)<=2:
+    if not specs and not classes and not edits and all(jobs==('wizard',) for jobs in skills.values()) and len(skills)<=2:
         return []  # Preserve published Nova identity and original auto placement.
     # A parked slot stays in the skill table to preserve later IDs.
     rows=[(7,slot,0,0,0) for slot,jobs in sorted(skills.items()) if not jobs]
-    for index,job in [*enumerate(CLASS_IDS),*sorted((i,key) for key,(i,_) in classes.items())]:
-        original=TREES[classes[job][1] if job in classes else job]
+    for index,job in [*enumerate(CLASS_IDS),*sorted((i,key) for key,(i,_) in {**classes,**specs}.items())]:
+        original=() if job in specs else TREES[classes[job][1] if job in classes else job]
         changes=dict(edits.get(job,{}))
         added=['s'+str(slot) for slot in sorted(skills) if job in skills[slot]]
         added.extend('a'+str(i) for i in DONORS if 'a'+str(i) in changes)
-        if not added and not changes and job not in classes:continue
+        if not added and not changes and job not in classes and job not in specs:continue
         nodes={'n'+str(i):[x,y,p] for i,(_,_,x,y,p,_) in enumerate(original)}
         for key,edit in list(changes.items()):
             if 'removed' not in edit:continue
@@ -333,8 +369,28 @@ def layout(packs):
     return rows
 
 
-def validate(rows,slots,bases=None):
+def validate(rows,slots,bases=None,specs=None):
     bases=bases or {}
+    specs=specs or {}  # virtual tree ID -> owning class slot
+    for tree,job in specs.items():
+        if not CLASS_END<tree<2*CLASS_END or job not in bases and not 0<=job<7:
+            raise ValueError('Invalid specialization owner')
+        native=TREES[bases[job] if job in bases else CLASS_IDS[job]]
+        def ability(i):
+            if i in DONORS:return tuple(DONORS[i][:2])
+            if i in slots:return (i,1)
+            if 0<=i<len(native):return tuple(native[i][:2])
+            raise ValueError('Unknown skill')
+        main={ability(i) for j,i,*_ in rows if j==job} or {tuple(n[:2]) for n in native}
+        extra=[i for j,i,*_ in rows if j==tree]
+        if any(i not in DONORS and i not in slots for i in extra):
+            raise ValueError('Use a library skill in a specialization')
+        spec={ability(i) for i in extra}
+        if main & spec or len(spec)!=len(extra):
+            raise ValueError('A specialization cannot repeat a skill from its base tree or itself')
+        if sum(bool(kind) for _,kind in main|spec)>MAX_NODES:
+            raise ValueError('Class and specialization together can hold up to 47 learned spells')
+    bases={**bases,**{tree:bases[job] if job in bases else CLASS_IDS[job] for tree,job in specs.items()}}
     parked={i for j,i,*rest in rows if j==7 and rest==[0,0,0] and i in slots}
     if sum(j==7 for j,*_ in rows)!=len(parked):raise ValueError('Invalid unassigned skill')
     rows=[row for row in rows if row[0]!=7]

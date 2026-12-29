@@ -208,6 +208,7 @@ inline unsigned treeTexture(unsigned id,bool emblem=false,const art::Entry* imag
 // junctions are baked for individual classes, so rerouted connections use
 // the cross-section of the straight pipe from the same regional archive.
 inline bool stockPipes(unsigned job){
+    if(job>=classEnd)return false;
     auto &r=registry();
     auto &b=r.branches[job];
     if(!b.size)return true;

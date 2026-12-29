@@ -85,7 +85,7 @@ struct Skill {
     std::string id,title;
     unsigned type,slot,level,ranks,mana,cooldown,power,growth,radius;
     unsigned icon=0;
-    std::bitset<classEnd> classes{};
+    std::bitset<classEnd> classes{},specializations{};
     bool allows(unsigned job)const{return job!=7 && job<classEnd && classes[job];}
     std::string description;
     unsigned shape=0,element=0,particle=0,impact=0,status=0,stacking=0,trigger=0,animation=0,sound=0;
@@ -145,6 +145,18 @@ static_assert(donorStart>=skillEnd);
 struct Branch { std::array<Node,pageCapacity> nodes{}; unsigned size=0; };
 constexpr unsigned nativeCount[]={17,17,17,17,20,18,16};
 constexpr unsigned classTag=0x434c5300,classOffset=19500;
+// Keep legacy class tags for heroes without a choice. The native game
+// writes +0x4c29 during initialization, so use only the existing Reborn
+// class word: SP in the high half, then the specialization and class slots.
+constexpr unsigned specializationTag=0x53500000;
+constexpr bool isSpecialized(unsigned tag){return (tag&0xffff0000)==specializationTag;}
+constexpr unsigned specializationWord(unsigned job,unsigned slot){
+    return specializationTag|(slot<<8)|job;
+}
+struct Specialization {
+    unsigned slot,job;
+    std::string name,description,id;
+};
 struct ClassProfile {
     bool defined=false;
     unsigned base=0,enabled=0,races=0,stats[4]{},points=0,gold=0,skillPoints=0,
@@ -158,10 +170,37 @@ struct ClassProfile {
 struct Registry {
     std::vector<Branch> branches=std::vector<Branch>(classEnd);
     std::vector<ClassProfile> profiles=std::vector<ClassProfile>(classEnd);
-    unsigned base(unsigned job)const{return job<7?job:profiles[job].base;}
+    unsigned specializationLevel=30;
+    std::array<unsigned,61> specializationAwards{};
+    std::vector<Specialization> specializations;
+    const Specialization* specialization(unsigned slot)const{
+        if(!slot || slot>=classEnd)return nullptr;
+        for(auto &spec:specializations)if(spec.slot==slot)return &spec;
+        return nullptr;
+    }
+    unsigned choice(unsigned job,unsigned tagged)const{
+        if(!isSpecialized(tagged) || (tagged&255)!=job)return 0;
+        auto spec=specialization((tagged>>8)&255);
+        return spec && spec->job==job?spec->slot:0;
+    }
+    bool allows(const Skill& s,unsigned job,unsigned slot)const{
+        return s.allows(job) || (slot && slot<classEnd && s.specializations[slot] &&
+               choice(job,specializationWord(job,slot))==slot);
+    }
+    unsigned base(unsigned job)const{
+        if(job>=classEnd){
+            auto spec=specialization(job-classEnd);
+            if(!spec)return 7;
+            job=spec->job;
+        }
+        return job<7?job:profiles[job].base;
+    }
     unsigned identity(unsigned job,unsigned tag)const{
-        if((tag&0xffffff00)!=classTag)return job<7?job:7;
         unsigned i=tag&255;
+        if(isSpecialized(tag)){
+            if(!choice(i,tag))return 7;
+            if(i<7)return i==job?i:7;
+        }else if((tag&0xffffff00)!=classTag)return job<7?job:7;
         return i>=8 && i<classEnd && profiles[i].defined && profiles[i].base==job?i:7;
     }
     const ClassProfile* profile(unsigned i)const{
@@ -186,11 +225,12 @@ struct Registry {
         unsigned job=word(hero+80);
         if(job>=7)return;
         auto actual=identity(job,word(hero+classOffset));
+        auto slot=specializations.empty()?0:choice(actual,word(hero+classOffset));
         for(unsigned i=0;i<47;i++){
             unsigned record=word(hero+0x4b08+4*i),id=record&65535;
             if(id==65535)break;
             unsigned rank=record>>16;
-            if(auto s=learned(id);s && rank && rank<=s->ranks && s->allows(actual) && byte(hero+88)>=s->level)
+            if(auto s=learned(id);s && rank && rank<=s->ranks && allows(*s,actual,slot) && byte(hero+88)>=s->level)
                 visit(*s,rank);
         }
         constexpr unsigned masks[]={16,64,512,131072,262144};
@@ -211,6 +251,7 @@ struct Registry {
             auto pos=data.find(';');
             auto row=data.substr(0,pos);
 
+            if(row.starts_with("z,") && row.find_first_of("!^@:")!=row.npos)return false;
             std::string_view advanced;
             if(auto end=row.find(':');end!=row.npos){
                 if(row.starts_with("c,") || row.starts_with("t,") || row.starts_with("o,") || end+1==row.size() || row.back()==',')return false;
@@ -284,6 +325,55 @@ struct Registry {
                 continue;
             }
             if(!next.overrides.empty())return false;
+            if(row.starts_with("z,")){
+                row.remove_prefix(2);
+                Specialization spec{};
+                unsigned level;
+                if(next.edited || !read(spec.slot,1,255) || next.specialization(spec.slot) ||
+                   !read(spec.job,0,255) || spec.job==7 || (spec.job>=8 && !next.profile(spec.job)) ||
+                   !read(level,1,60) || (!next.specializations.empty() && next.specializationLevel!=level))return false;
+                auto name=take(),desc=take();
+                spec.id=take();
+                if(spec.id.empty())return false;
+                const bool curve=!row.empty();
+                unsigned total=0;
+                for(unsigned n=level;n<=60;++n){
+                    unsigned grant=1;
+                    if(curve && !read(grant,0,20))return false;
+                    total+=grant;
+                    if(!next.specializations.empty() && next.specializationAwards[n]!=total)return false;
+                    next.specializationAwards[n]=total;
+                }
+                if(!row.empty())return false;
+                for(auto& existing:next.specializations)if(existing.id==spec.id)return false;
+                if(!labels.empty()){
+                    auto comma=labels.find(',');
+                    auto label=labels.substr(0,comma);
+                    labels=comma==labels.npos?std::string_view{}:labels.substr(comma+1);
+                    auto dot=label.find('.');
+                    if(dot==label.npos)return false;
+                    name=label.substr(0,dot);desc=label.substr(dot+1);
+                }
+                auto decode=[](std::string_view hex,std::string& out,unsigned limit){
+                    if(hex.size()%2 || hex.size()>limit*2)return false;
+                    for(unsigned i=0;i<hex.size();i+=2){
+                        unsigned ch;
+                        auto p=hex.data()+i;
+                        auto result=std::from_chars(p,p+2,ch,16);
+                        if(result.ec!=std::errc{} || result.ptr!=p+2 || ch<32 || ch>126 || ch=='%')return false;
+                        out+=char(ch);
+                    }
+                    return true;
+                };
+                if(!decode(name,spec.name,22) || !decode(desc,spec.description,150))return false;
+                if(spec.name.empty())spec.name="Specialization "+std::to_string(spec.slot);
+                next.specializationLevel=level;
+                if(next.branches.size()<=classEnd+spec.slot)next.branches.resize(classEnd+spec.slot+1);
+                next.specializations.push_back(std::move(spec));
+                if(pos==data.npos)break;
+                data.remove_prefix(pos+1);
+                continue;
+            }
             if(row.starts_with("c,")){
                 row.remove_prefix(2);
                 unsigned id;
@@ -349,7 +439,8 @@ struct Registry {
             if(row.starts_with("t,")){
                 row.remove_prefix(2);
                 unsigned job;
-                if(!read(job,0,classEnd-1) || (job>=8 && !next.profile(job)))return false;
+                if(!read(job,0,2*classEnd-1) ||
+                   (job>=classEnd?!next.specialization(job-classEnd):job>=8 && !next.profile(job)))return false;
                 if(job==7){
                     // Reserved slot for a custom definition with no active class.
                     unsigned slot;
@@ -383,9 +474,11 @@ struct Registry {
                 if(n.source>=donorStart){
                     unsigned donor=n.source-donorStart;
                     if(donor%20>=nativeCount[donor/20])return false;
-                }else if(n.source>=nativeCount[next.base(job)]){
+                }else if(job>=classEnd || n.source>=nativeCount[next.base(job)]){
                     if(!next.find(n.source))return false;
-                    next.entries[n.source-102].classes.set(job);
+                    auto& skill=next.entries[n.source-firstCustom];
+                    if(job>=classEnd)skill.specializations.set(job-classEnd);
+                    else skill.classes.set(job);
                 }
                 next.edited=true;
                 if(pos==data.npos)break;
@@ -614,9 +707,13 @@ struct Registry {
         }
         for(unsigned i=0;i<next.count;i++){
             if(!next.edited){if(next.count>8)return false;next.entries[i].classes=16;}
-            if(next.entries[i].classes.none() || (next.entries[i].classes[7] && next.entries[i].classes.count()!=1))return false;
+            auto& s=next.entries[i];
+            if((s.classes.none() && s.specializations.none()) ||
+               (s.classes[7] && (s.classes.count()!=1 || s.specializations.any())))return false;
+            for(auto& spec:next.specializations)if(s.specializations[spec.slot] && s.allows(spec.job))return false;
         }
         for(unsigned j=8;j<classEnd;j++)if(next.profile(j) && !next.branches[j].size)return false;
+        for(auto &spec:next.specializations)if(!next.branches[classEnd+spec.slot].size)return false;
         for(auto &b:next.branches)for(unsigned i=0;i<b.size;i++){
             auto &n=b.nodes[i];
             unsigned found=0;

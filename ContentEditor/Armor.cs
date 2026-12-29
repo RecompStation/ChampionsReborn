@@ -33,13 +33,13 @@ public partial class Editor
             Refresh(false);
         }
         Line(panel,Field("Armor slot",Choice(slots,row==null?"Unknown":slot,s=>Select(s,tier))),
-            Field("Visual tier",Choice(tiers,row==null?"Unknown":tier,t=>Select(slot,t))));
+            Field("Appearance",Choice(tiers,row==null?"Unknown":tier,t=>Select(slot,t))));
         if(row==null)return;
         panel.Children.Add(Text(slot=="Circlet"?"Circlets have 12 separate styles.":
             "Armor appearance varies by race.",13,"#49676D"));
     }
 
-    Button ClassFlags(JsonObject item)
+    Button ClassFlags(JsonObject item,bool draft=false)
     {
         const int all=127;
         var requirements=item["requirements"]?.AsObject();
@@ -90,10 +90,10 @@ public partial class Editor
                 item["classMask"]=mask;
                 if(requirements?.Remove("class")==true && requirements.Count==0)item.Remove("requirements");
                 Display();
-                Changed();
+                if(!draft)Changed();
             };
         }
-        menu.Closed+=(_,_)=>{if(item["classMask"]!=null)Refresh(false);};
+        menu.Closed+=(_,_)=>{if(!draft && item["classMask"]!=null)Refresh(false);};
         Display();
         return button;
     }

@@ -29,6 +29,17 @@ PASSIVES=((4,3,42,2,5),(5,4,6,43,44),(4,3,5,43,2),(40,4,42,43,3),
           (2,5,6,43,44),(2,1,3,43,0),(2,1,3,43,0))
 
 
+# The last four bytes of a hero already carry the Reborn class marker.
+# A specialized hero stores both identities in that same word (SP, slot, job).
+CLASS_OFFSET = 19500
+SPECIALIZATION_TAG = 0x53500000
+
+
+def specialization(hero):
+    value, = struct.unpack_from('<I', hero, CLASS_OFFSET)
+    return (value >> 8) & 255 if value & 0xffff0000 == SPECIALIZATION_TAG else 0
+
+
 def refund_plan(gameplay,digest,directory=None):
     if not gameplay:return {}
     if hashlib.sha256(gameplay.encode('ascii')).hexdigest()!=digest:
@@ -55,6 +66,7 @@ def refund_plan(gameplay,digest,directory=None):
                     retired=rta_content.retirement(source,gameplay)
     branches={}
     profiles={}
+    specs={}
     custom=set()
     active_spells=set()
     for row in gameplay.partition('~')[2].split(';'):
@@ -62,6 +74,9 @@ def refund_plan(gameplay,digest,directory=None):
         fields=row.split(',')
         if fields[0]=='c':
             profiles[int(fields[1])]=rta_content.parse_class(row.encode('ascii'))
+        elif fields[0]=='z':
+            slot,job,level=map(int,fields[1:4])
+            specs[slot]=(job,level)
         elif fields[0]=='t':
             branches.setdefault(int(fields[1]),set()).add(int(fields[2]))
         else:
@@ -75,16 +90,32 @@ def refund_plan(gameplay,digest,directory=None):
             if 102<=src<230:return (src,1)
             return tuple((native[src] if src<102 else trees.DONORS[src])[:2])
         pool={identity(i) for i in range(len(native))}|{identity(i) for i in custom}
-        pool.update(identity(i) for j,i in previous if j==job)
+        # Include native donations from current and previous specialization
+        # trees. Each hero can retain only their base and chosen tree.
+        choices=[slot for slot,(owner,_) in specs.items() if owner==job]
+        for slot in choices:
+            pool.update(identity(i) for i in branches.get(256+slot,()))
+        pool.update(identity(i) for j,i in previous if (j==job or j-256 in choices) and not 102<=i<230)
         active={identity(i) for i in branches.get(job,range(len(native)))}
         if not branches and job==4:active.update(identity(i) for i in custom)
-        removed=pool-active
-        if not removed and job<8 and job not in profiles:continue
         starters={node[0] for node,level in zip(native,trees.LEVELS[name]) if level==1 and node[1]}
         if job in profiles:starters.add(profiles[job]['starter'])
-        spells={key for key,kind in removed if kind}
-        attrs={239+PASSIVES[base][MASKS.index(key)] for key,kind in removed if not kind}
-        result[job]=(spells,attrs,starters)
+        for slot in [0,*choices]:
+            removed=pool-active
+            if slot:
+                removed.difference_update(identity(i) for i in branches[256+slot])
+            elif not removed and job<8 and job not in profiles:continue
+            spells={key for key,kind in removed if kind}
+            attrs={239+PASSIVES[base][MASKS.index(key)] for key,kind in removed if not kind}
+            # Removed specialization ranks already restore the derived allowance.
+            # Never also credit them to the class point counter.
+            if slot:
+                old_nodes={identity(i) for j,i in previous if j==256+slot}
+                result.setdefault('spec_ranks',{})[slot]=(
+                    {key for key,kind in old_nodes if kind},
+                    {239+PASSIVES[base][MASKS.index(key)] for key,kind in old_nodes if not kind})
+            result[256+slot if slot else job]=(spells,attrs,starters)
+    if specs:result['specializations']=specs
     if retired:result['retired']=retired
     if profiles:
         result['profiles']=profiles
@@ -123,15 +154,26 @@ def refund_slot(data,plan):
         hero=memoryview(out)[start:start+stride]
         job=struct.unpack_from('<I',hero,80)[0]
         if not hero[0] or not hero[88]:continue
-        tag=struct.unpack_from('<I',hero,19500)[0]
-        if tag>>8==0x434c53:
+        tag=struct.unpack_from('<I',hero,CLASS_OFFSET)[0]
+        slot=specialization(hero)
+        if tag&0xffff0000==SPECIALIZATION_TAG and not slot:
+            raise ValueError('Invalid specialization slot.')
+        if tag>>8==0x434c53 or (slot and tag&255>=8):
             profile=plan.get('profiles',{}).get(tag&255)
             if not profile or tag&255<8 or rta_content.trees.CLASS_IDS.index(profile['base'])!=job:
                 raise ValueError('Missing custom class. Restore the matching content pack.')
             job=tag&255
+        elif slot and tag&255!=job:
+            raise ValueError('Specialization belongs to another class.')
         retire_items(hero,tags)
-        if job not in plan and not moves:continue
-        spells,attrs,starters=plan.get(job,(set(),set(),set()))
+        if slot:
+            owner,level=plan.get('specializations',{}).get(slot,(None,None))
+            if owner!=job or hero[88]<level or 256+slot not in plan:
+                raise ValueError('Unavailable specialization. Restore the matching content pack.')
+        tree=256+slot if slot else job
+        if tree not in plan and not moves:continue
+        spells,attrs,starters=plan.get(tree,(set(),set(),set()))
+        spec_spells,spec_attrs=plan.get('spec_ranks',{}).get(slot,((),()))
         refund=0
         seen=set()
         kept=[]
@@ -144,7 +186,7 @@ def refund_slot(data,plan):
             target=moves.get(spell,spell)
             if not target or target in spells:
                 free=spell==old_starters.get(job) if spell>=102 and moves else target in starters
-                refund+=rank-int(free)
+                if spell not in spec_spells:refund+=rank-int(free)
             else:kept.append((target,rank))
         else:raise ValueError('Unterminated learned skill list.')
         if moves or len(kept)!=len(seen):
@@ -174,7 +216,7 @@ def refund_slot(data,plan):
                     hero[at-32:at-23]=b'newstyle\0'
         for at in attrs:
             if 1<=hero[at]<=20:
-                refund+=hero[at]
+                if at not in spec_attrs:refund+=hero[at]
                 hero[at]=0
         if refund:
             points=struct.unpack_from('<i',hero,232)[0]

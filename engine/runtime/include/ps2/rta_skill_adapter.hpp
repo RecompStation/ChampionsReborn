@@ -40,10 +40,39 @@ constexpr unsigned residents=page(8,4);
 static_assert(residents+16<=0x60000);
 inline unsigned pageJob(unsigned addr){
     for(unsigned j=0;j<7;++j)if(addr==page(j))return j;
-    for(unsigned seat=0;seat<4;++seat)if(addr==page(8,seat))return ld8(residents+seat);
+    for(unsigned seat=0;seat<4;++seat)if(addr==page(8,seat))return ld16(residents+2*seat);
     return 7;
 }
 inline unsigned classOf(unsigned hero){return registry().identity(ld32(hero+80),ld32(hero+classOffset));}
+inline unsigned choiceOf(unsigned hero){
+    return registry().choice(classOf(hero),ld32(hero+classOffset));
+}
+inline bool canChoose(unsigned hero,unsigned slot){
+    const auto& r=registry();
+    const auto* spec=r.specialization(slot);
+    return spec && spec->job==classOf(hero) && ld8(hero+88)>=r.specializationLevel &&
+           !isSpecialized(ld32(hero+classOffset));
+}
+// The selected tab is local presentation state. Only the permanent choice
+// travels with the hero. Live pages are shared by the two tabs of one seat.
+inline unsigned activeTree(unsigned hero){
+    unsigned job=classOf(hero);
+    if(hero>=party && hero<party+4*0x4c30 && !registry().specializations.empty()){
+        unsigned visible=ld8(residents+8+(hero-party)/0x4c30);
+        // An uncommitted page can be inspected, but learn(), purchasePoints()
+        // and room commands authorize against choiceOf(), never the visible page.
+        if(visible && (visible==choiceOf(hero) || canChoose(hero,visible)))return classEnd+visible;
+    }
+    return job;
+}
+inline void previewSpecialization(unsigned hero,unsigned slot){
+    if(hero>=party && hero<party+4*0x4c30 && canChoose(hero,slot))
+        st8(residents+8+(hero-party)/0x4c30,slot);
+}
+inline void showSpecialization(unsigned hero,bool show){
+    if(hero>=party && hero<party+4*0x4c30 && !registry().specializations.empty())
+        st8(residents+8+(hero-party)/0x4c30,show?choiceOf(hero):0);
+}
 inline unsigned equipmentClass(unsigned hero){
     if(auto p=registry().profile(classOf(hero)))return p->equipment;
     return ld32(hero+80);
@@ -189,11 +218,11 @@ inline bool install(){
     if(ld32(marker)==magic)return true;
     if(!ld32(table+404) || ld32(table+408) || ld32(wizard+800)!=65535)return false;
     // 75000 and 7F000 are occupied on both discs. Keep status records below 70000.
-    for(unsigned j=0;j<classEnd;j++)for(unsigned i=0;i<r.branches[j].size;i++){
+    for(unsigned j=0;j<r.branches.size();j++)for(unsigned i=0;i<r.branches[j].size;i++){
         unsigned id=r.branches[j].nodes[i].source;
         if(id>=donorStart && !importAbility(r.base(j),id,false))return false;
     }
-    for(unsigned a=page(8);a<residents+4;a+=4)if(ld32(a))return false;
+    for(unsigned a=page(8);a<residents+8;a+=4)if(ld32(a))return false;
     for(unsigned i=bank;i<page(7);i+=4)if(ld32(i))return false;
     for(unsigned i=0x5b000;i<0x5c000;i+=4)if(ld32(i))return false;
     for(unsigned i=0;i<128*64;i+=4)if(ld32(waves+i))return false;
@@ -225,6 +254,13 @@ inline bool install(){
         st32(node+32,x[i]);st32(node+36,y[i]);
     }
     if(!r.edited)for(unsigned j=0;j<40;j+=4)st32(tree+800+r.count*40+j,ld32(wizard+800+j));
+    // Register borrowed passive attributes before any seat opens its Skills menu.
+    // Opening a tab must not change which attributes exist for the simulation.
+    for(auto& spec:r.specializations){
+        const auto& b=r.branches[classEnd+spec.slot];
+        for(unsigned i=0;i<b.size;i++)if(b.nodes[i].source>=donorStart)
+            importAbility(r.base(spec.job),b.nodes[i].source,true);
+    }
     for(unsigned j=0;j<7;j++)writePage(j,0);
     // Clone first so independent definitions retain the disc defaults.
     for(auto &o:r.overrides){
@@ -236,7 +272,7 @@ inline bool install(){
         }
     }
     st32(marker,magic);
-    std::fprintf(stderr,"[RTA_RULES_V2] [RTA_RULES_V1] [RTA_CLASSES_V2] [RTA_UNASSIGNED_V1] [RTA_GROUPS_V1] [RTA_LINKS_V1] [RTA_RANKS_V1] [RTA_COMPANIONS_V2] [RTA_COMPANIONS_V1] [RTA_RECIPES_V1] [RTA_PASSIVES_V1] [RTA_SKILLS_V2] [RTA_TREES_V1] [RTA_SKILL_CAP128_V2] registered %u skills\n",r.count);
+    std::fprintf(stderr,"[RTA_RULES_V2] [RTA_RULES_V1] [RTA_CLASSES_V2] [RTA_UNASSIGNED_V1] [RTA_GROUPS_V1] [RTA_LINKS_V1] [RTA_RANKS_V1] [RTA_COMPANIONS_V2] [RTA_COMPANIONS_V1] [RTA_RECIPES_V1] [RTA_PASSIVES_V1] [RTA_SKILLS_V2] [RTA_SPECIALIZATIONS_V1] [RTA_SPEC_POINTS_V1] [RTA_TREES_V1] [RTA_SKILL_CAP128_V2] registered %u skills\n",r.count);
     return true;
 }
 inline unsigned address(unsigned addr){
@@ -248,12 +284,12 @@ inline unsigned address(unsigned addr){
 inline unsigned branch(unsigned addr,unsigned hero=0){
     auto &r=registry();
     if(hero>=party && hero<party+4*0x4c30){
-        auto job=classOf(hero);
+        auto job=activeTree(hero);
         if(job>=8 && r.branches[job].size && install()){
             unsigned seat=(hero-party)/0x4c30;
-            if(ld8(residents+seat)!=job){
+            if(ld16(residents+2*seat)!=job){
                 writePage(job,seat);
-                st8(residents+seat,job);
+                st16(residents+2*seat,job);
             }
             return page(job,seat);
         }
@@ -492,7 +528,7 @@ inline bool meets(unsigned seat,unsigned job,const Node& n){
 }
 inline std::optional<bool> requirements(unsigned seat,unsigned address){
     if(seat>=4 || !registry().edited)return {};
-    unsigned job=classOf(party+seat*0x4c30);
+    unsigned job=activeTree(party+seat*0x4c30);
     if(job==7)return {};
     unsigned offset=address-page(job,seat);
     auto& branch=registry().branches[job];
@@ -503,23 +539,102 @@ inline std::optional<bool> requirements(unsigned seat,unsigned address){
 }
 inline bool eligible(unsigned seat,const Skill &s){
     unsigned hero=party+seat*0x4c30;
-    return seat<4 && s.allows(classOf(hero)) && ld8(hero+88)>=s.level;
+    return seat<4 && registry().allows(s,classOf(hero),choiceOf(hero)) && ld8(hero+88)>=s.level;
 }
-inline bool learn(unsigned seat,unsigned id){
-    if(seat<4 && registry().edited){
-        unsigned job=classOf(party+seat*0x4c30);
-        if(job!=7){
-            if(job>=8)branch(0,party+seat*0x4c30);
-            auto& branch=registry().branches[job];
-            for(unsigned i=0;i<branch.size;i++){
-                const auto& node=branch.nodes[i];
-                unsigned row=page(job,seat)+40*i;
-                if(!node.prerequisites.empty() && ld8(row)==1 && ld32(row+8)==id && !meets(seat,registry().base(job),node))
-                    return false;
+// A borrowed native ability may appear on several alternatives. A matching
+// base placement or a matching chosen placement always takes precedence.
+// The specialization ledger is derived from permanent ranks, so it also
+// survives imports and rollback without allocating another save field.
+inline unsigned specializationPoints(unsigned hero,unsigned kind=2,unsigned id=0,bool* matches=nullptr){
+    const auto& r=registry();
+    unsigned slot=choiceOf(hero);
+    if(!slot)return 0;
+    unsigned base=r.base(classOf(hero)),spent=0,seat=(hero-party)/0x4c30;
+    const auto& branch=r.branches[classEnd+slot];
+    for(unsigned i=0;i<branch.size;i++){
+        unsigned source=branch.nodes[i].source,type=1,key=source;
+        if(source<firstCustom || source>=donorStart){
+            unsigned node=nativeNode(base,source);
+            type=ld8(node);key=ld32(node+8);
+        }
+        if(matches && kind==type && id==key)*matches=true;
+        if(type==1)spent+=rank(seat,key);
+        else{
+            unsigned table=original(0)-18584-2760+base*2696;
+            for(unsigned j=0;j<48;j++)if(ld32(table+56*j)==key && !ld32(table+56*j+4)){
+                unsigned value=ld8(hero+239+j);
+                if(value<=20)spent+=value;
+                break;
             }
         }
     }
-    if(id<102)return true;
+    unsigned earned=r.specializationAwards[std::min(60u,unsigned(ld8(hero+88)))];
+    return earned>spent?earned-spent:0;
+}
+inline unsigned panelPoints(unsigned hero){
+    return activeTree(hero)>=classEnd?specializationPoints(hero):ld32(hero+232);
+}
+// Purchases can arrive from another seat without its local tab selection.
+inline unsigned purchasePoints(unsigned hero,unsigned kind,unsigned id,bool debit=false){
+    bool spec=false;
+    if(!registry().specializations.empty() && hero>=party && hero<party+4*0x4c30){
+        auto points=specializationPoints(hero,kind,id,&spec);
+        if(spec)return points;
+    }
+    unsigned points=ld32(hero+232);
+    if(debit && points)st32(hero+232,points-1);
+    return points;
+}
+inline bool allowedNative(unsigned seat,unsigned kind,unsigned id){
+    const auto& r=registry();
+    if(r.specializations.empty() || kind>1)return true;
+    if(seat>=4)return false;
+    const unsigned hero=party+seat*0x4c30,job=classOf(hero),slot=choiceOf(hero);
+    if(job==7)return false;
+    const unsigned base=r.base(job);
+    auto contains=[&](unsigned key){
+        auto& b=r.branches[key];
+        unsigned count=b.size?b.size:nativeCount[base];
+        for(unsigned i=0;i<count;i++){
+            unsigned source=b.size?b.nodes[i].source:i;
+            if(source>=firstCustom && source<donorStart)continue;
+            unsigned node=nativeNode(base,source);
+            if(ld8(node)==kind && ld32(node+8)==id)return true;
+        }
+        return false;
+    };
+    for(auto& spec:r.specializations)
+        if(spec.job==job && spec.slot!=slot && contains(classEnd+spec.slot))
+            return contains(job) || (slot && contains(classEnd+slot));
+    return true;
+}
+inline bool learn(unsigned seat,unsigned id){
+    // A peer need not be looking at the same tab. Check authorized trees
+    // directly, without swapping any live UI page during a purchase.
+    if(seat>=4)return false;
+    const auto& r=registry();
+    unsigned hero=party+seat*0x4c30,job=classOf(hero);
+    if(job==7)return false;
+    if(r.edited){
+        unsigned slot=choiceOf(hero);
+        for(unsigned index:{job,slot?classEnd+slot:7u}){
+            if(index==7)continue;
+            const auto& b=r.branches[index];
+            for(unsigned i=0;i<b.size;i++){
+                const auto& n=b.nodes[i];
+                if(n.prerequisites.empty())continue;
+                unsigned base=r.base(job);
+                if(n.source>=firstCustom && n.source<donorStart){
+                    if(n.source!=id)continue;
+                }else{
+                    unsigned row=nativeNode(base,n.source);
+                    if(ld8(row)!=1 || ld32(row+8)!=id)continue;
+                }
+                if(!meets(seat,base,n))return false;
+            }
+        }
+    }
+    if(id<102)return allowedNative(seat,1,id);
     auto s=registry().find(id);
     if(!s || !install() || !eligible(seat,*s))return false;
     unsigned current=rank(seat,id);

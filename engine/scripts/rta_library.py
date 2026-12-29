@@ -218,6 +218,9 @@ def ingest(book, data, run_id=None, *, campaign="rta", layout=LAYOUT, importing=
             previous = decode(entry["record"], HERO)
             require(h[:20].partition(b"\0")[0] == previous[:20].partition(b"\0")[0]
                     and h[80:88] == previous[80:88], "Character identity changed. Reload before saving.")
+            choice = saves.specialization(previous)
+            require(not choice or h[saves.CLASS_OFFSET:] == previous[saves.CLASS_OFFSET:],
+                    "Specialization changed. Reload the character before saving.")
             h = h[:20]+previous[20:32]+h[32:]
             if h != previous:
                 entry.update(record=encode(h), revision=entry["revision"]+1)

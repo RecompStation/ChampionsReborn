@@ -50,7 +50,7 @@ public partial class Editor
                 "criticalChance"=>"Chance to double credited damage. Trigger chance is a separate roll.",
                 "dodgeChance"=>"Chance to avoid incoming damage. Trigger chance is a separate roll.",
                 "vulnerability"=>"Increases incoming damage.",
-                "burn" or "poison"=>"Damage every 30 updates. Repeated applications refresh the effect.",
+                "burn" or "poison"=>"Damage every half second. Repeated applications refresh the effect.",
                 _=>$"Maximum value at final rank   {cap}"
             },13));
             box.Children.Add(Btn("Remove "+Words(kind),()=>{
@@ -83,7 +83,7 @@ public partial class Editor
         if(action[6]!["warning"]!.ToString() is string warning && warning.Length>0)
             panel.Children.Add(Text(warning,13,"#943B26"));
         panel.Children.Add(Text("Uses the original action, equipment requirements and visuals. Some actions also check original skill IDs. Test on a spare character.",13,"#943B26"));
-        Line(panel,Number(skill,"mana","Mana per cast"),Number(skill,"cooldown","Cooldown in updates"));
+        Line(panel,Number(skill,"mana","Mana per cast"),Cooldown(skill));
         if(id is 43 or 44 or 45 or 46 or 47)
             panel.Children.Add(Text("Check that every selected class can equip a bow and arrows."+ (id==46?" Arrow count affects ammunition used.":""),13,"#943B26"));
         if(id is 98 or 99)panel.Children.Add(Text("Check throwing axe access for each selected class.",13,"#943B26"));

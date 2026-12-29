@@ -96,17 +96,17 @@ internal static class DropdownSearch
     internal static Popup Open(ComboBox box,string initial="")
     {
         var search=SearchField();
-        var hint=new TextBlock{Text="Search…",Margin=new Thickness(14,0,0,0),Foreground=Brushes.SlateGray,
+        var hint=new TextBlock{Text="Search…",Margin=new Thickness(14,0,0,0),Foreground=Editor.ThemeBrush("MutedBrush"),
             VerticalAlignment=VerticalAlignment.Center,IsHitTestVisible=false};
         var header=new Grid();header.Children.Add(search);header.Children.Add(hint);
         var list=new ListBox{BorderThickness=new Thickness(0),IsTextSearchEnabled=false,
             MaxHeight=Math.Clamp(box.MaxDropDownHeight,90,340),ItemTemplate=box.ItemTemplate};
         ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Auto);
-        var status=new TextBlock{Text="No matches",Margin=new Thickness(12,6,12,10),Foreground=Brushes.SlateGray};
+        var status=new TextBlock{Text="No matches",Margin=new Thickness(12,6,12,10),Foreground=Editor.ThemeBrush("MutedBrush")};
         var panel=new StackPanel{Width=Math.Max(280,box.ActualWidth)};
         panel.Children.Add(header);panel.Children.Add(list);panel.Children.Add(status);
         var popup=new Popup{PlacementTarget=box,Placement=PlacementMode.Bottom,StaysOpen=false,
-            Child=new Border{Background=Brushes.White,BorderBrush=Brushes.SlateGray,BorderThickness=new Thickness(1),Child=panel}};
+            Child=new Border{Background=Editor.ThemeBrush("PanelBrush"),BorderBrush=Editor.ThemeBrush("MutedBrush"),BorderThickness=new Thickness(1),Child=panel}};
         var options=box.Items.Cast<object>().Select((item,i)=>(item,i,label:Label(box,item))).ToArray();
         int[] indices=[];
         void Filter(){
@@ -175,7 +175,7 @@ internal static class DropdownSearch
         var menu=new ContextMenu{Placement=PlacementMode.Bottom,IsTextSearchEnabled=false};
         var search=SearchField();search.MinWidth=195;
         var field=new Grid();
-        var hint=new TextBlock{Text="Search...",Margin=new Thickness(14,0,0,0),Foreground=Brushes.SlateGray,
+        var hint=new TextBlock{Text="Search...",Margin=new Thickness(14,0,0,0),Foreground=Editor.ThemeBrush("MutedBrush"),
             VerticalAlignment=VerticalAlignment.Center,IsHitTestVisible=false};
         field.Children.Add(search);field.Children.Add(hint);
         var header=new MenuItem{Header=field,StaysOpenOnClick=true,Focusable=false};

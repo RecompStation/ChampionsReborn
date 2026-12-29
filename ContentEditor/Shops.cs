@@ -27,33 +27,36 @@ public partial class Editor
 
     void AddOffer(string shop,string id)
     {
-        doc["merchants"]??=new JsonObject();
-        var map=doc["merchants"]!.AsObject();
+        InsertOffer(doc,shop,id,OfferFamily(id));
+        RequireItemPack(id);
+        Navigate("Shops",shop);
+    }
+    void InsertOffer(JsonObject pack,string shop,string id,string family){
+        pack["merchants"]??=new JsonObject();
+        var map=pack["merchants"]!.AsObject();
         map[shop]??=new JsonArray();
         var offers=map[shop]!.AsArray();
         if(offers.Any(x=>x!["item"]?.ToString()==id))throw new InvalidDataException("This item is already listed in "+shop+".");
         var entry=new JsonObject{["item"]=id,["chance"]=100,["quantity"]=1};
-        int units=StackSize(OfferFamily(id));
+        int units=StackSize(family);
         if(units>1)entry["stackSize"]=units;
-        RequireItemPack(id);
         offers.Add(entry);
-        Navigate("Shops",shop);
     }
     void ShopForm()
     {
         string shop=selected;
         Heading(shop=="hub"?"Firiona’s shop":Pretty(shop));
-        Hint("Extra stock in "+shop+"   /   Each offer rolls once per fresh shop inventory. Prices come from the item.");
+        Hint("Each time the shop restocks, it checks each offer once. Set prices in Items.");
         var offers=doc["merchants"]?[shop]?.AsArray()??new JsonArray();
         var ids=Items.Select(i=>i["id"]!.ToString()).ToList();
         foreach(var (owner,data) in catalog["packs"]!.AsObject())
             if(owner!=Id && data?["items"] is JsonObject list)ids.AddRange(list.Select(x=>x.Key));
         var available=ids.Distinct().Where(id=>!offers.Any(o=>o!["item"]?.ToString()==id)).Order().ToArray();
         var add=Card("Add an offer");
-        add.Children.Add(Text("Stocking an item from another pack adds that pack as a dependency.",13));
+        add.Children.Add(Text("Adding an item from another pack makes that pack required.",13));
         if(available.Length>0){
             var choice=Choice(available,available[0]);
-            Line(add,Field("Local or installed item",choice),Field(" ",Btn("+ Add to stock",()=>AddOffer(shop,(string)choice.SelectedItem),true)));
+            Line(add,Field("Choose an item",choice),Field(" ",Btn("+ Add to stock",()=>AddOffer(shop,(string)choice.SelectedItem),true)));
         }else add.Children.Add(Text("No other items available. Create or install more items first."));
         var capacity=Text("",13);
         capacity.Margin=new Thickness(0,12,0,4);
@@ -72,16 +75,16 @@ public partial class Editor
                 if(!types.TryGetValue(offer["item"]?.ToString()??"",out var type) ||
                     !int.TryParse(offer["quantity"]?.ToString(),out var qty) || qty is <1 or >4){
                     capacity.Text="Check the items and quantities before saving.";
-                    capacity.Foreground=Ink("#A13929");return;
+                    capacity.Foreground=ThemeBrush("ErrorBrush");return;
                 }
                 totals[type switch {"weapon" or "ammunition" or "throwable potion" or "throwing weapon"=>0,
                     "shield" or "armor"=>1,_=>2}]+=qty;
             }
-            capacity.Foreground=Ink(totals.Max()>4?"#A13929":"#176258");
+            capacity.Foreground=ThemeBrush(totals.Max()>4?"ErrorBrush":"SuccessBrush");
             capacity.Text=$"Weapons & projectiles  {totals[0]}/4      Armor & shields  {totals[1]}/4      Jewelry, consumables & enhancements  {totals[2]}/4";
         }
         CountOffers();
-        add.Children.Add(Text("Includes installed packs. Each bag has four extra slots per location.",13));
+        add.Children.Add(Text("Each category has four extra spaces, shared by all packs.",13));
         foreach(var node in offers){
             var offer=node!.AsObject();
             string id=offer["item"]?.ToString()??"";
@@ -96,10 +99,10 @@ public partial class Editor
                 else offer.Remove("stackSize");
                 Changed();Refresh(false);
             });
-            Line(card,Field("Item",picker),Number(offer,"chance","Chance %  /  1–100"),
-                Number(offer,"quantity",max>1?"Stacks  /  1–4":"Quantity  /  1–4",false,CountOffers));
+            Line(card,Field("Item",picker),Number(offer,"chance","Stock chance (%)"),
+                Number(offer,"quantity",max>1?"Stacks (1–4)":"Quantity (1–4)",false,CountOffers));
             if(max>1){
-                Line(card,Number(offer,"stackSize",$"Units per stack  /  1–{max}  ·  blank uses {max}",true));
+                Line(card,Number(offer,"stackSize",$"Items per stack (default {max})",true));
                 card.Children.Add(Text("Each stack takes one shop slot. Matching stacks can merge in inventory.",13));
             }
             var tools=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,10,0,0)};
@@ -142,6 +145,10 @@ public partial class Editor
         }else extra.Remove(row);
         if(extra.Count==0)set.Remove("additionalBonuses");
     }
+    void RemoveSet(string key)=>ConfirmRemoval("Sets",key,()=>{
+        doc["sets"]!.AsObject().Remove(key);
+        Navigate("Sets");
+    });
     void SetForm()
     {
         string id=selected;
@@ -159,10 +166,7 @@ public partial class Editor
             if(name==null || Id+"."+name==id)return;
             string next=Qualified(name,true);
             sets.Remove(id);sets.Add(next,bonus);Pack.Ref(doc,id,next);Navigate("Sets",next);
-        }),Btn("Remove",()=>{
-            if(members.Count>0)throw new InvalidDataException("Detach the items before removing this set.");
-            if(Confirm("Remove "+id+"?")){sets.Remove(id);Navigate("Sets");}
-        }));
+        }),Btn("Remove",()=>RemoveSet(id)));
         Hint(id+"   /   Each bonus stays active when you equip more distinct pieces.");
         var config=Card("Set bonuses");
         var rows=(bonus["additionalBonuses"]?.AsArray()??new JsonArray()).Prepend(bonus).ToArray();
@@ -196,17 +200,16 @@ public partial class Editor
     }
     void PackForm()
     {
-        Heading("Manifest");
-        Hint("Schema 1   /   Dependencies must match installed versions. Renaming changes local item and set IDs.");
+        Heading("Pack settings",Btn("Test packs",()=>Navigate("Test packs")));
         var status=LocationOfPack();
-        var release=Card("Distribution   /   "+status);
+        var release=Card("Release status   ·   "+status);
         release.Children.Add(Text(status switch {
-            "Testing"=>"This expansion runs locally. Promote it to include it in the next release.",
+            "Testing"=>"Local testing uses separate offline saves. Include this pack in a release when it is ready.",
             "Official"=>"Included in the next release. Moving it to testing removes it from the official build.",
-            "Built-in"=>"Base and Reborn are always included. Use Open to select a testing pack’s manifest and see Promote to official.",
+            "Built-in"=>"Base and Reborn are always included. Open a test pack to include it in the next release.",
             _ when File.Exists(Pack.At($"Content/Expansions/{Id}/manifest.json"))=>
-                "This is a separate copy. Use Open to select the installed testing manifest for promotion.",
-            _=>"Save as expansion first, then promote the installed copy here."
+                "This is a separate copy. Open the installed test pack to include it in a release.",
+            _=>"Choose Save for testing to try this pack in the game."
         },13));
         if(status is "Testing" or "Official"){
             var move=DistributionButton(status);
@@ -214,37 +217,37 @@ public partial class Editor
             move.Margin=new Thickness(0,10,0,0);
             release.Children.Add(move);
         }
-        var details=Card("Pack identity");
+        var details=Card("Name and version");
         Line(details,Field("Pack ID",Btn(Id+"   ·   Rename",()=>{
-            var next=Ask("Rename pack","Pack ID",Id);
+            var next=Ask("Rename pack","Pack ID",Id,Text("This creates a new draft and updates IDs for its items, skills and sets."));
             if(next==null || next==Id)return;
             Pack.CheckId(next);
             if(catalog["packs"]![next]!=null)throw new InvalidDataException("An installed pack already uses this ID.");
             var copy=doc.DeepClone().AsObject();
             Pack.RenamePack(copy,next);doc=copy;path="";original=null;Refresh();
-        })),Number(doc,"version","Version  /  1–65535"));
+        })),Number(doc,"version","Version (1–65535)"));
         var palette=Card("Item rarity colors");
-        palette.Children.Add(Text("Customize item names in this pack. Colors apply to every item of the same rarity.",13));
+        palette.Children.Add(Text("Items of the same rarity share a name color.",13));
         var editColors=Btn("Edit rarity colors…",()=>EditRarityColors("common","Item name"));
         editColors.Margin=new Thickness(0,10,0,0);
         editColors.HorizontalAlignment=HorizontalAlignment.Left;
         palette.Children.Add(editColors);
-        var depCard=Card("Dependencies");
+        var depCard=Card("Required packs");
         var requires=doc["requires"]!.AsObject();
         foreach(string name in requires.Select(p=>p.Key).ToArray()){
-            Line(depCard,Number(requires,name,name+"   /   required version"),
+            Line(depCard,Number(requires,name,Pretty(name)+"   ·   version"),
                 Field(" ",Btn("Remove",()=>{requires.Remove(name);Refresh(false);})));
         }
-        var add=Btn("+ Add dependency",()=>{
-            var key=Ask("New dependency","Pack ID","");
+        var add=Btn("+ Require a pack",()=>{
+            var key=Ask("Require a pack","Pack ID","");
             if(key==null)return;
             Pack.CheckId(key);
             if(key==Id || requires.ContainsKey(key))throw new InvalidDataException("Choose a different pack.");
-            requires[key]=1;Refresh(false);
+            requires[key]=catalog["packs"]?[key]?["version"]?.DeepClone()??JsonValue.Create(1);Refresh(false);
         });
         add.Margin=new Thickness(0,12,8,0);
         depCard.Children.Add(add);
-        var files=Card("Project manifests");
+        var files=Card("Open another pack");
         void Shortcut(string name,string relative){
             var target=Pack.At(relative);
             if(!File.Exists(target))return;
@@ -258,7 +261,7 @@ public partial class Editor
                 Shortcut(key+"   /   official",$"Content/Official/{key}/manifest.json");
                 Shortcut(key+"   /   testing",$"Content/Expansions/{key}/manifest.json");
             }
-        files.Children.Add(Text("Use Save as to make a working copy. Save as expansion writes to Content/Expansions/<id>/manifest.json. Modified packs use separate offline progress.",13));
+        files.Children.Add(Text("Choose Save as to keep a separate copy.",13));
         int preserved=Definitions.Count-Items.Count();
         if(preserved>0)files.Children.Add(Text($"{preserved} event modifiers preserved with their labels. These entries are read-only here."));
     }

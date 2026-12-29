@@ -156,6 +156,9 @@ def inputs(root, game, *, bundled=False):
             require(folder.is_dir() and not linked(folder), 'Invalid pack directory')
             for pack in sorted(p for p in folder.iterdir() if p.is_dir()):
                 require(not linked(pack), f'Invalid manifest path in {pack.name}')
+                # Editor examples are inactive until copied into an expansion slot.
+                if section == 'Expansions' and pack.name == '_samples':
+                    continue
                 # A cancelled Save As can leave an empty destination directory.
                 if not any(pack.iterdir()):
                     continue
@@ -1013,6 +1016,16 @@ def parse_class(row):
     return c
 
 
+def specialization_row(slot,job,level,name,desc,key):
+    require(number(slot,1,255) and number(job,0,255) and job!=7 and number(level,1,60)
+            and isinstance(key,str) and len(key.split('.'))==2 and all(valid(k) for k in key.split('.')),
+            'Invalid specialization ID, owner, slot or level')
+    require(isinstance(name,str) and re.fullmatch('[A-Za-z0-9][A-Za-z0-9 ]{0,21}',name) and name.strip()==name,
+            'Choose a specialization name of up to 22 letters, digits or spaces')
+    require(isinstance(desc,str) and re.fullmatch(r"[A-Za-z0-9 .,!?()'/-]{0,150}",desc),'Invalid specialization description')
+    return f'z,{slot},{job},{level},{name.encode().hex()},{desc.encode().hex()},{key}'.encode()
+
+
 def compile_packs(sources):
     skills={}
     skill_ids=set()
@@ -1020,7 +1033,7 @@ def compile_packs(sources):
     names, set_names, colors = {}, {}, {}
     for name, data in sources:
         pack = json.loads(data.decode('utf-8-sig'), object_pairs_hook=unique)
-        require(type(pack) is dict and set(pack)-{'merchants','sets','skills','skillTrees','skillOverrides','skillBonuses','classes','classOverrides','assets','bindings','rarityColors'} == {'id','schema','version','requires','definitions','labels'}
+        require(type(pack) is dict and set(pack)-{'merchants','sets','skills','skillTrees','skillOverrides','skillBonuses','classes','classOverrides','specializations','specializationLevel','specializationPoints','assets','bindings','rarityColors'} == {'id','schema','version','requires','definitions','labels'}
                 and number(pack['schema'], 1, 1), f'Invalid manifest schema in {name}')
         key = pack['id']
         require(valid(key) and key == name.lower() and key not in packs
@@ -1163,6 +1176,35 @@ def compile_packs(sources):
     for race in range(12):
         require(any(i not in profiles or (parse_class(profiles[i])['enabled'] and parse_class(profiles[i])['races']&(1<<race))
                     for i in [*range(7),*bases]), 'Each appearance needs at least one playable class')
+    levels=[p['specializationLevel'] for p in packs.values() if 'specializationLevel' in p]
+    require(all(number(v,1,60) and v==levels[0] for v in levels),
+            'All packs must agree on one specialization level (1-60)')
+    level=levels[0] if levels else 30
+    curves=[]
+    for p in packs.values():
+        if 'specializationPoints' not in p:continue
+        curve=p['specializationPoints']
+        require(isinstance(curve,dict) and all(k in {str(i) for i in range(level,61)}
+                and number(v,0,20) for k,v in curve.items()), 'Use levels from unlock through 60 and 0-20 points per level')
+        rate=1
+        awards=[]
+        for n in range(level,61):
+            rate=curve.get(str(n),rate)
+            awards.append(rate)
+        curves.append(awards)
+    require(all(a==curves[0] for a in curves),'Specialization point curves must match across packs')
+    awards=curves[0] if curves else []
+    suffix=b''.join(b','+str(v).encode() for v in awards) if any(v!=1 for v in awards) else b''
+    specs=trees.specialization_map(packs.values())
+    classes=trees.class_map(packs.values())
+    owners={}
+    spec_rows={}
+    for p in packs.values():
+        for spec in p.get('specializations',[]):
+            index,owner=specs[spec['id']]
+            job=trees.CLASS_IDS.index(owner) if owner in trees.CLASS_IDS else classes[owner][0]
+            owners[index]=job
+            spec_rows[index]=specialization_row(spec['slot'],job,level,spec.get('displayName'),spec.get('description',''),spec['id'])+suffix
     plan=trees.layout(packs.values())
     for i,row in profiles.items():
         starter=parse_class(row)['starter']
@@ -1189,9 +1231,10 @@ def compile_packs(sources):
     if skills or plan or overrides or profiles:
         require(sum(row.split(b',')[2]==b'3' for row in skills.values())<=1,'Only one custom riposte trigger is available')
         require(sorted(skills)==list(range(102,102+len(skills))), 'Allocate skill slots consecutively from 102')
-        trees.validate(plan,set(skills),bases)
+        trees.validate(plan,set(skills),bases,owners)
         rows=[skills[k] for k in sorted(skills)]
         rows.extend(profiles[k] for k in sorted(profiles))
+        rows.extend(spec_rows[k] for k in sorted(spec_rows))
         rows.extend(('t,'+','.join(map(str,row))).encode() for row in plan)
         rows.extend(overrides[k] for k in sorted(overrides,key=int))
         blob+=b'~'+b';'.join(rows)
@@ -1257,6 +1300,9 @@ def decode_pack(raw):
         seen=set()
         plan=[]
         profiles={}
+        owners={}
+        spec_ids=set()
+        unlock=None
         last_override=0
         for slot,row in enumerate(payload.split(b';'),102):
             if row.startswith(b'o,'):
@@ -1274,6 +1320,19 @@ def decode_pack(raw):
                 c=parse_class(row)
                 require(not plan and c['slot'] not in profiles,REPAIR)
                 profiles[c['slot']]=c
+                continue
+            if row.startswith(b'z,'):
+                _,index,job,level,name,desc,key,*rates=row.decode('ascii').split(',')
+                require(not rates or len(rates)==61-int(level) and all(v in {str(i) for i in range(21)} for v in rates),REPAIR)
+                if unlock is not None:require(rates==point_rates,REPAIR)
+                point_rates=rates
+                index,job,level=map(int,(index,job,level))
+                require(not plan and key not in spec_ids and trees.CLASS_END+index not in owners and
+                        unlock in (None,level) and specialization_row(index,job,level,bytes.fromhex(name).decode('ascii'),
+                        bytes.fromhex(desc).decode('ascii'),key)==b','.join(row.split(b',')[:7]),REPAIR)
+                owners[trees.CLASS_END+index]=job
+                spec_ids.add(key)
+                unlock=level
                 continue
             if row.startswith(b't,'):
                 fields=row.split(b',')[1:]
@@ -1306,7 +1365,7 @@ def decode_pack(raw):
             if sep:decode_extension(skill,extension)
             if has_ranks:decode_ranks(skill,rank_bytes)
             require(skill_row(skill,uid.split('.')[0])==row,REPAIR)
-        trees.validate(plan,set(range(102,102+len(seen))),{i:c['base'] for i,c in profiles.items() if i>=8})
+        trees.validate(plan,set(range(102,102+len(seen))),{i:c['base'] for i,c in profiles.items() if i>=8},owners)
         return decode_pack(inner)+b'~'+payload
     require(magic == b'CRPK' and version in (1,2,3,4,5,6) and count <= 64, REPAIR)
     offset, previous, rows = HEADER.size, b'', []
@@ -1394,6 +1453,12 @@ def split_names(blob):
                 fields[icon]=b'0'
                 rows.append(b','.join(fields))
                 continue
+            if row.startswith(b'z,'):
+                fields=row.split(b',')
+                labels.append(b'.'.join(fields[4:6]).decode('ascii'))
+                fields[4:6]=[b'',b'']
+                rows.append(b','.join(fields))
+                continue
             if row.startswith((b't,',b'o,')):
                 rows.append(row)
                 continue
@@ -1430,6 +1495,9 @@ def saved_items(gameplay):
         fields=row.split(',')
         if fields[0]=='c':
             if int(fields[1])>=8:items['class:'+fields[3]]=(fields[1],fields[2])
+            continue
+        if fields[0]=='z':
+            items['specialization:'+fields[6]]=tuple(fields[1:4])
             continue
         if fields[0]=='o':continue
         if fields[0]=='t':
@@ -1478,6 +1546,9 @@ def compatible_items(old,new):
     retired=any(k.startswith('skill:') and k not in new for k in old)
     for k,v in old.items():
         if k.startswith('learn:'):continue
+        if k.startswith('specialization:'):
+            if k not in new or new[k][:2]!=v[:2] or int(new[k][2])>int(v[2]):return False
+            continue
         if k.startswith('skill:') and retired:
             if k in new and new[k][1]!=v[1]:return False
         elif k not in new and v[0] in ('weapon','advanced'):
@@ -1513,7 +1584,7 @@ def retirement(previous, current):
 
 def donor_sources(gameplay):
     return [(int(fields[1]),int(fields[2])) for row in gameplay.partition('~')[2].split(';')
-            if row.startswith('t,') and int((fields:=row.split(','))[2])>=230]
+            if row.startswith('t,') and (int((fields:=row.split(','))[2])>=230 or int(fields[1])>=256)]
 
 
 def compatible_releases(root,blob):
@@ -1621,6 +1692,8 @@ def repair(root, build_hash=None):
             safe(parent)
             if parent.exists():
                 for path in parent.iterdir():
+                    if path == root/'Expansions'/'_samples':
+                        continue
                     if path.is_dir() and path/'manifest.json' not in changes:
                         safe(path)
                         extras.append(path)
@@ -1728,10 +1801,14 @@ def prepare(root, game, progress, binary=None, *, reference=None, with_names=Fal
             recipes=image.find(b"RTA_RECIPES_V1")>=0
             passives=image.find(b"RTA_PASSIVES_V1")>=0
             expanded=image.find(b"RTA_SKILL_CAP128_V2")>=0
+            has_specializations=image.find(b"RTA_SPEC_POINTS_V1")>=0
             has_trees=image.find(b"RTA_TREES_V1")>=0
             has_skills=image.find(b"RTA_SKILLS_V2")>=0
             require(image.find(b"RTA_CONTENT_V1") >= 0 and image.find(b"RTA_SHOPS_V3") >= 0, 'Rebuild this ISO once for Reborn gameplay.')
     def supported(blob):
+        if binary and not has_specializations:
+            require(not any(row.startswith(b'z,') for row in blob.partition(b'~')[2].split(b';')),
+                    'Rebuild this ISO to use specialization trees.')
         if binary and not class_support:
             require(not any(row.startswith(b'c,') for row in blob.partition(b'~')[2].split(b';')),
                     "Rebuild this ISO to use custom classes.")

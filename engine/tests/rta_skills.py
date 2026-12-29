@@ -42,8 +42,10 @@ class Skills(unittest.TestCase):
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root=Path(tmp.name)/'Content'
-        for folder in ('Base','Reborn','Official/nova'):
-            shutil.copytree(ENGINE.parent/'Content'/folder if folder=='Base' else ENGINE/'tests/fixtures/packs'/Path(folder).name,self.root/folder)
+        fixtures=ENGINE.parent/'Tests/Fixtures'
+        shutil.copytree(ENGINE.parent/'Content/Base',self.root/'Base')
+        shutil.copytree(fixtures/'Reborn',self.root/'Reborn')
+        shutil.copytree(fixtures/'packs/nova',self.root/'Official/nova')
         self.sources=dict(c.inputs(self.root,'rta',bundled=True))
         self.nova=json.loads(self.sources['nova'])
         self.skill=self.nova['skills'][0]
@@ -130,12 +132,104 @@ class Skills(unittest.TestCase):
         self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
 
     def spellblade(self):
-        return json.loads((ENGINE.parent/'engine/tests/fixtures/packs/spellblade/manifest.json').read_bytes())
+        return json.loads((ENGINE.parent/'Tests/Fixtures/packs/spellblade/manifest.json').read_bytes())
 
     def class_pack(self,pack):
         blob=c.compile_packs({**self.sources,'spellblade':json.dumps(pack).encode()}.items())
         self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
         return c.split_names(blob)
+
+    def specialization_pack(self):
+        nova=json.loads(self.sources['nova'])
+        nova['specializations']=[dict(id='nova.ember',slot=1,displayName='Ember',description='Uses fire.',**{'class':'wizard'}),
+                                 dict(id='nova.frost',slot=255,displayName='Frost',**{'class':'wizard'})]
+        for slot,tree in enumerate(('ember','frost'),103):
+            nova['skills'].append(dict(nova['skills'][0],id='nova.'+tree+'_skill',slot=slot,tree='nova.'+tree))
+        return nova
+
+    def test_shared_specialization_settings(self):
+        self.nova=self.specialization_pack()
+        self.nova['specializationLevel']=30
+        other=self.spellblade()
+        other['specializationLevel']=25
+        other['specializations']=[dict(id='spellblade.arcane',slot=5,displayName='Arcane',**{'class':'cleric'})]
+        other['skillTrees']['spellblade.arcane']={'s103':{}}
+        self.sources['nova']=json.dumps(self.nova).encode()
+        with self.assertRaisesRegex(ValueError,'agree'):self.class_pack(other)
+        other['specializationLevel']=30
+        core,_=self.class_pack(other)
+        self.assertIn(b't,261,103,',core)
+        self.assertIn(b't,257,103,',core)
+        del other['requires']['nova']
+        with self.assertRaises(ValueError):self.class_pack(other)
+        # An otherwise valid individual page must not overflow the shared spell book.
+        rows=[(257,i,17,25,0) for i in range(102,142)]
+        with self.assertRaisesRegex(ValueError,'47 learned spells'):
+            c.trees.validate(rows,set(range(102,142)),{}, {257:4})
+
+    def test_multiple_specialization_nodes(self):
+        self.nova=self.specialization_pack()
+        for slot in range(105,109):
+            source=self.nova['skills'][1+slot%2]
+            self.nova['skills'].append(dict(source,id=f'nova.test_{slot}',slot=slot))
+        blob=self.build()
+        self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
+        core,names=c.split_names(blob)
+        self.assertEqual(core.count(b't,257,'),3)
+        self.assertEqual(core.count(b't,511,'),3)
+        self.assertIn(b'Frost'.hex(),names)
+
+    def test_specialization_points(self):
+        self.nova=self.specialization_pack()
+        original=self.build()
+        self.nova['specializationPoints']={'30':1}
+        self.assertEqual(self.build(),original)
+        self.nova['specializationPoints']={'30':2,'32':0,'35':3}
+        blob=self.build()
+        self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
+        self.assertIn(b'nova.ember,2,2,0,0,0,3',blob)
+        for bad in ({'29':2},{'61':1},{'30':-1},{'31':True},{'32':21},[1]):
+            self.nova['specializationPoints']=bad
+            with self.assertRaises(ValueError):self.build()
+
+    def test_specializations(self):
+        self.nova=self.specialization_pack()
+        blob=self.build()
+        self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
+        core,names=c.split_names(blob)
+        c.validate_gameplay(core)
+        self.assertIn(b'z,1,4,30,,,nova.ember',core)
+        self.assertIn(b't,511,104,',core)
+        self.assertNotIn(b't,4,104,',core)
+        self.assertIn(b'Ember'.hex(),names)
+        base=c.saved_items(core.decode())
+        self.nova['specializations'][0]['displayName']='Heat'
+        self.assertEqual(c.split_names(self.build())[0],core)
+        self.nova['specializationLevel']=21
+        lower=c.saved_items(c.split_names(self.build())[0].decode())
+        self.assertTrue(c.compatible_items(base,lower))
+        self.assertFalse(c.compatible_items(lower,base))
+        for level in [0,True,61]:
+            self.nova['specializationLevel']=level
+            with self.assertRaises(ValueError):self.build()
+        for bad in [{'slot':255},{'slot':0},{'class':'missing'},{'id':'other.broken'}]:
+            self.nova=self.specialization_pack()
+            self.nova['specializations'][0].update(bad)
+            with self.assertRaises(ValueError):self.build()
+        self.nova=self.specialization_pack()
+        self.nova['skills'][1]['tree']=['wizard','nova.ember']
+        with self.assertRaises(ValueError):self.build()
+        self.nova=self.specialization_pack()
+        self.nova['skills'][1]['tree']='all'
+        with self.assertRaises(ValueError):self.build()
+        # Custom class with an external donor skill. The class tree is untouched.
+        pack=self.spellblade()
+        pack['specializations']=[dict(id='spellblade.path',slot=11,displayName='Path',**{'class':'spellblade.spellblade'})]
+        pack['skillTrees']['spellblade.path']={'a311':{}}
+        compiled,_=self.class_pack(pack)
+        self.assertIn(b'z,11,8,30,',compiled)
+        self.assertIn(b't,267,311,',compiled)
+        self.assertNotIn(b't,8,311,',compiled)
 
     def test_class_registry(self):
         pack=self.spellblade()
@@ -486,7 +580,10 @@ class Skills(unittest.TestCase):
         self.skill.update(tree=['warrior','wizard'],level=59,maxRank=5,template='native',native=46,
                           effects=[effect(),effect(),effect('damageReduction'),effect('vulnerability')])
         self.nova['skillTrees']={'warrior':{'s102':{'replace':'n4','parent':'n0'}}}
-        notes=editor.validate(json.dumps(self.nova).encode(),content=self.root)['warnings']
+        report=editor.validate(json.dumps(self.nova).encode(),content=self.root)
+        notes=report['warnings']
+        self.assertIn(('Skills',self.skill['id']),[(i['page'],i['key']) for i in report['issues']])
+        self.assertIn(('Trees','warrior'),[(i['page'],i['key']) for i in report['issues']])
         for phrase in ('level 60','bow and arrows','duplicate triggers','incoming damage','prerequisite path'):
             self.assertTrue(any(phrase in n for n in notes),notes)
         gear={'type':'weapon','base':'shortbow','classMask':1}
@@ -548,6 +645,24 @@ class Skills(unittest.TestCase):
         self.nova['skills']=[self.skill,dict(self.skill,id='nova.another')]
         with self.assertRaises(ValueError):
             self.build()
+
+    @unittest.skipUnless(rooms,"Use --rooms with both installed editions")
+    def test_room_specializations(self):
+        # Unlock early only in this disposable pack so a fresh guest can choose.
+        self.nova=self.specialization_pack()
+        self.nova['specializationLevel']=1
+        for spec in self.nova['specializations']:spec['class']='shaman'
+        data,names=c.split_names(self.build())
+        env=dict(os.environ,RTA_DISC_SPEC='1',RTA_CONTENT_HASH=c.gameplay_hash(self.build()),
+                 RTA_CONTENT_V1=data.decode(),RTA_ITEM_NAMES=names,PS2_NO_LOG_COPY='1')
+        with tempfile.TemporaryDirectory(dir=ENGINE/'build') as build:
+            subprocess.run(['dotnet','build','--no-restore','-c','Release','Tests/RoomTests','-o',build],
+                           cwd=ENGINE.parent,check=True,timeout=120)
+            for flags in ([[],['--eu-host','--eu-guest','--con-eu']] if con_rooms else [['--eu-guest'],['--eu-host']]):
+                with self.subTest(flags=flags):
+                    mode=['--native-con','--con-smoke'] if con_rooms else []
+                    subprocess.run(['dotnet',str(Path(build)/'RoomTests.dll'),'--game','--party-pair',
+                                    '--launcher-defaults',*mode,*flags],env=env,cwd=ENGINE.parent,check=True,timeout=480)
 
     @unittest.skipUnless(rooms,"Use --rooms with both installed editions")
     def test_room_casts(self):
@@ -627,7 +742,7 @@ class Skills(unittest.TestCase):
         with self.assertRaises(ValueError):self.build()
 
     def test_skill_lab(self):
-        path=ENGINE.parent/'engine/tests/fixtures/packs/skill-lab/manifest.json'
+        path=ENGINE.parent/'Tests/Fixtures/packs/skill-lab/manifest.json'
         for game in ('rta','rta-eu-101'):
             sources=dict(c.inputs(self.root,game,bundled=True))
             sources['skill_lab']=path.read_bytes()
@@ -666,7 +781,7 @@ class Skills(unittest.TestCase):
                 c.validate_gameplay(invalid)
 
     def test_companion_example(self):
-        example=(ENGINE.parent/'engine/tests/fixtures/packs/companions/manifest.json').read_bytes()
+        example=(ENGINE.parent/'Tests/Fixtures/packs/companions/manifest.json').read_bytes()
         blob=c.compile_packs({**self.sources,'companions':example}.items())
         self.assertEqual(c.decode_pack(c.encode_pack(blob)),blob)
         self.assertEqual(c.saved_items(c.split_names(blob)[0].decode())['skill:companions.grave_guard'],('103','10'))
@@ -766,10 +881,19 @@ class Skills(unittest.TestCase):
                 target=Path(tmp)/'test.exe'
                 subprocess.run([cc if cc.is_file() else 'c++','-std=c++20','-O2','-static',
                     '-I',ENGINE/'runtime/include','-I',ENGINE/'generated'/game,
+                    Path(__file__).with_name('rta_specialization_menu.cpp'),'-o',target],check=True)
+                subprocess.run([target],check=True,timeout=10)
+                subprocess.run([cc if cc.is_file() else 'c++','-std=c++20','-O2','-static',
+                    '-I',ENGINE/'runtime/include','-I',ENGINE/'generated'/game,
                     Path(__file__).with_suffix('.cpp'),'-o',target],check=True)
                 subprocess.run([target],env=dict(env,RTA_RULE_TEST='1',RTA_CONTENT_V1=combat.decode(),
                     RTA_ITEM_NAMES=combatNames),check=True,timeout=10)
                 subprocess.run([target],env=env,check=True,timeout=10)
+                self.nova=self.specialization_pack()
+                self.nova["specializationPoints"]={"30":2,"32":0,"35":3}
+                spec,spec_names=c.split_names(self.build())
+                subprocess.run([target],env=dict(env,RTA_SPEC_TEST='1',RTA_CONTENT_V1=spec.decode(),
+                    RTA_ITEM_NAMES=spec_names),check=True,timeout=10)
                 pack=self.starting_pack()
                 pack["classes"].append(dict(id="spellblade.high",displayName="High",base="cleric",slot=217,weapon=15,shield=127))
                 pack["skillTrees"]["spellblade.high"]={"s102":{}}

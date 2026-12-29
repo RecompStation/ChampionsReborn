@@ -15,6 +15,7 @@ inline std::atomic<bool> enteringAddress{false};
 inline std::atomic<const char*> roomNotice{nullptr};
 inline std::atomic<unsigned> pastedIP{0};
 bool supportsCampaign();
+bool chooseSpecialization(unsigned hero,unsigned slot);
 bool openCampaignBrowser();
 bool validCampaign(const std::string &data);
 inline std::string campaign;

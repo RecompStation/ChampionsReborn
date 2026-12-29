@@ -1239,6 +1239,10 @@ try
                     // Concurrent guest processes can join in a different order.
                     // Compare the native seat to the room assignment, never the PID order.
                     int slot = game.link.TestSlot;
+                    if(Environment.GetEnvironmentVariable("RTA_DISC_SPEC")=="1" &&
+                       (!log.Contains("verified P2 specialization and lockout") ||
+                        !log.Contains("disc checks verified 600 ") || log.Contains("unsupported disc command")))
+                        throw new Exception($"Specialization synchronization incomplete P{slot+1}");
                     if(equipReplay &&
                        ((slot==1 && !log.Contains("equipment padding ignored P2")) ||
                         !log.Contains($"verified overlapping dialogue input P{slot+1}") ||

@@ -142,9 +142,19 @@ public partial class Editor
         var trace=new Polyline{Stroke=Ink("#ECC48A"),StrokeThickness=2,IsHitTestVisible=false};
         board.Children.Add(trace);
         var inputs=new Dictionary<Button,TreeNode>();
+        var ports=new Dictionary<Button,TreeNode>();
+        void Reveal(Point? pointer=null){
+            foreach(var (port,node) in ports){
+                bool visible=node.Key==treeFocus || port.IsKeyboardFocusWithin ||
+                    (pointer is Point pt && Math.Abs(pt.X-x(node))<52 && Math.Abs(pt.Y-y(node))<=37) ||
+                    (source!=null && (node==source || inputs.ContainsKey(port) && node.Y>=source.Y+78));
+                port.Opacity=visible?1:0;
+                port.IsHitTestVisible=visible;
+            }
+        }
         bool Cancel(){
             if(source==null)return false;
-            source=null;trace.Points.Clear();notice.Text="";
+            source=null;Reveal();trace.Points.Clear();notice.Text="";
             foreach(var input in inputs.Keys)input.Background=Ink("#43636B");
             return true;
         }
@@ -165,13 +175,16 @@ public partial class Editor
                     Background=Ink(name=="IN"?"#43636B":"#226F68"),Foreground=Brushes.White,
                     BorderThickness=new Thickness(0),Cursor=Cursors.Hand,ToolTip=n.Name+" · "+name};
                 Canvas.SetLeft(port,x(n)-18);Canvas.SetTop(port,top);
-                board.Children.Add(port);return port;
+                port.Opacity=n.Key==treeFocus?1:0;
+                port.IsHitTestVisible=n.Key==treeFocus;
+                port.IsKeyboardFocusWithinChanged+=(_,_)=>{if(port.IsKeyboardFocusWithin)port.Opacity=1;};
+                ports[port]=n;board.Children.Add(port);return port;
             }
             var input=Port("IN",y(n)-36);inputs.Add(input,n);
             input.Click+=(_,_)=>Run(()=>Connect(n));
             var output=Port("OUT",y(n)+20);
             void Start(){
-                Cancel();source=n;
+                Cancel();source=n;Reveal();
                 notice.Text="Choose IN below "+n.Name+". Click empty space to cancel.";
                 foreach(var (port,target) in inputs)
                     port.Background=Ink(target.Y>=n.Y+78?"#247B67":"#38454B");
@@ -192,9 +205,11 @@ public partial class Editor
             };
         }
         board.PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Escape && Cancel())e.Handled=true;};
+        board.MouseLeave+=(_,_)=>Reveal();
         board.PreviewMouseMove+=(_,e)=>{
-            if(source==null)return;
             var point=e.GetPosition(board);
+            Reveal(point);
+            if(source==null)return;
             double start=y(source)+36,mid=(start+point.Y)/2;
             trace.Points=new PointCollection{new(x(source),start),new(x(source),mid),new(point.X,mid),point};
             if(e.LeftButton==MouseButtonState.Pressed){

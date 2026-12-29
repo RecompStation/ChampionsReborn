@@ -239,7 +239,7 @@ class Hero:
     def configure(self,path):
         # Read the installed runner's resolved registry, including imported nodes.
         tag=self.tag
-        job=tag&255 if tag>>8==0x434c53 else self.job
+        job=tag&255 if tag>>8==0x434c53 or tag>>16==0x5350 else self.job
         branch=[]
         for line in path.read_text(encoding="utf8").splitlines():
             if line.startswith("class "):

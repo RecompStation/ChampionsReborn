@@ -282,7 +282,6 @@ def avatar(model):
 
 
 def encounter(source, host, rows, spawn, out, model=None):
-    import rta_content
     # Project the closest mixed patrol toward the lift within the preview crop.
     patrols = [p for k,p,_,v in rows if k=="MSpawn" and
                {"goblinrecruit","goblinsoldier"} <=
@@ -290,12 +289,8 @@ def encounter(source, host, rows, spawn, out, model=None):
     require(patrols, "Missing Faydark patrol")
     marker = min(patrols, key=lambda p: math.dist(spawn,p))
     out.write(struct.pack("<3f", *marker))
-    pack = json.loads((assets.ENGINE/"tests/fixtures/packs/nova/manifest.json").read_text())
-    skill, = pack["skills"]
-    rta_content.skill_row(skill, pack["id"])
-    require(skill["id"]=="nova.flame_nova" and skill["template"]=="fireRing"
-            and skill.get("shape","ring")=="ring", "Expected Flame Nova")
-    assets.put(out, *(skill[key] for key in ("mana","cooldown","power","radius")))
+    # Keep the preview encounter independent of local expansion edits.
+    assets.put(out, 12, 90, 35, 8)  # Flame Nova mana, cooldown, power, radius
     root = "bg/data/goblin.lmp"
     assets.build(source, root+"/goblin", out, root+"/idlea")
     for clip in ("run","attack1","attack2","hit1","death"):

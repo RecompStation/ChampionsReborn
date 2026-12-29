@@ -38,7 +38,7 @@ class Framework(unittest.TestCase):
         self.progress = self.path/'Reborn/Progress'
         self.root = self.path/'Content'
         for pack in ('Base','Reborn'):
-            shutil.copytree(ROOT/'Content'/pack if pack=='Base' else ROOT/'engine/tests/fixtures/packs'/pack, self.root/pack)
+            shutil.copytree(ROOT/'Content'/pack if pack=='Base' else ROOT/'Tests/Fixtures'/pack, self.root/pack)
         self.manifest = self.root/'Reborn/manifest.json'
         self.pack = json.loads(self.manifest.read_bytes())
         # Pin legacy migration tests to the published merchant fingerprint.
@@ -383,7 +383,7 @@ class Framework(unittest.TestCase):
             self.compile()
 
     def test_set_names_and_thresholds(self):
-        demo = json.loads((ROOT/'engine/tests/fixtures/packs/vanguard/manifest.json').read_bytes())
+        demo = json.loads((ROOT/'Tests/Fixtures/packs/vanguard/manifest.json').read_bytes())
         folder = self.root/'Expansions/vanguard'
         folder.mkdir(parents=True)
         def build():
@@ -421,7 +421,7 @@ class Framework(unittest.TestCase):
                 build()
 
     def test_vanguard(self):
-        demo = json.loads((ROOT/'engine/tests/fixtures/packs/vanguard/manifest.json').read_bytes())
+        demo = json.loads((ROOT/'Tests/Fixtures/packs/vanguard/manifest.json').read_bytes())
         folder = self.root/'Expansions/vanguard'
         folder.mkdir(parents=True)
         def build(game='rta'):
@@ -508,7 +508,62 @@ class Framework(unittest.TestCase):
             repair(self.root)
         self.assertEqual(target.read_bytes(), pack)
 
+    def test_editor_sample_switches(self):
+        import runpy
+        compiler = runpy.run_path(str(ROOT/'ContentEditor/compiler.py'))
+        root = self.path/'sandbox'
+        shutil.copytree(ROOT/'Tests/Fixtures/packs', root/'Expansions/_samples')
+        for name in ('Base', 'Reborn'):
+            shutil.copytree(ROOT/'Content'/name, root/name)
+        def switch(key, enabled):
+            compiler['toggle_sample'](dict(id=key, enable=enabled), root)
+        baseline = list(content.inputs(root, 'rta'))
+        rows = list(compiler['samples'](root))
+        self.assertNotIn('reborn', [row['id'] for row in rows])
+        def preview(key):
+            return next(row for row in compiler['test_packs'](root)['rows'] if row['id']==key)
+        self.assertIn('requires nova',preview('spellbook')['blocked'])
+        self.assertFalse(compiler['test_packs'](root)['modified'])
+        self.assertEqual(baseline,list(content.inputs(root,'rta')))
+        switch('nova', True)
+        self.assertTrue(compiler['test_packs'](root)['modified'])
+        for row in rows:
+            key = row['id']
+            if key == 'nova':
+                continue
+            switch(key, True)
+            self.assertIn(key, dict(content.inputs(root, 'rta-eu-101')))
+            self.assertEqual(baseline, list(content.inputs(root, 'rta', bundled=True)))
+            if key == 'spellbook':
+                self.assertIn('requires nova',preview('nova')['blocked'])
+                self.assertIn('already used by spellbook',preview('companions')['blocked'])
+                with self.assertRaises(ValueError):
+                    switch('nova', False)
+                with self.assertRaises(ValueError):
+                    switch('companions', True)
+                self.assertFalse((root/'Expansions/companions/manifest.json').exists())
+            switch(key, False)
+        active = root/'Expansions/nova'
+        (active/'draft.txt').write_bytes(b'edited')
+        switch('nova', False)
+        self.assertEqual(baseline, list(content.inputs(root, 'rta')))
+        switch('nova', True)
+        self.assertEqual((active/'draft.txt').read_bytes(), b'edited')
+        self.assertFalse((root/'Expansions/_samples/nova/draft.txt').exists())
+        # Directly installed drafts can be parked and restored without a sample.
+        (root/'Expansions/_samples/nova').rename(self.path/'detached')
+        switch('nova', False)
+        self.assertTrue(preview('nova')['saved'])
+        switch('nova', True)
+        self.assertEqual((active/'draft.txt').read_bytes(), b'edited')
+        with self.assertRaises(ValueError):
+            switch('../Reborn', False)
+
     def test_checkout_repair(self):
+        sample = self.root/"Expansions/_samples/draft/manifest.json"
+        sample.parent.mkdir(parents=True)
+        sample.write_bytes(b"unfinished draft")
+        self.assertEqual(list(content.inputs(self.root,"rta")), list(content.inputs(self.root,"rta",bundled=True)))
         rows = list(content.inputs(self.root, "rta", bundled=True))
         digest = content.distribution(self.root)[0]
         self.manifest.write_bytes(b"edited")
@@ -523,6 +578,7 @@ class Framework(unittest.TestCase):
             self.assertTrue(extra.exists())
             content.repair(self.root, digest)
             self.assertFalse(extra.exists())
+            self.assertEqual(sample.read_bytes(), b"unfinished draft")
             self.assertEqual(list(content.inputs(self.root,"rta")), rows)
             self.assertIn("already", content.repair(self.root, digest))
             backup = next((self.path/"Content Backups").glob("*/Expansions/trial/manifest.json"))
@@ -535,7 +591,7 @@ class Framework(unittest.TestCase):
         base=content.distribution(self.root)[0]
         trial=self.root/'Expansions/vanguard'
         trial.mkdir(parents=True)
-        data=(ROOT/'engine/tests/fixtures/packs/vanguard/manifest.json').read_bytes()
+        data=(ROOT/'Tests/Fixtures/packs/vanguard/manifest.json').read_bytes()
         (trial/'manifest.json').write_bytes(data)
         self.assertEqual(content.launch(self.root,'rta',self.progress,None)[2],'modified')
         self.assertEqual(content.distribution(self.root)[0],base)
@@ -570,7 +626,7 @@ class Framework(unittest.TestCase):
 
     def test_shared_skill_save_upgrade(self):
         target=self.root/'Official/nova'
-        shutil.copytree(ROOT/'engine/tests/fixtures/packs/nova',target)
+        shutil.copytree(ROOT/'Tests/Fixtures/packs/nova',target)
         path=target/'manifest.json'
         before=content.distribution(self.root)[0]
         content.record_release(self.root,before)
@@ -625,7 +681,7 @@ class Framework(unittest.TestCase):
     def test_retired_official_content(self):
         import struct, types
         for pack in ('nova','vanguard'):
-            shutil.copytree(ROOT/'engine/tests/fixtures/packs'/pack,self.root/'Official'/pack)
+            shutil.copytree(ROOT/'Tests/Fixtures/packs'/pack,self.root/'Official'/pack)
         before,game,_=content.launch(self.root,'rta',self.progress,None)
         content.record_release(self.root,before)
         ids=content.saved_items(game)
@@ -746,7 +802,7 @@ class Framework(unittest.TestCase):
             generation=saves.publish(self.progress,[('folder','/RTA'),('file','/RTA/data',b'hero')])
         official=self.root/'Official/vanguard'
         official.mkdir()
-        shutil.copyfile(ROOT/'engine/tests/fixtures/packs/vanguard/manifest.json',official/'manifest.json')
+        shutil.copyfile(ROOT/'Tests/Fixtures/packs/vanguard/manifest.json',official/'manifest.json')
         upgraded,pack,script=content.distribution(self.root)
         self.assertEqual(content.launch(self.root,'rta',self.progress,None)[2],'official')
         self.assertEqual((self.progress/'current').read_text(),generation)
@@ -809,7 +865,7 @@ class Framework(unittest.TestCase):
             generation=saves.publish(self.progress,[])
         trial=self.root/'Expansions/vanguard'
         trial.mkdir(parents=True)
-        shutil.copyfile(ROOT/'engine/tests/fixtures/packs/vanguard/manifest.json',trial/'manifest.json')
+        shutil.copyfile(ROOT/'Tests/Fixtures/packs/vanguard/manifest.json',trial/'manifest.json')
         modified=content.launch(self.root,'rta',self.progress,None)[0]
         self.assertFalse((self.progress.parent/'ContentCache'/('official-'+modified+'.bin')).exists())
         (self.root/'Official').mkdir()

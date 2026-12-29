@@ -420,6 +420,68 @@ class Library(unittest.TestCase):
         self.assertEqual(self.book()["runs"],{})
         self.assertEqual(self.book()["heroes"],original["heroes"])
 
+    def test_specialization_follows_hero_across_campaigns_and_regions(self):
+        book=lib.empty()
+        rta=lib.ingest(book,sample(30))
+        hero,=book["runs"][rta]["party"]
+        imported=bytearray(sample(30))
+        imported[P:P+lib.HERO]=lib.import_record(book["heroes"][hero])
+        mark=P+saves.CLASS_OFFSET
+        struct.pack_into("<I",imported,mark,saves.SPECIALIZATION_TAG|(255<<8))
+        con=lib.ingest(book,bytes(imported),campaign="con",layout=lib.CON_LAYOUT)
+        lib.commit(self.root,book,"")
+        for game in ("rta","rta-eu-101"):
+            with patch.dict(os.environ,RTA_LIBRARY_GAME=game):
+                saved=self.book()
+                self.assertEqual(saves.specialization(lib.import_records(self.root)[0]),255)
+                self.assertEqual(saves.specialization(lib.con_slot(saved,con)[P:]),255)
+                resumed=bytearray(lib.resume(saved,rta))
+                self.assertEqual(saves.specialization(resumed[P:]),255)
+                for bad in (0,saves.SPECIALIZATION_TAG|(4<<8)):
+                    struct.pack_into("<I",resumed,mark,bad)
+                    with self.assertRaisesRegex(ValueError,"Specialization changed"):
+                        lib.ingest(saved,bytes(resumed),rta)
+
+    def test_specialization_refunds_preserve_base_and_chosen_ranks(self):
+        game=('1|~nova.flame_nova,,0,102,1,10,12,90,35,7,8;'
+              'z,5,0,30,,,demo.fire;z,6,0,30,,,demo.frost;'
+              't,261,102,40,40,0;t,262,311,40,40,0')
+        plan=saves.refund_plan(game,lib.sha(game.encode()))
+        card=bytearray(sample(30))
+        struct.pack_into("<8H",card,P+0x4b08,60,1,102,3,23,4,65535,65535)
+        for slot,kept,points in ((5,102,4),(6,23,3)):
+            struct.pack_into("<I",card,P+saves.CLASS_OFFSET,saves.SPECIALIZATION_TAG|(slot<<8))
+            repaired=saves.refund_slot(card,plan)
+            self.assertEqual(struct.unpack_from("<5H",repaired,P+0x4b08),(60,1,kept,7-points,65535))
+            self.assertEqual(struct.unpack_from("<I",repaired,P+232)[0],points)
+            self.assertEqual(saves.refund_slot(repaired,plan),repaired)
+        card[P+88]=29
+        with self.assertRaisesRegex(ValueError,"specialization"):
+            saves.refund_slot(card,plan)
+        card[P+88]=30
+        with self.assertRaisesRegex(ValueError,"specialization"):
+            saves.refund_slot(card,{})
+
+    def test_retired_specialization_donor_does_not_credit_class_points(self):
+        profile=saves.rta_content.class_row(dict(id="demo.warden",slot=217,base="warrior",
+                                                displayName="Warden",points=25)).decode()
+        game=f"1|~{profile};z,255,217,30,,,demo.spec;t,217,0,40,40,0;t,511,311,40,40,0"
+        previous=game.replace("t,511,311","t,511,231")
+        old=lib.sha(previous.encode())
+        (self.home/"content.json").write_text(json.dumps({"gameplay":old}))
+        with patch.object(saves.rta_content,"RELEASE_HASH","test"), \
+             patch.object(saves.rta_content,"OLD_DONORS",{old:saves.rta_content.donor_sources(previous)}):
+            plan=saves.refund_plan(game,lib.sha(game.encode()),self.home)
+        card=bytearray(sample(30))
+        tag=saves.SPECIALIZATION_TAG|(255<<8)|217
+        struct.pack_into("<I",card,P+saves.CLASS_OFFSET,tag)
+        struct.pack_into("<6H",card,P+0x4b08,60,1,61,3,65535,65535)
+        repaired=saves.refund_slot(card,plan)
+        self.assertEqual(struct.unpack_from("<3H",repaired,P+0x4b08),(60,1,65535))
+        self.assertEqual(struct.unpack_from("<I",repaired,P+232)[0],0)
+        self.assertEqual(struct.unpack_from("<I",repaired,P+saves.CLASS_OFFSET)[0],tag)
+        self.assertEqual(saves.refund_slot(repaired,plan),repaired)
+
     def test_delete_party_protects_shared_hero(self):
         slot=bytearray(sample())
         struct.pack_into("<H",slot,0x6a,3)

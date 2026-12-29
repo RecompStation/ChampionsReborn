@@ -22,6 +22,24 @@ from rta_equipment import (Library as Equipment, PREFIXES, RACES, APPEARANCES, F
 class Library(Equipment):
     def scene(self,base,prefix='',variant=0,worn=True,overrides=None):
         action=None
+        if base.startswith('character:'):
+            prefix=base.partition(':')[2]
+            if prefix not in PREFIXES:
+                raise ValueError('Unknown character')
+            parts=[self.disc.pair('select.lmp/'+prefix+suffix) for suffix in ('_bodyv1','_hair1a')]
+            out=io.BytesIO()
+            out.write(b'CAR1')
+            assets.blob(out,self.idle(prefix,'nw'))
+            assets.put(out,len(parts))
+            for _,texture in parts:
+                assets.blob(out,texture)
+                assets.put(out,1,0)
+            for index,(model,_) in enumerate(parts,1):
+                for strip in assets.model(model):
+                    assets.write_strip(out,strip,index)
+            assets.put(out,0)
+            return dict(edition=self.edition,key=appearance(prefix),variant=0,variants=[0],prefix=prefix,
+                        appearances={},equivalent=False,armor=False,enhancement=False,generic=False),out.getvalue()
         if base.startswith('pet:'):
             if 101<=int(base[4:])<=136:
                 if str(ROOT/"ContentEditor") not in sys.path:sys.path.insert(0,str(ROOT/"ContentEditor"))
@@ -144,8 +162,45 @@ def custom(overrides,prefix,tex):
 replacement=art.replacement
 
 
+def thumbnails(path):
+    """Reuse one local disc reader while a gallery is visible. Return BGRA previews only."""
+    import subprocess
+    renderer=ROOT/'ContentEditor/out/RebornPreview.exe'
+    if not renderer.is_file():
+        renderer=ROOT/'RebornPreview.exe'
+    lib=Library(path)
+    try:
+        for request in sys.stdin.buffer:
+            try:
+                item,source=json.loads(request)
+                overrides=json.loads(Path(source).read_bytes()) if source else None
+                info,data=lib.scene(item,'',0,False,overrides)
+                yaw=-.87 if 'shield' in item or item=='deathbow' else .35
+                pitch=1.3 if info['enhancement'] else .12
+                packet=struct.pack('<I',len(data))+data+struct.pack('<fff',yaw,pitch,1)
+                frame=subprocess.run([renderer],input=packet,capture_output=True,timeout=8,
+                                     creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)).stdout
+                if len(frame)!=640*640*4:
+                    raise ValueError('No thumbnail')
+                # Keep both the pipe and the editor cache bounded, even for large packs.
+                pixels=bytearray(160*160*4)
+                for y in range(160):
+                    for c in range(4):
+                        start=y*4*2560
+                        pixels[y*640+c:(y+1)*640:4]=frame[start+c:start+2560:16]
+            except (ValueError,KeyError,IndexError,OSError,struct.error,subprocess.TimeoutExpired):
+                pixels=b''
+            sys.stdout.buffer.write(struct.pack('<I',len(pixels))+pixels)
+            sys.stdout.buffer.flush()
+    finally:
+        lib.disc.file.close()
+
+
 if __name__=='__main__':
     try:
+        if len(sys.argv)==3 and sys.argv[1]=='--thumbnails':
+            thumbnails(Path(sys.argv[2]))
+            raise SystemExit(0)
         _,path,item,race,style,mode,*extra=sys.argv
         overrides=json.loads(Path(extra[0]).read_bytes()) if extra and extra[0] else None
         lib=Library(Path(path))

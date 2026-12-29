@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json.Nodes;
@@ -29,21 +30,7 @@ public partial class Editor
     JsonObject NewItem(string id,string kind)=>MakeItem(id,kind,
         kind=="armor"?"leatherarmor1":Bases(kind)[0]);
 
-    void AddItem(JsonObject? source=null)
-    {
-        var types=catalog["bases"]!.AsObject().Select(x=>x.Key);
-        var type=Choice(types,"weapon");
-        var key=Ask(source==null?"Add item":"Duplicate item","Item ID   /   "+Id+".",source==null?"new_item":"copy_item",
-            source==null?Field("Family",type):Text("Shop offers stay on the original item."));
-        if(key==null)return;
-        string id=Qualified(key);
-        var kind=(string)type.SelectedItem;
-        var item=source?.DeepClone().AsObject()??NewItem(id,kind);
-        item["id"]=id;
-        UpgradeWeapon(item);
-        Definitions.Add(item);
-        Navigate("Items",id);
-    }
+    void AddItem(JsonObject? source=null)=>CreateItemWizard(source:source);
     static void UpgradeWeapon(JsonObject item)
     {
         // Leave legacy saves and pack identities alone until an edit needs the extended format.
@@ -92,12 +79,12 @@ public partial class Editor
         var panel=Card("Enhancement properties");
         var all=catalog["enhancements"]!.AsObject();
         if(all[basis] is not JsonObject details){
-            panel.Children.Add(Text("Build a supported disc in the launcher to see native bonuses and grades.",13));
+            panel.Children.Add(Text("Build your game in the launcher to see bonuses and grades.",13));
             return;
         }
         var grades=all.Where(x=>x.Value!["model"]!.ToString()==details["model"]!.ToString())
             .OrderBy(x=>x.Value!["level"]!.GetValue<int>()).Select(x=>x.Key);
-        Line(panel,Pick(item,"base","Grade within this family",grades,()=>Refresh(false)));
+        Line(panel,Pick(item,"base","Grade",grades,()=>Refresh(false)));
         if(details["carried"] is JsonNode stat)
             panel.Children.Add(Text($"Increases {stat} while carried. Figurines stay in your inventory.",14));
         else {
@@ -121,33 +108,61 @@ public partial class Editor
         SetDisplayName(item,name,ItemTitle(item));
         Navigate("Items",item["id"]!.ToString());
     }
+
+    // Store integer basis points in the pack. Invalid drafts remain strings
+    // so validation rejects them instead of accepting a rounded weight.
+    static bool TryWeight(string text,out int amount)
+    {
+        amount=0;
+        if(!decimal.TryParse(text.Trim().Replace(',','.'),NumberStyles.AllowDecimalPoint,
+            CultureInfo.InvariantCulture,out var value) || value<0 || value>100 ||
+            decimal.Truncate(value*100)!=value*100)return false;
+        amount=(int)(value*100);
+        return true;
+    }
+
+    FrameworkElement Weight(JsonObject item,string key,string label,Action summary)
+    {
+        var box=new TextBox{Text=item[key] is JsonValue v && v.TryGetValue<int>(out int bp)
+            ?(bp/100m).ToString("0.##"):item[key]?.ToString()??""};
+        box.ToolTip="0 to 100%, up to two decimal places. A higher weight makes the item more likely to appear.";
+        box.TextChanged+=(_,_)=>{
+            if(TryWeight(box.Text,out var amount)){
+                item[key]=amount;
+                box.ClearValue(Control.BorderBrushProperty);
+            }else{
+                item[key]=box.Text;
+                box.BorderBrush=Ink("#D46C55");
+            }
+            Changed();summary();
+        };
+        return Field(label,box);
+    }
     void ItemForm(JsonObject item)
     {
         string id=selected,type=item["type"]!.ToString();
         bool legacy=item.ContainsKey("damage"),potion=type=="consumable",enhancement=type=="enhancement";
         string basis=item["base"]?.ToString()??"";
         Preview.SetItem(basis,ItemTitle(item),PreviewSources(id));
-        Heading(ItemTitle(item));
-        Hint(id+"    /    "+type);
+        Heading(ItemTitle(item)).ToolTip=id;
+        Hint(Pretty(type));
         var actions=new WrapPanel{Margin=new Thickness(0,8,0,0)};
         actions.Children.Add(Btn("Rename",()=>{
-            var name=Ask("Rename item","Display name  /  up to 40 ASCII characters",ItemTitle(item),
-                Text("Spaces are allowed. Clear the field to use the name from the ID. Renaming keeps the same ID, shop links and save folder.",13));
+            var name=Ask("Rename item","Name (up to 40 characters)",ItemTitle(item),
+                Text("Leave blank to use the default name. The item ID stays the same.",13));
             if(name!=null)RenameItem(item,name);
         }));
         actions.Children.Add(Btn("Duplicate",()=>AddItem(item)));
-        actions.Children.Add(Btn("Remove",()=>{
-            if(!Confirm("Remove "+id+" and its offers in this manifest? Classes using it will revert that slot to its default."))return;
-            foreach(var pair in doc["merchants"]?.AsObject()??new JsonObject()){
-                var offers=pair.Value!.AsArray();
-                foreach(var offer in offers.Where(x=>x!["item"]?.ToString()==id).ToArray())offers.Remove(offer);
+        actions.Children.Add(Btn("Remove",()=>RemoveItem(item)));
+        actions.Children.Add(Btn("Browse models…",()=>{
+            if(PickLibraryBase(type,basis) is string picked && picked!=basis){
+                item["base"]=picked;
+                Refresh(false);
             }
-            Pack.GearRef(doc,id,null);
-            Links.Remove(id);Definitions.Remove(item);Navigate("Items");
         }));
         actions.Children.Add(Btn("Change ID",()=>{
             var name=Ask("Change item ID","Short ID   /   "+Id+".",id.Split('.').Last(),
-                Text("Keep IDs stable for existing saves. Only references in this manifest will be updated.",13));
+                Text("Changing IDs can break existing saves. Only links in this pack will update.",13));
             if(name==null || Id+"."+name==id)return;
             string key=Qualified(name);
             Pack.Ref(doc,id,key);
@@ -179,14 +194,17 @@ public partial class Editor
         var summary=Text("",13,"#49676D");
         summary.Margin=new Thickness(0,9,0,0);
         void Rates(){
-            string Rate(string key)=>int.TryParse(item[key]?.ToString(),out int n)?(n/100m).ToString("0.##")+"%":"—";
-            summary.Text="Loot "+Rate("lootBP")+"    ·    Random stock "+Rate("shopBP")+"    ·    "+
-                (item["price"]==null?"Native pricing":int.TryParse(item["price"]!.ToString(),out int cost)?
-                 $"Buy {cost:N0} gold   /   Resell {cost/10:N0}":"Invalid price");
+            if(item["lootBP"]?.GetValueKind()!=System.Text.Json.JsonValueKind.Number ||
+               item["shopBP"]?.GetValueKind()!=System.Text.Json.JsonValueKind.Number){
+                summary.Text="Enter 0 to 100 with up to two decimal places.";return;
+            }
+            summary.Text=item["price"]==null?"Leave the price blank to use the game price.":
+                int.TryParse(item["price"]!.ToString(),out int cost)?
+                $"Buy {cost:N0} gold   ·   Sell {cost/10:N0} gold":"Enter a price in gold.";
         }
-        Line(info,Number(item,"lootBP","Loot weight  /  0–10000",false,Rates),
-            Number(item,"shopBP","Shop weight  /  0–10000",false,Rates),
-            Number(item,"price","Price  /  blank for native",true,Rates));
+        Line(info,Weight(item,"lootBP","Loot weight (%)",Rates),
+            Weight(item,"shopBP","Shop weight (%)",Rates),
+            Number(item,"price","Price (gold)",true,Rates));
         info.Children.Add(summary);Rates();
         if(enhancement)EnhancementForm(item,basis);
         else {
@@ -205,7 +223,7 @@ public partial class Editor
                 else item["lootAreas"]=new JsonArray(list.Select(x=>(JsonNode?)JsonValue.Create(x)).ToArray());
                 Changed();
             };
-            var areaField=Field("Area IDs  /  up to 3, comma separated",areas);
+            var areaField=Field("Area IDs (up to 3, separated by commas)",areas);
             if(!potion && !enhancement){
                 var ids=Sets.Prepend("None").ToArray();
                 var labels=ids.Select(k=>k=="None"?k:SetTitle(k)+"  /  "+k).ToArray();
@@ -221,7 +239,19 @@ public partial class Editor
         var shop=Choice(Keys("shops"),"hub");
         Line(quick,Field("Location",shop),Field(" ",Btn("Add to shop",()=>AddOffer((string)shop.SelectedItem,id))));
         var locations=(doc["merchants"]?.AsObject()??new JsonObject()).Where(k=>k.Value!.AsArray().Any(o=>o!["item"]?.ToString()==id)).Select(k=>k.Key);
-        quick.Children.Add(Text(locations.Any()?"Listed in "+string.Join(", ",locations):"No extra offers. Random stock rolls are separate.",13));
+        quick.Children.Add(Text(locations.Any()?"Listed in "+string.Join(", ",locations):"No fixed offers. This item can still appear in random stock.",13));
+    }
+    void RemoveItem(JsonObject item)
+    {
+        string id=item["id"]!.ToString();
+        ConfirmRemoval("Items",id,()=>{
+            foreach(var pair in doc["merchants"]?.AsObject()??new JsonObject()){
+                var offers=pair.Value!.AsArray();
+                foreach(var offer in offers.Where(x=>x!["item"]?.ToString()==id).ToArray())offers.Remove(offer);
+            }
+            Pack.GearRef(doc,id,null);
+            Links.Remove(id);Definitions.Remove(item);Navigate("Items");
+        });
     }
     void Modifiers(StackPanel body,JsonObject item,string section,string[] all)
     {

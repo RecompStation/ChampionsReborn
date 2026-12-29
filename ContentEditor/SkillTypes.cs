@@ -100,7 +100,7 @@ public partial class Editor
     void SummonForm(JsonObject skill)
     {
         var top=Card("Summoning");
-        Line(top,Number(skill,"mana","Mana per cast"),Number(skill,"cooldown","Cooldown in updates"));
+        Line(top,Number(skill,"mana","Mana per cast"),Cooldown(skill));
         top.Children.Add(Text("Friendly companions fight for the caster. Up to six active companions per player across all custom groups. Each entry has its own limit.",13));
         if(skill["companions"] is not JsonArray pets){
             int id=(int)skill["native"]!;

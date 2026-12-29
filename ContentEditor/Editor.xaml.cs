@@ -170,7 +170,8 @@ public partial class Editor : Window
         path=file;
         saved=doc.ToJsonString();
         history.Clear();last=saved;
-        Navigate(Classes.Length>0?"Classes":!Items.Any() && Skills.Length>0?"Skills":"Items");
+        if(Specializations.Length>0)Navigate("Trees",Specializations[0]["id"]!.ToString());
+        else Navigate(Classes.Length>0?"Classes":!Items.Any() && Skills.Length>0?"Skills":"Items");
         Run(Validate);
     }
     void New()
@@ -303,6 +304,9 @@ public partial class Editor : Window
            (!string.Equals(path,target,StringComparison.OrdinalIgnoreCase) || LocationOfPack()!="Official"))
             throw new InvalidDataException("Save as an expansion first, then use Promote to official on the Pack tab.");
         if(relative.StartsWith("Expansions/",StringComparison.OrdinalIgnoreCase) &&
+           Directory.Exists(Pack.At($"Content/DisabledSamples/{Id}")) && !File.Exists(target))
+            throw new InvalidDataException("Enable the saved copy on the Pack page before replacing it.");
+        if(relative.StartsWith("Expansions/",StringComparison.OrdinalIgnoreCase) &&
            File.Exists(Pack.At($"Content/Official/{Id}/manifest.json")))
             throw new InvalidDataException("This ID is official. Use Move to testing on the Pack tab.");
         if(relative.StartsWith("Expansions/",StringComparison.OrdinalIgnoreCase) && relative!=$"Expansions/{Id}/manifest.json")
@@ -372,9 +376,13 @@ public partial class Editor : Window
             foreach(var c in Classes)Row(c["id"]!.ToString(),c["displayName"]!.ToString(),"Custom · "+JobTitle(c["base"]!.ToString()));
             foreach(var job in NativeJobs)Row(job,JobTitle(job),doc["classOverrides"]?[job]==null?"Original":"Override enabled");
             AddPanel.Children.Add(Btn("+ Add class",()=>NewClass(),true));
+            AddPanel.Children.Add(Btn("+ Add specialization",()=>NewSpecialization(selected)));
         }else if(page=="Trees"){
+            foreach(var spec in Specializations)
+                Row(spec["id"]!.ToString(),spec["displayName"]!.ToString(),JobTitle(spec["class"]!.ToString())+" · Specialization");
             foreach(string job in JobKeys)Row(job,JobTitle(job),doc["skillTrees"]?[job] is JsonObject edits && edits.Count>0 ? edits.Count+" node edits" : "Class tree");
             AddPanel.Children.Add(Btn("+   Add skill",AddSkill,true));
+            AddPanel.Children.Add(Btn("+   Add specialization",()=>NewSpecialization(TreeClass(selected))));
             AddPanel.Children.Add(Btn("Back to skills",()=>Navigate("Skills")));
         }else if(page=="Skills"){
             foreach(var skill in Skills)Row(skill["id"]!.ToString(),skill["displayName"]!.ToString(),

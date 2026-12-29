@@ -26,7 +26,7 @@ public partial class Editor
             using var output=File.Create(Path.Combine(folder,name+".png"));
             png.Save(output);
         }
-        Open(Pack.At("engine/tests/fixtures/packs/Reborn/manifest.json"));
+        Open(Pack.At("Tests/Fixtures/Reborn/manifest.json"));
         Validate();
         Check(!Dirty && Items.Count()==6,"Reborn did not load");
         Snapshot("reborn");
@@ -65,7 +65,7 @@ public partial class Editor
         Validate();
         Undo();
         Check(!Dirty && doc["rarityColors"]==null,"Palette undo");
-        Open(Pack.At("engine/tests/fixtures/packs/spellblade/manifest.json"));
+        Open(Pack.At("Tests/Fixtures/packs/spellblade/manifest.json"));
         Check(selected=="spellblade.spellblade","Missing Spellblade");
         Validate();Snapshot("classes");
         void TestStarter(JsonObject profile){
@@ -86,7 +86,7 @@ public partial class Editor
         Pack.Ref(copy,"reborn.emberfang","example.other");
         Check(copy["classOverrides"]!["warrior"]!["weapon"]!.ToString()=="example.other" &&
               copy["classes"]![0]!["weapon"]!.ToString()=="example.other","Starting gear rename failed");
-        Open(Pack.At("engine/tests/fixtures/packs/spellblade/manifest.json"));
+        Open(Pack.At("Tests/Fixtures/packs/spellblade/manifest.json"));
         Navigate("Trees",selected);
         Check(TreeNodes(selected).ContainsKey("s102"),"Missing starter");
         Validate();Snapshot("spellblade-tree");
@@ -97,7 +97,7 @@ public partial class Editor
         LibraryClick("+ Add existing");
         Check(TreeNodes("warrior")["s102"].Local,"Installed skill missing from native tree");
         Validate();
-        Open(Pack.At("engine/tests/fixtures/packs/spellblade/manifest.json"));
+        Open(Pack.At("Tests/Fixtures/packs/spellblade/manifest.json"));
         Navigate("Trees","spellblade.spellblade");
         AddClass("copy","warrior","Copy",Classes.First(),selected);
         Check(TreeNodes("spellblade.copy").ContainsKey("s102"),"Copied tree lost its starter");
@@ -125,9 +125,54 @@ public partial class Editor
         doc["classOverrides"]=new JsonObject{{"warrior",DefaultClass("warrior")}};
         Navigate("Classes","warrior");
         Validate();
+        AddSpecialization("frost","spellblade.spellblade");
+        Check(SharedLevel==30 && TreeNodes(selected).Count==0,"Specialization inherited a class tree");
+        Snapshot("specialization-empty");
+        var specEditor=(StackPanel)Form.Children.OfType<Expander>().Single().Content;
+        var specFields=((Panel)specEditor.Children[0]).Children.OfType<StackPanel>().ToArray();
+        ((TextBox)specFields[0].Children[1]).Text="Cold Steel";
+        ((ComboBox)specFields[2].Children[1]).SelectedItem="25";
+        Check(SharedLevel==25 && Specializations.Single()["displayName"]!.ToString()=="Cold Steel","Specialization settings");
+        var specPanel=(StackPanel)Form.Children.OfType<Expander>().Single().Content;
+        var rates=(StackPanel)specPanel.Children.OfType<Expander>().Single().Content;
+        ((Button)((Panel)rates.Children[1]).Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var rateFields=((Panel)rates.Children[1]).Children.OfType<StackPanel>().ToArray();
+        ((ComboBox)rateFields[1].Children[1]).SelectedItem="3";
+        Check(doc["specializationPoints"]?["25"]?.GetValue<int>()==3,"Wrong unlock award");
+        CreateSkill("ice",null,SkillTypes["Area spell"][0]);
+        var ice=Skills.Last();
+        var iceKey="s"+ice["slot"];
+        Check(TreeNodes(selected).ContainsKey(iceKey) && !TreeNodes("spellblade.spellblade").ContainsKey(iceKey),"Specialization leaked into main tree");
+        doc["skillTrees"]![selected]=new JsonObject{{iceKey,new JsonObject{{"x",127},{"y",24}}}};
+        var frost=Specializations.Single();
+        AddSpecialization("fire","spellblade.spellblade",frost);
+        Check(Specializations.Last()["slot"]!.ToString()!="1" && TreeNodes(selected)[iceKey].X==127 &&
+            Assigned(ice).Length==2,"Duplicate specialization lost skill or placement");
+        Validate();Snapshot("specialization-tree");
+        DeleteSpecialization(Specializations.Last());
+        Check(Assigned(ice).Single()=="spellblade.frost" && doc["skillTrees"]?["spellblade.fire"]==null,"Delete left a stale assignment");
+        AddSpecialization("guardian","warrior");
+        var emptyLibrary=(StackPanel)Form.Children.OfType<Border>().Single().Child;
+        emptyLibrary.Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(SharedLevel==25 && TreeNodes(selected).Keys.Single().StartsWith("a"),"Missing native skill or shared level");
+        CreateSkill("ward",null,SkillTypes["Area spell"][0]);
+        Check(!Assigned(new JsonObject{{"tree","all"}}).Contains(selected),"All classes included a specialization");
+        Validate();
+        string specFile=Path.Combine(folder,"specializations.json");
+        Pack.Write(specFile,Pack.Print(doc),null);
+        Check(JsonNode.DeepEquals(Pack.Read(specFile),doc),"Specialization manifest round-trip");
+        var specfork=doc.DeepClone().AsObject();
+        Pack.RenamePack(specfork,"specfork");
+        Check(specfork["specializations"]![0]!["class"]!.ToString()=="specfork.spellblade" &&
+            specfork["specializations"]![0]!["id"]!.ToString()=="specfork.frost" && specfork["skillTrees"]?["specfork.frost"]!=null &&
+            specfork["skills"]!.AsArray().Any(s=>s!["tree"]!.ToString()=="specfork.frost"),"Stale specialization reference after rename");
+        DeleteSpecialization(Specializations.Last());
+        DeleteSpecialization(frost);
+        Check(Assigned(ice).Length==0 && !doc.ContainsKey("specializations") && !doc.ContainsKey("specializationLevel") && !doc.ContainsKey("specializationPoints"),"Deleted specialization lost its library entry or left settings");
+        Validate();
         Pack.RenamePack(doc,"classes");
         Check(doc["skillTrees"]?["classes.copy"]!=null,"Stale class reference");
-        Open(Pack.At("engine/tests/fixtures/packs/nova/manifest.json"));
+        Open(Pack.At("Tests/Fixtures/packs/nova/manifest.json"));
         Navigate("Skills");
         Check(selected=="nova.flame_nova","Missing Flame Nova");
         Validate();
@@ -226,7 +271,7 @@ public partial class Editor
             prototype["companions"]![0]!["health"]!.ToString()=="100" &&
             Assigned(clone).Length==2,"Independent duplicate settings");
         Validate();
-        Open(Pack.At("engine/tests/fixtures/packs/nova/manifest.json"));
+        Open(Pack.At("Tests/Fixtures/packs/nova/manifest.json"));
         Navigate("Trees","warrior");
         treeFocus="n4";Draw();
         const string share="Flame Nova · Share · s102";
@@ -238,7 +283,7 @@ public partial class Editor
         SetAssignments(Skills.First(),new[]{"wizard"});
         Check(TreeNodes("warrior")["n7"].Parent=="n4" && doc["skillTrees"]==null,"Detached replacement was not restored");
         Validate();
-        Open(Pack.At("engine/tests/fixtures/packs/nova/manifest.json"));
+        Open(Pack.At("Tests/Fixtures/packs/nova/manifest.json"));
         Navigate("Skills");
         ComboBox EffectPicker(string value)=>Form.Children.OfType<Border>().Select(b=>(StackPanel)b.Child)
             .SelectMany(card=>card.Children.OfType<Panel>())
@@ -368,7 +413,7 @@ public partial class Editor
         details=(StackPanel)((DockPanel)Form.Children[2]).Children[1];
         details.Children.OfType<Button>().Single(b=>b.Content.ToString()=="Restore original values").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Check(doc["skillOverrides"]==null && doc["skillBonuses"]==null,"Override not reset");
-        Open(Pack.At("engine/tests/fixtures/packs/nova/manifest.json"));
+        Open(Pack.At("Tests/Fixtures/packs/nova/manifest.json"));
         Navigate("Trees","wizard");
         treeFocus="s102";
         Draw();
@@ -450,7 +495,7 @@ public partial class Editor
         Validate();
         Undo();
         Check(!Dirty && Skills.First()["template"]!.ToString()=="fireRing","Skill undo failed");
-        Open(Pack.At("engine/tests/fixtures/packs/Reborn/manifest.json"));
+        Open(Pack.At("Tests/Fixtures/Reborn/manifest.json"));
         var installed=catalog["packs"]!.AsObject().Select(pair=>pair.Key)
             .Where(key=>File.Exists(Pack.At($"Content/Expansions/{key}/manifest.json"))).ToArray();
         if(installed.All(key=>key is "spellblade" or "nova"))
@@ -459,14 +504,14 @@ public partial class Editor
             Open(Pack.At($"Content/Expansions/{key}/manifest.json"));
             Check(LocationOfPack()=="Testing" && PackActions.Children.OfType<Button>().Any(),
                 "Opening a testing example should retain promotion controls");
-            Open(Pack.At("engine/tests/fixtures/packs/Reborn/manifest.json"));
+            Open(Pack.At("Tests/Fixtures/Reborn/manifest.json"));
         }
         if(PackActions.Children.OfType<Button>().SingleOrDefault()?.Content is TextBlock){
             PackActions.Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(page=="Pack" && LocationOfPack()=="Testing","Testing shortcut did not open the installed pack");
             Snapshot("installed");
             Navigate("Items");Snapshot("installed-items");
-            Open(Pack.At("engine/tests/fixtures/packs/Reborn/manifest.json"));
+            Open(Pack.At("Tests/Fixtures/Reborn/manifest.json"));
         }
         // Drive the actual form controls, including numeric conversions and live selection.
         var boxes=Form.Children.OfType<Border>().Select(b=>(StackPanel)b.Child)
@@ -514,7 +559,7 @@ public partial class Editor
         Search.Text="briar";
         Check(Records.Items.Count==1 && selected=="reborn.briar","Search mismatch");
         Search.Clear();
-        foreach(var file in new[]{"Content/Base/manifest.json","engine/tests/fixtures/packs/vanguard/manifest.json"}){
+        foreach(var file in new[]{"Content/Base/manifest.json","Tests/Fixtures/packs/vanguard/manifest.json"}){
             Open(Pack.At(file));Validate();
             string before=doc.ToJsonString();
             foreach(var section in sections.Keys){

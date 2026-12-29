@@ -151,6 +151,20 @@ inline void browser(std::uint64_t frame,unsigned table,unsigned mode,bool choosi
 // Local inventory panels use the game's own cursor. Deliver one movement
 // per mouse event, leaving subsequent stick and keyboard motion untouched.
 inline std::atomic<unsigned> keyboardSeat{0};
+// A simulated Cross from a click and a real Cross share the pad bit.
+// Tag the former so a parked pointer cannot override keyboard selection.
+inline unsigned clickPanel=0;
+inline std::uint64_t clickedAt=0;
+inline void inventoryClick(unsigned state,std::uint64_t frame){
+    std::lock_guard lock(guard);
+    clickPanel=state;clickedAt=frame;
+}
+inline bool takeInventoryClick(unsigned state,std::uint64_t frame,bool network){
+    std::lock_guard lock(guard);
+    if(state!=clickPanel)return false;
+    clickPanel=0;
+    return frame>=clickedAt && frame-clickedAt<=(network?16u:3u);
+}
 inline Point pending{};
 inline unsigned panel=0;
 inline void aim(unsigned state,Point p){

@@ -53,7 +53,20 @@ Use **Save as expansion** to try your class. Restart the game and create a new c
 
 Original classes have overrides disabled by default. Select an original and choose **Enable original class override** to change its settings. **Disable override** removes those settings. Tree edits remain separate. To hide a class from new characters while retaining it for existing saves, clear **Available in character creation**.
 
+## Create specialization trees
+
+1. Select an original or custom class under **Classes** and choose **Add specialization**. You can also start from **Trees**. Enter a unique local ID and choose the class. Linking a custom class from another installed pack adds its dependency automatically. A specialization does not require a class override.
+2. Under **Specialization settings**, give the tree a display name of up to 22 letters, numbers and spaces. Add a short description so players can compare choices. **Unlock level · all classes** applies to every specialization. The default is 30, with a range of 1 to 60. Installed packs that specify an unlock level must agree.
+   Under **Specialization points per level**, choose **+ Add rate**. Each rate applies from the selected level until the next change. For example, set 2 at level 30 and 3 at level 40 for 23 points by level 40. Allowed rates are 0–20. The default is 1 starting at unlock. All trees use the same curve. Changing the effective curve changes the gameplay fingerprint and selects a separate modified save library. Restore the previous settings to use its saves.
+3. Choose **New skill** or pick a skill from **Skill library** and click **Add existing**. Specializations start empty. Connect nodes and edit prerequisites as you would on a class tree. A base class and its selected specialization can have up to 47 spells combined, with no repeated skill between them. **All classes** assigns skills only to base trees.
+4. Add another specialization for the same class to offer a choice. **Duplicate tree** copies the layout and prerequisites while sharing skill definitions. Different specializations may share skills. For independent skill effects, duplicate the skill itself and edit its assignments under **Skills**.
+5. Choose **Validate pack**, then **Save as expansion**. Restart the game with the updated pack. At the unlock level each hero can choose one specialization permanently, keeping their original class tree. The class and specialization trees have independent point balances. Classes without specializations retain their regular tree.
+
+The manifest stores the shared level in `specializationLevel` and tree definitions in `specializations`. Each entry has an `id`, `slot`, `class`, `displayName` and optional `description`. Use the qualified specialization ID in skill assignments and as the `skillTrees` key for placements. The editor allocates slots 1–255 across installed packs. Keep each published ID, slot and class stable for Universal Saves. **Delete tree** removes its placements and assignments but keeps the skills in the library. Removing a published tree or reusing its slot may affect existing heroes.
+
 ## Move a pack into a release
+
+Place optional local samples in `Content/Expansions/_samples/<id>/manifest.json`. Use **Pack → Sample expansions → Enable** to test a copy, then restart the game. Enable dependencies first. Some examples share skill slots. Disable conflicting samples before switching. **Disable** parks the installed folder in `Content/DisabledSamples/<id>` and **Enable** restores it with all edits. Repair leaves the library in place. The game uses `Content/Reborn`. Tests keep a historical manifest under `Tests/Fixtures/Reborn`.
 
 1. Use **Save as expansion** to install a draft in `Content/Expansions/<id>`. Test it locally.
 2. Use **Open** to select `Content/Expansions/<id>/manifest.json`, then select **Pack**.
@@ -193,7 +206,7 @@ $process = Start-Process .\RebornEditor.exe -ArgumentList "--check-ui `"$($run.F
 $process.ExitCode
 ```
 
-The offscreen check uses isolated packs in `engine/tests/fixtures/packs`. It saves previews and temporary test files in the new directory. The shared compiler stays in `engine/scripts/rta_content.py`. The editor is excluded from both game packages.
+The offscreen check uses isolated packs from `Tests/Fixtures/packs`. It saves previews and temporary test files in the new directory. The shared compiler stays in `engine/scripts/rta_content.py`. The editor is excluded from both game packages.
 
 ## Skills
 

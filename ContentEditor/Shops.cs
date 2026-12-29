@@ -9,6 +9,40 @@ namespace RebornEditor;
 
 public partial class Editor
 {
+    void SampleControls()
+    {
+        if(catalog["samples"] is not JsonArray samples || samples.Count==0)return;
+        var card=Card("Sample expansions");
+        card.Children.Add(Text("Restart the game after changes. Testing uses separate offline saves. Disabling keeps your edits.",13));
+        foreach(var info in samples.OfType<JsonObject>()){
+            string key=info["id"]!.ToString();
+            bool enabled=info["enabled"]!.GetValue<bool>(), saved=info["saved"]!.GetValue<bool>();
+            bool official=info["official"]!.GetValue<bool>();
+            var row=new DockPanel{Margin=new Thickness(0,7,0,0)};
+            var action=Btn(official?"Official":enabled?"Disable":"Enable",()=>{
+                if(Dirty)throw new InvalidDataException("Save your edits before switching samples.");
+                if(enabled && !Confirm($"Disable the installed {key} pack? Its entire folder, including local edits, will be kept in Content/DisabledSamples/{key}."))return;
+                Pack.Compiler("sample",new JsonObject{["id"]=key,["enable"]=!enabled}.ToJsonString());
+                if(enabled && Id==key && LocationOfPack()=="Testing")
+                    Open(Pack.At("Content/Reborn/manifest.json"));
+                else catalog=Pack.Compiler("catalogue");
+                Navigate("Pack");
+                Message(key+(enabled?" disabled.":" enabled.")+" Restart the game to apply changes.");
+            },enabled);
+            action.IsEnabled=!official;
+            action.Width=90;
+            DockPanel.SetDock(action,Dock.Right);
+            row.Children.Add(action);
+            string detail=official?"Official pack":enabled?"Enabled":saved?"Disabled · saved copy":"Disabled";
+            if(!enabled && !official && catalog["packs"]?["nova"] is null && key is "companions" or "skill_lab" or "spellblade" or "spellbook")
+                detail+=" · enable nova first";
+            var label=Text(key+"    /    "+detail,13,enabled?"#16624E":"#304851",enabled);
+            label.VerticalAlignment=VerticalAlignment.Center;
+            row.Children.Add(label);
+            card.Children.Add(row);
+        }
+    }
+
     int StackSize(string family)=>catalog["stacks"]?[family]?.GetValue<int>()??1;
 
     string OfferFamily(string id)
@@ -214,6 +248,7 @@ public partial class Editor
             move.Margin=new Thickness(0,10,0,0);
             release.Children.Add(move);
         }
+        SampleControls();
         var details=Card("Pack identity");
         Line(details,Field("Pack ID",Btn(Id+"   ·   Rename",()=>{
             var next=Ask("Rename pack","Pack ID",Id);

@@ -120,7 +120,8 @@ def describe(data, areas, profiles=None):
                 "Invalid party coordinates.")
         # Retain the complete record, including skill ranks and quest state.
         hero = data[row+14:row+14+stride]
-        require(struct.unpack_from("<I",hero,19500)[0]>>8!=0x434c53,
+        tag = struct.unpack_from("<I",hero,saves.CLASS_OFFSET)[0]
+        require(tag>>8!=0x434c53 and tag&0xffff0000!=saves.SPECIALIZATION_TAG,
                 "Use an original PS2 character without a Reborn class tag.")
         name, sep, _ = hero[:32].partition(b"\0")
         earned, unlock, equipment = progression(hero, profiles or {})

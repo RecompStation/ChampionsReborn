@@ -88,11 +88,35 @@ static void checkCampaignTransfer(){
         hero[0x4b08]=61;hero[0x4b09]=0;hero[0x4b0a]=1;
         std::memset(hero+0x4b0c,0xff,2);
         assert(!validCampaign(world)); // This tree only retained node zero.
+        // A borrowed native spell belongs only to Warden specialization 5.
+        auto choose=[&](unsigned slot){
+            unsigned selected=slot?skills::specializationWord(217,slot):tag;
+            std::memcpy(hero+skills::classOffset,&selected,4);
+        };
+        choose(5);
+        assert(!validCampaign(world)); // Below the shared unlock level.
+        hero[88]=hero[89]=30;
+        assert(validCampaign(world));
+        choose(6);
+        assert(!validCampaign(world));
+        hero[0x4b08]=102;
+        assert(validCampaign(world)); // Custom skill in specialization 6.
+        choose(5);assert(!validCampaign(world));
+        choose(0);assert(!validCampaign(world));
         hero[0x4b08]=60;
+        choose(6);assert(validCampaign(world)); // Original tree stays accessible.
+        choose(255);assert(!validCampaign(world));
+        choose(0);hero[88]=hero[89]=1;
         assert(validCampaign(world));
         std::memset(hero+0x4b08,0xff,2);
         std::memset(hero+skills::classOffset,0,4);
         hero[236]=0;
+        hero[88]=hero[89]=30;
+        auto wrong=skills::specializationWord(0,5);
+        std::memcpy(hero+skills::classOffset,&wrong,4);
+        assert(!validCampaign(world)); // Different class, same native base.
+        std::memset(hero+skills::classOffset,0,4);
+        hero[88]=hero[89]=1;
         auto equipped=world;
         auto fighter=equipped.data()+0x32e;
         fighter[0x1330]=1;fighter[0x130]=15;
@@ -188,7 +212,7 @@ bool ps2::room::exchangeCharacter(unsigned owner,std::string& data){
     else { assert(data==std::string(0x4c30,0)); data=wire; }
     return true;
 }
-""" + header[header.index("struct PartyImport"):header.index("inline thread_local PartyImport")] + r"""
+""" + header[header.index("struct PartyImport"):header.index("    bool localBrowser() const")] + header[header.index("    void open(unsigned slot){",header.index("struct PartyImport")):header.index("inline thread_local PartyImport")] + r"""
 int main(){
     room::checkCampaignTransfer();
     for(unsigned owner=0;owner<4;owner++)for(bool accept : {true,false}){
@@ -199,6 +223,8 @@ int main(){
             menu.open(owner);
             memory.assign(0x4c30,char(65+local));
             memory[4]=0;
+            unsigned selected=ps2::skills::specializationWord(217,5+(local%2));
+            std::memcpy(memory.data()+ps2::skills::classOffset,&selected,4);
             auto before=memory;
             if(local==owner){
                 assert(menu.action==PartyImport::browsing);
@@ -220,7 +246,7 @@ int main(){
             menu.update(owner);
             assert(menu.action==(accept ? PartyImport::accept : PartyImport::cancel));
             assert(memory==(accept ? wire : before));
-            if(accept)assert(memory[0]==65+owner);
+            if(accept)assert(memory[0]==65+owner && memory[ps2::skills::classOffset+1]==5+(owner%2));
             menu.finish();
             assert(room::importSignal.owner==4);
         }
@@ -240,5 +266,7 @@ with tempfile.TemporaryDirectory() as tmp:
     shaman=content.class_row(dict(id="shaman",slot=6,base="shaman",displayName="Shaman",points=30,races=1))
     subprocess.run([exe],check=True,env=dict(os.environ,RTA_ITEM_NAMES='',
         RTA_CONTENT_V1='1|'+content.weapon_rows({"demo.blade":blade}).decode()+
-                       '~nova.flame_nova,,0,102,1,10,12,90,35,7,8;'+shaman.decode()+';'+warden.decode()+';t,4,102,40,40,0;t,217,0,40,40,0'))
+                       '~nova.flame_nova,,0,102,1,10,12,90,35,7,8;'+shaman.decode()+';'+warden.decode()+
+                       ';z,5,217,30,,,demo.brawler;z,6,217,30,,,demo.fire'+
+                       ';t,4,102,40,40,0;t,217,0,40,40,0;t,261,231,40,40,0;t,262,102,40,40,0'))
     print("Campaign privacy, spawn points, empty slots, invalid indices and native import passed for all seats")

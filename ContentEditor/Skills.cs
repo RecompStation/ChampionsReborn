@@ -55,7 +55,7 @@ public partial class Editor
         if(source?["template"]?.ToString()=="riposte")
             throw new InvalidOperationException("Only one custom riposte can be active. Share this skill through Class trees instead.");
         var uid=Id+"."+key;
-        if(Skills.Any(x=>x["id"]!.ToString()==uid))throw new InvalidOperationException("This skill already exists.");
+        if(Specialization(uid)!=null || Skills.Any(x=>x["id"]!.ToString()==uid))throw new InvalidOperationException("Choose an unused skill ID.");
         var slots=Skills.Select(x=>x["slot"]!.GetValue<int>()).ToHashSet();
         foreach(var pack in catalog["packs"]!.AsObject())
             if(pack.Key!=Id)foreach(var slotId in pack.Value!["skillSlots"]!.AsArray())slots.Add(slotId!.GetValue<int>());

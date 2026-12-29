@@ -440,8 +440,7 @@ class Updates(unittest.TestCase):
         # relying on an older installation to supply missing headers.
         headers = (ROOT/"engine/runtime/include").rglob("*.hpp")
         paths = [p.relative_to(ROOT).as_posix() for p in headers]
-        paths += ["engine/tests/fixtures/packs/nova/manifest.json",
-                  "engine/scripts/update_cleanup.py",
+        paths += ["engine/scripts/update_cleanup.py",
                   "engine/scripts/rta_saves.py","engine/scripts/rta_campaigns.py",
                   "engine/scripts/rta_assets.py","engine/tools/native_assets.cpp"]
         for pattern in ("scripts/con_*.py","tools/campaign_*.hpp"):
@@ -449,8 +448,7 @@ class Updates(unittest.TestCase):
         with zipfile.ZipFile(OUTPUT/"Champions-Setup.zip") as win, tarfile.open(OUTPUT/updates.ASSET) as linux:
             for names in (win.namelist(), [n.removeprefix("Champions-Reborn/") for n in linux.getnames()]):
                 for name in names:
-                    if name.startswith("engine/tests/") and not name.endswith("/"):
-                        self.assertEqual(name, "engine/tests/fixtures/packs/nova/manifest.json")
+                    self.assertFalse(name.startswith(("engine/tests/", "Content/Expansions/")), name)
                     self.assertNotIn(name, ("engine/scripts/gow2_health.py", "engine/scripts/gt4_core.py",
                                              "engine/scripts/build_web.sh", "engine/scripts/speedcheck.py"))
             for name in paths:

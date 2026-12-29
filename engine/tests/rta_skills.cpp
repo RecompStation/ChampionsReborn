@@ -91,6 +91,40 @@ int main(){
     }
     std::fill_n(g_ram,kRamSize,0);
     const auto &r=registry();
+    if(std::getenv("RTA_SPEC_TEST")){
+        assert(r.specializations.size()==2 && r.specializationLevel==30);
+        assert(r.specialization(1)->name=="Ember" && r.specialization(255)->name=="Frost");
+        assert(r.base(511)==4 && r.choice(4,0)==0 && r.choice(0,specializationWord(4,1))==0);
+        st32(marker,magic);
+        for(unsigned seat=0;seat<2;seat++){
+            unsigned hero=party+seat*0x4c30;
+            st32(hero+80,4);st8(hero+88,29);st16(hero+0x4b08,65535);
+            assert(!canChoose(hero,1) && !learn(seat,103) && !learn(seat,104));
+            st8(hero+88,30);
+            assert(canChoose(hero,1) && canChoose(hero,255) && !canChoose(hero,2));
+            assert(learn(seat,102) && !learn(seat,103));
+            unsigned choice=seat?255:1;
+            st32(hero+classOffset,specializationWord(4,choice));
+            assert(!canChoose(hero,1) && !canChoose(hero,255));
+            assert(purchasePoints(hero,1,103+seat)==2 && purchasePoints(hero,1,102)==0);
+            st32(hero+0x4b08,(2u<<16)|(103+seat));
+            st16(hero+0x4b0c,65535);
+            assert(purchasePoints(hero,1,103+seat)==0);
+            st8(hero+88,34);assert(specializationPoints(hero)==2);
+            st8(hero+88,35);assert(specializationPoints(hero)==5);
+            st16(hero+0x4b08,65535);
+            st8(hero+88,30);
+            assert(activeTree(hero)==4 && learn(seat,103+seat) && !learn(seat,104-seat));
+            showSpecialization(hero,true);
+            auto addr=branch(wizard,hero);
+            assert(pageJob(addr)==classEnd+choice && ld32(addr+8)==103+seat);
+            assert(learn(seat,102) && learn(seat,103+seat) && !learn(seat,104-seat));
+        }
+        showSpecialization(party,false);
+        assert(activeTree(party)==4 && activeTree(party+0x4c30)==511 && choiceOf(party)==1);
+        std::puts("Verified permanent specialization, independent seats, level gate and shared base tree");
+        return 0;
+    }
     if(std::getenv("RTA_RULE_TEST")){
         assert(r.advanced && r.entries[0].combatRules.size()==8 && r.entries[0].travel.count==3);
         constexpr unsigned owner=0x900000,p=0x910000,q=0x920000,far=0x930000,pet=0x940000;

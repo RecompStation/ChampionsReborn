@@ -40,6 +40,7 @@ engine/runtime/include/ps2/rta_skill_geometry.hpp
 engine/runtime/include/ps2/rta_skill_rules.hpp
 engine/runtime/include/ps2/rta_skill_trails.hpp
 engine/runtime/include/ps2/rta_tree_art.hpp
+engine/runtime/include/ps2/rta_specialization_menu.hpp
 engine/runtime/include/ps2/rta_pack_art.hpp
 engine/runtime/include/ps2/rta_skill_adapter.hpp
 engine/runtime/include/ps2/rta_skill_effects.hpp
@@ -316,7 +317,6 @@ engine/tools/campaign_preview.hpp
 engine/tools/campaign_walk.hpp
 engine/tools/campaign_travel.hpp
 engine/tools/campaign_combat.hpp
-engine/tests/fixtures/packs/nova/manifest.json
 engine/scripts/rta_glyphs.py
 engine/runtime/include/ps2/rta_motion.hpp
 engine/runtime/include/ps2/rta_tracks.hpp

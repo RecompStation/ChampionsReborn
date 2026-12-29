@@ -1157,47 +1157,12 @@ static const items::Collection &itemCollection(){
     return collection;
 }
 
-// Wire records use the card layout. Never count equipped or temporary bonuses
-// at +144 against the four permanent attributes at +120.
-static bool validCharacter(const unsigned char *hero,bool allowEmpty){
-    auto word=[&](unsigned a){return unsigned(hero[a])+(unsigned(hero[a+1])<<8);};
-    auto dword=[&](unsigned a){return word(a)|(word(a+2)<<16);};
-    if(!hero[0]){
-        if(!allowEmpty)return false;
-        for(unsigned i=0;i<0x4c30;++i)
-            if(hero[i]!=(i>=0x43f0 && i<0x43f0+68?255:0))return false;
-        return true;
-    }
-    auto end=static_cast<const unsigned char*>(std::memchr(hero,0,32));
-    if(!end || std::any_of(hero,end,[](unsigned char ch){return ch<32 || ch=='%';}))return false;
+// Keep the owner's base tree available after choosing one specialization.
+// Use the same donor table for imported heroes and live purchase checks.
+static unsigned nativeTreeLevel(unsigned treeId,unsigned id,unsigned attr){
     const auto &book=skills::registry();
-    unsigned baseJob=dword(80),race=dword(84),job=book.identity(baseJob,dword(skills::classOffset));
-    if(job==7 || race>=12)return false;
-    auto profile=book.profile(job);
-    if(profile && !(profile->races&(1u<<race)))return false;
-    unsigned level=hero[88],earned=std::max(level,unsigned(hero[89]));
-    if(!level || earned>60 || earned>level+1)return false;
-    // Native tables mirror rta_content.BASE_STATS and rta_skill_trees.
-    static constexpr unsigned initial[7][4]={
-        {35,20,25,35},
-        {26,36,27,26},
-        {28,30,27,30},
-        {28,25,35,27},
-        {23,39,25,28},
-        {32,22,31,30},
-        {26,37,24,28},
-    };
-    unsigned pool=profile?profile->points:20,used=hero[236];
-    for(unsigned i=0;i<4;++i){
-        unsigned stat=dword(120+4*i);
-        if(!stat || stat>999)return false;
-        used+=stat;
-        pool+=profile?profile->stats[i]:initial[baseJob][i];
-    }
-    // Allow permanent campaign rewards. Original completed cards have four
-    // extra points. Do not grant reward headroom on fresh characters.
-    unsigned rewards=earned==1?0:4*(1+(earned-1)/20);
-    if(used>pool+3*(earned-1)+rewards)return false;
+    unsigned baseJob=book.base(treeId);
+    if(baseJob>=7)return 61;
     static constexpr unsigned native[7][20]={
         {60,61,0,0,2,0,49,53,38,0,35,62,64,41,63,51,9},
         {60,16,0,34,55,54,10,15,17,20,21,31,39,22,70,69,68},
@@ -1227,6 +1192,73 @@ static bool validCharacter(const unsigned char *hero,bool allowEmpty){
         {0,0,0,0,0,2,0,0,0,0,0,0,0,1,5,0,0,0},
         {0,0,0,3,0,0,2,0,0,0,0,0,1,0,0,0},
     };
+    const auto &tree=book.branches[treeId];
+    unsigned first=61;
+    for(unsigned i=0;i<(tree.size?tree.size:skills::nativeCount[baseJob]);++i){
+        unsigned src=tree.size?tree.nodes[i].source:i,donor=baseJob;
+        if(src>=skills::donorStart){
+            src-=skills::donorStart;
+            donor=src/20;src%=20;
+        }
+        if(donor<7 && src<20 && native[donor][src]==id && passive[donor][src]==attr)
+            first=std::min(first,unlock[donor][src]);
+    }
+    return first;
+}
+// Only restrict records corresponding to an actual specialization node.
+// The original game also sends non-tree actions through the ability handler.
+static bool lockedNative(unsigned job,unsigned slot,unsigned id,unsigned attr=0){
+    const auto& book=skills::registry();
+    if(book.specializations.empty() || nativeTreeLevel(job,id,attr)<=60)return false;
+    if(slot && nativeTreeLevel(skills::classEnd+slot,id,attr)<=60)return false;
+    for(auto& spec:book.specializations)
+        if(spec.job==job && nativeTreeLevel(skills::classEnd+spec.slot,id,attr)<=60)return true;
+    return false;
+}
+
+// Wire records use the card layout. Never count equipped or temporary bonuses
+// at +144 against the four permanent attributes at +120.
+static bool validCharacter(const unsigned char *hero,bool allowEmpty){
+    auto word=[&](unsigned a){return unsigned(hero[a])+(unsigned(hero[a+1])<<8);};
+    auto dword=[&](unsigned a){return word(a)|(word(a+2)<<16);};
+    if(!hero[0]){
+        if(!allowEmpty)return false;
+        for(unsigned i=0;i<0x4c30;++i)
+            if(hero[i]!=(i>=0x43f0 && i<0x43f0+68?255:0))return false;
+        return true;
+    }
+    auto end=static_cast<const unsigned char*>(std::memchr(hero,0,32));
+    if(!end || std::any_of(hero,end,[](unsigned char ch){return ch<32 || ch=='%';}))return false;
+    const auto &book=skills::registry();
+    unsigned baseJob=dword(80),race=dword(84),job=book.identity(baseJob,dword(skills::classOffset));
+    if(job==7 || race>=12)return false;
+    auto profile=book.profile(job);
+    if(profile && !(profile->races&(1u<<race)))return false;
+    unsigned level=hero[88],earned=std::max(level,unsigned(hero[89]));
+    if(!level || earned>60 || earned>level+1)return false;
+    const unsigned tagged=dword(skills::classOffset),slot=book.choice(job,tagged);
+    if(skills::isSpecialized(tagged) && (!slot || level<book.specializationLevel))return false;
+    // Native tables mirror rta_content.BASE_STATS and rta_skill_trees.
+    static constexpr unsigned initial[7][4]={
+        {35,20,25,35},
+        {26,36,27,26},
+        {28,30,27,30},
+        {28,25,35,27},
+        {23,39,25,28},
+        {32,22,31,30},
+        {26,37,24,28},
+    };
+    unsigned pool=profile?profile->points:20,used=hero[236];
+    for(unsigned i=0;i<4;++i){
+        unsigned stat=dword(120+4*i);
+        if(!stat || stat>999)return false;
+        used+=stat;
+        pool+=profile?profile->stats[i]:initial[baseJob][i];
+    }
+    // Allow permanent campaign rewards. Original completed cards have four
+    // extra points. Do not grant reward headroom on fresh characters.
+    unsigned rewards=earned==1?0:4*(1+(earned-1)/20);
+    if(used>pool+3*(earned-1)+rewards)return false;
     static constexpr unsigned offsets[7][5]={
         {4,3,42,2,5},
         {5,4,6,43,44},
@@ -1237,23 +1269,17 @@ static bool validCharacter(const unsigned char *hero,bool allowEmpty){
         {2,1,3,43,0},
     };
     auto nativeLevel=[&](unsigned id,unsigned attr=0u){
-        const auto &tree=book.branches[job];
-        unsigned first=61;
-        for(unsigned i=0;i<(tree.size?tree.size:skills::nativeCount[baseJob]);++i){
-            unsigned src=tree.size?tree.nodes[i].source:i,donor=baseJob;
-            if(src>=skills::donorStart){
-                src-=skills::donorStart;
-                donor=src/20;src%=20;
-            }
-            if(donor<7 && src<20 && native[donor][src]==id && passive[donor][src]==attr)
-                first=std::min(first,unlock[donor][src]);
-        }
+        auto first=nativeTreeLevel(job,id,attr);
+        if(slot)first=std::min(first,nativeTreeLevel(skills::classEnd+slot,id,attr));
         return first;
     };
     for(unsigned k=0;k<5;++k){
         auto first=nativeLevel(0,k+1);
-        if(first>60)continue;
         unsigned rank=hero[239+offsets[baseJob][k]];
+        if(first>60){
+            if(rank && lockedNative(job,slot,0,k+1))return false;
+            continue;
+        }
         if(rank && (rank>20 || first+rank-1>earned))return false;
     }
     bool learned[skills::skillEnd]={};
@@ -1263,7 +1289,7 @@ static bool validCharacter(const unsigned char *hero,bool allowEmpty){
         if(i==47 || !id || id>=skills::skillEnd || learned[id] || !rank || rank>20)return false;
         if(id>=102){
             auto skill=book.find(id);
-            if(!skill || rank>skill->ranks || !skill->allows(job) || earned<skill->level+rank-1)return false;
+            if(!skill || rank>skill->ranks || !book.allows(*skill,job,slot) || earned<skill->level+rank-1)return false;
         }else if(earned<nativeLevel(id)+rank-1)return false;
         learned[id]=true;
     }
@@ -3690,6 +3716,8 @@ bool goldPickup(Cpu &cpu){
 namespace {
 struct DiscLoop {
     unsigned guestOffer=0,lastOffer=0;
+    unsigned queuedSpecialization=0;
+    bool specializationSent=false;
     bool collecting=false, running=false, callbacks=false;
     unsigned mask=0, tick=0, completed=0, consumed=0, commands=0;
     unsigned char tails[4][nativeProbe::tailBytes]{}, input[4][8]{}, oldPads[352]{}, rows[4*0x44e0]{}, saved[0x50]{};
@@ -3738,6 +3766,8 @@ void resetDiscLoop(){
     if(loop.running){loop.reset=true;return;}
     conSaveEpoch.store((conSaveEpoch.load()&~1u)+2);
     loop.guestOffer=loop.lastOffer=0;
+    loop.queuedSpecialization=0;
+    loop.specializationSent=false;
     loop.actor=loop.cursor=loop.pending=loop.predictions=0;
     loop.tick=loop.commands=loop.completed=loop.comparisons=0;
     loop.checkReplies=loop.departing=loop.announced=0;
@@ -3751,6 +3781,39 @@ bool loopExperiment(){
     return nativeProbe::discMode && nativeProbe::controllers && managed && state==playing && !loadingArea &&
            seats>=1 && seats<=4 && localSeat<seats && privateSave.owner==4 && importSignal.owner==4;
 }
+// Specialization choices travel as one isolated command on the same
+// delayed, ordered stream as purchases. Never pass this channel to the
+// native jump table, and derive the hero address solely from the sender.
+constexpr unsigned specializationChannel=0xfe;
+bool availableSpecialization(unsigned hero,unsigned slot){
+    const auto& book=skills::registry();
+    const auto* spec=book.specialization(slot);
+    return spec && slot && slot<=255 && ld8(hero+88)>=book.specializationLevel &&
+           book.identity(ld32(hero+80),ld32(hero+skills::classOffset))==spec->job &&
+           !skills::isSpecialized(ld32(hero+skills::classOffset));
+}
+void commitSpecialization(unsigned hero,unsigned slot){
+    const auto* spec=skills::registry().specialization(slot);
+    st32(hero+skills::classOffset,skills::specializationWord(spec->job,slot));
+}
+bool validSpecialization(unsigned sender,const unsigned char* tail){
+    return sender<seats && sender<4 && !tail[0] && tail[1]==4 && tail[2]==specializationChannel &&
+           tail[3]==2 && tail[4]==sender &&
+           availableSpecialization(nativeProbe::layout().record+sender*0x4c30,tail[5]);
+}
+}
+bool chooseSpecialization(unsigned hero,unsigned slot){
+    auto player=[&](unsigned base){return hero>=base && (hero-base)%0x4c30==0 && (hero-base)/0x4c30<4;};
+    if((!player(nativeProbe::usa.record) && !player(nativeProbe::eu.record)) ||
+       !availableSpecialization(hero,slot))return false;
+    if(state==idle || state==failed){
+        commitSpecialization(hero,slot);
+        return true;
+    }
+    if(!loopExperiment() || !loop.tick || loop.reset || loop.ending || loop.departing ||
+       hero!=nativeProbe::layout().record+localSeat*0x4c30 || loop.queuedSpecialization)return false;
+    loop.queuedSpecialization=slot;
+    return true;
 }
 // 28CB90 constructs the checkpoint. Observe its actual 28CDD0 update
 // rather than accepting an address from another player's memory.
@@ -3858,12 +3921,18 @@ static bool discInventoryCell(unsigned sender,const unsigned char *record){
 // the separate one-based spell registry up to the first null (102).
 // Never let a wire ID index the spell table before checking it.
 static bool discAbility(unsigned seat,unsigned kind,unsigned low,unsigned high,bool assigning=false){
+    if(seat>=4)return false;
+    const auto& book=skills::registry();
+    const unsigned hero=nativeProbe::layout().record+seat*0x4c30;
+    const unsigned job=book.identity(ld32(hero+80),ld32(hero+skills::classOffset));
+    if(job==7)return false;
+    const unsigned slot=book.choice(job,ld32(hero+skills::classOffset));
+    if(slot && ld8(hero+88)<book.specializationLevel)return false;
     if(kind==1){
         if(high || !low)return false;
         if(low>=102){
-            auto skill=skills::registry().find(low);
-            auto hero=nativeProbe::layout().record+seat*0x4c30;
-            if(!skill || seat>=4 || !skill->allows(skills::registry().identity(ld32(hero+80),ld32(hero+skills::classOffset))) || ld8(hero+88)<skill->level)return false;
+            auto skill=book.find(low);
+            if(!skill || !book.allows(*skill,job,slot) || ld8(hero+88)<skill->level)return false;
             if(!assigning)return true;
             if(skill->passive())return false;
             for(unsigned i=0;i<48;i++){
@@ -3873,12 +3942,16 @@ static bool discAbility(unsigned seat,unsigned kind,unsigned low,unsigned high,b
             }
             return false;
         }
+        if(lockedNative(job,slot,low))return false;
         const unsigned object=ld32(regional(0x41b170,0x41ca70u)+4*low);
         return object==(low<=98?regional(0x6e1470,0x6e3e70u)+104*low:
                         low==99?regional(0x6e3dc8u,0x6e67c8u):low==100?regional(0x6e3f50u,0x6e6950u):regional(0x6e3fb8u,0x6e69b8u));
     }
     const unsigned cls=ld32(nativeProbe::layout().record+seat*0x4c30+0x50);
     if(kind || cls>=8 || !(low|high))return false;
+    constexpr unsigned passiveMasks[]={16,64,512,131072,262144};
+    for(unsigned k=0;k<5;++k)
+        if(!high && low==passiveMasks[k] && lockedNative(job,slot,0,k+1))return false;
     for(unsigned i=0;i<48;++i){
         const unsigned entry=regional(0x4ef538,0x4f0e38u)+cls*0xa88+i*56;
         if(ld32(entry)==low && ld32(entry+4)==high)return true;
@@ -4085,6 +4158,7 @@ static bool discUpgrade(unsigned sender,unsigned char *record,unsigned left,Disc
 }
 static bool discBatch(unsigned sender,unsigned char *tail,DiscStage stage,unsigned *pending=nullptr,unsigned *failedOffset=nullptr){
     if(tail[0] || tail[1]<2 || tail[1]>nativeProbe::commandBytes)return false;
+    if(tail[2]==specializationChannel)return validSpecialization(sender,tail);
     // Validate in consumer order without committing a partial batch.
     unsigned speaker=loop.speaker;
     unsigned exits=loop.departing,announced=loop.announced;
@@ -4255,6 +4329,13 @@ static bool collectDiscCommand(){
     unsigned first,last;
     std::memcpy(&first,row+0x44b0,4);std::memcpy(&last,row+0x44ac,4);
     unsigned count=(last-first)&8191;
+    if(!count && loop.queuedSpecialization && !loop.specializationSent){
+        tail[1]=4;tail[2]=specializationChannel;tail[3]=2;
+        tail[4]=localSeat;tail[5]=loop.queuedSpecialization;
+        if(!liveBatch(localSeat,tail,DiscStage::send))return false;
+        loop.specializationSent=true;
+        return true;
+    }
     if(!count)return true;
     const auto ring=row+0x24ac;
     while(count){
@@ -4635,6 +4716,18 @@ bool startDiscFrame(Cpu &cpu){
         std::memcpy(g_ram+slot+4,loop.input[i],8);
         st32(slot+12,int(short(loop.view[i])));
         auto tail=loop.tails[i];
+        if(tail[1] && tail[2]==specializationChannel){
+            // All seats passed validation above. Commit together, once,
+            // before this tick's native actions can spend skill points.
+            const unsigned hero=layout().record+i*0x4c30;
+            commitSpecialization(hero,tail[5]);
+            std::fprintf(stderr,"[room] specialization tick %u P%u slot %u\n",loop.tick,i+1,tail[5]);
+            if(i==localSeat){
+                loop.queuedSpecialization=0;
+                loop.specializationSent=false;
+            }
+            tail[1]=0;
+        }
         if(tail[1]){
             for(unsigned offset=0;offset<tail[1];){
                 const auto record=tail+2+offset;
@@ -5013,6 +5106,30 @@ void finishDiscFrame(){
         set32(c.r[5],localSeat&1);set32(c.r[8],~0u);
         call(c,regional(0x1c55e0,0x1c62d8u),0);
         if(c.pc!=0x100000)loop.reset=true;
+    }
+    // Exercise a guest selection through the actual delayed command stream.
+    // Both peers must observe the lockout without changing the host's hero.
+    if(!loop.reset && seats==2 && (loop.tick==35 || loop.tick==100) && areaKey==0xe48d64ec &&
+       os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_SPEC")=="1"){
+        const auto& book=skills::registry();
+        const unsigned guest=layout().record+0x4c30;
+        unsigned first=0,other=0;
+        for(const auto& spec:book.specializations)if(spec.job==6){
+            if(!first)first=spec.slot;
+            else{other=spec.slot;break;}
+        }
+        if(first && other && loop.tick==35 && localSeat==1){
+            if(chooseSpecialization(guest,first) && !chooseSpecialization(guest,other))
+                std::fprintf(stderr,"[room] queued P2 specialization %u\n",first);
+        }else if(first && other && loop.tick==100){
+            unsigned char blocked[nativeProbe::tailBytes]={0,4,specializationChannel,2,1,
+                                                          static_cast<unsigned char>(other)};
+            if(book.choice(6,ld32(guest+skills::classOffset))==first &&
+               !skills::isSpecialized(ld32(layout().record+skills::classOffset)) &&
+               !chooseSpecialization(guest,other) && !discBatch(1,blocked,DiscStage::validate) &&
+               !discBatch(0,blocked,DiscStage::validate))
+                std::fprintf(stderr,"[room] verified P2 specialization and lockout\n");
+        }
     }
     if(!loop.reset && loop.tick==36 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1"){
         // Relocate a temporary checkpoint between encode and dispatch.

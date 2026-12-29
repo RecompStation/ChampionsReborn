@@ -561,14 +561,24 @@ struct RtaOptions {
         std::vector<std::string> rows;
         std::string version,notice;
         unsigned cursor=0;
-        bool opened=false;
+        bool opened=false,wasSaving=false,wasLobby=false,retried=false;
+        std::uint64_t readFrame=0;
         // State zero precedes card enumeration. Keep it here until a
         // checked world has been mounted and the guest cache invalidated.
         std::vector<unsigned> libraryIndex;
         int step(const Cpu& caller,bool saving,RtaOptions* lobby=nullptr){
             const bool con=campaign::kelethin.selected.load();
             const unsigned press=caller.r[21].w[0],repeat=press|caller.r[30].w[0];
-            if(!opened){
+            // A new browser context must not inherit a filtered or empty view.
+            // An async first save may finish after the initial enumeration.
+            const bool localLoad=!saving && !lobby;
+            const bool modified=std::string_view(env("RTA_SAVES")).find("Modified")!=std::string_view::npos;
+            const auto now=frames_run();
+            if(wasSaving!=saving || wasLobby!=bool(lobby))opened=false;
+            bool refresh=opened && localLoad && rows.empty() && !(press&ld32(rta_layout::back)) &&
+                ((press&ld32(rta_layout::yes)) || (!retried && now-readFrame>=60));
+            if(!opened || refresh){
+                wasSaving=saving;wasLobby=bool(lobby);retried=refresh;readFrame=now;
                 opened=true;deleting=false;cursor=0;rows.clear();notice.clear();
                 flush_memory_card();
                 if(!read_worlds(rows,version))notice="Cannot read saves. Back to retry";
@@ -738,7 +748,14 @@ struct RtaOptions {
             menu.screen=pointer::Screen::slots;
             menu.selected=int(cursor);
             text(320,96,gold,saving?"Save Game":"Load Saved Game");
-            if(!total)text(320,166,ivory,"No saved games");
+            if(!total && notice.empty()){
+                text(320,166,ivory,modified?"No saves for these modified packs":"No saved games");
+                if(modified){
+                    text(320,252,ivory,"Restore the same packs and settings");
+                    text(320,274,ivory,"in the editor, then restart the game.");
+                }
+            }
+            if(localLoad && !total && !notice.empty())text(320,166,ivory,"Could not read the save library");
             for(unsigned i=first;i<first+5 && i<total;++i){
                 const unsigned y=129+(i-first)*17;
                 menu.rows[menu.count++]={int(i),320,int(y)+13,254};
@@ -786,7 +803,8 @@ struct RtaOptions {
             const char* deleteHint=keyboard?"\205  Delete":"}  Delete";
             if(canDelete && !reason.empty())text(320,224,ivory,deleteHint);
             text(320,363,ivory,!notice.empty()?notice:!reason.empty()?reason:canDelete?
-                 std::string("~  Select      ")+deleteHint+"      {  Back":total?"~  Select      {  Back":"{  Back");
+                 std::string("~  Select      ")+deleteHint+"      {  Back":total?"~  Select      {  Back":
+                 localLoad?"~  Refresh      {  Back":"{  Back");
             invoke(rta_layout::lobbyFlush,{});
             // The guest draws foreground first, then the selection strip and inset frame.
             if(total){

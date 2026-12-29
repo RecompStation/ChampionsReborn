@@ -1354,6 +1354,74 @@ def patch_classes(pal):
     patch_pipes(pal)
 
 
+def patch_specializations(pal):
+    # Both purchase branches use the same hero and ID registers. Read the
+    # shifted kind at entry, then route each debit by skill ownership.
+    path=base/'unit_0030.cpp'
+    text=path.read_text()
+    if 'skills::purchasePoints(' not in text:
+        start=text.index('!skills::learn(')
+        load='ld32((c.r[18].w[0] + 232u))'
+        store='st32((c.r[18].w[0] + 232u), c.r[2].w[0])'
+        end=text.index(store,text.index(store,start)+len(store))+len(store)
+        body=text[start:end]
+        if body.count(load)!=3 or len(body)>12000:raise ValueError('Unexpected skill purchase routine')
+        body=body.replace(load,'skills::purchasePoints(c.r[18].w[0],c.r[5].w[0]>>24,c.r[16].w[0])',1)
+        for kind in (0,1):
+            body=body.replace(store,f'skills::purchasePoints(c.r[18].w[0],{kind},c.r[16].w[0],true)',1)
+        path.write_text(text[:start]+body+text[end:])
+    # The inventory updates a panel's pad before drawing the skill sheet.
+    # Intercept just the tab and its modal, leaving cursor movement, scroll,
+    # node inspection and purchasing with the original input path.
+    path=base/'unit_0033.cpp'
+    text=path.read_text()
+    header='#include "ps2/rta_specialization_menu.hpp"\n'
+    if 'skills::tabs::input(' not in text:
+        key='L_001CE7A4:\n' if pal else 'L_001CDA6C:\n'
+        lookup='skills::registry().identity(c.r[3].w[0],ld32(c.r[5].w[0]+skills::classOffset))'
+        if text.count(key)!=1 or text.count(lookup)!=1:
+            raise ValueError('Unexpected skill panel input')
+        text=text.replace(lookup,'skills::activeTree(c.r[5].w[0])')
+        text=text.replace(key,key+'''    skills::tabs::input(ld32(c.r[29].w[0]+996),ld32(c.r[29].w[0]+1000),
+                        c.r[22].w[0],c.r[30].w[0]);
+''')
+        path.write_text(header+text)
+    # The skill help uses the second inventory text buffer, before the
+    # disc's single-line and split-screen paths diverge.
+    footer=base/('unit_0033.cpp' if pal else 'unit_0032.cpp')
+    body=footer.read_text()
+    if 'skills::tabs::footer(' not in body:
+        key='L_001CC6D8:\n' if pal else 'L_001CB9B0:\n'
+        if body.count(key)!=1:raise ValueError('Unexpected inventory footer')
+        footer.write_text(header+body.replace(key,key+'    skills::tabs::footer(c.r[21].w[0],c.r[29].w[0]+16);\n'))
+    path=base/'unit_0035.cpp'
+    text=path.read_text()
+    if 'skills::tabs::draw(' not in text:
+        key='L_001D5444:\n' if pal else 'L_001D4728:\n'
+        done='L_001D66DC' if pal else 'L_001D59C0'
+        lookup='skills::classOf(c.r[3].w[0]-80)'
+        if text.count(key)!=1 or text.count(lookup)!=1 or done+':' not in text:
+            raise ValueError('Unexpected skill panel draw')
+        text=text.replace(lookup,'skills::activeTree(c.r[3].w[0]-80)')
+        text=text.replace(key,key+f'''    if(skills::tabs::draw(c,ld32(c.r[29].w[0]+4920),c.r[22].w[0]))goto {done};
+''')
+        path.write_text(header+text)
+        text=header+text
+    if 'skills::panelPoints(' not in text:
+        for register in (4,5,7):
+            hero=f'c.r[{register}].w[0]'
+            key=f'ld32(({hero} + 232u))'
+            if text.count(key)!=1:raise ValueError('Unexpected skill panel balance')
+            balance='skills::tabs::badge' if register==4 else 'skills::panelPoints'
+            text=text.replace(key,f'{balance}({hero})')
+        path.write_text(text)
+    if 'skills::tabs::captionY(' not in text:
+        site='001D5634' if pal else '001D4918'
+        key=f'0x{site}u); set32(c.r[5], 0u + 106u);'
+        if text.count(key)!=1:raise ValueError('Unexpected skill points caption')
+        path.write_text(text.replace(key,key.replace('0u + 106u','skills::tabs::captionY(ld32(c.r[29].w[0]+4920),c.r[16].w[0])')))
+
+
 def patch_companions(pal):
     # Normal action dispatch uses the same ABI on both discs. Resume at the
     # original call return so guest preemption still registers each effect once.
@@ -1539,7 +1607,7 @@ L_FRAME_done:'''.replace('RETURN',resume).replace('FRAME','001D8328' if pal else
     }'''.replace('RETURN','001EB2E8' if pal else '001EA570').replace('HANDLER','002DEE2C' if pal else '002DDCCC'),
         ('1D5C88' if pal else '1D4F6C'):'set32(c.r[2],skills::title(c.r[16].w[0],c.r[2].w[0]));',
         ('1ABFB8' if pal else '1AB620'):'if(c.r[2].w[0] && !skills::ready(c.r[16].w[0],c.r[30].w[0]))set32(c.r[2],0);',
-        ('1C3358' if pal else '1C2648'):'if(c.r[5].w[0]==1 && !skills::learn(c.r[4].w[0],c.r[6].w[0])){c.pc=c.r[31].w[0];return;}',
+        ('1C3358' if pal else '1C2648'):'if((c.r[5].w[0]==1 && !skills::learn(c.r[4].w[0],c.r[6].w[0])) || (c.r[5].w[0]==0 && !skills::allowedNative(c.r[4].w[0],0,c.r[6].w[0]))){c.pc=c.r[31].w[0];return;}',
     }
     # The bolt and enchantment use literal costs instead of stat column four.
     for site in (('2CC470','2E5F44') if pal else ('2CB33C','2E4DCC')):
@@ -1585,6 +1653,7 @@ L_FRAME_done:'''.replace('RETURN',resume).replace('FRAME','001D8328' if pal else
     patch_companions(pal)
     patch_trees(pal)
     patch_classes(pal)
+    patch_specializations(pal)
     patch_inventory_layers(pal)
     patch_effects(pal)
     path=base/'unit_0035.cpp'

@@ -31,7 +31,7 @@ public partial class Editor
         button.Click+=(_,_)=>Run(action);
         return button;
     }
-    void Heading(string title,params Button[] buttons)
+    TextBlock Heading(string title,params Button[] buttons)
     {
         var row=new DockPanel{Margin=new Thickness(0,0,0,5)};
         var tools=new StackPanel{Orientation=Orientation.Horizontal};
@@ -40,6 +40,7 @@ public partial class Editor
         var label=Text(title,30,"#182F39",true);
         label.FontFamily=new FontFamily("Cambria");
         row.Children.Add(label);Form.Children.Add(row);
+        return label;
     }
     void Hint(string text)=>Form.Children.Add(Text(text,13,"#53666C"));
     StackPanel Card(string title)

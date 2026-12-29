@@ -73,6 +73,13 @@ internal static class Pack
                (skill["icon"] is JsonValue icon && !icon.TryGetValue<int>(out _)))
                 throw new InvalidDataException("Missing or invalid skill identity, slot or icon.");
         }
+        foreach(var node in doc["specializations"]?.AsArray()??new JsonArray()){
+            var spec=node!.AsObject();
+            if(spec["id"] is null || !ids.Add(spec["id"]!.ToString()) ||
+               spec["class"] is null || spec["displayName"] is null ||
+               spec["slot"] is not JsonValue slot || !slot.TryGetValue<int>(out _))
+                throw new InvalidDataException("Missing or invalid specialization identity, class, name or slot.");
+        }
         foreach(var entry in doc["assets"]?.AsObject()??new JsonObject()){
             var asset=entry.Value!.AsObject();
             if(asset["kind"] is not JsonValue)throw new InvalidDataException("Missing asset type for "+entry.Key);
@@ -136,6 +143,10 @@ internal static class Pack
         }
         foreach(var profile in doc["classes"]?.AsArray() ?? new JsonArray())
             profile!["id"]=Rename(profile["id"]!.ToString());
+        foreach(var spec in doc["specializations"]?.AsArray()??new JsonArray()){
+            spec!["id"]=Rename(spec["id"]!.ToString());
+            spec["class"]=Rename(spec["class"]!.ToString());
+        }
         doc["id"]=id;
     }
     public static void MoveFolder(string manifest,string target,byte[] original)

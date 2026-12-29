@@ -102,6 +102,14 @@ Setup adapts missing weapon stances and skill animations from your disc
 to each model. Some grips and foot placements may differ between races.
 
 
+### Choose a specialization
+
+A class only shows a specialization tab when an installed pack defines one for it. The shared unlock level defaults to **30**. In the Skills menu, press **R3** (click the right stick), use the equivalent keyboard binding (**C** by default), or click **Specialize**. Browse with the directional buttons or arrows. **Review** opens a read-only tree where you can scroll and inspect skills. Use **Switch Tree** to cycle through previews and back to Class, or **Back** to compare descriptions. To commit, press Accept in the preview or click the specialization tab, then select **Choose** in the confirmation dialog. **Cancel** returns to the preview.
+
+**The choice is permanent for that hero.** Your original class tree stays available. Each tab shows its own unspent points. You earn one specialization point per level by default, including the unlock level. Choosing later still credits those levels. Existing ranks count toward the specialization allowance. Use the same shortcut or the tabs to switch trees. You cannot learn skills exclusive to other specializations. Save normally to keep your choice. Importing that hero in the other campaign carries the choice along with their progression.
+
+To author trees, see [Create specialization trees](ContentEditor/README.md#create-specialization-trees). Local samples in `Content/Expansions/_samples` can be enabled from the Sample expansions section of the Pack page. Restart the game to test with separate modified-content saves. Keep published specialization IDs, slots and class assignments stable. All players in a room need matching gameplay content.
+
 ## Import a PCSX2 campaign
 
 Build the matching US or European disc and close PCSX2. In the first launcher

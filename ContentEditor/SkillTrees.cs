@@ -32,7 +32,7 @@ public partial class Editor
     {
         var nodes=new Dictionary<string,TreeNode>();
         int i=0;
-        foreach(var row in catalog["skillTrees"]![BaseJob(job)]!.AsArray()){
+        foreach(var row in InheritedNodes(job)){
             var v=row!.AsArray();
             string k="n"+i++;
             nodes[k]=new(k,v[5]!.ToString(),(int)v[2]!, (int)v[3]!,v[4]!.ToString(),v[6]!.AsObject());
@@ -69,7 +69,7 @@ public partial class Editor
             changes.TryGetValue(key,out var e);
             string parent=e?["parent"]?.ToString()??node.Parent;
             var links=e?["parent"] is JsonArray refs?refs.Select(v=>v!.ToString()).ToArray():
-                parent=="either"?catalog["skillTrees"]![BaseJob(job)]!.AsArray().Select((v,i)=>(v,i))
+                parent=="either"?InheritedNodes(job).Select((v,i)=>(v,i))
                     .Where(t=>(int)t.v![0]! is 60 or 61).Select(t=>"n"+t.i).ToArray():
                 parent==""?Array.Empty<string>():new[]{parent};
             links=links.Select(p=>redirects.GetValueOrDefault(p,p)).Distinct().ToArray();
@@ -143,7 +143,7 @@ public partial class Editor
             throw new InvalidOperationException("Open the pack that owns this skill or placement to remove it.");
         var edits=doc["skillTrees"]?[job]?.DeepClone().AsObject()??new JsonObject();
         string? restore=edits[key]?["replace"]?.ToString();
-        if(nodes.Count==1 && restore==null)throw new InvalidOperationException("Keep at least one skill in the tree.");
+        if(nodes.Count==1 && restore==null && Specialization(job)==null)throw new InvalidOperationException("Keep at least one skill in the tree.");
         edits.Remove(key);
         if(key.StartsWith("n"))edits[key]=new JsonObject{{"removed",true}};
         foreach(var child in nodes.Values.Where(n=>n.Parents.Contains(key))){
@@ -171,9 +171,9 @@ public partial class Editor
         Changed();Draw(false);
     }
 
-    void Library(StackPanel panel,string job,Dictionary<string,TreeNode> nodes,TreeNode current)
+    void Library(StackPanel panel,string job,Dictionary<string,TreeNode> nodes,TreeNode? current)
     {
-        var rows=catalog["skillTrees"]![BaseJob(job)]!.AsArray();
+        var rows=InheritedNodes(job);
         var hidden=Enumerable.Range(0,rows.Count).Where(i=>doc["skillTrees"]?[job]?["n"+i]?["removed"]!=null)
             .ToDictionary(i=>rows[i]![5]+" · n"+i,i=>"n"+i);
         if(hidden.Count>0){
@@ -193,19 +193,26 @@ public partial class Editor
         var originals=OriginalSkills().ToArray();
         foreach(var v in originals)
             if(nodes.ContainsKey("a"+v[6]!["ref"]))used.Add(Identity(v));
-        bool replace=current.Key.StartsWith("n") && doc["skillTrees"]?[job]?[current.Key]==null;
+        // The base and selected specialization are available together and share ranks.
+        // Separate specializations are exclusive, so may reuse each other's skills.
+        string[] conflicts=Specialization(job)!=null
+            ?JobKeys.Contains(TreeClass(job))?[TreeClass(job)]:[]
+            :Specializations.Where(s=>s["class"]!.ToString()==job).Select(s=>s["id"]!.ToString()).ToArray();
+        var reserved=conflicts.SelectMany(k=>TreeNodes(k).Values)
+            .Select(n=>n.Key.StartsWith("s")?n.Key:"spell"+n.Data["spell"]).ToHashSet();
+        bool replace=current!=null && current.Key.StartsWith("n") && doc["skillTrees"]?[job]?[current.Key]==null;
         var choices=new Dictionary<string,string>();
-        bool insert=current.Parents.Length>0 && current.Parents.All(nodes.ContainsKey);
-        if(replace || insert)
+        bool insert=current!=null && current.Parents.Length>0 && current.Parents.All(nodes.ContainsKey);
+        if(current!=null && (replace || insert))
             foreach(var n in nodes.Values.Where(n=>n.Key.StartsWith("s") && n.Local && n.Key!=current.Key))
                 choices[$"{n.Name} · Custom · {n.Key}"]=n.Key;
-        foreach(var v in originals.Where(v=>!used.Contains(Identity(v))).OrderBy(v=>v[5]!.ToString()))
+        foreach(var v in originals.Where(v=>!used.Contains(Identity(v)) && !reserved.Contains("spell"+v[6]!["spell"])).OrderBy(v=>v[5]!.ToString()))
             choices[$"{v[5]}{((int)v[1]! ==0?" (passive)":"")} · {JobTitle(v[6]!["source"]!.ToString())} · Lv {v[6]!["level"]}"]="a"+v[6]!["ref"];
         var imported=new Dictionary<string,string>();
         foreach(var (pack,data) in catalog["packs"]!.AsObject().Where(p=>p.Key!=Id))
             foreach(var skill in data!["skills"]!.AsArray()){
                 string k="s"+skill!["slot"];
-                if(nodes.ContainsKey(k) || Skills.Any(local=>"s"+local["slot"]==k))continue;
+                if(reserved.Contains(k) || nodes.ContainsKey(k) || Skills.Any(local=>"s"+local["slot"]==k))continue;
                 choices[$"{skill["displayName"]} · {pack} · {k}"]=k;
                 imported[k]=pack;
             }
@@ -213,7 +220,7 @@ public partial class Editor
             if(imported.TryGetValue(key,out string? pack))
                 (doc["requires"]??=new JsonObject())[pack]??=catalog["packs"]![pack]!["version"]!.DeepClone();
         }
-        var available=Skills.Where(s=>!nodes.ContainsKey("s"+s["slot"]) && !Assigned(s).Contains(job)).ToDictionary(s=>"s"+s["slot"]);
+        var available=Skills.Where(s=>!reserved.Contains("s"+s["slot"]) && !nodes.ContainsKey("s"+s["slot"]) && !Assigned(s).Contains(job)).ToDictionary(s=>"s"+s["slot"]);
         foreach(var (k,s) in available)choices[$"{s["displayName"]} · Share · {k}"]=k;
         if(choices.Count==0)return;
         var picker=Choice(choices.Keys,choices.FirstOrDefault(p=>p.Value.StartsWith("a")).Key??choices.Keys.First());
@@ -227,7 +234,7 @@ public partial class Editor
             var edits=(trees[job]??=new JsonObject()).AsObject();
             if(available.TryGetValue(key,out var shared))SetAssignments(shared,Assigned(shared).Append(job));
             var entry=new JsonObject();
-            if(swap)entry["replace"]=current.Key;
+            if(swap)entry["replace"]=current!.Key;
             edits[key]=entry;
             RequirePack(key);
             treeFocus=key;
@@ -238,7 +245,7 @@ public partial class Editor
         picker.SelectionChanged+=(_,_)=>add.IsEnabled=!nodes.ContainsKey(Key());
         if(replace)Line(panel,add,Btn("Replace selected",()=>Place(true),true));
         else panel.Children.Add(add);
-        if(insert)panel.Children.Add(Btn(current.Parents.Length>1?"Insert after prerequisites":"Insert between "+nodes[current.Parent].Name+" and "+current.Name,
+        if(insert && current!=null)panel.Children.Add(Btn(current.Parents.Length>1?"Insert after prerequisites":"Insert between "+nodes[current.Parent].Name+" and "+current.Name,
             ()=>{
                 string k=Key();
                 if(available.TryGetValue(k,out var shared)){
@@ -306,9 +313,21 @@ public partial class Editor
     {
         string job=selected;
         var nodes=TreeNodes(job);
+        var spec=Specialization(job);
+        var local=doc["skillTrees"]?[job]?.AsObject();
+        var heading=Heading((spec?["displayName"]?.ToString()??JobTitle(job))+" tree",Btn("+ New skill",AddSkill,true),Btn("Reset tree edits",()=>{
+            if(local==null || !Confirm("Clear this pack’s tree edits for "+TreeLabel(job)+"? Skills stay in the pack."))return;
+            doc["skillTrees"]!.AsObject().Remove(job);
+            if(doc["skillTrees"]!.AsObject().Count==0)doc.Remove("skillTrees");
+            Changed();Draw(false);
+        }));
+        if(spec!=null)SpecializationSettings(spec,nodes.Count==0,heading);
+        if(nodes.Count==0){
+            Library(Card("Add the first skill from the library or choose New skill"),job,nodes,null);
+            return;
+        }
         if(!nodes.ContainsKey(treeFocus))treeFocus=nodes.Keys.First();
         var current=nodes[treeFocus];
-        var local=doc["skillTrees"]?[job]?.AsObject();
         void Change(Action<JsonObject> action)=>Edit(current,action);
         void Edit(TreeNode target,Action<JsonObject> action){
             if(OwnedElsewhere(job,target.Key))
@@ -331,12 +350,6 @@ public partial class Editor
             if(trees.Count==0)doc.Remove("skillTrees");
             Changed();Draw(false);
         }
-        Heading(JobTitle(job)+" tree",Btn("+ New skill",AddSkill,true),Btn("Reset class edits",()=>{
-            if(local==null || !Confirm("Clear this pack’s tree edits for "+JobTitle(job)+"? Skills stay in the pack."))return;
-            doc["skillTrees"]!.AsObject().Remove(job);
-            if(doc["skillTrees"]!.AsObject().Count==0)doc.Remove("skillTrees");
-            Changed();Draw(false);
-        }));
         Hint("Drag an unlinked skill onto a line to insert it. Shift skips snapping and insertion. Connect OUT to IN to add a requirement.");
         var layout=new DockPanel{Margin=new Thickness(0,14,0,0)};
         Form.Children.Add(layout);
@@ -502,18 +515,18 @@ public partial class Editor
             var targets=new Dictionary<string,string>{{"Add as a separate node",""}};
             string replace=local?[current.Key]?["replace"]?.ToString()??"";
             int i=0;
-            foreach(var row in catalog["skillTrees"]![BaseJob(job)]!.AsArray()){
+            foreach(var row in InheritedNodes(job)){
                 string k="n"+i++;
                 if(k==replace || nodes.ContainsKey(k))targets[row![5]!.ToString()+"  ·  "+k]=k;
             }
-            panel.Children.Add(Field("Replace original",Choice(targets.Keys,targets.FirstOrDefault(p=>p.Value==replace).Key??"Add as a separate node",
+            if(spec==null)panel.Children.Add(Field("Replace original",Choice(targets.Keys,targets.FirstOrDefault(p=>p.Value==replace).Key??"Add as a separate node",
                 name=>Change(o=>{o.Clear();if(targets[name]!="")o["replace"]=targets[name];}))));
             if(current.Local && current.Key.StartsWith("s") && Skills.Contains(current.Data))panel.Children.Add(Btn("Edit skill",()=>Navigate("Skills",Skills.First(s=>"s"+s["slot"]==current.Key)["id"]!.ToString())));
         }
         Library(panel,job,nodes,current);
         var remove=Btn("Remove from tree",()=>{
             var children=nodes.Values.Where(n=>n.Parents.Contains(current.Key)).Select(n=>n.Name).ToArray();
-            string message="Remove "+current.Name+" from "+JobTitle(job)+"? Other classes keep their skills.";
+            string message="Remove "+current.Name+" from "+TreeLabel(job)+"? Other trees keep their skills.";
             if(local?[current.Key]?["replace"]!=null)message+=" The original skill will return.";
             else if(children.Length>0)message+=" Sole dependents inherit its prerequisites. Other dependents lose this link.";
             if(children.Length>0)message+="\nAffected skills: "+string.Join(", ",children);
@@ -531,7 +544,9 @@ public partial class Editor
             if(needed>level)notice.Text=$"The selected prerequisites delay this skill until at least level {needed}.";
         }
         panel.Children.Add(notice);
-        panel.Children.Add(Text("A prerequisite must sit above its child. Replacing an original inherits its position and connections. Reset any edits to the original first. Saved ranks stay with their skill IDs.",13));
+        panel.Children.Add(Text(spec==null
+            ?"A prerequisite must sit above its child. Replacing an original inherits its position and connections. Reset any edits to the original first. Saved ranks stay with their skill IDs."
+            :"Place prerequisites above their dependents. The class tree and one specialization can hold up to 47 spells together.",13));
         panel.Children.Add(Text("Validate before saving to check links across packs.",13,"#215951",true));
         foreach(var k in local?.Select(p=>p.Key).Where(k=>!nodes.ContainsKey(k) && local[k]?["removed"]==null).ToArray()??[])
             panel.Children.Add(Btn("Clear unused edit "+k,()=>{

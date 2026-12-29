@@ -520,7 +520,13 @@ class Framework(unittest.TestCase):
         baseline = list(content.inputs(root, 'rta'))
         rows = list(compiler['samples'](root))
         self.assertNotIn('reborn', [row['id'] for row in rows])
+        def preview(key):
+            return next(row for row in compiler['test_packs'](root)['rows'] if row['id']==key)
+        self.assertIn('requires nova',preview('spellbook')['blocked'])
+        self.assertFalse(compiler['test_packs'](root)['modified'])
+        self.assertEqual(baseline,list(content.inputs(root,'rta')))
         switch('nova', True)
+        self.assertTrue(compiler['test_packs'](root)['modified'])
         for row in rows:
             key = row['id']
             if key == 'nova':
@@ -529,6 +535,8 @@ class Framework(unittest.TestCase):
             self.assertIn(key, dict(content.inputs(root, 'rta-eu-101')))
             self.assertEqual(baseline, list(content.inputs(root, 'rta', bundled=True)))
             if key == 'spellbook':
+                self.assertIn('requires nova',preview('nova')['blocked'])
+                self.assertIn('already used by spellbook',preview('companions')['blocked'])
                 with self.assertRaises(ValueError):
                     switch('nova', False)
                 with self.assertRaises(ValueError):
@@ -542,6 +550,12 @@ class Framework(unittest.TestCase):
         switch('nova', True)
         self.assertEqual((active/'draft.txt').read_bytes(), b'edited')
         self.assertFalse((root/'Expansions/_samples/nova/draft.txt').exists())
+        # Directly installed drafts can be parked and restored without a sample.
+        (root/'Expansions/_samples/nova').rename(self.path/'detached')
+        switch('nova', False)
+        self.assertTrue(preview('nova')['saved'])
+        switch('nova', True)
+        self.assertEqual((active/'draft.txt').read_bytes(), b'edited')
         with self.assertRaises(ValueError):
             switch('../Reborn', False)
 

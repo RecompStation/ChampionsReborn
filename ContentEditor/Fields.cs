@@ -18,7 +18,7 @@ public partial class Editor
         return label.Length>0?char.ToUpperInvariant(label[0])+label[1..]:key;
     }
     static TextBlock Text(string value,double size=14,string color="#263E46",bool bold=false)=>new(){
-        Text=value,FontSize=size,Foreground=Ink(color),TextWrapping=TextWrapping.Wrap,
+        Text=value,FontSize=size,Foreground=LabelInk(color),TextWrapping=TextWrapping.Wrap,
         FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal
     };
     Button Btn(string name,Action action,bool accent=false)
@@ -47,15 +47,16 @@ public partial class Editor
     {
         var body=new StackPanel();
         body.Children.Add(Text(title,17,"#215951",true));
-        Form.Children.Add(new Border{Child=body,Background=Brushes.White,CornerRadius=new CornerRadius(8),
-            BorderThickness=new Thickness(1),BorderBrush=Ink("#E1E3DE"),Padding=new Thickness(18,14,12,16),
+        Form.Children.Add(new Border{Child=body,Background=ThemeBrush("PanelBrush"),CornerRadius=new CornerRadius(8),
+            BorderThickness=new Thickness(1),BorderBrush=ThemeBrush("BorderBrush"),Padding=new Thickness(18,14,12,16),
             Margin=new Thickness(0,15,0,0)});
         return body;
     }
     static StackPanel Field(string label,Control control)
     {
         var column=new StackPanel{Margin=new Thickness(0,10,10,0)};
-        var caption=Text(label,12,"#47616A",true);
+        System.Windows.Automation.AutomationProperties.SetName(control,label);
+        var caption=Text(label,13,"#47616A",true);
         caption.Margin=new Thickness(0,0,0,4);
         column.Children.Add(caption);column.Children.Add(control);
         return column;
@@ -81,10 +82,18 @@ public partial class Editor
             if(optional && value=="")obj.Remove(key);
             else if(int.TryParse(value,out int n))obj[key]=n;
             else obj[key]=value;
-            box.Background=obj[key] is null || int.TryParse(value,out _)?Brushes.White:Ink("#FFEBE4");
+            box.Background=obj[key] is null || int.TryParse(value,out _)?ThemeBrush("FieldBrush"):ThemeBrush("InvalidBrush");
             Changed();extra?.Invoke();
         };
-        return Field(label,box);
+        var initial=box.Text;
+        var field=Field(label,box);
+        var caption=(TextBlock)field.Children[0];
+        caption.ToolTip="Right-click to reset this value to "+(initial==""?"blank":initial)+".";
+        var reset=new MenuItem{Header="Reset "+label+" to "+(initial==""?"blank":initial)};
+        reset.Click+=(_,_)=>box.Text=initial;
+        caption.ContextMenu=new ContextMenu();
+        caption.ContextMenu.Items.Add(reset);
+        return field;
     }
     FrameworkElement Pick(JsonObject obj,string key,string label,IEnumerable<string> choices,Action? extra=null)
         =>Field(label,Choice(choices,obj[key]?.ToString()??"",s=>Run(()=>{

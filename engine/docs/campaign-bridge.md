@@ -1,6 +1,22 @@
 # Champions of Norrath campaign bridge
 
-## Resume here — campaign-wide integration
+## Active roadmap
+
+### Visual and gameplay parity
+
+- Restore missing or incorrect NPCs, enemies, equipment attachments, cosmetics and animations.
+- Match lighting, fog, environmental effects, cinematics and dialogue timing.
+- Correct HUD, minimap, quest markers, item comparisons, sockets and loot effects.
+- Resolve specific campaign differences in encounters, quest triggers, travel and rewards. Preserve original balance and actor identities.
+
+Start with the [Ocefloor NPC, Lava2 wizard and Hatecut trigger notes](campaign-gap-results.md). These are open questions until reproduced.
+
+Handle Linux, Steam Deck, multiplayer stability, save recovery and other testing as issues arise. Keep full campaign runs and test matrices off the active roadmap. Return to Arms remains the main supported campaign and Champions of Norrath remains experimental.
+
+<details>
+<summary>Historical plans, test evidence and reproduction steps</summary>
+
+The checklists and release instructions below describe earlier milestones. They are retained for troubleshooting.
 
 ### 0.4.0 local review
 
@@ -817,3 +833,5 @@ Save CON in Act 3 at level 18. Start RTA with that character, reach level 27, ch
 Before scaling conversion to every zone, use a narrow slice of B11–B80. Load Kelethin, walk on its collision, interact with an NPC, transition to a combat encounter, defeat a CON enemy with a custom RTA skill, collect loot, then save and reload. Verify the sequence with no changes to the RTA campaign. Stop and reassess if scripts, navigation or enemy behaviour cannot be mapped reliably. No fallback to launching a second game.
 
 Test all four local pairings (US/US, US/EU, EU/US, EU/EU in host/donor order), then mixed clients across Windows, Linux and Steam Deck. Match simulation data and bridge version separately from local language and presentation. Keep world state scoped to each run, validate shared characters on join and reconnect, and never send assets to another player. Consider a continuous CON → RTA story only after progression, balance and transfer rules have been tested.
+
+</details>

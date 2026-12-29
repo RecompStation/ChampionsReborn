@@ -75,18 +75,47 @@ public partial class Editor
     }
     static JsonObject Emitter()=>new(){["color"]="#FF9540",["count"]=16,["size"]=1,["speed"]=4,["life"]=1,["rise"]=2};
     void CopyFromPack(){
-        var dlg=new OpenFileDialog{Filter="Content pack|manifest.json",InitialDirectory=Pack.At("Content")};
-        if(dlg.ShowDialog(this)!=true)return;
-        var source=Pack.Read(dlg.FileName);
-        if(source["assets"] is not JsonObject entries || entries.Count==0)throw new IOException("No assets in this pack.");
-        var list=Choice(entries.Select(e=>e.Key),entries.First().Key);
-        var name=Ask("Copy from pack","New local ID","imported_asset",Field("Source",list));
-        if(name==null)return;
+        var sources=DiscoverAssets().Where(e=>e.External && e.Asset["kind"]!=null).ToList();
+        if(sources.Count==0){FromFile();return;}
+        // Retain the file picker for draft packs outside the active library.
+        var packs=new ComboBox{ItemsSource=sources.Select(e=>e.Key.Split('.')[0]).Distinct().Order().ToArray(),SelectedIndex=0};
+        var list=new ComboBox();
+        var preview=new Image{Width=46,Height=46,Margin=new Thickness(0,8,0,0)};
+        void LoadList(){
+            var pack=(string)packs.SelectedItem;
+            list.ItemsSource=sources.Where(e=>e.Key.StartsWith(pack+".",StringComparison.Ordinal))
+                .Select(e=>e.Key+"  ·  "+Pretty(e.Asset["kind"]!.ToString())).ToArray();
+            list.SelectedIndex=0;
+        }
+        AssetChoice? Current()=>list.SelectedItem is string label?sources.FirstOrDefault(e=>e.Key==label.Split(' ')[0]):null;
+        packs.SelectionChanged+=(_,_)=>LoadList();
+        list.SelectionChanged+=(_,_)=>{
+            preview.Source=Current() is {} entry?AssetThumbnail(entry):null;
+            preview.Visibility=preview.Source==null?Visibility.Collapsed:Visibility.Visible;
+        };
+        LoadList();
+        var external=new Button{Content="Browse for another pack…",Margin=new Thickness(0,8,0,0)};
+        bool browse=false;
+        external.Click+=(_,_)=>{browse=true;Window.GetWindow(external).DialogResult=false;};
+        var name=Ask("Copy from pack","New asset ID","imported_asset",Field("Source pack",packs),Field("Asset",list),preview,external);
+        if(browse){FromFile();return;}
+        if(name!=null && Current() is {} choice)CopyAsset(name,choice.Asset,choice.Folder);
+
+        void FromFile(){
+            var dlg=new OpenFileDialog{Filter="Content pack|manifest.json",InitialDirectory=Pack.At("Content")};
+            if(dlg.ShowDialog(this)!=true)return;
+            var source=Pack.Read(dlg.FileName);
+            if(source["assets"] is not JsonObject entries || entries.Count==0)throw new IOException("No assets in this pack.");
+            var assets=Choice(entries.Select(e=>e.Key),entries.First().Key);
+            var local=Ask("Copy from pack","New asset ID","imported_asset",Field("Asset",assets));
+            if(local!=null)CopyAsset(local,entries[assets.SelectedItem.ToString()!]!.AsObject(),Path.GetDirectoryName(dlg.FileName)!);
+        }
+    }
+    void CopyAsset(string name,JsonObject asset,string folder){
         Pack.CheckId(name);
         string key=Id+"."+name;
         if(AssetLibrary.ContainsKey(key))throw new IOException("Choose a unique asset ID.");
-        var a=entries[list.SelectedItem.ToString()!]!.DeepClone().AsObject();
-        string folder=Path.GetDirectoryName(dlg.FileName)!;
+        var a=asset.DeepClone().AsObject();
         StageExternal(a,folder);
         doc["assets"]??=new JsonObject();
         AssetLibrary[key]=a;
@@ -187,7 +216,7 @@ public partial class Editor
         var canvas=new Canvas{Width=610,Height=300,ClipToBounds=true,Background=Ink("#122B36")};
         var elapsed=Text("",15,"#215951",true);
         body.Children.Add(elapsed);body.Children.Add(canvas);
-        body.Children.Add(Text("Preview timing only. The game determines actual travel time, contact and summon lifetime.",13));
+        body.Children.Add(Text("Timing may differ in-game.",13));
         var audio=new CheckBox{Content="Play linked WAV sources",Margin=new Thickness(0,12,0,10)};
         body.Children.Add(audio);
         var dots=new List<(FrameworkElement node,double start,double life,double x,double dx,double dy)>();
@@ -261,20 +290,20 @@ public partial class Editor
         string key=selected;
         var a=AssetLibrary[key]!.AsObject();
         string kind=a["kind"]!.ToString();
-        Heading(key);
+        Heading(Pretty(key)).ToolTip=key;
         var actions=new WrapPanel();Form.Children.Add(actions);
         actions.Children.Add(Btn("Duplicate",()=>NewAsset(false,a)));actions.Children.Add(Btn("Delete",()=>{
             if(Uses(key).Any())throw new IOException("Replace or unlink this asset first.");
             if(Confirm("Remove this entry? Its source file will be retained.")){AssetLibrary.Remove(key);Changed();Navigate("Assets");}
         }));
-        Hint(Pretty(kind)+"   /   "+(a["file"]?.ToString()??"Generated from emitters"));
-        if(kind!="particle")actions.Children.Add(Btn("Reimport source",()=>{
+        Hint(Pretty(kind)+"   ·   "+key);
+        if(kind!="particle")actions.Children.Add(Btn("Replace file…",()=>{
             var clone=a.DeepClone().AsObject();
-            if(ImportSource(clone)){AssetLibrary[key]=clone;Changed();Draw(false);}
+            if(ImportSource(clone)){AssetLibrary[key]=clone;Refresh(false);}
         }));
         var status=Text("",12,"#A04129");
         Studio.Visibility=Visibility.Visible;
-        Studio.Children.Add(Text("TEST VIEW",15,"#215951",true));
+        Studio.Children.Add(Text("PREVIEW",15,"#215951",true));
         var view=new Border{Background=Ink("#182C37"),Height=320,Margin=new Thickness(0,12,0,8),ClipToBounds=true};
         Studio.Children.Add(view);Studio.Children.Add(status);
         byte[]? cooked=null;
@@ -285,9 +314,10 @@ public partial class Editor
             try{
                 cooked??=Cook(a);
                 RenderAsset(view,a,cooked);
-                status.Foreground=Ink("#215951");
-                status.Text=kind=="particle"?"Live preview":"Compiled source   /   "+cooked.Length+" bytes";
-            }catch(Exception ex){status.Foreground=Ink("#A04129");status.Text=ex.Message;}
+                status.Foreground=ThemeBrush("SuccessBrush");
+                status.Text=kind=="particle"?"Live preview":"Ready";
+                status.ToolTip=a["file"]?.ToString();
+            }catch(Exception ex){status.Foreground=ThemeBrush("ErrorBrush");status.Text=ex.Message;}
         }
         FrameworkElement Edit(JsonObject obj,string k,string fallback,bool hex=false){
             var box=new TextBox{Text=obj[k]?.ToJsonString().Trim('"')??fallback};
@@ -297,7 +327,8 @@ public partial class Editor
                 else obj[k]=box.Text;
                 Changed();Update();
             };
-            return Field(Pretty(k),box);
+            return Field(k switch{"life"=>"Duration (s)","event"=>"Trigger time (s)","count"=>"Particles",
+                "gain"=>"Volume","pitch"=>"Pitch (°)","yaw"=>"Yaw (°)","roll"=>"Roll (°)",_=>Pretty(k)},box);
         }
         if(kind=="particle"){
             var arr=a["emitters"]!.AsArray();
@@ -314,14 +345,14 @@ public partial class Editor
             }),Btn("Stop",()=>player?.Stop()));
         }else if(kind=="animation"){
             Line(Card("Cast timeline"),Edit(a,"event","0"));
-            Hint("Event time in seconds for the cast effect and sound. Use linear translation or rotation on numbered bone_N nodes.");
+            Hint("The cast effect and sound start together at this time.");
         }else{
             var p=Card("Appearance");
             Line(p,Edit(a,"tint","#FFFFFF",true));
             if(kind is "weapon" or "armor" or "shield" or "creature"){
                 Line(p,Edit(a,"scale","1"),Edit(a,"x","0"),Edit(a,"y","0"),Edit(a,"z","0"));
                 Line(p,Edit(a,"pitch","0"),Edit(a,"yaw","0"),Edit(a,"roll","0"));
-                Hint("Use joint-local geometry and degrees. The origin is the attachment point.");
+                Hint("Move the model relative to its attachment point.");
             }
         }
         Update();
@@ -332,7 +363,7 @@ public partial class Editor
         var uses=Card("Used by");
         foreach(var (target,slot) in Uses(key))
             uses.Children.Add(Btn(target+" / "+slot,()=>Navigate(Items.Any(i=>i["id"]!.ToString()==target)?"Items":(Classes.Any(c=>c["id"]!.ToString()==target)||doc["classOverrides"]?[target]!=null)?"Classes":"Skills",target)));
-        if(!Uses(key).Any())uses.Children.Add(Text("Available in this pack's matching dropdowns."));
+        if(!Uses(key).Any())uses.Children.Add(Text("No links yet. Choose this asset when editing an item, skill or class."));
         else{
             var others=AvailableAssets(kind).Where(p=>p.Key!=key).ToDictionary(p=>p.Label);
             if(others.Count>0){
@@ -340,7 +371,7 @@ public partial class Editor
                 Line(uses,Field("Replace all uses with",pick),Btn("Replace",()=>{
                     var replacement=LocalAsset(others[(string)pick.SelectedItem]);
                     foreach(var (target,slot) in Uses(key).ToArray())Links[target]![slot]=replacement;
-                    Changed();Draw(false);
+                    Refresh(false);
                 }));
             }
         }

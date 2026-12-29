@@ -80,7 +80,8 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
     {
         Visibility=Visibility.Visible;
         ItemName.Text=name;
-        Label.Text=key.StartsWith("pet:")?"COMPANION PREVIEW":key.StartsWith("skill:")?"CAST PREVIEW    /    "+key[6..].ToUpperInvariant():"ITEM PREVIEW    /    "+key;
+        Label.Text=key.StartsWith("pet:")?"COMPANION PREVIEW":key.StartsWith("skill:")?"CAST PREVIEW":"ITEM PREVIEW";
+        ItemName.ToolTip=name;
         if(basis==key && sources==sourceOverrides) return;
         sourceOverrides=sources;
         basis=key;
@@ -139,7 +140,8 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
     {
         Stop();
         View.Source=null;
-        State.Text="Loading model…";
+        State.Text=File.Exists(iso)?"Loading model…":"Choose a game ISO to preview this model.";
+        Label.ToolTip=basis;
         ModelKey.Text=Note.Text="";
         Options.Visibility=Visibility.Collapsed;
         pending=LoadModel(generation);
@@ -150,7 +152,7 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
         try {
             await Task.Delay(80);
             if(id!=generation) return;
-            if(!File.Exists(iso)) throw new IOException("Choose your local US or European ISO to preview this item.");
+            if(!File.Exists(iso)) throw new IOException("Choose a US or European game ISO to start the preview.");
             var portable=Pack.At("engine/tools/portable/python/python.exe");
             var reader=Start(File.Exists(portable)?portable:"python","-I","-B",
                 Pack.At("ContentEditor/preview.py"),iso,basis,race,variant.ToString(),Mode.SelectedIndex==0?"worn":"item",sourceOverrides);
@@ -207,19 +209,20 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
             Options.Visibility=Visibility.Visible;
             string model=info.GetProperty("key").GetString()!;
             ModelKey.Text=info.GetProperty("edition")+"   /   "+model;
+            Label.ToolTip=ModelKey.Text;
             bool enhancement=info.GetProperty("enhancement").GetBoolean();
             Note.Text=basis=="arrows" ? "The disc uses a quiver for arrows. Item view only."
                 : enhancement ? "Grades share this model. Item view only."
                 : info.GetProperty("equivalent").GetBoolean()
-                ? "Equivalent armor for this race. The game selects the model automatically. Equip requirements still apply."
-                : wearable ? "Preview only. Character and variant choices don’t change the item."
+                ? "Equivalent armor for this race. Equip requirements still apply."
+                : wearable ? "Changing the preview won’t edit this item."
                 : info.GetProperty("generic").GetBoolean() ? "Shared model for this item family. Item view only."
-                : "Item view only. Preview choices don’t change the item.";
+                : "Item view only.";
             if(Skill){
                 ModePanel.Visibility=Visibility.Collapsed;
-                Note.Text=Companion?"Companion model from your disc. Weapons and spell effects appear in game.":"One-handed motion preview. Equipped stance and available clips can change the in-game animation.";
+                Note.Text=Companion?"Weapons and spell effects appear in-game.":"One-handed preview. Equipment can change the animation.";
             }
-            if(sourceOverrides!="")Note.Text="Pack assets applied to matching appearances. Check placement and fit in game.";
+            if(sourceOverrides!="")Note.Text="Check how your custom assets fit in-game.";
             // Show the broad face of the fan, bow or shield instead of its edge.
             float equippedYaw=basis switch {
                 "warfan" => 1.65f,

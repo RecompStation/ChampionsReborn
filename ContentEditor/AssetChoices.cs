@@ -142,7 +142,7 @@ public partial class Editor
                 if(bound!=null)Draw(false);
             }
         }));
-        if(bound!=null)box.ToolTip="Built-in setting: "+current+". Choose a built-in option to remove the custom binding.";
+        if(bound!=null)box.ToolTip="Choose a built-in option to unlink this asset. Default: "+current;
         return box;
     }
     void BindAsset(string target,string slot,AssetChoice? choice)

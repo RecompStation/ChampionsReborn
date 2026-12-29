@@ -38,7 +38,7 @@ public partial class Editor
         // Inherit the editor styles without attaching the dialog to the main form.
         dialog.Resources.MergedDictionaries.Add(Resources);
         body.Children.Add(Text("Item rarity colors",21,"#1B4044",true));
-        body.Children.Add(Text("Choose a rarity to change all its item names in this pack.",13));
+        body.Children.Add(Text("Choose the name color for each rarity in this pack.",13));
         var area=new DockPanel{Margin=new Thickness(0,16,0,18)};
         body.Children.Add(area);
         var list=new StackPanel{Width=174,Margin=new Thickness(0,0,18,0)};
@@ -102,7 +102,7 @@ public partial class Editor
             updating=true;
             var color=palette[tier]=value.ToUpperInvariant();
             if(!typing)hex.Text=color;
-            hex.Background=Brushes.White;
+            hex.ClearValue(Control.BackgroundProperty);
             apply.IsEnabled=true;
             ((TextBlock)preview.Child).Foreground=Ink(color);
             for(int i=0;i<3;i++){
@@ -118,7 +118,7 @@ public partial class Editor
                 var row=new StackPanel{Orientation=Orientation.Horizontal,Width=125};
                 row.Children.Add(swatch);row.Children.Add(Text(Pretty(key),14,"#193C40",key==tier));
                 buttons[i].Content=row;
-                buttons[i].Background=Ink(key==tier?"#C8E9DF":"#FFFFFF");
+                buttons[i].Background=ThemeBrush(key==tier?"BorderBrush":"FieldBrush");
                 buttons[i].ToolTip=palette[key];
             }
             status.Text=Pretty(tier)+"   /   Default "+DefaultRgb(tier);
@@ -131,8 +131,8 @@ public partial class Editor
             if(ValidRgb(value))SetColor(value,true);
             else{
                 apply.IsEnabled=false;
-                hex.Background=Ink("#FFEBE4");
-                status.Text="Enter # followed by six hexadecimal digits.";
+                hex.Background=ThemeBrush("InvalidBrush");
+                status.Text="Enter a color like #FFC840.";
             }
         };
         SetColor(palette[tier]);

@@ -33,7 +33,7 @@ public partial class Editor
             Refresh(false);
         }
         Line(panel,Field("Armor slot",Choice(slots,row==null?"Unknown":slot,s=>Select(s,tier))),
-            Field("Visual tier",Choice(tiers,row==null?"Unknown":tier,t=>Select(slot,t))));
+            Field("Appearance",Choice(tiers,row==null?"Unknown":tier,t=>Select(slot,t))));
         if(row==null)return;
         panel.Children.Add(Text(slot=="Circlet"?"Circlets have 12 separate styles.":
             "Armor appearance varies by race.",13,"#49676D"));

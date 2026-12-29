@@ -108,7 +108,7 @@ A class only shows a specialization tab when an installed pack defines one for i
 
 **The choice is permanent for that hero.** Your original class tree stays available. Each tab shows its own unspent points. You earn one specialization point per level by default, including the unlock level. Choosing later still credits those levels. Existing ranks count toward the specialization allowance. Use the same shortcut or the tabs to switch trees. You cannot learn skills exclusive to other specializations. Save normally to keep your choice. Importing that hero in the other campaign carries the choice along with their progression.
 
-To author trees, see [Create specialization trees](ContentEditor/README.md#create-specialization-trees). Local samples in `Content/Expansions/_samples` can be enabled from the Sample expansions section of the Pack page. Restart the game to test with separate modified-content saves. Keep published specialization IDs, slots and class assignments stable. All players in a room need matching gameplay content.
+To author trees, see [Create specialization trees](ContentEditor/README.md#create-specialization-trees). Local samples in `Content/Expansions/_samples` can be enabled from the **Test packs** page. Restart the game to test with separate modified-content saves. Keep published specialization IDs, slots and class assignments stable. All players in a room need matching gameplay content.
 
 ## Import a PCSX2 campaign
 

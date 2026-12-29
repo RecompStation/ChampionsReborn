@@ -32,7 +32,7 @@ public partial class Editor
         var keys=fields.Select(p=>p.Key).Union(rules.Select(p=>p.Key)).ToArray();
         var win=new Window{Title="Rank progression   /   "+skill["displayName"],
             WindowStartupLocation=WindowStartupLocation.CenterOwner,Width=Math.Min(1000,SystemParameters.WorkArea.Width-24),
-            Height=Math.Min(860,SystemParameters.WorkArea.Height-24),Background=Ink("#F4F6F5"),
+            Height=Math.Min(860,SystemParameters.WorkArea.Height-24),Background=ThemeBrush("SurfaceBrush"),Foreground=ThemeBrush("TextBrush"),
             Resources=this.Resources,FontFamily=this.FontFamily,FontSize=14};
         var root=new DockPanel{Margin=new Thickness(22,16,22,16),Background=win.Background};
         win.Content=root;
@@ -107,17 +107,22 @@ public partial class Editor
         var slider=new Slider{Minimum=1,Maximum=ranks,Value=1,IsSnapToTickEnabled=true,TickFrequency=1};
         var casterBox=new TextBox{Text=caster.ToString()};
         Line(body,Field("Skill rank",slider),Field("Preview caster level · 1–60",casterBox));
+        var graph=new RankGraph(false);
+        body.Children.Add(graph);
         var current=Text("",15,"#215951",true);
         var next=Text("",14);
         var description=Text("",14);
         foreach(var block in new[]{description,current,next}){block.Margin=new Thickness(0,6,0,0);body.Children.Add(block);}
         var table=new DataGrid{Height=216,IsReadOnly=true,CanUserAddRows=false,AutoGenerateColumns=true,
             HeadersVisibility=DataGridHeadersVisibility.Column,Margin=new Thickness(0,10,0,0),CanUserSortColumns=false,
-            AlternatingRowBackground=Ink("#EDF3EF"),GridLinesVisibility=DataGridGridLinesVisibility.Horizontal};
+            AlternatingRowBackground=ThemeBrush("PanelBrush"),GridLinesVisibility=DataGridGridLinesVisibility.Horizontal};
         body.Children.Add(table);
         void Render(){
             var rows=preview["rows"]!.AsArray();
             int index=(int)slider.Value-1;
+            if(property.SelectedIndex>=0 && keys[property.SelectedIndex] is string field && fields[field]!=null)
+                graph.Plot(Label(field),rows.Select(row=>(long)(int)row![field]!).ToArray(),index+1);
+            else graph.Visibility=Visibility.Collapsed;
             string Format(string key,int i,string fallback){
                 var pattern=preview[key]?.ToString();
                 return string.IsNullOrEmpty(pattern)?fallback:Regex.Replace(pattern,@"\{([A-Za-z0-9]+)\}",m=>rows[i]![m.Groups[1].Value]?.ToString()??"?");
@@ -127,7 +132,7 @@ public partial class Editor
                 string text=original==null?"Original in-game rank text":original[5]+" · original formula";
                 if(rows[i]?["power"] is JsonNode power)text+=" · Power "+power;
                 if(rows[i]?["mana"] is JsonNode mana)text+=" · Mana "+mana;
-                if(rows[i]?["cooldown"] is JsonNode time)text+=" · Cooldown "+time+" ticks";
+                if(rows[i]?["cooldown"] is JsonNode time)text+=" · Cooldown "+CooldownText(time);
                 return text;
             }
             current.Text=$"Rank {index+1}   "+Format("line",index,NativeSummary(index));
@@ -215,7 +220,7 @@ public partial class Editor
             mode.SelectedIndex=Array.IndexOf(modes,rules[k]?["mode"]?.ToString()??"original");
             mode.IsEnabled=fields[k]!=null;loading=false;ShowRule();
         }
-        property.SelectionChanged+=(_,_)=>{if(!loading)SelectProperty();};
+        property.SelectionChanged+=(_,_)=>{if(!loading){SelectProperty();Render();}};
         mode.SelectionChanged+=(_,_)=>{
             if(loading || mode.SelectedIndex<0 || property.SelectedIndex<0)return;
             string k=keys[property.SelectedIndex],m=modes[mode.SelectedIndex];

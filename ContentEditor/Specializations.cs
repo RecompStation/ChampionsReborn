@@ -96,7 +96,7 @@ public partial class Editor
         body.Children.Add(group);
         void Render(){
             rows.Children.Clear();
-            rows.Children.Add(Text("Earn 1 point per level from unlock, including the unlock level. Each rate below replaces the previous rate until the next change. Class points stay separate.",13));
+            rows.Children.Add(Text("Start with 1 point per level, including the unlock level. Each new rate lasts until the next change.",13));
             var values=curve?.OrderBy(p=>int.Parse(p.Key)).ToArray()??[];
             foreach(var pair in values){
                 string from=pair.Key;
@@ -119,7 +119,7 @@ public partial class Editor
                 total+=rate;
             }
             int next=Enumerable.Range(SharedLevel,61-SharedLevel).FirstOrDefault(i=>curve?[i.ToString()]==null);
-            var add=Btn("+ Add rate",()=>{
+            var add=Btn("+ Add level range",()=>{
                 curve??=new JsonObject();
                 curve[next.ToString()]=1;
                 doc["specializationPoints"]??=curve;
@@ -136,7 +136,7 @@ public partial class Editor
         string key=spec["id"]!.ToString(),job=TreeClass(key);
         var body=new StackPanel{Margin=new Thickness(10,4,10,12)};
         var title=new Expander{Content=body,IsExpanded=empty,Margin=new Thickness(0,8,0,8)};
-        void UpdateTitle()=>title.Header=$"Specialization settings   ·   {JobTitle(TreeClass(key))}   ·   Level {SharedLevel}   ·   Slot {spec["slot"]}";
+        void UpdateTitle()=>title.Header=$"Specialization settings   ·   {JobTitle(TreeClass(key))}   ·   Level {SharedLevel}";
         UpdateTitle();
         FrameworkElement Edit(string field,string label,int limit){
             var input=new TextBox{Text=spec[field]?.ToString()??"",MaxLength=limit,TextWrapping=TextWrapping.Wrap};
@@ -160,12 +160,12 @@ public partial class Editor
             });
         Line(body,Edit("displayName","Display name",22),Field("Class ID",owner),Field("Unlock level · all classes",levels));
         PointCurve(body);
-        body.Children.Add(Edit("description","Description shown when choosing",150));
-        body.Children.Add(Text($"{key}   ·   Keep the ID, slot and class stable for existing heroes. All packs must agree on the unlock level.",13));
+        body.Children.Add(Edit("description","Description in game",150));
+        body.Children.Add(Text($"{key}   ·   Slot {spec["slot"]}   ·   Keep this ID, slot and class for existing heroes.",13));
         Line(body,Btn("Duplicate tree",()=>NewSpecialization(TreeClass(key),spec)),Btn("Delete tree",()=>{
             if(Confirm("Delete "+key+" and its placements? Skills stay in the library. Heroes who chose this tree may lose access to it."))DeleteSpecialization(spec);
         }));
         Form.Children.Add(title);
-        Hint("Heroes keep their original tree and choose one specialization permanently. Use distinct skills for the original and specialization trees.");
+        Hint("One permanent choice per hero. Keep class skills separate.");
     }
 }

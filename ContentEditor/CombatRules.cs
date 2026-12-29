@@ -37,7 +37,7 @@ public partial class Editor
             return Field($"{label}  ·  {bounds[0]}–{bounds[1]}",input);
         }
         var intro=Card("Combat rules");
-        intro.Children.Add(Text("Rules run in order. On hit uses credited damage from attacks and spells. Secondary blasts do not trigger more hits. Timings use 60 updates per second.",13));
+        intro.Children.Add(Text("Rules run in order. On hit includes attacks and spells, but excludes secondary blasts. 60 ticks = 1 second.",13));
         void Add(JsonObject rule){
             (skill["rules"]??=new JsonArray()).AsArray().Add(rule);Changed();Draw(false);
             Scroll.UpdateLayout();
@@ -185,7 +185,7 @@ public partial class Editor
                     panel.Children.Add(pulses);RefreshPulses();
                 }
             }
-            panel.Children.Add(Text("Conditions   ·   Zero disables a threshold. All checks every enabled condition. Any needs one.",13));
+            panel.Children.Add(Text("Conditions   ·   Set a limit to 0 to turn it off.",13));
             Line(panel,Select(r,"match","Match"),Select(r,"weapon","Equipment"));
             if(Get("match") is "weaponAndAny" or "weaponOrAll")
                 panel.Children.Add(Text(Get("match")=="weaponAndAny"?"Requires the selected equipment and at least one enabled threshold or status.":"Requires the selected equipment or every enabled threshold and status.",12));
@@ -204,7 +204,7 @@ public partial class Editor
         schema=catalog["travelFields"]!.AsObject();
         var areaCard=Card("Targeting and impact");
         if(template!="fireRing"){
-            areaCard.Children.Add(Text("Original actions keep their built-in effects. Aim turns the caster. Use On cast rules to add effects at another location, or replace the action for full control over delivery and visuals.",13));
+            areaCard.Children.Add(Text("Aim turns the caster. Use On cast for extra effects at another location.",13));
             var deliveries=new[]{"ring","cone","bolt","chain","cloud"};
             string delivery=deliveries[0];
             Line(areaCard,Field("Replacement delivery",Choice(deliveries.Select(Words),Words(delivery),v=>delivery=deliveries.Single(x=>Words(x)==v))),
@@ -227,6 +227,7 @@ public partial class Editor
         if((t["facing"]?.ToString()??"unchanged")!="unchanged" ||
            (skill["companions"]!=null && (t["origin"]?.ToString()??"caster")!="caster"))
             Line(areaCard,Value(t,"aimRange","Aim / summon range (ft)"));
+        Section(SkillPage.Art);
         var stages=Card("Visual stages");
         ((Border)stages.Parent).Tag=t;
         if(template=="fireRing")stages.Children.Add(Text("Automatic uses the particle preset. Cones follow the selected arc and each fan lane has a separate trail. Hidden hides only the travelling effect.",12));

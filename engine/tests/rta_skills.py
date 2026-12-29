@@ -580,7 +580,10 @@ class Skills(unittest.TestCase):
         self.skill.update(tree=['warrior','wizard'],level=59,maxRank=5,template='native',native=46,
                           effects=[effect(),effect(),effect('damageReduction'),effect('vulnerability')])
         self.nova['skillTrees']={'warrior':{'s102':{'replace':'n4','parent':'n0'}}}
-        notes=editor.validate(json.dumps(self.nova).encode(),content=self.root)['warnings']
+        report=editor.validate(json.dumps(self.nova).encode(),content=self.root)
+        notes=report['warnings']
+        self.assertIn(('Skills',self.skill['id']),[(i['page'],i['key']) for i in report['issues']])
+        self.assertIn(('Trees','warrior'),[(i['page'],i['key']) for i in report['issues']])
         for phrase in ('level 60','bow and arrows','duplicate triggers','incoming damage','prerequisite path'):
             self.assertTrue(any(phrase in n for n in notes),notes)
         gear={'type':'weapon','base':'shortbow','classMask':1}

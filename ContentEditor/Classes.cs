@@ -73,8 +73,8 @@ public partial class Editor
             Card("Specializations").Children.Add(links);
         }
         if(c==null){
-            Hint("Original class · Overrides are off. Duplicate to create an independent class or enable settings for this class.");
-            Form.Children.Add(Btn("Enable original class override",()=>{
+            Hint("Duplicate to create a class, or edit this class for your pack.");
+            Form.Children.Add(Btn("Edit for this pack",()=>{
                 (doc["classOverrides"]??=new JsonObject()).AsObject()[key]=DefaultClass(key);Changed();Draw(false);
             }));return;
         }
@@ -176,7 +176,7 @@ public partial class Editor
         }
         int starter=c["starter"]?.GetValue<int>()??0;
         gear.Children.Add(Field("Additional starting skill",Choice(spells.Keys,spells.FirstOrDefault(p=>p.Value==starter).Key??"Missing skill",s=>{c["starter"]=spells[s];Changed();})));
-        if(native)Form.Children.Add(Btn("Disable override",()=>{
+        if(native)Form.Children.Add(Btn("Restore original class",()=>{
             Links.Remove(key);doc["classOverrides"]!.AsObject().Remove(key);Changed();Refresh(false);
         }));
         else Form.Children.Add(Btn("Delete class",()=>{

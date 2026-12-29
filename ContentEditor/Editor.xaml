@@ -42,6 +42,15 @@
     </StackPanel>
    </DockPanel>
   </Border>
+  <Border DockPanel.Dock="Top" Padding="12,5" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
+   <DockPanel>
+    <StackPanel x:Name="JumpBar" DockPanel.Dock="Left" Orientation="Horizontal"/>
+    <StackPanel x:Name="ToolBarActions" DockPanel.Dock="Right" Orientation="Horizontal"/>
+    <ScrollViewer x:Name="TabScroll" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Hidden" Margin="6,0,10,0">
+     <StackPanel x:Name="TabStrip" Orientation="Horizontal"/>
+    </ScrollViewer>
+   </DockPanel>
+  </Border>
   <Border DockPanel.Dock="Bottom" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="15,6">
    <DockPanel>
     <Button x:Name="CheckButton" DockPanel.Dock="Right" Content="Check pack" ToolTip="Check for errors and warnings (F5)" Padding="12,5"/>

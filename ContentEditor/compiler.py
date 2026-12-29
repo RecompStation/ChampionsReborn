@@ -261,6 +261,7 @@ def catalogue():
                 items = {x['id']: x['type'] for x in info['definitions'] if 'type' in x}
                 packs[path.name.lower()] = dict(items=items,gear=[x for x in info['definitions'] if x.get('type') in c.CLASS_GEAR or x.get('type')=='throwing weapon'],version=info['version'],classes=info.get("classes",[]),
                     specializations=info.get("specializations",[]), specializationLevel=info.get("specializationLevel"),
+                    classOverrides=info.get('classOverrides',{}), bindings=info.get('bindings',{}),
                     merchants=info.get('merchants', {}), skillTrees=info.get("skillTrees",{}),skills=info.get("skills",[]),skillSlots=[s['slot'] for s in info.get('skills',[])])
             except (ValueError, KeyError, TypeError):
                 pass  # Validation reports malformed installed packs separately.

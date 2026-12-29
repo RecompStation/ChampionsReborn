@@ -83,11 +83,13 @@ public partial class Editor
             var dir=Path.Combine(entry.Folder,"Assets");
             var src=Path.Combine(dir,file);
             if(!Regular(dir)||!Regular(src)||new FileInfo(src).Length>16<<20)return null;
+            string key=src+"|"+File.GetLastWriteTimeUtc(src).Ticks;
+            if(galleryImages.TryGetValue(key,out var cached))return cached;
             using var stream=File.OpenRead(src);
             var image=new BitmapImage();
-            image.BeginInit();image.CacheOption=BitmapCacheOption.OnLoad;image.DecodePixelWidth=32;
-            image.StreamSource=stream;image.EndInit();image.Freeze();
-            return image;
+            image.BeginInit();image.CacheOption=BitmapCacheOption.OnLoad;image.DecodePixelWidth=160;
+            image.StreamSource=stream;image.EndInit();
+            return CacheImage(key,image);
         }catch(Exception e) when(e is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException){return null;}
     }
     void StageExternal(JsonObject a,string folder)
@@ -130,7 +132,7 @@ public partial class Editor
             "companion"=>"creature","animation"=>"animation","impactSound" or "sound"=>"sound",_=>"particle"
         };
         var entries=AvailableAssets(kind).ToDictionary(x=>x.Label);
-        if(entries.Count==0)return Choice(values,current,change);
+        if(entries.Count==0 && slot is not ("animation" or "companion"))return Choice(values,current,change);
         string? bound=Links[target]?[slot]?.ToString();
         var box=Choice(values.Concat(entries.Keys),bound!=null && entries.ContainsKey(bound)?bound:current,value=>Run(()=>{
             if(entries.TryGetValue(value,out var entry)){
@@ -143,6 +145,7 @@ public partial class Editor
             }
         }));
         if(bound!=null)box.ToolTip="Choose a built-in option to unlink this asset. Default: "+current;
+        AssetGallery(box,entries,slot);
         return box;
     }
     void BindAsset(string target,string slot,AssetChoice? choice)

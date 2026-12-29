@@ -14,6 +14,15 @@ The Windows editor opens in dark mode. Switch between **Light theme** and **Dark
 
 After an edit, the editor writes a separate recovery copy within a few seconds. It includes imported assets. On restart you can open a leftover draft, discard it, or leave it for later under **File → Recover a draft**. A changed or missing original opens as a new copy. Saving or explicitly discarding removes the active recovery copy. Workspace settings and drafts live in `%LOCALAPPDATA%\ChampionsReborn\Editor`.
 
+## Find, create and compare
+
+- **Ctrl+K** searches content and commands. **Alt+B** opens the visual browser. Filter by source to separate your open pack, installed content and original game entries. Original models require a local RTA ISO for previews. Other packs are read-only here. Use **Copy into pack** for a supported asset or open the source project through **File** to edit it.
+- Middle-click a record or press **Ctrl+T** to open another tab. **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through tabs. **Alt+Left** and **Alt+Right** move through a tab’s history. **Ctrl+W** closes an extra tab. All tabs share one pack, save action and undo history. Closing a tab keeps edits. **File → Revert to saved** discards unsaved edits across the pack after confirmation.
+- **Filter → Save this search** keeps a list filter for later. **File → Recent projects** searches project paths. **Tools → Compact mode** fits more on screen. Select a section heading to collapse or expand it.
+- **+ Create** starts an item, equipment set, skill, class, specialization, shop offer or asset. Right-click an entry or open **Tools** for relevant actions. Use **Ctrl+D** to duplicate and **F2** to rename supported records. **Delete** works with focus in the record list. **Find references** helps locate uses before removal.
+- In **Browse**, Ctrl-click or Shift-click items from your open pack and choose **Edit together**. The editor checks the batch before applying it. Undo reverses the batch in one step. Select two items or two skills for **Compare**. **Use left** copies an eligible value to the right-hand entry.
+- **Tools → Properties & changes** compares the selected entry with its last saved values. Pin fields with the star, filter to changes, or copy an eligible property and use **Tools → Paste** on a compatible entry. **Reset** restores a single eligible property.
+
 ### Skills and trees
 
 Under **Skills**, use **Basics** for the name and unlock level, **Power & ranks** for costs and progression, **Effects** for combat behavior, **Art & sound** for presentation and **Advanced** for internal settings. Available sections depend on the skill. Cooldown values in seconds are stored in game ticks at 60 per second.

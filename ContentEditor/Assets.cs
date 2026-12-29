@@ -164,11 +164,13 @@ public partial class Editor
             var options=AvailableAssets(kinds).ToArray();
             if(options.Length==0 && Links[target]?[name]==null)return;
             shown.Add(name);
-            panel.Children.Add(Field(label??Pretty(name),Choice(options.Select(x=>x.Label).Prepend("Default"),
+            var picker=Choice(options.Select(x=>x.Label).Prepend("Default"),
                 Links[target]?[name]?.ToString()??"Default",value=>Run(()=>{
                     try{BindAsset(target,name,options.FirstOrDefault(x=>x.Label==value));Changed();}
                     finally{Draw(false);}
-                }))));
+                }));
+            AssetGallery(picker,options.ToDictionary(a=>a.Label),name);
+            panel.Children.Add(Field(label??Pretty(name),picker));
         }
         if(page=="Classes"){shown.Add("portrait");}
         else if(page=="Skills"){
@@ -292,10 +294,7 @@ public partial class Editor
         string kind=a["kind"]!.ToString();
         Heading(Pretty(key)).ToolTip=key;
         var actions=new WrapPanel();Form.Children.Add(actions);
-        actions.Children.Add(Btn("Duplicate",()=>NewAsset(false,a)));actions.Children.Add(Btn("Delete",()=>{
-            if(Uses(key).Any())throw new IOException("Replace or unlink this asset first.");
-            if(Confirm("Remove this entry? Its source file will be retained.")){AssetLibrary.Remove(key);Changed();Navigate("Assets");}
-        }));
+        actions.Children.Add(Btn("Duplicate",()=>NewAsset(false,a)));actions.Children.Add(Btn("Delete",()=>RemoveAssetEntry(key)));
         Hint(Pretty(kind)+"   ·   "+key);
         if(kind!="particle")actions.Children.Add(Btn("Replace file…",()=>{
             var clone=a.DeepClone().AsObject();
@@ -377,13 +376,14 @@ public partial class Editor
         }
     }
 
-    void RenderAsset(Border view,JsonObject a,byte[] bytes){
+    void RenderAsset(Border view,JsonObject a,byte[] bytes,Action<Action<double>>? animate=null){
         double N(JsonObject o,string key,double fallback=0)=>o[key]==null?fallback:double.Parse(o[key]!.ToString(),CultureInfo.InvariantCulture);
         Color C(JsonObject o,string key)=>(Color)ColorConverter.ConvertFromString(o[key]?.ToString()??"#FFFFFF");
         float F(int i)=>BitConverter.ToSingle(bytes,i);
         int I(int i)=>BitConverter.ToInt32(bytes,i);
         var tint=C(a,"tint");
         void Animate(Action<double> frame){
+            if(animate!=null){animate(frame);return;}
             frame(.35);
             var time=System.Diagnostics.Stopwatch.StartNew();
             render=(_,_)=>frame(time.Elapsed.TotalSeconds+.35);

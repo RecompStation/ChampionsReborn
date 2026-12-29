@@ -37,7 +37,7 @@ public partial class Editor
             return Field($"{label}  ·  {bounds[0]}–{bounds[1]}",input);
         }
         var intro=Card("Combat rules");
-        intro.Children.Add(Text("Rules run in order. On hit includes attacks and spells, but excludes secondary blasts. 60 ticks = 1 second.",13));
+        intro.Children.Add(Text("Rules run in order. Hits include attacks and spells. Secondary blasts don’t trigger hits. 60 ticks = 1 second.",13));
         void Add(JsonObject rule){
             (skill["rules"]??=new JsonArray()).AsArray().Add(rule);Changed();Draw(false);
             Scroll.UpdateLayout();
@@ -45,7 +45,8 @@ public partial class Editor
             if(card!=null)Scroll.ScrollToVerticalOffset(card.TranslatePoint(new Point(),Form).Y);
         }
         if((rules?.Count??0)<8)Line(intro,
-            Btn("+ Hit explosion",()=>Add(new(){["event"]="onHit",["action"]="explosion",["visual"]="embers"}),true),
+            Btn("Build a rule…",()=>GuideRule(Add),true),
+            Btn("+ Hit explosion",()=>Add(new(){["event"]="onHit",["action"]="explosion",["visual"]="embers"})),
             Btn("+ Mastery",()=>Add(new(){["event"]="learned",["action"]="damagePercent",["weapon"]="sword"})),
             Btn("+ Rule",()=>Add(new(){["event"]="onHurt",["action"]="heal"})));
         if((rules?.Count??0)<8){
@@ -76,6 +77,9 @@ public partial class Editor
             bool targeted=selectable && Get("recipient")!="self";
             var panel=Card($"Rule {i+1}   ·   {Words(trigger)}   →   {Words(action)}");
             ((Border)panel.Parent).Tag=r;
+            var sentence=Text(RuleSummary(r),15,"#263E46",true);
+            panel.Children.Add(sentence);
+            panel.AddHandler(TextBox.TextChangedEvent,new TextChangedEventHandler((_,_)=>sentence.Text=RuleSummary(r)));
             void ResetDelivery(){
                 r.Remove("delivery");r.Remove("trail");r.Remove("afterFx");
             }
@@ -94,8 +98,8 @@ public partial class Editor
                 }else r.Remove("origin");
             }
             var events=Choices("event").Where(v=>(v!="onContact" || template=="fireRing") && (v!="onCast" || active)).ToArray();
-            Line(panel,Select(r,"event","Trigger",events,ResetTrigger),
-                Select(r,"action","Action",actions.Where(a=>!learned || Modifier(a)).ToArray(),()=>{
+            Line(panel,Select(r,"event","When",events,ResetTrigger),
+                Select(r,"action","Then",actions.Where(a=>!learned || Modifier(a)).ToArray(),()=>{
                     ResetDelivery();r.Remove("recipient");r.Remove("change");r.Remove("footprint");
                     r["amount"]=Get("action")=="freeze"?1:10;r.Remove("growth");
                     r["origin"]=Get("action")=="dash"?"nearestEnemy":enemy?"struckEnemy":"caster";

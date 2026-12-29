@@ -80,7 +80,7 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
     {
         Visibility=Visibility.Visible;
         ItemName.Text=name;
-        Label.Text=key.StartsWith("pet:")?"COMPANION PREVIEW":key.StartsWith("skill:")?"CAST PREVIEW":"ITEM PREVIEW";
+        Label.Text=key.StartsWith("character:")?"CHARACTER PREVIEW":key.StartsWith("pet:")?"COMPANION PREVIEW":key.StartsWith("skill:")?"CAST PREVIEW":"ITEM PREVIEW";
         ItemName.ToolTip=name;
         if(basis==key && sources==sourceOverrides) return;
         sourceOverrides=sources;
@@ -218,7 +218,10 @@ public partial class ItemPreview : System.Windows.Controls.UserControl
                 : wearable ? "Changing the preview won’t edit this item."
                 : info.GetProperty("generic").GetBoolean() ? "Shared model for this item family. Item view only."
                 : "Item view only.";
-            if(Skill){
+            if(basis.StartsWith("character:")){
+                Options.Visibility=Visibility.Collapsed;
+                Note.Text="Original character model.";
+            }else if(Skill){
                 ModePanel.Visibility=Visibility.Collapsed;
                 Note.Text=Companion?"Weapons and spell effects appear in-game.":"One-handed preview. Equipment can change the animation.";
             }

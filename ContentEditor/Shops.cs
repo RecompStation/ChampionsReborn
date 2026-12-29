@@ -27,17 +27,20 @@ public partial class Editor
 
     void AddOffer(string shop,string id)
     {
-        doc["merchants"]??=new JsonObject();
-        var map=doc["merchants"]!.AsObject();
+        InsertOffer(doc,shop,id,OfferFamily(id));
+        RequireItemPack(id);
+        Navigate("Shops",shop);
+    }
+    void InsertOffer(JsonObject pack,string shop,string id,string family){
+        pack["merchants"]??=new JsonObject();
+        var map=pack["merchants"]!.AsObject();
         map[shop]??=new JsonArray();
         var offers=map[shop]!.AsArray();
         if(offers.Any(x=>x!["item"]?.ToString()==id))throw new InvalidDataException("This item is already listed in "+shop+".");
         var entry=new JsonObject{["item"]=id,["chance"]=100,["quantity"]=1};
-        int units=StackSize(OfferFamily(id));
+        int units=StackSize(family);
         if(units>1)entry["stackSize"]=units;
-        RequireItemPack(id);
         offers.Add(entry);
-        Navigate("Shops",shop);
     }
     void ShopForm()
     {
@@ -142,6 +145,10 @@ public partial class Editor
         }else extra.Remove(row);
         if(extra.Count==0)set.Remove("additionalBonuses");
     }
+    void RemoveSet(string key)=>ConfirmRemoval("Sets",key,()=>{
+        doc["sets"]!.AsObject().Remove(key);
+        Navigate("Sets");
+    });
     void SetForm()
     {
         string id=selected;
@@ -159,10 +166,7 @@ public partial class Editor
             if(name==null || Id+"."+name==id)return;
             string next=Qualified(name,true);
             sets.Remove(id);sets.Add(next,bonus);Pack.Ref(doc,id,next);Navigate("Sets",next);
-        }),Btn("Remove",()=>{
-            if(members.Count>0)throw new InvalidDataException("Detach the items before removing this set.");
-            if(Confirm("Remove "+id+"?")){sets.Remove(id);Navigate("Sets");}
-        }));
+        }),Btn("Remove",()=>RemoveSet(id)));
         Hint(id+"   /   Each bonus stays active when you equip more distinct pieces.");
         var config=Card("Set bonuses");
         var rows=(bonus["additionalBonuses"]?.AsArray()??new JsonArray()).Prepend(bonus).ToArray();

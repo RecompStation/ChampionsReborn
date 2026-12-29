@@ -43,10 +43,29 @@ public partial class Editor
         return label;
     }
     void Hint(string text)=>Form.Children.Add(Text(text,13,"#53666C"));
-    StackPanel Card(string title)
+    StackPanel Card(string title,Brush? heading=null)
     {
         var body=new StackPanel();
-        body.Children.Add(Text(title,17,"#215951",true));
+        var caption=Text("▾  "+title,17,"#215951",true);
+        if(heading!=null)caption.Foreground=heading;
+        var toggle=new ToggleButton{Content=caption,IsChecked=true,Background=Brushes.Transparent,
+            BorderThickness=new Thickness(0),HorizontalContentAlignment=HorizontalAlignment.Left,
+            Cursor=System.Windows.Input.Cursors.Hand,ToolTip="Collapse or expand this section"};
+        System.Windows.Automation.AutomationProperties.SetName(toggle,title);
+        var hidden=new List<UIElement>();
+        toggle.Unchecked+=(_,_)=>{
+            caption.Text="▸  "+title;
+            foreach(UIElement child in body.Children)
+                if(child!=toggle && child.Visibility==Visibility.Visible){
+                    hidden.Add(child);child.Visibility=Visibility.Collapsed;
+                }
+        };
+        toggle.Checked+=(_,_)=>{
+            caption.Text="▾  "+title;
+            foreach(var child in hidden)child.Visibility=Visibility.Visible;
+            hidden.Clear();
+        };
+        body.Children.Add(toggle);
         Form.Children.Add(new Border{Child=body,Background=ThemeBrush("PanelBrush"),CornerRadius=new CornerRadius(8),
             BorderThickness=new Thickness(1),BorderBrush=ThemeBrush("BorderBrush"),Padding=new Thickness(18,14,12,16),
             Margin=new Thickness(0,15,0,0)});
@@ -59,6 +78,7 @@ public partial class Editor
         var caption=Text(label,13,"#47616A",true);
         caption.Margin=new Thickness(0,0,0,4);
         column.Children.Add(caption);column.Children.Add(control);
+        if(control.Tag is Button gallery)column.Children.Add(gallery);
         return column;
     }
     static void Line(Panel parent,params UIElement[] fields)

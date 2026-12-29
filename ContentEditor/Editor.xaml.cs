@@ -68,6 +68,7 @@ public partial class Editor : Window
         CheckButton.Click+=(_,_)=>Run(()=>ReviewPack(true));
         Records.SelectionChanged+=(_,_)=>{
             if(!updating && Records.SelectedItem is ListBoxItem row){
+                TrackNavigation(page,(string)row.Tag);
                 selected=(string)row.Tag;
                 RememberRecord();
                 Draw();
@@ -84,6 +85,7 @@ public partial class Editor : Window
         };
         Closing+=(_,e)=>e.Cancel=!Discard();
         PreviewKeyDown+=(_,e)=>{
+            if(WorkspaceShortcut(e)){e.Handled=true;return;}
             if(e.Key==Key.F5){Run(()=>ReviewPack(true));e.Handled=true;return;}
             if(!Keyboard.Modifiers.HasFlag(ModifierKeys.Control))return;
             switch(e.Key){
@@ -154,6 +156,7 @@ public partial class Editor : Window
             ScheduleDraft();
         }
         undo.IsEnabled=history.Count>0;
+        RefreshTabTitle();
         redo.IsEnabled=future.Count>0;
         Title=(Dirty?"●  ":"")+Id+"  /  Reborn Content Editor";
         PackStatus.Text=LocationOfPack();
@@ -184,6 +187,7 @@ public partial class Editor : Window
         path=file;
         saved=doc.ToJsonString();
         ResetHistory(saved);
+        RememberProject();
         if(Specializations.Length>0)Navigate("Trees",Specializations[0]["id"]!.ToString());
         else Navigate(Classes.Length>0?"Classes":!Items.Any() && Skills.Length>0?"Skills":"Items");
         RestoreWorkspace();
@@ -268,6 +272,7 @@ public partial class Editor : Window
         if(!Confirm(message+"\n\nThe entire pack folder will move to "+target))return;
         Pack.MoveFolder(path,target,original!);
         path=Path.Combine(target,"manifest.json");
+        RememberProject();
         catalog=Pack.Compiler("catalogue");
         Navigate("Pack");
         Message(promote?"Official source moved. Build a new release to distribute it.":"Moved to local testing.");
@@ -315,12 +320,14 @@ public partial class Editor : Window
         Pack.Write(target,json,before);
         original=File.ReadAllBytes(target); path=target; saved=doc.ToJsonString();
         ForgetDraft();last=saved;
+        RememberProject();
         catalog=Pack.Compiler("catalogue");
         if(page=="Pack")Refresh(false);else {ShowPackActions();Changed();}
         Message("Saved and validated");
     }
     void Navigate(string name,string key="")
     {
+        TrackNavigation(name,key);
         RememberPosition();
         ClearBrowseFilters();
         page=name; selected=key;
@@ -352,6 +359,7 @@ public partial class Editor : Window
                     Row(key,title,detail);
             }
             AddPanel.Children.Add(Btn("+   Add item",()=>AddItem(),true));
+            AddPanel.Children.Add(Btn("Bulk edit...",()=>BulkEdit()));
             if(Records.Items.Count==0)
                 AddPanel.Children.Add(Btn("Rarity colors…",()=>EditRarityColors("common","Item name")));
         }else if(page=="Assets"){
@@ -384,8 +392,10 @@ public partial class Editor : Window
         }else if(page=="Sets"){
             foreach(string key in Sets)Row(key,SetTitle(key),key);
             AddPanel.Children.Add(Btn("+   New set",AddSet,true));
+            AddPanel.Children.Add(Btn("Generate set...",GenerateSet));
         }else if(page=="Pack")Row("settings","Pack settings","Version and required packs");
         ConfigureBrowser();
+        WireRecords();
         foreach(Button b in AddPanel.Children.OfType<Button>())b.Margin=new Thickness(0,2,0,2);
         var match=Records.Items.OfType<ListBoxItem>().FirstOrDefault(x=>(string)x.Tag==selected)
             ?? Records.Items.OfType<ListBoxItem>().FirstOrDefault();
@@ -426,5 +436,6 @@ public partial class Editor : Window
         if(selected!="" && (page is "Items" or "Skills" or "Classes"))AssetLinks();
         if(page=="Skills" && selected!="")FinishSkillSections();
         LayoutWorkspace();
+        UpdateTabs();
     }
 }

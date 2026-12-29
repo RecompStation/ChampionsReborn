@@ -80,8 +80,7 @@ public partial class Editor
     void AddProblem(string severity,string message,string section,string key,bool error)
     {
         string title=section switch{"Pack"=>"Pack settings","Trees"=>"Skill trees",_=>section};
-        var issue=Card(severity+"   ·   "+title);
-        ((TextBlock)issue.Children[0]).Foreground=ThemeBrush(error?"ErrorBrush":"AccentBrush");
+        var issue=Card(severity+"   ·   "+title,ThemeBrush(error?"ErrorBrush":"AccentBrush"));
         var row=new DockPanel{Margin=new Thickness(0,10,0,0)};
         var action=Btn("Open "+title.ToLowerInvariant(),()=>Navigate(section,key));
         action.Margin=new Thickness(12,0,0,0);

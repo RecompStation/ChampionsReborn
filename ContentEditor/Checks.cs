@@ -592,6 +592,14 @@ public partial class Editor
         Check(Records.Items.Count==1 && selected=="reborn.briar","Search mismatch");
         Search.Clear();
         CheckBrowser();
+        CheckNavigation(name=>Snapshot(name));
+        void DialogSnapshot(string name,FrameworkElement panel){
+            Snapshot(name,new Border{Background=ThemeBrush("SurfaceBrush"),Child=panel});
+        }
+        CompareEntries("Items","reborn.emberfang","reborn.rimewood",panel=>DialogSnapshot("compare",panel));
+        CheckLibrary(panel=>DialogSnapshot("library",panel));
+        CheckCreation();
+        CheckReferences();
         foreach(var file in new[]{"Content/Base/manifest.json","Tests/Fixtures/packs/vanguard/manifest.json"}){
             Open(Pack.At(file));Validate();
             string before=doc.ToJsonString();

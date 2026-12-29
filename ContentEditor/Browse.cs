@@ -18,6 +18,8 @@ public partial class Editor
         public HashSet<string> Stars { get; init; } = new();
         public List<string> Recent { get; init; } = new();
         public HashSet<string> Tiles { get; init; } = new();
+        public Dictionary<string,Dictionary<string,string>> Saved {get;init;}=new();
+        public int TileSize {get;set;}=88;
         static readonly string file=Path.Combine(EditorHome,"library.json");
 
         public static LibraryPreferences Load()
@@ -26,7 +28,7 @@ public partial class Editor
                 try{
                     if(new FileInfo(file).Length<1048576 &&
                        JsonSerializer.Deserialize<LibraryPreferences>(File.ReadAllBytes(file))
-                        is { Stars:not null, Recent:not null, Tiles:not null } data)return data;
+                        is { Stars:not null, Recent:not null, Tiles:not null, Saved:not null } data)return data;
                 }catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException){}
             }
             return new();
@@ -82,6 +84,7 @@ public partial class Editor
     // chooser, but must never become editable just by switching a filter.
     void ConfigureBrowser()
     {
+        StartLibraryThumbnails();
         BrowseTools.Children.Clear();
         normalPanel??=Records.ItemsPanel;
         Records.ItemsPanel=normalPanel;
@@ -144,6 +147,7 @@ public partial class Editor
             Group("Class",Jobs.Concat(AllClasses.Select(c=>c["displayName"]!.ToString())));
         }
         if(page=="Assets")Group("Links",["Used","Unused"]);
+        SavedFilterMenu(filterMenu);
         if(filters.Count>0){
             var clear=Btn("Clear filters  ×",()=>{ClearBrowseFilters();Refresh();});
             clear.Content=new TextBlock{Text=string.Join(" · ",filters.Values.Select(Pretty))+"  ×",
@@ -182,6 +186,7 @@ public partial class Editor
             Records.Items.Add(row);
         }
         ListTitle.Text=page.ToUpperInvariant()+"   ·   "+Records.Items.Count;
+        ShowLibraryThumbnails(sidebarRows,sidebarGeneration);
     }
 
     void LibraryRow(ListBoxItem row,string key,JsonObject? item,bool tiles)
@@ -241,6 +246,8 @@ public partial class Editor
         card.Children.Add(labels);
         row.Content=card;
         row.ToolTip=title+"\n"+detail+"\n"+key;
+        if(art.Child is Image thumbnail)row.ToolTip=LibraryTip(thumbnail.Source,title+"\n"+detail);
+        if(page=="Items" && item?["base"] is JsonNode basis)sidebarRows.Add((row,art,basis.ToString(),key));
     }
     Border Thumbnail(string key,JsonObject? item,int size)
     {

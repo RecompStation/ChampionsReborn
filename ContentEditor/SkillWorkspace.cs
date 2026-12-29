@@ -47,6 +47,10 @@ public partial class Editor
     void Section(SkillPage key)=>skillPages[Form.Children.Count]=key;
     void FinishSkillSections()
     {
+        var skill=Skills.Single(s=>s["id"]!.ToString()==selected);
+        var hint=(TextBlock)Form.Children[skillPages.Keys.Min()-1];
+        foreach(var card in Form.Children.OfType<Border>())
+            card.AddHandler(TextBox.TextChangedEvent,new TextChangedEventHandler((_,_)=>hint.Text=DescribeSkill(skill)));
         var panels=new Dictionary<UIElement,SkillPage>();
         var group=SkillPage.Basics;
         for(int i=skillPages.Keys.Min();i<Form.Children.Count;i++){

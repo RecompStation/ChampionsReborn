@@ -27,6 +27,7 @@ public partial class Editor
     }
     void ResetHistory(string baseline){
         ForgetDraft();
+        ClearTabs();
         positions.Clear();selected="";
         history.Clear();future.Clear();last=baseline;
     }

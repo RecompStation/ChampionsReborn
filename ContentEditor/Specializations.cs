@@ -163,7 +163,7 @@ public partial class Editor
         body.Children.Add(Edit("description","Description in game",150));
         body.Children.Add(Text($"{key}   ·   Slot {spec["slot"]}   ·   Keep this ID, slot and class for existing heroes.",13));
         Line(body,Btn("Duplicate tree",()=>NewSpecialization(TreeClass(key),spec)),Btn("Delete tree",()=>{
-            if(Confirm("Delete "+key+" and its placements? Skills stay in the library. Heroes who chose this tree may lose access to it."))DeleteSpecialization(spec);
+            ConfirmRemoval("Trees",key,()=>DeleteSpecialization(spec));
         }));
         Form.Children.Add(title);
         Hint("One permanent choice per hero. Keep class skills separate.");

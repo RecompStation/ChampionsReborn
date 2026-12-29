@@ -179,16 +179,18 @@ public partial class Editor
         if(native)Form.Children.Add(Btn("Restore original class",()=>{
             Links.Remove(key);doc["classOverrides"]!.AsObject().Remove(key);Changed();Refresh(false);
         }));
-        else Form.Children.Add(Btn("Delete class",()=>{
+        else Form.Children.Add(Btn("Delete class",()=>RemoveClassEntry(key,c)));
+    }
+    void RemoveClassEntry(string key,JsonObject c){
             if(AllSpecializations.Any(s=>s["class"]!.ToString()==key))
                 throw new InvalidOperationException("Move or delete this class’s specializations first.");
             int slot=c["slot"]!.GetValue<int>();
             var restricted=Items.FirstOrDefault(x=>slot<16?((x["classMask"]?.GetValue<int>()??0)&(1<<slot))!=0:x["classSlots"]?.AsArray().Any(v=>(int)v! ==slot)==true);
             if(restricted!=null)throw new InvalidOperationException($"Remove this class from {ItemTitle(restricted)} before deleting it.");
-            if(!Confirm("Delete "+key+" and its tree? Saves using this class need the previous pack."))return;
+        ConfirmRemoval("Classes",key,()=>{
             foreach(var skill in Skills.Where(s=>s["tree"]!.ToString()!="all" && Assigned(s).Contains(key)))
                 SetAssignments(skill,Assigned(skill).Where(k=>k!=key));
             doc["skillTrees"]?.AsObject().Remove(key);Links.Remove(key);doc["classes"]!.AsArray().Remove(c);Navigate("Classes");
-        }));
+        });
     }
 }

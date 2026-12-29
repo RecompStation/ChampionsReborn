@@ -26,30 +26,8 @@ public partial class Editor
     };
 
     void AddSkill()=>NewSkill(null);
-    void NewSkill(JsonObject? source)
-    {
-        var choices=SkillTypes.ToDictionary(pair=>pair.Key,pair=>pair.Value[0]);
-        choices["Badger summon"]="90";
-        choices["Attribute bonus"]="passiveStrength";
-        choices["Chain spell"]="chain";
-        var examples=catalog["packs"]!.AsObject().Where(p=>p.Key!=Id)
-            .SelectMany(p=>p.Value!["skills"]!.AsArray()).Select(s=>s!.AsObject())
-            .Concat(Skills).Where(s=>s["template"]?.ToString()!="riposte")
-            .DistinctBy(s=>s["id"]!.ToString()).ToDictionary(s=>$"Copy · {s["displayName"]} ({s["id"]})");
-        var picker=Choice(choices.Keys.Concat(examples.Keys),"Area spell");
-        var key=source==null
-            ?Ask("New skill","Skill ID without pack prefix","new_skill",Field("Starting template",picker))
-            :Ask("Duplicate skill","New skill ID without pack prefix","skill_copy",
-                Text("Copies class access, effects, progression and text. Each tree gets a separate new node.",13));
-        if(key==null)return;
-        var label=(string)picker.SelectedItem;
-        if(source==null && examples.TryGetValue(label,out var example)){
-            var copy=example.DeepClone().AsObject();
-            copy["tree"]=page=="Trees"?selected:"all";
-            CreateSkill(key,copy,"");
-        }else CreateSkill(key,source,choices[label]);
-    }
-    void CreateSkill(string key,JsonObject? source,string action)
+    void NewSkill(JsonObject? source)=>SkillWizard("Area spell",source);
+    void CreateSkill(string key,JsonObject? source,string action,string? label=null,string? tree=null)
     {
         Pack.CheckId(key);
         if(source?["template"]?.ToString()=="riposte")
@@ -67,11 +45,12 @@ public partial class Editor
             ["power"]=35,["perRank"]=7,["radius"]=8
         };
         skill["slot"]=slot;skill["id"]=uid;
-        string name=Pretty(key);
+        if(tree!=null)skill["tree"]=tree;
+        string name=label??Pretty(key);
         skill["displayName"]=name[..Math.Min(name.Length,27)].Trim();
         if(source==null)ConfigureAction(skill,action);
         (doc["skills"]??=new JsonArray()).AsArray().Add(skill);
-        if(page=="Trees"){treeFocus="s"+slot;Navigate("Trees",selected);}
+        if(page=="Trees" && selected!="" && (tree==null || tree==selected)){treeFocus="s"+slot;Navigate("Trees",selected);}
         else Navigate("Skills",uid);
     }
 
@@ -132,6 +111,9 @@ public partial class Editor
                 Changed();
             }finally{if(redraw)Draw(false);}
         });
+        ChooseGalleryOption(picker,picker.Items.Cast<IconOption>().Select((o,i)=>new LibraryEntry("Icons",i.ToString(),
+            o.Label,"Skill icon",o.Asset==null?OriginalSource:o.Asset.External?"Other packs":CurrentSource,
+            Icon:o.Image,Asset:o.Asset)).ToArray(),"Choose icon");
         return picker;
     }
 
@@ -214,13 +196,8 @@ public partial class Editor
         skillPages.Clear();
         if(shownSkill!=selected)skillPage=SkillPage.Basics;
         shownSkill=selected;
-        var title=Heading(skill["displayName"]!.ToString(),EditPlacement(skill),Btn("Duplicate",()=>NewSkill(skill)),Btn("Delete",()=>{
-            if(!Confirm("Remove "+selected+"? This may make existing characters incompatible."))return;
-            foreach(var job in Assigned(skill))Detach(skill,job);
-            Links.Remove(selected);doc["skills"]!.AsArray().Remove(skill);
-            Navigate("Skills");
-        }));
-        Hint(ClassLabel(skill)+"   ·   "+SkillType(skill));
+        var title=Heading(skill["displayName"]!.ToString(),EditPlacement(skill),Btn("Duplicate",()=>NewSkill(skill)),Btn("Delete",()=>RemoveSkill(skill)));
+        Hint(DescribeSkill(skill));
         Section(SkillPage.Basics);
         var summary=new RankGraph();
         var basics=Card("Skill basics");

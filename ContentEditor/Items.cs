@@ -30,21 +30,7 @@ public partial class Editor
     JsonObject NewItem(string id,string kind)=>MakeItem(id,kind,
         kind=="armor"?"leatherarmor1":Bases(kind)[0]);
 
-    void AddItem(JsonObject? source=null)
-    {
-        var types=catalog["bases"]!.AsObject().Select(x=>x.Key);
-        var type=Choice(types,"weapon");
-        var key=Ask(source==null?"Add item":"Duplicate item","Item ID   /   "+Id+".",source==null?"new_item":"copy_item",
-            source==null?Field("Item type",type):Text("Shop offers stay on the original item."));
-        if(key==null)return;
-        string id=Qualified(key);
-        var kind=(string)type.SelectedItem;
-        var item=source?.DeepClone().AsObject()??NewItem(id,kind);
-        item["id"]=id;
-        UpgradeWeapon(item);
-        Definitions.Add(item);
-        Navigate("Items",id);
-    }
+    void AddItem(JsonObject? source=null)=>CreateItemWizard(source:source);
     static void UpgradeWeapon(JsonObject item)
     {
         // Leave legacy saves and pack identities alone until an edit needs the extended format.
@@ -167,14 +153,12 @@ public partial class Editor
             if(name!=null)RenameItem(item,name);
         }));
         actions.Children.Add(Btn("Duplicate",()=>AddItem(item)));
-        actions.Children.Add(Btn("Remove",()=>{
-            if(!Confirm("Remove "+ItemTitle(item)+" and its shop offers? Classes using it will return to their default equipment."))return;
-            foreach(var pair in doc["merchants"]?.AsObject()??new JsonObject()){
-                var offers=pair.Value!.AsArray();
-                foreach(var offer in offers.Where(x=>x!["item"]?.ToString()==id).ToArray())offers.Remove(offer);
+        actions.Children.Add(Btn("Remove",()=>RemoveItem(item)));
+        actions.Children.Add(Btn("Browse models…",()=>{
+            if(PickLibraryBase(type,basis) is string picked && picked!=basis){
+                item["base"]=picked;
+                Refresh(false);
             }
-            Pack.GearRef(doc,id,null);
-            Links.Remove(id);Definitions.Remove(item);Navigate("Items");
         }));
         actions.Children.Add(Btn("Change ID",()=>{
             var name=Ask("Change item ID","Short ID   /   "+Id+".",id.Split('.').Last(),
@@ -256,6 +240,18 @@ public partial class Editor
         Line(quick,Field("Location",shop),Field(" ",Btn("Add to shop",()=>AddOffer((string)shop.SelectedItem,id))));
         var locations=(doc["merchants"]?.AsObject()??new JsonObject()).Where(k=>k.Value!.AsArray().Any(o=>o!["item"]?.ToString()==id)).Select(k=>k.Key);
         quick.Children.Add(Text(locations.Any()?"Listed in "+string.Join(", ",locations):"No fixed offers. This item can still appear in random stock.",13));
+    }
+    void RemoveItem(JsonObject item)
+    {
+        string id=item["id"]!.ToString();
+        ConfirmRemoval("Items",id,()=>{
+            foreach(var pair in doc["merchants"]?.AsObject()??new JsonObject()){
+                var offers=pair.Value!.AsArray();
+                foreach(var offer in offers.Where(x=>x!["item"]?.ToString()==id).ToArray())offers.Remove(offer);
+            }
+            Pack.GearRef(doc,id,null);
+            Links.Remove(id);Definitions.Remove(item);Navigate("Items");
+        });
     }
     void Modifiers(StackPanel body,JsonObject item,string section,string[] all)
     {

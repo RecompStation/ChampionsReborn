@@ -18,6 +18,9 @@ public partial class Editor
     static string SettingsFile=>Path.Combine(EditorHome,"workspace.json");
     sealed class Workspace
     {
+        public bool Dense {get;set;}
+        public List<string> RecentProjects {get;set;}=new();
+        public HashSet<string> Pins {get;set;}=new();
         public bool Light {get;set;}
         public bool? Compact {get;set;}
         public bool HideRecords {get;set;}
@@ -85,6 +88,7 @@ public partial class Editor
     void SetupWorkspace(){
         Width=Math.Clamp(prefs.Width>0?prefs.Width:Width,MinWidth,Math.Max(MinWidth,SystemParameters.WorkArea.Width));
         Height=Math.Clamp(prefs.Height>0?prefs.Height:Height,MinHeight,Math.Max(MinHeight,SystemParameters.WorkArea.Height));
+        SetupTabs();
         var file=Btn("File  ▾",()=>{});
         var menu=new ContextMenu{PlacementTarget=file,Placement=PlacementMode.Bottom};
         void Command(string title,string shortcut,Action action){
@@ -92,6 +96,8 @@ public partial class Editor
             item.Click+=(_,_)=>Run(action);
             menu.Items.Add(item);
         }
+        Command("Recent projects...","",RecentProjects);
+        Command("Revert to saved","",RevertSaved);
         Command("New pack…","Ctrl+N",New);
         Command("Open pack…","Ctrl+O",Choose);
         Command("Save as…","Ctrl+Shift+S",()=>Save(true));

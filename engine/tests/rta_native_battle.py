@@ -65,7 +65,8 @@ struct Loop {
     unsigned cameraStick[2]{};
     bool cameraStickValid=false;
     unsigned rescueSeat=0,rescueKey=0;
-    bool presenting=false;
+    bool presenting=false,running=false;
+    unsigned menuButtons[3]{},savedMenuButtons[3]{},menuPad{};
     unsigned tick=20,queuedSpecialization=0,closingSeats=0;
     bool specializationSent=false,reset=false,ending=false;
     struct Checkpoint { unsigned object,key,tick; };
@@ -353,7 +354,8 @@ int main(){
         guest.tail[6]=3;
         assert(dispatchExtraInventory(guest,true) && onlineChat.nextLine().empty());
         assert(dispatchExtraInventory(guest,false));
-        assert(onlineChat.nextLine()=="P"+std::to_string(i+1)+": "+message);
+        auto delivered=onlineChat.nextLine();
+        assert(delivered.seat==i && delivered.text==message);
         assert(!onlineChat.packExtra(15,guest.tail) && onlineChat.nextLine().empty());
     }
     for(unsigned peer=0;peer<8;peer++){
@@ -478,6 +480,24 @@ int main(){
                 assert(owner.controller[7]==99 && owner.actorView==0x6010);
                 assert(ld32(fade)==91 && ld32(fade+16)==92 && ld8(text+511)==93);
                 assert(owner.promptFade==17 && owner.promptText[511]==18);
+                loop.running=true;
+                for(bool inventory:{true,false}){
+                    const unsigned bank=inventory?discAddr::padMirror()+3*88:pad;
+                    const unsigned key=inventory?0x100:0x800;
+                    for(bool pressed:{true,false}){
+                        // The local guest and resident P4 press on opposite ticks.
+                        st32(bank+12,pressed?0:key);
+                        loop.menuButtons[1]=pressed?key:0;
+                        beginDiscMenuPoll(inventory);
+                        assert(owner.localView && ld32(bank+12)==loop.menuButtons[1]);
+                        assert(ld32(discAddr::party()+3*0x4c30+0x43d8)==owner.actor);
+                        endDiscMenuPoll();
+                        assert(!owner.localView && ld32(bank+12)==(pressed?0:key));
+                        assert(ld32(discAddr::party()+3*0x4c30+0x43d8)==resident);
+                    }
+                    st32(bank+12,0);
+                }
+                loop.running=false;
             }
             for(unsigned seat=3;seat<five::capacity;++seat){
                 auto actor=seat==3?resident:nativeProbe::extras[seat-4].actor;

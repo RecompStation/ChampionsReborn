@@ -2906,7 +2906,11 @@ inline void snapshot(unsigned records,const char* edition){
             if(std::bit_cast<float>(ld32(hp+4))>0 && std::bit_cast<float>(ld32(hp))<=0)
                 dead|=1u<<i;
         }
-        if(room::joined() && room::seat()<=4 && room::seat())
+        if(room::five::active && room::five::local<room::five::capacity){
+            // A parked P4 must not suppress rumble on the local controller.
+            const auto& owner=room::five::displaySnapshot(room::five::local);
+            dead=owner.valid() && owner.hp<=0;
+        }else if(room::joined() && room::seat()<=4 && room::seat())
             dead=(dead>>(room::seat()-1))&1;
         room::deadPads.store(dead,std::memory_order_relaxed);
         auto& uiLayer=ui::source.pending;

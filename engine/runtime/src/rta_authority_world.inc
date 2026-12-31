@@ -50,6 +50,17 @@ static unsigned count(){
 }
 static unsigned player(unsigned seat){
     if(seat>=count())return 0;
+    // A borrowed fourth row holds the extra actor. P4's binding travels
+    // with the displaced hero, including across a yielding gate script.
+    if(seat==3 && nativeProbe::extra.enabled){
+        for(const auto& x:nativeProbe::extras){
+            if(!x.enabled || !(x.stepping || x.localView || x.gateBorrowed))continue;
+            unsigned fourth;
+            std::memcpy(&fourth,x.hero+0x43d8,sizeof fourth);
+            // Another extra can step while the gate still owns the row.
+            if(!nativeBattle::owner(fourth))return fourth;
+        }
+    }
     if(seat<4)return ld32(discAddr::party()+seat*0x4c30+0x43d8);
     const auto& x=nativeProbe::extras[seat-4];
     return x.enabled ? x.actor : 0;

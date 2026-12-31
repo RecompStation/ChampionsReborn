@@ -11,7 +11,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "engine/build"
-CASES = ("offline", "network", "regression", "authority", "disconnect", "roster", "interaction", "revive", "wipe", "save", "endurance",
+CASES = ("offline", "network", "regression", "authority", "disconnect", "roster", "interaction", "menus", "revive", "wipe", "save", "endurance",
          "loot", "dialogue", "gate", "shop", "isolate")
 
 
@@ -62,7 +62,7 @@ def main():
     parser.add_argument("--minutes", type=int, choices=range(1, 61), default=30, metavar="1..60")
     parser.add_argument("--full-timeout", action="store_true", help="Use the shipping 30s input deadline for every network test")
     parser.add_argument("--all-regions", action="store_true", help="Also test US-only and EU-only relay rooms")
-    parser.add_argument("--chat", action="store_true", help="Assert delivery of full-length messages from each P5–8 client in live native rooms")
+    parser.add_argument("--chat", action="store_true", help="Assert delivery of full-length messages from every client in live native rooms")
     parser.add_argument("--shots", action="store_true", help="Keep periodic gameplay frames for visual checks")
     parser.add_argument("--no-build", action="store_true", help="Use existing Release test and relay binaries")
     parser.add_argument("--lockstep", action="store_true", help="Exercise legacy gameplay without host state updates")
@@ -189,6 +189,8 @@ def main():
                 run(prefix+"roster", game + ["--varied-roster"])
             if "revive" in args.cases and campaign == "rta":
                 run(prefix+"revive", game + ["--five-duel", "--revive-p5"], RTA_DISC_TRAVEL="1")
+            if "menus" in args.cases:
+                run(prefix+"menus", game + ["--native-menu-replay"])
             game += ["--mixed-classes"]
             if "loot" in args.cases:
                 run(prefix+"loot", game + ["--native-loot-replay"])

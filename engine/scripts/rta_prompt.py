@@ -428,6 +428,10 @@ if "discStart" in hooks:
         ("discStart", "if (ps2::room::startDiscFrame(c)) { call(c,0x@discUpdate,depth+1); if(c.pc!=0x@discEnd) return; goto L_@discEnd; }"),
         ("discEnd", "if (ps2::room::presentDiscFrame(c)) { call(c,0x@discPresent,depth+1); if(c.pc!=0x@discEnd) return; } ps2::room::finishDiscFrame(); ps2::room::beginDiscCallbacks();"),
         ("discCallbacksEnd", "ps2::room::endDiscCallbacks();"),
+        ("discInventoryPoll", "if(c.r[19].w[0]==3) ps2::room::beginDiscMenuPoll(true);"),
+        ("discInventoryPollEnd", "ps2::room::endDiscMenuPoll();"),
+        ("discPausePoll", "if(c.r[16].w[0]==3) ps2::room::beginDiscMenuPoll(false);"),
+        ("discPausePollEnd", "ps2::room::endDiscMenuPoll();"),
         # The confirmed scheduler restores its pad history before this
         # optional speculative actor allocation. Require a pending local sample.
         ("discClone", "if (ps2::room::skipDiscPrediction()) goto L_00@discResume;"),
@@ -1743,8 +1747,24 @@ def patch_local_camera():
     path.write_text(body)
 
 
+def patch_chat_display():
+    # Skip only the disc chat line renderer (including its idle cursor).
+    # Its producer and validated network commands still run as usual.
+    path=base/"unit_0087.cpp"
+    body=path.read_text()
+    label="L_0031E6D4:" if profile["video"]=="PAL" else "L_0031D554:"
+    anchor=label+"\n    set32(c.r[29], c.r[29].w[0] - 1104u);"
+    hook="    if(ps2::room::onlineChat.local.load()<ps2::room::OnlineChat::offline){c.pc=c.r[31].w[0];return;}"
+    if label+"\n"+hook in body:return
+    if body.count(anchor)!=1:raise SystemExit("Unexpected native chat draw routine")
+    body=body.replace(anchor,label+"\n"+hook+anchor[len(label):])
+    if '#include "ps2/rta_room.hpp"' not in body:body='#include "ps2/rta_room.hpp"\n'+body
+    path.write_text(body)
+
+
 if "discStart" in hooks:
     patch_local_camera()
+    patch_chat_display()
 
 
 def patch_extra_race():

@@ -55,7 +55,7 @@ inline void drawParty(ui::List& layer,unsigned w,unsigned h){
     std::erase_if(sprites,part);
     const auto first=sprites.size();
     // Seat colours match the original rings, plus turquoise for P5.
-    constexpr unsigned colors[]={0x80394bff,0x8030df42,0x8022eaff,0x80ff6040,0x80efe059,0x80bd00df,0x80002eff,0x80eee8ee};
+    const auto& colors=room::seatColors;
     const unsigned count=room::five::capacity;
     // Anchor the local panel at the left. Share the remaining width
     // between teammates without stretching small parties across the screen.

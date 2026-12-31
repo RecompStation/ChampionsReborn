@@ -20,6 +20,12 @@ The online HUD anchors your hero at the left and fits teammates in one row.
 You see health, mana and experience for your own hero. Teammates show their
 name, level and health.
 
+Use your chat binding to type in the lower-left window. Enter sends the
+message and Escape cancels the draft. Names and the typing arrow use the
+same colours as the HUD. The window closes after ten seconds without new
+messages unless you are typing. Starting a draft brings recent messages
+back into view.
+
 On a compatible relay, a lost guest's hero keeps the same seat and receives
 neutral controls. The hero remains in the world and may take damage.
 Saving is disabled for everyone in that expanded session. Start a fresh room

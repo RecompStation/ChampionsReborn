@@ -1,4 +1,5 @@
 #include "quickmenu.hpp"
+#include "ps2/rta_room.hpp"
 #include "ps2/rta_type_atlas.hpp"
 #include <cmath>
 #include <string_view>
@@ -439,14 +440,14 @@ void wrap_note(std::vector<NoteLine>& lines, std::string_view text, float limit)
 
 // Composite the coloured interior and black outline together. Both the GPU
 // and SDL expect straight alpha, including where the panel shows through.
-void note_pixel(std::uint32_t& dst, float alpha, float ink) {
+void note_pixel(std::uint32_t& dst, float alpha, float ink, unsigned tint) {
     if (alpha <= 0) return;
     float behind = (dst >> 24) * (1.f - alpha);
     float a = behind + alpha * 255;
     auto channel = [&](int shift, int tint) {
         return int((tint * 255 * ink + ((dst >> shift) & 255) * behind) / a + .5f);
     };
-    dst = rgba(channel(0,191),channel(8,194),channel(16,103),int(a+.5f));
+    dst = rgba(channel(0,tint&255),channel(8,(tint>>8)&255),channel(16,(tint>>16)&255),int(a+.5f));
 }
 
 // Braces, vertical bar and tilde have no entries on the game's font sheet.
@@ -462,7 +463,7 @@ float punctuation_distance(unsigned char c, float u, float v) {
     return std::max(stroke,y-19);
 }
 
-void note_letter(Picture& out, unsigned char c, float x, float baseline, float scale) {
+void note_letter(Picture& out, unsigned char c, float x, float baseline, float scale, unsigned tint=0x67c2bf) {
     if (c == ' ') return;
     const auto& font = *ps2::type::atlas();
     const auto& g = note_glyph(c);
@@ -477,7 +478,7 @@ void note_letter(Picture& out, unsigned char c, float x, float baseline, float s
             auto& dst = out.rgba[j*out.width+i];
             if (extra) {
                 float edge = .5f - punctuation_distance(c,u,v)*scale;
-                note_pixel(dst,std::clamp(edge+1.7f*scale,0.f,1.f),std::clamp(edge,0.f,1.f));
+                note_pixel(dst,std::clamp(edge+1.7f*scale,0.f,1.f),std::clamp(edge,0.f,1.f),tint);
                 continue;
             }
             if (u<0 || v<0 || u>=width-1 || v>=height-1) continue;
@@ -488,7 +489,7 @@ void note_letter(Picture& out, unsigned char c, float x, float baseline, float s
                 };
                 return std::lerp(row(0),row(font.width),v-int(v))/255.f;
             };
-            note_pixel(dst,sample(3),sample(0));
+            note_pixel(dst,sample(3),sample(0),tint);
         }
     }
 }
@@ -538,6 +539,71 @@ void Menu::draw_note(int window_width, int window_height, const std::string &tex
         }
         baseline += 1.25f*em;
     }
+}
+
+void ChatWindow::draw(int width,int height,Picture& out,const std::string* draft,const std::string& notice)const{
+    const auto& palette=ps2::room::seatColors;
+    const int w=std::max(1,width),h=std::max(1,height);
+    const float em=std::max(1.f,std::min(h/41.f,w/54.f)),scale=em/48;
+    const int panel=std::min(w,int(std::ceil(25*em))), pad=int(.65f*em);
+    const float limit=(panel-2*pad)/scale;
+    struct Row {std::string_view text;unsigned tint;size_t prefix;};
+    std::vector<Row> rows;
+    std::vector<std::string> lines;
+    lines.reserve(history.size()+1);
+    auto append=[&](unsigned seat,std::string line,size_t prefix){
+        lines.push_back(std::move(line));
+        std::vector<NoteLine> wrapped;
+        wrap_note(wrapped,lines.back(),limit);
+        for(auto& row:wrapped){
+            rows.push_back({row.text,palette[seat<8?seat:7],prefix});
+            prefix=0;
+        }
+    };
+    for(auto& msg:history)append(msg.seat,msg.name+": "+msg.text,msg.name.size()+1);
+    auto entry=rows.size();
+    if(draft)append(local,"> "+*draft+"_",1);
+    const auto first=rows.size()>8?rows.size()-8:0;
+    const float step=1.24f*em;
+    const int box=std::min(h,int(std::ceil((rows.size()-first)*step+em+(draft?.4f*em:0))));
+    out.width=panel;out.height=box;
+    out.x=std::min(w-panel,int(em));out.y=std::max(0,h-box-int(em*4));
+    out.rgba.assign(size_t(panel)*box,0);
+    for(int y=0;y<box;y++)for(int x=0;x<panel;x++){
+        float r=.42f*em;
+        float dx=std::max(0.f,r-std::min(x,panel-1-x)),dy=std::max(0.f,r-std::min(y,box-1-y));
+        float a=std::clamp((r-std::sqrt(dx*dx+dy*dy))/(.18f*em),0.f,1.f);
+        out.rgba[y*panel+x]=rgba(7,9,13,int(170*a));
+    }
+    float base=1.31f*em;
+    for(size_t j=first;j<rows.size();++j){
+        if(j==entry && draft && j>first){
+            int y=int(base-.92f*em);
+            if(y>=0 && y<box)for(int x=pad;x<panel-pad;x++)out.rgba[y*panel+x]=rgba(192,169,115,160);
+            base+=.4f*em;
+        }
+        float x=float(pad);
+        size_t k=0;
+        for(unsigned char c:rows[j].text){
+            note_letter(out,c,x,base,scale,k++<rows[j].prefix?rows[j].tint:0xd6e8f2);
+            x+=advance(c)*scale;
+        }
+        base+=step;
+    }
+    if(notice.empty())return;
+    // SDL and WebGPU share a single overlay. Keep room notices in their
+    // usual position and lift the chat window above them when necessary.
+    Picture note;
+    Menu::draw_note(w,h,notice,note);
+    out.y=std::min(out.y,std::max(0,note.y-box-pad));
+    Picture combined;
+    combined.x=std::min(out.x,note.x);combined.y=std::min(out.y,note.y);
+    combined.width=std::max(out.x+panel,note.x+note.width)-combined.x;
+    combined.height=std::max(out.y+box,note.y+note.height)-combined.y;
+    combined.rgba.assign(size_t(combined.width)*combined.height,0);
+    for(auto p:{&out,&note})for(int y=0;y<p->height;y++)
+        std::copy_n(p->rgba.data()+y*p->width,p->width,combined.rgba.data()+(p->y-combined.y+y)*combined.width+p->x-combined.x);
+    out=std::move(combined);
 }
 
 }  // namespace quickmenu

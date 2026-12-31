@@ -12,6 +12,7 @@
 #include "ps2/rta_room.hpp"
 #include "window.hpp"
 #include "keymap.hpp"
+#include "quickmenu.hpp"
 #include "ps2/os.hpp"
 
 #include <SDL.h>
@@ -217,6 +218,38 @@ int main() {
         check(problems.empty() && config.inputs[keymap::Chat]==std::vector<int>{SDL_SCANCODE_T,SDL_SCANCODE_F7},
               "chat key remap");
         auto &chat=ps2::room::onlineChat;
+        {
+            quickmenu::ChatWindow panel;
+            quickmenu::Picture image;
+            std::string draft="Meet at the gate";
+            unsigned char names[8][15]{};
+            std::uint32_t now=0xfffff000u;
+            for(unsigned seat=0;seat<8;++seat)names[seat][0]='A'+seat;
+            chat.start(7,names);
+            for(unsigned seat=0;seat<8;++seat){
+                chat.receive(seat,reinterpret_cast<const unsigned char*>("Hello"),5);
+                auto line=chat.nextLine();
+                check(line.seat==seat && line.name==std::string(1,'A'+seat) && line.text=="Hello",
+                      "P%u chat identity",seat+1);
+                panel.receive({line.seat,line.name,line.text},now++);
+            }
+            panel.local=chat.local;
+            panel.draw(1280,720,image,&draft,{});
+            check(image.x<50 && image.y>360 && image.width<640 && image.height>150 &&
+                  (image.rgba[image.width*4+100]>>24)<255,"translucent lower-left chat window");
+            auto original=image.rgba;
+            panel.local=3;
+            panel.draw(1280,720,image,&draft,{});
+            check(original!=image.rgba,"P8 chat arrow differs from P4");
+            check(!panel.expire(now+9998) && panel.visible && panel.expire(now+9999) && !panel.visible,
+                  "chat hides ten seconds after last message across timer wrap");
+            panel.receive({0,"A","Back"},now+11000);
+            check(panel.visible && panel.history.size()==9,"message reopens history");
+            draft.assign(121,'W');
+            panel.draw(640,448,image,&draft,"Room notice");
+            check(image.width+image.x<=640 && image.height+image.y<=448,"maximum chat draft and notice fit");
+            chat.disable();
+        }
         auto key=[](SDL_Scancode sc){
             SDL_Event e{};
             e.type=SDL_KEYDOWN;

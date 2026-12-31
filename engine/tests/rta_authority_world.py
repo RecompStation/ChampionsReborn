@@ -78,7 +78,12 @@ unsigned seed(){return regional(0x404464,0x405d64);}
 }
 struct {unsigned tick=1;bool reset=false,presenting=false,running=true;} loop;
 namespace nativeProbe {
-struct ExtraActor {bool enabled;unsigned actor;};
+struct ExtraActor {
+    bool enabled;
+    unsigned actor;
+    bool stepping,localView,gateBorrowed;
+    unsigned char hero[0x4c30];
+};
 ExtraActor extras[4]{};
 auto& extra=extras[0];
 }
@@ -164,6 +169,34 @@ int main(){
         assert(capture(periodic,sizeof periodic)==n);
         loop.tick=20;
         stage(!eu,obj,drop,link,hero);
+        if(players>4){
+            // Both target encoding and rebinding must survive a borrowed fourth row.
+            constexpr unsigned fourth=0x705000;
+            unsigned slot=discAddr::party()+3*0x4c30+0x43d8;
+            auto& borrower=nativeProbe::extras[players-5];
+            std::memcpy(borrower.hero+0x43d8,&fourth,4);
+            st32(slot,hero);
+            for(auto flag:{&borrower.stepping,&borrower.localView,&borrower.gateBorrowed}){
+                *flag=true;
+                assert(targetSeat(link)==players-1 && player(players-1)==hero);
+                st32(link+12,fourth);
+                assert(targetSeat(link)==3 && player(3)==fourth);
+                st32(link+12,hero);
+                *flag=false;
+            }
+            if(players>5){
+                auto& stepping=nativeProbe::extras[0];
+                stepping.actor=0x706000;
+                stepping.stepping=borrower.gateBorrowed=true;
+                std::memcpy(stepping.hero+0x43d8,&hero,4);
+                st32(slot,stepping.actor);
+                assert(player(3)==fourth && targetSeat(link)==players-1);
+                stepping.stepping=borrower.gateBorrowed=false;
+                stepping.actor=0;
+            }
+            st32(slot,0);
+            assert(!player(3));
+        }
         unsigned corrections=0;
         assert(reconcile(buffer,n,true,corrections) && !corrections);
         const auto previousGround=groundSet();

@@ -152,6 +152,7 @@ inline unsigned arenaState(){return regional(0x4f7124,0x4f8a24);}
 inline unsigned epoch(){return regional(0x4027cc,0x4040cc);}
 inline unsigned inventoryHandler(){return regional(0x1bfdb0,0x1c0ac0);}
 inline unsigned pads(){return regional(0x41bfd8,0x41d8d8);}
+inline unsigned padMirror(){return regional(0x4028d0,0x4041d0);}
 inline unsigned actor(){return regional(0x4027bc,0x4040bc);}
 inline unsigned config(){return regional(0x402a30,0x404330);}
 inline unsigned levels(){return regional(0x53d6b8,0x53fbc8);}
@@ -4951,6 +4952,7 @@ struct DiscLoop {
     unsigned mask=0, tick=0, completed=0, consumed=0, commands=0;
     unsigned char tails[4][nativeProbe::tailBytes]{}, input[4][8]{}, oldPads[352]{}, rows[4*0x44e0]{}, saved[0x50]{};
     unsigned char table[4*0x44e0]{};
+    unsigned menuButtons[3]{}, savedMenuButtons[3]{}, menuPad{};
     unsigned seen=0, comparisons=0, controlHash=0;
     bool reset=false, seeded=false, campaignStarted=false, presenting=false, ending=false;
     unsigned simulationSeed=0, speaker=five::limit, closingSeats=0;
@@ -5974,6 +5976,12 @@ static void leaveDiscUI(){
 void beginDiscCallbacks(){
     if(!loopExperiment() || !loop.tick || loop.running || loop.callbacks || discBrowserActive)return;
     enterDiscUI();
+    // The second pass reads both pad banks after prediction has advanced
+    // the camera. Give navigation the same confirmed press as the opener.
+    if(five::active && five::local>=4 && nativeProbe::localExtra().localView){
+        for(auto base:{discAddr::pads(),discAddr::padMirror()})
+            std::memcpy(g_ram+base+3*88+8,loop.menuButtons,sizeof loop.menuButtons);
+    }
     loop.callbacks=true;
 }
 void endDiscCallbacks(){
@@ -6310,6 +6318,28 @@ static void fifthLocalView(bool show){
     five::scheduledActor=five::scheduledActors[0];
     x.localView=show;
 }
+// The simulation polls Select on the pad mirror and Start on the live pad.
+// Both checks happen outside the extra actor's scheduled turn. Mount only
+// for that fourth-row check, leaving the rest of the simulation on P4.
+void beginDiscMenuPoll(bool inventory){
+    if(!loop.running || loop.presenting || !five::active || five::local<4 || loop.menuPad)return;
+    auto& x=nativeProbe::localExtra();
+    if(!x.enabled || !x.actor || x.stepping || x.localView)return;
+    const unsigned pad=(inventory?discAddr::padMirror():discAddr::pads())+3*88;
+    if(!((loop.menuButtons[1]|ld32(pad+12)) & (inventory?0x100u:0x800u)))return;
+    fifthLocalView(true);
+    if(!x.localView)return;
+    loop.menuPad=pad;
+    std::memcpy(loop.savedMenuButtons,g_ram+pad+8,sizeof loop.savedMenuButtons);
+    std::memcpy(g_ram+pad+8,loop.menuButtons,sizeof loop.menuButtons);
+}
+void endDiscMenuPoll(){
+    if(!loop.menuPad)return;
+    std::memcpy(g_ram+loop.menuPad+8,loop.savedMenuButtons,sizeof loop.savedMenuButtons);
+    loop.menuPad=0;
+    fifthLocalView(false);
+}
+
 #include "rta_authority_heroes.inc"
 #include "rta_authority_world.inc"
 #include "rta_authority_lifecycle.inc"
@@ -6459,6 +6489,21 @@ bool startDiscFrame(Cpu &cpu){
         }
         fifthLocalView(false);
         std::swap(extra.pad,loop.input[3]);
+        // Preview the confirmed packet through the disc decoder before
+        // either task can run. Keep repeat history and Start suppression
+        // private to the preview so gameplay still advances exactly once.
+        constexpr unsigned top=0x1fff000, pad=top+64;
+        Preserve<0x10a0> scratch(top-0x1000);
+        Preserve<4> suppress(discAddr::pads()-24);
+        std::memcpy(g_ram+top+32,extra.pad,8);
+        std::memcpy(g_ram+top+48,extra.buttons,8);
+        std::memcpy(g_ram+pad,extra.controller,88);
+        Cpu ui{};ui.budget=200000;
+        set32(ui.r[29],top);set32(ui.r[31],0x100000);
+        set32(ui.r[4],pad);set32(ui.r[5],top+32);set32(ui.r[6],top+48);
+        call(ui,regional(0x174410,0x1746f4u),0);
+        if(ui.pc!=0x100000){fail(inputProblem);return false;}
+        std::memcpy(loop.menuButtons,g_ram+pad+8,sizeof loop.menuButtons);
         std::swap(extra.view,loop.view[3]);
         std::swap(extra.tail,loop.tails[3]);
         std::swap(extra.pickupPressed,pickupPressed[3]);
@@ -6620,8 +6665,15 @@ bool startDiscFrame(Cpu &cpu){
             for(unsigned offset=0;offset<tail[1];){
                 auto record=tail+2+offset;
                 unsigned type=record[1]?record[2]:256;
-                if(extra.enabled && i==3 && isDiscChat(record[0])){
+                if(isDiscChat(record[0])){
+                    // All senders enter the same UI mailbox on confirmed input.
+                    // Preserve the original receiver for ordinary four-seat rooms.
                     onlineChat.receive(i,record+5,type);
+                    if(type==OnlineChat::limit && std::getenv("RTA_FIVE_REPLAY") && std::getenv("RTA_DISC_CHAT") &&
+                       std::all_of(record+5,record+5+type,[&](unsigned ch){return ch=='A'+i;}))
+                        std::fprintf(stderr,"[room] party chat delivered 121 P%u\n",i+1);
+                }
+                if(extra.enabled && i==3 && isDiscChat(record[0])){
                     const unsigned bytes=record[1]+2;
                     std::memmove(record,record+bytes,tail[1]-offset-bytes);
                     tail[1]-=bytes;
@@ -7473,6 +7525,7 @@ void finishDiscFrame(){
                         os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_CHAT")=="1";
     if(!loop.reset && !loop.ending && !discBrowserActive && !(loop.departing & (1u<<localSeat)) &&
        seats>=1 && localSeat<seats && ld32(regional(0x8e8ed8,0x8eb8d8u))<16 && ld32(layout().table+4*ld32(regional(0x8e8ed8,0x8eb8d8u)))==regional(0x31d82c,0x31e9acu)){
+        onlineChat.start(five::active?five::local:localSeat,lobbyState.heroNames);
         onlineChat.available=true;
         const unsigned top=0x1fff000, draft=regional(0x8e8a40,0x8eb440u), line=regional(0x8e8ac8,0x8eb4c8u);
         if(testChat && loop.tick==94 && localSeat==1){
@@ -7480,11 +7533,11 @@ void finishDiscFrame(){
             for(unsigned j=0;j<121;++j)sample+=char('A'+j%26);
             onlineChat.submit(sample);
         }
-        if(extra.enabled && five::local>=4){
-            if(loop.tick==94 && os::env("RTA_FIVE_REPLAY")=="1" && os::env("RTA_DISC_CHAT")=="1" &&
-               os::env("ROOM_LOOPBACK_ONLY")=="1")
-                onlineChat.submit(std::string(OnlineChat::limit,'A'+five::local));
-        }else if(auto message=onlineChat.take(); !message.empty()){
+        if(extra.enabled && loop.tick==94 && os::env("RTA_FIVE_REPLAY")=="1" &&
+           os::env("RTA_DISC_CHAT")=="1" && os::env("ROOM_LOOPBACK_ONLY")=="1")
+            onlineChat.submit(std::string(OnlineChat::limit,'A'+five::local));
+        // Extra seats send via collectDiscCommand when a full frame is free.
+        if(auto message=extra.enabled && five::local>=4?std::string{}:onlineChat.take(); !message.empty()){
             // 31DA74 removes the cursor space and queues the normal disc command.
             const unsigned n=unsigned(message.size());
             Preserve<4096> scratch(top-4096);
@@ -7868,6 +7921,13 @@ void finishDiscFrame(){
        loop.tick%50==0 && os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_MENU")=="1")
         std::fprintf(stderr,"[room] disc menu %u owners %d %d active %u pause %u\n",loop.tick,
                      int(ld32(regional(0x4f4074,0x4f5974u))),int(ld32(regional(0x4f40e8,0x4f59e8u))),ld32(regional(0x4f3f48,0x4f5848u)),ld32(regional(0x41b4f4,0x41cdf4u)));
+    if(extra.enabled && loop.tick>=1170 && loop.tick<=1770 && loop.tick%60==30 &&
+       os::env("RTA_FIVE_REPLAY")=="1" && os::env("RTA_NATIVE_MENU_REPLAY")=="1"){
+        const unsigned panel=regional(0x4f4040,0x4f5940u);
+        std::fprintf(stderr,"[room] native menu P%u tick=%u owner=%d other=%d active=%u page=%d\n",
+            five::local+1,loop.tick,int(ld32(panel+52)),int(ld32(panel+0x74+52)),
+            ld32(regional(0x4f3f48,0x4f5848u)),int(ld32(panel+80)));
+    }
     // Ask the disc to activate the real hub checkpoint from P2.
     if(!loop.reset && loop.tick==80 && localSeat==1 && areaKey==0xe48d64ec &&
        os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_CHECKPOINT")=="1"){

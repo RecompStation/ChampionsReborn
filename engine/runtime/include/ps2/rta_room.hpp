@@ -13,6 +13,8 @@ struct Cpu;
 namespace room {
 inline std::atomic<unsigned> effectCount{0};
 inline std::atomic<unsigned> deadPads{0};
+// ABGR colours indexed by logical room seat, even when the HUD puts the local hero first.
+inline constexpr unsigned seatColors[]={0x80394bff,0x8030df42,0x8022eaff,0x80ff6040,0x80efe059,0x80bd00df,0x80002eff,0x80eee8ee};
 inline std::atomic<bool> enteringAddress{false};
 inline std::atomic<const char*> roomNotice{nullptr};
 inline std::atomic<unsigned> pastedIP{0};
@@ -52,13 +54,34 @@ struct OnlineChat {
     std::string pending;
     // The disc chat renderer indexes just four hero records. Keep the
     // shared physical slot out of its name lookup in expanded sessions.
-    std::deque<std::string> received;
+    static constexpr unsigned offline=8;
+    std::atomic<unsigned> local{offline};
+    struct Line {
+        unsigned seat;
+        std::string name,text;
+        bool empty()const{return text.empty();}
+    };
+    std::deque<Line> received;
+    std::string heroes[8];
+    void start(unsigned seat,const unsigned char (&names)[8][15]){
+        if(local==seat)return;
+        std::lock_guard guard(lock);
+        for(unsigned i=0;i<8;++i){
+            heroes[i].clear();
+            for(unsigned char c:names[i]){
+                if(!c)break;
+                heroes[i]+=allowed(c)?char(c):'?';
+            }
+        }
+        local=seat;
+    }
     void receive(unsigned seat,const unsigned char* text,unsigned n){
+        if(seat>=offline || !n || n>limit)return;
         std::lock_guard guard(lock);
         if(received.size()>=32)received.pop_front();
-        received.push_back("P"+std::to_string(seat+1)+": "+std::string(reinterpret_cast<const char*>(text),n));
+        received.push_back({seat,heroes[seat].empty()?"P"+std::to_string(seat+1):heroes[seat],std::string(reinterpret_cast<const char*>(text),n)});
     }
-    std::string nextLine(){
+    Line nextLine(){
         std::lock_guard guard(lock);
         if(received.empty())return {};
         auto line=std::move(received.front());
@@ -71,7 +94,7 @@ struct OnlineChat {
         available=false;
         // Enter has already closed the SDL draft. Keep it until a free
         // command frame, even across a temporary travel interruption.
-        if(endSession){++session;received.clear();pending.clear();}
+        if(endSession){local=offline;++session;received.clear();pending.clear();}
     }
     bool submit(const std::string &text){return submit(text,session.load());}
     bool submit(const std::string &text,unsigned draftSession){
@@ -300,6 +323,8 @@ void discCheckpoint(unsigned object);
 void campaignComplete();
 void beginDiscCallbacks();
 void endDiscCallbacks();
+void beginDiscMenuPoll(bool inventory);
+void endDiscMenuPoll();
 void beginDiscBrowser();
 void serializeExtraOwner(unsigned dest);
 unsigned markerSeat(unsigned actor);

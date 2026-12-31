@@ -755,11 +755,14 @@ try
         int soak=0;
         var duration=args.SingleOrDefault(x=>x.StartsWith("--soak-minutes="));
         bool interaction=args.Contains("--native-interaction-replay");
+        bool menuReplay=args.Contains("--native-menu-replay");
         bool wipe=args.Contains("--native-wipe-replay");
+        if(menuReplay && (interaction || wipe || duration!=null || crashGuest || conSave || resumeCon!=null))
+            throw new ArgumentException("Run --native-menu-replay separately on a fresh native party");
         if(wipe && soak>0)throw new ArgumentException("Run wipe separately from the timed movement replay");
         if(duration!=null && (!int.TryParse(duration.Split('=')[1],out soak) || soak is <1 or >60))
             throw new ArgumentException("Expected --soak-minutes=1..60");
-        if((soak>0 || interaction || wipe) && (!expandedGame || nativeWrite || worldFixture!=null || !url.IsLoopback ||
+        if((soak>0 || interaction || wipe || menuReplay) && (!expandedGame || nativeWrite || worldFixture!=null || !url.IsLoopback ||
            args.Contains("--service") || Environment.GetEnvironmentVariable("RTA_DISC_TRAVEL")=="1" ||
            duel || nativeGate || nativeLoot || dialogueReplay || nativeShop))
             throw new ArgumentException("Stress replay requires a fresh local read-only native party without travel");
@@ -1074,6 +1077,7 @@ try
                     p.Environment["RTA_NATIVE_LOOT_REPLAY"]=nativeLoot?"1":"0";
                     p.Environment["RTA_NATIVE_GATE_REPLAY"]=nativeGate?"1":"0";
                     p.Environment["RTA_NATIVE_SHOP_REPLAY"]=nativeShop?"1":"0";
+                    p.Environment["RTA_NATIVE_MENU_REPLAY"]=menuReplay?"1":"0";
                     p.Environment["RTA_NATIVE_REVIVE_REPLAY"]=nativeRevive?"1":"0";
                     p.Environment["RTA_REVIVE_P5"]=reviveP5?"1":"0";
                     if(duel){
@@ -1294,6 +1298,16 @@ try
                             if(frame>=600 && frame<1450 && frame%24<6)wire[12]=64;
                         }
                         if(nativeWrite && frame>=1350 && frame<1850 && frame%60<6)wire[12]=64;
+                        if(menuReplay && seat>=4 && frame>=1200 && frame<1800 && frame%60<6){
+                            // Ordinary controller reports. P1-P4 stay idle as a control.
+                            switch(frame/60){
+                                case 20: wire[13]=1; break; // Select
+                                case >=21 and <=25: wire[12]=8; break; // R1 through Skills
+                                case 26: wire[12]=4; break; // L1
+                                case 27: wire[12]=32; break; // Circle
+                                case 28: case 29: wire[13]=8; break; // Start
+                            }
+                        }
                         if(seat==3 && frame>=360 && frame<390)wire[28]=160;
                         if(seat==4 && frame>=450 && frame<480)wire[29]=96;
                         if(seat>=5 && frame>=500+40*(seat-5) && frame<530+40*(seat-5))
@@ -1564,8 +1578,8 @@ try
                     int me=link.TestSlot+1,remote=me>=5?4:5;
                     if(expandedGame && url.IsLoopback && !args.Contains("--service") &&
                        Environment.GetEnvironmentVariable("RTA_DISC_CHAT")=="1")
-                        for(int sender=5;sender<=count;sender++)
-                            if(!log.Contains($"extra chat delivered 121 P{sender}"))
+                        for(int sender=1;sender<=count;sender++)
+                            if(!log.Contains((sender<5?"party":"extra")+$" chat delivered 121 P{sender}"))
                                 throw new Exception($"Missing chat from P{sender} on P{me}");
                     if(authorityReplay)VerifyAuthority(log,me,duel);
                     if(expandedGame && crashGuest){
@@ -1607,6 +1621,30 @@ try
                             if(!log.Contains($"native shop P{seat} buy=1 sale=1 isolated=1") ||
                                !log.Contains($"native concurrent P{seat} changed={count-1} restored={count-1}"))
                                 throw new Exception($"P{me} missed concurrent inventory and shop replay for P{seat}");
+                        if(menuReplay){
+                            int previous=0;
+                            for(int tick=1170; tick<=1770; tick+=60){
+                                bool inventoryOpen=me>=5 && tick is >=1230 and <=1590;
+                                string prefix=$"[room] native menu P{me} tick={tick} ";
+                                int index=log.IndexOf(prefix,previous,StringComparison.Ordinal);
+                                if(index<0)throw new Exception($"P{me} missing menu sample at {tick}");
+                                string menuState=log[index..log.IndexOf('\n',index)].TrimEnd();
+                                if(!menuState.Contains(inventoryOpen?" owner=3 other=-1 ":" owner=-1 other=-1 ") ||
+                                   inventoryOpen==menuState.Contains(" active=0 "))
+                                    throw new Exception($"Unexpected P{me} menu at {tick}: {menuState}");
+                                if(inventoryOpen){
+                                    int expectedPage=tick==1590?4:(tick-1230)/60;
+                                    if(!menuState.EndsWith($" page={expectedPage}",StringComparison.Ordinal))
+                                        throw new Exception($"Unexpected P{me} inventory tab at {tick}: {menuState}");
+                                }
+                                // Online pause draws the local menu while the world keeps running.
+                                var interval=log.AsSpan(previous,index-previous);
+                                if(interval.Contains(" pause visible ",StringComparison.Ordinal)!=(me>=5 && tick==1710) ||
+                                   interval.Contains(" pause inactive ",StringComparison.Ordinal)!=(me>=5 && tick==1770))
+                                    throw new Exception($"Unexpected P{me} pause transition before tick {tick}");
+                                previous=index;
+                            }
+                        }
                         commonWorld??=samples;
                         for(int sample=0;sample<Math.Min(samples.Length,commonWorld.Length);sample++)
                             if(samples[sample]!=commonWorld[sample])

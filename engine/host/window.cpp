@@ -849,7 +849,7 @@ void set_notice(const std::string &text);
 static bool textHeld[SDL_NUM_SCANCODES]{};
 static bool chatting=false;
 static std::string chatDraft;
-static std::string chatLines;
+static quickmenu::ChatWindow chatWindow;
 static unsigned draftSession=0;
 int mouse_input(Uint8 button);
 static SDL_Scancode openingKey=SDL_SCANCODE_UNKNOWN;
@@ -1307,7 +1307,7 @@ void window_pixels(int &w, int &h) {
 // Makes the panel (the menu, or the note after it) for the window's size and hands it to the one who draws (or takes it away).
 void menu_paint(bool show_again = true) {
     if (show_again) g_menu_redraw = true;
-    g_overlay_on = chatting || !chatLines.empty() || g_waiting_save || g_waiting_rewards || g_menu.is_open() || !g_note_text.empty() || g_animation_hint || !g_title_version.empty();
+    g_overlay_on = chatting || chatWindow.visible || g_waiting_save || g_waiting_rewards || g_menu.is_open() || !g_note_text.empty() || g_animation_hint || !g_title_version.empty();
     if (!g_overlay_on) {
 #ifdef PS2_GPU
         if (g_gpu_present) ps2::gs::gpu::set_overlay(nullptr, 0, 0, 0, 0);
@@ -1333,14 +1333,12 @@ void menu_paint(bool show_again = true) {
             v.key_note = g_key_note;
         }
         g_menu.draw(w, h, v, g_menu_picture);
-    } else if (chatting) {
-        quickmenu::Menu::draw_note(w,h,chatLines,g_menu_picture,"Chat: "+chatDraft+"_");
+    } else if (chatting || (chatWindow.visible && !g_waiting_rewards && !g_waiting_save)) {
+        chatWindow.draw(w,h,g_menu_picture,chatting?&chatDraft:nullptr,g_note_text);
     } else if (g_waiting_rewards) {
         quickmenu::Menu::draw_note(w, h, "Waiting for kill rewards before saving...", g_menu_picture, "Back to cancel");
     } else if (g_waiting_save) {
         quickmenu::Menu::draw_note(w, h, "Waiting for player to save...", g_menu_picture);
-    } else if (!chatLines.empty()) {
-        quickmenu::Menu::draw_note(w,h,chatLines,g_menu_picture,g_note_text);
     } else if (!g_note_text.empty()) {
         quickmenu::Menu::draw_note(w, h, g_note_text, g_menu_picture);
     } else if (g_animation_hint) {
@@ -1979,28 +1977,19 @@ void poll() {
         g_note_until=SDL_GetTicks()+6500;
         if(!g_menu.is_open())menu_paint(false);
     }
-    // Show simultaneous senders together. Room notices have their own
-    // lifetime and must never replace an incoming message.
-    static unsigned visibleSession=0;
-    static unsigned visibleLines=0;
-    static Uint32 chatUntil=0;
     auto& mailbox=ps2::room::onlineChat;
-    bool repaintChat=false;
-    if(visibleSession!=mailbox.session || (visibleLines && Sint32(chatNow-chatUntil)>=0)){
-        visibleSession=mailbox.session.load();
-        visibleLines=0;
-        chatLines.clear();
+    bool repaintChat=chatWindow.expire(chatNow);
+    if(chatWindow.session!=mailbox.session){
+        chatWindow={};
+        chatWindow.session=mailbox.session.load();
         repaintChat=true;
     }
-    if(!g_menu.is_open() && !g_waiting_save && !g_waiting_rewards){
-        while(visibleLines<4){
-            auto line=mailbox.nextLine();
-            if(line.empty())break;
-            if(visibleLines++)chatLines+='\n';
-            chatLines+=line;
-            chatUntil=chatNow+4500;
-            repaintChat=true;
-        }
+    chatWindow.local=mailbox.local.load();
+    for(;;){
+        auto line=mailbox.nextLine();
+        if(line.empty())break;
+        chatWindow.receive({line.seat,std::move(line.name),std::move(line.text)},chatNow);
+        repaintChat=true;
     }
     if(repaintChat)menu_paint(false);
     warnedCharacter=mismatch;

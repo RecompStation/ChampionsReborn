@@ -81,10 +81,17 @@ inline Library read(std::istream& s){
 }
 inline const Library& library(){
     static const Library loaded=[](){
+        // A read-only Native Party card lives in an isolated temporary
+        // directory. Its art stays beside the launcher's import library.
+        const auto party=std::getenv("RTA_NATIVE_PARTY");
+        const auto readOnly=std::getenv("RTA_READONLY");
+        const bool isolated=party && *party && readOnly && std::strcmp(readOnly,"1")==0;
 #ifdef _WIN32
-        auto root=_wgetenv(L"RTA_SAVES");
+        auto root=isolated?_wgetenv(L"RTA_LOBBY_LIBRARY"):nullptr;
+        if(!root || !*root)root=_wgetenv(L"RTA_SAVES");
 #else
-        auto root=std::getenv("RTA_SAVES");
+        auto root=isolated?std::getenv("RTA_LOBBY_LIBRARY"):nullptr;
+        if(!root || !*root)root=std::getenv("RTA_SAVES");
 #endif
         if(!root || !*root)return Library{};
         std::ifstream file(std::filesystem::path(root).parent_path()/"Reborn.assets",std::ios::binary);

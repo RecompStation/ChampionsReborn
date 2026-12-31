@@ -2,6 +2,7 @@
 #include "champions/frame.hpp"
 #include "ps2/rta_campaign.hpp"
 #include "ps2/rta_con_music.hpp"
+#include "ps2/rta_fifth.hpp"
 #include "champions/heightfield.hpp"
 #include "champions/entities.hpp"
 #include "ps2/rta_live.hpp"
@@ -31,7 +32,10 @@ struct Terrain : champions::display::MaterialLibrary {
         return color;
     }
     bool importCollision(std::span<const Byte> bytes){
-        return collision.importWorld(bytes);
+        // Both the disc and the CON archive paths need the same spawn grid.
+        bool ok=collision.importWorld(bytes);
+        fifth::terrain(collision);
+        return ok;
     }
     void readCollision(const Bank::Placement& place){
         auto start=area(place);
@@ -195,6 +199,7 @@ struct Terrain : champions::display::MaterialLibrary {
         drawn=cleared=false;groups.clear();visible.clear();triangles.clear();words=0;
         files.library.collect();files.library.ready.clear();
         collision={};spatial={};world={};world.reset(0);
+        fifth::terrain(collision);
         sources.clear();images.clear();maps.clear();mipLevels.clear();normalMaps.clear();normalWords=0;materials.clear();pixels=missing=next=end=0;
     }
     Id material(const Byte* p,Id instance){
@@ -439,8 +444,8 @@ struct Terrain : champions::display::MaterialLibrary {
                 }
                 for(auto& texture:part.textures)asset.textures.push_back(std::move(texture));
             }
-            if(trip || cave)std::fprintf(stderr,"[travel] visiting %s pages=%zu\n",trip?trip->name.c_str():cave->location.c_str(),pages.size());
         }
+        if(trip || cave)std::fprintf(stderr,"[travel] visiting %s pages=%zu\n",trip?trip->name.c_str():cave->location.c_str(),pages.size());
         // Asset slot zero is untextured. Live terrain uses dense texture IDs.
         for(auto& m:asset.scene.meshes){
             champions::assets::require(m.material && m.material<=asset.textures.size());

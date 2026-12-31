@@ -317,10 +317,27 @@ void rumble(int port) {
     static Uint32 sent[4] = {};
     SDL_GameController *pad = seatPad(port);
     if (!pad) return;
-    const std::uint16_t motors = ps2::pad_rumble(port);
+    // A latched PS2 command must not renew the SDL pulse indefinitely.
+    // Require sustained silence after a fault, including across respawn.
+    static Uint32 started[4]{},lastActive[4]{};
+    static bool running[4]{},blocked[4]{};
+    const Uint32 now = SDL_GetTicks();
+    auto motors = ps2::pad_rumble(port);
+    if(ps2::room::deadPads.load(std::memory_order_relaxed)&(1u<<port)){
+        blocked[port]=true;
+        lastActive[port]=now;
+        motors=0;
+    }else if(motors & 0xf001u){
+        if(!running[port])started[port]=now;
+        running[port]=true;
+        lastActive[port]=now;
+        if(now-started[port]>=2000)blocked[port]=true;
+        if(blocked[port])motors=0;
+    }else if(now-lastActive[port]>=250){
+        running[port]=blocked[port]=false;
+    }
     const double strong = (motors >> 8) < 16 ? 0.0 : std::sqrt((motors >> 8) / 255.0);
     const bool weak = motors & 1u;
-    const Uint32 now = SDL_GetTicks();
     if (std::fabs(strong - last_strong[port]) <= 0.08 && weak == last_weak[port] && (!(strong > 0.0 || weak) || now - sent[port] < 100)) return;
     if (g_pad_log && (strong != last_strong[port] || weak != last_weak[port]))
         std::fprintf(stderr, "[pad] frame %llu port %d rumble: large motor %u, small motor %s\n", static_cast<unsigned long long>(ps2::frames_run()), port + 1,
@@ -831,6 +848,7 @@ void set_notice(const std::string &text);
 static bool textHeld[SDL_NUM_SCANCODES]{};
 static bool chatting=false;
 static std::string chatDraft;
+static quickmenu::ChatWindow chatWindow;
 static unsigned draftSession=0;
 int mouse_input(Uint8 button);
 static SDL_Scancode openingKey=SDL_SCANCODE_UNKNOWN;
@@ -1277,7 +1295,7 @@ void window_pixels(int &w, int &h) {
 // Makes the panel (the menu, or the note after it) for the window's size and hands it to the one who draws (or takes it away).
 void menu_paint(bool show_again = true) {
     if (show_again) g_menu_redraw = true;
-    g_overlay_on = chatting || g_waiting_save || g_waiting_rewards || g_menu.is_open() || !g_note_text.empty() || g_animation_hint || !g_title_version.empty();
+    g_overlay_on = chatting || chatWindow.visible || g_waiting_save || g_waiting_rewards || g_menu.is_open() || !g_note_text.empty() || g_animation_hint || !g_title_version.empty();
     if (!g_overlay_on) {
 #ifdef PS2_GPU
         if (g_gpu_present) ps2::gs::gpu::set_overlay(nullptr, 0, 0, 0, 0);
@@ -1303,8 +1321,8 @@ void menu_paint(bool show_again = true) {
             v.key_note = g_key_note;
         }
         g_menu.draw(w, h, v, g_menu_picture);
-    } else if (chatting) {
-        quickmenu::Menu::draw_note(w,h,"Chat: "+chatDraft+"_",g_menu_picture);
+    } else if (chatting || (chatWindow.visible && !g_waiting_rewards && !g_waiting_save)) {
+        chatWindow.draw(w,h,g_menu_picture,chatting?&chatDraft:nullptr,g_note_text);
     } else if (g_waiting_rewards) {
         quickmenu::Menu::draw_note(w, h, "Waiting for kill rewards before saving...", g_menu_picture, "Back to cancel");
     } else if (g_waiting_save) {
@@ -1947,6 +1965,21 @@ void poll() {
         g_note_until=SDL_GetTicks()+6500;
         if(!g_menu.is_open())menu_paint(false);
     }
+    auto& mailbox=ps2::room::onlineChat;
+    bool repaintChat=chatWindow.expire(chatNow);
+    if(chatWindow.session!=mailbox.session){
+        chatWindow={};
+        chatWindow.session=mailbox.session.load();
+        repaintChat=true;
+    }
+    chatWindow.local=mailbox.local.load();
+    for(;;){
+        auto line=mailbox.nextLine();
+        if(line.empty())break;
+        chatWindow.receive({line.seat,std::move(line.name),std::move(line.text)},chatNow);
+        repaintChat=true;
+    }
+    if(repaintChat)menu_paint(false);
     warnedCharacter=mismatch;
     pollAssignment();
     for (int port = 0; port < 4; ++port) poll_port(port);

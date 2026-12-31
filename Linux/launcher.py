@@ -88,9 +88,12 @@ def detect(path, cache):
     return profile
 
 
+MAX_INSTANCES = 8
+
+
 def reserve_instance():
     import fcntl
-    for number in range(1, 5):
+    for number in range(1, MAX_INSTANCES + 1):
         handle = (DATA/f".instance-{number}.lock").open("a+b")
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -98,7 +101,7 @@ def reserve_instance():
             handle.close()
             continue
         return number, handle
-    raise ValueError("Four Champions instances are already open.")
+    raise ValueError("Eight Champions instances are already open.")
 
 
 def cleanup_updates():
@@ -110,7 +113,7 @@ def cleanup_updates():
     # holds a slot. GUI workers and --build-only skip this entry point.
     try:
         with ExitStack() as locks:
-            for n in range(2,5):
+            for n in range(2, MAX_INSTANCES + 1):
                 handle=locks.enter_context((DATA/f".instance-{n}.lock").open("a+b"))
                 fcntl.flock(handle,fcntl.LOCK_EX | fcntl.LOCK_NB)
             cleanup(ROOT)
@@ -297,7 +300,7 @@ def main():
     # The GUI keeps its instance lock across builds, Play and game exit.
     # Its child inherits the same locked file description on stdin.
     slot = os.environ.get("RTA_LAUNCH_SLOT")
-    if slot in ("1","2","3","4") and os.path.samestat(os.fstat(0),(DATA/f".instance-{slot}.lock").stat()):
+    if slot in map(str, range(1, MAX_INSTANCES + 1)) and os.path.samestat(os.fstat(0),(DATA/f".instance-{slot}.lock").stat()):
         import fcntl
         fcntl.flock(0, fcntl.LOCK_EX | fcntl.LOCK_NB)
         return run(options,int(slot))
@@ -478,6 +481,21 @@ def run_session(options, number, resources):
     import rta_library
     saves.mkdir(parents=True,exist_ok=True)
     session = progress if number==1 else saves
+    from updates import room_url
+    base = INSTALL_ROOT
+    url = room_url(base) if not options.offline else ""
+    bridge = ROOT/"Linux/Bridge"
+    if url and not bridge.is_file() and not shutil.which("dotnet"):
+        print("Starting offline. Install the .NET 10 SDK for Internet Game.",file=sys.stderr)
+        url = ""
+    if url:
+        import mmap
+        with binary.open("rb") as stream, mmap.mmap(stream.fileno(),0,access=mmap.ACCESS_READ) as runner:
+            if runner.find(b"RTA_NATIVE_PARTY_SAVES")==-1:
+                raise ValueError("Rebuild Return to Arms in the first launcher window to update multiplayer.")
+        if number!=1:
+            import tempfile
+            session = saves = Path(resources.enter_context(tempfile.TemporaryDirectory(prefix="ChampionsSession-")))
     if number!=1:
         print("Shared progress is read-only here. Save permanently in the first window.")
     progress.mkdir(parents=True, exist_ok=True)
@@ -489,6 +507,14 @@ def run_session(options, number, resources):
              RTA_MODES=",".join(MODES),RTA_WIDTH=w,RTA_HEIGHT=h,RTA_ASPECT=RATIOS[aspect],
              RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",RTA_INSTANCE=str(number),PS2_WINDOW_TITLE="Champions Reborn"+suffix+(" (temporary saves)" if number>1 else ""))
     visual=visual_settings(data)
+    original_visual=visual
+    # The shared room bridge enables party support and grants saves to the first instance.
+    for key in ("RTA_NATIVE_PARTY","RTA_NATIVE_PARTY_SAVES","RTA_NATIVE_FIVE","RTA_FIVE_NATIVE_TEST",
+                "RTA_FIFTH_PROTOTYPE","RTA_FIFTH_SCRIPT","RTA_LOBBY_LIBRARY"):
+        env.pop(key,None)
+    if url and number!=1:
+        env["RTA_LOBBY_LIBRARY"]=str(progress)
+        env["RTA_SAVES"]=str(session)
     env["RTA_CONTENT_HASH"], env["RTA_CONTENT_V1"] = digest, payload
     env.pop("RTA_CON_PROFILE", None)
     env["RTA_CON_ROOT"]=str(CAMPAIGNS)
@@ -549,21 +575,12 @@ def run_session(options, number, resources):
         env["PS2_PAD_LOG"]="1"
     env.pop("RTA_ROOM_CONFIGURED",None)
     env.pop("RTA_ROOM_PIPE",None)
-    if options.offline:
-        env.pop("RTA_ROOM_URL",None)
+    env.pop("RTA_ROOM_URL",None)
     cmd=[str(binary),"--disc",str(path),"--fullscreen" if full else "--window",
          "--game-dir","games/"+game,"--quick-dir",str(saves),"--no-record","--memcard",str(session/"session")]
     if aspect:
         cmd.append("--widescreen")
-    from updates import room_url
-    base = INSTALL_ROOT
-    url = room_url(base)
-    env.pop("RTA_ROOM_URL",None)
-    bridge = ROOT/"Linux/Bridge"
-    if not options.offline and url and not bridge.is_file() and not shutil.which("dotnet"):
-        print("Starting offline. Install the .NET 10 SDK for Internet Game.",file=sys.stderr)
-        options.offline=True
-    if not options.offline and url:
+    if url:
         env["RTA_ROOM_URL"] = url
         env["RTA_PROJECT_ROOT"] = str(base)
         if bridge.is_file():
@@ -627,7 +644,10 @@ def run_session(options, number, resources):
                 (data/"graphics-api.txt").write_text(api_line[1])
             visual_line=re.fullmatch(r"\[rta-visual\] ([0-9]{1,10})",line.strip())
             if visual_line and int(visual_line[1])<=VISUAL_MASK:
-                (data/"visual.txt").write_text(visual_line[1])
+                flags=int(visual_line[1])
+                if url or env.get("RTA_CON_ASSETS"):
+                    flags=(flags&~NATIVE_MODE)|(original_visual&NATIVE_MODE)
+                (data/"visual.txt").write_text(str(flags))
             confirm=re.fullmatch(r"\[rta-confirm-campaign\] ([01])",line.strip())
             if confirm:
                 (data/"confirm-campaign.txt").write_text(confirm[1])

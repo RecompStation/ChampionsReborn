@@ -8,6 +8,15 @@ namespace ps2::live {
 // Resolve a part once against the local disc, then use the complete ISO
 // strip list. The graphics thread never reads an uploaded joint palette.
 struct ModelAssets {
+    // A fifth-seat visual carries the disc lookup key and signature only.
+    // Local parts still require the original byte-for-byte match.
+    static unsigned prefixSignature(const bridge::Models::Part& part){
+        return part.castSeat==5?load<unsigned>(part.prefix+4):champions::content::check(part.prefix,64);
+    }
+    static bool matchesPrefix(const bridge::Models::Part& part,const Byte* bytes){
+        if(part.castSeat==5)return champions::content::check(bytes,64)==prefixSignature(part);
+        return !std::memcmp(bytes,part.prefix,64);
+    }
     struct Piece {
         Strip strip;unsigned count;
         mutable std::shared_ptr<const champions::display::Geometry> mesh;
@@ -160,7 +169,7 @@ struct ModelAssets {
         auto it=std::lower_bound(segments.begin(),segments.end(),at+8,
             [](auto& s,Key addr){return s.location<addr;});
         if(it==segments.end() || it->location!=at+8 ||
-           it->signature!=champions::content::check(e.key.prefix,64))return false;
+           it->signature!=prefixSignature(e.key))return false;
         for(;it!=segments.end() && it->location<at+e.key.bytes;++it){
             if((it->location-at-8)%16)continue;
             if(e.pieces.size()>=2048)return false;
@@ -236,7 +245,7 @@ struct ModelAssets {
                     unsigned size=std::min(part.bytes,part.appearanceBytes);
                     bank.disc.clear();
                     if(!bank.disc.seekg(at) || !bank.disc.read(reinterpret_cast<char*>(sample),size) ||
-                       std::memcmp(sample,p,64))continue;
+                       !matchesPrefix(part,sample))continue;
                     if(!pass && skin==champions::none)skin=material;
                     if(champions::content::check(sample,size)!=part.appearanceMesh)continue;
                     if(pass && material==champions::none)material=skin;
@@ -248,7 +257,7 @@ struct ModelAssets {
                         auto first=std::lower_bound(bank.segments.begin(),bank.segments.end(),at+8,
                             [](const auto& s,Key addr){return s.location<addr;});
                         if(first!=bank.segments.end() && first->location==at+8 &&
-                           first->signature==champions::content::check(p,64))skin=material;
+                           first->signature==prefixSignature(part))skin=material;
                     }
                     if(pass && material==champions::none && kind==1)material=skin;
                     const auto tail=at+part.tailOffset+8;
@@ -265,7 +274,7 @@ struct ModelAssets {
                     Byte header[64];
                     bank.disc.clear();
                     if(!bank.disc.seekg(at) || !bank.disc.read(reinterpret_cast<char*>(header),64) ||
-                       std::memcmp(header,p,64))continue;
+                       !matchesPrefix(part,header))continue;
                     std::vector<Byte> bytes(part.bytes);
                     if(!bank.disc.seekg(at) || !bank.disc.read(reinterpret_cast<char*>(bytes.data()),bytes.size()))continue;
                     for(unsigned offset=0;offset+8<part.bytes;offset+=16){

@@ -2,6 +2,7 @@
 from pathlib import Path
 import hashlib
 import json
+import struct
 import sys
 import tempfile
 import unittest
@@ -14,6 +15,23 @@ import rta_con_select as selection
 
 
 class CampaignCache(unittest.TestCase):
+    def test_assembled_map(self):
+        from con_forest import Room,assemble_map
+        # Source sector (1,0), local cell (2,3). Sector occupancy is
+        # column-major, while the index table and map cells are row-major.
+        for turn,(x,y,flags) in enumerate(((8,3,0),(-4,8,160),(-9,-4,96),(3,-9,192))):
+            world=bytearray(1024)
+            struct.pack_into("<I",world,112,160)
+            struct.pack_into("<I",world,128,768)
+            struct.pack_into("<II",world,196,1,320)
+            world[320+12+4]=1
+            struct.pack_into("<h",world,320+134+4,1)
+            struct.pack_into("<H",world,768+72+2*(3*6+2),0xf301)
+            assemble_map(world,[Room(1,0,2,1,turn,2,-1)],(120,0,0))
+            self.assertEqual(struct.unpack_from("<II",world,112),(0,0))
+            self.assertEqual(struct.unpack_from("<hhHH",world,1024),(1-x-13,1-y+6,3,3))
+            self.assertEqual(struct.unpack_from("<H",world,1040)[0],0x301|flags)
+
     def test_update_stages(self):
         with tempfile.TemporaryDirectory() as tmp:
             base=Path(tmp).resolve()

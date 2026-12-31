@@ -17,6 +17,22 @@ CURRENT_RUNTIME = (b'RTA_CLASSES_V2 RTA_UNASSIGNED_V1 RTA_GROUPS_V1 RTA_LINKS_V1
 
 
 class Profiles(unittest.TestCase):
+    def test_party_marker_layout(self):
+        script = (ROOT / "engine/scripts/rta_prompt.py").read_text()
+        code = ("import re\n" + script[script.index("def unit_for"):script.index("# Keep addresses local")] +
+                script[script.index("def layout_value"):script.index("# A new font run")] +
+                next(line for line in script.splitlines() if line.startswith('layout_value("scenePartyMarker"')))
+        for game, site in (("rta", "1BC200"), ("rta-eu-101", "1BCF20")):
+            profile = self.profiles[game]
+            context = dict(profile=profile, hooks=profile["hooks"], base=self.root)
+            unit = self.root / "unit_002F.cpp"
+            unit.write_text(f"L_00{site}:\n    set32(c.r[17], c.r[16].w[0] + 16u);\nL_00123456:\n")
+            exec(code, context)
+            first = unit.read_text()
+            self.assertEqual(first.count("ps2::scene::nativePartyMarker(c);"), 1)
+            exec(code, context)
+            self.assertEqual(first, unit.read_text())
+
     def test_arena_deadlines(self):
         import rta_simulation as sim
         for unit, block in ((0x5b, "26E184"), (0x69, "2A4754")):
@@ -237,6 +253,12 @@ class Profiles(unittest.TestCase):
 
     def test_profile_layouts(self):
         us, eu = self.profiles["rta"], self.profiles["rta-eu-101"]
+        import rta_simulation as sim
+        # Each native item pickup must contribute once to the same world
+        # checksum, regardless of whether the item was placed or dropped.
+        for hook, pal in (("itemPickup", "155000"), ("placedPickup", "159B2C")):
+            self.assertIn(hook, us["hooks"])
+            self.assertEqual(sim.EVENTS[pal], "itemPickup")
         # Only the verified USA layout provides the legacy event replay hooks.
         # A missing shared hook or a new unreviewed exception must still fail.
         online = set("""
@@ -248,6 +270,7 @@ class Profiles(unittest.TestCase):
         """.split())
         required = set("""
             nativeCommand hostEvents discCollect discStart discCheckpoint discBrowser discBrowserEnd discEnd discCallbacksEnd discPredict discClone discLastGuest discComm
+            discInventoryPoll discInventoryPollEnd discPausePoll discPausePollEnd
             campaignPick campaignComplete lobbyPaint lobbyImport lobbyCreate lobbyCancel lobbyFinish
             armorFamily armorPrefix poseStart poseDone curveStep curveCommit sceneProjection sceneView
             sceneMap sceneIcon scenePanel sceneClip sceneQuad sceneIconEnd

@@ -319,7 +319,7 @@ class Desktop:
         self.con_hint=c.create_text(30,self.header+370,text="Keep both ISOs available."
                       if self.number==1 else "Temporary saves in this instance. Use the first window to save permanently.",
                       anchor="w",tags="Play",fill=INK,font=("DejaVu Sans",-14))
-        action("Play",self.launch,0,354,342,True)
+        action("Play",self.launch,0,354,174,True)
 
     def display_page(self):
         p=self.page("Display","Display settings")
@@ -660,7 +660,7 @@ class Desktop:
             return
         try:
             with ExitStack() as locks:
-                for slot in range(2,5):
+                for slot in range(2, self.app.MAX_INSTANCES + 1):
                     handle=locks.enter_context((self.app.DATA/f".instance-{slot}.lock").open("a+b"))
                     fcntl.flock(handle,fcntl.LOCK_EX | fcntl.LOCK_NB)
                 message=rta_content.repair(self.app.ROOT/"Content")
@@ -791,7 +791,7 @@ class Desktop:
                 reasons.append(str(error))
         self.con_ready=ready
         if self.number==1:
-            hint="Keep both ISOs available."
+            hint="Keep both ISOs available. With online play enabled, the game uses the Reborn Renderer."
             if built and con and not ready:
                 hint=reasons[0] if reasons else "Selected CON ISO has no verified registration."
             if compatible:

@@ -283,7 +283,9 @@ void latch_pads() {
     // A failed room still has a multiplayer party in the running game.
     // Leave neutral virtual pads plugged in until the title menu closes it.
     if(online && room::phase()==room::failed){
-        if(partyV1){
+        if(room::guestReturning()){
+            for(auto& pad:pads){pad=PadSample{};pad.connected=true;}
+        }else if(partyV1){
             const auto local=pads[0];
             for(auto& pad:pads) pad=PadSample{};
             ownedSlot=room::retainedSlot(ownedSlot);

@@ -18,7 +18,7 @@ partial class Champions {
         if(instance!=1 || Checkout || !Directory.Exists(updates))return;
         try{
             // Old launchers hold these slots through game exit, too.
-            for(int n=2;n<=4;n++){
+            for(int n=2;n<=MaxInstances;n++){
                 if(Mutex.TryOpenExisting(@"Local\RTAChampionsLauncher"+n,out var other)){
                     other.Dispose();
                     return;

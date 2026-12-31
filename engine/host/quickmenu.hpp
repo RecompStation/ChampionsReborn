@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <utility>
 
 namespace quickmenu {
 
@@ -41,6 +42,26 @@ struct Values {
 struct Picture {
     std::vector<std::uint32_t> rgba;
     int width = 0, height = 0, x = 0, y = 0;
+};
+
+struct ChatWindow {
+    struct Message {unsigned seat; std::string name,text;};
+    std::vector<Message> history;
+    unsigned session=0,local=0;
+    std::uint32_t lastMessage=0;
+    bool visible=false;
+    void receive(Message message,std::uint32_t now){
+        if(history.size()>=12)history.erase(history.begin());
+        history.push_back(std::move(message));
+        lastMessage=now;
+        visible=true;
+    }
+    bool expire(std::uint32_t now){
+        if(!visible || now-lastMessage<10000)return false;
+        visible=false;
+        return true;
+    }
+    void draw(int w,int h,Picture& out,const std::string* draft,const std::string& notice)const;
 };
 
 class Menu {

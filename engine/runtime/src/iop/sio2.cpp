@@ -73,6 +73,7 @@ constexpr std::size_t kCardBytes = static_cast<std::size_t>(kPageBytes) * kPages
 struct Card {
     bool con=false; // bind asynchronous writes to the card that produced them
     unsigned guest=0;
+    unsigned nativeOwner=0, nativeEpoch=0;
     unsigned hostEpoch=0;
     std::string guestIdentity;
     bool present = false;
@@ -81,6 +82,7 @@ struct Card {
     std::string crash_file;  // where the card goes after a crash (never over `file`)
     os::FileLock owner;      // "<--memcard file>.lock", held for the whole run: no second run uses the same card
     std::string worldMount;
+    campaign::Entry::DefeatImage defeats;
     bool backed_up = false;  // a copy of the card file went to its backups folder on this run (or the newest one there was the same)
     std::chrono::steady_clock::time_point backup_time{};
     std::vector<std::uint8_t> data;
@@ -118,19 +120,51 @@ Card g_card;
 struct SessionImage {
     unsigned revision=0, campaignRevision=0;
     std::vector<std::uint8_t> scratch;
+    std::string identity;
+    bool staged=false;
+    static std::string ownerIdentity(bool con){
+        const auto& hero=room::lobbyState.character;
+        if(room::saveAccess.nativeOwner)
+            return hero.size()==0x4c30 ? hero.substr(0,32)+hero.substr(80,8) : std::string{};
+        return con && room::saveAccess.local ? hero.substr(0,32) : std::string{};
+    }
+    static void commitNative();
     std::vector<std::uint8_t>& select(Card& card, bool writing){
-        const auto& access=room::saveAccess;
+        auto& access=room::saveAccess;
         const auto& entry=ps2::campaign::kelethin;
-        const bool temporary=entry.selected.load()!=card.con || access.temporary();
-        if(campaignRevision!=entry.revision || revision!=access.revision || !temporary){
+        const bool native=access.network && access.nativeOwner;
+        const bool atomic=access.stagedSave();
+        const bool continuing=staged && revision==access.revision && !scratch.empty();
+        const bool temporary=entry.selected.load()!=card.con || access.temporary() ||
+            (atomic && ((room::nativeEvents.load()&512u) ||
+             (native && room::lobbyState.character.size()!=0x4c30) ||
+             (card.con && access.local && room::lobbyState.character.size()<32) ||
+             (continuing && campaignRevision!=entry.revision)));
+        if(atomic && temporary && (continuing || (writing && access.permitted)))
+            access.interrupted=true;
+        if(campaignRevision!=entry.revision || revision!=access.revision ||
+           (!temporary && !atomic) || staged!=(atomic && !temporary)){
             scratch.clear();
+            staged=atomic && !temporary;
             campaignRevision=entry.revision;
             revision=access.revision;
         }
-        if(writing && temporary && scratch.empty())scratch=card.data;
-        if(writing && !temporary && card.con && access.network && !access.local && access.permitted)
+        if(writing && (temporary || atomic) && scratch.empty()){
+            if(native)std::fprintf(stderr,"[mc] native P%u staging=%u revision=%u slot=%u permitted=%u bound=%u size=%zu mismatch=%u campaign=%u/%u\n",
+                access.nativeOwner,unsigned(staged),access.revision,access.owner,unsigned(access.permitted),unsigned(access.nativeBound),
+                room::lobbyState.character.size(),room::nativeEvents.load()&512u,unsigned(entry.selected.load()),unsigned(card.con));
+            scratch=card.data;
+            if(staged)identity=ownerIdentity(card.con);
+        }
+        if(writing && staged)access.commitNative=commitNative;
+        if(writing && !temporary && !atomic)card.defeats=campaign::kelethin.snapshotDefeats();
+        if(writing && !temporary && !atomic && card.con && access.network && !access.local && access.permitted)
             card.hostEpoch=room::conSaveEpoch.load()&~1u;
-        if(writing && !temporary && card.con && access.network && access.local){
+        if(writing && !temporary && !atomic && !card.dirty && card.nativeOwner){
+            card.nativeOwner=card.nativeEpoch=card.guest=0;
+            card.guestIdentity.clear();
+        }
+        if(writing && !temporary && !atomic && card.con && access.network && access.local){
             // Bind at write time. Publication may happen after the lobby closes.
             card.guest=access.local;
             card.guestIdentity=room::lobbyState.character.substr(0,32);
@@ -138,6 +172,32 @@ struct SessionImage {
         return scratch.empty()?card.data:scratch;
     }
 } sessionImage;
+void SessionImage::commitNative(){
+    auto& card=g_card;
+    std::lock_guard<std::mutex> hold(card.lock);
+    const auto& access=room::saveAccess;
+    const auto& entry=ps2::campaign::kelethin;
+    auto& image=sessionImage;
+    if(!access.stagedSave() || access.temporary() || (room::nativeEvents.load()&512u) ||
+       !image.staged || image.revision!=access.revision || image.scratch.empty() ||
+       image.campaignRevision!=entry.revision || card.con!=entry.selected.load() ||
+       image.identity!=ownerIdentity(card.con))return;
+    // Expanded sessions use the native owner serializer. Standard parties
+    // keep their original RTA world or CON host/guest publication format.
+    card.guestIdentity=image.identity;
+    card.nativeOwner=access.nativeOwner;
+    card.nativeEpoch=access.nativeOwner?access.nativeEpoch:0;
+    card.guest=(access.nativeOwner || card.con)?access.local:0;
+    card.defeats=campaign::kelethin.snapshotDefeats();
+    card.hostEpoch=card.con && !access.local ? room::conSaveEpoch.load()&~1u : 0;
+    card.data.swap(image.scratch);
+    std::fprintf(stderr,"[mc] %s P%u browser confirmed revision=%u\n",card.nativeOwner?"native":"authority",
+                 card.nativeOwner?card.nativeOwner:access.local+1,image.revision);
+    image.scratch.clear();
+    image.staged=false;
+    card.quiet=0;
+    card.dirty=true;
+}
 Dma g_dma[2];
 
 void no_device() { g_stat |= 0xC000u | (0x10000u << (g_index & 15u)); }
@@ -624,11 +684,24 @@ struct SavePipe {
     }
 };
 #endif
+template<class Read>
+bool readDefeats(Read read,std::string& bytes){
+    std::uint32_t n{};
+    if(!read(reinterpret_cast<std::uint8_t*>(&n),4) || n>262144)return false;
+    bytes.resize(n);
+    return !n || read(reinterpret_cast<std::uint8_t*>(bytes.data()),n);
+}
 bool rta_transfer(Card &c, bool save, const char* request=nullptr) {
     if(save && os::env("RTA_READONLY")=="1")return true;
     c.data.resize(kCardBytes);
     std::string guestRequest;
-    if(c.con && save && c.guest){
+    if(c.nativeOwner && save){
+        if(c.nativeOwner>8 || !c.nativeEpoch || c.guestIdentity.size()!=40 || request ||
+           c.guest!=std::min(c.nativeOwner-1,3u) || os::env("RTA_NATIVE_PARTY_SAVES")!="1")return false;
+        guestRequest="store-native-owner "+std::to_string(c.nativeOwner)+" "+std::to_string(c.nativeEpoch)+
+            (c.con?" 1":" 0");
+        request=guestRequest.c_str();
+    }else if(c.con && save && c.guest){
         if(c.guest>3 || c.guestIdentity.size()!=32 || request || c.completion[0])return false;
         guestRequest="store-kelethin "+std::to_string(c.guest);
         request=guestRequest.c_str();
@@ -639,10 +712,12 @@ bool rta_transfer(Card &c, bool save, const char* request=nullptr) {
         request=mounted.c_str();
     }
     if(c.con && !request)request=save?"store-kelethin":"load-kelethin";
-    const char* operation=request?request:!save?"load-prefix":c.completion[0]?"store-completion":"store";
+    std::string operation=request?request:!save?"load-prefix":c.completion[0]?"store-completion":"store";
+    const bool extended=save?bool(c.defeats):operation.starts_with("world-prefix ");
+    if(extended)operation+=" --defeats";
 #ifdef _WIN32
     SavePipe pipe;
-    if(!pipe.open(save,operation))return false;
+    if(!pipe.open(save,operation.c_str()))return false;
     auto transfer=[&](std::uint8_t* data,std::size_t size){return pipe.transfer(save,data,size);};
 #else
     auto command=std::string("python3 -I -B -S scripts/rta_saves.py ")+operation;
@@ -652,14 +727,25 @@ bool rta_transfer(Card &c, bool save, const char* request=nullptr) {
         return (save?std::fwrite(data,1,size,pipe):std::fread(data,1,size,pipe))==size;
     };
 #endif
-    bool ok;
+    bool ok=true;
+    if(extended && save){
+        std::uint32_t n=unsigned(c.defeats->size());
+        // Transfer uses a mutable buffer for both reads and writes.
+        std::string bytes=*c.defeats;
+        ok=transfer(reinterpret_cast<std::uint8_t*>(&n),4) &&
+           (!n || transfer(reinterpret_cast<std::uint8_t*>(bytes.data()),n));
+    }else if(extended){
+        auto bytes=std::make_shared<std::string>();
+        ok=readDefeats(transfer,*bytes);
+        c.defeats=bytes;
+    }
     if(save){
-        ok=(guestRequest.empty() || transfer(reinterpret_cast<std::uint8_t*>(c.guestIdentity.data()),32)) &&
+        ok=ok && (guestRequest.empty() || transfer(reinterpret_cast<std::uint8_t*>(c.guestIdentity.data()),c.guestIdentity.size())) &&
            transfer(c.data.data(),kCardBytes) && (!c.completion[0] || transfer(c.completion,sizeof c.completion));
     }else{
         // Only the trailing wholly erased pages are omitted.
         std::uint8_t count[2]{};
-        ok=transfer(count,sizeof count);
+        ok=ok && transfer(count,sizeof count);
         auto bytes=std::size_t(count[0]+256u*count[1])*kPageBytes;
         if(ok && !bytes && c.con) c.data.clear(); // identical empty slot sets
         else {
@@ -672,6 +758,8 @@ bool rta_transfer(Card &c, bool save, const char* request=nullptr) {
 #else
     ok=pclose(pipe)==0 && ok;
 #endif
+    if(ok && save && c.nativeOwner)
+        std::fprintf(stderr,"[mc] native owner P%u %s card verified\n",c.nativeOwner,c.con?"CON":"RTA");
     if(ok && c.con && save && !c.guest && c.hostEpoch){
         unsigned expected=c.hostEpoch;
         room::conSaveEpoch.compare_exchange_strong(expected,c.hostEpoch|1u);
@@ -1023,7 +1111,10 @@ void write_card(bool hurry, bool background=false) {
             snapshot->data=c.data;
             snapshot->con=c.con;
             snapshot->worldMount=c.worldMount;
+            snapshot->defeats=c.defeats;
             snapshot->guest=c.guest;
+            snapshot->nativeOwner=c.nativeOwner;
+            snapshot->nativeEpoch=c.nativeEpoch;
             snapshot->hostEpoch=c.hostEpoch;
             snapshot->guestIdentity=c.guestIdentity;
             std::memcpy(snapshot->completion,c.completion,sizeof c.completion);
@@ -1075,7 +1166,8 @@ void flush_cards() {
     // An online overwrite can pause for more than 50 frames between
     // removing the old directory entry and finishing its replacement.
     // Let the owner finish the save before publishing a CON card.
-    const bool overwriting=c.con && room::saveAccess.network && room::saveAccess.permitted;
+    const bool overwriting=(c.con || room::saveAccess.nativeOwner) &&
+                           room::saveAccess.network && room::saveAccess.permitted;
     const bool ready=c.dirty && !overwriting && c.quiet.fetch_add(1)+1>=50;
     if(ready || c.publishing)write_card(false,true);
 }
@@ -1260,7 +1352,9 @@ void switch_campaign_card(bool con) {
     if(!next.data.empty()) g_card.data.swap(next.data);
     g_card.con=con;
     g_card.worldMount.clear();
+    g_card.defeats.reset();
     g_card.guest=0;
+    g_card.nativeOwner=g_card.nativeEpoch=0;
     g_card.hostEpoch=0;
     g_card.guestIdentity.clear();
     std::fill_n(g_card.completion,sizeof g_card.completion,0);
@@ -1291,7 +1385,7 @@ static bool read_library_rows(std::vector<std::string>& rows,const std::string& 
     }
     ok=ok && readBytes(header,4);
     unsigned count=header[0]+256u*header[1]+65536u*header[2]+16777216u*header[3];
-    if(campaign && count!=1)ok=false;
+    if(campaign && (count!=1 || !readDefeats(readBytes,room::worldDefeats)))ok=false;
     for(unsigned i=0;ok && i<count;++i){
         std::string record(op=="import-browser"?0x4c30+33:version?192:campaign?0x4bc78:0x4c30,0);
         ok=readBytes(reinterpret_cast<std::uint8_t*>(record.data()),record.size());
@@ -1317,7 +1411,7 @@ bool read_import_browser(std::vector<std::string>& rows,std::string& version){
 bool read_lobby_world(std::string& world,unsigned index,bool con,const std::string& version){
     if(version.size()!=19 || version.find_first_not_of("0123456789")!=std::string::npos)return false;
     std::vector<std::string> rows;
-    if(!read_library_rows(rows,"lobby-world "+version+" "+std::to_string(index)+" "+std::to_string(con)))return false;
+    if(!read_library_rows(rows,"lobby-world "+version+" "+std::to_string(index)+" "+std::to_string(con)+" --defeats"))return false;
     world=std::move(rows.front());
     return true;
 }
@@ -1345,9 +1439,12 @@ static bool browser_card(int row,bool con,bool saving,const std::string& version
     auto request=(deleting?"delete-world ":"world-prefix ")+binding;
     if(!hero.empty())request="delete-character "+version+" "+hero+" "+std::to_string(next.con);
     if(!rta_transfer(next,false,request.c_str()) || next.data.empty())return false;
+    if(!deleting && !saving)room::worldDefeats=*next.defeats;
+    g_card.defeats.reset();
     g_card.data.swap(next.data);
     g_card.con=next.con;
     g_card.guest=0;
+    g_card.nativeOwner=g_card.nativeEpoch=0;
     g_card.hostEpoch=0;
     g_card.guestIdentity.clear();
     std::fill_n(g_card.completion,sizeof g_card.completion,0);

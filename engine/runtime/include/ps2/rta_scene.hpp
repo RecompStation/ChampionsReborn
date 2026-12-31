@@ -16,6 +16,7 @@
 #include <cmath>
 #include <fstream>
 #include <locale>
+#include <map>
 #include <unordered_set>
 #include "ps2/rta_bridge.hpp"
 #include "ps2/rta_mesh.hpp"
@@ -27,6 +28,9 @@
 #include "ps2/rta_skills.hpp"
 #include "ps2/rta_items.hpp"
 #include "ps2/rta_room.hpp"
+#include "ps2/rta_fifth_hero.hpp"
+#include "ps2/rta_fifth.hpp"
+#include "ps2/rta_fifth_ui.hpp"
 
 // Scene inputs and the optional native queue handoff run on the EE thread.
 // The GS consumes queued work independently and joins by vblank number on disk.
@@ -251,7 +255,7 @@ struct MotionClip {
 };
 inline MotionClip motionClips[32];
 inline MotionReads motionReads;
-inline unsigned actionPose(unsigned skeleton,const float* root=nullptr,unsigned slot=4,unsigned race=~0u,unsigned job=~0u,PreviewInput* preview=nullptr,unsigned npc=0){
+inline unsigned actionPose(unsigned skeleton,const float* root=nullptr,unsigned slot=4,unsigned race=~0u,unsigned job=~0u,PreviewInput* preview=nullptr,unsigned npc=0,sandbox_motion::Bytes parked={}){
     if(!valid(skeleton,40))return 0;
     unsigned layers=ld8(skeleton+4);
     if(!layers || layers>16 || !valid(skeleton,8+layers*32))return 0;
@@ -268,7 +272,7 @@ inline unsigned actionPose(unsigned skeleton,const float* root=nullptr,unsigned 
         float clock=number(layer+24);
         if(i && clock<0)continue;
         auto generated=valid(clip,80)?sandbox_motion::Bytes{}:
-            sandbox_motion::nativeClip({g_ram,0x2000000},slot,race,job,clip);
+            sandbox_motion::nativeClip({g_ram,0x2000000},slot,race,job,clip,parked);
         if((generated.empty() && !valid(clip,80)) || !std::isfinite(clock))return 0;
         auto flags=ld16(layer+28);
         float weight=1;
@@ -823,7 +827,70 @@ inline void place(unsigned object,unsigned model,const float (&view)[16]){
 }
 // WORLD contains interleaved terrain and linked model records. Enumerate
 // the latter even when the old spatial traversal skipped their cells.
-inline void attach(unsigned,unsigned,unsigned,unsigned,unsigned,unsigned=~0u,bool=false);
+struct FifthAsset {
+    unsigned hide{},socket{};
+    std::vector<bridge::Models::Part> parts;
+};
+// Streaming can temporarily withdraw a hand bank while the hero still
+// has the same item equipped. Cache immutable selectors, never RAM meshes.
+struct HandVisual {
+    unsigned actor{},race{},item{},definition{},variant{};
+    unsigned key{},reports{};
+    bool waiting{};
+    FifthAsset asset;
+    bool report(){
+        if(reports>=4)return false;
+        ++reports;
+        return true;
+    }
+    void match(unsigned p,unsigned model,unsigned address,unsigned def,unsigned slot){
+        // A weapon's model can change in place. Stack size and allocator
+        // residue at item+4 are unrelated to the visible variant.
+        unsigned flags=def && (ld8(address+12)&16)?(ld8(address+9)>>3)&31:0;
+        flags|=slot<<8;
+        if(actor!=p || race!=model || item!=address || definition!=def || variant!=flags){
+            actor=p;race=model;item=address;definition=def;variant=flags;
+            waiting=false;reports=key=0;
+            asset.parts.clear();
+            if(def && valid(ld32(def),32)){
+                auto name=g_ram+ld32(def);
+                auto end=static_cast<const unsigned char*>(std::memchr(name,0,32));
+                if(end && end!=name)
+                    key=champions::content::check(name,unsigned(end-name)) ^ (race<<24) ^ flags;
+            }
+        }
+    }
+    bool recover(unsigned player,unsigned slot){
+        if(!asset.parts.empty())return true;
+        // P1-P3 are resident on every console. The fourth physical row
+        // belongs to P4 on some clients and a different hero on others.
+        if(!room::five::active || !key || (player==3 && room::five::local>=3))return false;
+        for(const auto& source:room::five::outfit::shared){
+            const auto& h=source[player*3+std::min(slot,2u)];
+            if(h.key!=key || !h.count || h.count>std::size(h.part))continue;
+            asset.socket=h.socket;
+            asset.hide=0;
+            asset.parts.assign(h.part,h.part+h.count);
+            if(report())std::fprintf(stderr,"[room] P%u recovered hand slot=%u from peer selectors\n",player+1,slot);
+            return true;
+        }
+        return false;
+    }
+};
+inline void attach(unsigned,unsigned,unsigned,unsigned,unsigned,unsigned=~0u,bool=false,const FifthAsset* =nullptr);
+inline bool attachHand(unsigned mesh,unsigned texture,unsigned body,unsigned grip,unsigned mask,unsigned race,
+                       HandVisual& hand,unsigned player,unsigned slot){
+    const auto first=models.parts,poses=models.poses;
+    if(mesh){
+        attach(mesh,texture,body,grip,mask,race);
+        if(models.parts>first)return true;
+        // A grip may be allocated before the strip table is ready. Do
+        // not publish an empty grip or duplicate it in the cached retry.
+        models.poses=poses;
+    }
+    if(hand.recover(player,slot))attach(0,0,body,grip,mask,race,false,&hand.asset);
+    return false; // Never republish a compressed peer selector as local.
+}
 // Character creation keeps five cached outfits, with eight part records
 // per outfit. Their keys are race descriptors, independent of actor order.
 struct Preview {
@@ -954,6 +1021,161 @@ inline bool customOutfit(unsigned record){
     }
     return false;
 }
+inline std::shared_ptr<ui::Texture> effectTexture(unsigned texture);
+inline void fifthRing(unsigned desc,float x,float y,float z,unsigned seat,unsigned tint){
+    // Player halo handle and simulation tick from the US / EU marker routine.
+    if(desc!=0x44fdc8 && desc!=0x4516c8)return;
+    auto texture=ld32(desc==0x4516c8?0x451704:0x4f8498);
+    if(!valid(texture,24) || ld32(texture)!=0x00c000c0)return;
+    float field[16];
+    std::memcpy(field,g_ram+desc-0xc88,sizeof field);
+    champions::display::playerMarker(ui::source.pending.effects,effectTexture(texture),
+                                    field,x,y,z,ld32(desc+4),seat,tint);
+}
+// Only the rendered native owner can publish an outfit. The gameplay
+// character continues using normal weapon, armor and inventory routines.
+inline unsigned roomMotion(unsigned actor,unsigned stance){
+    auto table=ld32(actor+36);
+    if(stance>=8 || (!valid(table,0x388) && table!=0xfdc00))return 0;
+    for(unsigned n=std::min(8u,unsigned(ld8(actor+280)));n;--n){
+        unsigned layer=actor+284+32*(n-1),clip=ld32(layer);
+        float clock=std::bit_cast<float>(ld32(layer+24));
+        if(!clip || !(clock>=0 && clock<65536))continue;
+        for(unsigned i=0;i<13;++i)
+            if(clip==ld32(table+104*stance+0x44+8*i))
+                return i|(unsigned(clock*2.f)<<4);
+    }
+    return 0;
+}
+inline const champions::animation::Rig* roomRig(unsigned race,unsigned stance,unsigned action){
+    static constexpr const char* files[]={"RAGNAR2","SONYA2","ELF_MWO2","ELF_FWO2",
+        "HEM_HIGH","ELF_FHI2","ERU_MALE","ERU_FEM","ELF_MDK","ELF_FDK2","VASHIR","IKSAR"};
+    static constexpr const char* sets[]={"ohw","dhs","dha","l","b","nw","nw","dw"};
+    static constexpr const char* clips[]={"idlea","walk","jog","jog","idlea","idlea","atakseq1",
+        "hitreaction","block","blockhit","blockop","blockgo","evade","death"};
+    if(race>=std::size(files)||stance>=std::size(sets)||action>=std::size(clips))return nullptr;
+    static unsigned loaded=~0u;
+    static lmp::Archive archive("");
+    static std::map<unsigned,champions::animation::Rig> cache;
+    if(loaded!=race){
+        archive=lmp::Archive(files[race]);
+        cache.clear();
+        loaded=race;
+    }
+    auto [it,inserted]=cache.try_emplace(stance*16+action);
+    auto& rig=it->second;
+    if(inserted){
+        auto name=std::string(sets[stance])+"_"+(stance==4 && action==6?"attacka":clips[action])+".anm";
+        auto bytes=archive.get(name);
+        if(bytes.empty())for(auto& src:sandbox_motion::stances)
+            if(src.model==race && src.job==stance && src.name==name){
+                bytes={reinterpret_cast<const std::uint8_t*>(src.data),src.size};break;
+            }
+        if(bytes.empty())bytes=archive.get(std::string("nw_")+clips[action]+".anm");
+        if(bytes.empty())bytes=archive.get("nw_idlea.anm");
+        if(!rig.load(bytes))return nullptr;
+    }
+    return rig.frames?&rig:nullptr;
+}
+inline unsigned partyTint(unsigned seat){
+    constexpr unsigned tints[]={champions::display::fourthMarker,champions::display::fifthMarker,0xbd00df,0x002eff,0xeee8ee};
+    return tints[seat-3];
+}
+// Only the marker producer still knows the actor. By the time the halo
+// batch is submitted every multiplexed player has the same blue RGB.
+inline std::uint64_t nativeMarkerFrame[room::five::limit]{};
+inline void nativePartyMarker(Cpu& c){
+    namespace five=room::five;
+    if(!five::active)return;
+    const unsigned actor=c.r[16].w[0];
+    if(!valid(actor,972))return;
+    const unsigned slot=ld32(actor+968);
+    if(slot<3){nativeMarkerFrame[slot]=frame_count()+1;return;}
+    if(slot!=3)return;
+    const unsigned seat=room::markerSeat(actor);
+    if(seat<3 || seat>=five::capacity || seat>=five::limit)return;
+    nativeMarkerFrame[seat]=frame_count()+1;
+    const auto& hero=five::displaySnapshot(seat);
+    const bool flash=hero.valid()?hero.hp<hero.maxHp*.3333f && (ld32(g_options.pal?0x4516cc:0x44fdcc)&2):
+                                  !(c.r[21].w[0]|c.r[19].w[0]|c.r[20].w[0]);
+    const unsigned tint=flash?0:partyTint(seat);
+    c.r[21].d[0]=tint&255;
+    c.r[19].d[0]=(tint>>8)&255;
+    c.r[20].d[0]=tint>>16;
+}
+// Dialogue suppresses the native halo pass independently of actor rendering.
+inline bool needsPartyMarker(unsigned seat){
+    const auto frame=frame_count()+1;
+    if(nativeMarkerFrame[seat]==frame)return false;
+    for(auto stamp:nativeMarkerFrame)if(stamp==frame)return true;
+    return false;
+}
+inline bool omittedActor(const float (&camera)[16],unsigned desc,unsigned k){
+    namespace five=room::five;
+    auto s=five::displaySnapshot(five::omitted(k));
+    const auto& v=five::outfit::peers[k].visible;
+    if(!s.valid()||!v.parts||models.poses+v.grips>=std::size(models.pose)||
+       models.parts+v.parts>std::size(models.part))return false;
+    float root[12]{};
+    unsigned bones{};
+    if(auto p=five::scheduledActors[k]){
+        if(!valid(p,0x590) || !characterRoot(p,root) || !models.fits(64,false))return false;
+        std::memcpy(&s.x,g_ram+p+16,12);
+        const auto& bank=five::parkedMotion[k];
+        unsigned id{};
+        std::memcpy(&id,bank.bytes+4,4);
+        bones=actionPose(p+276,nullptr,3,v.race,(id-1)%8,nullptr,0,bank.bytes);
+        if(!bones || !s.valid())return false;
+        actorRoots[models.poses]=p;
+    }else{
+        const auto motion=five::outfit::peers[k].remotePose;
+        auto rig=roomRig(v.race,v.stance,s.hp>0?motion&15:13);
+        if(!rig || !models.fits(unsigned(rig->bones.size()),false))return false;
+        champions::Transform palette[64];
+        float clock=s.hp>0?std::fmod(float(motion>>4)*.5f,float(rig->frames)):float(rig->frames-1);
+        if(!rig->evaluate(clock,palette)||!storePalette(std::span(palette).first(rig->bones.size())))return false;
+        bones=unsigned(rig->bones.size());
+        float angle=s.heading*(6.28318530718f/65536.f),x=std::cos(angle),y=std::sin(angle);
+        root[0]=root[4]=-y*v.scale;root[1]=x*v.scale;root[3]=-root[1];root[8]=v.scale;
+        root[9]=s.x+x*v.shift;root[10]=s.y+y*v.shift;root[11]=s.z;
+    }
+    unsigned index=models.poses++;
+    auto& pose=models.pose[index];
+    bridge::Models::project(pose,root,camera);
+    pose.count=bones;pose.first=models.joints;
+    models.joints+=pose.count;
+    models.identity[index]=entities.observe((3ull<<32)|five::omitted(k),v.race+1);
+    auto& entity=models.entity[index];
+    entity.kind=champions::EntityKind::player;
+    entity.origin={s.x,s.y,s.z};entity.lightOrigin={s.x,s.y,s.z+36};entity.sampleCrystal=true;
+    for(unsigned i=0;i<v.grips;++i){
+        auto& g=v.grip[i];
+        auto& child=models.entity[models.poses];
+        auto& target=models.pose[models.poses++];
+        target={};
+        if(!g.socket.valid(pose.count))continue;
+        child.kind=champions::EntityKind::equipment;
+        child.parent=index;child.socket=g.socket;child.gripSlot=g.slot;child.gripAsset=g.asset;
+        float bone[12];
+        auto joint=models.joint[pose.first+g.socket.joint].m;
+        for(unsigned j=0;j<12;++j)bone[j]=joint[j]/(j%4==3?64.f:4096.f);
+        child.socket.compose(pose.base,bone,target.base);
+    }
+    for(unsigned i=0;i<v.parts;++i){
+        auto part=v.part[i];
+        part.pose+=index;
+        if(part.pose!=index && models.entity[part.pose].parent!=index)continue;
+        models.part[models.parts++]=part;
+    }
+    // Project a marker only when this actor didn't submit one natively.
+    if(s.hp>0 && needsPartyMarker(five::omitted(k))){
+        auto seat=five::omitted(k);
+        unsigned tint=partyTint(seat);
+        if(s.hp<s.maxHp*.3333f && (ld32(desc+4)&2))tint=0;
+        fifthRing(desc,s.x,s.y,s.z,seat,tint);
+    }
+    return true;
+}
 inline void rosterActors(unsigned desc,bool inventory){
     if(!desc || !directModels())return;
     auto roster=Roster::from(desc-0xc08);
@@ -983,6 +1205,11 @@ inline void rosterActors(unsigned desc,bool inventory){
         for(float v:camera)if(!std::isfinite(v))return;
     }
     unsigned players=0,gear=0;
+    const bool cacheHands=!inventory && (room::five::active || (room::joined() && room::phase()==room::playing));
+    // Smaller rooms can reuse their own known-good strips. Keep those
+    // separate from any compressed selectors received in a larger room.
+    static HandVisual handCache[2][4][3];
+    auto& hands=handCache[room::five::active?1:0];
     for(unsigned i=0;i<4 && models.poses<std::size(models.pose);i++){
         if(portrait && i!=owner)continue;
         unsigned p=roster.player(i);
@@ -992,7 +1219,7 @@ inline void rosterActors(unsigned desc,bool inventory){
         // Ten banks, each with four 88-byte resident asset descriptors.
         // Mesh data follows the texture within the same allocation.
         static constexpr unsigned slots[]={4,10,9,11,12,13,2,0,1,3};
-        struct Asset {unsigned model,texture,grip,mask;unsigned item{};};
+        struct Asset {unsigned model,texture,grip,mask;unsigned item{};HandVisual* hand{};unsigned slot{};};
         Asset assets[12];
         unsigned count=0,mask=~0u;
         auto add=[&](unsigned m,unsigned t,unsigned grip,unsigned hidden){
@@ -1002,11 +1229,39 @@ inline void rosterActors(unsigned desc,bool inventory){
         };
         for(unsigned bank=0;bank<10;++bank){
             unsigned slot=slots[bank],item=ld32(record+17392+slot*4);
-            if(!valid(item,4) || !valid(ld32(item),56))continue;
+            const bool equipped=valid(item,13) && valid(ld32(item),56);
+            // Two-handed weapons and bows (bank 6) occupy slot 2 instead
+            // of the shield (bank 9). Preserve the three-selector format.
+            const unsigned channel=std::min(slot,2u);
+            const bool handSlot=slot<2 || (slot==2 && equipped) ||
+                                (slot==3 && !valid(ld32(record+17392+8),13));
+            auto hand=cacheHands && handSlot?&hands[i][channel]:nullptr;
+            const unsigned handIndex=i*3+channel;
+            if(hand){
+                hand->match(p,ld32(record+84),item,equipped?ld32(item):0,slot);
+                if(room::five::active){
+                    auto& published=room::five::outfit::resident[handIndex];
+                    if(published.key!=hand->key)published={};
+                }
+            }
+            if(!equipped)continue;
             unsigned a=roster.gear+bank*352+i*88;
             unsigned t=ld32(a),bytes=ld32(a+4),off=ld32(a+76);
             if(!ld16(a+10) || !ld8(a+12) || off<768 || off>=bytes ||
-               bytes>0x2000000 || bytes-off<40 || !valid(t,bytes))continue;
+               bytes>0x2000000 || bytes-off<40 || !valid(t,bytes) || !valid(t+off,40) ||
+               !ld8(t+off+18) || ld8(t+off+18)>32){
+                if(hand){
+                    hand->recover(i,slot);
+                    if(!hand->waiting && hand->report())std::fprintf(stderr,"[room] P%u hand slot=%u race=%u stream unavailable cached=%u\n",
+                        room::five::logical(i)+1,slot,hand->race,unsigned(!hand->asset.parts.empty()));
+                    hand->waiting=true;
+                    if(!hand->asset.parts.empty()){
+                        mask&=~hand->asset.hide;
+                        assets[count++]={0,0,slot==1?1u:~0u,~0u,item,hand,slot};
+                    }
+                }
+                continue;
+            }
             unsigned m=t+off;
             if(!valid(m,40))continue;
             unsigned hidden=~ld32(m+8);
@@ -1019,7 +1274,11 @@ inline void rosterActors(unsigned desc,bool inventory){
             }
             auto previous=count;
             add(m,t,slot==1?1u:~0u,hidden);
-            if(count>previous)assets[previous].item=item;
+            if(count>previous){
+                assets[previous].item=item;
+                assets[previous].hand=hand;
+                assets[previous].slot=slot;
+            }
         }
         unsigned race=ld32(record+84);
         // The race exceptions override headgear. All uncovered heads can
@@ -1052,12 +1311,46 @@ inline void rosterActors(unsigned desc,bool inventory){
         for(unsigned k=0;k<count;k++){
             auto& a=assets[k];
             unsigned first=models.parts;
-            attach(a.model,a.texture,body,a.grip,a.mask,race,k>=worn);
+            bool native=false;
+            if(a.hand)native=attachHand(a.model,a.texture,body,a.grip,a.mask,race,*a.hand,i,a.slot);
+            else attach(a.model,a.texture,body,a.grip,a.mask,race,k>=worn);
             bindItemArt(first,a.item,race);
+            if(a.hand && a.model){
+                auto& cached=a.hand->asset;
+                if((a.hand->waiting!=(models.parts==first) || (!a.hand->waiting && cached.parts.empty())) && a.hand->report())
+                        std::fprintf(stderr,"[room] P%u hand bank=%u race=%u socket=%u parts=%u\n",
+                            room::five::logical(i)+1,a.slot==2?6:7+unsigned(a.hand-hands[i]),race,ld8(a.model+19),models.parts-first);
+                a.hand->waiting=!native;
+                if(native){
+                    cached.hide=ld32(a.model);
+                    cached.socket=ld8(a.model+19);
+                    cached.parts.assign(models.part+first,models.part+models.parts);
+                    if(room::five::active && room::five::local>=3 && (i<3 || room::five::local==3)){
+                        auto& h=room::five::outfit::resident[i*3+unsigned(a.hand-hands[i])];
+                        h.key=0;
+                        if(cached.socket<=6 && cached.parts.size()<=std::size(h.part)){
+                            h.key=a.hand->key;h.socket=cached.socket;h.count=unsigned(cached.parts.size());
+                            for(unsigned j=0;j<h.count;++j){
+                                h.part[j]=cached.parts[j];h.part[j].pose=0;
+                                h.part[j].artTexture=h.part[j].artModel=0;
+                            }
+                        }
+                    }
+                }
+            }
             ++gear;
         }
         models.classify(start,champions::EntityKind::equipment,currentPose-1);
+        if(room::five::active && !inventory && i==3 && room::five::local>=3){
+            unsigned stance=ld8(record+0x4a86);
+            room::five::outfit::publish(models,currentPose-1,firstBody,race,stance,
+                local[8],std::bit_cast<float>(ld32(p+224)),roomMotion(p,stance));
+        }
     }
+    if(room::five::active && !inventory && players)
+        for(unsigned k=0;k<room::five::capacity-4;++k)if(omittedActor(camera,desc,k)){
+            ++players;gear+=room::five::outfit::peers[k].visible.grips;
+        }
     currentPose=0;
     static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
     if(stats && players && frame_count()%100==0)
@@ -1394,19 +1687,20 @@ inline void placements(unsigned desc,unsigned width,unsigned height){
     if(stats && frame_count()%100==0)
         std::fprintf(stderr,"[placement] linked=%u inside=%u ready=%u\n",linked,inside,ready);
 }
-inline void attach(unsigned model,unsigned texture,unsigned owner,unsigned slot,unsigned mask,unsigned race,bool appearance){
+inline void attach(unsigned model,unsigned texture,unsigned owner,unsigned slot,unsigned mask,unsigned race,bool appearance,const FifthAsset* asset){
     if(!currentPose)return;
-    if(!valid(model,40))return;
+    if(!asset && !valid(model,40))return;
     // Identical meshes can occur in several armour sets. Bind the instance
     // to its ISO pair before batching, never infer ownership from positions.
     // Some facial-hair palettes share the entire old 256-byte sample.
     const unsigned sample=appearance && valid(texture,1616)?champions::appearanceSample(g_ram+texture):
                           valid(texture,768)?signature(texture+512,256):0;
-    std::uint64_t variant=sample?signature(model)|(std::uint64_t(sample)<<32):0;
+    std::uint64_t variant=asset?asset->parts.front().variant:sample?signature(model)|(std::uint64_t(sample)<<32):0;
     unsigned pose=currentPose;
-    if(ld8(model+19)!=255 && valid(owner,36) && models.poses<std::size(models.pose)){
+    unsigned socketIndex=asset?asset->socket:ld8(model+19);
+    if(socketIndex!=255 && valid(owner,36) && models.poses<std::size(models.pose)){
         const bool automatic=slot==~0u;
-        if(slot==~0u)slot=ld8(model+19);
+        if(slot==~0u)slot=socketIndex;
         if(slot>=128)return;
         unsigned grip=owner+16*ld8(owner+34)+52*slot;
         if(!valid(grip,52))return;
@@ -1454,7 +1748,13 @@ inline void attach(unsigned model,unsigned texture,unsigned owner,unsigned slot,
             pose=++models.poses;
         }
     }
-    selectParts(model,mask,pose,variant,appearance);
+    if(asset){
+        for(auto part:asset->parts){
+            if(models.parts>=std::size(models.part)){++models.rejected;return;}
+            part.pose=pose-1;
+            models.part[models.parts++]=part;
+        }
+    }else selectParts(model,mask,pose,variant,appearance);
 }
 inline unsigned packetReads{};
 inline void modelPacket(unsigned packet){
@@ -2487,6 +2787,19 @@ inline void snapshot(unsigned records,const char* edition){
         const bool fading=desc && !merchant && inventoryTransition.observe(Roster::from(pal?0x450ac0:0x44f1c0),inventory);
         const auto age=frame_count()-inventoryTransition.first;
         const auto roster=Roster::from(pal?0x450ac0:0x44f1c0);
+        unsigned dead=0;
+        if(desc && valid(ld32(desc),56))for(unsigned i=0;i<4;i++){
+            unsigned hp=roster.records+i*0x4c30+172;
+            if(std::bit_cast<float>(ld32(hp+4))>0 && std::bit_cast<float>(ld32(hp))<=0)
+                dead|=1u<<i;
+        }
+        if(room::five::active && room::five::local<room::five::capacity){
+            // A parked P4 must not suppress rumble on the local controller.
+            const auto& owner=room::five::displaySnapshot(room::five::local);
+            dead=owner.valid() && owner.hp<=0;
+        }else if(room::joined() && room::seat()<=4 && room::seat())
+            dead=(dead>>(room::seat()-1))&1;
+        room::deadPads.store(dead,std::memory_order_relaxed);
         auto& uiLayer=ui::source.pending;
         // Keep the ordered inventory pass for the turntable and its closing
         // feedback. Once the disc releases the pane, resume the Reborn world
@@ -2589,6 +2902,8 @@ inline void snapshot(unsigned records,const char* edition){
             ui::source.pending.orderArenaText();
         // The automap camera indexes the large, corner and off presets.
         if(desc)ui::source.pending.mapMode(ld32(pal?0x4f9d00:0x4f8400));
+        if(activeWorld && !merchant && !blank && !layer.scriptedVideo && room::five::active)
+            fifth::drawParty(layer,in.viewWidth,in.viewHeight);
         in.interfaceId=ui::exchange.publish(ui::source.pending);
         models.footCount=models.poses=models.joints=models.previewJoints=models.parts=models.rejected=0;
         firstJoint=jointCount=currentPose=0;

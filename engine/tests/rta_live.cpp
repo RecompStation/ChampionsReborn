@@ -5,6 +5,95 @@
 #include "ps2/rta_ui.hpp"
 #include <cassert>
 #include "ps2/rta_tracks.hpp"
+#include "ps2/rta_fifth_hero.hpp"
+
+static void roomAppearance(){
+    using namespace ps2::room::five;
+    using ps2::live::ModelAssets;
+    auto frame=std::make_unique<outfit::Frame>();
+    frame->poses=2;frame->parts=2;
+    frame->entity[1].gripSlot=3;
+    frame->entity[1].socket.joint=12;
+    for(unsigned i=0;i<2;++i){
+        auto& part=frame->part[i];
+        part.pose=i;part.bytes=4096;part.variant=11+i;
+        part.prefix[0]=16;part.prefix[8]=37;part.prefix[14]=8;
+    }
+    std::string hero(0x4c30,0);
+    hero[84]=10;
+    install(hero);
+    auto send=[&](unsigned race){
+        outfit::publish(*frame,0,0,race,0,1,0,42);
+        std::vector<Snapshot> packets(outfit::outgoing.packets());
+        for(auto& packet:packets){
+            packet.hp=packet.maxHp=100;
+            capture(packet,3);
+        }
+        return packets;
+    };
+    auto packets=send(10);
+    for(unsigned action=1;action<=3;++action){
+        auto tick=packets.front();
+        auto animate=[&](unsigned clip){
+            tick.equipment[1]=(tick.equipment[1]&65535u)|((160u+clip)<<16);
+            receive(tick);
+            return outfit::remotePose;
+        };
+        install(hero);
+        assert(animate(action)==160);
+        tick.x+=1;
+        assert(animate(action)==160+action);
+        assert(animate(action)==160+action);
+        tick.z+=2;
+        assert(animate(action)==160);
+        for(unsigned clip=6;clip<=12;++clip)assert(animate(clip)==160+clip);
+        tick.y+=1;
+        assert(animate(action)==160+action);
+        tick.y+=60;
+        assert(animate(action)==160);
+    }
+    install(hero);
+    assert(packets.size()>2);
+    // A dropped fragment can arrive on the next cycle in arbitrary order.
+    for(unsigned i=1;i<packets.size();++i)receive(packets[i]);
+    receive(packets.back());
+    assert(!outfit::visible.parts);
+    receive(packets.front());
+    const auto& outfitView=outfit::visible;
+    assert(outfitView.parts==2 && outfitView.grips==1 && outfitView.grip[0].asset==12);
+    assert(ModelAssets::matchesPrefix(outfitView.part[1],frame->part[1].prefix));
+    assert(outfitView.part[1].castSeat==5 && outfitView.part[1].prefix[14]==227);
+    frame->part[1].variant=44;
+    frame->part[1].prefix[34]=23;
+    assert(!ModelAssets::matchesPrefix(outfitView.part[1],frame->part[1].prefix));
+    for(auto& packet:send(11))receive(packet);
+    assert(outfitView.grip[0].asset==12);
+    auto changed=send(10);
+    auto corrupt=changed;
+    corrupt.front().equipment[2]^=1;
+    for(auto& packet:corrupt)receive(packet);
+    assert(outfitView.grip[0].asset==12);
+    for(auto& packet:changed)receive(packet);
+    assert(outfitView.grip[0].asset==44);
+    active=true;local=3;scheduledActor=123;
+    install(hero,4);
+    auto& hand=outfit::resident[0];
+    hand.key=123;hand.socket=6;hand.count=1;
+    hand.part[0]=frame->part[1];hand.part[0].pose=0;
+    auto backup=send(10);
+    for(unsigned j=1;j<backup.size();++j)receive(backup[j],4);
+    assert(!outfit::shared[4][0].key);
+    receive(backup.front(),4);
+    auto& restored=outfit::shared[4][0];
+    assert(restored.key==123 && restored.socket==6 && restored.count==1);
+    assert(ModelAssets::matchesPrefix(restored.part[0],frame->part[1].prefix));
+    hand.count=5;
+    outfit::Stream invalid;
+    assert(!outfit::transferHands(invalid,false,outfit::resident));
+    active=false;local=scheduledActor=0;
+    install({});
+    assert(!outfitView.parts && !restored.key);
+}
 
 static void retargetAdapter(){
     using namespace ps2::sandbox_motion;
@@ -27,6 +116,25 @@ static void retargetAdapter(){
     }
     auto test=[&](unsigned addr){return nativeClip(ram,0,11,3,addr).size();};
     assert(test(weapon)==sizeof bytes && test(bank+16)==sizeof bytes);
+    using ps2::room::five::MotionBank;
+    using ps2::room::five::BorrowMotion;
+    using ps2::room::five::parkedMotion;
+    constexpr unsigned fourth=MotionBank::base;
+    std::memcpy(ram.data()+fourth,ram.data()+bank,MotionBank::size);
+    for(unsigned seat=4;seat<8;++seat){
+        BorrowMotion borrow(ram.data(),seat);
+        assert(!ram[fourth+4]);
+        put(fourth+4,seat);
+    }
+    for(unsigned seat=4;seat<8;++seat){
+        BorrowMotion borrow(ram.data(),seat);
+        assert(ram[fourth+4]==seat);
+        assert(nativeClip(ram,3,11,3,fourth+gear.offset,parkedMotion[seat-4].bytes).size()==sizeof bytes);
+    }
+    assert(nativeClip(ram,3,11,3,fourth+gear.offset).size()==sizeof bytes);
+    put(fourth,123);
+    {BorrowMotion borrow(ram.data(),4);assert(ram[fourth]==123);}
+    assert(ram[fourth]==123);
     assert(!test(weapon+4) && !test(0xfffffffcu));
     assert(nativeClip(ram,1,11,3,weapon).empty());
     assert(nativeClip(ram,0,11,2,weapon).empty());
@@ -205,6 +313,7 @@ static void orderedCasters(){
 }
 
 int main(){
+    roomAppearance();
     orderedCasters();
     actorSubmission();
     retargetAdapter();

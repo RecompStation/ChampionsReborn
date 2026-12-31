@@ -50,7 +50,7 @@ def candidates(game,profile):
 # Bump only when the on-disk result must change. Gameplay and renderer
 # edits that consume the same files do not invalidate the campaign.
 # Terrain changes also rebuild the room metadata that references its pages.
-REVISIONS = {"terrain": 1, "speech": 1, "campaign": 2, "music": 1}
+REVISIONS = {"terrain": 1, "speech": 1, "campaign": 3, "music": 1}
 # Legacy builders verified against clean terrain and speech output for
 # these specific pairs. Unknown builders must take the full upgrade path.
 LEGACY = {
@@ -205,7 +205,7 @@ HOST_FILES={"entry.bin","faydark.bin","gtext.lmp","inmine1.bin","inmine2.bin",
 
 
 def host_only(key,files):
-    return (key["language"]=="en" and key["revisions"]=={"terrain":1,"speech":1,"campaign":2,"music":1}
+    return (key["language"]=="en" and key["revisions"]=={"terrain":1,"speech":1,"campaign":3,"music":1}
             and HOST_FILES.issubset(files) and "return.bin" in files)
 
 

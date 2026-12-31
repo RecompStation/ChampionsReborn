@@ -112,6 +112,47 @@ def terrain(source,world,records,rooms=LESSER,area=None):
     return placements,selected
 
 
+def assemble_map(world,rooms,offset):
+    """Flatten the room directory into the fixed WORLD exploration grid."""
+    directory=struct.unpack_from("<I",world,112)[0]
+    tiles=struct.unpack_from("<I",world,128)[0]
+    if not directory or not tiles:return
+    count,records=struct.unpack_from("<II",world,directory+36)
+    cells={}
+    for i in range(count):
+        record=records+204*i
+        x,y=struct.unpack_from("<ff",world,record+28)
+        for j in range(16):
+            if not world[record+12+j]:continue
+            sector=struct.unpack_from("<h",world,record+134+4*((j%4)*4+j//4))[0]
+            if sector<0:continue
+            sx,sy=round(x*4)+720*(j//4),round(y*4)+720*(j%4)
+            room=room_at(sx,sy,rooms)
+            if not room:continue
+            for k,code in enumerate(struct.unpack_from("<36H",world,tiles+72*sector)):
+                code&=0xfff
+                if not code:continue
+                # Rotate cell centres, then compose the inverse rotation
+                # with the atlas flips and axis swap. Leave fog unset.
+                u,v=room.point(sx+120*(k%6)+60,sy+120*(k//6)+60)
+                for _ in range(room.turns):
+                    code=(code&~0xe0)|((code&32)<<1)|((code&64)>>1)|(code&128)
+                    code^=0xa0
+                cells[(u+offset[0])//120,(v+offset[1])//120]=code
+    if not cells:raise ValueError("Empty assembled automap")
+    xs,ys=zip(*cells)
+    left,bottom=min(xs)-1,min(ys)-1
+    width,height=max(xs)-left+2,max(ys)-bottom+2
+    if max(width,height)>216:raise ValueError("Assembled automap exceeds grid")
+    data=bytearray(8+2*width*height)
+    struct.pack_into("<hhHH",data,0,-left,-bottom,width,height)
+    for (x,y),code in cells.items():
+        struct.pack_into("<H",data,8+2*((y-bottom)*width+x-left),code)
+    struct.pack_into("<II",world,112,0,0)
+    struct.pack_into("<I",world,128,len(world))
+    world.extend(data)
+
+
 def collision(world,rooms=LESSER,grid_bounds=None,*,auto_bounds=False,offset=(0,0,0)):
     """Reindex relocated patches into 160-unit cells, sharing original heights."""
     count,table = struct.unpack_from("<II",world,28)
@@ -150,6 +191,7 @@ def collision(world,rooms=LESSER,grid_bounds=None,*,auto_bounds=False,offset=(0,
             for col in range(max(0,(l-1)//160-ox),min(width,(r+1)//160-ox+1)):
                 cells[row*width+col].append(index)
     result = bytearray(world)
+    assemble_map(result,rooms,offset)
     lists = len(result)
     grid = bytearray()
     for cell in cells:

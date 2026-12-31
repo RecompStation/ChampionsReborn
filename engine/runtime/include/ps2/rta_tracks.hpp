@@ -46,12 +46,14 @@ inline bool missingGrip(Bytes sockets,unsigned slot,unsigned model,unsigned bone
     std::memcpy(local,matrix,sizeof matrix);
     return true;
 }
-inline Bytes nativeClip(Bytes ram,unsigned slot,unsigned model,unsigned job,unsigned address){
+inline Bytes nativeClip(Bytes ram,unsigned slot,unsigned model,unsigned job,unsigned address,Bytes parked={}){
     if(slot>=4 || model>=12 || job>=7 || (address&3))return {};
     unsigned bank=0x80000+slot*0x20000;
     if(ram.size()<bank+0x20000 || address<bank+16 || address>bank+0x20000-112)return {};
     auto read=[](const void* p){unsigned v;std::memcpy(&v,p,4);return v;};
-    if(read(ram.data()+bank)!=0x53424d31 || read(ram.data()+bank+4)!=1+model*8+job)return {};
+    if(!parked.empty() && (slot!=3 || parked.size()!=0x20000))return {};
+    auto data=parked.empty()?ram.data()+bank:parked.data();
+    if(read(data)!=0x53424d31 || read(data+4)!=1+model*8+job)return {};
     unsigned offset=address-bank;
     bool paged=offset>=0x1e000;
     auto table=paged?stances:skills;
@@ -65,7 +67,7 @@ inline Bytes nativeClip(Bytes ram,unsigned slot,unsigned model,unsigned job,unsi
                pages[i].size<src.size)return {};
             base=trackBase+i*pageSize;
         }else if(offset>=0x1dc00 || src.size>0x1dc00-offset)return {};
-        auto header=ram.data()+address;
+        auto header=data+offset;
         if(std::memcmp(header,src.data,8) || std::memcmp(header+60,src.data+60,(paged?112:src.size)-60))return {};
         for(unsigned a:{8u,12u,16u}){
             auto rel=read(src.data+a);

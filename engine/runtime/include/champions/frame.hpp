@@ -108,6 +108,41 @@ struct LayerQuad {
     float depth{};
     bool additive{};
 };
+// Player markers use 45 small, individually depth-tested halo sprites.
+// Mirror RTA's 1BC124 and 190B5C using the field camera, whose z is in
+// sixteenths of a depth unit. The model camera has a different z scale.
+inline constexpr unsigned fourthMarker=0xd13d47, fifthMarker=0xd9da18;
+inline void playerMarker(std::vector<LayerQuad>& out,const std::shared_ptr<const Texture>& image,
+                         const float (&m)[16],float x,float y,float z,unsigned tick,
+                         unsigned seat,unsigned tint){
+    if(out.size()+45>8192 || !image || image->width<2 || image->height<2)return;
+    constexpr float turn=6.28318530718f;
+    float pulse=std::sin(((tick+500*seat)*562u&65535u)*(turn/65536.f));
+    float radius=20+pulse;
+    unsigned color=(unsigned(57+14*pulse)<<24)|(tint&0xffffffu);
+    // The native routine moves the depth sample six units toward the
+    // camera while leaving the screen centre at the actual ground point.
+    float slope=m[3]*m[2]+m[7]*m[6]+m[11]*m[10];
+    for(unsigned deg=0;deg<360;deg+=8){
+        float angle=deg*(turn/360.f);
+        float a=x+radius*std::sin(angle),b=y+radius*std::cos(angle);
+        auto axis=[&](unsigned k){return a*m[k]+b*m[4+k]+z*m[8+k]+m[12+k];};
+        float d=axis(3);
+        if(!(d>=20 && d<10000))continue;
+        float u=axis(0)/d,v=axis(1)/d;
+        if(!(std::abs(u)<700 && std::abs(v)<300))continue;
+        float depth=(axis(2)-6*slope)/(d-6);
+        if(!(depth>0 && depth<4096))continue;
+        float size=std::trunc(1822.f*16/d)/16;
+        LayerQuad q{};
+        q.image=image;
+        q.depth=std::trunc(depth*16)/65535.f;
+        for(unsigned i=0;i<4;i++)
+            q.p[i]={std::trunc(u*16)/16+(i&1?2:-2)*size,std::trunc(v*16)/16+(i&2?size:-size),
+                    i&1?float(image->width-1):1.f,i&2?float(image->height-1):1.f,color};
+        out.push_back(q);
+    }
+}
 struct Interface {
     struct Emitter {float x,y,distance,size;unsigned color;};
     std::vector<Emitter> emitters;

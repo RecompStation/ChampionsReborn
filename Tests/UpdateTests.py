@@ -530,7 +530,7 @@ class Updates(unittest.TestCase):
             real_popen = subprocess.Popen
             launches = []
             def intercept(cmd, **kwargs):
-                if cmd[0] != str(binary):
+                if cmd[0] not in (str(binary),str(root/"Linux/Bridge")):
                     return real_popen(cmd, **kwargs)
                 launches.append(kwargs["env"])
                 runner = MagicMock()
@@ -549,7 +549,18 @@ class Updates(unittest.TestCase):
                 with zipfile.ZipFile(OUTPUT/"Champions-Setup.zip") as win:
                     sources = b"\n".join(win.read("Launcher/"+name+".cs")
                                          for name in ("Program","Campaigns","Library"))
-                keys = {key.decode() for key in re.findall(rb'Environment\["((?:PS2|RTA)_\w+)"\]\s*=',sources)}
+                # Regular Play uses GameLink for party configuration. Offline
+                # launches must not opt into a renderer, a lobby or temporary saves.
+                for flag in ("RTA_NATIVE_PARTY","RTA_NATIVE_PARTY_SAVES","RTA_NATIVE_FIVE"):
+                    self.assertNotIn(flag, launches[-1])
+                    self.assertNotIn(f'Environment["{flag}"]='.encode(),sources)
+                browser = b'if(scratch!=null)p.Environment["RTA_LOBBY_LIBRARY"]=Path.GetFullPath(progress);'
+                self.assertIn(browser, sources)
+                self.assertNotIn("RTA_LOBBY_LIBRARY", launches[-1])
+                ordinary = sources.replace(browser, b'')
+                keys = {key.decode() for key in re.findall(rb'Environment\["((?:PS2|RTA)_\w+)"\]\s*=',ordinary)}
+                self.assertNotEqual(launches[-1].get("RTA_NO_LOCAL_CHECKPOINT"),"1")
+                self.assertNotEqual(launches[-1].get("RTA_RELAY_ONLY"),"1")
                 self.assertIn("RTA_CON_LIBRARY",keys)
                 self.assertFalse(keys - {"RTA_FULL_CONTENT"} - launches[-1].keys())
                 modes = sources.split(b"[][] sizes=[",1)[1].split(b".OrderBy",1)[0]
@@ -573,6 +584,31 @@ class Updates(unittest.TestCase):
                 self.assertEqual(launcher.run(options,2),0)
                 self.assertEqual(launches[-1]["RTA_READONLY"],"1")
                 self.assertNotIn("RTA_CON_LIBRARY",launches[-1])
+                # Exercise the packaged launch path without contacting any
+                # service. A native party keeps mounted campaign data but
+                # never points a secondary window at writable hero storage.
+                binary.write_bytes(b"RTA_NATIVE_PARTY_SAVES")
+                with patch.object(updates,"room_url",return_value="wss://example.invalid/rooms"), \
+                        patch.dict(os.environ,RTA_NATIVE_PARTY="5",RTA_NATIVE_PARTY_SAVES="1",RTA_NATIVE_FIVE="1"):
+                    online=SimpleNamespace(**(vars(options)|dict(offline=False)))
+                    self.assertEqual(launcher.run(online,8),0)
+                    guest=launches[-1]
+                    self.assertEqual(Path(guest["RTA_LOBBY_LIBRARY"]),library)
+                    self.assertNotIn("RTA_NATIVE_PARTY",guest)
+                    self.assertNotIn("RTA_NATIVE_FIVE",guest)
+                    self.assertNotIn("RTA_NATIVE_PARTY_SAVES",guest)
+                    self.assertEqual(guest["RTA_READONLY"],"1")
+                    self.assertEqual(guest["RTA_CON_PROFILE"],"con-us")
+                    self.assertNotIn("RTA_CON_LIBRARY",guest)
+                    self.assertFalse(Path(guest["RTA_SAVES"]).exists())
+                    self.assertEqual(launcher.run(online,1),0)
+                    self.assertEqual(launches[-1]["RTA_READONLY"],"0")
+                    self.assertNotIn("RTA_LOBBY_LIBRARY",launches[-1])
+                    self.assertEqual(launches[-1]["RTA_INSTANCE"],"1")
+                    self.assertNotIn("RTA_NATIVE_PARTY_SAVES",launches[-1])
+                    self.assertNotIn("RTA_NATIVE_PARTY",launches[-1])
+                    self.assertEqual(launches[-1]["RTA_LIBRARY_BASE"],generation)
+                    self.assertEqual(Path(launches[-1]["RTA_CON_LIBRARY"]),library)
                 manifest.write_text("invalid")
                 with self.assertRaisesRegex(ValueError,"Campaign slot layout"):
                     launcher.run(options,1)

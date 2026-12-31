@@ -6,6 +6,7 @@ partial class Champions : Form, IMessageFilter {
     static readonly string home=AppContext.BaseDirectory, engine=Path.Combine(home,"engine"),
         disc=Path.Combine(home,"disc.path"),
         primaryRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Saved Games","Champions - Return to Arms");
+    const int MaxInstances=OnlineRoom.MaxSeats;
     static int instance=1;
     static string saveRoot=>instance==1 ? primaryRoot : Path.Combine(primaryRoot,"Instances",instance.ToString());
     static string prefs=>Path.Combine(saveRoot,"settings.json");
@@ -15,13 +16,13 @@ partial class Champions : Form, IMessageFilter {
     // Keep the handle open until the launcher and its game have both closed.
     static Mutex ReserveInstance(bool check){
         string name=check ? @"Local\RTAChampionsLauncherCheck" : @"Local\RTAChampionsLauncher";
-        for(int n=1;n<=4;n++){
+        for(int n=1;n<=MaxInstances;n++){
             var slot=new Mutex(false,n==1 ? name : name+n,out bool created);
             if(created){instance=n;return slot;}
             slot.Dispose();
 
         }
-        throw new InvalidOperationException("Four Champions instances are already open.");
+        throw new InvalidOperationException("Eight Champions instances are already open.");
     }
     static void CheckSlots(){
         // The caller already holds diagnostic slot 1.
@@ -32,10 +33,18 @@ partial class Champions : Form, IMessageFilter {
         roots.Add(saveRoot);
         using var fourth=ReserveInstance(true);
         roots.Add(saveRoot);
-        if(roots.Count!=4)throw new Exception("Duplicate instance folders");
+        using var fifth=ReserveInstance(true);
+        roots.Add(saveRoot);
+        using var sixth=ReserveInstance(true);
+        roots.Add(saveRoot);
+        using var seventh=ReserveInstance(true);
+        roots.Add(saveRoot);
+        using var eighth=ReserveInstance(true);
+        roots.Add(saveRoot);
+        if(roots.Count!=MaxInstances)throw new Exception("Duplicate instance folders");
         try{
             using var extra=ReserveInstance(true);
-            throw new Exception("Expected four slots");
+            throw new Exception("Expected eight slots");
         }catch(InvalidOperationException){ }
         second.Dispose();
         using var reused=ReserveInstance(true);
@@ -103,9 +112,9 @@ partial class Champions : Form, IMessageFilter {
                     if((uint)StartupScene(saved with{ShuffleThemes=true})>=namesOfThemes.Length)return 14;
                 }
             }
-            if(!args.Contains("--check"))Directory.CreateDirectory(saveRoot);
+            if(!check)Directory.CreateDirectory(saveRoot);
             using var form=new Champions();
-            if(args.Contains("--check")){
+            if(check){
                 var target=args.SkipWhile(a=>a!="--check").Skip(1).FirstOrDefault()??form.iso;
                 var selected=form.InspectDisc(target);
                 // Simulate a staged update without changing the player's selection.
@@ -745,7 +754,7 @@ partial class Champions : Form, IMessageFilter {
             }
             File.WriteAllLines(keys+".tmp",lines);File.Move(keys+".tmp",keys,true);
     }
-    const int NativeMode=1<<16, VisualMask=int.MaxValue;
+    const int NativeMode=GameLink.RebornRenderer, VisualMask=int.MaxValue;
     static bool ValidTone(int value)=>value is >=0 and <=15 || (value is >=64 and <=109 && (value&7)<=5);
     static int ToneLevels(Settings s){
         if(!ValidTone(s.Tone))return (VisualFlags(s)>>3)&1;
@@ -1061,11 +1070,40 @@ partial class Champions : Form, IMessageFilter {
         proc.Start();proc.BeginOutputReadLine();proc.BeginErrorReadLine();await proc.WaitForExitAsync();
         if(proc.ExitCode!=0)throw new Exception("Build failed. See launcher-build.log in the launcher folder.");
     }
+    sealed class TemporarySaves : IDisposable {
+        readonly DirectoryInfo folder=Directory.CreateTempSubdirectory("ChampionsSession-");
+        public string Root=>folder.FullName;
+        public void Dispose(){
+            try{folder.Delete(true);}
+            catch(IOException){}
+            catch(UnauthorizedAccessException){}
+        }
+    }
+
+    static bool HasRunnerMarker(string file,ReadOnlySpan<byte> marker){
+        using var stream=File.OpenRead(file);
+        byte[] block=new byte[128*1024];
+        int keep=0;
+        int count;
+        while((count=stream.Read(block.AsSpan(keep)))>0){
+            int size=keep+count;
+            if(block.AsSpan(0,size).IndexOf(marker)>=0)return true;
+            keep=Math.Min(size,marker.Length-1);
+            Array.Copy(block,size-keep,block,0,keep);
+        }
+        return false;
+    }
+
     Task Run()=>Work(async ()=>{
         if(campaign?.folder==null && conIso.Length!=0)await RefreshCampaign();
         using var guard=UseBuild(false);
         if(!Ready())throw new Exception("Choose a disc and build the game first.");
         var p=new ProcessStartInfo(exe){WorkingDirectory=engine,UseShellExecute=false,CreateNoWindow=true};
+        // Never inherit a test launch or grant write access to a secondary window.
+        foreach(var key in new[]{"RTA_FIFTH_PROTOTYPE","RTA_FIFTH_SCRIPT","RTA_FIVE_NATIVE_TEST",
+                                 "RTA_NATIVE_FIVE","RTA_NATIVE_PARTY","RTA_NATIVE_PARTY_SAVES","RTA_LOBBY_LIBRARY"})
+            p.Environment.Remove(key);
+        bool writable=instance==1;
         var progress=Path.Combine(primaryRoot,"Reborn","Universal");
         bool allowRooms=profile!.Enhanced;
         {
@@ -1094,18 +1132,24 @@ partial class Champions : Form, IMessageFilter {
             }else if(result[2]!="official" || !GameLink.ApprovedContent(p.Environment,GameLink.GameplayHash))
                 throw new InvalidDataException("Reborn content and launcher versions differ. Restore the matching setup files.");
         }
+        bool online=allowRooms && ProjectSettings.Read(install)!=null && ProjectSettings.Endpoint(install).Length>0;
+        if(online && !await Task.Run(()=>HasRunnerMarker(exe,"RTA_NATIVE_PARTY_SAVES"u8)))
+            throw new InvalidOperationException("Rebuild Return to Arms in the first launcher window to update multiplayer.");
         bool campaignReady=await MountCampaign(p);
-        if(campaignReady && instance==1){
+        if(campaignReady && writable){
             p.Environment["RTA_CON_LIBRARY"]=Path.GetFullPath(progress);
             p.Environment["RTA_CON_CHECKPOINTS"]="1";
             p.Environment["RTA_CON_ROUTE_CHECKPOINTS"]="1";
         }
         await PrepareLibrary(p,progress);
         Directory.CreateDirectory(progress);
-        var session=instance==1 ? progress : Directory.CreateDirectory(saves).FullName;
-        p.Environment["RTA_READONLY"]=instance==1?"0":"1";
-        foreach(var arg in new[]{"--disc",iso,settings.Full?"--fullscreen":"--window","--game-dir",Path.Combine(engine,"games",profile!.game),"--quick-dir",saves,"--no-record","--memcard",Path.Combine(session,"session")})p.ArgumentList.Add(arg);
-        p.Environment["RTA_SAVES"]=progress;p.Environment["PS2_KEYS"]=keys;
+        using var scratch=online && !writable?new TemporarySaves():null;
+        var session=scratch?.Root ?? (instance==1 ? progress : Directory.CreateDirectory(saves).FullName);
+        p.Environment["RTA_READONLY"]=writable?"0":"1";
+        foreach(var arg in new[]{"--disc",iso,settings.Full?"--fullscreen":"--window","--game-dir",Path.Combine(engine,"games",profile!.game),"--quick-dir",scratch?.Root ?? saves,"--no-record","--memcard",Path.Combine(session,"session")})p.ArgumentList.Add(arg);
+        if(scratch!=null)p.Environment["RTA_LOBBY_LIBRARY"]=Path.GetFullPath(progress);
+        p.Environment["RTA_SAVES"]=scratch?.Root ?? progress;
+        p.Environment["PS2_KEYS"]=keys;
         p.Environment["RTA_ASPECT"]=ratios[settings.Aspect];
         p.Environment["RTA_MODES"]=string.Join(",",resolutions.Select(r=>$"{r.W}x{r.H}"));
         p.Environment["RTA_FULL"]=settings.Full?"1":"0";
@@ -1118,7 +1162,8 @@ partial class Champions : Form, IMessageFilter {
         p.Environment["RTA_CHAT_PAD"]=settings.ChatPad.ToString();
         p.Environment["RTA_PAD"]=settings.Pad;p.Environment["PS2_SCALE"]=(settings.Scale+1).ToString();
         p.Environment["RTA_TEXT"]="1";
-        int visual=VisualFlags(settings);
+        int preferredVisual=VisualFlags(settings);
+        int visual=preferredVisual;
         if(campaignReady)visual|=NativeMode;
         p.Environment["RTA_VISUAL"]=visual.ToString();
         p.Environment["RTA_SHADOW_QUALITY"]=(settings.ShadowQuality is >=1 and <=3?settings.ShadowQuality:2).ToString();
@@ -1136,7 +1181,7 @@ partial class Champions : Form, IMessageFilter {
         if((visual&32)!=0)p.Environment.TryAdd("RTA_MATERIAL_DIR",Path.Combine(saveRoot,"Textures"));
         if((visual&32)!=0 && File.Exists(index))p.Environment.TryAdd("PS2_TEX_OVERRIDE_DIR",index);
         p.Environment["RTA_INSTANCE"]=instance.ToString();
-        p.Environment["PS2_WINDOW_TITLE"]="Champions Reborn"+suffix+(instance>1?" (temporary saves)":"");
+        p.Environment["PS2_WINDOW_TITLE"]="Champions Reborn"+suffix+(writable?"":" (temporary saves)");
         status.Text="Game running\u2026";
         p.RedirectStandardError=true;
         bool saveError=false;
@@ -1145,6 +1190,8 @@ partial class Champions : Form, IMessageFilter {
         if(!allowRooms)p.Environment.Remove("RTA_ROOM_URL");
         using var link=allowRooms ? new GameLink(p,install,game:profile.game) : null;
         using var networkLog=new StreamWriter(Path.Combine(saveRoot,"room.log"),append:true){AutoFlush=true};
+        networkLog.WriteLine($"[room] {DateTimeOffset.Now:O} instance={instance} service={(online?"configured":"offline")} read only={!writable}");
+        if(link!=null)networkLog.WriteLine($"[room] renderer={((int.Parse(p.Environment["RTA_VISUAL"]!)&NativeMode)!=0?"Reborn":"Original")}");
         using var proc=Process.Start(p)!;WindowState=FormWindowState.Minimized;
         proc.ErrorDataReceived+=(_,e)=>{
             if(e.Data is string detail && detail.StartsWith("[room]")){
@@ -1157,7 +1204,12 @@ partial class Champions : Form, IMessageFilter {
             }
             if(e.Data is string msg && msg.StartsWith("[rta-")){
                 BeginInvoke(()=>{try{
-                    if(DisplayUpdate(msg,settings) is Settings update)Save(update);
+                    if(DisplayUpdate(msg,settings) is Settings update){
+                        // A session can require the Reborn renderer without changing the user's preference.
+                        if((online || campaignReady) && msg.StartsWith("[rta-visual]"))
+                            update=update with{Visual=(update.Visual&~NativeMode)|(preferredVisual&NativeMode)};
+                        Save(update);
+                    }
                 }catch(Exception ex){Error(ex);}});
             }
             if(!saveError && e.Data is string line && (line.StartsWith("[rta] Save folder") ||

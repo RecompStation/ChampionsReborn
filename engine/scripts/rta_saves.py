@@ -303,12 +303,11 @@ def check_slots(root, items):
 
 
 def merge_completion(items, completion):
-    # Only the verified USA online build emits this trailer. Never use its
-    # settings to replace existing local options or any character slot.
+    # Update the active regional card without replacing existing options.
     if len(completion) != 1 + 0x2f8 or not completion[0] or completion[0] & ~0x38:
         raise ValueError('Invalid campaign completion')
     mask = completion[0]
-    folder = '/BASLUS-20973'
+    folder = '/BESLES-53039' if os.environ.get("RTA_LIBRARY_GAME")=="rta-eu-101" else '/BASLUS-20973'
     config = folder + folder
     for i, item in enumerate(items):
         if item[1] == config:
@@ -450,7 +449,7 @@ def publish(root, items, *, migration=None, library=None):
     return version
 
 
-def store(root, raw, completion=None, *, con=False, guest=None, mount=None):
+def store(root, raw, completion=None, *, con=False, guest=None, mount=None, defeats=None, native_owner=None):
     items = []
     with contextlib.redirect_stdout(sys.stderr):
         if len(raw) != 8650752 or not raw.startswith(mc.MAGIC) or mc.check_card('RTA', raw, items):
@@ -459,14 +458,19 @@ def store(root, raw, completion=None, *, con=False, guest=None, mount=None):
             merge_completion(items, completion)
         mc.make_card(time.localtime(), items=items)  # verify it can be loaded again
     check_slots(root, items)
+    if native_owner is not None:
+        if root.name!="Universal" or guest is not None or mount is not None or root.is_symlink() or (os.name=="nt" and root.is_junction()):
+            raise ValueError("Invalid native owner library.")
+        import rta_library
+        return rta_library.save(root,items,con=con,defeats=defeats,native_owner=native_owner)
     if guest is not None:
         if not con or root.name!="Universal" or completion is not None:
             raise ValueError("Guest saves require an isolated CON library.")
         import rta_library
-        return rta_library.store_guest_card(root,items,*guest)
+        return rta_library.store_guest_card(root,items,*guest,defeats=defeats)
     if root.name == 'Universal':
         import rta_library
-        return rta_library.save(root, items, con=con, mount=mount)
+        return rta_library.save(root, items, con=con, mount=mount, defeats=defeats)
     version = publish(root, items)
     rotate(root, version)
 
@@ -485,19 +489,43 @@ def rotate(root, version):
 
 if __name__ == '__main__':
     root = Path(os.environ['RTA_SAVES'])
+    # Only read operations may see the real library when the
+    # expanded party runs with a temporary card and no write permission.
+    if (sys.argv[1] in ('world-list','lobby-world','load-prefix','import-browser','import-roster') and os.environ.get('RTA_NATIVE_PARTY')
+            and os.environ.get('RTA_READONLY')=='1' and os.environ.get('RTA_LOBBY_LIBRARY')):
+        root=Path(os.environ['RTA_LOBBY_LIBRARY'])
+        if os.environ.get('RTA_CON_ASSETS'):
+            os.environ.update(RTA_CON_LIBRARY=str(root),RTA_CON_CHECKPOINTS='1',RTA_CON_ROUTE_CHECKPOINTS='1')
+    extended=sys.argv[-1]=='--defeats'
+    defeats=None
+    if extended:
+        sys.argv.pop()
+        if sys.argv[1].startswith('store'):
+            length,=struct.unpack('<I',sys.stdin.buffer.read(4))
+            if length>262144:raise ValueError('Invalid defeat record size')
+            defeats=sys.stdin.buffer.read(length)
+            if len(defeats)!=length:raise ValueError('Truncated defeat records')
     if sys.argv[1]=='world-list':
         import rta_library
         sys.stdout.buffer.write(rta_library.world_rows(root))
     elif sys.argv[1]=='lobby-world':
         import rta_library
         version,index,con=sys.argv[2:]
-        data=rta_library.mount_world(root,version,int(index),bool(int(con)),False,lobby=True)
+        data=rta_library.mount_world(root,version,int(index),bool(int(con)),False,lobby=True,with_defeats=extended)
         sys.stdout.buffer.write((1).to_bytes(4,'little')+data)
+    elif sys.argv[1]=='store-native-owner':
+        player,epoch,con=sys.argv[2:]
+        if con not in ("0","1"):
+            raise ValueError("Invalid native campaign.")
+        identity=sys.stdin.buffer.read(40)
+        data=sys.stdin.buffer.read(8650752)
+        store(root,data,sys.stdin.buffer.read() or None,con=con=="1",
+              native_owner=(int(player),int(epoch),identity),defeats=defeats)
     elif sys.argv[1]=='store-world':
         version,index,con,saving=sys.argv[2:]
         data=sys.stdin.buffer.read(8650752)
         store(root,data,sys.stdin.buffer.read() or None,con=bool(int(con)),
-              mount=(version,int(index),bool(int(saving))))
+              mount=(version,int(index),bool(int(saving))),defeats=defeats)
     elif sys.argv[1] in ('world-prefix','delete-world','delete-character'):
         import rta_library
         if sys.argv[1]=='delete-character':
@@ -508,7 +536,11 @@ if __name__ == '__main__':
             data=rta_library.delete_world(root,version,int(index),bool(int(con)),int(mask),bool(int(card_con)))
         else:
             version,index,con,saving=sys.argv[2:]
-            data=rta_library.mount_world(root,version,int(index),bool(int(con)),bool(int(saving)))
+            data=rta_library.mount_world(root,version,int(index),bool(int(con)),bool(int(saving)),with_defeats=extended)
+            if extended:
+                end=4+int.from_bytes(data[:4],"little")
+                sys.stdout.buffer.write(data[:end])
+                data=data[end:]
         sys.stdout.buffer.write((len(data)//mc.RAW_PAGE).to_bytes(2,"little"))
         sys.stdout.buffer.write(data)
     elif sys.argv[1] in ('import-roster','import-browser'):
@@ -534,7 +566,7 @@ if __name__ == '__main__':
                 if len(sys.argv)!=3 or sys.argv[2] not in ("1","2","3"):
                     raise ValueError("Invalid guest seat.")
                 guest=(int(sys.argv[2]),sys.stdin.buffer.read(32))
-            store(root,sys.stdin.buffer.read(),con=True,guest=guest)
+            store(root,sys.stdin.buffer.read(),con=True,guest=guest,defeats=defeats)
         else:
             version = rta_library.pointer(root)
             book = rta_library.read(root,version)
@@ -563,8 +595,8 @@ if __name__ == '__main__':
     elif sys.argv[1] == 'recover-copy' and len(sys.argv) == 4:
         print(recover_copy(root, sys.argv[2], Path(sys.argv[3])))
     elif sys.argv[1] == 'store-completion':
-        store(root, sys.stdin.buffer.read(8650752), sys.stdin.buffer.read())
+        store(root, sys.stdin.buffer.read(8650752), sys.stdin.buffer.read(),defeats=defeats)
     elif sys.argv[1] == 'store':
-        store(root, sys.stdin.buffer.read())
+        store(root, sys.stdin.buffer.read(),defeats=defeats)
     else:
         raise ValueError('Invalid save operation')

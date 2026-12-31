@@ -74,6 +74,11 @@ partial class Champions {
         foreach(var key in new[]{"RTA_CON_LIBRARY","RTA_CON_CHECKPOINTS","RTA_CON_ROUTE_CHECKPOINTS",
                                  "RTA_CON_TRAVEL","RTA_CON_TEST_HUB"})
             game.Environment.Remove(key);
+        if(DevOriginal){
+            game.Environment.Remove("RTA_CON_ROOT");
+            game.Environment.Remove("RTA_CON_ENGINE");
+            return false;
+        }
         game.Environment["RTA_CON_ROOT"]=campaignRoot;
         game.Environment["RTA_CON_ENGINE"]=engine;
         await RefreshCampaign(adapt:false);
@@ -181,8 +186,8 @@ partial class Champions {
             !ready?"Build Return to Arms first to unlock Champions of Norrath setup.":
             !selected?"Return to Arms is ready. Add Champions of Norrath at any time.":
             "The language applies to CON subtitles and item names. Keep both ISOs available.");
-        TextAt(page,0,297,744,profile is {Enhanced:false}?"Experimental edition. Original menus and local play only. Saves are separate.":
-            selected && campaign?.folder==null?campaign?.reason??"Build Return to Arms first.":"F11   Fullscreen      With online play enabled, the game uses the Reborn Renderer.",10,true);
+        TextAt(page,0,297,744,DevOriginal?"Developer mode: Original renderer, offline Return to Arms only.":profile is {Enhanced:false}?"Experimental edition. Original menus and local play only. Saves are separate.":
+            selected && campaign?.folder==null?campaign?.reason??"Build Return to Arms first.":"F11   Fullscreen",10,true);
         Btn(page,0,354,174,"Play",async ()=>await Run(),true).Enabled=ready;
         if(primary)UpdateControls();
     }

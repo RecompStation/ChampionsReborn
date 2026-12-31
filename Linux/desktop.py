@@ -337,9 +337,9 @@ class Desktop:
         ttk.Checkbutton(p,text="Borderless fullscreen",variable=self.full).pack(anchor="w",pady=10)
         self.fps=tk.BooleanVar(value=self.app.show_fps(self.data))
         ttk.Checkbutton(p,text="FPS Counter",variable=self.fps).pack(anchor="w",pady=4)
-        self.rate_row=ttk.Frame(p)
-        ttk.Label(self.rate_row,text="Frame rate (next launch)").pack(side="left")
-        self.rate=ttk.Combobox(self.rate_row,width=18,state="readonly",
+        rate_row=self.row(p)
+        ttk.Label(rate_row,text="Frame rate (next launch)").pack(side="left")
+        self.rate=ttk.Combobox(rate_row,width=18,state="readonly",
             values=["Original timing" if not hz else "Uncapped" if hz==-1 else f"{hz} FPS" for hz in self.app.RENDER_RATES])
         self.rate.current(self.app.RENDER_RATES.index(self.app.render_hz(self.data)))
         self.rate.pack(side="left",padx=8)
@@ -364,7 +364,6 @@ class Desktop:
         flag=self.data/"full-content.txt"
         self.full_content.set(flag.is_file() and flag.read_text().strip()=="1")
         flags=self.app.visual_settings(self.data)
-        self.render_mode.current(int(bool(flags&self.app.NATIVE_MODE)))
         self.graphics_api.current(self.app.graphics_api(self.data))
         self.visual_flags=flags
         self.geometry_quality.current(self.app.geometry_settings(self.data))
@@ -377,39 +376,13 @@ class Desktop:
         self.quality.current(int(bool(flags&32768)))
         self.lighting.current(2 if flags&2048 else (flags>>1)&1)
         self.shadow_level=self.app.shadow_quality(self.data)
-        self.shadows.configure(values=("Original","Enhanced"))
-        self.shadows.current(int(bool(flags&(4096|262144))))
+        self.shadows.current(self.shadow_level if flags&(4096|262144) else 0)
         for flag,var in self.visual.items():
             var.set(bool(flags&flag))
-        self.refresh_mode()
-
-    def refresh_mode(self):
-        native=self.render_mode.current()==1
-        if native:
-            self.rate_row.pack(fill="x")
-        else:
-            self.rate_row.pack_forget()
-        if native != (len(self.shadows["values"])==4):
-            enabled=self.shadows.current()>0
-            if not native and enabled:
-                self.shadow_level=self.shadows.current()
-            self.shadows.configure(values=("Original","Low","Medium","High") if native else ("Original","Enhanced"))
-            self.shadows.current((self.shadow_level if native else 1) if enabled else 0)
-        self.visual_boxes[128].configure(text="Soft bloom" if native else "Bloom")
-        for widget in self.hybrid_rows+self.native_rows:
-            widget.pack_forget()
-        for widget in (self.native_rows if native else self.hybrid_rows):
-            widget.pack(fill="x")
-        for flag in (1,512,4,131072):
-            self.visual_boxes[flag].configure(state="normal" if native==(flag==131072) else "disabled")
 
     def visual_page(self):
         p=self.page("Visuals","Visual settings")
         row=self.row(p)
-        ttk.Label(row,text="Rendering Mode").pack(side="left")
-        self.render_mode=ttk.Combobox(row,width=23,state="readonly",values=("Original","Reborn Renderer"))
-        self.render_mode.pack(side="left",padx=12)
-        self.render_mode.bind("<<ComboboxSelected>>",lambda _:self.refresh_mode())
         ttk.Label(row,text="Graphics API").pack(side="left")
         self.graphics_api=ttk.Combobox(row,width=11,state="readonly",values=("Automatic","Vulkan"))
         self.graphics_api.pack(side="left",padx=8)
@@ -422,45 +395,29 @@ class Desktop:
             return box
         self.quality=choice("Effects quality",("High","Low"))
         self.lighting=choice("Lighting",("Original","Enhanced","Dynamic"))
-        self.shadows=choice("Shadows",("Original","Enhanced"))
+        self.shadows=choice("Shadows",("Original","Low","Medium","High"))
         row=self.row(p)
         levels=("Off","Level 1","Level 2","Level 3","Level 4","Level 5")
         self.boost=choice("Color Boost Level",levels)
         self.contrast=choice("Contrast Level",levels)
-        options=[(16,"Anti-aliasing"),(131072,"Anisotropic filtering (Reborn Renderer)"),
+        options=[(16,"Anti-aliasing"),(131072,"Anisotropic filtering"),
                  (32,"HD texture packs (restart)"),
-                 (64,"Ambient Occlusion"),(128,"Bloom"),(8192,"Reflections"),(256,"Distance haze"),
-                 (1024,"Dynamic Animations")]
-        hybrid_options=[(1,"Native character meshes (Original)"),(512,"Enhanced geometry"),(4,"Contact shadows (Original)")]
+                 (64,"Ambient Occlusion"),(128,"Soft bloom"),(8192,"Reflections"),(256,"Distance haze"),
+                 (1024,"Dynamic Animations"),(1<<26,"Normal mapping"),(1<<27,"PBR materials"),
+                 (1<<29,"HD UI textures"),(1<<30,"Enhanced water")]
         self.visual={}
-        self.visual_boxes={}
-        variants=ttk.Frame(p)
-        for parent,group in ((p,options),(variants,hybrid_options)):
-            for i,(flag,label) in enumerate(group):
-                if i%2==0:
-                    row=self.row(parent)
-                self.visual[flag]=tk.BooleanVar()
-                box=ttk.Checkbutton(row,text=label,variable=self.visual[flag],width=34)
-                box.pack(side="left")
-                self.visual_boxes[flag]=box
-                if flag==1024:
-                    attach_tooltip(box, "Improves foot placement on uneven terrain and adds natural tail movement to supported characters.")
-        variants.pack(fill="x")
-        self.hybrid_rows=[self.visual_boxes[f].master for f in (1,4)]
-        self.native_rows=[]
-        for i,(flag,label) in enumerate([(1<<26,"Normal mapping"),(1<<27,"PBR materials"),
-                                          (1<<29,"HD UI textures"),(1<<30,"Enhanced water")]):
+        for i,(flag,label) in enumerate(options):
             if i%2==0:
-                row=ttk.Frame(variants)
-                self.native_rows.append(row)
+                row=self.row(p)
             self.visual[flag]=tk.BooleanVar()
-            ttk.Checkbutton(row,text=label,variable=self.visual[flag],width=34).pack(side="left")
-        row=ttk.Frame(variants)
-        self.native_rows.append(row)
+            box=ttk.Checkbutton(row,text=label,variable=self.visual[flag],width=34)
+            box.pack(side="left")
+            if flag==1024:
+                attach_tooltip(box, "Improves foot placement on uneven terrain and adds natural tail movement to supported characters.")
+        row=self.row(p)
         self.hud_scale=choice("UI scale",("100%","110%","125%","150%","75%","90%"))
         self.ui_quality=choice("UI quality",("Original","Enhanced","HD"))
-        row=ttk.Frame(variants)
-        self.native_rows.append(row)
+        row=self.row(p)
         self.geometry_quality=choice("Geometry smoothing",("Off","Low","Medium","High"))
         self.full_content=tk.BooleanVar()
         ttk.Checkbutton(p,text="Cache large textures on rebuild (requires 10 GiB free)",
@@ -479,13 +436,11 @@ class Desktop:
             bits|=self.quality.current()*32768
             if self.shadows.current()>0:
                 bits|=4096
-                if self.render_mode.current()==1:
-                    self.shadow_level=self.shadows.current()
+                self.shadow_level=self.shadows.current()
             (self.data/"shadow-quality.txt").write_text(str(self.shadow_level))
             bits|=(0,2,2048|(self.visual_flags&2))[self.lighting.current()]
+            bits|=self.app.NATIVE_MODE|(self.visual_flags&(1|4|512))
             self.visual_flags=bits
-            if self.render_mode.current()==1:
-                bits|=self.app.NATIVE_MODE
             (self.data/"visual.txt").write_text(str(bits))
             (self.data/"graphics-api.txt").write_text(str(self.graphics_api.current()))
             (self.data/"full-content.txt").write_text(str(int(self.full_content.get())))
@@ -494,9 +449,8 @@ class Desktop:
             self.status.set("Visual settings saved")
         def reset():
             self.full_content.set(False)
-            self.render_mode.current(0)
+            self.visual_flags=0
             self.graphics_api.current(0)
-            self.refresh_mode()
             self.shadow_level=2
             for box in (self.geometry_quality,self.boost,self.contrast,self.quality,self.lighting,self.shadows,self.hud_scale,self.ui_quality):
                 box.current(0)
@@ -791,7 +745,7 @@ class Desktop:
                 reasons.append(str(error))
         self.con_ready=ready
         if self.number==1:
-            hint="Keep both ISOs available. With online play enabled, the game uses the Reborn Renderer."
+            hint="Keep both ISOs available."
             if built and con and not ready:
                 hint=reasons[0] if reasons else "Selected CON ISO has no verified registration."
             if compatible:

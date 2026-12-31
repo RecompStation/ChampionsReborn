@@ -148,7 +148,7 @@ Use the same updated build on every device and rebuild each selected disc. Keep 
 
 In **Lobby Options**, the host can set **Max Players** from 2 to 8 for either campaign. Guests automatically use the room limit. The host can start without filling the room. Arena supports up to four players.
 
-Online-capable launches use the Reborn renderer so all eight heroes can appear. This applies even if you later choose solo play. Your saved renderer preference stays unchanged. Modified packs remain offline.
+All players use the Reborn Renderer so all eight heroes can appear. Modified packs remain offline.
 
 US 2.00 and EU 1.01 players can join the same relay room when the service and both clients support the US 2.00 simulation. Each player uses their own disc, language and save folder. Offline play retains the original edition timing. Older edition-aware servers keep US and EU sessions separate. If you see **Different game edition**, check that everyone has rebuilt and that the service is current. Start a fresh session after updating. The separate Direct LAN option supports two players.
 
@@ -279,9 +279,15 @@ See [engine/LICENSE](engine/LICENSE) for the upstream MIT notice and [the player
 
 ## Native engine development
 
-RecompEngine offers two rendering modes. Original is the default and keeps
-the compatibility renderer. To try the experimental Reborn Renderer, select it
-under Visual > Rendering Mode, apply the change and restart. **Dynamic Animations**
+For an offline Return to Arms renderer comparison, close the launcher first.
+From the project root, run `cmd /c "set CHAMPIONS_DEV_ORIGINAL=1&& ChampionsReborn.exe"`
+on Windows or `CHAMPIONS_DEV_ORIGINAL=1 ./Champions.sh` on Linux.
+This process skips the multiplayer bridge and the Champions of Norrath mount.
+CON terrain requires Reborn. Close the comparison launcher and launch normally
+to return to Reborn. The override does not reset graphics preferences.
+
+Champions of Norrath and Return to Arms use the Reborn Renderer for solo and online play.
+**Dynamic Animations**
 improves foot placement on uneven terrain and adds natural tail movement to supported characters.
 
 Keep your ISO available. The compact asset cache uses about 444 MiB per
@@ -291,34 +297,31 @@ edition, enable Cache large textures on rebuild in the launcher, apply the
 visual settings and rebuild with at least 10 GiB free. To return to compact
 storage, clear that option, apply and rebuild.
 
-Use **Visual** in the launcher or **Options > Visual** in the title and pause menus. Select **Apply visual** in the launcher. In-game changes apply immediately and are saved to the launcher, except that Rendering Mode and HD texture packs take effect on the next start. Anti-aliasing defaults to on. Other effects are opt-in.
+Use **Visual** in the launcher or **Options > Visual** in the title and pause menus. Select **Apply visual** in the launcher. In-game changes apply immediately and are saved to the launcher, except that Graphics API and HD texture pack changes take effect on the next start. Anti-aliasing defaults to on. Other effects are opt-in.
 
 - **Effects quality** changes the cost of enabled effects. Low skips local GPU
   shadows and reduces reflection steps and fullscreen filter work.
 - **Image quality** includes Anti-aliasing (formerly Edge smoothing), Color Boost Level,
-  Contrast Level, HD texture packs and, in Reborn Renderer mode, Anisotropic filtering. The
+  Contrast Level, HD texture packs and Anisotropic filtering. The
   latter builds mipmaps for opaque terrain and takes up to four samples.
   Anti-aliasing runs during presentation. Reborn High also smooths depth edges before drawing the HUD.
 - **Color Boost Level** increases saturation. **Contrast Level** increases
   contrast around the midpoint while keeping black and white fixed. Levels
   1–5 add 10%, 20%, 30%, 40% or 50% respectively. Existing Low, Medium and
   High settings map to levels 1–3. Both controls default to Off and apply
-  live under Options → Visual → Image quality in both renderers.
+  live under Options → Visual → Image quality in both campaigns.
 - **Lighting and effects** groups Lighting, Shadows, Ambient Occlusion, Bloom,
   Reflections and Distance haze. Enhanced lighting selects the
   previous World lighting effect. Dynamic selects the local light option.
   Existing combined lighting settings persist until you change Lighting.
-- **Shadows** in Reborn Renderer offers Original, Low, Medium and High.
+- **Shadows** offers Original, Low, Medium and High.
   Original disables the extra GPU shadows. Low uses one compact map.
   Medium blends two maps to extend coverage and High uses three for
   the longest reach. Existing enabled shadow settings start at Medium
-  unless a level has been saved. Original renderer keeps Original and
-  Enhanced. Casters outside the submitted scene can be missing.
-- **Advanced** keeps Dynamic Animations available. Original also offers Native
-  character meshes, Enhanced geometry and Contact shadows. In the launchers,
-  unavailable settings are disabled and retain their values when switching modes.
+  unless a level has been saved. Casters outside the submitted scene can be missing.
+- **Advanced** includes Dynamic Animations, Geometry smoothing and materials.
 
-**Geometry smoothing** is available with Reborn Renderer in the launcher's
+**Geometry smoothing** is available in the launcher's
 Visual settings and under Options → Visual → Advanced in game. It defaults
 to Off. Low, Medium and High allow up to 4, 9 and 16 triangles per source
 triangle on supported animated bodies. Try Low first on slower GPUs.
@@ -326,30 +329,23 @@ The effect is most visible during close-up dialogue. Distant characters use
 less detail, and separate weapons, equipment, scenery and HUD geometry stay
 unchanged. No texture packs or ISO changes are required.
 
-**Reset all Visual settings** on the main Visual page restores Original and the defaults.
+**Reset all Visual settings** on the main Visual page restores the default graphics settings.
 
-**Graphics API** works with either renderer. Automatic is the default.
+**Graphics API** defaults to Automatic.
 Windows also offers Vulkan and Direct3D 12. Linux and Steam Deck offer Vulkan.
 Apply in the launcher or change the preference in the in-game Visual menu.
 Restart the game to switch. The menu shows the running API when it differs
 from the preference. A startup fallback leaves the saved choice intact.
 Unset the strict PS2_GPU_BACKEND override to use the selector.
 
-RecompEngine defaults to **Original** under **Rendering Mode**. This is the
-compatibility renderer. Choose **Reborn Renderer** (experimental)
-in Visual and select **Apply visual** to use the independent renderer on the next
-launch. No other switches are required. In **Options > Visual**, confirm the
-mode or press left or right to change it. Restart the game when prompted.
-The **Enhanced geometry** setting applies only to Original mode.
-
-With Reborn Renderer selected, open Display > Frame rate in the launcher
+Open Display > Frame rate in the launcher
 or in game. Choose Original timing (default), a fixed target of 90, 120,
 144, 165 or 240 FPS, or Uncapped to remove the renderer's frame limit.
 Apply the change and restart the game.
 Higher targets interpolate supported camera and character motion. Gameplay
 keeps its original timing. Actual frame rates depend on hardware and scene.
 
-In Reborn Renderer, enable **PBR materials** in Visual settings (Advanced
+Enable **PBR materials** in Visual settings (Advanced
 in game) for richer highlights on supported surfaces. This reuses the old
 Surface materials preference. Normal mapping and Reflections remain separate.
 Try Medium shadows first. Choose High for more detail near the camera
@@ -365,13 +361,13 @@ filtering** reduces shimmer on eligible terrain at either quality level.
 Turn it off separately to reduce texture sampling cost.
 
 For softer fire particles and local volumetric light, select **Dynamic**
-under Lighting and turn on **Distance haze** in Reborn Renderer. High
+under Lighting and turn on **Distance haze**. High
 integrates up to eight nearby lights per pixel, Low up to two. The effect
 is intentionally subtle and depends on the scene. Turn Distance haze off
 to keep dynamic surface lighting alone. Existing profiles with both options
 enabled get the new effect automatically.
 
-In Reborn Renderer, **Reflections** adds screen-space reflections on supported
+**Reflections** adds screen-space reflections on supported
 glossy surfaces, keeping the environment estimate when rays leave the view.
 **Enhanced water** uses the game's ripple grid for highlights, refraction,
 depth-dependent colour and soft edges. Enable both to reflect nearby objects
@@ -380,14 +376,8 @@ Low skips foam and reduces reflection sampling. Both switches are in the
 launcher Visuals page and under **Visual > Lighting and effects** in game.
 Water requires a supported ripple surface. Painted water and movies are unchanged.
 
-Enhanced geometry streams level geometry from your ISO and uses disc textures
-for matching terrain and worn equipment. Dynamic lighting reads each level's
-light direction and colour. Shadows and reflections can include nearby scenery
-outside your view. In Original mode unsupported draws use the original path. Native
-animation decodes supported motion clips and skins character meshes.
-Both are experimental and off by default. You can switch either one
-during play. Like Native meshes, they use additional CPU time and memory.
-The game still handles effects, menus and gameplay timing.
+Dynamic lighting reads each level's light direction and colour.
+Shadows and reflections can include nearby scenery outside your view.
 
 Under Visual, select an example or type an asset key and choose Preview
 asset. Try world/hub or ant.lmp/ant@ant.lmp/attack1. This loads directly

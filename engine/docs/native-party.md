@@ -9,8 +9,8 @@ Arena modes support up to four players.
 
 The relay must support gameplay version 5109. The lobby has room for
 eight rows. At launch each client switches to the actual participant count.
-The Reborn renderer is selected at startup for online-capable launches.
-The saved renderer preference is preserved.
+Both campaigns use Reborn at startup, including offline play. The developer
+comparison mode runs offline without the room bridge.
 
 The online HUD anchors your hero at the left and fits teammates in one row.
 You see health, mana and experience for your own hero. Teammates show their

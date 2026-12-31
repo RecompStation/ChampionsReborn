@@ -187,6 +187,11 @@ def tone_settings(data,flags):
     return (flags>>3)&1
 
 def visual_settings(data):
+    # Upgrade older profiles when read, without changing any effect preferences.
+    return _saved_visual_settings(data) | NATIVE_MODE
+
+
+def _saved_visual_settings(data):
     try:
         bits=int((data/"visual.txt").read_text().strip())
         return bits if 0<=bits<=VISUAL_MASK else 0
@@ -483,7 +488,10 @@ def run_session(options, number, resources):
     session = progress if number==1 else saves
     from updates import room_url
     base = INSTALL_ROOT
-    url = room_url(base) if not options.offline else ""
+    dev_original = os.environ.get("CHAMPIONS_DEV_ORIGINAL")=="1"
+    if dev_original:
+        print("Developer mode: Original renderer, offline Return to Arms only.", flush=True)
+    url = room_url(base) if not (options.offline or dev_original) else ""
     bridge = ROOT/"Linux/Bridge"
     if url and not bridge.is_file() and not shutil.which("dotnet"):
         print("Starting offline. Install the .NET 10 SDK for Internet Game.",file=sys.stderr)
@@ -507,7 +515,10 @@ def run_session(options, number, resources):
              RTA_MODES=",".join(MODES),RTA_WIDTH=w,RTA_HEIGHT=h,RTA_ASPECT=RATIOS[aspect],
              RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",RTA_INSTANCE=str(number),PS2_WINDOW_TITLE="Champions Reborn"+suffix+(" (temporary saves)" if number>1 else ""))
     visual=visual_settings(data)
-    original_visual=visual
+    if dev_original:
+        visual &= ~NATIVE_MODE
+    else:
+        env.pop("RTA_NATIVE_SCENE",None)
     # The shared room bridge enables party support and grants saves to the first instance.
     for key in ("RTA_NATIVE_PARTY","RTA_NATIVE_PARTY_SAVES","RTA_NATIVE_FIVE","RTA_FIVE_NATIVE_TEST",
                 "RTA_FIFTH_PROTOTYPE","RTA_FIFTH_SCRIPT","RTA_LOBBY_LIBRARY"):
@@ -521,7 +532,7 @@ def run_session(options, number, resources):
     env["RTA_CON_ENGINE"]=str(ENGINE)
     env.pop("RTA_CON_ASSETS", None)
     donor = rta_campaigns.registry(CAMPAIGNS, game)["con"]
-    if donor["profile"]:
+    if not dev_original and donor["profile"]:
         import con_cache,fcntl
         try:
             assets_lock=resources.enter_context((CAMPAIGNS/".assets.lock").open("a+b"))
@@ -539,7 +550,6 @@ def run_session(options, number, resources):
             if assets and matches:
                 env["RTA_CON_PROFILE"]=donor["profile"]
                 env["RTA_CON_ASSETS"]=str(assets)
-                visual |= NATIVE_MODE
             else:
                 print("Build CON on the Play tab to enable it.")
         except (OSError,ValueError,KeyError,TypeError) as exc:
@@ -644,9 +654,7 @@ def run_session(options, number, resources):
                 (data/"graphics-api.txt").write_text(api_line[1])
             visual_line=re.fullmatch(r"\[rta-visual\] ([0-9]{1,10})",line.strip())
             if visual_line and int(visual_line[1])<=VISUAL_MASK:
-                flags=int(visual_line[1])
-                if url or env.get("RTA_CON_ASSETS"):
-                    flags=(flags&~NATIVE_MODE)|(original_visual&NATIVE_MODE)
+                flags=int(visual_line[1]) | NATIVE_MODE
                 (data/"visual.txt").write_text(str(flags))
             confirm=re.fullmatch(r"\[rta-confirm-campaign\] ([01])",line.strip())
             if confirm:

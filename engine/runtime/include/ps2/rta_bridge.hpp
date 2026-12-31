@@ -20,7 +20,8 @@ inline void inventoryInput(unsigned pressed){
 }
 inline const auto mode=os::env("RTA_NATIVE_SCENE");
 inline bool enabled(){
-    return mode=="1" || (mode!="0" && (visual::flags()&(visual::meshes|visual::renderer|visual::animation|visual::enhanced)));
+    return visual::nativeStartup || mode=="1" ||
+           (mode!="0" && (visual::flags()&(visual::meshes|visual::renderer|visual::animation|visual::enhanced)));
 }
 // VU thread. For static geometry, columns X/Y contain pixel focal lengths.
 // W is the unit view axis. XYZF depth is divided by 2^46 before truncation.

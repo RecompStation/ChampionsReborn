@@ -58,12 +58,11 @@ default). The prompt starts on Cancel. Select Delete Character and confirm.
 Characters used by any save in either campaign are protected.
 
 Visual settings
-RecompEngine offers two rendering modes. Original is the default and keeps
-the compatibility renderer. To try the experimental Reborn Renderer, select it
-under Visual > Rendering Mode, apply the change and restart. Dynamic Animations
+Champions of Norrath and Return to Arms use the Reborn Renderer for solo and online play.
+Dynamic Animations
 improves foot placement on uneven terrain and adds natural tail movement to supported characters.
 
-With Reborn Renderer selected, open Display > Frame rate in the launcher
+Open Display > Frame rate in the launcher
 or in game. Choose Original timing (default), a fixed target of 90, 120,
 144, 165 or 240 FPS, or Uncapped to remove the renderer's frame limit.
 Apply the change and restart the game.
@@ -79,37 +78,33 @@ storage, clear that option, apply and rebuild.
 
 Use Visual in the launcher and select Apply visual. In game, use Options >
 Visual. Lighting and effects groups Lighting, Shadows, Ambient Occlusion,
-Bloom, Reflections and Distance haze. Enhanced shadows replaces
-the separate Cast shadows and GPU shadows controls. Reborn Renderer uses the GPU
-shadow map and Original uses the CPU scene map. Contact shadows remains a
-separate Original option under Advanced. Reset on the main Visual page
-restores Original and the defaults.
+Bloom, Reflections and Distance haze. Shadows offers Original (no extra GPU shadows),
+Low, Medium and High. Reset all Visual settings restores the defaults.
 
-Reborn Renderer mode upgrades the existing switches without changing saved preferences.
 Image quality > Colour grading adjusts midtone contrast, saturation and tint.
 Lighting and effects > Ambient Occlusion
 adds contact shading at three distances. Soft bloom spreads light around bright
 highlights. Effects quality Low halves the sampling directions for both.
-These filters run before the foreground UI. Original retains its original effects.
-Rendering Mode and Graphics API changes take effect on the next launch.
+These filters run before the foreground UI.
+Graphics API changes take effect on the next launch.
 Choose Automatic (default), Vulkan or Direct3D 12 on Windows. Linux and
-Steam Deck offer Automatic and Vulkan. Both renderers use this preference.
+Steam Deck offer Automatic and Vulkan.
 The in-game Visual menu shows the active API in parentheses if different.
 A pending change says Restart. Reset all Visual settings restores Automatic.
 If the preferred device cannot start, the game tries the available fallback
 and keeps your choice for next time.
 
-Reborn Renderer controls are on the launcher Visuals page and in Visual > Advanced
+Graphics controls are on the launcher Visual page and in Visual > Advanced
 during play. Existing profiles start with these enhancements off.
 
-* UI quality controls Reborn Renderer foreground graphics. Original uses the internal
+* UI quality controls foreground graphics. Original uses the internal
   resolution. Enhanced draws at display resolution with sharper sampling.
   HD also reconstructs magnified icons, panels and bars with cubic filtering.
   Text follows UI quality. Enhanced strengthens the original bitmap lettering.
   HD uses scalable text and reconstructs outlines at display size using each disc's own atlas,
   keeping the original spacing, accents, colour and button mappings. It cannot
   recover every detail lost in the original artwork. Try HD first.
-* UI scale (75% to 150%) adjusts grouped HUD elements and Reborn Renderer menu layouts.
+* UI scale (75% to 150%) adjusts grouped HUD elements and menu layouts.
   The layout limits enlargement to keep content on screen. Inventory including
   tooltips, movies and original fallback screens retain the original pass.
 * HD UI textures enables optional replacement atlases. No pack is bundled.
@@ -128,7 +123,7 @@ Reborn High adds depth-aware smoothing before the HUD when Anti-aliasing
 is on. Low retains presentation smoothing. Anisotropic filtering is
 independent and filters eligible terrain on both quality settings.
 
-In Reborn Renderer, select Dynamic lighting and enable Distance haze
+Select Dynamic lighting and enable Distance haze
 for local volumetric light and softer additive particle intersections.
 Low Effects quality limits scattering to two lights, High to eight.
 

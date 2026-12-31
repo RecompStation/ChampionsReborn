@@ -66,19 +66,19 @@ class Profiles(unittest.TestCase):
             self.assertEqual(launcher.graphics_api(self.root),want)
 
     def test_visual_settings(self):
-        self.assertEqual(launcher.visual_settings(self.root),16)
+        self.assertEqual(launcher.visual_settings(self.root),launcher.NATIVE_MODE|16)
         (self.root/"keys.ini").write_text("look = crisp")
-        self.assertEqual(launcher.visual_settings(self.root),0)
+        self.assertEqual(launcher.visual_settings(self.root),launcher.NATIVE_MODE|0)
         (self.root/"native-mesh").touch()
-        self.assertEqual(launcher.visual_settings(self.root),17)
+        self.assertEqual(launcher.visual_settings(self.root),launcher.NATIVE_MODE|17)
         (self.root/"visual.txt").write_text("4")
-        self.assertEqual(launcher.visual_settings(self.root),4)
+        self.assertEqual(launcher.visual_settings(self.root),launcher.NATIVE_MODE|4)
         (self.root/"visual.txt").write_text("65535")
-        self.assertEqual(launcher.visual_settings(self.root),65535)
+        self.assertEqual(launcher.visual_settings(self.root),launcher.NATIVE_MODE|65535)
         (self.root/"visual.txt").write_text("65536")
         self.assertEqual(launcher.visual_settings(self.root),65536)
         (self.root/"visual.txt").write_text("2147483648")
-        self.assertEqual(launcher.visual_settings(self.root),0)
+        self.assertEqual(launcher.visual_settings(self.root),launcher.NATIVE_MODE|0)
 
     def test_linux_display_indexes(self):
         legacy = ("640x480,960x720,1280x720,1280x960,1920x1080,1920x1200,2560x1080,"
@@ -123,6 +123,9 @@ class Profiles(unittest.TestCase):
         self.assertEqual(launcher.glyph_settings(self.root),"playstation")
 
     def setUp(self):
+        dev=patch.dict(os.environ,CHAMPIONS_DEV_ORIGINAL="0")
+        dev.start()
+        self.addCleanup(dev.stop)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
@@ -157,7 +160,7 @@ class Profiles(unittest.TestCase):
     def test_linux_modified_offline_only(self):
         from types import SimpleNamespace
         import rta_content as content
-        paths = dict(ROOT=self.root,DATA=self.root,SAVES=self.root/'Saves',DISC=self.root/'disc.path',ENGINE=self.root)
+        paths = dict(ROOT=self.root,INSTALL_ROOT=self.root,DATA=self.root,SAVES=self.root/'Saves',DISC=self.root/'disc.path',ENGINE=self.root)
         reference, official, _ = content.distribution(ROOT/'Content')
         modified = content.encode_pack(b'1|trial.gold,3,500')
         (self.root/'rooms.url.txt').write_text('wss://example.invalid/rooms')
@@ -185,6 +188,48 @@ class Profiles(unittest.TestCase):
                 self.assertNotIn('RTA_ROOM_PIPE',env)
                 self.assertNotIn('RTA_ROOM_CONFIGURED',env)
                 self.assertEqual('Modified' in Path(env['RTA_SAVES']).parts,payload==modified)
+
+    def test_linux_renderer_campaigns(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        campaigns=self.root/"Campaigns"
+        campaigns.mkdir()
+        paths=dict(ROOT=self.root,INSTALL_ROOT=self.root,DATA=self.root,SAVES=self.root/"Saves",
+                   CAMPAIGNS=campaigns,DISC=self.root/"disc.path",ENGINE=self.root)
+        (self.root/"rooms.url.txt").write_text("wss://example.invalid/rooms")
+        (self.root/"Linux").mkdir()
+        (self.root/"Linux/Bridge").touch()
+        opts=SimpleNamespace(iso=self.iso,offline=False,rebuild=False,build_only=False)
+        with patch.multiple(launcher,**paths), patch("updates.manage",return_value=False), \
+             patch("rta_content.launch",return_value=("0"*64,"1|","official","")), \
+             patch.object(launcher,"prepare_library"), patch("rta_campaigns.registry") as registry, \
+             patch.dict(sys.modules,fcntl=MagicMock(),con_cache=MagicMock()), \
+             patch("subprocess.Popen") as launch, patch.dict(os.environ,RTA_NATIVE_SCENE="0"):
+            sys.modules["con_cache"].prepare.return_value=campaigns
+            child=launch.return_value.__enter__.return_value
+            child.wait.return_value=0
+            for game in ("rta","rta-eu-101"):
+                binary=self.root/"build"/("native-"+game)/"ps2run"
+                binary.parent.mkdir(parents=True)
+                binary.write_bytes(CURRENT_RUNTIME)
+                binary.chmod(0o700)
+                for donor in ("con-us","con-eu"):
+                    registry.return_value={"con":{"profile":donor,"path":"donor.iso"}}
+                    for dev in (True,False):
+                        with self.subTest(game=game,donor=donor,dev=dev), \
+                             patch.object(launcher,"detect",return_value=self.profiles[game]):
+                            os.environ["CHAMPIONS_DEV_ORIGINAL"]=str(int(dev))
+                            (self.root/"visual.txt").write_text("65568" if dev else "32")
+                            child.stderr=["[rta-visual] 32\n"]
+                            self.assertEqual(launcher.run(opts,1),0)
+                            env=launch.call_args.kwargs["env"]
+                            self.assertEqual(int(env["RTA_VISUAL"]),32 if dev else 32|launcher.NATIVE_MODE)
+                            self.assertEqual(env.get("RTA_CON_PROFILE"),None if dev else donor)
+                            self.assertEqual("RTA_CON_ASSETS" in env,not dev)
+                            self.assertEqual("RTA_ROOM_URL" in env,not dev)
+                            if not dev:
+                                self.assertNotIn("RTA_NATIVE_SCENE",env)
+                            self.assertEqual((self.root/"visual.txt").read_text(),str(32|launcher.NATIVE_MODE))
 
     def test_linux_gameplay_profiles(self):
         from types import SimpleNamespace
@@ -305,7 +350,7 @@ class Profiles(unittest.TestCase):
         (self.root/"rooms.url.txt").write_text("wss://example.invalid/rooms")
         from contextlib import nullcontext
         with patch.object(launcher, "reserve_instance", return_value=(1, nullcontext())) as reserve, \
-             patch.multiple(launcher, ROOT=self.root, DATA=self.root, ENGINE=self.root,
+             patch.multiple(launcher, ROOT=self.root, INSTALL_ROOT=self.root, DATA=self.root, ENGINE=self.root,
                             SAVES=saves, DISC=self.root/"disc.path"), \
              patch("updates.manage", return_value=False), \
              patch("shutil.which", return_value="dotnet"), \
@@ -363,7 +408,8 @@ class Profiles(unittest.TestCase):
                 self.assertEqual(env["RTA_FPS"],"1" if updated else "0")
                 self.assertEqual(env["RTA_RENDER_HZ"],"-1" if updated else "0")
                 self.assertEqual(env["RTA_GRAPHICS_API"],"1" if updated else "0")
-                self.assertEqual(env["RTA_VISUAL"], "2147483647" if updated else "17" if number==1 else "16")
+                saved=launcher.VISUAL_MASK if updated else 17 if number==1 else 16
+                self.assertEqual(int(env["RTA_VISUAL"]), saved | launcher.NATIVE_MODE)
                 self.assertEqual(env.get("PS2_TEX_OVERRIDE_DIR"),str(index) if updated else None)
                 self.assertNotIn("PS2_LOOK",env)
                 if game!="rta" and number!=1:

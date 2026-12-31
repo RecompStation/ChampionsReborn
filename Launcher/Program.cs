@@ -229,7 +229,8 @@ partial class Champions : Form, IMessageFilter {
                    DisplayUpdate("[rta-tone] 70",sample)!=null || DisplayUpdate("[rta-tone] 16",sample)!=null)return 19;
                 if(DisplayUpdate("[rta-api] 2",sample) is not {GraphicsApi:2} ||
                    DisplayUpdate("[rta-api] 3",sample)!=null)return 18;
-                if(DisplayUpdate("[rta-visual] 65535",sample) is not {Visual:65535} ||
+                if(RendererFlags(17,false)!=(17|NativeMode) || RendererFlags(17|NativeMode,true)!=17 ||
+                   DisplayUpdate("[rta-visual] 65535",sample) is not {Visual:131071} ||
                    DisplayUpdate("[rta-visual] 65536",sample) is not {Visual:NativeMode} ||
                    DisplayUpdate("[rta-visual] 2147483647",sample) is not {Visual:VisualMask} ||
                    DisplayUpdate("[rta-visual] 2147483648",sample)!=null)return 11;
@@ -309,18 +310,12 @@ partial class Champions : Form, IMessageFilter {
                     using var shot=new Bitmap(form.Width,form.Height);
                     form.DrawToBitmap(shot,form.Bounds with { X=0,Y=0 });
                     shot.Save(Path.Combine(checkFolder,$"screen-{i}.png"));
+                    if(i==1 && !form.page.Controls.OfType<ComboBox>().Any(c=>c.Visible && c.Items.Contains("Uncapped")))return 17;
                     if(i==5){
-                        var mode=form.page.Controls.OfType<ComboBox>().Single(c=>c.Items.Contains("Reborn Renderer"));
-                        foreach(int choice in new[]{0,1}){
-                            mode.SelectedIndex=choice;
-                            Application.DoEvents();
-                            var scaleBox=form.page.Controls.OfType<ComboBox>().Single(c=>c.Items.Contains("UI scale: 150%"));
-                            CheckEdges();
-                            CheckRepaint();
-                            if(scaleBox.Visible!=(choice==1))return 17;
-                            form.DrawToBitmap(shot,form.Bounds with { X=0,Y=0 });
-                            shot.Save(Path.Combine(checkFolder,$"visual-{choice}.png"));
-                        }
+                        var choices=form.page.Controls.OfType<ComboBox>();
+                        if(choices.Any(c=>c.Items.Contains("Reborn Renderer")) ||
+                           !choices.Any(c=>c.Visible && c.Items.Contains("UI scale: 150%")) ||
+                           !choices.Any(c=>c.Visible && c.Items.Contains("Geometry smoothing: High")))return 17;
                     }
                     if(i==6){
                         for(int theme=0;theme<namesOfThemes.Length;theme++){
@@ -392,6 +387,8 @@ partial class Champions : Form, IMessageFilter {
         FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;ClientSize=new Size(810*DeviceDpi/96,(610+extra)*DeviceDpi/96);
         AutoScaleMode=AutoScaleMode.None;
         if(File.Exists(prefs)) settings=JsonSerializer.Deserialize<Settings>(File.ReadAllText(prefs))??new();
+        // Migrate the renderer bit in memory. Persist it with the next normal save.
+        settings=settings with{Visual=VisualFlags(settings)|NativeMode,NativeMesh=false};
         RestoreProfile();
         RestoreCampaign();
         DoubleBuffered=true;
@@ -548,7 +545,7 @@ partial class Champions : Form, IMessageFilter {
     // Only rebuild when inputs used by this particular page have changed.
     object PageSource(int n)=>n switch {
         0=>(DeviceDpi,iso,profile,Ready(),conIso,campaign,language,File.Exists(conIso),File.Exists(iso),File.Exists(exe),File.Exists(automatic)),
-        1=>(DeviceDpi,settings.Aspect,settings.WidthPx,settings.HeightPx,settings.Scale,settings.Full,settings.ShowFps,settings.RenderHz,VisualFlags(settings)&NativeMode),
+        1=>(DeviceDpi,settings.Aspect,settings.WidthPx,settings.HeightPx,settings.Scale,settings.Full,settings.ShowFps,settings.RenderHz),
         2=>(DeviceDpi,settings.Pad,settings.XboxGlyphs,File.GetLastWriteTimeUtc(keys)),
         4=>(DeviceDpi,settings.ProfileName,settings.ChatPad,settings.ConfirmCampaignDownloads,File.GetLastWriteTimeUtc(keys)),
         5=>(DeviceDpi,VisualFlags(settings),ToneLevels(settings),settings.ShadowQuality,settings.Geometry,settings.GraphicsApi,settings.FullContent),
@@ -598,13 +595,11 @@ partial class Champions : Form, IMessageFilter {
             fps.Checked=settings.ShowFps;
             var rate=new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList};
             int selected=Math.Max(0,Array.IndexOf(RenderRates,settings.RenderHz));
-            if((VisualFlags(settings)&NativeMode)!=0){
-                TextAt(page,0,205,220,"Frame rate",11,true);
-                Choice(rate,227,202,225,RenderRates.Select(hz=>hz==0?"Original timing":hz==-1?"Uncapped":$"{hz} FPS").ToArray(),selected);
-                TextAt(page,465,205,263,"Applies on next launch",10);
-            }else rate.Dispose();
+            TextAt(page,0,205,220,"Frame rate",11,true);
+            Choice(rate,227,202,225,RenderRates.Select(hz=>hz==0?"Original timing":hz==-1?"Uncapped":$"{hz} FPS").ToArray(),selected);
+            TextAt(page,465,205,263,"Applies on next launch",10);
             TextAt(page,0,244,738,"Aspect ratio shapes the picture inside the window. Black bars fill unused space.");
-            Btn(actionsBar,0,2,192,"Apply display",()=>Save(settings with{Aspect=aspect.SelectedIndex,Full=full.Checked,ShowFps=fps.Checked,RenderHz=rate.IsDisposed?settings.RenderHz:RenderRates[rate.SelectedIndex],WidthPx=resolutions[height.SelectedIndex].W,HeightPx=resolutions[height.SelectedIndex].H,Scale=scale.SelectedIndex}),true);
+            Btn(actionsBar,0,2,192,"Apply display",()=>Save(settings with{Aspect=aspect.SelectedIndex,Full=full.Checked,ShowFps=fps.Checked,RenderHz=RenderRates[rate.SelectedIndex],WidthPx=resolutions[height.SelectedIndex].W,HeightPx=resolutions[height.SelectedIndex].H,Scale=scale.SelectedIndex}),true);
         }else if(n==2) ControlsPage();
         else if(n==4) OnlinePage();
         else if(n==5) VisualPage();
@@ -644,7 +639,7 @@ partial class Champions : Form, IMessageFilter {
             if(parts[0]=="[rta-api]" && parts.Length==2 && value is >=0 and <=2)
                 return current with{GraphicsApi=value};
             if(parts[0]=="[rta-visual]" && parts.Length==2 && value is >=0 and <=VisualMask)
-                return current with{Visual=value,NativeMesh=false};
+                return current with{Visual=value|NativeMode,NativeMesh=false};
             if(parts[0]=="[rta-confirm-campaign]" && parts.Length==2 && value is 0 or 1)
                 return current with{ConfirmCampaignDownloads=value==1};
             if(parts[0]=="[rta-online]" && parts.Length==3 && value is >=0 and <=8 && OnlineRoom.ValidName(parts[2]))
@@ -771,6 +766,8 @@ partial class Champions : Form, IMessageFilter {
         // Bit 6 marks three-bit fields. Older profiles packed two bits per setting.
         return s.Tone<16 ? (s.Tone&3)|((s.Tone>>2)<<3) : s.Tone-64;
     }
+    static bool DevOriginal=>Environment.GetEnvironmentVariable("CHAMPIONS_DEV_ORIGINAL")=="1";
+    static int RendererFlags(int flags,bool original)=>original?flags&~NativeMode:flags|NativeMode;
     static int VisualFlags(Settings s){
         if(s.Visual is >=0 and <=VisualMask)return s.Visual;
         if(s.NativeMesh)return 17;
@@ -784,15 +781,11 @@ partial class Champions : Form, IMessageFilter {
         return 16;
     }
     void VisualPage(){
-        TextAt(page,0,4,154,"Rendering Mode",12,true);
-        var mode=Add(page,new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList},159,1,197,32);
-        mode.Items.AddRange(["Original","Reborn Renderer"]);
-        mode.SelectedIndex=(VisualFlags(settings)&NativeMode)!=0?1:0;
-        TextAt(page,367,4,132,"Graphics API",12,true);
-        var api=Add(page,new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList},505,1,223,32);
+        TextAt(page,0,4,137,"Graphics API",12,true);
+        var api=Add(page,new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList},145,1,210,32);
+        TextAt(page,367,5,343,"Applies on next launch",10);
         api.Items.AddRange(["Automatic","Vulkan","Direct3D 12"]);
         api.SelectedIndex=settings.GraphicsApi is >=0 and <=2?settings.GraphicsApi:0;
-        TextAt(page,490,279,238,"Mode and API apply next launch.",9,labelHeight:25);
         int flags=VisualFlags(settings);
         ComboBox Choice(string label,int x,int width,string[] choices,int value){
             TextAt(page,x,35,width,label,labelHeight:21);
@@ -804,7 +797,7 @@ partial class Champions : Form, IMessageFilter {
         var quality=Choice("Effects quality",0,220,["High","Low"],(flags&32768)!=0?1:0);
         var lighting=Choice("Lighting",245,220,["Original","Enhanced","Dynamic"],(flags&2048)!=0?2:flags>>1&1);
         int shadowLevel=settings.ShadowQuality is >=1 and <=3?settings.ShadowQuality:2;
-        var shadows=Choice("Shadows",490,220,["Original","Enhanced"],(flags&(4096|262144))!=0?1:0);
+        var shadows=Choice("Shadows",490,220,["Original","Low","Medium","High"],(flags&(4096|262144))!=0?shadowLevel:0);
         var tone=ToneLevels(settings);
         ComboBox Level(string label,int x,int value){
             var box=Add(page,new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList},x,93,343,28);
@@ -815,11 +808,10 @@ partial class Champions : Form, IMessageFilter {
         var boost=Level("Color Boost Level",0,tone&7);
         var contrast=Level("Contrast Level",367,tone>>3);
         (int flag,string label)[] options=[
-            (16,"Anti-aliasing"),(131072,"Anisotropic filtering (Reborn Renderer)"),
+            (16,"Anti-aliasing"),(131072,"Anisotropic filtering"),
             (32,"HD texture packs (restart)"),
-            (64,"Ambient Occlusion"),(128,"Bloom"),(8192,"Reflections"),(256,"Distance haze"),
-            (1024,"Dynamic Animations"),
-            (1,"Native character meshes (Original)"),(512,"Enhanced geometry"),(4,"Contact shadows (Original)")];
+            (64,"Ambient Occlusion"),(128,"Soft bloom"),(8192,"Reflections"),(256,"Distance haze"),
+            (1024,"Dynamic Animations")];
         var checks=new Dictionary<int,CheckBox>();
         for(int i=0;i<options.Length;i++){
             var (flag,label)=options[i];
@@ -834,7 +826,6 @@ partial class Champions : Form, IMessageFilter {
             box.Checked=(flags&flag)!=0;
             checks[flag]=box;
         }
-        // Native controls occupy the two rows reserved for Enhanced geometry.
         void NativeCheck(int flag,int x,int width,string label){
             var box=Add(page,new BrassCheck(),x,221,width,25,label);
             box.Checked=(flags&flag)!=0;
@@ -853,27 +844,10 @@ partial class Champions : Form, IMessageFilter {
         var geometry=Add(page,new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList},412,249,298,28);
         foreach(var value in new[]{"Off","Low","Medium","High"})geometry.Items.Add("Geometry smoothing: "+value);
         geometry.SelectedIndex=settings.Geometry is >=0 and <=3?settings.Geometry:0;
-        void RefreshMode(){
-            bool native=mode.SelectedIndex==1;
-            if(native!=(shadows.Items.Count==4)){
-                bool enabled=shadows.SelectedIndex>0;
-                if(!native && enabled)shadowLevel=shadows.SelectedIndex;
-                shadows.Items.Clear();
-                shadows.Items.AddRange(native?["Original","Low","Medium","High"]:new object[]{"Original","Enhanced"});
-                shadows.SelectedIndex=enabled?(native?shadowLevel:1):0;
-            }
-            checks[128].Text=native?"Soft bloom":"Bloom";
-            checks[1].Visible=checks[512].Visible=checks[4].Visible=!native;
-            zoom.Visible=filter.Visible=geometry.Visible=native;
-            foreach(var (flag,box) in checks)if(flag>=1<<19)box.Visible=native;
-            checks[131072].Enabled=mode.SelectedIndex==1;
-        }
-        mode.SelectedIndexChanged+=(_,_)=>RefreshMode();
-        RefreshMode();
         var full=Add(page,new BrassCheck(),0,278,485,25,"Cache large textures on rebuild (requires 10 GiB free)");
         full.Checked=settings.FullContent;
         Btn(actionsBar,0,2,186,"Apply visual",()=>{
-            int bits=mode.SelectedIndex==1?NativeMode:0;
+            int bits=NativeMode|(flags&(1|4|512)); // Keep legacy comparison settings.
             foreach(var (flag,box) in checks)if(box.Checked)bits|=flag;
             if(boost.SelectedIndex>0)bits|=8;
             bits|=zoom.SelectedIndex<<23;
@@ -884,18 +858,19 @@ partial class Champions : Form, IMessageFilter {
             };
             if(quality.SelectedIndex==1)bits|=32768;
             if(shadows.SelectedIndex>0)bits|=4096;
-            if(mode.SelectedIndex==1 && shadows.SelectedIndex>0)shadowLevel=shadows.SelectedIndex;
+            if(shadows.SelectedIndex>0)shadowLevel=shadows.SelectedIndex;
             bits|=lighting.SelectedIndex switch{1=>2,2=>2048|(flags&2),_=>0};
             flags=bits;
             Save(settings with{Visual=bits,ShadowQuality=shadowLevel,Geometry=geometry.SelectedIndex,Tone=64|boost.SelectedIndex|(contrast.SelectedIndex<<3),GraphicsApi=api.SelectedIndex,NativeMesh=false,FullContent=full.Checked});
         },true);
         Btn(actionsBar,195,2,200,"Reset defaults",()=>{
-            mode.SelectedIndex=api.SelectedIndex=0;
-            flags=16;
+            api.SelectedIndex=0;
+            shadowLevel=2;
+            flags=NativeMode|16;
             geometry.SelectedIndex=boost.SelectedIndex=contrast.SelectedIndex=zoom.SelectedIndex=filter.SelectedIndex=quality.SelectedIndex=lighting.SelectedIndex=shadows.SelectedIndex=0;
             foreach(var (flag,box) in checks)box.Checked=flag==16;
             full.Checked=false;
-            Save(settings with{Visual=16,ShadowQuality=2,Geometry=0,Tone=0,GraphicsApi=0,NativeMesh=false,FullContent=false});
+            Save(settings with{Visual=flags,ShadowQuality=2,Geometry=0,Tone=0,GraphicsApi=0,NativeMesh=false,FullContent=false});
         });
         Btn(actionsBar,405,2,275,"Open Textures folder",()=>{
             var folder=Directory.CreateDirectory(Path.Combine(saveRoot,"Textures"));
@@ -1105,7 +1080,7 @@ partial class Champions : Form, IMessageFilter {
     }
 
     Task Run()=>Work(async ()=>{
-        if(campaign?.folder==null && conIso.Length!=0)await RefreshCampaign();
+        if(!DevOriginal && campaign?.folder==null && conIso.Length!=0)await RefreshCampaign();
         using var guard=UseBuild(false);
         if(!Ready())throw new Exception("Choose a disc and build the game first.");
         var p=new ProcessStartInfo(exe){WorkingDirectory=engine,UseShellExecute=false,CreateNoWindow=true};
@@ -1115,7 +1090,7 @@ partial class Champions : Form, IMessageFilter {
             p.Environment.Remove(key);
         bool writable=instance==1;
         var progress=Path.Combine(primaryRoot,"Reborn","Universal");
-        bool allowRooms=profile!.Enhanced;
+        bool allowRooms=profile!.Enhanced && !DevOriginal;
         {
             if(!profile!.Enhanced)throw new Exception("Reborn gameplay requires US 2.00 or EU 1.01.");
             var compile=new ProcessStartInfo(Path.Combine(engine,@"tools\portable\python\python.exe")){
@@ -1172,9 +1147,8 @@ partial class Champions : Form, IMessageFilter {
         p.Environment["RTA_CHAT_PAD"]=settings.ChatPad.ToString();
         p.Environment["RTA_PAD"]=settings.Pad;p.Environment["PS2_SCALE"]=(settings.Scale+1).ToString();
         p.Environment["RTA_TEXT"]="1";
-        int preferredVisual=VisualFlags(settings);
-        int visual=preferredVisual;
-        if(campaignReady)visual|=NativeMode;
+        int visual=RendererFlags(VisualFlags(settings),DevOriginal);
+        if(!DevOriginal)p.Environment.Remove("RTA_NATIVE_SCENE");
         p.Environment["RTA_VISUAL"]=visual.ToString();
         p.Environment["RTA_SHADOW_QUALITY"]=(settings.ShadowQuality is >=1 and <=3?settings.ShadowQuality:2).ToString();
         p.Environment["RTA_GEOMETRY"]=settings.Geometry.ToString();
@@ -1197,11 +1171,15 @@ partial class Champions : Form, IMessageFilter {
         bool saveError=false;
         p.Environment.Remove("RTA_ROOM_PIPE");
         p.Environment.Remove("RTA_ROOM_CONFIGURED");
-        if(!allowRooms)p.Environment.Remove("RTA_ROOM_URL");
+        if(!allowRooms){
+            p.Environment.Remove("RTA_ROOM_URL");
+            p.Environment.Remove("RTA_CON_ONLINE");
+            p.Environment.Remove("RTA_CON_OVERLAY");
+        }
         using var link=allowRooms ? new GameLink(p,install,game:profile.game) : null;
         using var networkLog=new StreamWriter(Path.Combine(saveRoot,"room.log"),append:true){AutoFlush=true};
         networkLog.WriteLine($"[room] {DateTimeOffset.Now:O} instance={instance} service={(online?"configured":"offline")} read only={!writable}");
-        if(link!=null)networkLog.WriteLine($"[room] renderer={((int.Parse(p.Environment["RTA_VISUAL"]!)&NativeMode)!=0?"Reborn":"Original")}");
+        networkLog.WriteLine($"[room] renderer={((int.Parse(p.Environment["RTA_VISUAL"]!)&NativeMode)!=0?"Reborn":"Original")}");
         using var proc=Process.Start(p)!;WindowState=FormWindowState.Minimized;
         proc.ErrorDataReceived+=(_,e)=>{
             if(e.Data is string detail && detail.StartsWith("[room]")){
@@ -1214,12 +1192,7 @@ partial class Champions : Form, IMessageFilter {
             }
             if(e.Data is string msg && msg.StartsWith("[rta-")){
                 BeginInvoke(()=>{try{
-                    if(DisplayUpdate(msg,settings) is Settings update){
-                        // A session can require the Reborn renderer without changing the user's preference.
-                        if((online || campaignReady) && msg.StartsWith("[rta-visual]"))
-                            update=update with{Visual=(update.Visual&~NativeMode)|(preferredVisual&NativeMode)};
-                        Save(update);
-                    }
+                    if(DisplayUpdate(msg,settings) is Settings update)Save(update);
                 }catch(Exception ex){Error(ex);}});
             }
             if(!saveError && e.Data is string line && (line.StartsWith("[rta] Save folder") ||

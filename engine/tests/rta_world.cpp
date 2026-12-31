@@ -7,6 +7,25 @@
 int main(){
     using namespace ps2;
     using namespace ps2::mesh;
+    // Probe startup policy without a room, game data or graphics device.
+    // initial() reads the environment. The running renderer stays fixed.
+    for(auto key:{"RTA_VISUAL","RTA_NATIVE_MESH","RTA_TERRAIN_PASS","RTA_CON_ASSETS",
+                  "RTA_ROOM_PIPE","RTA_NATIVE_PARTY","CHAMPIONS_DEV_ORIGINAL"})
+        assert(os::set_env(key,""));
+    assert(visual::initial()==(visual::smooth|visual::nativeMode));
+    assert(os::set_env("RTA_VISUAL","65552"));
+    assert(os::set_env("CHAMPIONS_DEV_ORIGINAL","1"));
+    assert(visual::initial()==visual::smooth);
+    for(auto key:{"RTA_CON_ASSETS","RTA_ROOM_PIPE","RTA_NATIVE_PARTY"}){
+        assert(os::set_env(key,"1"));
+        assert(visual::initial()==(visual::smooth|visual::nativeMode));
+        assert(os::set_env(key,""));
+    }
+    assert(os::set_env("CHAMPIONS_DEV_ORIGINAL",""));
+    assert(os::set_env("RTA_VISUAL","16"));
+    assert(visual::initial()==visual::smooth); // Raw offline reference capture.
+    visual::set(visual::startup^visual::nativeMode);
+    assert(visual::requested()==visual::startup);
     Quad ram[1024]{};
     for(int i=0;i<4;++i)ram[i][i]=std::bit_cast<unsigned>(1.f);
     ram[2][3]=std::bit_cast<unsigned>(1.f);

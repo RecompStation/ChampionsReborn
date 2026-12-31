@@ -141,7 +141,7 @@ struct RtaOptions {
         remember();applied=true;
         fps::enabled().store(showFps);
         std::fprintf(stderr,"[rta-fps] %d\n",int(showFps));
-        if(visual::requested()&visual::nativeMode)
+        if(visual::nativeStartup)
             std::fprintf(stderr,"[rta-hz] %d\n",rates[rateIndex]);
         // The renderer reallocates its buffers at the next presentation boundary.
         ps2::set_video_scale(static_cast<unsigned>(scale));
@@ -1680,7 +1680,7 @@ struct RtaOptions {
             row(-1,"Resolution: "+std::to_string(w)+" x "+std::to_string(h));
             row(-1,"Internal Resolution: "+std::to_string(scale)+"x"+(int(ps2::video_scale())!=scale?(applied?" (next launch)":" (pending)"):""));
             row(-1,full?"Borderless Fullscreen: On":"Borderless Fullscreen: Off");
-            if(visual::requested()&visual::nativeMode)
+            if(visual::nativeStartup)
                 row(rateRow,std::string("Frame rate: ")+(rates[rateIndex]==-1?"Uncapped":rateIndex?std::to_string(rates[rateIndex])+" FPS":"Original timing")+" (next launch)");
             row(fpsRow,showFps?"FPS Counter: On":"FPS Counter: Off");
             row(-1,applied?"Display Applied":"Apply Display");
@@ -1707,13 +1707,11 @@ struct RtaOptions {
         }
         case 7: case 8: case 9: case 10:{
             const unsigned bits=visual::requested();
-            const bool native=bits&visual::nativeMode;
+            const bool native=visual::nativeStartup;
             auto toggle=[&](unsigned bit,const char* label){
                 row(-1,std::string(label)+(bits&bit?": On":": Off"));
             };
             if(page==7){
-                row(-1,std::string("Rendering Mode: ")+(native?"Reborn Renderer":"Original")+
-                       (native!=visual::nativeStartup?" - Restart":""));
                 row(-1,bits&visual::economy?"Effects quality: Low":"Effects quality: High");
                 row(-1,"Image quality");
                 row(-1,"Lighting and effects");
@@ -1746,10 +1744,6 @@ struct RtaOptions {
                     row(-1,"UI scale: "+std::to_string(visual::zoom(bits))+"%");
                     toggle(visual::uiPack,"HD UI textures");
                     row(-1,std::string("Geometry smoothing: ")+std::array{"Off","Low","Medium","High"}[visual::geometry.load()]);
-                }else{
-                    toggle(visual::meshes,"Native character meshes");
-                    toggle(visual::renderer,"Enhanced geometry");
-                    toggle(visual::shadows,"Contact shadows");
                 }
             }
             break;
@@ -1928,7 +1922,7 @@ struct RtaOptions {
             consume=yes;
         } else if(page && (press&back)){
             rtaAssignment=0;
-            if(page>=8 && page<=10){cursor=page-6;page=7;}
+            if(page>=8 && page<=10){cursor=page-7;page=7;}
             else {cursor=page==7?5:page-1;page=0;}
             consume=back;
         } else if(!page && (press&yes)){
@@ -1952,9 +1946,9 @@ struct RtaOptions {
             }
         } else if(id==resetRow){
             if(press&yes){resetCategory();consume=yes;}
-        } else if(page==7 && index>=2 && index<=4){
-            if(press&yes){page=index+6;cursor=0;consume=yes;}
-        } else if(page==7 && index==5 && ((press&yes) || (repeat&0xc0a000))){
+        } else if(page==7 && index>=1 && index<=3){
+            if(press&yes){page=index+7;cursor=0;consume=yes;}
+        } else if(page==7 && index==4 && ((press&yes) || (repeat&0xc0a000))){
             const auto count=visual::apiCount;
             visual::setApi((visual::requestedApi.load()+((repeat&0x408000)?count-1:1))%count);
             consume=yes|0xc0a000;
@@ -1967,7 +1961,7 @@ struct RtaOptions {
                 levels=(levels&~(7u<<shift))|(next<<shift);
                 visual::setTone(levels);
                 bits=(bits&~visual::grade)|((levels&7)?unsigned(visual::grade):0u);
-            }else if(page==10 && (bits&visual::nativeMode) && index>0){
+            }else if(page==10 && index>0){
                 if(index==3 || index==4){
                     const unsigned count=index==4?6:3;
                     const auto level=index==3?visual::uiQuality(bits):(bits>>23)&7;
@@ -1990,7 +1984,7 @@ struct RtaOptions {
                 if(next)bits|=next==2?visual::dynamic:visual::lighting;
             }else if(page==9 && index==1){
                 const auto mask=visual::castShadows|visual::gpuShadows;
-                if(bits&visual::nativeMode){
+                if(visual::nativeStartup){
                     unsigned level=(bits&mask)?visual::shadowQuality.load():0;
                     unsigned next=(level+((repeat&0x408000)?3:1))%4;
                     if(next)visual::setShadowQuality(next);
@@ -1998,10 +1992,10 @@ struct RtaOptions {
                 }else bits=bits&mask?bits&~mask:bits|visual::castShadows;
             }else{
                 constexpr unsigned switches[][7]={
-                    {visual::nativeMode,visual::economy},
+                    {visual::economy},
                     {visual::smooth,0,0,visual::textures,visual::anisotropic},
                     {0,0,visual::occlusion,visual::bloom,visual::reflections,visual::haze,visual::water},
-                    {visual::animation,visual::meshes,visual::renderer,visual::shadows}};
+                    {visual::animation}};
                 bits^=switches[page-7][index];
             }
             visual::set(bits);

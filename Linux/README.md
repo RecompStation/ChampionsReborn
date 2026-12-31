@@ -141,12 +141,13 @@ Saves and preferences live in ~/.local/share/ChampionsReborn
 
 Choose PlayStation (default) or Xbox under Controls > Button icons in the launcher and select Apply controls. You can also save your controller preference in Options > Controls > Button Icons in game. Press a bound keyboard key or mouse button to show keycaps for each action's first binding (a spacebar for Space, an up arrow for Shift and a highlighted mouse button for clicks). Use the controller again to restore your chosen icons. Prompts follow local input and leave bindings unchanged.
 
-In Visual, choose native meshes, world lighting, contact shadows, colour
-boost, contrast and edge smoothing, then select Apply visual. Color Boost Level
+Champions of Norrath and Return to Arms use the Reborn Renderer for solo and online play.
+Adjust lighting, colour and anti-aliasing under Visual, then select Apply visual.
+Color Boost Level
 and Contrast Level each offer Off and levels 1–5 in 10% steps up to 50%. Options > Visual in
 the game updates the same settings. F2 also changes edge smoothing.
 
-Reborn Renderer also offers **Geometry smoothing** under Visual in the launcher
+Find **Geometry smoothing** under Visual in the launcher
 and Options > Visual > Advanced in game. Off is the default. Low, Medium and
 High progressively raise the detail limit on nearby animated bodies.
 The renderer reduces detail at a distance. Start with Low on handhelds.
@@ -158,10 +159,10 @@ Select **Lighting and effects** for Lighting, Shadows and Reflections.
 These settings are also on the Visual tab in the launcher. Reborn Renderer
 offers Original (no additional GPU shadows), Low (one map), Medium (two
 blended maps) and High (three blended maps). Existing enabled shadows
-start at Medium. Original renderer retains Original and Enhanced.
+start at Medium.
 Low Effects quality skips local GPU shadows and reduces reflection steps
 and the number of lights.
-Reflections are approximate. Reborn Renderer mode also applies them to supported
+Reflections are approximate. They also apply to supported
 water surfaces. Low-cost mode reduces the work of the native fullscreen filters.
 **Reset all Visual settings** on the Scene effects page resets every Visual option.
 
@@ -171,30 +172,23 @@ the ISO. For an optional cache of roughly 6 GiB per edition, enable **Cache
 large textures on rebuild** in **Visual**, select **Apply visual** and use
 **Rebuild** with at least 10 GiB free. Clear the box, apply and rebuild to
 return to compact storage. **Dynamic Animations** improves foot placement on
-uneven terrain and adds natural tail movement to supported characters in Reborn Renderer mode.
+uneven terrain and adds natural tail movement to supported characters in both campaigns.
 
-**Graphics API** works with either renderer. Automatic is the default.
+**Graphics API** defaults to Automatic.
 Linux and Steam Deck also offer Vulkan. Direct3D 12 is Windows-only.
 Apply in the launcher or change the preference in the in-game Visual menu.
 Restart the game to switch. The menu shows the running API when it differs
 from the preference. A startup fallback leaves the saved choice intact.
 Unset the strict PS2_GPU_BACKEND override to use the selector.
 
-With online play enabled or a CON campaign mounted, **Play** uses the
-**Reborn Renderer** automatically, even if you start a solo game.
-Your saved rendering preference still applies to offline RTA launches
-without CON mounted. Choose **Rendering Mode** in Visual and select
-**Apply visual** to change that preference for the next launch.
-The **Enhanced geometry** setting applies only to Original mode.
-
-With Reborn Renderer selected, open Display > Frame rate in the launcher
+Open Display > Frame rate in the launcher
 or in game. Choose Original timing (default), a fixed target of 90, 120,
 144, 165 or 240 FPS, or Uncapped to remove the renderer's frame limit.
 Apply the change and restart the game.
 Higher targets interpolate supported camera and character motion. Gameplay
 keeps its original timing. Actual frame rates depend on hardware and scene.
 
-In Reborn Renderer, enable **PBR materials** in Visual settings (Advanced
+Enable **PBR materials** in Visual settings (Advanced
 in game) for richer highlights on supported surfaces. This reuses the old
 Surface materials preference. Normal mapping and Reflections remain separate.
 Try Medium shadows first. Choose High for more detail near the camera
@@ -210,13 +204,13 @@ filtering** reduces shimmer on eligible terrain at either quality level.
 Turn it off separately to reduce texture sampling cost.
 
 For softer fire particles and local volumetric light, select **Dynamic**
-under Lighting and turn on **Distance haze** in Reborn Renderer. High
+under Lighting and turn on **Distance haze**. High
 integrates up to eight nearby lights per pixel, Low up to two. The effect
 is intentionally subtle and depends on the scene. Turn Distance haze off
 to keep dynamic surface lighting alone. Existing profiles with both options
 enabled get the new effect automatically.
 
-In Reborn Renderer, **Reflections** adds screen-space reflections on supported
+**Reflections** adds screen-space reflections on supported
 glossy surfaces, keeping the environment estimate when rays leave the view.
 **Enhanced water** uses the game's ripple grid for highlights, refraction,
 depth-dependent colour and soft edges. Enable both to reflect nearby objects
@@ -225,14 +219,8 @@ Low skips foam and reduces reflection sampling. Both switches are in the
 launcher Visuals page and under **Visual > Lighting and effects** in game.
 Water requires a supported ripple surface. Painted water and movies are unchanged.
 
-Enhanced geometry streams level geometry from your ISO and uses disc textures
-for matching terrain and worn equipment. Dynamic lighting reads each level's
-light direction and colour. Shadows and reflections can include nearby scenery
-outside your view. In Original mode unsupported draws use the original path. Native
-animation decodes supported motion clips and skins character meshes.
-Both are experimental and off by default. You can switch either one
-during play. Like Native meshes, they use additional CPU time and memory.
-The game still handles effects, menus and gameplay timing.
+Dynamic lighting reads each level's light direction and colour.
+Shadows and reflections can include nearby scenery outside your view.
 
 Under Visual, select an example or type an asset key and choose Preview
 asset. Try world/hub or ant.lmp/ant@ant.lmp/attack1. This loads directly

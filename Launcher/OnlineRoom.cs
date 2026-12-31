@@ -2237,7 +2237,7 @@ sealed class GameLink : IDisposable
             throw new InvalidDataException("Invalid local room relay.");
         service=projectId==null ? "" : localRelay ?? ProjectSettings.Endpoint(root);
         // Both platform launchers use this boundary. Only a configured
-        // campaign relay can offer eight seats. Offline play keeps its renderer.
+        // campaign relay can offer eight seats. Original comparisons skip the bridge.
         var env=start.Environment;
         env.Remove("RTA_NATIVE_PARTY");
         env.Remove("RTA_NATIVE_PARTY_SAVES");
@@ -2253,7 +2253,7 @@ sealed class GameLink : IDisposable
             TestClasses=new byte[OnlineRoom.MaxSeats];
 #endif
         }
-        fiveRenderer=ConfigureFiveRenderer(env,nativeSeats!=0);
+        fiveRenderer=ConfigureFiveRenderer(env,requireReborn:true);
         var name = "champions-" + Guid.NewGuid().ToString("N");
         if (OperatingSystem.IsLinux()) name = Path.Combine(home, name);
         pipe = new(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);

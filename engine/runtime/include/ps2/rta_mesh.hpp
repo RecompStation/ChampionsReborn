@@ -17,7 +17,10 @@ inline thread_local bool carryingClip=false;
 inline thread_local unsigned placement=0;
 // Developer-only terrain handoff. The upper 12 bits carry a word offset
 // instead of a reflection tint when both ends opt into this packet format.
-inline const auto terrainPass=(visual::initial()&visual::nativeMode)?std::string("native-only"):os::env("RTA_TERRAIN_PASS");
+// Read the launch mask directly here. The terrain packet format is chosen
+// during static initialization, before other translation units may be ready.
+inline const auto terrainPass=(visual::initial()&visual::nativeMode) ? std::string("native-only") :
+    os::env("CHAMPIONS_DEV_ORIGINAL")=="1" ? std::string{} : os::env("RTA_TERRAIN_PASS");
 inline const bool replaceTerrain=terrainPass=="1" || terrainPass=="omit";
 inline const bool nativeFrame=terrainPass=="native" || terrainPass=="native-only";
 inline const bool isolateActors=nativeFrame || terrainPass=="actors-only";

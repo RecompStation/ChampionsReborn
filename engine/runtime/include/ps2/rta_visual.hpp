@@ -65,18 +65,27 @@ static_assert(normalize(displayUI|filterMask|enhancedText|mist)==(displayUI|filt
 inline constexpr unsigned zoomLevels[]={100,110,125,150,75,90};
 inline unsigned zoom(unsigned bits){return zoomLevels[((bits>>23)&7)%6];}
 constexpr unsigned mask=nativeExtras|63|post|renderer|animation|enhanced|economy|nativeMode|anisotropic|gpuShadows;
-inline constexpr unsigned defaults=smooth;
+inline constexpr unsigned defaults=smooth|nativeMode;
 inline const bool managed=!os::env("RTA_VISUAL").empty();
 inline unsigned initial(){
     const auto value=os::env("RTA_VISUAL");
-    if(value.empty())return os::env("RTA_NATIVE_MESH")=="1" ? meshes|smooth : defaults;
-    unsigned bits=0;
-    const auto end=value.data()+value.size();
-    auto parsed=std::from_chars(value.data(),end,bits);
-    return parsed.ec==std::errc{} && parsed.ptr==end && bits<=mask ? normalize(bits) : 0;
+    unsigned bits=defaults;
+    if(!value.empty()){
+        // Both launchers migrate old settings. Direct offline comparison tools
+        // still pass an explicit raw mask for their reference renders.
+        unsigned raw=0;
+        const auto end=value.data()+value.size();
+        auto parsed=std::from_chars(value.data(),end,raw);
+        if(parsed.ec==std::errc{} && parsed.ptr==end && raw<=mask)bits=normalize(raw);
+    }else if(!os::env("RTA_TERRAIN_PASS").empty() || !os::env("RTA_NATIVE_MESH").empty()){
+        // Preserve the low-level scene handoff used by standalone tests.
+        bits=os::env("RTA_NATIVE_MESH")=="1" ? meshes|smooth : smooth;
+    }
+    if(!os::env("RTA_CON_ASSETS").empty() || !os::env("RTA_ROOM_PIPE").empty() ||
+       !os::env("RTA_NATIVE_PARTY").empty())return bits|nativeMode;
+    return os::env("CHAMPIONS_DEV_ORIGINAL")=="1" ? bits&~nativeMode : bits;
 }
-// The scene hooks and GPU queues select their protocol once at startup.
-// Keep the requested mode separate so live adjustments cannot split a frame.
+// The scene hooks and GPU queues must keep the same protocol until exit.
 inline const unsigned startup=initial();
 // Bit 6 distinguishes two three-bit levels from legacy two-bit pairs on disk.
 constexpr unsigned decodeTone(unsigned value,unsigned fallback){
@@ -128,8 +137,7 @@ inline unsigned requested(){return settings.load(std::memory_order_relaxed);}
 inline unsigned flags(){
     auto bits=requested()&~(nativeMode|grade);
     if(tone())bits|=grade; // Both adjustments use the same world mask.
-    // Both legacy shadow flags represent the enhanced preset. Use the
-    // active backend until a requested renderer change takes effect.
+    // Both legacy shadow flags represent the enhanced preset.
     if(bits&gpuShadows)bits|=castShadows;
     if(!nativeStartup)return bits&~(anisotropic|gpuShadows|nativeExtras);
     if(bits&castShadows)bits|=gpuShadows;
@@ -139,7 +147,7 @@ inline unsigned look(unsigned value){
     return (value&~1u)|unsigned((flags()&smooth)!=0);
 }
 inline void set(unsigned bits){
-    bits=normalize(bits);
+    bits=(normalize(bits)&~nativeMode)|(startup&nativeMode);
     settings.store(bits&mask,std::memory_order_relaxed);
     std::fprintf(stderr,"[rta-visual] %u\n",bits&mask);
     std::fflush(stderr);

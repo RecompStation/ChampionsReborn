@@ -57,7 +57,8 @@ def scripted(iso):
             if name != "seed":
                 shutil.copytree(base / "seed" / "progress", folder / "progress")
             env = dict(os.environ, RTA_SAVES=str(folder / "progress"), RTA_ENGINE_STATS="1",
-                       RTA_VISUAL="65552" if name.startswith("native") else "16",
+                       RTA_VISUAL="65552", RTA_FRAME_AUDIT="1",
+                       CHAMPIONS_DEV_ORIGINAL="0" if name.startswith("native") else "1",
                        PS2_AUDIO_DUMP=str(folder / "audio.wav"))
             args = [runner, "--disc", iso.resolve(), "--game-dir", "games/" + game,
                     "--memcard", folder / "card.ps2", "--no-record", "--frames-dir", folder,
@@ -74,6 +75,9 @@ def scripted(iso):
             ref = capture("reference" + suffix, presses)
             log = capture("native" + suffix, presses)
             a, b = base / ("reference" + suffix), base / ("native" + suffix)
+            # EU has no movie handoff. Check that the two runs actually
+            # selected different scene paths even for the static logo.
+            assert b"[frame-audit]" in log and b"[frame-audit]" not in ref
             sound = (a / "audio.wav").read_bytes()
             assert len(sound) > 44 and sound == (b / "audio.wav").read_bytes()
             switches = re.findall(rb"\[scripted-video\] original=(\d) serial=(\d+)", log)

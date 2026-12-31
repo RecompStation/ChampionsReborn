@@ -26,8 +26,8 @@ struct MotionSource {
     }
     bool read(champions::content::Key key,champions::content::Bytes& out,std::size_t limit){
         if(!open())return false;
-        auto it=library.entries.find(key);
-        if(it==library.entries.end() || it->second.size>limit)return false;
+        auto record=library.find(key);
+        if(!record || record->size>limit)return false;
         champions::content::Blob blob;
         if(!library.read(key,blob))return false;
         out=std::move(blob.bytes);

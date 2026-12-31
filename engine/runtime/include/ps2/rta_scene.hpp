@@ -12,6 +12,7 @@
 #include <array>
 #include <bit>
 #include <charconv>
+#include <chrono>
 #include <cstdio>
 #include <cmath>
 #include <fstream>
@@ -1486,7 +1487,10 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
             ld32(p+1064)==model?EntityKind::npc:
             ActorPool::combatActor(p,archive) && valid(ld32(p+36),16)?EntityKind::enemy:EntityKind::actor;
         if(kind==EntityKind::enemy && ld32(archive+12)==model)enemyGear(p,model,archive,desc==0x4516c8);
-        if(kind==EntityKind::enemy && campaign::kelethin.selected.load() && frame_count()%10==0){
+        static const bool trace=os::env("RTA_ENTITY_TRACE")=="1";
+        static const bool audit=os::env("RTA_ENGINE_STATS")=="1";
+        if(kind==EntityKind::enemy && (target || trace || audit) &&
+           campaign::kelethin.selected.load() && frame_count()%10==0){
             const auto name=ld32(archive+8);
             const char* mesh=ld32(archive+12)==model && valid(name,64)
                 ?reinterpret_cast<const char*>(g_ram+name):"unknown";
@@ -1497,12 +1501,10 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
         }
         models.classify(first,kind);
         if(models.poses>first+1)models.classify(first+1,EntityKind::equipment,first);
-        static const bool trace=os::env("RTA_ENTITY_TRACE")=="1";
         if(trace && frame_count()%50==0 && valid(p+1000,32)){
             auto tex=ld32(p+1068);
             std::fprintf(stderr,"[entity] frame=%u actor=%x mask=%x body=%x hidden=%x texture=%x sig=%x row=%x styles=%x parts=%u joints=%u\n",unsigned(frame_count()),p,ld32(p+544),model,preview.outfit?preview.parts(model,false):0,tex,valid(tex,768)?signature(tex+512,256):0,preview.row,preview.styles,models.parts,models.pose[first].count);
         }
-        static const bool audit=os::env("RTA_ENGINE_STATS")=="1";
         if(audit && preview.record && frame_count()%100==0)
             std::fprintf(stderr,"[import-preview] frame=%u race=%u bones=%u parts=%u\n",
                          unsigned(frame_count()),ld32(preview.record+84),
@@ -1879,12 +1881,20 @@ struct ParticleInput {
         }
     }
 };
-inline void particles(const ParticleInput& pool,const std::shared_ptr<ui::Texture>& image){
+struct ParticleStats {
+    unsigned slots{},sampled{},definitions{};
+};
+inline void particles(const ParticleInput& pool,const std::shared_ptr<ui::Texture>& image,ParticleStats* stats=nullptr){
     if(!image || !pool.table)return;
     auto real=[](unsigned p){return std::bit_cast<float>(ld32(p));};
     auto table=pool.table;
     unsigned now=ld16(table+2048);
     auto& effects=ui::source.pending.effects;
+    const std::shared_ptr<const ui::Texture> atlas=image;
+    // Only the age, initial position, velocity and ring vary per slot.
+    // Never reuse a decoded definition across pool reads or ticks.
+    champions::display::Particle definitions[32];
+    unsigned loaded=0;
     for(unsigned i=0;i<pool.count && effects.size()<8192;i++){
         auto [data,bytes,ring]=pool.ranges[i];
         for(unsigned j=0;j+32<=bytes;j+=512){
@@ -1893,6 +1903,7 @@ inline void particles(const ParticleInput& pool,const std::shared_ptr<ui::Textur
             unsigned count=(ld32(block+12)>>16&255)/2;
             if(count>30 || (count+1)*16>bytes-j)continue;
             for(unsigned n=0;n<count && effects.size()<8192;n++){
+                if(stats)++stats->slots;
                 unsigned pt=block+16+n*16,kind=ld16(pt+14);
                 // The VU index already includes the reserved first definition.
                 // A zero index is padding in a partially consumed page.
@@ -1900,30 +1911,36 @@ inline void particles(const ParticleInput& pool,const std::shared_ptr<ui::Textur
                 auto def=table+16*kind;
                 float age=std::uint16_t(now-ld16(pt+6));
                 if(age>256)continue;
-                champions::display::Particle particle{};
+                if(stats)++stats->sampled;
+                auto& particle=definitions[kind/4];
+                unsigned bit=1u<<(kind/4);
+                if(!(loaded&bit)){
+                    loaded|=bit;
+                    for(unsigned k=0;k<4;k++){
+                        particle.tint[k]=real(def+32+k*4)-8388608.f;
+                        particle.fade[k]=real(def+48+k*4);
+                    }
+                    for(unsigned a=0;a<3;a++)particle.acceleration[a]=real(def+a*4);
+                    // VU sprite extents are twice the projected radius horizontally
+                    // and one radius vertically in field coordinates.
+                    particle.radius=2*real(def+28);particle.growth=2*real(def+12);
+                    for(unsigned k=0;k<2;k++){
+                        particle.u[k]=ld16(def+k*16)/16.f;
+                        particle.v[k]=ld16(def+4+k*16)/16.f;
+                    }
+                }
                 // Ring 1 uses source-over for impacts. Preserve additive fire
                 // and the existing fallback for unverified rings.
                 particle.additive=ring!=1;
-                for(unsigned k=0;k<4;k++){
-                    particle.tint[k]=real(def+32+k*4)-8388608.f;
-                    particle.fade[k]=real(def+48+k*4);
-                }
                 for(unsigned a=0;a<3;a++){
                     particle.origin[a]=std::int16_t(ld16(pt+a*2));
                     particle.velocity[a]=std::int16_t(ld16(pt+8+a*2))/4096.f;
-                    particle.acceleration[a]=real(def+a*4);
                 }
-                // VU sprite extents are twice the projected radius horizontally
-                // and one radius vertically in field coordinates.
-                particle.radius=2*real(def+28);particle.growth=2*real(def+12);
-                for(unsigned k=0;k<2;k++){
-                    particle.u[k]=ld16(def+k*16)/16.f;
-                    particle.v[k]=ld16(def+4+k*16)/16.f;
-                }
-                particle.sample(age,pool.basis,image,ui::source.pending);
+                particle.sample(age,pool.basis,atlas,ui::source.pending);
             }
         }
     }
+    if(stats)stats->definitions+=std::popcount(loaded);
 }
 // Inventory textures are stored in fixed-size linked chunks instead of
 // one contiguous TEX payload. Copy a bounded, complete chain on the EE.
@@ -2321,6 +2338,12 @@ inline void sceneEffects(unsigned desc){
     if(!bridge::sceneLens(camera).scale)return;
     std::shared_ptr<ui::Texture> atlas;
     unsigned pages=0;
+    static const bool trace=os::env("RTA_PARTICLE_STATS")=="1";
+    using Clock=std::chrono::steady_clock;
+    ParticleStats counts;
+    Clock::duration extraction{};
+    auto& layer=ui::source.pending;
+    auto before=layer.effects.size();
     for(unsigned i=0;i<=16;++i){
         unsigned set=i?0x7e1d50+delta+(i-1)*312:desc-0x330;
         if(i && !ld32(set+304))continue;
@@ -2337,13 +2360,32 @@ inline void sceneEffects(unsigned desc){
             std::copy_n(pose.base,16,pool.basis);
         }
         pages+=pool.count;
-        particles(pool,atlas);
+        auto start=trace?Clock::now():Clock::time_point{};
+        particles(pool,atlas,trace?&counts:nullptr);
+        if(trace)extraction+=Clock::now()-start;
     }
-    auto& layer=ui::source.pending;
+    auto emitted=layer.effects.size()-before;
     companionBursts(camera);
     lootEffects(desc,camera,layer);
+    auto start=trace?Clock::now():Clock::time_point{};
     if(layer.effects.size()>layer.authoredEffects)
         champions::display::orderParticles(std::span(layer.effects).subspan(layer.authoredEffects));
+    if(trace){
+        auto ordering=Clock::now()-start;
+        unsigned alpha=0,additive=0;
+        // Sum the billboard rectangles, including overlap and offscreen area.
+        // Field Y is half-height. This is a proxy, not a GPU fragment count.
+        double area=0;
+        for(auto j=layer.authoredEffects;j<layer.effects.size();++j){
+            auto& q=layer.effects[j];
+            if(q.additive)++additive;else ++alpha;
+            area+=2.*std::abs(q.p[3].x-q.p[0].x)*std::abs(q.p[3].y-q.p[0].y);
+        }
+        using Us=std::chrono::duration<double,std::micro>;
+        std::fprintf(stderr,"[particles] frame=%u pages=%u slots=%u sampled=%u definitions=%u emitted=%zu alpha=%u additive=%u area=%.0f extract_us=%.2f order_us=%.2f\n",
+            unsigned(frame_count()),pages,counts.slots,counts.sampled,counts.definitions,emitted,
+            alpha,additive,area,Us(extraction).count(),Us(ordering).count());
+    }
     std::shared_ptr<ui::Texture> ribbon;
     unsigned active=0;
     for(unsigned i=0;i<64;++i){

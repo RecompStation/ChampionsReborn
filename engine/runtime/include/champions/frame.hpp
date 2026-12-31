@@ -9,9 +9,13 @@
 #include "engine/submission.hpp"
 #include "lighting.hpp"
 #include <bit>
+#include <memory_resource>
 #include <unordered_map>
 #include <unordered_set>
 #include <cstring>
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 namespace champions::display {
 using Texture=assets::Texture;
@@ -401,13 +405,17 @@ struct Particle {
         auto& emitters=target.emitters;
         if(additive && emitters.size()<1024 && size>1 && (color>>24)>=8)
             emitters.push_back({x,y,d,size,color});
-        LayerQuad q{};q.image=image;q.additive=additive;
+        // Offscreen lights can still illuminate the scene. Skip only the
+        // sprite outside both editions' logical half extents.
+        if(std::abs(x)>640+size || std::abs(y)>256+size*.5f)return;
+        auto texture=image;
+        auto& q=effects.emplace_back();
+        q.image=std::move(texture);q.additive=additive;
         q.depth=std::clamp(xyzw[2]/d*16.f/65535.f,0.f,1.f);
         for(unsigned k=0;k<4;k++){
             float u=this->u[k&1],v=this->v[k>>1];
             q.p[k]={x+(k&1?size:-size),y+(k&2?size:-size)*.5f,u,v,color};
         }
-        effects.push_back(q);
     }
 };
 struct Effects {
@@ -583,7 +591,12 @@ struct Frame {
         unsigned side=map.samples.empty()?0u:unsigned(map.side);
         if(side>384 || map.samples.size()!=side*side)return;
         using Lighting=engine::render::gpu::Lighting;
+        // Keep only the point list's storage across submissions. Staged
+        // lighting is copied into texels here and never escapes this call.
+        static thread_local std::vector<Lighting::Point> points;
         Lighting data;
+        data.points.swap(points);
+        data.points.clear();
         data.cascades=cascades;
         auto vec=[](Vec v){return Lighting::Triple{v.x,v.y,v.z};};
         data.side=side;data.scale=light.scale;data.bias=light.bias;
@@ -602,6 +615,7 @@ struct Frame {
             auto byte=[](float c){return unsigned(std::clamp(c,0.f,255.f));};
             return Lighting::Sample{s.z,byte(s.color.x)|(byte(s.color.y)<<8)|(byte(s.color.z)<<16)};
         });
+        data.points.swap(points);
     }
     bool failed{},direct{};
     float presentationGain=1;
@@ -661,11 +675,26 @@ struct Frame {
     std::vector<Edge> edges;
     std::vector<unsigned> texels;
     std::unordered_map<std::uint64_t,unsigned> offsets;
+    // Clearing an unordered_map retains buckets but frees every node.
+    // Recycle a bounded set of empty bindings on this render thread. Both
+    // fields are integers and both are overwritten before reinsertion.
+    struct SpareBindings {
+        std::array<decltype(offsets)::node_type,512> nodes;
+        unsigned count{};
+    };
+    static SpareBindings& spares(){
+        static thread_local SpareBindings pool;
+        return pool;
+    }
     void clear(){
         presentationGain=1;
         backgroundRGB=hazeTint=sprites=interfaceStart=0;w=h=outputHeight=sky=world=actors=0;failed=direct=gpuLight=false;detached=dropped=0;
         motion.clear();centeredMap=false;mapEnd=0;coverage=0;gameplay=false;zone=tick=epoch=0;
-        queue.elements.clear();vertices.clear();texels.clear();offsets.clear();edges.clear();
+        queue.elements.clear();vertices.clear();texels.clear();edges.clear();
+        auto& pool=spares();
+        while(!offsets.empty() && pool.count<pool.nodes.size())
+            pool.nodes[pool.count++]=offsets.extract(offsets.begin());
+        offsets.clear();
     }
     unsigned bind(std::uint64_t key,render::Image image){
         if(auto it=offsets.find(key);it!=offsets.end())return it->second;
@@ -673,7 +702,13 @@ struct Frame {
         if(!image.w || !image.h || image.w>2048 || image.h>2048 ||
            n!=image.w*image.h || texels.size()+1+n>wordLimit){failed=true;return 0;}
         unsigned at=unsigned(texels.size());
-        offsets.emplace(key,at);
+        auto& pool=spares();
+        if(pool.count){
+            auto& node=pool.nodes[--pool.count];
+            node.key()=key;
+            node.mapped()=at;
+            offsets.insert(std::move(node));
+        }else offsets.emplace(key,at);
         texels.resize(at+n+1);
         texels[at]=image.w|(image.h<<16);
         std::memcpy(texels.data()+at+1,image.rgba.data(),4*n);
@@ -742,7 +777,8 @@ struct Frame {
             transform(hud.first(mapEnd-panelStart),anchor,anchor);
             hud=hud.subspan(mapEnd-panelStart);
         }
-        if(hud.empty() || hud.size()>6*512)return;
+        constexpr unsigned maxTiles=512;
+        if(hud.empty() || hud.size()>6*maxTiles)return;
         // Join adjacent tiles and labels in both axes. Never let an unrelated
         // message across the middle of the viewport move a corner panel.
         struct Rect {
@@ -756,13 +792,15 @@ struct Frame {
             }
         };
         const unsigned count=unsigned(hud.size()/6);
-        std::vector<Rect> rects(count);
-        std::vector<unsigned> parent(count);
+        // Scaled HUDs have at most 512 tiles after excluding the map.
+        static thread_local std::array<Rect,maxTiles> rects;
+        static thread_local std::array<unsigned,maxTiles> parent;
         auto root=[&](unsigned i){
             while(i!=parent[i]){parent[i]=parent[parent[i]];i=parent[i];}
             return i;
         };
         for(unsigned i=0;i<count;++i){
+            rects[i]=Rect{};
             parent[i]=i;
             for(auto& v:hud.subspan(6*i,6))rects[i].include(v.x,v.y);
             for(unsigned j=0;j<i;++j)if(rects[i].touches(rects[j])){
@@ -789,7 +827,11 @@ struct Frame {
     void appendInterface(const Interface& list,const UiImages* replacements=nullptr){
         centeredMap=list.mapPreset==0;
         interfaceStart=unsigned(vertices.size());
-        std::unordered_map<const Texture*,unsigned> images;
+        // Common page sets fit entirely in local storage. Larger menus
+        // can spill to the heap but never retain pointers into another list.
+        std::byte scratch[4096];
+        std::pmr::monotonic_buffer_resource arena(scratch,sizeof scratch);
+        std::pmr::unordered_map<const Texture*,unsigned> images(&arena);
         // Consecutive tiles usually share one page. Cache only within
         // this submission, before applying the per-draw surface flags.
         const Texture* lastPage=nullptr;
@@ -920,6 +962,30 @@ struct Frame {
         mapEnd=unsigned(vertices.size());
         for(unsigned depth=preview?1:0;depth<8;depth++)panels(depth);
     }
+    // With per-corner lighting the next triangle shares two fully converted
+    // vertices. Keep strip order, including parity across restart markers.
+    template<class Actor,class Attributes>
+    void actorStrip(const Actor& actor,unsigned tex,Attributes attributes){
+        if(failed || !w || !h || actor.count>std::size(actor.corners))return;
+        Vtx strip[std::extent_v<decltype(actor.corners)>];
+        const bool edge=engine::render::gpu::Surface::needsEdge(tex);
+        for(unsigned i=0;i<actor.count;++i){
+            const auto& a=actor.corners[i];
+            auto [u,v,color]=attributes(i);
+            strip[i]={a.clip[0]/w,-a.clip[1]/h,actor.sky?0.f:a.clip[2]/65535.f,a.clip[3],
+                      u,v,std::bit_cast<unsigned>(color),tex};
+            if(i<2 || a.restart)continue;
+            if(vertices.size()+3>vertexLimit){failed=true;return;}
+            unsigned first=i-2+(i&1),second=i-1-(i&1);
+            if(edge){
+                float z=(float(actor.corners[first].z)+float(actor.corners[second].z)+float(a.z))/(3.f*65535);
+                edges.push_back({std::clamp(z,0.f,1.f),unsigned(vertices.size())});
+            }
+            vertices.push_back(strip[first]);
+            vertices.push_back(strip[second]);
+            vertices.push_back(strip[i]);
+        }
+    }
     template<class Actor> void actorTriangle(const render::Triangle& tri,unsigned tex,
                        const Actor& actor,const unsigned (&slots)[3]){
         if(failed || !w || !h)return;
@@ -940,6 +1006,37 @@ struct Frame {
     void triangle(const render::Triangle& tri,unsigned tex){
         if(failed || !w || !h)return;
         if(vertices.size()+3>vertexLimit){failed=true;return;}
+#if defined(__SSE2__)
+        // Reject the whole triangle before appending any vertices. Check
+        // all 15 floats by exponent, leaving colour and fog bits untouched.
+        const auto& p=tri.p;
+        auto load=[](const auto& c){return _mm_setr_ps(c.screen.x,c.screen.y,c.screen.z,c.u);};
+        auto x=load(p[0]),y=load(p[1]),z=load(p[2]),v=_mm_setr_ps(p[0].v,p[1].v,p[2].v,0.f);
+        auto bad=[](__m128 values){
+            const auto exponent=_mm_set1_epi32(0x7f800000);
+            return _mm_cmpeq_epi32(_mm_and_si128(_mm_castps_si128(values),exponent),exponent);
+        };
+        auto invalid=_mm_or_si128(_mm_or_si128(bad(x),bad(y)),_mm_or_si128(bad(z),bad(v)));
+        if(_mm_movemask_epi8(invalid))return;
+
+        // One lane per corner. Repeat the third in the unused lane. Keep
+        // exact divisions and the original subtraction and clamp order,
+        // including signed zero at the near depth boundary.
+        __m128 clipW=z;
+        _MM_TRANSPOSE4_PS(x,y,z,clipW);
+        const auto one=_mm_set1_ps(1.f);
+        clipW=_mm_div_ps(one,_mm_max_ps(_mm_sub_ps(z,_mm_set1_ps(bias)),one));
+        x=_mm_mul_ps(_mm_sub_ps(_mm_div_ps(x,_mm_set1_ps(float(w))),one),clipW);
+        y=_mm_mul_ps(_mm_sub_ps(one,_mm_div_ps(y,_mm_set1_ps(float(h)))),clipW);
+        z=_mm_div_ps(z,_mm_set1_ps(65535.f));
+        z=_mm_mul_ps(_mm_min_ps(one,_mm_max_ps(_mm_setzero_ps(),z)),clipW);
+        _MM_TRANSPOSE4_PS(x,y,z,clipW);
+        auto push=[&](const auto& c,__m128 coords){
+            auto a=std::bit_cast<std::array<float,4>>(coords);
+            vertices.push_back({a[0],a[1],a[2],a[3],c.u,c.v,std::bit_cast<unsigned>(c.color),tex});
+        };
+        push(p[0],x);push(p[1],y);push(p[2],z);
+#else
         for(auto& p:tri.p){
             if(!p.screen.finite() || !std::isfinite(p.u) || !std::isfinite(p.v))return;
         }
@@ -952,6 +1049,7 @@ struct Frame {
             vertices.push_back({(p.screen.x/w-1)*clipW,(1-p.screen.y/h)*clipW,
                 z*clipW,clipW,p.u,p.v,std::bit_cast<unsigned>(p.color),tex});
         }
+#endif
     }
 };
 }

@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -470,7 +471,22 @@ void scan_labels(Labels &l) {
     }
 }
 
-const Labels *labels_for(std::uint32_t pc) {
+// PS2_INTERP_PROFILE groups work by the frame and PC at interpreter entry.
+// Nested entries charge their own counters. Translated callees cost no
+// interpreted instructions. Keep nodes stable across recursive calls.
+struct EntryStats {
+    std::uint64_t frame = 0, calls = 0, instructions = 0, checks = 0, scans = 0, label_ns = 0;
+    void report(std::uint32_t pc) const {
+        if (calls)
+            std::fprintf(stderr, "[interp-entry] frame=%llu pc=%08X calls=%llu instructions=%llu checks=%llu scans=%llu label_ns=%llu\n",
+                         (unsigned long long)frame, pc, (unsigned long long)calls, (unsigned long long)instructions,
+                         (unsigned long long)checks, (unsigned long long)scans, (unsigned long long)label_ns);
+    }
+};
+bool g_profile = false;
+std::unordered_map<std::uint32_t, EntryStats> g_stats;
+
+const Labels *labels_for(std::uint32_t pc, EntryStats *stats) {
     const std::uint32_t base = pc & ~(kRegionBytes - 1u);
     static Labels outside;   // code that is not in main memory (the scratchpad): the start of the region is all there is
     if (base >= kRamSize) {
@@ -481,13 +497,20 @@ const Labels *labels_for(std::uint32_t pc) {
     Labels &l = g_labels[base >> 14];
     const std::uint64_t frame = frame_count();
     if (l.frame == frame) return &l;
+    using Clock = std::chrono::steady_clock;
+    const auto start = stats ? Clock::now() : Clock::time_point{};
     const std::uint64_t hash = region_hash(base);
     if (l.frame == ~0ull || l.hash != hash || l.base != base) {
         l.base = base;
         l.hash = hash;
         scan_labels(l);
+        if (stats) ++stats->scans;
     }
     l.frame = frame;
+    if (stats) {
+        ++stats->checks;
+        stats->label_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
+    }
     return &l;
 }
 
@@ -498,6 +521,7 @@ std::uint64_t g_entries = 0;   // times dispatch() started it
 
 struct Report {
     ~Report() {
+        for (const auto &[pc, stats] : g_stats) stats.report(pc);
         if (g_entries && !os::env("PS2_INTERP_STATS").empty())
             std::fprintf(stderr, "[interp] %llu instructions interpreted in %llu entries\n", static_cast<unsigned long long>(g_charged), static_cast<unsigned long long>(g_entries));
     }
@@ -509,9 +533,10 @@ std::uint64_t interp_instructions() { return g_charged; }
 
 namespace {
 
-inline void charge(Cpu &c, std::uint32_t n) {
+inline void charge(Cpu &c, std::uint32_t n, EntryStats *stats) {
     c.budget -= static_cast<std::int32_t>(n);
     g_charged += n;
+    if (stats) [[unlikely]] stats->instructions += n;
 }
 
 // ---------------------------------------------------------------------------------------------------------------- control flow
@@ -811,13 +836,24 @@ void interpret_from(Cpu &c, std::uint32_t pc, std::uint32_t depth) {
     if (!g_verbose_known) {
         g_verbose_known = true;
         g_verbose = !os::env("PS2_INTERP_VERBOSE").empty();
+        g_profile = !os::env("PS2_INTERP_PROFILE").empty();
     }
     if (g_verbose && g_reported < 200) {
         ++g_reported;
         std::fprintf(stderr, "[interp] interpreting at 0x%08X (ra 0x%08X, frame %llu)\n", pc, c.r[31].w[0], static_cast<unsigned long long>(frame_count()));
     }
     const bool forced_any = interp_forced_any();
-    const Labels *labels = labels_for(pc);
+    EntryStats *stats = nullptr;
+    if (g_profile) [[unlikely]] {
+        stats = &g_stats[pc];
+        const auto frame = frame_count();
+        if (stats->frame != frame) {
+            stats->report(pc);
+            *stats = EntryStats{frame};
+        }
+        ++stats->calls;
+    }
+    const Labels *labels = labels_for(pc, stats);
     std::uint32_t seen_epoch = modules_epoch();
     std::uint32_t pending = 0;   // plain instructions run since the last charge
     bool check = false;          // at the start of a block that a branch reached: look for translated code
@@ -841,16 +877,16 @@ void interpret_from(Cpu &c, std::uint32_t pc, std::uint32_t depth) {
             check = false;
         }
         for (;;) {
-            if (pc - labels->base >= kRegionBytes) [[unlikely]] labels = labels_for(pc);
+            if (pc - labels->base >= kRegionBytes) [[unlikely]] labels = labels_for(pc, stats);
             if (pending && labels->is(pc)) {
-                charge(c, pending);
+                charge(c, pending, stats);
                 pending = 0;
             }
             const Insn i = fetch(pc);
             const Flow fl = decoded(i.word).flow;
             if (fl == Flow::None) [[likely]] {
                 if (i.op == Syscall) {
-                    charge(c, pending);
+                    charge(c, pending, stats);
                     pending = 0;
                     const std::uint32_t next = pc + 4u;
                     c.pc = next;
@@ -859,7 +895,7 @@ void interpret_from(Cpu &c, std::uint32_t pc, std::uint32_t depth) {
                 } else {
                     if (i.op == Mfc0 || i.op == Mtc0) {
                         if (i.rd() == 25) {
-                            charge(c, pending);
+                            charge(c, pending, stats);
                             pending = 0;
                         }
                     }
@@ -870,17 +906,17 @@ void interpret_from(Cpu &c, std::uint32_t pc, std::uint32_t depth) {
                 continue;
             }
             if (i.op == Eret) {
-                charge(c, pending);
+                charge(c, pending, stats);
                 c.pc = eret(c);
                 [[clang::musttail]] return dispatch(c, 0u, depth);
             }
             if (fl == Flow::Stop) {
-                charge(c, pending);
+                charge(c, pending, stats);
                 stop(c, pc, recomp::name(i.op));
                 return;
             }
             // A branch or jump: it and its delay slot cost 2, with the plain instructions before them
-            charge(c, pending + 2u);
+            charge(c, pending + 2u, stats);
             pending = 0;
             from = pc;
             const Insn ds = fetch(pc + 4u);

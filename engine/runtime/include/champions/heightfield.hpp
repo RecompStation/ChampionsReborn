@@ -11,7 +11,11 @@ struct TerrainPrecision {
     // Avoid changing the host rounding mode or contracting multiply/add.
     static float convert(double value){
         float f=float(value);
-        return std::abs(f)>std::abs(value)?std::nextafter(f,0.f):f;
+        // For either sign, decreasing the magnitude of a nonzero binary32
+        // by one ULP is one integer decrement, including infinity to max.
+        // The comparison excludes NaNs and both zeroes.
+        return std::abs(f)>std::abs(value)?
+            std::bit_cast<float>(std::bit_cast<std::uint32_t>(f)-1u):f;
     }
 };
 

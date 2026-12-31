@@ -282,6 +282,12 @@ int main(int argc,char** argv){
             check(faded[i][3]==flat[i][3],"fade preserves alpha");
         }
         check(render(*sceneFrame)==flat,"fade reset");
+        batch.presentationGain=1;
+        for(int i=0;i<2;++i){
+            check(renderer.draw(batch,cache,W,H,host.target,0,true),"overlay draw");
+            check(!renderer.lastParams[0],"overlay copy invalidates uniform mirror");
+        }
+        check(render(*sceneFrame)==flat && renderer.lastParams[0]==W,"uniform restore");
     }
     {
         // Read back the exact vertex stream, including signed zero, partial
@@ -292,6 +298,10 @@ int main(int argc,char** argv){
         Types::Residency local;
         auto packet=prepare();
         auto b=packet->plan(local);
+        // Make the mirror comparison large enough to run concurrently with
+        // compact vertex transfers. Keep the sampled material unchanged.
+        auto atlas=b.texels;
+        atlas.resize(3u<<20);
         std::vector<gpu::Vtx> points(32769,b.vertices.front());
         for(unsigned i=0;i<points.size();++i){
             points[i].x=10.f+float(i%17);
@@ -300,8 +310,9 @@ int main(int argc,char** argv){
         packed.reserve(packed.geometry,packed.geometryBytes,4<<20,gpu::vertexLimit*sizeof(gpu::Vtx),true);
         auto verify=[&](){
             auto n=unsigned(points.size());
-            gpu::Batch batch{points,b.texels,n,n,n,n};
+            gpu::Batch batch{points,atlas,n,n,n,n};
             check(packed.draw(batch,local,W,H,host.target),"geometry draw");
+            check(packed.atlasMirror.prior==atlas,"atlas during geometry transfer");
             auto size=n*sizeof(gpu::Vtx);
             for(std::size_t offset=0;offset<size;offset+=bytes){
                 auto count=std::min<std::size_t>(bytes,size-offset);
@@ -316,6 +327,7 @@ int main(int argc,char** argv){
         };
         verify();check(packed.unpack!=nullptr,"packed pipeline");verify();
         points[0].x=12;points[8193].u=-0.f;points.back().color^=255;
+        atlas[1u<<20]^=1;atlas.back()^=255;
         verify();
         points.resize(33);verify();
         points.resize(49155,points.front());verify();
@@ -326,6 +338,10 @@ int main(int argc,char** argv){
         points.back().u=0;verify();
         packed.compactVertices=false;points[100].y=12;verify();
         packed.compactVertices=true;points[800].x=20;verify();
+        // The first block's previous compact patch must not be replayed
+        // after a direct write there and a compact update in a different block.
+        packed.compactVertices=false;points[800].x=42;verify();
+        packed.compactVertices=true;points[8193].y=17;verify();
     }
     auto colorView=renderer.views[0],depthView=renderer.views[1];
     check(colorView && depthView && flat==render(*prepare()),"repeat frame");

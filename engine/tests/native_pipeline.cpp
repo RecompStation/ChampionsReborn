@@ -65,6 +65,15 @@ int main(int argc,char** argv){
         field.patches[0].mirrored=true;field.patches[0].v=-1;
         assert(field.highest(0,3)==-1);
         assert(HeightField::product(32767,std::bit_cast<float>(0x38000100u))<1);
+        // Compare round-toward-zero with the former nextafter path on
+        // both sides of binary32 boundaries, including signed underflow.
+        for(double sign:{-1.,1.})for(double value:{0.,0x1.8p-150,0x1.ffffffp-127,
+                0x1.fffffffep-1,0x1.000003p0,0x1.ffffffp127,0x1p128}){
+            double input=sign*value;
+            float ref=float(input);
+            if(std::abs(ref)>value)ref=std::nextafter(ref,0.f);
+            assert(std::bit_cast<unsigned>(TerrainPrecision::convert(input))==std::bit_cast<unsigned>(ref));
+        }
     }
     {
         display::Frame a;

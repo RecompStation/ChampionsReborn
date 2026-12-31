@@ -5,6 +5,7 @@
 #include <source_location>
 #include <string>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace champions::assets {
 using render::Pixel;
@@ -123,7 +124,14 @@ struct Texture {
 
     // CON terrain uses two canonical codes. The first expands the shared
     // dictionary of 2x2 texels. The second selects vectors in sparse tiles.
-    void vqTerrain(Bytes bank,Id entry){
+    void vqTerrain(Bytes bank,Id entry){vqTerrain(bank,entry,nullptr);}
+private:
+    friend struct Asset;
+    struct VqCache {
+        std::unordered_map<Id,std::vector<Pixel>> tables;
+        std::size_t pixels=0;
+    };
+    void vqTerrain(Bytes bank,Id entry,VqCache* cache){
         struct Stream {
             Bytes data;
             std::size_t bit;
@@ -140,6 +148,7 @@ struct Texture {
         struct Code {
             Id first{},last{};
             std::array<Id,33> start{},symbol{};
+            std::array<std::uint8_t,256> lengths;
             void load(Bytes data,std::size_t& at){
                 first=word(data,at);at+=4;
                 require(first<=32);
@@ -151,8 +160,33 @@ struct Texture {
                     start[n]=prefix;symbol[n]=index;last=n;
                 }
                 require(first?last>=first:!last);
+                // The first byte determines short codes exactly. For
+                // longer codes store the earliest possible length.
+                if(last && last<=25){
+                    Id n=first;
+                    for(Id i=0;i<256;++i){
+                        while(n<last && ((i<<24)>>(32-n))>=(start[n+1]>>(32-n)))++n;
+                        lengths[i]=std::uint8_t(n);
+                    }
+                }
             }
             Id next(Stream& stream)const{
+                // Compare the canonical prefixes directly when a full
+                // four-byte window is available. An unaligned window has
+                // at least 25 usable bits. Keep exact bit reads for tails
+                // and unusual long codes, including truncated input.
+                if(!last)return 0;
+                auto at=stream.bit/8;
+                if(last<=25 && at+4<=stream.data.size()){
+                    auto p=stream.data.data()+at;
+                    Id bits=(Id(p[0])<<24 | Id(p[1])<<16 | Id(p[2])<<8 | Id(p[3]))<<(stream.bit%8);
+                    Id n=lengths[bits>>24];
+                    if(n>8)while(n<last && (bits>>(32-n))>=(start[n+1]>>(32-n)))++n;
+                    Id offset=(bits>>(32-n))-(start[n]>>(32-n));
+                    require(offset<=65535 && symbol[n]<=65535);
+                    stream.bit+=n;
+                    return symbol[n]+offset;
+                }
                 Id code=0;
                 for(Id n=1;n<=last;n++){
                     code=code*2+stream.take(1);
@@ -187,13 +221,25 @@ struct Texture {
         palette.load(bank,cursor);
         vectors.load(bank,cursor);
         Stream dict{bank,cursor*8};
-        std::vector<Pixel> table(count*4);
-        for(auto& pixel:table){
-            Id index=palette.next(dict);
-            require(index<colors);
-            Id p=word(bank,base+4+4*index);
-            pixel={std::uint8_t(p),std::uint8_t(p>>8),std::uint8_t(p>>16),
-                   std::uint8_t(std::min(255u,(p>>24)*2))};
+        // Offsets are unique only within this immutable bank. Bound
+        // temporary dictionary storage independently of the image list.
+        constexpr auto cacheLimit=(2u<<20)/sizeof(Pixel);
+        if(cache && cache->pixels+count*4>cacheLimit)*cache={};
+        std::vector<Pixel> local;
+        auto& table=cache?cache->tables[Id(base)]:local;
+        if(table.empty()){
+            local.resize(count*4);
+            for(auto& pixel:local){
+                Id index=palette.next(dict);
+                require(index<colors);
+                Id p=word(bank,base+4+4*index);
+                pixel={std::uint8_t(p),std::uint8_t(p>>8),std::uint8_t(p>>16),
+                       std::uint8_t(std::min(255u,(p>>24)*2))};
+            }
+            if(cache){
+                cache->pixels+=local.size();
+                table=std::move(local);
+            }
         }
         Stream tiles{bank,(at+4)*8};
         const Id cols=(width+15)/16,rows=(height+15)/16;
@@ -224,6 +270,7 @@ struct Texture {
             }
         }
     }
+public:
     // World texture banks contain sparse rectangles of 16x16 tiles.
     // Each palette has its own Huffman codes and per-index predictors.
     void terrain(Bytes bank,Id entry,bool rawAlpha=false){
@@ -302,10 +349,16 @@ struct Reader {
     Id number(){
         std::uint8_t b[4];read(b,4);return word(b,0);
     }
-    float scalar(){
-        float v=std::bit_cast<float>(number());
+    static float scalar(Bytes data,Id offset){
+        float v=std::bit_cast<float>(word(data,offset));
         require(std::isfinite(v) && std::abs(v)<1.e7f);
         return v;
+    }
+    static Vec vec(Bytes data,Id offset){
+        return {scalar(data,offset),scalar(data,offset+4),scalar(data,offset+8)};
+    }
+    float scalar(){
+        std::uint8_t data[4];read(data,4);return scalar(data,0);
     }
     Vec vec(){return {scalar(),scalar(),scalar()};}
     std::vector<std::uint8_t> blob(){
@@ -322,7 +375,24 @@ struct Asset {
     animation::Rig rig;
     Scene scene;
     Bounds bounds;
-    void load(std::istream& in,bool embedded=false){
+    void load(std::istream& in,bool embedded=false){read(in,embedded,false);}
+    // Terrain only needs the initial scene. Omit the second copy of
+    // positions, normals and weights on unanimated pages.
+    void loadTerrain(std::istream& in){read(in,false,true);}
+private:
+    static Pixel shadeNormal(Vec normal){
+        float light=normal.unit().dot({.36f,-.48f,.8f});
+        auto shade=std::uint8_t(std::clamp(99.f+57.f*light,0.f,255.f));
+        return {shade,shade,shade,255};
+    }
+    void updateMeshBounds(){
+        for(auto& m:scene.meshes){
+            m.bounds=Bounds{};
+            for(Id j=m.first;j<m.first+m.count;j++)
+                m.bounds.add(scene.vertices[scene.indices[j]].position);
+        }
+    }
+    void read(std::istream& in,bool embedded,bool terrain){
         *this=Asset{};
         Reader r{in};
         Id format=r.number();
@@ -330,6 +400,7 @@ struct Asset {
         scene.reset(0);
         auto motion=r.blob();
         if(!motion.empty())require(rig.load(motion));
+        const bool bake=terrain && motion.empty();
         Id banks=r.number(),pixels=0;
         require(banks<=512);
         scene.materials.push_back({none,1,1,false});
@@ -337,10 +408,11 @@ struct Asset {
             auto bytes=r.blob();
             Id count=r.number();
             require(count && count<=4096);
+            Texture::VqCache cache;
             for(Id k=0;k<count;k++){
                 Id offset=r.number();
                 Texture image;
-                if(format==0x31514143)image.vqTerrain(bytes,offset);
+                if(format==0x31514143)image.vqTerrain(bytes,offset,&cache);
                 else if(offset)image.terrain(bytes,offset);
                 else image.load(bytes);
                 pixels+=image.width*image.height;
@@ -352,30 +424,38 @@ struct Asset {
         while(Id n=r.number()){
             Id material=r.number(),faces=r.number();
             require(n<=83 && faces<=81 && material<scene.materials.size() &&
-                    vertices.size()+n<=5000000 && scene.meshes.size()<100000);
-            Id first=Id(vertices.size());
+                    scene.vertices.size()+n<=5000000 && scene.meshes.size()<100000);
+            Id first=Id(scene.vertices.size());
             auto& mat=scene.materials[material];
+            // The strip bounds above cap this read, including embedded
+            // assets. Decode little-endian fields without struct casts.
+            std::array<std::uint8_t,83*40+81*3> strip;
+            r.read(strip.data(),40*n+3*faces);
             for(Id i=0;i<n;i++){
-                Input a{r.vec(),r.vec(),{}};
-                float u=r.scalar()/mat.width,v=r.scalar()/mat.height;
+                Id pos=40*i;
+                Input a{Reader::vec(strip,pos),Reader::vec(strip,pos+12),{}};
+                float u=Reader::scalar(strip,pos+24)/mat.width,v=Reader::scalar(strip,pos+28)/mat.height;
                 for(int j=0;j<4;j++){
-                    std::uint8_t pair[2];r.read(pair,2);
+                    auto pair=strip.data()+pos+32+2*j;
                     if(pair[1])require(a.skin.add(pair[0],pair[1]));
                 }
                 require(a.skin.total==255);
-                vertices.push_back(a);
-                scene.vertices.push_back({a.position,u,v,{}});
+                if(bake)bounds.add(a.position);
+                else vertices.push_back(a);
+                scene.vertices.push_back({a.position,u,v,bake?shadeNormal(a.normal):Pixel{}});
             }
             scene.nodes.push_back({Kind::surface,0,Id(scene.meshes.size())});
             scene.meshes.push_back({Id(scene.indices.size()),3*faces,material,{}});
             for(Id i=0;i<3*faces;i++){
-                std::uint8_t j;r.read(&j,1);require(j<n);
+                std::uint8_t j=strip[40*n+i];require(j<n);
                 scene.indices.push_back(first+j);
             }
         }
         require(!scene.indices.empty() && (embedded || in.peek()==std::char_traits<char>::eof()));
-        sample(0);
+        if(bake)updateMeshBounds();
+        else sample(0);
     }
+public:
     struct Lighting {
         Vec ambient,key,direction,fill,secondary;
         Pixel shade(Vec normal)const{
@@ -402,17 +482,11 @@ struct Asset {
                     normal=normal+palette[w.bone].rotate(src.normal)*(w.value/255.f);
                 }
             }
-            float light=normal.unit().dot({.36f,-.48f,.8f});
-            auto shade=std::uint8_t(std::clamp(99.f+57.f*light,0.f,255.f));
-            v.color={shade,shade,shade,255};
+            v.color=shadeNormal(normal);
             if(lights)v.color=lights->shade(scene.nodes.front().local.rotate(normal.unit()));
             bounds.add(v.position);
         }
-        for(auto& m:scene.meshes){
-            m.bounds=Bounds{};
-            for(Id j=m.first;j<m.first+m.count;j++)
-                m.bounds.add(scene.vertices[scene.indices[j]].position);
-        }
+        updateMeshBounds();
     }
     void draw(render::Target& target,const Camera& camera,bool overlay=false,Pixel background={})const{
         std::vector<render::Image> maps;

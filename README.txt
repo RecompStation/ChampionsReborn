@@ -72,24 +72,30 @@ and fullscreen modes you used in this session.
 Open Display > Frame rate in the launcher
 or in game. Choose Original timing (default), a fixed target of 90, 120,
 144, 165 or 240 FPS, or Uncapped to remove the renderer's frame limit.
-Apply the change and restart the game.
+Restart the game to use the new frame rate.
 Higher targets interpolate supported camera and character motion. Gameplay
 keeps its original timing. Actual frame rates depend on hardware and scene.
 
 Keep your ISO available. The compact asset cache uses about 444 MiB per
 edition and streams large textures from the ISO. With less than 2 GiB free,
 a new compact import is skipped. For a larger cache of roughly 6 GiB per
-edition, enable Cache large textures on rebuild in the launcher, apply the
-visual settings and rebuild with at least 10 GiB free. To return to compact
-storage, clear that option, apply and rebuild.
+edition, enable Cache large textures on rebuild in the launcher, then
+rebuild with at least 10 GiB free. To return to compact
+storage, clear that option and rebuild.
 
-Use Visual in the launcher and select Apply visual. In game, use Options >
-Visual. Lighting and effects groups Lighting, Shadows, Ambient Occlusion,
-Bloom, Reflections and Distance haze. Shadows offers Original (no extra GPU shadows),
-Low, Medium and High. Reset all Visual settings restores the defaults.
+Use Visuals in the launcher. In game, use Options >
+Visual. Highlight a setting to see what it changes.
 
-Image quality > Colour grading adjusts midtone contrast, saturation and tint.
-Lighting and effects > Ambient Occlusion
+* Image and color adjusts anti-aliasing, saturation, contrast and distance haze.
+* Lighting and shadows controls lighting, shadows, contact shadows,
+  soft glow and reflections.
+* Characters controls foot and tail movement and model smoothing.
+* Textures and surfaces controls texture packs, terrain filtering,
+  surface detail, material highlights and enhanced water.
+* Loot and inventory controls item tooltips, beams, gear highlights and weight warnings.
+* Menus and HUD adjusts interface quality, size and HD interface textures.
+
+Contact shadows (Ambient Occlusion in the launcher)
 adds contact shading at three distances. Soft bloom spreads light around bright
 highlights. Effects quality Low halves the sampling directions for both.
 These filters run before the foreground UI.
@@ -101,8 +107,7 @@ A pending change says Restart. Reset all Visual settings restores Automatic.
 If the preferred device cannot start, the game tries the available fallback
 and keeps your choice for next time.
 
-Graphics controls are on the launcher Visual page and in Visual > Advanced
-during play. Existing profiles start with these enhancements off.
+The launcher uses the following names for these settings. Existing profiles start with these enhancements off.
 
 * UI quality controls foreground graphics. Original uses the internal
   resolution. Enhanced draws at display resolution with sharper sampling.
@@ -172,7 +177,7 @@ its shaders is normal. If marked next launch, restart the game. Brightness
 uses the original game slider and is saved with the game's options.
 Display offers 4:3 (default), 16:9, 16:10, 21:9 and 32:9 presets.
 Window resolution stays fixed when changing aspect ratio. The picture
-fits inside that rectangle with black bars where needed. Select Apply display.
+fits inside that rectangle with black bars where needed. Changes save automatically.
 Borderless fullscreen fits the selected picture shape inside the desktop.
 Window sizes are physical pixels independent of Windows display scaling.
 Ultrawide uses the chosen resolution's exact ratio, including 3440x1440,
@@ -191,7 +196,7 @@ one API with no fallback. Unset it to use the menu preference.
 With UI quality at Original and no UI pack enabled, the Reborn Renderer
 foreground follows internal resolution.
 Try 2x or higher for sharper edges. Detail is limited by the original artwork.
-Apply changes on each tab before switching tabs. Controls maps keyboard
+Apply changes in Controls and Online before switching tabs. Controls maps keyboard
 and mouse actions and eight physical controller buttons. Swap two entries
 to keep each action assigned once. All controllers use the same layout.
 Click a binding and press a key, or use a mouse button or wheel over
@@ -239,6 +244,22 @@ the file with your operator's copy and restart the launcher.
    or close the game to end the room. Leaving ends the session for all.
 
 Prompts follow the last local input. Xbox controllers and Steam Deck controls use Xbox icons. PlayStation, Switch Pro and unknown controllers use PlayStation icons. Keyboard and mouse prompts show your bindings. Steam Input or another adapter may report a controller as an Xbox device. Switching icons never changes your bindings.
+
+The cursor hides when you use a controller. Losing the active controller during solo gameplay pauses the game. Online sessions keep running.
+
+On Play, the installed version appears above the buttons. Check for updates to see whether a newer release is available. Press F12 in game to save a PNG. Select Screenshots (F12) on Play to open this instance's folder.
+
+Display and Visuals save changes automatically. Hover over a graphics setting for help. Choose Performance for fewer effects, Balanced for enhanced lighting and medium shadows, or Quality for dynamic lighting and high shadows. Presets leave display settings, color adjustments, texture packs and interface preferences unchanged. Restart the game after changing Graphics API, HD texture packs or frame rate. Controls and Online still use Apply to validate your changes.
+
+In Options > Gameplay > Camera and blocking, set Camera Combat Swivel, adjust camera rotation sensitivity (25% to 200%) or enable Toggle block. Press Block once to start blocking and again to stop. Hold to block is the default. The game remembers your last manual camera zoom.
+
+In Options > Visual > Loot and inventory, choose whether to show Ground Item Tooltips, Loot Beams, new gear highlights and the carry weight warning. Tooltips and beams start off. Highlights and the weight warning start on.
+
+Inventory remembers your last tab during play. New equipment has a gold tint until you highlight it. At 90% carry weight, your HUD shows your current weight and limit in gold. The warning turns red when full.
+
+In the lobby, the crown marks the host. Choose Copy Room Code to share the code. Open chat to review up to 100 messages from this room. Scroll with the mouse wheel, Page Up / Page Down or the D-pad. Home jumps to the oldest message and End returns to live chat. Up and Down recall your own messages. Enable Chat timestamps in Options > Online to show local time.
+
+Options > Controls lets you adjust vibration strength from 0% to 100%. Enable Mute when unfocused in Options > Audio to silence the game when switching windows. The first game window saves these preferences for both campaigns.
 
 In Online, set your profile name and both chat bindings, then apply changes.
 In game, use Options > Online. Select Profile and type a name using the

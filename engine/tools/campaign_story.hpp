@@ -1,5 +1,6 @@
 #pragma once
 #include "ps2/rta_type_data.hpp"
+#include "../host/focus_audio.hpp"
 #include <sstream>
 
 namespace champions::assets {
@@ -11,26 +12,44 @@ struct StoryView {
     unsigned responses{};
     int choice{},potions{};
     SDL_AudioDeviceID audio{};
+    Uint8 *speech{};
+    Uint32 position{},length{};
+    SDL_AudioSpec format{};
     struct Key {float time;Vec value;};
     std::array<std::vector<Key>,3> camera;
     float elapsed=-1;
     bool open()const{return !options.empty();}
     bool playing()const{return elapsed>=0;}
-    ~StoryView(){if(audio)SDL_CloseAudioDevice(audio);}
+    ~StoryView(){
+        if(audio)SDL_CloseAudioDevice(audio);
+        SDL_FreeWAV(speech);
+    }
+    // Consume mono and stereo speech at the clip's native rate even in the background
+    // so returning to the window never replays dialogue from an earlier line.
+    static void SDLCALL feed(void *user,Uint8 *out,int size){
+        auto& view=*static_cast<StoryView*>(user);
+        auto bytes=std::min(Uint32(size),view.length-view.position);
+        SDL_memset(out,view.format.silence,size);
+        if(bytes && !ps2::comfort::backgroundMuted())SDL_memcpy(out,view.speech+view.position,bytes);
+        view.position+=bytes;
+    }
     void sound(bool play){
-        if(audio)SDL_ClearQueuedAudio(audio);
+        if(audio)SDL_PauseAudioDevice(audio,1);
+        SDL_FreeWAV(speech);
+        speech=nullptr;
         if(!play)return;
         SDL_AudioSpec spec{};
-        Uint8* data=nullptr;
-        Uint32 len=0;
-        if(!SDL_LoadWAV("speech.wav",&spec,&data,&len))return;
-        if(!audio && SDL_InitSubSystem(SDL_INIT_AUDIO)==0)
-            audio=SDL_OpenAudioDevice(nullptr,0,&spec,nullptr,0);
-        if(audio){
-            SDL_QueueAudio(audio,data,len);
-            SDL_PauseAudioDevice(audio,0);
+        if(!SDL_LoadWAV("speech.wav",&spec,&speech,&length))return;
+        if(audio && (spec.freq!=format.freq || spec.format!=format.format || spec.channels!=format.channels)){
+            SDL_CloseAudioDevice(audio);
+            audio=0;
         }
-        SDL_FreeWAV(data);
+        position=0;
+        spec.callback=feed;
+        spec.userdata=this;
+        if(!audio && (SDL_WasInit(SDL_INIT_AUDIO) || SDL_InitSubSystem(SDL_INIT_AUDIO)==0))
+            audio=SDL_OpenAudioDevice(nullptr,0,&spec,&format,0);
+        if(audio)SDL_PauseAudioDevice(audio,0);
     }
     void send(Journey& trip,const std::string& command){
         std::cout<<command<<std::endl;

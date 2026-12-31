@@ -1,5 +1,6 @@
 #include "quickmenu.hpp"
 #include "ps2/rta_room.hpp"
+#include "ps2/rta_comfort.hpp"
 #include "ps2/rta_type_atlas.hpp"
 #include <cmath>
 #include <string_view>
@@ -550,7 +551,7 @@ void ChatWindow::draw(int width,int height,Picture& out,const std::string* draft
     struct Row {std::string_view text;unsigned tint;size_t prefix;};
     std::vector<Row> rows;
     std::vector<std::string> lines;
-    lines.reserve(history.size()+1);
+    lines.reserve(10);
     auto append=[&](unsigned seat,std::string line,size_t prefix){
         lines.push_back(std::move(line));
         std::vector<NoteLine> wrapped;
@@ -560,7 +561,16 @@ void ChatWindow::draw(int width,int height,Picture& out,const std::string* draft
             prefix=0;
         }
     };
-    for(auto& msg:history)append(msg.seat,msg.name+": "+msg.text,msg.name.size()+1);
+    const auto end=history.size()-(draft?offset:0);
+    const bool timestamps=ps2::comfort::timestamps.load();
+    for(size_t i=end>8?end-8:0;i<end;++i){
+        const auto& msg=history[i];
+        auto prefix=(timestamps && !msg.time.empty()?"["+msg.time+"] ":"")+msg.name+":";
+        append(msg.seat,prefix+" "+msg.text,prefix.size());
+    }
+    if(draft && offset)append(local,std::to_string(offset)+" newer  -  End for latest",0);
+    else if(draft && draft->empty() && history.size()>6)
+        append(local,"Page Up / Down or D-pad to scroll",0);
     auto entry=rows.size();
     if(draft)append(local,"> "+*draft+"_",1);
     const auto first=rows.size()>8?rows.size()-8:0;

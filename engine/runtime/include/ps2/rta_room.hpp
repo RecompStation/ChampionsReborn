@@ -12,7 +12,14 @@ struct Cpu;
 
 namespace room {
 inline std::atomic<unsigned> effectCount{0};
+inline std::atomic<unsigned> copyRoomCode{0};
 inline std::atomic<unsigned> deadPads{0};
+// Frame plus one. Only the game thread decides whether to pause.
+inline std::atomic<std::uint64_t> disconnectFrame{0};
+inline bool takeSoloDisconnect(std::uint64_t now, bool solo) {
+    auto when=disconnectFrame.exchange(0);
+    return solo && when && now-(when-1)<=3;
+}
 // ABGR colours indexed by logical room seat, even when the HUD puts the local hero first.
 inline constexpr unsigned seatColors[]={0x80394bff,0x8030df42,0x8022eaff,0x80ff6040,0x80efe059,0x80bd00df,0x80002eff,0x80eee8ee};
 inline std::atomic<bool> enteringAddress{false};
@@ -359,8 +366,10 @@ bool inDiscLoop();
 bool skipDiscPrediction();
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
 unsigned localCameraAxis(unsigned original,unsigned axis);
+bool hudWeight(unsigned panel,float& carried,float& limit);
 #else
 inline unsigned localCameraAxis(unsigned original,unsigned){return original;}
+inline bool hudWeight(unsigned,float&,float&){return false;}
 #endif
 void localPrompt(Cpu &cpu);
 void interactionTarget(Cpu &cpu);

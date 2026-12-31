@@ -3626,6 +3626,27 @@ void extraGateEffects(Cpu &cpu){
     }
 }
 
+// The native pickup check (145B7C US / 145B88 PAL) compares these two
+// floats. Sample on the EE thread, before the HUD is handed to the GPU.
+bool hudWeight(unsigned panel,float& carried,float& limit){
+    const bool online=five::active || state==playing;
+    if(online && panel)return false; // only the local panel shows the full HUD
+    unsigned i=five::active?five::local:online?localSeat:panel;
+    const unsigned char* hero;
+    if(i<4){
+        if(i>=ld32(discAddr::players()))return false;
+        hero=g_ram+discAddr::party()+0x4c30*i;
+    }else{
+        if(!five::active || i>=five::capacity || i>=five::limit)return false;
+        const auto& x=nativeProbe::localExtra();
+        if(!x.enabled)return false;
+        hero=(x.localView || x.stepping)?g_ram+nativeBattle::fourth():x.hero;
+    }
+    std::memcpy(&carried,hero+0x120,4);
+    std::memcpy(&limit,hero+0x124,4);
+    return true;
+}
+
 // 1B6254 follows the per-hero anchor write. The level is common, but
 // each living hero returns to the place where they used the scroll.
 void extraGateTravel(bool returning){

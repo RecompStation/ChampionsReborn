@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <vector>
+#include <string>
 
 namespace ps2::gs::gpu {
 
@@ -17,5 +18,7 @@ void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t h
 // The last picture of the game once more, with the picture look of now and the overlay: for a game that waits (the menu is open) and
 // sends no new pictures. False when there is no window surface or no picture yet.
 bool present_again();
+bool screenshot(std::vector<std::uint8_t>& pixels,unsigned& width,unsigned& height);
+bool save_screenshot(const std::string& file,unsigned width,unsigned height,const std::vector<std::uint8_t>& pixels);
 
 }  // namespace ps2::gs::gpu

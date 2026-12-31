@@ -142,6 +142,7 @@ int run_campaign(bool smoke){
     using champions::assets::require;
     try{
         campaignActive=true;
+        ps2::comfort::load();
         const auto aspect=ps2::os::env("RTA_ASPECT");
         ps2::g_options.widescreen=!aspect.empty() && aspect!="4:3";
         if(!open_window(ps2::os::env("RTA_FULL")=="1") || !create_renderer())return 1;
@@ -208,6 +209,7 @@ int run_campaign(bool smoke){
                 if(e.type==SDL_MOUSEWHEEL)game->zoom=std::clamp(game->zoom+.12f*e.wheel.y,.65f,2.4f);
             }
             if(game->finished)break;
+            ps2::comfort::updateFocus(g_window);
             auto now=SDL_GetTicks();
             poll_port(0);
             CampaignPad input=campaignPad;

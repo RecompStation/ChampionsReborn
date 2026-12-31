@@ -110,6 +110,7 @@ engine/host/quickmenu.hpp
 engine/host/stick_map.hpp
 engine/host/stretch.cpp
 engine/host/stretch.hpp
+engine/host/focus_audio.hpp
 engine/host/switch_file.cpp
 engine/host/switch_file.hpp
 engine/host/window.cpp
@@ -341,6 +342,8 @@ engine/runtime/include/ps2/rta_options.hpp
 engine/runtime/include/ps2/rta_campaign.hpp
 engine/runtime/include/ps2/rta_speech.hpp
 engine/runtime/include/ps2/rta_keys.hpp
+engine/runtime/include/ps2/rta_comfort.hpp
+engine/runtime/include/ps2/rta_new_gear.hpp
 engine/runtime/include/ps2/rta_scene.hpp
 engine/runtime/include/ps2/rta_type.hpp
 engine/runtime/include/ps2/rta_type_data.hpp

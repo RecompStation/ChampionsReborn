@@ -442,6 +442,27 @@ if "discStart" in hooks:
     ):
         inject(name, "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n    "+body+"\n#endif", "rta_room")
 
+    # Treat a recent controller loss as Start at the disc's own pause check.
+    # No synthetic button reaches the pad buffer, dialogue or network stream.
+    path = source("discPausePoll")
+    src = path.read_text()
+    start = src.index(label("discPausePoll"))
+    end = src.index(label("discPausePollEnd"),start)
+    check = "    c.r[2].d[0] = c.r[2].d[0] & 2048ull;\n"
+    if "// Solo controller loss" not in src[start:end]:
+        if src[start:end].count(check)!=1:
+            raise SystemExit("Unexpected pause button check")
+        pause = render("""    // Solo controller loss
+#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    if(!c.r[16].w[0] && ps2::room::disconnectFrame.load() &&
+       ps2::room::takeSoloDisconnect(ps2::frames_run(),
+           ps2::room::phase()==ps2::room::idle && !ld8(0x@online) && ld32(0x@count)==1 &&
+           !ld8(0x@pauseOptions-16) && ld32(0x@playerRecords+0x43d8)))
+        c.r[2].d[0] = 2048ull;
+#endif
+""")
+        path.write_text(src[:start]+src[start:end].replace(check,check+pause)+src[end:])
+
 if "hostEvents" in hooks:
     inject("hostEvents", """#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
     if (ps2::room::dispatchHostEvents(c)) return;
@@ -727,6 +748,52 @@ def patch_item_pointer():
 
 
 patch_item_pointer()
+
+
+def patch_inventory_category():
+    path = base / 'unit_0031.cpp'
+    src = path.read_text()
+    if '// RTA inventory category memory' in src:
+        return
+    # Both campaigns share this inventory. Keep the same three-tab mode
+    # guard used by the disc's six-tab navigation routine.
+    limited = '12788' if profile['game']=='rta-eu-101' else '19188'
+    mode = f'set32(c.r[5], ld32((c.r[2].w[0] - {limited}u)));'
+    owner = '    st32((c.r[12].w[0]), c.r[17].w[0]);'
+    choices = [f'    st32((c.r[16].w[0] + 80u), c.r[{reg}].w[0]);' for reg in (7, 2)]
+    if any(src.count(key)!=1 for key in (mode,owner,*choices,'namespace gen {')):
+        raise SystemExit("Unexpected inventory category selection")
+    helper = """
+// RTA inventory category memory
+static unsigned& inventoryCategory(unsigned pad){
+    // Online menus use a local physical pad, including for seats 5-8.
+    // Keep their history separate from offline play and previous rooms.
+    static unsigned offline[4]{}, online[4]{}, epoch=0;
+    const auto& access=ps2::room::saveAccess;
+    if(!access.network)return offline[pad];
+    if(epoch!=access.nativeEpoch){
+        epoch=access.nativeEpoch;
+        for(auto& tab:online)tab=0;
+    }
+    return online[pad];
+}
+"""
+    if '#include "ps2/rta_room.hpp"' not in src:
+        src='#include "ps2/rta_room.hpp"\n'+src
+    src=src.replace('namespace gen {','namespace gen {\n'+helper)
+    # Restore on owner assignment, before the disc applies any forced page
+    # (e.g. level-up). Only actual click or left/right choices change memory.
+    src=src.replace(owner, owner+f"""
+    if(c.r[17].w[0]<4 && !ld32(0x00420000u-{limited}u))
+        st32(c.r[2].w[0]+80u,inventoryCategory(c.r[17].w[0]));""")
+    for key in choices:
+        src=src.replace(key,key+"""
+    if(c.r[17].w[0]<4 && c.r[19].w[0]==6 && ld32(c.r[16].w[0]+80u)<6)
+        inventoryCategory(c.r[17].w[0])=ld32(c.r[16].w[0]+80u);""")
+    path.write_text(src)
+
+
+patch_inventory_category()
 
 if "lobbyPaint" in hooks:
     inject("lobbyPaint", """    if(rta_options.paintLobby(c)){
@@ -1262,6 +1329,39 @@ def patch_pipes(pal):
     path.write_text(text)
 
 
+def patch_new_gear(pal):
+    # A successful append falls through to the same epilogue as rejected
+    # purchases and stack merges. Only mark the fallthrough, before its label.
+    header = '#include "ps2/rta_new_gear.hpp"\n'
+    guard = '#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n'
+    for unit in ('0030', '0033'):
+        path = base / f'unit_{unit}.cpp'
+        text = path.read_text()
+        if header in text:
+            continue
+        if unit == '0030':
+            add = 'L_001C298C:' if pal else 'L_001C1C7C:'
+            erase = 'L_001C2D64:' if pal else 'L_001C2054:'
+            if text.count(add) != 1 or text.count(erase) != 1:
+                raise ValueError('Unexpected inventory mutation sites')
+            text = text.replace(add, guard +
+                '    ps2::newGear::acquired(c.r[18].w[0], c.r[2].w[0]);\n#endif\n' + add)
+            text = text.replace(erase, erase + '\n' + guard +
+                '    ps2::newGear::removed(c.r[10].w[0], ld32(c.r[29].w[0]));\n#endif')
+        else:
+            # Both icon paths carry the native inspection flag in s4. Tint
+            # only the item sprite, preserving equip and restriction backplates.
+            for pc in (('001CDC00', '001CDC8C') if pal else ('001CCEC8', '001CCF54')):
+                call = '    { c.r[31].sd[0] = static_cast<std::int32_t>(0x' + pc + 'u);'
+                if text.count(call) != 1:
+                    raise ValueError('Unexpected inventory icon draw ' + pc)
+                text = text.replace(call, guard + """    if (ps2::newGear::highlighted(ld32(c.r[29].w[0]+104), ld32(c.r[29].w[0]+96), c.r[20].w[0]!=0))
+        set32(c.r[8], 0x8040B0FFu);
+#endif
+""" + call)
+        path.write_text(header + text)
+
+
 def patch_inventory_layers(pal):
     # The stock sheet contains all of the old nodes and paths. Omit only
     # this final background sprite when the layout has been rearranged.
@@ -1658,6 +1758,7 @@ L_FRAME_done:'''.replace('RETURN',resume).replace('FRAME','001D8328' if pal else
     patch_trees(pal)
     patch_classes(pal)
     patch_specializations(pal)
+    patch_new_gear(pal)
     patch_inventory_layers(pal)
     patch_effects(pal)
     path=base/'unit_0035.cpp'
@@ -1747,6 +1848,51 @@ def patch_local_camera():
     path.write_text(body)
 
 
+def patch_camera_preferences():
+    # The campaigns share the regional RTA camera. Restore only when the
+    # constructor selects its default preset, before it looks up the lens.
+    # Leave scripted overrides, dialogue, and in-flight blends alone.
+    pal=profile["video"]=="PAL"
+    path=base/("unit_0041.cpp" if pal else "unit_0040.cpp")
+    body=path.read_text()
+    header='#include "ps2/rta_comfort.hpp"\n'
+    store="st32((c.r[16].w[0] + 84u), c.r[2].w[0]);"
+    init="st32((c.r[16].w[0] + 88u), 0u);\n    "+store
+    restore="""st32((c.r[16].w[0] + 88u), 0u);
+    { const int zoom=ps2::comfort::zoom.load();
+      st32((c.r[16].w[0] + 84u), unsigned(zoom)<=2u ? unsigned(zoom) : c.r[2].w[0]); }"""
+    if restore not in body:
+        if body.count(init)!=1:raise SystemExit("Unexpected camera preset initialization")
+        path.write_text(header+body.replace(init,restore))
+
+    path=base/"unit_0041.cpp"
+    body=path.read_text()
+    start=body.index("L_002065C0:" if pal else "L_00205880:")
+    end=body.index("L_00207120:" if pal else "L_00206400:",start)
+    code=body[start:end]
+    # Only the two successful stick-driven zoom steps update the preference.
+    # The earlier automatic preset write has the same destination.
+    manual=code.index("L_002069A8:" if pal else "L_00205C70:")
+    constant="c.r[1].sd[0] = static_cast<std::int32_t>(0x43400000u);\n    "
+    speed=constant+"c.f[1] = c.r[1].w[0];"
+    scaled="c.f[1] = std::bit_cast<unsigned>(192.0f * ps2::comfort::sensitivity.load() / 100.0f);"
+    # Native P5-P8 use the fourth physical camera slot with a local stick.
+    save="""{ const unsigned seat=ps2::room::onlineChat.local.load();
+      if(seat==ps2::room::OnlineChat::offline || c.r[18].w[0]==(seat<4?seat:3u))
+          ps2::comfort::saveZoom(c.r[2].w[0]); }"""
+    if save in code or scaled in code:
+        if code.count(save)!=2 or code.count(scaled)!=1:raise SystemExit("Incomplete camera preferences")
+        return
+    if code[manual:].count(store)!=2 or code.count(speed)!=1:
+        raise SystemExit("Unexpected manual camera controls")
+    code=code[:manual]+code[manual:].replace(store,store+"\n    "+save)
+    # Adjust angular speed after the native dead zone and response curve.
+    # Keep the original integer register, input axes and player actions intact.
+    code=code.replace(speed,constant+scaled)
+    if header in body:header=""
+    path.write_text("#include <bit>\n"+header+body[:start]+code+body[end:])
+
+
 def patch_chat_display():
     # Skip only the disc chat line renderer (including its idle cursor).
     # Its producer and validated network commands still run as usual.
@@ -1764,6 +1910,7 @@ def patch_chat_display():
 
 if "discStart" in hooks:
     patch_local_camera()
+    patch_camera_preferences()
     patch_chat_display()
 
 

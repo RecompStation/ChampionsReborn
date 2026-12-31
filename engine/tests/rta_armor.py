@@ -167,10 +167,10 @@ static void groundMenu(unsigned menu){
         st32(pad+12,press);st32(pad+16,repeat);
         options.begin(menu,pad);
         assert(row<options.count);
-        if(options.page==4 && row==7){
+        if(options.page==12 && row==1){
             assert(options.ids[row]==RtaOptions::beamRow);
             assert(options.labels[row]==(room::lootBeams()?"Loot Beams: On":"Loot Beams: Off"));
-        }else if(options.page==4){
+        }else if(options.page==12 && row==0){
             assert(options.ids[row]==RtaOptions::groundRow);
             assert(options.labels[row]==(room::groundDetails()?"Ground Item Tooltips: On":"Ground Item Tooltips: Off"));
         }
@@ -179,18 +179,102 @@ static void groundMenu(unsigned menu){
     };
     select(3,yes,0);
     assert(options.page==4);
-    select(7,yes,0);
+    select(5,yes,0);
+    assert(options.page==11);
+    select(0,0,0x2000);
+    assert(comfort::sensitivity==125 && options.ids[2]==4);
+    select(0,0,0x8000);
+    assert(comfort::sensitivity==100);
+    select(1,yes,0);
+    assert(comfort::toggleBlock);
+    select(1,yes,0);
+    assert(!comfort::toggleBlock);
+    select(1,0x2000,0);
+    assert(options.page==4 && options.cursor==5);
+    select(5,0x2000,0);
+    select(5,yes,0);
+    select(4,yes,0);
+    assert(options.page==12 && options.count>=4);
+    select(1,yes,0);
     assert(room::lootBeams() && !room::groundDetails());
-    select(7,0,0x2000);
+    select(1,0,0x2000);
     assert(!room::lootBeams());
-    select(6,yes,0);
+    select(0,yes,0);
     assert(room::groundDetails() && !room::editingProfile);
-    select(6,0,0x2000);
+    select(0,0,0x2000);
     assert(!room::groundDetails());
-    select(6,0,0x8000);
+    select(0,0,0x8000);
     assert(room::groundDetails());
-    select(6,yes,0);
+    select(0,yes,0);
     assert(!room::groundDetails() && !room::editingProfile);
+    select(0,0x2000,0);
+    assert(options.page==7 && options.cursor==4);
+    select(4,0x2000,0);
+    select(4,yes,0);
+    assert(options.page==5);
+    select(4,yes,0);
+    assert(comfort::timestamps);
+    select(4,yes,0);
+    assert(!comfort::timestamps);
+    select(4,0x2000,0);
+    select(0,yes,0);
+    select(3,yes,0);
+    assert(comfort::mute);
+    select(3,yes,0);
+    select(3,0x2000,0);
+    select(2,yes,0);
+    options.begin(menu,pad);
+    unsigned vibration=options.count-2; // Pause can also offer Assign controllers.
+    assert(options.ids[vibration]==RtaOptions::vibrationRow);
+    options.restore();
+    select(vibration,0,0x8000);
+    assert(comfort::vibration==90);
+    select(vibration,0,0x2000);
+    assert(comfort::vibration==100);
+    select(vibration,0x2000,0);
+    select(5,yes,0);
+    assert(options.page==7);
+    const unsigned groups=visual::nativeStartup?6:5;
+    const unsigned rows[]={4,5,visual::nativeStartup?2u:1u,visual::nativeStartup?5u:1u,4,3};
+    for(unsigned group=0;group<groups;++group){
+        select(group,yes,0);
+        assert(options.page==RtaOptions::visualGroups[group]);
+        auto state=[](){
+            // Original shadows keep the last enhanced level for later use.
+            auto bits=visual::requested();
+            return std::array<unsigned,8>{bits,visual::tone(),visual::geometry.load(),
+                room::groundDetails(),room::lootBeams(),comfort::highlightGear.load(),comfort::weightWarning.load(),
+                bits&(visual::castShadows|visual::gpuShadows)?visual::shadowQuality.load():0u};
+        };
+        for(unsigned i=0;i<rows[group];++i){
+            select(i,0,0);
+            options.begin(menu,0);
+            assert(options.count==rows[group] && !options.labels[i].empty());
+            assert(visual::menuHint.load() && *visual::menuHint.load());
+            options.restore();
+            auto before=state();
+            select(i,0,0x2000);
+            assert(state()!=before);
+            select(i,0,0x8000);
+            assert(state()==before);
+        }
+        select(0,0x2000,0);
+        assert(options.page==7 && options.cursor==group);
+    }
+    auto original=visual::requested();
+    select(groups,yes,0);
+    assert(visual::requested()==(original^visual::economy));
+    select(groups,yes,0);
+    select(4,yes,0);
+    for(unsigned i=0;i<4;++i)select(i,yes,0);
+    assert(room::groundDetails() && room::lootBeams() && !comfort::highlightGear && !comfort::weightWarning);
+    select(3,0x2000,0);
+    select(groups+2,yes,0);
+    assert(!room::groundDetails() && !room::lootBeams() && comfort::highlightGear && comfort::weightWarning);
+    select(groups,0x2000,0);
+    options.begin(menu,0);
+    assert(!visual::menuHint.load() && !options.page && options.cursor==5);
+    options.restore();
     st32(rta_layout::yes,oldYes);st32(rta_layout::back,oldBack);
 }
 static void tooltips(unsigned hero){

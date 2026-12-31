@@ -2955,8 +2955,10 @@ inline void snapshot(unsigned records,const char* edition){
             ui::source.pending.orderArenaText();
         // The automap camera indexes the large, corner and off presets.
         if(desc)ui::source.pending.mapMode(ld32(pal?0x4f9d00:0x4f8400));
-        if(activeWorld && !merchant && !blank && !layer.scriptedVideo && room::five::active)
-            fifth::drawParty(layer,in.viewWidth,in.viewHeight);
+        if(activeWorld && !merchant && !blank && !layer.scriptedVideo){
+            fifth::drawCapacity(layer,in.viewWidth,in.viewHeight,room::hudWeight);
+            if(room::five::active)fifth::drawParty(layer,in.viewWidth,in.viewHeight);
+        }
         in.interfaceId=ui::exchange.publish(ui::source.pending);
         models.footCount=models.poses=models.joints=models.previewJoints=models.parts=models.rejected=0;
         firstJoint=jointCount=currentPose=0;

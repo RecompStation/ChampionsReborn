@@ -13,6 +13,7 @@
 namespace ps2::live { int cook(const std::string&,const std::string&,const std::string&); }
 #include "ps2/system.hpp"
 #include "ps2/rta_keys.hpp"
+#include "ps2/rta_comfort.hpp"
 #ifdef PS2_KELETHIN_TEST
 #include "../tests/kelethin_clear.hpp"
 #endif
@@ -950,6 +951,7 @@ int main(int argc, char **argv) {
 #ifdef PS2_WINDOW
     if (use_self_bundle && !window && ps2::g_options.max_frames == 0) window = true;  // a double-click plays
     if (window && ps2::g_options.replay_activity) return usage();
+    if (window) ps2::comfort::load();
     // Headless scene comparisons have no SDL controller to query.
     if (!window) ps2::prompts::xboxIcons = ps2::os::env("PS2_REPLAY_PAD") == "xbox";
 #endif

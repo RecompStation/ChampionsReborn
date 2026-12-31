@@ -1914,8 +1914,7 @@ bool write_png_rgba(const std::string &path, std::uint32_t w, std::uint32_t h, c
     std::FILE *f = os::open(path.c_str(), "wb");
     if (!f) return false;
     const bool ok = std::fwrite(png.data(), 1, png.size(), f) == png.size();
-    std::fclose(f);
-    return ok;
+    return std::fclose(f)==0 && ok;
 }
 
 std::uint32_t loc_at_1x(const std::uint32_t *f, std::uint32_t x, std::uint32_t y, std::uint32_t &shift, std::uint32_t &mask) {
@@ -8169,6 +8168,68 @@ void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t h
     if (!g_overlay.pipeline && !make_overlay_pipeline()) return;
     ++g_picture_epoch;
     uploadPanel(g_overlay,rgba,width,height,x,y);
+}
+
+bool save_screenshot(const std::string& file,unsigned w,unsigned h,const std::vector<std::uint8_t>& pixels){
+    return pixels.size()==std::size_t(w)*h*4 && write_png_rgba(file,w,h,pixels.data());
+}
+
+// Replay the last presentation into a readable texture. This includes the
+// Reborn UI without requiring swap-chain copy support or desktop access.
+bool screenshot(std::vector<std::uint8_t>& pixels,unsigned& w,unsigned& h){
+    if(!g_surface || !g_have_previous || !g_blit_group)return false;
+    post::drain();
+    w=g_surface_width;h=g_surface_height;
+    const bool bgra=g_surface_format==WGPUTextureFormat_BGRA8Unorm || g_surface_format==WGPUTextureFormat_BGRA8UnormSrgb;
+    if(!w || !h || (!bgra && g_surface_format!=WGPUTextureFormat_RGBA8Unorm && g_surface_format!=WGPUTextureFormat_RGBA8UnormSrgb))return false;
+    const unsigned row=(w*4+255)&~255u;
+    const std::size_t bytes=std::size_t(row)*h;
+    pixels.resize(std::size_t(w)*h*4);
+    WGPUTextureDescriptor td=WGPU_TEXTURE_DESCRIPTOR_INIT;
+    td.size={w,h,1};
+    td.format=g_surface_format;
+    td.usage=WGPUTextureUsage_RenderAttachment|WGPUTextureUsage_CopySrc;
+    auto tex=wgpuDeviceCreateTexture(g_device,&td);
+    auto view=wgpuTextureCreateView(tex,nullptr);
+    auto read=make_buffer(bytes,WGPUBufferUsage_MapRead|WGPUBufferUsage_CopyDst);
+    auto enc=wgpuDeviceCreateCommandEncoder(g_device,nullptr);
+    encode_present(enc,view,nullptr);
+    WGPUTexelCopyTextureInfo src=WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+    src.texture=tex;
+    WGPUTexelCopyBufferInfo dst=WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
+    dst.buffer=read;dst.layout.bytesPerRow=row;dst.layout.rowsPerImage=h;
+    wgpuCommandEncoderCopyTextureToBuffer(enc,&src,&dst,&td.size);
+    auto cmd=wgpuCommandEncoderFinish(enc,nullptr);
+    wgpuQueueSubmit(g_queue,1,&cmd);
+    wgpuCommandBufferRelease(cmd);
+    wgpuCommandEncoderRelease(enc);
+    wgpuTextureViewRelease(view);
+    wgpuTextureRelease(tex);
+    struct Result {bool done=false,ok=false;} result;
+    WGPUBufferMapCallbackInfo cb=WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+    cb.mode=WGPUCallbackMode_AllowProcessEvents;
+    cb.userdata1=&result;
+    cb.callback=[](WGPUMapAsyncStatus status,WGPUStringView,void* data,void*){
+        auto& r=*static_cast<Result*>(data);
+        r.ok=status==WGPUMapAsyncStatus_Success;r.done=true;
+    };
+    wgpuBufferMapAsync(read,WGPUMapMode_Read,0,bytes,cb);
+    wait_until(result.done);
+    if(result.ok){
+        auto data=static_cast<const std::uint8_t*>(wgpuBufferGetConstMappedRange(read,0,bytes));
+        result.ok=data!=nullptr;
+        if(data)for(unsigned y=0;y<h;++y){
+            auto out=pixels.data()+std::size_t(y)*w*4;
+            std::memcpy(out,data+std::size_t(y)*row,w*4);
+            for(unsigned x=0;x<w;++x,out+=4){
+                if(bgra)std::swap(out[0],out[2]);
+                out[3]=255;
+            }
+        }
+        wgpuBufferUnmap(read);
+    }
+    wgpuBufferRelease(read);
+    return result.ok;
 }
 
 bool present_again() {

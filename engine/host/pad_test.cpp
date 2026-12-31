@@ -10,6 +10,8 @@
 #include "iop/sio2.hpp"
 #include "ps2/system.hpp"
 #include "ps2/rta_keys.hpp"
+#include "ps2/rta_comfort.hpp"
+#include "ps2/memory.hpp"
 #include "ps2/rta_room.hpp"
 #include "window.hpp"
 #include "keymap.hpp"
@@ -198,6 +200,32 @@ int main() {
     pump();
     check(SDL_NumJoysticks() >= 1 && SDL_IsGameController(SDL_NumJoysticks() - 1), "SDL sees it as a game controller");
     set_up_pad(0);
+    // Simulate a loaded character, then inspect the actual latched pad.
+    for(unsigned offset:{0u,0x1900u}){
+        ps2::room::destinationAddress=offset?0x41cfd0:0;
+        auto *ram=ps2::g_ram+offset;
+        ram[0x4d8ae0]=1;
+        ram[0x4d8af0+0x43d8+2]=0x20;
+        ps2::comfort::toggleBlock=true;
+        auto block=[&](bool down){
+            button(0,SDL_CONTROLLER_BUTTON_LEFTSHOULDER,down);
+            pump();
+            return (buttons(poll_state(0))&1024)!=0;
+        };
+        check(block(true) && block(true) && block(false),"block stays active after release");
+        check(!block(true) && !block(false),"second tap clears block");
+        check(block(true) && block(false),"block can be rearmed");
+        ram[0x44f208]=1;
+        check(!block(false) && block(true) && !block(false),"pause clears block and accepts normal shoulder input");
+        ram[0x44f208]=0;
+        check(block(true) && block(false),"block resumes with a fresh press");
+        ++ps2::comfort::resetInput;
+        check(!block(false),"controller loss releases block");
+        ps2::comfort::toggleBlock=false;
+        check(block(true) && !block(false),"hold to block remains available");
+        ram[0x4d8ae0]=ram[0x4d8af0+0x43d8+2]=0;
+    }
+    ps2::room::destinationAddress=0;
     {
         const auto a = poll_state(0);
         check(a[1] == 0x79, "the pad driver switched port 1 to analog with pressure: mode %02X", a[1]);
@@ -249,6 +277,22 @@ int main() {
             draft.assign(121,'W');
             panel.draw(640,448,image,&draft,"Room notice");
             check(image.width+image.x<=640 && image.height+image.y<=448,"maximum chat draft and notice fit");
+            draft.clear();
+            panel.receive({1,"Alice","First","12:34"},now);
+            panel.draw(1280,720,image,&draft,{});
+            auto plain=image.rgba;
+            ps2::comfort::timestamps=true;
+            panel.draw(1280,720,image,&draft,{});
+            check(plain!=image.rgba,"optional chat timestamp");
+            ps2::comfort::timestamps=false;
+            panel.scroll(100);
+            check(panel.offset==9,"history stops at first message");
+            panel.receive({0,"A","Incoming"},now);
+            check(panel.offset==10,"new messages preserve scroll position");
+            for(unsigned n=0;n<110;++n)panel.receive({0,"A","More"},now);
+            check(panel.history.size()==100 && panel.offset==99,"bounded chat history");
+            panel.scroll(-100);
+            check(!panel.offset,"return to live chat");
             chat.disable();
         }
         auto key=[](SDL_Scancode sc){
@@ -423,6 +467,16 @@ int main() {
         pump();
         check(g_virtual[0].rumbles > 0 && g_virtual[0].high == 0xFFFF && std::abs(g_virtual[0].low - static_cast<int>(std::sqrt(0xC0 / 255.0) * 65535.0)) < 64,
               "game asks for small motor on, large motor 0xC0: the controller gets low %u high %u", g_virtual[0].low, g_virtual[0].high);
+        int low = g_virtual[0].low;
+        ps2::comfort::vibration=50;
+        pump();
+        check(g_virtual[0].low==low/2 && g_virtual[0].high==32767, "vibration scales both motors immediately");
+        ps2::comfort::vibration=0;
+        pump();
+        check(!g_virtual[0].low && !g_virtual[0].high, "zero vibration cuts both motors immediately");
+        ps2::comfort::vibration=100;
+        pump();
+        check(g_virtual[0].low==low && g_virtual[0].high==65535, "restoring vibration restores both motors");
         ps2::room::deadPads=1;
         pump();
         check(!g_virtual[0].low && !g_virtual[0].high,"death cuts both motors");
@@ -442,6 +496,12 @@ int main() {
         pump();
         unplug(0);
         pump();
+        check(ps2::room::takeSoloDisconnect(ps2::frames_run(), true), "active controller disconnect requests pause");
+        check(!ps2::room::takeSoloDisconnect(ps2::frames_run(), true), "disconnect pauses once");
+        ps2::room::disconnectFrame=1;
+        check(!ps2::room::takeSoloDisconnect(0, false) && !ps2::room::disconnectFrame, "non-solo disconnect discarded");
+        ps2::room::disconnectFrame=1;
+        check(!ps2::room::takeSoloDisconnect(4, true), "disconnect during transition expires");
         const int before = g_virtual[0].rumbles;
         poll_state(0, 1, 0xFF);
         pump();
@@ -459,6 +519,7 @@ int main() {
         pump();
         const auto a = poll_state(0);
         check(buttons(a) == 0 && a[7] == 0x80, "pulled out while A was held: no button stays stuck (%04X)", buttons(a));
+        check(ps2::room::takeSoloDisconnect(ps2::frames_run(), true), "new disconnect after reconnect requests pause");
         plug(0);
         pump();
         axis(0, SDL_CONTROLLER_AXIS_LEFTX, -32768);
@@ -497,6 +558,7 @@ int main() {
         pump();
         check(exchange(1, {0x01, 0x42, 0x00, 0x00, 0x00})[1] == 0xFF, "controller B pulled out: port 2 is empty again");
         check(!ps2::prompts::xboxIcons, "disconnect restores remaining controller icons");
+        check(!ps2::room::disconnectFrame, "secondary controller loss does not pause");
         check(buttons(poll_state(0)) == 0 && poll_state(0)[1] == 0x79, "port 1 is not disturbed");
     }
 

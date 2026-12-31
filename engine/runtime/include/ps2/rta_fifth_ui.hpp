@@ -1,4 +1,5 @@
 #pragma once
+#include "ps2/rta_comfort.hpp"
 #include "ps2/rta_fifth.hpp"
 #include "ps2/rta_five.hpp"
 #include "ps2/rta_room.hpp"
@@ -6,9 +7,61 @@
 #include "ps2/rta_ui.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <string>
 
 namespace ps2::fifth {
+inline bool hudFrame(const champions::display::Widget& q,unsigned w,unsigned h){
+    return q.image && !q.label && q.layer==6 && q.y<-.74f*h &&
+           std::abs(q.X-q.x-.5f*w)<5 && std::abs(q.Y-q.y-.20536f*h)<4;
+}
+inline unsigned hudPanel(const champions::display::Widget& q,unsigned w){
+    return std::clamp(int((.5f*(q.x+q.X)+w)*2.f/w),0,3);
+}
+inline void hudLabel(ui::List& layer,unsigned w,unsigned h,const champions::display::Widget& base,
+                     float offset,float y,float size,float width,unsigned color,std::string_view s){
+    auto& sprites=layer.sprites;
+    float sx=w/640.f,sy=h/224.f;
+    float advance=0;
+    auto glyph=[](unsigned char c)->const type::Letter& {
+        return type::faces[1][(c>='!' && c<='z'?c:'?')-'!'];
+    };
+    for(auto c:s)advance+=c==' '?12.f:glyph(c).advance/16.f;
+    if(!advance)return;
+    float dx=sx*std::min(1.65f*size/48,width/advance),height=sy*size/48;
+    float x=base.x+offset*sx-advance*dx*.5f;
+    for(auto c:s){
+        if(c==' '){x+=12*dx;continue;}
+        auto& g=glyph(c);
+        float l=x+g.left*dx,t=base.y+y*sy+g.top*height;
+        sprites.push_back({type::atlas(),color,l,t,float(g.x),float(g.y),
+                           l+g.w*dx,t+g.h*height,float(g.x+g.w),float(g.y+g.h),
+                           0,0,2*w,2*h,6,true,false,true});
+        x+=g.advance*dx/16.f;
+    }
+}
+
+// Use the original HUD frames to follow local co-op and disappear with
+// the HUD in menus and dialogue. Take copies before adding text widgets.
+inline void drawCapacity(ui::List& layer,unsigned w,unsigned h,bool (*read)(unsigned,float&,float&)){
+    if(!comfort::weightWarning || !w || !h)return;
+    champions::display::Widget frames[4]{};
+    for(auto& q:layer.sprites)if(hudFrame(q,w,h))frames[hudPanel(q,w)]=q;
+    for(unsigned i=0;i<4;++i){
+        auto& frame=frames[i];
+        float used,limit;
+        if(!frame.image || !read(i,used,limit) || !std::isfinite(used) || !std::isfinite(limit) ||
+           limit<=0 || used<.9f*limit)continue;
+        frame.progressive();
+        char text[48];
+        std::snprintf(text,sizeof(text),"Weight %.4g / %.4g",used,limit);
+        // Keep the label below the original fills during expanded HUD replacement.
+        if(room::five::active)frame.x=-float(w);
+        hudLabel(layer,w,h,frame,room::five::active?131.f:160.f,60,14,246,
+                 used>=limit?0x80394bff:0x8036c9ff,text);
+    }
+}
+
 // Snapshot everything on the EE thread. The display thread gets ordinary
 // widgets and never reads the mutable simulation state.
 inline void drawParty(ui::List& layer,unsigned w,unsigned h){
@@ -18,13 +71,10 @@ inline void drawParty(ui::List& layer,unsigned w,unsigned h){
     // Online HUD order swaps the local character into the first position.
     // Keep that order without changing the room identities used for colours.
     // Never draw over a cutscene, menu, or unfinished HUD batch.
-    auto isFrame=[=](const Widget& q){
-        return q.image && !q.label && q.layer==6 && q.y<-.74f*h &&
-               std::abs(q.X-q.x-.5f*w)<5 && std::abs(q.Y-q.y-.20536f*h)<4;
-    };
+    auto isFrame=[=](const Widget& q){return hudFrame(q,w,h);};
     Widget plate{},remotePlate{},hp{},mp{},xp{};
     for(auto& q:sprites)if(isFrame(q)){
-        int i=std::clamp(int((.5f*(q.x+q.X)+w)*2.f/w),0,3);
+        unsigned i=hudPanel(q,w);
         if(!i)plate=q;
         else if(!remotePlate.image || i==1)remotePlate=q;
     }
@@ -106,32 +156,13 @@ inline void drawParty(ui::List& layer,unsigned w,unsigned h){
         if(name.empty())name=room::lobbyNames[i];
         if(name.empty())name="P"+std::to_string(i+1);
         unsigned level=snapshot.action?snapshot.action:room::lobbyState.cards[i][1];
-        auto label=[&](float offset,float y,float size,float width,unsigned color,std::string_view s){
-            float advance=0;
-            auto glyph=[](unsigned char c)->const type::Letter& {
-                return type::faces[1][(c>='!' && c<='z'?c:'?')-'!'];
-            };
-            for(auto c:s)advance+=c==' '?12.f:glyph(c).advance/16.f;
-            if(!advance)return;
-            float dx=sx*std::min(1.65f*size/48,width/advance),height=sy*size/48;
-            float x=base.x+offset*sx-advance*dx*.5f;
-            for(auto c:s){
-                if(c==' '){x+=12*dx;continue;}
-                auto& g=glyph(c);
-                float l=x+g.left*dx,t=base.y+y*sy+g.top*height;
-                sprites.push_back({type::atlas(),color,l,t,float(g.x),float(g.y),
-                                   l+g.w*dx,t+g.h*height,float(g.x+g.w),float(g.y+g.h),
-                                   0,0,2*w,2*h,6,true,false,true});
-                x+=g.advance*dx/16.f;
-            }
-        };
         // Preserve name legibility as more teammates join. The width
         // limit still keeps long names inside the scaled panel.
-        label(160,0,17*std::max(1.f,.76f/scale),290,colors[i],name);
+        hudLabel(layer,w,h,base,160,0,17*std::max(1.f,.76f/scale),290,colors[i],name);
         if(level){
             // Keep digits readable in the smallest badges at eight seats.
             const float digits=std::max(1.f,.68f/scale);
-            label(276,22+7*digits,16*digits,44,0x80506a71,std::to_string(level));
+            hudLabel(layer,w,h,base,276,22+7*digits,16*digits,44,0x80506a71,std::to_string(level));
         }
         const float origin=320*sx*left-w;
         const float top=(plate.y+h)*localScale-h;

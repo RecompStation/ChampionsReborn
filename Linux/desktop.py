@@ -304,7 +304,7 @@ class Desktop:
             action("Choose ISO",self.choose_con,0,242,165)
             self.con_build=action("Build",lambda:self.launch("--build-con",self.con_path.get(),*(["--clean-rebuild"] if self.con_ready else [])),177,242,165)
             self.unlink=action("Unlink ISO",lambda:self.start(["--forget-con"]),354,242,170)
-            self.language=place(ttk.Combobox(c,state="readonly",values=("English","Français","Deutsch","Español")),536,242,208)
+            self.language=place(ttk.Combobox(c,state="readonly",values=("English","FranÃ§ais","Deutsch","EspaÃ±ol")),536,242,208)
             self.codes=("en","fr","de","es")
             path=self.app.CAMPAIGNS/"language.txt"
             try:
@@ -319,14 +319,26 @@ class Desktop:
         self.con_hint=c.create_text(30,self.header+370,text="Keep both ISOs available."
                       if self.number==1 else "Temporary saves in this instance. Use the first window to save permanently.",
                       anchor="w",tags="Play",fill=INK,font=("DejaVu Sans",-14))
+        self.installed="Installed v"+(self.app.ROOT/"VERSION").read_text().strip()
+        self.version_line=tk.StringVar(value=self.installed)
+        self.caption(30,395,self.version_line,16,GOLD,"Play")
         action("Play",self.launch,0,354,174,True)
+        def open_shots():
+            try:
+                folder=self.data/"Screenshots"
+                folder.mkdir(parents=True,exist_ok=True)
+                subprocess.Popen(["xdg-open",str(folder)])
+            except OSError as exc:
+                messagebox.showerror("Screenshots",str(exc),parent=self.root)
+        attach_tooltip(action("Screenshots (F12)",open_shots,184,354,200),
+                       "Open screenshots folder. Press F12 in game to save a PNG.")
 
     def display_page(self):
         p=self.page("Display","Display settings")
         m,a,s,f=self.app.display_settings(self.data)
         self.choices=[]
         for name,values,index in [("Window resolution",self.app.MODES,m),("Aspect ratio",self.app.RATIOS,a),
-                                  ("Internal resolution",["1×   Original","2×","3×","4×"],s-1)]:
+                                  ("Internal resolution",["1Ã—   Original","2Ã—","3Ã—","4Ã—"],s-1)]:
             row=self.row(p)
             ttk.Label(row,text=name,width=23).pack(side="left")
             box=ttk.Combobox(row,state="readonly",values=values)
@@ -340,9 +352,10 @@ class Desktop:
         self.window_mode.current(self.window_modes.index(f))
         self.window_mode.pack(side="left")
         self.fps=tk.BooleanVar(value=self.app.show_fps(self.data))
-        ttk.Checkbutton(p,text="FPS Counter",variable=self.fps).pack(anchor="w",pady=4)
+        fps_box=ttk.Checkbutton(p,text="FPS Counter",variable=self.fps)
+        fps_box.pack(anchor="w",pady=4)
         rate_row=self.row(p)
-        ttk.Label(rate_row,text="Frame rate (next launch)").pack(side="left")
+        ttk.Label(rate_row,text="Frame rate (restart required)",foreground=GOLD).pack(side="left")
         self.rate=ttk.Combobox(rate_row,width=18,state="readonly",
             values=["Original timing" if not hz else "Uncapped" if hz==-1 else f"{hz} FPS" for hz in self.app.RENDER_RATES])
         self.rate.current(self.app.RENDER_RATES.index(self.app.render_hz(self.data)))
@@ -361,7 +374,17 @@ class Desktop:
             self.rate.current(0)
             apply()
         row=self.actions_row(p)
-        self.button(row,"Apply display",apply,True)
+        for box,tip in zip([*self.choices,self.window_mode,self.rate],(
+                "Set the size of the game window in pixels.",
+                "Choose the shape of the game picture inside the window.",
+                "Higher resolutions sharpen the scene and use more GPU power.",
+                "Choose a framed window, a borderless window or fullscreen.",
+                "Higher targets smooth motion and require more GPU power. Restart to apply.")):
+            attach_tooltip(box,tip)
+            box.bind("<<ComboboxSelected>>",lambda event:apply())
+        fps_box.configure(command=apply)
+        attach_tooltip(fps_box,"Show frames per second in the corner of the game.")
+        ttk.Label(row,text="Changes save automatically for the next launch.").pack(side="right",padx=10)
         self.button(row,"Reset defaults",reset)
 
     def load_visual(self):
@@ -390,7 +413,7 @@ class Desktop:
         ttk.Label(row,text="Graphics API").pack(side="left")
         self.graphics_api=ttk.Combobox(row,width=11,state="readonly",values=("Automatic","Vulkan"))
         self.graphics_api.pack(side="left",padx=8)
-        ttk.Label(row,text="Apply on next launch").pack(side="left")
+        ttk.Label(row,text="Restart required",foreground=GOLD).pack(side="left")
         row=self.row(p)
         def choice(label,values):
             ttk.Label(row,text=label).pack(side="left")
@@ -409,6 +432,21 @@ class Desktop:
                  (64,"Ambient Occlusion"),(128,"Soft bloom"),(8192,"Reflections"),(256,"Distance haze"),
                  (1024,"Dynamic Animations"),(1<<26,"Normal mapping"),(1<<27,"PBR materials"),
                  (1<<29,"HD UI textures"),(1<<30,"Enhanced water")]
+        tips={
+            16:"Smooth jagged edges on characters and scenery.",
+            32:"Load installed HD texture packs next time the game starts.",
+            64:"Add soft shadows in corners and where objects meet.",
+            128:"Add a soft glow around bright lights.",
+            256:"Soften distant scenery with mist.",
+            1024:"Adjust feet to uneven ground and animate tails on supported characters.",
+            8192:"Reflect visible scenery on glossy surfaces and supported water.",
+            131072:"Keep ground textures sharp when viewed at an angle.",
+            67108864:"Show small bumps as light moves across textured surfaces.",
+            134217728:"Give rough and metallic surfaces different highlights.",
+            536870912:"Use installed replacement artwork for menus and the HUD.",
+            1073741824:"Add water refraction and shoreline effects where supported.",
+        }
+        boxes={}
         self.visual={}
         for i,(flag,label) in enumerate(options):
             if i%2==0:
@@ -416,16 +454,18 @@ class Desktop:
             self.visual[flag]=tk.BooleanVar()
             box=ttk.Checkbutton(row,text=label,variable=self.visual[flag],width=34)
             box.pack(side="left")
-            if flag==1024:
-                attach_tooltip(box, "Improves foot placement on uneven terrain and adds natural tail movement to supported characters.")
+            boxes[flag]=box
+            attach_tooltip(box,tips[flag])
         row=self.row(p)
         self.hud_scale=choice("UI scale",("100%","110%","125%","150%","75%","90%"))
         self.ui_quality=choice("UI quality",("Original","Enhanced","HD"))
         row=self.row(p)
         self.geometry_quality=choice("Geometry smoothing",("Off","Low","Medium","High"))
         self.full_content=tk.BooleanVar()
-        ttk.Checkbutton(p,text="Cache large textures on rebuild (requires 10 GiB free)",
-                        variable=self.full_content).pack(anchor="w")
+        cache=ttk.Checkbutton(p,text="Cache large textures on rebuild (requires 10 GiB free)",
+                              variable=self.full_content)
+        cache.pack(anchor="w")
+        attach_tooltip(cache,"Use extra disk space to reduce texture streaming. Rebuild to apply.")
         self.load_visual()
         ttk.Label(p,text=str(self.data/"Textures"),wraplength=680).pack(anchor="w")
         def apply():
@@ -462,7 +502,45 @@ class Desktop:
                 var.set(flag==16)
             apply()
         row=self.actions_row(p)
-        self.button(row,"Apply visual",apply,True)
+        def changed(widget):
+            apply()
+            if widget in (self.graphics_api,boxes[32]):
+                self.status.set("Saved. Restart the game to apply.")
+            if widget==cache:
+                self.status.set("Saved. Rebuild the game to change the texture cache.")
+        for widget in [*boxes.values(),cache]:
+            widget.configure(command=lambda w=widget:changed(w))
+        for widget,tip in (
+            (self.graphics_api,"Automatic chooses a graphics backend for your device. Restart to switch."),
+            (self.quality,"Low reduces the cost of reflections, shadows and other effects."),
+            (self.lighting,"Enhanced adjusts world lighting. Dynamic adds nearby lights."),
+            (self.shadows,"Higher settings show detailed shadows farther from the camera."),
+            (self.boost,"Each level increases color saturation by 10%."),
+            (self.contrast,"Each level increases contrast by 10%."),
+            (self.geometry_quality,"Round out character outlines in close-ups. Higher levels draw more triangles."),
+            (self.hud_scale,"Resize supported menus and HUD elements."),
+            (self.ui_quality,"Sharpen text, icons and panels at display resolution.")):
+            attach_tooltip(widget,tip)
+            widget.bind("<<ComboboxSelected>>",lambda event:changed(event.widget))
+        preset=ttk.Combobox(row,state="readonly",width=18,values=("Choose preset","Performance","Balanced","Quality"))
+        preset.current(0)
+        preset.pack(side="left",padx=(0,10))
+        attach_tooltip(preset,"Set effects, lighting, shadows and model detail together. Keeps texture packs, UI, colors and display settings.")
+        def choose_preset(event):
+            level=preset.current()
+            if level<=0:
+                return
+            self.quality.current(int(level==1))
+            self.lighting.current(level-1)
+            self.shadows.current(0 if level==1 else level)
+            self.geometry_quality.current(2 if level==3 else 0)
+            for flag,var in self.visual.items():
+                if flag not in (32,1<<29):
+                    var.set(flag==16 or level==3 or (level==2 and flag in (131072,128,1024)))
+            apply()
+            self.status.set(f"{preset.get()} preset saved")
+            preset.current(0)
+        preset.bind("<<ComboboxSelected>>",choose_preset)
         self.button(row,"Reset defaults",reset)
         row=self.row(p)
         asset=ttk.Combobox(row,width=44,values=("world/hub","world/blood1","world/airarena",
@@ -489,7 +567,7 @@ class Desktop:
         ttk.Label(p,textvariable=self.card_details,wraplength=710).pack(anchor="w",pady=6)
         ttk.Label(p,textvariable=self.card_target,foreground=GOLD).pack(anchor="w",pady=6)
         row=self.actions_row(p)
-        self.card_open=self.button(row,"Choose card…",self.choose_card)
+        self.card_open=self.button(row,"Choose cardâ€¦",self.choose_card)
         self.card_import=self.button(row,"Import selected",self.confirm_card,True)
         self.card_selected()
 
@@ -530,7 +608,7 @@ class Desktop:
         self.card_details.set("")
         self.card_target.set("")
         self.busy=True
-        self.status.set("Rechecking card and saving…" if source else "Checking memory card…")
+        self.status.set("Rechecking card and savingâ€¦" if source else "Checking memory cardâ€¦")
         for b in self.actions:
             b.configure(state="disabled")
         self.disc.configure(state="disabled")
@@ -788,7 +866,7 @@ class Desktop:
         if self.busy:
             return
         self.busy=True
-        self.status.set("Checking for updates…" if "--update" in args else "Preparing Champions…")
+        self.status.set("Checking for updatesâ€¦" if "--update" in args else "Preparing Championsâ€¦")
         for b in self.actions:
             b.configure(state="disabled")
         self.disc.configure(state="disabled")
@@ -939,6 +1017,11 @@ class Desktop:
                     messagebox.showinfo("Champions Reborn","Update installed. Reopen Champions.sh to use it.",parent=self.root)
                     self.root.destroy()
                 return
+            if line=="No newer stable version available.":
+                self.version_line.set(f"{self.installed}    Up to date")
+            release=re.fullmatch(r"Downloading (v[0-9.]+)\.\.\.",line)
+            if release:
+                self.version_line.set(f"{self.installed}    Update available  {release[1]}")
             campaign=re.fullmatch(r"(\d+)\|CON\|(.+)",line)
             if campaign:
                 self.build_progress(int(campaign[1]),campaign[2],True)

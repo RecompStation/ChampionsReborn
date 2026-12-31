@@ -3,6 +3,7 @@
 #include "ps2/rta_campaign.hpp"
 #include "ps2/disc.hpp"
 #include "ps2/rta_keys.hpp"
+#include "ps2/rta_comfort.hpp"
 #include "ps2/rta_pointer.hpp"
 #include "ps2/rta_scene.hpp"
 #include "ps2/rta_five.hpp"
@@ -42,9 +43,16 @@ struct RtaOptions {
     bool applied=false, resetDone=false;
     // Synthetic menu actions share the same input dispatcher across pages.
     enum Action : int {
+        qualityRow=-40, apiRow, saturationRow, contrastRow, lightRow, shadowRow,
+        geometryRow, interfaceRow, sizeRow, featureRow, groupRow,
+        highlightRow=-22, timestampRow, copyRow, limitRow,
+        weightRow=-18, cameraPageRow, speedRow, blockRow, vibrationRow, muteRow,
         beamRow=-12, groundRow, fpsRow, rateRow, downloadRow, chatKeyRow, chatButtonRow,
         profileRow, assignRow, resetRow
     };
+    // Keep the native-only interface group last for development builds.
+    static constexpr unsigned visualGroups[]={8,9,10,13,12,14};
+    unsigned visualFeature[maxRows]{};
     const char *ratios[5]={"4:3","16:9","16:10","21:9","32:9"};
     static const char *env(const char *key) {
         const char *v=std::getenv(key); return v?v:"";
@@ -170,9 +178,21 @@ struct RtaOptions {
                 if(modes[i].w==960 && modes[i].h==720)mode=int(i);
             scale=1;aspect=full=0;rateIndex=0;showFps=false;applied=false;
         }
-        if(page==4){room::setGroundDetails(false);room::setLootBeams(false);}
-        if(page==7){visual::setShadowQuality(2);visual::setGeometry(0);visual::setTone(0);visual::set(visual::defaults);visual::setApi(visual::automatic);}
+        if(page==1)comfort::mute=false;
+        if(page==3)comfort::vibration=100;
+        if(page==4){
+            if(unsigned dest=ld32(owner+16*4+8))st32(dest,defaults[4]);
+            comfort::sensitivity=100;comfort::toggleBlock=false;
+        }
+        if(page==1 || page==3 || page==4)comfort::save();
+        if(page==7){
+            room::setGroundDetails(false);room::setLootBeams(false);
+            comfort::highlightGear=true;comfort::weightWarning=true;comfort::save();
+            visual::setShadowQuality(2);visual::setGeometry(0);visual::setTone(0);
+            visual::set(visual::defaults);visual::setApi(visual::automatic);
+        }
         if(page==5){
+            comfort::timestamps=false;comfort::save();
             confirmCampaign=false;room::chatButton=4;room::resetChat=true;room::profileName="Player";saveOnline();
         }
         if(page==3){
@@ -1055,7 +1075,7 @@ struct RtaOptions {
         // together so adjacent corners and edges meet at every party size.
         const unsigned side=capacity>5?rowPitch-2:34;
         auto edge=[side](unsigned v){return (v*side+17)/34;};
-        const unsigned portraitX=32, textX=portraitX+side+8, rowWidth=362-textX;
+        const unsigned portraitX=50, textX=portraitX+side+8, rowWidth=362-textX;
         bool portrait[8]{};
         std::string titles[8],details[8];
         const unsigned body=ld32(rta_layout::fonts+4);
@@ -1126,6 +1146,22 @@ struct RtaOptions {
             }
             portrait[j]=true;
         }
+        // Seat one hosts even before choosing a hero. Reserve a separate
+        // gutter so the crown never covers the portrait or character name.
+        if(players){
+            const unsigned top=rowTop+side/2-5;
+            auto bar=[&](unsigned x,unsigned y,unsigned w,unsigned h,unsigned color){
+                invoke(rta_layout::pal?0x17c118u:0x17bd30u,{31+x,top+y,31+x+w,top+y+h,6,color});
+            };
+            bar(2,10,12,1,0x80418fc4);
+            bar(2,7,12,2,0x805cd9ff);
+            for(unsigned i=0;i<6;++i){
+                bar(i/3,i+1,2+i/2,1,0x804ebdec);
+                bar(14-i/3-i/2,i+1,2+i/2,1,0x804ebdec);
+                bar(7-i/2,i,2+i,1,0x805cd9ff);
+            }
+            bar(1,6,14,1,0x804ebdec);
+        }
         // The game walks each ordering bucket in reverse submission order.
         const unsigned panelHeight=capacity>=5?282:252;
         panel(19,128,356,panelHeight);panel(387,128,234,panelHeight);
@@ -1194,7 +1230,8 @@ struct RtaOptions {
         pointer::begin(gameType,pointerPage(gameType));
         pointer::drawing.selected=int(selection);
         for(unsigned j=0;j<count;++j){
-            unsigned y=261+(panelHeight-252)/2+26*j-13*(count-1);
+            unsigned y=s.soloStart==2 && count>=6 ? 202+22*j :
+                261+(panelHeight-252)/2+26*j-13*(count-1);
             bool disabled=j==0 && room::seat()==1 && !s.ready();
             if(!disabled && !s.locked && !s.committed)
                 pointer::drawing.lobbyRow(j,y);
@@ -1263,10 +1300,11 @@ struct RtaOptions {
                 if(room::seat()==1)row(-1,"Select Mode");
                 if(room::seat()==1 && s.mode==0)row(-1,"Select Difficulty");
                 if(room::seat()==1 && s.mode<=1 && s.maxPlayers)
-                    row(-1,"Max Players: "+std::to_string(s.maxPlayers));
+                    row(limitRow,"Max Players: "+std::to_string(s.maxPlayers));
                 if(room::seat()!=1 && s.con && s.con!=s.conProtocol())
                     row(-1,s.conProtocol()?"Incompatible CON build":
                         *env("RTA_CON_PROFILE")?"Rebuild CON in launcher":"Build CON in launcher");
+                if(room::code())row(copyRow,"Copy Room Code");
                 row(-1,"Leave Room");
                 return prepareRoomMenu();
             }else{
@@ -1377,8 +1415,12 @@ struct RtaOptions {
                 }
                 return 0;
             }
+            if(screen==waitingRoom && yes && !cancel && i<count && ids[i]==copyRow){
+                room::copyRoomCode=room::code();
+                return 0;
+            }
             if(screen==waitingRoom && room::seat()==1 && s.mode<=1 && s.maxPlayers &&
-               i+2==count && !cancel && (yes || (repeat&0xc0a000))){
+               i<count && ids[i]==limitRow && !cancel && (yes || (repeat&0xc0a000))){
                 const unsigned low=std::max(2u,unsigned(room::joined()));
                 const unsigned limit=s.requestLimit?s.requestLimit:s.maxPlayers;
                 s.requestLimit=(repeat&0x408000)?(limit<=low?8:limit-1):(limit>=8?low:limit+1);
@@ -1661,11 +1703,14 @@ struct RtaOptions {
         if(addr!=rta_layout::options && addr!=rta_layout::pauseOptions)return;
         auto now=frames_run();
         if(owner!=addr || now<last || now-last>5){page=cursor=0;resetDone=false;rtaAssignment=0;room::editingProfile=false;room::captureChat=false;}
-        if(!input)visual::animationHintFrame.store(page==10 && cursor==0 ? now+1 : 0);
+        const char* hint=nullptr;
         last=now;owner=table=addr;pad=input;count=0;
         switch(page){
         case 0: for(auto name:{"Audio","Display","Controls","Gameplay","Online","Visual"})row(-1,name);break;
-        case 1: row(1);row(2);row(7);break;
+        case 1:
+            row(1);row(2);row(7);
+            row(muteRow,comfort::mute?"Mute when unfocused: On":"Mute when unfocused: Off");
+            break;
         case 2:{
             auto [w,h]=modes[mode];
             row(0);
@@ -1686,6 +1731,7 @@ struct RtaOptions {
                 row(assignRow,status==assignmentDone?"Controllers assigned":status==assignmentCancelled?"Assignment cancelled":"Assign controllers");
             }
             row(5);row(6);
+            row(vibrationRow,"Vibration strength: "+std::to_string(comfort::vibration.load())+"%");
             break;
         case 5:{
             static constexpr const char* combos[]={"Off","Select + A","Select + B","Select + X","Select + Y",
@@ -1695,48 +1741,78 @@ struct RtaOptions {
             std::lock_guard guard(room::chatLabelLock);
             row(downloadRow,confirmCampaign?"Confirm campaign downloads: On":"Confirm campaign downloads: Off");
             row(chatKeyRow,room::captureChat?"Press key or Esc":"Chat key: "+room::chatLabel.substr(0,16));
+            row(timestampRow,comfort::timestamps?"Chat timestamps: On":"Chat timestamps: Off");
             break;
         }
-        case 7: case 8: case 9: case 10:{
+        case 7: case 8: case 9: case 10: case 12: case 13: case 14:{
             const unsigned bits=visual::requested();
             const bool native=visual::nativeStartup;
-            auto toggle=[&](unsigned bit,const char* label){
-                row(-1,std::string(label)+(bits&bit?": On":": Off"));
+            auto option=[&](int id,std::string title,const char* help){
+                if(cursor==count)hint=help;
+                row(id,title);
+            };
+            auto toggle=[&](unsigned bit,const char* label,const char* help){
+                if(count<maxRows)visualFeature[count]=bit;
+                option(featureRow,std::string(label)+(bits&bit?": On":": Off"),help);
             };
             if(page==7){
-                row(-1,bits&visual::economy?"Effects quality: Low":"Effects quality: High");
-                row(-1,"Image quality");
-                row(-1,"Lighting and effects");
-                row(-1,"Advanced");
-                row(-1,visual::apiLabel());
-                row(resetRow,resetDone?"Defaults Restored":"Reset all Visual settings");
+                option(groupRow,"Image and color","Smooth edges and adjust saturation and contrast.");
+                option(groupRow,"Lighting and shadows","Adjust lights, shadows, glow and reflections.");
+                option(groupRow,"Characters","Change how characters move and look up close.");
+                option(groupRow,"Textures and surfaces","Choose texture packs and surface detail.");
+                option(groupRow,"Loot and inventory","Choose how to mark dropped items, new equipment and carry weight.");
+                if(native)option(groupRow,"Menus and HUD","Adjust interface size, sharpness and artwork.");
+                option(qualityRow,bits&visual::economy?"Effects quality: Low":"Effects quality: High",
+                       "Low reduces the cost of effects such as reflections and shadows.");
+                option(apiRow,visual::apiLabel(),"Choose how the game uses your graphics card. Restart to apply.");
+                option(resetRow,resetDone?"Defaults Restored":"Reset all Visual settings",
+                       "Restore defaults for all groups in Visual.");
             }else if(page==8){
-                toggle(visual::smooth,"Anti-aliasing");
-                constexpr const char* levels[]={"Off","Level 1","Level 2","Level 3","Level 4","Level 5"};
-                row(-1,std::string("Color Boost Level: ")+levels[visual::tone()&7]);
-                row(-1,std::string("Contrast Level: ")+levels[visual::tone()>>3]);
-                toggle(visual::textures,"HD packs (restart)");
-                if(native)toggle(visual::anisotropic,"Anisotropic filtering");
+                toggle(visual::smooth,"Anti-aliasing","Smooth jagged edges on characters and scenery.");
+                constexpr const char* levels[]={"Off","+10%","+20%","+30%","+40%","+50%"};
+                option(saturationRow,std::string("Color saturation: ")+levels[visual::tone()&7],
+                       "Make colors more vivid without changing the HUD.");
+                option(contrastRow,std::string("Contrast: ")+levels[visual::tone()>>3],
+                       "Increase the difference between light and dark areas.");
+                toggle(visual::haze,"Distance haze","Soften distant scenery with a layer of mist.");
             }else if(page==9){
-                row(-1,bits&visual::dynamic?"Lighting: Dynamic":bits&visual::lighting?"Lighting: Enhanced":"Lighting: Original");
-                row(-1,!(bits&(visual::castShadows|visual::gpuShadows))?"Shadows: Original":
+                option(lightRow,bits&visual::dynamic?"Lighting: Dynamic":bits&visual::lighting?"Lighting: Enhanced":"Lighting: Original",
+                       "Enhanced changes world lighting. Dynamic adds nearby light sources.");
+                option(shadowRow,!(bits&(visual::castShadows|visual::gpuShadows))?"Shadows: Original":
                        !native?"Shadows: Enhanced":visual::shadowQuality.load()==3?"Shadows: High":
-                       visual::shadowQuality.load()==1?"Shadows: Low":"Shadows: Medium");
-                toggle(visual::occlusion,"Ambient Occlusion");
-                toggle(visual::bloom,native?"Soft bloom":"Bloom");
-                toggle(visual::reflections,"Reflections");
-                toggle(visual::haze,"Distance haze");
-                if(native)toggle(visual::water,"Enhanced water");
-            }else{
-                toggle(visual::animation,"Dynamic Animations");
+                       visual::shadowQuality.load()==1?"Shadows: Low":"Shadows: Medium",
+                       "Higher settings show detailed shadows farther from the camera.");
+                toggle(visual::occlusion,"Contact shadows","Darken corners and places where objects meet (ambient occlusion).");
+                toggle(visual::bloom,"Soft glow","Spread a soft glow around bright lights (bloom).");
+                toggle(visual::reflections,"Reflections","Reflect nearby scenery on supported surfaces.");
+            }else if(page==10){
+                toggle(visual::animation,"Foot and tail movement",
+                       "Adjust feet to uneven ground and animate tails on supported characters.");
+                if(native)option(geometryRow,std::string("Model smoothing: ")+std::array{"Off","Low","Medium","High"}[visual::geometry.load()],
+                       "Round out character outlines in close-ups and dialogue.");
+            }else if(page==12){
+                option(groundRow,room::groundDetails()?"Ground Item Tooltips: On":"Ground Item Tooltips: Off",
+                       "Show item details and equipment comparisons before picking up loot.");
+                option(beamRow,room::lootBeams()?"Loot Beams: On":"Loot Beams: Off",
+                       "Mark dropped items with beams colored by rarity.");
+                option(highlightRow,comfort::highlightGear?"Highlight new gear: On":"Highlight new gear: Off",
+                       "Tint new equipment gold until you inspect it in your inventory.");
+                option(weightRow,comfort::weightWarning?"Carry weight warning: On":"Carry weight warning: Off",
+                       "Show carry weight at 90% capacity. The warning turns red when full.");
+            }else if(page==13){
+                toggle(visual::textures,"HD texture packs (restart)","Use installed texture packs for the game world. Restart to apply.");
                 if(native){
-                    toggle(visual::detail,"Normal mapping");
-                    toggle(visual::surfaces,"PBR materials");
-                    row(-1,std::string("UI quality: ")+std::array{"Original","Enhanced","HD"}[visual::uiQuality(bits)]);
-                    row(-1,"UI scale: "+std::to_string(visual::zoom(bits))+"%");
-                    toggle(visual::uiPack,"HD UI textures");
-                    row(-1,std::string("Geometry smoothing: ")+std::array{"Off","Low","Medium","High"}[visual::geometry.load()]);
+                    toggle(visual::anisotropic,"Terrain filtering","Keep ground textures sharp at an angle (anisotropic filtering).");
+                    toggle(visual::detail,"Surface detail","Use light and shadow to reveal small bumps (normal mapping).");
+                    toggle(visual::surfaces,"Material highlights","Give rough and metallic surfaces different highlights (PBR).");
+                    toggle(visual::water,"Enhanced water","Add ripples and refraction to supported water surfaces.");
                 }
+            }else{
+                option(interfaceRow,std::string("UI quality: ")+std::array{"Original","Enhanced","HD"}[visual::uiQuality(bits)],
+                       "Sharpen text, icons and panels at your display resolution.");
+                option(sizeRow,"UI size: "+std::to_string(visual::zoom(bits))+"%",
+                       "Resize supported menus and HUD elements.");
+                toggle(visual::uiPack,"HD interface textures","Use installed artwork for menus and the HUD.");
             }
             break;
         }
@@ -1755,10 +1831,18 @@ struct RtaOptions {
             break;
         }
         case 4:
-            for(int i:{4,8,9,10,11,12})row(i);
-            row(groundRow,room::groundDetails()?"Ground Item Tooltips: On":"Ground Item Tooltips: Off");
-            row(beamRow,room::lootBeams()?"Loot Beams: On":"Loot Beams: Off");
+            for(int i:{8,9,10,11,12})row(i);
+            row(cameraPageRow,"Camera and blocking");
             break;
+        case 11:
+            row(speedRow,"Camera sensitivity: "+std::to_string(comfort::sensitivity.load())+"%");
+            row(blockRow,comfort::toggleBlock?"Toggle block: On":"Toggle block: Off");
+            row(4); // menu_combatCam
+            break;
+        }
+        if(!input){
+            visual::menuHint.store(hint);
+            visual::menuHintFrame.store(hint?now+1:0);
         }
         if(page && page<6)row(resetRow,resetDone?"Defaults Restored":"Reset to Default");
         // Temporarily project the selected rows into the game's own menu.
@@ -1914,7 +1998,11 @@ struct RtaOptions {
             consume=yes;
         } else if(page && (press&back)){
             rtaAssignment=0;
-            if(page>=8 && page<=10){cursor=page-7;page=7;}
+            if(auto group=std::find(std::begin(visualGroups),std::end(visualGroups),page);
+               group!=std::end(visualGroups)){
+                cursor=unsigned(group-visualGroups);page=7;
+            }
+            else if(page==11){cursor=5;page=4;}
             else {cursor=page==7?5:page-1;page=0;}
             consume=back;
         } else if(!page && (press&yes)){
@@ -1934,43 +2022,36 @@ struct RtaOptions {
             room::captureChat=true;consume=yes;
         } else if(id==resetRow){
             if(press&yes){resetCategory();consume=yes;}
-        } else if(page==7 && index>=1 && index<=3){
-            if(press&yes){page=index+7;cursor=0;consume=yes;}
-        } else if(page==7 && index==4 && ((press&yes) || (repeat&0xc0a000))){
+        } else if(id==groupRow){
+            if(press&yes){page=visualGroups[index];cursor=0;consume=yes;}
+        } else if(id==apiRow && ((press&yes) || (repeat&0xc0a000))){
             const auto count=visual::apiCount;
             visual::setApi((visual::requestedApi.load()+((repeat&0x408000)?count-1:1))%count);
             consume=yes|0xc0a000;
-        } else if(page>=7 && page<=10 && ((press&yes) || (repeat&0xc0a000))){
+        } else if(id>=qualityRow && id<=featureRow && ((press&yes) || (repeat&0xc0a000))){
             auto bits=visual::requested();
-            if(page==8 && (index==1 || index==2)){
-                unsigned shift=index==1?0:3;
+            if(id==saturationRow || id==contrastRow){
+                unsigned shift=id==saturationRow?0:3;
                 unsigned levels=visual::tone();
                 unsigned next=(((levels>>shift)&7u)+((repeat&0x408000)?5u:1u))%6u;
                 levels=(levels&~(7u<<shift))|(next<<shift);
                 visual::setTone(levels);
                 bits=(bits&~visual::grade)|((levels&7)?unsigned(visual::grade):0u);
-            }else if(page==10 && index>0){
-                if(index==3 || index==4){
-                    const unsigned count=index==4?6:3;
-                    const auto level=index==3?visual::uiQuality(bits):(bits>>23)&7;
-                    auto next=(level+((repeat&0x408000)?count-1:1))%count;
-                    if(index==4)bits=(bits&~visual::zoomMask)|(next<<23);
-                    if(index==3)bits=(bits&~(visual::displayUI|visual::filterMask))|
-                        (next?visual::displayUI|(next==2?visual::filterMask:2u<<21):0);
-                }else if(index==6){
-                    visual::setGeometry((visual::geometry.load()+((repeat&0x408000)?3:1))%4);
-                }else if(index==5){
-                    bits^=visual::uiPack;
-                }else{
-                    constexpr unsigned extra[]={0,visual::detail,visual::surfaces};
-                    if(index<3)bits^=extra[index];
-                }
-            }else if(page==9 && index==0){
+            }else if(id==interfaceRow || id==sizeRow){
+                const unsigned count=id==sizeRow?6:3;
+                const auto level=id==interfaceRow?visual::uiQuality(bits):(bits>>23)&7;
+                auto next=(level+((repeat&0x408000)?count-1:1))%count;
+                if(id==sizeRow)bits=(bits&~visual::zoomMask)|(next<<23);
+                else bits=(bits&~(visual::displayUI|visual::filterMask))|
+                    (next?visual::displayUI|(next==2?visual::filterMask:2u<<21):0);
+            }else if(id==geometryRow){
+                visual::setGeometry((visual::geometry.load()+((repeat&0x408000)?3:1))%4);
+            }else if(id==lightRow){
                 const unsigned level=bits&visual::dynamic?2:bits&visual::lighting?1:0;
                 const unsigned next=(level+((repeat&0x408000)?2:1))%3;
                 bits&=~(visual::dynamic|visual::lighting);
                 if(next)bits|=next==2?visual::dynamic:visual::lighting;
-            }else if(page==9 && index==1){
+            }else if(id==shadowRow){
                 const auto mask=visual::castShadows|visual::gpuShadows;
                 if(visual::nativeStartup){
                     unsigned level=(bits&mask)?visual::shadowQuality.load():0;
@@ -1979,16 +2060,30 @@ struct RtaOptions {
                     bits=(bits&~mask)|(next?visual::castShadows:0u);
                 }else bits=bits&mask?bits&~mask:bits|visual::castShadows;
             }else{
-                constexpr unsigned switches[][7]={
-                    {visual::economy},
-                    {visual::smooth,0,0,visual::textures,visual::anisotropic},
-                    {0,0,visual::occlusion,visual::bloom,visual::reflections,visual::haze,visual::water},
-                    {visual::animation}};
-                bits^=switches[page-7][index];
+                bits^=id==qualityRow?unsigned(visual::economy):visualFeature[index];
             }
             visual::set(bits);
             consume=yes|0xc0a000;
-        } else if(page==4 && (id==groundRow || id==beamRow)){
+        } else if(id==cameraPageRow && (press&yes)){
+            page=11;cursor=0;consume=yes;
+        } else if((id==speedRow || id==blockRow || id==vibrationRow || id==muteRow || id==timestampRow ||
+                   id==highlightRow || id==weightRow) &&
+                  ((press&yes) || (repeat&0xc0a000))){
+            if(id==highlightRow)comfort::highlightGear=!comfort::highlightGear;
+            else if(id==weightRow)comfort::weightWarning=!comfort::weightWarning;
+            else if(id==timestampRow)comfort::timestamps=!comfort::timestamps;
+            else if(id==muteRow)comfort::mute=!comfort::mute;
+            else if(id==blockRow)comfort::toggleBlock=!comfort::toggleBlock;
+            else {
+                auto &value=id==speedRow?comfort::sensitivity:comfort::vibration;
+                int low=id==speedRow?25:0, high=id==speedRow?200:100;
+                int step=id==speedRow?25:10;
+                int next=value.load()+((repeat&0x408000)?-step:step);
+                value=(press&yes) && next>high?low:std::clamp(next,low,high);
+            }
+            comfort::save();
+            consume=yes|0xc0a000;
+        } else if(page==12 && (id==groundRow || id==beamRow)){
             if((press&yes)||(repeat&0xc0a000)){
                 if(id==beamRow)room::setLootBeams(!room::lootBeams());
                 else room::setGroundDetails(!room::groundDetails());

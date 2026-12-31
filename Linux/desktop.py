@@ -340,7 +340,7 @@ class Desktop:
         self.rate_row=ttk.Frame(p)
         ttk.Label(self.rate_row,text="Frame rate (next launch)").pack(side="left")
         self.rate=ttk.Combobox(self.rate_row,width=18,state="readonly",
-            values=["Original timing" if not hz else f"{hz} FPS" for hz in self.app.RENDER_RATES])
+            values=["Original timing" if not hz else "Uncapped" if hz==-1 else f"{hz} FPS" for hz in self.app.RENDER_RATES])
         self.rate.current(self.app.RENDER_RATES.index(self.app.render_hz(self.data)))
         self.rate.pack(side="left",padx=8)
         def apply():

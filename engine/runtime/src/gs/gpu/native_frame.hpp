@@ -8,8 +8,9 @@ static std::uint64_t serial{};
 static MotionHistory history;
 static unsigned refresh(){
     static const int requested=std::atoi(os::env("RTA_RENDER_HZ").c_str());
-    return requested>60 && g_options.frames_dir.empty() && !g_options.sync_pictures?
-           unsigned(std::min(requested,240)):0u;
+    if(!g_options.frames_dir.empty() || g_options.sync_pictures)return 0;
+    if(requested==-1)return engine::presentation::Clock::uncapped;
+    return requested>60?unsigned(std::min(requested,240)):0u;
 }
 static std::uint64_t now(){
     using namespace std::chrono;

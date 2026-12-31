@@ -13,7 +13,7 @@ import rta_profile as rp
 
 
 CURRENT_RUNTIME = (b'RTA_CLASSES_V2 RTA_UNASSIGNED_V1 RTA_GROUPS_V1 RTA_LINKS_V1 RTA_CONTENT_V1 RTA_ITEMS_V1 RTA_SHOPS_V3 RTA_SKILLS_V2 RTA_TREES_V1 '
-                   b'RTA_SKILL_CAP128_V2 RTA_PASSIVES_V1 RTA_RECIPES_V1 RTA_COMPANIONS_V2 RTA_RANKS_V1')
+                   b'RTA_SKILL_CAP128_V2 RTA_PASSIVES_V1 RTA_RECIPES_V1 RTA_COMPANIONS_V2 RTA_RANKS_V1 RTA_NATIVE_PARTY_SAVES')
 
 
 class Profiles(unittest.TestCase):
@@ -321,7 +321,7 @@ class Profiles(unittest.TestCase):
             index.touch()
             for number,game in [(1,"rta"), (2,"rta-eu-101"), (3,"rta"), (1,"rta")]:
                 expected_icons="xbox" if number==1 and launch.called else "playstation"
-                launch.return_value.__enter__.return_value.stderr=["[rta-loot-beams] 1\n","[rta-loot-beams] 2\n","[rta-ground-details] 1\n","[rta-ground-details] 2\n","[rta-shadow-quality] 3\n","[rta-shadow-quality] 0\n","[rta-fps] 1\n","[rta-fps] 2\n","[rta-geometry] 3\n","[rta-geometry] 4\n","[rta-tone] 14\n","[rta-tone] 109\n","[rta-tone] 70\n","[rta-tone] 110\n","[rta-tone] 16\n","[rta-hz] 165\n","[rta-hz] 999\n","[rta-api] 1\n","[rta-api] 2\n","[rta-glyphs] xbox\n","[rta-visual] 2147483647\n","[rta-visual] 2147483648\n"]
+                launch.return_value.__enter__.return_value.stderr=["[rta-loot-beams] 1\n","[rta-loot-beams] 2\n","[rta-ground-details] 1\n","[rta-ground-details] 2\n","[rta-shadow-quality] 3\n","[rta-shadow-quality] 0\n","[rta-fps] 1\n","[rta-fps] 2\n","[rta-geometry] 3\n","[rta-geometry] 4\n","[rta-tone] 14\n","[rta-tone] 109\n","[rta-tone] 70\n","[rta-tone] 110\n","[rta-tone] 16\n","[rta-hz] 165\n","[rta-hz] -1\n","[rta-hz] 999\n","[rta-api] 1\n","[rta-api] 2\n","[rta-glyphs] xbox\n","[rta-visual] 2147483647\n","[rta-visual] 2147483648\n"]
                 reserve.return_value = (number, nullcontext())
                 iso = self.root/(game+".iso")
                 iso.write_bytes(b"US" if game=="rta" else b"EU")
@@ -330,8 +330,6 @@ class Profiles(unittest.TestCase):
                 binary.touch(mode=0o755)
                 binary.write_bytes(CURRENT_RUNTIME)
                 folder = saves if number==1 else self.root/"Instances"/str(number)/"Saves"
-                if game!="rta":
-                    folder = folder/"Profiles"/"eu-1.01"
                 argv = ["launcher", str(iso)] + (["--offline"] if game=="rta" else [])
                 with patch.object(sys,"argv",argv), patch.dict(launcher.os.environ, RTA_NATIVE_MESH="0"):
                     launcher.os.environ.pop("PS2_LOOK",None)
@@ -348,7 +346,12 @@ class Profiles(unittest.TestCase):
                     build.assert_called_once()
                     self.assertEqual(cmd[:3], ["dotnet",str(self.root/"Linux/bin/Release/net10.0/Bridge.dll"),str(binary)])
                 self.assertEqual(cmd[cmd.index("--game-dir")+1], "games/"+game)
-                self.assertEqual(cmd[cmd.index("--quick-dir")+1], str(folder))
+                if game!="rta" and number!=1:
+                    folder=Path(cmd[cmd.index("--quick-dir")+1])
+                    self.assertTrue(folder.name.startswith("ChampionsSession-"))
+                    self.assertFalse(folder.exists())
+                else:
+                    self.assertEqual(cmd[cmd.index("--quick-dir")+1], str(folder))
                 shared = saves/"Reborn"
                 env = launch.call_args.kwargs["env"]
                 updated=expected_icons=="xbox"
@@ -358,12 +361,16 @@ class Profiles(unittest.TestCase):
                 self.assertEqual(env["RTA_LOOT_BEAMS"],"1" if updated else "0")
                 self.assertEqual(env["RTA_GROUND_DETAILS"],"1" if updated else "0")
                 self.assertEqual(env["RTA_FPS"],"1" if updated else "0")
-                self.assertEqual(env["RTA_RENDER_HZ"],"165" if updated else "0")
+                self.assertEqual(env["RTA_RENDER_HZ"],"-1" if updated else "0")
                 self.assertEqual(env["RTA_GRAPHICS_API"],"1" if updated else "0")
                 self.assertEqual(env["RTA_VISUAL"], "2147483647" if updated else "17" if number==1 else "16")
                 self.assertEqual(env.get("PS2_TEX_OVERRIDE_DIR"),str(index) if updated else None)
                 self.assertNotIn("PS2_LOOK",env)
-                self.assertEqual(env["RTA_SAVES"], str(shared/"Universal"))
+                if game!="rta" and number!=1:
+                    self.assertEqual(env["RTA_LOBBY_LIBRARY"],str(shared/"Universal"))
+                    self.assertEqual(env["RTA_SAVES"],str(folder))
+                else:
+                    self.assertEqual(env["RTA_SAVES"], str(shared/"Universal"))
                 self.assertEqual(env["RTA_LIBRARY_GAME"],game)
                 self.assertEqual(env["RTA_READONLY"], str(int(number!=1)))
                 session = shared/"Universal" if number==1 else folder

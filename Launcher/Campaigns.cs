@@ -93,6 +93,7 @@ partial class Champions {
         if(pick.ShowDialog(this)!=DialogResult.OK)return;
         await Work(async ()=>{
             using var guard=UseBuild(true);
+            if(!Ready())throw new InvalidOperationException("Build Return to Arms first to install the tools for Champions of Norrath.");
             status.Text="Checking existing Champions of Norrath builds...";
             var start=new ProcessStartInfo(Path.Combine(engine,@"tools\portable\python\python.exe")){
                 UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true};
@@ -149,19 +150,19 @@ partial class Champions {
     void DiscControls(){
         void PathBox(int y,string text)=>Add(page,new TextBox{ReadOnly=true,BackColor=slate,
             ForeColor=Color.White,BorderStyle=BorderStyle.FixedSingle},0,y,744,32,text);
-        bool primary=instance==1,selected=conIso.Length!=0;
+        bool primary=instance==1,selected=conIso.Length!=0,ready=Ready();
         TextAt(page,0,2,440,"Return To Arms (Required)",13,true);
-        TextAt(page,445,5,299,profile==null?"Choose USA or Europe":profile.label+(Ready()?"  /  Ready":"  /  Build required"));
+        TextAt(page,445,5,299,profile==null?"Choose USA or Europe":profile.label+(ready?"  /  Ready":"  /  Build required"));
         PathBox(36,iso);
         Btn(page,0,74,174,"Choose ISO",async ()=>await SelectIso());
         Btn(page,186,74,174,File.Exists(exe)?"Rebuild":"Build",async ()=>await Build()).Enabled=primary && profile!=null && File.Exists(iso);
         Btn(page,372,74,174,"Clean rebuild",async ()=>await Build(true)).Enabled=primary && profile!=null && File.Exists(iso) && File.Exists(exe);
         TextAt(page,0,137,560,"Champions of Norrath (Optional, Extra Content)",13,true);
-        TextAt(page,564,140,180,!selected?"Not selected":!File.Exists(conIso)?"ISO missing":campaign?.folder!=null?
-            (campaign.profile=="con-us"?"USA":"Europe")+"  /  Ready":Ready()?"Build required":"Build RTA first");
+        TextAt(page,564,140,180,!ready?"Build RTA first":!selected?"Not selected":!File.Exists(conIso)?"ISO missing":campaign?.folder!=null?
+            (campaign.profile=="con-us"?"USA":"Europe")+"  /  Ready":"Build required");
         PathBox(171,conIso);
-        Btn(page,0,209,174,"Choose ISO",async ()=>await SelectCampaign()).Enabled=primary;
-        bool canBuild=primary && Ready() && File.Exists(conIso);
+        Btn(page,0,209,174,"Choose ISO",async ()=>await SelectCampaign()).Enabled=primary && ready;
+        bool canBuild=primary && ready && File.Exists(conIso);
         Btn(page,186,209,174,campaign?.folder!=null?"Rebuild":"Build",async ()=>await BuildCampaign(campaign?.folder!=null)).Enabled=canBuild;
         Btn(page,372,209,174,"Unlink ISO",ForgetCampaign).Enabled=primary && selected;
         var choice=new BrassCombo();
@@ -177,11 +178,12 @@ partial class Champions {
             if(campaign?.folder==null)status.Text=campaign?.reason+" Select Build.";
         });
         TextAt(page,0,268,744,!primary?"Shared progress is read only. Save in the first window.":
-            !selected?"Build Return to Arms to play. Add Champions of Norrath at any time.":
+            !ready?"Build Return to Arms first to unlock Champions of Norrath setup.":
+            !selected?"Return to Arms is ready. Add Champions of Norrath at any time.":
             "The language applies to CON subtitles and item names. Keep both ISOs available.");
         TextAt(page,0,297,744,profile is {Enhanced:false}?"Experimental edition. Original menus and local play only. Saves are separate.":
-            selected && campaign?.folder==null?campaign?.reason??"Build Return to Arms first.":"F11   Fullscreen",10,true);
-        Btn(page,0,354,FifthAvailable?90:174,"Play",async ()=>await Run(),true).Enabled=Ready();
+            selected && campaign?.folder==null?campaign?.reason??"Build Return to Arms first.":"F11   Fullscreen      With online play enabled, the game uses the Reborn Renderer.",10,true);
+        Btn(page,0,354,174,"Play",async ()=>await Run(),true).Enabled=ready;
         if(primary)UpdateControls();
     }
 }

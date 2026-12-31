@@ -2017,29 +2017,39 @@ inline void trail(unsigned data,unsigned trailUV,const std::shared_ptr<ui::Textu
     if(!image || !valid(trailCamera,64))return;
     float m[16];
     std::memcpy(m,g_ram+trailCamera,sizeof m);
-    unsigned start=ld8(data+1028)&126,n=((ld8(data+1029)-start)&127)+1;
+    unsigned start=ld8(data+1028)&127,n=champions::display::trailCount(start,ld8(data+1029));
     auto uv=trailUV+4*std::int8_t(ld8(data+1030));
     int length=std::int16_t(ld16(data+1032));
-    if(!length || !valid(uv,8))return;
+    if(n<2 || length<=0 || !valid(uv,8))return;
     float offset=std::bit_cast<float>(ld32(uv)),step=128.f/length;
     float span=std::bit_cast<float>(ld32(uv+4))-offset-1.f;
     if(!(std::abs(offset)<4096 && std::abs(span)<4096))return;
     offset+=.5f;
     auto& out=ui::source.pending.effects;
     ui::LayerQuad q{};q.image=image;q.additive=true;
+    auto project=[&](unsigned index,ui::LayerQuad::Corner& p){
+        unsigned src=data+8*index;
+        float x=int16_t(ld16(src)),y=int16_t(ld16(src+2)),z=int16_t(ld16(src+4));
+        auto axis=[&](unsigned k){return x*m[k]+y*m[k+4]+z*m[k+8]+2*m[k+12];};
+        float d=axis(3);
+        if(!(d>1 && d<20000))return false;
+        p.x=axis(0)/d;p.y=axis(1)/d;p.z=axis(2)/d*16/65535;
+        return std::abs(p.x)<4096 && std::abs(p.y)<4096 && p.z>=0 && p.z<=1;
+    };
+    // US 151354 / 1524d4 append one position via 192550. The native
+    // expiry loop (192890) advances by two only when flag 2 is set.
+    if(!(ld8(data+1031)&2)){
+        champions::display::projectileTrail(out,q,start,n,offset,span,step,project);
+        return;
+    }
     bool previous=false;
     for(unsigned sample=0;sample<n/2;sample++){
         bool visible=true;
         for(unsigned j=0;j<2;++j){
-            unsigned src=data+8*((start+2*sample+j)&127);
-            float x=int16_t(ld16(src)),y=int16_t(ld16(src+2)),z=int16_t(ld16(src+4));
-            auto axis=[&](unsigned k){return x*m[k]+y*m[k+4]+z*m[k+8]+2*m[k+12];};
-            float d=axis(3);
-            if(!(d>1 && d<20000)){visible=false;break;}
-            float sx=axis(0)/d,sy=axis(1)/d,depth=axis(2)/d*16/65535;
-            if(!(std::abs(sx)<4096 && std::abs(sy)<4096 && depth>=0 && depth<=1)){visible=false;break;}
+            auto& p=q.p[j+2];
+            if(!project((start+2*sample+j)&127,p)){visible=false;break;}
             unsigned alpha=unsigned(std::max(0,8-int(sample*8/22)));
-            q.p[j+2]={sx,sy,(10.f-sample)*step,offset+j*span,0x808080u|(alpha<<24),depth};
+            p.u=(10.f-sample)*step;p.v=offset+j*span;p.color=0x808080u|(alpha<<24);
         }
         if(previous && visible && out.size()<8192)out.push_back(q);
         if(visible){q.p[0]=q.p[2];q.p[1]=q.p[3];}
@@ -2367,6 +2377,7 @@ inline void sceneEffects(unsigned desc){
     auto emitted=layer.effects.size()-before;
     companionBursts(camera);
     lootEffects(desc,camera,layer);
+    room::effectCount.store(unsigned(layer.effects.size()),std::memory_order_relaxed);
     auto start=trace?Clock::now():Clock::time_point{};
     if(layer.effects.size()>layer.authoredEffects)
         champions::display::orderParticles(std::span(layer.effects).subspan(layer.authoredEffects));

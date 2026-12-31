@@ -35,7 +35,7 @@ struct RtaOptions {
     struct Mode { int w,h; };
     std::vector<Mode> modes;
     int mode=0, aspect=0, scale=1, full=0;
-    static constexpr unsigned rates[]={0,90,120,144,165,240};
+    static constexpr int rates[]={0,90,120,144,165,240,-1};
     unsigned rateIndex{},savedRate{};
     bool showFps=fps::enabled().load();
     int savedMode=0, savedAspect=0, savedScale=1, savedFull=0;
@@ -142,7 +142,7 @@ struct RtaOptions {
         fps::enabled().store(showFps);
         std::fprintf(stderr,"[rta-fps] %d\n",int(showFps));
         if(visual::requested()&visual::nativeMode)
-            std::fprintf(stderr,"[rta-hz] %u\n",rates[rateIndex]);
+            std::fprintf(stderr,"[rta-hz] %d\n",rates[rateIndex]);
         // The renderer reallocates its buffers at the next presentation boundary.
         ps2::set_video_scale(static_cast<unsigned>(scale));
         auto [w,h]=modes[mode];
@@ -1681,7 +1681,7 @@ struct RtaOptions {
             row(-1,"Internal Resolution: "+std::to_string(scale)+"x"+(int(ps2::video_scale())!=scale?(applied?" (next launch)":" (pending)"):""));
             row(-1,full?"Borderless Fullscreen: On":"Borderless Fullscreen: Off");
             if(visual::requested()&visual::nativeMode)
-                row(rateRow,std::string("Frame rate: ")+(rateIndex?std::to_string(rates[rateIndex])+" FPS":"Original timing")+" (next launch)");
+                row(rateRow,std::string("Frame rate: ")+(rates[rateIndex]==-1?"Uncapped":rateIndex?std::to_string(rates[rateIndex])+" FPS":"Original timing")+" (next launch)");
             row(fpsRow,showFps?"FPS Counter: On":"FPS Counter: Off");
             row(-1,applied?"Display Applied":"Apply Display");
             break;

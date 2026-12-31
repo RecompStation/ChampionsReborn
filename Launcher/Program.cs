@@ -132,9 +132,18 @@ partial class Champions : Form, IMessageFilter {
                     stage.Delete();
                 }
                 form.Activate(selected);
+                bool PickersMatch(bool ready){
+                    var pickers=form.page.Controls.OfType<Button>().Where(b=>b.Text=="Choose ISO").OrderBy(b=>b.Top).ToArray();
+                    return pickers.Length==2 && pickers[0].Enabled && pickers[1].Enabled==ready;
+                }
+                form.verified=null;
+                form.ShowPage(0);
+                if(!PickersMatch(false))return 24;
+                form.Activate(selected);
                 if(form.Ready() && form.conIso.Length!=0 && form.conIso==RegisteredIso())
                     form.campaign=Task.Run(()=>form.CampaignTool()).GetAwaiter().GetResult();
                 form.ShowPage(0);
+                if(!PickersMatch(form.Ready()))return 24;
                 using(var progress=new BuildProgress{Size=new Size(752,425)}){
                     progress.Report("53|26|Compiling game   107/205   ~18s left in stage");
                     using var preview=new Bitmap(progress.Width,progress.Height);
@@ -207,6 +216,7 @@ partial class Champions : Form, IMessageFilter {
                    DisplayUpdate("[rta-fps] 1",sample) is not {ShowFps:true} ||
                    DisplayUpdate("[rta-fps] 2",sample)!=null ||
                    DisplayUpdate("[rta-hz] 144",sample) is not {RenderHz:144} ||
+                   DisplayUpdate("[rta-hz] -1",sample) is not {RenderHz:-1} ||
                    DisplayUpdate("[rta-hz] 61",sample)!=null)return 19;
                 if(ToneLevels(new Settings(Visual:8))!=1 || ToneLevels(new Settings(Visual:16))!=0 ||
                    DisplayUpdate("[rta-tone] 15",sample) is not {Tone:15} ||
@@ -590,7 +600,7 @@ partial class Champions : Form, IMessageFilter {
             int selected=Math.Max(0,Array.IndexOf(RenderRates,settings.RenderHz));
             if((VisualFlags(settings)&NativeMode)!=0){
                 TextAt(page,0,205,220,"Frame rate",11,true);
-                Choice(rate,227,202,225,RenderRates.Select(hz=>hz==0?"Original timing":$"{hz} FPS").ToArray(),selected);
+                Choice(rate,227,202,225,RenderRates.Select(hz=>hz==0?"Original timing":hz==-1?"Uncapped":$"{hz} FPS").ToArray(),selected);
                 TextAt(page,465,205,263,"Applies on next launch",10);
             }else rate.Dispose();
             TextAt(page,0,244,738,"Aspect ratio shapes the picture inside the window. Black bars fill unused space.");
@@ -613,7 +623,7 @@ partial class Champions : Form, IMessageFilter {
         if(c.Top<rail.Value)rail.MoveTo(c.Top);
         else if(c.Bottom>rail.Value+viewport.Height)rail.MoveTo(c.Bottom-viewport.Height+4);
     }
-    static readonly int[] RenderRates=[0,90,120,144,165,240];
+    static readonly int[] RenderRates=[0,90,120,144,165,240,-1];
     static Settings? DisplayUpdate(string message,Settings current){
         var parts=message.Split(' ',3);
         if(parts.Length>=2 && int.TryParse(parts[1],out int value)){

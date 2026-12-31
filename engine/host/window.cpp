@@ -2882,7 +2882,8 @@ int run_window(const std::function<int()> &emulate) {
         }
         window_stage("drawing the pictures of the emulation (render_pending)");
         auto idleRender=[&]{
-            static const bool interpolate=std::atoi(ps2::os::env("RTA_RENDER_HZ").c_str())>60;
+            static const int renderHz=std::atoi(ps2::os::env("RTA_RENDER_HZ").c_str());
+            static const bool interpolate=renderHz==-1 || renderHz>60;
             if(interpolate && g_gpu_present && ps2::visual::nativeStartup){
                 if(!ps2::render_between_ticks())ps2::wait_render_work(1);
             }else ps2::wait_render_work(4);

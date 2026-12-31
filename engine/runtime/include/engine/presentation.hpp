@@ -20,6 +20,7 @@ inline constexpr Time second=1000000000;
 // Missed display slots are skipped. A stopped producer settles at the newest
 // snapshot and then stops generating work.
 struct Clock {
+    static constexpr unsigned uncapped=~0u;
     Time start{},due{},origin{},period{},index{};
     unsigned rate{},rendered{};
     float fraction=1;
@@ -30,7 +31,7 @@ struct Clock {
     }
     bool begin(Time now,unsigned hz,timing::Rate simulation){
         const auto step=simulation.duration(0,second);
-        if(!hz || hz>second || step<=second/hz){reset();return false;}
+        if(!step || !hz || (hz!=uncapped && (hz>second || step<=second/hz))){reset();return false;}
         if(rate!=hz || step!=period || now<start || now-start>2*step || !due){
             origin=now;index=0;due=now;rate=hz;period=step;
         }
@@ -42,6 +43,8 @@ struct Clock {
         fraction=std::min(1.f,float(now-start)/float(period));
         ++rendered;
         if(fraction>=1){rate=0;due=0;return true;}
+        // Uncapped accepts each fresh timestamp, without a fixed display grid.
+        if(rate==uncapped){due=now+1;return true;}
         // Rebase at whole seconds to bound arithmetic over long runs.
         origin+=(now-origin)/second*second;
         index=((now-origin+1)*rate+second-1)/second;

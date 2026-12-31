@@ -188,8 +188,9 @@ without CON mounted. Choose **Rendering Mode** in Visual and select
 The **Enhanced geometry** setting applies only to Original mode.
 
 With Reborn Renderer selected, open Display > Frame rate in the launcher
-or in game. Choose Original timing (default) or a target of 90, 120, 144,
-165 or 240 FPS and apply the change. Restart the game for it to take effect.
+or in game. Choose Original timing (default), a fixed target of 90, 120,
+144, 165 or 240 FPS, or Uncapped to remove the renderer's frame limit.
+Apply the change and restart the game.
 Higher targets interpolate supported camera and character motion. Gameplay
 keeps its original timing. Actual frame rates depend on hardware and scene.
 

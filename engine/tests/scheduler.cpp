@@ -62,7 +62,26 @@ static void independent(Rate rate,unsigned hz){
     assert(!presentation.advance(now+second*3));
 }
 
+static void uncapped(Rate rate){
+    using namespace engine::presentation;
+    Clock clock;
+    const auto end=rate.duration(0,second);
+    assert(clock.begin(0,Clock::uncapped,rate));
+    for(Time now=0;now<end;now+=second/1000){
+        assert(clock.advance(now));
+        assert(!clock.advance(now));
+        assert(clock.fraction==float(now)/float(end));
+    }
+    assert(clock.advance(end) && clock.fraction==1);
+    assert(!clock.advance(end+second));
+    assert(clock.begin(end,240,rate) && clock.advance(end));
+    assert(!clock.advance(end+second/1000));
+    assert(!clock.begin(end,0,rate));
+}
+
 int main(){
+    uncapped({50,1});
+    uncapped({60000,1001});
     for(unsigned hz:{90,120,144,240}){
         independent({60000,1001},hz);
         independent({50,1},hz);

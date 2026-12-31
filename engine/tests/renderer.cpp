@@ -29,6 +29,34 @@ int main(){
         assert(out.size()==90);
     }
     {
+        // An arrow crossing the end of the ring. Both neighbouring entries
+        // are stale, and exactly three points should give two segments.
+        std::vector<LayerQuad> out;
+        assert(trailCount(127,2)==3 && !trailCount(9,9));
+        for(auto direction: {1,-1}){
+            auto project=[&](unsigned index,LayerQuad::Corner& p){
+                unsigned i=(index+1)&127;
+                assert(i<3);
+                p.x=20+direction*float(i*6);p.y=10+direction*float(i*8);p.z=.4f;
+                return true;
+            };
+            out.clear();
+            projectileTrail(out,{},127,trailCount(127,2),.5f,31,5,project);
+            assert(out.size()==2);
+            for(unsigned i=0;i<2;++i)for(unsigned j=0;j<2;++j){
+                auto& a=out[i].p[2*j];auto& b=out[i].p[2*j+1];
+                assert(std::abs((a.x+b.x)/2-(20+direction*int(i+j)*6))<.001f);
+                assert(std::abs((a.y+b.y)/2-(10+direction*int(i+j)*8))<.001f);
+                assert(a.z==.4f && b.z==.4f);
+            }
+            out.clear();
+            projectileTrail(out,{},127,3,.5f,31,5,[&](unsigned index,LayerQuad::Corner& p){
+                return index!=0 && project(index,p);
+            });
+            assert(out.empty());
+        }
+    }
+    {
         Frame f;
         f.gameplay=f.direct=true;f.world=1;
         for(float x:{-.9f,.5f})for(int i:{0,1,2,2,1,3})

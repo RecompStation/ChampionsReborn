@@ -147,6 +147,39 @@ inline void playerMarker(std::vector<LayerQuad>& out,const std::shared_ptr<const
         out.push_back(q);
     }
 }
+// 128-entry native trail ring. The write cursor always points to the
+// next unused entry. Only blade ribbons supply two edges per sample.
+inline unsigned trailCount(unsigned start,unsigned write){return (write-start)&127;}
+template<class Project>
+inline void projectileTrail(std::vector<LayerQuad>& out,LayerQuad q,unsigned start,unsigned count,
+                            float offset,float span,float step,Project project){
+    LayerQuad::Corner previous{};
+    bool connected=false;
+    for(unsigned i=0;i<count && out.size()<8192;++i){
+        LayerQuad::Corner point{};
+        if(!project((start+i)&127,point)){connected=false;continue;}
+        point.u=(count-1-i)*step;
+        point.color=0x808080u|(unsigned(32*(i+1)/count)<<24);
+        if(connected){
+            // Vertical coordinates are in half-height interlaced fields.
+            float dx=point.x-previous.x,dy=2*(point.y-previous.y);
+            float length=std::sqrt(dx*dx+dy*dy);
+            if(length>.001f){
+                float nx=-dy/length,ny=.5f*dx/length;
+                for(unsigned k=0;k<4;++k){
+                    auto& v=q.p[k];
+                    v=k<2?previous:point;
+                    v.x+=(k&1)?nx:-nx;
+                    v.y+=(k&1)?ny:-ny;
+                    v.v=offset+(k&1)*span;
+                }
+                out.push_back(q);
+            }
+        }
+        previous=point;
+        connected=true;
+    }
+}
 struct Interface {
     struct Emitter {float x,y,distance,size;unsigned color;};
     std::vector<Emitter> emitters;

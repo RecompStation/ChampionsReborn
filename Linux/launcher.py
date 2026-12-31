@@ -124,7 +124,7 @@ def cleanup_updates():
 NATIVE_MODE=1<<16
 VISUAL_MASK=(1<<31)-1
 
-RENDER_RATES=(0,90,120,144,165,240)
+RENDER_RATES=(0,90,120,144,165,240,-1)
 
 def loot_beams(data):
     try:
@@ -627,8 +627,8 @@ def run_session(options, number, resources):
             fps_line=re.fullmatch(r"\[rta-fps\] ([01])",line.strip())
             if fps_line:
                 (data/"fps.txt").write_text(fps_line[1])
-            hz_line=re.fullmatch(r"\[rta-hz\] (0|90|120|144|165|240)",line.strip())
-            if hz_line:
+            hz_line=re.fullmatch(r"\[rta-hz\] (-?[0-9]{1,3})",line.strip())
+            if hz_line and int(hz_line[1]) in RENDER_RATES:
                 (data/"render-hz.txt").write_text(hz_line[1])
             shadow_line=re.fullmatch(r"\[rta-shadow-quality\] ([1-3])",line.strip())
             if shadow_line:

@@ -367,10 +367,13 @@ int main(){
         assert(reports.observe(peer,300,true) && reports.unconfirmed);
         assert(reports.observe(peer,301,true) && !reports.unconfirmed);
         assert(reports.observe(peer,299,false) && !reports.unconfirmed);
-        assert(reports.missing(peer,310) && !reports.missing(peer,322));
+        assert(reports.missing(peer,310) && reports.missing(peer,322) && !reports.missing(peer,346));
         reports.departed(peer);
         assert(!reports.unconfirmed && reports.observe(peer,1,false));
-        assert(!reports.observe(peer,13,false));
+        assert(reports.observe(peer,13,false) && reports.observe(peer,25,false));
+        assert(reports.observe(peer,26,true) && reports.observe(peer,27,true) && reports.unconfirmed);
+        assert(reports.observe(peer,28,true) && !reports.unconfirmed);
+        assert(reports.observe(peer,29,false) && !reports.observe(peer,29+Recovery::repairTicks,false));
     }
     // PAL local setup seeds four-second timers at 50 Hz. Only a negotiated
     // clock transition should convert them. Revisiting 200 ticks while a

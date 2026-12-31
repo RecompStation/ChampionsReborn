@@ -660,8 +660,8 @@ try
             throw new ArgumentException("Native CON checkpoint test requires a write");
         bool regression=args.Contains("--small-party-stress");
         if(regression && (expandedGame || !launcherDefaults || !url.IsLoopback || args.Contains("--service") ||
-           args.Contains("--host-only") || conSave || worldFixture!=null))
-            throw new ArgumentException("Small-party regression requires a fresh private 2-4 player room");
+           conSave || worldFixture!=null))
+            throw new ArgumentException("Small-party regression requires a fresh private 1-4 player room");
         bool allEditions=args.Contains("--con-four");
         if(allEditions && (!nativeCon || pair || conSave || resumeCon!=null || args.Contains("--host-only") || args.Contains("--party-trio")))
             throw new ArgumentException("--con-four requires a fresh four-player native CON room");
@@ -674,6 +674,11 @@ try
             (crashGuest || Environment.GetEnvironmentVariable("RTA_DISC_EXIT")=="1") &&
             Environment.GetEnvironmentVariable("RTA_DISC_HOST_EXIT")!="1";
         bool nativeWrite=args.Contains("--native-save-replay");
+        bool smallWrite=args.Contains("--small-save-replay");
+        if(smallWrite && (!regression || !trioExit || !crashGuest || desyncGuest || nativeWrite ||
+           Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1" ||
+           Environment.GetEnvironmentVariable("RTA_DISC_TRAVEL")=="1"))
+            throw new ArgumentException("Small save replay requires a private 2–4 player crash regression without travel");
         if(expandedGame && worldFixture!=null && (conSave || args.Contains("--service") || !url.IsLoopback))
             throw new ArgumentException("Expanded world replay requires a private read-only room");
 
@@ -734,6 +739,8 @@ try
             if(end<0 || log[..end].Contains("authority rejected") || log.Contains("disc checksum mismatch"))
                 throw new Exception($"Premature authority disconnect on P{seat}");
             if(seat!=1){
+                if(!log.Contains("host corrected dialogue and travel tick=620") || !log.Contains("host convergence P1 tick="))
+                    throw new Exception($"Missing host correction on P{seat}");
                 foreach(var marker in new[]{"combat recovery probe tick=490 suppressed=1","pickup miss verified tick=630"}){
                     int probe=log.IndexOf(marker,StringComparison.Ordinal);
                     if(probe<0 || probe>=end || log.IndexOf("event recovery confirmed tick=",probe,end-probe,StringComparison.Ordinal)<0)
@@ -755,14 +762,40 @@ try
         int soak=0;
         var duration=args.SingleOrDefault(x=>x.StartsWith("--soak-minutes="));
         bool interaction=args.Contains("--native-interaction-replay");
-        bool menuReplay=args.Contains("--native-menu-replay");
+        bool allMenus=args.Contains("--all-menus");
+        bool menuReplay=allMenus || args.Contains("--native-menu-replay");
+        void VerifyMenus(string log,int me){
+            bool drives=allMenus || me>=5;
+            int previous=0;
+            for(int tick=1170; tick<=1770; tick+=60){
+                bool inventoryOpen=drives && tick is >=1230 and <=1590;
+                string prefix=$"[room] native menu P{me} tick={tick} ";
+                int index=log.IndexOf(prefix,previous,StringComparison.Ordinal);
+                if(index<0)throw new Exception($"P{me} missing menu sample at {tick}");
+                string menuState=log[index..log.IndexOf('\n',index)].TrimEnd();
+                if(!menuState.Contains(inventoryOpen?$" owner={Math.Min(me-1,3)} other=-1 ":" owner=-1 other=-1 ") ||
+                   inventoryOpen==menuState.Contains(" active=0 "))
+                    throw new Exception($"Unexpected P{me} menu at {tick}: {menuState}");
+                if(inventoryOpen){
+                    int expectedPage=tick==1590?4:(tick-1230)/60;
+                    if(!menuState.EndsWith($" page={expectedPage}",StringComparison.Ordinal))
+                        throw new Exception($"Unexpected P{me} inventory tab at {tick}: {menuState}");
+                }
+                // Online pause draws the local menu while the world keeps running.
+                var interval=log.AsSpan(previous,index-previous);
+                if(interval.Contains(" pause visible ",StringComparison.Ordinal)!=(drives && tick==1710) ||
+                   interval.Contains(" pause inactive ",StringComparison.Ordinal)!=(drives && tick==1770))
+                    throw new Exception($"Unexpected P{me} pause transition before tick {tick}");
+                previous=index;
+            }
+        }
         bool wipe=args.Contains("--native-wipe-replay");
         if(menuReplay && (interaction || wipe || duration!=null || crashGuest || conSave || resumeCon!=null))
             throw new ArgumentException("Run --native-menu-replay separately on a fresh native party");
         if(wipe && soak>0)throw new ArgumentException("Run wipe separately from the timed movement replay");
         if(duration!=null && (!int.TryParse(duration.Split('=')[1],out soak) || soak is <1 or >60))
             throw new ArgumentException("Expected --soak-minutes=1..60");
-        if((soak>0 || interaction || wipe || menuReplay) && (!expandedGame || nativeWrite || worldFixture!=null || !url.IsLoopback ||
+        if((soak>0 || interaction || wipe || menuReplay) && (!(expandedGame || (allMenus && regression && !interaction && !wipe && soak==0)) || nativeWrite || worldFixture!=null || !url.IsLoopback ||
            args.Contains("--service") || Environment.GetEnvironmentVariable("RTA_DISC_TRAVEL")=="1" ||
            duel || nativeGate || nativeLoot || dialogueReplay || nativeShop))
             throw new ArgumentException("Stress replay requires a fresh local read-only native party without travel");
@@ -857,7 +890,7 @@ try
         }
         string NativeSeed(bool eu)=>Path.Combine(saves,eu?"pal":"us","Universal");
         foreach(bool eu in Enumerable.Range(0,count).Select(Eu).Distinct()){
-            string setupRoot=nativeWrite?Directory.CreateDirectory(NativeSeed(eu)).FullName:
+            string setupRoot=nativeWrite || smallWrite?Directory.CreateDirectory(NativeSeed(eu)).FullName:
                 conSave && (joint || eu==Eu(1))?Directory.CreateDirectory(Path.Combine(saves,eu==Eu(1)?"peer1":"peer0","Universal")).FullName:
                 eu ? Directory.CreateDirectory(Path.Combine(saves,"pal")).FullName : saves;
             string boot=eu ? "--press 250:cross --press 500:start --press 800:start --press 980:down" : "--press 300:start --press 600:down";
@@ -870,7 +903,7 @@ try
                 Arguments = $"{Disc(eu)} --no-record {boot} --save-state {snapshotFrame}:{Snapshot(eu)} --frames {snapshotFrame+10} --memcard {testRoot}/start"
             };
             start.Environment["RTA_SAVES"] = setupRoot;
-            if(nativeWrite || (conSave && (joint || eu==Eu(1))))TrialLibrary(start,eu,setupRoot);
+            if(nativeWrite || smallWrite || (conSave && (joint || eu==Eu(1))))TrialLibrary(start,eu,setupRoot);
             start.Environment["PS2_SCALE"] = "1";
             // The initial save-folder setup consumes the scripted title inputs.
             // Warm up only the isolated test directory, then capture on a normal boot.
@@ -920,9 +953,10 @@ try
         if(lateGuest && (!pair || arena!=3 || !launcherDefaults))
             throw new Exception("--late-guest requires a competitive launcher-defaults pair");
         var modeSelected=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        bool waitForLobby=partyFive || regression;
+        bool waitForLobby=partyFive || (regression && count>1);
         var joinedClients=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var games = new List<(Process proc, GameLink link, Task<string> log)>();
+        var firstPrivateSave=new string?[count];
         async Task WaitForLocalClients(){
             var elapsed=Stopwatch.StartNew();
             while(games.Any(g=>g.link.CurrentCode<=0)){
@@ -1040,6 +1074,7 @@ try
                 if(wipe)p.Environment["ROOM_LOOPBACK_ONLY"]="1";
                 p.Environment["RTA_NATIVE_INTERACTION_REPLAY"]=interaction?"1":"0";
                 if(regression)frameLimit=8000+300*i;
+                if(allMenus && regression)p.Environment["RTA_NATIVE_MENU_REPLAY"]="all";
                 if(trioExit)frameLimit=9200+(i==0?0:900);
                 if(args.Contains("--item-collection"))frameLimit=8000;
                 if(equipReplay)frameLimit=8000+300*i;
@@ -1162,7 +1197,7 @@ try
                     p.Environment["RTA_TEST_EVENT_REPAIR"]="1";
                 }
                 p.Environment["RTA_INSTANCE"] = (i+1).ToString();
-                if(nativeWrite){
+                if(nativeWrite || smallWrite){
                     var rootPath=Directory.CreateDirectory(Path.Combine(saves,$"peer{i}","Universal")).FullName;
                     // A loaded title snapshot skips the first-run card setup. Give each
                     // client its own copy of the empty library from that exact boot.
@@ -1177,8 +1212,13 @@ try
                     p.Environment["RTA_SAVES"]=rootPath;
                     TrialLibrary(p,Eu(i),rootPath);
                     p.Environment["RTA_INSTANCE"]="1";
-                    p.Environment["RTA_NATIVE_PARTY_SAVES"]="1";
-                    p.Environment["RTA_NATIVE_SAVE_REPLAY"]="1";
+                    if(smallWrite){
+                        p.Environment["RTA_SMALL_SAVE_REPLAY"]="1";
+                        p.Environment["ROOM_LOOPBACK_ONLY"]="1";
+                    }else{
+                        p.Environment["RTA_NATIVE_PARTY_SAVES"]="1";
+                        p.Environment["RTA_NATIVE_SAVE_REPLAY"]="1";
+                    }
                     p.Environment["RTA_READONLY"]="0";
                 }
                 if(nativeCon){
@@ -1187,7 +1227,7 @@ try
                     p.Environment["RTA_NATIVE_SCENE"]="1";
                     p.Environment["RTA_CON_ASSETS"]=ConAssets(i);
                     p.Environment["RTA_CON_PROFILE"]=ConProfile(i);
-                    if(nativeWrite){
+                    if(nativeWrite || smallWrite){
                         p.Environment["RTA_CON_LIBRARY"]=p.Environment["RTA_SAVES"];
                         p.Environment["RTA_CON_CHECKPOINTS"]="1";
                         p.Environment["RTA_CON_ROUTE_CHECKPOINTS"]="1";
@@ -1278,6 +1318,30 @@ try
                     if(frame<lastTick && lastTick>=1400)battleground=true;
                     if(frame<lastTick)area++;
                     lastTick=frame;
+                    if(smallWrite){
+                        wire[12]=wire[13]=0;
+                        // Create a slot before P2 goes offline. Re-open that
+                        // slot and confirm overwrite with Square after recovery.
+                        if(frame%60<6){
+                            int offset=nativeCon && seat!=0 ? 540 : 0;
+                            if(frame>=840 && frame<1680)wire[12]=64;
+                            if(frame>=2520+offset && frame<3180+offset)
+                                wire[12]=frame>=2700+offset && frame<2880+offset?(byte)128:(byte)64;
+                        }
+                        return;
+                    }
+                    if(menuReplay && frame>=1200){
+                        wire[12]=wire[13]=0;
+                        if(frame>=1800 || frame%60>=6 || (!allMenus && seat<4))return;
+                        switch(frame/60){
+                            case 20: wire[13]=1; break; // Select
+                            case >=21 and <=25: wire[12]=8; break; // R1 through Skills
+                            case 26: wire[12]=4; break; // L1
+                            case 27: wire[12]=32; break; // Circle
+                            case 28: case 29: wire[13]=8; break; // Start
+                        }
+                        return;
+                    }
                     if(partyFive){
                         // After the campaign starts, move the two characters
                         // sharing native record 3 in different directions.
@@ -1298,16 +1362,6 @@ try
                             if(frame>=600 && frame<1450 && frame%24<6)wire[12]=64;
                         }
                         if(nativeWrite && frame>=1350 && frame<1850 && frame%60<6)wire[12]=64;
-                        if(menuReplay && seat>=4 && frame>=1200 && frame<1800 && frame%60<6){
-                            // Ordinary controller reports. P1-P4 stay idle as a control.
-                            switch(frame/60){
-                                case 20: wire[13]=1; break; // Select
-                                case >=21 and <=25: wire[12]=8; break; // R1 through Skills
-                                case 26: wire[12]=4; break; // L1
-                                case 27: wire[12]=32; break; // Circle
-                                case 28: case 29: wire[13]=8; break; // Start
-                            }
-                        }
                         if(seat==3 && frame>=360 && frame<390)wire[28]=160;
                         if(seat==4 && frame>=450 && frame<480)wire[29]=96;
                         if(seat>=5 && frame>=500+40*(seat-5) && frame<530+40*(seat-5))
@@ -1425,22 +1479,29 @@ try
                     while(await proc.StandardError.ReadLineAsync() is string line)
                     {
                         output.AppendLine(line);
+                        if(smallWrite && line.Contains("[mc] folder save committed") &&
+                           link.TestSlot>=0 && firstPrivateSave[link.TestSlot]==null){
+                            var path=proc.StartInfo.Environment["RTA_SAVES"]!;
+                            firstPrivateSave[link.TestSlot]=File.ReadAllText(Path.Combine(path,"current")).Trim();
+                        }
                         if(expandedGame && crashGuest && !desyncGuest && link.TestSlot==crashSeat-1 && line.Contains("disc scheduler return 600 ")){
                             Console.WriteLine($"Force quitting P{crashSeat}");
                             proc.Kill();
                         }
-                        if(trioExit && crashGuest && !desyncGuest && link.TestSlot==1 && line.Contains("disc scheduler return 1500 ")){
+                        if(trioExit && crashGuest && !desyncGuest && link.TestSlot==1 && line.Contains(
+                           smallWrite && nativeCon ? "disc scheduler return 1800 " : "disc scheduler return 1500 ")){
                             Console.WriteLine("Force quitting P2");
                             proc.Kill();
                         }
-                        if(trioExit && crashGuest && link.TestSlot==0 && line.Contains("disc scheduler return 3600 ")){
+                        if(trioExit && crashGuest && link.TestSlot==0 && line.Contains(
+                           smallWrite && nativeCon ? "disc scheduler return 4200 " : "disc scheduler return 3600 ")){
                             Console.WriteLine("Force quitting host");
                             proc.Kill();
                         }
                         if(partyFive && (line.Contains("native camera") || line.Contains("five ") || line.Contains("bridge rejected") || line.Contains("P5 strike") ||
                             line.Contains("native reward") || line.Contains("received damage=")))
                             Console.WriteLine($"[PID {proc.Id}] {line}");
-                        if((scaled!=null || nativeCon || universalImport || worldFixture!=null) && (line.StartsWith("[worlds]") || line.StartsWith("[room]") || line.StartsWith("[campaign]") ||
+                        if((scaled!=null || nativeCon || universalImport || worldFixture!=null || smallWrite) && (line.StartsWith("[worlds]") || line.StartsWith("[room]") || line.StartsWith("[campaign]") ||
                             line.Contains("library",StringComparison.OrdinalIgnoreCase) ||
                             line.StartsWith("[mc]") || line.Contains("Error:")))
                             Console.WriteLine($"[P{link.TestSlot+1}] {line}");
@@ -1581,6 +1642,40 @@ try
                         for(int sender=1;sender<=count;sender++)
                             if(!log.Contains((sender<5?"party":"extra")+$" chat delivered 121 P{sender}"))
                                 throw new Exception($"Missing chat from P{sender} on P{me}");
+                    if(nativeWrite && (!crashGuest || me!=crashSeat)){
+                        string path=game.proc.StartInfo.Environment["RTA_SAVES"]!;
+                        if(!File.Exists(Path.Combine(path,"current")))
+                            throw new Exception($"P{me} did not publish a Universal Save in {path}");
+                        var generation=File.ReadAllText(Path.Combine(path,"current")).Trim();
+                        if(generation==game.proc.StartInfo.Environment["RTA_LIBRARY_BASE"])
+                            throw new Exception($"P{me} retained only the warmup generation");
+                        if(generation.Length!=19 || !generation.All(char.IsAsciiDigit))throw new Exception("Invalid save generation");
+                        using var saved=System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(path,generation,"library.json")));
+                        var owner=saved.RootElement.GetProperty("native_write");
+                        var run=saved.RootElement.GetProperty("runs").EnumerateObject().Single().Value;
+                        var members=run.GetProperty("party");
+                        var world=run.GetProperty("world").GetBytesFromBase64();
+                        // The 14 bytes immediately before the hero are yaw + XYZ.
+                        // The new-campaign fixture spawns each extra on a distinct tile.
+                        if(me>=4){
+                            float x=BitConverter.ToSingle(world,0x322),y=BitConverter.ToSingle(world,0x326),
+                                  z=BitConverter.ToSingle(world,0x32a);
+                            if(!float.IsFinite(x+y+z) || !savedPositions.Add((x,y,z)))
+                                throw new Exception($"Missing independent checkpoint on P{me}: {x}, {y}, {z}");
+                        }
+                        if(owner.GetProperty("binding")[2].GetInt32()!=me ||
+                           owner.GetProperty("binding")[3].GetBoolean()!=nativeCon ||
+                           saved.RootElement.GetProperty("heroes").EnumerateObject().Count()!=1 ||
+                           (me>=5 && !log.Split('\n').Any(l=>l.Contains($"native save snapshot P{me} ") && l.Contains("valid=1"))) ||
+                           members.GetArrayLength()!=1 ||
+                           members[0].GetString()!=owner.GetProperty("hero").GetString() ||
+                           !log.Contains($"[mc] native owner P{me} "))throw new Exception($"Wrong owner P{me}");
+                    }
+                    else if(nativeWrite){
+                        var path=game.proc.StartInfo.Environment["RTA_SAVES"]!;
+                        if(File.ReadAllText(Path.Combine(path,"current")).Trim()!=game.proc.StartInfo.Environment["RTA_LIBRARY_BASE"])
+                            throw new Exception($"Lost player P{me} wrote a save");
+                    }
                     if(authorityReplay)VerifyAuthority(log,me,duel);
                     if(expandedGame && crashGuest){
                         if(desyncGuest && me==1 && !log.Contains($"isolating P{crashSeat} checksum tick="))
@@ -1591,7 +1686,8 @@ try
                                 throw new Exception("Expanded guest was not disconnected");
                             continue;
                         }
-                        if(!log.Contains($"parked guest P{crashSeat} ") || !log.Contains($"mask={1<<(crashSeat-1):x} saves=off") || !log.Contains("disc world 2100 ") ||
+                        if(!log.Contains($"parked guest P{crashSeat} ") || !log.Contains($"mask={1<<(crashSeat-1):x} saves=pending") ||
+                           !log.Contains($"[room] survivor saves verified P{me} ") || !log.Contains("disc world 2100 ") ||
                            !log.Contains($"heap verified P{me} tick=2100 ") || log.Contains("heap invalid") ||
                            log.Contains("disc checksum mismatch") || log.Contains("native wait ") ||
                            log.Contains("recovered animation wrap") || game.proc.ExitCode!=0)
@@ -1621,30 +1717,7 @@ try
                             if(!log.Contains($"native shop P{seat} buy=1 sale=1 isolated=1") ||
                                !log.Contains($"native concurrent P{seat} changed={count-1} restored={count-1}"))
                                 throw new Exception($"P{me} missed concurrent inventory and shop replay for P{seat}");
-                        if(menuReplay){
-                            int previous=0;
-                            for(int tick=1170; tick<=1770; tick+=60){
-                                bool inventoryOpen=me>=5 && tick is >=1230 and <=1590;
-                                string prefix=$"[room] native menu P{me} tick={tick} ";
-                                int index=log.IndexOf(prefix,previous,StringComparison.Ordinal);
-                                if(index<0)throw new Exception($"P{me} missing menu sample at {tick}");
-                                string menuState=log[index..log.IndexOf('\n',index)].TrimEnd();
-                                if(!menuState.Contains(inventoryOpen?" owner=3 other=-1 ":" owner=-1 other=-1 ") ||
-                                   inventoryOpen==menuState.Contains(" active=0 "))
-                                    throw new Exception($"Unexpected P{me} menu at {tick}: {menuState}");
-                                if(inventoryOpen){
-                                    int expectedPage=tick==1590?4:(tick-1230)/60;
-                                    if(!menuState.EndsWith($" page={expectedPage}",StringComparison.Ordinal))
-                                        throw new Exception($"Unexpected P{me} inventory tab at {tick}: {menuState}");
-                                }
-                                // Online pause draws the local menu while the world keeps running.
-                                var interval=log.AsSpan(previous,index-previous);
-                                if(interval.Contains(" pause visible ",StringComparison.Ordinal)!=(me>=5 && tick==1710) ||
-                                   interval.Contains(" pause inactive ",StringComparison.Ordinal)!=(me>=5 && tick==1770))
-                                    throw new Exception($"Unexpected P{me} pause transition before tick {tick}");
-                                previous=index;
-                            }
-                        }
+                        if(menuReplay)VerifyMenus(log,me);
                         commonWorld??=samples;
                         for(int sample=0;sample<Math.Min(samples.Length,commonWorld.Length);sample++)
                             if(samples[sample]!=commonWorld[sample])
@@ -1658,35 +1731,6 @@ try
                                Directory.GetFiles(Path.Combine(worldFixture,version)).Any(file=>
                                    !File.ReadAllBytes(file).SequenceEqual(File.ReadAllBytes(Path.Combine(copy,version,Path.GetFileName(file))))))
                                 throw new Exception("Read-only lobby modified its world library");
-                        }
-                        if(nativeWrite){
-                            string path=game.proc.StartInfo.Environment["RTA_SAVES"]!;
-                            if(!File.Exists(Path.Combine(path,"current")))
-                                throw new Exception($"P{me} did not publish a Universal Save in {path}");
-                            var generation=File.ReadAllText(Path.Combine(path,"current")).Trim();
-                            if(generation==game.proc.StartInfo.Environment["RTA_LIBRARY_BASE"])
-                                throw new Exception($"P{me} retained only the warmup generation");
-                            if(generation.Length!=19 || !generation.All(char.IsAsciiDigit))throw new Exception("Invalid save generation");
-                            using var saved=System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(path,generation,"library.json")));
-                            var owner=saved.RootElement.GetProperty("native_write");
-                            var run=saved.RootElement.GetProperty("runs").EnumerateObject().Single().Value;
-                            var members=run.GetProperty("party");
-                            var world=run.GetProperty("world").GetBytesFromBase64();
-                            // The 14 bytes immediately before the hero are yaw + XYZ.
-                            // The new-campaign fixture spawns each extra on a distinct tile.
-                            if(me>=4){
-                                float x=BitConverter.ToSingle(world,0x322),y=BitConverter.ToSingle(world,0x326),
-                                      z=BitConverter.ToSingle(world,0x32a);
-                                if(!float.IsFinite(x+y+z) || !savedPositions.Add((x,y,z)))
-                                    throw new Exception($"Missing independent checkpoint on P{me}: {x}, {y}, {z}");
-                            }
-                            if(owner.GetProperty("binding")[2].GetInt32()!=me ||
-                               owner.GetProperty("binding")[3].GetBoolean()!=nativeCon ||
-                               saved.RootElement.GetProperty("heroes").EnumerateObject().Count()!=1 ||
-                               (me>=5 && !log.Split('\n').Any(l=>l.Contains($"native save snapshot P{me} ") && l.Contains("valid=1"))) ||
-                               members.GetArrayLength()!=1 ||
-                               members[0].GetString()!=owner.GetProperty("hero").GetString() ||
-                               !log.Contains($"[mc] native owner P{me} "))throw new Exception($"Wrong owner P{me}");
                         }
                         if(me>=5){
                             var views=log.Split('\n').Where(line=>line.StartsWith($"[room] native camera P{me} tick=600 ")).ToArray();
@@ -1940,6 +1984,7 @@ try
                        !log.Contains($"native roster {count} local P{slot+1} verified"))
                         throw new Exception($"Incorrect or duplicate room assignment {slot}");
                     if(authorityReplay)VerifyAuthority(log,slot+1,false);
+                    if(menuReplay)VerifyMenus(log,slot+1);
                     if(regression && !trioExit){
                         if(game.proc.ExitCode!=0 || game.link.TestSession==Guid.Empty ||
                            game.link.TestSession!=games[0].link.TestSession ||
@@ -1973,8 +2018,44 @@ try
                             completed++;
                             continue;
                         }
-                        if(crashGuest && !log.Contains("lost guest P2 exit tick"))throw new Exception("Missing crash recovery");
+                        if(crashGuest && (!log.Contains("lost guest P2 exit tick") || (log.Contains("host authority negotiated") && !log.Contains($"[room] survivor saves verified P{slot+1} "))))throw new Exception("Missing crash recovery");
                         if(nativeCon && !log.Contains($"native CON selected P{slot+1} "))throw new Exception("CON was not selected");
+                        if(smallWrite){
+                            string library=game.proc.StartInfo.Environment["RTA_SAVES"]!;
+                            var version=File.ReadAllText(Path.Combine(library,"current")).Trim();
+                            var confirmation=$"[mc] authority P{slot+1} browser confirmed ";
+                            int first=log.IndexOf(confirmation,StringComparison.Ordinal);
+                            int loss=log.IndexOf("lost guest P2 exit tick",StringComparison.Ordinal);
+                            int recovered=log.IndexOf($"survivor saves verified P{slot+1} ",StringComparison.Ordinal);
+                            if(first<0 || first>=loss || loss>=recovered ||
+                               recovered>=log.LastIndexOf(confirmation,StringComparison.Ordinal) ||
+                               log.LastIndexOf("[mc] folder save committed",StringComparison.Ordinal)<recovered ||
+                               !log.Contains("tick=2400 mode=") || log.Contains("folder save failed") ||
+                               version==game.proc.StartInfo.Environment["RTA_LIBRARY_BASE"])
+                                throw new Exception($"Missing confirmed save or overwrite on P{slot+1}");
+                            using var saved=System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(library,version,"library.json")));
+                            var hero=saved.RootElement.GetProperty("heroes").EnumerateObject().Single();
+                            var entry=saved.RootElement.GetProperty("runs").EnumerateObject().Single();
+                            var run=entry.Value;
+                            string prior=firstPrivateSave[slot]??throw new Exception("Missing initial save generation");
+                            // CON guests keep the same generation when the
+                            // checkpoint payload is byte-identical. The
+                            // guest receipt still binds the original slot.
+                            if(prior==version && (!nativeCon || slot==0 ||
+                               saved.RootElement.GetProperty("guest_write").GetProperty("run").GetString()!=entry.Name ||
+                               saved.RootElement.GetProperty("guest_write").GetProperty("seat").GetInt32()!=slot))
+                                throw new Exception($"Unverified survivor checkpoint P{slot+1}");
+                            using var before=System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(library,prior,"library.json")));
+                            var record=hero.Value.GetProperty("record").GetBytesFromBase64();
+                            if(before.RootElement.GetProperty("runs").EnumerateObject().Single().Name!=entry.Name ||
+                               before.RootElement.GetProperty("heroes").EnumerateObject().Single().Name!=hero.Name ||
+                               run.GetProperty("party").GetArrayLength()!=1 || run.GetProperty("party")[0].GetString()!=hero.Name ||
+                               record[0]!='a'+games.IndexOf(game) || record[1]!=0 ||
+                               (nativeCon && (run.GetProperty("checkpoint").GetString()!="kelethin" ||
+                                 (slot!=0 && run.GetProperty("shared_guest").GetString()!=hero.Name))))
+                                throw new Exception($"Survivor overwrite changed ownership on P{slot+1}");
+                            Console.WriteLine($"Verified isolated overwrite on P{slot+1} after P2 loss");
+                        }
                         var firstExit=log.Split('\n').FirstOrDefault(line=>line.Contains(" channel 3 type 6"));
                         if(firstExit?.Contains(" P2 channel 3 type 6")!=true ||
                            log.Contains("disc checksum mismatch") || log.Contains("disc scheduler invalid") ||

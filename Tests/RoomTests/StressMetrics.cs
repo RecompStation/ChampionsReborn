@@ -25,7 +25,7 @@ sealed class StressMetrics : IDisposable
     {
         if(intervalMs < 100)throw new ArgumentOutOfRangeException(nameof(intervalMs));
         history=clients.ToDictionary(client=>client.Id,_=>new List<Point>());
-        if(history.Count is <2 or >8)throw new ArgumentException("Expected 2 to 8 game processes");
+        if(history.Count is <1 or >8)throw new ArgumentException("Expected 1 to 8 game processes");
         this.networkBytes=networkBytes;
         startBytes=networkBytes?.Invoke();
         summary=Path.Combine(directory,"stress-summary.json");

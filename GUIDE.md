@@ -148,7 +148,9 @@ Use the same updated build on every device and rebuild each selected disc. Keep 
 
 US 2.00 and EU 1.01 players can join the same relay room when the service and both clients support the US 2.00 simulation. Each player uses their own disc, language and save folder. Offline play retains the original edition timing. Older edition-aware servers keep US and EU sessions separate. If you see **Different game edition**, check that everyone has rebuilt and that the service is current. Start a fresh session after updating. The separate Direct LAN option supports two players.
 
-**Gameplay version mismatch** means the room uses different gameplay rules. Install matching gameplay updates, rebuild each local disc and start a fresh room. Graphics settings can differ. In an updated lobby a guest can leave and a replacement can join before Start Game. Once play begins, a disconnect ends the online session. If you see a sync warning, return to the title screen and rejoin from your last good save before saving again.
+**Gameplay version mismatch** means the room uses different gameplay rules. Install matching gameplay updates, rebuild each local disc and start a fresh room. Graphics settings can differ.
+
+Guests can leave and be replaced before **Start Game**. On a compatible server, the remaining players can keep playing if a guest loses connection during the campaign. In parties larger than four, the disconnected hero stays in the world with no input. Saving pauses while the game checks that the remaining players agree. If a save was interrupted, reopen the save screen and try again after the check. If a mismatch persists or the host disconnects, start a fresh room from your last good save.
 
 For a new online campaign, have the host import the character whose
 progress you want to follow. Select the same difficulty as before.

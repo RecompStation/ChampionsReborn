@@ -43,7 +43,7 @@ def check():
 
 def section_from_transactions():
     text = (ENGINE / "runtime/src/rta_authority_transactions.inc").read_text()
-    return text[:text.index("// Large simultaneous")]
+    return text[:text.index("// Large simultaneous")] + text[text.index("static bool confirmRoute()"):text.index("static bool commit()")]
 
 
 FIXTURE = r"""
@@ -54,9 +54,12 @@ unsigned seats=4;
 struct {
     unsigned tick=1;
     unsigned speaker=8,closingSeats=0;
-    bool running=true,presenting=false;
+    bool running=true,presenting=false,reset=false;
     struct {unsigned unconfirmed=0,pending=0;} recovery;
 } loop;
+bool probeRoute=false;
+bool authorityFaultTest(){return probeRoute;}
+struct { bool recovering=false; void setRecovering(bool value){recovering=value;} } saveAccess;
 unsigned areaKey=1,authoritySerial=1;
 namespace worldAuthority {
     bool unresolved=false;
@@ -239,6 +242,30 @@ static void routes(unsigned n,bool eu,bool guestEU,const char* level){
     assert(loop.speaker==n-1 && loop.closingSeats==(1u<<n)-1 && !std::strcmp(guest,level));
     q::reset();
     assert(q::applyRoute(speaker,closing,name,clear) && !q::needsRefresh());
+    // A local presentation callback selected a different destination and
+    // cleared the speaker after P1's confirmed transaction. Repair both.
+    namespace tx=transaction;
+    tx::result={};
+    tx::result.tick=loop.tick;tx::result.area=areaKey;
+    tx::result.speaker=speaker;tx::result.closing=closing;
+    std::memcpy(tx::result.destination,name,sizeof name);
+    loop.presenting=true;localSeat=1;
+    loop.speaker=8;loop.closingSeats=0;
+    std::strcpy(guest,"hub");
+    ++areaKey;
+    assert(tx::confirmRoute() && loop.speaker==8 && !std::strcmp(guest,"hub"));
+    --areaKey;
+    saveAccess.recovering=false;
+    assert(tx::confirmRoute() && saveAccess.recovering && loop.speaker==speaker &&
+           loop.closingSeats==closing && !std::strcmp(guest,level));
+    probeRoute=true;
+    auto previous=loop.tick;loop.tick=tx::result.tick=620;
+    assert(tx::confirmRoute() && !std::strcmp(guest,level));
+    std::memset(tx::result.destination,0,sizeof name);
+    tx::result.routeClear=1;
+    assert(tx::confirmRoute() && !*guest);
+    probeRoute=false;loop.tick=previous;loop.presenting=false;localSeat=0;
+    std::strcpy(guest,level);
     Byte empty[9]{};
     assert(q::applyRoute(8,0,empty,0) && *guest);
     loadingArea=true;assert(q::applyRoute(8,0,empty,1) && *guest);
@@ -480,6 +507,14 @@ static void requestedRecovery(){
             assert(recovery::publish(n,detail)==2 && detail==j);
         }
         assert(recovery::publish(n,detail)==2 && !detail);
+        recovery::reset();
+        loop.recovery.unconfirmed=1u<<(n-1);
+        for(unsigned j=0;j<n*3;++j){
+            ++loop.tick;
+            assert((recovery::publish(n,detail)&recovery::heroes) && detail==j);
+        }
+        loop.recovery.unconfirmed=0;
+        assert(!recovery::publish(n,detail));
     }
 }
 }

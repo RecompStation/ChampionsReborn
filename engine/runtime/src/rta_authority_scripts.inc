@@ -9,6 +9,9 @@ static unsigned held,pressed;
 static bool recording,live,failed;
 static bool refreshed,received;
 static unsigned delayed,delayTick,delayArea,age,lastStart;
+// Clients can reach a cue boundary several frames apart. Bound the time
+// spent on the same unresolved cue, rather than the duration of the clip.
+static constexpr unsigned cueWindow=36;
 bool pending(){return delayed!=0;}
 static bool needsRefresh(){return refreshed || pending();}
 void reset(){
@@ -100,7 +103,8 @@ static bool finish(){
         if(delayed){
             // A clip can open or close one confirmed step later on a
             // guest. Never synthesize calls or retain guest pointers.
-            if(++age>8)return reject(events[cursor].kind);
+            if(cursor)age=0;
+            if(++age>cueWindow)return reject(events[cursor].kind);
             std::memmove(events,events+cursor,delayed*sizeof(Event));
         }else age=0;
     }
@@ -112,16 +116,21 @@ bool open(Cpu& c){
     if(!active())return false;
     unsigned name=c.r[5].w[0], hash=2166136261u;
     if(name>=0x100000 && name<=0x2000000-80){
-        for(unsigned i=0;i<80 && ld8(name+i);++i)hash=(hash^ld8(name+i))*16777619u;
+        unsigned i=0;
+        for(;i<80 && ld8(name+i);++i)hash=(hash^ld8(name+i))*16777619u;
         Event e{Start,hash,0};
-        if(!recording && lastStart==hash && (cursor==used || events[cursor].kind!=Start)){
+        // A local trigger may run one step early or fire again just after
+        // teardown. Without P1 authorization return the native "not opened"
+        // result and request a refresh. Never consume a different Start.
+        if(!recording && lastStart!=hash)passPolls(Start);
+        if(!recording && i && i<80 && (cursor==used ||
+           (lastStart==hash && events[cursor].kind!=Start))){
             refreshed=true;
             set32(c.r[2],0);
             c.pc=c.r[31].w[0];
             return true;
         }
-        if(!recording)passPolls(Start);
-        if(consume(e) && e.value==hash){lastStart=hash;return false;}
+        if(i && i<80 && consume(e) && e.value==hash){lastStart=hash;return false;}
     }
     reject(Start);
     set32(c.r[2],0);

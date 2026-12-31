@@ -44,6 +44,7 @@ namespace ps2 { bool roomDatagram(Cpu&,bool); bool interpretRoomChecksum(Cpu&); 
 #include <fstream>
 #include <filesystem>
 #include <vector>
+#include <deque>
 #include "ps2/memory.hpp"
 #include <cstdio>
 #include <cstring>
@@ -995,6 +996,9 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
         nativeProbe::observedCount=0;
         useUsSimulation=candidate && request[7]==12 && reply[0]==0xe4;
         hostAuthority=useUsSimulation && reply[1]==0xa3;
+        // The first input negotiates AUTH3 after align() enters the
+        // session. Standard rooms also need transactional card writes.
+        saveAccess.authoritative=hostAuthority;
         if(hostAuthority)reply[1]=0;
         if(hostAuthority)std::fprintf(stderr,"[room] host authority negotiated P%u\n",participant());
         nativeProbe::discMode=useUsSimulation || (candidate && request[7]==12 && reply[0]==0xe3);
@@ -4906,8 +4910,20 @@ struct HeldFrameWatch {
     }
 };
 struct DiscLoop {
+    struct Action {
+        unsigned tick, binding;
+        unsigned char bytes[nativeProbe::tailBytes];
+    };
+    struct Actions {
+        std::deque<Action> pending[five::limit];
+        unsigned busy=0, reported=0, injected=0;
+        bool supported=false;
+    } actions;
     HeldFrameWatch watch;
     struct Recovery {
+        // Allow a full eight-seat sweep (24 bags, one per tick) plus
+        // request latency and fresh comparisons before isolating a peer.
+        static constexpr unsigned repairTicks=36;
         unsigned staleSince[8]{};
         unsigned first[8]{},last[8]{},good[8]{},unconfirmed=0,pending=0;
         unsigned isolating=0;
@@ -4922,7 +4938,7 @@ struct DiscLoop {
             if(!staleSince[peer])staleSince[peer]=now;
             good[peer]=0;
             unconfirmed|=1u<<peer;
-            return now-staleSince[peer]<12;
+            return now-staleSince[peer]<repairTicks;
         }
         bool enemyTested=false;
         bool observe(unsigned peer,unsigned tick,bool match){
@@ -4935,7 +4951,7 @@ struct DiscLoop {
                 if(!first[peer])first[peer]=tick;
                 good[peer]=0;
                 unconfirmed|=1u<<peer;
-                return last[peer]-first[peer]<12;
+                return last[peer]-first[peer]<repairTicks;
             }
             if((first[peer] || staleSince[peer]) && tick>first[peer] && ++good[peer]>=3){
                 staleSince[peer]=first[peer]=good[peer]=0;
@@ -4996,6 +5012,7 @@ unsigned disconnectDiscRoster(){
 }
 void resetDiscLoop(){
     loop.watch={};
+    loop.actions={};
     loop.recovery={};
     projection::session={};
     projection::wallet::rolls={};
@@ -5305,9 +5322,10 @@ static bool isDiscChat(unsigned channel){
 static void retiredSpeaker(unsigned owner){
     // All peers consume the same seat retirement. Give P1 control of
     // the existing conversation, without re-running the NPC's trigger.
-    if(loop.speaker!=owner)return;
+    if(loop.speaker!=owner && !(loop.closingSeats&(1u<<owner)))return;
     loop.closingSeats&=~(1u<<owner);
-    loop.speaker=loop.closingSeats?0:five::limit;
+    if(!loop.closingSeats)loop.speaker=five::limit;
+    else if(loop.speaker==owner)loop.speaker=0;
     std::fprintf(stderr,"[room] dialogue retired P%u, remaining=%x\n",owner+1,loop.closingSeats);
 }
 static void trackDialogue(unsigned owner,unsigned type){
@@ -5734,6 +5752,20 @@ static bool staleDialogue(unsigned owner,const unsigned char* tail){
     return dialogueIntent(tail) &&
            !validDiscCommand(std::min(owner,3u),tail,loop.speaker,nullptr,owner);
 }
+// Only actor-bound intents can wait. Never split an upgrade/consumption
+// pair or delay a retirement, checksum, chat or dialogue acknowledgement.
+static bool actorAction(const unsigned char* tail){
+    if(tail[0] || !tail[1] || tail[1]>nativeProbe::commandBytes)return false;
+    for(unsigned at=0;at<tail[1];){
+        const auto r=tail+2+at;
+        if(at+3>tail[1] || !r[1] || at+2+r[1]>tail[1])return false;
+        if(r[0]!=ld32(discAddr::inventoryChannel()) && r[0]!=ld32(discAddr::merchantChannel()) &&
+           r[0]!=specializationChannel && !(r[0]==ld32(discAddr::dialogChannel()) && !r[2]) &&
+           !(r[0]==3 && (r[2]<=3 || r[2]==5 || r[2]==13)))return false;
+        at+=2+r[1];
+    }
+    return true;
+}
 static bool discExchange(unsigned char *pads){
     constexpr unsigned stride=nativeProbe::discStride, base=6316;
     unsigned char wire[five::limit*projection::stride]{};
@@ -5749,21 +5781,47 @@ static bool discExchange(unsigned char *pads){
     auto local=loop.table+localSeat*0x44e0+base;
     if(loop.tick && !loop.running)
         std::memcpy(wire+36,local+12*(loop.tick&255),12);
-    if(loop.tick==605 && authorityFaultTest())wire[44]^=1;
+    if(loop.tick>=605 && loop.tick<620 && authorityFaultTest())wire[44]^=1;
     auto view=nativeProbe::session.camera;
     loop.futureView[nativeProbe::session.sent&3]=view;
     std::memcpy(wire+40,&view,2);
     std::memcpy(wire+48,loop.tails[localSeat],nativeProbe::tailBytes);
+    // The relay envelope carries a 16-bit heading between the tick and
+    // checksum. Use its two spare bytes for a capability and a readiness
+    // hint from the last confirmed simulation, never a replacement action.
+    constexpr unsigned actionVersion=0xc7;
+    if(hostAuthority){
+        wire[42]=loop.actions.busy;
+        wire[43]=actionVersion;
+        static const bool inject=os::env("RTA_COMMAND_FAULT")=="1" &&
+            os::env("ROOM_LOOPBACK_ONLY")=="1" && os::env("RTA_READONLY")=="1";
+        if(inject && !loop.actions.injected && actorAction(wire+48)){
+            wire[42]|=1u<<(participant()-1);
+            loop.actions.injected=1;
+        }
+    }
     // Separate gaps in this client's input production from relay waits.
     // Keep wall-clock measurements strictly outside the simulation.
     static unsigned long long previous=0,lastReport=0;
     auto begin=GetTickCount64();
+    auto readiness=[&](unsigned count,unsigned width){
+        if(!hostAuthority)return;
+        loop.actions.reported=0;
+        loop.actions.supported=true;
+        for(unsigned i=0;i<count;++i){
+            const auto sample=wire+i*width;
+            if(!sample[0] && sample[35]==1)continue;
+            if(sample[43]!=actionVersion)loop.actions.supported=false;
+            else loop.actions.reported|=sample[42];
+        }
+    };
     if(five::active){
         projection::Extension ext{};
         projection::send(ext);
         std::memcpy(wire+stride,&ext,sizeof(ext));
         wire[8]=0xf0|five::local;
         if(!callLauncher(11,242,0,wire) || !projection::receive(wire))return false;
+        readiness(five::capacity,projection::stride);
         if(native)for(unsigned i=0;i<five::capacity;++i){
             const auto p=wire+i*projection::stride;
             const unsigned bit=1u<<i;
@@ -5775,21 +5833,24 @@ static bool discExchange(unsigned char *pads){
                     if(!loop.tick)return false;
                     // Never invent a response to a command already in flight.
                     if(!hostAuthority && (loop.speaker==i || (loop.checkReplies&bit)))return false;
-                    if(loop.speaker==i)retiredSpeaker(i);
-                    // An interrupted check cannot count as a successful
-                    // confirmation. Leave saves and new checks disabled
-                    // for the parked party, and drain remaining replies.
+                    if(hostAuthority)retiredSpeaker(i);
+                    // Drain remaining disc replies without treating the
+                    // lost seat as an acknowledgement. Resume saves only
+                    // on a fresh launcher check of all surviving replicas.
                     loop.checkReplies&=~bit;
                     loop.recovery.departed(i);
                     parkedGuests|=bit;
                     loop.closingSeats&=~bit;
                     if(!loop.closingSeats)loop.speaker=five::limit;
-                    saveAccess.permitted=false;
-                    saveAccess.nativeBound=false;
-                    roomNotice.store("Player disconnected - rejoin before saving");
-                    std::fprintf(stderr,"[room] parked guest P%u input=%u tick=%u area=%08x mask=%x saves=off\n",
+                    saveAccess.guestLost();
+                    roomNotice.store("Player disconnected - checking party");
+                    std::fprintf(stderr,"[room] parked guest P%u input=%u tick=%u area=%08x mask=%x saves=pending\n",
                                  i+1,sequence,loop.tick,areaKey,parkedGuests);
                 }
+                // LOST uses the first command byte as a transport marker.
+                // Consume it before projection. Otherwise P5–8 keep it in
+                // the displaced P4 row while P1–3 see an empty command.
+                p[48]=0;
             }else if(parkedGuests&bit)return false;
         }
         // Projecting pads onto four inputs discards the other clients'
@@ -5812,6 +5873,7 @@ static bool discExchange(unsigned char *pads){
             std::memmove(wire+i*stride,from,stride);
         }
     }else if(!callLauncher(11,stride,0,wire))return false;
+    else readiness(seats,stride);
     auto end=GetTickCount64();
     auto gap=previous?begin-previous:0;
     previous=end;
@@ -5840,12 +5902,16 @@ static bool discExchange(unsigned char *pads){
             std::memcpy(loop.tails[i],exit,sizeof exit);
             if(!liveBatch(i,loop.tails[i],DiscStage::validate))return false;
             crashedGuests|=1u<<i;
-            if(hostAuthority && loop.speaker==i)retiredSpeaker(i);
+            if(hostAuthority)retiredSpeaker(i);
+            saveAccess.guestLost();
             loop.recovery.departed(i);
             std::fprintf(stderr,"[room] lost guest P%u exit tick %u\n",i+1,loop.tick);
         }
         if(record[13]){
-            if(!(hostAuthority && dialogueIntent(record+12)) &&
+            // A projected P4 may currently contain a different hero. Keep
+            // the canonical bytes until startDiscFrame restores the owner.
+            if(!(hostAuthority && (dialogueIntent(record+12) ||
+                 (loop.actions.supported && actorAction(record+12)))) &&
                !liveBatch(i,record+12,DiscStage::validate))return false;
             std::memcpy(loop.tails[i],record+12,nativeProbe::tailBytes);
         }
@@ -5924,7 +5990,7 @@ static bool discExchange(unsigned char *pads){
         }
         // The only guest in a pair cannot receive its own damaged report.
         // Corrupt its private copy of P1's report too, never P1's game.
-        if(!i && tick==605 && authorityFaultTest())st32(scratch+20,ld32(scratch+8)^1u);
+        if(!i && tick>=605 && tick<620 && authorityFaultTest())st32(scratch+20,ld32(scratch+8)^1u);
         if(!compare())return false;
         if(diagnostic && ld8(scratch+31))continue;
         if(hostAuthority && !diagnostic){
@@ -6000,7 +6066,8 @@ void beginDiscBrowser(){
         auto& x=nativeProbe::localExtra();
         const bool mapped=five::local<4 || (x.enabled && x.localView && !x.stepping &&
              x.actor && x.index==five::local && ld32(row+0x43d8)==x.actor);
-        saveAccess.nativeBound=five::active && !parkedGuests && mapped && !loadingArea && !loop.reset &&
+        saveAccess.nativeBound=five::active && five::local<five::capacity && !(parkedGuests&(1u<<five::local)) &&
+             mapped && !loadingArea && !loop.reset &&
              !loop.ending && !(nativeEvents.load()&512u) && state==playing &&
              saveAccess.nativeOwner==five::local+1 && localSeat==std::min(five::local,3u) &&
              hero.size()==0x4c30 && !std::memcmp(g_ram+row,hero.data(),32) &&
@@ -6355,6 +6422,9 @@ void endDiscMenuPoll(){
 static bool commitHostStep(){
     if(!transaction::commit())return false;
     authorityHeroes::presentParty();
+    loop.actions.busy=0;
+    for(unsigned i=0;i<authorityHeroes::roster();++i)
+        if(!authorityHeroes::actor(i))loop.actions.busy|=1u<<i;
     if(!localSeat)return true;
     using namespace authorityRecovery;
     unsigned flags=0;
@@ -6403,6 +6473,33 @@ static bool dialogueOpen(const unsigned char* tail){
     }
     return false;
 }
+// Checks run outside loop.running, after restoring P4. A gate task can
+// yield with a different owner mounted in this row for several frames.
+static bool actionReady(unsigned seat){
+    if(seat>=3)for(const auto& x:nativeProbe::extras)
+        if(x.enabled && (x.stepping || x.gateBorrowed || x.localView))return false;
+    auto actor=authorityHeroes::read(authorityHeroes::hero(seat)+0x43d8);
+    return fifth::melee::valid(actor) && ld32(actor+968)==std::min(seat,3u) &&
+           (seat<4 || actor==nativeProbe::extras[seat-4].actor);
+}
+// Sell/drop/consume use a mutable bag index rather than an item token.
+// Pin that slot's contents before waiting. A changed cell cancels the
+// entire operation, including both halves of an upgrade.
+static unsigned actionBinding(unsigned seat,const unsigned char* tail){
+    unsigned digest=2166136261u;
+    for(unsigned pos=0;pos<tail[1];){
+        const auto p=tail+2+pos;
+        pos+=2+p[1]; // actorAction already checked the record boundaries
+        if(p[1]!=13 || (p[0]!=ld32(discAddr::inventoryChannel()) &&
+           p[0]!=ld32(discAddr::merchantChannel())))continue;
+        const unsigned slot=authorityHeroes::read(p+6);
+        if(slot>=64 || p[12]>=3)return 0;
+        auto bag=authorityHeroes::hero(seat)+0x130+0x1208*p[12];
+        if(slot>=authorityHeroes::read(bag+0x1200))return 0;
+        digest=authorityHeroes::mix(digest,bag+72*slot,72);
+    }
+    return digest;
+}
 // Commit only the actions the host validated against the canonical roster.
 // A relay input is an intent. Require the identical ordered batch from P1
 // before resolving item tokens, consuming a gem or advancing dialogue.
@@ -6412,13 +6509,55 @@ static bool approveDiscActions(){
     if(count<2 || count>five::limit)return false;
     unsigned char batch[20+five::limit*tailBytes]{};
     unsigned length=20,mask=0,pending=loop.checkReplies,deny=0;
-    unsigned opener=loop.speaker,stale=0;
+    unsigned opener=loop.speaker,stale=0,hold=0,cancel=0,queued=0;
+    auto& actions=loop.actions;
     for(unsigned i=0;i<count;++i){
         auto tail=i<4?loop.tails[i]:extras[i-4].tail;
         if(tail[1]>commandBytes)return false;
+        const unsigned bit=1u<<i;
+        auto& queue=actions.pending[i];
+        const bool gone=(parkedGuests|retiredGuests|crashedGuests|loop.departing)&bit;
+        if(gone)queue.clear();
+        // Do not stall the simulation or delay control records. Each seat
+        // has an independent bounded FIFO of original wire bytes only.
+        if((!tail[1] || actorAction(tail)) && (!queue.empty() || (actions.supported && tail[1]))){
+            if(tail[1]){
+                if(queue.size()<16){
+                    auto& next=queue.emplace_back();
+                    next.tick=loop.tick;
+                    next.binding=localSeat?0:actionBinding(i,tail);
+                    std::memcpy(next.bytes,tail,tailBytes);
+                }else if(participant()==i+1){
+                    roomNotice.store("Action queue full - try again");
+                    if(tail[2]==specializationChannel)loop.queuedSpecialization=loop.specializationSent=0;
+                }
+            }
+            auto& first=queue.front();
+            queued|=bit;
+            std::memcpy(tail,first.bytes,tailBytes);
+            if(!localSeat){
+                // A final in-flight action can trail the owner's exit.
+                // Acknowledge its bytes but never reopen a retired row.
+                if(gone || loop.tick-first.tick>=30)cancel|=bit;
+                else if((actions.reported&bit) || !actionReady(i))hold|=bit;
+                else if(!first.binding || first.binding!=actionBinding(i,tail))cancel|=bit;
+            }
+        }
         if(tail[1]){
             mask|=1u<<i;
-            if(!localSeat && staleDialogue(i,tail)){
+            if(!localSeat && (queued&bit)){
+                if(!((hold|cancel)&bit)){
+                    // Revalidate against the current actor and bag before any
+                    // EE handler runs. A stale retry cannot partially apply.
+                    const auto prior=problem;
+                    if(!(i<4?liveBatch(i,tail,DiscStage::validate,&pending,i):
+                         dispatchExtraInventory(extras[i-4],true))){
+                        if(queue.front().tick==loop.tick)return false;
+                        problem=prior;
+                        cancel|=bit;
+                    }
+                }
+            }else if(!localSeat && staleDialogue(i,tail)){
                 stale|=1u<<i;
                 std::fprintf(stderr,"[room] host denied late dialogue P%u tick=%u type=%u speaker=%u closing=%x\n",
                              i+1,loop.tick,tail[4],loop.speaker,loop.closingSeats);
@@ -6426,7 +6565,7 @@ static bool approveDiscActions(){
             // Two simultaneous NPC interactions must not take turns owning
             // the same scene. P1 grants the first seat's whole interaction.
             // Never discard just one part of a compound transaction.
-            if(!localSeat && dialogueOpen(tail)){
+            if(!localSeat && !((hold|cancel)&bit) && dialogueOpen(tail)){
                 if(opener==five::limit)opener=i;
                 else if(opener!=i)deny|=1u<<i;
             }
@@ -6435,8 +6574,8 @@ static bool approveDiscActions(){
         length+=2+tail[1];
     }
     if(!mask)return true;
-    if(!localSeat && !extraInventory(true,stale))return false;
-    deny|=stale;
+    if(!localSeat && !extraInventory(true,stale|queued))return false;
+    deny|=stale|(hold<<8)|(cancel<<16);
     if(!++authoritySerial)return false;
     const unsigned header[]={0x31434143,authoritySerial,loop.tick,count};
     std::memcpy(batch,header,sizeof header);
@@ -6450,7 +6589,33 @@ static bool approveDiscActions(){
     if(received!=length || std::memcmp(batch,reply,16) ||
        std::memcmp(batch+20,reply+20,length-20))return false;
     std::memcpy(&deny,reply+16,4);
-    if(deny&~mask)return false;
+    // All participants compare the same head before changing their FIFO.
+    // Older rooms use only the original low byte for dialogue denial.
+    hold=(deny>>8)&255;
+    cancel=deny>>16;
+    deny&=255;
+    if((deny&~mask) || ((hold|cancel)&~queued) || (hold&cancel) || (deny&(hold|cancel)))return false;
+    for(unsigned i=0;i<count;++i)if(queued&(1u<<i)){
+        auto tail=i<4?loop.tails[i]:extras[i-4].tail;
+        auto& queue=actions.pending[i];
+        const unsigned age=loop.tick-queue.front().tick;
+        if(hold&(1u<<i)){
+            if(age>=30)return false;
+            if(!age)std::fprintf(stderr,"[room] host deferred P%u tick=%u channel=%u\n",i+1,loop.tick,tail[2]);
+            tail[1]=0;
+            continue;
+        }
+        if(cancel&(1u<<i)){
+            std::fprintf(stderr,"[room] host cancelled P%u tick=%u age=%u channel=%u\n",i+1,loop.tick,age,tail[2]);
+            if(participant()==i+1){
+                roomNotice.store("Action no longer available - try again");
+                if(tail[2]==specializationChannel)loop.queuedSpecialization=loop.specializationSent=0;
+            }
+            tail[1]=0;
+        }else if(age && !(deny&(1u<<i)))
+            std::fprintf(stderr,"[room] host resumed P%u tick=%u age=%u channel=%u\n",i+1,loop.tick,age,tail[2]);
+        queue.pop_front();
+    }
     for(unsigned i=0;i<count;++i)if(deny&(1u<<i)){
         auto tail=i<4?loop.tails[i]:extras[i-4].tail;
         if(!dialogueOpen(tail) && !dialogueIntent(tail))return false;
@@ -7354,6 +7519,10 @@ void finishDiscFrame(){
         loop.authorityFailure=true;
         saveAccess.setRecovering(true);
     }
+    if(hostAuthority && !loop.authorityFailure && !transaction::confirmRoute()){
+        loop.authorityFailure=true;
+        saveAccess.setRecovering(true);
+    }
     if(!loop.presenting)loop.simulationSeed=ld32(discAddr::seed());
     else st32(discAddr::seed(),loop.simulationSeed);
     // Replay four equipment requests through the real disc producer. Simulate
@@ -7877,6 +8046,17 @@ void finishDiscFrame(){
     };
     // finishDiscFrame follows presentation, with the confirmed input
     // already consumed. Opening the local browser here cannot replay it.
+    // Disposable small-room replay: create a private slot, then overwrite
+    // it after the test relay removes a guest. CON guests take the normal
+    // host checkpoint invitation instead of opening a second browser.
+    if((loop.tick==720 || loop.tick==2400) && !loop.reset && !loop.ending && !five::active &&
+       os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_SMALL_SAVE_REPLAY")=="1" &&
+       os::env("ROOM_LOOPBACK_ONLY")=="1" && os::env("RTA_READONLY")=="0"){
+        if(!lobbyState.con || !localSeat)openSaveBrowser(localSeat);
+        std::fprintf(stderr,"[room] small save P%u tick=%u mode=%d checks=%u recovering=%u\n",
+                     localSeat+1,loop.tick,int(ld32(discAddr::browser())),saveAccess.survivorChecks,
+                     unsigned(saveAccess.recovering));
+    }
     if(loop.guestOffer){
         if(loop.reset || loop.ending || (loop.departing & ~retiredGuests) || loop.tick-loop.guestOffer>300)
             loop.guestOffer=0;
@@ -7921,11 +8101,12 @@ void finishDiscFrame(){
        loop.tick%50==0 && os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_MENU")=="1")
         std::fprintf(stderr,"[room] disc menu %u owners %d %d active %u pause %u\n",loop.tick,
                      int(ld32(regional(0x4f4074,0x4f5974u))),int(ld32(regional(0x4f40e8,0x4f59e8u))),ld32(regional(0x4f3f48,0x4f5848u)),ld32(regional(0x41b4f4,0x41cdf4u)));
-    if(extra.enabled && loop.tick>=1170 && loop.tick<=1770 && loop.tick%60==30 &&
-       os::env("RTA_FIVE_REPLAY")=="1" && os::env("RTA_NATIVE_MENU_REPLAY")=="1"){
+    if(loop.tick>=1170 && loop.tick<=1770 && loop.tick%60==30 &&
+       ((extra.enabled && os::env("RTA_FIVE_REPLAY")=="1" && os::env("RTA_NATIVE_MENU_REPLAY")=="1") ||
+        (os::env("ROOM_LOOPBACK_ONLY")=="1" && os::env("RTA_NATIVE_MENU_REPLAY")=="all"))){
         const unsigned panel=regional(0x4f4040,0x4f5940u);
         std::fprintf(stderr,"[room] native menu P%u tick=%u owner=%d other=%d active=%u page=%d\n",
-            five::local+1,loop.tick,int(ld32(panel+52)),int(ld32(panel+0x74+52)),
+            (five::active?five::local:localSeat)+1,loop.tick,int(ld32(panel+52)),int(ld32(panel+0x74+52)),
             ld32(regional(0x4f3f48,0x4f5848u)),int(ld32(panel+80)));
     }
     // Ask the disc to activate the real hub checkpoint from P2.
@@ -8462,7 +8643,6 @@ void align(unsigned long long frame) {
         importSignal={};
         const bool expanded=five::active && !os::env("RTA_NATIVE_PARTY").empty();
         saveAccess.enter(localSeat,seats,expanded?five::local+1:0);
-        saveAccess.authoritative=hostAuthority;
         state = playing;
         std::fprintf(stderr,"[room] barrier at frame %llu\n",frame);
     }
@@ -9113,8 +9293,12 @@ void checkCharacters(){
         for(unsigned j=0;j<sizeof owner;++j)digest=(digest^bytes[j])*16777619u;
         std::memcpy(hashes+16,&digest,4);
     }
-    if(seats>1 && callLauncher(10,0,0,hashes) && hashes[0]){
-        if(hashes[0]>1){
+    if(seats>1 && callLauncher(10,0,0,hashes)){
+        if(!(crashedGuests&~retiredGuests) && saveAccess.survivorCheck(hashes[0]==1 && !hashes[1]))
+            std::fprintf(stderr,"[room] survivor saves verified P%u input=%u area=%08x absent=%x\n",
+                         participant(),sequence,areaKey,parkedGuests|retiredGuests);
+        if(!hashes[0])return;
+        if(hashes[0]>1 || hashes[1]){
             std::fprintf(stderr,"[room] divergent character mask %u tick %u area %08x input %u\n",unsigned(hashes[1]),loop.tick,areaKey,sequence);
             if(five::active)for(unsigned i=0;i<3;++i)if(hashes[1]&(1u<<i)){
                 auto a=projection::wallet::read(i);

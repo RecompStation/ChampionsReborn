@@ -247,6 +247,47 @@ static bool start(){
     live=true;
     return true;
 }
+// The presentation pass may let a local input callback change the route
+// after commit. Reapply only this step's validated P1 outcome before the
+// loader hashes the destination. No dialogue callback or reward is replayed.
+static bool confirmRoute(){
+    if(!localSeat || loop.reset || loadingArea || result.area!=areaKey ||
+       result.tick!=loop.tick)return true;
+    const bool probe=loop.tick==620 && authorityFaultTest();
+    if(!probe && !loop.presenting)return true;
+    if(!probe && loop.speaker==result.speaker && loop.closingSeats==result.closing &&
+       ((!result.destination[0] && !result.routeClear) || (destinationAddress &&
+        !std::memcmp(g_ram+destinationAddress,result.destination,questDecision::routeSize(result.destination)))))
+        return true;
+    if(probe){
+        loop.speaker=result.speaker?0:five::limit;
+        if(!destinationAddress || (!result.destination[0] && !result.routeClear))return false;
+        if(result.destination[0])st8(destinationAddress,0);
+        else{
+            bool found=false;
+            for(unsigned at=discAddr::levels();at<discAddr::levelsEnd();at+=8){
+                const auto* local=g_ram+at;
+                const unsigned size=questDecision::routeSize(local);
+                if(!catalogLevel(local,size) || !std::memcmp(local,"intro",6))continue;
+                std::memcpy(g_ram+destinationAddress,local,size);
+                found=true;
+                break;
+            }
+            if(!found)return false;
+        }
+    }
+    const bool prior=questDecision::corrected;
+    questDecision::corrected=false;
+    if(!questDecision::applyRoute(result.speaker,result.closing,result.destination,result.routeClear))return false;
+    if(questDecision::corrected){
+        authorityRecovery::corrected(authorityRecovery::checks);
+        saveAccess.setRecovering(true);
+        std::fprintf(stderr,"[room] host corrected dialogue and travel tick=%u\n",loop.tick);
+    }
+    questDecision::corrected|=prior;
+    return !probe || (loop.speaker==result.speaker && loop.closingSeats==result.closing &&
+        !std::memcmp(g_ram+destinationAddress,result.destination,questDecision::routeSize(result.destination)));
+}
 static bool commit(){
     if(!live || failed)return false;
     if(loop.tick==630 && authorityFaultTest() && os::env("RTA_TEST_EVENT_REPAIR")=="1"){

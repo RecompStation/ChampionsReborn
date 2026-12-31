@@ -26,12 +26,11 @@ same colours as the HUD. The window closes after ten seconds without new
 messages unless you are typing. Starting a draft brings recent messages
 back into view.
 
-On a compatible relay, a lost guest's hero keeps the same seat and receives
-neutral controls. The hero remains in the world and may take damage.
-Saving is disabled for everyone in that expanded session. Start a fresh room
-to regroup. A replacement can join only before the campaign starts. Host
-loss, a voluntary party exit or a loss during an unsafe operation such as
-the speaker leaving mid-dialogue can still end the room.
+On a compatible relay, a lost guest's hero in an expanded room keeps the
+same seat and receives neutral controls. The hero remains in the world and
+may take damage. The remaining players can save again after a fresh character
+check. A replacement can join only before the campaign starts. Host loss
+or a voluntary party exit can still end the room.
 
 ### Host authority
 
@@ -42,6 +41,13 @@ path. The original five-player prototype stays on its existing protocol.
 
 Each client runs the native game and predicts movement. The host approves
 ordered commands for equipment, inventory, merchants, dialogue and travel.
+When a character is temporarily unavailable, the host can hold that player's
+commands for up to 30 simulation steps. Other players can keep acting.
+The host checks the owner and inventory again before applying the original
+command. A changed item, expired action or departed owner cancels the action.
+Retry if the game says the action is no longer available. All clients need
+the updated runtime for this feature.
+
 The host starts the step with a common seed, speaker, party and world state,
 and any checkpoint revival. It then runs the step first. Guests consume the
 host's combat values, death decisions, rewards, enemy actions, targets,
@@ -54,6 +60,10 @@ animation and sound stay local.
 These guarantees depend on matching native hooks and the AUTH3 room
 service. The host orders cinematic starts, clock advances, skips and
 completion. Guests run the native callbacks against their local scripts.
+An early guest trigger waits for authorization. A delayed guest can consume
+the ordered cues for up to 36 steps per unresolved cue. P1's speaker,
+completion mask and catalogue destination are checked again after guest
+presentation so a local callback cannot replace the confirmed transition.
 An incompatible callback sequence can still stop the affected simulation.
 The relay can replay recent missing messages for the original seat. It
 cannot run the campaign or take over if the host quits.
@@ -64,10 +74,17 @@ replaying rewards. A late dialogue action may be declined by the host if
 its speaker has already left. Unverifiable owners and malformed records
 still stop the affected simulation.
 
-Clients pause saving during a checksum disagreement. Three consecutive
-matching checks clear that peer's warning. An ongoing mismatch at 12 ticks
+Clients pause saving during a checksum disagreement. The first dispute
+triggers a world refresh and a full rotation through all party bags, one
+per step (up to 24). Three consecutive matching checks clear that peer's
+warning. An ongoing mismatch at 36 ticks
 lets the host isolate the affected guest. In an expanded room the lost
-seat stays parked and saving stays disabled for the rest of the session.
+seat stays parked. A guest loss interrupts staged writes. The launcher
+compares every hero on all surviving clients every 300 inputs. The first
+response after the loss may be cached, so only a later matching result
+can clear the save hold. A new loss restarts the check. Pending repairs
+and unresolved mismatches continue to block saving. Players must reopen
+the browser and confirm a new write after an interrupted save.
 Guests request fresh state when checks disagree, including specific
 inventory bags. The host rotates through requested bags so repeated
 requests for one player cannot delay everyone else indefinitely.
@@ -83,8 +100,9 @@ the original seat while both the game and launcher remain running.
 
 Run `python engine/tests/room_stress.py --cases authority --players 2 8`
 for private mixed-region fault tests. They interrupt guest and host sockets,
-perturb position and random state, create and remove a test drop, and send a
-bad checksum. Each guest also tests an extra strike callback and a missed
+perturb position and random state, create and remove a test drop, and send
+15 bad checksums. They overwrite the guest's speaker and destination after
+commit and verify both are restored. Each guest also tests an extra strike callback and a missed
 pickup, then checks for a confirmed recovery. The expanded RTA case also checks enemy registration recovery
 and checkpoint revival. Use
 `--cases regression --players 2 --lockstep` for a fallback comparison.
@@ -265,13 +283,16 @@ so they also work without game files.
 ```powershell
 ./engine/tools/portable/python/python.exe -B engine/tests/room_stress.py --cases offline network --all-regions
 ./engine/tools/portable/python/python.exe -B engine/tests/room_stress.py --cases regression disconnect
+./engine/tools/portable/python/python.exe -B engine/tests/room_stress.py --cases solo parity survivor-save
+./engine/tools/portable/python/python.exe -B engine/tests/room_stress.py --cases survivor-save --players 8 --crash-seat 4
 ./engine/tools/portable/python/python.exe -B engine/tests/room_stress.py --cases disconnect --players 5 --crash-seat 4
 ./engine/tools/portable/python/python.exe -B engine/tests/room_stress.py --cases revive --campaign rta --players 8
 ./engine/tools/portable/python/python.exe -B engine/tests/room_stress.py --cases roster interaction wipe save --players 8
 ./engine/tools/portable/python/python.exe -B engine/tests/room_stress.py --cases endurance --minutes 30 --players 8
 ```
 
-Run without arguments for all cases, both campaigns and party sizes 2–8.
+Run without arguments for all cases, both campaigns and party sizes 1–8.
+The solo case runs once per region regardless of the multiplayer sizes selected.
 Use `--campaign rta` or `--campaign con` to narrow a run. The game tests
 require current US and EU runners. CON also needs the same four current edition pairs in
 `engine/build/native8-con/con-assets` for every party size. Live rooms alternate US and EU clients. CON mixes
@@ -281,6 +302,14 @@ Expanded parties record each client's view in a separate `frames*` folder.
 
 | Case | Sizes | What it checks |
 | --- | --- | --- |
+| solo | 1 | Host starts with an empty lobby on each regional edition |
+| all-menus | 2–8 | Every controller opens all six pages, goes back, exits and toggles pause simultaneously |
+| menus | 5–8 | Only P5–8 navigate and pause while the first four stay idle |
+| defer | 2–8 | Delays character commands and checks that the original batches resume, including rotating shoppers in expanded rooms |
+| parity | 2–8 | Simultaneous menus during a run with delayed commands, reconnects, dialogue and travel correction, and a full inventory refresh |
+| recovery | 5–8 | Combines the host recovery probes with rotating merchants, concurrent equipment changes, a party wipe and revival |
+| survivor-save | 2–8 | Disrupts a guest connection and checks disposable save generations and owners after recovery |
+| isolate | 2–8 | Forces persistent checksum drift on a single guest and verifies continued play on the other machines |
 | offline | Shared hooks | Combat, party survival masks, equipment, currency, checkpoint ownership, save isolation and launcher configuration |
 | network | 2–8 | Lobby exit and rejoin, delayed inputs, a temporary stall, live guest and host loss, restart and missing input timeout. Also drops inbound UDP on a separate direct pair to exercise relay fallback. |
 | regression | 2–4 | Seat assignment, shared world state and continued simulation in the original party layout |

@@ -253,6 +253,36 @@ int main(){
         c.data[0]=17;c.data[1]=23;
         auto prior=c.data;
         auto priorIdentity=c.guestIdentity;
+        // Losing any other guest invalidates an overwrite, including
+        // after the final card command. A cached pre-loss report, a
+        // second loss or browser restart must never unlock that write.
+        if(players>2 || !peer){
+            begin();
+            send(0x82);
+            send(0x42,88);
+            s.guestLost();
+            assert(s.temporary() && s.interrupted && !s.nativeBound);
+            assert(!s.survivorCheck(true));
+            s.guestLost();
+            assert(!s.survivorCheck(true));
+            assert(!s.survivorCheck(false));
+            assert(s.survivorCheck(true));
+            assert(!room::privateSave.defer(1));
+            assert(c.data==prior && c.guestIdentity==priorIdentity);
+            s.guestLost();
+            begin();
+            assert(s.temporary() && s.interrupted);
+            assert(!s.survivorCheck(false));
+            assert(!s.survivorCheck(false));
+            s.setRecovering(true);
+            assert(s.survivorCheck(true));
+            begin();
+            assert(s.temporary());
+            s.setRecovering(false);
+            assert(s.temporary());
+            assert(!room::privateSave.defer(1));
+            assert(c.data==prior && c.guestIdentity==priorIdentity);
+        }
         for(unsigned kind=0;kind<3;++kind){
             begin();
             assert(!s.temporary());

@@ -6,7 +6,7 @@ constexpr unsigned checks=1,heroes=2,world=4,resumed=8,all=15;
 struct Requests {
     unsigned area=0,tick=0,serial=0;
     unsigned reasons=0,bags=0,waiting=0,sentAt=0;
-    unsigned queued=0,settle=0,nextBag=0;
+    unsigned queued=0,settle=0,nextBag=0,disputed=0;
     bool sent=false;
 };
 static Requests state;
@@ -57,6 +57,18 @@ static unsigned publish(unsigned count,unsigned& detail){
     epoch();
     unsigned reasons=state.reasons;
     state.reasons=0;
+    // A damaged report alone cannot identify the divergent owner/bag.
+    // On the first dispute send a complete rotation as well as a fresh
+    // world. Coalesce simultaneous reports without restarting the cursor.
+    // Guests compare canonical item hashes and keep equal local items.
+    const unsigned newlyDisputed=loop.recovery.unconfirmed&~state.disputed;
+    state.disputed=loop.recovery.unconfirmed;
+    if(newlyDisputed){
+        state.bags|=(1u<<(count*authorityHeroes::groups))-1;
+        reasons|=checks;
+        std::fprintf(stderr,"[room] host state sweep tick=%u peers=%x bags=%u\n",
+                     loop.tick,newlyDisputed,count*authorityHeroes::groups);
+    }
     if(loop.recovery.unconfirmed && (!state.sent || loop.tick-state.sentAt>=12)){
         reasons|=checks;
         state.sentAt=loop.tick;

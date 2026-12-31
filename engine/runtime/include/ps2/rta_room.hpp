@@ -222,6 +222,24 @@ struct SaveAccess {
     bool nativeBound=false;
     void (*commitNative)()=nullptr;
     bool stagedSave() const {return network && (authoritative || nativeOwner);}
+    // Character checks run every 300 inputs and the launcher may return
+    // the previous interval's result. Discard that first response after
+    // a roster change. Only a fresh match from all survivors can unlock
+    // new writes, independently of the per-frame authority repair gate.
+    unsigned survivorChecks=0;
+    void guestLost(){
+        if(!stagedSave())return;
+        survivorChecks=2;
+        if(permitted)interrupted=true;
+        permitted=nativeBound=false;
+    }
+    bool survivorCheck(bool matched){
+        if(!survivorChecks)return false;
+        if(survivorChecks==2){--survivorChecks;return false;}
+        if(!matched)return false;
+        survivorChecks=0;
+        return true;
+    }
     void setRecovering(bool active){
         recovering=active;
         // A whole refresh may start and finish between two card commands.
@@ -237,11 +255,12 @@ struct SaveAccess {
     }
     void enter(unsigned slot,unsigned count,unsigned logicalOwner=0){
         network=true; authoritative=recovering=false; local=slot; players=count; resetBrowser();
+        survivorChecks=0;
         nativeOwner=logicalOwner;
         nativeEpoch=revision;
     }
     void leave(){
-        network=false; authoritative=recovering=false; nativeOwner=0; resetBrowser();
+        network=false; authoritative=recovering=false; nativeOwner=survivorChecks=0; resetBrowser();
     }
     void open(unsigned slot,unsigned address=0){
         resetBrowser();
@@ -251,9 +270,9 @@ struct SaveAccess {
     bool watching() const { return network && (owner>=players || owner!=local); }
     void confirm(unsigned slot){
         permitted=network && !watching() && slot==owner;
-        if(permitted && stagedSave() && recovering)interrupted=true;
+        if(permitted && stagedSave() && (recovering || survivorChecks))interrupted=true;
     }
-    bool temporary() const {return network && (recovering || interrupted || !permitted || (nativeOwner && !nativeBound));}
+    bool temporary() const {return network && (recovering || survivorChecks || interrupted || !permitted || (nativeOwner && !nativeBound));}
 };
 inline SaveAccess saveAccess;
 // Even values identify the current area. The low bit marks a confirmed

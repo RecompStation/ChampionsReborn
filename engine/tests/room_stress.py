@@ -12,7 +12,25 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "engine/build"
 CASES = ("offline", "network", "regression", "authority", "disconnect", "roster", "interaction", "menus", "revive", "wipe", "save", "endurance",
-         "loot", "dialogue", "gate", "shop", "isolate")
+         "loot", "dialogue", "gate", "shop", "isolate", "all-menus", "defer", "survivor-save", "solo", "parity", "recovery")
+
+
+def audit_repair(trace, players):
+    # The probe disturbs 15 consecutive checks. Only count the host's own
+    # refreshes, not requests or the periodic inventory sampling.
+    sweep = re.search(r"\[room\] host state sweep tick=(6\d\d) peers=[0-9a-f]+ bags=(\d+)", trace)
+    if not sweep or int(sweep[2]) != players * 3:
+        return "Missing full-party inventory sweep"
+    start, count = map(int, sweep.groups())
+    bags = {int(detail) for tick, detail in re.findall(
+        r"\[room\] host refresh tick=(\d+) flags=[0-9a-f]+ detail=(\d+)", trace)
+        if start <= int(tick) < start + 36 and int(detail) < count}
+    if len(bags) != count:
+        return f"Only {len(bags)} of {count} inventory bags refreshed"
+    for seat in range(2, players+1):
+        if not re.search(rf"\[room\] host convergence P{seat} tick=62\d\b", trace):
+            return f"Missing host confirmation after prolonged drift on P{seat}"
+    return None
 
 
 def audit_soak(folder, minutes, expected):
@@ -69,9 +87,9 @@ def main():
     parser.add_argument("--test-bin", type=Path, help="Use a separate RoomTests output folder for concurrent runs")
     parser.add_argument("--audit", type=Path, help="Recheck an existing endurance test directory")
     args = parser.parse_args()
-    if args.lockstep and {"authority","isolate"}.intersection(args.cases):
+    if args.lockstep and {"authority","isolate","defer","survivor-save","parity","recovery"}.intersection(args.cases):
         parser.error("Choose non-authority cases for --lockstep")
-    if args.crash_seat and (not {"disconnect","isolate"}.intersection(args.cases) or min(args.players)<max(5,args.crash_seat)):
+    if args.crash_seat and (not {"disconnect","isolate","survivor-save"}.intersection(args.cases) or min(args.players)<max(5,args.crash_seat)):
         parser.error("--crash-seat requires expanded disconnect tests containing that seat")
     if args.audit:
         audit_soak(args.audit, args.minutes, max(args.players))
@@ -90,9 +108,9 @@ def main():
     dll = ["dotnet", str(test_bin / "RoomTests.dll")]
 
     def run(name, command, **env):
-        if args.chat and "--native-actor" in command:
+        if args.chat and "--native-actor" in command and "--crash-guest" not in command and "--desync-guest" not in command:
             env["RTA_DISC_CHAT"]="1"
-        if name.endswith("-authority"):
+        if "--authority-drift" in command:
             env["RTA_TEST_DROP_REPAIR"]="1"
         log = reports / (name + ".log")
         start = time.monotonic()
@@ -120,14 +138,26 @@ def main():
                         entry["audit_error"] = line.strip()
                         code = entry["exit"] = 1
                         break
-        if not code and name.endswith("-authority"):
+        if not code and "--authority-drift" in command:
             trace = log.read_text(errors="replace")
+            repair = audit_repair(trace, int(name.split("-")[1]))
+            if repair:
+                entry["audit_error"] = repair
+                code = entry["exit"] = 1
             resumed = re.findall(r"forced reconnect resumed P(\d+) serial=(\d+)", trace)
             if "native drop repair verified" not in trace:
                 entry["audit_error"] = "Missing native drop creation/removal"
                 code = entry["exit"] = 1
             if sorted(resumed) != [("1", "600"), (name.split("-")[1], "300")]:
                 entry["audit_error"] = "Missing host or guest reconnect confirmation"
+                code = entry["exit"] = 1
+        if not code and env.get("RTA_COMMAND_FAULT") == "1":
+            trace = log.read_text(errors="replace")
+            held = re.findall(r"host deferred P(\d+) tick=(\d+) channel=(\d+)", trace)
+            resumed = [(seat, str(int(tick)-int(age)), channel) for seat, tick, age, channel in
+                       re.findall(r"host resumed P(\d+) tick=(\d+) age=(\d+) channel=(\d+)", trace)]
+            if not held or sorted(held) != sorted(resumed):
+                entry["audit_error"] = f"Deferral mismatch: {held} vs {resumed}"
                 code = entry["exit"] = 1
         if not code and name.endswith("-endurance"):
             try:
@@ -154,6 +184,10 @@ def main():
         run("launcher", dll + ["--launcher-modes"])
     for campaign in (("rta", "con") if args.campaign == "both" else (args.campaign,)):
         con = ["--native-con"] if campaign == "con" else []
+        if "solo" in args.cases:
+            for region, flags in (("us", []), ("eu", ["--eu-host", "--eu-guest", "--con-eu"])):
+                run(f"{campaign}-1-solo-{region}", dll + ["--game", "--launcher-defaults", "--profile",
+                    "--small-party-stress", "--host-only", "--keep-artifacts"] + con + flags)
         for n in sorted(set(args.players)):
             prefix = f"{campaign}-{n}-"
             size = f"--native-count={n}"
@@ -168,6 +202,16 @@ def main():
             game = dll + ["--game", "--launcher-defaults", "--profile", "--mixed", "--keep-artifacts"] + con
             if n <= 4:
                 small = game + ["--small-party-stress"] + {2:["--party-pair"], 3:["--party-trio"], 4:[]}[n]
+                if "all-menus" in args.cases:
+                    run(prefix+"all-menus", small + ["--all-menus"])
+                if "parity" in args.cases:
+                    run(prefix+"parity", small + ["--all-menus", "--authority-drift"],
+                        RTA_TEST_RECONNECT="1", RTA_COMMAND_FAULT="1", RTA_DISC_SKILLS="1")
+                if "defer" in args.cases:
+                    run(prefix+"defer", small, RTA_COMMAND_FAULT="1", RTA_DISC_SKILLS="1")
+                if "survivor-save" in args.cases:
+                    flags = {2:["--party-trio", "--last-guest"], 3:["--party-trio"], 4:[]}[n]
+                    run(prefix+"survivor-save", game + ["--small-party-stress", "--crash-guest", "--small-save-replay"] + flags)
                 if "regression" in args.cases:
                     run(prefix+"regression", small)
                 if "authority" in args.cases:
@@ -180,6 +224,13 @@ def main():
                     run(prefix+"guest-crash", game + ["--small-party-stress", "--crash-guest"] + flags)
                 continue
             game += ["--party-five", "--native-actor", "--native-distinct", size]
+            if "parity" in args.cases:
+                run(prefix+"parity", game + ["--all-menus", "--authority-drift"],
+                    RTA_TEST_RECONNECT="1", RTA_COMMAND_FAULT="1")
+            if "all-menus" in args.cases:
+                run(prefix+"all-menus", game + ["--all-menus"])
+            if "defer" in args.cases:
+                run(prefix+"defer", game + ["--native-interaction-replay", "--mixed-classes"], RTA_COMMAND_FAULT="1")
             if "authority" in args.cases:
                 duel = campaign == "rta"
                 run(prefix+"authority", game + ["--authority-drift"] +
@@ -192,6 +243,12 @@ def main():
             if "menus" in args.cases:
                 run(prefix+"menus", game + ["--native-menu-replay"])
             game += ["--mixed-classes"]
+            if "recovery" in args.cases:
+                run(prefix+"recovery", game + ["--native-interaction-replay", "--native-wipe-replay",
+                    "--authority-drift"], RTA_TEST_RECONNECT="1", RTA_COMMAND_FAULT="1")
+            if "survivor-save" in args.cases:
+                seat = [f"--crash-seat={args.crash_seat}"] if args.crash_seat else []
+                run(prefix+"survivor-save", game + ["--native-save-replay", "--crash-guest"] + seat)
             if "loot" in args.cases:
                 run(prefix+"loot", game + ["--native-loot-replay"])
             if campaign == "rta":

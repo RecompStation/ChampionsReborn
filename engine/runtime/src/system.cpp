@@ -1,5 +1,4 @@
 #include "ps2/rta_room.hpp"
-#include "ps2/rta_fifth.hpp"
 #include "ps2/rta_campaign.hpp"
 #include "ps2/rta_speech.hpp"
 #include "dmac.hpp"
@@ -304,12 +303,6 @@ void latch_pads() {
     }else if(online && room::phase()!=room::playing){online=false;apply=15;}
 #endif
     quick::pads_hook(pads, apply);
-    // The offline prototype resumes a four-player snapshot. Keep the three
-    // unassigned seats connected even without physical controllers.
-    if(fifth::enabled()){
-        for(unsigned i=1;i<4;++i)pads[i].connected=true;
-        apply|=14;
-    }
     if(visual::nativeStartup){
         unsigned select=0;
         for(unsigned i=0;i<4;++i)

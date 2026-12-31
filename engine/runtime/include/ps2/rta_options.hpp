@@ -1426,7 +1426,7 @@ struct RtaOptions {
                     }
                 }
                 if(i==0)show(codeEntry);
-                else{room::openRoom(enhanced()?5:4,0,enhanced());show(waitingRoom);}
+                else{room::openRoom(4,0,enhanced());show(waitingRoom);}
             }
         }else if(screen==trustHost && yes && i==1 && room::phase()==room::needTrust){
             room::campaign.assign(RtaParty::size,0);
@@ -1434,7 +1434,7 @@ struct RtaOptions {
         }else if(screen==codeEntry){
             const bool enter=submitCode;submitCode=false;
             if((enter || (i==0 && yes)) && room::validCode(invite) && (!editing || typed.size()==4)){
-                room::openRoom(enhanced()?5:0,invite,enhanced());show(waitingRoom);
+                room::openRoom(enhanced()?4:0,invite,enhanced());show(waitingRoom);
             }
             else if(i>=1 && i<=2){
                 if(invite>9999)invite=0;

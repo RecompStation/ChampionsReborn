@@ -255,10 +255,9 @@ struct MotionClip {
 };
 inline MotionClip motionClips[32];
 inline MotionReads motionReads;
-struct IndependentMotion {unsigned clip{};float clock{};};
-inline unsigned actionPose(unsigned skeleton,const float* root=nullptr,unsigned slot=4,unsigned race=~0u,unsigned job=~0u,PreviewInput* preview=nullptr,unsigned npc=0,const IndependentMotion* extra=nullptr,sandbox_motion::Bytes parked={}){
+inline unsigned actionPose(unsigned skeleton,const float* root=nullptr,unsigned slot=4,unsigned race=~0u,unsigned job=~0u,PreviewInput* preview=nullptr,unsigned npc=0,sandbox_motion::Bytes parked={}){
     if(!valid(skeleton,40))return 0;
-    unsigned layers=extra?1:ld8(skeleton+4);
+    unsigned layers=ld8(skeleton+4);
     if(!layers || layers>16 || !valid(skeleton,8+layers*32))return 0;
     using Rig=champions::animation::Rig;
     // A clip address can be recycled on travel, costume changes and
@@ -269,13 +268,13 @@ inline unsigned actionPose(unsigned skeleton,const float* root=nullptr,unsigned 
     Rig::Local state[64],local[64];
     auto number=[](unsigned p){return std::bit_cast<float>(ld32(p));};
     for(unsigned i=0;i<layers;i++){
-        unsigned layer=skeleton+8+32*i,clip=extra?extra->clip:ld32(layer);
-        float clock=extra?extra->clock:number(layer+24);
+        unsigned layer=skeleton+8+32*i,clip=ld32(layer);
+        float clock=number(layer+24);
         if(i && clock<0)continue;
         auto generated=valid(clip,80)?sandbox_motion::Bytes{}:
             sandbox_motion::nativeClip({g_ram,0x2000000},slot,race,job,clip,parked);
         if((generated.empty() && !valid(clip,80)) || !std::isfinite(clock))return 0;
-        auto flags=extra?2048u:ld16(layer+28);
+        auto flags=ld16(layer+28);
         float weight=1;
         if(i){
             float a=number(layer+8),b=number(layer+16);
@@ -738,21 +737,18 @@ inline unsigned idlePortrait(PreviewInput& preview,unsigned slot,unsigned race,u
         std::fprintf(stderr,"[portrait] model=%u idle=%.2f joints=%zu slot=%u\n",race,time,rig.bones.size(),slot);
     return unsigned(rig.bones.size());
 }
-inline void selectCharacter(unsigned p,unsigned model,const float (&local)[12],const float (&camera)[16],std::uint64_t mask,unsigned texture=0,unsigned slot=4,unsigned race=~0u,unsigned job=~0u,Presentation mode=Presentation::world,const IndependentMotion* extra=nullptr){
+inline void selectCharacter(unsigned p,unsigned model,const float (&local)[12],const float (&camera)[16],std::uint64_t mask,unsigned texture=0,unsigned slot=4,unsigned race=~0u,unsigned job=~0u,Presentation mode=Presentation::world){
     auto& pose=models.pose[models.poses];
     if(mode!=Presentation::inventory){
         bridge::Models::project(pose,local,camera);
         for(float v:pose.base)if(!std::isfinite(v))return;
     }
     pose.first=models.joints;
-    models.identity[models.poses]=extra?entities.observe((2ull<<32)|p,model):actorIdentity(p,model);
+    models.identity[models.poses]=actorIdentity(p,model);
     models.entity[models.poses].origin={local[9],local[10],local[11]};
     if(mode==Presentation::world){
-        // The prototype borrows P1's resident assets but never touches the
-        // donor's animation layers, foot IK allocation or tail history.
-        pose.count=actionPose(p+276,slot<4 && !extra?local:nullptr,slot,race,job,nullptr,
-                              slot==4 && ld32(p+1064)==model?p:0,extra);
-        if(extra && !pose.count)pose.count=actionPose(p+276,nullptr,slot,race,job);
+        pose.count=actionPose(p+276,slot<4?local:nullptr,slot,race,job,nullptr,
+                              slot==4 && ld32(p+1064)==model?p:0);
     }else{
         // Selection actors supply their own scripted entrance and camera.
         // Inventory uses an isolated idle clock and a character-space view.
@@ -835,7 +831,6 @@ struct FifthAsset {
     unsigned hide{},socket{};
     std::vector<bridge::Models::Part> parts;
 };
-inline std::array<FifthAsset,fifth::Gear::capacity> fifthAssets;
 // Streaming can temporarily withdraw a hand bank while the hero still
 // has the same item equipped. Cache immutable selectors, never RAM meshes.
 struct HandVisual {
@@ -1026,76 +1021,6 @@ inline bool customOutfit(unsigned record){
     }
     return false;
 }
-// Copy ISO mesh signatures while the starter kit is resident. The party
-// may change equipment or reload a world, invalidating the original banks.
-inline void fifthKit(const Roster& roster){
-    if(fifth::gear.count)return;
-    // The four-player fixture streams the two weapons and three armor
-    // pieces separately. Retry on the next frame if any is still loading.
-    fifth::Gear bag;
-    struct Source { unsigned player,bank,slot; };
-    constexpr Source kit[]={{1,7,0},{0,7,0},{0,0,4},{0,1,10},{0,4,12}};
-    static_assert(std::size(kit)<=fifth::Gear::capacity);
-    for(auto [seat,bank,slot]:kit){
-        if(!roster.player(seat))continue;
-        unsigned record=roster.records+seat*0x4c30,item=ld32(record+17392+slot*4);
-        if(!valid(item,4) || !valid(ld32(item),56))continue;
-        unsigned def=ld32(item),key=ld32(def);
-        if(!valid(key,32))continue;
-        const char* id=reinterpret_cast<const char*>(g_ram+key);
-        if(!std::memchr(id,0,32))continue;
-        std::string name=id;
-        if(name=="leatherarmor1")name="Leather Armor";
-        else if(name=="leatherboots1")name="Leather Boots";
-        else if(name=="leatherleggings1")name="Leather Leggings";
-        else if(!name.empty() && name.front()>='a' && name.front()<='z')name.front()-='a'-'A';
-        unsigned a=roster.gear+bank*352+seat*88;
-        unsigned t=ld32(a),bytes=ld32(a+4),off=ld32(a+76);
-        if(!ld16(a+10) || !ld8(a+12) || off<768 || off>=bytes ||
-           bytes>0x2000000 || bytes-off<40 || !valid(t,bytes))continue;
-        unsigned m=t+off;
-        if(!valid(m,40) || !ld8(m+18) || ld8(m+18)>32)continue;
-        const unsigned first=models.parts,sample=signature(t+512,256);
-        selectParts(m,~ld32(m+8),1,sample?signature(m)|(std::uint64_t(sample)<<32):0);
-        bindItemArt(first,item,ld32(roster.records+84));
-        if(models.parts==first)continue;
-        auto& asset=fifthAssets[bag.count];
-        asset.hide=ld32(m);
-        asset.socket=ld8(m+19);
-        asset.parts.assign(models.part+first,models.part+models.parts);
-        models.parts=first;
-        // Use the base template's average damage and armor, ignoring
-        // modifiers on the original seat's particular item instance.
-        unsigned damage=slot?0u:std::max(2u,(ld16(def+14)+ld16(def+16))/2u);
-        unsigned armor=slot?ld16(def+24):0u;
-        bag.items[bag.count]={name.substr(0,20),slot,damage,armor,ld8(record+0x4a86),!bag.worn(slot)};
-        ++bag.count;
-    }
-    if(bag.count!=std::size(kit))return;
-    for(unsigned j=0;j<bag.count;++j){
-        const auto& item=bag.items[j];
-        std::fprintf(stderr,"[fifth-gear] starter=%s slot=%u damage=%u armor=%u parts=%zu\n",
-                     item.name.c_str(),item.slot,item.damage,item.armor,fifthAssets[j].parts.size());
-    }
-    fifth::gear=std::move(bag);
-}
-// The test actor borrows the donor's stance table. The associated
-// clock is presentation only and cannot execute action or hit events.
-inline IndependentMotion fifthMotion(unsigned p,bool moving,bool attack,unsigned age){
-    const auto* weapon=fifth::gear.worn(0);
-    const unsigned table=ld32(p+36),stance=weapon?weapon->stance:0;
-    const unsigned action=attack?6u:moving?2u:0u;
-    unsigned clip=ld32(p+284);
-    if(stance<8 && (valid(table,0x388) || table==0x9dc00)){
-        unsigned candidate=ld32(table+104*stance+0x44+8*action);
-        if((valid(candidate,80) || (candidate>=0x80010 && candidate<=0x9ff90 && !(candidate&3))) &&
-           ld32(candidate)==ld32(clip) && ld32(candidate+4)>0 && ld32(candidate+4)<65536)
-            clip=candidate;
-    }
-    unsigned length=std::clamp(ld32(clip+4),1u,65535u);
-    float time=attack?age*(length-1)/23.f:std::fmod(float(frame_count())*(g_options.pal?.6f:.5f),float(length));
-    return {clip,time};
-}
 inline std::shared_ptr<ui::Texture> effectTexture(unsigned texture);
 inline void fifthRing(unsigned desc,float x,float y,float z,unsigned seat,unsigned tint){
     // Player halo handle and simulation tick from the US / EU marker routine.
@@ -1199,7 +1124,7 @@ inline bool omittedActor(const float (&camera)[16],unsigned desc,unsigned k){
         const auto& bank=five::parkedMotion[k];
         unsigned id{};
         std::memcpy(&id,bank.bytes+4,4);
-        bones=actionPose(p+276,nullptr,3,v.race,(id-1)%8,nullptr,0,nullptr,bank.bytes);
+        bones=actionPose(p+276,nullptr,3,v.race,(id-1)%8,nullptr,0,bank.bytes);
         if(!bones || !s.valid())return false;
         actorRoots[models.poses]=p;
     }else{
@@ -1285,31 +1210,12 @@ inline void rosterActors(unsigned desc,bool inventory){
     // separate from any compressed selectors received in a larger room.
     static HandVisual handCache[2][4][3];
     auto& hands=handCache[room::five::active?1:0];
-    const bool prototype=!inventory && fifth::enabled() && !campaign::kelethin.selected.load();
-    for(unsigned index=0;index<(prototype?5u:4u) && models.poses<std::size(models.pose);index++){
-        const bool extra=index==4;
-        const unsigned i=extra?0:index;
+    for(unsigned i=0;i<4 && models.poses<std::size(models.pose);i++){
         if(portrait && i!=owner)continue;
         unsigned p=roster.player(i);
         float local[12]{};
         if(!p || (!portrait && !characterRoot(p,local)))continue;
         unsigned body=ld32(p+1348),record=roster.records+i*0x4c30;
-        IndependentMotion motion{};
-        bool attack=false,moving=false;
-        if(extra){
-            fifthKit(roster);
-            auto pose=fifth::update(frame_count(),p);
-            if(!pose.active)continue;
-            float heading=ld16(p+56)*(6.28318530718f/65536.f)+pose.angle;
-            float x=std::cos(heading),y=std::sin(heading),scale=local[8];
-            local[0]=-y*scale;local[1]=x*scale;
-            local[3]=-x*scale;local[4]=-y*scale;
-            local[9]=std::bit_cast<float>(ld32(p+16))+pose.dx;
-            local[10]=std::bit_cast<float>(ld32(p+20))+pose.dy;
-            local[11]+=pose.dz;
-            attack=pose.attack;moving=pose.moving;
-            motion=fifthMotion(p,moving,attack,pose.attackFrame);
-        }
         // Ten banks, each with four 88-byte resident asset descriptors.
         // Mesh data follows the texture within the same allocation.
         static constexpr unsigned slots[]={4,10,9,11,12,13,2,0,1,3};
@@ -1321,10 +1227,7 @@ inline void rosterActors(unsigned desc,bool inventory){
             mask&=~ld32(m);
             assets[count++]={m,t,grip,hidden};
         };
-        if(extra){
-            for(unsigned j=0;j<fifth::gear.count;++j)
-                if(fifth::gear.items[j].equipped)mask&=~fifthAssets[j].hide;
-        }else for(unsigned bank=0;bank<10;++bank){
+        for(unsigned bank=0;bank<10;++bank){
             unsigned slot=slots[bank],item=ld32(record+17392+slot*4);
             const bool equipped=valid(item,13) && valid(ld32(item),56);
             // Two-handed weapons and bows (bank 6) occupy slot 2 instead
@@ -1381,15 +1284,15 @@ inline void rosterActors(unsigned desc,bool inventory){
         // The race exceptions override headgear. All uncovered heads can
         // use the two resident models, just as in the import portrait.
         const unsigned worn=count;
-        if(extra || !Preview::hidden(record,0))add(ld32(p+1352),ld32(p+1368),~0u,~0u);
-        if(extra || !Preview::hidden(record,1))add(ld32(p+1356),ld32(p+1364),~0u,~0u);
+        if(!Preview::hidden(record,0))add(ld32(p+1352),ld32(p+1368),~0u,~0u);
+        if(!Preview::hidden(record,1))add(ld32(p+1356),ld32(p+1364),~0u,~0u);
         currentPose=0;
         actorRoots[models.poses]=p;
         unsigned firstBody=models.parts;
         selectCharacter(p,body,local,camera,mask,ld32(p+1360),i,race,ld32(record+80),
-                        portrait?Presentation::inventory:Presentation::world,extra?&motion:nullptr);
+                        portrait?Presentation::inventory:Presentation::world);
         if(!currentPose)continue;
-        if(!extra)for(unsigned j=firstBody;j<models.parts;j++)models.part[j].castSeat=i+1;
+        for(unsigned j=firstBody;j<models.parts;j++)models.part[j].castSeat=i+1;
         models.classify(currentPose-1,champions::EntityKind::player);
         if(!inventory){
             // The original light sample uses the centre of the standing
@@ -1401,16 +1304,10 @@ inline void rosterActors(unsigned desc,bool inventory){
                 std::fprintf(stderr,"[campaign] frame=%llu player=%.2f,%.2f,%.2f\n",
                     (unsigned long long)frame_count(),value(16),value(20),value(24));
             player.lightOrigin={value(16),value(20),value(24)+height*.5f};
-            if(extra)player.lightOrigin={local[9],local[10],local[11]+height*.5f};
             player.sampleCrystal=height>0 && height<512 && player.lightOrigin.finite();
         }
         auto start=models.poses;
         ++players;
-        if(extra)for(unsigned j=0;j<fifth::gear.count;++j){
-            if(!fifth::gear.items[j].equipped)continue;
-            attach(0,0,body,~0u,~0u,race,false,&fifthAssets[j]);
-            ++gear;
-        }
         for(unsigned k=0;k<count;k++){
             auto& a=assets[k];
             unsigned first=models.parts;
@@ -1448,16 +1345,6 @@ inline void rosterActors(unsigned desc,bool inventory){
             unsigned stance=ld8(record+0x4a86);
             room::five::outfit::publish(models,currentPose-1,firstBody,race,stance,
                 local[8],std::bit_cast<float>(ld32(p+224)),roomMotion(p,stance));
-        }
-        if(extra){
-            fifthRing(desc,local[9],local[10],local[11],4,attack?0x806acaffu:0x80ffe949u);
-            static unsigned previous=~0u;
-            unsigned action=attack?2u:moving?1u:0u;
-            if(previous!=action || frame_count()%120==0)
-                std::fprintf(stderr,"[fifth-render] frame=%llu donor=%x action=%s clip=%x joints=%u pieces=%u xyz=%.1f,%.1f,%.1f\n",
-                    (unsigned long long)frame_count(),p,attack?"attack":moving?"jog":"idle",motion.clip,
-                    models.pose[currentPose-1].count,models.parts-firstBody,local[9],local[10],local[11]);
-            previous=action;
         }
     }
     if(room::five::active && !inventory && players)
@@ -3017,9 +2904,6 @@ inline void snapshot(unsigned records,const char* edition){
         if(desc)ui::source.pending.mapMode(ld32(pal?0x4f9d00:0x4f8400));
         if(activeWorld && !merchant && !blank && !layer.scriptedVideo && room::five::active)
             fifth::drawParty(layer,in.viewWidth,in.viewHeight);
-        if(!pal && activeWorld && !merchant && !blank && !layer.scriptedVideo &&
-           fifth::hero.active && fifth::hero.frame==frame_count())
-            fifth::drawUI(layer,in.viewWidth,in.viewHeight);
         in.interfaceId=ui::exchange.publish(ui::source.pending);
         models.footCount=models.poses=models.joints=models.previewJoints=models.parts=models.rejected=0;
         firstJoint=jointCount=currentPose=0;

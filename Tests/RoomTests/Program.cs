@@ -63,19 +63,35 @@ if(args.Contains("--campaign-codec")){
 }
 if(args.Contains("--launcher-modes")){
     await GameLink.TestTransportDeadlines();
-    OnlineRoom.CheckFiveReplicas();
+    OnlineRoom.CheckPartyReplicas();
     foreach(int preference in new[]{0,16,65552,1550532312}){
         var display=new Dictionary<string,string?> {["RTA_VISUAL"]=preference.ToString()};
         if(GameLink.ConfigureFiveRenderer(display,false)!=((preference&65536)!=0) ||
            display["RTA_VISUAL"]!=preference.ToString())
             throw new Exception("Configured relay advertised an unsupported renderer or changed preferences");
         if(!GameLink.ConfigureFiveRenderer(display,true) || display["RTA_VISUAL"]!=(preference|65536).ToString())
-            throw new Exception("Local 5P lobby did not enable the Reborn scene");
+            throw new Exception("Campaign room did not enable the Reborn scene");
     }
     var env = new Dictionary<string,string?>();
     GameLink.ConfigureRoom(env,"unknown");
     if(env.Count!=0)throw new Exception("Changed unsupported profile defaults");
     foreach(var game in new[]{"rta","rta-eu-101"}){
+        foreach(var (instance,readOnly) in new[]{("1","0"),("1","1"),("2","0"),("8","1")}){
+            var start=new ProcessStartInfo();
+            var launch=start.Environment;
+            launch.Clear();
+            launch["RTA_INSTANCE"]=instance;
+            launch["RTA_READONLY"]=readOnly;
+            launch["RTA_VISUAL"]="16";
+            launch["RTA_NATIVE_PARTY"]="5";
+            launch["RTA_NATIVE_PARTY_SAVES"]="1";
+            using var link=new GameLink(start,Path.GetTempPath(),game,localRelay:"ws://127.0.0.1:32123/rooms");
+            bool writable=instance=="1" && readOnly=="0";
+            if(launch["RTA_NATIVE_PARTY"]!="8" || launch["RTA_VISUAL"]!="65552" ||
+               (launch.TryGetValue("RTA_NATIVE_PARTY_SAVES",out var save) && save=="1")!=writable ||
+               launch["RTA_READONLY"]!=(writable?"0":"1"))
+                throw new Exception($"Wrong Play defaults for {game}, window {instance}, readonly={readOnly}");
+        }
         foreach(string flag in new[]{"RTA_NATIVE_LIVE","RTA_NATIVE_PROBE","RTA_PARTY_V1"}){
             env.Clear();
             env[flag]=flag=="RTA_NATIVE_PROBE"?"save":flag=="RTA_PARTY_V1"?"0":"1";
@@ -95,7 +111,6 @@ if(args.Contains("--launcher-modes")){
     return;
 }
 int testPort = Random.Shared.Next(22074, 32000);
-bool five=args.Contains("--five") || args.Contains("--five-play");
 var url = new Uri($"ws://127.0.0.1:{testPort}/rooms");
 var legacyRoom=Environment.GetEnvironmentVariable("RTA_TEST_LEGACY_ROOM_DLL");
 var config = new ProcessStartInfo("dotnet")
@@ -109,7 +124,6 @@ if(args.Contains("--network-stress") && !args.Contains("--network-full-timeout")
     config.Environment["ROOM_LOOPBACK_ONLY"]="1";
     config.Environment["ROOM_TEST_STALL"]="1";
 }
-config.Environment["ROOM_TEST_FIVE"]=five || args.Contains("--five-disabled")?"1":"0";
 config.Environment["ROOM_ALLOW_LEGACY"]=args.Contains("--legacy-project")?"1":"0";
 config.Environment["ROOM_CONNECTIONS_PER_MINUTE"]=args.Contains("--project")?"5":"300";
 config.Environment["ROOM_CREATIONS_PER_MINUTE"]=args.Contains("--project")?"1":"150";
@@ -124,12 +138,8 @@ try
         try { if ((await http.GetStringAsync($"http://127.0.0.1:{testPort}/health")).Contains("Champions")) break; } catch (HttpRequestException) { }
         await Task.Delay(50);
     }
-    if(five || args.Contains("--five-disabled")){
-        await FiveSeat.Run(url,five,args.Contains("--five-play"));
-        return;
-    }
     if(args.Contains("--five-lobby") || args.Contains("--guest-exit")){
-        await FiveLobby.Run(url,args.Contains("--guest-exit"),args.Contains("--native-party"));
+        await FiveLobby.Run(url,args.Contains("--guest-exit"));
         return;
     }
     if(args.Contains("--project")){
@@ -687,25 +697,19 @@ try
         bool frameTest = launcherDefaults || Environment.GetEnvironmentVariable("RTA_FRAME_SYNC")=="1";
         bool originalLoop = launcherDefaults || Environment.GetEnvironmentVariable("RTA_ORIGINAL_LOOP")=="1";
         if (pair && Environment.GetEnvironmentVariable("RTA_PARTY_V1") == "0") throw new InvalidOperationException("Pair ownership test requires party mode");
-        bool partyFive=args.Contains("--party-five");
-        bool nativeActor=args.Contains("--native-actor");
         bool duel=args.Contains("--five-duel");
-        if(duel && (!partyFive || args.Contains("--service") || !url.IsLoopback ||
+        if(duel && (!expandedGame || args.Contains("--service") || !url.IsLoopback ||
            Environment.GetEnvironmentVariable("RTA_DISC_TRAVEL")!="1"))
-            throw new ArgumentException("--five-duel requires the private five-seat travel test");
-        bool nativeCapture=args.Contains("--native-capture") || nativeActor;
-        if(nativeActor && !expandedGame && args.Contains("--eu-guest"))
-            throw new ArgumentException("Native actor rehearsal needs the US fixture");
-        if(nativeCapture && (!partyFive || !args.Contains("--keep-artifacts") || args.Contains("--service") || !url.IsLoopback ||
-           Environment.GetEnvironmentVariable("RTA_DISC_IMPORT")!=null || args.Contains("--universal-import")))
-            throw new ArgumentException("Native capture requires --keep-artifacts and a private five-seat test with generated heroes");
-        if(partyFive && (!launcherDefaults || (nativeCon && !expandedGame) || pair || args.Any(x=>x is "--party-trio" or "--host-only" or "--competitive" or "--co-op")))
-            throw new ArgumentException("--party-five requires an RTA campaign with --launcher-defaults");
+            throw new ArgumentException("--five-duel requires the private expanded travel test");
+        if(expandedGame && (!launcherDefaults || pair || !args.Contains("--keep-artifacts") ||
+           !url.IsLoopback || args.Contains("--service") || Environment.GetEnvironmentVariable("RTA_DISC_IMPORT")!=null ||
+           args.Any(x=>x is "--universal-import" or "--party-trio" or "--host-only" or "--competitive" or "--co-op")))
+            throw new ArgumentException("Expanded tests require --launcher-defaults --keep-artifacts and private generated heroes");
         var scaled=args.FirstOrDefault(a=>a.StartsWith("--native-count="));
         int capacity=5;
         if(scaled!=null && (!int.TryParse(scaled["--native-count=".Length..],out capacity) ||
-           !nativeActor || capacity<5 || capacity>8))
-            throw new ArgumentException("Expected --native-count=5..8 with --native-actor");
+           capacity<5 || capacity>8))
+            throw new ArgumentException("Expected --native-count=5..8");
         if(nativeWrite && (scaled==null || duel || Environment.GetEnvironmentVariable("RTA_DISC_TRAVEL")=="1" ||
            worldFixture!=null || !url.IsLoopback || args.Contains("--service")))
             throw new ArgumentException("Save replay requires isolated native test libraries and no travel");
@@ -801,7 +805,7 @@ try
             throw new ArgumentException("Stress replay requires a fresh local read-only native party without travel");
         var paced=new Stopwatch();
         int soakTicks=soak*1200;
-        int count = partyFive ? capacity : args.Contains("--host-only") ? 1 : pair ? 2 : frameTest && args.Contains("--party-trio") ? 3 : 4;
+        int count = expandedGame ? capacity : args.Contains("--host-only") ? 1 : pair ? 2 : frameTest && args.Contains("--party-trio") ? 3 : 4;
         if(trioExit && crashGuest && args.Contains("--last-guest"))count=2;
         int crashSeat=count;
         var seatArg=args.SingleOrDefault(arg=>arg.StartsWith("--crash-seat="));
@@ -847,7 +851,7 @@ try
         var state = "lobby-" + Guid.NewGuid().ToString("N") + ".state";
         var testRoot = "games/rta/room-tests/" + Path.GetFileNameWithoutExtension(state);
         var saves = Directory.CreateDirectory(Path.Combine(engine, testRoot)).FullName;
-        if(partyFive)Console.WriteLine($"Five-seat test folder {saves}");
+        if(expandedGame)Console.WriteLine($"Expanded test folder {saves}");
         if(soak>0 || args.Contains("--profile"))Console.WriteLine($"[stress] directory {saves}");
         using var artifacts = new GameTestArtifacts(saves, Path.Combine(engine, state), args.Contains("--keep-artifacts"));
         bool Eu(int seat) => (expandedGame || regression) && args.Contains("--mixed") ? seat%2==1 : allEditions ? seat is 1 or 3 : args.Contains(seat==0 ? "--eu-host" : "--eu-guest");
@@ -953,7 +957,7 @@ try
         if(lateGuest && (!pair || arena!=3 || !launcherDefaults))
             throw new Exception("--late-guest requires a competitive launcher-defaults pair");
         var modeSelected=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        bool waitForLobby=partyFive || (regression && count>1);
+        bool waitForLobby=expandedGame || (regression && count>1);
         var joinedClients=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var games = new List<(Process proc, GameLink link, Task<string> log)>();
         var firstPrivateSave=new string?[count];
@@ -1000,7 +1004,7 @@ try
                                 int[] steps=varied ? [0,4,4,4,0,1,2,10] : [0,1,1,1,3,-2,1,-1];
                                 for(int step=0;step<Math.Abs(steps[i]);step++)
                                     keys+=$" --press {1340+60*step}:{(steps[i]>0?"right":"left")}:5";
-                            }else if(partyFive && (i==4 || (nativeActor && i==0 && !args.Contains("--native-distinct"))))keys+=" --press 1350:right:5";
+                            }else if(expandedGame && (i==4 || (i==0 && !args.Contains("--native-distinct"))))keys+=" --press 1350:right:5";
                             keys+=varied?" --press 1710:cross --press 1770:cross --press 1820:cross":mixedClasses?" --press 1530:cross --press 1630:cross --press 1730:cross":" --press 1450:cross --press 1550:cross --press 1650:cross";
                             keys+=" --press 2180:cross --press 2290:cross --press 2600:cross --press 2760:cross";
                             if(i>=5)keys+=" --press 2200:cross";
@@ -1065,10 +1069,10 @@ try
                 // then wait for the guest to accept the campaign transfer.
                 // Exercise both initial and rerolled idle speech timers past tick 6000.
                 int frameLimit=1800+(arena>0?5000:loadCampaign?6200:travel?10500:Eu(0)!=Eu(1)?11000:8400)+1450*(count-2)+(i==0?0:300);
-                if(partyFive)frameLimit=(dialogueReplay?8100:nativeGate?11800:travel?9000:nativeCon?8000:nativeWrite?7400:7000)+(i==0?0:300);
+                if(expandedGame)frameLimit=(dialogueReplay?8100:nativeGate?11800:travel?9000:nativeCon?8000:nativeWrite?7400:7000)+(i==0?0:300);
                 // The duel needs 3000 simulation ticks *after* travel.
                 // Lobby/setup frames vary with the last client to join.
-                if(partyFive && authorityReplay && duel)frameLimit+=1500;
+                if(expandedGame && authorityReplay && duel)frameLimit+=1500;
                 frameLimit+=soakTicks+(wipe?2000:0);
                 p.Environment["RTA_NATIVE_WIPE_REPLAY"]=wipe?"1":"0";
                 if(wipe)p.Environment["ROOM_LOOPBACK_ONLY"]="1";
@@ -1090,19 +1094,19 @@ try
                 // Guests can render extra lobby frames before the shared
                 // simulation starts. Keep them alive through P1's last serial.
                 if(authorityReplay && i!=0)frameLimit+=1400;
-                if (discLoop && (partyFive || i==(importRun!=null?importer:Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1"?saver:args.Contains("--eu-guest")?1:0)) && Environment.GetEnvironmentVariable("RTA_DISC_SHOTS")=="1")
+                if (discLoop && (expandedGame || i==(importRun!=null?importer:Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1"?saver:args.Contains("--eu-guest")?1:0)) && Environment.GetEnvironmentVariable("RTA_DISC_SHOTS")=="1")
                 {
                     artifacts.KeepShots = true;
                     var shots = $"{testRoot}/frames{i}";
                     Directory.CreateDirectory(Path.Combine(engine, shots));
-                    p.Arguments = p.Arguments.Replace("--frames 4500", $"--frames {frameLimit} --frames-dir {shots} --frame-every {(partyFive?900:300)}");
+                    p.Arguments = p.Arguments.Replace("--frames 4500", $"--frames {frameLimit} --frames-dir {shots} --frame-every {(expandedGame?900:300)}");
                 }
                 else if(discLoop)
                     p.Arguments=p.Arguments.Replace("--frames 4500", $"--frames {frameLimit}");
                 if(pair && !discLoop && Environment.GetEnvironmentVariable("RTA_NATIVE_GAMEPLAY")=="1")
                     p.Environment["RTA_EVENT_FIXTURE"]="1";
-                if(partyFive){
-                    if(nativeCapture && (i==0 || i==4))
+                if(expandedGame){
+                    if(i==0 || i==4)
                         p.Environment["PS2_DUMP"]=Path.Combine(saves,i==0?"host.ram":"guest.ram");
                     p.Environment.Remove("RTA_FRAME_TEST");
                     p.Environment["RTA_FIVE_REPLAY"]="1";
@@ -1120,11 +1124,6 @@ try
                         p.Environment["RTA_FIVE_DUEL"]="1";
                     }else p.Environment.Remove("RTA_FIVE_DUEL");
                     p.Environment.Remove("RTA_LOBBY_LIBRARY");
-                    p.Environment.Remove("RTA_NATIVE_PARTY");
-                    // Leave slots open in partial parties and exercise different guest defaults.
-                    if(scaled!=null)p.Environment["RTA_NATIVE_PARTY"]=i==0?"8":"5";
-                    else if(nativeActor)p.Environment["RTA_NATIVE_FIVE"]="1";
-                    else p.Environment.Remove("RTA_NATIVE_FIVE");
                     // New launcher instances default to Original rendering.
                     p.Environment["RTA_VISUAL"]=i==0?"65552":"16";
                     p.Environment["RTA_ENGINE_STATS"]="1";
@@ -1187,7 +1186,7 @@ try
                         if(importer==0)leader=expectedCharacter;
                     }
                 }
-                p.Environment["RTA_READONLY"] = !nativeActor && (i==0 || browserTest)?"0":"1";
+                p.Environment["RTA_READONLY"] = !expandedGame && (i==0 || browserTest)?"0":"1";
                 // A stock CON host needs its disposable writable library to
                 // select the campaign. Only guests inject simulated drift.
                 if(authorityReplay && i!=0){
@@ -1216,7 +1215,6 @@ try
                         p.Environment["RTA_SMALL_SAVE_REPLAY"]="1";
                         p.Environment["ROOM_LOOPBACK_ONLY"]="1";
                     }else{
-                        p.Environment["RTA_NATIVE_PARTY_SAVES"]="1";
                         p.Environment["RTA_NATIVE_SAVE_REPLAY"]="1";
                     }
                     p.Environment["RTA_READONLY"]="0";
@@ -1280,8 +1278,12 @@ try
                         p.Environment["RTA_CON_ROUTE_CHECKPOINTS"]="1";
                     }
                 }
+                // Exercise the normal launch contract even when the shell has old test options.
+                p.Environment.Remove("RTA_NATIVE_PARTY");
+                p.Environment.Remove("RTA_NATIVE_PARTY_SAVES");
+                p.Environment.Remove("RTA_NATIVE_FIVE");
                 var link = new GameLink(p, root, game:launcherDefaults ? (Eu(i)?"rta-eu-101":"rta") : null,
-                    localRelay:partyFive && url.IsLoopback?url.AbsoluteUri:null);
+                    localRelay:(expandedGame || regression) && url.IsLoopback?url.AbsoluteUri:null);
                 if(nativeCon && (regression || expandedGame) &&
                    (!p.Environment.TryGetValue("RTA_CON_ONLINE",out var online) || online!="native-v2")){
                     link.Dispose();
@@ -1342,7 +1344,7 @@ try
                         }
                         return;
                     }
-                    if(partyFive){
+                    if(expandedGame){
                         // After the campaign starts, move the two characters
                         // sharing native record 3 in different directions.
                         wire[12]=wire[13]=0;
@@ -1472,7 +1474,7 @@ try
                     if(arena>0 && seat==0 && frame>=88 && frame%100>=88 && frame%100<94)wire[12]=64;
                 };
                 var proc = Process.Start(p)!;
-                if(partyFive)Console.WriteLine($"Controller process {proc.Id}, screenshots frames{i}");
+                if(expandedGame)Console.WriteLine($"Controller process {proc.Id}, screenshots frames{i}");
                 async Task<string> ReadGameLog()
                 {
                     var output = new System.Text.StringBuilder();
@@ -1498,7 +1500,7 @@ try
                             Console.WriteLine("Force quitting host");
                             proc.Kill();
                         }
-                        if(partyFive && (line.Contains("native camera") || line.Contains("five ") || line.Contains("bridge rejected") || line.Contains("P5 strike") ||
+                        if(expandedGame && (line.Contains("native camera") || line.Contains("five ") || line.Contains("bridge rejected") || line.Contains("P5 strike") ||
                             line.Contains("native reward") || line.Contains("received damage=")))
                             Console.WriteLine($"[PID {proc.Id}] {line}");
                         if((scaled!=null || nativeCon || universalImport || worldFixture!=null || smallWrite) && (line.StartsWith("[worlds]") || line.StartsWith("[room]") || line.StartsWith("[campaign]") ||
@@ -1520,7 +1522,7 @@ try
                 else if(i==0)await Wait(() => link.CurrentCode > 0);
                 // Reserve P5 for the duel class. The varied roster also needs
                 // deterministic P6-P8 model order when loading shared assets.
-                if(partyFive && (i==3 || i==4 || (varied && i>=5)) && i<count-1)
+                if(expandedGame && (i==3 || i==4 || (varied && i>=5)) && i<count-1)
                     await WaitForLocalClients();
                 if(waitForLobby && i==count-1){
                     await WaitForLocalClients();
@@ -1620,7 +1622,7 @@ try
                         throw new Exception("Missing merchant or loot variants");
                 }
             }
-            if(partyFive){
+            if(expandedGame){
                 bool travel=Environment.GetEnvironmentVariable("RTA_DISC_TRAVEL")=="1";
                 var host=games[0].link;
                 if(host.TestSlot!=0 || host.TestSession==Guid.Empty ||
@@ -1697,7 +1699,7 @@ try
                         if(world!=nativeWorld)throw new Exception($"P{me} diverged after P{crashSeat} disconnected");
                         continue;
                     }
-                    if(nativeActor){
+                    {
                         // Every simulation reports the same ordered series, even when
                         // an area restarts at tick zero. Compare the shared prefix
                         // because individual frame limits end the run asynchronously.
@@ -1779,7 +1781,7 @@ try
                            Distance(first,start)>1 || Distance(moving,first)<5)
                             throw new Exception($"Wrong native movement on P{me} for P{remote}: {start}, {first}, {second}, {end}");
                     }
-                    if(nativeActor){
+                    {
                         var checks=log.Split('\n').Where(line=>line.StartsWith("[room] character check mismatch mask ")).ToArray();
                         if(checks.Length==0 || checks.Any(line=>!line.TrimEnd().EndsWith(" mask 0")))
                             throw new Exception($"Missing or divergent native character checks on P{me}");
@@ -1841,13 +1843,10 @@ try
                                 throw new Exception($"P{me} missing shared loot verification");
                         }
                     }
-                    if(duel && (!log.Contains(nativeActor ? "[room] native P5 strike enemy=" :
-                       me==5 ? "[room] P5 strike tick=" : "[room] applied P5 strike tick=") ||
-                       log.Contains("P5 unmatched strike") ||
-                       (!nativeActor && !log.Split('\n').Any(line=>line.StartsWith("[room] disc world ") && line.Contains(" awards 4 ")))))
+                    if(duel && (!log.Contains("[room] native P5 strike enemy=") || log.Contains("P5 unmatched strike")))
                         throw new Exception($"Missing P5 strike or party kill rewards on P{me}");
                     if(game.proc.ExitCode!=0 || link.TestSession!=host.TestSession ||
-                       !log.Contains($"lobby requested={(expandedGame?8:count)} capacity={(expandedGame?8:count)} seat=P{me}") ||
+                       !log.Contains($"lobby requested=8 capacity=8 seat=P{me}") ||
                        !log.Contains($"lobby installed {count} characters mode {(worldFixture!=null?1:0)}") ||
                        (worldFixture!=null && (!log.Contains("disc restored campaign ") ||
                          (me==1 && !log.Contains("[room] lobby world ")))) ||
@@ -1860,7 +1859,7 @@ try
                        log.Contains("disc checksum mismatch") || log.Contains("five input mismatch") ||
                        log.Contains("divergent character mask") ||
                        log.Contains("native controller error"))
-                        throw new Exception($"Five-seat game failed on P{me}");
+                        throw new Exception($"Expanded game failed on P{me}");
                     for(int i=0;i<count;i++)
                         if(link.TestCharacters[i] is not byte[] row || host.TestCharacters[i] is not byte[] expected || !row.SequenceEqual(expected))
                             throw new Exception($"P{me} missing P{i+1}'s character");
@@ -1908,9 +1907,7 @@ try
                    !float.IsFinite(a.x+a.y+b.x+b.y))
                     throw new Exception("The fourth and fifth hero did not move independently");
                 Console.WriteLine($"P4 moved to {a} and P5 to {b}");
-                if(nativeCapture){
-                    File.WriteAllBytes(Path.Combine(saves,"party.bin"),host.TestCharacters.Take(count).SelectMany(row=>row!).ToArray());
-                }
+                File.WriteAllBytes(Path.Combine(saves,"party.bin"),host.TestCharacters.Take(count).SelectMany(row=>row!).ToArray());
                 if(travel){
                     int second=nativeGate?checkpoints.Where(id=>id>revision).DefaultIfEmpty(0).Min():checkpoints.Max();
                     if(second<=revision || !host.TestFiveFrames.TryGetValue((second,2100),out var after) ||

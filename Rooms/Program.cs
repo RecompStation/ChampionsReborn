@@ -22,13 +22,6 @@ var project = Environment.GetEnvironmentVariable("ROOM_PROJECT_ID") ?? "";
 if (!System.Text.RegularExpressions.Regex.IsMatch(project, @"\A[a-z0-9][a-z0-9-]{0,62}\z"))
     throw new InvalidOperationException("Set ROOM_PROJECT_ID to the client projectId.");
 bool legacy = Environment.GetEnvironmentVariable("ROOM_ALLOW_LEGACY")=="1";
-// The separate console arena remains local to the test build.
-#if ROOM_TESTS
-bool allowTestFive = Environment.GetEnvironmentVariable("ROOM_TEST_FIVE")=="1" &&
-                     Environment.GetEnvironmentVariable("ROOM_TRUST_GATEWAY")!="1";
-#else
-const bool allowTestFive = false;
-#endif
 int Limit(string key,int fallback) {
     var text=Environment.GetEnvironmentVariable(key);
     if(text==null)return fallback;
@@ -126,16 +119,14 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
         return;
     }
     bool usSimulation = staging && (rules!=null || offered.Contains(usProtocol));
-    bool testFive = ctx.Request.Headers["X-Champions-Lobby"]=="test5";
-    if(testFive && (!allowTestFive || rules==null || ctx.Connection.RemoteIpAddress is not {} peer ||
-                    !IPAddress.IsLoopback(peer))){
+    if(ctx.Request.Headers["X-Champions-Lobby"]=="test5"){
         ctx.Response.StatusCode=403;return;
     }
     // g5105..g5108 identify fixed-size native simulations. Never let
     // an ordinary client request extra seats through a header alone.
     bool adjustable=gameplay==5109;
     int nativeSeats=adjustable ? 8 : gameplay is >=5105 and <=5108 ? gameplay-5100 : 0;
-    if(nativeSeats!=0 && (testFive || !staging ||
+    if(nativeSeats!=0 && (!staging ||
        ctx.Request.Headers["X-Champions-RTA-Seats"]!=nativeSeats.ToString() ||
        ctx.Request.Headers["X-Champions-Hero-Names"]!="1")){
         ctx.Response.StatusCode=400;return;
@@ -144,11 +135,11 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
     using var stop = CancellationTokenSource.CreateLinkedTokenSource(stopping, ctx.RequestAborted);
     // The extra capability is independent of flex4. An old service will
     // ignore it and give the same client a normal four-seat lobby.
-    bool rtaFive = !testFive && rules!=null && staging &&
+    bool rtaFive = rules!=null && staging &&
                    ctx.Request.Headers["X-Champions-RTA-Seats"]=="5" &&
                    ctx.Request.Headers["X-Champions-Hero-Names"]=="1";
-    var me = new Player(stop){Versioned=rules!=null, Name=profile, HeroNames=staging && ctx.Request.Headers["X-Champions-Hero-Names"]=="1", Five=rtaFive || testFive || nativeSeats!=0,
-        Authority=rules!=null && !testFive && ctx.Request.Headers["X-Champions-Authority"]=="3",
+    var me = new Player(stop){Versioned=rules!=null, Name=profile, HeroNames=staging && ctx.Request.Headers["X-Champions-Hero-Names"]=="1", Five=rtaFive || nativeSeats!=0,
+        Authority=rules!=null && ctx.Request.Headers["X-Champions-Authority"]=="3",
         Recovery=staging && ctx.Request.Headers["X-Champions-Recovery"]=="1",
         Isolation=staging && ctx.Request.Headers["X-Champions-Isolation"]=="1"};
     var ct = stop.Token;
@@ -248,22 +239,21 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                     if (usSimulation != (simulation == Simulation.Us200)) return;
                     if (simulation != Simulation.Legacy ? !staging : !buffer.AsSpan(0,4).SequenceEqual("CR03"u8)) return;
                     code = BitConverter.ToInt32(buffer, 4);
-                    if(testFive && buffer[8]!=5)return;
                     if (code == 0)
                     {
-                        if ((!testFive && (buffer[8]<2 || buffer[8]>(adjustable?8:4))) || rooms.Count >= 64 || !Admit(source,true)) return;
+                        if (((buffer[8]<2 || buffer[8]>(adjustable?8:4))) || rooms.Count >= 64 || !Admit(source,true)) return;
                         // Old clients can only enter eight digits. Keep their rooms separate.
                         do code = profile.Length==0 ? RandomNumberGenerator.GetInt32(10000000,100000000)
                                                    : RandomNumberGenerator.GetInt32(1000,10000); while (rooms.ContainsKey(code));
                         bool flexible = ctx.Request.Headers["X-Champions-Lobby"] == "flex4";
-                        rooms.Add(code, new Party(nativeSeats!=0 ? nativeSeats : flexible ? (rtaFive?5:4) : buffer[8], staging, simulation, gameplay, content, testFive){Limit=adjustable?buffer[8]:8});
+                        rooms.Add(code, new Party(nativeSeats!=0 ? nativeSeats : flexible ? (rtaFive?5:4) : buffer[8], staging, simulation, gameplay, content){Limit=adjustable?buffer[8]:8});
                     }
                     else {
                         long now=Environment.TickCount64;
                         if(now-window>=60000){misses.Clear();window=now;}
                         if(misses.GetValueOrDefault(source)>=8 || misses.Count>=4096)return;
                     }
-                    if (!rooms.TryGetValue(code, out var found) || found.TestFive!=testFive ||
+                    if (!rooms.TryGetValue(code, out var found) ||
                         found.Staging!=staging || found.Live || found.People.Count >= Math.Min(found.Capacity,found.Limit) ||
                         (found.People.Count>=4 && (!me.Five || !found.AllowsFive))){
                         misses[source]=misses.GetValueOrDefault(source)+1;
@@ -313,7 +303,6 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                         }
                         if(size==2+room.Snapshot.Length && buffer[0]==1 && me.Seat==0){
                             if((adjustable || nativeSeats==0 || room.People.Count==nativeSeats) &&
-                               (!room.TestFive || room.People.Count==5) &&
                                (room.People.Count<5 || room.AllowsFive) &&
                                (room.People.Count>=2 || room.Snapshot[0]!=3) && buffer[1]==room.People.Count &&
                                room.People.All(p=>room.Snapshot[1+7*p.Seat]!=0) &&
@@ -435,7 +424,7 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                         room.People[buffer[1]].Put([255, (byte)me.Seat]);
                         continue;
                     }
-                    if (size != PacketLength.Value && !(room.Capacity>4 && !room.TestFive && size==PacketLength.FiveFrame))return;
+                    if (size != PacketLength.Value && !(room.Capacity>4 && size==PacketLength.FiveFrame))return;
                     if (buffer[0] != me.Seat || buffer[1] >= room.Capacity || buffer[1] == me.Seat) return;
                     room.People[buffer[1]].Put(buffer[..size]);
                 }
@@ -471,7 +460,7 @@ await app.RunAsync();
 await discoveryTask;
 
 enum Simulation { Legacy, LegacyPal, Us200 }
-sealed class Party(int capacity,bool staging,Simulation simulation,int gameplay,string content,bool testFive)
+sealed class Party(int capacity,bool staging,Simulation simulation,int gameplay,string content)
 {
     public readonly Simulation Profile=simulation;
     public readonly string Content=content;
@@ -513,10 +502,9 @@ sealed class Party(int capacity,bool staging,Simulation simulation,int gameplay,
     public bool Staging=staging;
     public int Pending,Serial;
     // Keep four wire slots even in normal rooms with a lower seat limit.
-    public readonly bool TestFive=testFive;
     public readonly byte[] Snapshot=new byte[1+7*Math.Max(capacity,4)];
     public readonly byte[] Names=new byte[15*Math.Max(capacity,4)];
-    public bool AllowsFive=>TestFive || (Snapshot[0]<2 && (Snapshot[7]==0 || (Gameplay is >=5105 and <=5109 && Snapshot[7]==201)) && People.All(p=>p.Five));
+    public bool AllowsFive=>(Snapshot[0]<2 && (Snapshot[7]==0 || (Gameplay is >=5105 and <=5109 && Snapshot[7]==201)) && People.All(p=>p.Five));
     public void Publish(){
         Pending=0;
         foreach(var p in People){

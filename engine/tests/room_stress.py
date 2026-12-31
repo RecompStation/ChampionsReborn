@@ -108,7 +108,8 @@ def main():
     dll = ["dotnet", str(test_bin / "RoomTests.dll")]
 
     def run(name, command, **env):
-        if args.chat and "--native-actor" in command and "--crash-guest" not in command and "--desync-guest" not in command:
+        if (args.chat and "--game" in command and any(arg.startswith("--native-count=") for arg in command)
+                and "--crash-guest" not in command and "--desync-guest" not in command):
             env["RTA_DISC_CHAT"]="1"
         if "--authority-drift" in command:
             env["RTA_TEST_DROP_REPAIR"]="1"
@@ -178,7 +179,7 @@ def main():
                 return 1
     if "offline" in args.cases:
         for name in ("rta_animation_wrap", "rta_native_battle", "rta_authority_heroes", "rta_authority_world", "rta_authority_combat",
-                     "rta_authority_scripts", "rta_authority_lifecycle", "rta_five_combat", "rta_five_wallet",
+                     "rta_authority_scripts", "rta_authority_lifecycle",
                      "rta_save_privacy", "rta_library_test"):
             run(name, [sys.executable, "-B", f"engine/tests/{name}.py"])
         run("launcher", dll + ["--launcher-modes"])
@@ -197,7 +198,7 @@ def main():
                     regions.update(us=[], eu=["--eu"])
                 for region, switches in regions.items():
                     full = args.full_timeout or (n == 8 and region == "mixed")
-                    run(prefix+"network-"+region, dll + ["--network-stress", size] + switches + con +
+                    run(prefix+"network-"+region, dll + ["--network-stress", "--adjustable", size] + switches + con +
                         (["--network-full-timeout"] if full else []))
             game = dll + ["--game", "--launcher-defaults", "--profile", "--mixed", "--keep-artifacts"] + con
             if n <= 4:
@@ -223,7 +224,7 @@ def main():
                     flags = {2:["--party-trio", "--last-guest"], 3:["--party-trio"], 4:[]}[n]
                     run(prefix+"guest-crash", game + ["--small-party-stress", "--crash-guest"] + flags)
                 continue
-            game += ["--party-five", "--native-actor", "--native-distinct", size]
+            game += ["--native-distinct", size]
             if "parity" in args.cases:
                 run(prefix+"parity", game + ["--all-menus", "--authority-drift"],
                     RTA_TEST_RECONNECT="1", RTA_COMMAND_FAULT="1")

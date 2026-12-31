@@ -314,7 +314,6 @@ bool target(Cpu&);
 }
 void enemyDamage(Cpu &cpu);
 void enemyCredit(Cpu &cpu);
-void projectedCredit(Cpu &cpu);
 bool extraKillerSkill(Cpu &cpu);
 bool extraPartyExperience(Cpu &cpu);
 bool extraProximity(Cpu &cpu);

@@ -107,14 +107,13 @@ From the extracted Champions-Reborn folder:
 
     ./Champions.sh
 
-For multiplayer tests, build once and run ./Champions.sh in up to four
-terminals. Create an online room in one window and join its room code in
-the others before starting. Focus a window to control it. Additional
-instances use Instances/2 through Instances/4 inside the data directory
-for their own settings and logs. Each window reads the same
-progress on startup. Only the first window saves permanently.
-Use the first window as host. USA v2.00 uses the same relay flow for
-local and remote online sessions.
+For multiplayer tests, build once and run `./Champions.sh` in up to eight
+terminals. Select **Play** in each window. Host in the first window and
+join by room code in the others before starting. Focus a window to control
+it. Additional windows use `Instances/2` through `Instances/8` inside the
+data directory for their own settings and logs. They can import shared
+heroes but their session saves are temporary. Only the first window on
+each device saves permanently.
 Close games before rebuilding.
 
 Build progress shows approximate overall completion, elapsed time and
@@ -181,11 +180,11 @@ Restart the game to switch. The menu shows the running API when it differs
 from the preference. A startup fallback leaves the saved choice intact.
 Unset the strict PS2_GPU_BACKEND override to use the selector.
 
-RecompEngine defaults to **Original** under **Rendering Mode**. This is the
-compatibility renderer. Choose **Reborn Renderer** (experimental)
-in Visual and select **Apply visual** to use the independent renderer on the next
-launch. No other switches are required. In **Options > Visual**, confirm the
-mode or press left or right to change it. Restart the game when prompted.
+With online play enabled or a CON campaign mounted, **Play** uses the
+**Reborn Renderer** automatically, even if you start a solo game.
+Your saved rendering preference still applies to offline RTA launches
+without CON mounted. Choose **Rendering Mode** in Visual and select
+**Apply visual** to change that preference for the next launch.
 The **Enhanced geometry** setting applies only to Original mode.
 
 With Reborn Renderer selected, open Display > Frame rate in the launcher
@@ -275,27 +274,30 @@ a self-contained .NET bridge. Source checkouts can build it with the .NET 10 SDK
 Keep the operator's project.json and rooms.url.txt beside Champions.sh. To change servers, edit the single wss://hostname/rooms address and restart. A fresh clone has neither file. Use Git for checkout updates. Packaged updates require a configured GitHub repository with a matching project identity.
 The Linux packager includes the file when present in the project root. Match game builds and use separate test saves.
 Use the same ./Champions.sh launcher for setup and every play mode.
-In Online Multiplayer, create a room or join using the host's code.
-USA v2.00 uses the original online gameplay loop over the relay by default.
-Start a fresh session with matching builds and disc editions. At character
-selection, create a character or import a saved one. Import shares that
-character with the room. Each player saves separately at a checkpoint.
+Choose **Play**, then **Online Multiplayer**. Create a room or join by
+room code. Use matching game builds. US 2.00 and EU 1.01 can share a
+room on the updated service. In **Lobby Options** the host can change
+**Max Players** from 2 to 8 for either campaign. Guests adopt the
+limit automatically. Create a character or import a saved one.
+Import shares that character with the room. Each player saves
+separately at a checkpoint.
 
-For a new USA v2.00 online campaign, have the host import the character whose
+For a new RTA campaign, have the host import the character whose
 progress you want to follow. Select the same difficulty as before.
 The game starts at a hub and uses the host character's mission unlocks
 at the Planar Gateway. Choosing a side and completing a mission are
 separate milestones. Import does not resume a mid-level checkpoint.
 
-USA v2.00 online rooms use the updated room service. All players need
-the same build. Join Existing Game works for every mode. In the lobby,
+Join Existing Game works for every mode. In the lobby,
 use Lobby Options to create a character or open the original Import
 Character screen. Lobby Info shows the room code, mode, campaign difficulty
 when applicable, and each player's status. Selecting a new character
 clears readiness until you finish.
 The host can use Select Mode to switch between New Campaign, Load Campaign,
 Arena Co-op and Arena Competitive. Competitive requires at least two players.
-Start Game becomes available when two to four players have characters.
+Campaigns can start once everyone present has a character. The host can
+start alone. Open seats close when the campaign starts. Arena supports
+up to four players.
 For New Campaign, the host can use Select Difficulty to choose an unlocked
 difficulty up to Champion. Adventurous is the default. Load Campaign uses
 the difficulty stored in the save. Start Game takes the party directly into
@@ -305,6 +307,12 @@ When an online campaign ends, the host and each guest earn the original
 difficulty unlock on their own device. Save your character separately.
 This unlock does not authorize any save slot writes. Secondary instances
 using the same local save folder remain read-only.
+
+If a guest loses connection, the remaining players can continue on a
+compatible service. Saving pauses until their character data matches.
+If a save was interrupted, reopen the save screen after that check.
+If the host loses connection permanently, start a new room from your
+last good save.
 
 Load Campaign is experimental. Host a room, then choose Select Mode > Load Campaign.
 Pick a slot in the original Load Game screen. A single character is selected

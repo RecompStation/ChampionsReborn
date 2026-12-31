@@ -1,4 +1,4 @@
-"""Replay a trusted local US --native-capture in a separate test process."""
+"""Replay a trusted local US --native-count=5 capture in a separate test process."""
 import argparse
 from pathlib import Path
 import subprocess

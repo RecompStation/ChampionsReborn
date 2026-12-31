@@ -287,16 +287,9 @@ def main():
     library.add_argument("--con-characters", action="store_true", help="Play the CON preview with a universal character")
     parser.add_argument("--choose", action="store_true")
     parser.add_argument("--offline", action="store_true")
-    native = parser.add_mutually_exclusive_group()
-    native.add_argument("--native-party",type=int,choices=range(5,MAX_INSTANCES+1),help="Initial player limit when hosting a native party. Guests adopt the host limit.")
-    native.add_argument("--native-five",action="store_true",help="Start a read-only native five-player RTA USA 2.00 session")
-    parser.add_argument("--native-party-saves",action="store_true",
-                        help="Allow experimental writes to Universal Saves for --native-party in the first window. Back up saves first.")
     parser.add_argument("--update",action="store_true",help="Install the latest stable release and rebuild")
     parser.add_argument("--auto-update",choices=["on","off"],help="Set automatic updates for this installation")
     options = parser.parse_args()
-    if options.native_party_saves and options.native_party is None:
-        parser.error("--native-party-saves requires --native-party")
     options.rebuild |= options.clean_rebuild
     os.umask(0o077)
     DATA.mkdir(parents=True, exist_ok=True)
@@ -477,25 +470,10 @@ def run_session(options, number, resources):
         DISC.write_text(str(path))
     if options.build_only:
         return 0
-    native_seats=getattr(options,"native_party",None)
-    native_five=getattr(options,"native_five",False)
-    native_session=native_five or native_seats is not None
-    native_label="Native 5P original" if native_five else f"Native {native_seats}P"
-    party_writes=native_seats is not None and number==1 and getattr(options,"native_party_saves",False)
-    if native_session:
-        if game not in ("rta","rta-eu-101") or (native_five and game!="rta") or options.offline:
-            raise ValueError("Native Party requires a supported edition and online play.")
-        import mmap
-        with binary.open("rb") as stream, mmap.mmap(stream.fileno(),0,access=mmap.ACCESS_READ) as runner:
-            marker=b"RTA_NATIVE_FIVE" if native_five else b"RTA_NATIVE_PARTY_SAVES" if party_writes else b"RTA_NATIVE_PARTY"
-            if runner.find(marker)==-1:
-                raise ValueError("Rebuild Return to Arms in the first launcher window to enable Native Party.")
     import rta_content
     shared = SAVES/"Reborn"
     digest, payload, status, names = rta_content.launch(ROOT/"Content", game, shared/"Universal", binary,with_names=True)
     if status == "modified":
-        if native_session:
-            raise ValueError("Disable modified packs before starting Native Party.")
         print("Modified Reborn content detected. Playing offline with separate saves.", flush=True)
         shared = shared/"Modified"/digest
         options.offline = True
@@ -503,9 +481,21 @@ def run_session(options, number, resources):
     import rta_library
     saves.mkdir(parents=True,exist_ok=True)
     session = progress if number==1 else saves
-    if native_session and not party_writes:
-        import tempfile
-        session = saves = Path(resources.enter_context(tempfile.TemporaryDirectory(prefix="ChampionsNative5-")))
+    from updates import room_url
+    base = INSTALL_ROOT
+    url = room_url(base) if not options.offline else ""
+    bridge = ROOT/"Linux/Bridge"
+    if url and not bridge.is_file() and not shutil.which("dotnet"):
+        print("Starting offline. Install the .NET 10 SDK for Internet Game.",file=sys.stderr)
+        url = ""
+    if url:
+        import mmap
+        with binary.open("rb") as stream, mmap.mmap(stream.fileno(),0,access=mmap.ACCESS_READ) as runner:
+            if runner.find(b"RTA_NATIVE_PARTY_SAVES")==-1:
+                raise ValueError("Rebuild Return to Arms in the first launcher window to update multiplayer.")
+        if number!=1:
+            import tempfile
+            session = saves = Path(resources.enter_context(tempfile.TemporaryDirectory(prefix="ChampionsSession-")))
     if number!=1:
         print("Shared progress is read-only here. Save permanently in the first window.")
     progress.mkdir(parents=True, exist_ok=True)
@@ -518,31 +508,20 @@ def run_session(options, number, resources):
              RTA_FULL=str(full),PS2_SCALE=str(scale),RTA_TEXT="1",RTA_INSTANCE=str(number),PS2_WINDOW_TITLE="Champions Reborn"+suffix+(" (temporary saves)" if number>1 else ""))
     visual=visual_settings(data)
     original_visual=visual
-    for key in ("RTA_NATIVE_PARTY","RTA_NATIVE_FIVE","RTA_FIVE_NATIVE_TEST","RTA_FIFTH_PROTOTYPE","RTA_FIFTH_SCRIPT"):
+    # The shared room bridge enables party support and grants saves to the first instance.
+    for key in ("RTA_NATIVE_PARTY","RTA_NATIVE_PARTY_SAVES","RTA_NATIVE_FIVE","RTA_FIVE_NATIVE_TEST",
+                "RTA_FIFTH_PROTOTYPE","RTA_FIFTH_SCRIPT","RTA_LOBBY_LIBRARY"):
         env.pop(key,None)
-    env.pop("RTA_LOBBY_LIBRARY",None)
-    env.pop("RTA_NATIVE_PARTY_SAVES",None)
-    if party_writes:
-        env["RTA_NATIVE_PARTY_SAVES"]="1"
-    if native_session:
-        if native_five:
-            env["RTA_NATIVE_FIVE"]="1"
-        else:
-            env["RTA_NATIVE_PARTY"]=str(native_seats)
-        if native_seats is not None and not party_writes:
-            env["RTA_LOBBY_LIBRARY"]=str(progress)
-            env["RTA_SAVES"]=str(session)
-        status_label="" if party_writes else ", read only"
-        env.update(RTA_READONLY="0" if party_writes else "1",PS2_WINDOW_TITLE="Champions Reborn"+suffix+f" ({native_label}{status_label})")
-        visual |= NATIVE_MODE
-        print(f"{native_label} requested{status_label}.",flush=True)
+    if url and number!=1:
+        env["RTA_LOBBY_LIBRARY"]=str(progress)
+        env["RTA_SAVES"]=str(session)
     env["RTA_CONTENT_HASH"], env["RTA_CONTENT_V1"] = digest, payload
     env.pop("RTA_CON_PROFILE", None)
     env["RTA_CON_ROOT"]=str(CAMPAIGNS)
     env["RTA_CON_ENGINE"]=str(ENGINE)
     env.pop("RTA_CON_ASSETS", None)
     donor = rta_campaigns.registry(CAMPAIGNS, game)["con"]
-    if not native_five and donor["profile"]:
+    if donor["profile"]:
         import con_cache,fcntl
         try:
             assets_lock=resources.enter_context((CAMPAIGNS/".assets.lock").open("a+b"))
@@ -596,23 +575,12 @@ def run_session(options, number, resources):
         env["PS2_PAD_LOG"]="1"
     env.pop("RTA_ROOM_CONFIGURED",None)
     env.pop("RTA_ROOM_PIPE",None)
-    if options.offline:
-        env.pop("RTA_ROOM_URL",None)
+    env.pop("RTA_ROOM_URL",None)
     cmd=[str(binary),"--disc",str(path),"--fullscreen" if full else "--window",
          "--game-dir","games/"+game,"--quick-dir",str(saves),"--no-record","--memcard",str(session/"session")]
     if aspect:
         cmd.append("--widescreen")
-    from updates import room_url
-    base = INSTALL_ROOT
-    url = room_url(base)
-    env.pop("RTA_ROOM_URL",None)
-    bridge = ROOT/"Linux/Bridge"
-    if native_session and (not url or (not bridge.is_file() and not shutil.which("dotnet"))):
-        raise ValueError("Native Party requires a configured room service and the Linux bridge.")
-    if not options.offline and url and not bridge.is_file() and not shutil.which("dotnet"):
-        print("Starting offline. Install the .NET 10 SDK for Internet Game.",file=sys.stderr)
-        options.offline=True
-    if not options.offline and url:
+    if url:
         env["RTA_ROOM_URL"] = url
         env["RTA_PROJECT_ROOT"] = str(base)
         if bridge.is_file():
@@ -677,7 +645,7 @@ def run_session(options, number, resources):
             visual_line=re.fullmatch(r"\[rta-visual\] ([0-9]{1,10})",line.strip())
             if visual_line and int(visual_line[1])<=VISUAL_MASK:
                 flags=int(visual_line[1])
-                if native_session:
+                if url or env.get("RTA_CON_ASSETS"):
                     flags=(flags&~NATIVE_MODE)|(original_visual&NATIVE_MODE)
                 (data/"visual.txt").write_text(str(flags))
             confirm=re.fullmatch(r"\[rta-confirm-campaign\] ([01])",line.strip())

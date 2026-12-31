@@ -82,8 +82,6 @@ sealed partial class OnlineRoom : IDisposable
     public int Code => code;
     // Bump for simulation, content or balance changes, independently of VERSION.
     internal const int GameplayVersion=1;
-    // Private native-actor sessions must never pair with projection clients.
-    internal const int NativeFiveVersion=5001;
     string fingerprint="";
     int ExtensionSize => fingerprint.Length==0 ? 0 : 33;
     int MaxOffer => MaxCompressed + ExtensionSize;
@@ -229,8 +227,7 @@ sealed partial class OnlineRoom : IDisposable
     int nextName;
     bool heroNames;
     byte[] rosterNames=new byte[4*15];
-    readonly bool arenaTest=false;
-    bool nativeParty, expanded;
+    bool expanded;
     public static bool ValidName(string name) => name.Length is >=1 and <=10 && name.Trim()==name &&
         name.All(c=>char.IsAsciiLetterOrDigit(c) || " _-".Contains(c));
     public async Task Run(Uri uri, int room, int capacity, string profile="Player",bool staging=false,bool pal=false,bool usSimulation=false, int gameplay=GameplayVersion, string content="",string? projectId=null,int initialLimit=MaxSeats)
@@ -242,17 +239,11 @@ sealed partial class OnlineRoom : IDisposable
 #endif
             adjustable=gameplay==FlexiblePartyVersion;
             expanded=adjustable || gameplay is >=PartyVersionBase+5 and <=PartyVersionBase+MaxSeats;
-            nativeParty=gameplay==NativeFiveVersion || expanded;
             if(expanded && (capacity!=(adjustable?MaxSeats:gameplay-PartyVersionBase) || !fiveCapable))
                 throw new InvalidDataException("Native party size mismatch");
             if (uri.Scheme != "wss" && !(uri.IsLoopback && uri.Scheme == "ws")) throw new InvalidDataException();
 #if ROOM_TESTS
             projectId??="test-project";
-            if(arenaTest){
-                if(!uri.IsLoopback || !relayOnly || capacity!=5 || !staging || !usSimulation)
-                    throw new InvalidDataException("Five-seat tests require a local character relay");
-                ws.Options.SetRequestHeader("X-Champions-Lobby","test5");
-            }
 #endif
             if(string.IsNullOrEmpty(projectId))throw new InvalidDataException("Missing project ID");
             ws.Options.SetRequestHeader("X-Champions-Project",projectId);
@@ -270,8 +261,6 @@ sealed partial class OnlineRoom : IDisposable
             if(staging){
                 if(offerAuthority && usSimulation)ws.Options.SetRequestHeader("X-Champions-Authority","3");
                 if(!expanded)ws.Options.SetRequestHeader("X-Champions-Recovery","1");
-                // A flexible five-seat lobby can start with 2–4. The relay
-                // checks the final count and excludes prototype five-player games.
                 if(!expanded || canPark)ws.Options.SetRequestHeader("X-Champions-Isolation","1");
                 ws.Options.SetRequestHeader("X-Champions-Characters","1");
                 ws.Options.SetRequestHeader("X-Champions-Hero-Names","1");
@@ -362,12 +351,12 @@ sealed partial class OnlineRoom : IDisposable
                         heroNames=staging && fields.Length==7 && fields[6]=="HERO15";
                         seat = int.Parse(fields[2]); players = int.Parse(fields[3]);
                         if (code!=0 || players < 2 || players > links.Length || seat < 0 || seat >= players) throw new InvalidDataException();
-                        if(nativeParty && players!=capacity){
+                        if(expanded && players!=capacity){
                             GameplayMismatch=true;
                             return;
                         }
                         if(players>4){
-                            if(players!=capacity || !arenaTest && !(fiveCapable && heroNames && versioned))throw new InvalidDataException();
+                            if(players!=capacity || !(fiveCapable && heroNames && versioned))throw new InvalidDataException();
                             snapshot=new byte[1+7*players];
                             rosterNames=new byte[15*players];
                         }
@@ -868,7 +857,7 @@ sealed partial class OnlineRoom : IDisposable
     // abandon the room on timeout alone. Require a second, explicit choice
     // and check membership and the exact advertised card again under gate.
     bool CanStartSolo(byte[] command) =>
-        (!nativeParty || adjustable) && !Failed && !live && rosterSeen && pending==0 && seat==0 && joined==1 &&
+        (!expanded || adjustable) && !Failed && !live && rosterSeen && pending==0 && seat==0 && joined==1 &&
         snapshot[0]<3 && snapshot[1]!=0 && command.AsSpan(8,8).SequenceEqual(snapshot.AsSpan(0,8));
 
     internal OnlineRoom? ConfirmOffline(byte[] command)
@@ -937,7 +926,7 @@ sealed partial class OnlineRoom : IDisposable
     // clients cannot acknowledge these codes and must never start a peer.
     internal const byte NativeConProtocol=201; // Matches Lobby::conProtocol in the game.
     bool CampaignReady()=>snapshot[7]==NativeConProtocol
-        ? snapshot[0]<=1 && joined>=1 && joined<=(nativeParty ? players : 4) && snapshot[5] is >=2 and <=4 &&
+        ? snapshot[0]<=1 && joined>=1 && joined<=(expanded ? players : 4) && snapshot[5] is >=2 and <=4 &&
           Enumerable.Range(0,joined).All(i=>snapshot[7*i+7]==snapshot[7] && snapshot[7*i+1]!=0)
         : ConReady();
     bool ConReady()=>snapshot[0]==0 && snapshot[7] is >=193 and <=196 && joined is >=2 and <=4 &&
@@ -1331,10 +1320,7 @@ sealed partial class OnlineRoom : IDisposable
         checkedTick=frame;
         int mismatch=0;
         for(int i=0;i<players;i++){
-            // Only the fallback lacks a P4 record on P5's machine.
-            // Native rooms compare every hero on every client.
-            int replicas=!nativeParty && players==5 && i==3 ? 4 : players;
-            for(int peer=1;peer<replicas;peer++)
+            for(int peer=1;peer<players;peer++)
                 if(!Retired(peer) && !Disconnected(peer) && !rows[peer].AsSpan(i*4,4).SequenceEqual(rows[0].AsSpan(i*4,4)))
                     mismatch|=1<<i;
         }
@@ -2179,15 +2165,15 @@ sealed class GameLink : IDisposable
         return digest==actual && (reference==null || actual==reference);
     }
 
-    readonly bool pal, usSimulation, relayOnly, localCheckpoints, fiveRenderer, nativeFive;
+    readonly bool pal, usSimulation, relayOnly, localCheckpoints, fiveRenderer;
     readonly int nativeSeats;
     internal const int RebornRenderer=1<<16;
     // The Reborn scene supplies both the walkable spawn surface and the
     // extra hero's mesh selectors. The backend is fixed at process startup.
-    internal static bool ConfigureFiveRenderer(IDictionary<string,string?> env,bool localLobby){
+    internal static bool ConfigureFiveRenderer(IDictionary<string,string?> env,bool requireReborn){
         if(!env.TryGetValue("RTA_VISUAL",out var raw) || !int.TryParse(raw,out int bits) || bits<0)
             bits=16;
-        if(localLobby){
+        if(requireReborn){
             bits|=RebornRenderer;
             env["RTA_VISUAL"]=bits.ToString();
             env.Remove("RTA_NATIVE_SCENE");
@@ -2250,26 +2236,24 @@ sealed class GameLink : IDisposable
            endpoint.AbsolutePath!="/rooms" || endpoint.UserInfo!="" || endpoint.Query!="" || endpoint.Fragment!=""))
             throw new InvalidDataException("Invalid local room relay.");
         service=projectId==null ? "" : localRelay ?? ProjectSettings.Endpoint(root);
-        nativeFive=start.Environment.TryGetValue("RTA_NATIVE_FIVE",out var requested) && requested=="1";
-        if(start.Environment.TryGetValue("RTA_NATIVE_PARTY",out var size)){
-            if(!int.TryParse(size,out nativeSeats) || nativeSeats is <5 or >OnlineRoom.MaxSeats)
-                throw new InvalidDataException("Native parties require 5 to 8 players.");
-            // The CLI value sets the host's initial limit. A guest can join
-            // a larger party and must be able to save any assigned seat.
-            start.Environment["RTA_NATIVE_PARTY"]=OnlineRoom.MaxSeats.ToString();
+        // Both platform launchers use this boundary. Only a configured
+        // campaign relay can offer eight seats. Offline play keeps its renderer.
+        var env=start.Environment;
+        env.Remove("RTA_NATIVE_PARTY");
+        env.Remove("RTA_NATIVE_PARTY_SAVES");
+        if(usSimulation && relayOnly && service.Length!=0){
+            nativeSeats=OnlineRoom.MaxSeats;
+            env["RTA_NATIVE_PARTY"]=nativeSeats.ToString();
+            if(env.TryGetValue("RTA_INSTANCE",out var number) && number=="1" &&
+               env.TryGetValue("RTA_READONLY",out var readOnly) && readOnly=="0")
+                env["RTA_NATIVE_PARTY_SAVES"]="1";
+            else env["RTA_READONLY"]="1";
 #if ROOM_TESTS
             TestCharacters=new byte[OnlineRoom.MaxSeats][];
             TestClasses=new byte[OnlineRoom.MaxSeats];
 #endif
         }
-        if(nativeFive || nativeSeats!=0){
-            if((nativeSeats==0 && game!="rta") || !usSimulation || !relayOnly || service.Length==0)
-                throw new InvalidDataException("Native Party requires a supported edition and a configured room service.");
-            if(nativeSeats==0 || !start.Environment.TryGetValue("RTA_NATIVE_PARTY_SAVES",out var writes) || writes!="1" ||
-               !start.Environment.TryGetValue("RTA_INSTANCE",out var number) || number!="1")
-                start.Environment["RTA_READONLY"]="1";
-        }
-        fiveRenderer=ConfigureFiveRenderer(start.Environment,localRelay!=null || nativeFive || nativeSeats!=0);
+        fiveRenderer=ConfigureFiveRenderer(env,nativeSeats!=0);
         var name = "champions-" + Guid.NewGuid().ToString("N");
         if (OperatingSystem.IsLinux()) name = Path.Combine(home, name);
         pipe = new(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
@@ -2349,7 +2333,7 @@ sealed class GameLink : IDisposable
                             room?.Dispose();
                             transfer=null;
                             bridgeSeats=command[1]&15;
-                            if((nativeSeats!=0 && bridgeSeats!=OnlineRoom.MaxSeats) || (nativeSeats==0 && bridgeSeats>5))
+                            if((nativeSeats!=0 && bridgeSeats!=OnlineRoom.MaxSeats) || (nativeSeats==0 && bridgeSeats>4))
                                 throw new InvalidDataException("Launcher and game party sizes differ.");
                             fiveBridge=bridgeSeats>4;
                             bool offerFive=fiveBridge && fiveRenderer && relayOnly && usSimulation && (command[1]&192)==192 &&
@@ -2359,7 +2343,7 @@ sealed class GameLink : IDisposable
                             profile=profile.TrimEnd('\0');
                             _ = room.Run(new Uri(service), BitConverter.ToInt32(command, 4), fiveBridge && !offerFive?4:bridgeSeats,
                                 profile.Length==0?"Player":profile,(command[1]&128)!=0,pal,usSimulation && (command[1]&64)!=0,
-                                gameplay:nativeSeats!=0?OnlineRoom.FlexiblePartyVersion:nativeFive?OnlineRoom.NativeFiveVersion:OnlineRoom.GameplayVersion,content:content,projectId:projectId,initialLimit:nativeSeats);
+                                gameplay:nativeSeats!=0?OnlineRoom.FlexiblePartyVersion:OnlineRoom.GameplayVersion,content:content,projectId:projectId,initialLimit:nativeSeats);
                             break;
                         case 2: break;
                         case 3: _ = room!.Start(); break;

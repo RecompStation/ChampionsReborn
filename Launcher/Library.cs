@@ -4,9 +4,7 @@ partial class Champions {
     async Task PrepareLibrary(ProcessStartInfo game, string path){
         game.Environment["RTA_LIBRARY_GAME"]=profile!.game;
         game.Environment["RTA_LIBRARY_SESSION"]=Guid.NewGuid().ToString("N");
-        if(instance!=1 || game.Environment.ContainsKey("RTA_NATIVE_FIVE") ||
-           game.Environment.ContainsKey("RTA_NATIVE_PARTY") &&
-           (!game.Environment.TryGetValue("RTA_NATIVE_PARTY_SAVES",out var savesEnabled) || savesEnabled!="1")){
+        if(instance!=1){
             game.Environment["RTA_LIBRARY_BASE"]="";
             return;
         }

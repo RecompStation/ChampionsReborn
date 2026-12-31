@@ -15,13 +15,13 @@ def check():
         assert f"if(ps2::room::{hook}(c))" in fixed and "c.pc=c.r[31].w[0];return;" in fixed
         assert fixed.endswith("}}" + offline) and repair(fixed) == fixed
     source = (ENGINE / "runtime/src/rta_room.cpp").read_text(encoding="utf-8")
-    harness = (ENGINE / "tests/rta_five_combat.cpp").read_text(encoding="utf-8")
+    harness = (ENGINE / "tests/rta_room_fixture.inc").read_text(encoding="utf-8")
 
     def section(start, end):
         i = source.index(start)
         return source[i:source.index(end, i)]
 
-    cpp = '#include "ps2/rta_items.hpp"\n' + harness[:harness.index("namespace discAddr {")]
+    cpp = '#include "ps2/rta_items.hpp"\n' + harness
     cpp += FIXTURE + section("namespace discAddr {", "namespace nativeProbe {")
     cpp += "namespace nativeProbe {\n" + section("constexpr unsigned commandBytes=", "struct GateReplay") + "}\n"
     cpp += section("namespace nativeBattle {", "static unsigned target(unsigned enemy") + "}\n"

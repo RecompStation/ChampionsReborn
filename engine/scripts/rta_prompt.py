@@ -1849,7 +1849,6 @@ def patch_extra_battle():
         (0x13,0x14dc24,"if(ps2::room::extraActivation(c))goto L_0014DBE0;"),
         (0x3a if pal else 0x39,0x1e8658 if pal else 0x1e78c0,
          "if(ps2::room::extraProximity(c))goto "+("L_001E85F0;" if pal else "L_001E7858;")),
-        (4,0x111fec if pal else 0x111fd4,"ps2::room::projectedCredit(c);"),
         (4,0x111f40 if pal else 0x111f28,
          "if(ps2::room::extraKillerSkill(c))goto "+("L_00111F50;" if pal else "L_00111F38;")),
         (4,0x112160 if pal else 0x112148,"if(ps2::room::extraPartyExperience(c))return;"),

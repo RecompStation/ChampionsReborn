@@ -1,37 +1,25 @@
 # Champions Reborn rooms
 
-## Native Party
+## Online campaigns
 
-Choose **Native Party** in the launcher. Guests join by code. Use one launcher window per player. In the Windows development
-checkout, check **Use a local lobby on this PC** in every window and start
-the first window first. Otherwise everyone needs the same updated online
-room service. Linux also accepts `--native-party 8` with a size from 5 to 8.
-The host can change **Max Players** in Lobby Options with left and right
-or Accept. The limit ranges from 2 to 8 and cannot drop below the number
-already present. Guests follow automatically. Start a campaign alone or
-once everyone present has selected a character. The active party size
-is fixed at launch. Modified packs and Arena
-are unavailable in this mode. With an updated relay and clients, the party
-can continue after a guest disconnects during ordinary gameplay. Their hero
-stays in place with neutral controls and can still take damage. Saving is
-disabled for the rest of that expanded session. Start a new room to regroup.
+Select **Play** on Windows or Linux, then **New Game → Online Multiplayer**.
+Use an official pack and an updated game build. Hosts can set **Max Players**
+from 2 to 8 in Lobby Options. Guests join by code and adopt the host's limit.
+The host can start alone or when everyone present has chosen a character.
+Campaigns support both US and EU editions of CON and RTA. Arena stays capped
+at four players. Only the primary window can write to Universal Saves.
 
-Native Party starts read-only. To save your own hero, back up Universal
-Saves and check **Allow saving my hero this session** in the first launcher
-window on your computer. This experimental option resets each session.
-On Linux the equivalent is `--native-party 8 --native-party-saves`.
-Other windows and the original five-player prototype stay read-only.
+Adjustable rooms require a relay supporting gameplay version 5109. The
+service still recognises older fixed-size clients on versions 5105–5108.
+Different gameplay versions cannot join one another.
 
-Adjustable rooms require the updated relay and gameplay version 5109.
-The relay still supports older fixed-size clients on versions 5105–5108. The original native prototype uses version 5001. The
-[Local 5P lobby](../engine/docs/five-seat-prototype.md) uses the older
-five-player fallback. The modes cannot join one another.
+For a private development relay, build Rooms and Tests/RoomTests in Release
+mode. Run the following from the repository root in PowerShell.
 
-To test the relay locally, build Rooms and Tests/RoomTests in Release mode,
-then run `dotnet Tests/RoomTests/bin/Release/net10.0/RoomTests.dll --five-lobby --native-party`.
-The test covers character and world transfer, controller frames, matching
-character checks and seat ownership through travel. It does not launch
-the game.
+```powershell
+$env:ROOM_LOOPBACK_ONLY='1'
+dotnet Tests/RoomTests/bin/Release/net10.0/RoomTests.dll --network-stress --adjustable --native-count=8 --mixed
+```
 
 Reborn gameplay requests the versioned subprotocol with a final
 `.c<64 lowercase hex digits>` identifying the compiled rules. Match both
@@ -105,19 +93,14 @@ curl -fsS https://rooms.example.org/health
 ## Play
 
 Choose Online Multiplayer > Host New Game. Share the
-four-digit code privately. Outside Native Party, the Return to Arms campaign lobby
-supports five players including the host when the relay and every client
-support five seats. Earlier relays, mixed client versions, Champions of
-Norrath and Arena retain the four-player limit. Hosting a five-player game
-requires a rebuilt room service as well as updated launchers and game builds.
+four-digit code privately. Both campaigns support up to eight players.
 Guests choose Join Existing Game, paste the code with Ctrl+V or adjust
 digit pairs with the D-pad, then select Join. The host can start alone
 and stay online with the updated server and client. Competitive Arena
 requires at least two players. Starting locks the roster.
 If an older character lobby ignores a solo start for two seconds, the host
 can confirm Start Solo (Offline) to leave the room and play locally.
-Each computer supplies one player. Updated hosts fall back to two slots on
-older services. Update the server and all clients for flexible lobbies.
+Update the server and all clients together before hosting adjustable rooms.
 Direct LAN is the separate two-player IP mode and needs no service.
 
 ## Local service test
@@ -175,8 +158,7 @@ When every participant advertises X-Champions-Isolation, the host may also
 report a missing controller batch after waiting 23 seconds. The relay checks
 20 seconds of silence and the last committed batch count under the room lock.
 Only an ordered LOST message allows clients to continue. In a 5–8 player
-room the runtime preserves the seat and actor. The relay excludes the
-original five-player prototype from isolation.
+room the runtime preserves the seat and actor.
 Rooms without this negotiation keep their previous disconnect behavior.
 Host loss, unsafe transitions and inconsistent state can still end a room.
 
@@ -203,7 +185,8 @@ protocols cannot consume these messages and keep their existing fallback.
 The host can retire a guest whose simulation persistently disagrees with
 the confirmed history. The relay delivers the same final input boundary
 to every survivor. A guest cannot retire another seat. Expanded parties
-park the lost character and block saves to protect its owner.
+park the lost character and pause saving until the remaining clients
+confirm a fresh character match.
 
 On an unexpected socket interruption the running launcher has up to 3.6
 seconds to resume with its ticket and replay missing packets. The relay

@@ -2,10 +2,9 @@ using System.Text;
 
 sealed partial class OnlineRoom
 {
-    internal static void CheckFiveReplicas()
+    internal static void CheckPartyReplicas()
     {
-        using var room=new OnlineRoom(true,false,true){players=5};
-        using var eight=new OnlineRoom(true,false,true){players=8,nativeParty=true};
+        using var eight=new OnlineRoom(true,false,true){players=8,expanded=true};
         for(int mask=0;mask<=255;mask++){
             for(int peer=0;peer<8;peer++){
                 var hashes=new byte[32];
@@ -15,26 +14,13 @@ sealed partial class OnlineRoom
             }
             if(eight.TestCheckResult!=(1|(mask<<1)))throw new Exception($"Lost hero mismatch {mask}");
         }
-        for(int frame=1;frame<=3;frame++){
-            for(int peer=0;peer<5;peer++){
-                var data=new byte[20];
-                data[12]=(byte)(peer==4?0:1);
-                data[16]=2;
-                if(frame==2 && peer==3)data[12]=9;
-                if(frame==3 && peer==4)data[16]=9;
-                room.RegisterCheck(frame,peer,data);
-            }
-            int expected=frame==1?0:frame==2?8:16;
-            if((room.TestCheckResult>>1)!=expected)throw new Exception($"Wrong character mask at {frame}");
-        }
     }
 }
 
 // Uses the shipping service, normal RTA character staging and disc protocol.
-// The separate console arena's test-only header is deliberately absent.
 static class FiveLobby
 {
-    public static async Task Run(Uri url,bool guestExit=false,bool nativeParty=false)
+    public static async Task Run(Uri url,bool guestExit=false)
     {
         static async Task Until(Func<bool> ready){
             using var timer=new CancellationTokenSource(TimeSpan.FromSeconds(8));
@@ -136,24 +122,18 @@ static class FiveLobby
                 throw new Exception("Party assignment changed");
             Console.WriteLine($"{clients.Length} clients exchanged full frames and retained all seats through travel");
         }
-        if(nativeParty){
-            OnlineRoom.CheckFiveReplicas();
-            foreach(int version in new[]{OnlineRoom.NativeFiveVersion}.Concat(Enumerable.Range(OnlineRoom.PartyVersionBase+5,4))){
-                bool legacy=version==OnlineRoom.NativeFiveVersion;
-                int count=legacy?5:version-OnlineRoom.PartyVersionBase;
+        if(!guestExit){
+            OnlineRoom.CheckPartyReplicas();
+            foreach(int version in Enumerable.Range(OnlineRoom.PartyVersionBase+5,4)){
+                int count=version-OnlineRoom.PartyVersionBase;
                 var group=new OnlineRoom[count];
                 try{
                     for(int i=0;i<count;i++){
                         var peer=group[i]=new OnlineRoom(true,false,true);
-                        _=peer.Run(url,i==0?0:group[0].Code,count,$"Player{i+1}",true,!legacy && i%2!=0,true,version);
+                        _=peer.Run(url,i==0?0:group[0].Code,count,$"Player{i+1}",true,i%2!=0,true,version);
                         await Until(()=>peer.Failed || peer.Joined==i+1);
                         if(peer.Failed || peer.Seat!=i)throw new Exception($"Admission failed on P{i+1} of {count}");
-                        // Keep deliberate mismatches below the service's per-IP
-                        // miss limit while exercising both five-seat directions.
-                        if(i==0 && count==5){
-                            await Reject(peer.Code);
-                            await Reject(peer.Code,true,legacy?OnlineRoom.PartyVersionBase+5:OnlineRoom.NativeFiveVersion);
-                        }
+                        if(i==0 && count==5)await Reject(peer.Code);
                     }
                     if(count==8){
                         await Reject(group[0].Code);
@@ -255,55 +235,5 @@ static class FiveLobby
             }
             return;
         }
-        using(var old=await Connect(0,1,false))
-        using(var guest=await Connect(old.Code,2)){
-            await Start([old,guest]);
-            Console.WriteLine("New guest negotiated four-seat format with legacy host");
-        }
-        using(var host=await Connect(0,1))
-        using(var old=await Connect(host.Code,2,false))
-        using(var third=await Connect(host.Code,3))
-        using(var fourth=await Connect(host.Code,4)){
-            await Reject(host.Code);
-            await Start([host,old,third,fourth]);
-            Console.WriteLine("Mixed lobby refused seat five and launched with four");
-        }
-        var clients=new OnlineRoom[5];
-        try{
-            for(int i=0;i<4;i++)clients[i]=await Connect(i==0?0:clients[0].Code,i+1);
-            var host=clients[0];
-            async Task Publish(byte mode,byte campaign){
-                var command=Command(0,mode);
-                command[15]=campaign;
-                var reply=new byte[38];
-                using var timer=new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                do{
-                    await host.Stage(command,reply);
-                    await Task.Delay(10,timer.Token);
-                }while(reply[1]!=mode || reply[8]!=campaign || reply[2]==0);
-            }
-            await Publish(2,0);
-            await Reject(host.Code);
-            await Publish(0,OnlineRoom.NativeConProtocol);
-            await Reject(host.Code);
-            await Publish(0,0);
-            await Reject(host.Code,false);
-            clients[4]=await Connect(host.Code,5);
-            await Reject(host.Code);
-            clients[2].Dispose();
-            await Until(()=>clients[4].Seat==3 && host.Joined==4);
-            clients[2]=clients[3];
-            clients[3]=clients[4];
-            clients[4]=await Connect(host.Code,5);
-            await Start(clients);
-            Console.WriteLine("Arena, CON and extra seat rejected. Lobby repacked after departure.");
-            var source=new byte[OnlineRoom.CharacterBytes];
-            new Random(42).NextBytes(source);
-            await Task.WhenAll(clients.Select(async p=>{
-                var row=await p.Import(4,p.Seat==4?source:new byte[source.Length]);
-                if(!row.SequenceEqual(source))throw new Exception("Different fifth character");
-            }));
-            await Exchange(clients);
-        }finally{foreach(var p in clients)p?.Dispose();}
     }
 }

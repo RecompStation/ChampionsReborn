@@ -1,6 +1,5 @@
 #pragma once
 #include "ps2/rta_fifth.hpp"
-#include "ps2/rta_fifth_gear.hpp"
 #include "ps2/rta_five.hpp"
 #include "ps2/rta_room.hpp"
 #include "ps2/rta_type_atlas.hpp"
@@ -11,7 +10,7 @@
 
 namespace ps2::fifth {
 // Snapshot everything on the EE thread. The display thread gets ordinary
-// widgets and never reads the mutable prototype hero or inventory.
+// widgets and never reads the mutable simulation state.
 inline void drawParty(ui::List& layer,unsigned w,unsigned h){
     using champions::display::Widget;
     auto& sprites=layer.sprites;
@@ -144,84 +143,6 @@ inline void drawParty(ui::List& layer,unsigned w,unsigned h){
             if(!q.label && !q.linearPanel)q.compactDrop=true;
         }
     }
-    std::reverse(sprites.begin()+first,sprites.end());
-}
-inline void drawUI(ui::List& layer,unsigned w,unsigned h){
-    auto& sprites=layer.sprites;
-    const auto first=sprites.size();
-    // Design coordinates are in the US game's 640 x 448 visible raster.
-    auto rect=[&](float x,float y,float width,float height,unsigned color){
-        sprites.push_back({ui::white(),color,2*x-w,y-h,0,0,2*(x+width)-w,y+height-h,1,1,
-                           0,0,2*w,2*h,7,false,false,true});
-    };
-    auto text=[&](float x,float baseline,float size,unsigned color,std::string_view s,
-                  float limit,bool center=false,bool title=false){
-        const auto& face=type::faces[title?0:1];
-        auto glyph=[&](unsigned char c)->const type::Letter& {
-            return face[(c>='!' && c<='z'?c:'?')-'!'];
-        };
-        float width=0;
-        for(auto c:s)width+=c==' '?12.f:glyph(c).advance/16.f;
-        if(!width)return;
-        float sy=size/48.f,sx=std::min(.87f*sy,limit/width);
-        if(center)x-=width*sx*.5f;
-        for(auto c:s){
-            if(c==' '){x+=12*sx;continue;}
-            auto& g=glyph(c);
-            float l=2*(x+g.left*sx)-w,t=baseline+g.top*sy-h;
-            sprites.push_back({type::atlas(),color,l,t,float(g.x),float(g.y),
-                               l+2*g.w*sx,t+g.h*sy,float(g.x+g.w),float(g.y+g.h),
-                               0,0,2*w,2*h,7,true,false,true});
-            x+=g.advance*sx/16.f;
-        }
-    };
-    constexpr unsigned gold=0x80385f79,ink=0x80060504,ivory=0x80677880,aqua=0x80777f30;
-    auto frame=[&](float x,float y,float width,float height){
-        rect(x-1,y-1,width+2,height+2,ink);
-        rect(x,y,width,height,gold);
-        rect(x+1,y+1,width-2,height-2,0x80182833);
-        rect(x+2,y+2,width-4,height-4,0x801a1c13);
-    };
-    // Below the fourth health/mana pair, clear of all four native seats.
-    frame(485,78,130,20);
-    text(500,92,14,aqua,"P5",22,true);
-    rect(512,81,100,14,ink);
-    rect(513,82,98,12,0x80090a1d);
-    float fill=98*std::clamp(hero.hp/std::max(1.f,hero.maxHp),0.f,1.f);
-    if(fill>0){
-        rect(513,82,fill,12,0x800d0c53);
-        rect(513,83,fill,7,0x80131170);
-        rect(513,83,fill,2,hero.hurt?ivory:0x802a317f);
-        text(562,92,12,ivory,std::to_string(int(std::ceil(hero.hp)))+" / "+
-             std::to_string(int(hero.maxHp)),94,true);
-    }else text(562,92,12,gold,"O  Revive",94,true);
-    if(gear.open){
-        float footer=169+24.f*gear.count;
-        frame(363,106,252,footer+31-106);
-        text(489,128,18,gold,"P5 Inventory",232,true,true);
-        text(489,147,14,ivory,"Damage "+std::to_string(gear.damage())+
-             "      Armor "+std::to_string(gear.armor()),230,true);
-        rect(373,153,232,1,gold);
-        for(unsigned i=0;i<gear.count;i++){
-            const auto& item=gear.items[i];
-            float y=158+24.f*i;
-            if(i==gear.cursor){
-                rect(369,y,240,22,gold);
-                rect(370,y+1,238,20,0x80232f37);
-            }
-            text(375,y+15,14,ivory,item.name,119);
-            text(521,y+15,12,gold,item.damage?"Damage "+std::to_string(item.damage):
-                 "Armor "+std::to_string(item.armor),46,true);
-            if(item.equipped)text(575,y+15,12,aqua,"Equipped",56,true);
-        }
-        rect(373,footer-8,232,1,gold);
-        if(gear.cursor<gear.count){
-            text(412,footer+11,13,ivory,"I/K  Select",70,true);
-            text(489,footer+11,13,ivory,gear.items[gear.cursor].equipped?"U  Remove":"U  Equip",70,true);
-        }
-        text(566,footer+11,13,ivory,"P  Close",70,true);
-    }
-    // The native display list walks each layer from back to front.
     std::reverse(sprites.begin()+first,sprites.end());
 }
 } // namespace ps2::fifth

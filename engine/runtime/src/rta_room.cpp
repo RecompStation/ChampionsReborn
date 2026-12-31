@@ -1086,7 +1086,7 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
         five::capacity=reply[1];
     five::active=reply[0]==3 && reply[1]>4 && reply[1]==five::capacity && reply[3]==reply[1];
     five::local=reply[2];
-    fifth::needPartyFloor.store(five::active && five::local==4);
+    fifth::needPartyFloor.store(five::active);
     seats=std::min<unsigned>(4,reply[1]);localSeat=std::min<unsigned>(3,reply[2]);occupied=reply[3];
     std::memcpy(&invitation,reply+4,4);
     if(seats==1 && (!hosting || occupied!=1 || reply[0]!=3))return false;
@@ -1313,11 +1313,10 @@ void openRoom(unsigned players,unsigned code,bool lobby){
     lobbyState.active=lobby;
     lobbyState.relayCapacity=lobbyState.maxPlayers=lobbyState.requestLimit=0;
     lobbyState.lobbyWidth=4;
-    five::extendedLobby=lobby && players==5;
+    const auto requested=os::env("RTA_NATIVE_PARTY");
+    five::extendedLobby=lobby && requested.size()==1 && requested[0]>='5' && requested[0]<='8';
     if(five::extendedLobby){
-        auto requested=os::env("RTA_NATIVE_PARTY");
-        if(requested.size()==1 && requested[0]>='5' && requested[0]<='8')
-            players=five::limit;
+        players=five::limit;
         lobbyState.lobbyWidth=five::capacity=players;
     }
     hosting=code==0;managed=true;
@@ -2928,88 +2927,15 @@ struct Enemy {
 };
 struct Extension {
     five::Snapshot owner{};
-    Enemy actors[3]{};
+    unsigned char reserved[120]{}; // Keep the existing 192-byte snapshot layout.
     unsigned tick{},digest{};
 };
 static_assert(sizeof(Extension)==192);
-// The fourth native slot is different on P5. A different random gold roll
-// there can change a shared hero's wallet despite the same pickup. Keep the
-// native digest intact. Only repair a demonstrated roll difference in P5's
-// local copy of P1..3 after all four matching installations agree.
-namespace wallet {
-constexpr unsigned limit=99999999, tag=0x3f800000;
-struct Roll { unsigned count{},sum{},sites{}; };
-static std::array<Roll,3> rolls;
-static void pickup(unsigned seat,unsigned amount,unsigned site){
-    if(seat>=rolls.size())return;
-    auto& r=rolls[seat];
-    if(!amount || r.sum>limit || amount>limit-r.sum){r.sum=limit+1;return;}
-    ++r.count;
-    r.sum+=amount;
-    r.sites=(r.sites^site)*16777619u;
-}
-struct Account { Roll roll; unsigned balance,appearance,job,race,level,xp; };
-struct Report { unsigned format,area,input; Account shared[3]; };
-static_assert(sizeof(Report)==sizeof(Extension::actors));
-static unsigned record(unsigned seat){return discAddr::party()+seat*0x4c30;}
-static Account read(unsigned seat){
-    auto p=record(seat);
-    return {rolls[seat],ld32(p+228),ld32(p+32),ld32(p+80),ld32(p+84),ld16(p+88),ld32(p+92)};
-}
-static bool ready(){
-    return areaKey && privateSave.owner==4 && importSignal.owner==4 && !loadingArea;
-}
-static void send(Extension& ext){
-    if(five::local==4 || !ready() || sequence%16)return;
-    // P2..4 send no enemy data. Host snapshots never forward damage.
-    // Tagged host balances use finite float encodings. Older clients send
-    // zeroes here and ignore this data, keeping the packet size unchanged.
-    if(!five::local){
-        for(unsigned i=0;i<3;++i){
-            unsigned value=ld32(record(i)+228);
-            if(value<=limit)ext.actors[i].damage=std::bit_cast<float>(tag+value);
-        }
-    }else{
-        Report report{0x35574131,areaKey,sequence,{read(0),read(1),read(2)}};
-        std::memcpy(ext.actors,&report,sizeof report);
-    }
-}
-static void receive(const Extension* rows){
-    if(five::local!=4 || !ready())return;
-    Report report;
-    std::memcpy(&report,rows[1].actors,sizeof report);
-    if(report.format!=0x35574131 || report.area!=areaKey || sequence-report.input>16 ||
-       std::memcmp(&report,rows[2].actors,sizeof report) ||
-       std::memcmp(&report,rows[3].actors,sizeof report))return;
-    for(unsigned i=0;i<3;++i){
-        const auto& peer=report.shared[i];
-        const auto here=read(i);
-        if(peer.balance==here.balance || peer.balance>limit || here.balance>limit ||
-           std::bit_cast<unsigned>(rows[0].actors[i].damage)!=tag+peer.balance ||
-           !here.roll.count || here.roll.count!=peer.roll.count || here.roll.sites!=peer.roll.sites ||
-           peer.roll.sum>limit || here.roll.sum>limit ||
-           here.balance+peer.roll.sum!=peer.balance+here.roll.sum ||
-           here.appearance!=peer.appearance || here.job!=peer.job || here.race!=peer.race ||
-           here.level!=peer.level || here.xp!=peer.xp)continue;
-        st32(record(i)+228,peer.balance);
-        rolls[i].sum=peer.roll.sum;
-        std::fprintf(stderr,"[room] five P5 replica P%u gold %u -> %u after %u pickups input %u\n",
-                     i+1,here.balance,peer.balance,here.roll.count,sequence);
-    }
-}
-} // namespace wallet
-struct Observed {
-    unsigned object{},seen{};
-    Enemy state{};
-    unsigned lastHit{};
-};
 struct History {unsigned tick{},digest{};};
 struct Session {
-    Observed tracked[256]{};
-    Enemy hits[32]{};
     History history[256]{};
-    unsigned cursor{},head{},queued{},tick{};
-    bool seen{},placed{},targetLive{};
+    unsigned tick{};
+    bool seen{},placed{};
 };
 static Session session;
 static bool sample(unsigned obj,Enemy& out){
@@ -3026,31 +2952,8 @@ static bool sample(unsigned obj,Enemy& out){
     std::memcpy(&out.hp,g_ram+obj+552,8);
     return out.maximum>0 && out.maximum<=1e7f;
 }
-static void observe(unsigned obj){
-    Enemy e;
-    if(!sample(obj,e))return;
-    auto& b=session.tracked[e.id];
-    if(b.object!=obj || b.state.kind!=e.kind || battle::distance2(b.state.spawn,e.spawn)>=16)
-        b.lastHit=0;
-    b.object=obj;b.seen=sequence;b.state=e;
-}
-static void strike(Cpu& c){
-    if(five::local!=4 || session.queued>=32)return;
-    const unsigned owner=ld32(discAddr::party()+3*0x4c30+0x43d8);
-    if(!owner || c.r[17].w[0]!=owner)return;
-    Enemy e;
-    if(!sample(c.r[16].w[0],e))return;
-    e.damage=std::bit_cast<float>(c.f[20]);
-    if(e.damage>0 && e.damage<=1e7f){
-        session.hits[(session.head+session.queued++)%32]=e;
-        auto& b=session.tracked[e.id];
-        if(b.object==c.r[16].w[0])b.lastHit=session.tick;
-        if(fifth::melee::trace())std::fprintf(stderr,"[room] P5 strike tick=%u id=%u damage=%.2f hp=%.2f\n",
-            session.tick,e.id,e.damage,e.hp);
-    }
-}
-static void separateSpawn(unsigned obj,unsigned index=4,unsigned fourth=0){
-    if((session.placed && index==4) || (five::local!=4 && !nativeProbe::extra.enabled) || session.tick>90)return;
+static void separateSpawn(unsigned obj,unsigned index,unsigned fourth){
+    if((session.placed && index==4) || session.tick>90)return;
     std::lock_guard guard(fifth::surfaceLock);
     if(fifth::surface.patches.empty())return;
     auto read=[](unsigned p){return std::bit_cast<float>(ld32(p));};
@@ -3092,9 +2995,8 @@ static void separateSpawn(unsigned obj,unsigned index=4,unsigned fourth=0){
 static void send(Extension& ext){
     unsigned record=discAddr::party()+localSeat*0x4c30,obj=ld32(record+0x43d8);
     auto& s=ext.owner;
-    if((!nativeProbe::extra.enabled || five::local<4 || nativeProbe::localExtra().localView) &&
+    if((five::local<4 || nativeProbe::localExtra().localView) &&
        obj>=0x100000 && obj<=0x2000000-1280 && !(obj&3) && ld32(obj+968)==localSeat){
-        if(!nativeProbe::extra.enabled)separateSpawn(obj);
         std::memcpy(&s.x,g_ram+obj+16,12);
         std::memcpy(&s.hp,g_ram+record+0xac,8);
         std::memcpy(&s.mana,g_ram+record+0xc0,8);
@@ -3103,101 +3005,20 @@ static void send(Extension& ext){
         if(s.valid())five::capture(s,localSeat);
         else s={};
     }
-    if(!five::local){
-        unsigned used=0;
-        for(unsigned n=0;n<256 && used<3;++n){
-            auto& e=session.tracked[session.cursor++%256];
-            if(e.object && sequence-e.seen<=12)ext.actors[used++]=e.state;
-        }
-    }else if(five::local==4){
-        for(auto& e:ext.actors){
-            if(!session.queued)break;
-            e=session.hits[session.head++%32];--session.queued;
-        }
-    }
-    if(!nativeProbe::extra.enabled)wallet::send(ext);
     auto previous=session.history[session.tick%256];
     ext.tick=previous.tick;ext.digest=previous.digest;
-}
-// IDs come from a local pool. Accept a changed ID only for a unique spawn.
-static Observed* match(const Enemy& e,Enemy& here,bool hit){
-    auto comparable=[&](Observed& b,Enemy& local){
-        // Outside the four resident heroes' range, updates can pause between
-        // swings. Revalidate the exact creature before accepting a late hit.
-        unsigned age=sequence-b.seen;
-        return b.object && (age<=12 || (hit && age<=120 && b.state.id==e.id &&
-            b.state.maximum==e.maximum && battle::distance2(b.state.spawn,e.spawn)<.01f)) && b.state.kind==e.kind &&
-            battle::distance2(b.state.spawn,e.spawn)<16 && sample(b.object,local) &&
-            local.id==b.state.id && local.kind==e.kind && local.hp>0 &&
-            (age<=12 || (local.maximum==e.maximum && battle::distance2(local.spawn,e.spawn)<.01f)) &&
-            battle::distance2(local.spawn,e.spawn)<16 &&
-            battle::distance2(local.position,e.position)<512*512;
-    };
-    auto& direct=session.tracked[e.id];
-    if(comparable(direct,here))return &direct;
-    Observed* found=nullptr;
-    for(auto& b:session.tracked){
-        Enemy local;
-        if(!comparable(b,local) || local.maximum!=e.maximum ||
-           !(battle::distance2(local.spawn,e.spawn)<.01f))continue;
-        if(found)return nullptr;
-        found=&b;here=local;
-    }
-    return found;
-}
-static void apply(const Enemy& e,const five::Snapshot& source,bool hit){
-    if(!(e.maximum>0 && e.maximum<=1e7f))return;
-    Enemy here;
-    auto binding=match(e,here,hit);
-    if(!binding){
-        if(hit && fifth::melee::trace()){
-            const auto& b=session.tracked[e.id];
-            Enemy local{};
-            bool sampled=sample(b.object,local);
-            std::fprintf(stderr,"[room] P5 unmatched strike tick=%u id=%u spawn=%.1f,%.1f age=%u flags=%x/%x sampled=%d local=%u kind=%u/%u hp=%.2f spawnDelta=%.2f drift=%.2f\n",
-                session.tick,e.id,e.spawn[0],e.spawn[1],sequence-b.seen,ld32(b.object+12),ld32(b.object+168),sampled,local.id,local.kind,e.kind,local.hp,
-                battle::distance2(local.spawn,e.spawn),battle::distance2(local.position,e.position));
-        }
-        return;
-    }
-    unsigned obj=binding->object;
-    if(hit){
-        float from[]={source.x,source.y,source.z};
-        if(!source.valid() || !(e.damage>0 && e.damage<=1e7f) ||
-           !(battle::distance2(from,e.position)<1500*1500))return;
-        st32(obj+552,std::bit_cast<unsigned>(here.hp-e.damage));
-        if(here.hp<=e.damage)binding->lastHit=session.tick;
-        st32(obj+200,std::bit_cast<unsigned>(std::bit_cast<float>(ld32(obj+200))+e.damage));
-        if(fifth::melee::trace())std::fprintf(stderr,"[room] applied P5 strike tick=%u id=%u local=%u hp=%.2f\n",
-            session.tick,e.id,here.id,here.hp-e.damage);
-    }else{
-        if(!(e.hp>=-1e7f && e.hp<=e.maximum))return;
-        // Preserve local swings and small steps over delayed input frames.
-        float drift=battle::distance2(here.position,e.position);
-        if(drift>16*16){
-            float scale=std::min(.25f,6.f/std::sqrt(drift));
-            for(unsigned i=0;i<3;++i)here.position[i]+=(e.position[i]-here.position[i])*scale;
-            std::memcpy(g_ram+obj+16,here.position,12);
-            if(drift>84*84)st16(obj+56,e.heading);
-        }
-        // Pre-impact snapshots must not heal the creature in transit.
-        if(binding->lastHit && session.tick-binding->lastHit<=24 && e.hp>here.hp)return;
-        binding->lastHit=0;
-        st32(obj+552,std::bit_cast<unsigned>(std::min(here.maximum,e.hp)));
-    }
 }
 constexpr unsigned stride=nativeProbe::discStride+sizeof(Extension);
 static bool receive(const unsigned char* wire){
     Extension rows[five::limit]{};
     for(unsigned i=0;i<five::capacity;++i){
         auto p=wire+i*stride;
-        if(nativeProbe::extra.enabled && i && p[35]==1 && p[48]==1 && !p[0] && !p[49])continue;
+        if(i && p[35]==1 && p[48]==1 && !p[0] && !p[49])continue;
         if(p[35]==1 || !p[0])return true;
         if(p[8]!=(0xf0|i))return false;
         std::memcpy(&rows[i],p+nativeProbe::discStride,sizeof(Extension));
     }
-    // Compare the complete five-input batch across both layouts. Native
-    // coordinate checks are comparable only among machines with P4 installed.
+    // Compare the complete input batch before mapping logical seats to disc slots.
     for(auto& row:rows)if(row.tick){
         auto entry=session.history[row.tick%256];
         if(row.tick!=entry.tick || row.digest!=entry.digest){
@@ -3209,16 +3030,10 @@ static bool receive(const unsigned char* wire){
     for(unsigned i=0;i<five::capacity*stride;++i)digest=(digest^wire[i])*16777619u;
     ++session.tick;
     session.history[session.tick%256]={session.tick,digest};
-    if(!nativeProbe::extra.enabled)wallet::receive(rows);
     for(unsigned i=0;i<five::capacity;++i)if(rows[i].owner.valid())five::party[i]=rows[i].owner;
     for(unsigned k=0;k<five::capacity-4;++k)five::receive(rows[five::omitted(k)].owner,k);
     if(five::local<3)five::receive(rows[3].owner,4);
     auto& remote=rows[five::remoteIndex()].owner;
-    session.targetLive=!nativeProbe::extra.enabled && remote.valid() && remote.hp>0;
-    if(session.targetLive)
-        fifth::melee::placeBody(remote.x,remote.y,remote.z,remote.hp,remote.maxHp);
-    else if(ld32(fifth::melee::tag)==fifth::melee::signature)
-        st32(fifth::melee::body+12,ld32(fifth::melee::body+12)|8);
     if(remote.valid()){
         five::remote=remote;
 
@@ -3229,12 +3044,6 @@ static bool receive(const unsigned char* wire){
             std::fprintf(stderr,"[room] five snapshot P%u sees P%u xyz=%.1f,%.1f,%.1f hp=%.1f/%.1f tick=%u\n",
                 five::local+1,five::remoteIndex()+1,remote.x,remote.y,remote.z,remote.hp,remote.maxHp,session.tick);
         session.seen=true;
-    }
-    if(nativeProbe::extra.enabled)return true;
-    if(five::local==4){
-        for(auto& e:rows[0].actors)apply(e,rows[0].owner,false);
-    }else{
-        for(auto& e:rows[4].actors)apply(e,rows[4].owner,true);
     }
     return true;
 }
@@ -3290,8 +3099,6 @@ bool combatExperience(Cpu &cpu){
 }
 
 void enemyUpdate(Cpu &cpu){
-    if(five::active && !nativeProbe::extra.enabled && inDiscLoop())projection::observe(cpu.r[4].w[0]);
-    if(fifth::enabled())fifth::melee::observe(cpu.r[4].w[0]);
     if(inDiscLoop()){
         unsigned obj=cpu.r[4].w[0];
         if(obj>=0x100000 && obj<=0x2000000-968){
@@ -3877,23 +3684,8 @@ void enemyTarget(Cpu &cpu){
     }
     if(hostAuthority && inDiscLoop() && worldAuthority::target(cpu))return;
     if(five::active && inDiscLoop()){
-        // Consider the hero omitted from this machine's native table.
-        // The original code owns reference allocation and release.
-        auto target=cpu.r[19].w[0];
-        if(nativeProbe::extra.enabled){
-            set32(cpu.r[19],nativeBattle::target(cpu.r[18].w[0],target));
-            return;
-        }
-        if(projection::session.targetLive &&
-           fifth::melee::chooseBody(cpu.r[18].w[0],target,discAddr::party()))
-            set32(cpu.r[19],fifth::melee::body);
-        else if(target==fifth::melee::body)set32(cpu.r[19],0);
+        set32(cpu.r[19],nativeBattle::target(cpu.r[18].w[0],cpu.r[19].w[0]));
         return;
-    }
-    if(fifth::enabled()){
-        auto target=cpu.r[19].w[0];
-        if(fifth::melee::choose(cpu.r[18].w[0],target))set32(cpu.r[19],fifth::melee::body);
-        else if(target==fifth::melee::body)set32(cpu.r[19],0);
     }
     using namespace battle;
     if(!localSeat || !active())return;
@@ -3914,7 +3706,6 @@ void enemyDamage(Cpu &cpu){
     if(auto player=nativeBattle::tracedPlayer(cpu.r[17].w[0]))
         std::fprintf(stderr,"[room] native P%u strike enemy=%x damage=%.2f\n",
                      player,cpu.r[16].w[0],std::bit_cast<float>(cpu.f[20]));
-    if(five::active && !nativeProbe::extra.enabled && inDiscLoop())projection::strike(cpu);
     if(inDiscLoop()){++trace.hits;return;}
     using namespace battle;
     if(!localSeat || !active())return;
@@ -3931,18 +3722,6 @@ void enemyDamage(Cpu &cpu){
                 a.bound==256?-1.f:distance2(a.state.position,a.lastHost),a.held);
         cpu.f[20]=0;
     }
-}
-
-void projectedCredit(Cpu &cpu){
-    if(!five::active || nativeProbe::extra.enabled || five::local==4 || !inDiscLoop())return;
-    unsigned obj=cpu.r[18].w[0];
-    if(obj<0x100000 || obj>0x2000000-1280 || (obj&3))return;
-    auto& s=projection::session;
-    auto& b=s.tracked[ld8(obj+560)];
-    if(b.object!=obj || !b.lastHit || s.tick-b.lastHit>120 || ld8(obj+784)!=b.state.kind)return;
-    b.lastHit=0;
-    // The four residents each receive the ordinary non-killer share.
-    set32(cpu.r[19],4);
 }
 
 void enemyCredit(Cpu &cpu){
@@ -4866,7 +4645,6 @@ void contentPickup(Cpu &cpu){
 bool goldPickup(Cpu &cpu){
     contentPickup(cpu);
     if(inDiscLoop()){
-        if(five::active && !nativeProbe::extra.enabled)projection::wallet::pickup(cpu.r[4].w[0],cpu.r[6].w[0],cpu.r[31].w[0]);
         if(hostAuthority && !transaction::pickup(2,cpu.r[4].w[0],cpu.r[6].w[0]))return true;
         trace.gold+=cpu.r[6].w[0];trace.add(cpu.r[4].w[0]);trace.add(cpu.r[6].w[0]);return false;
     }
@@ -5015,7 +4793,6 @@ void resetDiscLoop(){
     loop.actions={};
     loop.recovery={};
     projection::session={};
-    projection::wallet::rolls={};
     five::remote={};
     for(auto& peer:five::outfit::peers)peer.travel={};
     five::party={};
@@ -5937,7 +5714,7 @@ static bool discExchange(unsigned char *pads){
         const auto record=native?confirmed[i]:wire+i*stride+36;
         unsigned tick;
         std::memcpy(&tick,record,4);
-        if(!tick || i==self || !loop.tick || (!native && five::active && five::local>=4))continue;
+        if(!tick || i==self || !loop.tick)continue;
         if(hostAuthority && (loop.recovery.isolating&(1u<<i)))continue;
         // Keep the all-peer comparison diagnostics. A guest disagreement
         // with another guest cannot invalidate the host's decision.
@@ -8193,19 +7970,12 @@ void finishDiscFrame(){
         std::fprintf(stderr,"[room] native revive replay P%u tick=%u down=%u delay=%u actor=%x\n",
                      victim.index+1,loop.tick,unsigned(extraDown(victim)),victim.reviveDelay,victim.actor);
     }
-    // Private encounter fixture. Use the same approach as rta_fifth_combat.py
-    // after the cutscene. The other players and all enemies stay untouched.
-    if(loop.tick==250 && areaKey==0xc4baac02 && five::active && (five::local==4 || extra.enabled) &&
-       (extra.enabled || profile()==&usa) && os::env("RTA_FIVE_REPLAY")=="1" &&
-       os::env("RTA_FIVE_DUEL")=="1"){
-        unsigned actor=extra.enabled?extra.actor:ld32(layout().record+3*0x4c30+0x43d8);
+    // Private encounter fixture. Move only the fifth native actor after the cutscene.
+    if(loop.tick==250 && areaKey==0xc4baac02 && five::active && extra.enabled &&
+       os::env("RTA_FIVE_REPLAY")=="1" && os::env("RTA_FIVE_DUEL")=="1"){
+        unsigned actor=extra.actor;
         if(actor>=0x100000 && actor<=kRamSize-0x590 && ld32(actor+968)==3 && five::remote.valid()){
             float pos[]={2927.1f,-3648.f,19.f};
-            if(!extra.enabled){
-                pos[0]=five::remote.x-660.f;
-                pos[1]=five::remote.y+207.f;
-                pos[2]=five::remote.z;
-            }
             std::memcpy(g_ram+actor+16,pos,sizeof pos);
             std::fprintf(stderr,"[room] five duel start %.1f %.1f\n",pos[0],pos[1]);
         }
@@ -8787,25 +8557,19 @@ bool Lobby::launch(){
         if(five::local<3)five::install(rows[3],4);
         for(auto& bank:five::parkedMotion)std::memset(bank.bytes,0,sizeof bank.bytes);
         nativeProbe::extras={};
-        auto& x=nativeProbe::extra;
-        if(os::env("RTA_NATIVE_FIVE")=="1" || !os::env("RTA_NATIVE_PARTY").empty()){
-            const bool expanded=!os::env("RTA_NATIVE_PARTY").empty() && lobbyWidth==8;
-            const bool writable=expanded && os::env("RTA_NATIVE_PARTY_SAVES")=="1" && os::env("RTA_READONLY")=="0";
-            if(!nativeProbe::profile() || (!expanded && (nativeProbe::profile()!=&nativeProbe::usa || mode!=0 || con)) ||
-               (!writable && os::env("RTA_READONLY")!="1")){
-                std::fprintf(stderr,"[room] Unsupported native party configuration\n");
-                fail();return false;
-            }
-            for(unsigned i=4;i<count;++i){
-                auto& actor=nativeProbe::extras[i-4];
-                actor.index=i;
-                std::memcpy(actor.hero,rows[i].data(),sizeof actor.hero);
-                actor.enabled=true;
-            }
-            fifth::needPartyFloor.store(true);
+        const bool expanded=!os::env("RTA_NATIVE_PARTY").empty() && lobbyWidth==8;
+        const bool writable=os::env("RTA_NATIVE_PARTY_SAVES")=="1" && os::env("RTA_READONLY")=="0";
+        if(!expanded || !nativeProbe::profile() || (!writable && os::env("RTA_READONLY")!="1")){
+            std::fprintf(stderr,"[room] Unsupported native party configuration\n");
+            fail();return false;
+        }
+        for(unsigned i=4;i<count;++i){
+            auto& actor=nativeProbe::extras[i-4];
+            actor.index=i;
+            std::memcpy(actor.hero,rows[i].data(),sizeof actor.hero);
+            actor.enabled=true;
         }
         std::fprintf(stderr,"[room] five seats P%u native=%u remote=P%u\n",five::local+1,localSeat+1,five::remoteIndex()+1);
-        if(five::local==4 && !x.enabled)std::swap(rows[3],rows[4]);
     }
     st32(discAddr::players(),seats);
     for(unsigned i=0;i<seats;++i){
@@ -9281,17 +9045,7 @@ void checkCharacters(){
         set32(cpu.r[31],0x100000);
         call(cpu,regional(0x1bdc98,0x1be9b8u),0);
         if(cpu.pc!=0x100000)return;
-        // P5's native row 3 belongs to a different hero. Keep P4's
-        // native verification across the four matching installations.
-        if(native || !five::active || five::local!=4 || i!=3)
-            std::memcpy(hashes+4*i,&cpu.r[2].w[0],4);
-    }
-    if(five::active && !native){
-        const auto& owner=five::party[4];
-        auto bytes=reinterpret_cast<const unsigned char*>(&owner);
-        unsigned digest=2166136261u;
-        for(unsigned j=0;j<sizeof owner;++j)digest=(digest^bytes[j])*16777619u;
-        std::memcpy(hashes+16,&digest,4);
+        std::memcpy(hashes+4*i,&cpu.r[2].w[0],4);
     }
     if(seats>1 && callLauncher(10,0,0,hashes)){
         if(!(crashedGuests&~retiredGuests) && saveAccess.survivorCheck(hashes[0]==1 && !hashes[1]))
@@ -9300,11 +9054,6 @@ void checkCharacters(){
         if(!hashes[0])return;
         if(hashes[0]>1 || hashes[1]){
             std::fprintf(stderr,"[room] divergent character mask %u tick %u area %08x input %u\n",unsigned(hashes[1]),loop.tick,areaKey,sequence);
-            if(five::active)for(unsigned i=0;i<3;++i)if(hashes[1]&(1u<<i)){
-                auto a=projection::wallet::read(i);
-                std::fprintf(stderr,"[room] five mismatch local=P%u hero=P%u level=%u xp=%u gold=%u pickups=%u sum=%u sites=%08x\n",
-                             five::local+1,i+1,a.level&255,a.xp,a.balance,a.roll.count,a.roll.sum,a.roll.sites);
-            }
             if(saveAccess.stagedSave() && saveAccess.permitted)saveAccess.interrupted=true;
             nativeEvents.fetch_or(512);
         }

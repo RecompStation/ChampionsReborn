@@ -320,51 +320,6 @@ class Desktop:
                       if self.number==1 else "Temporary saves in this instance. Use the first window to save permanently.",
                       anchor="w",tags="Play",fill=INK,font=("DejaVu Sans",-14))
         action("Play",self.launch,0,354,174,True)
-        def native_session():
-            dialog=tk.Toplevel(self.root)
-            dialog.title("Champions Reborn — Native Party")
-            dialog.transient(self.root)
-            dialog.configure(bg=BG)
-            dialog.resizable(False,False)
-            ttk.Label(dialog,text="The host sets Max Players in Lobby Options. "
-                      "Guests join by room code using the same room service.",wraplength=390).pack(padx=18,pady=16)
-            sizes=[self.app.MAX_INSTANCES]
-            labels=["Host or join a room (1–8 players)"]
-            if self.allow_legacy_five:
-                labels.append("5 players (original native prototype)")
-            choices=ttk.Combobox(dialog,state="readonly",values=labels)
-            choices.pack(fill="x",padx=18)
-            choices.current(0)
-            save=tk.BooleanVar(dialog,value=False)
-            checkbox=ttk.Checkbutton(dialog,text="Allow saving my hero this session (experimental)",variable=save)
-            checkbox.pack(anchor="w",padx=18,pady=12)
-            warning=tk.StringVar(dialog)
-            ttk.Label(dialog,textvariable=warning,wraplength=390).pack(anchor="w",padx=18)
-            def explain(*_):
-                legacy=choices.current()==len(sizes)
-                allowed=self.number==1 and not legacy
-                checkbox.configure(state="normal" if allowed else "disabled")
-                if not allowed:
-                    save.set(False)
-                warning.set("The original prototype is read-only." if legacy else
-                            "Only the first launcher window on this PC can save." if self.number!=1 else
-                            "Saving changes your Universal Saves. Back them up first. Leave unchecked to play without saving.")
-            choices.bind("<<ComboboxSelected>>",explain)
-            explain()
-            def start():
-                slot=choices.current()
-                flags=["--native-party-saves"] if self.number==1 and save.get() else []
-                dialog.destroy()
-                if slot==len(sizes):
-                    self.launch("--native-five")
-                else:
-                    self.launch("--native-party",str(sizes[slot]),*flags)
-            ttk.Button(dialog,text="Play",command=start,style="Gold.TButton").pack(side="right",padx=16,pady=16)
-            ttk.Button(dialog,text="Cancel",command=dialog.destroy).pack(side="right",pady=16)
-            dialog.bind("<Escape>",lambda event:dialog.destroy())
-            dialog.grab_set()
-            choices.focus_set()
-        self.native_five=action("Native Party",native_session,186,354,196)
 
     def display_page(self):
         p=self.page("Display","Display settings")
@@ -817,8 +772,6 @@ class Desktop:
             if len(matches)==1:
                 profile=matches[0]
         built=profile and (self.app.ENGINE/"build"/("native-"+profile["game"])/"ps2run").is_file()
-        self.allow_legacy_five=built and profile["game"]=="rta"
-        self.native_five.configure(state="normal" if built and profile["game"] in ("rta","rta-eu-101") and not self.busy else "disabled")
         self.heading.set("Return To Arms (Required)")
         self.disc_label.set(profile["label"]+("   /   Ready" if built else "   /   Build required") if profile else "Choose a supported USA or Europe ISO.")
         import con_cache,rta_campaigns
@@ -838,7 +791,7 @@ class Desktop:
                 reasons.append(str(error))
         self.con_ready=ready
         if self.number==1:
-            hint="Keep both ISOs available."
+            hint="Keep both ISOs available. With online play enabled, the game uses the Reborn Renderer."
             if built and con and not ready:
                 hint=reasons[0] if reasons else "Selected CON ISO has no verified registration."
             if compatible:

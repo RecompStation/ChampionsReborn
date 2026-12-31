@@ -8,9 +8,9 @@ ENGINE = Path(__file__).resolve().parents[1]
 
 def check():
     source = (ENGINE / "runtime/src/rta_room.cpp").read_text(encoding="utf-8")
-    harness = (ENGINE / "tests/rta_five_combat.cpp").read_text(encoding="utf-8")
-    preamble = '#include "ps2/generated.hpp"\n#include "champions/room_simulation.hpp"\n' + harness[:harness.index('#include "projection.inc"')]
-    preamble = preamble[:preamble.index('namespace discAddr {')] + '''
+    harness = (ENGINE / "tests/rta_room_fixture.inc").read_text(encoding="utf-8")
+    preamble = '#include "ps2/generated.hpp"\n#include "champions/room_simulation.hpp"\n' + harness
+    preamble += '''
 bool pal=false;
 unsigned regional(unsigned us,unsigned eu){return pal?eu:us;}
 '''

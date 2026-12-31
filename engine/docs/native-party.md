@@ -1,20 +1,16 @@
-# Native Party for up to eight players
+# Online parties of up to eight players
 
-## Try Native Party
+After updating, rebuild the game and select **Play**. Use the official
+pack and a configured room service on Windows or Linux. In **New Game →
+Online Multiplayer**, host a room or join by code. **Max Players** lets
+the host select 2–8 seats. Guests follow that limit automatically. The
+host can start alone or once all current players have chosen a character.
+Arena modes support up to four players.
 
-Rebuild Return to Arms once after updating the launcher. Disable modified
-packs. On a Windows development checkout, open **Native Party** and
-leave **Use a local lobby on this PC** checked. Start the first window
-before joining from the others. Host in the multiplayer menu. Select
-**Max Players** and use left or right to change the limit from 2 to 8.
-Guests join by code and adopt the limit automatically. Once everyone
-present has chosen a character, start the campaign with any number of
-open seats. The host can also start alone.
-
-Packaged Windows and Linux launchers use the configured room service.
-The server must support version 5109. Lobby updates carry eight rows.
-When the room starts, each client switches to the actual participant count.
-Older fixed-size rooms use versions 5105 through 5108. No public service is changed by a local build.
+The relay must support gameplay version 5109. The lobby has room for
+eight rows. At launch each client switches to the actual participant count.
+The Reborn renderer is selected at startup for online-capable launches.
+The saved renderer preference is preserved.
 
 The online HUD anchors your hero at the left and fits teammates in one row.
 You see health, mana and experience for your own hero. Teammates show their
@@ -37,7 +33,7 @@ or a voluntary party exit can still end the room.
 In RTA and CON, compatible staged relay rooms with 2–8 players negotiate
 host authority automatically. Check the game log for `host authority negotiated`.
 Set `RTA_HOST_AUTHORITY=0` before launch to test the previous input-only
-path. The original five-player prototype stays on its existing protocol.
+path.
 
 Each client runs the native game and predicts movement. The host approves
 ordered commands for equipment, inventory, merchants, dialogue and travel.
@@ -111,21 +107,15 @@ and verify that the healthy players continue.
 
 ### Saving
 
-Native Party starts read-only each time. A read-only host can choose an
-existing world in the lobby. Card writes stay in a temporary session.
-Back up Universal Saves before enabling persistent saves.
-Only the first window on a PC can opt in to **Allow saving my hero this
-session**. Confirm the save and slot in game. The library stores the local
+The first launcher window uses Universal Saves. Secondary windows on
+the same PC use temporary cards and can import from the primary library.
+Confirm the save and slot in game. The library stores the local
 hero with the campaign state. The game rejects unconfirmed writes and
 cards that do not match the local lobby hero.
 
 In host-authoritative rooms, card changes stay temporary until the local
 save screen confirms success. If a repair interrupts an overwrite, the
 previous save stays in place. Reopen the save screen after recovery to retry.
-
-For comparison, **5 players (original native prototype)** runs the previous
-US-only read-only mode (version 5001). **Local 5P lobby** still runs the
-[projection fallback](five-seat-prototype.md).
 
 ## How it works
 
@@ -156,51 +146,23 @@ array in place would overwrite unrelated game state.
    five. Each actor resolved the corresponding health field and copied it
    to its own actor. Both editions' isolated enemy credit loops found five
    and eight owners. See the separate live test below.
-6. Lobby. The local five-client test supplies the host memory and all five
-   cards after a successful session. The replay reads this capture offline.
-   The fallback uses four native seats per client and a projected
-   fifth character. P4 and P5 reached distinct positions and all five clients
-   verified shared frames through tick 1200 on that path.
+## Live scheduler test
 
-## Reproduce on Windows
-
-Use a local US RTA build with the branch's five-seat runner and a linked
-US disc. Run from the repository root in a fresh PowerShell session.
+Build both regional runners, then run from the repository root.
 
 ```powershell
+dotnet build Rooms/Rooms.csproj -c Release
 dotnet build Tests/RoomTests/RoomTests.csproj -c Release
 $env:ROOM_LOOPBACK_ONLY='1'
 $env:RTA_DISC_TRAVEL='0'
 $env:RTA_DISC_SHOTS='0'
-$env:RTA_LAYOUT_TRACE='1'
-dotnet Tests/RoomTests/bin/Release/net10.0/RoomTests.dll --game --launcher-defaults --party-five --native-capture --keep-artifacts
+dotnet Tests/RoomTests/bin/Release/net10.0/RoomTests.dll --game --launcher-defaults --native-count=5 --native-distinct --mixed
 ```
 
-Pass the printed test folder as the final argument below. Use only trusted,
-locally generated captures. Keep the memory images and party cards private.
-
-```powershell
-./engine/tools/portable/python/python.exe -B engine/tests/rta_native_lab.py "engine/games/rta/room-tests/lobby-<id>"
-```
-
-The test reads the first 32 MiB of host.ram and the last card in party.bin.
-guest.ram is retained for comparison. Only the lab process sees the changed
-count. The interpreter runs with isolated interrupt and device handling and
-a bounded instruction budget. The original heap ran out during the request
-for select2.lmp after vashir.lmp. The successful replay uses a separate
-32 MiB buffer for archive allocations, treats shrinking as a no-op and
-reads the two archives from the local disc index. It checks the original
-four hero records and permits specific resource-cache changes in the
-following record-sized range. Other globals and embedded pointers still
-need auditing. No game data is written back.
-
-## Live scheduler test
-
-Replace `--native-capture` with `--native-actor` in the command above.
-Set `RTA_DISC_TRAVEL=1` and add `--native-distinct --five-duel` to test
+Set `RTA_DISC_TRAVEL=1` and add `--five-duel` to test
 equipment changes, spending a test skill point and a P5-only encounter after travel. The fixture
 places P5 near the encounter and leaves the other players at spawn.
-For the expanded test, also pass `--native-count=8` (or 5, 6 or 7).
+For eight players, replace the count with `--native-count=8` (or 5, 6 or 7).
 Add `--mixed` to alternate US and EU clients. Build Rooms/Rooms.csproj
 in Release configuration first. Each run uses a separate test library.
 
@@ -230,7 +192,7 @@ checksum and combat counters at tick 2100 after travel.
 
 ## Expanded test options
 
-Use `--native-actor --native-distinct --native-count=8` with the live test.
+Use `--native-distinct --native-count=8` with the live test.
 Set `RTA_DISC_TRAVEL=0` unless testing travel. Add `--mixed` to alternate
 RTA editions. For `--native-con --mixed`, the harness also alternates CON
 editions. It needs prepared assets for each combination under

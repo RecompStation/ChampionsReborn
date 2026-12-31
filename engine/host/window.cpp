@@ -1,7 +1,6 @@
 #include "ps2/rta_aspect.hpp"
 #include "ps2/rta_campaign.hpp"
 #include "ps2/rta_checkpoint.hpp"
-#include "ps2/rta_fifth.hpp"
 #include "ps2/rta_seats.hpp"
 #include "ps2/rta_room.hpp"
 #include "ps2/rta_visual.hpp"
@@ -969,9 +968,6 @@ unsigned read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &l
     const Uint32 mouse = menuPointer.mask(focus ? SDL_GetMouseState(nullptr, nullptr) : 0);
     const Uint32 now = SDL_GetTicks();
     const auto down = [&](int input) {
-        if(ps2::fifth::enabled() && (input==SDL_SCANCODE_I || input==SDL_SCANCODE_J ||
-           input==SDL_SCANCODE_K || input==SDL_SCANCODE_L || input==SDL_SCANCODE_U || input==SDL_SCANCODE_O ||
-           input==SDL_SCANCODE_P || input==SDL_SCANCODE_B))return false;
         // Shift modifies wheel input in lists, and normally maps to L1.
         if(menuPointer.active && (input==SDL_SCANCODE_LSHIFT || input==SDL_SCANCODE_RSHIFT))return false;
         switch (input) {
@@ -1129,14 +1125,6 @@ void poll_port(int port) {
     unsigned keyActions=0, padButtons=0;
     int axes[6]{};
     const bool gameplay=!chatting && !ps2::room::editingProfile && !ps2::room::captureChat;
-    if(port==0 && ps2::fifth::enabled()){
-        const auto* k=SDL_GetKeyboardState(nullptr);
-        using namespace ps2::fifth;
-        controls=active && gameplay && !g_menu.is_open() && SDL_GetKeyboardFocus()?
-            k[SDL_SCANCODE_J]*left | k[SDL_SCANCODE_L]*right | k[SDL_SCANCODE_I]*up |
-            k[SDL_SCANCODE_K]*down | k[SDL_SCANCODE_U]*attack | k[SDL_SCANCODE_O]*regroup |
-            k[SDL_SCANCODE_P]*pack | k[SDL_SCANCODE_B]*battle : 0;
-    }
     if (active && useKeyboard && gameplay) keyActions=read_keyboard(pressed, lx, ly, rx, ry);
     if (active && pad) {
         for (const PadBinding &b : kPadButtons){

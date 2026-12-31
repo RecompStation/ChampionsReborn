@@ -9,13 +9,13 @@ ENGINE = Path(__file__).resolve().parents[1]
 
 def main():
     source = (ENGINE / "runtime/src/rta_room.cpp").read_text(encoding="utf-8")
-    harness = (ENGINE / "tests/rta_five_combat.cpp").read_text(encoding="utf-8")
+    harness = (ENGINE / "tests/rta_room_fixture.inc").read_text(encoding="utf-8")
 
     def section(start, end):
         pos = source.index(start)
         return source[pos:source.index(end, pos)]
 
-    cpp = '#include "ps2/generated.hpp"\n' + harness[:harness.index("namespace discAddr")]
+    cpp = '#include "ps2/generated.hpp"\n' + harness
     cpp += STUBS
     cpp += section("static void writeItemFields(", "// Use the same initialized fields")
     cpp += section("static bool dropPosition(", "static unsigned namedIndex(")
@@ -24,7 +24,7 @@ def main():
     cpp += "namespace battle {\n" + section("static bool validPosition(", "static void clear(){")
     cpp += section("static float distance2(", "static bool same(") + "}\n"
     cpp += "namespace projection {\n" + section("namespace projection {\nstruct Enemy {", "struct Extension {").split("{", 1)[1]
-    cpp += section("static bool sample(unsigned obj,Enemy& out)", "static void observe(unsigned obj)") + "}\n"
+    cpp += section("static bool sample(unsigned obj,Enemy& out)", "\n}") + "\n}\n}\n"
     cpp += '#include "rta_authority_world.inc"\n#include "rta_authority_decisions_world.inc"\n'
     cpp += "namespace nativeProbe {\n" + section("template<unsigned N> struct Preserve", "bool live=false, gameplay") + "}\n"
     cpp += DROP_STUB + '#include "rta_authority_drops.inc"\n}\n' + TEST

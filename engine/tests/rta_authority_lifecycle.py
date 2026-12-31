@@ -10,13 +10,13 @@ STUBS = runpy.run_path(str(ENGINE / "tests/rta_authority_world.py"))["STUBS"]
 
 def main():
     source = (ENGINE / "runtime/src/rta_room.cpp").read_text()
-    harness = (ENGINE / "tests/rta_five_combat.cpp").read_text()
+    harness = (ENGINE / "tests/rta_room_fixture.inc").read_text()
 
     def section(start, end):
         pos = source.index(start)
         return source[pos:source.index(end, pos)]
 
-    cpp = '#include "ps2/generated.hpp"\n' + harness[:harness.index("namespace discAddr")]
+    cpp = '#include "ps2/generated.hpp"\n' + harness
     cpp += STUBS
     cpp += section("static void writeItemFields(", "// Use the same initialized fields")
     cpp += section("static bool dropPosition(", "static unsigned namedIndex(")
@@ -25,7 +25,7 @@ def main():
     cpp += "namespace battle {\n" + section("static bool validPosition(", "static void clear(){")
     cpp += section("static float distance2(", "static bool same(") + "}\n"
     cpp += section("namespace projection {\nstruct Enemy {", "struct Extension {")
-    cpp += section("static bool sample(unsigned obj,Enemy& out)", "static void observe(unsigned obj)") + "}\n"
+    cpp += section("static bool sample(unsigned obj,Enemy& out)", "\n}") + "\n}\n}\n"
     cpp += "namespace nativeProbe {\n" + section("template<unsigned N> struct Preserve", "bool live=false, gameplay") + "}\n"
     cpp += '#include "rta_authority_world.inc"\n' + TEST
     with tempfile.TemporaryDirectory(dir=ENGINE / "build") as folder:

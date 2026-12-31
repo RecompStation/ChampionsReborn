@@ -8,13 +8,13 @@ ENGINE = Path(__file__).resolve().parents[1]
 
 def main():
     source = (ENGINE / "runtime/src/rta_room.cpp").read_text(encoding="utf-8")
-    harness = (ENGINE / "tests/rta_five_combat.cpp").read_text(encoding="utf-8")
+    harness = (ENGINE / "tests/rta_room_fixture.inc").read_text(encoding="utf-8")
 
     def section(start, end):
         pos = source.index(start)
         return source[pos:source.index(end, pos)]
 
-    cpp = '#include "ps2/generated.hpp"\n#include <deque>\n' + harness[:harness.index("namespace discAddr {")]
+    cpp = '#include "ps2/generated.hpp"\n#include <deque>\n' + harness
     cpp += 'namespace nativeProbe { constexpr unsigned commandBytes=128,tailBytes=130; }\n'
     cpp += FIXTURE.replace("DIALOG_CHANNEL", "\n".join(
         section("inline unsigned " + channel + "Channel()", "\n")

@@ -32,8 +32,6 @@ engine/runtime/include/ps2/rta_checkpoint.hpp
 engine/runtime/include/ps2/rta_fifth.hpp
 engine/runtime/include/ps2/rta_five.hpp
 engine/runtime/include/ps2/rta_fifth_hero.hpp
-engine/runtime/include/ps2/rta_fifth_combat.hpp
-engine/runtime/include/ps2/rta_fifth_gear.hpp
 engine/runtime/include/ps2/rta_fifth_ui.hpp
 engine/runtime/include/ps2/rta_hd_icons.hpp
 engine/runtime/include/ps2/rta_type_atlas.hpp

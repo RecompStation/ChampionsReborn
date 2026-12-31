@@ -4,9 +4,53 @@
 #include "ps2/memory.hpp"
 #include "ps2/cpu.hpp"
 #include <bit>
+#include <cmath>
+#include <cstdio>
 
 namespace ps2::motion_player {
 using namespace champions::animation;
+// These loops take one full turn towards a reference on each iteration.
+// Retain the EE result (and flags) for ordinary steps. A bad pose can be
+// so large that even a whole turn is below its representable precision.
+inline unsigned angleStep(unsigned value, unsigned& reference, unsigned next,
+                          unsigned turn, unsigned pc){
+    const float angle=std::bit_cast<float>(value), target=std::bit_cast<float>(reference);
+    const float step=std::bit_cast<float>(turn), candidate=std::bit_cast<float>(next);
+    const double delta=double(angle)-target;
+    if(std::abs(delta)<=1024.*step &&
+       ((delta>0 && candidate<angle) || (delta<0 && candidate>angle)))return next;
+    static thread_local unsigned reports=0;
+    if(reports<8){
+        ++reports;
+        std::fprintf(stderr,"[room] recovered angle wrap pc=%x value=%x reference=%x turn=%x\n",
+                     pc,value,reference,turn);
+    }
+    // Reset an unusable reference too, otherwise the next comparison can
+    // send a finite replacement straight back around the loop.
+    if((reference&0x7fffffffu)>=0x7f800000u)reference=0;
+    if(!std::isfinite(delta) || !(step>0) || !std::isfinite(step))return reference;
+    const double phase=std::remainder(delta,double(step));
+    const float result=float(target+phase);
+    return std::abs(double(result)-target)<=0.5*step ? std::bit_cast<unsigned>(result) : reference;
+}
+// The disc wraps looping clips by repeated subtraction. Yielding the EE
+// won't terminate that loop if the duration is zero or below clock precision.
+// Preserve normal EE rounding, including the original final comparison.
+inline bool wrapAgain(Cpu& c, bool repeat){
+    const float period=std::bit_cast<float>(c.f[0]);
+    const float time=std::bit_cast<float>(c.f[21]);
+    if(period>0 && std::isfinite(time) && time<1024.f*period &&
+       (!repeat || std::bit_cast<float>(c.f[1])<time))return repeat;
+    const float phase=period>0 && std::isfinite(time) && time>0 ? std::fmod(time,period) : 0.f;
+    static thread_local unsigned reported=0;
+    if(reported<8){
+        ++reported;
+        std::fprintf(stderr,"[room] recovered animation wrap layer=%x clip=%x duration=%g clock=%g phase=%g\n",
+                     c.r[17].w[0],c.r[18].w[0],period,time,phase);
+    }
+    c.f[1]=std::bit_cast<unsigned>(phase);
+    return false;
+}
 inline bool memory(unsigned p,unsigned size){
     return p>=0x80000 && p<=0x2000000-size && !(p&1);
 }

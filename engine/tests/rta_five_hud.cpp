@@ -1,0 +1,117 @@
+#include "ps2/rta_fifth_ui.hpp"
+#include <cassert>
+#include <cstdio>
+
+using namespace ps2;
+using namespace ps2::room::five;
+using champions::display::Widget;
+
+// Model the native depth-six four-seat batch, including integer scissor
+// rectangles. Exercise the same draw pass used by the in-game HUD.
+void check(unsigned w,unsigned h,unsigned count) {
+    float sx=w/640.f,sy=h/224.f;
+    auto texture=[&](float x,float y){
+        auto t=std::make_shared<ui::Texture>();
+        t->width=unsigned(x*sx); t->height=unsigned(y*sy);return t;
+    };
+    auto plate=texture(160,46),remote=texture(160,46),red=texture(100,8),blue=texture(100,8),xp=texture(100,6);
+    ui::List frame{};
+    auto put=[&](auto t,float left,float top,float width,float height){
+        frame.sprites.push_back({t,0x80808080,left*sx-w,top*sy-h,0,0,
+            (left+width)*sx-w,(top+height)*sy-h,float(t->width),float(t->height),
+            unsigned(left*sx),0,unsigned((left+width/2)*sx),2*h,6});
+    };
+    for(float x:{16.f,326.f,638.f,948.f}){
+        put(x==16?plate:remote,x,36,320,46);
+        put(red,x+38,46,200,8);
+        put(xp,x+38,56,200,6);
+        put(blue,x+38,62,200,8);
+    }
+    reset();
+    fifth::drawParty(frame,w,h);
+    assert(frame.sprites.size()==16);
+    auto partial=frame;
+    partial.sprites.erase(partial.sprites.begin());
+    capacity=count;
+    active=true;
+    fifth::drawParty(partial,w,h);
+    assert(partial.sprites.size()==15);
+    for(unsigned i=0;i<count;++i){
+        auto& r=party[i];
+        r.hp=100.f*i/(count-1);r.maxHp=100;r.mana=100-r.hp;r.maxMana=100;
+        r.action=11+i;
+        std::memcpy(room::lobbyState.heroNames[i],"longheroexample",15);
+    }
+    const float team=std::min(.74f,3.18f/(count-1));
+    const float start=-float(w)+320*sx*.82f;
+    for(local=0;local<count;++local){
+        // A parked peer's wire sample can be stale or unavailable. The
+        // confirmed simulation controls the bars on every local seat.
+        presentation=party;
+        auto saved=party;
+        party[3].hp=0;
+        party[count-1]={};
+        auto out=frame;
+        // The odd mana field starts a scanline lower than the panel.
+        for(auto& q:out.sprites)if(q.image==blue && local%2==0){
+            q.y++;q.Y++;q.v=q.V/2;
+            q.top=unsigned(q.y+h);q.bottom=unsigned(q.Y+h);
+        }
+        fifth::drawParty(out,w,h);
+        party=saved;
+        unsigned plates=0,health=0,mana=0,experience=0;
+        bool names[8]{},levels[8]{};
+        const unsigned colors[]={0x80394bff,0x8030df42,0x8022eaff,0x80ff6040,0x80efe059,0x80d172fa,0x80339bff,0x80eee8ee};
+        for(auto& q:out.sprites){
+            assert(q.x>=-float(w) && q.X<=float(w) && q.x<q.X);
+            assert(q.y>=-float(h) && q.Y<=float(h) && q.y<q.Y);
+            unsigned slot=q.x<start-.01f?0:1+unsigned((q.x-start+.01f)/(320*sx*team));
+            assert(slot<count);
+            const float scale=slot?team:.82f;
+            const float left=slot?start+(slot-1)*320*sx*team:-float(w);
+            assert(q.X<=left+320*sx*scale+.01f);
+            unsigned i=slot==0?local:slot<=local?slot-1:slot;
+            assert(i<count);
+            auto close=[](float x,float y){assert(std::abs(x-y)<.02f);};
+            if(q.label){
+                if(q.color==colors[i])names[i]=true;
+                if(q.color==0x80506a71)levels[i]=true;
+            }
+            if(q.image==plate || q.image==remote){
+                assert(q.image==(i==local?plate:remote));
+                ++plates;close(q.X-q.x,320*sx*scale);
+                close(q.x,left);
+                assert(q.compactDrop);
+                close(q.y+h,36*.82f*sy);
+                close(q.Y-q.y,46*scale*sy);
+            }
+            if(q.image==red){
+                ++health;close(q.X-q.x,200*sx*scale*i/(count-1));
+                close(q.Y-q.y,8*sy*scale);
+                close(q.y+h,(36*.82f+10*scale)*sy);
+                close(q.U-q.u,red->width*float(i)/(count-1));
+            }
+            if(q.image==blue){
+                close(q.y+h,(36+26)*.82f*sy);
+                assert(!q.top && q.bottom==2*h);
+                assert(i==local);
+                ++mana;
+                close(q.X-q.x,200*sx*scale*(count-1-i)/(count-1));
+            }
+            if(q.image==xp){
+                ++experience;
+                assert(i==local);
+                assert(std::abs(q.X-q.x-100*sx*scale)<1); // integer scissor
+            }
+        }
+        for(unsigned i=0;i<count;++i)assert(names[i] && levels[i]);
+        assert(plates==count && health==count-1 && mana==unsigned(local<count-1) && experience==1);
+    }
+}
+int main(){
+    for(unsigned n=5;n<=8;++n){
+        check(640,224,n);
+        check(512,256,n);
+    }
+    puts("All 5-8 owner layouts, full, partial and inactive, US and PAL passed");
+}

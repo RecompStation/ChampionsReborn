@@ -594,6 +594,10 @@ bool ipu_pull(std::uint8_t *qword) {
     Channel &c = g_ch[4];
     if (!(c.chcr & 0x100u)) return false;
     const bool chain = chain_mode(c);
+    // Empty NEXT tags may form a cycle without ever returning to the EE.
+    // Brent's cycle detection uses one saved address and no speculative
+    // reads. A payload ends this scan, so streaming rings remain valid.
+    std::uint32_t checkpoint=c.tadr, window=1, distance=0;
     while (!c.qwc) {
         if (!chain || c.tag_end) {
             finish(4);
@@ -622,6 +626,18 @@ bool ipu_pull(std::uint8_t *qword) {
         if (!qwc && c.tag_end) {
             finish(4);
             return false;
+        }
+        if (!qwc) {
+            if (c.tadr == checkpoint) {
+                std::fprintf(stderr,"[room] cyclic empty IPU DMA tags at %08x\n",c.tadr);
+                finish(4);
+                return false;
+            }
+            if (++distance == window) {
+                checkpoint=c.tadr;
+                window*=2;
+                distance=0;
+            }
         }
     }
     std::memcpy(qword, source(c.madr), 16);

@@ -3,6 +3,8 @@ $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
     $version = (Get-Content -LiteralPath VERSION -Raw).Trim()
+    dotnet publish Rooms/Rooms.csproj -c Release -o engine/build/local-relay
+    if ($LASTEXITCODE) { throw 'Local room service build failed' }
     dotnet publish Launcher/Champions.csproj -c Release -o Launcher/out "-p:Version=$version" "-p:GameplayHash="
     if ($LASTEXITCODE) { throw 'Development launcher publish failed' }
     $launcher = Join-Path $PSScriptRoot 'Launcher/out/ChampionsReborn.exe'

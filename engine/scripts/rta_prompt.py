@@ -218,6 +218,7 @@ for reg,uv in zip((11,12,8,4) if pal else (3,4,5,9),("0x100010u","c.r[2].w[0]","
     operand("Strip",13,reg,f"shape.corner(c.r[{reg}].d[0],{uv},4)")
 operand("Halo",13,4,"shape.corner(c.r[4].d[0],c.r[9].w[0],2)")
 operand("Halo",13,6,"shape.corner(c.r[6].d[0],c.r[5].w[0],2)")
+layout_value("scenePartyMarker","set32(c.r[17], c.r[16].w[0] + 16u);","nativePartyMarker(c)")
 
 # Publish each completed layout from its producer. These call sites have
 # no layout inputs in their delay slots on either verified executable.
@@ -890,24 +891,23 @@ if "ps2::campaign::isCthulu(" not in body:
     }else """+condition+"{")
     factory.write_text(body)
 
-# Room-owned dialogue can exceed the shared pre-menu vocabulary. Only
-# consult the mounted WORLD when the original lookup returned its NF: stub.
+# Refresh older CON-only hooks on incremental builds. The common lookup
+# epilogue also handles failed native RTA lookups on both discs.
 src = unit.read_text()
 marker = "// CON room captions"
-if marker not in src:
-    end = f"L_{int(hooks['message'],16)+32:08X}:"
-    pos = src.index(end,src.index(label("message")))+len(end)
-    world = "0x4516c8" if profile["video"]=="PAL" else "0x44fdc8"
-    code = """
-    if(ps2::campaign::kelethin.selected.load()){
-        const auto p=c.r[2].w[0];
-        if(p && ld16(p)=='N' && ld16(p+2)=='F' && ld16(p+4)==':'){
-            if(auto caption=ps2::campaign::kelethin.caption(ps2::PS2_RAM,ps2::kRamSize,ld32(WORLD_ADDR),c.r[29].w[0]))
-                set32(c.r[2],caption);
-        }
-    }
-""".replace("WORLD_ADDR",world)
-    unit.write_text(src[:pos]+"\n"+marker+code+src[pos:])
+end = f"L_{int(hooks['message'],16)+32:08X}:"
+pos = src.index(end,src.index(label("message")))+len(end)
+stop = src.index("    c.r[16].d[0] = ld64((c.r[29].w[0] + 512u));",pos)
+if src[pos:stop].strip() and not src[pos:stop].strip().startswith(marker):
+    raise SystemExit("Unexpected message lookup epilogue")
+world = "0x4516c8" if profile["video"]=="PAL" else "0x44fdc8"
+code = """
+    if(auto caption=ps2::campaign::kelethin.missingLabel(ps2::PS2_RAM,ps2::kRamSize,
+            ld32(WORLD_ADDR),c.r[29].w[0],c.r[2].w[0],IS_PAL))
+        set32(c.r[2],caption);
+""".replace("WORLD_ADDR",world).replace("IS_PAL",str(profile["video"]=="PAL").lower())
+updated=src[:pos]+"\n"+marker+code+src[stop:]
+if updated!=src:unit.write_text(updated)
 
 # Close only the successful new-save notification, using the menu's own fade-out.
 inject('notice', '''
@@ -1715,6 +1715,217 @@ def patch_world_browser():
         world_unit.write_text(body.replace(anchor,anchor+code.replace(marker,marker+lobby_code)).replace(confirm,confirm+choose))
 
 
+def patch_extra_race():
+    path=base/"unit_0039.cpp"
+    body=path.read_text()
+    pal=profile["video"]=="PAL"
+    load,skin,end=("001E6058","001E6110","001E6320") if pal else ("001E52B8","001E5370","001E5580")
+    # Repeat the race-specific measurement after clearing the size array
+    # and before the single allocation pass. Both labels survive EE yields.
+    equipment=base/"unit_0028.cpp"
+    code=equipment.read_text()
+    scan,allocate=("001A329C","001A35A4") if pal else ("001A2944","001A2C4C")
+    hook="    if(ps2::room::nextEquipmentRace(c))goto L_"+scan+";"
+    if hook not in code:
+        anchor="L_"+allocate+":\n"
+        if code.count(anchor)!=1 or code.count("L_"+scan+":\n")!=1:
+            raise SystemExit("Missing shared equipment sizing pass")
+        code=code.replace(anchor,anchor+
+            "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n"+hook+"\n#endif\n")
+        if '#include "ps2/rta_room.hpp"' not in code:code='#include "ps2/rta_room.hpp"\n'+code
+        equipment.write_text(code)
+    # Repeat the compact multiplayer archive pass. Bypass 1A2900 because
+    # it indexes equipment tables by a physical seat, including on load.
+    for anchor,finish in (
+        ("L_001E6308:\n" if pal else "L_001E5568:\n",False),
+        ("L_001E62EC:\n" if pal else "L_001E554C:\n",True),
+    ):
+        action=("switch(ps2::room::extraRaceAssets(c,"+("true" if finish else "false")+
+                ")){case 1:goto L_"+load+";case 2:goto L_"+skin+";"+
+                ("case 3:goto L_"+end+";" if finish else "")+"}")
+        if action in body:continue
+        if body.count(anchor)!=1:raise SystemExit("Missing race preload entry "+anchor)
+        body=body.replace(anchor,anchor+
+            "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n    "+action+"\n#endif\n")
+    if '#include "ps2/rta_room.hpp"' not in body:body='#include "ps2/rta_room.hpp"\n'+body
+    if body!=path.read_text():path.write_text(body)
+
+def patch_extra_battle():
+    # The PAL edition moved both the proximity query and its compilation
+    # unit. Keep new control flow within the original disc routines.
+    pal=profile["video"]=="PAL"
+    # PAL already observes enemyUpdate and enemyDamage in rta_simulation.
+    # Add the remaining native actor hooks here for cached units as well.
+    # The legacy host's enemyCredit handler isn't part of lockstep.
+    pal_events = (
+        (3,0x10e254,"if(ps2::room::inDiscLoop())ps2::room::enemyTarget(c);"),
+        (0x2c,0x1b3a08,"if(ps2::room::inDiscLoop())ps2::room::playerDamage(c);"),
+        (0x29,0x1a5b8c,"if(ps2::room::inDiscLoop())ps2::room::playerHealth(c);"),
+    ) if pal else ()
+    for unit,anchor,action in (
+        *pal_events,
+        (2,0x109f20 if pal else 0x109ef8,"ps2::room::lifecycle::created(c.r[17].w[0]);"),
+        (5,0x117138 if pal else 0x117128,"ps2::room::lifecycle::destroyed(c.r[4].w[0]);"),
+        (0x16,0x159c88 if pal else 0x159c94,"ps2::room::lifecycle::beginFactory(c);"),
+        (0x17,0x15d99c if pal else 0x15d9a8,"ps2::room::lifecycle::endFactory(c);"),
+        # Shared RTA/CON cinematic entry, clock, controller skip and cleanup.
+        (0x26,0x19bd9c if pal else 0x19b4dc,"if(ps2::room::scriptDecision::open(c))return;"),
+        (0x26,0x19a490 if pal else 0x199bc0,"ps2::room::scriptDecision::advance(c);"),
+        (0x26,0x19a6ac if pal else 0x199dd8,"ps2::room::scriptDecision::extraSkip();"),
+        (0x26,0x19a6f8 if pal else 0x199e24,"ps2::room::scriptDecision::skip();"),
+        (0x26,0x19a7cc if pal else 0x199ef8,
+         "if(!ps2::room::scriptDecision::finishScene())goto "+("L_0019A860;" if pal else "L_00199F8C;")),
+        # Before shared actor initialization, AI transition validation, loot
+        # rolls and construction. Keep raw model / actor addresses local.
+        (2,0x10a9e0 if pal else 0x10a9c0,"ps2::room::worldDecision::action(c);"),
+        (0,0x100d98 if pal else 0x100d54,"ps2::room::worldDecision::roll(c);"),
+        (0x15,0x1559ec if pal else 0x155a0c,"ps2::room::worldDecision::item(c,1);"),
+        (0x16,0x1590e0 if pal else 0x1590ec,"ps2::room::worldDecision::item(c,2);"),
+        (0x16,0x15955c if pal else 0x159568,"ps2::room::worldDecision::item(c,3);"),
+        (0x63,0x28fbac if pal else 0x28ea38,"ps2::room::worldDecision::item(c,4);"),
+        # Authorize HP before either death branch, and each distinct source
+        # of healing before later gameplay can observe the restored health.
+        (4,0x111490 if pal else 0x111478,"ps2::room::enemyVerdict(c);"),
+        (0x2d if pal else 0x2c,0x1b411c if pal else 0x1b33d4,"ps2::room::playerVerdict(c);"),
+        (0x2d if pal else 0x2c,0x1b4a68 if pal else 0x1b3d20,"ps2::room::playerHealing(c,false);"),
+        (0x2d if pal else 0x2c,0x1b4aa0 if pal else 0x1b3d58,"ps2::room::playerHealing(c,true);"),
+        (0x48,0x222c24 if pal else 0x221aa8,"if(!c.r[17].w[0])ps2::room::captureExtraCheckpoint();"),
+        (0x48,0x2236a0 if pal else 0x222524,"ps2::room::serializeExtraOwner(c.r[16].w[0]);"),
+        (0x15,0x155058 if pal else 0x155078,"ps2::room::extraSharedPickup(c);"),
+        (0x16,0x159b84 if pal else 0x159b90,"ps2::room::extraSharedPickup(c);"),
+        (0x37,0x1dd084 if pal else 0x1dc2e4,"ps2::room::extraGoldDelivery(c);"),
+        (0x13,0x14dc24,"if(ps2::room::extraActivation(c))goto L_0014DBE0;"),
+        (0x3a if pal else 0x39,0x1e8658 if pal else 0x1e78c0,
+         "if(ps2::room::extraProximity(c))goto "+("L_001E85F0;" if pal else "L_001E7858;")),
+        (4,0x111fec if pal else 0x111fd4,"ps2::room::projectedCredit(c);"),
+        (4,0x111f40 if pal else 0x111f28,
+         "if(ps2::room::extraKillerSkill(c))goto "+("L_00111F50;" if pal else "L_00111F38;")),
+        (4,0x112160 if pal else 0x112148,"if(ps2::room::extraPartyExperience(c))return;"),
+    ):
+        path=base/f"unit_{unit:04X}.cpp"
+        body=path.read_text()
+        label=f"L_{anchor:08X}:\n"
+        if action in body:continue
+        if body.count(label)!=1:raise SystemExit("Missing native combat hook "+label)
+        body=body.replace(label,label+
+            "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n    "+action+"\n#endif\n")
+        if '#include "ps2/rta_room.hpp"' not in body:body='#include "ps2/rta_room.hpp"\n'+body
+        path.write_text(body)
+
+    # Constructor arguments must already be copied into the actor's own
+    # frame. Overwriting the source could move the summoner / map marker.
+    path=base/"unit_0002.cpp"
+    body=path.read_text()
+    call="ps2::room::worldDecision::spawn(c);"
+    if call not in body:
+        start=body.index("L_00109D90:" if pal else "L_00109D68:")
+        end=body.index("L_00109DE4:" if pal else "L_00109DBC:",start)
+        anchor="    c.budget -= 21;\n"
+        if body[start:end].count(anchor)!=1 or "0x0014CB10u" not in body[start:end]:
+            raise SystemExit("Missing native actor spawn hook")
+        hook="#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n    "+call+"\n#endif\n"
+        path.write_text(body[:start]+body[start:end].replace(anchor,hook+anchor)+body[end:])
+
+def patch_animation_wrap():
+    path=base/"unit_001B.cpp"
+    body=path.read_text()
+    label="0016DF00" if profile["video"]=="PAL" else "0016DE18"
+    start=body.index("L_"+label+":\n")
+    end=body.index("    st32((c.r[17].w[0] + 24u), c.f[1]);",start)
+    block=body[start:end]
+    compare="fp::key(c.f[0]) <= fp::key(c.f[1])"
+    guarded="ps2::motion_player::wrapAgain(c, "+compare+")"
+    if guarded in block:return
+    if block.count(compare)!=1 or "fp::ee::sub(c.fcr31, c.f[21], c.f[0])" not in block:
+        raise SystemExit("Missing animation wrap at "+label)
+    body=body[:start]+block.replace(compare,guarded)+body[end:]
+    if '#include "ps2/rta_player.hpp"' not in body:body='#include "ps2/rta_player.hpp"\n'+body
+    path.write_text(body)
+
+def patch_angle_wrap():
+    # One radian loop pair and six pairs in 16-bit turn units. Patch the
+    # arithmetic at the back-edge targets, including resumes after EE yields.
+    pal=profile["video"]=="PAL"
+    units={}
+    def guard(unit,pc,dst,src,ref,turn,op):
+        path=base/f"unit_{unit:04X}.cpp"
+        if path not in units:units[path]=path.read_text()
+        body=units[path]
+        label=f"L_{pc:08X}:\n"
+        start=body.index(label)
+        end=body.index("    c.budget -=",start)
+        block=body[start:end]
+        expr=f"fp::ee::{op}(c.fcr31, c.f[{src}], c.f[{turn}])"
+        prefix=f"c.f[{dst}] = "
+        wrapped=f"ps2::motion_player::angleStep(c.f[{src}], c.f[{ref}], {expr}, c.f[{turn}], 0x{pc:08X}u)"
+        if prefix+wrapped in block:return
+        if block.count(prefix+expr)!=1:raise SystemExit("Missing angle step "+label)
+        body=body[:start]+block.replace(prefix+expr,prefix+wrapped)+body[end:]
+        if '#include "ps2/rta_player.hpp"' not in body:body='#include "ps2/rta_player.hpp"\n'+body
+        units[path]=body
+    guard(0x1B,0x16F450 if pal else 0x16F368,7,1,9,3,"sub")
+    guard(0x1B,0x16F498 if pal else 0x16F3B0,7,1,9,3,"add")
+    for us,eu,reg,ref in (
+        (0x1979DC,0x1982B8,20,21),(0x197B98,0x198474,1,21),
+        (0x197CE4,0x1985C0,1,20),(0x197EF8,0x1987D4,20,21),
+        (0x1982E0,0x198BBC,20,21),(0x198C78,0x199550,20,22),
+    ):
+        pc=eu if pal else us
+        unit=0x26 if pc>=0x198000 else 0x25
+        guard(unit,pc,reg,reg,ref,0,"sub")
+        guard(unit,pc+(0x34 if ref==22 else 0x38),reg,reg,ref,0,"add")
+    for path,body in units.items():
+        if body!=path.read_text():path.write_text(body)
+
+def patch_extra_actor():
+    patch_animation_wrap()
+    patch_angle_wrap()
+    patch_extra_battle()
+    pal=profile["video"]=="PAL"
+    patch_extra_race()
+    # The branch for a dead resident jumps directly to the loop compare.
+    # Re-enter the original call there only after the fourth resident.
+    path=base/"unit_0026.cpp"
+    body=path.read_text()
+    for compare,resume,phase in (
+        ("0019AF78" if pal else "0019A6A4","0019AF48" if pal else "0019A674","false"),
+        ("0019ADC8" if pal else "0019A4F4","0019ADC4" if pal else "0019A4F0","true"),
+    ):
+        name="L_extra_cutscene_"+resume
+        label=f"L_{compare}:\n"
+        if name+":" in body:continue
+        call=f"    {{ c.r[31].sd[0] = static_cast<std::int32_t>(0x{resume}u);"
+        if body.count(call)!=1 or body.count(label)!=1:raise SystemExit("Missing cutscene hook "+label)
+        body=body.replace(call,name+":\n"+call)
+        body=body.replace(label,label+
+            "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n"
+            f"    if(ps2::room::extraCutsceneActor(c,{phase}))goto {name};\n#endif\n")
+    if '#include "ps2/rta_room.hpp"' not in body:body='#include "ps2/rta_room.hpp"\n'+body
+    if body!=path.read_text():path.write_text(body)
+    for unit,anchor,action in (
+        (0x2b,0x1ad0fc if pal else 0x1ac764,"ps2::room::extraPlayerReturn(c);"),
+        (0x29,0x1a5960 if pal else 0x1a5030,"if(ps2::room::extraPlayerUpdate(c,depth))return;"),
+        (0x3a if pal else 0x39,0x1e8244 if pal else 0x1e74ac,"ps2::room::extraPartySurvivors(c);"),
+        (0x3a if pal else 0x39,0x1e8490 if pal else 0x1e76f8,"ps2::room::extraPartyRestore(c);"),
+        (0x63,0x28e96c if pal else 0x28d7f8,"ps2::room::extraCheckpointRange(c);"),
+        (0x63,0x28e6a8 if pal else 0x28d534,
+         "if(ps2::room::extraCheckpointRevive(c))goto "+("L_0028E794;" if pal else "L_0028D620;")),
+        (0x23,0x18c9e8 if pal else 0x18c230,"ps2::room::beginExtraGate(c);"),
+        (0x36,0x1d9b30 if pal else 0x1d8e20,"ps2::room::endExtraGate();"),
+        (0x23,0x18cbf4 if pal else 0x18c440,"ps2::room::extraGateEffects(c);"),
+        (0x2d,0x1b6f7c if pal else 0x1b6254,"ps2::room::extraGateTravel(false);"),
+        (0x2d,0x1b7008 if pal else 0x1b62e0,"ps2::room::extraGateTravel(true);"),
+    ):
+        path=base/f"unit_{unit:04X}.cpp"
+        body=path.read_text()
+        label=f"L_{anchor:08X}:\n"
+        if action in body:continue
+        if body.count(label)!=1:raise SystemExit("Missing native actor hook "+label)
+        body=body.replace(label,label+
+            "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n    "+action+"\n#endif\n")
+        if '#include "ps2/rta_room.hpp"' not in body:body='#include "ps2/rta_room.hpp"\n'+body
+        path.write_text(body)
+
 def patch_checkpoints():
     # Defer CON savepoint activation before the browser pauses the simulation.
     for number,usa,eur,action in (
@@ -1751,6 +1962,7 @@ if '// RTA two-step save' in text:
         unit.write_text(updated)
     patch_skills()
     patch_checkpoints()
+    patch_extra_actor()
     patch_world_browser()
     sys.exit(0)
 if '// RTA save prompt' in text:
@@ -1807,4 +2019,5 @@ if profile["game"] == "rta-eu-101":
 
 patch_skills()
 patch_checkpoints()
+patch_extra_actor()
 patch_world_browser()

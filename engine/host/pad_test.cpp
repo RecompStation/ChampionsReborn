@@ -367,6 +367,18 @@ int main() {
         pump();
         check(g_virtual[0].rumbles > 0 && g_virtual[0].high == 0xFFFF && std::abs(g_virtual[0].low - static_cast<int>(std::sqrt(0xC0 / 255.0) * 65535.0)) < 64,
               "game asks for small motor on, large motor 0xC0: the controller gets low %u high %u", g_virtual[0].low, g_virtual[0].high);
+        ps2::room::deadPads=1;
+        pump();
+        check(!g_virtual[0].low && !g_virtual[0].high,"death cuts both motors");
+        ps2::room::deadPads=0;
+        pump();
+        check(!g_virtual[0].low && !g_virtual[0].high,"respawn ignores latched motors");
+        poll_state(0, 0, 0);
+        SDL_Delay(260);
+        pump();
+        poll_state(0, 1, 0xC0);
+        pump();
+        check(g_virtual[0].low && g_virtual[0].high,"fresh hit after respawn");
         poll_state(0, 0, 0);
         pump();
         check(g_virtual[0].low == 0 && g_virtual[0].high == 0, "game stops the motors: low %u high %u", g_virtual[0].low, g_virtual[0].high);

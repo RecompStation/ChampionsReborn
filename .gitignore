@@ -46,6 +46,11 @@
 /Tests/RoomTests/*
 !/Tests/RoomTests/RoomTests.csproj
 !/Tests/RoomTests/Program.cs
+!/Tests/RoomTests/FiveSeat.cs
+!/Tests/RoomTests/FiveLobby.cs
+!/Tests/RoomTests/NetworkStress.cs
+!/Tests/RoomTests/StressMetrics.cs
+!/Tests/RoomTests/FiveArena.cpp
 !/VERSION
 !/Release.ps1
 !/RELEASING.md

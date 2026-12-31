@@ -1,5 +1,11 @@
 #pragma once
 #include <algorithm>
+#include <array>
+#include <mutex>
+#include <map>
+#include <memory>
+#include <set>
+#include <string_view>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -8,6 +14,41 @@
 #include <vector>
 
 namespace ps2::campaign {
+// The fixed-size room packet has four scrubbed hero records. Borrow only
+// their zero prefixes in transit, preserving positions and equipment sentinels.
+// Remove the envelope before native validation or character installation.
+inline bool transferDefeats(std::string& world,std::string& history,bool pack){
+    constexpr unsigned first=0x320+14,stride=0x4c3e,capacity=0x43f0;
+    if(world.size()!=0x4bc78)return false;
+    auto header=world.data()+first;
+    std::uint32_t length{};
+    if(pack){
+        if(history.empty())return true;
+        if(history.size()>4*capacity-8)return false;
+        length=unsigned(history.size());
+        std::memcpy(header,"DFT1",4);
+        std::memcpy(header+4,&length,4);
+    }else{
+        history.clear();
+        if(std::memcmp(header,"DFT1",4))return true;
+        std::memcpy(&length,header+4,4);
+        if(length>4*capacity-8)return false;
+        history.resize(length);
+        std::memset(header,0,8);
+    }
+    for(unsigned at=0;at<length;){
+        auto offset=(at+8)%capacity;
+        auto ptr=header+(at+8)/capacity*stride+offset;
+        auto n=std::min<unsigned>(length-at,capacity-offset);
+        if(pack)std::memcpy(ptr,history.data()+at,n);
+        else{
+            std::memcpy(history.data()+at,ptr,n);
+            std::memset(ptr,0,n);
+        }
+        at+=n;
+    }
+    return true;
+}
 // The emulation thread selects the campaign in the normal local menu.
 // The disc reader and renderer only consume immutable, preflighted data.
 struct CaveFloor {
@@ -60,6 +101,244 @@ struct Entry {
     std::uint64_t forestOffset{};
     std::vector<std::uint8_t> forest;
     std::vector<std::uint8_t> onlineForest;
+    // The same template can occur on several floors. Use the level lump's
+    // absolute disc offset, never an actor slot, room template or mesh ID.
+    using Spawn=std::array<std::uint32_t,3>;
+    struct Area {
+        std::string slot;
+        std::set<Spawn> kills;
+        unsigned extent{},objects{};
+        bool prepared=false;
+        std::vector<std::uint8_t> patch;
+    };
+    std::mutex defeatLock;
+    std::map<std::uint64_t,Area> defeats;
+    using DefeatImage=std::shared_ptr<const std::string>;
+    DefeatImage cachedDefeats;
+    unsigned currentAct=0;
+    // CON US MC_SetActByLevelName (250c10) matches the five save tables
+    // at 42e238. MC_SetNewAct normally resets the RAM slot. Ignore
+    // unlisted cinematic transitions. These are the corresponding host slots.
+    static unsigned conAct(std::string_view slot){
+        static constexpr std::string_view groups[]={
+            "hub fay1 fay2 fay3 honor honor2 innpit inmine1 inmine2 nitdung2 watbonus stomedal valmedal stobonus innovat1 innovat2 boar1 fire1 fire2",
+            "drundar storm1 storm2 wat1 valor swamp1 swamp2 storm3 storm5 dis2",
+            "tormentb islgoth islgnome islsm1 islc1 islc2 islsm3a watg2a watg2b watg2c wate2a wate2b wate2c tormedal storm1a torment3 tormenta",
+            "strife blood1 nit1 nitdung4 pvptor torbonus drunare storm1b",
+            "islsm2a drunarm bossgood storm1c"
+        };
+        for(unsigned i=0;i<5;i++){
+            auto names=groups[i];
+            while(!names.empty()){
+                auto sep=names.find(' ');
+                if(names.substr(0,sep)==slot)return i+1;
+                if(sep==names.npos)break;
+                names.remove_prefix(sep+1);
+            }
+        }
+        return 0;
+    }
+    void entered(std::string_view slot){
+        auto act=conAct(slot);
+        if(!act)return;
+        std::lock_guard guard(defeatLock);
+        if(currentAct && act!=currentAct){
+            defeats.clear();
+            cachedDefeats.reset();
+        }
+        currentAct=act;
+    }
+    void clearDefeats(){
+        std::lock_guard guard(defeatLock);
+        defeats.clear();
+        currentAct=0;
+        cachedDefeats.reset();
+    }
+    void defeat(std::uint64_t level,unsigned extent,Spawn spawn,std::string_view slot){
+        if(slot.empty() || slot.size()>8)return;
+        std::lock_guard guard(defeatLock);
+        auto& area=defeats[level];
+        area.slot=slot;
+        area.extent=extent;
+        if(area.kills.insert(spawn).second){
+            cachedDefeats.reset();
+            area.prepared=false;
+            area.patch.clear();
+        }
+    }
+    // Save portable slot names, never ISO offsets, live pointers or patches.
+    // Each group is an eight-byte slot, u32 count and exact XYZ bit patterns.
+    DefeatImage snapshotDefeats(){
+        std::lock_guard guard(defeatLock);
+        if(!cachedDefeats){
+            auto bytes=std::make_shared<std::string>();
+            for(auto& [level,area]:defeats){
+                bytes->append(area.slot);
+                bytes->append(8-area.slot.size(),'\0');
+                std::uint32_t count=unsigned(area.kills.size());
+                bytes->append(reinterpret_cast<const char*>(&count),4);
+                for(auto& spawn:area.kills)bytes->append(reinterpret_cast<const char*>(spawn.data()),12);
+            }
+            cachedDefeats=bytes;
+        }
+        return cachedDefeats;
+    }
+    template<class Resolve>
+    bool restoreDefeats(std::string_view bytes,Resolve resolve){
+        decltype(defeats) restored;
+        unsigned act=0;
+        if(bytes.size()>262144)return false;
+        while(!bytes.empty()){
+            if(bytes.size()<12 || restored.size()>=128)return false;
+            auto slot=bytes.substr(0,8);
+            while(!slot.empty() && !slot.back())slot.remove_suffix(1);
+            if(slot.empty() || slot.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789")!=slot.npos)return false;
+            auto count=word(reinterpret_cast<const std::uint8_t*>(bytes.data()+8));
+            bytes.remove_prefix(12);
+            if(!count || count>bytes.size()/12)return false;
+            auto [level,extent]=resolve(std::string(slot));
+            if(!level || !extent || restored.contains(level))return false;
+            auto& area=restored[level];
+            area.slot=slot;
+            area.extent=extent;
+            if(selected.load() && !act)act=conAct(slot);
+            for(unsigned i=0;i<count;++i){
+                Spawn spawn;
+                std::memcpy(spawn.data(),bytes.data(),12);
+                bytes.remove_prefix(12);
+                if(!area.kills.insert(spawn).second)return false;
+            }
+        }
+        std::lock_guard guard(defeatLock);
+        defeats.swap(restored);
+        cachedDefeats.reset();
+        currentAct=act;
+        return true;
+    }
+    static bool ordinary(std::string_view kind){
+        // Positive list of regular combat placements on both discs. Do
+        // not remove props, encounter controllers, bosses or friendly NPCs.
+        static const std::set<std::string,std::less<>> types={
+            "amphian","ant","antblack","antdrone","antdroneblack","anttough","avataragony",
+            "badger","bbeetle","blackwidow","bubonian","bubonianarcher","bubonianshaman",
+            "buboniantough","clockworkcutter","clockworkhammer","cloudgiant","creep",
+            "cyclopsgrey","demon","demonfire","demonwater","drachnid","droid","earthelemental",
+            "femaledarkelf","femaledarkelfnecro","femaledarkelfsoldier","fgoblin","fgoblinarcher",
+            "fgoblinrecruit","fgoblinshaman","fgoblinsoldier","firebeetle","frog","froglock",
+            "ghoul","ghulblue","gladiator","gladiatorbare","gladiatorroman","goblin","goblinarcher",
+            "goblinrecruit","goblinshaman","goblinsoldier","gremlin","hag","kobold","koboldshaman",
+            "koboldtough","lavamonster","lbeetle","maledarkelf","maledarkelfarcher",
+            "maledarkelfassassin","maledarkelfknight","maledarkelfsoldier","maledarkelfspear",
+            "maledarkelfstar","minotaur","mosquito","mosquitolarge","mummydesertshaman",
+            "mummydesertsoldier","mummydsh","mummyeliteshaman","mummyesh","mummyeso",
+            "mummytemplesoldier","mummytsh","mummytso","ogre","orc","orc2archer","orc2soldier",
+            "orcarcher","orcrecruit","orcshaman","orcsoldier","samurai","scorpion","seamonster",
+            "skeleton","skeletonaxe","skeletonblue","skeletonbow","skeletonred","skeletonspear",
+            "skeletonsworddhw","skeletonswordohw","smallspider","snobadge","snowbeast",
+            "tormentor","tormentorgreen","tormentororange","ulthork","vampire","warboar",
+            "warboarsmall","warwraith","watskel","wraith"
+        };
+        if(kind.size()>32)return false;
+        std::string name(kind);
+        for(char& ch:name)if(ch>='A' && ch<='Z')ch+='a'-'A';
+        return types.contains(name);
+    }
+    static unsigned word(const std::uint8_t* p){
+        std::uint32_t v;
+        std::memcpy(&v,p,4);
+        return v;
+    }
+    static void filterObjects(Area& area,const std::uint8_t* src,unsigned len){
+        unsigned count=word(src),pool=word(src+4),at=8,kept=0;
+        if(pool<8 || pool>=len)return;
+        std::vector<std::uint8_t> out(8);
+        for(unsigned j=0;j<count;j++){
+            if(pool-at<24)return;
+            auto row=src+at;
+            unsigned key=word(row),bytes=word(row+4)&65535;
+            if(bytes<24 || bytes%4 || bytes>pool-at || key>=len-pool)return;
+            at+=bytes;
+            Spawn spawn;
+            std::memcpy(spawn.data(),row+8,12);
+            if(area.kills.contains(spawn)){
+                std::string_view kind(reinterpret_cast<const char*>(src+pool+key),len-pool-key);
+                auto end=kind.find('\0');
+                bool remove=end!=kind.npos && ordinary(kind.substr(0,end));
+                // Keep named/scripted groups, waits, rewards and unknown fields.
+                for(unsigned pos=20;remove && pos<bytes;pos+=4){
+                    auto field=word(row+pos);
+                    if(!field)break;
+                    if(field>=len-pool)return;
+                    std::string_view value(reinterpret_cast<const char*>(src+pool+field),len-pool-field);
+                    remove=value.starts_with("radius=") || value.starts_with("visualarc=") ||
+                           value.starts_with("visualrange=") || value.starts_with("weather=") ||
+                           value.starts_with("water=");
+                }
+                if(remove)continue;
+            }
+            out.insert(out.end(),row,row+bytes);
+            ++kept;
+        }
+        if(at!=pool || kept==count)return;
+        unsigned strings=unsigned(out.size());
+        std::memcpy(out.data(),&kept,4);
+        std::memcpy(out.data()+4,&strings,4);
+        out.insert(out.end(),src+pool,src+len);
+        out.resize(len);
+        area.patch=std::move(out);
+    }
+    // Read only the directory and objects member, once per changed area.
+    // Keep the original member extent so sector-split reads agree.
+    template<class Read>
+    static void prepareObjects(Area& area,Read read){
+        std::array<std::uint8_t,2048> header;
+        if(area.extent<header.size() || !read(0,header.data(),header.size()))return;
+        unsigned entries=word(header.data());
+        if(entries>(header.size()-4)/12)return;
+        for(unsigned i=0;i<entries;i++){
+            auto entry=header.data()+4+12*i;
+            unsigned name=word(entry),off=word(entry+4),len=word(entry+8);
+            if(name>header.size()-11 || std::memcmp(header.data()+name,"objects.ob",11))continue;
+            if(len<8 || len>1024*1024 || off>area.extent || len>area.extent-off)return;
+            std::vector<std::uint8_t> bytes(len);
+            if(!read(off,bytes.data(),len))return;
+            area.objects=off;
+            filterObjects(area,bytes.data(),len);
+            area.prepared=true;
+            return;
+        }
+    }
+    template<class Read>
+    void nativeObjects(std::uint64_t start,void* data,std::size_t size,const Read& read){
+        if(selected.load() || !size)return;
+        std::lock_guard guard(defeatLock);
+        auto it=defeats.upper_bound(start);
+        if(it!=defeats.begin())--it;
+        for(;it!=defeats.end() && it->first<start+size;++it){
+            auto& [level,area]=*it;
+            if(start>=level+area.extent)continue;
+            if(!area.prepared)prepareObjects(area,[&](unsigned off,void* dst,std::size_t n){
+                return read(level+off,dst,n)==n;
+            });
+            copyRange(start,data,size,level+area.objects,area.patch);
+        }
+    }
+    void campaignLevel(std::uint64_t start,void* data,std::size_t size,std::uint64_t level,
+                       const std::vector<std::uint8_t>& lump,std::string_view slot){
+        if(start>=level+lump.size() || start+size<=level)return;
+        if(start<=level && size)entered(slot);
+        copyRange(start,data,size,level,lump);
+        std::lock_guard guard(defeatLock);
+        auto it=defeats.find(level);
+        if(it==defeats.end())return;
+        auto& area=it->second;
+        if(!area.prepared)prepareObjects(area,[&](unsigned off,void* dst,std::size_t n){
+            if(off>lump.size() || n>lump.size()-off)return false;
+            std::memcpy(dst,lump.data()+off,n);
+            return true;
+        });
+        copyRange(start,data,size,level+area.objects,area.patch);
+    }
     std::atomic<bool> onlineSimulation{false};
     std::uint64_t textOffset{};
     std::vector<std::uint8_t> text;
@@ -86,10 +365,68 @@ struct Entry {
         visiting=-1;
         leavingLink=false;
         visitedForest=false;
+        clearDefeats();
         selected=active;
         ++revision;
     }
     bool ready()const{return !archive.empty();}
+    // A restored title state can predate the campaign overlay. Leave
+    // successful localized lookups alone and recover only the disc's
+    // own 16 rotating NF: buffers immediately after its lookup.
+    unsigned missingLabel(std::uint8_t* ram,unsigned size,unsigned world,unsigned key,
+                          unsigned slot,bool pal)const{
+        constexpr unsigned slots=16,stride=40,entries=8192;
+        const unsigned ring=pal?0x7cd8a0:0x7caea0;
+        if(size<ring+slots*stride || slot<ring || slot>=ring+slots*stride ||
+           (slot-ring)%stride || std::memcmp(ram+slot,"N\0F\0:\0",6) || !key || key>=size)return 0;
+        const auto end=static_cast<const std::uint8_t*>(std::memchr(ram+key,0,std::min(128u,size-key)));
+        if(!end || end==ram+key)return 0;
+        const unsigned len=unsigned(end-(ram+key));
+        auto equal=[&](const std::uint8_t* p){
+            auto fold=[](unsigned c){return c>='A' && c<='Z'?c+32:c;};
+            for(unsigned j=0;j<len;++j)if(fold(p[j])!=fold(ram[key+j]))return false;
+            return !p[len];
+        };
+        // A translated row with different capitalization may have been
+        // indexed under another hash. Prefer the currently loaded language.
+        for(unsigned i=0;i<entries;++i){
+            unsigned row;
+            std::memcpy(&row,ram+ring-4*entries+i*4,4);
+            if(row<0x100000 || row>=size-len || !equal(ram+row))continue;
+            const unsigned value=(row+len+2)&~1u;
+            for(unsigned at=value;at+1<size && at-value<4096;at+=2)
+                if(!ram[at] && !ram[at+1])return value;
+        }
+        if(!selected.load())return 0;
+        if(auto local=caption(ram,size,world,key))return local;
+        // Only the mounted CON vocabulary is available outside guest RAM.
+        // Copy a complete short label into the same native slot. Longer
+        // captions must remain in their owning WORLD, never spill into
+        // the next slot or overwrite a translated message.
+        if(text.size()<16)return 0;
+        unsigned start,bytes;
+        std::memcpy(&start,text.data()+8,4);
+        std::memcpy(&bytes,text.data()+12,4);
+        if(start>text.size() || bytes>text.size()-start || (start&1))return 0;
+        const auto bank=text.data()+start;
+        for(unsigned at=0;at<bytes && bank[at];){
+            const unsigned row=at;
+            while(at<bytes && bank[at])++at;
+            if(at==bytes)return 0;
+            const bool match=at-row==len && equal(bank+row);
+            const unsigned value=(at+2)&~1u;
+            at=value;
+            while(at+1<bytes && (bank[at] || bank[at+1]))at+=2;
+            if(at+1>=bytes)return 0;
+            at+=2;
+            if(match){
+                if(at-value>stride || at-value==2)return 0;
+                std::memcpy(ram+slot,bank+value,at-value);
+                return slot;
+            }
+        }
+        return 0;
+    }
     // Captions live in retired geometry space in the current WORLD. Return
     // only a validated guest string, never a pointer into the host archive.
     unsigned caption(const std::uint8_t* ram,unsigned size,unsigned world,unsigned key)const{
@@ -139,7 +476,7 @@ struct Entry {
             if(int i=activeCounter.load();i>=0)
                 copyRange(start,data,size,counterOffset,counters[i].bytes);
             if(!wizard.empty())copyRange(start,data,size,wizardOffset,wizard);
-            copyRange(start,data,size,offset,archive);
+            campaignLevel(start,data,size,offset,archive,"hub");
             if(start<=offset && start+size>offset)
                 std::fprintf(stderr,"[campaign] village read cleared=%d\n",int(visitedForest.load()));
             if(visitedForest.load())copyRange(start,data,size,offset,clearedVillage);
@@ -162,17 +499,18 @@ struct Entry {
             }
             auto trip=destination();
             const bool online=onlineSimulation.load();
-            copyRange(start,data,size,forestOffset,trip?trip->archive:
-                      online && !onlineForest.empty()?onlineForest:forest);
+            const auto& level=trip?trip->archive:online && !onlineForest.empty()?onlineForest:forest;
+            if(trip)copyRange(start,data,size,forestOffset,level);
+            else campaignLevel(start,data,size,forestOffset,level,"fay1");
             if(trip && !links.empty()){
                 auto& link=links[trip-trips.data()];
                 if(chained && start<link.offset+link.archive.size() && start+size>link.offset)
                     leavingLink=true;
                 copyRange(start,data,size,link.offset,link.archive);
             }
-            for(auto& c:rooms)copyRange(start,data,size,c.offset,
-                online && !c.onlineArchive.empty()?c.onlineArchive:c.archive);
-            for(auto& c:caves)if(!c.archive.empty())copyRange(start,data,size,c.offset,c.archive);
+            for(auto& c:rooms)campaignLevel(start,data,size,c.offset,
+                online && !c.onlineArchive.empty()?c.onlineArchive:c.archive,c.slot);
+            for(auto& c:caves)if(!c.archive.empty())campaignLevel(start,data,size,c.offset,c.archive,c.slot);
         }
     }
     static void copyRange(std::uint64_t start,void* data,std::size_t size,

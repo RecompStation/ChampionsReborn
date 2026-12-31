@@ -1,4 +1,5 @@
 #include "ps2/rta_room.hpp"
+#include "ps2/rta_fifth.hpp"
 #include "ps2/rta_campaign.hpp"
 #include "ps2/rta_speech.hpp"
 #include "dmac.hpp"
@@ -283,7 +284,9 @@ void latch_pads() {
     // A failed room still has a multiplayer party in the running game.
     // Leave neutral virtual pads plugged in until the title menu closes it.
     if(online && room::phase()==room::failed){
-        if(partyV1){
+        if(room::guestReturning()){
+            for(auto& pad:pads){pad=PadSample{};pad.connected=true;}
+        }else if(partyV1){
             const auto local=pads[0];
             for(auto& pad:pads) pad=PadSample{};
             ownedSlot=room::retainedSlot(ownedSlot);
@@ -301,6 +304,12 @@ void latch_pads() {
     }else if(online && room::phase()!=room::playing){online=false;apply=15;}
 #endif
     quick::pads_hook(pads, apply);
+    // The offline prototype resumes a four-player snapshot. Keep the three
+    // unassigned seats connected even without physical controllers.
+    if(fifth::enabled()){
+        for(unsigned i=1;i<4;++i)pads[i].connected=true;
+        apply|=14;
+    }
     if(visual::nativeStartup){
         unsigned select=0;
         for(unsigned i=0;i<4;++i)

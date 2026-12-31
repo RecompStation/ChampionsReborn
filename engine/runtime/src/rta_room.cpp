@@ -1,4 +1,5 @@
 #include <source_location>
+#include "kernel.hpp"
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -23,7 +24,9 @@ static auto GetTickCount64(){
 }
 #endif
 #include "ps2/rta_room.hpp"
+#include "ps2/rta_fifth.hpp"
 #include "ps2/rta_campaign.hpp"
+#include "ps2/disc.hpp"
 #include "ps2/rta_drop.hpp"
 #include "engine/nine_slice.hpp"
 #include "ps2/rta_archive.hpp"
@@ -48,9 +51,15 @@ namespace ps2 { bool roomDatagram(Cpu&,bool); bool interpretRoomChecksum(Cpu&); 
 
 #include <cstdlib>
 #include "champions/room_simulation.hpp"
+#include "ps2/rta_five.hpp"
+#include "ps2/rta_fifth_hero.hpp"
 
 // LAN uses TCP. Internet rooms use a same-user pipe to the launcher.
 namespace ps2::room {
+namespace authorityRecovery { void receive(unsigned reasons,unsigned bags); void reset(); }
+namespace scriptDecision { void reset(); bool pending(); }
+namespace questDecision { void reset(); bool pending(); }
+namespace transaction { bool pickup(unsigned kind,unsigned seat,unsigned key); }
 namespace {
 bool useUsSimulation=false;
 constexpr unsigned port = 20973;
@@ -73,6 +82,9 @@ int bridge=-1;
 constexpr int INVALID_HANDLE_VALUE=-1;
 #endif
 bool managed=false, loadingArea=false;
+bool hostAuthority=false;
+unsigned authoritySerial=0;
+constexpr unsigned authorityLimit=65536;
 
 unsigned areaKey=0;
 // Set by the failing operation, consumed once by fail(). Only string literals
@@ -85,6 +97,19 @@ constexpr const char *inputProblem="Input sync failed - rejoin from title";
 constexpr const char *timeoutProblem="Room timed out - rejoin from title";
 constexpr const char *linkProblem="Connection lost - rejoin from title";
 unsigned seats=2, occupied=0, localSeat=0, invitation=0;
+// Reports identify the room participant, even while the simulation is
+// temporarily presenting a different hero in the fourth physical slot.
+static unsigned participant(){return (five::active?five::local:localSeat)+1;}
+static unsigned partySize(){return five::active?five::capacity:seats;}
+// Stable wire indices survive area changes. Only retire a guest after
+// both native exit commands have run and the disc has closed its row.
+unsigned retiredGuests=0;
+unsigned crashedGuests=0;
+// Keep logical seats stable after an ordered loss. The original four-row
+// exit dispatcher cannot remove a projected actor without changing owners.
+unsigned parkedGuests=0;
+unsigned activeSeats(){return ((1u<<seats)-1)&~retiredGuests;}
+bool returningGuest=false;
 // Same-machine peers can start hundreds of emulated frames apart. Match only
 // siblings using the same edition's user save directory and per-room link.
 // A remote participant supplies neither a path nor serialized machine bytes.
@@ -170,6 +195,69 @@ struct Predictor {
     unsigned char bytes[76]{};
     unsigned axis(unsigned k) const {return bytes[16*((k+2)%4)+4];}
 };
+// Keep the fifth input outside the four
+// disc rows, including its compression history and previous pad state.
+struct ExtraActor {
+    // The disc checkpoint stores yaw and XYZ separately from the hero
+    // payload. Snapshot them when the checkpoint is made, before walking
+    // away or opening the private save browser.
+    struct CheckpointAnchor {
+        unsigned char bytes[14]{};
+        bool valid=false;
+        void capture(unsigned actor){
+            valid=false;
+            if(!fifth::melee::valid(actor) || ld32(actor+968)!=3)return;
+            for(unsigned offset:{16u,20u,24u})
+                if(!(std::abs(std::bit_cast<float>(ld32(actor+offset)))<1e6f))return;
+            std::memcpy(bytes,g_ram+actor+56,2);
+            std::memcpy(bytes+2,g_ram+actor+16,12);
+            valid=true;
+        }
+        bool write(unsigned dest) const {
+            if(!valid || dest<sizeof bytes || dest>kRamSize)return false;
+            std::memcpy(g_ram+dest-sizeof bytes,bytes,sizeof bytes);
+            return true;
+        }
+    } checkpoint;
+    bool localView=false;
+    int thread{};
+    unsigned callerStack{};
+    unsigned short actorView{};
+    bool enabled=false;
+    bool inventoryReady=false;
+    bool raceReady=false;
+    Predictor predictor{};
+    unsigned char wire[36]{},pad[8]{},controller[88]{},hero[0x4c30]{};
+    unsigned char tail[tailBytes]{};
+    unsigned short view{};
+    unsigned actor=0,updates=0,buttons[2]{},automatic=0,pending=0;
+    unsigned short reviveDelay=240;
+    bool respawned=false;
+    bool partyDefeated=false;
+    bool gateReturn=false;
+    bool gatePending=false,gateBorrowed=false;
+    unsigned displacedActor=0;
+    unsigned requestedId=0;
+    bool pickupPressed=false;
+    bool stepping=false;
+    unsigned index=4;
+};
+std::array<ExtraActor,4> extras{};
+auto& extra=extras.front();
+struct GateReplay {
+    enum Phase { ready, outbound, returning, finished } phase=ready;
+    unsigned anchors=0;
+};
+static GateReplay gateReplay;
+// Persist through a checkpoint reload, but never across rooms.
+struct WipeReplay {
+    enum Phase { ready, falling, down, recovered } phase=ready;
+    unsigned stable=0;
+};
+static WipeReplay wipeReplay;
+static ExtraActor& localExtra(){
+    return extras[five::local>=4?five::local-4:0];
+}
 struct Session {
     unsigned short camera=0, rawView[4]{};
     bool captureCamera(){
@@ -224,6 +312,7 @@ struct Session {
             std::memcpy(incoming[i].bytes,g_ram+base,76);
         }
         outgoing=incoming[localSeat];
+        for(auto& actor:extras)actor.predictor=incoming[3];
         // Query the actual disc roster while its temporary rows are installed.
         // 13E150 returns true for out-of-range seats, so only query active ones.
         for(unsigned i=0;i<seats;++i){
@@ -377,6 +466,18 @@ struct Session {
             return true;
         }
         ++played;
+        for(auto& extra:extras)if(extra.enabled){
+            Preserve<0x44e0> row(layout().records+3*0x44e0);
+            auto flag=extra.wire[35];
+            extra.pickupPressed=flag>=2;
+            extra.requestedId=flag>=3?flag-2:0;
+            extra.wire[35]=0;
+            if(flag==1){
+                std::memcpy(extra.pad,neutral,8);
+                extra.tail[1]=0;
+            }else if(!sample(3,played,extra.predictor,extra.wire,extra.pad,false,extra.tail,&extra.view))
+                return false;
+        }
         for(unsigned i=0;i<seats;++i){
             unsigned char *packet=wire+36*i;
             if(packet[35]==1){
@@ -652,6 +753,7 @@ void decode(unsigned char* sample,unsigned sender){
 
 void setupLocal(const unsigned char* tags){
     localTick=0;
+    if(five::active)return; // The two party layouts cannot share EE snapshots.
     const auto root=os::env("RTA_SAVES");
     if(root.empty() || os::env("RTA_INSTANCE").empty())return;
     for(unsigned i=1;i<seats;i++){
@@ -707,11 +809,24 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
     }
     unsigned char request[16]{},reply[33]{};
     request[0]=op;request[1]=n;
+    if(op==11 || op==6)request[2]=static_cast<unsigned char>(retiredGuests);
     if(op==2 && !hosting && supportsCampaign() && !lobbyState.active)request[1]=1;
     std::memcpy(request+4,&code,4);
     // The create/join command has ten unused bytes, split by the room code.
+    if(op==22){
+        request[1]=0;
+        if(!hostAuthority || !pads || !n || n>authorityLimit)return false;
+        std::memcpy(request+8,&authoritySerial,4);
+        std::memcpy(request+12,&n,4);
+    }
     if(op==1){
+        hostAuthority=false;
+        authoritySerial=0;
         if(lobbyState.active){
+            if(os::env("RTA_AUTHORITY_BRIDGE")=="3" && os::env("RTA_HOST_AUTHORITY")!="0" &&
+               os::env("RTA_ORIGINAL_LOOP")=="1" && os::env("RTA_US_SIMULATION")=="1")
+                request[1]|=16;
+            if(n>=5 && !os::env("RTA_NATIVE_PARTY").empty())request[1]|=32;
             request[1]|=128;
             if(os::env("RTA_US_SIMULATION")=="1")request[1]|=64;
         }
@@ -749,14 +864,22 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
     // A guest can wait twice for 29s (offer, load). Resume also includes
     // the 8s party handshake. Do not cut either exchange short at 32s.
     const int waitMs=op==6?64000:op==7?42000:32000;
+    // One budget for the command, any payload and the complete response.
+    // A partial transfer or interrupted syscall must not restart the clock.
+    const auto started=GetTickCount64();
+    const auto remaining=[&](){
+        const auto elapsed=GetTickCount64()-started;
+        return elapsed>=static_cast<unsigned>(waitMs)?0:waitMs-static_cast<int>(elapsed);
+    };
 #ifdef _WIN32
-    auto transfer=[waitMs](bool write,unsigned char *bytes,DWORD size){
+    auto transfer=[&](bool write,unsigned char *bytes,DWORD size){
         while(size){
+            if(!remaining())return false;
             OVERLAPPED io{};
             DWORD done=0;
             BOOL ok=write?WriteFile(bridge,bytes,size,&done,&io):ReadFile(bridge,bytes,size,&done,&io);
             if(!ok && GetLastError()==ERROR_IO_PENDING){
-                if(WaitForSingleObject(bridge,waitMs)!=WAIT_OBJECT_0){
+                if(WaitForSingleObject(bridge,remaining())!=WAIT_OBJECT_0){
                     CancelIoEx(bridge,&io);
                     GetOverlappedResult(bridge,&io,&done,TRUE);
                     return false;
@@ -770,15 +893,17 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
         return true;
     };
 #else
-    auto transfer=[waitMs](bool write,unsigned char *bytes,size_t size){
-        if(!write && waitMs>32000){
-            pollfd fd{bridge,POLLIN,0};
-            int ready;
-            do{ready=poll(&fd,1,waitMs);}while(ready<0 && errno==EINTR);
-            if(ready<=0)return false;
-        }
+    auto transfer=[&](bool write,unsigned char *bytes,size_t size){
         while(size){
-            auto n=write?send(bridge,bytes,size,MSG_NOSIGNAL):recv(bridge,bytes,size,0);
+            const int left=remaining();
+            if(!left)return false;
+            auto n=write?send(bridge,bytes,size,MSG_NOSIGNAL|MSG_DONTWAIT):recv(bridge,bytes,size,MSG_DONTWAIT);
+            if(n<0 && (errno==EAGAIN || errno==EWOULDBLOCK)){
+                pollfd fd{bridge,static_cast<short>(write?POLLOUT:POLLIN),0};
+                const int ready=poll(&fd,1,left);
+                if(ready>0 || (ready<0 && errno==EINTR))continue;
+                return false;
+            }
             if(n<0 && errno==EINTR)continue;
             if(n<=0)return false;
             bytes+=n;size-=n;
@@ -786,18 +911,38 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
         return true;
     };
 #endif
-    const unsigned frameSize=n==nativeProbe::discStride?nativeProbe::discStride:36;
+    const unsigned frameSize=n==242?370:n==nativeProbe::discStride?nativeProbe::discStride:36;
+    unsigned char extraPad[32]{};
+    auto receiveAuthority=[&](){
+        unsigned length;
+        std::memcpy(&length,reply+4,4);
+        if(reply[0]!=1 || !length || length>authorityLimit)return false;
+        if(!transfer(false,pads,length))return false;
+        if(!localSeat){
+            unsigned reasons,bags;
+            std::memcpy(&reasons,reply+8,4);
+            std::memcpy(&bags,reply+12,4);
+            authorityRecovery::receive(reasons,bags);
+        }
+        std::memcpy(pads+authorityLimit,&length,4);
+        return true;
+    };
     if(!transfer(true,request,sizeof(request)) ||
+       (op==22 && !transfer(true,pads,n)) ||
+
        (op==14 && request[2] && !transfer(true,hero,sizeof hero)) ||
        (op==11 && !transfer(true,pads,frameSize)) ||
-       (op==10 && !transfer(true,pads,16)) ||
+       (op==10 && !transfer(true,pads,five::active?4*five::capacity:16)) ||
        (op==9 && !transfer(true,pads,n==4 || n==5?82:55)) ||
        (op==12 && !transfer(true,pads,0x4bc78)) ||
        (op==8 && !transfer(true,pads,0x4c30)) ||
        !transfer(false,reply,sizeof(reply)) ||
+       (op==22 && !reply[32] && !receiveAuthority()) ||
+       (op==4 && five::active && !reply[32] && !transfer(false,extraPad,8*(five::capacity-4))) ||
+       (op==14 && five::extendedLobby && !reply[32] && !transfer(false,pads+32,7*(five::capacity-4))) ||
        (op==14 && request[2] && !reply[32] &&
-        !transfer(false,lobbyState.heroNames[0],sizeof lobbyState.heroNames)) ||
-       (op==11 && !reply[32] && !transfer(false,pads,4*frameSize)) ||
+        !transfer(false,lobbyState.heroNames[0],five::extendedLobby?15*five::capacity:60)) ||
+       (op==11 && !reply[32] && !transfer(false,pads,(five::active?five::capacity:4)*frameSize)) ||
        (op==9 && !reply[32] && !transfer(false,pads,n==4 || n==5?82:55)) ||
        (op==13 && !reply[32] && reply[0]==1 && !transfer(false,pads,0x4bc78)) ||
        (op==8 && !reply[32] && !transfer(false,pads,0x4c30))){
@@ -807,33 +952,46 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
         ::close(bridge);
 #endif
         bridge=INVALID_HANDLE_VALUE;
-        std::fprintf(stderr,"[room] bridge transfer failed op=%u input=%u P%u area=%08x\n",op,sequence,localSeat+1,areaKey);
-        if(op==11 || op==4)problem=linkProblem;
+        const int left=remaining();
+        std::fprintf(stderr,"[room] bridge transfer failed op=%u input=%u P%u area=%08x elapsed=%dms budget=%dms\n",
+                     op,sequence,participant(),areaKey,waitMs-left,waitMs);
+        if(op==11 || op==4)problem=left?linkProblem:timeoutProblem;
         return false;
     }
     if(reply[32]){
         std::fprintf(stderr,"[room] bridge rejected op=%u status=%u input=%u P%u area=%08x\n",
-                     op,reply[32],sequence,localSeat+1,areaKey);
+                     op,reply[32],sequence,participant(),areaKey);
         if(op==6 || op==7 || op==11 || op==4){
             problem=reply[32]==2?timeoutProblem:reply[32]==3?areaProblem:
                     reply[32]==4?linkProblem:op==6 || op==7?areaProblem:inputProblem;
         }
         return false;
     }
-    if(op==11 || op==12)return true;
+    if(op==23)return reply[0]==1;
+    if(op==11 || op==12 || op==22)return true;
     if(op==13){
         if(reply[0]==0){transferPercent=reply[1];return true;}
-        if(reply[0]!=1 || !validCampaign(campaign))return false;
+        if(reply[0]!=1 || !ps2::campaign::transferDefeats(campaign,worldDefeats,false) ||
+           !validCampaign(campaign))return false;
         if(lobbyState.committed && lobbyState.cards[0][4]!=1+(unsigned char)campaign[0x6c])return false;
         std::fprintf(stderr,"[room] validated campaign received %s\n",campaign.c_str());
         state=aligning;
         return true;
     }
-    if(op==10){pads[0]=reply[0];return true;}
+    if(op==10){
+        pads[0]=reply[0];
+        // Older launchers only send the packed warning byte.
+        pads[1]=reply[1]?reply[1]:reply[0]>>1;
+        return true;
+    }
     if(first){
         nativeProbe::observedCount=0;
         useUsSimulation=candidate && request[7]==12 && reply[0]==0xe4;
+        hostAuthority=useUsSimulation && reply[1]==0xa3;
+        if(hostAuthority)reply[1]=0;
+        if(hostAuthority)std::fprintf(stderr,"[room] host authority negotiated P%u\n",participant());
         nativeProbe::discMode=useUsSimulation || (candidate && request[7]==12 && reply[0]==0xe3);
+        if(five::active && !nativeProbe::discMode)return false;
         // Loaded campaigns can start in combat just like Arena. Actors cache
         // rates and AI deadlines before the first area tick in either mode.
         champions::room::usTiming=useUsSimulation && lobbyState.committed && lobbyState.mode!=0;
@@ -892,14 +1050,28 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
         }else std::fprintf(stderr,"[room] native probe unavailable, using pad sync\n");
     }
     if(op==5 || op==6 || op==7 || op==8 || op==9)return true;
-    if(pads){std::memcpy(pads,reply,32);return true;}
+    if(pads){
+        std::memcpy(pads,reply,32);
+        if(op==4 && five::active && five::local>=4)std::memcpy(pads+24,extraPad+8*(five::local-4),8);
+        return true;
+    }
     if(reply[0]==6){gameplayMismatch=true;return false;}
     if(reply[0]==5){editionMismatch=true;return false;}
     if(reply[0]==1){state=connecting;return true;}
     if(reply[0]!=2 && reply[0]!=3)return false;
-    seats=reply[1];localSeat=reply[2];occupied=reply[3];
+    const unsigned capacity=five::extendedLobby?five::capacity:4;
+    if(!reply[1] || reply[1]>capacity || reply[2]>=reply[1] || reply[3]>reply[1])return false;
+    // The local pipe format stays extended even when an older relay
+    // negotiates four seats. Only advertise seats the relay granted.
+    if(reply[0]==2 && lobbyState.active && lobbyState.relayCapacity!=reply[1]){
+        lobbyState.relayCapacity=reply[1];
+        std::fprintf(stderr,"[room] lobby requested=%u capacity=%u seat=P%u\n",capacity,reply[1],reply[2]+1);
+    }
+    five::active=reply[0]==3 && capacity>4 && reply[1]==capacity && reply[3]==capacity;
+    five::local=reply[2];
+    fifth::needPartyFloor.store(five::active && five::local==4);
+    seats=std::min<unsigned>(4,reply[1]);localSeat=std::min<unsigned>(3,reply[2]);occupied=reply[3];
     std::memcpy(&invitation,reply+4,4);
-    if(seats<1||seats>4||localSeat>=seats||occupied>seats)return false;
     if(seats==1 && (!hosting || occupied!=1 || reply[0]!=3))return false;
     if(reply[0]==3){
         if(lobbyState.active){
@@ -916,7 +1088,7 @@ bool callLauncher(unsigned op,unsigned n=0,unsigned code=0,unsigned char *pads=n
         setupLocal(reply+9);
         std::fprintf(stderr,"[room] P%u of %u, %u direct connections at start\n",localSeat+1,seats,reply[8]);
     }else{
-        if(reply[9]>=1 && reply[9]<=4){
+        if(reply[9]>=1 && reply[9]<=capacity){
             std::string name;
             for(unsigned i=10;i<20 && profileChar(reply[i]);++i)name+=char(reply[i]);
             lobbyNames[reply[9]-1]=name;
@@ -967,9 +1139,21 @@ void fail(const char* fallback="Room session ended - rejoin from title",
     problem=nullptr;
     if(state==playing)roomNotice.store(reason);
     std::fprintf(stderr,"[room] connection ended at input %u local=P%u seats=%u area=%08x phase=%u site=%s:%u reason=%s\n",
-                 sequence,localSeat+1,seats,areaKey,unsigned(state),source.function_name(),source.line(),reason);
-    const unsigned remaining=state==playing && nativeProbe::discMode ? disconnectDiscRoster() : 4;
+                 sequence,participant(),partySize(),areaKey,unsigned(state),source.function_name(),source.line(),reason);
+    // Expanded parties have no safe four-slot survivor roster. End the
+    // session on the host too, before a projected hero can be saved as P4.
+    const bool endParty=state==playing && managed && saveAccess.nativeOwner;
+    const bool endGuest=state==playing && managed && localSeat && nativeProbe::discMode;
+    const auto exitState=regional(0x41b508,0x41ce08u);
+    const unsigned remaining=!endParty && state==playing && nativeProbe::discMode ? disconnectDiscRoster() : 4;
     close();
+    if(endParty || endGuest){
+        // Same return-to-intro request as Exit Multiplayer at 1DBE80
+        // (PAL 1DCC1C). Never resume the local party after losing P1.
+        returningGuest=true;
+        st32(exitState,201);
+        std::fprintf(stderr,"[room] disconnected %s returning to title\n",endParty?"native party":"guest");
+    }
     survivor=remaining;
     state = failed;
 }
@@ -1030,8 +1214,9 @@ void checkpoint(){
 Phase phase() { return state; }
 unsigned campaignProgress() { return transferPercent; }
 unsigned size(){return seats;}
-unsigned seat(){return localSeat+1;}
+unsigned seat(){return five::extendedLobby && state!=playing?five::local+1:localSeat+1;}
 unsigned retainedSlot(unsigned fallback){return survivor<4 ? survivor : fallback;}
+bool guestReturning(){return returningGuest;}
 // NetLaunch uses 1BE0D0 and 1BFA38. The import browser has already
 // serialized the character and 220598 will install it, so run just the
 // original zero-run writer/reader between those two operations.
@@ -1076,12 +1261,13 @@ static bool discCharacter(std::string& record,bool encode){
 }
 static bool validHero(const std::string&);
 bool exchangeCharacter(unsigned owner,std::string& record){
-    if(state!=playing || !managed || owner>=seats || record.size()!=0x4c30)return false;
+    if(state!=playing || !managed || owner>=(five::active?five::capacity:seats) || record.size()!=0x4c30)return false;
+    const unsigned self=five::active?five::local:localSeat;
     if(nativeProbe::discMode){
         const auto original=record;
-        if((owner!=localSeat || discCharacter(record,true)) &&
+        if((owner!=self || discCharacter(record,true)) &&
            callLauncher(8,owner,0,reinterpret_cast<unsigned char*>(record.data())) &&
-           discCharacter(record,false) && (owner!=localSeat || original==record) && validHero(record))return true;
+           discCharacter(record,false) && (owner!=self || original==record) && validHero(record))return true;
     }else if(callLauncher(8,owner,0,reinterpret_cast<unsigned char*>(record.data())) && validHero(record))return true;
     fail();
     return false;
@@ -1108,6 +1294,14 @@ void openRoom(unsigned players,unsigned code,bool lobby){
     problem=nullptr;
     editionMismatch=gameplayMismatch=false;
     lobbyState.active=lobby;
+    lobbyState.relayCapacity=0;
+    five::extendedLobby=lobby && players==5;
+    if(five::extendedLobby){
+        auto requested=os::env("RTA_NATIVE_PARTY");
+        if(requested.size()==1 && requested[0]>='5' && requested[0]<='8')
+            players=requested[0]-'0';
+        five::capacity=players;
+    }
     hosting=code==0;managed=true;
     if(!callLauncher(1,players,code))fail();
 }
@@ -1703,7 +1897,15 @@ static unsigned itemKey(unsigned obj){
 static bool expired(const GroundItem &entry){
     return !entry.id && sequence-entry.seen>120;
 }
+namespace worldAuthority {
+    void observeEnemy(unsigned);
+    void observeLoot(unsigned);
+    void forgetLoot(unsigned);
+    void reset();
+    bool target(Cpu&);
+}
 void forgetItem(unsigned obj){
+    if(hostAuthority)worldAuthority::forgetLoot(obj);
     if(!nativeProbe::items || !obj)return;
     for(auto &entry:ground)if(entry.object==obj)entry={};
     if(attemptedObject==obj)attemptedObject=0;
@@ -1820,6 +2022,7 @@ static void remember(GroundItem item){
     if(ground.size()<1024)ground.push_back(item);
 }
 void trackItem(unsigned obj){
+    if(hostAuthority && inDiscLoop())worldAuthority::observeLoot(obj);
     if(!nativeProbe::loot || (!localSeat && !nativeProbe::items) || !itemSync())return;
     unsigned key=itemKey(obj);
     if(!key)return;
@@ -2160,6 +2363,7 @@ void placedConstruct(Cpu &cpu){
 void itemConstruct(Cpu &cpu){
     if(inDiscLoop()){
         if(cpu.r[10].w[0]==1089 && cpu.r[11].w[0]>=0x100000 && cpu.r[11].w[0]<=0x2000000-72){
+            if(hostAuthority)worldAuthority::observeLoot(cpu.r[4].w[0]);
             ++trace.items;
             trace.add(descriptorKey(cpu.r[11].w[0]));
         }
@@ -2688,16 +2892,366 @@ static bool read(unsigned obj,Enemy &e){
 }
 } // namespace battle
 
+// The two projections share P1..P3. The host owns the enemy simulation.
+// P5's own directed attacks cross to the four identical host projections
+// at the same delayed input boundary. Never serialize an EE pointer.
+namespace projection {
+struct Enemy {
+    float spawn[3]{},position[3]{},hp{},maximum{},damage{};
+    unsigned char id{},kind{};
+    unsigned short heading{};
+};
+struct Extension {
+    five::Snapshot owner{};
+    Enemy actors[3]{};
+    unsigned tick{},digest{};
+};
+static_assert(sizeof(Extension)==192);
+// The fourth native slot is different on P5. A different random gold roll
+// there can change a shared hero's wallet despite the same pickup. Keep the
+// native digest intact. Only repair a demonstrated roll difference in P5's
+// local copy of P1..3 after all four matching installations agree.
+namespace wallet {
+constexpr unsigned limit=99999999, tag=0x3f800000;
+struct Roll { unsigned count{},sum{},sites{}; };
+static std::array<Roll,3> rolls;
+static void pickup(unsigned seat,unsigned amount,unsigned site){
+    if(seat>=rolls.size())return;
+    auto& r=rolls[seat];
+    if(!amount || r.sum>limit || amount>limit-r.sum){r.sum=limit+1;return;}
+    ++r.count;
+    r.sum+=amount;
+    r.sites=(r.sites^site)*16777619u;
+}
+struct Account { Roll roll; unsigned balance,appearance,job,race,level,xp; };
+struct Report { unsigned format,area,input; Account shared[3]; };
+static_assert(sizeof(Report)==sizeof(Extension::actors));
+static unsigned record(unsigned seat){return discAddr::party()+seat*0x4c30;}
+static Account read(unsigned seat){
+    auto p=record(seat);
+    return {rolls[seat],ld32(p+228),ld32(p+32),ld32(p+80),ld32(p+84),ld16(p+88),ld32(p+92)};
+}
+static bool ready(){
+    return areaKey && privateSave.owner==4 && importSignal.owner==4 && !loadingArea;
+}
+static void send(Extension& ext){
+    if(five::local==4 || !ready() || sequence%16)return;
+    // P2..4 send no enemy data. Host snapshots never forward damage.
+    // Tagged host balances use finite float encodings. Older clients send
+    // zeroes here and ignore this data, keeping the packet size unchanged.
+    if(!five::local){
+        for(unsigned i=0;i<3;++i){
+            unsigned value=ld32(record(i)+228);
+            if(value<=limit)ext.actors[i].damage=std::bit_cast<float>(tag+value);
+        }
+    }else{
+        Report report{0x35574131,areaKey,sequence,{read(0),read(1),read(2)}};
+        std::memcpy(ext.actors,&report,sizeof report);
+    }
+}
+static void receive(const Extension* rows){
+    if(five::local!=4 || !ready())return;
+    Report report;
+    std::memcpy(&report,rows[1].actors,sizeof report);
+    if(report.format!=0x35574131 || report.area!=areaKey || sequence-report.input>16 ||
+       std::memcmp(&report,rows[2].actors,sizeof report) ||
+       std::memcmp(&report,rows[3].actors,sizeof report))return;
+    for(unsigned i=0;i<3;++i){
+        const auto& peer=report.shared[i];
+        const auto here=read(i);
+        if(peer.balance==here.balance || peer.balance>limit || here.balance>limit ||
+           std::bit_cast<unsigned>(rows[0].actors[i].damage)!=tag+peer.balance ||
+           !here.roll.count || here.roll.count!=peer.roll.count || here.roll.sites!=peer.roll.sites ||
+           peer.roll.sum>limit || here.roll.sum>limit ||
+           here.balance+peer.roll.sum!=peer.balance+here.roll.sum ||
+           here.appearance!=peer.appearance || here.job!=peer.job || here.race!=peer.race ||
+           here.level!=peer.level || here.xp!=peer.xp)continue;
+        st32(record(i)+228,peer.balance);
+        rolls[i].sum=peer.roll.sum;
+        std::fprintf(stderr,"[room] five P5 replica P%u gold %u -> %u after %u pickups input %u\n",
+                     i+1,here.balance,peer.balance,here.roll.count,sequence);
+    }
+}
+} // namespace wallet
+struct Observed {
+    unsigned object{},seen{};
+    Enemy state{};
+    unsigned lastHit{};
+};
+struct History {unsigned tick{},digest{};};
+struct Session {
+    Observed tracked[256]{};
+    Enemy hits[32]{};
+    History history[256]{};
+    unsigned cursor{},head{},queued{},tick{};
+    bool seen{},placed{},targetLive{};
+};
+static Session session;
+static bool sample(unsigned obj,Enemy& out){
+    if(obj<0x100000 || obj>0x2000000-1280 || (obj&3) || (ld32(obj+12)&0x24021)!=32 ||
+       (ld32(obj+168)&0x04000800))return false;
+    for(unsigned i=0;i<4;++i)if(obj==ld32(discAddr::party()+0x4c30*i+0x43d8))return false;
+    unsigned table=ld32(obj+72);
+    if(table<0x500000 || table>=0x520000 || (table&3))return false;
+    out.id=ld8(obj+560);
+    out.kind=ld8(obj+784);
+    out.heading=ld16(obj+56);
+    std::memcpy(out.spawn,g_ram+obj+948,12);
+    std::memcpy(out.position,g_ram+obj+16,12);
+    std::memcpy(&out.hp,g_ram+obj+552,8);
+    return out.maximum>0 && out.maximum<=1e7f;
+}
+static void observe(unsigned obj){
+    Enemy e;
+    if(!sample(obj,e))return;
+    auto& b=session.tracked[e.id];
+    if(b.object!=obj || b.state.kind!=e.kind || battle::distance2(b.state.spawn,e.spawn)>=16)
+        b.lastHit=0;
+    b.object=obj;b.seen=sequence;b.state=e;
+}
+static void strike(Cpu& c){
+    if(five::local!=4 || session.queued>=32)return;
+    const unsigned owner=ld32(discAddr::party()+3*0x4c30+0x43d8);
+    if(!owner || c.r[17].w[0]!=owner)return;
+    Enemy e;
+    if(!sample(c.r[16].w[0],e))return;
+    e.damage=std::bit_cast<float>(c.f[20]);
+    if(e.damage>0 && e.damage<=1e7f){
+        session.hits[(session.head+session.queued++)%32]=e;
+        auto& b=session.tracked[e.id];
+        if(b.object==c.r[16].w[0])b.lastHit=session.tick;
+        if(fifth::melee::trace())std::fprintf(stderr,"[room] P5 strike tick=%u id=%u damage=%.2f hp=%.2f\n",
+            session.tick,e.id,e.damage,e.hp);
+    }
+}
+static void separateSpawn(unsigned obj,unsigned index=4,unsigned fourth=0){
+    if((session.placed && index==4) || (five::local!=4 && !nativeProbe::extra.enabled) || session.tick>90)return;
+    std::lock_guard guard(fifth::surfaceLock);
+    if(fifth::surface.patches.empty())return;
+    auto read=[](unsigned p){return std::bit_cast<float>(ld32(p));};
+    const float x=read(obj+16),y=read(obj+20),z=read(obj+24);
+    if(!(std::abs(x)<1e6f && std::abs(y)<1e6f && std::abs(z)<1e6f))return;
+    // A private world has one marker. The four original players spread
+    // out from it during their first collision steps. Reserve room for that
+    // motion before trying the usual rings on narrower terrain.
+    const bool restored=fourth && lobbyState.mode==1;
+    for(unsigned n=restored?0:8;n<24;++n){
+        const float angle=.78539816f*(n%8),radius=n<8?96.f:n<16?60.f:36.f;
+        float dx=-radius*std::cos(angle),dy=radius*std::sin(angle);
+        if(fourth && std::hypot(x+dx-read(fourth+16),y+dy-read(fourth+20))<32)continue;
+        bool clear=true;
+        for(unsigned i=0;i<3;++i){
+            unsigned other=ld32(discAddr::party()+i*0x4c30+0x43d8);
+            if(other<0x100000 || other>0x2000000-1280 || (other&3))return;
+            if(std::hypot(x+dx-read(other+16),y+dy-read(other+20))<32)clear=false;
+        }
+        if(!clear)continue;
+        for(unsigned i=4;i<index;++i){
+            auto other=nativeProbe::extras[i-4].actor;
+            if(other && std::hypot(x+dx-read(other+16),y+dy-read(other+20))<32)clear=false;
+        }
+        if(!clear)continue;
+        // The native spawn marker is shared with P4. Only move to a
+        // connected, nearly flat patch. Keep the marker if none is free.
+        for(unsigned i=1;i<=5;++i){
+            auto floor=fifth::surface.floorAt(x+dx*i/5,y+dy*i/5,z,10);
+            if(!floor || std::abs(*floor-z)>6){clear=false;break;}
+        }
+        if(!clear)continue;
+        st32(obj+16,std::bit_cast<unsigned>(x+dx));
+        st32(obj+20,std::bit_cast<unsigned>(y+dy));
+        session.placed=true;
+        return;
+    }
+}
+static void send(Extension& ext){
+    unsigned record=discAddr::party()+localSeat*0x4c30,obj=ld32(record+0x43d8);
+    auto& s=ext.owner;
+    if((!nativeProbe::extra.enabled || five::local<4 || nativeProbe::localExtra().localView) &&
+       obj>=0x100000 && obj<=0x2000000-1280 && !(obj&3) && ld32(obj+968)==localSeat){
+        if(!nativeProbe::extra.enabled)separateSpawn(obj);
+        std::memcpy(&s.x,g_ram+obj+16,12);
+        std::memcpy(&s.hp,g_ram+record+0xac,8);
+        std::memcpy(&s.mana,g_ram+record+0xc0,8);
+        s.heading=ld16(obj+56);
+        s.action=ld8(record+88);
+        if(s.valid())five::capture(s,localSeat);
+        else s={};
+    }
+    if(!five::local){
+        unsigned used=0;
+        for(unsigned n=0;n<256 && used<3;++n){
+            auto& e=session.tracked[session.cursor++%256];
+            if(e.object && sequence-e.seen<=12)ext.actors[used++]=e.state;
+        }
+    }else if(five::local==4){
+        for(auto& e:ext.actors){
+            if(!session.queued)break;
+            e=session.hits[session.head++%32];--session.queued;
+        }
+    }
+    if(!nativeProbe::extra.enabled)wallet::send(ext);
+    auto previous=session.history[session.tick%256];
+    ext.tick=previous.tick;ext.digest=previous.digest;
+}
+// IDs come from a local pool. Accept a changed ID only for a unique spawn.
+static Observed* match(const Enemy& e,Enemy& here,bool hit){
+    auto comparable=[&](Observed& b,Enemy& local){
+        // Outside the four resident heroes' range, updates can pause between
+        // swings. Revalidate the exact creature before accepting a late hit.
+        unsigned age=sequence-b.seen;
+        return b.object && (age<=12 || (hit && age<=120 && b.state.id==e.id &&
+            b.state.maximum==e.maximum && battle::distance2(b.state.spawn,e.spawn)<.01f)) && b.state.kind==e.kind &&
+            battle::distance2(b.state.spawn,e.spawn)<16 && sample(b.object,local) &&
+            local.id==b.state.id && local.kind==e.kind && local.hp>0 &&
+            (age<=12 || (local.maximum==e.maximum && battle::distance2(local.spawn,e.spawn)<.01f)) &&
+            battle::distance2(local.spawn,e.spawn)<16 &&
+            battle::distance2(local.position,e.position)<512*512;
+    };
+    auto& direct=session.tracked[e.id];
+    if(comparable(direct,here))return &direct;
+    Observed* found=nullptr;
+    for(auto& b:session.tracked){
+        Enemy local;
+        if(!comparable(b,local) || local.maximum!=e.maximum ||
+           !(battle::distance2(local.spawn,e.spawn)<.01f))continue;
+        if(found)return nullptr;
+        found=&b;here=local;
+    }
+    return found;
+}
+static void apply(const Enemy& e,const five::Snapshot& source,bool hit){
+    if(!(e.maximum>0 && e.maximum<=1e7f))return;
+    Enemy here;
+    auto binding=match(e,here,hit);
+    if(!binding){
+        if(hit && fifth::melee::trace()){
+            const auto& b=session.tracked[e.id];
+            Enemy local{};
+            bool sampled=sample(b.object,local);
+            std::fprintf(stderr,"[room] P5 unmatched strike tick=%u id=%u spawn=%.1f,%.1f age=%u flags=%x/%x sampled=%d local=%u kind=%u/%u hp=%.2f spawnDelta=%.2f drift=%.2f\n",
+                session.tick,e.id,e.spawn[0],e.spawn[1],sequence-b.seen,ld32(b.object+12),ld32(b.object+168),sampled,local.id,local.kind,e.kind,local.hp,
+                battle::distance2(local.spawn,e.spawn),battle::distance2(local.position,e.position));
+        }
+        return;
+    }
+    unsigned obj=binding->object;
+    if(hit){
+        float from[]={source.x,source.y,source.z};
+        if(!source.valid() || !(e.damage>0 && e.damage<=1e7f) ||
+           !(battle::distance2(from,e.position)<1500*1500))return;
+        st32(obj+552,std::bit_cast<unsigned>(here.hp-e.damage));
+        if(here.hp<=e.damage)binding->lastHit=session.tick;
+        st32(obj+200,std::bit_cast<unsigned>(std::bit_cast<float>(ld32(obj+200))+e.damage));
+        if(fifth::melee::trace())std::fprintf(stderr,"[room] applied P5 strike tick=%u id=%u local=%u hp=%.2f\n",
+            session.tick,e.id,here.id,here.hp-e.damage);
+    }else{
+        if(!(e.hp>=-1e7f && e.hp<=e.maximum))return;
+        // Preserve local swings and small steps over delayed input frames.
+        float drift=battle::distance2(here.position,e.position);
+        if(drift>16*16){
+            float scale=std::min(.25f,6.f/std::sqrt(drift));
+            for(unsigned i=0;i<3;++i)here.position[i]+=(e.position[i]-here.position[i])*scale;
+            std::memcpy(g_ram+obj+16,here.position,12);
+            if(drift>84*84)st16(obj+56,e.heading);
+        }
+        // Pre-impact snapshots must not heal the creature in transit.
+        if(binding->lastHit && session.tick-binding->lastHit<=24 && e.hp>here.hp)return;
+        binding->lastHit=0;
+        st32(obj+552,std::bit_cast<unsigned>(std::min(here.maximum,e.hp)));
+    }
+}
+constexpr unsigned stride=nativeProbe::discStride+sizeof(Extension);
+static bool receive(const unsigned char* wire){
+    Extension rows[five::limit]{};
+    for(unsigned i=0;i<five::capacity;++i){
+        auto p=wire+i*stride;
+        if(nativeProbe::extra.enabled && i && p[35]==1 && p[48]==1 && !p[0] && !p[49])continue;
+        if(p[35]==1 || !p[0])return true;
+        if(p[8]!=(0xf0|i))return false;
+        std::memcpy(&rows[i],p+nativeProbe::discStride,sizeof(Extension));
+    }
+    // Compare the complete five-input batch across both layouts. Native
+    // coordinate checks are comparable only among machines with P4 installed.
+    for(auto& row:rows)if(row.tick){
+        auto entry=session.history[row.tick%256];
+        if(row.tick!=entry.tick || row.digest!=entry.digest){
+            std::fprintf(stderr,"[room] five input mismatch tick=%u local=%u\n",row.tick,session.tick);
+            return false;
+        }
+    }
+    unsigned digest=2166136261u;
+    for(unsigned i=0;i<five::capacity*stride;++i)digest=(digest^wire[i])*16777619u;
+    ++session.tick;
+    session.history[session.tick%256]={session.tick,digest};
+    if(!nativeProbe::extra.enabled)wallet::receive(rows);
+    for(unsigned i=0;i<five::capacity;++i)if(rows[i].owner.valid())five::party[i]=rows[i].owner;
+    for(unsigned k=0;k<five::capacity-4;++k)five::receive(rows[five::omitted(k)].owner,k);
+    if(five::local<3)five::receive(rows[3].owner,4);
+    auto& remote=rows[five::remoteIndex()].owner;
+    session.targetLive=!nativeProbe::extra.enabled && remote.valid() && remote.hp>0;
+    if(session.targetLive)
+        fifth::melee::placeBody(remote.x,remote.y,remote.z,remote.hp,remote.maxHp);
+    else if(ld32(fifth::melee::tag)==fifth::melee::signature)
+        st32(fifth::melee::body+12,ld32(fifth::melee::body+12)|8);
+    if(remote.valid()){
+        five::remote=remote;
+
+        if((session.tick%300==0 || session.tick==375 || session.tick==465) && os::env("RTA_FIVE_REPLAY")=="1")
+            std::fprintf(stderr,"[room] remote motion P%u tick=%u layer=%u pose=%u\n",
+                five::remoteIndex()+1,session.tick,(remote.equipment[1]>>16)&15,five::outfit::remotePose&15);
+        if(!session.seen || session.tick%300==0)
+            std::fprintf(stderr,"[room] five snapshot P%u sees P%u xyz=%.1f,%.1f,%.1f hp=%.1f/%.1f tick=%u\n",
+                five::local+1,five::remoteIndex()+1,remote.x,remote.y,remote.z,remote.hp,remote.maxHp,session.tick);
+        session.seen=true;
+    }
+    if(nativeProbe::extra.enabled)return true;
+    if(five::local==4){
+        for(auto& e:rows[0].actors)apply(e,rows[0].owner,false);
+    }else{
+        for(auto& e:rows[4].actors)apply(e,rows[4].owner,true);
+    }
+    return true;
+}
+}
+
+namespace combatDecision {
+    void enemy(unsigned actor);
+    void strike(Cpu& cpu);
+    void player(unsigned actor);
+    unsigned killer(unsigned enemy,unsigned nativeIndex);
+    void experience(Cpu& cpu);
+}
+
 bool combatExperience(Cpu &cpu){
+    if(hostAuthority)combatDecision::experience(cpu);
     // The Creature damage handler retains the victim in s2 on both discs.
     // Record the original spawn independently of the actor pool slot.
     const unsigned caller=cpu.r[31].w[0],victim=cpu.r[18].w[0];
-    if((caller==0x1121f0 || caller==0x112208) && victim>=0x100000 &&
-       victim<=0x2000000-960 && ps2::campaign::kelethin.selected.load() &&
-       os::env("RTA_CON_REWARD_TRACE")=="1"){
-        std::fprintf(stderr,"[campaign-xp] seat=%u amount=%u spawn=%08x%08x%08x max=%08x\n",
-            cpu.r[4].w[0],cpu.r[5].w[0],ld32(victim+948),ld32(victim+952),
-            ld32(victim+956),ld32(victim+556));
+    if((caller==0x1121f0 || caller==0x112208 || caller==0x1120ec || caller==0x112104) &&
+       victim>=0x100000 && victim<=0x2000000-960){
+        unsigned area=regional(0x44fdc8,0x4516c8)+0x50;
+        std::string slot;
+        for(unsigned i=0;i<8 && ld8(area+i);++i){
+            unsigned ch=ld8(area+i);
+            if(ch>='A' && ch<='Z')ch+='a'-'A';
+            if(!(ch>='a' && ch<='z') && !(ch>='0' && ch<='9')){slot.clear();break;}
+            slot+=char(ch);
+        }
+        // CON reuses host slots (including arena slots) for ordinary maps.
+        // Native repeatable challenges must still reset their waves.
+        bool con=campaign::kelethin.selected.load();
+        if(!slot.empty() && (con || (!slot.starts_with("pvp") && !slot.ends_with("arena") &&
+           !slot.ends_with("medal") && !slot.starts_with("comp")))){
+            auto file=disc::find("bg/data/"+slot+".gob");
+            if(file && !file->directory && file->size>disc::kSector)
+                campaign::kelethin.defeat((std::uint64_t(file->sector)+1)*disc::kSector,
+                    file->size-disc::kSector,{ld32(victim+948),ld32(victim+952),ld32(victim+956)},slot);
+        }
+        if(con && os::env("RTA_CON_REWARD_TRACE")=="1")
+            std::fprintf(stderr,"[campaign-xp] seat=%u amount=%u spawn=%08x%08x%08x max=%08x\n",
+                cpu.r[4].w[0],cpu.r[5].w[0],ld32(victim+948),ld32(victim+952),
+                ld32(victim+956),ld32(victim+556));
     }
     if(inDiscLoop()){++trace.awards;trace.add(cpu.r[4].w[0]);trace.add(cpu.r[5].w[0]);return false;}
     // Keep scripted grants, quest rewards and the replay itself local.
@@ -2711,9 +3265,15 @@ bool combatExperience(Cpu &cpu){
 }
 
 void enemyUpdate(Cpu &cpu){
+    if(five::active && !nativeProbe::extra.enabled && inDiscLoop())projection::observe(cpu.r[4].w[0]);
+    if(fifth::enabled())fifth::melee::observe(cpu.r[4].w[0]);
     if(inDiscLoop()){
         unsigned obj=cpu.r[4].w[0];
         if(obj>=0x100000 && obj<=0x2000000-968){
+            if(hostAuthority){
+                combatDecision::enemy(obj);
+                worldAuthority::observeEnemy(obj);
+            }
             ++trace.actors;
             for(unsigned offset:{16u,20u,24u,200u,552u,556u})trace.add(ld32(obj+offset));
         }
@@ -2790,9 +3350,519 @@ void enemyUpdate(Cpu &cpu){
     adjust(a);
 }
 
+namespace nativeBattle {
+using nativeProbe::ExtraActor;
+static unsigned fourth(){return discAddr::party()+3*0x4c30;}
+static ExtraActor* owner(unsigned actor){
+    if(actor)for(auto& x:nativeProbe::extras)
+        if(x.enabled && x.actor==actor)return &x;
+    return nullptr;
+}
+static unsigned tracedPlayer(unsigned actor){
+    if(!nativeProbe::extra.enabled || !actor || !fifth::melee::trace())return 0;
+    if(auto* x=owner(actor))return x->index+1;
+    if(actor==ld32(fourth()+0x43d8))return 4;
+    return 0;
+}
+static bool ready(const ExtraActor& x){
+    if(!x.enabled || !x.actor || x.stepping || x.localView ||
+       !five::active || !inDiscLoop() || !fifth::melee::valid(x.actor) ||
+       ld32(x.actor+968)!=3 || ld32(fourth()+0x43d8)==x.actor)return false;
+    unsigned bound;
+    std::memcpy(&bound,x.hero+0x43d8,sizeof bound);
+    return bound==x.actor;
+}
+static void traceTarget(unsigned enemy,unsigned candidate,const ExtraActor& x){
+    if(fifth::melee::trace() && fifth::melee::valid(enemy)){
+        unsigned link=ld32(enemy+564);
+        if(!fifth::melee::valid(link) || ld32(link+12)!=candidate)
+            std::fprintf(stderr,"[room] native target enemy=%x P%u actor=%x\n",
+                         enemy,x.index+1,candidate);
+    }
+}
+static unsigned target(unsigned enemy,unsigned candidate){
+    // 10DFE4 scans the spatial index, including the extra native actor.
+    // Preserve the disc's hostility, sight and last-attacker priorities.
+    auto* found=owner(candidate);
+    if(!found)return candidate;
+    auto& x=*found;
+    if(x.stepping)return candidate;
+    if(!ready(x) || enemy==x.actor)return 0;
+    float hp;
+    std::memcpy(&hp,x.hero+172,sizeof hp);
+    if(!(hp>0) || (ld32(x.actor+12)&8))return 0;
+    traceTarget(enemy,candidate,x);
+    return candidate;
+}
+
+// Run only synchronous disc functions while the extra hero owns the row.
+// No live frame or controller ever sees a five-wide party count.
+static unsigned rewardActor(const ExtraActor& x){
+    if(ready(x))return x.actor;
+    // A synchronous kill can occur inside an extra actor's update.
+    // Its own hero is already in the original award loop as P4.
+    // Use its parked copy of P4 as the additional recipient instead.
+    if(!x.enabled || !x.stepping || !x.actor || !five::active || !inDiscLoop() ||
+       ld32(fourth()+0x43d8)!=x.actor)return 0;
+    unsigned parked;
+    std::memcpy(&parked,x.hero+0x43d8,4);
+    return fifth::melee::valid(parked) && !owner(parked) && ld32(parked+968)==3?parked:0;
+}
+static Cpu* rewardPass=nullptr;
+static bool invoke(Cpu& cpu,unsigned pc,ExtraActor& x){
+    using namespace nativeProbe;
+    unsigned recipient=rewardActor(x);
+    if(!recipient)return false;
+    constexpr unsigned top=0x1fff000;
+    const unsigned row=fourth();
+    Preserve<0x8000> stack(top-0x8000);
+    Preserve<0x4c30> fourthHero(row);
+    five::BorrowMotion motion(g_ram,x.index);
+    std::memcpy(g_ram+row,x.hero,sizeof x.hero);
+    cpu.budget=4000000;
+    set32(cpu.r[29],top);
+    set32(cpu.r[31],0x100000);
+    call(cpu,pc,0);
+    if(cpu.pc!=0x100000 || ld32(row+0x43d8)!=recipient){
+        std::fprintf(stderr,"[room] native reward failed entry=%x pc=%x\n",pc,cpu.pc);
+        fail(inputProblem);
+        return false;
+    }
+    std::memcpy(x.hero,g_ram+row,sizeof x.hero);
+    return true;
+}
+}
+
+// The native draw call may arrive with a borrowed hero installed. The
+// allocated actor, unlike the current fourth row, has a stable owner.
+unsigned markerSeat(unsigned actor){
+    if(!nativeProbe::extra.enabled)return five::logical(3);
+    if(auto* owner=nativeBattle::owner(actor))return owner->index;
+    // The online presentation pass draws the local prediction clone in
+    // place of its owner. It shares slot 3 but has a different allocation.
+    // The disc may draw before restoring the local view or after retiring
+    // its prediction pointer. Identify the resident fourth actor from the
+    // row that currently owns it. All scheduled extras were resolved above.
+    if(five::local>=4 && five::local<five::capacity && five::local<five::limit){
+        const auto& local=nativeProbe::extras[five::local-4];
+        if(local.enabled && actor){
+            unsigned fourth=ld32(nativeBattle::fourth()+0x43d8);
+            if(local.localView || local.stepping)
+                std::memcpy(&fourth,local.hero+0x43d8,4);
+            // Only the local player gets a predicted copy. During the
+            // presentation pass the live row may itself hold that copy.
+            const unsigned prediction=ld32(discAddr::actor());
+            const bool clone=actor!=fourth && (actor==prediction ||
+                (fourth && local.actor && ld32(actor+968)==3));
+            static const bool trace=std::getenv("RTA_FIVE_REPLAY")!=nullptr;
+            if(trace){
+                static unsigned samples=0;
+                if(samples<12){
+                    ++samples;
+                    std::fprintf(stderr,"[room] marker P%u actor=%x fourth=%x prediction=%x local=%x view=%u seat=%u\n",
+                        five::local+1,actor,fourth,prediction,local.actor,unsigned(local.localView),clone?five::local+1:4);
+                }
+            }
+            if(clone)return five::local;
+        }
+    }
+    return 3;
+}
+
+// 14DB08 moves actors between active and sleeping lists. The four-position
+// cache at 4039C8 ends immediately before other scheduler state. Repeat
+// the native 3-D squared-distance test directly against each extra actor.
+// After a miss the disc advances the position cursor by 12. Derive the
+// next slot from that cursor, so an interrupted query needs no host state.
+bool extraActivation(Cpu& cpu){
+    unsigned n=cpu.r[6].w[0];
+    if(!nativeProbe::extra.enabled || cpu.r[17].w[0] || !n || n>4 || cpu.r[7].w[0]<n)return false;
+    unsigned cursor=cpu.r[3].w[0];
+    bool next=cursor==regional(0x4039c8,0x4052c8u)+12*n && cpu.r[7].w[0]==n;
+    for(const auto& x:nativeProbe::extras){
+        if(!next){
+            next=x.enabled && x.actor && cursor==x.actor+28;
+            continue;
+        }
+        if(!nativeBattle::ready(x))continue;
+        set32(cpu.r[3],x.actor+16);
+        cpu.f[0]=ld32(x.actor+16);
+        return true;
+    }
+    return false;
+}
+
+// 1E77C0 is a separate creature proximity query. Only when all four
+// tests missed, feed the original comparison loop one extra actor per
+// pass. The advancing record cursor is never dereferenced outside P1-P4.
+bool extraProximity(Cpu& cpu){
+    if(!nativeProbe::extra.enabled || cpu.r[5].w[0]!=4 || cpu.r[6].w[0]!=4)return false;
+    unsigned base=nativeBattle::fourth()+0x43d8+0x4c30;
+    unsigned delta=cpu.r[3].w[0]-base;
+    if(delta%0x4c30)return false;
+    for(unsigned i=delta/0x4c30;i<nativeProbe::extras.size();++i){
+        auto& x=nativeProbe::extras[i];
+        if(!nativeBattle::ready(x))continue;
+        set32(cpu.r[3],base+i*0x4c30);
+        set32(cpu.r[2],x.actor);
+        set32(cpu.r[5],3);
+        return true;
+    }
+    return false;
+}
+
+// The disc checks the attacker's reference against its four resident rows.
+// For the omitted killer, query skill 59 in its own record then rejoin the
+// original RNG and effect code. Logical IDs only participate in comparisons.
+bool extraKillerSkill(Cpu& cpu){
+    if(!nativeProbe::extra.enabled && !hostAuthority)return false;
+    unsigned enemy=cpu.r[18].w[0];
+    if(!fifth::melee::valid(enemy))return false;
+    unsigned link=ld32(enemy+740);
+    unsigned killer=fifth::melee::valid(link)?ld32(link+12):0;
+    nativeProbe::ExtraActor* x=nullptr;
+    if(killer && nativeProbe::extra.enabled)for(auto& parked:nativeProbe::extras)
+        if(nativeBattle::rewardActor(parked)==killer){x=&parked;break;}
+    if(hostAuthority){
+        auto index=combatDecision::killer(enemy,x?x->index:cpu.r[19].w[0]);
+        if(index<4 || index>=five::limit){
+            set32(cpu.r[19],index);
+            return false;
+        }
+        x=&nativeProbe::extras[index-4];
+    }
+    if(!x)return false;
+    Cpu lookup{};
+    set32(lookup.r[4],3);set32(lookup.r[5],59);
+    if(!nativeBattle::invoke(lookup,regional(0x1bf330,0x1c0048u),*x))return false;
+    set32(cpu.r[19],x->index);
+    cpu.r[2]=lookup.r[2];
+    return true;
+}
+
+// 112028 computes the per-hero award, level cap, dead-player penalty,
+// level-up and mana return. Re-enter it for one row and return at its
+// increment test, before processing another hero or finalizing the death.
+bool extraPartyExperience(Cpu& cpu){
+    using namespace nativeBattle;
+    if(rewardPass==&cpu){
+        cpu.pc=0x100000;
+        return true;
+    }
+    if(rewardPass || cpu.r[17].w[0]!=4 || !nativeProbe::extra.enabled)return false;
+    unsigned killer=cpu.r[19].w[0];
+    for(auto& x:nativeProbe::extras){
+        if(!rewardActor(x))continue;
+        Cpu pass=cpu;
+        // Only the actual killer may receive the fourth-slot bonus.
+        if(killer==3 || killer==x.index)set32(pass.r[19],killer==3?x.index:3);
+        set32(pass.r[17],3);
+        set32(pass.r[16],3*0x4c30);
+        rewardPass=&pass;
+        bool done=invoke(pass,regional(0x112028,0x112040u),x);
+        rewardPass=nullptr;
+        if(!done)break;
+        if(fifth::melee::trace()){
+            unsigned xp;
+            std::memcpy(&xp,x.hero+92,sizeof xp);
+            std::fprintf(stderr,"[room] native reward P%u killer=%d xp=%u\n",
+                         x.stepping?4:x.index+1,int(killer),xp);
+        }
+    }
+    return false;
+}
+
+// The living list at 1E72F8 holds only four indices. Extend the wipe
+// decision after the game checks that list, without writing past it.
+void extraPartySurvivors(Cpu &cpu){
+    if(!five::active || !inDiscLoop())return;
+    for(auto& x:nativeProbe::extras)x.partyDefeated=false;
+    if(cpu.r[2].d[0])return;
+    for(auto& x:nativeProbe::extras)if(x.enabled){
+        // A local camera view can leave the resident P4 row in x.hero.
+        unsigned actor;
+        std::memcpy(&actor,x.hero+0x43d8,sizeof actor);
+        if((actor==x.actor || x.localView || x.stepping) &&
+           fifth::melee::valid(actor) && ld32(actor+968)==3 && !(ld32(actor+12)&8)){
+            set32(cpu.r[2],1);
+            return;
+        }
+    }
+    // A checkpoint reload skips deathTask's direct HP restoration loop.
+    // Carry the zero-survivor decision until the outgoing actors retire.
+    for(auto& x:nativeProbe::extras)if(x.enabled)x.partyDefeated=true;
+}
+
+// Mirror deathTask's HP restore once, when it visits the first hero.
+// Leave the actor's dead flag and respawn to the normal player task.
+void extraPartyRestore(Cpu &cpu){
+    if(!five::active || !inDiscLoop() || cpu.r[2].w[0]!=discAddr::party()+0xac)return;
+    if(nativeProbe::wipeReplay.phase==nativeProbe::WipeReplay::down)
+        std::fprintf(stderr,"[room] native wipe death task restored HP\n");
+    for(auto& x:nativeProbe::extras)if(x.enabled)
+        std::memcpy(x.hero+0xac,x.hero+0xb0,4);
+}
+
+// 221AA8/222C24 runs for each of the four checkpoint records. Record all
+// extra positions once, independently of who owns the borrowed fourth row.
+void captureExtraCheckpoint(){
+    if(!five::active || !nativeProbe::extra.enabled || ld32(discAddr::players())!=4)return;
+    for(auto& x:nativeProbe::extras)if(x.enabled){
+        x.checkpoint.capture(x.actor);
+        if(x.checkpoint.valid && os::env("RTA_FIVE_REPLAY")=="1")
+            std::fprintf(stderr,"[room] native anchor P%u actor=%x\n",x.index+1,x.actor);
+    }
+}
+
+static bool extraDown(const nativeProbe::ExtraActor& x){
+    float health;
+    std::memcpy(&health,x.hero+0xac,4);
+    return health<=0;
+}
+
+static void restoreDefeatedExtra(nativeProbe::ExtraActor& x){
+    if(!x.partyDefeated)return;
+    x.partyDefeated=false;
+    if(!extraDown(x))return;
+    std::memcpy(x.hero+0xac,x.hero+0xb0,4);
+    std::fprintf(stderr,"[room] native party defeat restored P%u on reload\n",x.index+1);
+}
+
+// Count only confirmed world steps, before any local view or hero swap.
+static void extraReviveTimers(){
+    if(!nativeProbe::extra.enabled || ld32(regional(0x41b4f4,0x41cdf4u)))return;
+    for(auto& x:nativeProbe::extras)
+        if(x.reviveDelay && nativeBattle::ready(x) && extraDown(x))--x.reviveDelay;
+}
+
+// Extend the checkpoint's inner and outer radii at the end of 28D6DC.
+// Keep the local prompt separate from the shared activation count.
+void extraCheckpointRange(Cpu &cpu){
+    if(!nativeProbe::extra.enabled)return;
+    unsigned point=cpu.r[16].w[0];
+    if(!fifth::melee::valid(point))return;
+    if(five::local>=4)st8(point+201,0);
+    for(auto& x:nativeProbe::extras){
+        if(!nativeBattle::ready(x) || (ld32(x.actor+12)&8))continue;
+        if(ld32(x.actor+12)&0x400000)set32(cpu.r[21],1);
+        float distance=0;
+        for(unsigned off:{16u,20u,24u}){
+            float delta=fifth::melee::value(x.actor+off)-fifth::melee::value(point+off);
+            distance+=delta*delta;
+        }
+        if(distance<22500)set32(cpu.r[20],cpu.r[20].w[0]+1);
+        if(distance<14400){
+            set32(cpu.r[19],cpu.r[19].w[0]+1);
+            st8(point+200,ld8(point+200)+1);
+            if(five::local==x.index)st8(point+201,1);
+        }
+    }
+}
+
+// Decide from the confirmed party rows. The disc also runs checkpoint
+// logic for local presentation, where P4 can represent a different hero
+// and the proximity bytes and predicted positions are not authoritative.
+static bool checkpointRescuer(unsigned point){
+    auto inRange=[&](unsigned actor){
+        if(!fifth::melee::valid(actor) || (ld32(actor+12)&8))return false;
+        float distance=0;
+        for(unsigned off:{16u,20u,24u}){
+            float d=fifth::melee::value(actor+off)-fifth::melee::value(point+off);
+            distance+=d*d;
+        }
+        return distance<14400;
+    };
+    for(unsigned i=0;i<4;++i){
+        unsigned row=discAddr::party()+i*0x4c30;
+        if(fifth::melee::value(row+0xac)>0 && inRange(ld32(row+0x43d8)))return true;
+    }
+    for(auto& x:nativeProbe::extras)
+        if(nativeBattle::ready(x) && !extraDown(x) && inRange(x.actor))return true;
+    return false;
+}
+
+static bool reservedRevival=false;
+static bool reviveNativeAt(unsigned seat,unsigned point){
+    constexpr unsigned top=0x1fff000;
+    nativeProbe::Preserve<0x8000> stack(top-0x8000);
+    unsigned seed=ld32(discAddr::seed())*1664525u+1013904223u;
+    st32(discAddr::seed(),seed);
+    Cpu revive{};
+    revive.budget=4000000;
+    set32(revive.r[29],top);
+    set32(revive.r[31],0x100000);
+    set32(revive.r[4],seat);
+    set32(revive.r[5],point+16);
+    set32(revive.r[6],static_cast<int>(seed)>>16);
+    set32(revive.r[7],1);
+    set32(revive.r[8],12);
+    call(revive,regional(0x1bd040,0x1bdd60u),0);
+    unsigned row=discAddr::party()+seat*0x4c30;
+    unsigned actor=ld32(row+0x43d8);
+    return revive.pc==0x100000 && fifth::melee::valid(actor) &&
+           ld32(actor+968)==seat && fifth::melee::value(row+0xac)>0;
+}
+
+static bool reviveExtraAt(nativeProbe::ExtraActor& x,unsigned point){
+    using namespace nativeProbe;
+    unsigned row=nativeBattle::fourth(),timer=regional(0x4f84ae,0x4f9daeu);
+    unsigned fourthActor=ld32(row+0x43d8);
+    Preserve<0x4c30> resident(row);
+    Preserve<2> delay(timer);
+    Preserve<0x34> living(regional(0x4f841c,0x4f9d1cu));
+    Preserve<1> local(layout().records+3*0x44e0+0x44d4);
+    st8(local.at,five::local==x.index);
+    five::BorrowMotion motion(g_ram,x.index);
+    std::memcpy(g_ram+row,x.hero,sizeof x.hero);
+    st16(timer,0);
+    bool ok=reviveNativeAt(3,point);
+    unsigned actor=ld32(row+0x43d8);
+    if(!ok || actor==fourthActor)return false;
+    x.actor=actor;
+    x.reviveDelay=ld16(timer);
+    x.respawned=true;
+    std::memcpy(x.hero,g_ram+row,sizeof x.hero);
+    five::scheduledActors[x.index-4]=actor;
+    five::scheduledActor=five::scheduledActors[0];
+    std::fprintf(stderr,"[room] native checkpoint revived P%u actor=%x\n",x.index+1,actor);
+    return true;
+}
+
+// The scroll can yield while changing scenes. Keep it on the disc command
+// thread, and borrow the hero row only for the validated 18C230 call.
+void beginExtraGate(Cpu &cpu){
+    unsigned owner=cpu.r[4].w[0];
+    if(owner<4 || owner>=five::limit || !nativeProbe::extra.enabled ||
+       cpu.r[31].w[0]!=regional(0x1d8e20,0x1d9b30u))return;
+    auto& x=nativeProbe::extras[owner-4];
+    unsigned row=nativeBattle::fourth();
+    if(!nativeBattle::ready(x) || x.gateBorrowed){
+        set32(cpu.r[4],3);
+        fail(inputProblem);
+        return;
+    }
+    x.displacedActor=ld32(row+0x43d8);
+    x.gateBorrowed=true;
+    five::parkedMotion[owner-4].exchange(g_ram);
+    std::swap_ranges(std::begin(x.hero),std::end(x.hero),g_ram+row);
+    set32(cpu.r[4],3);
+}
+void endExtraGate(){
+    for(auto& x:nativeProbe::extras)if(x.gateBorrowed){
+        five::parkedMotion[x.index-4].exchange(g_ram);
+        std::swap_ranges(std::begin(x.hero),std::end(x.hero),g_ram+nativeBattle::fourth());
+        x.gateBorrowed=false;
+        x.displacedActor=0;
+    }
+}
+// 18C230 has already emitted one recall effect per living resident.
+// An extra initiating the scroll occupies slot 3 for that call. In that
+// case its effect already exists and the displaced P4 still needs one.
+void extraGateEffects(Cpu &cpu){
+    using namespace nativeProbe;
+    auto top=cpu.r[29].w[0];
+    if(!extra.enabled || top<0x102000 || top>kRamSize)return;
+    Preserve<0x2000> stack(top-0x2000);
+    for(auto& x:extras)if(x.enabled && x.actor){
+        unsigned actor=x.actor;
+        if(x.displacedActor){
+            unsigned count=ld32(regional(0x4f8420,0x4f9d20u));
+            for(unsigned i=0;i<count && i<4;++i)
+                if(ld32(regional(0x4f8440,0x4f9d40u)+4*i)==3)actor=x.displacedActor;
+        }
+        if(!fifth::melee::valid(actor) || ld32(actor+968)!=3 || (ld32(actor+12)&8))continue;
+        Cpu c{};
+        c.budget=200000;
+        set32(c.r[29],top);
+        set32(c.r[31],0x100000);
+        set32(c.r[4],0x60);
+        call(c,regional(0x14fdb8,0x14fda8u),0);
+        if(c.pc!=0x100000){fail(inputProblem);return;}
+        if(!c.r[2].w[0])continue;
+        set32(c.r[4],c.r[2].w[0]);
+        set32(c.r[5],actor+16);
+        set32(c.r[31],0x100000);
+        call(c,regional(0x1ee248,0x1eefd8u),0);
+        if(c.pc!=0x100000){fail(inputProblem);return;}
+    }
+}
+
+// 1B6254 follows the per-hero anchor write. The level is common, but
+// each living hero returns to the place where they used the scroll.
+void extraGateTravel(bool returning){
+    if(!five::active || !nativeProbe::extra.enabled)return;
+    auto first=discAddr::party();
+    for(auto& x:nativeProbe::extras)if(x.enabled && fifth::melee::valid(x.actor)){
+        // The level switch can run during a local presentation callback.
+        auto hero=(x.localView || x.stepping)?g_ram+nativeBattle::fourth():x.hero;
+        unsigned actor;
+        std::memcpy(&actor,hero+0x43d8,4);
+        if(actor!=x.actor || ld32(actor+968)!=3)continue;
+        if(returning){
+            x.gateReturn=hero[0x24] && !std::strncmp(reinterpret_cast<const char*>(hero+0x24),
+                reinterpret_cast<const char*>(g_ram+first+0x24),32);
+        }else{
+            float hp;
+            std::memcpy(&hp,hero+0xac,4);
+            std::memcpy(hero+0x24,g_ram+first+0x24,32);
+            std::memcpy(hero+0x44,g_ram+(hp>0?actor+16:first+0x44),12);
+        }
+    }
+}
+
+// Re-enter the original cutscene actor cleanup and animation calls for
+// each remaining row. Keep the cursor in the native callee-saved register
+// so a script yielding inside either call resumes on the next hero.
+bool extraCutsceneActor(Cpu &cpu,bool finishing){
+    if(!nativeProbe::extra.enabled || !five::active)return false;
+    auto& cursor=cpu.r[finishing?16:17];
+    unsigned next=cursor.w[0];
+    if(next<4 || next>=five::limit || ld32(discAddr::players())!=4)return false;
+    for(unsigned i=next;i<five::limit;++i){
+        auto& x=nativeProbe::extras[i-4];
+        if(!x.enabled || !x.actor || (finishing && extraDown(x)))continue;
+        unsigned actor;
+        std::memcpy(&actor,x.hero+0x43d8,4);
+        if(!fifth::melee::valid(actor) || ld32(actor+968)!=3 ||
+           (!x.localView && !x.stepping && actor!=x.actor))continue;
+        set32(cursor,i+1);
+        set32(cpu.r[finishing?4:16],actor);
+        return true;
+    }
+    return false;
+}
+
 // 10E23C compares the selected target before unlinking the previous
 // reference. Let the disc own both linked lists and the reference pool.
 void enemyTarget(Cpu &cpu){
+    if(hostAuthority && inDiscLoop() && worldDecision::target(cpu)){
+        // Guests bind the approved target directly, skipping local selection.
+        if(localSeat && fifth::melee::trace()){
+            unsigned candidate=cpu.r[19].w[0];
+            if(auto x=nativeBattle::owner(candidate))nativeBattle::traceTarget(cpu.r[18].w[0],candidate,*x);
+        }
+        return;
+    }
+    if(hostAuthority && inDiscLoop() && worldAuthority::target(cpu))return;
+    if(five::active && inDiscLoop()){
+        // Consider the hero omitted from this machine's native table.
+        // The original code owns reference allocation and release.
+        auto target=cpu.r[19].w[0];
+        if(nativeProbe::extra.enabled){
+            set32(cpu.r[19],nativeBattle::target(cpu.r[18].w[0],target));
+            return;
+        }
+        if(projection::session.targetLive &&
+           fifth::melee::chooseBody(cpu.r[18].w[0],target,discAddr::party()))
+            set32(cpu.r[19],fifth::melee::body);
+        else if(target==fifth::melee::body)set32(cpu.r[19],0);
+        return;
+    }
+    if(fifth::enabled()){
+        auto target=cpu.r[19].w[0];
+        if(fifth::melee::choose(cpu.r[18].w[0],target))set32(cpu.r[19],fifth::melee::body);
+        else if(target==fifth::melee::body)set32(cpu.r[19],0);
+    }
     using namespace battle;
     if(!localSeat || !active())return;
     unsigned obj=cpu.r[18].w[0];
@@ -2808,6 +3878,11 @@ void enemyTarget(Cpu &cpu){
 }
 
 void enemyDamage(Cpu &cpu){
+    if(hostAuthority)combatDecision::strike(cpu);
+    if(auto player=nativeBattle::tracedPlayer(cpu.r[17].w[0]))
+        std::fprintf(stderr,"[room] native P%u strike enemy=%x damage=%.2f\n",
+                     player,cpu.r[16].w[0],std::bit_cast<float>(cpu.f[20]));
+    if(five::active && !nativeProbe::extra.enabled && inDiscLoop())projection::strike(cpu);
     if(inDiscLoop()){++trace.hits;return;}
     using namespace battle;
     if(!localSeat || !active())return;
@@ -2826,6 +3901,18 @@ void enemyDamage(Cpu &cpu){
     }
 }
 
+void projectedCredit(Cpu &cpu){
+    if(!five::active || nativeProbe::extra.enabled || five::local==4 || !inDiscLoop())return;
+    unsigned obj=cpu.r[18].w[0];
+    if(obj<0x100000 || obj>0x2000000-1280 || (obj&3))return;
+    auto& s=projection::session;
+    auto& b=s.tracked[ld8(obj+560)];
+    if(b.object!=obj || !b.lastHit || s.tick-b.lastHit>120 || ld8(obj+784)!=b.state.kind)return;
+    b.lastHit=0;
+    // The four residents each receive the ordinary non-killer share.
+    set32(cpu.r[19],4);
+}
+
 void enemyCredit(Cpu &cpu){
     using namespace battle;
     if(!localSeat || !active())return;
@@ -2838,6 +3925,12 @@ void enemyCredit(Cpu &cpu){
 // Normal player tick only. Leave scripted forced deaths on their own path.
 // Supply the aggregate before native reactions, subtraction and death checks.
 void playerDamage(Cpu &cpu){
+    if(hostAuthority)combatDecision::player(cpu.r[4].w[0]);
+    if(auto player=nativeBattle::tracedPlayer(cpu.r[4].w[0])){
+        float hit=fifth::melee::value(cpu.r[4].w[0]+200);
+        if(hit>0)std::fprintf(stderr,"[room] native P%u received damage=%.2f stepping=%u\n",
+                             player,hit,unsigned(player>=5 && nativeProbe::extras[player-5].stepping));
+    }
     using namespace battle;
     if(cpu.r[31].w[0]!=0x1a5b98 || !active())return;
     unsigned obj=cpu.r[4].w[0];
@@ -2882,6 +3975,10 @@ void playerDamage(Cpu &cpu){
 
 void playerHealth(Cpu &cpu){
     using namespace battle;
+    if(auto* x=nativeBattle::owner(cpu.r[30].w[0])){
+        if(!x->stepping)++x->automatic;
+        return;
+    }
     if(!active())return;
     unsigned obj=cpu.r[30].w[0];
     if(obj<0x100000 || obj>0x2000000-972 || (obj&3))return;
@@ -2914,8 +4011,51 @@ void playerHealth(Cpu &cpu){
     }
 }
 
+// Both placed and dropped party items iterate the four resident rows.
+// At the final grant, replay the same inventory helper for each parked
+// row. If an extra actor picked it up, its parked row belongs to P4.
+// Leave the success check and the one-time despawn to the original loop.
+void extraSharedPickup(Cpu& cpu){
+    if(!nativeProbe::extra.enabled || !inDiscLoop() || cpu.r[17].w[0]!=4)return;
+    const auto fourth=nativeBattle::fourth();
+    for(auto& x:nativeProbe::extras){
+        if(!x.enabled || !x.actor)continue;
+        const unsigned held=ld32(fourth+0x43d8);
+        unsigned parked;
+        std::memcpy(&parked,x.hero+0x43d8,4);
+        if(!parked || parked==held || (parked!=x.actor && held!=x.actor)){
+            fail(inputProblem);return;
+        }
+        nativeProbe::Preserve<0x4c30> resident(fourth);
+        five::BorrowMotion motion(g_ram,x.index);
+        std::memcpy(g_ram+fourth,x.hero,sizeof x.hero);
+        Cpu grant{};
+        grant.budget=1000000;
+        set32(grant.r[29],cpu.r[29].w[0]-64);
+        set32(grant.r[31],0x100000);
+        set32(grant.r[4],3);
+        set32(grant.r[5],cpu.r[16].w[0]+328);
+        call(grant,regional(0x154dbc,0x154d9cu),0);
+        if(grant.pc!=0x100000 || ld32(fourth+0x43d8)!=parked){
+            fail(inputProblem);return;
+        }
+        std::memcpy(x.hero,g_ram+fourth,sizeof x.hero);
+        if(grant.r[2].w[0])set32(cpu.r[2],1);
+    }
+}
+
+// Delayed coins store only a physical slot. Use the disc's immediate
+// (queue-full) grant for multiplexed rows so a later frame cannot deposit
+// this actor's coins into a different player's wallet.
+void extraGoldDelivery(Cpu& cpu){
+    if(nativeProbe::extra.enabled && inDiscLoop() && cpu.r[17].w[0]==3)
+        set32(cpu.r[16],8);
+}
+
 bool itemPickup(Cpu &cpu){
-    if(inDiscLoop()){++trace.pickups;trace.add(cpu.r[5].w[0]);trace.add(itemKey(cpu.r[4].w[0]));return false;}
+    if(inDiscLoop()){
+        if(hostAuthority && !transaction::pickup(1,cpu.r[5].w[0],itemKey(cpu.r[4].w[0])))return true;
+        ++trace.pickups;trace.add(cpu.r[5].w[0]);trace.add(itemKey(cpu.r[4].w[0]));return false;}
     if(!itemSync() || cpu.r[31].w[0]==padEntry)return false;
     const unsigned obj=cpu.r[4].w[0], player=cpu.r[5].w[0], key=itemKey(obj);
     if(!key || player>=seats)return false;
@@ -3693,7 +4833,11 @@ void contentPickup(Cpu &cpu){
 
 bool goldPickup(Cpu &cpu){
     contentPickup(cpu);
-    if(inDiscLoop()){trace.gold+=cpu.r[6].w[0];trace.add(cpu.r[4].w[0]);trace.add(cpu.r[6].w[0]);return false;}
+    if(inDiscLoop()){
+        if(five::active && !nativeProbe::extra.enabled)projection::wallet::pickup(cpu.r[4].w[0],cpu.r[6].w[0],cpu.r[31].w[0]);
+        if(hostAuthority && !transaction::pickup(2,cpu.r[4].w[0],cpu.r[6].w[0]))return true;
+        trace.gold+=cpu.r[6].w[0];trace.add(cpu.r[4].w[0]);trace.add(cpu.r[6].w[0]);return false;
+    }
     using namespace nativeProbe;
     if(!gold || !managed || !sequence || state!=playing || loadingArea || ld8(usa.online))return false;
     // Only intercept the three disc pickup sites. In particular the replay
@@ -3714,21 +4858,81 @@ bool goldPickup(Cpu &cpu){
 // The scheduler can yield to another EE thread. Keep the frame context
 // until the original return label, never on the host's C++ call stack.
 namespace {
+// Sample only held simulation frames. A single long OS pause, loading
+// screen, private save or ordinary relay wait is not evidence of a loop.
+struct HeldFrameWatch {
+    struct Site {
+        unsigned input,tick,pc,ra,sp;
+        int thread;
+        bool operator==(const Site&) const = default;
+    } site{};
+    unsigned held=0,same=0;
+    unsigned long long since=0,previous=0;
+    bool observe(Site next,unsigned long long now){
+        if(!held || next.input!=site.input || next.tick!=site.tick || now-previous>1000)
+            held=same=0;
+        if(!same || !(site==next)){since=now;same=0;}
+        ++held;++same;
+        site=next;previous=now;
+        return site.pc && same>=180 && now-since>=15000;
+    }
+};
 struct DiscLoop {
+    HeldFrameWatch watch;
+    struct Recovery {
+        unsigned staleSince[8]{};
+        unsigned first[8]{},last[8]{},good[8]{},unconfirmed=0,pending=0;
+        unsigned isolating=0;
+        void departed(unsigned peer){
+            unconfirmed&=~(1u<<peer);
+            isolating&=~(1u<<peer);
+            staleSince[peer]=first[peer]=last[peer]=good[peer]=0;
+        }
+        // A history hole cannot confirm a match. Give the peer a bounded
+        // window to supply fresh reports, measured on our own clock.
+        bool missing(unsigned peer,unsigned now){
+            if(!staleSince[peer])staleSince[peer]=now;
+            good[peer]=0;
+            unconfirmed|=1u<<peer;
+            return now-staleSince[peer]<12;
+        }
+        bool enemyTested=false;
+        bool observe(unsigned peer,unsigned tick,bool match){
+            // Late/replayed reports cannot reopen a settled disagreement
+            // or count as a second confirmation of the same tick.
+            if(tick<=last[peer])return true;
+            if(tick!=last[peer]+1)good[peer]=0;
+            last[peer]=std::max(last[peer],tick);
+            if(!match){
+                if(!first[peer])first[peer]=tick;
+                good[peer]=0;
+                unconfirmed|=1u<<peer;
+                return last[peer]-first[peer]<12;
+            }
+            if((first[peer] || staleSince[peer]) && tick>first[peer] && ++good[peer]>=3){
+                staleSince[peer]=first[peer]=good[peer]=0;
+                unconfirmed&=~(1u<<peer);
+                std::fprintf(stderr,"[room] host convergence P%u tick=%u\n",peer+1,tick);
+            }
+            return true;
+        }
+    } recovery;
     unsigned guestOffer=0,lastOffer=0;
     unsigned queuedSpecialization=0;
     bool specializationSent=false;
-    bool collecting=false, running=false, callbacks=false;
+    bool collecting=false, running=false, callbacks=false, authorityFailure=false;
     unsigned mask=0, tick=0, completed=0, consumed=0, commands=0;
     unsigned char tails[4][nativeProbe::tailBytes]{}, input[4][8]{}, oldPads[352]{}, rows[4*0x44e0]{}, saved[0x50]{};
     unsigned char table[4*0x44e0]{};
     unsigned seen=0, comparisons=0, controlHash=0;
     bool reset=false, seeded=false, campaignStarted=false, presenting=false, ending=false;
-    unsigned simulationSeed=0, speaker=4, closingSeats=0;
+    unsigned simulationSeed=0, speaker=five::limit, closingSeats=0;
     unsigned checkReplies=0, departing=0, announced=0, active=0;
+    int savedSolo=-1;
     unsigned short view[4]{}, futureView[4]{};
     struct Checkpoint { unsigned object,key,tick; };
     std::vector<Checkpoint> checkpoints;
+    unsigned rescueSeat=0,rescueKey=0;
     unsigned actor=0, cursor=0, pending=0, predictions=0, epoch=0, predictionStart=0;
     unsigned char future[4][8]{};
     bool latched=false;
@@ -3760,10 +4964,21 @@ unsigned disconnectDiscRoster(){
     return localSeat;
 }
 void resetDiscLoop(){
+    loop.watch={};
+    loop.recovery={};
+    projection::session={};
+    projection::wallet::rolls={};
+    five::remote={};
+    for(auto& peer:five::outfit::peers)peer.travel={};
+    five::party={};
+    five::presentation={};
     onlineChat.disable();
     endDiscBrowser();
     endDiscCallbacks();
     if(loop.running){loop.reset=true;return;}
+    authorityRecovery::reset();
+    scriptDecision::reset();
+    questDecision::reset();
     conSaveEpoch.store((conSaveEpoch.load()&~1u)+2);
     loop.guestOffer=loop.lastOffer=0;
     loop.queuedSpecialization=0;
@@ -3771,9 +4986,13 @@ void resetDiscLoop(){
     loop.actor=loop.cursor=loop.pending=loop.predictions=0;
     loop.tick=loop.commands=loop.completed=loop.comparisons=0;
     loop.checkReplies=loop.departing=loop.announced=0;
-    loop.ending=loop.reset=loop.collecting=false;
-    loop.speaker=4;loop.closingSeats=0;
+    loop.ending=loop.reset=loop.collecting=loop.authorityFailure=false;
+    loop.speaker=five::limit;loop.closingSeats=0;
     loop.checkpoints.clear();
+    loop.rescueSeat=loop.rescueKey=0;
+    reservedRevival=false;
+    worldAuthority::reset();
+    lifecycle::reset();
     loop.latched=false;
     std::memset(loop.tails,0,sizeof loop.tails);
 }
@@ -3810,7 +5029,7 @@ bool chooseSpecialization(unsigned hero,unsigned slot){
         commitSpecialization(hero,slot);
         return true;
     }
-    if(!loopExperiment() || !loop.tick || loop.reset || loop.ending || loop.departing ||
+    if(!loopExperiment() || !loop.tick || loop.reset || loop.ending || (loop.departing & ~retiredGuests) ||
        hero!=nativeProbe::layout().record+localSeat*0x4c30 || loop.queuedSpecialization)return false;
     loop.queuedSpecialization=slot;
     return true;
@@ -3834,6 +5053,70 @@ void discCheckpoint(unsigned object){
     loop.checkpoints.push_back({object,key,loop.tick});
     if(os::env("RTA_FRAME_TEST")=="1")
         std::fprintf(stderr,"[room] disc checkpoint observed %08x tick %u\n",key,loop.tick);
+}
+// At 28D534 / PAL 28E6A8 the game has already run the eight-tick range
+// scan. Keep the disc's highest eligible index and its individual timer.
+// Only the host queues a decision, committed at the next confirmed step.
+bool extraCheckpointRevive(Cpu &cpu){
+    if(!hostAuthority)return nativeProbe::extra.enabled && reservedRevival;
+    if(!inDiscLoop() || loop.presenting || localSeat || reservedRevival ||
+       loop.reset || loop.ending || loadingArea)return true;
+    const unsigned point=cpu.r[17].w[0],key=checkpointKey(point);
+    if(!key || !ld8(point+200) || (loop.rescueKey && loop.rescueKey<=key))return true;
+    unsigned n=ld32(discAddr::players());
+    if(n<2 || n>4 || n==ld32(regional(0x4f8420,0x4f9d20u)))return true;
+    const auto& p=nativeProbe::layout();
+    while(n){
+        unsigned seat=--n;
+        // Original 13DD40 skips disconnected rows in online mode.
+        if(seat>=ld32(p.count) || ld8(p.records+seat*0x44e0+0x44d5) ||
+           !(fifth::melee::value(p.record+seat*0x4c30+0xac)<=0))continue;
+        if(!ld16(regional(0x4f84a8,0x4f9da8u)+seat*2)){
+            loop.rescueSeat=seat+1;
+            loop.rescueKey=key;
+        }
+        break;
+    }
+    return true;
+}
+// The stock checkpoint checks every eight ticks. Resolve overlapping
+// points by their cross-region position key, never by guest RAM address.
+static void stepCheckpointRevival(unsigned* decision=nullptr){
+    reservedRevival=false;
+    if(!nativeProbe::extra.enabled || loop.reset || loop.ending || loadingArea)return;
+    extraReviveTimers();
+    if((loop.tick&7)!=1 || ld32(regional(0x41b4f4,0x41cdf4u)))return;
+    auto& actors=nativeProbe::extras;
+    for(auto it=actors.rbegin();it!=actors.rend();++it){
+        if(!nativeBattle::ready(*it) || !extraDown(*it))continue;
+        reservedRevival=true;
+        if(it->reviveDelay)return;
+        unsigned key=0,point=0;
+        for(auto& entry:loop.checkpoints){
+            if(loop.tick-entry.tick>2 || (key && entry.key>=key) ||
+               checkpointKey(entry.object)!=entry.key || !checkpointRescuer(entry.object))continue;
+            point=entry.object;
+            key=entry.key;
+        }
+        if(point && decision){decision[0]=it->index+1;decision[1]=key;return;}
+        if(point){
+            std::fprintf(stderr,"[room] shared rescue tick=%u checkpoint=%08x P%u\n",loop.tick,key,it->index+1);
+            if(!reviveExtraAt(*it,point))fail(inputProblem);
+        }
+        return;
+    }
+}
+// Only a confirmed host rescue can bridge a skipped checkpoint update.
+// Resolve one recently observed object in this area, checking the current
+// vtable and coordinates again. Local save and travel requests stay strict.
+static unsigned rescueCheckpoint(unsigned key){
+    unsigned point=0;
+    for(const auto& entry:loop.checkpoints){
+        if(entry.key!=key || loop.tick-entry.tick>12 || checkpointKey(entry.object)!=key)continue;
+        if(point)return 0;
+        point=entry.object;
+    }
+    return point;
 }
 static unsigned resolveCheckpoint(unsigned value,bool sending){
     unsigned result=0;
@@ -3981,8 +5264,31 @@ static bool discAuthority(unsigned sender,unsigned leaving=4){
     call(c,regional(0x13d668,0x13d6b0u),0);
     return c.pc==0x100000 && c.r[2].w[0]==1;
 }
+static unsigned dialogueSeats(){
+    return five::active && nativeProbe::extra.enabled ? ((1u<<five::capacity)-1)&~parkedGuests : activeSeats();
+}
+static bool isDiscChat(unsigned channel){
+    return channel<16 && channel==ld32(regional(0x8e8ed8,0x8eb8d8u)) &&
+           ld32(nativeProbe::layout().table+4*channel)==regional(0x31d82c,0x31e9acu);
+}
+static void retiredSpeaker(unsigned owner){
+    // All peers consume the same seat retirement. Give P1 control of
+    // the existing conversation, without re-running the NPC's trigger.
+    if(loop.speaker!=owner)return;
+    loop.closingSeats&=~(1u<<owner);
+    loop.speaker=loop.closingSeats?0:five::limit;
+    std::fprintf(stderr,"[room] dialogue retired P%u, remaining=%x\n",owner+1,loop.closingSeats);
+}
+static void trackDialogue(unsigned owner,unsigned type){
+    if(type==0){loop.speaker=owner;loop.closingSeats=dialogueSeats();}
+    if(type==3){
+        loop.closingSeats&=~(1u<<owner);
+        if((!useUsSimulation && !nativeProbe::extra.enabled) || !loop.closingSeats)loop.speaker=five::limit;
+    }
+}
 static bool validDiscCommand(unsigned sender,const unsigned char *tail,unsigned speaker=loop.speaker,
-                             const char* stage=nullptr){
+                             const char* stage=nullptr,unsigned owner=five::limit){
+    if(owner==five::limit)owner=sender;
     const auto *record=tail+2;
     if(sender>=seats || tail[0] || tail[1]<2 || tail[1]>nativeProbe::commandBytes || record[1]+2!=tail[1] ||
        record[0]>=16)return false;
@@ -3990,7 +5296,7 @@ static bool validDiscCommand(unsigned sender,const unsigned char *tail,unsigned 
     if(!record[1])return record[0]==ld32(regional(0x83d1c8,0x83fbc8u)) && handler==regional(0x198f64,0x19983cu);
     // 31DA74 writes the length, submitted cursor, 13E268 seat and
     // terminated keyboard text. Never interpret remote formatting codes.
-    if(record[0]==ld32(regional(0x8e8ed8,0x8eb8d8u)) && handler==regional(0x31d82c,0x31e9acu)){
+    if(isDiscChat(record[0])){
         const unsigned n=record[2];
         if(!n || n>121 || record[1]!=n+5 || record[3]!=255 ||
            record[4]!=sender || record[5+n])return false;
@@ -4100,13 +5406,13 @@ static bool validDiscCommand(unsigned sender,const unsigned char *tail,unsigned 
     if(record[0]!=ld32(discAddr::dialogChannel()))return false;
     unsigned kind=hostCategory(record);
     if(kind==2)return record[2+((record[3]+5)&~3u)]==sender;
-    if(kind!=4 || speaker>=seats)return false;
+    if(kind!=4 || speaker>=five::limit)return false;
     // Each participant produces the one-byte 230304/230090 completion
     // records. Only the initiator may advance pages or make choices.
-    if(useUsSimulation && record[2]==3)return sender<seats && (loop.closingSeats & (1u<<sender));
+    if((useUsSimulation || nativeProbe::extra.enabled) && record[2]==3)return sender<seats && (loop.closingSeats & (1u<<owner));
     if(record[2]==3 || record[2]==4)return sender<seats;
-    if(useUsSimulation && loop.closingSeats!=((1u<<seats)-1))return false;
-    return speaker==sender;
+    if(useUsSimulation && loop.closingSeats!=dialogueSeats())return false;
+    return speaker==owner;
 }
 // A BD3F tail is a byte count, not a command count. The original
 // 13ACC0 consumer loops back at 13AD3C. Keep events from the same
@@ -4156,7 +5462,9 @@ static bool discUpgrade(unsigned sender,unsigned char *record,unsigned left,Disc
     }
     return true;
 }
-static bool discBatch(unsigned sender,unsigned char *tail,DiscStage stage,unsigned *pending=nullptr,unsigned *failedOffset=nullptr){
+static bool discBatch(unsigned sender,unsigned char *tail,DiscStage stage,unsigned *pending=nullptr,unsigned *failedOffset=nullptr,
+                      unsigned owner=five::limit){
+    if(owner==five::limit)owner=sender;
     if(tail[0] || tail[1]<2 || tail[1]>nativeProbe::commandBytes)return false;
     if(tail[2]==specializationChannel)return validSpecialization(sender,tail);
     // Validate in consumer order without committing a partial batch.
@@ -4224,13 +5532,13 @@ static bool discBatch(unsigned sender,unsigned char *tail,DiscStage stage,unsign
         std::memcpy(single+2,record,size);
         const bool upgrade=size==18 && record[0]<16 && record[0]==ld32(discAddr::inventoryChannel()) && record[2]==8;
         if(upgrade?!discUpgrade(sender,record,left,stage):!validDiscCommand(sender,single,speaker,
-                stage==DiscStage::send?"encode":stage==DiscStage::validate?"receive":"dispatch")){
+                stage==DiscStage::send?"encode":stage==DiscStage::validate?"receive":"dispatch",owner)){
             // Cross can reach the local dialogue producer while another player
             // owns the scene (e.g. when confirming a save). Consume only a
             // well-formed local page/choice input. Keep peer validation strict.
             if(local && record[0]==ld32(discAddr::dialogChannel()) && record[1] &&
                hostCategory(single+2)==4 && (record[2]==1 || record[2]==2 ||
-               ((record[2]==3 || record[2]==4) && (speaker>=seats || !(loop.closingSeats&(1u<<sender)))))){
+               ((record[2]==3 || record[2]==4) && (speaker>=five::limit || !(loop.closingSeats&(1u<<owner)))))){
                 discard("stale-dialogue");continue;
             }
             // An upgrade and consumption of its gem form one transaction.
@@ -4245,6 +5553,8 @@ static bool discBatch(unsigned sender,unsigned char *tail,DiscStage stage,unsign
                          sender+1,record[0],record[1],single[4]);
             return false;
         }
+        if(five::active && saveAccess.nativeOwner && record[0]==3 && size==4 &&
+           (record[2]==6 || record[2]==4))return false;
         if(local && record[0]==3 && size==4 && record[3]<seats){
             if(record[2]==6)exits|=1u<<sender;
             if(record[2]==4)announced|=1u<<record[3];
@@ -4254,15 +5564,15 @@ static bool discBatch(unsigned sender,unsigned char *tail,DiscStage stage,unsign
         if(pending && record[0]==3){
             if(record[2]==9){
                 if(loop.checkReplies || *pending)return false;
-                *pending=(1u<<seats)-1;
+                *pending=activeSeats();
             }else if(record[2]==10){
                 if(!(loop.checkReplies & *pending & (1u<<sender)))return false;
                 *pending&=~(1u<<sender);
             }
         }
         if(record[0]==ld32(discAddr::dialogChannel()) && record[1]){
-            if(record[2]==0)speaker=sender;
-            if(record[2]==3)speaker=4;
+            if(record[2]==0)speaker=owner;
+            if(record[2]==3)speaker=five::limit;
         }
         if(stage==DiscStage::dispatch && checkpoint){
             unsigned key;
@@ -4281,13 +5591,18 @@ static bool discBatch(unsigned sender,unsigned char *tail,DiscStage stage,unsign
     }
     return true;
 }
-static bool liveBatch(unsigned sender,unsigned char* tail,DiscStage stage,unsigned* pending=nullptr){
+static bool liveBatch(unsigned sender,unsigned char* tail,DiscStage stage,unsigned* pending=nullptr,unsigned owner=five::limit){
     unsigned offset=0;
-    if(discBatch(sender,tail,stage,pending,&offset))return true;
+    // Before the scheduler swaps P4 back in, slot 3 may carry the local
+    // extended actor. Keep that identity separate from the EE row index.
+    if(owner==five::limit && stage!=DiscStage::dispatch && nativeProbe::extra.enabled)
+        owner=five::logical(sender);
+    if(discBatch(sender,tail,stage,pending,&offset,owner))return true;
     unsigned channel=tail[1]>=offset+2?tail[offset+2]:256u;
     problem=channel==ld32(discAddr::inventoryChannel()) || channel==ld32(discAddr::merchantChannel()) ?
             itemProblem:channel==ld32(discAddr::dialogChannel())?"Dialogue sync failed - rejoin from title":
-            channel==3 && tail[1]>=offset+4 && (tail[offset+4]==4 || tail[offset+4]==6)?"Party exit failed - rejoin from title":commandProblem;
+            channel==3 && tail[1]>=offset+4 && (tail[offset+4]==4 || tail[offset+4]==6)?
+                (five::active && saveAccess.nativeOwner?"Party member left - rejoin from title":"Party exit failed - rejoin from title"):commandProblem;
     std::fprintf(stderr,"[room] batch failed stage=%u sender=P%u tick=%u bytes=%u channel=%u\n",
                  unsigned(stage),sender+1,loop.tick,tail[1],channel);
     return false;
@@ -4297,7 +5612,7 @@ static bool testDialogueOverlap(){
     const auto channel=static_cast<unsigned char>(ld32(discAddr::dialogChannel()));
     const unsigned speaker=loop.speaker, closing=loop.closingSeats;
     loop.speaker=(localSeat+1)%seats;
-    loop.closingSeats=(1u<<seats)-1;
+    loop.closingSeats=dialogueSeats();
     unsigned char advance[nativeProbe::tailBytes]={0,3,channel,1,1};
     unsigned char batch[nativeProbe::tailBytes]={0,10,channel,1,1,channel,2,2,255,channel,1,4};
     unsigned char malformed[nativeProbe::tailBytes]={0,4,channel,2,2,42};
@@ -4306,7 +5621,16 @@ static bool testDialogueOverlap(){
             discBatch(localSeat,advance,DiscStage::send) && !advance[1] &&
             discBatch(localSeat,batch,DiscStage::send) && batch[1]==3 && batch[4]==4 &&
             discBatch(localSeat,batch,DiscStage::validate);
-    loop.speaker=4;loop.closingSeats=0;
+    if(nativeProbe::extra.enabled){
+        for(unsigned i=4;i<five::capacity;++i){
+            trackDialogue(i,0);
+            unsigned char page[nativeProbe::tailBytes]={0,3,channel,1,1};
+            ok=ok && validDiscCommand(3,page,loop.speaker,nullptr,i) && !validDiscCommand(3,page);
+            trackDialogue(3,3);
+            ok=ok && (loop.closingSeats&(1u<<i));
+        }
+    }
+    loop.speaker=five::limit;loop.closingSeats=0;
     unsigned char late[nativeProbe::tailBytes]={0,3,channel,1,3};
     ok=ok && !validDiscCommand(localSeat,late) && discBatch(localSeat,late,DiscStage::send) && !late[1];
     loop.speaker=speaker;loop.closingSeats=closing;
@@ -4353,10 +5677,28 @@ static bool collectDiscCommand(){
     std::memcpy(row+0x44b0,&first,4);
     return true;
 }
+static bool authorityFaultTest(){
+    static const bool enabled=os::env("RTA_AUTHORITY_FAULT")=="1" &&
+        os::env("ROOM_LOOPBACK_ONLY")=="1" && os::env("RTA_READONLY")=="1";
+    return enabled && hostAuthority && localSeat!=0;
+}
 // Compare delayed peer checks against the matching past tick.
+// A page, choice or completion can arrive after the owner changed or
+// the last acknowledgement closed the scene. Only P1 adjudicates these
+// standalone, well-formed intents. Never split a compound action.
+static bool dialogueIntent(const unsigned char* tail){
+    return !tail[0] && (tail[1]==3 || tail[1]==4) && tail[3]+2==tail[1] &&
+           tail[2]==ld32(discAddr::dialogChannel()) && hostCategory(tail+2)==4;
+}
+static bool staleDialogue(unsigned owner,const unsigned char* tail){
+    return dialogueIntent(tail) &&
+           !validDiscCommand(std::min(owner,3u),tail,loop.speaker,nullptr,owner);
+}
 static bool discExchange(unsigned char *pads){
     constexpr unsigned stride=nativeProbe::discStride, base=6316;
-    unsigned char wire[4*stride]{};
+    unsigned char wire[five::limit*projection::stride]{};
+    unsigned char confirmed[five::limit][12]{};
+    const bool native=five::active && nativeProbe::extra.enabled;
     std::memcpy(wire,pads,36);
     // Native disc sessions do not use the legacy pickup-intent marker.
     // This is only an invitation. Each guest still confirms locally.
@@ -4367,11 +5709,77 @@ static bool discExchange(unsigned char *pads){
     auto local=loop.table+localSeat*0x44e0+base;
     if(loop.tick && !loop.running)
         std::memcpy(wire+36,local+12*(loop.tick&255),12);
+    if(loop.tick==605 && authorityFaultTest())wire[44]^=1;
     auto view=nativeProbe::session.camera;
     loop.futureView[nativeProbe::session.sent&3]=view;
     std::memcpy(wire+40,&view,2);
     std::memcpy(wire+48,loop.tails[localSeat],nativeProbe::tailBytes);
-    if(!callLauncher(11,stride,0,wire))return false;
+    // Separate gaps in this client's input production from relay waits.
+    // Keep wall-clock measurements strictly outside the simulation.
+    static unsigned long long previous=0,lastReport=0;
+    auto begin=GetTickCount64();
+    if(five::active){
+        projection::Extension ext{};
+        projection::send(ext);
+        std::memcpy(wire+stride,&ext,sizeof(ext));
+        wire[8]=0xf0|five::local;
+        if(!callLauncher(11,242,0,wire) || !projection::receive(wire))return false;
+        if(native)for(unsigned i=0;i<five::capacity;++i){
+            const auto p=wire+i*projection::stride;
+            const unsigned bit=1u<<i;
+            if(p[35]==1 && p[48]==1){
+                if(!i || i==five::local || p[0] || p[49])return false;
+                // Area entry clears the scheduler tick but not previously
+                // parked seats. Repeated neutral frames have no side effects.
+                if(!(parkedGuests&bit)){
+                    if(!loop.tick)return false;
+                    // Never invent a response to a command already in flight.
+                    if(!hostAuthority && (loop.speaker==i || (loop.checkReplies&bit)))return false;
+                    if(loop.speaker==i)retiredSpeaker(i);
+                    // An interrupted check cannot count as a successful
+                    // confirmation. Leave saves and new checks disabled
+                    // for the parked party, and drain remaining replies.
+                    loop.checkReplies&=~bit;
+                    loop.recovery.departed(i);
+                    parkedGuests|=bit;
+                    loop.closingSeats&=~bit;
+                    if(!loop.closingSeats)loop.speaker=five::limit;
+                    saveAccess.permitted=false;
+                    saveAccess.nativeBound=false;
+                    roomNotice.store("Player disconnected - rejoin before saving");
+                    std::fprintf(stderr,"[room] parked guest P%u input=%u tick=%u area=%08x mask=%x saves=off\n",
+                                 i+1,sequence,loop.tick,areaKey,parkedGuests);
+                }
+            }else if(parkedGuests&bit)return false;
+        }
+        // Projecting pads onto four inputs discards the other clients'
+        // confirmation records. Keep those indexed by logical seat.
+        if(native)for(unsigned i=0;i<five::capacity;++i)
+            std::memcpy(confirmed[i],wire+i*projection::stride+36,12);
+        for(auto& extra:nativeProbe::extras)if(extra.enabled){
+            unsigned peer=five::omitted(extra.index-4);
+            auto source=wire+peer*projection::stride;
+            if(source[0] && source[8]!=(0xf0|peer))return false;
+            std::memcpy(extra.wire,source,36);
+            extra.wire[8]=0xf3;
+            std::memcpy(&extra.view,source+40,2);
+            std::memcpy(extra.tail,source+48,sizeof extra.tail);
+        }
+        for(unsigned i=0;i<4;++i){
+            auto from=wire+five::logical(i)*projection::stride;
+            if(from[0] && from[8]!=(0xf0|five::logical(i)))return false;
+            if(from[0])from[8]=0xf0|i;
+            std::memmove(wire+i*stride,from,stride);
+        }
+    }else if(!callLauncher(11,stride,0,wire))return false;
+    auto end=GetTickCount64();
+    auto gap=previous?begin-previous:0;
+    previous=end;
+    if((gap>=80 || end-begin>=80) && end-lastReport>=1000){
+        lastReport=end;
+        std::fprintf(stderr,"[room] P%u input %u local gap %llu ms exchange %llu ms effects %u\n",
+            participant(),sequence,gap,static_cast<unsigned long long>(end-begin),effectCount.load());
+    }
     if(lobbyState.con && wire[35]==2){
         wire[35]=0;
         if(localSeat && ps2::campaign::kelethin.checkpoints && loop.tick &&
@@ -4384,17 +5792,61 @@ static bool discExchange(unsigned char *pads){
         const auto record=wire+i*stride+36;
         std::memcpy(&nativeProbe::session.rawView[i],record+4,2);
         std::memcpy(pads+36*i,wire+i*stride,36);
+        // Only the bridge can set this marker on a neutral frame. Submit
+        // the missing guest's Exit Multiplayer through the usual dispatcher.
+        if(!native && pads[36*i+35]==1 && record[12]==1 && i && i!=localSeat &&
+           !((loop.departing|retiredGuests)&(1u<<i))){
+            const unsigned char exit[]={0,4,3,2,6,static_cast<unsigned char>(i)};
+            std::memcpy(loop.tails[i],exit,sizeof exit);
+            if(!liveBatch(i,loop.tails[i],DiscStage::validate))return false;
+            crashedGuests|=1u<<i;
+            if(hostAuthority && loop.speaker==i)retiredSpeaker(i);
+            loop.recovery.departed(i);
+            std::fprintf(stderr,"[room] lost guest P%u exit tick %u\n",i+1,loop.tick);
+        }
         if(record[13]){
-            if(!liveBatch(i,record+12,DiscStage::validate))return false;
+            if(!(hostAuthority && dialogueIntent(record+12)) &&
+               !liveBatch(i,record+12,DiscStage::validate))return false;
             std::memcpy(loop.tails[i],record+12,nativeProbe::tailBytes);
         }
+    }
+    const unsigned self=native?five::local:localSeat;
+    // A guest compares its own simulation against P1. Only P1 can
+    // adjudicate other guests. Never retire a seat locally: every peer
+    // must first consume the relay's identical prefix through LOST.
+    auto isolate=[&](unsigned peer,unsigned tick){
+        if(!hostAuthority || self || !peer)return false;
+        unsigned bit=1u<<peer;
+        if(!(loop.recovery.isolating&bit)){
+            saveAccess.setRecovering(true);
+            if(!callLauncher(23,peer))return false;
+            loop.recovery.isolating|=bit;
+            loop.recovery.unconfirmed|=bit;
+            std::fprintf(stderr,"[room] isolating P%u checksum tick=%u input=%u area=%08x\n",
+                         peer+1,tick,sequence,areaKey);
+        }
+        return true;
+    };
+    for(unsigned i=0;i<(native?five::capacity:seats);++i){
+        const auto record=native?confirmed[i]:wire+i*stride+36;
         unsigned tick;
         std::memcpy(&tick,record,4);
-        if(!tick || i==localSeat || !loop.tick)continue;
+        if(!tick || i==self || !loop.tick || (!native && five::active && five::local>=4))continue;
+        if(hostAuthority && (loop.recovery.isolating&(1u<<i)))continue;
+        // Keep the all-peer comparison diagnostics. A guest disagreement
+        // with another guest cannot invalidate the host's decision.
+        const bool diagnostic=hostAuthority && self && i;
         // A retiring peer stops consuming the other rows. Continue
         // comparing the players who are still simulating together.
-        if(loop.departing & ((1u<<i)|(1u<<localSeat)))continue;
+        if(loop.departing & ((1u<<i)|(1u<<self)))continue;
+        if(hostAuthority && !diagnostic && tick<=loop.recovery.last[i])continue;
+        auto deferMissing=[&](){
+            if(!hostAuthority || diagnostic || tick>loop.tick)return false;
+            saveAccess.setRecovering(true);
+            return loop.recovery.missing(i,loop.tick);
+        };
         if(tick>loop.tick || loop.tick-tick>=256){
+            if(diagnostic || deferMissing() || isolate(i,tick))continue;
             problem="Out of sync - rejoin before saving";
             std::fprintf(stderr,"[room] checksum outside history P%u tick %u current %u area %08x\n",i+1,tick,loop.tick,areaKey);
             return false;
@@ -4409,6 +5861,7 @@ static bool discExchange(unsigned char *pads){
         // The game skips unmatched ring slots. A relayed record must
         // actually match the local epoch before it can count as verified.
         if(ld32(scratch)!=tick){
+            if(diagnostic || deferMissing() || isolate(i,tick))continue;
             problem="Out of sync - rejoin before saving";
             std::fprintf(stderr,"[room] disc checksum stale P%u tick %u recorded %u area %08x\n",i+1,tick,ld32(scratch),areaKey);
             return false;
@@ -4429,14 +5882,29 @@ static bool discExchange(unsigned char *pads){
             st32(scratch+20,received);
             std::fprintf(stderr,"[room] disc mismatch flag verified\n");
         }
+        // The only guest in a pair cannot receive its own damaged report.
+        // Corrupt its private copy of P1's report too, never P1's game.
+        if(!i && tick==605 && authorityFaultTest())st32(scratch+20,ld32(scratch+8)^1u);
         if(!compare())return false;
+        if(diagnostic && ld8(scratch+31))continue;
+        if(hostAuthority && !diagnostic){
+            bool match=!ld8(scratch+31);
+            bool within=loop.recovery.observe(i,tick,match);
+            if(!match && within){
+                saveAccess.setRecovering(true);
+                std::fprintf(stderr,"[room] awaiting host convergence P%u tick=%u local=%08x peer=%08x\n",
+                             i+1,tick,ld32(scratch+8),ld32(scratch+20));
+                continue;
+            }
+        }
         if(ld8(scratch+31)){
+            if(isolate(i,tick))continue;
             problem="Out of sync - rejoin before saving";
             std::fprintf(stderr,"[room] disc checksum mismatch P%u tick %u local %08x remote %08x area %08x seat %u input %u\n",
-                         i+1,tick,ld32(scratch+8),ld32(scratch+20),areaKey,localSeat+1,sequence);
+                         i+1,tick,ld32(scratch+8),ld32(scratch+20),areaKey,self+1,sequence);
             return false;
         }
-        if(++loop.comparisons%300==0)
+        if(++loop.comparisons%(native?300*(five::capacity-1):300)==0)
             std::fprintf(stderr,"[room] disc checks verified %u tick %u\n",loop.comparisons,tick);
     }
     return true;
@@ -4480,6 +5948,49 @@ void beginDiscBrowser(){
        ld32(discAddr::browser())!=3 || ld8(regional(0x4f923c,0x4fab3cu))!=localSeat)return;
     if(!loop.callbacks)enterDiscUI();
     discBrowserActive=true;
+    if(saveAccess.nativeOwner){
+        const auto& hero=lobbyState.character;
+        const unsigned row=discAddr::party()+localSeat*0x4c30;
+        auto& x=nativeProbe::localExtra();
+        const bool mapped=five::local<4 || (x.enabled && x.localView && !x.stepping &&
+             x.actor && x.index==five::local && ld32(row+0x43d8)==x.actor);
+        saveAccess.nativeBound=five::active && !parkedGuests && mapped && !loadingArea && !loop.reset &&
+             !loop.ending && !(nativeEvents.load()&512u) && state==playing &&
+             saveAccess.nativeOwner==five::local+1 && localSeat==std::min(five::local,3u) &&
+             hero.size()==0x4c30 && !std::memcmp(g_ram+row,hero.data(),32) &&
+             !std::memcmp(g_ram+row+80,hero.data()+80,8);
+    }
+}
+// The online writer copies the local seat out of the last four-player
+// checkpoint into the private card. Extras have no entry in that snapshot.
+// Use the disc's own item/pointer serializer with the actual local hero and
+// replace only the private copy, before compression. Never edit the checkpoint.
+void serializeExtraOwner(unsigned dest){
+    using namespace nativeProbe;
+    if(!saveAccess.network || saveAccess.nativeOwner<5)return;
+    auto& x=localExtra();
+    const unsigned row=layout().record+3*0x4c30;
+    const unsigned packed=regional(0x879ec0,0x87c8c0u)+3*0x4c30;
+    const auto& hero=lobbyState.character;
+    bool valid=dest==regional(0x895580,0x897f80u)+0x32e && !saveAccess.temporary() &&
+        five::active && x.enabled && x.index==five::local && saveAccess.nativeOwner==x.index+1 &&
+        x.localView && !x.stepping && !x.thread && x.actor && ld32(row+0x43d8)==x.actor &&
+        hero.size()==0x4c30 && !(nativeEvents.load()&512u) && !loadingArea && state==playing;
+    if(valid){
+        constexpr unsigned top=0x1fff000;
+        Preserve<0x8000> scratch(top-0x8000);
+        Preserve<0x4c30> output(packed),resident(row);
+        Cpu c{};c.budget=4000000;
+        set32(c.r[29],top);set32(c.r[31],0x100000);set32(c.r[4],3);
+        call(c,regional(0x216c80,0x2178b0u),0);
+        valid=c.pc==0x100000 && !std::memcmp(g_ram+packed,hero.data(),32) &&
+              !std::memcmp(g_ram+packed+80,hero.data()+80,8);
+        if(valid)valid=x.checkpoint.write(dest);
+        if(valid)std::memcpy(g_ram+dest,g_ram+packed,0x4c30);
+    }
+    if(!valid)saveAccess.permitted=false;
+    std::fprintf(stderr,"[room] native save snapshot P%u dest=%x view=%u valid=%u\n",
+                 saveAccess.nativeOwner,dest,unsigned(x.localView),unsigned(valid));
 }
 void endDiscBrowser(){
     if(!discBrowserActive)return;
@@ -4487,7 +5998,17 @@ void endDiscBrowser(){
     if(!loop.callbacks)leaveDiscUI();
 }
 bool inDiscLoop(){return loop.running;}
-bool skipDiscPrediction(){return loop.running && !loop.pending;}
+static void fifthLocalView(bool show);
+bool skipDiscPrediction(){
+    if(!loop.running)return false;
+    if(!loop.pending)return true;
+    // US 13B204 / EU 13B214 runs after the confirmed simulation but
+    // before presentDiscFrame. The camera follows the clone made here.
+    // Select the local hero before the native clone reads slot 3, and
+    // retain that view until finishDiscFrame restores the world order.
+    if(five::active && five::local>=4)fifthLocalView(true);
+    return false;
+}
 void collectDiscFrame(){
     loop.collecting=loopExperiment() && !loop.running && !ld8(nativeProbe::layout().online);
     if(!loop.collecting)return;
@@ -4570,6 +6091,263 @@ static bool applyDiscSaveExit(unsigned player,const unsigned char *record){
            ld32(timer+4)==240 && !ld32(timer+8);
 }
 
+// P4 through P8 send native seat 3 references. Keep each extended
+// owner's commands outside the resident ring and resolve item tokens only
+// while that owner's actual bag is visible to the disc.
+static bool dispatchExtraInventory(nativeProbe::ExtraActor& x,bool validateOnly){
+    using namespace nativeProbe;
+    if(!x.enabled || !x.tail[1])return true;
+    unsigned char commands[tailBytes]{};
+    if(x.tail[0] || x.tail[1]>commandBytes)return false;
+    const unsigned inv=ld32(discAddr::inventoryChannel());
+    const unsigned merchant=ld32(discAddr::merchantChannel());
+    for(unsigned offset=0;offset<x.tail[1];){
+        unsigned left=x.tail[1]-offset;
+        if(left<2)return false;
+        auto record=x.tail+2+offset;
+        unsigned bytes=record[1]+2;
+        if(bytes>left)return false;
+        // Dispatch hero commands and resolved checkpoint activations here.
+        // Never pass an extended departure to the resident P4 slot.
+        if(saveAccess.nativeOwner && record[0]==3 && bytes==4 && (record[2]==6 || record[2]==4))return false;
+        if(record[0]==inv || record[0]==merchant || record[0]==specializationChannel ||
+           record[0]==ld32(discAddr::dialogChannel()) || isDiscChat(record[0]) ||
+           (record[0]==3 && record[1] && (record[2]<=3 || record[2]==5 || record[2]==13))){
+            if(record[0]==specializationChannel && bytes!=x.tail[1])return false;
+            std::memcpy(commands+2+commands[1],record,bytes);
+            commands[1]+=bytes;
+        }
+        offset+=bytes;
+    }
+    if(!validateOnly)x.tail[1]=0;
+    if(!commands[1])return true;
+    if(!x.actor || seats!=4 || !profile() || x.stepping || x.localView){
+        std::fprintf(stderr,"[room] extra action unavailable P%u actor=%x stepping=%d view=%d channel=%u type=%u\n",
+                     x.index+1,x.actor,int(x.stepping),int(x.localView),commands[2],commands[4]);
+        return false;
+    }
+    const unsigned row=layout().record+3*0x4c30;
+    Preserve<0x4c30> resident(row);
+    five::BorrowMotion motion(g_ram,x.index);
+    std::memcpy(g_ram+row,x.hero,sizeof x.hero);
+    if(ld32(row+0x43d8)!=x.actor || ld32(x.actor+968)!=3 ||
+       !liveBatch(3,commands,DiscStage::validate,nullptr,x.index))return false;
+    if(validateOnly)return true;
+    if(!liveBatch(3,commands,DiscStage::dispatch,nullptr,x.index))return false;
+    if(commands[2]==specializationChannel){
+        commitSpecialization(row,commands[5]);
+        if(five::local==x.index){
+            loop.queuedSpecialization=0;
+            loop.specializationSent=false;
+        }
+    }else{
+        constexpr unsigned top=0x1fff000, payload=top+32;
+        Preserve<0x8100> scratch(top-0x8000);
+        Preserve<4> seed(discAddr::seed());
+        Preserve<1> online(layout().online);
+        Preserve<1> local(layout().records+3*0x44e0+0x44d4);
+        Preserve<12> timer(regional(0x5d0bc8,0x5d35c8u)+12*3);
+        st8(layout().online,1);
+        st8(layout().records+3*0x44e0+0x44d4,0);
+        for(unsigned offset=0;offset<commands[1];){
+            auto record=commands+2+offset;
+            offset+=record[1]+2;
+            // Type 4 opens a local UI pane, which would steal the resident
+            // seat's menu. The owner already performs that action locally.
+            if(record[0]==inv && record[2]==4)continue;
+            if(isDiscChat(record[0])){
+                onlineChat.receive(x.index,record+5,record[2]);
+                continue;
+            }
+            if(record[0]==ld32(discAddr::dialogChannel())){
+                trackDialogue(x.index,record[2]);
+                // The disc counts four participants. Extra acknowledgements
+                // belong to the logical roster only, never repeat the disc's
+                // close or page-finished handler through physical P4.
+                if(record[2]==3 || record[2]==4){
+                    std::fprintf(stderr,"[room] dialogue ack P%u type=%u tick=%u remaining=%x\n",
+                                 x.index+1,record[2],loop.tick,loop.closingSeats);
+                    continue;
+                }
+            }
+            auto handler=ld32(layout().table+4*record[0]);
+            if(handler!=discAddr::inventoryHandler() && handler!=layout().handler &&
+               handler!=regional(0x1c5d28,0x1c6a20u) && handler!=regional(0x22ee2c,0x230104u))return false;
+            auto worn=[&](){
+                unsigned count=0;
+                for(unsigned i=0;i<17;++i)count+=ld32(row+0x43f0+i*4)!=0;
+                return count;
+            };
+            auto before=worn();
+            std::memset(g_ram+payload,0,commandBytes);
+            std::memcpy(g_ram+payload,record+2,record[1]);
+            Cpu c{};c.budget=4000000;
+            set32(c.r[29],top);set32(c.r[31],0x100000);
+            set32(c.r[4],payload);set32(c.r[5],record[1]);
+            if(record[0]==3 && record[2]==3){
+                x.gatePending=true;
+                continue;
+            }
+            call(c,handler,0);
+            if(c.pc!=0x100000 || ld32(row+0x43d8)!=x.actor || ld32(x.actor+968)!=3){
+                std::fprintf(stderr,"[room] extra action failed P%u pc=%x channel=%u type=%u\n",x.index+1,c.pc,record[0],record[2]);
+                return false;
+            }
+            if(record[0]==inv && record[2]==7)
+                std::fprintf(stderr,"[room] five native skill P%u remaining %u rank %u\n",x.index+1,ld32(row+0xe8),ld8(row+0xef));
+            std::fprintf(stderr,"[room] five native inventory P%u type=%u tick=%u worn=%u -> %u channel=%u\n",
+                         x.index+1,record[2],loop.tick,before,worn(),record[0]);
+        }
+    }
+    std::memcpy(x.hero,g_ram+row,sizeof x.hero);
+    return true;
+}
+
+static bool extraInventory(bool validateOnly=false,unsigned stale=0){
+    for(auto& x:nativeProbe::extras){
+        if(validateOnly && x.enabled && (stale&(1u<<x.index)))continue;
+        if(!dispatchExtraInventory(x,validateOnly)){
+            std::fprintf(stderr,"[room] native inventory rejected P%u tick=%u\n",x.index+1,loop.tick);
+            return false;
+        }
+    }
+    return true;
+}
+
+// The world always runs in P1..P5 order. Give P5's local inventory,
+// camera and controller a normal fourth-seat view between world steps.
+static void fifthLocalView(bool show){
+    auto& x=nativeProbe::localExtra();
+    if(!x.enabled || five::local<4 || !x.actor || x.localView==show || x.thread)return;
+    five::parkedMotion[x.index-4].exchange(g_ram);
+    const unsigned row=discAddr::party()+3*0x4c30;
+    std::swap_ranges(std::begin(x.hero),std::end(x.hero),g_ram+row);
+    auto& visible=five::scheduledActors[x.index-4];
+    visible=x.actor;
+    if(show)std::memcpy(&visible,x.hero+0x43d8,4);
+    five::scheduledActor=five::scheduledActors[0];
+    x.localView=show;
+}
+#include "rta_authority_heroes.inc"
+#include "rta_authority_world.inc"
+#include "rta_authority_lifecycle.inc"
+#include "rta_authority_drops.inc"
+#include "rta_authority_decisions_world.inc"
+#include "rta_authority_combat.inc"
+#include "rta_authority_recovery.inc"
+#include "rta_authority.inc"
+#include "rta_authority_quests.inc"
+#include "rta_authority_scripts.inc"
+#include "rta_authority_transactions.inc"
+
+static bool commitHostStep(){
+    if(!transaction::commit())return false;
+    authorityHeroes::presentParty();
+    if(!localSeat)return true;
+    using namespace authorityRecovery;
+    unsigned flags=0;
+    if(combatDecision::needsRefresh() || worldDecision::needsRefresh() ||
+       transaction::needsRefresh())flags|=world|heroes;
+    if(scriptDecision::needsRefresh() || questDecision::needsRefresh())flags|=checks;
+    if(flags){
+        corrected(flags);
+        loop.recovery.pending|=authorityHeroes::pendingMask;
+        saveAccess.setRecovering(true);
+    }
+    if(scriptDecision::pending() || questDecision::pending())saveAccess.setRecovering(true);
+    return true;
+}
+
+// PAL 1ED030 can initialize deathTask during local setup, before the
+// negotiated simulation clock starts. Later resets already use that
+// clock via rta_simulation.py. Convert only untouched four-second timers
+// once, never a running countdown on subsequent area transitions.
+static void startSimulationClock(){
+    if(!useUsSimulation || champions::room::usTiming)return;
+    if(nativeProbe::profile()==&nativeProbe::eu){
+        unsigned converted=0;
+        auto normalize=[&](unsigned p){
+            if(ld16(p)==200){st16(p,240);++converted;}
+        };
+        normalize(0x4f8a94); // party defeat
+        for(unsigned i=0;i<4;++i)normalize(0x4f9da8+2*i); // individual revival
+        if(converted)std::fprintf(stderr,"[room] normalized %u PAL death timers at simulation start\n",converted);
+    }
+    champions::room::usTiming=true;
+}
+// A dialogue open can follow a player action in the same BD3F batch.
+// Inspect record boundaries only, never payload bytes that happen to match
+// the channel. The normal validators still own the payload and seat checks.
+static bool dialogueOpen(const unsigned char* tail){
+    const unsigned channel=ld32(discAddr::dialogChannel());
+    for(unsigned pos=0;pos<tail[1];){
+        const unsigned remaining=tail[1]-pos;
+        if(remaining<2)return false;
+        const auto p=tail+2+pos;
+        const unsigned length=2+p[1];
+        if(length>remaining)return false;
+        if(length>=3 && p[0]==channel && !p[2])return true;
+        pos+=length;
+    }
+    return false;
+}
+// Commit only the actions the host validated against the canonical roster.
+// A relay input is an intent. Require the identical ordered batch from P1
+// before resolving item tokens, consuming a gem or advancing dialogue.
+static bool approveDiscActions(){
+    using namespace nativeProbe;
+    const unsigned count=authorityHeroes::roster();
+    if(count<2 || count>five::limit)return false;
+    unsigned char batch[20+five::limit*tailBytes]{};
+    unsigned length=20,mask=0,pending=loop.checkReplies,deny=0;
+    unsigned opener=loop.speaker,stale=0;
+    for(unsigned i=0;i<count;++i){
+        auto tail=i<4?loop.tails[i]:extras[i-4].tail;
+        if(tail[1]>commandBytes)return false;
+        if(tail[1]){
+            mask|=1u<<i;
+            if(!localSeat && staleDialogue(i,tail)){
+                stale|=1u<<i;
+                std::fprintf(stderr,"[room] host denied late dialogue P%u tick=%u type=%u speaker=%u closing=%x\n",
+                             i+1,loop.tick,tail[4],loop.speaker,loop.closingSeats);
+            }else if(!localSeat && i<4 && !liveBatch(i,tail,DiscStage::validate,&pending,i))return false;
+            // Two simultaneous NPC interactions must not take turns owning
+            // the same scene. P1 grants the first seat's whole interaction.
+            // Never discard just one part of a compound transaction.
+            if(!localSeat && dialogueOpen(tail)){
+                if(opener==five::limit)opener=i;
+                else if(opener!=i)deny|=1u<<i;
+            }
+        }
+        std::memcpy(batch+length,tail,2+tail[1]);
+        length+=2+tail[1];
+    }
+    if(!mask)return true;
+    if(!localSeat && !extraInventory(true,stale))return false;
+    deny|=stale;
+    if(!++authoritySerial)return false;
+    const unsigned header[]={0x31434143,authoritySerial,loop.tick,count};
+    std::memcpy(batch,header,sizeof header);
+    std::memcpy(batch+16,&deny,4);
+    static unsigned char reply[authorityLimit+4];
+    if(!localSeat)std::memcpy(reply,batch,length);
+    else reply[0]=0;
+    if(!callLauncher(22,localSeat?1:length,areaKey,reply))return false;
+    unsigned received;
+    std::memcpy(&received,reply+authorityLimit,4);
+    if(received!=length || std::memcmp(batch,reply,16) ||
+       std::memcmp(batch+20,reply+20,length-20))return false;
+    std::memcpy(&deny,reply+16,4);
+    if(deny&~mask)return false;
+    for(unsigned i=0;i<count;++i)if(deny&(1u<<i)){
+        auto tail=i<4?loop.tails[i]:extras[i-4].tail;
+        if(!dialogueOpen(tail) && !dialogueIntent(tail))return false;
+        tail[1]=0;
+    }
+    if(os::env("RTA_FRAME_TEST")=="1")
+        std::fprintf(stderr,"[room] host actions serial=%u tick=%u mask=%x\n",authoritySerial,loop.tick,mask);
+    return true;
+}
 bool startDiscFrame(Cpu &cpu){
     using namespace nativeProbe;
     if(!loop.collecting)return false;
@@ -4587,11 +6365,30 @@ bool startDiscFrame(Cpu &cpu){
         fail();
         return false;
     }
+    if(extra.enabled && five::local>=4){
+        auto& extra=localExtra();
+        fifthLocalView(false);
+        std::swap(extra.pad,loop.input[3]);
+        std::swap(extra.view,loop.view[3]);
+        std::swap(extra.tail,loop.tails[3]);
+        std::swap(extra.pickupPressed,pickupPressed[3]);
+        std::swap(extra.requestedId,requestedId[3]);
+    }
+    if(hostAuthority && !approveDiscActions()){
+        saveAccess.setRecovering(true);
+        std::fprintf(stderr,"[room] host action rejected tick=%u P%u\n",loop.tick,participant());
+        fail(problem?problem:commandProblem);
+        return false;
+    }
+    if(hostAuthority)transaction::beforeActions();
     unsigned pending=loop.checkReplies;
     for(unsigned i=0;i<seats;++i){
         auto tail=loop.tails[i];
         if(!tail[1])continue;
         if(!liveBatch(i,tail,DiscStage::dispatch,&pending)){fail();return false;}
+    }
+    if(!extraInventory()){
+        fail(itemProblem);return false;
     }
     loop.checkReplies=pending;
     if(!loop.tick){
@@ -4637,6 +6434,7 @@ bool startDiscFrame(Cpu &cpu){
         std::memcpy(loop.table,g_ram+layout().records,sizeof loop.table);
         for(unsigned i=0;i<seats;++i){
             const auto row=loop.table+i*0x44e0;
+            if(retiredGuests&(1u<<i))row[0x44d5]=1;
             if(std::memcmp(row,session.roster[i],8) || row[0x44d4]!=(i==localSeat) || row[0x44c0]!=1){
                 fail();return false;
             }
@@ -4652,7 +6450,7 @@ bool startDiscFrame(Cpu &cpu){
         }
         loop.controlHash=2166136261u;
         loop.tick=1;
-        std::fprintf(stderr,"[room] disc scheduler started P%u input %u\n",localSeat+1,sequence);
+        std::fprintf(stderr,"[room] disc scheduler started P%u input %u\n",participant(),sequence);
     }
     // 139E88 repacks only the local player. Remote records must pass
     // through 13B5D0 after stripping the launcher's private menu markers.
@@ -4722,7 +6520,7 @@ bool startDiscFrame(Cpu &cpu){
             const unsigned hero=layout().record+i*0x4c30;
             commitSpecialization(hero,tail[5]);
             std::fprintf(stderr,"[room] specialization tick %u P%u slot %u\n",loop.tick,i+1,tail[5]);
-            if(i==localSeat){
+            if(i==localSeat && !(extra.enabled && five::local>=4)){
                 loop.queuedSpecialization=0;
                 loop.specializationSent=false;
             }
@@ -4730,18 +6528,21 @@ bool startDiscFrame(Cpu &cpu){
         }
         if(tail[1]){
             for(unsigned offset=0;offset<tail[1];){
-                const auto record=tail+2+offset;
+                auto record=tail+2+offset;
                 unsigned type=record[1]?record[2]:256;
+                if(extra.enabled && i==3 && isDiscChat(record[0])){
+                    onlineChat.receive(i,record+5,type);
+                    const unsigned bytes=record[1]+2;
+                    std::memmove(record,record+bytes,tail[1]-offset-bytes);
+                    tail[1]-=bytes;
+                    continue;
+                }
                 if(record[0]==3 && type==6)loop.departing|=1u<<i;
                 if(record[0]==3 && type==4)loop.announced|=1u<<record[3];
                 if(record[0]==ld32(discAddr::dialogChannel())){
                     // Localized speech can finish on different ticks. Only
                     // release the speaker after all seats have acknowledged.
-                    if(type==0){loop.speaker=i;loop.closingSeats=(1u<<seats)-1;}
-                    if(type==3){
-                        loop.closingSeats&=~(1u<<i);
-                        if(!useUsSimulation || !loop.closingSeats)loop.speaker=4;
-                    }
+                    trackDialogue(i,type);
                 }
                 std::fprintf(stderr,"[room] disc dispatch tick %u P%u channel %u type %u\n",
                              loop.tick,i+1,record[0],type);
@@ -4755,12 +6556,44 @@ bool startDiscFrame(Cpu &cpu){
             st32(slot+16,first);st32(slot+20,tail[1]);
             tail[1]=0;
         }
+        // Append to the private 8 KiB consumer ring, never the bounded wire
+        // packet. Only validated extra commands can carry a logical index.
+        if(i==3 && extra.enabled){
+            unsigned length=ld32(slot+20);
+            unsigned first=length?ld32(slot+16):i==localSeat?(ld32(row+0x44ac)+4096)&8191:0;
+            for(auto& x:extras)if(x.enabled && x.gatePending){
+                x.gatePending=false;
+                const unsigned char gate[]={3,2,3,static_cast<unsigned char>(x.index)};
+                for(auto byte:gate)st8(row+0x24ac+((first+length++)&8191),byte);
+                st32(slot+16,first);st32(slot+20,length);
+                std::fprintf(stderr,"[room] native gate queued P%u tick=%u\n",x.index+1,loop.tick);
+            }
+        }
     }
     loop.latched=false;
     // Start simulation after the local title/menu sequence. PAL menus,
     // offline play and save data retain their native representation.
-    if(areaKey && useUsSimulation)champions::room::usTiming=true;
+    if(areaKey)startSimulationClock();
     loop.presenting=false;loop.running=true;loop.consumed=loop.seen=0;
+    if(hostAuthority){
+        if(!authorityStep() || !transaction::start()){
+            std::fprintf(stderr,"[room] authority rejected serial=%u tick=%u area=%08x P%u\n",authoritySerial,loop.tick,areaKey,participant());
+            saveAccess.setRecovering(true);
+            std::memcpy(g_ram+layout().records,loop.rows,sizeof loop.rows);
+            std::memcpy(g_ram+discAddr::session(),loop.saved,sizeof loop.saved);
+            st8(layout().online,0);
+            loop.running=false;
+            fail(problem?problem:inputProblem);
+            return false;
+        }
+    }else stepCheckpointRevival();
+    // 1DB914 exempts solo sessions from the automatic 240-tick exit.
+    // Keep manual Exit Multiplayer available when the last guest crashed.
+    if(!localSeat && crashedGuests && (activeSeats() & ~crashedGuests)==1){
+        const auto solo=regional(0x4f85c5,0x4f9ec5u);
+        loop.savedSolo=ld8(solo);
+        st8(solo,1);
+    }
     set32(cpu.r[4],1);set32(cpu.r[31],regional(0x32326c,0x324500u));
     return true;
 }
@@ -4769,12 +6602,32 @@ bool startDiscFrame(Cpu &cpu){
 // exists when all controller records have already been confirmed.
 bool presentDiscFrame(Cpu &cpu){
     if(!loop.running || loop.presenting || loop.reset)return false;
+    if(five::active && five::local>=4 && (loop.tick==375 || loop.tick==465 || loop.tick%300==0) &&
+       os::env("RTA_FIVE_REPLAY")=="1"){
+        const auto& x=nativeProbe::localExtra();
+        const unsigned clone=ld32(discAddr::actor());
+        if(x.enabled && x.actor && clone>=0x100000 && clone<=kRamSize-0x590){
+            float owner[2],predicted[2];
+            std::memcpy(owner,g_ram+x.actor+16,sizeof owner);
+            std::memcpy(predicted,g_ram+clone+16,sizeof predicted);
+            std::fprintf(stderr,"[room] native camera P%u tick=%u view=%u owner=%.3f,%.3f clone=%.3f,%.3f\n",
+                         five::local+1,loop.tick,unsigned(x.localView),owner[0],owner[1],predicted[0],predicted[1]);
+        }
+    }
     if(ld32(discAddr::actor()) && (++loop.predictions<=3 || loop.predictions%300==0))
         std::fprintf(stderr,"[room] disc prediction P%u tick %u cursor %u horizon %u actor %x previous %x\n",
                      localSeat+1,loop.tick,ld32(regional(0x44fdcc,0x4516ccu)),ld32(regional(0x4027a4,0x4040a4u)),ld32(discAddr::actor()),loop.actor);
+    // Validate outcomes against simulation seats before projecting the local camera.
+    if(hostAuthority)fifthLocalView(false);
+    if(hostAuthority && !commitHostStep()){
+        saveAccess.setRecovering(true);
+        loop.authorityFailure=true;
+        return false;
+    }
     // Keep camera effects out of the next confirmed simulation tick.
     loop.simulationSeed=ld32(discAddr::seed());
     loop.presenting=true;
+    fifthLocalView(true);
     set32(cpu.r[4],0);set32(cpu.r[31],regional(0x32326c,0x324500u));
     return true;
 }
@@ -4898,9 +6751,471 @@ static void verifyEquipment(unsigned hero){
     std::memcpy(g_ram,saved.data(),saved.size());
 }
 
+// The disc streams ten equipment banks per physical seat. Replay its
+// sizing pass for each distinct race sharing P4, keeping the running
+// maxima on the guest stack. Allocate once with the original race tag.
+bool nextEquipmentRace(Cpu& cpu){
+    using namespace nativeProbe;
+    if(!extra.enabled || !five::active || cpu.r[30].w[0]!=3 ||
+       ld32(discAddr::players())!=4)return false;
+    const unsigned sp=cpu.r[29].w[0];
+    if(sp<0x100000 || sp>kRamSize-0x640)return false;
+    const unsigned original=ld32(layout().record+3*0x4c30+84);
+    const unsigned current=ld32(sp+0x5d4);
+    if(original>=12 || current>=12)return false;
+    unsigned seen=1u<<original;
+    bool advance=current==original;
+    for(unsigned i=4;i<five::capacity;++i){
+        const unsigned race=extras[i-4].hero[84];
+        if(race>=12 || (seen&(1u<<race)))continue;
+        seen|=1u<<race;
+        if(advance){
+            st32(sp+0x5d4,race);
+            std::fprintf(stderr,"[room] sizing shared equipment race=%u next=%u P%u\n",current,race,i+1);
+            return true;
+        }
+        advance=race==current;
+    }
+    if(advance)st32(sp+0x5d4,original);
+    return false;
+}
+
+// Extend only the resource pass, never the disc party count. Each loader
+// uses SP+48 for the archive filename (at most 16 bytes), SP+208 for the
+// appearance filename and SP+272 for its counter. A private prefix in the
+// unused middle of this frame survives yields during asynchronous reads.
+unsigned extraRaceAssets(Cpu &cpu,bool finish){
+    using namespace nativeProbe;
+    if(!extra.enabled || !five::active)return 0;
+    const unsigned sp=cpu.r[29].w[0], scratch=sp+112;
+    if(sp<0x100000 || sp>kRamSize-368 || ld32(sp+272)!=4 ||
+       ld32(discAddr::players())!=4)return 0;
+    // Carry the extra row index in this loader frame across asynchronous reads.
+    auto index=finish?ld32(scratch+88):4u;
+    if(index<4 || index>=five::capacity)return 0;
+    if(finish){
+        auto& x=extras[index-4];
+        if(cpu.r[21].w[0]!=scratch+80)return 0;
+        // Native lookup can replace absent hairstyle parts with -1.
+        std::memcpy(x.hero+32,g_ram+scratch+32,4);
+        x.raceReady=true;
+        std::fprintf(stderr,"[room] five native assets P%u race=%u\n",
+                     x.index+1,ld32(scratch+84));
+        if(++index==five::capacity)return 3;
+    }
+    auto& x=extras[index-4];
+    st32(scratch+88,index);
+    x.raceReady=false;
+    std::memcpy(g_ram+scratch,x.hero,88);
+    const unsigned race=ld32(scratch+84);
+    if(race>=12)return 0;
+    set32(cpu.r[21],scratch+80);
+    set32(cpu.r[23],scratch-layout().record);
+    set32(cpu.r[3],sp+48);
+    for(unsigned i=4;i<index;++i)if(extras[i-4].hero[84]==race)return 2;
+    // Reuse a resident model, but still request this hero's skin and hair.
+    for(unsigned i=0;i<4;++i)if(ld32(layout().record+i*0x4c30+84)==race)return 2;
+    return 1;
+}
+
+static bool constructExtraActor(nativeProbe::ExtraActor& x){
+    using namespace nativeProbe;
+    const unsigned row=discAddr::party()+3*0x4c30, pad=discAddr::pads()+3*88;
+    const unsigned allocate=regional(0x14fdb8,0x14fda8u);
+    constexpr unsigned top=0x1fff000;
+    Preserve<0x8000> stack(top-0x8000);
+    Preserve<0x4c30> hero(row);
+    Preserve<88> controller(pad);
+    Preserve<2> view(regional(0x5d0bc6,0x5d35c6u));
+    Preserve<4> seed(discAddr::seed());
+    auto run=[&](unsigned entry,unsigned a,unsigned b=0,unsigned d=0,unsigned e=0){
+        Cpu c{};c.budget=4000000;
+        set32(c.r[29],top);set32(c.r[31],0x100000);
+        set32(c.r[4],a);set32(c.r[5],b);set32(c.r[6],d);set32(c.r[7],e);
+        call(c,entry,0);
+        if(c.pc!=0x100000){
+            std::fprintf(stderr,"[room] five guest %x stopped at %x\n",entry,c.pc);
+            return 0u;
+        }
+        return entry==allocate?c.r[2].w[0]:1u;
+    };
+    auto fourth=ld32(row+0x43d8);
+    if(fourth<0x100000 || fourth>kRamSize-0x590 || ld32(fourth+968)!=3)return false;
+    five::Snapshot pos{};
+    if(!authorityHeroes::spawnAnchor(fourth,pos))return false;
+    unsigned fourthRace=ld32(row+84);
+    five::BorrowMotion motion(g_ram,x.index);
+    std::memcpy(g_ram+row,x.hero,sizeof x.hero);
+    // Never let the constructor attempt a full select2.lmp allocation
+    // after the area has consumed the remainder of the guest heap.
+    bool resident=x.raceReady;
+    for(unsigned i=0;i<3;++i)resident|=ld32(row+84)==ld32(discAddr::party()+i*0x4c30+84);
+    resident|=ld32(row+84)==fourthRace;
+    if(!resident){
+        std::fprintf(stderr,"[room] five native missing race %u\n",ld32(row+84));
+        return false;
+    }
+    if(!x.inventoryReady){
+        if(!ld32(row+0xac))st32(row+0xac,ld32(row+0xb0));
+        if(!run(regional(0x216ea8,0x217ad8u),3))return false;
+        st8(row+0x4c24,0);
+        if(!run(regional(0x1be1d8,0x1beef8u),3))return false;
+        x.inventoryReady=true;
+    }
+    x.actor=run(allocate,0x590);
+    if(x.actor<0x100000 || x.actor>kRamSize-0x590 || x.actor==fourth)return false;
+    Preserve<16> spawn(top+64);
+    if(x.gateReturn){
+        float anchor[3];
+        std::memcpy(anchor,x.hero+0x44,12);
+        for(float coordinate:anchor)if(!(std::abs(coordinate)<1e6f))x.gateReturn=false;
+    }
+    if(x.gateReturn)std::memcpy(g_ram+top+64,x.hero+0x44,12);
+    else std::memcpy(g_ram+top+64,&pos.x,12);
+    if(!run(regional(0x1a1d28,0x1a2680u),x.actor,top+64,pos.heading,3))return false;
+    std::memcpy(x.controller,g_ram+pad,88);
+    std::fprintf(stderr,"[room] five constructed P%u actor=%x alongside=%x tick=%u\n",
+                 x.index+1,x.actor,fourth,loop.tick);
+    if(!x.gateReturn)projection::separateSpawn(x.actor,x.index,fourth);
+    else if(gateReplay.phase==GateReplay::returning &&
+            !std::memcmp(g_ram+x.actor+16,x.hero+0x44,12))++gateReplay.anchors;
+    x.gateReturn=false;
+    // A level's initial checkpoint can predate the first extra actor tick.
+    // Use the actual connected spawn until the next checkpoint replaces it.
+    x.checkpoint.capture(x.actor);
+    std::memcpy(x.hero,g_ram+row,sizeof x.hero);
+    five::scheduledActors[x.index-4]=x.actor;
+    five::scheduledActor=five::scheduledActors[0];
+    return ld32(row+0x43d8)==x.actor && ld32(x.actor+968)==3;
+}
+
+static bool updateExtraActor(nativeProbe::ExtraActor& x){
+    if(!x.actor)return constructExtraActor(x);
+    // A corpse can leave the active list. Its replacement can also enter
+    // after this frame's traversal has already visited the old actor.
+    if(x.stepping || x.thread || (x.pending!=1 &&
+       !(x.pending==0 && (x.respawned || (extraDown(x) && (ld32(x.actor+12)&8))))))return false;
+    x.respawned=false;
+    x.pending=0;
+    unsigned bound;
+    std::memcpy(&bound,x.hero+0x43d8,sizeof bound);
+    if(bound!=x.actor || ld32(x.actor+968)!=3)return false;
+    ++x.updates;
+    if(loop.tick%100==0 || loop.tick==375 || loop.tick==440 || loop.tick==465){
+        float pos[3];std::memcpy(pos,g_ram+x.actor+16,12);
+        std::fprintf(stderr,"[room] five native P%u tick=%u updates=%u actor=%x xy=%.3f,%.3f stick=%u,%u automatic=%u\n",
+            x.index+1,loop.tick,x.updates,x.actor,pos[0],pos[1],x.pad[2],x.pad[3],x.automatic);
+    }
+    return true;
+}
+static void swapActorState(nativeProbe::ExtraActor& x){
+    five::parkedMotion[x.index-4].exchange(g_ram);
+    const unsigned row=discAddr::party()+3*0x4c30, pad=discAddr::pads()+3*88;
+    std::swap_ranges(std::begin(x.hero),std::end(x.hero),g_ram+row);
+    std::swap_ranges(std::begin(x.controller),std::end(x.controller),g_ram+pad);
+    std::swap(x.pickupPressed,nativeProbe::pickupPressed[3]);
+    std::swap(x.requestedId,nativeProbe::requestedId[3]);
+    auto camera=regional(0x5d0bc6,0x5d35c6u);
+    auto view=ld16(camera);
+    st16(camera,x.actorView);
+    x.actorView=view;
+    x.stepping=!x.stepping;
+}
+static void switchExtraThread(int next){
+    for(auto& x:nativeProbe::extras)if(x.stepping && x.thread!=next)swapActorState(x);
+    if(next)for(auto& x:nativeProbe::extras)if(!x.stepping && x.thread==next)swapActorState(x);
+}
+static void endExtraTurn(nativeProbe::ExtraActor& x){
+    switchExtraThread(0);
+    x.thread=0;
+    for(auto& other:nativeProbe::extras)if(other.thread)return;
+    kernel::threadChanged=nullptr;
+}
+bool extraPlayerUpdate(Cpu &cpu,unsigned){
+    using namespace nativeProbe;
+    if(!extra.enabled || !cpu.r[4].w[0])return false;
+    auto it=std::find_if(extras.begin(),extras.end(),[&](auto& a){return a.actor==cpu.r[4].w[0];});
+    if(it==extras.end())return false;
+    auto& x=*it;
+    // Reviving before the end of traversal can dispatch the new actor
+    // in the same frame as the corpse. Count the frame exactly once.
+    if(x.respawned && !x.thread){x.pending=0;x.respawned=false;}
+    if(x.thread || !kernel::current_thread() || x.pending){
+        fail(inputProblem);cpu.pc=cpu.r[31].w[0];return true;
+    }
+    x.thread=kernel::current_thread();
+    x.callerStack=cpu.r[29].w[0];
+    x.actorView=x.view;
+    kernel::threadChanged=switchExtraThread;
+    switchExtraThread(x.thread);
+    // Only the pad decoder is synchronous. Run the actor on the original
+    // scheduler stack so waits during cutscenes resume at their real PC.
+    constexpr unsigned top=0x1fff000;
+    const unsigned pad=discAddr::pads()+3*88;
+    Preserve<0x1040> scratch(top-0x1000);
+    std::memcpy(g_ram+top+32,x.pad,8);
+    std::memcpy(g_ram+top+48,x.buttons,8);
+    st16(top+40,x.view);
+    Cpu c{};c.budget=200000;
+    set32(c.r[29],top);set32(c.r[31],0x100000);
+    set32(c.r[4],pad);set32(c.r[5],top+32);set32(c.r[6],top+48);
+    call(c,regional(0x174410,0x1746f4u),0);
+    if(c.pc!=0x100000){
+        endExtraTurn(x);
+        fail(inputProblem);cpu.pc=cpu.r[31].w[0];return true;
+    }
+    std::memcpy(x.buttons,g_ram+top+48,8);
+    return false;
+}
+void extraPlayerReturn(Cpu &cpu){
+    for(auto& x:nativeProbe::extras)if(x.stepping && cpu.r[29].w[0]+regional(3840,3856u)==x.callerStack){
+        endExtraTurn(x);
+        ++x.pending;
+        return;
+    }
+}
+// Disposable hub replay. Exercise the native placed/drop entry points,
+// inventory limit checks and wallet with each possible fourth-row owner.
+// Replace just the ground object's virtual destructor with its state setter
+// so the synthetic object never enters or releases the disc's object pool.
+static bool nativeLootReplay(){
+    using namespace nativeProbe;
+    constexpr unsigned top=0x1fff000,obj=top+32,item=obj+328;
+    Preserve<0x8800> scratch(top-0x8000);
+    auto field=[](unsigned i,unsigned offset){
+        if(i<4)return ld32(discAddr::party()+i*0x4c30+offset);
+        unsigned v;
+        std::memcpy(&v,extras[i-4].hero+offset,4);
+        return v;
+    };
+    auto gems=[&](unsigned i){
+        constexpr unsigned bag=0x130+2*0x1208;
+        unsigned count=field(i,bag+0x1200),n=0;
+        for(unsigned j=0;j<count && j<64;++j)
+            if(field(i,bag+j*72)==discAddr::testGem())n+=field(i,bag+j*72+4)&65535u;
+        return n;
+    };
+    for(unsigned seat=3;seat<=five::capacity;++seat){
+        bool shared=seat==five::capacity;
+        const unsigned owner=shared?five::capacity-1:seat;
+        unsigned before[8]{},gold[8]{};
+        for(unsigned i=0;i<five::capacity;++i){
+            before[i]=gems(i);
+            gold[i]=field(i,228);
+        }
+        std::memset(g_ram+obj,0,0x400);
+        st32(obj+72,obj+640);
+        st32(obj+652,regional(0x155108,0x1550e8u));
+        st32(item,discAddr::testGem());st16(item+4,1);st8(item+33,255);
+        for(unsigned j=0;j<4;++j)st16(item+36+j*8,65535);
+        if(shared)st8(item+12,128);
+        auto run=[&](unsigned entry,unsigned a,unsigned b,unsigned amount){
+            Cpu c{};c.budget=2000000;
+            set32(c.r[29],top);set32(c.r[31],0x100000);
+            set32(c.r[4],a);set32(c.r[5],b);set32(c.r[6],amount);
+            call(c,entry,0);
+            return c.pc==0x100000;
+        };
+        if(owner>=4)swapActorState(extras[owner-4]);
+        unsigned actor=ld32(nativeBattle::fourth()+0x43d8);
+        bool ok=run(shared?regional(0x159b38,0x159b2cu):regional(0x155020,0x155000u),obj,3,0);
+        if(!shared)ok&=run(regional(0x1dc268,0x1dd008u),3,actor+16,17+owner);
+        if(owner>=4)swapActorState(extras[owner-4]);
+        for(unsigned i=0;i<five::capacity;++i){
+            if(gems(i)!=before[i]+(shared || i==owner) ||
+               field(i,228)!=gold[i]+(!shared && i==owner?17+owner:0)){
+                std::fprintf(stderr,"[room] native loot unexpected P%u gems=%u->%u gold=%u->%u\n",
+                    i+1,before[i],gems(i),gold[i],field(i,228));
+                ok=false;
+            }
+        }
+        std::fprintf(stderr,"[room] native loot P%u shared=%u despawn=%u verified=%u\n",
+            owner+1,unsigned(shared),ld8(obj+570),unsigned(ok && ld8(obj+570)==3));
+        if(!ok || ld8(obj+570)!=3)return false;
+    }
+    return true;
+}
+
+// Use the same local producers as the equipment menu for both resident
+// and extended seats. The caller must present this client's hero first.
+static void replayEquipment(bool remove){
+    if(auto item=discItem(localSeat,1,0)){
+        constexpr unsigned top=0x1fff000;
+        nativeProbe::Preserve<4096> scratch(top-4096);
+        Cpu c{};c.budget=200000;
+        set32(c.r[29],top);set32(c.r[31],0x100000);
+        set32(c.r[4],localSeat);set32(c.r[5],item);set32(c.r[6],0);
+        call(c,remove?regional(0x1c5840,0x1c6538u):regional(0x1c5800,0x1c64f8u),0);
+        std::fprintf(stderr,"[room] five P%u equipment request tick=%u return=%x\n",five::local+1,loop.tick,c.pc);
+    }
+}
+
+// Rotate the buyer while every other client optionally changes equipment
+// on exactly the same inputs. Verify all results on every peer.
+static void nativeShopReplay(bool concurrent){
+    using namespace nativeProbe;
+    constexpr unsigned bag=0x130+2*0x1208;
+    const unsigned owner=(concurrent?0:3)+(loop.tick-1140)/50,phase=(loop.tick-1140)%50;
+    if(owner>=five::capacity || (phase && phase!=20 && phase!=40))return;
+    auto row=[](unsigned i)->unsigned char*{
+        return i<4?g_ram+discAddr::party()+i*0x4c30:extras[i-4].hero;
+    };
+    auto field=[&](unsigned i,unsigned offset){
+        unsigned value;
+        std::memcpy(&value,row(i)+offset,4);
+        return value;
+    };
+    auto worn=[&](unsigned i){
+        unsigned mask=0;
+        for(unsigned slot=0;slot<17;++slot)
+            if(field(i,0x43f0+4*slot))mask|=1u<<slot;
+        return mask;
+    };
+    static unsigned money[8],count[8],paid,equipment[8],changed;
+    static bool bought,isolated;
+    const unsigned stock=discAddr::stock()+2*0x1208;
+    if(!phase){
+        bought=false;isolated=true;changed=0;
+        const unsigned budget=1500;
+        std::memcpy(row(owner)+228,&budget,4);
+        for(unsigned i=0;i<five::capacity;++i){
+            money[i]=field(i,228);
+            count[i]=field(i,bag+0x1200);
+            equipment[i]=worn(i);
+        }
+        std::memset(g_ram+stock,0,72);
+        st32(stock,discAddr::testGem());st16(stock+4,1);st8(stock+33,255);
+        for(unsigned j=0;j<4;++j)st16(stock+36+j*8,65535);
+        st32(stock+0x1200,1);
+    }else{
+        unsigned restored=0;
+        for(unsigned i=0;i<five::capacity;++i)if(i!=owner){
+            isolated&=money[i]==field(i,228) && count[i]==field(i,bag+0x1200);
+            const unsigned now=worn(i),before=equipment[i];
+            if(phase==20)changed+=now!=before && (now&before)==now;
+            else restored+=now==before;
+        }
+        isolated&=worn(owner)==equipment[owner];
+        if(phase==20){
+            paid=field(owner,228);
+            bought=paid<money[owner] && count[owner]<64 && field(owner,bag+0x1200)==count[owner]+1 &&
+                   field(owner,bag+72*count[owner])==discAddr::testGem();
+            if(!bought && !concurrent)return;
+        }else{
+            bool sold=bought && field(owner,228)>paid && field(owner,bag+0x1200)==count[owner];
+            std::fprintf(stderr,"[room] native shop P%u buy=%u sale=%u isolated=%u gold=%u/%u/%u count=%u/%u\n",
+                owner+1,unsigned(bought),unsigned(sold),unsigned(isolated),money[owner],paid,field(owner,228),
+                count[owner],field(owner,bag+0x1200));
+            if(concurrent)
+                std::fprintf(stderr,"[room] native concurrent P%u changed=%u restored=%u\n",owner+1,changed,restored);
+            return;
+        }
+    }
+    if(five::local!=owner){
+        if(concurrent){
+            fifthLocalView(true);
+            replayEquipment(!phase);
+        }
+        return;
+    }
+    if(phase && !bought)return;
+    // A local sale looks up the item from its active player row.
+    fifthLocalView(true);
+    constexpr unsigned top=0x1fff000;
+    Preserve<4096> scratch(top-4096);
+    Cpu c{};c.budget=200000;
+    set32(c.r[29],top);set32(c.r[31],0x100000);
+    set32(c.r[4],localSeat);set32(c.r[5],phase?count[owner]:stock);
+    set32(c.r[6],phase?2:0);set32(c.r[7],phase?8:0);
+    set32(c.r[8],74);set32(c.r[9],1);set32(c.r[10],phase?1:2);
+    call(c,phase?regional(0x1d1330,0x1d2080u):regional(0x1c5f78,0x1c6c98u),0);
+}
+
+// Private read-only fixture. Apply the same lethal fall as the checkpoint
+// test to every player once. Never set the HP, death flags or respawn state
+// here: only the real player task and level loader may advance recovery.
+static void nativeWipeReplay(){
+    using namespace nativeProbe;
+    auto& replay=wipeReplay;
+    if(replay.phase==WipeReplay::recovered ||
+       (replay.phase==WipeReplay::ready && loop.tick!=1600))return;
+    unsigned actors[five::limit]{},up=0,down=0,dead=0;
+    for(unsigned i=0;i<five::capacity;++i){
+        const auto* row=i<4?g_ram+discAddr::party()+0x4c30*i:extras[i-4].hero;
+        float hp;
+        std::memcpy(&hp,row+0xac,4);
+        std::memcpy(&actors[i],row+0x43d8,4);
+        const unsigned actor=actors[i];
+        if(!fifth::melee::valid(actor) || ld32(actor+968)!=std::min(i,3u) ||
+           (i>=4 && actor!=extras[i-4].actor) ||
+           std::find(actors,actors+i,actor)!=actors+i){
+            replay.stable=0;
+            if(loop.tick%100==0)
+                std::fprintf(stderr,"[room] native wipe waiting for actor P%u tick=%u\n",i+1,loop.tick);
+            return;
+        }
+        up+=hp>0 && !(ld32(actor+12)&8);
+        down+=hp<=0;
+        dead+=(ld32(actor+12)&8)!=0;
+    }
+    if(replay.phase==WipeReplay::ready){
+        if(up!=five::capacity)return;
+        for(unsigned i=0;i<five::capacity;++i){
+            st32(actors[i]+732,0);
+            st32(actors[i]+200,std::bit_cast<unsigned>(1000000.f));
+        }
+        replay.phase=WipeReplay::falling;
+        std::fprintf(stderr,"[room] native wipe fall=%u tick=%u timer=%u revive=%u\n",up,loop.tick,
+                     ld16(regional(0x4f7194,0x4f8a94u)),ld16(regional(0x4f84a8,0x4f9da8u)));
+    }else if(replay.phase==WipeReplay::falling && down==five::capacity){
+        replay.phase=WipeReplay::down;
+        std::fprintf(stderr,"[room] native wipe down=%u tick=%u\n",down,loop.tick);
+    }else if(replay.phase==WipeReplay::down && up==five::capacity){
+        if(++replay.stable==300){
+            replay.phase=WipeReplay::recovered;
+            std::fprintf(stderr,"[room] native wipe recovered=%u stable=300 tick=%u\n",up,loop.tick);
+        }
+    }else{
+        replay.stable=0;
+        if(loop.tick%100==0)
+            std::fprintf(stderr,"[room] native wipe pending tick=%u hpZero=%u dead=%u up=%u\n",loop.tick,down,dead,up);
+    }
+}
+
+// Check the circular guest heap at confirmed frame boundaries during
+// replays. A model or inventory overrun may only hang much later, at
+// the next allocation. Never follow an unchecked guest pointer.
+static void auditPartyHeap(){
+    const unsigned head=ld32(regional(0x6dffc8,0x6e29c8u));
+    auto header=[](unsigned p){return p>=0x100000 && p<=kRamSize-28 && !(p&3);};
+    unsigned block=head;
+    for(unsigned n=0;n<65536 && header(block) && ld16(block)==0xabcd;++n){
+        const unsigned next=ld32(block+12);
+        if(!header(next) || ld32(next+16)!=block)break;
+        if(next==head){
+            if(loop.tick%300==0)
+                std::fprintf(stderr,"[room] heap verified P%u tick=%u blocks=%u\n",five::local+1,loop.tick,n+1);
+            return;
+        }
+        if(next<=block || next-block!=28ull+ld32(block+4))break;
+        block=next;
+    }
+    std::fprintf(stderr,"[room] heap invalid P%u tick=%u area=%08x block=%x caller=%x\n",
+                 five::local+1,loop.tick,areaKey,block,header(block)?ld32(block+24):0);
+}
 void finishDiscFrame(){
     if(!loop.running)return;
+    fifthLocalView(false);
     using namespace nativeProbe;
+    if(loop.savedSolo>=0){
+        st8(regional(0x4f85c5,0x4f9ec5u),loop.savedSolo);
+        loop.savedSolo=-1;
+    }
+    // Some cutscene and transition ticks have no presentation pass.
+    if(hostAuthority && !loop.presenting && !loop.authorityFailure && !commitHostStep()){
+        loop.authorityFailure=true;
+        saveAccess.setRecovering(true);
+    }
     if(!loop.presenting)loop.simulationSeed=ld32(discAddr::seed());
     else st32(discAddr::seed(),loop.simulationSeed);
     // Replay four equipment requests through the real disc producer. Simulate
@@ -5285,7 +7600,7 @@ void finishDiscFrame(){
     // reply, cadence and election block while the room owns the roster.
     static const bool checkTest=os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_SUMS")=="1";
     const bool reply=(loop.checkReplies & (1u<<localSeat)) && ld32(regional(0x4f7138,0x4f8a38u));
-    const bool service=!loop.departing && !loop.checkReplies && !ld32(regional(0x4f7134,0x4f8a34u)) && !ld32(regional(0x4f7138,0x4f8a38u));
+    const bool service=!parkedGuests && !(loop.departing & ~retiredGuests) && !loop.checkReplies && !ld32(regional(0x4f7134,0x4f8a34u)) && !ld32(regional(0x4f7138,0x4f8a38u));
     bool checkFailed=false;
     if(((loop.tick==1900 && areaKey==0xe48d64ec) || (loop.tick==3010 && areaKey==0xc4baac02)) &&
        os::env("RTA_FRAME_TEST")=="1" &&
@@ -5420,7 +7735,7 @@ void finishDiscFrame(){
     // finishDiscFrame follows presentation, with the confirmed input
     // already consumed. Opening the local browser here cannot replay it.
     if(loop.guestOffer){
-        if(loop.reset || loop.ending || loop.departing || loop.tick-loop.guestOffer>300)
+        if(loop.reset || loop.ending || (loop.departing & ~retiredGuests) || loop.tick-loop.guestOffer>300)
             loop.guestOffer=0;
         else if(!discBrowserActive && ld32(discAddr::browser())==0xffffffffu &&
                 privateSave.owner==4 && importSignal.owner==4 &&
@@ -5484,9 +7799,135 @@ void finishDiscFrame(){
             if(resolveCheckpoint(entry.object,true))
                 std::fprintf(stderr,"[room] disc checkpoint state %08x %u\n",entry.key,ld32(entry.object+0xcc));
     }
+    for(auto& extra:extras)if(extra.enabled && loop.tick && !loop.reset && !loop.ending &&
+       (!updateExtraActor(extra) ||
+        extra.updates!=loop.tick-1 || extra.automatic)){
+        std::fprintf(stderr,"[room] five native stopped tick=%u updates=%u automatic=%u actor=%x\n",
+                     loop.tick,extra.updates,extra.automatic,extra.actor);
+        fail(inputProblem);return;
+    }
+    // Use the normal command producer on the final client. The other
+    // clients must receive both scrolls through the live room.
+    if(extra.enabled && !loop.reset && !loop.ending &&
+       (loop.tick==2200 || loop.tick==400 || loop.tick==100) &&
+       os::env("RTA_FIVE_REPLAY")=="1" && os::env("RTA_NATIVE_GATE_REPLAY")=="1" &&
+       os::env("RTA_READONLY")=="1"){
+        bool outbound=gateReplay.phase==GateReplay::ready && areaKey==0xc4baac02 && loop.tick==2200;
+        bool returning=gateReplay.phase==GateReplay::outbound && areaKey==0xe48d64ec && loop.tick==400;
+        if(outbound || returning){
+            gateReplay.phase=outbound?GateReplay::outbound:GateReplay::returning;
+            if(five::local+1==five::capacity){
+                constexpr unsigned top=0x1fff000;
+                Preserve<4096> scratch(top-4096);
+                Cpu c{};c.budget=100000;
+                set32(c.r[4],3);set32(c.r[29],top);set32(c.r[31],0x100000);
+                call(c,regional(0x1de138,0x1deee0u),0);
+                if(c.pc!=0x100000){fail(inputProblem);return;}
+            }
+            std::fprintf(stderr,"[room] native gate replay P%u %s tick=%u\n",
+                         five::capacity,outbound?"outbound":"return",loop.tick);
+        }else if(gateReplay.phase==GateReplay::returning && areaKey==0xc4baac02 && loop.tick==100){
+            std::fprintf(stderr,"[room] native gate replay P%u arrived tick=100 anchors=%u\n",
+                         five::capacity,gateReplay.anchors);
+            gateReplay.phase=GateReplay::finished;
+        }
+    }
+    static const bool testWipe=os::env("RTA_NATIVE_WIPE_REPLAY")=="1" &&
+        os::env("RTA_FIVE_REPLAY")=="1" && os::env("RTA_READONLY")=="1" &&
+        os::env("ROOM_LOOPBACK_ONLY")=="1";
+    if(testWipe && extra.enabled && loop.tick && !loop.reset && !loop.ending && !loadingArea)
+        nativeWipeReplay();
+    // Private post-travel fixture. Feed the stock lethal fall damage into
+    // P5 or the last actor, then move a rescuer to a real checkpoint.
+    if(extra.enabled && !loop.reset && !loop.ending && areaKey==0xc4baac02 &&
+       five::capacity>=5 && (loop.tick==650 || loop.tick==850 || loop.tick==1000 || loop.tick==1250) &&
+       os::env("RTA_FIVE_REPLAY")=="1" && os::env("RTA_NATIVE_REVIVE_REPLAY")=="1" &&
+       os::env("RTA_READONLY")=="1"){
+        const bool early=os::env("RTA_REVIVE_P5")=="1";
+        auto& victim=extras[early?0:five::capacity-5];
+        if(loop.tick==650){
+            st32(victim.actor+732,0);
+            st32(victim.actor+200,std::bit_cast<unsigned>(1000000.f));
+        }
+        if(loop.tick==(early?850:1000)){
+            unsigned rescuer=!early && five::capacity>=7?extras[1].actor:ld32(layout().record+0x43d8);
+            for(auto& point:loop.checkpoints)if(resolveCheckpoint(point.object,true)){
+                if(fifth::melee::valid(rescuer)){
+                    std::memcpy(g_ram+rescuer+16,g_ram+point.object+16,12);
+                    std::fprintf(stderr,"[room] native rescue point=%x actor=%x\n",point.key,rescuer);
+                }
+                break;
+            }
+        }
+        std::fprintf(stderr,"[room] native revive replay P%u tick=%u down=%u delay=%u actor=%x\n",
+                     victim.index+1,loop.tick,unsigned(extraDown(victim)),victim.reviveDelay,victim.actor);
+    }
+    // Private encounter fixture. Use the same approach as rta_fifth_combat.py
+    // after the cutscene. The other players and all enemies stay untouched.
+    if(loop.tick==250 && areaKey==0xc4baac02 && five::active && (five::local==4 || extra.enabled) &&
+       (extra.enabled || profile()==&usa) && os::env("RTA_FIVE_REPLAY")=="1" &&
+       os::env("RTA_FIVE_DUEL")=="1"){
+        unsigned actor=extra.enabled?extra.actor:ld32(layout().record+3*0x4c30+0x43d8);
+        if(actor>=0x100000 && actor<=kRamSize-0x590 && ld32(actor+968)==3 && five::remote.valid()){
+            float pos[]={2927.1f,-3648.f,19.f};
+            if(!extra.enabled){
+                pos[0]=five::remote.x-660.f;
+                pos[1]=five::remote.y+207.f;
+                pos[2]=five::remote.z;
+            }
+            std::memcpy(g_ram+actor+16,pos,sizeof pos);
+            std::fprintf(stderr,"[room] five duel start %.1f %.1f\n",pos[0],pos[1]);
+        }
+    }
+    if(extra.enabled && loop.tick==1030 && !loop.reset && !loop.ending &&
+       os::env("RTA_FIVE_REPLAY")=="1" && os::env("RTA_NATIVE_LOOT_REPLAY")=="1" &&
+       os::env("RTA_READONLY")=="1" && !nativeLootReplay()){
+        fail(inputProblem);return;
+    }
+    if(extra.enabled && areaKey==0xe48d64ec && loop.tick==1100 && os::env("RTA_FIVE_REPLAY")=="1"){
+        unsigned point=1;
+        for(auto& actor:extras)if(actor.enabled)std::memcpy(actor.hero+0xe8,&point,4);
+    }
+    if(extra.enabled && areaKey==0xe48d64ec && loop.tick>=1140 && loop.tick<=1530 &&
+       !loop.reset && !loop.ending && !loadingArea && os::env("RTA_FIVE_REPLAY")=="1" &&
+       os::env("RTA_READONLY")=="1"){
+        const bool concurrent=os::env("RTA_NATIVE_INTERACTION_REPLAY")=="1";
+        if(concurrent || os::env("RTA_NATIVE_SHOP_REPLAY")=="1")nativeShopReplay(concurrent);
+    }
+    if(!loop.reset && !loop.ending && !loadingArea)fifthLocalView(true);
+    if(extra.enabled && localExtra().localView && areaKey==0xe48d64ec && loop.tick==1100 &&
+       os::env("RTA_FIVE_REPLAY")=="1"){
+        auto cls=ld32(layout().record+3*0x4c30+0x50);
+        if(cls<8){
+            constexpr unsigned top=0x1fff000;
+            Preserve<4096> scratch(top-4096);
+            Cpu c{};c.budget=10000;
+            set32(c.r[29],top);set32(c.r[31],0x100000);
+            set32(c.r[4],3);set32(c.r[5],0);set32(c.r[6],ld32(regional(0x4ef538,0x4f0e38u)+cls*0xa88));
+            call(c,regional(0x1c57b8,0x1c64b0u),0);
+        }
+    }
     // Exercise the actual destination producer independently of the menu.
-    // Only in the paired, isolated test after both sides entered the hub.
-    if(!localSeat && loop.tick==180 && areaKey==0xe48d64ec && os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_TRAVEL")=="1"){
+    // Use the same native inventory command as the two-player replay.
+    if(five::active && five::local>=4 && areaKey==0xe48d64ec &&
+       (loop.tick==700 || loop.tick==970) && os::env("RTA_FIVE_REPLAY")=="1"){
+        replayEquipment(loop.tick==700);
+    }
+    // A separate disposable library per simulated PC. Use the original
+    // online save browser, including the normal confirmation input.
+    if(extra.enabled && loop.tick==1250 && !loop.reset && !loop.ending &&
+       os::env("RTA_FIVE_REPLAY")=="1" && os::env("RTA_NATIVE_SAVE_REPLAY")=="1" &&
+       os::env("RTA_NATIVE_PARTY_SAVES")=="1" && os::env("RTA_READONLY")=="0")
+        openSaveBrowser(localSeat);
+    if(extra.enabled && loop.tick>=1250 && loop.tick<=2000 && loop.tick%50==0 &&
+       os::env("RTA_NATIVE_SAVE_REPLAY")=="1")
+        std::fprintf(stderr,"[room] save replay P%u tick=%u mode=%d owner=%u stage=%u bound=%d active=%d online=%u\n",
+            five::local+1,loop.tick,int(ld32(discAddr::browser())),privateSave.owner,
+            unsigned(privateSave.stage),int(saveAccess.nativeBound),int(discBrowserActive),ld8(layout().online));
+    // Only in an isolated test after the party entered the hub.
+    if(!localSeat && areaKey==0xe48d64ec && gateReplay.phase==GateReplay::ready && os::env("RTA_DISC_TRAVEL")=="1" &&
+       ((loop.tick==180 && os::env("RTA_FRAME_TEST")=="1") ||
+        (loop.tick==1450 && five::active && os::env("RTA_FIVE_REPLAY")=="1"))){
         unsigned char level[]="blood1";
         unsigned name=catalogLevel(level,sizeof level);
         if(name){
@@ -5509,6 +7950,9 @@ void finishDiscFrame(){
         std::fprintf(stderr,"[room] disc scheduler return %u tick %u -> %u pads %u commands %u seed %08x checksum %08x\n",
                      loop.completed,loop.tick,after,loop.consumed,loop.commands,ld32(discAddr::seed()),ld32(ring+8));
     if(loop.completed%300==0)trace.print(loop.completed);
+    static const bool auditHeap=os::env("RTA_FIVE_REPLAY")=="1";
+    if(auditHeap && extra.enabled && loop.tick && !loop.reset && !loop.ending)
+        auditPartyHeap();
     loop.actor=ld32(discAddr::actor());
     loop.cursor=ld32(regional(0x44fdcc,0x4516ccu));
     loop.tick=after;
@@ -5516,6 +7960,25 @@ void finishDiscFrame(){
     std::memcpy(g_ram+layout().records,loop.rows,sizeof loop.rows);
     std::memcpy(g_ram+discAddr::session(),loop.saved,sizeof loop.saved);
     loop.running=false;
+    if(!invalid && !loop.reset && (seats>=3 || crashedGuests) && !five::active){
+        // After the host acknowledges our exit the surviving peers can
+        // advance independently. Finish our title countdown without
+        // requiring their next input to still be in the relay history.
+        if(localSeat && (loop.departing & loop.announced & (1u<<localSeat)) &&
+           ld16(regional(0x4f6948,0x4f8248u)))loop.ending=true;
+        const unsigned gone=loop.departing & loop.announced & ~loop.active &
+                            activeSeats() & ~(1u|(1u<<localSeat));
+        if(gone){
+            retiredGuests|=gone;
+            loop.checkReplies&=~gone;
+            loop.closingSeats&=~gone;
+            if(!loop.closingSeats || (gone&(1u<<loop.speaker))){
+                loop.speaker=five::limit;
+                loop.closingSeats=0;
+            }
+            std::fprintf(stderr,"[room] P%u retired guests %x at tick %u\n",localSeat+1,gone,after);
+        }
+    }
     // 13DE68 retires the remote rows before the last player's longer
     // 1DBE14 countdown expires. Both 1DE16C announcements must have
     // passed the disc dispatcher before the pair stops waiting on BD3F.
@@ -5525,7 +7988,10 @@ void finishDiscFrame(){
         std::fprintf(stderr,"[room] disc last peer retired P%u countdown %u tick %u\n",
                      localSeat+1,ld16(regional(0x4f6948,0x4f8248u)),after);
     }
-    if(loop.reset)resetDiscLoop();
+    if(loop.authorityFailure){
+        std::fprintf(stderr,"[room] host outcome rejected tick=%u P%u\n",after,participant());
+        fail(inputProblem);
+    }else if(loop.reset)resetDiscLoop();
     else if(invalid)fail("World sync failed - rejoin from title"); // Restore the borrowed game globals before disconnecting.
 }
 
@@ -5762,10 +8228,23 @@ static void endReload(){
     previousReload=-1;
 }
 void close() {
+    hostAuthority=false;
     endReload();
+    retiredGuests=crashedGuests=parkedGuests=0;
+    returningGuest=false;
     campaign.clear();
+    worldDefeats.clear();
 
     lobbyState={};
+    fifthLocalView(false);
+    if(kernel::threadChanged==switchExtraThread){
+        switchExtraThread(0);kernel::threadChanged=nullptr;
+    }
+    five::reset();
+    nativeProbe::extras={};
+    nativeProbe::gateReplay={};
+    nativeProbe::wipeReplay={};
+    fifth::needPartyFloor.store(false);
     survivor=4;
     useUsSimulation=champions::room::usTiming=false;
     nativeProbe::discMode=false;
@@ -5831,7 +8310,9 @@ void host() {
 void align(unsigned long long frame) {
     if (state == aligning && frame % 16 == 0) {
         importSignal={};
-        saveAccess.enter(localSeat,seats);
+        const bool expanded=five::active && !os::env("RTA_NATIVE_PARTY").empty();
+        saveAccess.enter(localSeat,seats,expanded?five::local+1:0);
+        saveAccess.authoritative=hostAuthority;
         state = playing;
         std::fprintf(stderr,"[room] barrier at frame %llu\n",frame);
     }
@@ -5863,7 +8344,7 @@ void join(const std::string &ip) {
 // The server freezes membership before it gives the peers encryption keys.
 // Keep controller negotiation stopped until everyone commits a character.
 bool Lobby::ready() const {
-    if(!occupied || occupied>4 || character.empty())return false;
+    if(!occupied || occupied>(relayCapacity==five::capacity && (!con || !os::env("RTA_NATIVE_PARTY").empty()) && mode<=1?five::capacity:4u) || character.empty())return false;
     if(con){
         if(occupied<2 || mode>1 || con!=conProtocol())return false;
         for(unsigned i=0;i<occupied;++i)if(cards[i][6]!=con)return false;
@@ -5962,13 +8443,39 @@ bool Lobby::launch(){
     if(mode<=1)st32(discAddr::difficulty(),mode==1?(unsigned char)campaign[0x6c]:newDifficulty);
     committed=false;
     if(!active || !nativeProbe::discMode || seats<1 || seats>4){fail();return false;}
-    std::string rows[4];
-    for(unsigned i=0;i<seats;++i){
-        rows[i]=i==localSeat?character:std::string(0x4c30,0);
+    std::string rows[five::limit];
+    const unsigned count=five::active?five::capacity:seats;
+    for(unsigned i=0;i<count;++i){
+        rows[i]=i==(five::active?five::local:localSeat)?character:std::string(0x4c30,0);
         if(!exchangeCharacter(i,rows[i]))return false;
         if(!validHero(rows[i]) ||
            rows[i][0x50]+1!=cards[i][0] || (unsigned char)rows[i][0x58]!=cards[i][1] ||
            rows[i][0x54]!=cards[i][2] || lobbyClass(rows[i])!=cards[i][5]){fail();return false;}
+    }
+    if(five::active){
+        for(unsigned k=0;k<count-4;++k)five::install(rows[five::omitted(k)],k);
+        if(five::local<3)five::install(rows[3],4);
+        for(auto& bank:five::parkedMotion)std::memset(bank.bytes,0,sizeof bank.bytes);
+        nativeProbe::extras={};
+        auto& x=nativeProbe::extra;
+        if(os::env("RTA_NATIVE_FIVE")=="1" || !os::env("RTA_NATIVE_PARTY").empty()){
+            const bool expanded=os::env("RTA_NATIVE_PARTY")==std::to_string(count);
+            const bool writable=expanded && os::env("RTA_NATIVE_PARTY_SAVES")=="1" && os::env("RTA_READONLY")=="0";
+            if(!nativeProbe::profile() || (!expanded && (nativeProbe::profile()!=&nativeProbe::usa || mode!=0 || con)) ||
+               (!writable && os::env("RTA_READONLY")!="1")){
+                std::fprintf(stderr,"[room] Unsupported native party configuration\n");
+                fail();return false;
+            }
+            for(unsigned i=4;i<count;++i){
+                auto& actor=nativeProbe::extras[i-4];
+                actor.index=i;
+                std::memcpy(actor.hero,rows[i].data(),sizeof actor.hero);
+                actor.enabled=true;
+            }
+            fifth::needPartyFloor.store(true);
+        }
+        std::fprintf(stderr,"[room] five seats P%u native=%u remote=P%u\n",five::local+1,localSeat+1,five::remoteIndex()+1);
+        if(five::local==4 && !x.enabled)std::swap(rows[3],rows[4]);
     }
     st32(discAddr::players(),seats);
     for(unsigned i=0;i<seats;++i){
@@ -5981,13 +8488,13 @@ bool Lobby::launch(){
     }
     // Continue at the original successful end of character selection.
     st8(regional(0x8e2c01,0x8e5601u),0);st32(regional(0x4fbbd8,0x4fd4d8u),0);
-    std::fprintf(stderr,"[room] lobby installed %u characters mode %u\n",seats,mode);
+    std::fprintf(stderr,"[room] lobby installed %u characters mode %u\n",count,mode);
     return true;
 }
 void stage(bool start){
     if(state!=staging && state!=waiting && state!=approve)return;
     auto &s=lobbyState;
-    unsigned char message[32]{};
+    unsigned char message[32+7*4]{};
     if(start && s.ready())std::fprintf(stderr,"[room] lobby start seats %u ready %d host %d mode %u\n",occupied,int(s.ready()),int(hosting),s.mode);
     message[0]=s.mode;
     // Advertise only a locally prepared campaign matching the host's current selection.
@@ -6025,7 +8532,8 @@ void stage(bool start){
     }
     if(message[0]==2 && s.mode!=message[1]){fail();return;}
     s.locked=message[0]!=0;
-    std::memcpy(s.cards,message+2,sizeof s.cards);
+    std::memcpy(s.cards,message+2,28);
+    std::memcpy(s.cards[4],message+32,7*(five::capacity-4));
     if(message[0]!=2 || state!=staging)return;
     if(s.con)std::fprintf(stderr,"[room] native CON commit %u P%u ready %u cards %u/%u difficulty %u seats %u\n",
         s.con,localSeat+1,unsigned(s.ready()),s.cards[0][6],s.cards[1][6],s.cards[0][4],occupied);
@@ -6057,7 +8565,10 @@ void poll() {
         if(state==aligning && !campaign.empty()){
             if(!managed || !supportsCampaign() || campaign.size()!=0x4bc78 ||
                (!localSeat && !validCampaign(campaign))){fail();return;}
-            if(!localSeat)clearCampaignParty(campaign);
+            if(!localSeat){
+                clearCampaignParty(campaign);
+                if(!ps2::campaign::transferDefeats(campaign,worldDefeats,true)){fail();return;}
+            }
             if(!callLauncher(12,0,0,reinterpret_cast<unsigned char*>(campaign.data()))){fail();return;}
             transferPercent=0;
             state=transferring;
@@ -6148,7 +8659,7 @@ bool exchange(unsigned char *local, unsigned char *remote) {
 }
 static bool loadDiscCampaign(unsigned sp){
     const unsigned image=regional(0x895580,0x897f80u);
-    if(!validCampaign(campaign))return false;
+    if(!validCampaign(campaign) || !disc::restore_defeats(worldDefeats))return false;
     auto invoke=[&](unsigned entry,unsigned arg){
         Cpu c{};c.budget=4000000;
         set32(c.r[29],sp);set32(c.r[31],0x100000);set32(c.r[4],arg);
@@ -6339,6 +8850,7 @@ static bool startDiscCampaign(){
 void beginArea() {
 
     if(!managed || state!=playing || loadingArea || !destinationAddress || !ld8(destinationAddress))return;
+    fifthLocalView(false);
     onlineChat.disable(false); // travel can resume the same session
     // Exit Multiplayer counts down in 1DBE14, then 1DBE80 returns
     // only this console to the title. Never hold it at a party barrier.
@@ -6363,12 +8875,29 @@ void beginArea() {
     if(!callLauncher(6,0,areaKey)){fail(areaProblem);return;}
     resetLoot();
     battle::clear();
+    lifecycle::reset();
     loadingArea=true;
 }
 void finishArea() {
 
     endReload();
     if(!loadingArea)return;
+    // The outgoing area's scheduler owns its actors. Keep the omitted
+    // hero's inventory and progression, never its old actor or pad state.
+    for(auto& x:nativeProbe::extras)if(x.enabled){
+        restoreDefeatedExtra(x);
+        nativeProbe::ExtraActor next{};
+        next.index=x.index;
+        five::scheduledActors[x.index-4]=0;
+        next.enabled=true;
+        next.inventoryReady=x.inventoryReady;
+        next.raceReady=x.raceReady;
+        next.gateReturn=x.gateReturn;
+        std::memcpy(next.hero,x.hero,sizeof next.hero);
+        std::memset(next.hero+0x43d8,0,4);
+        x=next;
+        five::scheduledActor=0;
+    }
     loadingArea=false;
     resetDiscLoop();
     std::fprintf(stderr,"[room] input %u ready for area %08x\n",sequence,areaKey);
@@ -6406,24 +8935,47 @@ void checkCharacters(){
     if(nativeProbe::intent && worldCheck(digest))
         std::fprintf(stderr,"[room] native world check input %u seed %08x digest %08x\n",
                      sequence,ld32(discAddr::seed()),digest);
-    unsigned char hashes[16]{};
-    for(unsigned i=0;i<seats;++i){
+    unsigned char hashes[32]{};
+    auto& x=nativeProbe::localExtra();
+    const bool native=x.enabled && x.actor && !x.stepping;
+    for(unsigned i=0;i<(native?five::capacity:seats);++i){
+        const unsigned slot=std::min(i,3u);
+        const auto row=nativeProbe::layout().record+0x4c30*slot;
+        const bool stored=native && (i>=4 ? !(x.localView && i==five::local) : i==3 && x.localView);
+        nativeProbe::Preserve<0x4c30> original(row);
+        if(stored)std::memcpy(g_ram+row,i==3?x.hero:nativeProbe::extras[i-4].hero,sizeof x.hero);
         Cpu cpu{};
         cpu.budget=100000;
-        set32(cpu.r[4],i);
-        set32(cpu.r[5],nativeProbe::layout().record+0x4c30*i);
+        set32(cpu.r[4],slot);
+        set32(cpu.r[5],row);
         set32(cpu.r[31],0x100000);
         call(cpu,regional(0x1bdc98,0x1be9b8u),0);
         if(cpu.pc!=0x100000)return;
-        std::memcpy(hashes+4*i,&cpu.r[2].w[0],4);
+        // P5's native row 3 belongs to a different hero. Keep P4's
+        // native verification across the four matching installations.
+        if(native || !five::active || five::local!=4 || i!=3)
+            std::memcpy(hashes+4*i,&cpu.r[2].w[0],4);
+    }
+    if(five::active && !native){
+        const auto& owner=five::party[4];
+        auto bytes=reinterpret_cast<const unsigned char*>(&owner);
+        unsigned digest=2166136261u;
+        for(unsigned j=0;j<sizeof owner;++j)digest=(digest^bytes[j])*16777619u;
+        std::memcpy(hashes+16,&digest,4);
     }
     if(seats>1 && callLauncher(10,0,0,hashes) && hashes[0]){
         if(hashes[0]>1){
-            std::fprintf(stderr,"[room] divergent character mask %u tick %u area %08x input %u\n",hashes[0]>>1,loop.tick,areaKey,sequence);
+            std::fprintf(stderr,"[room] divergent character mask %u tick %u area %08x input %u\n",unsigned(hashes[1]),loop.tick,areaKey,sequence);
+            if(five::active)for(unsigned i=0;i<3;++i)if(hashes[1]&(1u<<i)){
+                auto a=projection::wallet::read(i);
+                std::fprintf(stderr,"[room] five mismatch local=P%u hero=P%u level=%u xp=%u gold=%u pickups=%u sum=%u sites=%08x\n",
+                             five::local+1,i+1,a.level&255,a.xp,a.balance,a.roll.count,a.roll.sum,a.roll.sites);
+            }
+            if(saveAccess.stagedSave() && saveAccess.permitted)saveAccess.interrupted=true;
             nativeEvents.fetch_or(512);
         }
         else nativeEvents.fetch_and(~512u);
-        std::fprintf(stderr,"[room] character check mismatch mask %u\n",hashes[0]>>1);
+        std::fprintf(stderr,"[room] character check mismatch mask %u\n",unsigned(hashes[1]));
     }
 }
 static bool testWorldCheck(unsigned obj){
@@ -6482,6 +9034,7 @@ static bool testNativeRoll(unsigned obj,const unsigned char *a,const unsigned ch
 }
 
 bool sync(unsigned char (&pads)[4][8]) {
+    if(!loopExperiment() || !loop.tick || !(loop.latched || loop.running))loop.watch={};
     auto one=pads[0],two=pads[1];
     if (state != playing)
         return false;
@@ -6502,11 +9055,35 @@ bool sync(unsigned char (&pads)[4][8]) {
         // yielding. Keep its input and command tail until the dispatcher
         // consumes it. A display refresh must not advance the relay.
         if(loopExperiment() && loop.tick && (loop.latched || loop.running)){
+            auto& watch=loop.watch;
+            const auto now=GetTickCount64();
+            const bool stuck=watch.observe({sequence,loop.tick,g_cpu.pc,g_cpu.r[31].w[0],
+                                            g_cpu.r[29].w[0],kernel::current_thread()},now);
+            if(stuck || watch.held==60 || watch.held%300==0){
+                const auto& site=watch.site;
+                std::fprintf(stderr,"[room] native wait P%u input=%u tick=%u held=%u running=%d presenting=%d collecting=%d pc=%x ra=%x sp=%x thread=%d same=%u ms=%llu seats=%u area=%08x action=%s\n",
+                    participant(),sequence,loop.tick,watch.held,int(loop.running),int(loop.presenting),int(loop.collecting),
+                    site.pc,site.ra,site.sp,site.thread,watch.same,now-watch.since,partySize(),areaKey,stuck?"disconnect":"observe");
+            }
+            if(stuck){
+                // Never skip a guest instruction or unwind a half-applied tick.
+                // Closing the pipe lets the relay order the loss before timeout.
+                saveAccess.permitted=false;
+                if(bridge!=INVALID_HANDLE_VALUE){
+#ifdef _WIN32
+                    CloseHandle(bridge);
+#else
+                    ::close(bridge);
+#endif
+                    bridge=INVALID_HANDLE_VALUE;
+                }
+                halt("Multiplayer simulation stalled - rejoin from title");
+            }
             std::memcpy(pads,loop.held,sizeof loop.held);
             return true;
         }
         if(loop.ending && loopExperiment()){
-            // No remote row remains. Keep the original local online
+            // No more peer input is required. Keep the original online
             // scheduler and exit callbacks alive through 1DBE80. Never
             // replay the last incoming command or enter offline co-op.
             std::memset(loop.tails,0,sizeof loop.tails);
@@ -6554,7 +9131,7 @@ bool sync(unsigned char (&pads)[4][8]) {
             }
             if(tails)std::memcpy(loop.view,stream.rawView,sizeof loop.view);
             if(stream.played && stream.played%300==0)
-                std::fprintf(stderr,"[room] native frame %u ready for %u seats\n",stream.played,seats);
+                std::fprintf(stderr,"[room] native frame %u ready for %u seats\n",stream.played,partySize());
         }else if(!callLauncher(4,0,0,&pads[0][0])){fail();return false;}
         if(!nativeProbe::discMode)battle::refresh();
         // Exercise delivery through the actual pad hook after negotiation,
@@ -7204,7 +9781,7 @@ bool sync(unsigned char (&pads)[4][8]) {
             pending=target[0]!=0;
             std::fprintf(stderr,"[room] input %u destination %s pads=%08x\n",sequence,pending?target:"cleared",digest);
         }
-        if(sequence%300==0)std::fprintf(stderr,"[room] synchronized %u inputs, %u players pads=%08x pause=%d\n",sequence,seats,digest,int(paused));
+        if(sequence%300==0)std::fprintf(stderr,"[room] synchronized %u inputs, %u players pads=%08x pause=%d\n",sequence,partySize(),digest,int(paused));
         return true;
     }
     privateSave.send(one,localSeat);

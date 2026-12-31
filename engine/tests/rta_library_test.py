@@ -60,6 +60,166 @@ class Library(unittest.TestCase):
         os.environ.update(RTA_LIBRARY_SESSION=lib.identifier(), RTA_LIBRARY_GAME=game,
                           RTA_LIBRARY_BASE=lib.prepare(self.root))
 
+    def test_native_party_owner(self):
+        from con_slots import SLOTS
+        assets=self.home/"assets"
+        assets.mkdir()
+        (assets/"campaign.txt").write_text("".join(
+            f"{slot} {room} 4096 128 1024 1\n" for room,slot in SLOTS.items()))
+        for game,code in lib.REGIONS.items():
+            for con in (False,True):
+                for player in range(1,9):
+                    with self.subTest(game=game,con=con,player=player):
+                        self.root=self.home/f"{game}-{con}-{player}"/"Universal"
+                        os.environ.update(RTA_NATIVE_PARTY="8",RTA_NATIVE_PARTY_SAVES="1",RTA_INSTANCE="1",
+                            RTA_SAVES=str(self.root),RTA_LIBRARY_GAME=game,RTA_CON_LIBRARY=str(self.root),
+                            RTA_CON_ASSETS=str(assets),RTA_CON_ROUTE_CHECKPOINTS="1",
+                            RTA_CON_CHECKPOINTS="1",RTA_CON_TEST_HUB="")
+                        # Keep one unrelated slot, overwrite the other.
+                        lib.save(self.root,items(code,[sample(12)]),con=con)
+                        lib.save(self.root,items(code,[sample(12),sample(16)]),con=con)
+                        before=self.book()
+                        first,selected=lib.native_slots(before,con)[:2]
+                        identity=sample()[P:P+32]+sample()[P+80:P+88]
+                        owner=(player,9,identity)
+                        image=bytearray(sample())
+                        struct.pack_into("<H",image,0x6a,4)
+                        struct.pack_into("<I",image,0x31c,4)
+                        for i in range(4):
+                            pos=P+i*lib.STRIDE
+                            image[pos-14]=i+1
+                            image[pos:pos+lib.HERO]=sample()[P:P+lib.HERO]
+                            if i!=min(player-1,3):image[pos:pos+4]=b"Peer"
+                        def write(data,who=owner,other=sample(12)):
+                            return lib.save(self.root,items(code,[other,bytes(data)]),con=con,native_owner=who)
+                        version=write(image)
+                        self.assertEqual(version,write(image))
+                        after=self.book()
+                        self.assertEqual(lib.native_slots(after,con),lib.native_slots(before,con))
+                        self.assertEqual(after["runs"][first],before["runs"][first])
+                        self.assertEqual(len(after["heroes"]),3)
+                        hero,=after["runs"][selected]["party"]
+                        restored=lib.con_slot(after,selected) if con else lib.resume(after,selected)
+                        self.assertEqual(restored[P-14],min(player,4))
+                        self.assertNotIn(b"Peer",restored)
+                        # Original online save format carries just the owner.
+                        version=write(sample(19))
+                        self.assertEqual(self.book()["runs"][selected]["party"],[hero])
+                        self.assertEqual(lib.tagged(self.book()["heroes"][hero])[88],19)
+                        with self.assertRaises(ValueError):write(sample(20),(player,9,b"Peer"+identity[4:]))
+                        with self.assertRaises(ValueError):write(sample(20),other=sample(21))
+                        with self.assertRaises(ValueError):lib.save(self.root,items(code,[sample(20)]),con=con,native_owner=owner)
+                        with patch.dict(os.environ,RTA_INSTANCE="2"), self.assertRaises(ValueError):write(sample(20))
+                        with patch.dict(os.environ,RTA_READONLY="1"), self.assertRaises(ValueError):write(sample(20))
+                        self.assertEqual(version,lib.pointer(self.root))
+                        for old,new in ((19,20),(21,20)):
+                            lib.save(self.root,items(code,[sample(12),sample(old),sample(new)]),
+                                     con=con,native_owner=owner)
+                        after=self.book()
+                        self.assertEqual(after["runs"][first],before["runs"][first])
+                        self.assertEqual(lib.native_slots(after,con)[1],selected)
+                        self.assertEqual(after["runs"][selected]["party"],[hero])
+                        self.assertEqual(lib.tagged(after["heroes"][hero])[88],21)
+
+    def test_native_party_transfer(self):
+        """The exact async helper stream, including identity and defeat bytes."""
+        from con_slots import SLOTS
+        assets=self.home/"assets"
+        assets.mkdir()
+        (assets/"campaign.txt").write_text("".join(
+            f"{slot} {room} 4096 128 1024 1\n" for room,slot in SLOTS.items()))
+        os.environ.update(RTA_NATIVE_PARTY="8",RTA_NATIVE_PARTY_SAVES="1",RTA_INSTANCE="1",
+                          RTA_SAVES=str(self.root),RTA_CON_LIBRARY=str(self.root),
+                          RTA_CON_ASSETS=str(assets),RTA_CON_ROUTE_CHECKPOINTS="1",
+                          RTA_CON_CHECKPOINTS="1",RTA_CON_TEST_HUB="")
+        lib.save(self.root,items(lib.US,[sample()]))
+        original=self.book()
+        hero,=original["heroes"]
+        owner=lib.tagged(original["heroes"][hero])
+        identity=owner[:32]+owner[80:88]
+        kills=struct.pack("<8sI3f",b"fay1",1,1,2,3)
+        def pipe(level,con,player,epoch,completion=b""):
+            data=bytearray(sample(level))
+            data[P+20:P+32]=owner[20:32]
+            raw=mc.make_card(time.localtime(),items=items(lib.REGIONS[os.environ["RTA_LIBRARY_GAME"]],[bytes(data)]))
+            subprocess.run([sys.executable,"-I","-B","-S",saves.__file__,"store-native-owner",
+                            str(player),str(epoch),str(int(con)),"--defeats"],
+                           input=struct.pack("<I",len(kills))+kills+identity+raw+completion,check=True)
+        self.session("rta-eu-101")
+        pipe(19,True,8,1)
+        book=self.book()
+        self.assertEqual(book["visible"],original["visible"])
+        con_key=book["kelethin_slots"][0]
+        self.assertEqual(book["runs"][con_key]["party"],[hero])
+        self.assertEqual(lib.resume(book,book["visible"][0])[P+88],19)
+        self.session("rta")
+        pipe(20,False,5,2)
+        book=self.book()
+        self.assertEqual(lib.con_slot(book,con_key)[P+88],20)
+        self.assertEqual(len(book["heroes"]),1)
+        self.assertEqual(len(book["runs"]),2)
+        self.assertEqual(book["visible"],original["visible"])
+        for run in book["runs"].values():
+            self.assertEqual(lib.decode(run["defeats_v1"]),kills)
+        self.session("rta-eu-101")
+        pipe(21,False,7,3,bytes([8])+bytes(760))
+        version=lib.pointer(self.root)
+        book=self.book()
+        for game,code in lib.REGIONS.items():
+            self.session(game)
+            for index,key in enumerate(lib.worlds(book)):
+                con=book["runs"][key]["campaign"]=="con"
+                def load(op,*flags):
+                    return subprocess.check_output([sys.executable,"-I","-B","-S",saves.__file__,op,
+                        version,str(index),str(int(con)),*flags,"--defeats"])
+                expected=lib.con_slot(book,key) if con else lib.resume(book,key)
+                prefix=struct.pack("<I",len(kills))+kills
+                self.assertEqual(load("lobby-world"),struct.pack("<I",1)+prefix+expected)
+                data=load("world-prefix","0")
+                self.assertTrue(data.startswith(prefix))
+                pages=int.from_bytes(data[len(prefix):len(prefix)+2],"little")
+                card=data[len(prefix)+2:]
+                self.assertEqual(len(card),pages*mc.RAW_PAGE)
+                restored=[]
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertFalse(mc.check_card("native",card.ljust(8650752,b"\xff"),restored))
+                settings,slots=lib.split(restored,code)
+                self.assertEqual(slots,{0:expected})
+                self.assertEqual(slots[0][P+88],21)
+                self.assertEqual(slots[0][P+20:P+32],owner[20:32])
+                self.assertEqual(len(lib.seats(slots[0])),1)
+                self.assertTrue(lib.decode(settings["config"])[0]&8)
+
+    def test_defeats_follow_world(self):
+        from con_slots import SLOTS
+        assets=self.home/"assets"
+        assets.mkdir()
+        (assets/"campaign.txt").write_text("".join(
+            f"{slot} {room} 4096 128 1024 1\n" for room,slot in SLOTS.items()))
+        os.environ.update(RTA_SAVES=str(self.root),RTA_CON_LIBRARY=str(self.root),
+                          RTA_CON_ASSETS=str(assets),RTA_CON_ROUTE_CHECKPOINTS="1",
+                          RTA_CON_CHECKPOINTS="1",RTA_CON_TEST_HUB="")
+        def pipe(*args,data=b""):
+            return subprocess.check_output([sys.executable,"-B",saves.__file__,*args,"--defeats"],input=data)
+        for con in (0,1):
+            kills=struct.pack("<8sI3f",b"fay1",1,con,3,4)
+            with self.assertRaises(ValueError):lib.checked_defeats(kills[:-1])
+            with self.assertRaises(ValueError):lib.checked_defeats(kills*2)
+            raw=mc.make_card(time.localtime(),items=items(lib.US,[sample(18+con)]))
+            pipe("store-world",lib.pointer(self.root) or "0"*19,"-1",str(con),"1",
+                 data=struct.pack("<I",len(kills))+kills+raw)
+        self.session("rta-eu-101")
+        version=lib.pointer(self.root)
+        for index,key in enumerate(lib.worlds(self.book())):
+            con=int(self.book()["runs"][key]["campaign"]=="con")
+            prefix=struct.pack("<I8sI3f",24,b"fay1",1,con,3,4)
+            args=(version,str(index),str(con))
+            self.assertEqual(pipe("lobby-world",*args),struct.pack("<I",1)+prefix+
+                             lib.mount_world(self.root,version,index,con,False,lobby=True))
+            self.assertEqual(pipe("world-prefix",*args,"0")[:28],prefix)
+            self.assertEqual(pipe("world-prefix",*args,"1")[:4],bytes(4))
+        self.assertEqual(len(lib.worlds(self.book())),2)
+
     def test_import_roster(self):
         book = lib.empty()
         keys = [lib.register(book, sample(i)[P:P+lib.HERO]) for i in range(1,56)]
@@ -334,6 +494,13 @@ class Library(unittest.TestCase):
                 con=index==0
                 expected=lib.con_slot(original,key) if con else lib.resume(original,key)
                 self.assertEqual(lib.mount_world(self.root,old,index,con,False,lobby=True),expected)
+                with patch.dict(os.environ,RTA_READONLY="1",RTA_LIBRARY_BASE="",RTA_LIBRARY_SESSION=lib.identifier()):
+                    self.assertEqual(lib.mount_world(self.root,old,index,con,False,lobby=True),expected)
+                    with self.assertRaises(ValueError):
+                        lib.mount_world(self.root,old,index,con,True)
+                    with self.assertRaises(ValueError):
+                        lib.mount_world(self.root,"0"*19,index,con,False,lobby=True)
+                    self.assertEqual(lib.pointer(self.root),old)
             self.assertEqual(self.book(),original)
             with self.assertRaises(ValueError):
                 lib.mount_world(self.root,old,7,True,False,lobby=True)

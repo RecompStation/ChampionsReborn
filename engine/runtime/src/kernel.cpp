@@ -181,6 +181,7 @@ Thread *best_ready() {
 void switch_to(Cpu &c, Thread *next) {
     Thread *cur = current();
     if (cur == next) return;
+    if(threadChanged)threadChanged(next?next->id:0);
     if (cur && (cur->status == kRun || cur->status == kReady || cur->status == kWait || cur->status == kSuspend || cur->status == kWaitSuspend)) {
         save_context(c, cur->context);
         if (cur->status == kRun) cur->status = kReady;

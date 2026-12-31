@@ -19,16 +19,18 @@ test="""
 #include <cstdlib>
 namespace ps2 { unsigned long long frames_run(){return 0;} }
 namespace room=ps2::room;
+namespace campaign=ps2::campaign;
 ps2::room::Phase ps2::room::phase(){return playing;}
 unsigned g_index;
 std::deque<uint8_t> g_in,g_out;
 void no_device(){assert(false);}
 constexpr unsigned kPages=16384,kPageBytes=528,kBlockPages=16,kCardBytes=kPages*kPageBytes;
 struct Card{
+    campaign::Entry::DefeatImage defeats;
     std::vector<uint8_t> data;
     std::mutex lock;
     bool present=true,dirty=false,con=false;
-    unsigned guest=0,hostEpoch=0;
+    unsigned guest=0,hostEpoch=0,nativeOwner=0,nativeEpoch=0;
     std::string guestIdentity;
     unsigned writes=0,reads=0,erases=0,quiet=0;
     size_t address=0;
@@ -171,6 +173,117 @@ int main(){
     ps2::campaign::kelethin.select(false);
     send(0x42,18);assert(c.dirty && c.data[0]==18);
     c.dirty=false;
+    // All logical owners use one of four physical browser slots. Reuse the
+    // same card and alternate campaigns to expose stale staged writes.
+    for(bool con : {false,true})for(unsigned owner=1;owner<=8;++owner){
+        ps2::campaign::kelethin.select(con);
+        c.con=con;
+        const unsigned slot=std::min(owner-1,3u);
+        const auto marker=uint8_t((con?60:30)+owner);
+        c.data[0]=18;
+        room::lobbyState.character.assign(0x4c30,char('A'+owner));
+        s.enter(slot,4,owner);
+        s.open(slot);
+        s.confirm(slot);
+        send(0x42,44); // no owner binding
+        assert(!c.dirty && c.data[0]==18);
+        s.open(slot);
+        s.confirm(slot);
+        s.nativeBound=true;
+        room::nativeEvents.store(512);
+        send(0x42,44); // mismatch
+        assert(!c.dirty && c.data[0]==18);
+        room::nativeEvents.store(0);
+        for(auto outcome:{0,2}){
+            s.open(slot);
+            s.nativeBound=true;
+            s.confirm(slot);
+            send(0x42,44);
+            assert(!c.dirty && c.data[0]==18);
+            if(outcome)room::privateSave.defer(outcome);
+            s.resetBrowser(); // disconnect or cancel
+            room::privateSave.defer(1);
+            assert(!c.dirty && c.data[0]==18);
+        }
+        // A mismatch or campaign switch after staging and before the
+        // browser's success callback must also leave the original intact.
+        for(bool mismatch:{true,false}){
+            s.open(slot);
+            s.nativeBound=true;
+            s.confirm(slot);
+            send(0x42,marker);
+            if(mismatch)room::nativeEvents.store(512);
+            else ps2::campaign::kelethin.select(!con);
+            room::privateSave.defer(1);
+            assert(!c.dirty && c.data[0]==18);
+            s.resetBrowser();
+            room::nativeEvents.store(0);
+            ps2::campaign::kelethin.select(con);
+        }
+        s.open(slot);
+        s.nativeBound=true;
+        s.confirm(slot);
+        send(0x42,marker);
+        assert(!c.dirty);
+        room::privateSave.defer(1);
+        assert(c.dirty && c.nativeOwner==owner && c.nativeEpoch==s.nativeEpoch &&
+               c.guest==slot && c.data[0]==marker && c.guestIdentity==std::string(40,char('A'+owner)));
+        c.dirty=false;
+        s.leave();
+    }
+    ps2::campaign::kelethin.select(false);
+    c.con=false;
+    // AUTH3 covers standard two-to-four-player rooms and extended rooms.
+    // Freeze a prior committed image across an erase, interrupted write,
+    // recovery before the next command, and the eventual browser result.
+    for(bool con:{false,true})for(unsigned players=2;players<=8;++players)
+    for(unsigned peer=0;peer<players;++peer){
+        const unsigned slot=std::min(peer,3u),owner=players>4?peer+1:0;
+        c.con=con;
+        ps2::campaign::kelethin.select(con);
+        room::lobbyState.character.assign(0x4c30,char('A'+peer));
+        s.enter(slot,std::min(players,4u),owner);
+        s.authoritative=true;
+        auto begin=[&](){
+            s.open(slot);
+            s.nativeBound=owner!=0;
+            s.confirm(slot);
+        };
+        c.dirty=true;
+        c.data[0]=17;c.data[1]=23;
+        auto prior=c.data;
+        auto priorIdentity=c.guestIdentity;
+        for(unsigned kind=0;kind<3;++kind){
+            begin();
+            assert(!s.temporary());
+            send(0x82);
+            assert(c.data==prior && c.dirty);
+            s.setRecovering(true);
+            if(kind==1)send(0x42,83);
+            s.setRecovering(false);
+            assert(s.temporary());
+            if(kind!=2)send(0x42,84);
+            assert(!room::privateSave.defer(1));
+            assert(c.data==prior && c.dirty && c.guestIdentity==priorIdentity);
+            assert(room::roomNotice.exchange(nullptr));
+        }
+        c.dirty=false;
+        begin();send(0x42,80);
+        assert(!room::privateSave.defer(2) && c.data==prior && !c.dirty);
+        begin();send(0x42,81);
+        assert(c.data==prior && !c.dirty);
+        assert(!room::privateSave.defer(1));
+        assert(c.data[0]==81 && c.data[1]==23 && c.dirty);
+        assert(c.nativeOwner==owner && c.nativeEpoch==(owner?s.nativeEpoch:0));
+        assert(c.guest==((owner || con)?slot:0));
+        assert(c.guestIdentity==std::string(owner?40:(con && slot?32:0),char('A'+peer)));
+        assert(c.hostEpoch==(con && !slot?(room::conSaveEpoch.load()&~1u):0));
+        c.dirty=false;
+        s.leave();
+        assert(!s.authoritative && !s.temporary());
+    }
+    ps2::campaign::kelethin.select(false);
+    c.con=false;
     // Slot 2 is free for the writer but occupied for the observer.
     // The observer must never evaluate its own overwrite decision.
     for(bool native : {false,true})for(unsigned owner=0;owner<4;owner++)for(unsigned result : {1u,2u}){
@@ -259,4 +372,4 @@ with tempfile.TemporaryDirectory() as tmp:
     compiler=root/"tools/portable/llvm-mingw/bin/clang++.exe"
     subprocess.run([compiler if compiler.exists() else "c++",*(["-static"] if compiler.exists() else []),"-std=c++20","-I",root/"runtime/include",p,"-o",exe],check=True)
     subprocess.run([exe],check=True)
-    print("Four ownership positions, mirrored erase/write, delayed flush isolation and offline writes passed")
+    print("RTA and CON P1-P8 native ownership, cancellation, mismatch, campaign switch, mirrored erase/write and offline writes passed")

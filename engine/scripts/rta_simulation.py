@@ -325,17 +325,20 @@ OPERANDS = """
 EVENTS = {
     "110D48": "enemyUpdate", "116760": "enemyDamage",
     "1D3E84": "combatExperience", "1559EC": "itemConstruct",
-    "155000": "itemPickup", "1DD008": "goldPickup",
+    # Dropped and placed items have separate entry points. Both feed the
+    # same lockstep trace as US itemPickup and placedPickup.
+    "155000": "itemPickup", "159B2C": "itemPickup", "1DD008": "goldPickup",
 }
 
 
 def checkpoint_trace(text):
-    # Allow the single-player CON checkpoint replay to audit the same
-    # awards as US. Keep every other PAL event restricted to lockstep.
-    old="if(ps2::room::inDiscLoop())ps2::room::combatExperience(c);"
-    if old not in text:return text
-    return text.replace('#include "ps2/rta_room.hpp"','#include "ps2/rta_room.hpp"\n#include "ps2/os.hpp"',1).replace(old,
-        'if(ps2::room::inDiscLoop() || ps2::os::env("RTA_CON_REWARD_TRACE")=="1")ps2::room::combatExperience(c);')
+    # Observe local combat awards on both campaigns, including previously
+    # translated units. Keep the other PAL events restricted to lockstep.
+    for condition in ('', ' || ps2::os::env("RTA_CON_REWARD_TRACE")=="1"',
+                      ' || ps2::campaign::kelethin.selected.load()'):
+        text=text.replace(f'if(ps2::room::inDiscLoop(){condition})ps2::room::combatExperience(c);',
+                          'ps2::room::combatExperience(c);')
+    return text
 
 
 # EU 26E198 / 2A4768 and US 26D014 / 2A35F8 add a delay to the
@@ -400,6 +403,37 @@ def character_addresses(base):
     path.write_text(text[:start]+code+text[end:])
 
 
+def pickup_returns(text):
+    # A guest must leave the native grant routine if the host vetoed it.
+    # Keep the outer else (offline content pickup) and cached line offsets.
+    for hook in ("itemPickup", "goldPickup"):
+        guard = "if(ps2::room::inDiscLoop())"
+        call = f"ps2::room::{hook}(c)"
+        text = text.replace(guard + call + ";", guard + "{if(" + call + "){c.pc=c.r[31].w[0];return;}}")
+    return text
+
+
+def authority_pickups(base):
+    # Match the US ground and placed-object lifetimes. These go after
+    # operand patches, which count lines from the original labels.
+    for number, entries in ((0x15, ("1544F4", "155FAC")), (0xB1, ("3C47C8", "3C48B8"))):
+        path = base / f"unit_{number:04X}.cpp"
+        original = text = path.read_text()
+        hook = "trackItem" if number == 0x15 else "forgetItem"
+        include = '#include "ps2/rta_room.hpp"\n'
+        if include not in text:
+            text = '#include "champions/room_simulation.hpp"\n' + include + text
+        for address in entries:
+            label = f"L_00{address}:\n"
+            if text.count(label) != 1:
+                raise ValueError(f"Missing PAL pickup at {address}")
+            call = f"    if(ps2::room::inDiscLoop())ps2::room::{hook}(c.r[4].w[0]);\n"
+            if label + call not in text:
+                text = text.replace(label, label + call)
+        if text != original:
+            path.write_text(text)
+
+
 def apply(base):
     units = defaultdict(list)
     for row in OPERANDS.splitlines():
@@ -423,7 +457,7 @@ def apply(base):
             old = 'if(ps2::room::inDiscLoop())ps2::room::goldPickup(c);'
             if old in text and 'ps2::room::contentPickup(c);' not in text:
                 text = text.replace(old,old+'else ps2::room::contentPickup(c);')
-            text=checkpoint_trace(text)
+            text=pickup_returns(checkpoint_trace(text))
             if text != original:
                 path.write_text(text)
             continue
@@ -469,4 +503,5 @@ def apply(base):
                 lines[labels[entry]] += f"\n    if(ps2::room::inDiscLoop())ps2::room::{hook}(c);"
                 if hook == "goldPickup":
                     lines[labels[entry]] += "else ps2::room::contentPickup(c);"
-        path.write_text(checkpoint_trace(prefix+"\n".join(lines)+"\n"))
+        path.write_text(pickup_returns(checkpoint_trace(prefix+"\n".join(lines)+"\n")))
+    authority_pickups(base)

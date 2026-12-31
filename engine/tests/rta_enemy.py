@@ -18,6 +18,7 @@ def function(name):
 test = r"""
 #include "champions/entities.hpp"
 #include "champions/content.hpp"
+#include "ps2/rta_fifth_hero.hpp"
 #include <atomic>
 #include <cassert>
 #include <cstring>
@@ -38,12 +39,15 @@ struct { std::atomic<bool> selected{false}; } kelethin;
 }
 #include "ps2/rta_tracks.hpp"
 namespace sandbox_motion=ps2::sandbox_motion;
+namespace room=ps2::room;
+namespace bridge {using Models=champions::ModelFrame;}
+namespace fifth {struct Gear {static constexpr unsigned capacity=8;};}
 unsigned frame_count(){return 1;}
 champions::ModelFrame models{};
 unsigned currentPose=1;
 """ + "".join(map(function, [
     "bool valid", "unsigned signature", "void selectParts", "bool residentPair",
-])) + src[src.index("struct PropPool {"):src.index("// The animated ring object")] + src[src.index("inline void attach(unsigned model,"):src.index("inline unsigned packetReads")].replace("unsigned race,bool appearance","unsigned race=~0u,bool appearance=false") + function("void enemyGear") + r"""
+])) + src[src.index("struct PropPool {"):src.index("// The animated ring object")] + src[src.index("struct FifthAsset {"):src.index("// Character creation keeps")] + src[src.index("inline void attach(unsigned model,"):src.index("inline unsigned packetReads")] + function("void enemyGear") + r"""
 struct ActorPool {
     unsigned start,end;
     champions::PoolOccupancy slots{};
@@ -62,6 +66,44 @@ int main(int argc,char** argv){
     selectParts(body,(1ull<<31)|(1ull<<32)|(1ull<<63),1);
     assert(models.parts==2 && models.part[0].bytes==128 && models.part[0].prefix[0]==31);
     assert(models.part[1].bytes==64 && models.part[1].prefix[0]==63);
+    // An empty strip list must roll back the extra grip before retrying.
+    // Both shared-resident and projected clients can borrow a selector,
+    // but a different hero mapped to physical row four cannot.
+    constexpr unsigned item=0x180000,def=0x181000,name=0x182000,mesh=0x183000;
+    put(def,name);std::memcpy(g_ram+name,"staff",6);
+    for(unsigned local=0;local<8;++local)for(unsigned slot:{0u,1u,2u,3u}){
+        room::five::local=local;
+        HandVisual hand{};
+        g_ram[item+12]=0;
+        hand.match(p,3,item,def,slot);
+        auto& donated=room::five::outfit::shared[0][std::min(slot,2u)];
+        donated.key=hand.key;donated.socket=0;donated.count=1;
+        donated.part[0].variant=12;donated.part[0].castSeat=5;
+        room::five::outfit::shared[0][9+std::min(slot,2u)]=donated;
+        HandVisual other=hand;
+        room::five::active=false;
+        assert(!other.recover(0,slot));
+        other.asset.parts.push_back(donated.part[0]);
+        assert(other.recover(0,slot));
+        other=hand;
+        room::five::active=true;
+        assert(other.recover(3,slot)==(local<3));
+        models.poses=models.joints=models.pose[0].count=1;models.parts=0;
+        g_ram[body+34]=4;put(body+64,0);
+        assert(!attachHand(mesh,0,body,~0u,~0u,3,hand,0,slot));
+        assert(models.poses==2 && models.parts==1 && models.part[0].pose==1);
+        assert(models.part[0].variant==12 && models.part[0].castSeat==5);
+        put(item+4,777);
+        hand.match(p,3,item,def,slot);
+        assert(!hand.asset.parts.empty());
+        g_ram[item+12]=16;g_ram[item+9]=8;
+        hand.match(p,3,item,def,slot);
+        assert(hand.asset.parts.empty() && !hand.recover(0,slot));
+    }
+    models.parts=models.poses=models.joints=0;
+    room::five::active=false;
+    std::memset(g_ram+body,0,128);
+    std::memset(g_ram+item,0,0x4000);
     if(argc==1)return 0;
     std::ifstream in(argv[1],std::ios::binary);
     constexpr unsigned pile=0x160000,tex=0x170000,slot=0x180000;
@@ -187,7 +229,9 @@ with tempfile.TemporaryDirectory() as tmp:
     folder = Path(tmp)
     cpp, exe = folder / "actor.cpp", folder / "actor.exe"
     cpp.write_text(test, encoding="utf8")
-    subprocess.run(["clang++", "-std=c++20", "-I", root / "runtime/include", cpp, "-o", exe], check=True)
+    clang = root / "tools/portable/llvm-mingw/bin/clang++.exe"
+    compiler = [clang, "-static"] if sys.platform == "win32" and clang.exists() else ["clang++"]
+    subprocess.run([*compiler, "-std=c++20", "-I", root / "runtime/include", cpp, "-o", exe], check=True)
     subprocess.run([exe], check=True)
     for path in sys.argv[1:]:
         from rta_assets import Disc, packets, scene

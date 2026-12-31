@@ -11,6 +11,8 @@ namespace ps2 {
 struct Cpu;
 
 namespace room {
+inline std::atomic<unsigned> effectCount{0};
+inline std::atomic<unsigned> deadPads{0};
 inline std::atomic<bool> enteringAddress{false};
 inline std::atomic<const char*> roomNotice{nullptr};
 inline std::atomic<unsigned> pastedIP{0};
@@ -19,6 +21,7 @@ bool chooseSpecialization(unsigned hero,unsigned slot);
 bool openCampaignBrowser();
 bool validCampaign(const std::string &data);
 inline std::string campaign;
+inline std::string worldDefeats;
 enum Phase { idle, waiting, connecting, approve, aligning, playing, failed, checkingStart, needTrust, transferring, staging };
 Phase phase();
 unsigned campaignProgress();
@@ -47,11 +50,26 @@ struct OnlineChat {
     std::atomic<bool> available{false};
     std::mutex lock;
     std::string pending;
+    // The disc chat renderer indexes just four hero records. Keep the
+    // shared physical slot out of its name lookup in expanded sessions.
+    std::deque<std::string> received;
+    void receive(unsigned seat,const unsigned char* text,unsigned n){
+        std::lock_guard guard(lock);
+        if(received.size()>=8)received.pop_front();
+        received.push_back("P"+std::to_string(seat+1)+": "+std::string(reinterpret_cast<const char*>(text),n));
+    }
+    std::string nextLine(){
+        std::lock_guard guard(lock);
+        if(received.empty())return {};
+        auto line=std::move(received.front());
+        received.pop_front();
+        return line;
+    }
     std::atomic<unsigned> session{0};
     void disable(bool endSession=true){
         std::lock_guard guard(lock);
         available=false;
-        if(endSession)++session;
+        if(endSession){++session;received.clear();}
         pending.clear();
     }
     bool submit(const std::string &text){return submit(text,session.load());}
@@ -79,7 +97,7 @@ inline std::atomic<bool> editingProfile{false}, captureChat{false}, resetChat{fa
 inline std::atomic<int> chatButton{-1}, changedFull{-1}, changedScale{-1};
 inline std::mutex chatLabelLock;
 inline std::string chatLabel;
-inline std::string profileName="Player", lobbyNames[4];
+inline std::string profileName="Player", lobbyNames[8];
 inline bool profileChar(unsigned c){
     return (c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9') || c==' ' || c=='_' || c=='-';
 }
@@ -113,6 +131,7 @@ inline void receiveName(unsigned char *sample,unsigned seat){
     std::memcpy(sample,neutral,8);
 }
 struct Lobby {
+    unsigned relayCapacity=0;
     bool active=false, creating=false, importing=false, committed=false, locked=false;
     unsigned mode=0, newDifficulty=1;
     unsigned con=0,conStatus=0;
@@ -127,10 +146,10 @@ struct Lobby {
     unsigned soloStart=0;
     // Optional display names, separate from the gameplay readiness snapshot.
     bool nameBridge=false;
-    unsigned char heroNames[4][15]{};
+    unsigned char heroNames[8][15]{};
     unsigned unlocked() const;
     bool campaignReady() const;
-    unsigned char cards[4][7]{};
+    unsigned char cards[8][7]{};
     std::string character;
     bool ready() const;
     bool select(std::string record);
@@ -146,23 +165,41 @@ unsigned size();
 unsigned joined();
 unsigned seat();
 unsigned retainedSlot(unsigned fallback);
+bool guestReturning();
 
 // Only the local pad's explicit Yes in the save-point browser can enable
 // persistent writes. A failed room remains protected until the title menu.
 struct SaveAccess {
-    bool network=false, permitted=false;
+    bool network=false, permitted=false, authoritative=false;
+    bool recovering=false, interrupted=false;
     unsigned local=0, players=0, owner=~0u;
     unsigned revision=0, browser=0;
+    // The original online browser sees physical pads 0..3. Capture the
+    // logical owner separately so P4 and an extra player never alias.
+    unsigned nativeOwner=0, nativeEpoch=0; // one based, zero for legacy sessions
+    bool nativeBound=false;
+    void (*commitNative)()=nullptr;
+    bool stagedSave() const {return network && (authoritative || nativeOwner);}
+    void setRecovering(bool active){
+        recovering=active;
+        // A whole refresh may start and finish between two card commands.
+        // Never publish just the suffix of an interrupted overwrite.
+        if(active && stagedSave() && permitted)interrupted=true;
+    }
     void resetBrowser(){
         owner=~0u; browser=0;
-        permitted=false;
+        permitted=interrupted=false;
+        nativeBound=false;
+        commitNative=nullptr;
         ++revision;
     }
-    void enter(unsigned slot,unsigned count){
-        network=true; local=slot; players=count; resetBrowser();
+    void enter(unsigned slot,unsigned count,unsigned logicalOwner=0){
+        network=true; authoritative=recovering=false; local=slot; players=count; resetBrowser();
+        nativeOwner=logicalOwner;
+        nativeEpoch=revision;
     }
     void leave(){
-        network=false; resetBrowser();
+        network=false; authoritative=recovering=false; nativeOwner=0; resetBrowser();
     }
     void open(unsigned slot,unsigned address=0){
         resetBrowser();
@@ -172,8 +209,9 @@ struct SaveAccess {
     bool watching() const { return network && (owner>=players || owner!=local); }
     void confirm(unsigned slot){
         permitted=network && !watching() && slot==owner;
+        if(permitted && stagedSave() && recovering)interrupted=true;
     }
-    bool temporary() const {return network && !permitted;}
+    bool temporary() const {return network && (recovering || interrupted || !permitted || (nativeOwner && !nativeBound));}
 };
 inline SaveAccess saveAccess;
 // Even values identify the current area. The low bit marks a confirmed
@@ -188,11 +226,53 @@ inline std::atomic<NativeStatus> nativeStatus{NativeStatus::off};
 inline std::atomic<unsigned> nativeEvents{0};
 bool combatExperience(Cpu &cpu);
 void enemyUpdate(Cpu &cpu);
+void enemyVerdict(Cpu &cpu);
+void playerVerdict(Cpu &cpu);
+void playerHealing(Cpu &cpu,bool potion);
 void enemyTarget(Cpu &cpu);
+namespace lifecycle {
+void created(unsigned);
+void destroyed(unsigned);
+void reset();
+void beginFactory(Cpu&);
+void endFactory(Cpu&);
+}
+namespace scriptDecision {
+bool open(Cpu&);
+void advance(Cpu&);
+void extraSkip();
+void skip();
+bool finishScene();
+}
+namespace worldDecision {
+void spawn(Cpu&);
+void action(Cpu&);
+void roll(Cpu&);
+void item(Cpu&, unsigned site);
+bool target(Cpu&);
+}
 void enemyDamage(Cpu &cpu);
 void enemyCredit(Cpu &cpu);
+void projectedCredit(Cpu &cpu);
+bool extraKillerSkill(Cpu &cpu);
+bool extraPartyExperience(Cpu &cpu);
+bool extraProximity(Cpu &cpu);
+bool extraActivation(Cpu &cpu);
+void extraSharedPickup(Cpu &cpu);
+void extraGoldDelivery(Cpu &cpu);
 void playerDamage(Cpu &cpu);
 void playerHealth(Cpu &cpu);
+bool extraPlayerUpdate(Cpu &cpu,unsigned depth);
+void extraPlayerReturn(Cpu &cpu);
+void extraPartySurvivors(Cpu &cpu);
+void extraPartyRestore(Cpu &cpu);
+void extraCheckpointRange(Cpu &cpu);
+bool extraCheckpointRevive(Cpu &cpu);
+void extraGateEffects(Cpu &cpu);
+void extraGateTravel(bool returning);
+bool extraCutsceneActor(Cpu &cpu,bool finishing);
+bool nextEquipmentRace(Cpu &cpu);
+unsigned extraRaceAssets(Cpu &cpu,bool finish);
 bool directLoot(Cpu &cpu);
 bool placedReplay(Cpu &cpu);
 void placedConstruct(Cpu &cpu);
@@ -202,6 +282,11 @@ void campaignComplete();
 void beginDiscCallbacks();
 void endDiscCallbacks();
 void beginDiscBrowser();
+void serializeExtraOwner(unsigned dest);
+unsigned markerSeat(unsigned actor);
+void captureExtraCheckpoint();
+void beginExtraGate(Cpu &cpu);
+void endExtraGate();
 void endDiscBrowser();
 inline bool discBrowserActive=false;
 void collectDiscFrame();
@@ -285,6 +370,15 @@ struct PrivateSave {
         return stage!=active || waitingForSave || queued ? wait : browse;
     }
     bool defer(unsigned result){
+        // The online disc browser completes locally, without a mirrored
+        // command. Only its successful exit may publish staged card pages.
+        const bool localExit=stage==idleSave || (stage==exiting && outcome==1 && owner==saveAccess.local);
+        if(localExit && result==1 && phase()==playing && saveAccess.stagedSave()){
+            if(saveAccess.interrupted || (saveAccess.permitted && (saveAccess.temporary() || (nativeEvents.load()&512u))))
+                roomNotice.store("Save interrupted - reopen and try again");
+            else if(!saveAccess.temporary() && !(nativeEvents.load()&512u) && saveAccess.commitNative)
+                saveAccess.commitNative();
+        }
         if(stage!=active || owner>=4 || outcome || phase()!=playing || owner!=saveAccess.local)return false;
         queued=true;
         outcomeToSend=result;

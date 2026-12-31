@@ -5,6 +5,30 @@
 using namespace champions::display;
 int main(){
     {
+        // Field camera and stationary player from a five-seat RTA capture.
+        // The first halo should match the native pulse and stay below a
+        // foreground character, even though the effect is submitted last.
+        const float camera[]={707.7246f,281.8126f,16.86326f,-.417792f,
+            740.0717f,-269.4951f,-16.1262f,.399531f,0,-276.2453f,32.93526f,
+            -.815981f,4103.852f,-75247.05f,54873.81f,485.0903f};
+        auto halo=std::make_shared<Texture>();
+        halo->width=halo->height=192;
+        std::vector<LayerQuad> out;
+        playerMarker(out,halo,camera,142.84245f,-142.14429f,-48,2773,0,0x3a2fb6);
+        assert(out.size()==45 && out[0].p[0].color==0x2b3a2fb6);
+        assert(std::abs(out[0].depth-.03455f)<.00003f);
+        assert(out[0].depth!=out[15].depth);
+        assert(out[0].p[0].u==1 && out[0].p[3].v==191);
+        playerMarker(out,halo,camera,142.84245f,-142.14429f,-48,2773,4,fifthMarker);
+        assert(out.size()==90 && out[45].p[0].color>>24!=43);
+        for(auto& sprite:out){
+            assert(sprite.image==halo && !sprite.additive);
+            assert(sprite.depth>0 && sprite.depth<.05f);
+        }
+        playerMarker(out,halo,camera,142.84245f,-142.14429f,900,2773,4,fifthMarker);
+        assert(out.size()==90);
+    }
+    {
         Frame f;
         f.gameplay=f.direct=true;f.world=1;
         for(float x:{-.9f,.5f})for(int i:{0,1,2,2,1,3})

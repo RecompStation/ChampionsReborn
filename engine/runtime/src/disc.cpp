@@ -158,6 +158,7 @@ bool open(const std::string &name, std::uint64_t size, Reader reader, Probe prob
     g_index.clear();
     g_index1.clear();
     g_indexed = false;
+    campaign::kelethin.clearDefeats();
     index_layer(16, 0);
     std::uint8_t pvd[kSector];
     read(16, 1, pvd);
@@ -197,6 +198,16 @@ bool open(const std::string &name, std::uint64_t size, Reader reader, Probe prob
 
 bool is_open() { return static_cast<bool>(g_reader); }
 
+bool restore_defeats(const std::string& bytes){
+    return campaign::kelethin.restoreDefeats(bytes,[](const std::string& slot){
+        std::pair<std::uint64_t,unsigned> result{};
+        auto file=find("bg/data/"+slot+".gob");
+        if(file && !file->directory && file->size>kSector)
+            result={(std::uint64_t(file->sector)+1)*kSector,file->size-kSector};
+        return result;
+    });
+}
+
 bool read(std::uint32_t sector, std::uint32_t count, void *out) {
     if (!g_reader) return false;
     const cost::Timer time_it(cost::kDisc);
@@ -205,6 +216,7 @@ bool read(std::uint32_t sector, std::uint32_t count, void *out) {
     const auto started = hitch::on() ? hitch::Clock::now() : hitch::Clock::time_point{};
     const std::size_t got = g_reader(static_cast<std::uint64_t>(sector) * kSector, out, want);
     campaign::kelethin.overlay(std::uint64_t(sector)*kSector,out,got);
+    if(g_indexed)campaign::kelethin.nativeObjects(std::uint64_t(sector)*kSector,out,got,g_reader);
     if (hitch::on()) {  // PS2_HITCH_LOG=<ms>: a disc read that held the game up (one third of the limit, since a frame has other work too)
         const double ms = hitch::ms_since(started);
         if (ms > hitch::threshold_ms() / 3) std::fprintf(stderr, "[hitch] disc read of %u sectors at sector %u (%.1f MB) took %.1f ms\n", count, sector, want / 1048576.0, ms);

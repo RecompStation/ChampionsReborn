@@ -23,6 +23,7 @@ using Probe = std::function<bool(std::uint64_t offset, std::size_t size)>;
 bool open(const std::string &path);
 bool open(const std::string &name, std::uint64_t size, Reader reader, Probe probe = {});
 bool is_open();
+bool restore_defeats(const std::string& bytes);
 bool read(std::uint32_t sector, std::uint32_t count, void *out);
 bool ready(std::uint32_t sector, std::uint32_t count);
 std::optional<Entry> find(const std::string &path);  // layer 0's file system first, as cdvdman's sceCdSearchFile

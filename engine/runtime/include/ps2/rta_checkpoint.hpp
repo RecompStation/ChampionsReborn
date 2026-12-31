@@ -49,6 +49,10 @@ inline void update(Cpu& cpu,unsigned actor){
     const auto q=pending;
     unsigned hero=party+q.seat*19504;
     unsigned elapsed=ld32(world+4)-q.started;
+    // Expanded rooms page several heroes through row 3. Another actor's
+    // turn cannot validate (or cancel) this hero's deferred interaction.
+    if(room::five::active && q.seat==3 && actor!=q.player &&
+       ld32(world)==q.level && elapsed<=300)return;
     if(!campaign::kelethin.selected.load() || ld32(world)!=q.level ||
        ld32(hero+0x43d8)!=q.player || ld32(q.point+72)!=q.table ||
        !(std::bit_cast<float>(ld32(hero+172))>0) || ld32(rta_layout::browser)!=~0u){

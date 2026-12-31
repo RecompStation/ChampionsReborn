@@ -1,5 +1,36 @@
 # Champions Reborn rooms
 
+## Native Party
+
+Choose **Native Party** in the launcher and select the same size on every
+computer. Use one launcher window per player. In the Windows development
+checkout, check **Use a local lobby on this PC** in every window and start
+the first window first. Otherwise everyone needs the same updated online
+room service. Linux also accepts `--native-party 8` with a size from 5 to 8.
+All selected seats must be filled before starting. Modified packs and Arena
+are unavailable in this mode. With an updated relay and clients, the party
+can continue after a guest disconnects during ordinary gameplay. Their hero
+stays in place with neutral controls and can still take damage. Saving is
+disabled for the rest of that expanded session. Start a new room to regroup.
+
+Native Party starts read-only. To save your own hero, back up Universal
+Saves and check **Allow saving my hero this session** in the first launcher
+window on your computer. This experimental option resets each session.
+On Linux the equivalent is `--native-party 8 --native-party-saves`.
+Other windows and the original five-player prototype stay read-only.
+
+The relay reserves gameplay versions 5105 through 5108 for these fixed
+party sizes. Each client advertises the corresponding seat count and hero
+name support. The original native prototype uses version 5001. The
+[Local 5P lobby](../engine/docs/five-seat-prototype.md) uses the older
+five-player fallback. The modes cannot join one another.
+
+To test the relay locally, build Rooms and Tests/RoomTests in Release mode,
+then run `dotnet Tests/RoomTests/bin/Release/net10.0/RoomTests.dll --five-lobby --native-party`.
+The test covers character and world transfer, controller frames, matching
+character checks and seat ownership through travel. It does not launch
+the game.
+
 Reborn gameplay requests the versioned subprotocol with a final
 `.c<64 lowercase hex digits>` identifying the compiled rules. Match both
 the gameplay version and the entire fingerprint before admitting a guest.
@@ -72,7 +103,11 @@ curl -fsS https://rooms.example.org/health
 ## Play
 
 Choose Online Multiplayer > Host New Game. Share the
-four-digit code privately. The lobby has four slots including the host.
+four-digit code privately. Outside Native Party, the Return to Arms campaign lobby
+supports five players including the host when the relay and every client
+support five seats. Earlier relays, mixed client versions, Champions of
+Norrath and Arena retain the four-player limit. Hosting a five-player game
+requires a rebuilt room service as well as updated launchers and game builds.
 Guests choose Join Existing Game, paste the code with Ctrl+V or adjust
 digit pairs with the D-pad, then select Join. The host can start alone
 and stay online with the updated server and client. Competitive Arena
@@ -88,10 +123,12 @@ Direct LAN is the separate two-player IP mode and needs no service.
 With the .NET 10 SDK, run this from the extracted service directory.
 
 ```sh
-ROOM_PROJECT_ID=my-fork dotnet run --project Rooms.csproj -c Release -- --urls http://127.0.0.1:20975
+ROOM_PROJECT_ID=my-fork ROOM_LOOPBACK_ONLY=1 dotnet run --project Rooms.csproj -c Release -- --urls http://127.0.0.1:20975
 ```
 
-Use a matching project.json. For Windows loopback tests only use `ws://127.0.0.1:20975/rooms` in rooms.url.txt.
+Use a matching project.json. Loopback mode binds both the web service and
+UDP discovery to the local machine and picks a free UDP port. For Windows
+loopback tests only use `ws://127.0.0.1:20975/rooms` in rooms.url.txt.
 Other PCs need the public WSS endpoint. The launcher also accepts
 RTA_ROOM_URL as an override. Set RTA_RELAY_ONLY=1 before launching to
 test a client with direct UDP disabled. A health check tests the web
@@ -121,16 +158,55 @@ Updated clients send a self-selected lobby name. Older hosts still get eight dig
 Anyone with the room code can take an open seat. Do not publish codes.
 Limit access and monitor bandwidth if hosting beyond a group of friends.
 The service limits room count and message rates. An unused lobby expires
-after ten minutes. The host closing the room or any disconnect during
-play ends the session. In a staged lobby with a versioned host, a guest
+after ten minutes. The host closing the room ends the session. In a live
+three- or four-player campaign, a guest can use Exit Multiplayer to leave.
+Once the host confirms the native departure, the service keeps that seat
+vacant and the other players continue with their original controller slots.
+With an updated service and all clients advertising X-Champions-Recovery,
+two- through four-player campaigns also handle guest crashes during play.
+The host enables recovery when native controller exchange begins. The relay
+delivers each guest's encrypted input copies together, then queues LOST
+after the final complete frame if the guest disconnects. Surviving clients
+drain those inputs and submit the native exit at the first missing frame.
+The host can continue alone. Host loss always ends the guest sessions.
+When every participant advertises X-Champions-Isolation, the host may also
+report a missing controller batch after waiting 23 seconds. The relay checks
+20 seconds of silence and the last committed batch count under the room lock.
+Only an ordered LOST message allows clients to continue. In a 5–8 player
+room the runtime preserves the seat and actor. The relay excludes the
+original five-player prototype from isolation.
+Rooms without this negotiation keep their previous disconnect behavior.
+Host loss, unsafe transitions and inconsistent state can still end a room.
+
+In a staged lobby with a versioned host, a guest
 leaving cancels pending starts and frees the seat. Remaining seats shift
 down with their cards, names and portraits. If a legacy guest would need
 to change seats, the room closes to prevent assigning the wrong hero.
 
-The launcher tries direct UDP between peers, with WebSocket relay for
-unreachable pairs. It uses a three-frame input delay and redundant samples.
-A slow peer can stall everyone. The clients do not exchange game memory
-or recover divergent world states. Use fresh characters, keep separate
-test saves and restart if the screens diverge.
-No mid-session join or reconnection yet.
+### Host authority and connection recovery
+
+In compatible staged rooms the launcher offers `X-Champions-Authority: 3`.
+Only an all-capable relay room with canonical timing can accept
+`GO ISOLATION AUTH3`. Keep the per-connection ticket private. The relay
+forwards the host's encrypted, ordered state updates to the original seats.
+It does not run the game or store a player's save library. Deploy the
+matching Rooms service separately from the launcher.
+
+Each step has an opening state and a host decision record. When commands
+are present, the host first commits the ordered batch. These messages share
+one sequence across areas. A guest may ask the relay to replay a missing
+record for its seat or request a new state update from the host. Old
+protocols cannot consume these messages and keep their existing fallback.
+
+The host can retire a guest whose simulation persistently disagrees with
+the confirmed history. The relay delivers the same final input boundary
+to every survivor. A guest cannot retire another seat. Expanded parties
+park the lost character and block saves to protect its owner.
+
+On an unexpected socket interruption the running launcher has up to 3.6
+seconds to resume with its ticket and replay missing packets. The relay
+holds the connection for up to 4.5 seconds. A slow peer can still stall
+play. When recovery fails, normal guest isolation or room closure applies.
+There is no host migration, replacement player or resume after restarting
+the game. Older rooms use their existing synchronization mode.
 

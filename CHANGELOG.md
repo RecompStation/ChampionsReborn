@@ -1,3 +1,14 @@
+# Champions Reborn 0.5.0
+
+- Host online parties of up to eight in Return to Arms and Champions of Norrath through **Play**. Set **Max Players** in the lobby. Guests automatically use the room size, and the host can start alone.
+- Larger parties get a compact HUD and distinct player colours. The host coordinates combat, loot and quest events, with improved recovery when a guest disconnects.
+- Both campaigns now use the Reborn Renderer. Choose Fullscreen, Borderless Fullscreen, Borderless Windowed or Windowed under **Display**, or try the new Uncapped frame rate option. This release also improves asset loading, combat and rendering performance.
+- The redesigned Reborn Editor adds tabs, saved searches, side-by-side comparisons and batch editing. Content packs can add class specializations with their own points and unlock level. Each hero's choice is permanent and their original class tree stays available.
+
+Before playing together, everyone should use **Check for updates** and let the launcher rebuild if prompted. Keep your ISOs available and use matching gameplay packs. Back up heroes before trying specialization packs.
+
+Linux support remains experimental. Automated setup checks do not verify gameplay on Linux or Steam Deck.
+
 # Champions Reborn 0.4.8
 
 - Fixed multiplayer disconnects during equipment changes, merchant purchases and gem upgrades in both campaigns. Players can now use the same item even when unused data differs between machines.

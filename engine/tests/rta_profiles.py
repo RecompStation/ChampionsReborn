@@ -119,14 +119,6 @@ class Profiles(unittest.TestCase):
             view.ground_details.set.assert_called_with(True)
             view.loot_beams.set.assert_called_with(True)
 
-    def test_button_icons(self):
-        pref=self.root/"glyphs.txt"
-        self.assertEqual(launcher.glyph_settings(self.root),"playstation")
-        pref.write_text("xbox")
-        self.assertEqual(launcher.glyph_settings(self.root),"xbox")
-        pref.write_text("unknown")
-        self.assertEqual(launcher.glyph_settings(self.root),"playstation")
-
     def setUp(self):
         dev=patch.dict(os.environ,CHAMPIONS_DEV_ORIGINAL="0")
         dev.start()
@@ -376,7 +368,7 @@ class Profiles(unittest.TestCase):
             index=self.root/"Textures"/"textures_index.tsv"
             index.touch()
             for number,game in [(1,"rta"), (2,"rta-eu-101"), (3,"rta"), (1,"rta")]:
-                expected_icons="xbox" if number==1 and launch.called else "playstation"
+                updated=number==1 and launch.called
                 launch.return_value.__enter__.return_value.stderr=["[rta-loot-beams] 1\n","[rta-loot-beams] 2\n","[rta-ground-details] 1\n","[rta-ground-details] 2\n","[rta-shadow-quality] 3\n","[rta-shadow-quality] 0\n","[rta-fps] 1\n","[rta-fps] 2\n","[rta-geometry] 3\n","[rta-geometry] 4\n","[rta-tone] 14\n","[rta-tone] 109\n","[rta-tone] 70\n","[rta-tone] 110\n","[rta-tone] 16\n","[rta-hz] 165\n","[rta-hz] -1\n","[rta-hz] 999\n","[rta-api] 1\n","[rta-api] 2\n","[rta-glyphs] xbox\n","[rta-visual] 2147483647\n","[rta-visual] 2147483648\n"]
                 reserve.return_value = (number, nullcontext())
                 iso = self.root/(game+".iso")
@@ -394,7 +386,7 @@ class Profiles(unittest.TestCase):
                 self.assertEqual((self.root/"disc.path").read_text(), str(self.root/"rta.iso"))
                 self.assertEqual(launch.call_args.kwargs["env"]["RTA_INSTANCE"],str(number))
                 self.assertTrue(launcher.ground_details(self.root if number==1 else self.root/"Instances"/str(number)))
-                self.assertEqual(launch.call_args.kwargs["env"]["RTA_GLYPHS"],expected_icons)
+                self.assertNotIn("RTA_GLYPHS",launch.call_args.kwargs["env"])
                 cmd = launch.call_args.args[0]
                 if game == "rta":
                     self.assertEqual(cmd[0], str(binary))
@@ -410,7 +402,6 @@ class Profiles(unittest.TestCase):
                     self.assertEqual(cmd[cmd.index("--quick-dir")+1], str(folder))
                 shared = saves/"Reborn"
                 env = launch.call_args.kwargs["env"]
-                updated=expected_icons=="xbox"
                 self.assertEqual(env["RTA_SHADOW_QUALITY"],"3" if updated else "2")
                 self.assertEqual(env["RTA_GEOMETRY"],"3" if updated else "0")
                 self.assertEqual(env["RTA_TONE"],"109" if updated else "0")

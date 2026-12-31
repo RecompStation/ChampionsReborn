@@ -9,6 +9,7 @@
 #define SDL_MAIN_HANDLED
 #include "iop/sio2.hpp"
 #include "ps2/system.hpp"
+#include "ps2/rta_keys.hpp"
 #include "ps2/rta_room.hpp"
 #include "window.hpp"
 #include "keymap.hpp"
@@ -107,7 +108,7 @@ void plug(int n) {
     desc.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER;
     desc.naxes = SDL_CONTROLLER_AXIS_MAX;
     desc.nbuttons = SDL_CONTROLLER_BUTTON_DPAD_RIGHT + 1;
-    desc.name = n ? "pad test controller B" : "pad test controller A";
+    desc.name = n ? "Steam Deck Controller" : "pad test controller A";
     desc.userdata = &g_virtual[n];
     desc.Rumble = on_rumble;
     const int device = SDL_JoystickAttachVirtualEx(&desc);
@@ -473,22 +474,29 @@ int main() {
         pump();
         const auto digital = exchange(1, {0x01, 0x42, 0x00, 0x00, 0x00});
         check(digital[1] == 0x41, "controller B plugged in: port 2 answers (%02X)", digital[1]);
+        check(!ps2::prompts::xboxIcons, "idle Deck does not replace generic PlayStation prompts");
         set_up_pad(1);
         button(1, SDL_CONTROLLER_BUTTON_B, true);
         const auto a = poll_state(1), b = poll_state(0);
         check(buttons(a) == (1u << 13) && buttons(b) == 0, "B on controller B: port 2 circle (%04X), port 1 nothing (%04X)", buttons(a), buttons(b));
+        check(ps2::prompts::xboxIcons, "active Deck shows Xbox prompts");
         button(1, SDL_CONTROLLER_BUTTON_B, false);
         button(0, SDL_CONTROLLER_BUTTON_Y, true);
         check(buttons(poll_state(0)) == (1u << 12) && buttons(poll_state(1)) == 0, "Y on controller A: port 1 triangle, port 2 nothing");
         button(0, SDL_CONTROLLER_BUTTON_Y, false);
+        check(!ps2::prompts::xboxIcons, "generic controller restores PlayStation prompts");
         poll_state(1, 1, 0x80);
         pump();
         check(g_virtual[1].rumbles > 0 && g_virtual[0].low == 0, "rumble for port 2 goes to controller B only: B low %u high %u, A low %u", g_virtual[1].low,
               g_virtual[1].high, g_virtual[0].low);
         poll_state(1, 0, 0);
+        button(1, SDL_CONTROLLER_BUTTON_B, true);
+        pump();
+        check(ps2::prompts::xboxIcons, "Deck active before disconnect");
         unplug(1);
         pump();
         check(exchange(1, {0x01, 0x42, 0x00, 0x00, 0x00})[1] == 0xFF, "controller B pulled out: port 2 is empty again");
+        check(!ps2::prompts::xboxIcons, "disconnect restores remaining controller icons");
         check(buttons(poll_state(0)) == 0 && poll_state(0)[1] == 0x79, "port 1 is not disturbed");
     }
 

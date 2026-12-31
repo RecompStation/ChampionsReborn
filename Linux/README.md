@@ -139,7 +139,7 @@ If setup fails, check setup.log or launcher.log in the data folder.
 Saves and preferences live in ~/.local/share/ChampionsReborn
 (or under XDG_DATA_HOME). Keep the Linux and Windows build trees separate.
 
-Choose PlayStation (default) or Xbox under Controls > Button icons in the launcher and select Apply controls. You can also save your controller preference in Options > Controls > Button Icons in game. Press a bound keyboard key or mouse button to show keycaps for each action's first binding (a spacebar for Space, an up arrow for Shift and a highlighted mouse button for clicks). Use the controller again to restore your chosen icons. Prompts follow local input and leave bindings unchanged.
+Prompts follow the last local input. Xbox controllers and Steam Deck controls use Xbox icons. PlayStation, Switch Pro and unknown controllers use PlayStation icons. Keyboard and mouse prompts show your bindings. Steam Input or another adapter may report a controller as an Xbox device. Switching icons never changes your bindings.
 
 Champions of Norrath and Return to Arms use the Reborn Renderer for solo and online play.
 Adjust lighting, colour and anti-aliasing under Visual, then select Apply visual.

@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true,int GraphicsApi=0,int RenderHz=0,int Tone=-1,int Geometry=0,bool ShowFps=false,int ShadowQuality=2,bool GroundDetails=false,bool LootBeams=false,int WindowMode=-1);
+record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true,int GraphicsApi=0,int RenderHz=0,int Tone=-1,int Geometry=0,bool ShowFps=false,int ShadowQuality=2,bool GroundDetails=false,bool LootBeams=false,int WindowMode=-1);
 partial class Champions : Form, IMessageFilter {
     static readonly string home=AppContext.BaseDirectory, engine=Path.Combine(home,"engine"),
         disc=Path.Combine(home,"disc.path"),
@@ -556,7 +556,7 @@ partial class Champions : Form, IMessageFilter {
     object PageSource(int n)=>n switch {
         0=>(DeviceDpi,iso,profile,Ready(),conIso,campaign,language,File.Exists(conIso),File.Exists(iso),File.Exists(exe),File.Exists(automatic)),
         1=>(DeviceDpi,settings.Aspect,settings.WidthPx,settings.HeightPx,settings.Scale,DisplayMode(settings),settings.ShowFps,settings.RenderHz),
-        2=>(DeviceDpi,settings.Pad,settings.XboxGlyphs,File.GetLastWriteTimeUtc(keys)),
+        2=>(DeviceDpi,settings.Pad,File.GetLastWriteTimeUtc(keys)),
         4=>(DeviceDpi,settings.ProfileName,settings.ChatPad,settings.ConfirmCampaignDownloads,File.GetLastWriteTimeUtc(keys)),
         5=>(DeviceDpi,VisualFlags(settings),ToneLevels(settings),settings.ShadowQuality,settings.Geometry,settings.GraphicsApi,settings.FullContent),
         7=>(DeviceDpi,settings.GroundDetails,settings.LootBeams),
@@ -957,15 +957,12 @@ partial class Champions : Form, IMessageFilter {
             Choice(pads[i],610,36+i*30,132,actions,settings.Pad[i]-'0');
         }
         TextAt(page,0,328,748,"Click to replace, right-click to add, middle-click to clear. Assign each controller action once.",9);
-        var glyphs=new BrassCombo();
-        TextAt(actionsBar,410,6,148,"Button icons",10);
-        Choice(glyphs,565,5,177,["PlayStation","Xbox"],settings.XboxGlyphs?1:0,actionsBar);
         Btn(actionsBar,0,2,190,"Apply controls",()=>{
             string pad=string.Concat(pads.Select(p=>p.SelectedIndex));
             if(pad.Distinct().Count()!=8)throw new Exception("Assign each controller action once.");
-            SaveBindings();Save(settings with{Pad=pad,XboxGlyphs=glyphs.SelectedIndex==1});
+            SaveBindings();Save(settings with{Pad=pad});
         },true);
-        Btn(actionsBar,200,2,190,"Reset defaults",()=>{foreach(var (k,t) in bindings)t.Text=defaults[k];for(int j=0;j<8;j++)pads[j].SelectedIndex=j;glyphs.SelectedIndex=0;});
+        Btn(actionsBar,200,2,190,"Reset defaults",()=>{foreach(var (k,t) in bindings)t.Text=defaults[k];for(int j=0;j<8;j++)pads[j].SelectedIndex=j;});
     }
     async Task Work(Func<Task> task){
         if(busy)return;
@@ -1153,7 +1150,6 @@ partial class Champions : Form, IMessageFilter {
         if(settings.Aspect!=0)p.ArgumentList.Add("--widescreen");
         p.Environment["RTA_WIDTH"]=settings.WidthPx.ToString();
         p.Environment["RTA_HEIGHT"]=settings.HeightPx.ToString();
-        p.Environment["RTA_GLYPHS"]=settings.XboxGlyphs?"xbox":"playstation";
         p.Environment["RTA_CONFIRM_CAMPAIGN"]=settings.ConfirmCampaignDownloads?"1":"0";
         p.Environment["RTA_PROFILE_NAME"]=settings.ProfileName;
         p.Environment["RTA_CHAT_PAD"]=settings.ChatPad.ToString();
@@ -1196,11 +1192,6 @@ partial class Champions : Form, IMessageFilter {
         proc.ErrorDataReceived+=(_,e)=>{
             if(e.Data is string detail && detail.StartsWith("[room]")){
                 try{networkLog.WriteLine(detail);}catch(IOException){}
-            }
-            if(e.Data is "[rta-glyphs] xbox" or "[rta-glyphs] playstation"){
-                BeginInvoke(()=>{try{
-                    Save(settings with{XboxGlyphs=e.Data=="[rta-glyphs] xbox"});
-                }catch(Exception ex){Error(ex);}});
             }
             if(e.Data is string msg && msg.StartsWith("[rta-")){
                 BeginInvoke(()=>{try{
@@ -1256,7 +1247,7 @@ partial class Champions {
             Invalidate();
             viewport.Invalidate();
             // Leave native inputs alone during animation. Invalidate(true)
-            // would repaint the Button icons combo on every frame.
+            // would repaint all controls on every frame.
             void RefreshPanel(Panel panel){
                 panel.Invalidate();
                 foreach(Control child in panel.Controls)

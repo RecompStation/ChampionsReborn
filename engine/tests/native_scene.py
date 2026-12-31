@@ -293,7 +293,7 @@ def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecy
         # bits that opt into the scalable typeface.
         if hd:
             env["RTA_VISUAL"]=str(int(env["RTA_VISUAL"]) | (1<<19) | (3<<21))
-        env["RTA_GLYPHS"]="xbox" if xbox else "playstation"
+        env["PS2_REPLAY_PAD"]="xbox" if xbox else "playstation"
         env.update(RTA_LOOT_BEAMS="0",RTA_GROUND_DETAILS="0",RTA_MENU_LOG="1")
         args.extend(["--press",f"{1250 if usa else 1650}:up:5"])
         # Enter Pause > Options > Gameplay with both input sources.

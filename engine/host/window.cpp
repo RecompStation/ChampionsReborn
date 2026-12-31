@@ -348,6 +348,20 @@ void rumble(int port) {
     SDL_GameControllerRumble(pad, static_cast<Uint16>(strong * 65535.0), weak ? 0xFFFF : 0, strong > 0.0 || weak ? 200 : 0);
 }
 
+// Track the physical controller independently of local seat assignments.
+SDL_GameController *promptPad = nullptr;
+void select_prompt_pad(SDL_GameController *pad) {
+    promptPad = pad;
+    bool xbox = false;
+    if (pad) {
+        auto type = SDL_GameControllerGetType(pad);
+        const char *name = SDL_GameControllerName(pad);
+        xbox = type == SDL_CONTROLLER_TYPE_XBOX360 || type == SDL_CONTROLLER_TYPE_XBOXONE ||
+               ps2::prompts::steamDeckPad(SDL_GameControllerGetVendor(pad), SDL_GameControllerGetProduct(pad), name ? name : "");
+    }
+    ps2::prompts::xboxIcons = xbox;
+}
+
 const char *pad_kind(SDL_GameController *pad) {
     switch (SDL_GameControllerGetType(pad)) {
     case SDL_CONTROLLER_TYPE_XBOX360: return "Xbox 360";
@@ -373,6 +387,7 @@ void open_pad(int device) {
             g_pads[port] = SDL_GameControllerOpen(device);
             if (g_pads[port]) std::fprintf(stderr, "[pad] %s (%s) in port %d\n", or_unknown(SDL_GameControllerName(g_pads[port])), pad_kind(g_pads[port]), port + 1);
             else std::fprintf(stderr, "[pad] cannot open controller %d: %s\n", device, SDL_GetError());
+            if (!promptPad && g_pads[port]) select_prompt_pad(g_pads[port]);
             if (g_pad_log && g_pads[port]) {
                 auto *pad = g_pads[port];
                 char *mapping = SDL_GameControllerMapping(pad);
@@ -391,6 +406,12 @@ void close_pad(SDL_JoystickID id) {
         SDL_GameController *&pad = g_pads[port];
         if (!pad || SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad)) != id) continue;
         std::fprintf(stderr, "[pad] %s unplugged from port %d\n", or_unknown(SDL_GameControllerName(pad)), port + 1);
+        if (promptPad == pad) {
+            SDL_GameController *next = nullptr;
+            for (auto *other : g_pads)
+                if (other && other != pad) { next = other; break; }
+            select_prompt_pad(next);
+        }
         SDL_GameControllerClose(pad);
         pad = nullptr;
     }
@@ -1090,8 +1111,12 @@ CampaignPad campaignPad;
 bool campaignActive=false;
 void sample_prompt_activity(int port,unsigned keys,unsigned buttons,const int (&axes)[6]) {
     static ps2::prompts::Activity activity[4];
-    activity[port].sample(ps2::room::naming>=0 || ps2::room::enteringCode ||
+    const bool usedPad = activity[port].sample(ps2::room::naming>=0 || ps2::room::enteringCode ||
                           ps2::room::enteringAddress ? 0 : keys,buttons,axes);
+    if (usedPad) {
+        auto *pad = seatPad(port);
+        if (pad && pad != promptPad) select_prompt_pad(pad);
+    }
 }
 
 void poll_port(int port) {
@@ -2007,6 +2032,9 @@ void poll() {
             (e.wheel.y > 0 ? g_wheel_up_until : g_wheel_down_until) = SDL_GetTicks() + 100;
         }
         if (e.type == SDL_CONTROLLERDEVICEADDED) open_pad(e.cdevice.which);
+        if (e.type == SDL_CONTROLLERDEVICEREMAPPED && promptPad &&
+            SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(promptPad)) == e.cdevice.which)
+            select_prompt_pad(promptPad);
         if (e.type == SDL_CONTROLLERDEVICEREMOVED) close_pad(e.cdevice.which);
         if (e.type == SDL_JOYDEVICEADDED && !SDL_IsGameController(e.jdevice.which))
             std::fprintf(stderr, "[pad] %s is not used: SDL knows no button layout for it (docs/sound-pad.md: gamecontrollerdb.txt)\n",

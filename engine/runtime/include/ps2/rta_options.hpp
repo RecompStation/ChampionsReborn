@@ -43,13 +43,13 @@ struct RtaOptions {
     // Synthetic menu actions share the same input dispatcher across pages.
     enum Action : int {
         beamRow=-12, groundRow, fpsRow, rateRow, downloadRow, chatKeyRow, chatButtonRow,
-        profileRow, glyphRow, assignRow, resetRow
+        profileRow, assignRow, resetRow
     };
     const char *ratios[5]={"4:3","16:9","16:10","21:9","32:9"};
     static const char *env(const char *key) {
         const char *v=std::getenv(key); return v?v:"";
     }
-    bool xbox=std::string_view(env("RTA_GLYPHS"))=="xbox";
+    bool xbox=false;
     unsigned keyRevision[2]{};
     template<size_t N>
     void updateFont(unsigned slot,unsigned height,const glyphs::Edit (&edits)[N],
@@ -76,15 +76,9 @@ struct RtaOptions {
         for(auto &e:edits)st8(font+e.offset,xbox?e.xbox:e.ps);
     }
     void syncGlyphs(){
-        prompts::xboxIcons=xbox;
+        xbox=prompts::xboxIcons.load();
         updateFont(0,glyphs::medHeight,glyphs::med,glyphs::medMarker,glyphs::medColors,glyphs::medSizes);
         updateFont(1,glyphs::smallHeight,glyphs::small,glyphs::smallMarker,glyphs::smallColors,glyphs::smallSizes);
-    }
-    void setGlyphs(bool value){
-        if(xbox==value)return;
-        xbox=value;
-        syncGlyphs();
-        std::fprintf(stderr,"[rta-glyphs] %s\n",xbox?"xbox":"playstation");
     }
     std::string draft;
     bool confirmCampaign=std::string_view(env("RTA_CONFIRM_CAMPAIGN"))=="1";
@@ -182,7 +176,6 @@ struct RtaOptions {
             confirmCampaign=false;room::chatButton=4;room::resetChat=true;room::profileName="Player";saveOnline();
         }
         if(page==3){
-            setGlyphs(false);
             // The game's four player layouts are separate from Windows bindings.
             unsigned layout=ld8(rta_layout::layout);
             if(layout<=1){
@@ -1693,7 +1686,6 @@ struct RtaOptions {
                 row(assignRow,status==assignmentDone?"Controllers assigned":status==assignmentCancelled?"Assignment cancelled":"Assign controllers");
             }
             row(5);row(6);
-            row(glyphRow,xbox?"Button Icons: Xbox":"Button Icons: PlayStation");
             break;
         case 5:{
             static constexpr const char* combos[]={"Off","Select + A","Select + B","Select + X","Select + Y",
@@ -1940,10 +1932,6 @@ struct RtaOptions {
             confirmCampaign=!confirmCampaign;saveOnline();consume=yes|0xc0a000;
         } else if(id==chatKeyRow && (press&yes)){
             room::captureChat=true;consume=yes;
-        } else if(id==glyphRow){
-            if((press&yes) || (repeat&0xc0a000)){
-                setGlyphs(!xbox);consume=yes|0xc0a000;
-            }
         } else if(id==resetRow){
             if(press&yes){resetCategory();consume=yes;}
         } else if(page==7 && index>=1 && index<=3){

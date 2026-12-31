@@ -198,7 +198,7 @@ Click a binding and press a key, or use a mouse button or wheel over
 the highlighted button. Click elsewhere to cancel. Right-click a binding
 to add another input or middle-click to clear it. Select Apply controls
 to save. Esc is Start by default.
-The original PS2 prompts remain. Controller menu navigation uses default buttons.
+Controller menu navigation uses default buttons.
 
 Local play
 Choose Modes, select the number of players, then choose Campaign or
@@ -238,7 +238,7 @@ the file with your operator's copy and restart the launcher.
 5. Use the first controller or keyboard on each PC. Return to the title
    or close the game to end the room. Leaving ends the session for all.
 
-Choose PlayStation (default) or Xbox under Controls > Button icons in the launcher and select Apply controls. In game, Options > Controls > Button Icons switches prompts immediately and saves your choice. This leaves bindings unchanged.
+Prompts follow the last local input. Xbox controllers and Steam Deck controls use Xbox icons. PlayStation, Switch Pro and unknown controllers use PlayStation icons. Keyboard and mouse prompts show your bindings. Steam Input or another adapter may report a controller as an Xbox device. Switching icons never changes your bindings.
 
 In Online, set your profile name and both chat bindings, then apply changes.
 In game, use Options > Online. Select Profile and type a name using the

@@ -1169,6 +1169,7 @@ struct Device {
     WGPURenderPipeline skinned{},pipeline{},panels{},transparent{},additive{},soft{},post{},casters{},skinCasters{},localCasters{},localSkinCasters{};
     WGPUComputePipeline compose{},visibility{};
     WGPUBuffer geometry{},atlas{},params{};
+    unsigned lastParams[28]{};
     WGPUTexture sunMap{},localMap{};
     WGPURenderPipeline capture{},skinCapture{},rearCapture{},reflectPass{},wet{};
     WGPUTexture surfaceMap{};
@@ -1227,11 +1228,12 @@ struct Device {
         wgpuComputePassEncoderEnd(pass);wgpuComputePassEncoderRelease(pass);
         wgpuBindGroupRelease(group);
     }
-    void uploadAtlas(const std::vector<unsigned>& words,const AtlasOffsets* offsets){
+    void uploadAtlas(const std::vector<unsigned>& words,const AtlasOffsets* offsets,auto submitGeometry){
         // Write gaps into a separate destination. Queue writes precede the
         // encoder, so writing the source in place would corrupt later copies.
         auto reuseWords=offsets?reuse.plan(*offsets,atlasMirror.prior,words):0;
         if(reuseWords){
+            submitGeometry();
             std::swap(atlas,alternate);
             std::swap(atlasBytes,alternateBytes);
             reserve(atlas,atlasBytes,4*words.size(),wordLimit*4,true);
@@ -1256,7 +1258,7 @@ struct Device {
             reserve(atlas,atlasBytes,4*words.size(),wordLimit*4,true);
             reuseWords=atlasMirror.sync(words,[&](std::size_t first,std::size_t count){
                 wgpuQueueWriteBuffer(g_queue,atlas,4*first,words.data()+first,4*count);
-            });
+            },submitGeometry);
         }
         if(offsets && offsets->size()<=2048)reuse.previous=*offsets;
         else reuse.previous.clear();
@@ -1378,7 +1380,9 @@ struct Device {
         cs.compute.entryPoint=view("rejectInstances");
         visibility=wgpuDeviceCreateComputePipeline(g_device,&cs);
         wgpuShaderModuleRelease(module);
-        params=make_buffer(112,WGPUBufferUsage_Uniform|WGPUBufferUsage_CopyDst);
+        params=make_buffer(sizeof lastParams,WGPUBufferUsage_Uniform|WGPUBufferUsage_CopyDst);
+        // A valid draw always has nonzero width. Force the first upload.
+        lastParams[0]=0;
     }
     template<class Residency>
     bool draw(const Batch& f,Residency& resident,unsigned w,unsigned h,WGPUBuffer g_scratch,
@@ -1442,6 +1446,25 @@ struct Device {
         };
         auto& geometryData=f.vertices;
         std::size_t sent=0;
+        // Queue writes copy the source synchronously. Let the existing
+        // workers compare atlas pages during that copy. Never call WebGPU
+        // on a worker or nest two submissions to the same range pool.
+        struct Range {std::size_t first,length;};
+        Range pending[BufferMirror<Vtx>::maxWrites];
+        unsigned count=0;
+        std::size_t packedBlocks=0;
+        auto submitGeometry=[&]{
+            // Compact uploads can overlap the atlas comparison too. The
+            // pack jobs have joined and only this thread touches the queue.
+            for(unsigned b=0;b<packedBlocks;++b){
+                auto offset=b*VertexUpdates::stride;
+                if(patches.lengths[b])wgpuQueueWriteBuffer(g_queue,updates,offset*4,patches.words.data()+offset,4*patches.lengths[b]);
+            }
+            for(unsigned i=0;i<count;i++){
+                auto [first,length]=pending[i];
+                wgpuQueueWriteBuffer(g_queue,geometry,first*sizeof(Vtx),geometryData.data()+first,length*sizeof(Vtx));
+            }
+        };
         bool expandVertices=false;
         if(compactVertices && bytes>=1024*1024){
             auto blocks=patches.pack(geometryData,geometryMirror.prior);
@@ -1449,18 +1472,15 @@ struct Device {
             if(sent && sent<bytes*9/10){
                 initUnpack();
                 reserve(updates,updateCapacity,blocks*VertexUpdates::stride*4,VertexUpdates::limit*VertexUpdates::stride*4);
-                for(unsigned b=0;b<blocks;++b){
-                    auto offset=b*VertexUpdates::stride;
-                    if(patches.lengths[b])wgpuQueueWriteBuffer(g_queue,updates,offset*4,patches.words.data()+offset,4*patches.lengths[b]);
-                }
+                packedBlocks=blocks;
                 expandVertices=true;
             }else if(sent){
-                wgpuQueueWriteBuffer(g_queue,geometry,0,geometryData.data(),bytes);
+                pending[count++]={0,geometryData.size()};
                 sent=bytes;
             }
         }else{
             geometryMirror.sync(geometryData,[&](std::size_t first,std::size_t length){
-                wgpuQueueWriteBuffer(g_queue,geometry,first*sizeof(Vtx),geometryData.data()+first,length*sizeof(Vtx));
+                pending[count++]={first,length};
                 sent+=length*sizeof(Vtx);
             });
         }
@@ -1471,15 +1491,23 @@ struct Device {
             if(++frames%300==0)std::fprintf(stderr,"[geometry] bytes=%llu reused=%llu\n",
                 (unsigned long long)total,(unsigned long long)saved);
         }
+        // The second interval includes the overlapped vertex transfers.
         auto verticesMs=cpu();
         if(!atlasSerial || uploadedSerial!=atlasSerial || atlasMirror.prior.size()!=f.texels.size())
-            uploadAtlas(f.texels,f.offsets);
+            uploadAtlas(f.texels,f.offsets,submitGeometry);
+        else submitGeometry();
         uploadedSerial=atlasSerial;
         auto atlasMs=cpu();
         info[24]=std::bit_cast<unsigned>(f.presentationGain);
         info[25]=f.tone;
         std::copy(f.extension.begin(),f.extension.end(),info+8);
-        wgpuQueueWriteBuffer(g_queue,params,0,info,sizeof info);
+        // Interpolated draws often share all output settings. Compare the
+        // complete payload, including HUD overrides and float bits.
+        static_assert(sizeof info==sizeof lastParams && sizeof info==112);
+        if(std::memcmp(lastParams,info,sizeof info)){
+            wgpuQueueWriteBuffer(g_queue,params,0,info,sizeof info);
+            std::memcpy(lastParams,info,sizeof info);
+        }
         WGPUBindGroupEntry entries[4]={WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT,WGPU_BIND_GROUP_ENTRY_INIT};
         entries[0].buffer=geometry;entries[0].size=bytes;
         entries[1].binding=1;entries[1].buffer=atlas;entries[1].size=images;
@@ -1684,8 +1712,13 @@ struct Device {
         if(cast)castMap(sunView,casters,skinCasters,shadowGroup,skinShadowGroup);
         if(local)castMap(localView,localCasters,localSkinCasters,localGroup,localSkinGroup);
         // Snapshot samples before composition, never read neighbouring writes.
-        if(overlay)for(unsigned i=0;i<4;i++)
-            wgpuCommandEncoderCopyBufferToBuffer(enc,g_scratch,4ull*(at+(h/2)*w+(1+2*i)*w/8),params,16+4*i,4);
+        if(overlay){
+            // The GPU overwrites four uniform words. Invalidate the host
+            // mirror so even an identical following draw restores them.
+            lastParams[0]=0;
+            for(unsigned i=0;i<4;i++)
+                wgpuCommandEncoderCopyBufferToBuffer(enc,g_scratch,4ull*(at+(h/2)*w+(1+2*i)*w/8),params,16+4*i,4);
+        }
         WGPURenderPassColorAttachment ca=WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
         ca.view=cv;ca.loadOp=WGPULoadOp_Clear;ca.storeOp=WGPUStoreOp_Store;
         auto rgb=f.backgroundRGB;

@@ -106,22 +106,27 @@ struct SpatialIndex {
         }
         return node;
     }
-    template<class Predicate> void query(const std::vector<Mesh>& meshes,Predicate accept,std::vector<Id>& ids){
-        ids.clear();
+    // Callers which reduce by material or supply their own ordering can
+    // consume leaves directly. Traversal order is not the authored order.
+    template<class Predicate,class Emit> void visit(const std::vector<Mesh>& meshes,Predicate&& accept,Emit emit){
         if(order.size()!=meshes.size()){
             branches.clear();order.resize(meshes.size());
             for(Id i=0;i<order.size();++i)order[i]=i;
             if(!order.empty())build(meshes,0,Id(order.size()));
         }
         if(branches.empty())return;
-        auto visit=[&](auto& self,Id index)->void{
+        auto walk=[&](auto& self,Id index)->void{
             auto& b=branches[index];
             if(!accept(b.box))return;
             if(b.right){self(self,index+1);self(self,b.right);return;}
             for(Id i=b.first;i<b.first+b.count;++i)
-                if(accept(meshes[order[i]].bounds))ids.push_back(order[i]);
+                if(accept(meshes[order[i]].bounds))emit(order[i]);
         };
-        visit(visit,0);
+        walk(walk,0);
+    }
+    template<class Predicate> void query(const std::vector<Mesh>& meshes,Predicate accept,std::vector<Id>& ids){
+        ids.clear();
+        visit(meshes,accept,[&](Id i){ids.push_back(i);});
         std::sort(ids.begin(),ids.end());
     }
 };

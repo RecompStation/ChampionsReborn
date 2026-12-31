@@ -84,7 +84,7 @@ int main(){
     };
     assert(atlas.sync(words,upload)==0 && device==words);
     words[atlas.page]=7;
-    assert(atlas.sync(words,upload)==words.size()-atlas.page && words==device);
+    assert(atlas.sync(words,upload)==words.size()-1 && words==device);
     writes=0;
     for(unsigned i=0;i<80;i+=2)words[i*atlas.page]++;
     atlas.sync(words,upload);
@@ -203,6 +203,14 @@ int main(){
     p.sample(20,basis,tex,layer);
     assert(layer.emitters.size()==1 && layer.emitters.front().x==2);
     assert(layer.effects.size()==1 && layer.effects.front().additive);
+    Interface edge;
+    Particle distant=p;
+    distant.origin[0]=7000;
+    distant.sample(0,basis,tex,edge);
+    assert(edge.emitters.size()==1 && edge.effects.empty());
+    distant.origin[0]=6410;
+    distant.sample(0,basis,tex,edge);
+    assert(edge.effects.size()==1);
     // A source-over impact keeps the same age-based motion and atlas
     // coordinates but must not become an additive light.
     Particle hit=p;

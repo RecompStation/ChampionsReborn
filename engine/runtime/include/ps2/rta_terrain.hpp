@@ -7,6 +7,7 @@
 #include "champions/entities.hpp"
 #include "ps2/rta_live.hpp"
 #include "champions/lighting.hpp"
+#include <bit>
 #include <string_view>
 
 namespace ps2::live {
@@ -195,6 +196,8 @@ struct Terrain : champions::display::MaterialLibrary {
         if(donorTerrain)campaign::levelMusic.stop();
         clearMaterials();
         previewPlan=false;
+        textureView.valid=false;
+        meshOrder.clear();
         donorTerrain=false;backdrop=0;level=key;sceneName=0;sky={};actors={};fixtures.clear();flames={};strips.clear();depthScale=0;staged.clear();
         drawn=cleared=false;groups.clear();visible.clear();triangles.clear();words=0;
         files.library.collect();files.library.ready.clear();
@@ -394,7 +397,7 @@ struct Terrain : champions::display::MaterialLibrary {
         auto trip=forest?entry.destination():nullptr;
         champions::assets::require(!forest || entry.trips.empty() || trip);
         std::ifstream in(os::path(trip?trip->pages.front():cave?cave->terrain:forest?entry.forestTerrain:entry.terrain),std::ios::binary);
-        asset.load(in);
+        asset.loadTerrain(in);
         backgroundStart=champions::none;
         std::vector<std::string> pages;
         if(trip)pages=trip->pages;
@@ -413,7 +416,7 @@ struct Terrain : champions::display::MaterialLibrary {
             for(size_t i=1;i<pages.size();++i){
                 std::ifstream stream(os::path(pages[i]),std::ios::binary);
                 champions::assets::Asset part;
-                part.load(stream);
+                part.loadTerrain(stream);
                 auto& src=part.scene;
                 Id vertex=Id(dst.vertices.size()),index=Id(dst.indices.size()),base=Id(asset.textures.size());
                 if(i==backgroundPage)backgroundStart=base;
@@ -541,6 +544,16 @@ struct Terrain : champions::display::MaterialLibrary {
     champions::SpatialIndex spatial;
     std::vector<Id> nearby;
     std::vector<Byte> needed;
+    // As with SpatialIndex, placement bounds and material IDs are immutable
+    // between level resets. New streamed meshes invalidate the key by count.
+    // Cache only the requested priorities, never the state of the textures.
+    struct TextureView {
+        champions::Camera camera{};
+        Vec center{};
+        float scale{},bias{};
+        std::size_t meshes{};
+        bool valid{};
+    } textureView;
     // Only use near-horizontal triangles close to the simulated floor.
     // A bridge or roof above the player must never pull the legs upward.
     float ground(Vec toe,float base,float scale){
@@ -566,18 +579,24 @@ struct Terrain : champions::display::MaterialLibrary {
         };
         // All trial textures are resident. There are no RTA bank offsets for these maps.
         if(donorTerrain)return 0;
-        needed.assign(maps.size(),0);
-        spatial.query(world.meshes,[&](auto& box){
-            auto lo=box.lo-center,hi=box.hi-center;
-            return (lo.x<360 && lo.y<360 && lo.z<360 && hi.x>-360 && hi.y>-360 && hi.z>-360)
-                || onScreen(box);
-        },nearby);
-        for(auto index:nearby){
-            auto& m=world.meshes[index];
-            if(needed[m.material]==2)continue;
-            if(onScreen(m.bounds))needed[m.material]=2;
-            else
-                needed[m.material]=1;
+        const bool direct=view==&this->view;
+        if(!direct || !textureView.valid || textureView.meshes!=world.meshes.size() ||
+           maps.size()!=needed.size() || depthScale!=textureView.scale || depthBias!=textureView.bias ||
+           std::memcmp(view,&textureView.camera,sizeof *view) ||
+           std::memcmp(&center,&textureView.center,sizeof center)){
+            textureView.valid=false;
+            needed.assign(maps.size(),0);
+            // Max priority per material is independent of traversal order.
+            spatial.visit(world.meshes,[&](auto& box){
+                auto lo=box.lo-center,hi=box.hi-center;
+                return (lo.x<360 && lo.y<360 && lo.z<360 && hi.x>-360 && hi.y>-360 && hi.z>-360)
+                    || onScreen(box);
+            },[&](Id index){
+                auto& m=world.meshes[index];
+                if(m.material>=needed.size() || m.material>=world.materials.size())return;
+                if(needed[m.material]!=2)needed[m.material]=onScreen(m.bounds)?2:1;
+            });
+            if(direct)textureView={*view,center,depthScale,depthBias,world.meshes.size(),true};
         }
         // Reserve visible surfaces before spending the texture budget on
         // nearby off-camera casters. Never evict a visible binding for a shadow.
@@ -755,13 +774,54 @@ struct Terrain : champions::display::MaterialLibrary {
     struct Group {Id first,count,material;};
     std::vector<Group> groups;
     std::vector<Id> visible;
+    // The sort key is (material, authored mesh index). Count once in
+    // authored order, then gather visible ranks on every moving-camera pass.
+    std::vector<Id> meshOrder,meshRank,materialStarts;
+    std::vector<std::uint64_t> visibleRanks;
+    void gatherVisible(){
+        auto accepts=[&](auto& box){return inRange(box) && view.visible(box,{});};
+        const auto& meshes=world.meshes;
+        if(meshOrder.size()!=meshes.size() || materialStarts.size()!=world.materials.size()+1){
+            // One extra bucket for missing materials. A visible mesh there
+            // must still fail the whole pass's residency check below.
+            auto bucket=[&](Id i){return std::min<std::size_t>(meshes[i].material,world.materials.size());};
+            materialStarts.assign(world.materials.size()+1,0);
+            for(Id i=0;i<meshes.size();++i)++materialStarts[bucket(i)];
+            Id first=0;
+            for(auto& count:materialStarts){
+                auto size=count;
+                count=first;
+                first+=size;
+            }
+            meshOrder.resize(meshes.size());
+            meshRank.resize(meshes.size());
+            for(Id i=0;i<meshes.size();++i){
+                Id rank=materialStarts[bucket(i)]++;
+                meshOrder[rank]=i;
+                meshRank[i]=rank;
+            }
+        }
+        visibleRanks.assign((meshes.size()+63)/64,0);
+        spatial.visit(meshes,accepts,[&](Id i){
+            auto rank=meshRank[i];
+            visibleRanks[rank/64]|=std::uint64_t(1)<<(rank%64);
+        });
+        for(std::size_t i=0;i<visibleRanks.size();++i){
+            auto bits=visibleRanks[i];
+            while(bits){
+                visible.push_back(meshOrder[i*64+std::countr_zero(bits)]);
+                bits&=bits-1;
+            }
+        }
+    }
     std::vector<champions::render::Triangle> triangles;
     std::vector<unsigned> triangleIds;
     float focalX{},focalY{};
     bool drawn=false,cleared=false;
     std::size_t words=0;
-    // Reuse only the projected, unshaded backdrop. Animated characters,
-    // lights, shadows and UI are still submitted on every selection frame.
+    // The isolated path publishes immutable world geometry until reset.
+    // Reuse only its unshaded projection for the exact same view, revision
+    // and terrain lights. Actors, water, shadows and UI still run each tick.
     bool previewPlan{};
     champions::Camera planView{};
     champions::TerrainLights planLights{};
@@ -780,12 +840,15 @@ struct Terrain : champions::display::MaterialLibrary {
         previewPlan=false;
         groups.clear();visible.clear();triangles.clear();triangleIds.clear();words=0;
         if(!w || !h || !depthScale || !view.valid())return;
-        spatial.query(world.meshes,[&](auto& box){return inRange(box) && view.visible(box,{});},visible);
+        gatherVisible();
         const auto bound=bindings();
-        for(auto i:visible)if(!bound.resident(world.meshes[i].material)){visible.clear();return;}
-        std::stable_sort(visible.begin(),visible.end(),[&](Id a,Id b){
-            return world.meshes[a].material<world.meshes[b].material;
-        });
+        Id last=champions::none;
+        for(auto i:visible){
+            auto material=world.meshes[i].material;
+            if(material==last && last!=champions::none)continue;
+            if(!bound.resident(material)){visible.clear();return;}
+            last=material;
+        }
         // Adjacent strip triangles share vertices. Scope reuse to this camera
         // and light sample. Colliding indices simply recompute the corner.
         const float nearZ=std::max(.1f,depthScale/(65535.f-depthBias));
@@ -806,54 +869,64 @@ struct Terrain : champions::display::MaterialLibrary {
                 groups.push_back({Id(triangles.size()),0,m.material});
                 words+=1+images[m.material].rgba.size();
             }
+            using Corner=champions::render::Corner;
+            auto emit=[&](const Corner& a,const Corner& b,const Corner& c,Id index){
+                auto u=b.screen-a.screen,v=c.screen-a.screen;
+                if(!(u.x*v.y-u.y*v.x))return true;
+                if(triangles.size()>=131072){groups.clear();triangles.clear();return false;}
+                triangles.push_back({{a,b,c},mat});
+                triangleIds.push_back(index);
+                ++groups.back().count;
+                return true;
+            };
             for(Id j=m.first;j<m.first+m.count;j+=3){
-                champions::render::Corner corners[3],clip[4];
+                const auto* ids=world.indices.data()+j;
                 // Only reuse projected vertices for fully inside triangles.
                 // A near-plane crossing must interpolate in camera space.
-                unsigned n=3;
-                bool valid=true;
+                bool inside=true;
                 for(int k=0;k<3;k++){
-                    const Id id=world.indices[j+k],slot=id%tags.size();
+                    const Id id=ids[k],slot=id%tags.size();
                     if(tags[slot]!=id+1){
                         auto& v=world.vertices[id];
                         auto& corner=prepared[slot];
                         corner={view.pose.inverseRigid(v.position),v.u,v.v,terrainColor(v),255};
                         tags[slot]=0;
-                        if(!(corner.screen.z>=nearZ)){n=0;break;}
-                        if(!project(corner.screen)){n=0;break;}
+                        if(!(corner.screen.z>=nearZ)){inside=false;break;}
+                        if(!project(corner.screen)){inside=false;break;}
                         tags[slot]=id+1;
                     }
-                    clip[k]=prepared[slot];
                 }
-                if(!n){
-                    for(int k=0;k<3;k++){
-                        auto& v=world.vertices[world.indices[j+k]];
-                        corners[k]={view.pose.inverseRigid(v.position),v.u,v.v,terrainColor(v),255};
-                    }
-                    n=0;
-                    for(int k=0;k<3;k++){
-                        auto a=corners[k],b=corners[(k+1)%3];
-                        bool in=a.screen.z>=nearZ;
-                        if(in)clip[n++]=a;
-                        if(in==(b.screen.z>=nearZ))continue;
-                        float f=(nearZ-a.screen.z)/(b.screen.z-a.screen.z);
-                        a.screen=a.screen+(b.screen-a.screen)*f;
-                        a.screen.z=nearZ;
-                        a.u+=f*(b.u-a.u);a.v+=f*(b.v-a.v);
-                        for(int ch=0;ch<4;ch++)
-                            a.color[ch]=std::uint8_t(std::clamp(a.color[ch]+f*(b.color[ch]-a.color[ch])+.5f,0.f,255.f));
-                        clip[n++]=a;
-                    }
-                    for(unsigned k=0;k<n;k++)valid&=project(clip[k].screen);
+                // Assemble directly from the scratch cache. A later corner
+                // may have displaced either of the first two cached slots.
+                const auto s0=ids[0]%tags.size(),s1=ids[1]%tags.size(),s2=ids[2]%tags.size();
+                if(inside && tags[s0]==ids[0]+1 && tags[s1]==ids[1]+1){
+                    if(!emit(prepared[s0],prepared[s1],prepared[s2],j))return;
+                    continue;
                 }
+                Corner corners[3],clip[4];
+                unsigned n=0;
+                bool valid=true;
+                for(int k=0;k<3;k++){
+                    auto& v=world.vertices[ids[k]];
+                    corners[k]={view.pose.inverseRigid(v.position),v.u,v.v,terrainColor(v),255};
+                }
+                for(int k=0;k<3;k++){
+                    auto a=corners[k],b=corners[(k+1)%3];
+                    bool in=a.screen.z>=nearZ;
+                    if(in)clip[n++]=a;
+                    if(in==(b.screen.z>=nearZ))continue;
+                    float f=(nearZ-a.screen.z)/(b.screen.z-a.screen.z);
+                    a.screen=a.screen+(b.screen-a.screen)*f;
+                    a.screen.z=nearZ;
+                    a.u+=f*(b.u-a.u);a.v+=f*(b.v-a.v);
+                    for(int ch=0;ch<4;ch++)
+                        a.color[ch]=std::uint8_t(std::clamp(a.color[ch]+f*(b.color[ch]-a.color[ch])+.5f,0.f,255.f));
+                    clip[n++]=a;
+                }
+                for(unsigned k=0;k<n;k++)valid&=project(clip[k].screen);
                 if(!valid)continue;
                 for(unsigned k=2;k<n;k++){
-                    champions::render::Triangle tri{{clip[0],clip[k-1],clip[k]},mat};
-                    if(!tri.area())continue;
-                    if(triangles.size()>=131072){groups.clear();triangles.clear();return;}
-                    triangles.push_back(tri);
-                    triangleIds.push_back(j+k-2);
-                    ++groups.back().count;
+                    if(!emit(clip[0],clip[k-1],clip[k],j+k-2))return;
                 }
             }
         }

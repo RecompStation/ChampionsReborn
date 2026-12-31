@@ -6279,7 +6279,14 @@ bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champi
     champions::render::Triangle nativeTriangle{};
     auto& tri=mesh::nativeFrame?nativeTriangle:bridge::triangle;
     const unsigned firstVertex=unsigned(frame.vertices.size());
-    for(unsigned i=2;i<actor.count;++i){
+    const bool shadeTriangle=!frame.gpuLight && !actor.sky && !actor.previewLight.enabled && (flags&visual::enhanced);
+    if(mesh::nativeFrame && !shadeTriangle){
+        frame.actorStrip(actor,material,[&](unsigned i){
+            struct Attributes {float u,v;std::array<std::uint8_t,4> color;};
+            return Attributes{boundMesh?boundMesh->texels[i].u/im.w:actor.corners[i].texU(originalWidth),
+                              boundMesh?boundMesh->texels[i].v/im.h:actor.corners[i].texV(originalHeight),colors[i]};
+        });
+    }else for(unsigned i=2;i<actor.count;++i){
         if(actor.corners[i].restart)continue;
         unsigned slots[]={i-2+(i&1),i-1-(i&1),i};
         for(unsigned k=0;k<3;k++){
@@ -6288,7 +6295,7 @@ bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champi
                 boundMesh?boundMesh->texels[slots[k]].u/im.w:a.texU(originalWidth),
                 boundMesh?boundMesh->texels[slots[k]].v/im.h:a.texV(originalHeight),colors[slots[k]],255};
         }
-        if(!frame.gpuLight && !actor.sky && !actor.previewLight.enabled && (flags&visual::enhanced)){
+        if(shadeTriangle){
             champions::Vec positions[3];
             bool direct=mesh::terrainPass=="native-only";
             bool valid=true;

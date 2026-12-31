@@ -422,14 +422,15 @@ inline bool control(unsigned p){
         return false;
     }
     unsigned base=effects+ld8(p+560)*160;
-    if(registry().advanced && rules::hostile(p)){
-        timer(p,0);
-        st32(base+156,rules::tick(0)+1);
-    }
-    if(ld32(base)!=p)return false;
+    const bool trackEnemy=registry().advanced && rules::hostile(p);
+    if(!trackEnemy && ld32(base)!=p)return false;
+    // Validate the spawn once before reading any of its five timers. The
+    // status loop can change health and credit, but never recycles a slot.
+    const unsigned first=timer(p,0);
+    if(trackEnemy)st32(base+156,rules::tick(0)+1);
     bool hold=false;
     for(unsigned k=0;k<5;k++){
-        unsigned a=timer(p,k),left=ld32(a);
+        unsigned a=first+k*28,left=ld32(a);
         if(!left)continue;
         if(!foe(p)){st32(a,0);continue;}
         unsigned n=ld32(a+4)*ld32(a+8);

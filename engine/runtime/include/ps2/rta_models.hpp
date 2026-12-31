@@ -20,6 +20,7 @@ struct ModelAssets {
     struct Piece {
         Strip strip;unsigned count;
         mutable std::shared_ptr<const champions::display::Geometry> mesh;
+        mutable ActorBatch::Topology topology;
         mutable unsigned key{};
         mutable unsigned source=champions::none;
     };
@@ -54,7 +55,7 @@ struct ModelAssets {
             if(total!=255 || (v.joints&0xc0c0c0c0u))return false;
             if(j>=2 && !restart)geometry->indices.insert(geometry->indices.end(),{j-2+(j&1),j-1-(j&1),j});
         }
-        if(!b.done() || !finishMesh(*geometry,s))return false;
+        if(!b.done() || !finishMesh(*geometry,s) || !piece.topology.prepare(*geometry))return false;
         s.slots=slots;s.program=program;piece.key=key;piece.mesh=geometry;
         return true;
     }
@@ -124,7 +125,7 @@ struct ModelAssets {
             }
             if(copy){
                 copy->texels.clear();
-                if(finishMesh(*copy,p.strip))p.mesh=copy;
+                if(finishMesh(*copy,p.strip) && p.topology.prepare(*copy))p.mesh=copy;
             }
         }
     }
@@ -444,8 +445,7 @@ struct ModelAssets {
                 if(!piece.mesh || !piece.mesh->identity || piece.source==champions::none){
                     submissions.resize(start);break;
                 }
-                if(animated && std::any_of(piece.mesh->points.begin(),piece.mesh->points.end(),
-                    [&](const auto& v){return !v.accepts(result.poses[part.pose]->count);})){
+                if(animated && piece.mesh->requiredJoints>result.poses[part.pose]->count){
                     submissions.resize(start);break;
                 }
                 submissions.push_back({handle,piece.mesh,piece.source,projected});
@@ -463,6 +463,13 @@ struct ModelAssets {
         auto prepared=prepare(data,frame);
         unsigned shared=0,cold=0,skinned=0,grips=0,ordinary=0;
         unsigned bound=0,issued=0,attempts=0,last=~0u;
+        const bool sample=stats && frame%100==0;
+        std::vector<std::pair<unsigned,std::uint64_t>> bindings;
+        unsigned projectedSlots=0,assembled=0,triangles=0;
+        // Every resident strip fills every active clip and normal before
+        // assembly. Depth-only draws leave XY at the initial zero for this
+        // entire call. Keep decoder scratch isolated on a cache miss.
+        Draw draw{};
         std::shared_ptr<champions::display::Rig> rig;
         bool animated=false;
         for(unsigned i=0;i<data.parts && i<256 && attempts<8192;i++){
@@ -587,7 +594,6 @@ struct ModelAssets {
             unsigned transientDraws=0;
             for(auto& piece:entry->pieces){
                 if(++attempts>8192)break;
-                Draw draw{};
                 auto& strip=piece.strip;
                 const auto* packet=prepared.snapshot && cursor<prepared.offsets[i+1]?
                     &prepared.snapshot->draws[cursor++]:nullptr;
@@ -598,6 +604,11 @@ struct ModelAssets {
                 const bool native=mesh::terrainPass=="native-only";
                 std::shared_ptr<champions::display::Geometry> imported;
                 if(native && piece.mesh){
+                    if(piece.mesh->points.size()!=strip.slots || strip.slots>std::size(draw.normals))continue;
+                    if(sample){
+                        projectedSlots+=strip.slots;
+                        bindings.emplace_back(last,piece.mesh->identity);
+                    }
                     draw.kind=strip.kind;
                     draw.stride=strip.program==0x220?4:3;
                     draw.projected.slots=strip.slots;
@@ -612,6 +623,7 @@ struct ModelAssets {
                             draw.kind=0;break;
                         }
                 }else{
+                    draw=Draw{};
                     if(native){
                         imported=std::make_shared<champions::display::Geometry>();
                         imported->points.resize(84);
@@ -634,7 +646,11 @@ struct ModelAssets {
                     entity.kind==champions::EntityKind::equipment && entity.parent<last &&
                     entity.socket.valid(data.pose[entity.parent].count);
                 if(draw.kind && draw.projectStrip(true,retained && mesh::nativeFrame) && batch.assemble(strip,draw,piece.count,bank,piece.mesh.get(),
-                        packet?packet->material:(rigid || attached)?piece.source:champions::none)){
+                        packet?packet->material:(rigid || attached)?piece.source:champions::none,&piece.topology)){
+                    if(sample){
+                        ++assembled;
+                        for(unsigned j=2;j<batch.count;j++)triangles+=!batch.corners[j].restart;
+                    }
                     if(packet && packet->pose){
                         if(packet->parent==Handle{})++skinned;
                         else ++grips;
@@ -666,7 +682,7 @@ struct ModelAssets {
                         imported->points.resize(batch.count);
                         for(unsigned j=2;j<batch.count;j++)if(!batch.corners[j].restart)
                             imported->indices.insert(imported->indices.end(),{j-2+(j&1),j-1-(j&1),j});
-                        if(!finishMesh(*imported,strip)){
+                        if(!finishMesh(*imported,strip) || !piece.topology.prepare(*imported)){
                             if constexpr(retained)emit->pop_back();
                             continue;
                         }
@@ -707,6 +723,12 @@ struct ModelAssets {
                 std::fprintf(stderr,"[transient-draw] frame=%u id=%llu generation=%llu shared=%u pieces=%zu\n",
                     frame,(unsigned long long)id,(unsigned long long)generation,transientDraws,entry->pieces.size());
             }
+        }
+        if(sample){
+            std::sort(bindings.begin(),bindings.end());
+            const auto distinct=std::unique(bindings.begin(),bindings.end())-bindings.begin();
+            std::fprintf(stderr,"[strips] frame=%u slots=%u bindings=%zu repeated=%zu assembled=%u vertices=%u\n",
+                         frame,projectedSlots,bindings.size(),bindings.size()-distinct,assembled,triangles*3);
         }
         if(stats && frame%100==0 && (skinned || grips || ordinary))
             std::fprintf(stderr,"[shared-actors] frame=%u skinned=%u grips=%u fallback=%u\n",frame,skinned,grips,ordinary);

@@ -149,28 +149,64 @@ struct Batch {
             !(vertices.size()%3 || interfaceStart%3 || glowStart%3 || panelStart%3 || foreground%3);
     }
 };
-// Match complete pages, including disjoint unchanged regions after a
-// changing palette. Merge neighbouring writes and bound driver calls.
+// Match complete pages, trimming matching edges of each dirty run. Merge
+// neighbouring writes and bound driver calls, even for fragmented updates.
 template<class T> struct BufferMirror {
     static constexpr std::size_t page=16384/sizeof(T);
+    static constexpr std::size_t maxWrites=32;
     std::vector<T> prior;
-    std::vector<unsigned char> dirty;
+    struct Change {std::uint16_t first,end;};
+    std::vector<Change> dirty;
+    // Compare bytes, including signed zero and the exact texture/colour bits.
+    // Never trim into an uninitialised tail after growing or replacing a buffer.
+    static Change changes(const T* a,const T* b,std::size_t n,std::size_t known){
+        auto same=[&](std::size_t at,std::size_t length){
+            return !std::memcmp(a+at,b+at,length*sizeof(T));
+        };
+        if(!known || same(0,known))
+            return {std::uint16_t(known),std::uint16_t(n)};
+        std::size_t first=0,last=n;
+        // Dense motion typically changes both ends. Only scan inwards when
+        // the boundary element matches, in cache-sized chunks then elements.
+        constexpr auto chunk=std::max<std::size_t>(1,256/sizeof(T));
+        if(same(0,1)){
+            while(first+chunk<=known && same(first,chunk))first+=chunk;
+            while(first+1<known && same(first,1))++first;
+        }
+        if(known==n && same(n-1,1)){
+            while(last-first>chunk && same(last-chunk,chunk))last-=chunk;
+            while(last-first>1 && same(last-1,1))--last;
+        }
+        return {std::uint16_t(first),std::uint16_t(last)};
+    }
     template<class Write> std::size_t sync(const std::vector<T>& words,Write write){
+        return sync(words,write,[]{});
+    }
+    // Run an independent foreground transfer once, before the first
+    // write. Workers only inspect this mirror and its immutable input.
+    template<class Write,class Transfer>
+    std::size_t sync(const std::vector<T>& words,Write write,Transfer transfer){
         const auto end=words.size(),common=std::min(prior.size(),end);
         prior.resize(end);
         // Compare and refresh disjoint host pages in parallel. Only the
         // submitting thread issues device writes, in the original order.
         const bool parallel=end>=256*page && common>=128*page;
+        auto compare=[&](std::size_t i){
+            auto n=std::min(page,end-i);
+            return changes(prior.data()+i,words.data()+i,n,i<common?std::min(n,common-i):0);
+        };
         if(parallel){
             dirty.resize((end+page-1)/page);
-            sharedRanges().run(dirty.size(),[&](std::size_t p) noexcept {
-                const auto i=p*page,n=std::min(page,end-i);
-                dirty[p]=i+n>common || std::memcmp(prior.data()+i,words.data()+i,n*sizeof(T));
-                if(dirty[p])std::memcpy(prior.data()+i,words.data()+i,n*sizeof(T));
-            },16);
-        }
-        std::size_t start=end,sent=0,writes=0;
-        auto flush=[&](std::size_t limit){
+            sharedRanges().overlap(dirty.size(),[&](std::size_t p) noexcept {
+                const auto i=p*page;
+                auto span=compare(i);
+                dirty[p]=span;
+                if(span.first<span.end)std::memcpy(prior.data()+i+span.first,
+                    words.data()+i+span.first,(span.end-span.first)*sizeof(T));
+            },transfer,16);
+        }else transfer();
+        std::size_t start=end,limit=0,sent=0,writes=0;
+        auto flush=[&]{
             if(start>=limit)return;
             const auto count=limit-start;
             write(start,count);
@@ -178,15 +214,20 @@ template<class T> struct BufferMirror {
             sent+=count;++writes;start=end;
         };
         for(std::size_t i=0;i<end;i+=page){
-            auto n=std::min(page,end-i);
-            if(parallel?!dirty[i/page]:i+n<=common && !std::memcmp(prior.data()+i,words.data()+i,n*sizeof(T))){
-                flush(i);
-            }else if(start==end){
-                start=i;
-                if(writes==31 || i>=common)break;
+            if(i>=common){
+                if(start==end)start=i;
+                limit=end;
+                break;
+            }
+            auto span=parallel?dirty[i/page]:compare(i);
+            if(span.first==span.end){
+                if(writes+1<maxWrites)flush();
+            }else{
+                if(start==end)start=i+span.first;
+                limit=i+span.end;
             }
         }
-        flush(end);
+        flush();
         return end-sent;
     }
 };

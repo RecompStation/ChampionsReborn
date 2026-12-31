@@ -1,6 +1,7 @@
 // ISO-free two-colour dictionary, one inline tile and one shared tile.
 #include "champions/assets.hpp"
 #include <cassert>
+#include <sstream>
 using namespace champions::assets;
 using champions::Id;
 
@@ -41,6 +42,58 @@ int main(){
         Pixel expected=((i%2)^(i/32))?Pixel{0,255,0,128}:Pixel{255,0,0,255};
         assert(image.rgba[i]==expected);
     }
+    // The same ID is reused within a bank, then addresses different
+    // colours in the next bank. Keep both banks in a single CAQ.
+    std::string page;
+    auto append=[&](Id value){
+        for(unsigned i=0;i<4;i++)page.push_back(char(value>>(8*i)));
+    };
+    append(0x31514143);append(0);append(2);
+    for(unsigned bank=0;bank<2;bank++){
+        put(148,bank?0x80ff0000:0x800000ff);
+        append(Id(b.size()));
+        page.append(reinterpret_cast<const char*>(b.data()),b.size());
+        append(2);append(64);append(64);
+    }
+    auto start=page.size();
+    for(Id material:{1u,3u}){
+        append(3);append(material);append(1);
+        for(unsigned i=0;i<3;i++){
+            for(float value:{float(i),float(material),0.f,0.f,0.f,1.f,16.f,1.f})
+                append(std::bit_cast<Id>(value));
+            append(255u<<8);append(0);
+        }
+        page.append("\x00\x01\x02",3);
+    }
+    append(0);
+    Asset baked,regular;
+    std::istringstream terrain(page),embedded(page+"!");
+    baked.loadTerrain(terrain);
+    regular.load(embedded,true);
+    assert(embedded.get()=='!');
+    assert(baked.vertices.empty() && regular.vertices.size()==6);
+    assert(baked.textures.size()==4);
+    for(unsigned i=0;i<4;i++){
+        assert(baked.textures[i].rgba==baked.textures[i^1].rgba);
+        assert(baked.textures[i].rgba[0]==(i<2?Pixel{255,0,0,255}:Pixel{0,0,255,255}));
+    }
+    assert(baked.scene.indices==regular.scene.indices && baked.scene.indices.back()==5);
+    assert(baked.bounds.hi.y==3 && baked.scene.meshes.at(1).bounds.lo.y==3);
+    for(unsigned i=0;i<6;i++){
+        auto& v=baked.scene.vertices.at(i);
+        assert(v.u==.5f && v.v==.5f && v.color==regular.scene.vertices.at(i).color);
+    }
+    auto invalid=[&](std::string data){
+        std::istringstream stream(data);
+        try{baked.loadTerrain(stream);}
+        catch(const std::runtime_error&){return;}
+        assert(false);
+    };
+    invalid(page.substr(0,start+12+120+2)); // truncated index list
+    auto bad=page;bad[start+12+120]=3;invalid(bad);
+    bad=page;bad[start+12+33]=0;invalid(bad); // invalid weight sum
+    bad=page;bad[start+12+3]=char(0x7f);bad[start+12+2]=char(0x80);invalid(bad);
+    invalid(page+"!");
     auto reject=[&]{
         try{image.vqTerrain(b,64);}
         catch(const std::runtime_error&){return;}

@@ -1370,6 +1370,7 @@ enum class Who { Emulation = 0, Vu = 1, Render = 2 };
 
 struct CoreLog {
     std::atomic<std::uint32_t> seen[3][64];
+    std::atomic<std::uint32_t> moves[3]{};
     std::uint64_t last_print = 0;
 };
 CoreLog g_core_log;
@@ -1389,15 +1390,17 @@ std::string tune_item(const char *name, int index) {
 void thread_tune(Who who) {
 #ifdef _WIN32
     static const bool cores = !os::env("PS2_CORES").empty();
-    (void)cores;
     struct Throttling {
         unsigned long version, control, state;
     };
     if (!os::env("PS2_QOS").empty()) {
         Throttling t{1, 1, 0};  // control EXECUTION_SPEED, state 0: never throttle
-        static const bool process = SetProcessInformation(GetCurrentProcess(), 4, &t, sizeof t) != 0;  // ProcessPowerThrottling
-        (void)process;
-        SetThreadInformation(GetCurrentThread(), 4, &t, sizeof t);  // ThreadPowerThrottling
+        // These are distinct Windows information classes, even with the same payload.
+        constexpr int processPowerThrottling = 4, threadPowerThrottling = 3;
+        static const bool process = SetProcessInformation(GetCurrentProcess(), processPowerThrottling, &t, sizeof t) != 0;
+        const bool thread = SetThreadInformation(GetCurrentThread(), threadPowerThrottling, &t, sizeof t) != 0;
+        if (cores || !process || !thread)
+            std::fprintf(stderr, "[qos] role=%d process=%d thread=%d\n", static_cast<int>(who), process, thread);
     }
     const std::string ideal = tune_item("PS2_IDEAL", static_cast<int>(who));
     if (!ideal.empty() && ideal != "-") SetThreadIdealProcessor(GetCurrentThread(), static_cast<unsigned long>(std::atoi(ideal.c_str())));
@@ -1416,6 +1419,11 @@ void core_sample(Who who) {
     static const bool on = !os::env("PS2_CORES").empty();
     if (!on) return;
     const unsigned long cpu = GetCurrentProcessorNumber();
+    // Changes between samples are a lower bound, not a context switch count.
+    static thread_local unsigned long previous = ~0ul;
+    if (previous != ~0ul && previous != cpu)
+        g_core_log.moves[static_cast<int>(who)].fetch_add(1, std::memory_order_relaxed);
+    previous = cpu;
     g_core_log.seen[static_cast<int>(who)][cpu & 63u].fetch_add(1, std::memory_order_relaxed);
     if (who != Who::Emulation) return;
     const std::uint64_t t = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
@@ -1429,7 +1437,8 @@ void core_sample(Who who) {
             std::string line;
             for (int i = 0; i < 64; ++i)
                 if (n[i] * 50 >= total) line += " #" + std::to_string(i) + ":" + std::to_string(n[i] * 100 / total) + "%";
-            std::fprintf(stderr, "[cores] %-12s%s\n", kNames[w], line.c_str());
+            const auto moves = g_core_log.moves[w].exchange(0, std::memory_order_relaxed);
+            std::fprintf(stderr, "[cores] %-12s%s moves=%u samples=%u\n", kNames[w], line.c_str(), moves, total);
         }
     }
     g_core_log.last_print = t;

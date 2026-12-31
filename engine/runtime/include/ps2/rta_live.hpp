@@ -369,7 +369,26 @@ struct ActorBatch {
         }
         return false;
     }
-    bool assemble(const Strip& strip,const Draw& pose,unsigned n,const Bank& files,const champions::display::Geometry* geometry=nullptr,unsigned resolved=champions::none){
+    // The final index of each triangle identifies a non-restart corner.
+    // Resident geometry is immutable. Cache only its strip connectivity.
+    struct Topology {
+        std::uint64_t identity{};
+        bool restart[84]{};
+        bool prepare(const champions::display::Geometry& mesh){
+            identity=0;
+            if(mesh.points.size()>std::size(restart))return false;
+            std::fill_n(restart,mesh.points.size(),true);
+            for(unsigned i=2;i<mesh.indices.size();i+=3){
+                if(mesh.indices[i]>=mesh.points.size())return false;
+                restart[mesh.indices[i]]=false;
+            }
+            identity=mesh.identity;
+            return true;
+        }
+    };
+    bool assemble(const Strip& strip,const Draw& pose,unsigned n,const Bank& files,
+                  const champions::display::Geometry* geometry=nullptr,unsigned resolved=champions::none,
+                  const Topology* topology=nullptr){
         if(!pose.kind || pose.kind>2 || n<3 || n>41 || (!geometry && !strip.seams) ||
            strip.seams>=128 || strip.slots<3 || strip.slots>83)return false;
         if(resolved==champions::none){
@@ -385,15 +404,43 @@ struct ActorBatch {
         sky=pose.kind==1 && p[8]==1;
         material=resolved;
         count=strip.slots;kind=pose.kind;stride=pose.stride;key=pose.projected.key;
-        unsigned seen[84]{};
+        auto write=[&](unsigned i){
+            auto& v=corners[i];
+            if(mesh::nativeFrame){
+                const auto& clip=pose.projected.clip[i];
+                for(unsigned k=0;k<4;k++){
+                    if(!std::isfinite(clip[k]))return false;
+                    // The disc stores reverse depth in bits 46..61. Its
+                    // fixed-point XY conversion adds four fractional bits to
+                    // the legacy samples, never to hardware clip coordinates.
+                    v.clip[k]=k==2?clip[k]*0x1p-46f:clip[k];
+                }
+            }
+            v.x=pose.coords[i][0];v.y=pose.coords[i][1];v.z=pose.coords[i][2];
+            auto normal=pose.normals[i];
+            auto unit=champions::Vec{normal[0],normal[1],normal[3]}.unit();
+            if(!unit.finite())return false;
+            v.normal[0]=std::int8_t(127*unit.x);
+            v.normal[1]=std::int8_t(127*unit.y);
+            v.normal[2]=std::int8_t(127*unit.z);
+            v.u=strip.uv[i][0];v.v=strip.uv[i][1];
+            return true;
+        };
         if(geometry){
             if(geometry->points.size()!=count)return false;
-            for(unsigned i=0;i<count;i++){seen[i]=i+1;corners[i].restart=true;}
-            for(unsigned i=2;i<geometry->indices.size();i+=3){
-                if(geometry->indices[i]>=count)return false;
-                corners[geometry->indices[i]].restart=false;
+            Topology temporary;
+            if(!topology || !geometry->identity || topology->identity!=geometry->identity){
+                if(!temporary.prepare(*geometry))return false;
+                topology=&temporary;
             }
-        }else{
+            for(unsigned i=0;i<count;++i){
+                corners[i].restart=topology->restart[i];
+                if(!write(i))return false;
+            }
+            return true;
+        }
+        unsigned seen[84]{};
+        {
             auto place=[&](unsigned addr,unsigned index){
                 unsigned slot=(addr&32767)/stride;
                 if(slot>=count || !index)return false;
@@ -418,26 +465,8 @@ struct ActorBatch {
             }
         }
         for(unsigned i=0;i<count;++i){
-            if(!seen[i])return false;
+            if(!seen[i] || !write(i))return false;
             auto& v=corners[i];
-            if(mesh::nativeFrame){
-                const auto& clip=pose.projected.clip[i];
-                for(unsigned k=0;k<4;k++){
-                    if(!std::isfinite(clip[k]))return false;
-                    // The disc stores reverse depth in bits 46..61. Its
-                    // fixed-point XY conversion adds four fractional bits to
-                    // the legacy samples, never to hardware clip coordinates.
-                    v.clip[k]=k==2?clip[k]*0x1p-46f:clip[k];
-                }
-            }
-            v.x=pose.coords[i][0];v.y=pose.coords[i][1];v.z=pose.coords[i][2];
-            auto normal=pose.normals[i];
-            auto unit=champions::Vec{normal[0],normal[1],normal[3]}.unit();
-            if(!unit.finite())return false;
-            v.normal[0]=std::int8_t(127*unit.x);
-            v.normal[1]=std::int8_t(127*unit.y);
-            v.normal[2]=std::int8_t(127*unit.z);
-            v.u=strip.uv[i][0];v.v=strip.uv[i][1];
             if(i>=2 && (seen[i]==seen[i-1] || seen[i]==seen[i-2] || seen[i-1]==seen[i-2]))v.restart=true;
         }
         return true;

@@ -136,6 +136,14 @@ int main(){
             st32(e+12,e==pet?0x4020:32);put(e+552,100);put(e+556,100);
             st8(e+560,i++);put(e+16,e==far?0:e==q?1040:1000);control(e);
         }
+        // A respawn can reuse the same actor pointer. Invalidate every
+        // status before the new occupant can take damage or be frozen.
+        for(unsigned k=0;k<5;k++)st32(timer(far,k),1);
+        st32(far+948,1);
+        assert(!control(far));
+        assert(ld32(effects+2*160+4)==1 && ld32(effects+2*160+156)==rules::tick(0)+1);
+        for(unsigned k=0;k<5;k++)assert(!ld32(effects+2*160+16+k*28));
+        assert(real(far+200)==0 && real(far+552)==100);
         st32(p+740,owner);
         unsigned bits=std::bit_cast<unsigned>(10.f);
         outgoingHit(p,bits,owner);

@@ -290,7 +290,7 @@ static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unuse
     auto build=[&]{
         if(enabled && !list.originalEffect && !list.originalInventory && terrain.depthScale && !(isolated && list.turntable(input->viewWidth,input->viewHeight)))
             gpu::planNativeFrame(input->viewWidth,input->viewHeight,native.lightingFrame,input->status,
-                                 isolated && list.models.previewJoints ? revision : 0);
+                                 isolated ? revision : 0);
     };
     if(!deferred && enabled && isolated && (visual::flags()&visual::enhanced) && native.lightingFrame.ready && input->lens.x>0 && !list.water.empty())
         effects.waterPass(native.lightingFrame,float(input->viewWidth),float(input->viewHeight),list,build);

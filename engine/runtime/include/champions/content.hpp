@@ -1,5 +1,6 @@
 #pragma once
 #include "assets.hpp"
+#include <algorithm>
 #include <filesystem>
 #include <future>
 #include <unordered_map>
@@ -145,7 +146,14 @@ struct Clip {
 };
 struct Library {
     std::ifstream input;
-    std::unordered_map<Key,Record> entries;
+    // The pack index never changes after open. Keep the validated rows
+    // contiguous instead of allocating a hash node for every record.
+    std::vector<Record> entries;
+    const Record* find(Key key)const{
+        auto it=std::lower_bound(entries.begin(),entries.end(),key,
+            [](const Record& r,Key k){return r.key<k;});
+        return it!=entries.end() && it->key==key?&*it:nullptr;
+    }
     unsigned hits{},misses{};
     std::filesystem::path overrides,source;
     // The worker owns a separate file handle and copied record descriptors.
@@ -158,10 +166,10 @@ struct Library {
         std::vector<Record> records;
         unsigned bytes=0;
         for(unsigned i=0;i<count && i<256;++i){
-            auto it=entries.find(start+i);
-            if(it==entries.end())continue;
-            if((bytes+=it->second.size)>(8u<<20))break;
-            records.push_back(it->second);
+            auto record=find(start+i);
+            if(!record)continue;
+            if((bytes+=record->size)>(8u<<20))break;
+            records.push_back(*record);
         }
         if(records.size()<8)return;
         try{
@@ -199,9 +207,15 @@ struct Library {
             std::error_code ec;
             auto folder=path.parent_path()/"overrides";
             if(std::filesystem::is_directory(folder,ec))overrides=folder;
-            entries.reserve(count);
+            entries=std::move(rows);
+        }else{
+            for(auto& r:rows)if(r.key>>56==motion>>56)entries.push_back(r);
         }
-        for(auto& r:rows)if(!clipsOnly || r.key>>56==motion>>56)entries.emplace(r.key,r);
+        // Packs can contain unordered runs of keys. Match the old emplace
+        // behaviour for duplicate keys by retaining the first row on disk.
+        std::stable_sort(entries.begin(),entries.end(),[](auto& a,auto& b){return a.key<b.key;});
+        entries.erase(std::unique(entries.begin(),entries.end(),
+            [](auto& a,auto& b){return a.key==b.key;}),entries.end());
         return true;
     }
     bool read(Key key,Blob& blob){
@@ -211,9 +225,9 @@ struct Library {
                 blob=std::move(it->second);ready.erase(it);++hits;return true;
             }
         }
-        auto it=entries.find(key);
-        if(it==entries.end()){++misses;return false;}
-        auto r=it->second;
+        auto record=find(key);
+        if(!record){++misses;return false;}
+        auto& r=*record;
         blob.cursor=0;blob.bytes.resize(r.size);
         input.clear();
         if(!input.seekg(r.offset)||!input.read(reinterpret_cast<char*>(blob.bytes.data()),r.size)||

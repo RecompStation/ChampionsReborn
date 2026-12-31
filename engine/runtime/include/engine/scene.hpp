@@ -185,7 +185,7 @@ public:
                     std::array<float,4> position{},normal{};
                     auto& v=this->mesh->points[i];
                     if(pose){
-                        if(!v.accepts(pose->count) || !v.project(pose->bones,position,normal))return false;
+                        if(!v.project(*pose,position,normal))return false;
                     }else if(!v.rigid(clip,position,normal))return false;
                     sink(i,position,normal);
                 }

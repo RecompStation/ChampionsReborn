@@ -24,18 +24,20 @@ inline void drawParty(ui::List& layer,unsigned w,unsigned h){
                std::abs(q.X-q.x-.5f*w)<5 && std::abs(q.Y-q.y-.20536f*h)<4;
     };
     Widget plate{},remotePlate{},hp{},mp{},xp{};
-    unsigned found=0;
     for(auto& q:sprites)if(isFrame(q)){
         int i=std::clamp(int((.5f*(q.x+q.X)+w)*2.f/w),0,3);
         if(!i)plate=q;
-        else if(i==1)remotePlate=q;
-        found|=1u<<i;
+        else if(!remotePlate.image || i==1)remotePlate=q;
     }
-    if(found!=15)return;
+    // A remote panel can drop out on a single field. One copy of each
+    // frame is sufficient. Do not flash back to the stock four-seat HUD.
+    if(!plate.image || !remotePlate.image)return;
     // Resolve the alternating field origin before compactDrop expands the
     // texture to both fields. Otherwise the entire panel can bob by one row.
     plate.progressive();
     remotePlate.progressive();
+    remotePlate.Y=plate.y+(remotePlate.Y-remotePlate.y);
+    remotePlate.y=plate.y;
     // Measure the original fills before replacing the four stock panels.
     float sx=w/640.f,sy=h/224.f;
     auto part=[&](const Widget& q){
@@ -53,7 +55,7 @@ inline void drawParty(ui::List& layer,unsigned w,unsigned h){
     std::erase_if(sprites,part);
     const auto first=sprites.size();
     // Seat colours match the original rings, plus turquoise for P5.
-    constexpr unsigned colors[]={0x80394bff,0x8030df42,0x8022eaff,0x80ff6040,0x80efe059,0x80d172fa,0x80339bff,0x80eee8ee};
+    constexpr unsigned colors[]={0x80394bff,0x8030df42,0x8022eaff,0x80ff6040,0x80efe059,0x80bd00df,0x80002eff,0x80eee8ee};
     const unsigned count=room::five::capacity;
     // Anchor the local panel at the left. Share the remaining width
     // between teammates without stretching small parties across the screen.
@@ -69,7 +71,7 @@ inline void drawParty(ui::List& layer,unsigned w,unsigned h){
         const float left=mine?0.f:localScale+(slot-1)*teamScale;
         const auto start=sprites.size();
         base.X-=base.x;base.x=0;
-        base.left=0;base.right=2*w;
+        base.left=base.top=0;base.right=2*w;base.bottom=2*h;
         sprites.push_back(base);
         const auto& snapshot=room::five::displaySnapshot(i);
         // Native fills are full-size textures cropped by per-seat scissors.
@@ -136,7 +138,7 @@ inline void drawParty(ui::List& layer,unsigned w,unsigned h){
         const float top=(plate.y+h)*localScale-h;
         for(auto n=start;n<sprites.size();++n){
             auto& q=sprites[n];
-            q.x=origin+q.x*scale;q.X=origin+q.X*scale;
+            q.x=origin+q.x*scale;q.X=std::min(float(w),origin+q.X*scale);
             q.y=top+(q.y-base.y)*scale;q.Y=top+(q.Y-base.y)*scale;
             // Interleave both fields of packed textures at non-native sizes.
             if(!q.label && !q.linearPanel)q.compactDrop=true;

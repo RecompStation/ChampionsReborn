@@ -61,6 +61,9 @@ sealed partial class OnlineRoom : IDisposable
     readonly object gate = new();
     internal const int MaxSeats=8;
     internal const int PartyVersionBase=5100;
+    internal const int FlexiblePartyVersion=5109;
+    internal volatile int LobbyLimit;
+    bool adjustable;
     readonly byte[][][] frames = Enumerable.Range(0, MaxSeats).Select(_ => new byte[32][]).ToArray();
     readonly Link?[] links = new Link?[MaxSeats];
     volatile byte[]? latest;
@@ -153,7 +156,7 @@ sealed partial class OnlineRoom : IDisposable
                     replacement.Options.SetRequestHeader("X-Champions-Hero-Names","1");
                     replacement.Options.SetRequestHeader("X-Champions-Authority","3");
                     replacement.Options.SetRequestHeader("X-Champions-Resume","1");
-                    if(expanded)replacement.Options.SetRequestHeader("X-Champions-RTA-Seats",players.ToString());
+                    if(expanded)replacement.Options.SetRequestHeader("X-Champions-RTA-Seats",(adjustable?MaxSeats:players).ToString());
                     replacement.Options.AddSubProtocol(rules);
                     replacement.Options.KeepAliveInterval=TimeSpan.FromSeconds(10);
                     replacement.Options.KeepAliveTimeout=TimeSpan.FromSeconds(15);
@@ -230,16 +233,17 @@ sealed partial class OnlineRoom : IDisposable
     bool nativeParty, expanded;
     public static bool ValidName(string name) => name.Length is >=1 and <=10 && name.Trim()==name &&
         name.All(c=>char.IsAsciiLetterOrDigit(c) || " _-".Contains(c));
-    public async Task Run(Uri uri, int room, int capacity, string profile="Player",bool staging=false,bool pal=false,bool usSimulation=false, int gameplay=GameplayVersion, string content="",string? projectId=null)
+    public async Task Run(Uri uri, int room, int capacity, string profile="Player",bool staging=false,bool pal=false,bool usSimulation=false, int gameplay=GameplayVersion, string content="",string? projectId=null,int initialLimit=MaxSeats)
     {
         try
         {
 #if ROOM_TESTS
             testReconnect=uri.IsLoopback && Environment.GetEnvironmentVariable("RTA_TEST_RECONNECT")=="1";
 #endif
-            expanded=gameplay is >=PartyVersionBase+5 and <=PartyVersionBase+MaxSeats;
+            adjustable=gameplay==FlexiblePartyVersion;
+            expanded=adjustable || gameplay is >=PartyVersionBase+5 and <=PartyVersionBase+MaxSeats;
             nativeParty=gameplay==NativeFiveVersion || expanded;
-            if(expanded && (capacity!=gameplay-PartyVersionBase || !fiveCapable))
+            if(expanded && (capacity!=(adjustable?MaxSeats:gameplay-PartyVersionBase) || !fiveCapable))
                 throw new InvalidDataException("Native party size mismatch");
             if (uri.Scheme != "wss" && !(uri.IsLoopback && uri.Scheme == "ws")) throw new InvalidDataException();
 #if ROOM_TESTS
@@ -302,7 +306,7 @@ sealed partial class OnlineRoom : IDisposable
             canonicalSimulation=usSimulation && staging && (versioned || ws.SubProtocol==protocol);
             byte[] hello = (canonicalSimulation ? "CR60....."u8 : pal && staging ? "CR50....."u8 : "CR03....."u8).ToArray();
             BitConverter.TryWriteBytes(hello.AsSpan(4), room);
-            hello[8] = (byte)(flexible ? 2 : capacity);
+            hello[8] = (byte)(adjustable ? Math.Clamp(initialLimit,2,MaxSeats) : flexible ? 2 : capacity);
             await Send(hello);
             stop.CancelAfter(Timeout.Infinite);
             byte[] buffer = new byte[offerAuthority ? AuthorityLimit+AuthorityHeader+31 : FivePacket];
@@ -376,6 +380,11 @@ sealed partial class OnlineRoom : IDisposable
                         if(!ValidName(name))throw new InvalidDataException();
                         Volatile.Write(ref names[slot],name);
                         break;
+                    case "LIMIT":
+                        if(!adjustable || live || fields.Length!=2 || !int.TryParse(fields[1],out var limit) ||
+                           limit<2 || limit>MaxSeats)throw new InvalidDataException();
+                        LobbyLimit=limit;
+                        break;
                     case "COUNT":
                         lock(gate){
                             joined=int.Parse(fields[1]);
@@ -420,7 +429,7 @@ sealed partial class OnlineRoom : IDisposable
                         }
                         isolation=HostAuthority || fields.Length==2 && fields[1]=="ISOLATION";
                         recovery=isolation || fields.Length==2 && fields[1]=="RECOVERY";
-                        if ((expanded && joined!=capacity) || (joined>4 && recovery && !(isolation && expanded && canPark)) ||
+                        if ((expanded && !adjustable && joined!=capacity) || (joined>4 && recovery && !(isolation && expanded && canPark)) ||
                             joined < 1 || joined > players || seat >= joined) throw new InvalidDataException();
                         players = joined;
                         for (int i = 0; i < links.Length; i++)
@@ -859,7 +868,7 @@ sealed partial class OnlineRoom : IDisposable
     // abandon the room on timeout alone. Require a second, explicit choice
     // and check membership and the exact advertised card again under gate.
     bool CanStartSolo(byte[] command) =>
-        !nativeParty && !Failed && !live && rosterSeen && pending==0 && seat==0 && joined==1 &&
+        (!nativeParty || adjustable) && !Failed && !live && rosterSeen && pending==0 && seat==0 && joined==1 &&
         snapshot[0]<3 && snapshot[1]!=0 && command.AsSpan(8,8).SequenceEqual(snapshot.AsSpan(0,8));
 
     internal OnlineRoom? ConfirmOffline(byte[] command)
@@ -888,7 +897,9 @@ sealed partial class OnlineRoom : IDisposable
             var card=command[8..16];
             if(seat!=0)card[0]=0;
             byte[] listing=heroNames && hero!=null?[..card,..hero]:card;
-            if(!live && (published==null || !listing.SequenceEqual(published))){
+            if(adjustable && seat==0 && !live && pending==0 && command[3] is >=2 and <=8){
+                outgoing=[4,command[3]];
+            }else if(!live && (published==null || !listing.SequenceEqual(published))){
                 soloDeadline=0;
                 published=listing;
                 outgoing=[2,..listing];
@@ -926,7 +937,7 @@ sealed partial class OnlineRoom : IDisposable
     // clients cannot acknowledge these codes and must never start a peer.
     internal const byte NativeConProtocol=201; // Matches Lobby::conProtocol in the game.
     bool CampaignReady()=>snapshot[7]==NativeConProtocol
-        ? snapshot[0]<=1 && joined>=2 && joined<=(nativeParty ? players : 4) && snapshot[5] is >=2 and <=4 &&
+        ? snapshot[0]<=1 && joined>=1 && joined<=(nativeParty ? players : 4) && snapshot[5] is >=2 and <=4 &&
           Enumerable.Range(0,joined).All(i=>snapshot[7*i+7]==snapshot[7] && snapshot[7*i+1]!=0)
         : ConReady();
     bool ConReady()=>snapshot[0]==0 && snapshot[7] is >=193 and <=196 && joined is >=2 and <=4 &&
@@ -1110,7 +1121,7 @@ sealed partial class OnlineRoom : IDisposable
     // Use the already negotiated full relay envelope for character and
     // campaign data. Small fragments can exceed the world transfer deadline
     // at eight seats because the owner sends a separate copy to each peer.
-    int Chunk => (expanded ? FivePacket-30 : Payload)-16;
+    int Chunk => (expanded && PipeSeats>4 ? FivePacket-30 : Payload)-16;
     readonly int[] importOwners = Enumerable.Repeat(-1,MaxSeats).ToArray();
     readonly int[] nextOwners = Enumerable.Repeat(-1,MaxSeats).ToArray();
     readonly byte[]?[] importHashes = new byte[MaxSeats][];
@@ -2085,6 +2096,7 @@ sealed partial class OnlineRoom : IDisposable
         BitConverter.TryWriteBytes(reply.AsSpan(4), code); reply[8] = (byte)Direct;
         // Before GO, the local rendezvous bytes are free. Rotate one name per poll.
         if(reply[0]==2){
+            reply[21]=(byte)LobbyLimit;
             int slot=nextName++ % Math.Max(1,joined);
             if(Volatile.Read(ref names[slot]) is string name){
                 reply[9]=(byte)(slot+1);
@@ -2242,9 +2254,12 @@ sealed class GameLink : IDisposable
         if(start.Environment.TryGetValue("RTA_NATIVE_PARTY",out var size)){
             if(!int.TryParse(size,out nativeSeats) || nativeSeats is <5 or >OnlineRoom.MaxSeats)
                 throw new InvalidDataException("Native parties require 5 to 8 players.");
+            // The CLI value sets the host's initial limit. A guest can join
+            // a larger party and must be able to save any assigned seat.
+            start.Environment["RTA_NATIVE_PARTY"]=OnlineRoom.MaxSeats.ToString();
 #if ROOM_TESTS
-            TestCharacters=new byte[nativeSeats][];
-            TestClasses=new byte[nativeSeats];
+            TestCharacters=new byte[OnlineRoom.MaxSeats][];
+            TestClasses=new byte[OnlineRoom.MaxSeats];
 #endif
         }
         if(nativeFive || nativeSeats!=0){
@@ -2334,7 +2349,7 @@ sealed class GameLink : IDisposable
                             room?.Dispose();
                             transfer=null;
                             bridgeSeats=command[1]&15;
-                            if((nativeSeats!=0 && bridgeSeats!=nativeSeats) || (nativeSeats==0 && bridgeSeats>5))
+                            if((nativeSeats!=0 && bridgeSeats!=OnlineRoom.MaxSeats) || (nativeSeats==0 && bridgeSeats>5))
                                 throw new InvalidDataException("Launcher and game party sizes differ.");
                             fiveBridge=bridgeSeats>4;
                             bool offerFive=fiveBridge && fiveRenderer && relayOnly && usSimulation && (command[1]&192)==192 &&
@@ -2344,7 +2359,7 @@ sealed class GameLink : IDisposable
                             profile=profile.TrimEnd('\0');
                             _ = room.Run(new Uri(service), BitConverter.ToInt32(command, 4), fiveBridge && !offerFive?4:bridgeSeats,
                                 profile.Length==0?"Player":profile,(command[1]&128)!=0,pal,usSimulation && (command[1]&64)!=0,
-                                gameplay:nativeSeats!=0?OnlineRoom.PartyVersionBase+nativeSeats:nativeFive?OnlineRoom.NativeFiveVersion:OnlineRoom.GameplayVersion,content:content,projectId:projectId);
+                                gameplay:nativeSeats!=0?OnlineRoom.FlexiblePartyVersion:nativeFive?OnlineRoom.NativeFiveVersion:OnlineRoom.GameplayVersion,content:content,projectId:projectId,initialLimit:nativeSeats);
                             break;
                         case 2: break;
                         case 3: _ = room!.Start(); break;

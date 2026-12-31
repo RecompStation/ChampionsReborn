@@ -1715,6 +1715,38 @@ def patch_world_browser():
         world_unit.write_text(body.replace(anchor,anchor+code.replace(marker,marker+lobby_code)).replace(confirm,confirm+choose))
 
 
+def patch_local_camera():
+    # Only zoom and rotation use the local stick. Player simulation must
+    # continue to read the confirmed controls for each actor.
+    path=base/"unit_0041.cpp"
+    body=path.read_text()
+    pal=profile["video"]=="PAL"
+    start=body.index("L_002065C0:" if pal else "L_00205880:")
+    end=body.index("L_00207120:" if pal else "L_00206400:",start)
+    code=body[start:end]
+    if "ps2::room::localCameraAxis(" in code:
+        if code.count("ps2::room::localCameraAxis(")!=5:
+            raise SystemExit("Incomplete native camera hooks")
+        return
+    for address,axis,count in (
+        ("c.r[22].w[0]",1,2),
+        ("c.r[2].w[0] + 32u",1,1),
+        ("c.r[1].w[0] - "+("9996u" if pal else "16396u"),0,1),
+        ("c.r[2].w[0] + 28u",0,1),
+    ):
+        load="ld32(("+address+"))"
+        if code.count(load)!=count:
+            raise SystemExit("Unexpected camera stick load "+load)
+        code=code.replace(load,f"ps2::room::localCameraAxis({load},{axis})")
+    body=body[:start]+code+body[end:]
+    if '#include "ps2/rta_room.hpp"' not in body:body='#include "ps2/rta_room.hpp"\n'+body
+    path.write_text(body)
+
+
+if "discStart" in hooks:
+    patch_local_camera()
+
+
 def patch_extra_race():
     path=base/"unit_0039.cpp"
     body=path.read_text()
@@ -1903,6 +1935,7 @@ def patch_extra_actor():
     if '#include "ps2/rta_room.hpp"' not in body:body='#include "ps2/rta_room.hpp"\n'+body
     if body!=path.read_text():path.write_text(body)
     for unit,anchor,action in (
+        (0x29,0x1a5124 if pal else 0x1a47f4,"ps2::room::localPrompt(c);"),
         (0x2b,0x1ad0fc if pal else 0x1ac764,"ps2::room::extraPlayerReturn(c);"),
         (0x29,0x1a5960 if pal else 0x1a5030,"if(ps2::room::extraPlayerUpdate(c,depth))return;"),
         (0x3a if pal else 0x39,0x1e8244 if pal else 0x1e74ac,"ps2::room::extraPartySurvivors(c);"),

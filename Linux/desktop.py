@@ -326,10 +326,10 @@ class Desktop:
             dialog.transient(self.root)
             dialog.configure(bg=BG)
             dialog.resizable(False,False)
-            ttk.Label(dialog,text="Choose the same party size and room service as your group. "
-                      "If a guest disconnects, you may continue without saving.",wraplength=390).pack(padx=18,pady=16)
-            sizes=list(range(5,self.app.MAX_INSTANCES+1))
-            labels=[f"{n} players" for n in sizes]
+            ttk.Label(dialog,text="The host sets Max Players in Lobby Options. "
+                      "Guests join by room code using the same room service.",wraplength=390).pack(padx=18,pady=16)
+            sizes=[self.app.MAX_INSTANCES]
+            labels=["Host or join a room (1–8 players)"]
             if self.allow_legacy_five:
                 labels.append("5 players (original native prototype)")
             choices=ttk.Combobox(dialog,state="readonly",values=labels)

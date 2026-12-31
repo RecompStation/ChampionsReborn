@@ -133,7 +133,8 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
     }
     // g5105..g5108 identify fixed-size native simulations. Never let
     // an ordinary client request extra seats through a header alone.
-    int nativeSeats=gameplay is >=5105 and <=5108 ? gameplay-5100 : 0;
+    bool adjustable=gameplay==5109;
+    int nativeSeats=adjustable ? 8 : gameplay is >=5105 and <=5108 ? gameplay-5100 : 0;
     if(nativeSeats!=0 && (testFive || !staging ||
        ctx.Request.Headers["X-Champions-RTA-Seats"]!=nativeSeats.ToString() ||
        ctx.Request.Headers["X-Champions-Hero-Names"]!="1")){
@@ -250,12 +251,12 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                     if(testFive && buffer[8]!=5)return;
                     if (code == 0)
                     {
-                        if ((!testFive && buffer[8] is < 2 or > 4) || rooms.Count >= 64 || !Admit(source,true)) return;
+                        if ((!testFive && (buffer[8]<2 || buffer[8]>(adjustable?8:4))) || rooms.Count >= 64 || !Admit(source,true)) return;
                         // Old clients can only enter eight digits. Keep their rooms separate.
                         do code = profile.Length==0 ? RandomNumberGenerator.GetInt32(10000000,100000000)
                                                    : RandomNumberGenerator.GetInt32(1000,10000); while (rooms.ContainsKey(code));
                         bool flexible = ctx.Request.Headers["X-Champions-Lobby"] == "flex4";
-                        rooms.Add(code, new Party(nativeSeats!=0 ? nativeSeats : flexible ? (rtaFive?5:4) : buffer[8], staging, simulation, gameplay, content, testFive));
+                        rooms.Add(code, new Party(nativeSeats!=0 ? nativeSeats : flexible ? (rtaFive?5:4) : buffer[8], staging, simulation, gameplay, content, testFive){Limit=adjustable?buffer[8]:8});
                     }
                     else {
                         long now=Environment.TickCount64;
@@ -263,7 +264,7 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                         if(misses.GetValueOrDefault(source)>=8 || misses.Count>=4096)return;
                     }
                     if (!rooms.TryGetValue(code, out var found) || found.TestFive!=testFive ||
-                        found.Staging!=staging || found.Live || found.People.Count >= found.Capacity ||
+                        found.Staging!=staging || found.Live || found.People.Count >= Math.Min(found.Capacity,found.Limit) ||
                         (found.People.Count>=4 && (!me.Five || !found.AllowsFive))){
                         misses[source]=misses.GetValueOrDefault(source)+1;
                         return;
@@ -292,6 +293,12 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                 else if (!room.Live)
                 {
                     if(room.Staging){
+                        if(adjustable && size==2 && buffer[0]==4 && me.Seat==0){
+                            if(room.Pending==0 && buffer[1] is >=2 and <=8 && buffer[1]>=room.People.Count)
+                                room.Limit=buffer[1];
+                            foreach(var member in room.People)member.Text($"LIMIT {room.Limit}");
+                            continue;
+                        }
                         if((size==9 || (size==24 && me.HeroNames)) && buffer[0]==2){
                             if(size==24)for(int i=9;i<size;i++)
                                 if(buffer[i]>126 || buffer[i]==37 || (buffer[i]!=0 && buffer[i]<32))return;
@@ -305,7 +312,7 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                             continue;
                         }
                         if(size==2+room.Snapshot.Length && buffer[0]==1 && me.Seat==0){
-                            if((nativeSeats==0 || room.People.Count==nativeSeats) &&
+                            if((adjustable || nativeSeats==0 || room.People.Count==nativeSeats) &&
                                (!room.TestFive || room.People.Count==5) &&
                                (room.People.Count<5 || room.AllowsFive) &&
                                (room.People.Count>=2 || room.Snapshot[0]!=3) && buffer[1]==room.People.Count &&
@@ -509,15 +516,17 @@ sealed class Party(int capacity,bool staging,Simulation simulation,int gameplay,
     public readonly bool TestFive=testFive;
     public readonly byte[] Snapshot=new byte[1+7*Math.Max(capacity,4)];
     public readonly byte[] Names=new byte[15*Math.Max(capacity,4)];
-    public bool AllowsFive=>TestFive || (Snapshot[0]<2 && (Snapshot[7]==0 || (Gameplay is >=5105 and <=5108 && Snapshot[7]==201)) && People.All(p=>p.Five));
+    public bool AllowsFive=>TestFive || (Snapshot[0]<2 && (Snapshot[7]==0 || (Gameplay is >=5105 and <=5109 && Snapshot[7]==201)) && People.All(p=>p.Five));
     public void Publish(){
         Pending=0;
         foreach(var p in People){
+            if(Gameplay==5109)p.Text($"LIMIT {Limit}");
             int seats=p.Five ? Math.Max(Capacity,4) : 4;
             var roster="ROSTER "+Convert.ToHexString(Snapshot.AsSpan(0,1+7*seats));
             p.Text(p.HeroNames?roster+Convert.ToHexString(Names.AsSpan(0,15*seats)):roster);
         }
     }
+    public int Limit=8;
     public int Capacity = capacity;
     public bool Live;
     public List<Player> People = new();

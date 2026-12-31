@@ -52,6 +52,8 @@ void check(unsigned w,unsigned h,unsigned count) {
         party[3].hp=0;
         party[count-1]={};
         auto out=frame;
+        if(local==4)out.sprites.erase(out.sprites.begin()+4,out.sprites.begin()+8);
+        if(local==5)for(auto& q:out.sprites)if(q.image==remote){q.y++;q.Y++;}
         // The odd mana field starts a scanline lower than the panel.
         for(auto& q:out.sprites)if(q.image==blue && local%2==0){
             q.y++;q.Y++;q.v=q.V/2;
@@ -61,7 +63,7 @@ void check(unsigned w,unsigned h,unsigned count) {
         party=saved;
         unsigned plates=0,health=0,mana=0,experience=0;
         bool names[8]{},levels[8]{};
-        const unsigned colors[]={0x80394bff,0x8030df42,0x8022eaff,0x80ff6040,0x80efe059,0x80d172fa,0x80339bff,0x80eee8ee};
+        const unsigned colors[]={0x80394bff,0x8030df42,0x8022eaff,0x80ff6040,0x80efe059,0x80bd00df,0x80002eff,0x80eee8ee};
         for(auto& q:out.sprites){
             assert(q.x>=-float(w) && q.X<=float(w) && q.x<q.X);
             assert(q.y>=-float(h) && q.Y<=float(h) && q.y<q.Y);

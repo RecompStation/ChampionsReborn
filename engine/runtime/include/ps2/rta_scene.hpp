@@ -1153,7 +1153,7 @@ inline const champions::animation::Rig* roomRig(unsigned race,unsigned stance,un
     return rig.frames?&rig:nullptr;
 }
 inline unsigned partyTint(unsigned seat){
-    constexpr unsigned tints[]={champions::display::fourthMarker,champions::display::fifthMarker,0xd172fa,0x339bff,0xeee8ee};
+    constexpr unsigned tints[]={champions::display::fourthMarker,champions::display::fifthMarker,0xbd00df,0x002eff,0xeee8ee};
     return tints[seat-3];
 }
 // Only the marker producer still knows the actor. By the time the halo
@@ -1163,7 +1163,10 @@ inline void nativePartyMarker(Cpu& c){
     namespace five=room::five;
     if(!five::active)return;
     const unsigned actor=c.r[16].w[0];
-    if(!valid(actor,972) || ld32(actor+968)!=3)return;
+    if(!valid(actor,972))return;
+    const unsigned slot=ld32(actor+968);
+    if(slot<3){nativeMarkerFrame[slot]=frame_count()+1;return;}
+    if(slot!=3)return;
     const unsigned seat=room::markerSeat(actor);
     if(seat<3 || seat>=five::capacity || seat>=five::limit)return;
     nativeMarkerFrame[seat]=frame_count()+1;
@@ -1174,6 +1177,13 @@ inline void nativePartyMarker(Cpu& c){
     c.r[21].d[0]=tint&255;
     c.r[19].d[0]=(tint>>8)&255;
     c.r[20].d[0]=tint>>16;
+}
+// Dialogue suppresses the native halo pass independently of actor rendering.
+inline bool needsPartyMarker(unsigned seat){
+    const auto frame=frame_count()+1;
+    if(nativeMarkerFrame[seat]==frame)return false;
+    for(auto stamp:nativeMarkerFrame)if(stamp==frame)return true;
+    return false;
 }
 inline bool omittedActor(const float (&camera)[16],unsigned desc,unsigned k){
     namespace five=room::five;
@@ -1233,7 +1243,7 @@ inline bool omittedActor(const float (&camera)[16],unsigned desc,unsigned k){
         models.part[models.parts++]=part;
     }
     // Project a marker only when this actor didn't submit one natively.
-    if(s.hp>0 && nativeMarkerFrame[five::omitted(k)]!=frame_count()+1){
+    if(s.hp>0 && needsPartyMarker(five::omitted(k))){
         auto seat=five::omitted(k);
         unsigned tint=partyTint(seat);
         if(s.hp<s.maxHp*.3333f && (ld32(desc+4)&2))tint=0;

@@ -42,26 +42,45 @@ static class NetworkStress
     {
         if(!url.IsLoopback || args.Contains("--service"))throw new ArgumentException("Local relay only");
         int count=int.Parse(args.SingleOrDefault(s=>s.StartsWith("--native-count="))?.Split('=')[1]??"8");
-        if(count is <2 or >8)throw new ArgumentException("Expected 2-8 clients");
+        bool adjustable=args.Contains("--adjustable");
+        if(count<(adjustable?1:2) || count>8)throw new ArgumentException("Invalid client count");
         bool con=args.Contains("--native-con"),mixed=args.Contains("--mixed"),eu=args.Contains("--eu");
         bool expanded=count>4;
-        int version=expanded?OnlineRoom.PartyVersionBase+count:OnlineRoom.GameplayVersion;
+        int version=adjustable?OnlineRoom.FlexiblePartyVersion:expanded?OnlineRoom.PartyVersionBase+count:OnlineRoom.GameplayVersion;
         int capacity=Math.Max(4,count);
-        int offered=Math.Max(con?5:4,count);
+        int offered=adjustable?8:Math.Max(con?5:4,count);
         long initial=Interlocked.Read(ref OnlineRoom.TestWireBytes);
         await UdpLoss(url);
         var peers=new OnlineRoom[count];
         bool supportParking=true;
         async Task Join(int i){
             var peer=peers[i]=new OnlineRoom(true,false,offered>4,supportParking || i!=count-1,supportParking || i!=count-1);
-            _=peer.Run(url,i==0?0:peers[0].Code,offered,$"Player{i+1}",true,eu^(mixed && i%2!=0),true,version);
+            _=peer.Run(url,i==0?0:peers[0].Code,offered,$"Player{i+1}",true,eu^(mixed && i%2!=0),true,version,initialLimit:i==0?8:5);
             await Until(()=>peer.Failed || peer.Joined==i+1,$"Admission P{i+1}");
             if(peer.Failed || peer.Seat!=i)throw new Exception($"Failed to join P{i+1}");
         }
         async Task Open(bool replace){
             for(int i=0;i<count;i++)await Join(i);
             await Until(()=>peers.All(p=>p.Joined==count),"Membership");
-            if(replace){
+            if(adjustable){
+                await Until(()=>peers.All(p=>p.LobbyLimit==8),"Initial limit");
+                async Task Resize(int limit){
+                    var command=new byte[16];
+                    command[3]=(byte)limit;
+                    await peers[0].Stage(command,new byte[59]);
+                    await Until(()=>peers.All(p=>p.LobbyLimit==limit),"Limit propagation");
+                }
+                if(count<8){
+                    await Resize(Math.Max(count,2));
+                    if(count>=2){
+                        using var blocked=new OnlineRoom(true,false,true,true,true);
+                        _=blocked.Run(url,peers[0].Code,8,"Full",true,false,true,version);
+                        await Until(()=>blocked.Failed,"Full lobby admitted a guest");
+                    }
+                    await Resize(8);
+                }
+            }
+            if(replace && count>1){
                 peers[^1].Dispose();
                 await Until(()=>peers.Take(count-1).All(p=>p.Joined==count-1),"Lobby exit");
                 await Join(count-1);
@@ -86,7 +105,7 @@ static class NetworkStress
                 var response=new byte[8*capacity];
                 await p.FirstLiveSample(offer,response);
                 if(response[0]!=0xe4 || p.PartySlot!=p.Seat)throw new Exception("Simulation mismatch");
-                if(p.HostAuthority!=supportParking || response[1]!=(supportParking?0xa3:0))
+                if(p.HostAuthority!=(supportParking && count>1) || response[1]!=(supportParking && count>1?0xa3:0))
                     throw new Exception("Inconsistent host authority negotiation");
             }))).WaitAsync(TimeSpan.FromSeconds(10));
         }
@@ -140,6 +159,7 @@ static class NetworkStress
         try{
             await Open(true);
             peers[^1].TestSkipSerial=16;
+            if(adjustable && count==1){Console.WriteLine("Solo start passed");return;}
             await Play(1,32,count,true);
             var refresh=peers[0].TakeRefresh(0);
             if(refresh.Reasons!=15 || refresh.Bags!=(1u<<(count*3-1)) ||

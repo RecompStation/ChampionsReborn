@@ -55,7 +55,7 @@ struct OnlineChat {
     std::deque<std::string> received;
     void receive(unsigned seat,const unsigned char* text,unsigned n){
         std::lock_guard guard(lock);
-        if(received.size()>=8)received.pop_front();
+        if(received.size()>=32)received.pop_front();
         received.push_back("P"+std::to_string(seat+1)+": "+std::string(reinterpret_cast<const char*>(text),n));
     }
     std::string nextLine(){
@@ -69,8 +69,9 @@ struct OnlineChat {
     void disable(bool endSession=true){
         std::lock_guard guard(lock);
         available=false;
-        if(endSession){++session;received.clear();}
-        pending.clear();
+        // Enter has already closed the SDL draft. Keep it until a free
+        // command frame, even across a temporary travel interruption.
+        if(endSession){++session;received.clear();pending.clear();}
     }
     bool submit(const std::string &text){return submit(text,session.load());}
     bool submit(const std::string &text,unsigned draftSession){
@@ -86,6 +87,24 @@ struct OnlineChat {
         std::string text;
         text.swap(pending);
         return text;
+    }
+    // P5-P8 share the fourth physical slot but each sends on a distinct
+    // authenticated input stream. Encode the disc command without using
+    // the resident player's keyboard draft or producer ring.
+    bool packExtra(unsigned channel,unsigned char (&tail)[limit+9]){
+        if(!available || channel>=16 || tail[0] || tail[1])return false;
+        auto text=take();
+        if(text.empty())return false;
+        const auto n=text.size();
+        tail[1]=n+7;
+        tail[2]=channel;
+        tail[3]=n+5;
+        tail[4]=n;
+        tail[5]=255;
+        tail[6]=3;
+        std::memcpy(tail+7,text.data(),n);
+        tail[7+n]=tail[8+n]=0;
+        return true;
     }
 };
 inline OnlineChat onlineChat;
@@ -131,7 +150,7 @@ inline void receiveName(unsigned char *sample,unsigned seat){
     std::memcpy(sample,neutral,8);
 }
 struct Lobby {
-    unsigned relayCapacity=0;
+    unsigned relayCapacity=0, lobbyWidth=4, maxPlayers=0, requestLimit=0;
     bool active=false, creating=false, importing=false, committed=false, locked=false;
     unsigned mode=0, newDifficulty=1;
     unsigned con=0,conStatus=0;
@@ -295,6 +314,11 @@ bool presentDiscFrame(Cpu &cpu);
 void finishDiscFrame();
 bool inDiscLoop();
 bool skipDiscPrediction();
+#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+unsigned localCameraAxis(unsigned original,unsigned axis);
+#else
+inline unsigned localCameraAxis(unsigned original,unsigned){return original;}
+#endif
 void localPrompt(Cpu &cpu);
 void interactionTarget(Cpu &cpu);
 void interactionPrompt(Cpu &cpu);

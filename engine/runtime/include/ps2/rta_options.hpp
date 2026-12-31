@@ -1027,9 +1027,10 @@ struct RtaOptions {
         };
         // US import browser 0x221338: headpic.lmp, indexed by appearance,
         // not class. Draw sprites before entering the font batch.
-        const unsigned capacity=s.relayCapacity>=5 && s.relayCapacity<=8 && s.mode<=1 && (!s.con || *env("RTA_NATIVE_PARTY"))?s.relayCapacity:4u;
+        const unsigned available=s.maxPlayers?s.maxPlayers:s.relayCapacity;
+        const unsigned capacity=s.mode<=1 && available>=2 && available<=8 && (!s.con || *env("RTA_NATIVE_PARTY"))?available:4u;
         const unsigned players=std::min(capacity,unsigned(room::joined()));
-        const unsigned rowTop=capacity>=5?230:235,rowPitch=capacity>5?172/capacity:capacity==5?34:35;
+        const unsigned rowTop=capacity>=5?216:224,rowPitch=capacity>5?184/capacity:capacity==5?36:35;
         auto selected=[&](unsigned j){
             const auto &card=s.cards[j];
             return j<players && card[0]>=1 && card[0]<=7 && card[2]<12;
@@ -1057,9 +1058,11 @@ struct RtaOptions {
             c.f[15]=std::bit_cast<unsigned>(float(h)*scaleY/ld16(tex+2));
             invoke(rta_layout::lobbyIcon,{tex,layer,0x80808080});
         };
-        // Use one portrait column for all occupied seats. The 34-unit
-        // frame leaves an eight-unit gutter before both text baselines.
-        constexpr unsigned portraitX=32, textX=portraitX+34+8, rowWidth=288;
+        // Compact rows share the same frame artwork. Round tile boundaries
+        // together so adjacent corners and edges meet at every party size.
+        const unsigned side=capacity>5?rowPitch-2:34;
+        auto edge=[side](unsigned v){return (v*side+17)/34;};
+        const unsigned portraitX=32, textX=portraitX+side+8, rowWidth=362-textX;
         bool portrait[8]{};
         std::string titles[8],details[8];
         const unsigned body=ld32(rta_layout::fonts+4);
@@ -1091,14 +1094,13 @@ struct RtaOptions {
                 while(!hero.empty() && width(hero+"... - "+stats)>rowWidth)hero.pop_back();
                 details[j]=hero.empty()?stats:hero+"... - "+stats;
             }
-            if(capacity>5)continue;
             unsigned name=ld32(rta_layout::portraitNames+4*s.cards[j][2]);
             if(!name)continue;
             unsigned tex=invoke(rta_layout::portraitLookup,{rta_layout::portraitArchive,name});
             if(!tex || tex>0x1fffffc || ld16(tex)!=(rta_layout::pal?80:100) ||
                ld16(tex+2)!=(rta_layout::pal?114:100))continue;
             const unsigned x=portraitX;
-            const unsigned y=rowTop+rowPitch*j;
+            const unsigned y=rowTop+rowPitch*j+(capacity>5?1:0);
             if(!checked){
                 checked=true;
                 const unsigned archive=invoke(rta_layout::frameArchive,{rta_layout::frameName});
@@ -1118,9 +1120,13 @@ struct RtaOptions {
                 // down. Cover it with the inset portrait on the next layer.
                 for(unsigned k=0;k<std::size(trim);++k){
                     const auto& part=trim[k];
-                    sprite(tiles[k],x+part.dx,y+part.dy,part.w,part.h,6);
+                    const unsigned left=edge(part.dx),top=edge(part.dy);
+                    sprite(tiles[k],x+left,y+top,edge(part.dx+part.w)-left,edge(part.dy+part.h)-top,6);
                 }
-                sprite(tex,x+2,y+2,30,30,7);
+                const unsigned inset=edge(2);
+                sprite(tex,x+inset,y+inset,side-2*inset,side-2*inset,7);
+            }else if(capacity>5){
+                sprite(tex,x,y,side,side,7);
             }else{
                 panel(x+1,y+4,32,26);
                 sprite(tex,x+4,y+4,26,26,7);
@@ -1133,12 +1139,17 @@ struct RtaOptions {
         unsigned font=caller.r[9].w[0];
         constexpr unsigned gold=0x804ba3d6, ivory=0x80cde1ee, muted=0x808f9b9c, green=0x8077d794;
         invoke(rta_layout::lobbyFont,{font,7,ivory,~0u});
-        auto text=[&](unsigned x,unsigned y,unsigned color,const std::string &str){
+        auto text=[&](unsigned x,unsigned y,unsigned color,const std::string &str,bool left=false){
             sandbox.writeText(buf,str.substr(0,90).c_str());
             invoke(rta_layout::lobbyColor,{color,~0u,0});
-            // Panels and labels share the 640-wide menu space. The PAL
-            // raw font routine takes 512-wide framebuffer coordinates.
-            invoke(rta_layout::centerText,{x,y,buf,1000000});
+            if(!left)invoke(rta_layout::centerText,{x,y,buf,1000000});
+            else{
+                if(rta_layout::pal){x=x*512/640;y=y*256/224;}
+                const bool previous=scene::run.leftAligned;
+                scene::run.leftAligned=true;
+                invoke(rta_layout::pal?0x181528u:0x180f80u,{x,y,buf,1000000});
+                scene::run.leftAligned=previous;
+            }
         };
         text(197,142,gold,"Lobby Info");
         text(504,142,gold,"Lobby Options");
@@ -1149,25 +1160,28 @@ struct RtaOptions {
             text(504,164,gold,"No server reply");
             text(504,181,ivory,"Solo closes room");
         }
-        text(197,169,ivory,"Room Code: "+std::to_string(room::code())+
-             "   "+std::to_string(players)+"/"+std::to_string(capacity));
-        text(197,189,ivory,s.con?std::string("Champions of Norrath")+(campaign::kelethin.checkpoints?"":" - No Saves"):
-             std::string("Mode: ")+lobbyModes[s.mode]);
-        // The save screen uses one-based difficulty, with zero mapped to Adventurous.
+        // The original bitmap font needs 198 menu units for Adventurous.
+        constexpr unsigned infoLeft=34,infoRight=162;
+        const bool hd=visual::flags()&visual::scalable;
+        text(infoLeft,169,ivory,(hd?"Room Code: ":"Code: ")+std::to_string(room::code()),true);
+        text(infoLeft,189,ivory,"Players: "+std::to_string(players)+"/"+std::to_string(capacity),true);
+        text(infoRight,169,ivory,std::string("Mode: ")+lobbyModes[s.mode],true);
         unsigned difficulty=s.mode==0 && room::seat()==1?1+s.newDifficulty:s.cards[0][4];
-        if(s.mode<=1 && difficulty && difficulty<=4)
-            text(197,209,ivory,std::string("Difficulty: ")+levels[difficulty-1]);
-        if(s.mode==3 && players<2)
-            text(197,209,gold,"Waiting for a second player");
+        if(s.con && !campaign::kelethin.checkpoints)
+            text(infoRight,189,gold,"CON - No Saves",true);
+        else if(s.mode<=1 && difficulty && difficulty<=4)
+            text(infoRight,189,ivory,std::string("Difficulty: ")+levels[difficulty-1],true);
+        else if(s.mode==3 && players<2)
+            text(infoRight,189,gold,"Waiting for P2",true);
         for(unsigned j=0;j<capacity;++j){
-            const unsigned y=rowTop+6+rowPitch*j;
+            // Body text is positioned by its top, portraits by the row centre.
+            const unsigned y=rowTop+rowPitch*j+(capacity>5?rowPitch/2:side/2)-13;
             if(j>=players){text(197,y,muted,"Open");continue;}
             const auto &card=s.cards[j];
             std::string name=room::lobbyNames[j].empty()?"P"+std::to_string(j+1):room::lobbyNames[j];
             if(selected(j)){
-                // centerText takes a midpoint in 640-wide menu coordinates.
                 auto seatLine=[&](unsigned row,unsigned color,const std::string& line){
-                    text(portrait[j]?textX+width(line)/2:197,row,color,line);
+                    text(portrait[j]?textX:197,row,color,line,portrait[j]);
                 };
                 if(capacity>5){seatLine(y,green,details[j]);continue;}
                 seatLine(y-8,green,titles[j]);
@@ -1255,6 +1269,8 @@ struct RtaOptions {
                 row(-1,"Create Character");
                 if(room::seat()==1)row(-1,"Select Mode");
                 if(room::seat()==1 && s.mode==0)row(-1,"Select Difficulty");
+                if(room::seat()==1 && s.mode<=1 && s.maxPlayers)
+                    row(-1,"Max Players: "+std::to_string(s.maxPlayers));
                 if(room::seat()!=1 && s.con && s.con!=s.conProtocol())
                     row(-1,s.conProtocol()?"Incompatible CON build":
                         *env("RTA_CON_PROFILE")?"Rebuild CON in launcher":"Build CON in launcher");
@@ -1367,6 +1383,12 @@ struct RtaOptions {
                     }
                 }
                 return 0;
+            }
+            if(screen==waitingRoom && room::seat()==1 && s.mode<=1 && s.maxPlayers &&
+               i+2==count && !cancel && (yes || (repeat&0xc0a000))){
+                const unsigned low=std::max(2u,unsigned(room::joined()));
+                const unsigned limit=s.requestLimit?s.requestLimit:s.maxPlayers;
+                s.requestLimit=(repeat&0x408000)?(limit<=low?8:limit-1):(limit>=8?low:limit+1);
             }
             if(screen==waitingRoom && yes && !cancel && count>=3){
                 unsigned action=i+(room::seat()==1?0:1);

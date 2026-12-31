@@ -261,6 +261,28 @@ int main() {
         chat.available=true;
         key(SDL_SCANCODE_RETURN);
         check(chat.take()=="brief pause","short disc interruption preserves the draft");
+        axis(0,SDL_CONTROLLER_AXIS_LEFTX,32000);
+        for(unsigned seat=4;seat<8;++seat){
+            key(SDL_SCANCODE_F6);
+            const auto message="Hello from P"+std::to_string(seat+1);
+            type(message.c_str());
+            key(SDL_SCANCODE_RETURN);
+            unsigned char tail[ps2::room::OnlineChat::limit+9]{};
+            tail[1]=4;
+            check(!chat.packExtra(15,tail),"busy frame defers P%u chat",seat+1);
+            chat.disable(false);
+            pump();
+            chat.available=true;
+            tail[1]=0;
+            check(poll_state(0)[7]>240 && chat.packExtra(15,tail) && tail[6]==3 && tail[4]==message.size() &&
+                  std::equal(message.begin(),message.end(),tail+7),"moving P%u submitted chat survives travel",seat+1);
+        }
+        axis(0,SDL_CONTROLLER_AXIS_LEFTX,0);
+        ps2::room::roomNotice.store("Party notice");
+        for(unsigned seat=4;seat<8;++seat)
+            chat.receive(seat,reinterpret_cast<const unsigned char*>("Hello"),5);
+        pump();
+        check(chat.nextLine().empty(),"P5-P8 display together during a room notice");
         key(SDL_SCANCODE_F6);
         type("old session");
         chat.disable();

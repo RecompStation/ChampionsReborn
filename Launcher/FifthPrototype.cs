@@ -26,9 +26,9 @@ partial class Champions {
             Font=SystemFonts.MessageBoxFont,AutoScaleMode=AutoScaleMode.Font
         };
         var help=new Label{Left=18,Top=16,Width=404,Height=50,
-            Text="Choose the same party size and room service as your group. If a guest disconnects, you may continue without saving."};
+            Text="The host sets Max Players in Lobby Options. Guests join by room code using the same room service."};
         var choices=new ComboBox{Left=18,Top=70,Width=404,DropDownStyle=ComboBoxStyle.DropDownList};
-        choices.Items.AddRange(["5 players","6 players","7 players","8 players"]);
+        choices.Items.AddRange(["Host or join a room (1–8 players)"]);
         if(profile?.game=="rta")choices.Items.Add("5 players (original native prototype)");
         choices.SelectedIndex=0;
         var local=new CheckBox{Left=18,Top=108,Width=404,Height=28,Checked=LocalPartyAvailable,
@@ -37,9 +37,9 @@ partial class Champions {
         var save=new CheckBox{Left=18,Top=188,Width=404,Height=28,Text="Allow saving my hero this session (experimental)"};
         var warning=new Label{Left=18,Top=222,Width=404,Height=50};
         void Explain(){
-            save.Enabled=instance==1 && choices.SelectedIndex!=4;
+            save.Enabled=instance==1 && choices.SelectedIndex!=1;
             if(!save.Enabled)save.Checked=false;
-            warning.Text=choices.SelectedIndex==4?"The original prototype is read-only.":
+            warning.Text=choices.SelectedIndex==1?"The original prototype is read-only.":
                 instance!=1?"Only the first launcher window on this PC can save.":
                 "Saving changes your Universal Saves. Back them up first. Leave unchecked to play without saving.";
             note.Text=local.Checked?"Start the first launcher window before joining from the others.":
@@ -54,7 +54,7 @@ partial class Champions {
         dialog.AcceptButton=play;
         dialog.CancelButton=cancel;
         return dialog.ShowDialog(this)==DialogResult.OK?
-            (local.Checked,choices.SelectedIndex==4?0:5+choices.SelectedIndex,save.Enabled && save.Checked):null;
+            (local.Checked,choices.SelectedIndex==1?0:MaxInstances,save.Enabled && save.Checked):null;
     }
 
     static bool MultipleLaunchers(){
@@ -128,7 +128,7 @@ partial class Champions {
                 using var relay=await StartLocalLobby();
                 await CheckLocalSeats(OnlineRoom.GameplayVersion);
                 await CheckLocalSeats(OnlineRoom.NativeFiveVersion);
-                await CheckLocalSeats(OnlineRoom.PartyVersionBase+OnlineRoom.MaxSeats,OnlineRoom.MaxSeats);
+                await CheckLocalSeats(OnlineRoom.FlexiblePartyVersion,OnlineRoom.MaxSeats);
                 await RunFifth(true);
                 File.Delete(Path.Combine(fifthCheckDir,"error.log"));
                 result=0;

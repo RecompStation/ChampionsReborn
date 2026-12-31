@@ -1068,6 +1068,9 @@ try
                         p.Environment["PS2_DUMP"]=Path.Combine(saves,i==0?"host.ram":"guest.ram");
                     p.Environment.Remove("RTA_FRAME_TEST");
                     p.Environment["RTA_FIVE_REPLAY"]="1";
+                    if(expandedGame && url.IsLoopback && !args.Contains("--service") &&
+                       Environment.GetEnvironmentVariable("RTA_DISC_CHAT")=="1")
+                        p.Environment["ROOM_LOOPBACK_ONLY"]="1";
                     p.Environment["RTA_NATIVE_LOOT_REPLAY"]=nativeLoot?"1":"0";
                     p.Environment["RTA_NATIVE_GATE_REPLAY"]=nativeGate?"1":"0";
                     p.Environment["RTA_NATIVE_SHOP_REPLAY"]=nativeShop?"1":"0";
@@ -1079,7 +1082,8 @@ try
                     }else p.Environment.Remove("RTA_FIVE_DUEL");
                     p.Environment.Remove("RTA_LOBBY_LIBRARY");
                     p.Environment.Remove("RTA_NATIVE_PARTY");
-                    if(scaled!=null)p.Environment["RTA_NATIVE_PARTY"]=count.ToString();
+                    // Leave slots open in partial parties and exercise different guest defaults.
+                    if(scaled!=null)p.Environment["RTA_NATIVE_PARTY"]=i==0?"8":"5";
                     else if(nativeActor)p.Environment["RTA_NATIVE_FIVE"]="1";
                     else p.Environment.Remove("RTA_NATIVE_FIVE");
                     // New launcher instances default to Original rendering.
@@ -1558,6 +1562,11 @@ try
                     var log=await game.log;
                     var link=game.link;
                     int me=link.TestSlot+1,remote=me>=5?4:5;
+                    if(expandedGame && url.IsLoopback && !args.Contains("--service") &&
+                       Environment.GetEnvironmentVariable("RTA_DISC_CHAT")=="1")
+                        for(int sender=5;sender<=count;sender++)
+                            if(!log.Contains($"extra chat delivered 121 P{sender}"))
+                                throw new Exception($"Missing chat from P{sender} on P{me}");
                     if(authorityReplay)VerifyAuthority(log,me,duel);
                     if(expandedGame && crashGuest){
                         if(desyncGuest && me==1 && !log.Contains($"isolating P{crashSeat} checksum tick="))
@@ -1756,7 +1765,7 @@ try
                        (!nativeActor && !log.Split('\n').Any(line=>line.StartsWith("[room] disc world ") && line.Contains(" awards 4 ")))))
                         throw new Exception($"Missing P5 strike or party kill rewards on P{me}");
                     if(game.proc.ExitCode!=0 || link.TestSession!=host.TestSession ||
-                       !log.Contains($"lobby requested={count} capacity={count} seat=P{me}") ||
+                       !log.Contains($"lobby requested={(expandedGame?8:count)} capacity={(expandedGame?8:count)} seat=P{me}") ||
                        !log.Contains($"lobby installed {count} characters mode {(worldFixture!=null?1:0)}") ||
                        (worldFixture!=null && (!log.Contains("disc restored campaign ") ||
                          (me==1 && !log.Contains("[room] lobby world ")))) ||

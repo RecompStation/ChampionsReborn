@@ -379,6 +379,11 @@ bool simple(Cpu &c, const Insn &i) {
     return true;
 }
 
+#ifdef RTA_ISOLATED_CPU_TEST
+// Native party laboratory uses only instruction semantics. It supplies
+// private memory, with no dispatcher, game services or device access.
+} // anonymous
+#else
 // ---------------------------------------------------------------------------------------------------------------- decoding
 
 // decode() and flow() are two calls into another file; the same words come again and again, so the answer is kept by the word.
@@ -975,4 +980,5 @@ void interpret_from(Cpu &c, std::uint32_t pc, std::uint32_t depth) {
     }
 }
 
+#endif
 }  // namespace ps2

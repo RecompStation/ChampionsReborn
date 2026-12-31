@@ -18,7 +18,7 @@ unsigned regional(unsigned us,unsigned eu){return pal?eu:us;}
     preamble += 'const Layout* profile(){return pal?&eu:&usa;}\n'
     preamble += source[source.index('const Layout& layout()'):source.index('bool enabled(){',source.index('const Layout& layout()'))]
     preamble += source[source.index('template<unsigned N> struct Preserve'):source.index('bool live=false, gameplay=false')]
-    preamble += source[source.index('constexpr unsigned commandBytes='):source.index('static ExtraActor& localExtra()')]+'}\n'
+    preamble += source[source.index('constexpr unsigned commandBytes='):source.index('struct Session {')]+'}\n'
     battle = source[source.index('    struct Recovery {'):source.index('    } recovery;')] + '};\n'
     battle += source[source.index('namespace nativeBattle {'):source.index('// 10E23C compares')]
     scene = (ENGINE / "runtime/include/ps2/rta_scene.hpp").read_text(encoding="utf-8")
@@ -36,11 +36,17 @@ unsigned regional(unsigned us,unsigned eu){return pal?eu:us;}
     equipment = source[source.index('static unsigned merchantItem('):source.index('// Record layout at 22FA50')]
     equipment += source[source.index('static unsigned discItem('):source.index('static bool discInventoryCell(')]
     start = source.index('static bool dispatchExtraInventory(')
-    inventory = source[start:source.index('static void fifthLocalView(', start)]
+    inventory = source[start:source.index('#include "rta_authority_heroes.inc"', start)]
+    inventory += source[source.index('void localPrompt('):source.index('static unsigned groundId(', source.index('void localPrompt('))]
+    header = (ENGINE / "runtime/include/ps2/rta_room.hpp").read_text(encoding="utf-8")
+    mailbox = header[header.index("struct OnlineChat {"):header.index("inline OnlineChat onlineChat;")]
+    preamble = '#include <deque>\n#include <mutex>\n#include <atomic>\n' + preamble
+    validation = source[source.index('    if(isDiscChat(record[0])){', source.index('static bool validDiscCommand(')):source.index('    if(tail[1]>52)return false;')]
+    inventory = mailbox + INVENTORY.replace('    // Native chat validation', validation) + inventory
     with tempfile.TemporaryDirectory(dir=ENGINE / "build") as temp:
         root = Path(temp)
         cpp = root / "battle.cpp"
-        cpp.write_text(preamble + FIXTURE + battle + equipment + INVENTORY + inventory + CASES,
+        cpp.write_text(preamble + FIXTURE + battle + equipment + inventory + CASES,
                        encoding="utf-8")
         exe = root / "battle.exe"
         subprocess.run([ENGINE / "tools/portable/llvm-mingw/bin/clang++.exe", "-std=c++20",
@@ -50,10 +56,14 @@ unsigned regional(unsigned us,unsigned eu){return pal?eu:us;}
 
 
 FIXTURE = r"""
+namespace nativeProbe {bool intent=false; struct {unsigned localMask=8;} session;}
+bool itemSync(){return false;}
 constexpr unsigned seats=4,localSeat=0,areaKey=1,specializationChannel=0xfe;
 bool loadingArea=false,hostAuthority=false;
 namespace combatDecision {unsigned killer(unsigned,unsigned index){return index;}}
 struct Loop {
+    unsigned cameraStick[2]{};
+    bool cameraStickValid=false;
     unsigned rescueSeat=0,rescueKey=0;
     bool presenting=false;
     unsigned tick=20,queuedSpecialization=0,closingSeats=0;
@@ -72,11 +82,14 @@ void fail(int){failed=true;}
 
 INVENTORY = r"""
 enum class DiscStage { validate, dispatch };
-bool isDiscChat(unsigned){return false;}
+bool isDiscChat(unsigned channel){return channel==15;}
 void trackDialogue(unsigned,unsigned){assert(false);}
-struct { void receive(unsigned,const unsigned char*,unsigned){assert(false);} } onlineChat;
+OnlineChat onlineChat;
 bool liveBatch(unsigned seat,unsigned char* commands,DiscStage stage,unsigned*,unsigned owner){
     assert(seat==3 && owner>=4 && owner<five::limit);
+    const unsigned sender=seat;
+    auto record=commands+2;
+    // Native chat validation
     if(commands[2]==3)return commands[1]==4 && commands[4]==3 && commands[5]==3;
     if(commands[2]==specializationChannel)return commands[1]==4 && commands[4]==3;
     if(commands[2]==6){
@@ -324,6 +337,25 @@ int main(){
     using namespace ps2;
     using namespace ps2::room;
     using namespace ps2::fifth::melee;
+    for(unsigned i=4;i<8;++i){
+        nativeProbe::ExtraActor guest{};
+        guest.index=i;guest.enabled=true; // no actor or inventory yet
+        const std::string message(i==4?1:OnlineChat::limit,'A'+i);
+        onlineChat.available=true;
+        assert(onlineChat.submit(message));
+        guest.tail[1]=4;
+        assert(!onlineChat.packExtra(15,guest.tail));
+        guest.tail[1]=0;
+        assert(onlineChat.packExtra(15,guest.tail));
+        assert(guest.tail[1]==message.size()+7);
+        guest.tail[6]=0;
+        assert(!dispatchExtraInventory(guest,true)); // forged physical seat
+        guest.tail[6]=3;
+        assert(dispatchExtraInventory(guest,true) && onlineChat.nextLine().empty());
+        assert(dispatchExtraInventory(guest,false));
+        assert(onlineChat.nextLine()=="P"+std::to_string(i+1)+": "+message);
+        assert(!onlineChat.packExtra(15,guest.tail) && onlineChat.nextLine().empty());
+    }
     for(unsigned peer=0;peer<8;peer++){
         Recovery reports{};
         assert(reports.missing(peer,300));
@@ -383,10 +415,15 @@ int main(){
     auto& x=nativeProbe::extras[count-1];
     {
         markerTest::g_options.pal=pal;
+        for(auto& stamp:markerTest::nativeMarkerFrame)stamp=0;
+        assert(!markerTest::needsPartyMarker(5));
+        markerTest::nativeMarkerFrame[0]=8;
+        assert(markerTest::needsPartyMarker(5));
+        assert(!markerTest::needsPartyMarker(0));
         st32(resident+968,3);
         auto capacity=five::capacity;
         five::capacity=count+4;
-        const unsigned expected[]={0xd13d47,0xd9da18,0xd172fa,0x339bff,0xeee8ee};
+        const unsigned expected[]={0xd13d47,0xd9da18,0xbd00df,0x002eff,0xeee8ee};
         for(unsigned local=0;local<five::capacity;++local){
             five::local=local;
             if(local>=4){
@@ -395,8 +432,35 @@ int main(){
                 st32(clone+968,3);
                 st32(discAddr::actor(),clone);
                 assert(markerSeat(clone)==local && markerSeat(resident)==3);
-                owner.localView=true;
-                std::memcpy(owner.hero+0x43d8,&resident,4);
+                const unsigned pad=discAddr::pads()+3*88,angle=regional(0x5d0bc6,0x5d35c6);
+                st8(pad+7,44);st16(angle,0x4041);
+                owner.controller[7]=local;
+                owner.actorView=0x5020;
+                loop.cameraStickValid=true;
+                loop.cameraStick[0]=0x3f800000;
+                loop.cameraStick[1]=0xbf800000;
+                assert(localCameraAxis(0,0)==0x3f800000 && localCameraAxis(0,1)==0xbf800000);
+                const unsigned fade=discAddr::party()-36,text=regional(0x864f50,0x867950)+3*512;
+                st32(fade,91);st32(fade+16,92);st8(text+511,93);
+                owner.promptFade=15;owner.promptStyle=16;owner.promptText[511]=local;
+                fifthLocalView(true);
+                assert(localCameraAxis(0,0)==0x3f800000 && localCameraAxis(0,1)==0xbf800000);
+                st32(discAddr::pads()+4*88,1);
+                assert(localCameraAxis(42,0)==42);
+                st32(discAddr::pads()+4*88,0);
+                loop.cameraStickValid=false;
+                assert(localCameraAxis(42,1)==42);
+                assert(ld32(fade)==15 && ld32(fade+16)==16 && ld8(text+511)==local);
+                st32(fade,17);st8(text+511,18);
+                assert(owner.localView && ld8(pad+7)==local && ld16(angle)==0x5020);
+                st8(pad+7,99);st16(angle,0x6010);
+                for(unsigned id:{clone,resident,owner.actor}){
+                    Cpu prompt{};
+                    set32(prompt.r[2],id==resident);
+                    set32(prompt.r[21],id);
+                    localPrompt(prompt);
+                    assert(prompt.r[2].w[0]==unsigned(id!=resident));
+                }
                 assert(markerSeat(clone)==local && markerSeat(resident)==3);
                 Cpu predicted{};
                 set32(predicted.r[16],clone);
@@ -409,8 +473,11 @@ int main(){
                 assert(markerSeat(resident)==3);
                 st32(discAddr::actor(),0);
                 assert(markerSeat(clone)==local && markerSeat(resident)==3);
-                owner.localView=false;
-                std::memcpy(owner.hero+0x43d8,&owner.actor,4);
+                fifthLocalView(false);
+                assert(!owner.localView && ld8(pad+7)==44 && ld16(angle)==0x4041);
+                assert(owner.controller[7]==99 && owner.actorView==0x6010);
+                assert(ld32(fade)==91 && ld32(fade+16)==92 && ld8(text+511)==93);
+                assert(owner.promptFade==17 && owner.promptText[511]==18);
             }
             for(unsigned seat=3;seat<five::capacity;++seat){
                 auto actor=seat==3?resident:nativeProbe::extras[seat-4].actor;
@@ -722,6 +789,15 @@ int main(){
     set32(c.r[19],0);set32(c.r[20],0);
     extraCheckpointRange(c);
     assert(ld8(link+200)==1 && ld8(link+201)==1 && c.r[19].w[0]==1 && c.r[20].w[0]==1);
+    fifthLocalView(true);
+    st8(link+201,0);
+    extraCheckpointRange(c);
+    assert(ld8(link+200)==1 && ld8(link+201)==1);
+    put(x.actor+16,121);
+    extraCheckpointRange(c);
+    assert(ld8(link+200)==1 && !ld8(link+201));
+    put(x.actor+16,119);
+    fifthLocalView(false);
     assert(!extraCheckpointRevive(c));
     st32(x.actor+12,8);
     std::memset(x.hero+0xac,0,4);

@@ -62,6 +62,7 @@ def main():
     parser.add_argument("--minutes", type=int, choices=range(1, 61), default=30, metavar="1..60")
     parser.add_argument("--full-timeout", action="store_true", help="Use the shipping 30s input deadline for every network test")
     parser.add_argument("--all-regions", action="store_true", help="Also test US-only and EU-only relay rooms")
+    parser.add_argument("--chat", action="store_true", help="Assert delivery of full-length messages from each P5–8 client in live native rooms")
     parser.add_argument("--shots", action="store_true", help="Keep periodic gameplay frames for visual checks")
     parser.add_argument("--no-build", action="store_true", help="Use existing Release test and relay binaries")
     parser.add_argument("--lockstep", action="store_true", help="Exercise legacy gameplay without host state updates")
@@ -89,6 +90,8 @@ def main():
     dll = ["dotnet", str(test_bin / "RoomTests.dll")]
 
     def run(name, command, **env):
+        if args.chat and "--native-actor" in command:
+            env["RTA_DISC_CHAT"]="1"
         if name.endswith("-authority"):
             env["RTA_TEST_DROP_REPAIR"]="1"
         log = reports / (name + ".log")

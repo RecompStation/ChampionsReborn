@@ -80,8 +80,14 @@ class Assets(unittest.TestCase):
         for game in content.GAMES:
             _,payload,status,names=content.launch(self.root,game,progress,None,with_names=True)
             self.assertEqual(status,'official')
-            subprocess.run([exe],check=True,timeout=10,env=dict(os.environ,RTA_SAVES=str(progress),
-                           RTA_CONTENT_V1=payload,RTA_ITEM_NAMES=names))
+            env=dict(os.environ,RTA_SAVES=str(progress),RTA_CONTENT_V1=payload,RTA_ITEM_NAMES=names,
+                     RTA_READONLY='0',RTA_NATIVE_PARTY='',RTA_LOBBY_LIBRARY='')
+            subprocess.run([exe],check=True,timeout=10,env=env)
+            # Native Party isolates the card but shares art with the import library.
+            with tempfile.TemporaryDirectory() as scratch:
+                subprocess.run([exe],check=True,timeout=10,env=dict(env,RTA_SAVES=scratch,
+                               RTA_READONLY='1',RTA_NATIVE_PARTY='8',RTA_LOBBY_LIBRARY=str(progress)))
+                self.assertFalse(list(Path(scratch).iterdir()))
 
     def test_loader(self):
         digest,pak,loader=content.distribution(self.root)

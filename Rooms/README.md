@@ -2,12 +2,15 @@
 
 ## Native Party
 
-Choose **Native Party** in the launcher and select the same size on every
-computer. Use one launcher window per player. In the Windows development
+Choose **Native Party** in the launcher. Guests join by code. Use one launcher window per player. In the Windows development
 checkout, check **Use a local lobby on this PC** in every window and start
 the first window first. Otherwise everyone needs the same updated online
 room service. Linux also accepts `--native-party 8` with a size from 5 to 8.
-All selected seats must be filled before starting. Modified packs and Arena
+The host can change **Max Players** in Lobby Options with left and right
+or Accept. The limit ranges from 2 to 8 and cannot drop below the number
+already present. Guests follow automatically. Start a campaign alone or
+once everyone present has selected a character. The active party size
+is fixed at launch. Modified packs and Arena
 are unavailable in this mode. With an updated relay and clients, the party
 can continue after a guest disconnects during ordinary gameplay. Their hero
 stays in place with neutral controls and can still take damage. Saving is
@@ -19,9 +22,8 @@ window on your computer. This experimental option resets each session.
 On Linux the equivalent is `--native-party 8 --native-party-saves`.
 Other windows and the original five-player prototype stay read-only.
 
-The relay reserves gameplay versions 5105 through 5108 for these fixed
-party sizes. Each client advertises the corresponding seat count and hero
-name support. The original native prototype uses version 5001. The
+Adjustable rooms require the updated relay and gameplay version 5109.
+The relay still supports older fixed-size clients on versions 5105–5108. The original native prototype uses version 5001. The
 [Local 5P lobby](../engine/docs/five-seat-prototype.md) uses the older
 five-player fallback. The modes cannot join one another.
 

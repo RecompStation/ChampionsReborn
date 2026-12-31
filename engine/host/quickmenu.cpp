@@ -501,7 +501,13 @@ void Menu::draw_note(int window_width, int window_height, const std::string &tex
     const float scale = em/48;
     const float limit = (w*.88f-2*em)/scale;
     std::vector<NoteLine> lines;
-    wrap_note(lines,text,limit);
+    std::string_view remaining=text;
+    while(!remaining.empty()){
+        auto end=remaining.find('\n');
+        wrap_note(lines,remaining.substr(0,end),limit);
+        if(end==std::string_view::npos)break;
+        remaining.remove_prefix(end+1);
+    }
     wrap_note(lines,second,limit);
     float widest = 0;
     for (auto line : lines) widest = std::max(widest,line.width);

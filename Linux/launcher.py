@@ -288,7 +288,7 @@ def main():
     parser.add_argument("--choose", action="store_true")
     parser.add_argument("--offline", action="store_true")
     native = parser.add_mutually_exclusive_group()
-    native.add_argument("--native-party",type=int,choices=range(5,MAX_INSTANCES+1),help="Start a native party with the selected number of players")
+    native.add_argument("--native-party",type=int,choices=range(5,MAX_INSTANCES+1),help="Initial player limit when hosting a native party. Guests adopt the host limit.")
     native.add_argument("--native-five",action="store_true",help="Start a read-only native five-player RTA USA 2.00 session")
     parser.add_argument("--native-party-saves",action="store_true",
                         help="Allow experimental writes to Universal Saves for --native-party in the first window. Back up saves first.")

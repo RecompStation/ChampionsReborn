@@ -1,17 +1,20 @@
-# Native Party for five to eight players
+# Native Party for up to eight players
 
 ## Try Native Party
 
 Rebuild Return to Arms once after updating the launcher. Disable modified
-packs. On a Windows development checkout, open **Native Party**, select
-five to eight players and leave **Use a local lobby on this PC** checked.
-Start the first window before joining from the others. Choose the same
-size in every window. Host in the multiplayer menu, then join the code
-on each guest and create a new campaign once everyone is ready.
+packs. On a Windows development checkout, open **Native Party** and
+leave **Use a local lobby on this PC** checked. Start the first window
+before joining from the others. Host in the multiplayer menu. Select
+**Max Players** and use left or right to change the limit from 2 to 8.
+Guests join by code and adopt the limit automatically. Once everyone
+present has chosen a character, start the campaign with any number of
+open seats. The host can also start alone.
 
 Packaged Windows and Linux launchers use the configured room service.
-The server must support the selected size. Gameplay versions 5105 through
-5108 keep party sizes separate. No public service is changed by a local build.
+The server must support version 5109. Lobby updates carry eight rows.
+When the room starts, each client switches to the actual participant count.
+Older fixed-size rooms use versions 5105 through 5108. No public service is changed by a local build.
 
 The online HUD anchors your hero at the left and fits teammates in one row.
 You see health, mana and experience for your own hero. Teammates show their

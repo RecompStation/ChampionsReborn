@@ -62,6 +62,13 @@ Champions of Norrath and Return to Arms use the Reborn Renderer for solo and onl
 Dynamic Animations
 improves foot placement on uneven terrain and adds natural tail movement to supported characters.
 
+Under Display > Display mode, choose Fullscreen to request the selected
+resolution from your monitor. If unavailable, the game switches to Borderless
+Fullscreen, which uses the desktop resolution. Borderless Windowed removes
+the frame at the selected window size. Windowed keeps a resizable frame
+and fits inside the usable desktop. F11 switches between the last windowed
+and fullscreen modes you used in this session.
+
 Open Display > Frame rate in the launcher
 or in game. Choose Original timing (default), a fixed target of 90, 120,
 144, 165 or 240 FPS, or Uncapped to remove the renderer's frame limit.
@@ -168,10 +175,9 @@ Window resolution stays fixed when changing aspect ratio. The picture
 fits inside that rectangle with black bars where needed. Select Apply display.
 Borderless fullscreen fits the selected picture shape inside the desktop.
 Window sizes are physical pixels independent of Windows display scaling.
-Windows matching the desktop height or width use a borderless frame to fit.
 Ultrawide uses the chosen resolution's exact ratio, including 3440x1440,
 3840x1600 and 5120x2160. For a 2160-pixel-high desktop, select 3840x2160
-for 16:9 or 5120x2160 for ultrawide. F11 toggles desktop fullscreen.
+for 16:9 or 5120x2160 for ultrawide.
 Wider views expand the gameplay camera. Enhanced and HD UI quality keep the HUD
 groups in proportion beyond 16:9. Movies and original menus may stretch.
 Restart the game if the camera retains its previous size.

@@ -333,8 +333,12 @@ class Desktop:
             box.current(index)
             box.pack(side="left")
             self.choices.append(box)
-        self.full=tk.BooleanVar(value=bool(f))
-        ttk.Checkbutton(p,text="Borderless fullscreen",variable=self.full).pack(anchor="w",pady=10)
+        row=self.row(p)
+        ttk.Label(row,text="Display mode",width=23).pack(side="left")
+        self.window_modes=list(self.app.WINDOW_MODES)
+        self.window_mode=ttk.Combobox(row,state="readonly",width=24,values=list(self.app.WINDOW_MODES.values()))
+        self.window_mode.current(self.window_modes.index(f))
+        self.window_mode.pack(side="left")
         self.fps=tk.BooleanVar(value=self.app.show_fps(self.data))
         ttk.Checkbutton(p,text="FPS Counter",variable=self.fps).pack(anchor="w",pady=4)
         rate_row=self.row(p)
@@ -347,12 +351,12 @@ class Desktop:
             (self.data/"fps.txt").write_text(str(int(self.fps.get())))
             (self.data/"render-hz.txt").write_text(str(self.app.RENDER_RATES[self.rate.current()]))
             m,a,s=[box.current() for box in self.choices]
-            (self.data/"display.txt").write_text(f"{m} {a} {s+1} {int(self.full.get())}")
+            (self.data/"display.txt").write_text(f"{m} {a} {s+1} {self.window_modes[self.window_mode.current()]}")
             self.status.set("Display settings saved")
         def reset():
             for box,index in zip(self.choices,(2,1,1)):
                 box.current(index)
-            self.full.set(False)
+            self.window_mode.current(self.window_modes.index(0))
             self.fps.set(False)
             self.rate.current(0)
             apply()
@@ -889,7 +893,7 @@ class Desktop:
         mode,aspect,scale,full=self.app.display_settings(self.data)
         for box,index in zip(self.choices,(mode,aspect,scale-1)):
             box.current(index)
-        self.full.set(bool(full))
+        self.window_mode.current(self.window_modes.index(full))
 
     def poll(self):
         for _ in range(500):

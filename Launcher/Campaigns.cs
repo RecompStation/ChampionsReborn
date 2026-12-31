@@ -187,7 +187,7 @@ partial class Champions {
             !selected?"Return to Arms is ready. Add Champions of Norrath at any time.":
             "The language applies to CON subtitles and item names. Keep both ISOs available.");
         TextAt(page,0,297,744,DevOriginal?"Developer mode: Original renderer, offline Return to Arms only.":profile is {Enhanced:false}?"Experimental edition. Original menus and local play only. Saves are separate.":
-            selected && campaign?.folder==null?campaign?.reason??"Build Return to Arms first.":"F11   Fullscreen",10,true);
+            selected && campaign?.folder==null?campaign?.reason??"Build Return to Arms first.":"",10,true);
         Btn(page,0,354,174,"Play",async ()=>await Run(),true).Enabled=ready;
         if(primary)UpdateControls();
     }

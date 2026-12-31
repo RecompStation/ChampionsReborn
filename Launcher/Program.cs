@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true,int GraphicsApi=0,int RenderHz=0,int Tone=-1,int Geometry=0,bool ShowFps=false,int ShadowQuality=2,bool GroundDetails=false,bool LootBeams=false);
+record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true,int GraphicsApi=0,int RenderHz=0,int Tone=-1,int Geometry=0,bool ShowFps=false,int ShadowQuality=2,bool GroundDetails=false,bool LootBeams=false,int WindowMode=-1);
 partial class Champions : Form, IMessageFilter {
     static readonly string home=AppContext.BaseDirectory, engine=Path.Combine(home,"engine"),
         disc=Path.Combine(home,"disc.path"),
@@ -71,7 +71,10 @@ partial class Champions : Form, IMessageFilter {
     static readonly (int W,int H)[] resolutions=sizes.SelectMany(row=>row)
         .Concat([(3840,1080),(5120,1440),(7680,2160)]).OrderBy(p=>p.Item1).ThenBy(p=>p.Item2).ToArray();
     static readonly string[] ratios=["4:3","16:9","16:10","21:9","32:9"];
-    readonly BrassCheck full=new();
+    // Preserve the old Full boolean for existing settings and older launchers.
+    static readonly int[] WindowModes=[3,1,2,0];
+    static int DisplayMode(Settings s)=>s.WindowMode is >=0 and <=3?s.WindowMode:s.Full?1:0;
+    static Settings WithMode(Settings s,int mode)=>s with{WindowMode=mode,Full=mode is 1 or 3};
     readonly ComboBox[] pads=Enumerable.Range(0,8).Select(_=>new BrassCombo()).ToArray();
     Button? recording;
     string previous="";
@@ -159,6 +162,13 @@ partial class Champions : Form, IMessageFilter {
                 using var fixture=JsonDocument.Parse("""{"tag_name":"v1.10.0","draft":false,"prerelease":false,"assets":[{"name":"Champions-Setup-Linux.tar.gz"},{"name":"Champions-Setup.zip","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}""");
                 if(SelectRelease(fixture.RootElement,"v1.9.0")?.Tag!="v1.10.0" ||
                     SelectRelease(fixture.RootElement,"v1.10.0")!=null)return 9;
+                if(DisplayMode(JsonSerializer.Deserialize<Settings>("{\"Full\":true}")!)!=1 ||
+                   DisplayMode(new Settings())!=0 || DisplayUpdate("[rta-full] 4",form.settings)!=null)return 8;
+                foreach(int id in WindowModes){
+                    var applied=DisplayUpdate($"[rta-display] 0 0 1 {id}",form.settings);
+                    if(applied==null || DisplayMode(applied)!=id || applied.Full!=(id is 1 or 3) ||
+                       DisplayUpdate($"[rta-full] {id}",form.settings)?.WindowMode!=id)return 8;
+                }
                 var sample=DisplayUpdate($"[rta-display] {Array.IndexOf(resolutions,(3840,2160))} 1 4 1",form.settings);
                 if(sample is not {WidthPx:3840,HeightPx:2160,Aspect:1,Scale:3,Full:true} ||
                     sample.Pad!=form.settings.Pad || DisplayUpdate("[rta-display] -1 0 4 0",sample)!=null)return 8;
@@ -545,7 +555,7 @@ partial class Champions : Form, IMessageFilter {
     // Only rebuild when inputs used by this particular page have changed.
     object PageSource(int n)=>n switch {
         0=>(DeviceDpi,iso,profile,Ready(),conIso,campaign,language,File.Exists(conIso),File.Exists(iso),File.Exists(exe),File.Exists(automatic)),
-        1=>(DeviceDpi,settings.Aspect,settings.WidthPx,settings.HeightPx,settings.Scale,settings.Full,settings.ShowFps,settings.RenderHz),
+        1=>(DeviceDpi,settings.Aspect,settings.WidthPx,settings.HeightPx,settings.Scale,DisplayMode(settings),settings.ShowFps,settings.RenderHz),
         2=>(DeviceDpi,settings.Pad,settings.XboxGlyphs,File.GetLastWriteTimeUtc(keys)),
         4=>(DeviceDpi,settings.ProfileName,settings.ChatPad,settings.ConfirmCampaignDownloads,File.GetLastWriteTimeUtc(keys)),
         5=>(DeviceDpi,VisualFlags(settings),ToneLevels(settings),settings.ShadowQuality,settings.Geometry,settings.GraphicsApi,settings.FullContent),
@@ -578,7 +588,7 @@ partial class Champions : Form, IMessageFilter {
         foreach(Control c in actionsBar.Controls.Cast<Control>().ToArray())c.Dispose();
         foreach(Control child in page.Controls.Cast<Control>().ToArray()){
             page.Controls.Remove(child);
-            if(child!=height&&child!=aspect&&child!=scale&&child!=full&&!pads.Contains(child))child.Dispose();
+            if(child!=height&&child!=aspect&&child!=scale&&!pads.Contains(child))child.Dispose();
         }
         if(n==0){
             DiscControls();
@@ -590,7 +600,9 @@ partial class Champions : Form, IMessageFilter {
             Choice(height,250,103,225,resolutions.Select(p=>$"{p.W} \u00D7 {p.H}").ToArray(),Array.IndexOf(resolutions,(settings.WidthPx,settings.HeightPx)));
             Choice(aspect,0,103,225,ratios,settings.Aspect);
             Choice(scale,500,103,225,["1\u00D7   Original","2\u00D7","3\u00D7","4\u00D7"],settings.Scale);
-            Add(page,full,0,166,490,34,"Borderless fullscreen at desktop resolution");full.Checked=settings.Full;
+            var windowMode=new BrassCombo();
+            TextAt(page,0,166,220,"Display mode",11,true);
+            Choice(windowMode,227,163,225,["Fullscreen","Borderless Fullscreen","Borderless Windowed","Windowed"],Array.IndexOf(WindowModes,DisplayMode(settings)));
             var fps=Add(page,new BrassCheck(),500,166,225,34,"FPS Counter");
             fps.Checked=settings.ShowFps;
             var rate=new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList};
@@ -599,7 +611,7 @@ partial class Champions : Form, IMessageFilter {
             Choice(rate,227,202,225,RenderRates.Select(hz=>hz==0?"Original timing":hz==-1?"Uncapped":$"{hz} FPS").ToArray(),selected);
             TextAt(page,465,205,263,"Applies on next launch",10);
             TextAt(page,0,244,738,"Aspect ratio shapes the picture inside the window. Black bars fill unused space.");
-            Btn(actionsBar,0,2,192,"Apply display",()=>Save(settings with{Aspect=aspect.SelectedIndex,Full=full.Checked,ShowFps=fps.Checked,RenderHz=RenderRates[rate.SelectedIndex],WidthPx=resolutions[height.SelectedIndex].W,HeightPx=resolutions[height.SelectedIndex].H,Scale=scale.SelectedIndex}),true);
+            Btn(actionsBar,0,2,192,"Apply display",()=>Save(WithMode(settings,WindowModes[windowMode.SelectedIndex]) with{Aspect=aspect.SelectedIndex,ShowFps=fps.Checked,RenderHz=RenderRates[rate.SelectedIndex],WidthPx=resolutions[height.SelectedIndex].W,HeightPx=resolutions[height.SelectedIndex].H,Scale=scale.SelectedIndex}),true);
         }else if(n==2) ControlsPage();
         else if(n==4) OnlinePage();
         else if(n==5) VisualPage();
@@ -645,15 +657,15 @@ partial class Champions : Form, IMessageFilter {
             if(parts[0]=="[rta-online]" && parts.Length==3 && value is >=0 and <=8 && OnlineRoom.ValidName(parts[2]))
                 return current with{ChatPad=value,ProfileName=parts[2]};
             if(parts[0]=="[rta-scale]" && value is >=1 and <=4)return current with{Scale=value-1};
-            if(parts[0]=="[rta-full]" && value is 0 or 1)return current with{Full=value==1};
+            if(parts[0]=="[rta-full]" && parts.Length==2 && value is >=0 and <=3)return WithMode(current,value);
         }
         var fields=message.Split(' ');
         if(fields.Length!=5 || fields[0]!="[rta-display]" ||
            !int.TryParse(fields[1],out int mode) || (uint)mode>=resolutions.Length ||
            !int.TryParse(fields[2],out int aspectId) || (uint)aspectId>=ratios.Length ||
-           !int.TryParse(fields[3],out int factor) || factor<1 || factor>4 || fields[4] is not ("0" or "1"))return null;
-        return current with{WidthPx=resolutions[mode].W,HeightPx=resolutions[mode].H,
-            Aspect=aspectId,Scale=factor-1,Full=fields[4]=="1"};
+           !int.TryParse(fields[3],out int factor) || factor<1 || factor>4 || fields[4] is not ("0" or "1" or "2" or "3"))return null;
+        return WithMode(current,fields[4][0]-'0') with{WidthPx=resolutions[mode].W,HeightPx=resolutions[mode].H,
+            Aspect=aspectId,Scale=factor-1};
     }
     void Save(Settings s){
         File.WriteAllText(prefs+".tmp",JsonSerializer.Serialize(s));File.Move(prefs+".tmp",prefs,true);
@@ -1131,13 +1143,13 @@ partial class Champions : Form, IMessageFilter {
         using var scratch=online && !writable?new TemporarySaves():null;
         var session=scratch?.Root ?? (instance==1 ? progress : Directory.CreateDirectory(saves).FullName);
         p.Environment["RTA_READONLY"]=writable?"0":"1";
-        foreach(var arg in new[]{"--disc",iso,settings.Full?"--fullscreen":"--window","--game-dir",Path.Combine(engine,"games",profile!.game),"--quick-dir",scratch?.Root ?? saves,"--no-record","--memcard",Path.Combine(session,"session")})p.ArgumentList.Add(arg);
+        foreach(var arg in new[]{"--disc",iso,DisplayMode(settings) is 1 or 3?"--fullscreen":"--window","--game-dir",Path.Combine(engine,"games",profile!.game),"--quick-dir",scratch?.Root ?? saves,"--no-record","--memcard",Path.Combine(session,"session")})p.ArgumentList.Add(arg);
         if(scratch!=null)p.Environment["RTA_LOBBY_LIBRARY"]=Path.GetFullPath(progress);
         p.Environment["RTA_SAVES"]=scratch?.Root ?? progress;
         p.Environment["PS2_KEYS"]=keys;
         p.Environment["RTA_ASPECT"]=ratios[settings.Aspect];
         p.Environment["RTA_MODES"]=string.Join(",",resolutions.Select(r=>$"{r.W}x{r.H}"));
-        p.Environment["RTA_FULL"]=settings.Full?"1":"0";
+        p.Environment["RTA_FULL"]=DisplayMode(settings).ToString();
         if(settings.Aspect!=0)p.ArgumentList.Add("--widescreen");
         p.Environment["RTA_WIDTH"]=settings.WidthPx.ToString();
         p.Environment["RTA_HEIGHT"]=settings.HeightPx.ToString();

@@ -181,6 +181,13 @@ Restart the game to switch. The menu shows the running API when it differs
 from the preference. A startup fallback leaves the saved choice intact.
 Unset the strict PS2_GPU_BACKEND override to use the selector.
 
+Under Display > Display mode, choose Fullscreen to request the selected
+resolution from your monitor. If unavailable, the game switches to Borderless
+Fullscreen, which uses the desktop resolution. Borderless Windowed removes
+the frame at the selected window size. Windowed keeps a resizable frame
+and fits inside the usable desktop. F11 switches between the last windowed
+and fullscreen modes you used in this session.
+
 Open Display > Frame rate in the launcher
 or in game. Choose Original timing (default), a fixed target of 90, 120,
 144, 165 or 240 FPS, or Uncapped to remove the renderer's frame limit.

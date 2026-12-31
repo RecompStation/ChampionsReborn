@@ -8,6 +8,23 @@
 
 namespace ps2 {
 inline std::atomic<float> rta_ratio{0};
+// Keep legacy 0 and 1 stable in launcher profiles and display notifications.
+namespace window_mode {
+enum Mode { windowed=0, desktop=1, borderless=2, exclusive=3 };
+inline constexpr const char* labels[]={"Windowed","Borderless Fullscreen","Borderless Windowed","Fullscreen"};
+inline constexpr bool fullscreen(int mode){ return mode==desktop || mode==exclusive; }
+inline constexpr int parse(const char* value,bool fallback=false){
+    return value && value[0]>='0' && value[0]<='3' && !value[1] ? value[0]-'0' : int(fallback);
+}
+inline constexpr int cycle(int current,int delta){
+    constexpr int order[]={exclusive,desktop,borderless,windowed};
+    for(int i=0;i<4;++i)if(order[i]==current)return order[(i+delta+4)%4];
+    return windowed;
+}
+inline constexpr unsigned pack(unsigned w,unsigned h,unsigned mode){
+    return w | (h<<16) | (mode<<30);
+}
+}
 inline std::atomic<unsigned> rta_resize{0};
 inline float display_aspect() {
     if (float live=rta_ratio.load()) return live;

@@ -88,6 +88,11 @@ class Profiles(unittest.TestCase):
         self.assertFalse(launcher.valid_display(len(launcher.MODES),1,1,0))
         self.assertFalse(launcher.valid_display(1,5,1,0))
         self.assertFalse(launcher.valid_display(1,1,0,0))
+        for mode in (0,1,2,3):
+            (self.root/"display.txt").write_text(f"1 0 3 {mode}")
+            self.assertEqual(launcher.display_settings(self.root),(1,0,3,mode))
+        self.assertFalse(launcher.valid_display(1,1,1,4))
+        self.assertFalse(launcher.valid_display(1,1,1,-1))
 
     def test_linux_game_notifications(self):
         import queue
@@ -220,9 +225,15 @@ class Profiles(unittest.TestCase):
                              patch.object(launcher,"detect",return_value=self.profiles[game]):
                             os.environ["CHAMPIONS_DEV_ORIGINAL"]=str(int(dev))
                             (self.root/"visual.txt").write_text("65568" if dev else "32")
-                            child.stderr=["[rta-visual] 32\n"]
+                            window=(2 if game=="rta" else 0)+int(donor=="con-eu")
+                            (self.root/"display.txt").write_text(f"1 0 3 {window}")
+                            child.stderr=["[rta-visual] 32\n","[rta-display] 2 1 2 2\n",
+                                          f"[rta-full] {window}\n","[rta-full] 4\n"]
                             self.assertEqual(launcher.run(opts,1),0)
                             env=launch.call_args.kwargs["env"]
+                            self.assertEqual(int(env["RTA_FULL"]),window)
+                            self.assertIn("--fullscreen" if window in (1,3) else "--window",launch.call_args.args[0])
+                            self.assertEqual(launcher.display_settings(self.root),(2,1,2,window))
                             self.assertEqual(int(env["RTA_VISUAL"]),32 if dev else 32|launcher.NATIVE_MODE)
                             self.assertEqual(env.get("RTA_CON_PROFILE"),None if dev else donor)
                             self.assertEqual("RTA_CON_ASSETS" in env,not dev)

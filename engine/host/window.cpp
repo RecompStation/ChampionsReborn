@@ -1278,12 +1278,91 @@ void cycle_look(int step = 1) {
 
 // --- the quick menu ---
 
-void toggle_fullscreen() {
-    const bool full = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN;
-    if(SDL_SetWindowFullscreen(g_window, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP)==0){
-        ps2::room::changedFull=int(!full);
-        std::fprintf(stderr,"[rta-full] %d\n",int(!full));
+// All SDL mode changes run on the window thread. F11 remembers the last
+// variant on each side, including the requested size for exclusive mode.
+namespace display {
+using namespace ps2::window_mode;
+static int lastWindow=windowed,lastFull=desktop;
+static int width=1280,height=720;
+static bool pendingWindowResize=false;
+
+static void notify(int mode){
+    ps2::room::changedFull=mode;
+    std::fprintf(stderr,"[rta-full] %d\n",mode);
+}
+
+static int current(){
+    auto flags=SDL_GetWindowFlags(g_window);
+    if((flags&SDL_WINDOW_FULLSCREEN_DESKTOP)==SDL_WINDOW_FULLSCREEN_DESKTOP)return desktop;
+    if(flags&SDL_WINDOW_FULLSCREEN)return exclusive;
+    return flags&SDL_WINDOW_BORDERLESS?borderless:windowed;
+}
+
+static void apply(int mode,bool resize){
+    const int monitor=std::max(0,SDL_GetWindowDisplayIndex(g_window));
+    const int previous=current();
+    if(resize && fullscreen(mode))pendingWindowResize=true;
+    // Applying unrelated display settings must not switch the monitor twice.
+    if(mode==previous && mode==desktop)return;
+    if(mode==previous && mode==exclusive){
+        SDL_DisplayMode active{};
+        if(!SDL_GetWindowDisplayMode(g_window,&active) && active.w==width && active.h==height)return;
     }
+    if(fullscreen(previous) && SDL_SetWindowFullscreen(g_window,0)!=0){
+        std::fprintf(stderr,"[display] Cannot leave fullscreen: %s\n",SDL_GetError());
+        notify(current());
+        return;
+    }
+    if(mode==exclusive){
+        SDL_DisplayMode target{},match{};
+        target.w=width;
+        target.h=height;
+        if(SDL_GetClosestDisplayMode(monitor,&target,&match) && match.w==width && match.h==height &&
+           SDL_SetWindowDisplayMode(g_window,&match)==0 &&
+           SDL_SetWindowFullscreen(g_window,SDL_WINDOW_FULLSCREEN)==0){
+            lastFull=exclusive;
+            return;
+        }
+        std::fprintf(stderr,"[display] Fullscreen %dx%d unavailable, using desktop resolution\n",width,height);
+        mode=desktop;
+        notify(mode);
+    }
+    if(mode==desktop){
+        if(SDL_SetWindowFullscreen(g_window,SDL_WINDOW_FULLSCREEN_DESKTOP)==0){
+            lastFull=desktop;
+            return;
+        }
+        std::fprintf(stderr,"[display] Cannot enter fullscreen: %s\n",SDL_GetError());
+        mode=lastWindow;
+        notify(mode);
+    }
+    lastWindow=mode;
+    const auto decorated=mode==windowed?SDL_TRUE:SDL_FALSE;
+    SDL_SetWindowBordered(g_window,decorated);
+    SDL_SetWindowResizable(g_window,decorated);
+    if(!resize && !pendingWindowResize)return;
+    pendingWindowResize=false;
+    int w=width,h=height;
+    SDL_Rect area{};
+    if(decorated && SDL_GetDisplayUsableBounds(monitor,&area)==0){
+        int top=0,left=0,bottom=0,right=0;
+        SDL_GetWindowBordersSize(g_window,&top,&left,&bottom,&right);
+        w=std::min(w,std::max(1,area.w-left-right));
+        h=std::min(h,std::max(1,area.h-top-bottom));
+        SDL_SetWindowSize(g_window,w,h);
+        SDL_SetWindowPosition(g_window,area.x+(area.w-w-left-right)/2+left,
+                                      area.y+(area.h-h-top-bottom)/2+top);
+    }else{
+        SDL_SetWindowSize(g_window,w,h);
+        SDL_SetWindowPosition(g_window,SDL_WINDOWPOS_CENTERED_DISPLAY(monitor),SDL_WINDOWPOS_CENTERED_DISPLAY(monitor));
+    }
+}
+}
+
+void toggle_fullscreen() {
+    const bool leaving=ps2::window_mode::fullscreen(display::current());
+    display::apply(leaving?display::lastWindow:display::lastFull,false);
+    if(leaving!=ps2::window_mode::fullscreen(display::current()))display::notify(display::current());
 }
 
 void window_pixels(int &w, int &h) {
@@ -1801,19 +1880,9 @@ struct EventTimer {
 
 void poll() {
     if (unsigned request = ps2::rta_resize.exchange(0)) {
-        const int w = request & 0xffff, h = (request >> 16) & 0x7fff;
-        if (request >> 31) SDL_SetWindowFullscreen(g_window, SDL_WINDOW_FULLSCREEN_DESKTOP);
-        else {
-            SDL_SetWindowFullscreen(g_window, 0);
-            SDL_Rect bounds{};
-            int display = std::max(0, SDL_GetWindowDisplayIndex(g_window));
-            bool edge = !SDL_GetDisplayBounds(display,&bounds) && (w==bounds.w || h==bounds.h)
-                        && w<=bounds.w && h<=bounds.h;
-            SDL_SetWindowBordered(g_window, edge ? SDL_FALSE : SDL_TRUE);
-            SDL_SetWindowResizable(g_window, edge ? SDL_FALSE : SDL_TRUE);
-            SDL_SetWindowSize(g_window,w,h);
-            SDL_SetWindowPosition(g_window,SDL_WINDOWPOS_CENTERED_DISPLAY(display),SDL_WINDOWPOS_CENTERED_DISPLAY(display));
-        }
+        display::width=request&0xffff;
+        display::height=(request>>16)&0x3fff;
+        display::apply(request>>30,true);
         if (g_renderer && g_tex_w) SDL_RenderSetLogicalSize(g_renderer,g_tex_w,int(g_tex_w/ps2::display_aspect()+.5f));
     }
     window_stage("window thread: starting a pass of poll()");
@@ -2561,7 +2630,9 @@ bool open_window(bool fullscreen, bool restoring) {
     if (!g_sharp_locked && g_keys.sharp_2d >= 0) ps2::os::set_env("PS2_SHARP_2D", std::to_string(g_keys.sharp_2d));
     g_sharp_now = ps2::os::env("PS2_SHARP_2D").empty() ? 1 : std::clamp(std::atoi(ps2::os::env("PS2_SHARP_2D").c_str()), 0, 2);
     g_sharp_next = g_sharp_locked ? g_sharp_now : (g_keys.sharp_2d >= 0 ? g_keys.sharp_2d : g_sharp_now);
-    Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0u);
+    const int requestedMode=ps2::window_mode::parse(std::getenv("RTA_FULL"),fullscreen);
+    Uint32 flags = SDL_WINDOW_ALLOW_HIGHDPI |
+        (requestedMode==ps2::window_mode::borderless ? SDL_WINDOW_BORDERLESS : SDL_WINDOW_RESIZABLE);
 #ifdef __APPLE__
     if (!std::getenv("PS2_SDL_RENDERER")) flags |= SDL_WINDOW_METAL;
 #endif
@@ -2583,12 +2654,8 @@ bool open_window(bool fullscreen, bool restoring) {
     if (height < 480 || height > 2160) height = 720;
     const int requestedWidth = std::atoi(ps2::os::env("RTA_WIDTH").c_str());
     const int width = requestedWidth>=640 && requestedWidth<=7680 ? requestedWidth : int(height * ps2::display_aspect() + .5f);
-    SDL_Rect desktop{};
-    if (SDL_GetDisplayBounds(0, &desktop)==0 && (height==desktop.h || width==desktop.w)
-        && height<=desktop.h && width<=desktop.w) {
-        // A title bar would push a full-height client off the desktop.
-        flags = (flags & ~SDL_WINDOW_RESIZABLE) | SDL_WINDOW_BORDERLESS;
-    }
+    display::width=width;
+    display::height=height;
     const bool measure = ps2::os::env("RTA_MEASURE_WINDOW") == "1";
     if (measure) flags |= SDL_WINDOW_HIDDEN;
     g_window = SDL_CreateWindow(initial_title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height, flags);
@@ -2605,6 +2672,7 @@ bool open_window(bool fullscreen, bool restoring) {
         }
     }
 #endif
+    display::apply(requestedMode,true);
     {
         int w,h,x,y;
         SDL_GetWindowSizeInPixels(g_window,&w,&h);
@@ -2616,7 +2684,7 @@ bool open_window(bool fullscreen, bool restoring) {
         }
         SDL_Rect b{};
         SDL_GetDisplayBounds(SDL_GetWindowDisplayIndex(g_window),&b);
-        std::fprintf(stderr,"[display] requested %dx%d, client %dx%d at %d,%d, display %dx%d, borderless %d\n",width,height,w,h,x,y,b.w,b.h,int(bool(flags & SDL_WINDOW_BORDERLESS)));
+        std::fprintf(stderr,"[display] requested %dx%d, client %dx%d at %d,%d, display %dx%d, borderless %d\n",width,height,w,h,x,y,b.w,b.h,int(bool(SDL_GetWindowFlags(g_window) & SDL_WINDOW_BORDERLESS)));
     }
     if (measure) {
         std::fprintf(stderr,"[display] aspect %.4f\n",ps2::display_aspect());

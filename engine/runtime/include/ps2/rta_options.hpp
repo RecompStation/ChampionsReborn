@@ -131,7 +131,7 @@ struct RtaOptions {
         if(modes.empty())modes={{640,480},{960,720},{1280,720},{1920,1080},{3840,2160}};
         for(int i=0;i<5;i++)if(std::string_view(env("RTA_ASPECT"))==ratios[i])aspect=i;
         int s=std::atoi(env("PS2_SCALE")); if(s>=1 && s<=4)scale=s;
-        full=std::atoi(env("RTA_FULL"))==1;
+        full=window_mode::parse(env("RTA_FULL"));
         remember();
     }
     void remember(){
@@ -149,8 +149,8 @@ struct RtaOptions {
         float values[]={4.f/3.f,16.f/9.f,1.6f,21.f/9.f,32.f/9.f};
         float native=float(w)/h;
         rta_ratio=aspect==3 && native>=2.3f && native<=2.41f ? native : values[aspect];
-        rta_resize=unsigned(w)|(unsigned(h)<<16)|(unsigned(full)<<31);
         std::fprintf(stderr,"[rta-display] %d %d %d %d\n",mode,aspect,scale,full);
+        rta_resize=window_mode::pack(w,h,full);
     }
     void row(int id,std::string label={}){
         if(count>=maxRows){
@@ -1679,7 +1679,7 @@ struct RtaOptions {
             row(-1,std::string("Aspect Ratio: ")+ratios[aspect]);
             row(-1,"Resolution: "+std::to_string(w)+" x "+std::to_string(h));
             row(-1,"Internal Resolution: "+std::to_string(scale)+"x"+(int(ps2::video_scale())!=scale?(applied?" (next launch)":" (pending)"):""));
-            row(-1,full?"Borderless Fullscreen: On":"Borderless Fullscreen: Off");
+            row(-1,std::string("Display Mode: ")+window_mode::labels[full]);
             if(visual::nativeStartup)
                 row(rateRow,std::string("Frame rate: ")+(rates[rateIndex]==-1?"Uncapped":rateIndex?std::to_string(rates[rateIndex])+" FPS":"Original timing")+" (next launch)");
             row(fpsRow,showFps?"FPS Counter: On":"FPS Counter: Off");
@@ -2015,7 +2015,7 @@ struct RtaOptions {
                 if(index==1)aspect=(aspect+delta+5)%5;
                 if(index==2)mode=(mode+delta+n)%n;
                 if(index==3)scale=1+(scale-1+delta+4)%4;
-                if(index==4)full=!full;
+                if(index==4)full=window_mode::cycle(full,delta);
                 if(id==rateRow)rateIndex=(int(rateIndex)+delta+int(std::size(rates)))%std::size(rates);
                 else if(id==fpsRow)showFps=!showFps;
                 else if(index>=5 && consume)apply();

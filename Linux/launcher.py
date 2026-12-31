@@ -208,8 +208,12 @@ def _saved_visual_settings(data):
         return 16
 
 
+# Stable display.txt and RTA_FULL codes. Legacy 0/1 are windowed/desktop.
+WINDOW_MODES = {3:"Fullscreen", 1:"Borderless Fullscreen", 2:"Borderless Windowed", 0:"Windowed"}
+
+
 def valid_display(m,a,s,f):
-    return 0<=m<len(MODES) and 0<=a<len(RATIOS) and 1<=s<=4 and f in (0,1)
+    return 0<=m<len(MODES) and 0<=a<len(RATIOS) and 1<=s<=4 and f in WINDOW_MODES
 
 
 def display_settings(data):
@@ -586,7 +590,7 @@ def run_session(options, number, resources):
     env.pop("RTA_ROOM_CONFIGURED",None)
     env.pop("RTA_ROOM_PIPE",None)
     env.pop("RTA_ROOM_URL",None)
-    cmd=[str(binary),"--disc",str(path),"--fullscreen" if full else "--window",
+    cmd=[str(binary),"--disc",str(path),"--fullscreen" if full in (1,3) else "--window",
          "--game-dir","games/"+game,"--quick-dir",str(saves),"--no-record","--memcard",str(session/"session")]
     if aspect:
         cmd.append("--widescreen")
@@ -666,7 +670,7 @@ def run_session(options, number, resources):
             quick=re.fullmatch(r"\[rta-(full|scale)\] ([0-4])",line.strip())
             if quick:
                 mode,aspect,scale,full=display_settings(data)
-                if quick[1]=="full" and quick[2] in ("0","1"):
+                if quick[1]=="full" and int(quick[2]) in WINDOW_MODES:
                     full=int(quick[2])
                 elif quick[1]=="scale" and quick[2]!="0":
                     scale=int(quick[2])

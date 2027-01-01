@@ -102,7 +102,7 @@ def unpack(archive, folder):
                 target.chmod(0o700)
 
 
-def install_release(root, base, iso):
+def available_release(root, base):
     identity = project(base)
     if (base/".git").exists():
         raise ValueError("Update this development checkout with Git.")
@@ -114,13 +114,25 @@ def install_release(root, base, iso):
     except HTTPError as exc:
         if exc.code != 404:
             raise
-        print("No public release found.")
         return
-    release = select_release(info, "v"+(root/"VERSION").read_text().strip())
+    return select_release(info, "v"+(root/"VERSION").read_text().strip())
+
+
+def install_release(root, base, iso):
+    identity = project(base)
+    release = available_release(root, base)
+    return install_checked(root, base, iso, identity, release)
+
+
+def install_checked(root, base, iso, identity, release):
     if not release:
         print("No newer stable version available.")
         return
+    if not identity or project(base) != identity:
+        raise ValueError("Project changed during update.")
+    repo = identity[1]
     tag, expected = release
+    print(f"Update required: {tag}", flush=True)
     if not iso or not iso.is_file():
         raise ValueError("Choose your ISO first.")
     print(f"Downloading {tag}...", flush=True)
@@ -156,7 +168,7 @@ def install_release(root, base, iso):
     return folder
 
 
-def manage(root, options, disc):
+def manage(root, options, disc, number=1):
     base = root.parent.parent if root.parent.name == ".updates" else root
     auto = base/".auto-update"
     if options.auto_update:
@@ -173,16 +185,29 @@ def manage(root, options, disc):
     if options.build_only or options.offline or options.choose or options.rebuild:
         if options.update:
             raise ValueError("Run --update separately.")
+        if options.build_only or options.offline:
+            return False
+    if not options.update and os.environ.get("RTA_UPDATED"):
         return False
-    if not options.update and (not auto.exists() or os.environ.get("RTA_UPDATED")):
+    identity=project(base)
+    if not options.update and (not identity or not identity[1] or (base/".git").exists()):
         return False
     try:
+        release=available_release(root,base)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print("Update service unavailable. You can still play.",flush=True)
+        if options.update:
+            raise ValueError(f"Update failed: {exc}") from exc
+        return False
+    if not release and not options.update:
+        return False
+    if release and not options.update and (number!=1 or not auto.exists() or options.choose or options.rebuild):
+        raise ValueError(f"Update required: {release[0]}. Run ./Champions.sh --update in the first instance.")
+    try:
         iso = options.iso or (Path(disc.read_text()) if disc.exists() else None)
-        folder = install_release(root, base, iso)
+        folder = install_checked(root, base, iso, identity, release)
         if folder and not options.update:
             os.execve(str(folder/"Champions.sh"), ["Champions.sh", *sys.argv[1:]], dict(os.environ,RTA_UPDATED="1"))
     except (OSError, ValueError, KeyError, TypeError, tarfile.TarError, subprocess.CalledProcessError) as exc:
-        if options.update:
-            raise ValueError(f"Update failed: {exc}") from exc
-        print(f"Update skipped: {exc}", file=sys.stderr)
+        raise ValueError(f"Update failed: {exc}") from exc
     return options.update

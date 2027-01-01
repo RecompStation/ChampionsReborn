@@ -239,7 +239,7 @@ class Updates(unittest.TestCase):
         with patch.dict(sys.modules, {"tkinter": tk, "scenery": Mock()}):
             exec(compile(source, "Linux/desktop.py", "exec"), namespace)
         desktop = namespace["Desktop"]
-        with tempfile.TemporaryDirectory() as tmp, patch.object(os, "execvpe") as restart:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(os, "execvpe") as restart, patch.dict(sys.modules,{"updates":updates}):
             base = Path(tmp).resolve()
             iso = base/"Return to Arms.iso"
             window = Mock()
@@ -262,6 +262,8 @@ class Updates(unittest.TestCase):
             window.start.assert_called_once_with([str(iso), "--update"])
 
             window.actions = []
+            window.installed = "Installed v0.0.0"
+            window.required_version = None
             window.build_panel = None
             window.messages = queue.SimpleQueue()
             window.status.get.side_effect = lambda: window.status.set.call_args.args[0]
@@ -273,6 +275,34 @@ class Updates(unittest.TestCase):
                 self.assertFalse(window.busy)
                 restart.assert_not_called()
                 tk.messagebox.showerror.assert_not_called()
+            # A check without auto-install must only fetch metadata. Both the
+            # gold button and Enter call launch() with no arguments.
+            window.app.ROOT=base
+            (base/"VERSION").write_text("0.0.0")
+            (base/"project.json").write_text(json.dumps(dict(projectId="fork",projectName="Test",updateRepository="org/repo")))
+            window.auto.get.return_value=False
+            window.update_checked=False
+            window.start.reset_mock()
+            desktop.check_on_startup(window)
+            window.start.assert_called_once_with(["--check-update"])
+            with patch.object(updates,"fetch",return_value=json.dumps(info)) as fetch:
+                desktop.worker(window,["--check-update"])
+                desktop.poll(window)
+                fetch.assert_called_once()
+            window.play_button.configure.assert_called_with(text="Update")
+            desktop.launch(window)
+            window.start.assert_called_with([str(iso),"--update"])
+            window.startup_update=True
+            window.messages.put("Download failed")
+            window.messages.put(1)
+            desktop.poll(window)
+            self.assertEqual(window.required_version,tag)
+            with patch.object(updates,"fetch",side_effect=TimeoutError):
+                desktop.worker(window,["--check-update"])
+                desktop.poll(window)
+            window.play_button.configure.assert_called_with(text="Play")
+            desktop.launch(window)
+            window.start.assert_called_with([str(iso)])
             window.startup_update = True
             window.messages.put(f"Installed {tag}.")
             window.messages.put(0)
@@ -313,6 +343,26 @@ class Updates(unittest.TestCase):
                 if path.is_file():
                     self.assertEqual(path.read_bytes(),win.read(name))
                     self.assertEqual(path.read_bytes(),linux.extractfile("Champions-Reborn/"+name).read())
+
+    def test_required_update(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,RTA_UPDATED=""):
+            base=Path(tmp)
+            (base/"VERSION").write_text("0.0.0")
+            (base/"project.json").write_text(json.dumps(dict(projectId="fork",projectName="Test",updateRepository="org/repo")))
+            options=SimpleNamespace(iso=base/"test.iso",update=False,auto_update=None,rebuild=False,
+                                    choose=False,build_only=False,offline=False)
+            options.iso.touch()
+            with patch.object(updates,"fetch",return_value=json.dumps(info)):
+                for number in (1,2):
+                    with self.assertRaisesRegex(ValueError,"Update required"):
+                        updates.manage(base,options,base/"disc.path",number)
+            (base/".auto-update").touch()
+            with patch.object(updates,"fetch",side_effect=[json.dumps(info),TimeoutError()]):
+                with self.assertRaisesRegex(ValueError,"Update failed"):
+                    updates.manage(base,options,base/"disc.path")
+            with patch.object(updates,"fetch",side_effect=TimeoutError()):
+                self.assertFalse(updates.manage(base,options,base/"disc.path"))
 
     def test_unconfigured_updates_never_fetch(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(updates,"fetch") as fetch:
@@ -524,7 +574,7 @@ class Updates(unittest.TestCase):
             binary.chmod(0o755)
             iso = root/"test.iso"
             iso.touch()
-            options = SimpleNamespace(iso=iso, update=False, auto_update=None, rebuild=False,
+            options = SimpleNamespace(iso=iso, update=False, auto_update=None, rebuild=False, choose=False,
                                       build_only=False, offline=True)
             donor = dict(profile="con-us", path=str(iso))
             real_popen = subprocess.Popen
@@ -589,6 +639,7 @@ class Updates(unittest.TestCase):
                 # never points a secondary window at writable hero storage.
                 binary.write_bytes(b"RTA_NATIVE_PARTY_SAVES")
                 with patch.object(updates,"room_url",return_value="wss://example.invalid/rooms"), \
+                        patch.object(updates,"fetch",return_value=json.dumps(info)), \
                         patch.dict(os.environ,RTA_NATIVE_PARTY="5",RTA_NATIVE_PARTY_SAVES="1",RTA_NATIVE_FIVE="1"):
                     online=SimpleNamespace(**(vars(options)|dict(offline=False)))
                     self.assertEqual(launcher.run(online,8),0)

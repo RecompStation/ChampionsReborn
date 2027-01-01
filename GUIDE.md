@@ -10,7 +10,7 @@ Prompts follow the last local input. Xbox controllers and Steam Deck controls us
 
 The cursor hides when you use a controller. Losing the active controller during solo gameplay pauses the game. Online sessions keep running.
 
-On Play, the installed version appears above the buttons. Check for updates to see whether a newer release is available. Press F12 in game to save a PNG. Select Screenshots (F12) on Play to open this instance's folder.
+The packaged launcher checks for updates at startup. If it finds a newer stable release, **Update** replaces **Play** until you install it. If the update service is unreachable, you can still play. Press F12 in game to save a PNG. Select Screenshots (F12) to open this instance's folder.
 
 Display and Visuals save changes automatically. Hover over a graphics setting for help. Choose Performance for fewer effects, Balanced for enhanced lighting and medium shadows, or Quality for dynamic lighting and high shadows. Presets leave display settings, color adjustments, texture packs and interface preferences unchanged. Restart the game after changing Graphics API, HD texture packs or frame rate. Controls and Online still use Apply to validate your changes.
 

@@ -119,8 +119,9 @@ class Desktop:
         self.bar = ttk.Progressbar(c,mode="indeterminate")
         self.bar.place(x=32,y=h+531,width=746,height=4)
         self.caption(32,520,self.status,13,GOLD)
-        c.create_text(448,h+25,text="RecompEngine\nv"+(app.ROOT/"VERSION").read_text().strip(),
-                      justify="center",fill=GOLD,font=("DejaVu Sans",-13,"bold"))
+        version="v"+(app.ROOT/"VERSION").read_text().strip()
+        c.create_text(212+self.art.logo.width()//2,h//2,text=version,anchor="w",
+                      fill=GOLD,font=("DejaVu Sans",-13,"bold"))
         for i,name in enumerate(("Play","Options","Themes")):
             b = ttk.Button(c,text=name,command=lambda page=name:self.show(page))
             b.place(x=30+i*120,y=h+6,width=112,height=38)
@@ -151,11 +152,15 @@ class Desktop:
         self.check_on_startup()
 
     def check_on_startup(self):
-        if self.number != 1 or self.update_checked or not self.auto.get():
+        if self.update_checked:
             return
         iso = Path(self.path.get()).expanduser()
-        if not iso.is_file():
-            self.status.set("Choose a Return to Arms ISO to enable automatic updates.")
+        if self.number!=1 or not self.auto.get() or not iso.is_file():
+            from updates import project
+            base=self.app.INSTALL_ROOT
+            if (project(base) or ("",""))[1] and not (base/".git").exists():
+                self.update_checked=True
+                self.start(["--check-update"])
             return
         # Use the normal worker and inherited instance lock. An explicit update
         # exits after checking or building, without starting the game.
@@ -319,10 +324,10 @@ class Desktop:
         self.con_hint=c.create_text(30,self.header+370,text="Keep both ISOs available."
                       if self.number==1 else "Temporary saves in this instance. Use the first window to save permanently.",
                       anchor="w",tags="Play",fill=INK,font=("DejaVu Sans",-14))
-        self.installed="Installed v"+(self.app.ROOT/"VERSION").read_text().strip()
-        self.version_line=tk.StringVar(value=self.installed)
+        self.version_line=tk.StringVar()
         self.caption(30,395,self.version_line,16,GOLD,"Play")
-        action("Play",self.launch,0,354,174,True)
+        self.required_version=None
+        self.play_button=action("Play",self.launch,0,354,174,True)
         def open_shots():
             try:
                 folder=self.data/"Screenshots"
@@ -858,6 +863,11 @@ class Desktop:
     def launch(self,*args):
         if self.busy:
             return
+        if not args and self.required_version:
+            if self.number!=1:
+                self.status.set("Update in the first launcher window, then reopen this one.")
+                return
+            args=("--update",)
         if not Path(self.path.get()).expanduser().is_file() and not self.choose():
             return
         self.start([str(Path(self.path.get()).expanduser().resolve()),*args])
@@ -866,7 +876,7 @@ class Desktop:
         if self.busy:
             return
         self.busy=True
-        self.status.set("Checking for updatesâ€¦" if "--update" in args else "Preparing Championsâ€¦")
+        self.status.set("Checking for updates…" if "--update" in args or "--check-update" in args else "Preparing Champions…")
         for b in self.actions:
             b.configure(state="disabled")
         self.disc.configure(state="disabled")
@@ -878,6 +888,16 @@ class Desktop:
         self.root.after(70,self.poll)
 
     def worker(self,args):
+        if args==["--check-update"]:
+            from updates import available_release
+            try:
+                release=available_release(self.app.ROOT,self.app.INSTALL_ROOT)
+                self.messages.put(f"Update required: {release[0]}" if release else "No newer stable version available.")
+            except (OSError,ValueError,KeyError,TypeError):
+                self.messages.put("Update service unavailable. You can still play.")
+            finally:
+                self.messages.put(0)
+            return
         env=dict(os.environ,RTA_LAUNCH_SLOT=str(self.number),PYTHONUNBUFFERED="1")
         if self.update_checked:
             # Explicit --update still works. Play should not check a second time.
@@ -999,7 +1019,8 @@ class Desktop:
                 if self.status.get()=="Starting game...":
                     self.reload_game_settings()
                 if line and automatic:
-                    self.status.set("Auto-update skipped. You can still play or retry with Check for updates.")
+                    self.status.set("Installation failed. Select Update to retry." if self.required_version else
+                                    "Update service unavailable. You can still play.")
                 elif line:
                     messagebox.showerror("Champions Reborn",f"{self.status.get()}\n\nSetup log: {self.log}",parent=self.root)
                     self.status.set("Could not complete the operation")
@@ -1017,11 +1038,15 @@ class Desktop:
                     messagebox.showinfo("Champions Reborn","Update installed. Reopen Champions.sh to use it.",parent=self.root)
                     self.root.destroy()
                 return
-            if line=="No newer stable version available.":
-                self.version_line.set(f"{self.installed}    Up to date")
-            release=re.fullmatch(r"Downloading (v[0-9.]+)\.\.\.",line)
+            if line in ("No newer stable version available.","Update service unavailable. You can still play."):
+                self.required_version=None
+                self.play_button.configure(text="Play")
+                self.version_line.set("Up to date" if line.startswith("No newer") else "")
+            release=re.fullmatch(r"Update required: (v[0-9.]+)",line)
             if release:
-                self.version_line.set(f"{self.installed}    Update available  {release[1]}")
+                self.required_version=release[1]
+                self.play_button.configure(text="Update")
+                self.version_line.set(f"Update required  {release[1]}")
             campaign=re.fullmatch(r"(\d+)\|CON\|(.+)",line)
             if campaign:
                 self.build_progress(int(campaign[1]),campaign[2],True)

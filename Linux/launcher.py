@@ -402,7 +402,7 @@ def run_session(options, number, resources):
     from updates import manage
     if number != 1 and (options.update or options.auto_update or options.rebuild):
         raise ValueError("Close other instances before updating or rebuilding.")
-    if number == 1 and manage(ROOT, options, DISC):
+    if manage(ROOT, options, DISC, number):
         return 0
     data = DATA if number == 1 else DATA/"Instances"/str(number)
     data.mkdir(parents=True, exist_ok=True)

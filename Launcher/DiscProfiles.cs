@@ -83,6 +83,9 @@ partial class Champions {
         }
         if(conIso.Length!=0)await Work(async ()=>{await RefreshCampaign();ShowPage(Ready()?HomePage:0);});
         else if(Ready() && !onHome)ShowPage(HomePage);
-        if(instance==1 && args.Length==0 && File.Exists(automatic) && profile!=null)await CheckUpdate(true);
+        if(ProjectSettings.UpdateSource(install,home)!=null){
+            bool auto=instance==1 && args.Length==0 && File.Exists(automatic) && profile!=null;
+            await CheckUpdate(auto,checkOnly:!auto);
+        }
     }
 }

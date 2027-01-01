@@ -174,6 +174,12 @@ partial class Champions : Form, IMessageFilter {
                     sample.Pad!=form.settings.Pad || DisplayUpdate("[rta-display] -1 0 4 0",sample)!=null)return 8;
                 form.Opacity=0;form.ShowInTaskbar=false;form.Show();
                 foreach(var control in form.PrepareTabs())_=control.Handle;
+                var notes=ParseNotes("""{"schema":1,"releases":[{"version":"1.10.0","date":"2026-01-01","sections":[{"category":"Bug Fixes","items":["Example"]}]}]}"""u8.ToArray());
+                if(notes[0].Sections[0].Items[0]!="Example")throw new InvalidOperationException("Patch notes parse failed.");
+                try{
+                    ParseNotes("""{"schema":2,"releases":[]}"""u8.ToArray());
+                    throw new InvalidOperationException("Accepted incompatible patch notes.");
+                }catch(InvalidDataException){}
                 form.CheckHome(checkFolder);
                 if(args.Contains("--tab-timing")){
                     Application.DoEvents();
@@ -349,7 +355,7 @@ partial class Champions : Form, IMessageFilter {
                 }
                 return form.Ready() ? 0:1;
             }
-            form.Shown+=async (_,_)=>{form.WarmTabs();await form.StartLauncher(args);};
+            form.Shown+=async (_,_)=>{form.WarmTabs();_=form.RefreshNotes();await form.StartLauncher(args);};
             Application.Run(form);
             return 0;
         }catch(Exception e){if(args.Contains("--check")) File.WriteAllText(Path.Combine(checkFolder,"check-error.log"),e.ToString());else MessageBox.Show(e.Message,"Champions");return 1;}
@@ -429,6 +435,7 @@ partial class Champions : Form, IMessageFilter {
         Application.AddMessageFilter(this);
         Disposed+=(_,_)=>Application.RemoveMessageFilter(this);
         Add(this,status,0,0,750,44);
+        news=Btn(this,0,0,150,"What's new",ShowNotes);
         status.ForeColor=gold;
         status.AutoEllipsis=true;
         status.TextAlign=ContentAlignment.MiddleLeft;
@@ -549,7 +556,7 @@ partial class Champions : Form, IMessageFilter {
             tab.BackColor=active?Color.FromArgb(105,28,25):Color.FromArgb(34,28,26);
             tab.FlatAppearance.BorderColor=active?gold:Color.FromArgb(105,81,54);
         }
-        status.Text=onHome?"RecompEngine   "+VersionText():"";
+        status.Text="";
         Populate(n);
         if(n==0 && !Ready())status.Text=instance==1?"Choose your Return To Arms ISO, then select Build.":"Build this ISO in the first launcher, then reopen this window.";
         LayoutLauncher();

@@ -51,11 +51,40 @@ partial class Champions {
         return true;
     }
     Label? versionLine;
+    Button? discLaunch;
+    string? requiredVersion;
     string updateNote="";
-    string VersionText()=>$"Installed {LocalTag(home)}    {updateNote}";
-    void UpdateNote(string text){
-        updateNote=text;
+    string VersionText()=>updateNote;
+    void SetRelease(string? tag,string note="Up to date"){
+        requiredVersion=tag;
+        updateNote=tag==null?note:$"Update required  {tag}";
         if(versionLine is {IsDisposed:false})versionLine.Text=VersionText();
+        if(onHome)status.Text="";
+        RefreshLaunchButtons();
+    }
+    void RefreshLaunchButtons(){
+        bool ready=Ready();
+        bool update=requiredVersion!=null;
+        if(discLaunch is {IsDisposed:false}){
+            discLaunch.Text=update?"Update":"Play";
+            discLaunch.Enabled=update?profile!=null:ready;
+        }
+        if(launch is not {IsDisposed:false})return;
+        bool setup=!ready && (!update || profile==null);
+        launch.Text=setup?"Set up discs":update?"Update":"▶    Play";
+        launch.AccessibleName=setup?"Set up discs":update?"Update":"Play";
+        readiness.Text=setup?"Disc setup required":update
+            ?instance==1?$"●   Update required  /  {requiredVersion}":"Update required in the first window"
+            :$"●   Ready to play    /    {profile!.label}";
+        readiness.ForeColor=setup||update?gold:Color.FromArgb(180,239,207);
+    }
+    async Task LaunchOrUpdate(){
+        if(busy)return;
+        if(requiredVersion!=null && profile!=null){
+            if(instance==1)await CheckUpdate(false);
+            else status.Text="Update in the first launcher window, then reopen this one.";
+        }else if(!Ready())ShowPage(0);
+        else await Run();
     }
     void UpdateControls(){
         Btn(page,394,354,185,"Check for updates",async ()=>await CheckUpdate(false));
@@ -82,7 +111,8 @@ partial class Champions {
         }
         throw new Exception("The latest release has no Windows setup package.");
     }
-    Task CheckUpdate(bool auto)=>Work(async ()=>{
+    Task CheckUpdate(bool auto,bool checkOnly=false)=>Work(async ()=>{
+        bool checkedRelease=false;
         try{
             if(Checkout){status.Text="Update this development checkout with Git.";return;}
             if(ProjectSettings.UpdateSource(install,home) is not {} project){
@@ -92,15 +122,18 @@ partial class Champions {
             status.Text="Checking GitHub for updates...";
             using var http=new HttpClient{Timeout=TimeSpan.FromSeconds(12),MaxResponseContentBufferSize=96*1024*1024};
             http.DefaultRequestHeaders.UserAgent.ParseAdd("ChampionsReborn-Launcher/1");
-            using var response=await http.GetAsync($"https://api.github.com/repos/{repo}/releases/latest");
-            if((int)response.StatusCode==404){status.Text="No public release found. You can still play offline.";return;}
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(6));
+            using var response=await http.GetAsync($"https://api.github.com/repos/{repo}/releases/latest",timeout.Token);
+            if((int)response.StatusCode==404){SetRelease(null,"");status.Text="No public release found. You can still play offline.";return;}
             response.EnsureSuccessStatusCode();
             using var doc=JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());
             var release=SelectRelease(doc.RootElement,LocalTag(home));
-            if(release==null){UpdateNote("Up to date");status.Text="No newer stable version available.";return;}
+            checkedRelease=true;
+            if(release==null){SetRelease(null);status.Text=checkOnly?"":"No newer stable version available.";return;}
             var (tag,digest)=release.Value;
-            UpdateNote($"Update available  {tag}");
-            status.Text=$"{tag} available.";
+            SetRelease(tag);
+            status.Text=$"Update to {tag} to play.";
+            if(checkOnly)return;
             if(profile==null || !Unchanged(verified,iso)){status.Text+=" Choose your ISO first.";return;}
             if(!auto && MessageBox.Show(this,$"Download {tag} from {repo}, rebuild from your ISO and restart? The previous build will remain on disk.",
                 "Champions update",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
@@ -140,6 +173,9 @@ partial class Champions {
             }
             busy=false;
             Close();
-        }catch(Exception e) when(auto){status.Text="Update skipped. "+e.Message;}
+        }catch(Exception e) when(!checkedRelease && e is HttpRequestException or OperationCanceledException){
+            SetRelease(null,"");
+            status.Text="Update service unavailable. You can still play.";
+        }catch(Exception e) when(auto || checkOnly){status.Text="Update skipped. "+e.Message;}
     });
 }

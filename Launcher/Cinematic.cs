@@ -2,6 +2,7 @@ using System.Drawing.Drawing2D;
 
 partial class Champions {
     const int HomePage=9;
+    readonly string installedVersion=LocalTag(home);
     readonly Bitmap shield=LoadArtwork("Shield");
     readonly GlassPanel workspace=new(){AutoScroll=true,BackColor=Color.Transparent};
     readonly GlassPanel contentPanel=new(){BackColor=Color.Transparent};
@@ -16,14 +17,10 @@ partial class Champions {
     Button launch=null!,screens=null!;
     Label readiness=null!;
     void BuildHome(){
-        bool ready=Ready();
-        readiness=TextAt(page,0,0,360,ready?$"●   Ready to play    /    {profile!.label}":"Disc setup required",11);
-        readiness.ForeColor=ready?Color.FromArgb(180,239,207):gold;
-        launch=Btn(page,0,0,200,ready?"▶    Play":"Set up discs",async ()=>{
-            if(ready)await Run();else ShowPage(0);
-        },true);
+        readiness=TextAt(page,0,0,360,"",11);
+        launch=Btn(page,0,0,200,"",async ()=>await LaunchOrUpdate(),true);
         launch.Font=new Font("Segoe UI",14,FontStyle.Bold);
-        launch.AccessibleName=ready?"Play":"Set up discs";
+        RefreshLaunchButtons();
         screens=Btn(page,0,0,170,"Screenshots  (F12)",OpenScreenshots);
         quick.Clear();
         void Selector(string name,string[] choices,int index,Func<int,Settings> change){
@@ -54,9 +51,25 @@ partial class Champions {
     void CheckHome(string folder){
         var original=ClientSize;
         ShowPage(HomePage);
-        foreach(var (width,height) in new[]{(1080,720),(810,610),(420,530),(720,530)}){
+        SetRelease("v1.10.0");
+        ShowPage(0);
+        if(discLaunch?.Text!="Update")throw new InvalidOperationException("Disc page bypassed update.");
+        ShowPage(HomePage);
+        if(launch.Text!="Update" || !readiness.Text.Contains("v1.10.0"))throw new InvalidOperationException("Missing update prompt.");
+        using(var preview=new Bitmap(Width,Height)){
+            DrawToBitmap(preview,new Rectangle(Point.Empty,Size));
+            preview.Save(Path.Combine(folder,"update-preview.png"));
+        }
+        SetRelease(null,"");
+        if(Ready() && (launch.AccessibleName!="Play" || discLaunch.Text!="Play"))throw new InvalidOperationException("Play was not restored.");
+        foreach(var (width,height) in new[]{(1080,720),(810,610),(420,530),(720,530),(800,530)}){
             ClientSize=new Size(Px(width),Px(height));
             Application.DoEvents();
+            foreach(var button in navigation.Append(news)){
+                if(!ClientRectangle.Contains(button.Bounds) || button.Bottom>HeaderHeight ||
+                   navigation.Any(other=>other!=button && other.Bounds.IntersectsWith(button.Bounds)))
+                    throw new InvalidOperationException($"Header layout at {width}: {button.Text}");
+            }
             foreach(Control field in page.Controls){
                 if(!page.ClientRectangle.Contains(field.Bounds) ||
                    page.Controls.Cast<Control>().Any(c=>c!=field && c.Bounds.IntersectsWith(field.Bounds)))
@@ -87,17 +100,21 @@ partial class Champions {
         ShowPage(0);
     }
 
-    int HeaderHeight=>Px(70);
+    bool SplitHeader=>ClientSize.Width<Px(800);
+    int HeaderHeight=>Px(SplitHeader?112:70);
     bool Stacked=>ClientSize.Width<Px(720);
-    int QuickTop=>ClientSize.Height-Px(Stacked?181:143);
+    int QuickTop=>ClientSize.Height-Px(Stacked?164:121);
     int Inset=>Math.Clamp(ClientSize.Width/20,Px(16),Px(95));
     void LayoutLauncher(){
         if(navigation.Count!=4 || WindowState==FormWindowState.Minimized)return;
         int w=ClientSize.Width,h=ClientSize.Height;
-        int tabWidth=Math.Min(Px(108),(w-Px(80))/4);
+        news.SetBounds(w-Px(142),Px(16),Px(128),Px(38));
+        int tabWidth=SplitHeader?(w-Px(23))/4:Math.Min(Px(108),(news.Left-Px(320))/4);
+        int start=SplitHeader?Px(14):news.Left-4*tabWidth;
         for(int i=0;i<navigation.Count;i++)
-            navigation[i].SetBounds(w-Px(14)-(4-i)*tabWidth,Px(16),tabWidth-Px(5),Px(38));
-        status.SetBounds(Inset,h-Px(47),w-2*Inset,Px(45));
+            navigation[i].SetBounds(start+i*tabWidth,Px(SplitHeader?64:16),tabWidth-Px(5),Px(38));
+        int footer=Px(onHome?36:47);
+        status.SetBounds(Inset,h-footer,w-2*Inset,footer);
         if(onHome){
             page.SetBounds(0,HeaderHeight,w,status.Top-HeaderHeight);
             int top=QuickTop-page.Top;
@@ -185,10 +202,13 @@ partial class Champions {
         g.FillRectangle(panel,0,0,w,HeaderHeight);
         g.DrawLine(trim,0,HeaderHeight-1,w,HeaderHeight-1);
         g.DrawImage(shield,Px(13),Px(11),Px(48),Px(48));
-        if(w>=Px(740)){
-            using var brand=new Font("Segoe UI",11,FontStyle.Bold);
-            g.DrawString("CHAMPIONS REBORN",brand,Brushes.Wheat,Px(72),Px(24));
-        }
+        const string title="CHAMPIONS REBORN";
+        using var brand=new Font("Segoe UI",w<Px(480)?9:11,FontStyle.Bold);
+        using var version=new Font("Segoe UI",9);
+        float brandX=Px(70);
+        g.DrawString(title,brand,Brushes.Wheat,brandX,(Px(70)-brand.GetHeight(g))/2);
+        float versionX=brandX+g.MeasureString(title,brand).Width+Px(6);
+        g.DrawString(installedVersion,version,Brushes.LightGray,versionX,(Px(70)-version.GetHeight(g))/2);
         if(onHome){
             int center=(HeaderHeight+QuickTop+Px(62))/2;
             int width=Math.Min(Math.Min(w/2,Px(565)),(center-HeaderHeight-Px(38))*3);
@@ -206,6 +226,6 @@ partial class Champions {
                 g.ResetClip();
             }
         }
-        g.DrawLine(trim,0,status.Top,w,status.Top);
+        if(!onHome && status.Text.Length>0)g.DrawLine(trim,0,status.Top,w,status.Top);
     }
 }

@@ -124,7 +124,7 @@ def painting(canvas, path, size, portrait, origin, header, preview):
                 result[base+start:base+stop] = result[base+start:base+stop].translate(table)
         if preview:
             tint(0,0,810,header+548,.45)
-        tint(16,header,518,header+50,.68)
+        tint(16,header,396,header+50,.68)
         tint(16,header+57,794,header+494,.6)
         tint(16,header+498,794,header+542,.68)
     return tk.PhotoImage(master=canvas,data=f"P6\n{size} {len(result)//(3*size)}\n255\n".encode()+result,format="ppm")
@@ -206,7 +206,7 @@ class Scenery:
             for x in (16,width+16):
                 for cy in (y,y+height):
                     c.create_polygon(x-4,cy,x,cy-4,x+4,cy,x,cy+4,fill="#deb887",tags="art")
-        panel(h,50,502)
+        panel(h,50,380)
         panel(h+57,437)
         panel(h+498,44)
         if preview:

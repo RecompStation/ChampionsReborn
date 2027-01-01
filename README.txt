@@ -247,7 +247,7 @@ Prompts follow the last local input. Xbox controllers and Steam Deck controls us
 
 The cursor hides when you use a controller. Losing the active controller during solo gameplay pauses the game. Online sessions keep running.
 
-On Play, the installed version appears above the buttons. Check for updates to see whether a newer release is available. Press F12 in game to save a PNG. Select Screenshots (F12) on Play to open this instance's folder.
+The installed version appears beside Champions Reborn in the header. Select What's new for release notes. Press F12 in game to save a PNG. Select Screenshots (F12) on Home to open this instance's folder.
 
 Display and Visuals save changes automatically. Hover over a graphics setting for help. Choose Performance for fewer effects, Balanced for enhanced lighting and medium shadows, or Quality for dynamic lighting and high shadows. Presets leave display settings, color adjustments, texture packs and interface preferences unchanged. Restart the game after changing Graphics API, HD texture packs or frame rate. Controls and Online still use Apply to validate your changes.
 
@@ -419,8 +419,11 @@ run .\Build-RTA.ps1 -Iso 'D:\Games\YourDisc.iso' from PowerShell.
 Use ChampionsReborn.exe for play so the folder-save bridge is enabled.
 
 Updates
-On Play, select Check for updates or enable Auto-update for automatic
-installation on startup. Keep launching the original ChampionsReborn.exe.
+The launcher checks for updates on startup. When a newer stable release
+is available, select Update to install it before playing. You can still
+play if the service is unreachable. On Discs, select Check for updates
+to retry or enable Auto-update for automatic installation on startup.
+Keep launching the original ChampionsReborn.exe.
 The first build with 0.1.6 creates a local cache for each ISO edition.
 Rebuild and automatic updates reuse unchanged files in .rta-build. Keep
 the ISO available. A new compiler or missing cache can require a full build.

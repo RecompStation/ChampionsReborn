@@ -2,7 +2,6 @@ inline float real(unsigned a){return std::bit_cast<float>(ld32(a));}
 inline void put(unsigned a,float v){st32(a,std::bit_cast<unsigned>(v));}
 inline float squared(float x,float y){return x*x+y*y;}
 inline bool actorAddress(unsigned p){return p>=0x100000 && p<0x1fff800 && !(p&3);}
-constexpr unsigned effects=0x60000;
 inline bool foe(unsigned p){
     if(!actorAddress(p) || (ld32(p+12)&(32|8|1))!=32 || !(real(p+552)>0))return false;
     for(unsigned i=0;i<4;i++)if(ld32(party+i*0x4c30+0x43d8)==p)return false;

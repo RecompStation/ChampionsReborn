@@ -259,6 +259,8 @@ In Options > Visual > Loot and inventory, choose whether to show Ground Item Too
 
 Tap pickup to collect equipment, or hold the pickup button for about 0.35 seconds to equip it. Normal equipment restrictions still apply. Hold L3 (Xbox LS, keyboard X by default) while comparing an item to check the second equipped weapon, ring or earring. Release to compare with the first again.
 
+Turn on 3D inventory items under Options > Visual > Loot and inventory to preview gear in the grid. The selected model slowly turns. Items without a matching model keep their icons. Previews use the base item's artwork and may differ from equipped or custom variants.
+
 Inventory remembers your last tab during play. New equipment flashes gold until you inspect it. Turn off Highlight new gear under Options > Visual > Loot and inventory to disable the flash. At 90% carry weight, your HUD shows your current weight and limit in gold. The warning turns red when full.
 
 In the lobby, the crown marks the host. Choose Copy Room Code to share the code. Open chat to review up to 100 messages from this room. Scroll with the mouse wheel, Page Up / Page Down or the D-pad. Home jumps to the oldest message and End returns to live chat. Up and Down recall your own messages. Enable Chat timestamps in Options > Online to show local time.

@@ -5,6 +5,7 @@
 #include "ps2/disc.hpp"
 #include "ps2/rta_archive.hpp"
 #include "ps2/rta_drop.hpp"
+#include "ps2/rta_comfort.hpp"
 #include "champions/content.hpp"
 #include "ps2/cpu.hpp"
 #include "ps2/memory.hpp"
@@ -738,6 +739,32 @@ inline unsigned idlePortrait(PreviewInput& preview,unsigned slot,unsigned race,u
         std::fprintf(stderr,"[portrait] model=%u idle=%.2f joints=%zu slot=%u\n",race,time,rig.bones.size(),slot);
     return unsigned(rig.bones.size());
 }
+inline champions::Vec statusLight(unsigned p){
+    // Actor draw (US 10b2dc): signed ambient offsets, then cold, then
+    // poison. The simulation owns the decay and the disease fly sprites.
+    auto strength=[](float seconds){
+        return seconds>0 && std::isfinite(seconds)?float(int(100*std::min(1.f,seconds))):0.f;
+    };
+    auto value=[](unsigned a){return std::bit_cast<float>(ld32(a));};
+    if(float n=strength(value(p+844)))return {-n,std::floor(n*.5f),-n};
+    if(float n=strength(value(p+836)))return {-n,-n,n};
+    auto channel=[](unsigned addr){return float(std::int16_t(ld16(addr)));};
+    champions::Vec light{channel(p+152),channel(p+154),channel(p+156)};
+    if(light.x || light.y || light.z)return light;
+    // Extended skills store ticks separately. Never initialise a timer
+    // from the renderer or inherit a previous occupant's status.
+    if(ld32(skills::marker)==skills::magic && (ld32(p+12)&41)==32 && value(p+552)>0){
+        unsigned base=skills::effects+ld8(p+560)*160;
+        if(ld32(base)==p && ld32(base+4)==ld32(p+948) && ld32(base+8)==ld32(p+952) && ld32(base+12)==ld32(p+72)){
+            auto amount=[&](unsigned k){return strength(ld32(base+16+k*28)/60.f);};
+            if(float n=amount(4))return {-n,std::floor(n*.5f),-n};
+            if(float n=amount(1))return {-n,-n,n};
+            if(float n=amount(2)*.5f)return {-n,-n,n};
+            if(float n=amount(3))return {n,0,-n};
+        }
+    }
+    return light;
+}
 inline void selectCharacter(unsigned p,unsigned model,const float (&local)[12],const float (&camera)[16],std::uint64_t mask,unsigned texture=0,unsigned slot=4,unsigned race=~0u,unsigned job=~0u,Presentation mode=Presentation::world){
     auto& pose=models.pose[models.poses];
     if(mode!=Presentation::inventory){
@@ -748,6 +775,8 @@ inline void selectCharacter(unsigned p,unsigned model,const float (&local)[12],c
     models.identity[models.poses]=actorIdentity(p,model);
     models.entity[models.poses].origin={local[9],local[10],local[11]};
     if(mode==Presentation::world){
+        if(slot<4 || ActorPool::combatActor(p,ld32(p+36)) || ld32(p+1064)==model)
+            models.entity[models.poses].statusLight=statusLight(p);
         pose.count=actionPose(p+276,slot<4?local:nullptr,slot,race,job,nullptr,
                               slot==4 && ld32(p+1064)==model?p:0);
     }else{
@@ -1149,6 +1178,7 @@ inline bool omittedActor(const float (&camera)[16],unsigned desc,unsigned k){
     auto& entity=models.entity[index];
     entity.kind=champions::EntityKind::player;
     entity.origin={s.x,s.y,s.z};entity.lightOrigin={s.x,s.y,s.z+36};entity.sampleCrystal=true;
+    if(auto p=five::scheduledActors[k])entity.statusLight=statusLight(p);
     for(unsigned i=0;i<v.grips;++i){
         auto& g=v.grip[i];
         auto& child=models.entity[models.poses];
@@ -2718,7 +2748,9 @@ inline bool consumeRecord(Cpu& c,bool pal){
     // The inventory turntable and item highlight share one ordered draw
     // list. Keep the original links while a local pane is being built.
     const auto roster=Roster::from(pal?0x450ac0:0x44f1c0);
-    if(linkedPane || (!merchantTransition.active(roster) &&
+    // Model previews and their shadows belong to the direct widget list.
+    // A linked disc pane bypasses that list and can only draw stock icons.
+    if(linkedPane || (!comfort::models3D && !merchantTransition.active(roster) &&
        (bridge::inventoryFields || inventoryTransition.active(roster) ||
         (ld32(roster.pane)<4 && ld32(roster.pane-0x12c))))){
         linkedPane=true;
@@ -2905,7 +2937,7 @@ inline void snapshot(unsigned records,const char* edition){
         ui::source.pending.seedInventory=fading && age==0 && bridge::inventoryFields && !detached;
         ui::source.pending.primeInventory=!merchant && (bridge::inventoryFields || (fading && age<InventoryTransition::fields));
         if(bridge::inventoryFields)--bridge::inventoryFields;
-        ui::source.pending.originalInventory=((fading && !returning && age>=InventoryTransition::fields) || (inventory && linkedPane)) && !detached &&
+        ui::source.pending.originalInventory=!comfort::models3D && ((fading && !returning && age>=InventoryTransition::fields) || (inventory && linkedPane)) && !detached &&
             directModels() && directDevice.load(std::memory_order_relaxed);
         rosterActors(desc,inventory);
         if(!inventory){

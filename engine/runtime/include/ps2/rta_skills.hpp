@@ -9,6 +9,7 @@
 #include <string>
 
 namespace ps2::skills {
+constexpr unsigned bank=0x40000, marker=bank+1024, magic=0x314b4252, effects=0x60000;
 constexpr unsigned classEnd=256; // One byte in character and lobby records.
 constexpr unsigned firstCustom=102, skillCapacity=128, skillEnd=firstCustom+skillCapacity;
 constexpr unsigned pageCapacity=47; // 48 saved ranks including the end marker

@@ -5,6 +5,7 @@
 
 namespace ps2 {
 std::uint8_t g_ram[kRamSize],g_spr[kScratchpadSize];
+std::uint8_t slow_ld8(std::uint32_t){std::abort();}
 std::uint16_t slow_ld16(std::uint32_t){std::abort();}
 std::uint32_t slow_ld32(std::uint32_t){std::abort();}
 }
@@ -46,7 +47,46 @@ static scene::ParticleInput burst(unsigned pages,unsigned blocks,bool mixed){
     return pool;
 }
 
+static void checkStatusLight(){
+    constexpr unsigned actor=0x200000;
+    auto expect=[](float r,float g,float b){
+        auto c=scene::statusLight(actor);
+        assert(c.x==r && c.y==g && c.z==b);
+    };
+    expect(0,0,0);
+    store(g_ram+actor+152,std::int16_t(-30));
+    store(g_ram+actor+154,std::int16_t(180));
+    expect(-30,180,0);
+    store(g_ram+actor+836,3.f);
+    expect(-100,-100,100);
+    store(g_ram+actor+844,.5f);
+    expect(-50,25,-50);
+    store(g_ram+actor+844,0.f);
+    store(g_ram+actor+836,.25f);
+    expect(-25,-25,25);
+    store(g_ram+actor+836,0.f);
+    expect(-30,180,0);
+    store(g_ram+actor+152,0u);
+    store(g_ram+actor+12,32u);
+    store(g_ram+actor+552,10.f);
+    store(g_ram+skills::marker,skills::magic);
+    store(g_ram+skills::effects,actor);
+    store(g_ram+skills::effects+16+28,90u);
+    expect(-100,-100,100);
+    auto frame=std::make_unique<champions::ModelFrame>();
+    frame->poses=3;
+    frame->entity[0].statusLight=scene::statusLight(actor);
+    frame->entity[1].parent=0;
+    frame->link();
+    assert(frame->entity[1].statusLight.z==100 && frame->entity[2].statusLight.z==0);
+    store(g_ram+actor+72,1u);
+    expect(0,0,0);
+    assert(ld32(skills::effects+16+28)==90);
+    store(g_ram+skills::marker,0u);
+}
+
 int main(int argc,char** argv){
+    checkStatusLight();
     auto image=std::make_shared<Texture>();
     auto& layer=ui::source.pending;
     auto& batch=layer.effects;

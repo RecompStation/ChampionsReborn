@@ -1339,20 +1339,30 @@ def patch_new_gear(pal):
         text = path.read_text()
         tint = 'set32(c.r[8], ps2::newGear::pulse(c.r[8].w[0]));'
         def models(body):
-            if unit != '0033' or 'ps2::newGear::beginIcon();' in body:
+            if unit != '0033':
                 return body
+            # Include the hover stencil so its shadow follows the rotated silhouette.
+            end = ('001CDC14','001CDCA0') if pal else ('001CCEDC','001CCF68')
+            finish = guard + """    if (ps2::comfort::models3D)
+        ps2::newGear::finishIcon(ld32(c.r[29].w[0]+104), ld32(c.r[29].w[0]+96), c.r[20].w[0]!=0);
+#endif
+"""
+            if 'ps2::newGear::beginIcon();' in body:
+                body = body.replace(finish, '')
+            else:
+                body = insert_start(body)
+            for pc in end:
+                label = 'L_' + pc + ':\n'
+                if body.count(label) != 1:
+                    raise ValueError('Unexpected inventory return ' + pc)
+                body = body.replace(label, label + finish)
+            return body
+
+        def insert_start(body):
             marker = '    if (ps2::newGear::highlighted('
             if body.count(marker) != 2:
                 raise ValueError('Unexpected inventory model hooks')
             body = body.replace(marker, '    if (ps2::comfort::models3D) ps2::newGear::beginIcon();\n' + marker)
-            for pc in (('001CDC00','001CDC8C') if pal else ('001CCEC8','001CCF54')):
-                label = 'L_' + pc + ':\n'
-                if body.count(label) != 1:
-                    raise ValueError('Unexpected inventory return ' + pc)
-                body = body.replace(label, label + guard + """    if (ps2::comfort::models3D)
-        ps2::newGear::finishIcon(ld32(c.r[29].w[0]+104), ld32(c.r[29].w[0]+96), c.r[20].w[0]!=0);
-#endif
-""")
             return body
         if header in text:
             if unit == '0033' and tint not in text:
@@ -1360,8 +1370,9 @@ def patch_new_gear(pal):
                 if text.count(old) != 2:
                     raise ValueError('Unexpected cached inventory highlight')
                 text = text.replace(old, 'c.r[20].w[0]!=0))\n        ' + tint)
-            if unit == '0033' and 'ps2::newGear::beginIcon();' not in text:
-                path.write_text(models(text))
+            updated = models(text)
+            if updated != path.read_text():
+                path.write_text(updated)
             continue
         if unit == '0030':
             add = 'L_001C298C:' if pal else 'L_001C1C7C:'

@@ -23,6 +23,7 @@ PROBE = r"""#include "ps2/generated.hpp"
 #include "ps2/rta_room.hpp"
 #include "ps2/rta_drop.hpp"
 #include "ps2/rta_new_gear.hpp"
+#include "ps2/rta_ui.hpp"
 #include "champions/frame.hpp"
 #include "ps2/disc.hpp"
 #include "rta_layout.hpp"
@@ -519,6 +520,37 @@ static void tooltips(unsigned hero){
     };
     assert(tint(0)==0x60808080u && tint(600)==0x6040b0ffu && tint(1200)==tint(0));
     assert(tint(300)==0x606098c0u && tint(900)==tint(300));
+    auto previewIcon=[&](unsigned definition,bool selected){
+        st32(bag+72,definition);
+        newGear::beginIcon();
+        auto& icons=ps2::ui::source.pending.sprites;
+        icons.emplace_back();
+        icons.back().X=60;
+        icons.back().Y=100;
+        icons.back().color=0x8040b0ff;
+        newGear::finishIcon(bag,bag+72,selected);
+        assert(icons.back().color==0x8040b0ff);
+        auto image=icons.back().image;
+        icons.pop_back();
+        return image;
+    };
+    assert(!previewIcon(sword,false));
+    comfort::models3D=true;
+    assert(!previewIcon(0,true));
+    unsigned previews=0;
+    for(unsigned id=0;id<607;++id){
+        auto def=sword-15*64+id*64;
+        auto still=previewIcon(def,false);
+        // Quest entries without a model must retain the original icon.
+        if(!still){assert(id>=563);continue;}
+        ++previews;
+        assert(still->width==128 && still==previewIcon(def,false));
+        if(id==0 || id==15 || id==175 || id==310 || id==434)
+            assert(previewIcon(def,true));
+    }
+    std::fprintf(stderr,"Inventory models rendered for %u of 607 definitions\n",previews);
+    comfort::models3D=false;
+    st32(bag+72,sword);
     newGear::acquired(bag,1,desc);
     comfort::highlightGear=false;
     assert(!newGear::highlighted(bag,bag+72,false));

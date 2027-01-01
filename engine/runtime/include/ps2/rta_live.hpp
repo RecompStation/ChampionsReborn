@@ -353,6 +353,7 @@ struct ActorBatch {
     bool rigidScenery{};
     bool sampleCrystal{},pedestal{};
     champions::Vec lightOrigin{};
+    champions::Vec statusLight{};
     unsigned socketJoint=~0u;
     engine::render::PreviewLight previewLight{};
     bool sky{},opaqueSkin{},inverseCoverage{},bodySheet{};

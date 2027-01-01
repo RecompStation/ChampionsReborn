@@ -6251,8 +6251,13 @@ bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champi
         }
     }
     std::array<std::uint8_t,4> colors[84];
+    // The original light setter clamps signed status offsets against the
+    // ambient term before adding directional and local illumination.
+    auto ambient=(lit?lighting.ambient:champions::Vec{256,256,256})+actor.statusLight;
+    ambient={std::max(0.f,ambient.x),std::max(0.f,ambient.y),std::max(0.f,ambient.z)};
+    auto byte=[](float value){return std::uint8_t(std::clamp(value*.5f,0.f,255.f));};
     for(unsigned i=0;i<actor.count;++i){
-        colors[i]={128,128,128,128};
+        colors[i]={byte(ambient.x),byte(ambient.y),byte(ambient.z),128};
         auto n=actor.corners[i].normal;
         if(actor.previewLight.enabled){
             auto rgb=actor.previewLight.shade(n[0]/127.f,n[1]/127.f,n[2]/127.f);
@@ -6262,7 +6267,7 @@ bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champi
         if(!lit)continue;
         auto normal=t.view.pose.rotate({float(n[0]),float(n[1]),float(n[2])});
         float key=std::max(0.f,normal.dot(sun)/127.f);
-        auto col=lighting.ambient+lighting.direct*key;
+        auto col=ambient+lighting.direct*key;
         if(pedestal){
             // The pedestal uses the character palette with a 16-unit
             // ambient lift and an opposing fill, in 128-neutral units.
@@ -6270,7 +6275,6 @@ bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champi
             col=t.actors.ambient*(1.f+.8f*bounce)+t.actors.direct*key+champions::Vec{32,32,32};
         }
         col=col+localColor*(2.f*std::max(0.f,normal.dot(localDirection)/127.f));
-        auto byte=[](float value){return std::uint8_t(std::clamp(value*.5f,0.f,255.f));};
         colors[i]={byte(col.x),byte(col.y),byte(col.z),128};
     }
     if(model)for(unsigned i=0;i<actor.count;i++)for(unsigned k=0;k<3;k++)

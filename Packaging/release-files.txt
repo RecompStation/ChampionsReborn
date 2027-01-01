@@ -36,6 +36,7 @@ engine/runtime/include/ps2/rta_fifth_ui.hpp
 engine/runtime/include/ps2/rta_hd_icons.hpp
 engine/runtime/include/ps2/rta_type_atlas.hpp
 engine/runtime/include/ps2/rta_armor.hpp
+engine/runtime/include/ps2/rta_inventory_models.hpp
 engine/runtime/include/ps2/rta_items.hpp
 engine/runtime/include/ps2/rta_skills.hpp
 engine/runtime/include/ps2/rta_archive.hpp

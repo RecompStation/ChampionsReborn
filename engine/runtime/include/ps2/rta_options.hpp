@@ -611,6 +611,13 @@ struct RtaOptions {
             return ld32(rta_layout::browser)==3 && (room::saveAccess.network || localLibrary() ||
                    std::string_view(env("RTA_READONLY"))=="1");
         }
+        std::uint64_t pollFrame=0;
+        unsigned polls=0;
+        bool pollAgain(){
+            const auto now=frames_run();
+            if(now!=pollFrame){pollFrame=now;polls=0;}
+            return ++polls<12;
+        }
         bool beginCheckpoint(){
             if(room::saveAccess.network && room::saveAccess.local && !room::guestCheckpointRequested()){
                 room::roomNotice.store("Only the host can save a checkpoint");

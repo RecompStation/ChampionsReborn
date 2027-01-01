@@ -214,7 +214,6 @@ void openRoom(unsigned players,unsigned code,bool lobby=false);
 unsigned size();
 unsigned joined();
 unsigned seat();
-bool interactionVisible(unsigned pad);
 const unsigned char* statisticsHero(unsigned seat);
 void sampleStatistics(bool gameplay);
 unsigned retainedSlot(unsigned fallback);
@@ -379,6 +378,7 @@ inline unsigned localCameraAxis(unsigned original,unsigned){return original;}
 inline bool hudWeight(unsigned,float&,float&){return false;}
 #endif
 void localPrompt(Cpu &cpu);
+void updateQuickEquip(Cpu &cpu);
 void interactionTarget(Cpu &cpu);
 void interactionPrompt(Cpu &cpu);
 bool blockInteraction(Cpu &cpu);

@@ -251,13 +251,13 @@ On Play, the installed version appears above the buttons. Check for updates to s
 
 Display and Visuals save changes automatically. Hover over a graphics setting for help. Choose Performance for fewer effects, Balanced for enhanced lighting and medium shadows, or Quality for dynamic lighting and high shadows. Presets leave display settings, color adjustments, texture packs and interface preferences unchanged. Restart the game after changing Graphics API, HD texture packs or frame rate. Controls and Online still use Apply to validate your changes.
 
-Turn on Hold to attack in Options > Gameplay to repeat basic attacks while holding the attack button. It starts off. Release and press again after a menu or interaction prompt.
+Turn on Hold to attack in Options > Gameplay to repeat basic attacks while holding the attack button. It starts off. Release and press again after a menu or pickup.
 
 In Options > Gameplay > Camera and blocking, set Camera Combat Swivel, adjust camera rotation sensitivity (25% to 200%) or enable Toggle block. Press Block once to start blocking and again to stop. Hold to block is the default. The game remembers your last manual camera zoom.
 
 In Options > Visual > Loot and inventory, choose whether to show Ground Item Tooltips, Loot Beams, new gear highlights and the carry weight warning. Tooltips and beams start off. Highlights and the weight warning start on.
 
-Hold R3 (Xbox RS, keyboard C by default) while picking up equipment to equip it immediately. Normal equipment restrictions still apply. Hold L3 (Xbox LS, keyboard X by default) while comparing an item to check the second equipped weapon, ring or earring. Release to compare with the first again.
+Tap pickup to collect equipment, or hold the pickup button for about 0.35 seconds to equip it. Normal equipment restrictions still apply. Hold L3 (Xbox LS, keyboard X by default) while comparing an item to check the second equipped weapon, ring or earring. Release to compare with the first again.
 
 Inventory remembers your last tab during play. New equipment has a gold tint until you highlight it. At 90% carry weight, your HUD shows your current weight and limit in gold. The warning turns red when full.
 

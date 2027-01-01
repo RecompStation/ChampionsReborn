@@ -1933,17 +1933,6 @@ void forgetItem(unsigned obj){
 // The disc's 13E150 result is only meaningful with the online roster
 // installed. Reuse its verified answer from Session::begin for this pass.
 // Leave the original return register alone when there is no verified mask.
-bool interactionVisible(unsigned pad){
-    if(phase()==playing){
-        pad=localSeat;
-        if(five::active && five::local>=4 && five::local<five::capacity){
-            const auto& x=nativeProbe::localExtra();
-            if(x.enabled && !x.localView && !x.stepping)return x.promptFade!=0;
-        }
-    }
-    return pad>=4 || ld32(discAddr::party()-48+4*pad)!=0;
-}
-
 void localPrompt(Cpu &cpu){
     // Native Party never negotiates the legacy pickup-intent protocol.
     // Only the presentation query needs remapping. Keep input and awards
@@ -3990,13 +3979,21 @@ static bool wearable(unsigned def){
     return (bag<2 && slot<16 && slot!=8) || (bag==2 && (slot==5 || slot==7 || slot==14));
 }
 
+// Let pickup complete immediately. Only the same uninterrupted press may
+// equip the exact inventory copy that the native grant just appended.
+struct EquipRequest {
+    unsigned actor,bag,index,press;
+    unsigned char descriptor[72];
+};
+static thread_local EquipRequest equipRequests[4]{};
 static void quickEquip(Cpu &cpu){
     const auto added=newGear::addition;
     newGear::addition={};
     const unsigned seat=cpu.r[16].w[0],source=cpu.r[17].w[0];
     if(seat>=4 || added.source!=source || added.index>=64)return;
     const bool online=phase()==playing;
-    if(!(comfort::rawButtons[online?0:seat]&4) || (online && seat!=localSeat))return;
+    const auto& hold=comfort::pickup[online?0:seat];
+    if(!hold.ticks || (online && seat!=localSeat))return;
     unsigned hero=discAddr::party()+seat*19504,actor=ld32(hero+0x43d8);
     if(!actor || (online && seat==3 && five::active && markerSeat(actor)!=five::local))return;
     if(weaponBase(source)>=items::count || !wearable(ld32(source)))return;
@@ -4004,6 +4001,30 @@ static void quickEquip(Cpu &cpu){
     if(added.bag!=bag || ld32(bag+4608)!=added.index+1)return;
     const unsigned item=bag+72*added.index;
     if(ld32(item)!=ld32(source) || ld16(item+34)!=added.index)return;
+    auto &request=equipRequests[seat];
+    request={actor,bag,added.index,hold.press,{}};
+    std::memcpy(request.descriptor,g_ram+item,72);
+}
+
+void updateQuickEquip(Cpu &cpu){
+    const auto actor=cpu.r[21].w[0];
+    if(actor<0x100000 || actor>0x2000000-972 || (actor&3))return;
+    const auto seat=ld32(actor+968);
+    if(seat>=4 || equipRequests[seat].actor!=actor)return;
+    auto &request=equipRequests[seat];
+    const bool online=phase()==playing;
+    const auto& hold=comfort::pickup[online?0:seat];
+    if(!hold.ticks || hold.press!=request.press || (online && (seat!=localSeat ||
+       (seat==3 && five::active && markerSeat(actor)!=five::local)))){
+        request={};
+        return;
+    }
+    if(hold.ticks<regional(21u,18u))return;
+    const auto saved=request;
+    request={};
+    const unsigned item=saved.bag+72*saved.index;
+    if(ld32(discAddr::party()+seat*19504+0x43d8)!=actor ||
+       ld32(saved.bag+4608)<=saved.index || std::memcmp(g_ram+item,saved.descriptor,72))return;
     // Submit exactly the inventory menu's request. The native receiver
     // enforces class/level restrictions and chooses the destination slot.
     Cpu c=cpu;
@@ -4183,11 +4204,11 @@ bool &groundPreference(){
     return value;
 }
 
-std::string stickKey(bool right){
-    if(!prompts::keyboard)return prompts::xboxIcons?(right?"RS":"LS"):(right?"R3":"L3");
+std::string compareKey(){
+    if(!prompts::keyboard)return prompts::xboxIcons?"LS":"L3";
     std::string key;
-    for(unsigned v=prompts::labels[right?8:9];v;v>>=8)key+=char(v&255);
-    return key.empty()?(right?"C":"X"):key;
+    for(unsigned v=prompts::labels[9];v;v>>=8)key+=char(v&255);
+    return key.empty()?"X":key;
 }
 
 unsigned comparisonItem(unsigned seat,unsigned desc,unsigned &side){
@@ -4496,8 +4517,8 @@ void rebornGroundDetails(Cpu &cpu){
     };
     bool gear=kind==1 || (kind==0 && ld8(def+28)!=8);
     if(t.side)scalar(std::string(ld8(def+28)==5?"Ring ":ld8(def+28)==14?"Earring ":"Hand ")+
-        std::to_string(t.side)+(t.side==1?"  Hold "+stickKey(false)+" for second":"  Release "+stickKey(false)+" for first"));
-    if(wearable(def))scalar("Hold "+stickKey(true)+" during pickup to equip");
+        std::to_string(t.side)+(t.side==1?"  Hold "+compareKey()+" for second":"  Release "+compareKey()+" for first"));
+    if(wearable(def))scalar("Hold pickup to equip");
     unsigned scales=groundIcon(0),stat=gear?groundIcon(kind==1?1:2):0;
     std::string mass=scales?value+7:value;
     constexpr int iconSpace=30; // 11 display units plus a four-unit gap at half scale

@@ -14,6 +14,17 @@ inline std::atomic<unsigned> resetInput{0};
 inline std::string settingsPath;
 inline std::atomic<bool> holdAttack{false};
 inline unsigned rawButtons[4]{};
+struct PickupHold {
+    unsigned press=0,ticks=0;
+    bool down=false;
+    void sample(bool pressed,bool active){
+        if(!active || !pressed)ticks=0;
+        else if(!down){++press;ticks=1;}
+        else if(ticks && ticks<120)++ticks;
+        down=pressed;
+    }
+};
+inline PickupHold pickup[4];
 
 // Track actual active time. Don't count load stalls, paused menus or time
 // spent out of focus. Save snapshots carry the clock at the time of writing.
@@ -65,24 +76,25 @@ struct AttackRepeat {
     unsigned ticks=0;
     bool down=false, armed=false, pulse=false;
     bool process(std::uint16_t &buttons,bool enabled){
-        constexpr unsigned square=1u<<15;
-        const bool pressed=buttons&square, previous=pulse;
+        constexpr unsigned attack=1u<<14; // Cross
+        const bool pressed=buttons&attack, previous=pulse;
         if(!pressed || !enabled){armed=false;ticks=0;}
         else if(!down)armed=true;
         down=pressed;
+        // Keep the release visible through a half-rate gameplay update.
         pulse=armed && ++ticks>=15;
-        if(pulse){buttons&=~square;ticks=7;}
+        if(pulse){buttons&=~attack;if(ticks>=17)ticks=7;}
         return pulse || previous;
     }
 };
 
-// The launcher has already mapped both keyboard and controller bindings to L1.
+// The launcher has already mapped both keyboard and controller bindings to R1.
 // Keep raw input untouched outside gameplay, including tab changes in menus.
 struct BlockLatch {
     bool down=false, held=false;
     unsigned generation=0;
     bool process(std::uint16_t &buttons, bool enabled, unsigned reset){
-        constexpr unsigned block=1u<<10;
+        constexpr unsigned block=1u<<11;
         const bool pressed=(buttons&block)!=0;
         const bool before=held;
         if(!enabled || generation!=reset)held=false;

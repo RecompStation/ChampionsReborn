@@ -215,14 +215,14 @@ static void groundMenu(unsigned menu){
     assert(!comfort::holdAttack);
     comfort::AttackRepeat repeat;
     for(int i=1;i<=24;++i){
-        std::uint16_t buttons=0x8010;
+        std::uint16_t buttons=0xc010;
         repeat.process(buttons,true);
-        assert(buttons==((i==15 || i==23)?0x10:0x8010));
+        assert(buttons==((i>=15 && i<=17)?0x8010:0xc010));
     }
     for(int i=0;i<30;++i){
-        std::uint16_t buttons=0x8000;
+        std::uint16_t buttons=0x4000;
         repeat.process(buttons,i>0);
-        assert(buttons==0x8000);
+        assert(buttons==0x4000);
     }
     select(5,yes,0);
     assert(options.page==11);
@@ -422,7 +422,7 @@ static void tooltips(unsigned hero){
     // A busy sprite bank must leave readable fallback labels.
     st8(drop::start,1);st8(drop::start+drop::stride,1);
     room::rebornGroundDetails(c);
-    assert(!icons && scaledLines>=4 && cardHeight>=58 && cardHeight<=94 && suffix.find("during pickup to equip")!=std::string::npos && !drop::text.active);
+    assert(!icons && scaledLines>=4 && cardHeight>=58 && cardHeight<=94 && suffix.find("Hold pickup to equip")!=std::string::npos && !drop::text.active);
     st8(drop::start,0);st8(drop::start+drop::stride,0);
     assert(titleInk==0x806e6e6e && room::groundItemColor(obj)==titleInk);
     assert(center==320 && bottom==208 && suffix.find("Test Shield")!=std::string::npos);
@@ -518,13 +518,32 @@ static void tooltips(unsigned hero){
     newGear::acquired(bag,1,desc);
     room::pickupGranted(c);
     assert(!requested);
-    comfort::rawButtons[0]=4;
+    auto& hold=comfort::pickup[0];
+    set32(c.r[21],obj);
+    st32(obj+968,0);
+    hold.sample(true,true);
+    newGear::acquired(bag,1,desc);
+    room::pickupGranted(c);
+    hold.sample(false,true);
+    room::updateQuickEquip(c);
+    assert(!requested);
+    hold.sample(true,true);
     newGear::acquired(bag,1,other);
     room::pickupGranted(c);
     assert(!requested);
     newGear::acquired(bag,1,desc);
     room::pickupGranted(c);
+    for(unsigned tick=1;tick<regional(21,18);++tick){
+        room::updateQuickEquip(c);
+        assert(!requested);
+        hold.sample(true,true);
+    }
+    room::updateQuickEquip(c);
     assert(requested==bag+72);
+    requested=0;
+    room::updateQuickEquip(c);
+    assert(!requested);
+    hold.sample(false,true);
     comfort::rawButtons[0]=0;
     st32(hero+0x43d8,actor);
     register_generated_code();

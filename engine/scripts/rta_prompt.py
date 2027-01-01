@@ -1895,6 +1895,12 @@ def patch_instant_checkpoint(pal, epilogue):
         set32(c.r[2],ld8(0x@online));
         goto L_@saveSuccess;
     }""")
+    # Advance the private card browser in small batches, never the surrounding
+    # simulation or network handshake. Yield on exhausted guest CPU budget.
+    at(outer,hooks["saveReturn"],hooks["saveReturn"],"""    if(c.budget>0 && rta_options.worlds.automatic() &&
+       (!room::saveAccess.network || (room::discBrowserActive ||
+        (room::privateSave.stage==room::PrivateSave::active && !room::privateSave.queued && !room::waitingForSave))) &&
+       rta_options.worlds.pollAgain())goto L_@saveTick;""")
     for name,value in (("saveSuccess","true"),("saveCancel","false")):
         at(outer,hooks[name],hooks[name],"    rta_options.worlds.finishCheckpoint("+value+");")
     for path,body in files.items():
@@ -2205,6 +2211,7 @@ def patch_extra_actor():
     if body!=path.read_text():path.write_text(body)
     for unit,anchor,action in (
         (0x29,0x1a5124 if pal else 0x1a47f4,"ps2::room::localPrompt(c);"),
+        (0x29,0x1a5124 if pal else 0x1a47f4,"ps2::room::updateQuickEquip(c);"),
         (0x2b,0x1ad0fc if pal else 0x1ac764,"ps2::room::extraPlayerReturn(c);"),
         (0x29,0x1a5960 if pal else 0x1a5030,"if(ps2::room::extraPlayerUpdate(c,depth))return;"),
         (0x3a if pal else 0x39,0x1e8244 if pal else 0x1e74ac,"ps2::room::extraPartySurvivors(c);"),

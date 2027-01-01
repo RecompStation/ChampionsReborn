@@ -208,9 +208,9 @@ int main() {
         ram[0x4d8af0+0x43d8+2]=0x20;
         ps2::comfort::toggleBlock=true;
         auto block=[&](bool down){
-            button(0,SDL_CONTROLLER_BUTTON_LEFTSHOULDER,down);
+            button(0,SDL_CONTROLLER_BUTTON_RIGHTSHOULDER,down);
             pump();
-            return (buttons(poll_state(0))&1024)!=0;
+            return (buttons(poll_state(0))&2048)!=0;
         };
         check(block(true) && block(true) && block(false),"block stays active after release");
         check(!block(true) && !block(false),"second tap clears block");

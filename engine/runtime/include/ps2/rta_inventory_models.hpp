@@ -1,9 +1,11 @@
 #pragma once
 #include "ps2/rta_new_gear.hpp"
+#include "ps2/rta_armor.hpp"
 #include "ps2/rta_archive.hpp"
 #include "ps2/rta_ui.hpp"
 #include "ps2/rta_live.hpp"
 #include <map>
+#include <numbers>
 
 namespace ps2::newGear {
 namespace inventory {
@@ -130,7 +132,7 @@ struct Model {
         return true;
     }
     // Small orthographic depth buffer. Only the selected cell animates.
-    Image draw(float angle,float aspect)const{
+    Image draw(float angle,float aspect,unsigned minPixels=80)const{
         constexpr int side=128;
         auto out=std::make_shared<ui::Texture>();
         out->width=out->height=side;
@@ -186,15 +188,16 @@ struct Model {
                 out->rgba[at]=color;
             }
         }
-        return pixels>=80?out:Image{};
+        return pixels>=minPixels?out:Image{};
     }
 };
 
 struct Gallery {
     Directory objects,armor;
-    std::map<std::pair<unsigned,float>,Image> still;
+    using Item=std::pair<unsigned,unsigned>;
+    std::map<std::pair<Item,float>,Image> still;
     lmp::Archive loose{"EQUIPMNT"};
-    unsigned active{};
+    Item active{};
     float activeAspect{};
     Model rotating;
     Image view;
@@ -216,9 +219,12 @@ struct Gallery {
         }
         return {};
     }
-    Image get(unsigned def,bool selected,float aspect){
+    Image get(unsigned def,unsigned race,bool selected,float aspect){
+        // Shields use the weapon cache. Only fitted armour varies by wearer.
+        bool fitted=ld8(def+29)==1 && ld8(def+28)!=3;
+        Item item{def,fitted?race:0u};
         // Menu transitions can draw the same definition at a different aspect.
-        auto keySize=std::pair{def,aspect};
+        auto keySize=std::pair{item,aspect};
         if(!selected)if(auto it=still.find(keySize);it!=still.end())return it->second;
         auto key=name(ld32(def+48));
         if(key.empty()){
@@ -231,14 +237,10 @@ struct Gallery {
                 key=name(ld32(room::regional(0x3e9ce0,0x3eb5e0)+16*index));
             }else key=base;
         }
-        auto pair=objects.find(key,false);
-        bool worn=!pair;
-        if(!pair && !key.empty()){
-            for(auto prefix:{"bm_","em_","wem_","bf_","ef_","im_","vm_"})
-                if((pair=armor.find(prefix+key,true)))break;
-        }
+        auto pair=fitted?armor.find(ps2::armor::inventoryKey(race,key),true):objects.find(key,false);
         auto load=[&](Model& model){
-            if(pair)return model.load(pair->read(true),pair->read(false),worn);
+            if(pair)return model.load(pair->read(true),pair->read(false),fitted);
+            if(fitted)return false; // Keep the original icon if this fit is unavailable.
             return !key.empty() && model.load(loose.get(key+".vif"),loose.get(key+".tex"),false);
         };
         if(!selected){
@@ -249,15 +251,19 @@ struct Gallery {
             return image;
         }
         auto now=std::chrono::steady_clock::now();
-        if(def!=active){
-            rotating={};view.reset();active=def;start=now;
+        if(item!=active){
+            rotating={};view.reset();active=item;start=now;
             if(!load(rotating))rotating={};
         }
         if(rotating.faces.empty())return {};
         if(activeAspect!=aspect){activeAspect=aspect;view.reset();}
         if(!view || now-last>=std::chrono::milliseconds(16)){
-            float seconds=std::chrono::duration<float>(now-start).count();
-            view=rotating.draw(.28f+.68f*std::sin(seconds*1.8f),aspect);
+            constexpr auto turn=std::chrono::seconds(5);
+            float phase=std::chrono::duration<float>((now-start)%turn).count()/turn.count();
+            float angle=.28f+2.f*std::numbers::pi_v<float>*phase;
+            // Thin blades can project to just a few pixels edge-on. Avoid
+            // flashing the original sprite in the middle of a turn.
+            if(auto next=rotating.draw(angle,aspect,view?1u:80u))view=std::move(next);
             last=now;
         }
         return view;
@@ -285,7 +291,8 @@ void finishIcon(unsigned bag,unsigned cell,bool selected){
     const auto& cellIcon=sprites[first];
     float width=std::abs(cellIcon.X-cellIcon.x)*.5f,height=std::abs(cellIcon.Y-cellIcon.y);
     if(!(width>0 && height>0))return;
-    auto image=gallery.get(def,selected,width/height);
+    unsigned owner=bag-group-0x130;
+    auto image=gallery.get(def,ld32(owner+84),selected,width/height);
     if(!image)return;
     // The remaining draws are the original item's offset hover stencil.
     // Keep a single model and leave unrelated labels and panels intact.

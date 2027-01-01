@@ -23,6 +23,7 @@ PROBE = r"""#include "ps2/generated.hpp"
 #include "ps2/rta_room.hpp"
 #include "ps2/rta_drop.hpp"
 #include "ps2/rta_new_gear.hpp"
+#include "ps2/rta_armor.hpp"
 #include "ps2/rta_ui.hpp"
 #include "champions/frame.hpp"
 #include "ps2/disc.hpp"
@@ -574,6 +575,29 @@ static void tooltips(unsigned hero){
             assert(previewIcon(def,true));
     }
     std::fprintf(stderr,"Inventory models rendered for %u of 607 definitions\n",previews);
+    // Change only the owner body while keeping the definition and aspect
+    // fixed. Both the grid and the newly selected model start at .28 rad.
+    auto originalRace=ld32(hero+84);
+    unsigned fits=0;
+    for(unsigned id=175;id<607;++id){
+        unsigned def=sword+(id-15)*64;
+        if(ld8(def+29)!=1 || ld8(def+28)==3)continue;
+        std::shared_ptr<const ps2::ui::Texture> previousStill,previousHover;
+        for(unsigned race=0;race<12;++race){
+            st32(hero+84,race);
+            auto still=previewIcon(def,false),hover=previewIcon(def,true);
+            if(!still || !hover)std::fprintf(stderr,"Missing inventory fit %u body %u\n",id,race);
+            assert(still && hover && still!=previousStill && hover!=previousHover);
+            assert(still->rgba==hover->rgba && still==previewIcon(def,false));
+            previousStill=still;
+            previousHover=hover;
+            ++fits;
+        }
+    }
+    st32(hero+84,12);
+    assert(!previewIcon(sword+(175-15)*64,false));
+    st32(hero+84,originalRace);
+    std::fprintf(stderr,"Rendered %u inventory armour fits in both modes\n",fits);
     comfort::models3D=false;
     st32(bag+72,sword);
     newGear::acquired(bag,1,desc);
@@ -737,7 +761,8 @@ int main(int argc,char** argv){
             dispatch(c,0,0);
             if(c.pc!=kHandlerReturn){std::fprintf(stderr,"stopped at %x\n",c.pc);return 2;}
             if(ld32(item)!=row || ld64(item+8)!=original)return 3;
-            std::printf("%u %u %s\n",i,race,g_ram+out);
+            auto key=armor::inventoryKey(race,reinterpret_cast<const char*>(g_ram+ld32(row+48)));
+            std::printf("%u %u %s %s\n",i,race,g_ram+out,key.c_str());
         }
     }
 }
@@ -790,8 +815,10 @@ def check(iso):
                     expected[i,race]=choices[prefix]
         count=len(expected)
         for line in output.splitlines():
-            i,race,name=line.split()
+            i,race,name,inventory=line.split()
             key,variants=expected.pop((int(i),int(race)))
+            if inventory!=f'{key}{variants[0]//10}':
+                raise AssertionError((line,key,variants))
             if name not in {f'{key}{v}.tex' for v in variants}:
                 raise AssertionError((line,key,variants))
         if expected:

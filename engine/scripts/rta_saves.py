@@ -449,7 +449,7 @@ def publish(root, items, *, migration=None, library=None):
     return version
 
 
-def store(root, raw, completion=None, *, con=False, guest=None, mount=None, defeats=None, native_owner=None):
+def store(root, raw, completion=None, *, con=False, guest=None, mount=None, defeats=None, native_owner=None, played=None):
     items = []
     with contextlib.redirect_stdout(sys.stderr):
         if len(raw) != 8650752 or not raw.startswith(mc.MAGIC) or mc.check_card('RTA', raw, items):
@@ -459,10 +459,10 @@ def store(root, raw, completion=None, *, con=False, guest=None, mount=None, defe
         mc.make_card(time.localtime(), items=items)  # verify it can be loaded again
     check_slots(root, items)
     if native_owner is not None:
-        if root.name!="Universal" or guest is not None or mount is not None or root.is_symlink() or (os.name=="nt" and root.is_junction()):
+        if root.name!="Universal" or guest is not None or root.is_symlink() or (os.name=="nt" and root.is_junction()):
             raise ValueError("Invalid native owner library.")
         import rta_library
-        return rta_library.save(root,items,con=con,defeats=defeats,native_owner=native_owner)
+        return rta_library.save(root,items,con=con,defeats=defeats,native_owner=native_owner,mount=mount,played=played)
     if guest is not None:
         if not con or root.name!="Universal" or completion is not None:
             raise ValueError("Guest saves require an isolated CON library.")
@@ -470,7 +470,7 @@ def store(root, raw, completion=None, *, con=False, guest=None, mount=None, defe
         return rta_library.store_guest_card(root,items,*guest,defeats=defeats)
     if root.name == 'Universal':
         import rta_library
-        return rta_library.save(root, items, con=con, mount=mount, defeats=defeats)
+        return rta_library.save(root, items, con=con, mount=mount, defeats=defeats, played=played)
     version = publish(root, items)
     rotate(root, version)
 
@@ -491,11 +491,17 @@ if __name__ == '__main__':
     root = Path(os.environ['RTA_SAVES'])
     # Only read operations may see the real library when the
     # expanded party runs with a temporary card and no write permission.
-    if (sys.argv[1] in ('world-list','lobby-world','load-prefix','import-browser','import-roster') and os.environ.get('RTA_NATIVE_PARTY')
+    if (sys.argv[1] in ('world-list','world-overview','active-overview','lobby-world','load-prefix','import-browser','import-roster') and os.environ.get('RTA_NATIVE_PARTY')
             and os.environ.get('RTA_READONLY')=='1' and os.environ.get('RTA_LOBBY_LIBRARY')):
         root=Path(os.environ['RTA_LOBBY_LIBRARY'])
         if os.environ.get('RTA_CON_ASSETS'):
             os.environ.update(RTA_CON_LIBRARY=str(root),RTA_CON_CHECKPOINTS='1',RTA_CON_ROUTE_CHECKPOINTS='1')
+    played=None
+    end=len(sys.argv)-int(sys.argv[-1]=='--defeats')
+    if '--played' in sys.argv:
+        start=sys.argv.index('--played')
+        played=tuple(map(int,sys.argv[start+1:end]))
+        del sys.argv[start:end]
     extended=sys.argv[-1]=='--defeats'
     defeats=None
     if extended:
@@ -505,7 +511,17 @@ if __name__ == '__main__':
             if length>262144:raise ValueError('Invalid defeat record size')
             defeats=sys.stdin.buffer.read(length)
             if len(defeats)!=length:raise ValueError('Truncated defeat records')
-    if sys.argv[1]=='world-list':
+    if sys.argv[1]=='active-overview':
+        import rta_library
+        sys.stdout.buffer.write(rta_library.overview(root,None,active=sys.argv[2:],played=played))
+    elif sys.argv[1]=='world-overview':
+        import rta_library
+        sys.stdout.buffer.write(rta_library.overview(root,int(sys.argv[2])))
+    elif sys.argv[1]=='finish-statistics':
+        import rta_library
+        rta_library.finish_statistics(root,sys.argv[2],bool(int(sys.argv[3])),played)
+        sys.stdout.buffer.write(bytes(4))
+    elif sys.argv[1]=='world-list':
         import rta_library
         sys.stdout.buffer.write(rta_library.world_rows(root))
     elif sys.argv[1]=='lobby-world':
@@ -514,19 +530,24 @@ if __name__ == '__main__':
         data=rta_library.mount_world(root,version,int(index),bool(int(con)),False,lobby=True,with_defeats=extended)
         sys.stdout.buffer.write((1).to_bytes(4,'little')+data)
     elif sys.argv[1]=='store-native-owner':
-        player,epoch,con=sys.argv[2:]
+        player,epoch,con,*binding=sys.argv[2:]
+        mount=None
+        if binding:
+            version,index,campaign,saving,key,*branch=binding
+            if campaign!=con or saving!="1":raise ValueError("Invalid room binding.")
+            mount=(version,int(index),True,key,*branch)
         if con not in ("0","1"):
             raise ValueError("Invalid native campaign.")
         identity=sys.stdin.buffer.read(40)
         data=sys.stdin.buffer.read(8650752)
         store(root,data,sys.stdin.buffer.read() or None,con=con=="1",
-              native_owner=(int(player),int(epoch),identity),defeats=defeats)
+              native_owner=(int(player),int(epoch),identity),defeats=defeats,mount=mount,played=played)
     elif sys.argv[1]=='store-world':
-        version,index,con,saving=sys.argv[2:]
+        version,index,con,saving,*key=sys.argv[2:]
         data=sys.stdin.buffer.read(8650752)
         store(root,data,sys.stdin.buffer.read() or None,con=bool(int(con)),
-              mount=(version,int(index),bool(int(saving))),defeats=defeats)
-    elif sys.argv[1] in ('world-prefix','delete-world','delete-character'):
+              mount=(version,int(index),bool(int(saving)),*key),defeats=defeats,played=played)
+    elif sys.argv[1] in ('world-prefix','active-prefix','delete-world','delete-character'):
         import rta_library
         if sys.argv[1]=='delete-character':
             version,hero,card_con=sys.argv[2:]
@@ -535,8 +556,20 @@ if __name__ == '__main__':
             version,index,con,mask,card_con=sys.argv[2:]
             data=rta_library.delete_world(root,version,int(index),bool(int(con)),int(mask),bool(int(card_con)))
         else:
-            version,index,con,saving=sys.argv[2:]
-            data=rta_library.mount_world(root,version,int(index),bool(int(con)),bool(int(saving)),with_defeats=extended)
+            active=None
+            if sys.argv[1]=='active-prefix':
+                con,active=sys.argv[2:]
+                version,index,saving=None,-1,1
+                binding=True
+            else:
+                binding=sys.argv[-1]=='--binding'
+                if binding:sys.argv.pop()
+                version,index,con,saving=sys.argv[2:]
+            data=rta_library.mount_world(root,version,int(index),bool(int(con)),bool(int(saving)),
+                                         with_defeats=extended,with_binding=binding,active=active)
+            if binding:
+                sys.stdout.buffer.write(data[:56])
+                data=data[56:]
             if extended:
                 end=4+int.from_bytes(data[:4],"little")
                 sys.stdout.buffer.write(data[:end])

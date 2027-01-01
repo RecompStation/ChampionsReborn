@@ -1,6 +1,8 @@
 #pragma once
 #include "ps2/os.hpp"
 #include <atomic>
+#include <chrono>
+#include <cmath>
 #include <fstream>
 #include <mutex>
 
@@ -10,6 +12,69 @@ inline std::atomic<bool> mute{false}, toggleBlock{false}, focused{true};
 inline std::atomic<bool> timestamps{false}, highlightGear{true}, weightWarning{true};
 inline std::atomic<unsigned> resetInput{0};
 inline std::string settingsPath;
+inline std::atomic<bool> holdAttack{false};
+inline unsigned rawButtons[4]{};
+
+// Track actual active time. Don't count load stalls, paused menus or time
+// spent out of focus. Save snapshots carry the clock at the time of writing.
+struct HeroStats {
+    std::uint64_t kills{},bosses{},deaths{},gold{};
+    double distance{};
+    unsigned actor{};
+    float x{},y{},z{};
+    bool alive{};
+    void sample(unsigned id,bool living,float a,float b,float c){
+        if(actor==id && id && alive){
+            if(!living)++deaths;
+            else{
+                const double step=std::hypot(a-x,b-y,c-z);
+                // Ignore warps, map changes and invalid coordinates.
+                if(step<12)distance+=step;
+            }
+        }
+        actor=id;alive=living;x=a;y=b;z=c;
+    }
+};
+struct PlayClock {
+    HeroStats heroes[4]{};
+    unsigned completed=0;
+    using Clock=std::chrono::steady_clock;
+    Clock::time_point last{};
+    Clock::duration elapsed{};
+    unsigned epoch=1;
+    void reset(){*this=PlayClock{.epoch=epoch+1};}
+    void tick(bool active){
+        auto now=Clock::now();
+        if(active && last!=Clock::time_point{} && now-last<std::chrono::seconds(1))
+            elapsed+=now-last;
+        last=active?now:Clock::time_point{};
+    }
+    std::string snapshot() const {
+        std::string result=std::to_string(epoch)+" "+std::to_string(
+            std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
+        result+=" "+std::to_string(completed);
+        for(auto& h:heroes)
+            for(auto n:{h.kills,h.bosses,h.deaths,h.gold,std::uint64_t(h.distance)})
+                result+=" "+std::to_string(n);
+        return result;
+    }
+};
+inline PlayClock playClock;
+
+struct AttackRepeat {
+    unsigned ticks=0;
+    bool down=false, armed=false, pulse=false;
+    bool process(std::uint16_t &buttons,bool enabled){
+        constexpr unsigned square=1u<<15;
+        const bool pressed=buttons&square, previous=pulse;
+        if(!pressed || !enabled){armed=false;ticks=0;}
+        else if(!down)armed=true;
+        down=pressed;
+        pulse=armed && ++ticks>=15;
+        if(pulse){buttons&=~square;ticks=7;}
+        return pulse || previous;
+    }
+};
 
 // The launcher has already mapped both keyboard and controller bindings to L1.
 // Keep raw input untouched outside gameplay, including tab changes in menus.
@@ -47,6 +112,8 @@ inline void load(){
         int highlight=1, warning=1;
         highlightGear=!(file>>highlight) || highlight!=0;
         weightWarning=!(file>>warning) || warning!=0;
+        int repeat=0;
+        holdAttack=(file>>repeat) && repeat==1;
     }
 }
 inline void save(){
@@ -56,7 +123,7 @@ inline void save(){
     auto text=std::to_string(sensitivity.load())+" "+std::to_string(vibration.load())+" "+
         std::to_string(zoom.load())+" "+std::to_string(mute.load())+" "+
         std::to_string(toggleBlock.load())+" "+std::to_string(timestamps.load())+" "+
-        std::to_string(highlightGear.load())+" "+std::to_string(weightWarning.load())+"\n";
+        std::to_string(highlightGear.load())+" "+std::to_string(weightWarning.load())+" "+std::to_string(holdAttack.load())+"\n";
     if(!os::replace_file(settingsPath,text.data(),text.size()))
         std::fprintf(stderr,"[options] Could not save comfort.ini\n");
 }

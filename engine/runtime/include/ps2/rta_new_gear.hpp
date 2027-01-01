@@ -40,7 +40,12 @@ inline Bag *lookup(unsigned bag) {
     return &state;
 }
 
-inline void acquired(unsigned bag, unsigned index) {
+// The successful append returns the unsorted bag index. Retain the source
+// descriptor too so only its matching ground grant can request an equip.
+struct Addition { unsigned bag,index,source; };
+inline thread_local Addition addition{};
+inline void acquired(unsigned bag, unsigned index, unsigned source=0) {
+    addition={bag,index,source};
     if (index >= 64) return;
     if (auto state = lookup(bag)) {
         const unsigned item = bag + index * 72;

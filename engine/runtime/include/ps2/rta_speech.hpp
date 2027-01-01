@@ -1,5 +1,6 @@
 #pragma once
 #include "champions/platform.hpp"
+#include "ps2/rta_comfort.hpp"
 #include "champions/animation.hpp"
 #include <algorithm>
 #include <atomic>
@@ -183,6 +184,12 @@ struct Speech {
         std::shared_ptr<Audio> data;
         if(index){
             const auto& c=clips[index-1];
+            if(selected && !std::strncmp(c.key,"goodend",16)){
+                unsigned difficulty=0;
+                const unsigned address=rowSlot==0x8e5760?0x4f8a9cu:0x4f719cu;
+                if(address+4<=size)std::memcpy(&difficulty,ram+address,4);
+                comfort::playClock.completed=difficulty>=1 && difficulty<=3?difficulty:1;
+            }
             data=std::make_shared<Audio>();
             data->rate=c.rate;
             data->pcm.resize(c.samples);

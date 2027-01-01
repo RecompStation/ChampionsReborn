@@ -35,6 +35,14 @@ inline bool unsettled(){
 }
 
 inline bool defer(unsigned point,unsigned seat){
+    // The resurrection scan is independent of this save interaction.
+    // Guest replicas receive their own invitation after host validation.
+    if(room::saveAccess.network && seat && !room::guestCheckpointRequested()){
+        if(seat==room::saveAccess.local)
+            room::roomNotice.store("Only the host can save a checkpoint");
+        return true;
+    }
+    if(ld32(rta_layout::browser)==3)return true;
     if(!campaign::kelethin.selected.load() || !campaign::kelethin.checkpoints || seat>=4)return false;
     if(waiting)return true;
     if(!scene::valid(point,76) || !unsettled())return false;

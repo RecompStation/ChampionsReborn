@@ -2172,7 +2172,8 @@ void poll() {
     bool mismatch=(ps2::room::nativeEvents.load() & 512u)!=0;
     if (const char* notice=ps2::room::roomNotice.exchange(nullptr)) {
         g_note_text=notice;
-        g_note_until=SDL_GetTicks()+6500;
+        const bool saved=g_note_text=="Game saved" || g_note_text=="Checkpoint saved";
+        g_note_until=SDL_GetTicks()+(saved ? 2000 : 6500);
         if(!g_menu.is_open())menu_paint(false);
     } else if(mismatch && !warnedCharacter){
         g_note_text="Character mismatch - rejoin before saving";

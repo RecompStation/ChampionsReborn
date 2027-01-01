@@ -59,13 +59,17 @@ Everyone needs an updated launcher and game runner, matching gameplay updates, a
 
 1. Host a multiplayer room in the primary game window. Choose **Select Mode → New Campaign → Champions of Norrath** and select the difficulty.
 2. Everyone imports or creates a character. Guests with a compatible campaign join automatically. If the lobby shows No Saves, progress in that window is temporary. The host selects **Start Game**. Play continues in the existing game window.
-3. When the host saves, each guest with saves enabled can confirm a separate local checkpoint for solo play. Leave a free CON slot for the first guest save. Wait for everyone to finish saving before continuing. To resume, the host creates a fresh room and chooses **Load Campaign** and the saved CON world. Live reconnect remains unverified.
+3. When the host activates a savepoint, each player with saves enabled automatically saves a local copy with their own character. Check your own save message. If saving fails, ask the host to try again. To resume, the host creates a fresh room and chooses **Load Campaign** and the saved CON world. Live reconnect remains unverified.
 
 ### Universal saves
 
+Activate a savepoint once and wait for **Game saved**. A new playthrough creates a slot on its first save. Later saves update just that playthrough. To keep a separate checkpoint, open **Pause → Options** and change **Next save** to **New slot** before saving in local play. Both slots share character progress.
+
+**Continue** loads the most recently saved playable world from the current library. Use **Load Saved Game** to choose another world. To play online again, host a room and choose **Load Campaign**.
+
 The first launcher window backs up and imports supported original and Reborn profiles from both regions automatically. Keep your old folders. Use **Load Saved Game** to resume a world. For a new campaign, choose **Import** during character creation or in the lobby to use an existing hero. The same hero shares saved character progress across campaigns and regions. Each world keeps its own quests and checkpoints. Save successfully and close the game before switching. See [Universal saves](engine/docs/universal-saves.md) for transfers, recovery and compatibility.
 
-To delete a world in local play, highlight it in **Save Game** or **Load Saved Game** and press **Square / Xbox X** (**F** by default). Choose **Delete save only** to keep the party available through Import. To remove a hero too, toggle their name to **DELETE HERO** before confirming. Heroes used by other saves are protected.
+To delete a world in local play, highlight it in **Load Saved Game** and press **Square / Xbox X** (**F** by default). Choose **Delete save only** to keep the party available through Import. To remove a hero too, toggle their name to **DELETE HERO** before confirming. Heroes used by other saves are protected.
 
 In local **Import**, highlight a character and press **Square / Xbox X** (**F** by default). The prompt starts on **Cancel**. Select **Delete Character** and confirm. Characters used by any save in either campaign are protected.
 
@@ -170,7 +174,7 @@ US 2.00 and EU 1.01 players can join the same relay room when the service and bo
 
 **Gameplay version mismatch** means the room uses different gameplay rules. Install matching gameplay updates, rebuild each local disc and start a fresh room. Graphics settings can differ.
 
-Guests can leave and be replaced before **Start Game**. On a compatible server, the remaining players can keep playing if a guest loses connection during the campaign. In parties larger than four, the disconnected hero stays in the world with no input. Saving pauses while the game checks that the remaining players agree. If a save was interrupted, reopen the save screen and try again after the check. If a mismatch persists or the host disconnects, start a fresh room from your last good save.
+Guests can leave and be replaced before **Start Game**. On a compatible server, the remaining players can keep playing if a guest loses connection during the campaign. In parties larger than four, the disconnected hero stays in the world with no input. Saving pauses while the game checks that the remaining players agree. If a save was interrupted, have the host activate the savepoint again after the check. If a mismatch persists or the host disconnects, start a fresh room from your last good save.
 
 For a new online campaign, have the host import the character whose
 progress you want to follow. Select the same difficulty as before.

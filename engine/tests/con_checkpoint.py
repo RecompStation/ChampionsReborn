@@ -81,7 +81,7 @@ def verify_position(save_log,load_log,*,campaign=False):
     if campaign:
         # Match the position immediately before the actual card write to
         # the arrival, before the surrounding combat can move the party.
-        save_log,_,_=save_log.rpartition("[mc] folder save committed")
+        save_log,_,_=save_log.rpartition("[checkpoint] committed")
         after=after[:1]
     expected=positions(save_log)[-1]
     assert math.dist(before[-1],expected)>40, "Trial must start away from the checkpoint"
@@ -191,7 +191,8 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=F
                 end+=1600
             elif not eu:
                 end+=25  # US guard lands the lethal hit just before +120.
-            buttons=[(100,"8000"),(950,"4000"),(1400,"4000"),(1850,"4000")]
+            # A single Square interaction must finish without a confirmation.
+            buttons=[(100,"8000")]
             if cancel:
                 buttons.insert(1,(115,"2000"))
             for t,key in buttons:
@@ -212,8 +213,10 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=F
                                    (2900,2910,10,"right:7"),(3000,3200,100,"cross")):
                 for t in range(lo,hi,step):
                     press(t+delay,key)
-            for t in (3450,3900,4300,4750,5200):
-                press(t+delay,"square:6" if t==3450 else "cross:6")
+            press(3450+delay,"square:6")
+            if room!="hub":  # Isolated test hubs retain the raw card interface.
+                for t in (3900,4300,4750,5200):
+                    press(t+delay,"cross:6")
             shots = (3500,4100,5500)
         else:
             picker = 1550 if eu else 850
@@ -228,8 +231,10 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=F
                 stick(4000,255,255,96 if eu else 146)
                 if not eu:
                     stick(4180,255,0,23)
-                for t in (4400,4800,5150,5900,6250):
-                    press(t+delay,"square:6" if t==4400 else "cross:6")
+                press(4400+delay,"square:6")
+                if room!="hub":
+                    for t in (4800,5150,5900,6250):
+                        press(t+delay,"cross:6")
                 shots = (2100,4300,5600,6200)
             else:
                 for t,key in ((4100,"start"),(4300,"down"),(4350,"down"),(4450,"cross"),
@@ -245,10 +250,10 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=F
         for t in shots:
             args.extend(["--frame-at",str(t+delay_frames)])
         tick = stop+delay_frames-101
-        # Sample the paused save and the first populated frame after load.
+        # Sample near the interaction and the first populated frame after load.
         # Village guards keep fighting independently once the menu closes.
         if campaign and stage=="save":
-            tick=end+(800 if pending else 1150)
+            tick=end+(250 if pending else 150)
         elif campaign and stage=="resume":
             tick=6450 if eu else 5200
         samples=[tick]
@@ -268,6 +273,7 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=F
                 text=(output/"run.log").read_text(errors="replace")
                 assert text.index("[checkpoint] waiting") < text.index("[checkpoint] wait cancelled")
                 assert "[checkpoint] kill credit settled" not in text
+                assert "[checkpoint] committed" not in text
                 assert "folder save committed" not in text.split("[checkpoint] waiting",1)[1]
                 assert "unmapped" not in text and "folder save failed" not in text
                 return text
@@ -326,6 +332,9 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=F
                 if campaign and stage=="resume" and not pending:
                     assert count==remaining["save"] and 0<count<32, remaining
         text = (output/"run.log").read_text(errors="replace")
+        if stage in ("save","rta") and room=="hub":
+            assert text.count("[checkpoint] committed")==1, "One interaction must commit exactly once"
+            assert "[worlds] save rows=" not in text and "[checkpoint] failed" not in text
         if pending and stage!="rta":
             credited={}
             for amount,spawn in re.findall(r"\[campaign-xp\] seat=0 amount=(\d+) spawn=([0-9a-f]{24})",text):
@@ -333,7 +342,7 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=F
                 assert key in spawns and key not in credited,"Unknown or duplicate kill credit"
                 credited[key]=int(amount)
             if stage=="save":
-                assert text.index("[checkpoint] waiting") < text.index("[campaign-xp]") < text.index("[checkpoint] kill credit settled") < text.rindex("folder save committed")
+                assert text.index("[checkpoint] waiting") < text.index("[campaign-xp]") < text.index("[checkpoint] kill credit settled") < text.index("[checkpoint] committed")
                 assert sum(credited[k] for k in dying)==states[0][1]
             else:
                 assert dying.isdisjoint(credited),"Reload paid the saved kill twice"

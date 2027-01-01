@@ -33,8 +33,12 @@ def check(iso, trial):
         key,=book["runs"]
         hero,=book["heroes"]
         run=book["runs"][key]
-        assert run["party"]==[hero] and run["shared_guest"]==hero
-        assert book["guest_write"]["seat"]==1 and run["checkpoint"]=="kelethin"
+        assert run["party"]==[hero] and run["checkpoint"]=="kelethin"
+        if "native_write" in book:
+            receipt=book["native_write"]
+            assert receipt["hero"]==hero and receipt["binding"][2:4]==[2,True]
+        else:  # Retained legacy two-player fixture.
+            assert run["shared_guest"]==hero and book["guest_write"]["seat"]==1
         card=lib.con_slot(book,key)
         assert len(lib.seats(card))==1
         host=folder.parent/"peer0"/"Universal"

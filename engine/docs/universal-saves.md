@@ -2,7 +2,7 @@
 
 ## Deleting a saved world
 
-In the primary window during local play, highlight an existing world in **Save Game** or **Load Saved Game**. Press **Square / Xbox X** (**F** by default). The confirmation opens on **Cancel**. **Delete save only** removes that world's quests and checkpoint and keeps the heroes available through Import.
+In the primary window during local play, highlight an existing world in **Load Saved Game**. Press **Square / Xbox X** (**F** by default). The confirmation opens on **Cancel**. **Delete save only** removes that world's quests and checkpoint and keeps the heroes available through Import.
 
 Only heroes with no other saved world appear as choices. Toggle each hero you also want to remove from Import to **DELETE HERO**, then choose **Delete save and marked heroes**. Back cancels the entire operation. Other worlds and independent copies stay intact. Deleting a save during play leaves the current party in memory. Saving that party again can create a new record.
 
@@ -14,7 +14,7 @@ Use the primary launcher window for permanent saves. In local play, **Load Saved
 
 In multiplayer, the host chooses **Select Mode > Load Campaign** and then **Champions of Norrath** or **Return to Arms**. The same browser lists that campaign's worlds, five per page. Completed games remain available for character import. Guests select their own heroes. If the host library changes before starting, reselect the world from the updated list.
 
-At a checkpoint choose **New Save** for another world, or select an existing world in the same campaign and confirm the overwrite. Wait for success before exiting. If saving fails, stay in the game and retry. A pending write or a changed library can block a selection. Additional windows use temporary saves.
+**Continue** selects the newest compatible unfinished world in the active library. **Load Saved Game** lets you choose any playable world. A savepoint creates a slot for a new playthrough and updates that exact world on subsequent saves. To branch a local campaign, change **Pause → Options → Next save** to **New slot** before using the savepoint. Online, the host triggers saving for everyone. Each player checks their own result and can ask the host to retry. Wait for success before exiting. If saving fails, stay in the game and retry. A pending write or a changed library can block a selection. Additional windows use temporary saves.
 
 **Import** uses the selected hero and shares future saved character progress across worlds. Re-Scan refreshes the list. Each campaign keeps its own quests and checkpoints. Saving at a checkpoint establishes the new world. To start with an independent hero, create a new character. Copies made in earlier versions remain separate and playable, even if they share a name.
 

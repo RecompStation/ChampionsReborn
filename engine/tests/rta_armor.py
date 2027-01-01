@@ -22,6 +22,7 @@ PROBE = r"""#include "ps2/generated.hpp"
 #include "ps2/system.hpp"
 #include "ps2/rta_room.hpp"
 #include "ps2/rta_drop.hpp"
+#include "ps2/rta_new_gear.hpp"
 #include "champions/frame.hpp"
 #include "ps2/disc.hpp"
 #include "rta_layout.hpp"
@@ -36,6 +37,13 @@ PROBE = r"""#include "ps2/generated.hpp"
 // Record font commands in isolation while the disc calculates equipment stats.
 using namespace ps2;
 static std::string suffix;
+static unsigned requested=0;
+static void captureEquip(Cpu &c,unsigned,unsigned){
+    assert(c.pc==room::regional(0x1c5800,0x1c64f8));
+    assert(!c.r[4].w[0] && !c.r[6].w[0]);
+    requested=c.r[5].w[0];
+    c.pc=c.r[31].w[0];
+}
 static unsigned ink,lastInk,panels,center,bottom,titleInk;
 static bool firstLine;
 static unsigned icons,scaledLines,cardHeight,slices;
@@ -111,6 +119,28 @@ static void campaignMenus(){
         ui.begin(menu,pad);
         return ui.finish(row);
     };
+    // The statistics row must consume Accept and leave Quit and neighboring data intact.
+    constexpr unsigned tail=RtaOptions::PauseStats::tail;
+    unsigned original[12];
+    std::memcpy(original,g_ram+tail,sizeof original);
+    assert(press(RtaParty::pause,8,4)==0 && !ui.pauseStats.open);
+    assert(press(RtaParty::pause,8,yes)==0 && ui.pauseStats.open && !ld32(pad+12));
+    assert(press(RtaParty::pause,8,back)==0 && !ui.pauseStats.open && !ld32(pad+12));
+    assert(press(RtaParty::pause,9,yes)==8 && ld32(pad+12)==yes);
+    assert(!std::memcmp(original,g_ram+tail,sizeof original));
+    // Completed and unavailable worlds must never intercept a normal load.
+    using Browser=RtaOptions::WorldBrowser;
+    const std::vector<std::string> saves={{0,1},{1,0},{0,0}};
+    assert(Browser::newest(saves,true)==1 && Browser::newest(saves,false)==2);
+    assert(Browser::newest({{0,1},{1,2}},true)==2);
+    auto nextKey=ld32(RtaOptions::gameType);
+    assert(press(ui.title,2,yes)==1 && !ui.worlds.resume);
+    ui.worlds.resumeVersion="0000000000000000001";
+    assert(press(ui.title,3,yes)==1 && ui.worlds.resume);
+    assert(press(ui.title,4,yes)==2 && !ui.worlds.resume);
+    assert(press(ui.title,5,yes)==3 && ld32(RtaOptions::gameType)==nextKey);
+    ui.worlds.resumeVersion.clear();
+    assert(press(ui.title,3,yes)==2);
     for(auto menu:{RtaOptions::soloModes,RtaOptions::partyModes}){
         assert(press(menu,1,yes)==1 && !ui.localPicker);
         press(menu,0,yes);
@@ -179,6 +209,21 @@ static void groundMenu(unsigned menu){
     };
     select(3,yes,0);
     assert(options.page==4);
+    select(6,yes,0);
+    assert(comfort::holdAttack);
+    select(6,yes,0);
+    assert(!comfort::holdAttack);
+    comfort::AttackRepeat repeat;
+    for(int i=1;i<=24;++i){
+        std::uint16_t buttons=0x8010;
+        repeat.process(buttons,true);
+        assert(buttons==((i==15 || i==23)?0x10:0x8010));
+    }
+    for(int i=0;i<30;++i){
+        std::uint16_t buttons=0x8000;
+        repeat.process(buttons,i>0);
+        assert(buttons==0x8000);
+    }
     select(5,yes,0);
     assert(options.page==11);
     select(0,0,0x2000);
@@ -350,6 +395,13 @@ static void tooltips(unsigned hero){
     damage(2,-1,"(+2/-1)",0x80252580);
     damage(0,3,"(0/+3)",0x803a8036);
     damage(3,3,"(+3)",0x803a8036);
+    unsigned left=other+72,priorLeft=ld32(hand+4);
+    st32(left,sword);st32(hand+4,left);
+    damage(3,3,"Hand 1 (+3)",0x803a8036);
+    comfort::rawButtons[0]=2;
+    damage(3,3,"Hand 2 (+3)",0x803a8036);
+    comfort::rawButtons[0]=0;
+    st32(hand+4,priorLeft);
     st32(hand,prev);st32(desc,base);st32(other,base-64);
     st16(base+24,120);st16(base-64+24,100);
     st16(other+38,10);st32(slot,other);
@@ -370,7 +422,7 @@ static void tooltips(unsigned hero){
     // A busy sprite bank must leave readable fallback labels.
     st8(drop::start,1);st8(drop::start+drop::stride,1);
     room::rebornGroundDetails(c);
-    assert(!icons && scaledLines>=4 && cardHeight>=58 && cardHeight<=82 && !drop::text.active);
+    assert(!icons && scaledLines>=4 && cardHeight>=58 && cardHeight<=94 && suffix.find("during pickup to equip")!=std::string::npos && !drop::text.active);
     st8(drop::start,0);st8(drop::start+drop::stride,0);
     assert(titleInk==0x806e6e6e && room::groundItemColor(obj)==titleInk);
     assert(center==320 && bottom==208 && suffix.find("Test Shield")!=std::string::npos);
@@ -455,6 +507,26 @@ static void tooltips(unsigned hero){
     st32(obj+72,0);
     room::rebornGroundDetails(c);
     assert(panels==6);
+    // Only a matching successful pickup may equip the second identical copy.
+    for(auto &unit:units)if(regional(0x1c5800,0x1c64f8)-unit.base<unit.size)unit.function=captureEquip;
+    register_units(units.data(),units.size());
+    unsigned bag=hero+0x130;
+    auto actor=ld32(hero+0x43d8);
+    st32(hero+0x43d8,obj);
+    st32(bag,sword);st32(bag+72,sword);st16(bag+72+34,1);st32(bag+4608,2);
+    set32(c.r[16],0);set32(c.r[17],desc);
+    newGear::acquired(bag,1,desc);
+    room::pickupGranted(c);
+    assert(!requested);
+    comfort::rawButtons[0]=4;
+    newGear::acquired(bag,1,other);
+    room::pickupGranted(c);
+    assert(!requested);
+    newGear::acquired(bag,1,desc);
+    room::pickupGranted(c);
+    assert(requested==bag+72);
+    comfort::rawButtons[0]=0;
+    st32(hero+0x43d8,actor);
     register_generated_code();
 }
 int main(int argc,char** argv){
@@ -496,6 +568,34 @@ int main(int argc,char** argv){
     auto shop=pal?0x869878:0x866e78;
     if(ld32(shop+4608)!=2 || ld32(shop+4616+4608)!=4)return 4;
     tooltips(hero);
+    {
+        constexpr unsigned actor=0x1000000;
+        auto oldCount=ld32(hero-16),oldActor=ld32(hero+0x43d8),oldHp=ld32(hero+172);
+        st32(hero-16,1);
+        st32(hero+0x43d8,actor);
+        st32(hero+172,0x41200000);
+        std::memset(g_ram+actor,0,256);
+        room::sampleStatistics(true);
+        st32(actor+16,0x40400000); // 3 units
+        room::sampleStatistics(true);
+        st32(actor+16,0x42c80000); // teleport
+        room::sampleStatistics(true);
+        st32(hero+172,0);
+        room::sampleStatistics(true);
+        room::sampleStatistics(true);
+        Cpu victim{};
+        set32(victim.r[18],actor);
+        st32(actor+36,actor+64);
+        st32(actor+72,actor+100);
+        std::memcpy(g_ram+actor+100,"ANTQUEEN.VIF",13);
+        room::extraKillerSkill(victim);
+        auto& stats=comfort::playClock.heroes[0];
+        assert(stats.deaths==1 && stats.distance==3 && stats.kills==1 && stats.bosses==1);
+        stats={};
+        st32(hero-16,oldCount);
+        st32(hero+0x43d8,oldActor);
+        st32(hero+172,oldHp);
+    }
     unsigned masks[]={127,17,4,64,127,17};
     for(unsigned n=0;n<6;n++){
       unsigned desc=shop+(n<2?72*n:4616+72*(n-2));

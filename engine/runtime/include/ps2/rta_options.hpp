@@ -43,7 +43,7 @@ struct RtaOptions {
     bool applied=false, resetDone=false;
     // Synthetic menu actions share the same input dispatcher across pages.
     enum Action : int {
-        qualityRow=-40, apiRow, saturationRow, contrastRow, lightRow, shadowRow,
+        attackRow=-42, branchRow=-41, qualityRow=-40, apiRow, saturationRow, contrastRow, lightRow, shadowRow,
         geometryRow, interfaceRow, sizeRow, featureRow, groupRow,
         highlightRow=-22, timestampRow, copyRow, limitRow,
         weightRow=-18, cameraPageRow, speedRow, blockRow, vibrationRow, muteRow,
@@ -182,7 +182,7 @@ struct RtaOptions {
         if(page==3)comfort::vibration=100;
         if(page==4){
             if(unsigned dest=ld32(owner+16*4+8))st32(dest,defaults[4]);
-            comfort::sensitivity=100;comfort::toggleBlock=false;
+            comfort::sensitivity=100;comfort::toggleBlock=false;comfort::holdAttack=false;
         }
         if(page==1 || page==3 || page==4)comfort::save();
         if(page==7){
@@ -570,7 +570,72 @@ struct RtaOptions {
         }
     } sandbox;
     enum Screen {normal,lobby,codeEntry,waitingRoom,configure,lan,addressEntry,session,invalidWorld,trustHost,modePicker,difficultyPicker,heroPicker,campaignPicker};
+    static bool localLibrary(){
+        return *env("RTA_LIBRARY_SESSION") && std::string_view(env("RTA_READONLY"))!="1" &&
+               !*env("RTA_CON_TEST_HUB");
+    }
+    std::uint64_t lastTitle=0;
     struct WorldBrowser {
+        std::string resumeVersion,resumeRow;
+        static std::string duration(const std::string &row,unsigned index){
+            if(row.size()!=192 || index>4)return "-";
+            auto p=reinterpret_cast<const unsigned char*>(row.data()+176+3*index);
+            unsigned minutes=p[0]+256*p[1]+65536*p[2];
+            return std::to_string(minutes/60)+"h "+std::to_string(minutes%60)+"m";
+        }
+        bool resume=false;
+        static unsigned newest(const std::vector<std::string>& list,bool conAvailable){
+            // The library orders runs by save time across both campaigns.
+            for(unsigned i=0;i<list.size();++i)
+                if(list[i].size()>=2 && !list[i][1] && (!list[i][0] || conAvailable))return i;
+            return unsigned(list.size());
+        }
+        static bool canLoadCon(){
+            return campaign::kelethin.ready() && campaign::kelethin.checkpoints;
+        }
+        void scanTitle(){
+            resumeVersion.clear();resumeRow.clear();
+            if(!localLibrary())return;
+            std::vector<std::string> list;
+            std::string generation;
+            flush_memory_card();
+            if(!read_worlds(list,generation))return;
+            auto i=newest(list,canLoadCon());
+            if(i<list.size()){
+                resumeRow=list[i];
+                resumeVersion=std::move(generation);
+            }
+        }
+        bool saveAs=false;
+        bool automatic() const {
+            return ld32(rta_layout::browser)==3 && (room::saveAccess.network || localLibrary() ||
+                   std::string_view(env("RTA_READONLY"))=="1");
+        }
+        bool beginCheckpoint(){
+            if(room::saveAccess.network && room::saveAccess.local && !room::guestCheckpointRequested()){
+                room::roomNotice.store("Only the host can save a checkpoint");
+                return false;
+            }
+            if(room::saveAccess.network){
+                room::saveAccess.open(ld8(rta_layout::browserPad),rta_layout::browser);
+                if(!room::saveAccess.local)room::requestPartyCheckpoint();
+            }
+            if(std::string_view(env("RTA_READONLY"))=="1")return false;
+            room::roomNotice.store("Saving...");
+            return mount_active_world(campaign::kelethin.selected.load(),saveAs);
+        }
+        void finishCheckpoint(bool success){
+            if(!automatic())return;
+            saveAs=false;
+            if(std::string_view(env("RTA_READONLY"))=="1"){
+                room::roomNotice.store("Temporary session - progress was not saved");
+                return;
+            }
+            if(room::saveAccess.network && success)return; // PrivateSave owns staged publication.
+            const bool committed=success && commit_active_world();
+            room::roomNotice.store(committed?"Game saved":"Save failed. Try again at the checkpoint.");
+            std::fprintf(stderr,"[checkpoint] %s\n",committed?"committed":"failed");
+        }
         bool deleting=false;
         unsigned choice=0,removeHeroes=0;
         std::vector<std::string> rows;
@@ -581,6 +646,75 @@ struct RtaOptions {
         // State zero precedes card enumeration. Keep it here until a
         // checked world has been mounted and the guest cache invalidated.
         std::vector<unsigned> libraryIndex;
+        std::vector<std::string> overview;
+        unsigned person=0;
+        static constexpr unsigned gold=0x8055cfff, ivory=0x80cde1ee;
+        struct Painter {
+            Cpu c;
+            unsigned sp,buf;
+            explicit Painter(const Cpu& caller):c(caller),sp(caller.r[29].w[0]-512),buf(sp+64){}
+            void invoke(unsigned pc,std::initializer_list<unsigned> args){
+                unsigned i=4;
+                for(auto v:args)set32(c.r[i++],v);
+                set32(c.r[29],sp);set32(c.r[31],0x100000);
+                c.budget=1000000;call(c,pc,0);
+            }
+            void text(unsigned x,unsigned y,unsigned color,const std::string& str,bool left=false){
+                Sandbox::writeText(buf,str.substr(0,64).c_str());
+                invoke(rta_layout::lobbyColor,{color,~0u,0});
+                if(!left)invoke(rta_layout::centerText,{x,y,buf,1000000});
+                else {
+                    // Use the same raw text call as centerText, without its half-width offset.
+                    if(rta_layout::pal){x=x*512/640;y=y*256/224;}
+                    // Preserve the column anchor when the HD pass replaces the disc font.
+                    const bool previous=scene::run.leftAligned;
+                    scene::run.leftAligned=true;
+                    invoke(rta_layout::pal?0x181528u:0x180f80u,{x,y,buf,1000000});
+                    scene::run.leftAligned=previous;
+                }
+            }
+            void stats(const std::vector<std::string>& overview,unsigned person,const char* hero){
+                const auto& data=overview[person];
+                auto number=[&](unsigned offset){
+                    std::uint64_t n=0;
+                    std::memcpy(&n,data.data()+offset,sizeof n);
+                    return n;
+                };
+                std::string name(hero,20);
+                if(auto end=name.find(char(0));end!=name.npos)name.resize(end);
+                name+="  -  Level "+std::to_string(unsigned(std::uint8_t(hero[20])));
+                if(overview.size()>1)name="<  "+name+"  >";
+                text(320,100,gold,name);
+                text(320,127,gold,"Character Statistics");
+                auto stat=[&](unsigned x,unsigned y,const char* label,unsigned field){
+                    text(x,y,ivory,label,true);
+                    text(x+157,y,ivory,std::to_string(number(field*8)),true);
+                };
+                stat(84,151,"Enemies slain",0);stat(339,151,"Bosses slain",1);
+                stat(84,171,"Gold collected",3);stat(339,171,"Deaths",2);
+                text(320,192,ivory,"Distance travelled   "+std::to_string(number(32))+" units");
+                for(unsigned game=0;game<2;++game){
+                    unsigned offset=40+58*game,y=222+70*game;
+                    auto minutes=number(offset);
+                    unsigned mask=data[offset+8],level=data[offset+9];
+                    std::string heading=game?"Return to Arms":"Champions of Norrath";
+                    text(320,y,gold,heading+"    "+std::to_string(minutes/60)+"h "+std::to_string(minutes%60)+"m");
+                    std::string location=data.c_str()+offset+10;
+                    if(location.size()>30)location=location.substr(0,27)+"...";
+                    text(320,y+19,ivory,level?location+"  -  "+levels[level%4]:mask?"Completed":"No checkpoint");
+                    std::string completed;
+                    for(unsigned i=1;i<=3;++i)if(mask&(1u<<(i-1))){
+                        if(!completed.empty())completed+=", ";
+                        completed+=levels[i];
+                    }
+                    text(320,y+38,mask?0x8077d794:ivory,mask?"Cleared: "+completed:"No recorded clears");
+                }
+                text(320,365,ivory,overview.size()>1?"Left / Right  Change hero       {  Back":"{  Back");
+                invoke(rta_layout::lobbyFlush,{});
+                st32(sp,0);
+                invoke(rta_layout::lobbyPanel,{36,89,569,306,6,0x80808080,0,0});
+            }
+        };
         int step(const Cpu& caller,bool saving,RtaOptions* lobby=nullptr){
             const bool con=campaign::kelethin.selected.load();
             const unsigned press=caller.r[21].w[0],repeat=press|caller.r[30].w[0];
@@ -594,7 +728,7 @@ struct RtaOptions {
                 ((press&ld32(rta_layout::yes)) || (!retried && now-readFrame>=60));
             if(!opened || refresh){
                 wasSaving=saving;wasLobby=bool(lobby);retried=refresh;readFrame=now;
-                opened=true;deleting=false;cursor=0;rows.clear();notice.clear();
+                opened=true;deleting=false;cursor=0;rows.clear();notice.clear();overview.clear();
                 flush_memory_card();
                 if(!read_worlds(rows,version))notice="Cannot read saves. Back to retry";
                 if(lobby){
@@ -609,14 +743,23 @@ struct RtaOptions {
                 }
                 std::fprintf(stderr,"[worlds] %s rows=%zu frame=%u mode=%u\n",saving?"save":"load",rows.size(),unsigned(frames_run()),ld32(rta_layout::browser));
             }else if(press&ld32(rta_layout::back)){
+                if(!overview.empty()){overview.clear();return 0;}
                 if(deleting){deleting=false;return 0;}
                 if(lobby){lobby->pickingCampaign=false;lobby->screen=campaignPicker;lobby->selection=lobby->lobbyCon?0:1;}
                 opened=false;
                 return -1;
             }
+            const bool continuing=localLoad && resume;
+            if(continuing){
+                resume=false;
+                auto latest=newest(rows,canLoadCon());
+                if(version!=resumeVersion || latest>=rows.size())
+                    notice="Save list changed. Back to refresh";
+                else cursor=latest;
+            }
             const unsigned total=unsigned(rows.size())+saving;
             const unsigned pageId=0x40000000u+cursor/5*2+saving;
-            if(!deleting && total){
+            if(!continuing && !deleting && overview.empty() && total){
                 int hover=pointer::takeHover(frames_run(),rta_layout::browser,pageId,pointer::Screen::slots);
                 const unsigned previous=cursor;
                 if(hover>=0 && unsigned(hover)<total)cursor=unsigned(hover);
@@ -639,7 +782,7 @@ struct RtaOptions {
                         !(lobby && *env("RTA_NATIVE_PARTY") && *env("RTA_LOBBY_LIBRARY")))))
                     reason="Build Champions of Norrath in the launcher";
             }
-            const bool canDelete=!lobby && total && index>=0 && notice.empty() && !replay_active();
+            const bool canDelete=!continuing && !lobby && total && index>=0 && notice.empty() && !replay_active();
             const bool accept=press&ld32(rta_layout::yes);
             constexpr unsigned deletePage=0x50000000u;
             unsigned seats[4]{},eligible=0;
@@ -648,7 +791,17 @@ struct RtaOptions {
             // the keyboard Square binding is also the primary mouse click.
             const bool keyboard=prompts::keyboard.load();
             const unsigned deleteButton=keyboard?0x08u:0x80u;
-            if(canDelete && !deleting && (press&deleteButton)){
+            if(!overview.empty()){
+                if(press&4){overview.clear();return 0;}
+                if(repeat&0x802000)person=(person+1)%overview.size();
+                else if(repeat&0x408000)person=(person+overview.size()-1)%overview.size();
+            }else if(localLoad && !continuing && total && !deleting && (press&4)){
+                person=0;
+                if(!read_overview(cursor,version,overview)){
+                    overview.clear();notice="Stats unavailable. Back to refresh";
+                    return 0;
+                }
+            }else if(canDelete && !deleting && (press&deleteButton)){
                 deleting=true;
                 choice=removeHeroes=0;
                 return 0;
@@ -671,7 +824,7 @@ struct RtaOptions {
                         return 0;
                     }
                 }
-            }else if(total && reason.empty() && notice.empty() && accept){
+            }else if(overview.empty() && total && reason.empty() && notice.empty() && (continuing || accept)){
                 if(lobby){
                     std::string data;
                     unsigned protocol=target?room::lobbyState.conProtocol():0;
@@ -693,6 +846,7 @@ struct RtaOptions {
                     // The guest may have just formatted a blank card. Preserve
                     // its allocation while MCMAN still owns the open directory.
                     if((saving && rows.empty()) || mount_world(index,target,saving,version)){
+                        if(!saving)saveAs=false;
                         selectCampaign(target);
                         if(!saving && !disc::restore_defeats(room::worldDefeats)){
                             notice="Enemy data unavailable. Back to refresh";
@@ -706,40 +860,22 @@ struct RtaOptions {
                     notice="Save unavailable. Back to refresh";
                 }
             }
-            Cpu c=caller;
-            const unsigned sp=caller.r[29].w[0]-512,buf=sp+64;
-            auto invoke=[&](unsigned pc,std::initializer_list<unsigned> args){
-                unsigned i=4;
-                for(auto v:args)set32(c.r[i++],v);
-                set32(c.r[29],sp);set32(c.r[31],0x100000);
-                c.budget=1000000;call(c,pc,0);
-            };
-            constexpr unsigned gold=0x8055cfff, ivory=0x80cde1ee;
-            auto text=[&](unsigned x,unsigned y,unsigned color,const std::string& str,bool left=false){
-                Sandbox::writeText(buf,str.substr(0,64).c_str());
-                invoke(rta_layout::lobbyColor,{color,~0u,0});
-                if(!left)invoke(rta_layout::centerText,{x,y,buf,1000000});
-                else {
-                    // Use the same raw text call as centerText, without its half-width offset.
-                    if(rta_layout::pal){x=x*512/640;y=y*256/224;}
-                    // Preserve the column anchor when the HD pass replaces the disc font.
-                    const bool previous=scene::run.leftAligned;
-                    scene::run.leftAligned=true;
-                    invoke(rta_layout::pal?0x181528u:0x180f80u,{x,y,buf,1000000});
-                    scene::run.leftAligned=previous;
-                }
-            };
+            Painter paint(caller);
+            if(!overview.empty()){
+                paint.stats(overview,person,rows[cursor].data()+50+person*27);
+                return 0;
+            }
             const unsigned first=cursor/5*5;
             if(deleting){
                 const auto& row=rows[index];
                 pointer::begin(rta_layout::browser,deletePage);
                 auto& menu=pointer::drawing;
                 menu.selected=int(choice);
-                text(320,96,gold,"Delete save "+std::to_string(index+1)+"?");
-                text(320,125,ivory,target?"Champions of Norrath":"Return to Arms");
-                text(320,145,ivory,std::string(row.c_str()+2).substr(0,32));
-                text(320,165,ivory,row.c_str()+159);
-                text(320,190,gold,"Heroes in other saves are always kept");
+                paint.text(320,96,gold,"Delete save "+std::to_string(index+1)+"?");
+                paint.text(320,125,ivory,target?"Champions of Norrath":"Return to Arms");
+                paint.text(320,145,ivory,std::string(row.c_str()+2).substr(0,32));
+                paint.text(320,165,ivory,row.c_str()+159);
+                paint.text(320,190,gold,"Heroes in other saves are always kept");
                 for(unsigned i=0;i<=eligible+1;++i){
                     unsigned y=216+i*23;
                     std::string label="Cancel";
@@ -752,52 +888,52 @@ struct RtaOptions {
                         label="P"+std::to_string(j+1)+"  "+label+((removeHeroes&(1u<<j))?" - DELETE HERO":" - Keep for Import");
                     }
                     menu.rows[menu.count++]={int(i),320,int(y)+13,250};
-                    text(320,y,i==choice?0x80ffffff:ivory,label);
+                    paint.text(320,y,i==choice?0x80ffffff:ivory,label);
                 }
                 pointer::publish(frames_run());
-                text(320,363,ivory,choice && choice<=eligible?"~  Toggle hero      {  Cancel":"~  Confirm      {  Cancel");
-                invoke(rta_layout::lobbyFlush,{});
+                paint.text(320,363,ivory,choice && choice<=eligible?"~  Toggle hero      {  Cancel":"~  Confirm      {  Cancel");
+                paint.invoke(rta_layout::lobbyFlush,{});
                 unsigned y=221+choice*23;
-                invoke(rta_layout::pal?0x17c118u:0x17bd30u,{66,y,574,y+19,6,0x60366876});
-                st32(sp,0);
-                invoke(rta_layout::lobbyPanel,{36,89,569,306,6,0x80808080,0,0});
+                paint.invoke(rta_layout::pal?0x17c118u:0x17bd30u,{66,y,574,y+19,6,0x60366876});
+                st32(paint.sp,0);
+                paint.invoke(rta_layout::lobbyPanel,{36,89,569,306,6,0x80808080,0,0});
                 return 0;
             }
             pointer::begin(rta_layout::browser,0x40000000u+first/5*2+saving);
             auto& menu=pointer::drawing;
             menu.screen=pointer::Screen::slots;
             menu.selected=int(cursor);
-            text(320,96,gold,saving?"Save Game":"Load Saved Game");
+            paint.text(320,96,gold,saving?"Save Game":"Load Saved Game");
             if(!total && notice.empty()){
-                text(320,166,ivory,modified?"No saves for these modified packs":"No saved games");
+                paint.text(320,166,ivory,modified?"No saves for these modified packs":"No saved games");
                 if(modified){
-                    text(320,252,ivory,"Restore the same packs and settings");
-                    text(320,274,ivory,"in the editor, then restart the game.");
+                    paint.text(320,252,ivory,"Restore the same packs and settings");
+                    paint.text(320,274,ivory,"in the editor, then restart the game.");
                 }
             }
-            if(localLoad && !total && !notice.empty())text(320,166,ivory,"Could not read the save library");
+            if(localLoad && !total && !notice.empty())paint.text(320,166,ivory,"Could not read the save library");
             for(unsigned i=first;i<first+5 && i<total;++i){
                 const unsigned y=129+(i-first)*17;
                 menu.rows[menu.count++]={int(i),320,int(y)+13,254};
                 unsigned color=i==cursor?0x80ffffff:ivory;
                 if(!i && saving){
-                    text(98,y,color,"New Save",true);
+                    paint.text(98,y,color,"New Save",true);
                     continue;
                 }
                 auto& row=rows[i-saving];
-                text(77,y,color,std::to_string(i+1-saving)+".");
+                paint.text(77,y,color,std::to_string(i+1-saving)+".");
                 std::string location=row.c_str()+2;
                 if(location.size()>27)location=location.substr(0,24)+"...";
-                text(98,y,color,location,true);
+                paint.text(98,y,color,location,true);
                 std::string stamp=row.c_str()+159;
-                text(411,y,color,stamp.empty()?"-":stamp.substr(0,10));
-                text(520,y,color,stamp.size()<16?"-":stamp.substr(11,5));
+                paint.text(411,y,color,stamp.empty()?"-":stamp.substr(0,10));
+                paint.text(520,y,color,stamp.size()<16?"-":stamp.substr(11,5));
             }
             pointer::publish(frames_run());
-            if(total>5 && !(canDelete && !reason.empty()))text(320,224,ivory,"<   Page "+std::to_string(first/5+1)+" / "+std::to_string((total+4)/5)+"   >");
+            if(total>5 && !(canDelete && !reason.empty()))paint.text(320,224,ivory,"<   Page "+std::to_string(first/5+1)+" / "+std::to_string((total+4)/5)+"   >");
             if(total){
-                text(320,244,gold,target?"Champions of Norrath":"Return to Arms");
-                if(index<0)text(320,270,ivory,"Keep all existing saves");
+                paint.text(320,244,gold,target?"Champions of Norrath":"Return to Arms");
+                if(index<0)paint.text(320,270,ivory,"Keep all existing saves");
                 else{
                     auto& row=rows[index];
                     unsigned count=0;
@@ -810,34 +946,126 @@ struct RtaOptions {
                         if(auto end=name.find(char(0));end!=std::string::npos)name.resize(end);
                         if(hero[21]<12 && hero[22]<7)
                             name+=" - "+heroStats(hero[20],hero[21],skills::registry().identity(hero[22],tag));
-                        text(320,299+16*count++,ivory,name);
+                        paint.text(320,299+16*count++,ivory,name+"   "+duration(row,j+1));
                     }
-                    text(234,264,ivory,"Players",true);
-                    text(328,264,ivory,":");
-                    text(344,264,ivory,std::to_string(count),true);
-                    text(234,281,ivory,"Difficulty",true);
-                    text(328,281,ivory,":");
-                    text(344,281,ivory,levels[unsigned(row[158])%4],true);
+                    paint.text(112,264,ivory,"Players  "+std::to_string(count),true);
+                    paint.text(234,264,ivory,"Playtime",true);
+                    paint.text(328,264,ivory,":");
+                    paint.text(344,264,ivory,duration(row,0),true);
+                    paint.text(234,281,ivory,"Difficulty",true);
+                    paint.text(328,281,ivory,":");
+                    paint.text(344,281,ivory,levels[unsigned(row[158])%4],true);
                 }
             }
             const char* deleteHint=keyboard?"\205  Delete":"}  Delete";
-            if(canDelete && !reason.empty())text(320,224,ivory,deleteHint);
-            text(320,363,ivory,!notice.empty()?notice:!reason.empty()?reason:canDelete?
-                 std::string("~  Select      ")+deleteHint+"      {  Back":total?"~  Select      {  Back":
+            if(canDelete && !reason.empty())paint.text(320,224,ivory,localLoad?std::string("\203  Stats      ")+deleteHint:deleteHint);
+            paint.text(320,363,ivory,!notice.empty()?notice:!reason.empty()?reason:canDelete?
+                 std::string(localLoad?"~  Select     \203  Stats     ":"~  Select      ")+deleteHint+"      {  Back":total?"~  Select      {  Back":
                  localLoad?"~  Refresh      {  Back":"{  Back");
-            invoke(rta_layout::lobbyFlush,{});
+            paint.invoke(rta_layout::lobbyFlush,{});
             // The guest draws foreground first, then the selection strip and inset frame.
             if(total){
                 unsigned y=134+(cursor-first)*17;
-                invoke(rta_layout::pal?0x17c118u:0x17bd30u,{66,y,574,y+17,6,0x60366876});
+                paint.invoke(rta_layout::pal?0x17c118u:0x17bd30u,{66,y,574,y+17,6,0x60366876});
             }
-            st32(sp,0);
-            invoke(rta_layout::lobbyPanel,{61,125,519,101,6,0x80616369,0,0});
-            st32(sp,0);
-            invoke(rta_layout::lobbyPanel,{36,89,569,306,6,0x80808080,0,0});
+            st32(paint.sp,0);
+            paint.invoke(rta_layout::lobbyPanel,{61,125,519,101,6,0x80616369,0,0});
+            st32(paint.sp,0);
+            paint.invoke(rta_layout::lobbyPanel,{36,89,569,306,6,0x80808080,0,0});
             return 0;
         }
     } worlds;
+    struct PauseStats {
+        std::vector<std::string> overview,names;
+        unsigned person=0;
+        std::uint64_t last=0;
+        bool open=false;
+        void check(){
+            auto now=frames_run();
+            if(now<last || now-last>5 || (rta_party.active && rta_party.picker))open=false;
+            last=now;
+        }
+        void load(){
+            const bool online=room::phase()==room::playing;
+            const unsigned count=online?1:std::min(4u,ld32(RtaParty::count));
+            person=online?0:std::min(count-1,ld32(RtaParty::owner));
+            names.clear();
+            overview.clear();
+            std::string tokens;
+            for(unsigned i=0;i<count;++i){
+                auto h=room::statisticsHero(i);
+                if(!h)return;
+                std::string label(21,0);
+                for(unsigned j=0;j<20 && h[j];++j)
+                    label[j]=h[j]>=32 && h[j]<127 && h[j]!='%'?char(h[j]):'?';
+                label[20]=char(h[88]);
+                names.push_back(label);
+                if(h[20]!='R' || h[21]!='B'){tokens+=" -";continue;}
+                tokens+=' ';
+                constexpr char hex[]="0123456789abcdef";
+                for(unsigned j=22;j<32;++j){
+                    tokens+=hex[h[j]>>4];
+                    tokens+=hex[h[j]&15];
+                }
+            }
+            if(!read_active_overview(campaign::kelethin.selected.load(),tokens,overview) ||
+               overview.size()!=count)overview.clear();
+        }
+        // Insert Statistics immediately before Quit for native draw/input only.
+        // Restore the original row, terminator and adjacent data before dispatch.
+        static constexpr unsigned row=8, tail=RtaParty::pause+16*row;
+        unsigned backup[12]{},pad=0;
+        bool extended=false,onQuit=false;
+        void begin(unsigned input){
+            check();
+            if((rta_party.active && rta_party.picker) || ld32(tail+16)!=0)return;
+            pad=input;
+            extended=true;
+            for(unsigned i=0;i<12;++i)backup[i]=ld32(tail+4*i);
+            for(unsigned i=0;i<8;++i)st32(tail+16+4*i,backup[i]);
+            st32(tail+4,0);st32(tail+8,0);st32(tail+12,0);
+            if(onQuit && (backup[5]&255)==row)st32(tail+36,(row+1)*257);
+            if(!pad || !open)return;
+            const unsigned press=ld32(pad+12);
+            if(press&ld32(rta_layout::back))open=false;
+            else if(!overview.empty()){
+                if(press&0x802000)person=(person+1)%overview.size();
+                else if(press&0x408000)person=(person+overview.size()-1)%overview.size();
+            }
+            st32(pad+12,0);st32(pad+16,0);
+        }
+        void restore(){
+            if(!extended)return;
+            unsigned cursor=ld32(tail+36);
+            onQuit=(cursor&255)==row+1;
+            backup[5]=onQuit?row*257:cursor;
+            for(unsigned i=0;i<12;++i)st32(tail+4*i,backup[i]);
+            extended=false;
+        }
+        unsigned finish(unsigned index){
+            restore();
+            if(index==row+1)return row;
+            if(index!=row)return index;
+            if(ld32(pad+12)&ld32(rta_layout::yes)){
+                open=true;
+                load();
+                st32(pad+12,0);st32(pad+16,0);
+            }
+            return 0;
+        }
+        bool draw(const Cpu& caller){
+            check();
+            if(!open)return false;
+            WorldBrowser::Painter paint(caller);
+            if(!overview.empty())paint.stats(overview,person,names[person].data());
+            else{
+                paint.text(320,200,WorldBrowser::gold,"Statistics unavailable");
+                paint.text(320,245,WorldBrowser::ivory,"{  Back");
+                paint.invoke(rta_layout::lobbyFlush,{});
+            }
+            return open;
+        }
+    } pauseStats;
     unsigned localPicker=0, localRow=1, requestedMode=0;
     bool campaignNotice=false, localModeInput=false;
     unsigned conPausePad=0;
@@ -1015,14 +1243,21 @@ struct RtaOptions {
         for(unsigned i=0;i<rows.size();++i)line(287+18*i,rows[i].c_str());
     }
     bool paintLobby(Cpu &caller){
+        if(caller.r[6].w[0]==RtaParty::pause){
+            if(room::phase()==room::playing)room::drewPause=true;
+            return pauseStats.draw(caller);
+        }
         auto &s=room::lobbyState;
         auto phase=room::phase();
         if(caller.r[6].w[0]==campaignLevels && s.committed && s.mode<=1 && phase==room::playing)return true;
-        if(caller.r[6].w[0]!=gameType || screen!=waitingRoom || !s.active ||
-           (phase!=room::waiting && phase!=room::approve && phase!=room::staging))return false;
-        if(ld32(rta_layout::browser)!=0xffffffffu)return true;
-        roomMenu(0);
-        restore();
+        const bool preview=caller.r[6].w[0]==title && worlds.resumeRow.size()==192 && ld8(title+68)==3;
+        if(!preview && (caller.r[6].w[0]!=gameType || screen!=waitingRoom || !s.active ||
+           (phase!=room::waiting && phase!=room::approve && phase!=room::staging)))return false;
+        if(!preview){
+            if(ld32(rta_layout::browser)!=0xffffffffu)return true;
+            roomMenu(0);
+            restore();
+        }
         // Use the import screen's framed windows and the title font. Keep
         // temporary strings below the live menu stack, off the card image.
         Cpu c=caller;
@@ -1083,6 +1318,37 @@ struct RtaOptions {
             sandbox.writeText(buf,line.c_str());
             return invoke(rta_layout::lobbyMeasure,{body,buf,1000000});
         };
+        if(preview){
+            const auto &row=worlds.resumeRow;
+            auto hero=reinterpret_cast<const unsigned char*>(row.data()+50);
+            panel(412,204,216,184);
+            if(hero[20] && hero[21]<12){
+                unsigned name=ld32(rta_layout::portraitNames+4*hero[21]);
+                unsigned tex=name?invoke(rta_layout::portraitLookup,{rta_layout::portraitArchive,name}):0;
+                if(tex && tex<=0x1fffffc && ld16(tex)==(rta_layout::pal?80:100) &&
+                   ld16(tex+2)==(rta_layout::pal?114:100))sprite(tex,498,216,44,44,7);
+            }
+            constexpr unsigned gold=0x804ba3d6,ivory=0x80cde1ee;
+            invoke(rta_layout::lobbyFont,{body,7,ivory,~0u});
+            auto line=[&](unsigned y,unsigned color,std::string str){
+                if(width(str)>192){
+                    while(!str.empty() && width(str+"...")>192)str.pop_back();
+                    str+="...";
+                }
+                sandbox.writeText(buf,str.c_str());
+                invoke(rta_layout::lobbyColor,{color,~0u,0});
+                invoke(rta_layout::centerText,{520,y,buf,1000000});
+            };
+            std::string name(row.data()+50,20);
+            if(auto end=name.find(char(0));end!=std::string::npos)name.resize(end);
+            line(264,gold,"Lv "+std::to_string(hero[20])+"  "+name);
+            line(284,ivory,row[0]?"Champions of Norrath":"Return to Arms");
+            line(302,ivory,row.c_str()+2);
+            line(326,gold,"Playtime  "+WorldBrowser::duration(row,0));
+            line(348,ivory,row[159]?row.c_str()+159:"Date unavailable");
+            invoke(rta_layout::lobbyFlush,{});
+            return false; // still draw the native title menu
+        }
         for(unsigned j=0;j<players;++j){
             if(!selected(j))continue;
             const auto& card=s.cards[j];
@@ -1686,18 +1952,31 @@ struct RtaOptions {
         if(addr==RtaParty::pause){
             if(room::phase()==room::playing)room::drewPause=true;
             else rta_party.begin(input);
+            pauseStats.begin(input);
             return;
         }
         if(addr==title){
-            room::titleFrame.store(frames_run()+1);
+            const auto stamp=frames_run()+1;
+            room::titleFrame.store(stamp);
+            if(!lastTitle || stamp<lastTitle || stamp-lastTitle>5){
+                reset_active_world();
+                worlds.saveAs=false;
+                comfort::playClock.reset();
+                worlds.scanTitle();
+            }
+            lastTitle=stamp;
             // Borrow the alternate title table until draw/input returns.
             // Preserve the disc keys for Load, Options and Credits.
-            table=addr;pad=input;count=6;
+            table=addr;pad=input;count=worlds.resumeVersion.empty()?6:7;
+            // The seventh row moves the terminator into gameType. Back
+            // up that row too and restore it before the disc dispatches.
             static_assert(title+7*16==gameType);
-            for(unsigned i=0;i<28;++i)backup[i]=ld32(table+4*i);
-            constexpr unsigned source[]={0,0,1,2,3,3,4};
-            for(unsigned i=0;i<7;++i)
-                for(unsigned j=0;j<4;++j)st32(table+16*i+4*j,backup[4*source[i]+j]);
+            for(unsigned i=0;i<4*(count+1);++i)backup[i]=ld32(table+4*i);
+            constexpr unsigned source[]={0,0,1,1,2,3,3,4};
+            for(unsigned i=0;i<=count;++i){
+                unsigned src=source[i+(count==6 && i>=3)];
+                for(unsigned j=0;j<4;++j)st32(table+16*i+4*j,backup[4*src+j]);
+            }
             return;
         }
         if(addr!=rta_layout::options && addr!=rta_layout::pauseOptions)return;
@@ -1706,7 +1985,12 @@ struct RtaOptions {
         const char* hint=nullptr;
         last=now;owner=table=addr;pad=input;count=0;
         switch(page){
-        case 0: for(auto name:{"Audio","Display","Controls","Gameplay","Online","Visual"})row(-1,name);break;
+        case 0:
+            for(auto name:{"Audio","Display","Controls","Gameplay","Online","Visual"})row(-1,name);
+            if(addr==rta_layout::pauseOptions && localLibrary() && !room::saveAccess.network &&
+               room::phase()!=room::playing && !ld8(rta_layout::online))
+                row(branchRow,worlds.saveAs?"Next save: New slot":"Next save: Current slot");
+            break;
         case 1:
             row(1);row(2);row(7);
             row(muteRow,comfort::mute?"Mute when unfocused: On":"Mute when unfocused: Off");
@@ -1833,6 +2117,7 @@ struct RtaOptions {
         case 4:
             for(int i:{8,9,10,11,12})row(i);
             row(cameraPageRow,"Camera and blocking");
+            row(attackRow,comfort::holdAttack?"Hold to attack: On":"Hold to attack: Off");
             break;
         case 11:
             row(speedRow,"Camera sensitivity: "+std::to_string(comfort::sensitivity.load())+"%");
@@ -1865,7 +2150,11 @@ struct RtaOptions {
             sandbox.writeText(dest,"Load via Main Menu");
             return;
         }
-        if(entry==RtaParty::pause+8*16 && !(rta_party.active && rta_party.picker)){
+        if(pauseStats.extended && entry==PauseStats::tail){
+            sandbox.writeText(dest,"Character Statistics");
+            return;
+        }
+        if(entry==PauseStats::tail+(pauseStats.extended?16:0) && !(rta_party.active && rta_party.picker)){
             sandbox.writeText(dest,"Quit to Main Menu");
             return;
         }
@@ -1875,7 +2164,8 @@ struct RtaOptions {
         if(table==title){
             if(i==0)text="Modes";
             if(i==1)text="Online Multiplayer";
-            if(i==5)text="Quit";
+            if(i==3 && count==7)text="Continue";
+            if(i+1==count)text="Quit";
         }else if(table && i<count)text=labels[i];
         else if(entry==soloModes || entry==partyModes)text="Campaign";
         else if(entry==soloModes+16 || entry==partyModes+16)text="The Arena - Co-op";
@@ -1886,9 +2176,10 @@ struct RtaOptions {
         st16(dest+2*j,0);
     }
     void restore(){
+        pauseStats.restore();
         if(rta_party.active){rta_party.restore();return;}
         if(!table)return;
-        if(table==title)backup[17]=ld32(title+100);
+        if(table==title)backup[17]=ld32(title+16*count+4);
         for(unsigned i=0;i<4*(count+1);++i)st32(table+4*i,backup[i]);
         table=0;
     }
@@ -1899,6 +2190,7 @@ struct RtaOptions {
             const auto yes=ld32(rta_layout::yes);
             for(auto offset:{12u,16u})st32(conPausePad+offset,ld32(conPausePad+offset)&~yes);
         }
+        if(pauseStats.extended)index=pauseStats.finish(index);
         if(rta_party.active)return rta_party.finish(index);
         if(!table)return index;
         if(localModeInput){
@@ -1949,6 +2241,12 @@ struct RtaOptions {
         if(table==gameType){restore();return roomInput(index);}
         if(table==title){
             restore();
+            const bool continuing=count==7 && index==3;
+            if(pad && (ld32(pad+12)&ld32(rta_layout::yes))){
+                worlds.resume=continuing;
+                worlds.opened=false;
+            }
+            if(count==7 && index>=3)--index;
             if(index==0){
                 if(pad && (ld32(pad+12)&ld32(rta_layout::yes))){
                     // Run the normal-game handler with the original confirm.
@@ -1988,6 +2286,9 @@ struct RtaOptions {
             cursor=0;
             st32(pad+12,0);st32(pad+16,0);
             return 0;
+        } else if(id==branchRow && (press&yes)){
+            worlds.saveAs=!worlds.saveAs;
+            consume=yes;
         } else if(id==assignRow && (press&yes)){
             unsigned players=ld32(RtaParty::count);
             if(players>=1 && players<=4){
@@ -2066,13 +2367,14 @@ struct RtaOptions {
             consume=yes|0xc0a000;
         } else if(id==cameraPageRow && (press&yes)){
             page=11;cursor=0;consume=yes;
-        } else if((id==speedRow || id==blockRow || id==vibrationRow || id==muteRow || id==timestampRow ||
+        } else if((id==attackRow || id==speedRow || id==blockRow || id==vibrationRow || id==muteRow || id==timestampRow ||
                    id==highlightRow || id==weightRow) &&
                   ((press&yes) || (repeat&0xc0a000))){
             if(id==highlightRow)comfort::highlightGear=!comfort::highlightGear;
             else if(id==weightRow)comfort::weightWarning=!comfort::weightWarning;
             else if(id==timestampRow)comfort::timestamps=!comfort::timestamps;
             else if(id==muteRow)comfort::mute=!comfort::mute;
+            else if(id==attackRow)comfort::holdAttack=!comfort::holdAttack;
             else if(id==blockRow)comfort::toggleBlock=!comfort::toggleBlock;
             else {
                 auto &value=id==speedRow?comfort::sensitivity:comfort::vibration;

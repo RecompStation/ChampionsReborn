@@ -1345,7 +1345,7 @@ def patch_new_gear(pal):
             if text.count(add) != 1 or text.count(erase) != 1:
                 raise ValueError('Unexpected inventory mutation sites')
             text = text.replace(add, guard +
-                '    ps2::newGear::acquired(c.r[18].w[0], c.r[2].w[0]);\n#endif\n' + add)
+                '    ps2::newGear::acquired(c.r[18].w[0], c.r[2].w[0], c.r[19].w[0]);\n#endif\n' + add)
             text = text.replace(erase, erase + '\n' + guard +
                 '    ps2::newGear::removed(c.r[10].w[0], ld32(c.r[29].w[0]));\n#endif')
         else:
@@ -1785,7 +1785,7 @@ def patch_world_browser():
             goto EPILOGUE;
         }
 """.replace("EPILOGUE",epilogue)
-    marker="        worldSelected=worldBound=false;\n"
+    marker="worldSelected=worldBound=false;\n"
     if "// Universal world browser" in body and "worlds.step(c,false,&rta_options)" not in body:
         if body.count(marker)!=1:raise SystemExit("Missing lobby world hook")
         world_unit.write_text(body.replace(marker,marker+lobby_code))
@@ -1798,8 +1798,8 @@ def patch_world_browser():
         if(!room::saveAccess.network && !room::lobbyState.active && *RtaOptions::env("RTA_LIBRARY_SESSION") &&
            std::string_view(RtaOptions::env("RTA_READONLY"))!="1" && !*RtaOptions::env("RTA_CON_TEST_HUB")){
             auto m=ld32(rta_layout::browser);
-            if(m==3 || m==4){
-                int result=rta_options.worlds.step(c,m==3);
+            if(m==4){
+                int result=rta_options.worlds.step(c,false);
                 if(result<=0){
                     if(result<0)st32(rta_layout::browser,~0u);
                     set32(c.r[2],unsigned(result));
@@ -1809,7 +1809,7 @@ def patch_world_browser():
             }
         }
     """.replace("EPILOGUE",epilogue)
-        # Forward only the selected slot. Keep the disc's overwrite confirmation.
+        # Forward only the selected load slot.
         choose="""    if(worldBound && static_cast<std::int32_t>(ld32(c.r[17].w[0]))>0){
             rtaChoosingSlot=true;
             set32(c.r[21],ld32(worldSelected?rta_layout::yes:rta_layout::back));
@@ -1818,6 +1818,87 @@ def patch_world_browser():
         }
     """
         world_unit.write_text(body.replace(anchor,anchor+code.replace(marker,marker+lobby_code)).replace(confirm,confirm+choose))
+    patch_instant_checkpoint(pal_world, epilogue)
+
+
+def patch_instant_checkpoint(pal, epilogue):
+    # Preserve card validation, allocation, serialization and async IOP waits.
+    # Skip the presentation states only for a projected, single-run card.
+    inner=source("init")
+    outer=source("saveTick")
+    files={p:p.read_text() for p in (inner,outer)}
+    def at(path,us,eu,code):
+        key=f"L_00{eu if pal else us}:\n"
+        marker="    // Instant checkpoint\n"
+        body=files[path]
+        if key+marker in body:
+            return
+        if body.count(key)!=1:
+            raise SystemExit("Missing checkpoint site "+key)
+        files[path]=body.replace(key,key+marker+render(code)+"\n")
+
+    # Suppress the card-check panel. Leave its result and frame timer intact.
+    at(inner,"21C084","21CEE0","    if(rta_options.worlds.automatic())goto "+
+       ("L_0021D1F4;" if pal else "L_0021C36C;"))
+    # The mounted run is always row zero, even on a full library. Do not
+    # let the ordinary save browser enumerate or offer any other row.
+    body=files[inner]
+    key="if(m==3 || m==4){"
+    if key in body:
+        files[inner]=body.replace(key,"if(m==4){").replace("worlds.step(c,m==3)","worlds.step(c,false)")
+    at(inner,"21C520","21D3A8","""    if(rta_options.worlds.automatic() && !rta_options.worlds.beginCheckpoint()){
+        set32(c.r[2],~0u);
+        goto """+epilogue+""";
+    }""")
+    # State dispatcher. Clear only the minimum presentation delay. The
+    # disc still polls the card command before advancing each operation.
+    at(inner,"21C4FC","21D384","""    if(rta_options.worlds.automatic()){
+        st32(rta_layout::browser+36,0);
+        set32(c.r[30],0);
+        set32(c.r[21],0);
+        const auto stage=ld32(rta_layout::browser+60);
+        if(stage==4){
+            // Consume no real input, including a held interaction button.
+            worldBound=false;
+            rtaChoosingSlot=true;
+            set32(c.r[17],rta_layout::slotHeaders-4);
+            set32(c.r[21],ld32(rta_layout::yes));
+            goto L_@confirm;
+        }
+        if(stage==5){
+            set32(c.r[21],128); // Disc overwrite action.
+            goto """+("L_0021DE50" if pal else "L_0021CFAC")+""";
+        }
+        if(stage==8 || stage==15)st32(rta_layout::browser+60,14); // Cancel on card error.
+    }""")
+    # Flush the current batch before returning without the panel background.
+    at(inner,"21D5BC","21E59C","    if(rta_options.worlds.automatic()){set32(c.r[2],0);goto "+epilogue+";}")
+    # saveAccess.open runs at directory initialization, after the early
+    # mount. Authorize only this player's own native transaction.
+    body=files[inner]
+    key="    rtaChoosingSlot = false; // RTA two-step save"
+    confirm="""    if(rta_options.worlds.automatic() && room::saveAccess.network)
+        room::saveAccess.confirm(ld8(rta_layout::browserPad));
+"""
+    if confirm not in body:
+        if body.count(key)!=1:raise SystemExit("Missing checkpoint consent")
+        files[inner]=body.replace(key,confirm+key)
+
+    # Skip the disc's progress and success dialogs. State nine is an I/O
+    # error, and must take the same cleanup path as Back.
+    at(outer,"218C68","2198A4","""    if(rta_options.worlds.automatic()){
+        set32(c.r[16],0x890000);
+        if(ld32(rta_layout::browser+8)==9)goto L_@saveBack;
+        goto """+("L_002198C8" if pal else "L_00218C8C")+""";
+    }""")
+    at(outer,"218EE8","219B24","""    if(rta_options.worlds.automatic()){
+        set32(c.r[2],ld8(0x@online));
+        goto L_@saveSuccess;
+    }""")
+    for name,value in (("saveSuccess","true"),("saveCancel","false")):
+        at(outer,hooks[name],hooks[name],"    rta_options.worlds.finishCheckpoint("+value+");")
+    for path,body in files.items():
+        if path.read_text()!=body:path.write_text(body)
 
 
 def patch_local_camera():
@@ -2009,6 +2090,28 @@ def patch_extra_battle():
             "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n    "+action+"\n#endif\n")
         if '#include "ps2/rta_room.hpp"' not in body:body='#include "ps2/rta_room.hpp"\n'+body
         path.write_text(body)
+
+    # Only the local controller may arm, zoom or release the automap.
+    # Do not filter the synchronized input used by combat and menus.
+    path=base/"unit_0039.cpp"
+    body=path.read_text()
+    if "ps2::room::mapInput(" not in body:
+        start="L_001E5180:" if pal else "L_001E43C0:"
+        stop="L_001E5360:" if pal else "L_001E45B8:"
+        a=body.index(start)+len(start)
+        b=body.index(stop,a)
+        chunk=body[a:b]
+        pressed="ld32((c.r[4].w[0] + 12u))"
+        held="ld32((c.r[3].w[0]))"
+        released="ld32((c.r[30].w[0]))"
+        for operand,index in [(pressed,1),(held,0),(released,0)]:
+            if index==0 and operand==held:
+                chunk=chunk.replace("set32(c.r[2], "+held+");","set32(c.r[2], ps2::room::mapInput("+held+",0));")
+                continue
+            if chunk.count(operand)!=1:raise SystemExit("Unexpected automap input "+operand)
+            chunk=chunk.replace(operand,f"ps2::room::mapInput({operand},{index})")
+        guard="\n    if(!ps2::room::mapOwner(c.r[23].w[0]))goto "+stop[:-1]+";"
+        path.write_text('#include "ps2/rta_room.hpp"\n'+body[:a]+guard+chunk+body[b:])
 
     # Constructor arguments must already be copied into the actor's own
     # frame. Overwriting the source could move the summoner / map marker.

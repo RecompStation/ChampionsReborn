@@ -48,7 +48,7 @@ Getting started
    from the title screen.
 
 Deleting saves
-In the primary local window, highlight a save in Save Game or Load Saved
+In the primary local window, highlight a save in Load Saved
 Game and press Square / Xbox X (F by default). Delete save only keeps heroes for
 Import. Toggle a hero to DELETE HERO before confirming to remove them too.
 Heroes used by other saves are protected.
@@ -251,9 +251,13 @@ On Play, the installed version appears above the buttons. Check for updates to s
 
 Display and Visuals save changes automatically. Hover over a graphics setting for help. Choose Performance for fewer effects, Balanced for enhanced lighting and medium shadows, or Quality for dynamic lighting and high shadows. Presets leave display settings, color adjustments, texture packs and interface preferences unchanged. Restart the game after changing Graphics API, HD texture packs or frame rate. Controls and Online still use Apply to validate your changes.
 
+Turn on Hold to attack in Options > Gameplay to repeat basic attacks while holding the attack button. It starts off. Release and press again after a menu or interaction prompt.
+
 In Options > Gameplay > Camera and blocking, set Camera Combat Swivel, adjust camera rotation sensitivity (25% to 200%) or enable Toggle block. Press Block once to start blocking and again to stop. Hold to block is the default. The game remembers your last manual camera zoom.
 
 In Options > Visual > Loot and inventory, choose whether to show Ground Item Tooltips, Loot Beams, new gear highlights and the carry weight warning. Tooltips and beams start off. Highlights and the weight warning start on.
+
+Hold R3 (Xbox RS, keyboard C by default) while picking up equipment to equip it immediately. Normal equipment restrictions still apply. Hold L3 (Xbox LS, keyboard X by default) while comparing an item to check the second equipped weapon, ring or earring. Release to compare with the first again.
 
 Inventory remembers your last tab during play. New equipment has a gold tint until you highlight it. At 90% carry weight, your HUD shows your current weight and limit in gold. The warning turns red when full.
 
@@ -366,7 +370,7 @@ Everyone needs an updated launcher and game runner, matching gameplay updates, a
 
 1. Host a multiplayer room in the primary game window. Choose Select Mode > New Campaign > Champions of Norrath and select the difficulty.
 2. Everyone imports or creates a character. Guests with a compatible campaign join automatically. If the lobby shows No Saves, progress in that window is temporary. The host selects Start Game. Play continues in the existing game window.
-3. When the host saves, each guest with saves enabled can confirm a separate local checkpoint for solo play. Leave a free CON slot for the first guest save. Wait for everyone to finish saving before continuing. To resume, the host creates a fresh room and chooses Load Campaign and the saved CON world. Live reconnect remains unverified.
+3. When the host activates a savepoint, each player with saves enabled automatically saves a local copy with their own character. Check your own save message. If saving fails, ask the host to try again. To resume, the host creates a fresh room and chooses Load Campaign and the saved CON world. Live reconnect remains unverified.
 
 Universal saves
 
@@ -375,18 +379,23 @@ The first launcher window backs up and imports supported original and Reborn pro
 Saves
 Open Saves > Open save folder, or paste this path into Explorer
 %USERPROFILE%\Saved Games\Champions - Return to Arms
-At a save point use Square (default left mouse button). Choose Yes with
-Cross (Space) to open the slot list or No with Circle (E) to return.
-Use Up and Down to select an existing save or Create New Save Game
-when space is available. Press Cross to select. Replacing an existing
-save requires confirmation. Circle backs out without saving.
+Use Square (default left mouse button) at a savepoint. The first save
+creates a slot. Later saves update the current playthrough automatically.
+For a separate slot, choose Next save in the local pause menu under Options
+and switch it to New slot before activating the savepoint.
+Online, the host activates the savepoint for the party. Check your own
+save message and ask the host to retry if saving failed.
 Wait for saving to finish before quitting. The game sees a formatted card in memory.
 Both editions use Reborn/Universal. The first launcher window copies older
 profiles automatically and keeps backups in Reborn/Universal/Backups.
 Transfer the whole Universal folder with the game closed. Keep a separate
 backup of any existing destination. The latest ten writes are retained.
 The compatibility interface still has the original card capacity.
-Use Play and choose Load Saved Game from the title screen to resume.
+Highlight Continue to preview your most recent playable world, then select it to resume. Load Saved Game lets you pick another world and shows time played on the selected save and total time for each hero across campaigns. Tracking begins with this update. Save at a checkpoint to keep the time you have played.
+
+Select Character Statistics in the pause menu, or highlight a world in Load Saved Game and press L1 / LB (Left Shift by default). The pause menu includes your current session without saving. Use left and right to switch heroes. The overview shows each campaign's latest checkpoint, playtime and recorded difficulty clears. New statistics accumulate from saved sessions. Boss counts use recognizable boss models, and distance uses game units.
+
+Online, changing the minimap only affects your own screen. Local co-op still shares one map.
 Use the same Windows account for each session.
 
 Sharing

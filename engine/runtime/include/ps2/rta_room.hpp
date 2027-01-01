@@ -9,6 +9,7 @@
 #include <cstdlib>
 namespace ps2 {
 struct Cpu;
+bool commit_active_world();
 
 namespace room {
 inline std::atomic<unsigned> effectCount{0};
@@ -213,11 +214,14 @@ void openRoom(unsigned players,unsigned code,bool lobby=false);
 unsigned size();
 unsigned joined();
 unsigned seat();
+bool interactionVisible(unsigned pad);
+const unsigned char* statisticsHero(unsigned seat);
+void sampleStatistics(bool gameplay);
 unsigned retainedSlot(unsigned fallback);
 bool guestReturning();
 
-// Only the local pad's explicit Yes in the save-point browser can enable
-// persistent writes. A failed room remains protected until the title menu.
+// Only the local owner may publish a checkpoint. A failed room remains
+// protected until the title menu.
 struct SaveAccess {
     bool network=false, permitted=false, authoritative=false;
     bool recovering=false, interrupted=false;
@@ -227,7 +231,7 @@ struct SaveAccess {
     // logical owner separately so P4 and an extra player never alias.
     unsigned nativeOwner=0, nativeEpoch=0; // one based, zero for legacy sessions
     bool nativeBound=false;
-    void (*commitNative)()=nullptr;
+    bool (*commitNative)()=nullptr;
     bool stagedSave() const {return network && (authoritative || nativeOwner);}
     // Character checks run every 300 inputs and the launcher may return
     // the previous interval's result. Discard that first response after
@@ -282,9 +286,8 @@ struct SaveAccess {
     bool temporary() const {return network && (recovering || survivorChecks || interrupted || !permitted || (nativeOwner && !nativeBound));}
 };
 inline SaveAccess saveAccess;
-// Even values identify the current area. The low bit marks a confirmed
-// host publication. A late writer cannot signal a different area or room.
-inline std::atomic<unsigned> conSaveEpoch{2};
+void requestPartyCheckpoint();
+bool guestCheckpointRequested();
 
 // Mode 3 runs only on its owner's machine. Broadcast the outcome on the
 // synchronized pad timeline, never a slot number or a card image.
@@ -365,9 +368,13 @@ void finishDiscFrame();
 bool inDiscLoop();
 bool skipDiscPrediction();
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+bool mapOwner(unsigned slot);
+unsigned mapInput(unsigned original,unsigned index);
 unsigned localCameraAxis(unsigned original,unsigned axis);
 bool hudWeight(unsigned panel,float& carried,float& limit);
 #else
+inline bool mapOwner(unsigned){return true;}
+inline unsigned mapInput(unsigned original,unsigned){return original;}
 inline unsigned localCameraAxis(unsigned original,unsigned){return original;}
 inline bool hudWeight(unsigned,float&,float&){return false;}
 #endif
@@ -449,11 +456,18 @@ struct PrivateSave {
         // The online disc browser completes locally, without a mirrored
         // command. Only its successful exit may publish staged card pages.
         const bool localExit=stage==idleSave || (stage==exiting && outcome==1 && owner==saveAccess.local);
-        if(localExit && result==1 && phase()==playing && saveAccess.stagedSave()){
-            if(saveAccess.interrupted || (saveAccess.permitted && (saveAccess.temporary() || (nativeEvents.load()&512u))))
-                roomNotice.store("Save interrupted - reopen and try again");
-            else if(!saveAccess.temporary() && !(nativeEvents.load()&512u) && saveAccess.commitNative)
-                saveAccess.commitNative();
+        if(localExit && phase()==playing && saveAccess.network && !saveAccess.watching()){
+            const auto readOnly=std::getenv("RTA_READONLY");
+            if(readOnly && !std::strcmp(readOnly,"1"))
+                roomNotice.store("Temporary session - progress was not saved");
+            else if(saveAccess.interrupted || saveAccess.temporary() || (nativeEvents.load()&512u))
+                roomNotice.store("Checkpoint interrupted - try again");
+            else {
+                const bool staged=saveAccess.stagedSave();
+                const bool ok=result==1 && (!staged || (saveAccess.commitNative && saveAccess.commitNative()))
+                              && ps2::commit_active_world();
+                roomNotice.store(ok?"Checkpoint saved":"Checkpoint save failed - try again");
+            }
         }
         if(stage!=active || owner>=4 || outcome || phase()!=playing || owner!=saveAccess.local)return false;
         queued=true;

@@ -203,7 +203,8 @@ def checkpoint(book, run_id, campaign, layout, data, party, quest):
             world[pos:pos+HERO] = bytes(36)+data[pos+36:pos+68]+bytes(HERO-68)
     history=book["runs"].get(run_id,{}).get("defeats_v1")
     book["runs"][run_id] = dict(campaign=campaign, layout=layout, checkpoint=area(data),
-                                party=party, world=encode(world), quest=quest)
+                                party=party, world=encode(world), quest=quest,
+                                played_ms=book["runs"].get(run_id,{}).get("played_ms",0))
     if history is not None:book["runs"][run_id]["defeats_v1"]=history
 
 
@@ -221,7 +222,7 @@ def resume(book, key, campaign="rta", layout=LAYOUT):
     return bytes(data)
 
 
-def ingest(book, data, run_id=None, *, campaign="rta", layout=LAYOUT, importing=False, overwrite=False):
+def ingest(book, data, run_id=None, *, campaign="rta", layout=LAYOUT, importing=False, overwrite=False, new_id=None):
     # Never infer identity from names, slot numbers or matching legacy records.
     lookup = {} if importing else {v["token"]: k for k, v in book["heroes"].items()}
     party, quest = [], {}
@@ -253,7 +254,9 @@ def ingest(book, data, run_id=None, *, campaign="rta", layout=LAYOUT, importing=
         require((old["campaign"], old["layout"]) == (campaign, layout))
         if not overwrite and not set(filter(None, party)).intersection(old["party"]):
             run_id = None  # Keep the displaced party accessible from the library.
-    run_id = run_id or identifier()
+    if new_id:
+        require(not run_id and new_id not in book["runs"])
+    run_id = run_id or new_id or identifier()
     checkpoint(book, run_id, campaign, layout, data, party, quest)
     return run_id
 
@@ -812,8 +815,9 @@ def native_owner_slot(book, slots, before, owner, writer, con):
     index,=changed
     data=slots[index]
     rows=seats(data)
-    require(len(rows) in (1,4), "Unexpected native room card.")
-    pos=rows[0 if len(rows)==1 else min(player-1,3)]
+    row=0 if len(rows)==1 else min(player-1,3)
+    require(row<len(rows), "Unexpected native room card.")
+    pos=rows[row]
     record=data[pos:pos+HERO]
     check_hero(record)
     if record[:32]+record[80:88]!=identity:
@@ -844,7 +848,104 @@ def native_owner_slot(book, slots, before, owner, writer, con):
     return index,bytes(solo),hero,binding
 
 
-def save(root, items, *, con=False, mount=None, defeats=None, native_owner=None):
+COUNTERS=("kills","bosses","deaths","gold","distance")
+
+def record_statistics(book,key,writer,played):
+    # Receipts are cumulative within a clock epoch. Repeating a checkpoint
+    # or branching to a new slot must not credit the same events twice.
+    require(len(played) in (2,23) and all(0<=v<2**63 for v in played))
+    epoch,elapsed,*events=played
+    require(epoch>0)
+    completed=events.pop(0) if events else 0
+    require(completed<=3)
+    old=book.get("play_clock",{})
+    if old.get("id")!=[writer,epoch]:old={}
+    previous=old.get("ms",0)
+    delta=max(0,elapsed-previous)
+    prior=old.get("counts",[0]*20)
+    current=[max(a,b) for a,b in zip(prior,events)] if events else prior
+    book["play_clock"]=dict(id=[writer,epoch],ms=previous+delta,counts=current)
+    run=book["runs"][key]
+    run["played_ms"]=run.get("played_ms",0)+delta
+    campaign=run["campaign"]
+    for seat,hero in enumerate(run["party"]):
+        if not hero:continue
+        entry=book["heroes"][hero]
+        times=entry.setdefault("playtime_ms",{})
+        times[campaign]=times.get(campaign,0)+delta
+        stats=entry.setdefault("statistics",{}).setdefault(campaign,{})
+        for i,field in enumerate(COUNTERS,5*seat):
+            stats[field]=stats.get(field,0)+current[i]-prior[i]
+        if completed:stats["completed"]=stats.get("completed",0)|(1<<(completed-1))
+
+def finish_statistics(root,key,con,played):
+    # A finale may return straight to the title without a checkpoint.
+    # Only update metadata on a bound campaign owned by this session.
+    writer=os.environ["RTA_LIBRARY_SESSION"]
+    require(os.environ.get("RTA_READONLY")!="1" and re.fullmatch("[0-9a-f]{32}",writer))
+    with locked(root):
+        version=pointer(root)
+        book=read(root,version)
+        require(book["gameplay"]==os.environ["RTA_CONTENT_HASH"] and
+                (book["writer"]==writer or version==os.environ.get("RTA_LIBRARY_BASE")))
+        run=book["runs"][key]
+        require(run["campaign"]==("con" if con else "rta") and len(played)==23 and played[2])
+        record_statistics(book,key,writer,played)
+        commit(root,book,version,writer)
+
+def overview(root,index,*,active=None,played=None):
+    with locked(root):
+        version=pointer(root)
+        book=read(root,version)
+        require(not version or book["gameplay"]==os.environ["RTA_CONTENT_HASH"])
+        keys=worlds(book)
+        if active is None:
+            require(0<=index<len(keys))
+            party=list(filter(None,book["runs"][keys[index]]["party"]))
+        else:
+            # Apply the same checkpoint deltas to this private in-memory copy.
+            # Never write, claim a slot or match characters by display name.
+            key,con,*tokens=active
+            require(con in ("0","1") and 1<=len(tokens)<=4 and len(played)==23)
+            campaign="con" if con=="1" else "rta"
+            run=book["runs"].get(key,{})
+            saved=run.get("party",[]) if run.get("campaign")==campaign else []
+            known={h["token"]:k for k,h in book["heroes"].items()}
+            party=[]
+            for i,token in enumerate(tokens):
+                hero=known.get(token) if token!="-" else (saved[i] if i<len(saved) else None)
+                if not hero:
+                    hero=f"temporary-{i}"
+                    book["heroes"][hero]={}
+                party.append(hero)
+            book["runs"]["preview"]=dict(party=party,campaign=campaign)
+            record_statistics(book,"preview",os.environ["RTA_LIBRARY_SESSION"],played)
+        rows=[]
+        for hero in party:
+            entry=book["heroes"][hero]
+            stats=entry.get("statistics",{})
+            totals=[sum(values.get(field,0) for values in stats.values()) for field in COUNTERS]
+            row=struct.pack("<5Q",*totals)
+            for campaign in ("con","rta"):
+                mask=stats.get(campaign,{}).get("completed",0)
+                last=""
+                difficulty=0
+                for key in keys:
+                    run=book["runs"][key]
+                    if run["campaign"]!=campaign or hero not in run["party"]:continue
+                    level=max(1,decode(run["world"],SIZE)[0x6c])
+                    if run["checkpoint"]=="gameComplete":
+                        mask|=1<<(level-1)
+                    elif not last:
+                        difficulty=level
+                        last=location_title(run["checkpoint"],campaign=="con")
+                name=re.sub(r"[^ -~]|%","?",last).encode("ascii")[:47]
+                row+=struct.pack("<QBB48s",entry.get("playtime_ms",{}).get(campaign,0)//60000,
+                                 mask,difficulty,name)
+            rows.append(row.ljust(192,bytes(1)))
+        return (version or "0"*19).encode()+struct.pack("<I",len(rows))+b"".join(rows)
+
+def save(root, items, *, con=False, mount=None, defeats=None, native_owner=None, played=None):
     require(os.environ.get("RTA_READONLY") != "1", "Temporary instance.")
     writer = os.environ["RTA_LIBRARY_SESSION"]
     require(re.fullmatch("[0-9a-f]{32}", writer))
@@ -865,9 +966,18 @@ def save(root, items, *, con=False, mount=None, defeats=None, native_owner=None)
         # write, then retain its new run ID through asynchronous retries.
         retained=[]
         explicit_save=False
+        active=source=None
         if mount is not None:
-            expected,index,saving=mount
-            binding=[writer,expected,index,con,saving]
+            expected,index,saving,*reserved=mount
+            if reserved:
+                active,*branch=reserved
+                require(re.fullmatch("[0-9a-f]{32}",active))
+                if branch:
+                    source,=branch
+                    require(index==-1 and saving and re.fullmatch("[0-9a-f]{32}",source))
+                    if source in book["runs"]:
+                        require(book["runs"][source]["campaign"]==("con" if con else "rta"))
+            binding=[writer,expected,index,con,saving,*reserved]
             if book.get("world_mount")!=binding:
                 explicit_save=saving
                 require(expected==(version or "0"*19),"Stale world selection.")
@@ -877,19 +987,28 @@ def save(root, items, *, con=False, mount=None, defeats=None, native_owner=None)
                 # Remounting projects the selected world into slot zero.
                 # Carry untagged seats only from that exact world and session.
                 selected=native_slots(book,con)[0]
-                if same and saving and selected and selected in previous and "unmarked" in book:
-                    retained=book["unmarked"][previous.index(selected)]
+                if active:
+                    require(selected==active if selected else active not in book["runs"],"Save target changed.")
+                prior=source or selected
+                if same and saving and prior and prior in previous and "unmarked" in book:
+                    retained=book["unmarked"][previous.index(prior)]
                 book["world_mount"]=binding
                 same=False
         else:
             book.pop("world_mount",None)
         visible = book.setdefault("kelethin_slots",[None]*SLOTS) if con else book["visible"]
+        if active:
+            # A checkpoint card is a single-world projection. Reject an
+            # interrupted overwrite or a browser that wrote another slot.
+            require(visible[0] in (None,active) and not any(visible[1:]))
+            require(set(slots)=={0} or (not slots and not visible[0] and not native_owner),
+                    "Incomplete checkpoint. Existing campaigns were preserved.")
         before = book["last"] if same else {
             str(i): sha(data) for i, data in split(projection(book,con=con), US)[1].items()}
         if native_owner is not None:
-            require(root.name=="Universal" and mount is None and (not con or room==ROUTE_LAYOUT))
+            require(root.name=="Universal" and (mount is None or active) and (not con or room==ROUTE_LAYOUT))
             bound=native_owner_slot(book,slots,before,native_owner,writer,con)
-            if bound is None and settings==book["settings"]:return version
+            if bound is None and not explicit_save and settings==book["settings"]:return version
         if con and permanent_con(root):
             require(all(not key or i in slots for i,key in enumerate(visible)),
                     "Incomplete CON card. Existing campaigns were preserved.")
@@ -922,16 +1041,17 @@ def save(root, items, *, con=False, mount=None, defeats=None, native_owner=None)
                 require(latest == snapshot,
                         "This slot has older character data. Reload the saved game before saving.")
                 data = slots[i]
+                new_id=active if not key else None
                 overwrite=bool(mount is not None and saving and index>=0 and i==0 and key)
                 if native_owner is not None:
                     require(bound and bound[0]==i)
                     _,data,owner_hero,binding=bound
                     overwrite=bool(key)
-                elif key and book["unmarked"][i]:
+                elif (key or source) and book["unmarked"][i]:
                     # A newly created native hero has no handle until reloaded.
                     # Retain the binding for subsequent writes of the same seat.
                     data = bytearray(data)
-                    for pos, hero in zip(seats(data), book["runs"][key]["party"]):
+                    for pos, hero in zip(seats(data), book["runs"][key or source]["party"]):
                         if hero in book["unmarked"][i] and not any(data[pos+20:pos+32]):
                             prior = tagged(book["heroes"][hero])
                             if data[pos:pos+20] == prior[:20] and data[pos+80:pos+88] == prior[80:88]:
@@ -941,7 +1061,7 @@ def save(root, items, *, con=False, mount=None, defeats=None, native_owner=None)
                     location=BY_SLOT.get(area(data).lower())
                     require(location,"Unmapped CON checkpoint archive.")
                     canonical=location.encode().ljust(20,b"\0")+data[20:]
-                    current=ingest(book,canonical,key,campaign="con",layout=ROUTE_LAYOUT,overwrite=overwrite)
+                    current=ingest(book,canonical,key,campaign="con",layout=ROUTE_LAYOUT,overwrite=overwrite,new_id=new_id)
                     book["runs"][current]["entry"]="savepoint"
                 elif con:
                     require(area(data).lower()=="hub","Unsupported CON checkpoint archive.")
@@ -954,7 +1074,7 @@ def save(root, items, *, con=False, mount=None, defeats=None, native_owner=None)
                         current = ingest(book,canonical,key,campaign="con",layout=CON_HUB_LAYOUT)
                         book["runs"][current]["entry"] = "savepoint"
                 else:
-                    current = ingest(book,bytes(data),key,overwrite=overwrite)
+                    current = ingest(book,bytes(data),key,overwrite=overwrite,new_id=new_id)
                 if native_owner is not None:
                     hero,=book["runs"][current]["party"]
                     require(hero and owner_hero in (None,hero))
@@ -970,6 +1090,9 @@ def save(root, items, *, con=False, mount=None, defeats=None, native_owner=None)
                 # A selected overwrite can have identical native bytes. Never
                 # apply this exception to settings writes or unrelated slots.
                 book["runs"][key]["defeats_v1"]=encode(checked_defeats(defeats))
+                book["runs"][key]["saved_ns"]=time.time_ns()
+        if explicit_save and played is not None and visible[0]:
+            record_statistics(book,visible[0],writer,played)
         if con:
             book["last_con"] = True
         else:
@@ -1043,6 +1166,15 @@ def exclusive_heroes(book):
     return hero_usage(book)[1]
 
 
+def location_title(location,con):
+    title={"hub":"Plane of Tranquility","strife":"Field of Strife",
+           "blood1":"Plane of Blood","kelethin":"Kelethin","faydark1":"Lesser Faydark",
+           "gameComplete":"Completed Game"}.get(location,location.replace("_"," ").title())
+    if con:
+        from con_slots import area_title
+        title=area_title(location) or title
+    return title
+
 def world_rows(root):
     with locked(root):
         version=pointer(root)
@@ -1054,12 +1186,7 @@ def world_rows(root):
             run=book["runs"][key]
             con=run["campaign"]=="con"
             location=run["checkpoint"]
-            title={"hub":"Plane of Tranquility","strife":"Field of Strife",
-                   "blood1":"Plane of Blood","kelethin":"Kelethin","faydark1":"Lesser Faydark",
-                   "gameComplete":"Completed Game"}.get(location,location.replace("_"," ").title())
-            if con:
-                from con_slots import area_title
-                title=area_title(location) or title
+            title=location_title(location,con)
             # Four fixed 27-byte party records in the existing browser packet.
             # Keep the Reborn class tag so the host can resolve custom classes.
             party=bytearray()
@@ -1077,8 +1204,14 @@ def world_rows(root):
                 return re.sub(r"[^ -~]|%","?",text).encode("ascii")[:n-1].ljust(n,bytes(1))
             difficulty=decode(run["world"],SIZE)[0x6c]
             stamp=time.strftime("%Y-%m-%d %H:%M",time.localtime(run["saved_ns"]/1e9)) if run.get("saved_ns") else ""
+            # The 16-character date and its terminator leave fifteen bytes
+            # in each fixed browser row for five little-endian minute counts.
+            minutes=[run.get("played_ms",0)]
+            minutes.extend(sum(book["heroes"][key].get("playtime_ms",{}).values())
+                           for key in filter(None,run["party"]))
+            times=b"".join(min(ms//60000,0xffffff).to_bytes(3,"little") for ms in minutes)
             rows.append(bytes([con,status])+field(title,48)+party.ljust(108,b"\0")+
-                        bytes([difficulty])+field(stamp,32)+bytes([mask]))
+                        bytes([difficulty])+field(stamp,17)+times.ljust(15,bytes(1))+bytes([mask]))
         return (version or "0"*19).encode()+struct.pack("<I",len(rows))+b"".join(rows)
 
 
@@ -1159,18 +1292,30 @@ def delete_world(root, expected, index, con, mask, card_con):
         return card
 
 
-def mount_world(root, expected, index, con, saving, *, lobby=False, with_defeats=False):
+def mount_world(root, expected, index, con, saving, *, lobby=False, with_defeats=False,
+                active=None, with_binding=False):
     """Bind one checked world to the native browser without deleting other runs."""
     with locked(root):
+        if active is not None:
+            require(saving and with_binding and not lobby and (active=="-" or re.fullmatch("[0-9a-f]{32}",active)))
+            expected=pointer(root) or "0"*19
         book,_=checked_browser(root,expected,lobby_read=lobby and not saving)
+        if active is not None:
+            # Resolve under the same lock as projection. A deleted world
+            # becomes a new save, never the next row or another hero's run.
+            index=worlds(book).index(active) if active in book["runs"] else -1
         if con:
             require(check_con_session(book,root)==ROUTE_LAYOUT)
         bind_world(book,index,con,saving)
         def result(data):
-            if not with_defeats:return data
             key=native_slots(book,con)[0]
-            kills=b"" if saving else decode(book["runs"][key].get("defeats_v1",""))
-            return struct.pack("<I",len(kills))+kills+data
+            if with_defeats:
+                kills=b"" if saving else decode(book["runs"][key].get("defeats_v1",""))
+                data=struct.pack("<I",len(kills))+kills+data
+            if with_binding:
+                # Reserve the first save's ID without publishing an empty run.
+                return struct.pack("<19si32s?",expected.encode(),index,(key or identifier()).encode(),not book["runs"])+data
+            return data
         if lobby:
             # Serialize only the selected world. Never install a guest card or
             # persist the temporary binding on the hosting player's library.

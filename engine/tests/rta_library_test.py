@@ -60,6 +60,85 @@ class Library(unittest.TestCase):
         os.environ.update(RTA_LIBRARY_SESSION=lib.identifier(), RTA_LIBRARY_GAME=game,
                           RTA_LIBRARY_BASE=lib.prepare(self.root))
 
+    def test_active_checkpoint(self):
+        """Real helper stream. IDs survive reordering, regional changes, and Save As."""
+        from con_slots import SLOTS
+        assets=self.home/"assets"
+        assets.mkdir()
+        (assets/"campaign.txt").write_text("".join(
+            f"{slot} {room} 4096 128 1024 1\n" for room,slot in SLOTS.items()))
+        os.environ.update(RTA_NATIVE_PARTY="8",RTA_NATIVE_PARTY_SAVES="1",RTA_INSTANCE="1",
+                          RTA_SAVES=str(self.root),RTA_CON_LIBRARY=str(self.root),
+                          RTA_CON_ASSETS=str(assets),RTA_CON_ROUTE_CHECKPOINTS="1",
+                          RTA_CON_CHECKPOINTS="1",RTA_CON_TEST_HUB="")
+        def pipe(*args,data=b""):
+            return subprocess.check_output([sys.executable,"-I","-B","-S",saves.__file__,*map(str,args),
+                                            "--defeats"],input=data)
+        def checkpoint(active,level,player=0,source=None):
+            header=pipe("active-prefix",int(con),active)
+            generation,index,key,empty=struct.unpack("<19si32s?",header[:56])
+            self.assertEqual(empty,not self.book()["runs"])
+            data=sample(level)
+            raw=mc.make_card(time.localtime(),items=items(lib.REGIONS[os.environ["RTA_LIBRARY_GAME"]],[data]))
+            args=["store-world"]
+            identity=b""
+            if player:
+                args=["store-native-owner",player,19,int(con)]
+                identity=data[P:P+32]+data[P+80:P+88]
+            pipe(*args,generation.decode(),index,int(con),1,key.decode(),*([source] if source else []),
+                 "--played",1,level*60000,0,level,1,2,300,450,*([0]*15),data=bytes(4)+identity+raw)
+            self.assertIn(key.decode(),self.book()["runs"])
+            return key.decode()
+        for con in (False,True):
+            self.session("rta")
+            first=checkpoint("-",18)
+            self.assertEqual(first,checkpoint(first,19))
+            self.assertEqual(self.book()["runs"][first]["played_ms"],19*60000)
+            row=lib.world_rows(self.root)[23:215]
+            self.assertEqual(int.from_bytes(row[176:179],"little"),19)
+            self.assertEqual(int.from_bytes(row[179:182],"little"),19)
+            details=pipe("world-overview",0)[23:]
+            self.assertEqual(struct.unpack_from("<5Q",details),(19,1,2,300,450))
+            self.assertEqual(struct.unpack_from("<QBB",details,40 if con else 98),(19,0,1))
+            before=lib.pointer(self.root)
+            def preview(key,*tokens):
+                return pipe("active-overview",key,int(con),*tokens,"--played",1,21*60000,0,
+                            23,1,2,345,490,*([0]*15))[23:]
+            live=preview(first,"-","-")
+            self.assertEqual(len(live),384)
+            self.assertEqual(struct.unpack_from("<5Q",live),(23,1,2,345,490))
+            self.assertEqual(struct.unpack_from("<Q",live,40 if con else 98),(21,))
+            self.assertEqual(struct.unpack_from("<5Q",live,192),(0,)*5)
+            token=self.book()["heroes"][self.book()["runs"][first]["party"][0]]["token"]
+            self.assertEqual(preview("-",token),live[:192])
+            self.assertEqual(lib.pointer(self.root),before)
+            self.assertEqual(pipe("world-overview",0)[23:],details)
+            branch=checkpoint("-",20,source=first)
+            self.assertEqual(struct.unpack_from("<5Q",pipe("world-overview",0),23),(20,1,2,300,450))
+            self.assertEqual(self.book()["runs"][branch]["played_ms"],60000)
+            self.assertNotEqual(first,branch)
+            book=self.book()
+            self.assertEqual(book["runs"][first]["party"],book["runs"][branch]["party"])
+            self.assertEqual(lib.worlds(book)[0],branch)
+            self.session("rta-eu-101")
+            index=lib.worlds(book).index(first)
+            header=pipe("world-prefix",lib.pointer(self.root),index,int(con),0,"--binding")
+            self.assertEqual(header[23:55].decode(),first)
+            for seat in (2,8):
+                guest=checkpoint("-",21,seat)
+                self.assertEqual(guest,checkpoint(guest,22,seat))
+                self.assertEqual(book["runs"][first],self.book()["runs"][first])
+            self.assertEqual(first,checkpoint(first,23))
+            pipe("finish-statistics",first,int(con),"--played",1,24*60000,1,24,1,2,300,450,*([0]*15))
+            self.assertEqual(pipe("world-overview",0)[23+(40 if con else 98)+8],1)
+            self.assertEqual(lib.worlds(self.book())[0],first)
+            self.assertEqual(self.book()["runs"][branch],book["runs"][branch])
+            lib.delete_world(self.root,lib.pointer(self.root),0,con,0,con)
+            self.assertNotEqual(first,checkpoint(first,24))
+            self.assertEqual(self.book()["runs"][branch],book["runs"][branch])
+            with self.assertRaises(ValueError):
+                lib.mount_world(self.root,None,-1,not con,True,active=branch,with_binding=True)
+
     def test_native_party_owner(self):
         from con_slots import SLOTS
         assets=self.home/"assets"
@@ -92,6 +171,10 @@ class Library(unittest.TestCase):
                             if i!=min(player-1,3):image[pos:pos+4]=b"Peer"
                         def write(data,who=owner,other=sample(12)):
                             return lib.save(self.root,items(code,[other,bytes(data)]),con=con,native_owner=who)
+                        if player in (2,3):
+                            # Standard room snapshots may contain just the occupied seats.
+                            struct.pack_into("<H",image,0x6a,player)
+                            struct.pack_into("<I",image,0x31c,player)
                         version=write(image)
                         self.assertEqual(version,write(image))
                         after=self.book()

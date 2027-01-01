@@ -246,15 +246,21 @@ void latch_pads() {
     static comfort::BlockLatch blocks[4];
     const bool network=room::phase()==room::playing;
     const auto generation=comfort::resetInput.load();
-    const bool toggling=comfort::toggleBlock && comfort::focused &&
+    static comfort::AttackRepeat attacks[4];
+    const bool gameplay=comfort::focused &&
         (network || room::phase()==room::idle) && room::naming<0 &&
         !ld8(room::regional(0x44f208,0x450b08)) && !ld32(room::regional(0x41b4f4,0x41cdf4)) &&
         !ld32(room::regional(0x4f3f48,0x4f5848)) && !pointer::snapshot().live(g_frames);
     const unsigned party=room::regional(0x4d8ae0,0x4da3e0);
+    room::sampleStatistics(gameplay);
+    comfort::playClock.tick(gameplay && ld32(party) && ld32(party+16+0x43d8));
     for(unsigned i=0;i<4;++i){
-        const bool active=toggling && pads[i].connected && (network?i==0:i<ld32(party)) &&
+        comfort::rawButtons[i]=comfort::focused && pads[i].connected?pads[i].buttons:0;
+        const bool active=gameplay && pads[i].connected && (network?i==0:i<ld32(party)) &&
             ld32(party+16+0x43d8+0x4c30*i) && !(pads[i].buttons&9);
-        if(blocks[i].process(pads[i].buttons,active,generation))apply|=1u<<i;
+        const bool repeat=active && comfort::holdAttack && !room::interactionVisible(i);
+        if(attacks[i].process(pads[i].buttons,repeat))apply|=1u<<i;
+        if(blocks[i].process(pads[i].buttons,active && comfort::toggleBlock,generation))apply|=1u<<i;
     }
     static bool online=false;
     static unsigned remoteSeats=0, ownedSlot=0;

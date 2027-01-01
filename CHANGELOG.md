@@ -1,3 +1,14 @@
+# Champions Reborn 0.6.1
+
+- **Vote to skip cutscenes.** Each connected player presses Start once per skippable scene. The host skips only when everyone agrees. Interactive dialogue is unchanged. Large skips now send more compact updates to prevent input sync failures.
+- **Change your own settings online.** Open **Pause → Options** to adjust camera sensitivity, blocking, Hold to attack, vibration, background muting, chat timestamps and loot and inventory preferences. The room keeps playing.
+- **Recover from a multiplayer freeze.** The game can now recover a missed drawing notification when opening the level-up points menu.
+- **See missing chests and scenery.** Fixed rendering issues that could leave props and parts of walls invisible while they still blocked movement or offered an interaction.
+
+Use **Check for updates** and keep your ISOs available for the rebuild. Update everyone in the room to 0.6.1 before playing together, especially when skipping cutscenes.
+
+Multiplayer options were tested in two- and eight-player local rooms across US and European editions of both campaigns. Linux support is experimental. Linux and Steam Deck gameplay remain unverified.
+
 # Champions Reborn 0.6.0
 
 - **Save and resume faster.** Activate a savepoint once. The first save creates a slot and later saves update only that playthrough. In local play, choose **Pause → Options → Next save → New slot** for a separate checkpoint. Online, the host saves for the party. Each player should wait for their own **Game saved** message.

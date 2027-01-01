@@ -189,6 +189,12 @@ partial class Champions {
         TextAt(page,0,297,744,DevOriginal?"Developer mode: Original renderer, offline Return to Arms only.":profile is {Enhanced:false}?"Experimental edition. Original menus and local play only. Saves are separate.":
             selected && campaign?.folder==null?campaign?.reason??"Build Return to Arms first.":"",10,true);
         Btn(page,0,354,174,"Play",async ()=>await Run(),true).Enabled=ready;
+        var shots=Btn(page,184,354,200,"Screenshots (F12)",()=>{
+            var folder=Directory.CreateDirectory(Path.Combine(saveRoot,"Screenshots"));
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder.FullName){UseShellExecute=true});
+        });
+        Hint(shots,"Open screenshots folder. Press F12 in game to save a PNG.");
+        versionLine=TextAt(page,0,324,740,VersionText(),11,true,26);
         if(primary)UpdateControls();
     }
 }

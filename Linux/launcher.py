@@ -236,15 +236,6 @@ def configure_controllers(env):
     return "desktop"
 
 
-def glyph_settings(data):
-    try:
-        if (data/"glyphs.txt").read_bytes().strip()==b"xbox":
-            return "xbox"
-    except OSError:
-        pass
-    return "playstation"
-
-
 def profile_name(data):
     try:
         value=(data/"profile-name.txt").read_text().strip()
@@ -579,7 +570,6 @@ def run_session(options, number, resources):
         env.setdefault("PS2_TEX_OVERRIDE_DIR",str(index))
     env.pop("RTA_LAUNCH_SLOT",None)
     launch_source=configure_controllers(env)
-    env["RTA_GLYPHS"]=glyph_settings(data)
     env["RTA_CONFIRM_CAMPAIGN"]="1" if confirm_campaign(data) else "0"
     env["RTA_PROFILE_NAME"]=profile_name(data)
     env["RTA_CHAT_PAD"]=str(chat_pad(data))
@@ -675,8 +665,6 @@ def run_session(options, number, resources):
                 elif quick[1]=="scale" and quick[2]!="0":
                     scale=int(quick[2])
                 settings.write_text(f"{mode} {aspect} {scale} {full}")
-            if line.strip() in ("[rta-glyphs] xbox","[rta-glyphs] playstation"):
-                (data/"glyphs.txt").write_text(line.split()[1])
             match=re.fullmatch(r"\[rta-display\] (\d{1,3} \d \d \d)\s*",line)
             if match and valid_display(*map(int,match[1].split())):
                 settings.write_text(match[1])

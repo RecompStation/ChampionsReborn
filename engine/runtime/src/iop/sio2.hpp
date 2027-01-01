@@ -11,6 +11,7 @@ class Stream;
 }
 
 namespace ps2::iop::sio2 {
+inline thread_local bool checkpointIO=false;
 
 void state(ps2::state::Stream &s);
 

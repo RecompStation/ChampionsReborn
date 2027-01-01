@@ -1,4 +1,6 @@
 #include "ps2/rta_room.hpp"
+#include "ps2/rta_comfort.hpp"
+#include "ps2/rta_pointer.hpp"
 #include "ps2/rta_campaign.hpp"
 #include "ps2/rta_speech.hpp"
 #include "dmac.hpp"
@@ -239,6 +241,34 @@ void latch_pads() {
 #if defined(_WIN32) || defined(__linux__) && !defined(__EMSCRIPTEN__)
     room::expireName(g_frames);
     room::align(g_frames);
+    // Convert local presses before recording or synchronizing. A remote hero's
+    // buttons have already been processed by their own client.
+    static comfort::BlockLatch blocks[4];
+    const bool network=room::phase()==room::playing;
+    const auto generation=comfort::resetInput.load();
+    static comfort::AttackRepeat attacks[4];
+    const bool gameplay=comfort::focused &&
+        (network || room::phase()==room::idle) && room::naming<0 &&
+        !ld8(room::regional(0x44f208,0x450b08)) && !ld32(room::regional(0x41b4f4,0x41cdf4)) &&
+        !ld32(room::regional(0x4f3f48,0x4f5848)) && !pointer::snapshot().live(g_frames);
+    const bool fastCard=room::fastCheckpoint(room::phase(),
+        ld32(room::regional(0x88d3a0,0x88fda0)),ld8(room::regional(0x4f923c,0x4fab3c)));
+    if(network && fastCard!=iop::sio2::checkpointIO && std::getenv("RTA_FIFTH_TRACE"))
+        std::fprintf(stderr,"[mc] checkpoint acceleration %s frame=%llu\n",fastCard?"on":"off",
+                     static_cast<unsigned long long>(g_frames));
+    iop::sio2::checkpointIO=fastCard;
+    const unsigned party=room::regional(0x4d8ae0,0x4da3e0);
+    room::sampleStatistics(gameplay);
+    comfort::playClock.tick(gameplay && ld32(party) && ld32(party+16+0x43d8));
+    for(unsigned i=0;i<4;++i){
+        comfort::rawButtons[i]=comfort::focused && pads[i].connected?pads[i].buttons:0;
+        const bool active=gameplay && pads[i].connected && (network?i==0:i<ld32(party)) &&
+            (network?room::statisticsHero(0)!=nullptr:ld32(party+16+0x43d8+0x4c30*i)!=0) && !(pads[i].buttons&9);
+        comfort::pickup[i].sample(pads[i].buttons&0x8000,active);
+        const bool repeat=active && comfort::holdAttack && !(pads[i].buttons&0x8000);
+        if(attacks[i].process(pads[i].buttons,repeat))apply|=1u<<i;
+        if(blocks[i].process(pads[i].buttons,active && comfort::toggleBlock,generation))apply|=1u<<i;
+    }
     static bool online=false;
     static unsigned remoteSeats=0, ownedSlot=0;
     static unsigned saveDrain=0;

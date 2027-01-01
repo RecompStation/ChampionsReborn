@@ -22,10 +22,14 @@ inline constexpr int iconSlot(unsigned code){
            code>=131 && code<=136 ? int(code)-127 : -1;
 }
 
+inline constexpr bool steamDeckPad(unsigned vendor,unsigned product,std::string_view name){
+    return (vendor==0x28de && product==0x1205) || name.find("Steam Deck")!=std::string_view::npos;
+}
+
 struct Activity {
     unsigned keys=0, buttons=0;
     int direction[6]{};
-    void sample(unsigned nextKeys,unsigned nextButtons,const int (&axes)[6]){
+    bool sample(unsigned nextKeys,unsigned nextButtons,const int (&axes)[6]){
         bool pad=(nextButtons & ~buttons)!=0;
         for(int i=0;i<6;++i){
             int v=axes[i], old=direction[i];
@@ -36,6 +40,7 @@ struct Activity {
         if(pad)keyboard=false;
         else if(nextKeys & ~keys)keyboard=true;
         keys=nextKeys;buttons=nextButtons;
+        return pad;
     }
 };
 

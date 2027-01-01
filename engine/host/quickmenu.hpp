@@ -45,14 +45,21 @@ struct Picture {
 };
 
 struct ChatWindow {
-    struct Message {unsigned seat; std::string name,text;};
+    struct Message {unsigned seat; std::string name,text;std::string time{};};
     std::vector<Message> history;
+    static constexpr unsigned capacity=100;
+    unsigned offset=0;
+    void scroll(int distance){
+        int next=int(offset)+distance;
+        offset=next<=0 || history.empty()?0:unsigned(next)>=history.size()?unsigned(history.size()-1):unsigned(next);
+    }
     unsigned session=0,local=0;
     std::uint32_t lastMessage=0;
     bool visible=false;
     void receive(Message message,std::uint32_t now){
-        if(history.size()>=12)history.erase(history.begin());
+        if(history.size()>=capacity)history.erase(history.begin());
         history.push_back(std::move(message));
+        if(offset)scroll(1);
         lastMessage=now;
         visible=true;
     }

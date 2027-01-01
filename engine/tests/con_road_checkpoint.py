@@ -90,13 +90,11 @@ def import_checkpoint(source,root,output,run,clear):
         rows.extend(line for line in village if line.startswith("p1 ") and 3356<=int(line.split()[1])<stop)
     rows.append(f"p1 {stop} 0000 128 128 128 128 255 255 1")
     press(save+100,"8000")
-    for delta in (550,950,1400,1850):
-        press(save+delta)
     rows[7:]=sorted(rows[7:],key=lambda line:int(line.split()[1]))
     pad=output/"import.pad"
     pad.write_text("\n".join(rows+[f"e {end}"])+"\n")
     trace=run("import",end+1,["--replay",pad])
-    assert "[import-preview]" in trace and "[mc] folder save committed" in trace
+    assert "[import-preview]" in trace and trace.count("[checkpoint] committed")==1
     saved=lib.read(root,lib.pointer(root))
     campaign,=saved["runs"].values()
     assert campaign["campaign"]=="con" and campaign["checkpoint"]=="kelethin"
@@ -135,7 +133,7 @@ def verify_greater_route(trace):
     for stage in stages:
         cursor = trace.index("[campaign] "+stage, cursor)+len(stage)
     assert trace.count("[campaign] fay2 meshes=")==1
-    assert trace.count("[mc] folder save committed")==4
+    assert trace.count("[checkpoint] committed")==4
     assert "fall recovery" not in trace
     # The entrance has two badgers. Check distinct actors rather than two
     # samples of the same death animation.
@@ -145,6 +143,14 @@ def verify_greater_route(trace):
     chamber = caves.split("[campaign] nitdung2 meshes=",1)[1].split("[campaign] village read",1)[0]
     leader = re.search(r"actor=(\w+) .*mesh=goblin\.vif state=0 xyz=-721\.0,3716\.4,",chamber)
     assert leader and leader[1] in re.findall(dead+r"goblin\.vif state=20 ",chamber)
+
+
+def updated_run(before, worlds):
+    # All of these replays load the first visible world from a copied library.
+    key=lib.worlds(before)[0]
+    assert before["runs"].keys()==worlds.keys()
+    assert {k for k in worlds if worlds[k]!=before["runs"][k]}=={key}
+    return key
 
 
 def greater_checkpoint(source,root,run):
@@ -165,8 +171,7 @@ def greater_checkpoint(source,root,run):
     saved = lib.pointer(root)
     assert saved!=version and lib.intact_generation(root/saved)
     worlds = lib.read(root,saved)["runs"]
-    assert sorted(w["checkpoint"] for w in worlds.values())==[
-        "faydark1","faydark2","goblin1_f1","goblin1_f2","kelethin"]
+    assert worlds[updated_run(before,worlds)]["checkpoint"]=="faydark2"
     assert all(w["campaign"]=="con" and w["party"]==[hero] for w in worlds.values())
     reload = run("reload",2850,["--press","300:start","--press","600:down:6",
         "--press","670:down:6","--press","750:cross:6","--press","1680:cross:6"])
@@ -202,13 +207,12 @@ def forest_checkpoint(source,root,run,*,caves=False):
         assert not any("speech "+cue in trace for cue in cues)
     else:
         assert re.findall(r"\[campaign\] speech (\w+)",trace)==cues
-        assert trace.index("speech "+cues[-1]) < trace.index("[mc] folder save committed")
-    assert trace.count("[mc] folder save committed")==1
+        assert trace.index("speech "+cues[-1]) < trace.index("[checkpoint] committed")
+    assert trace.count("[checkpoint] committed")==1
     saved = lib.pointer(root)
     assert saved!=version and lib.intact_generation(root/saved)
     worlds = lib.read(root,saved)["runs"]
-    assert before["runs"].keys() < worlds.keys() and len(worlds)==count+1
-    new, = worlds.keys()-before["runs"].keys()
+    new = updated_run(before,worlds)
     assert worlds[new]["campaign"]=="con" and worlds[new]["party"]==[hero]
     if caves:
         assert worlds[new]["checkpoint"]=="orccave1"
@@ -275,12 +279,11 @@ def cave_checkpoint(source,root,run,*,gate=False,return_forest=False):
         assert "frame=53400 player=-6856.38,-5468.98,3.85" in trace
         assert "frame=53600 player=-6864.56,-5212.21,0.00" in trace
         if return_forest:
-            assert trace.count("[mc] folder save committed")==1
+            assert trace.count("[checkpoint] committed")==1
             assert "frame=89900 player=-2535.54,2771.60,-132.00" in trace
             assert "frame=99300 player=5960.52,-3341.71,-120.00" in trace
             worlds = lib.read(root,lib.pointer(root))["runs"]
-            assert before["runs"].keys() < worlds.keys()
-            new, = worlds.keys()-before["runs"].keys()
+            new = updated_run(before,worlds)
             assert worlds[new]["checkpoint"]=="faydark2"
             assert worlds[new]["campaign"]=="con" and worlds[new]["party"]==[hero]
             forest_gate_reload(root,run)
@@ -289,12 +292,11 @@ def cave_checkpoint(source,root,run,*,gate=False,return_forest=False):
         assert lib.pointer(source)==version and lib.intact_generation(source/version)
         print("Forest gate scene and return to Orc Caves 3 passed")
         return
-    assert trace.count("[mc] folder save committed")==1
+    assert trace.count("[checkpoint] committed")==1
     saved = lib.pointer(root)
     assert saved!=version and lib.intact_generation(root/saved)
     worlds = lib.read(root,saved)["runs"]
-    assert before["runs"].keys() < worlds.keys()
-    new, = worlds.keys()-before["runs"].keys()
+    new = updated_run(before,worlds)
     assert worlds[new]["campaign"]=="con" and worlds[new]["party"]==[hero]
     assert worlds[new]["checkpoint"]=="orccave2"
     position = re.search(r"frame=20000 player=([-\d.,]+)",trace)[1]
@@ -353,13 +355,13 @@ def check(iso, assets, output,source=None,clear=False,greater=None,river=None,or
             stop=129465
             rows=[s for s in pad.read_text().splitlines() if not s.startswith("e ") and
                   (not s.startswith("p1 ") or int(s.split()[1])<stop)]
-            for dt,key in ((0,"0000"),(100,"8000"),(550,"4000"),(950,"4000"),(1400,"4000"),(1850,"4000")):
+            for dt,key in ((0,"0000"),(100,"8000")):
                 rows.extend([f"p1 {stop+dt} {key} 128 128 128 128 255 255 1",
                              f"p1 {stop+dt+6} 0000 128 128 128 128 255 255 1"])
             pad.write_text("\n".join(rows+[f"e {stop+2350}"])+"\n")
             trace=run("walk",stop+2351,["--replay",pad])
             assert "[campaign] village read cleared=1" in trace
-            assert "[mc] folder save committed" in trace
+            assert trace.count("[checkpoint] committed")==1
         version=lib.pointer(root)
         book=lib.read(root,version)
         key,=book["runs"]

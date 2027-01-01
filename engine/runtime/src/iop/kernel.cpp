@@ -715,13 +715,26 @@ void run(std::uint64_t ee_cycles) {
         if (!g_events.empty() && g_events.top().at > g_now)
             budget = std::min<std::int64_t>(budget, static_cast<std::int64_t>(g_events.top().at - g_now));
         if (budget <= 0) budget = 1;
+        // Give only the card driver more instructions per slice during a
+        // local checkpoint. Keep device clocks, DMA and audio at normal speed.
+        bool fastCard=false;
+        if(sio2::checkpointIO && !g_suspended){
+            for(const auto& [id,m]:g_modules){
+                if(g_cpu.pc-m.base<m.size){
+                    fastCard=m.name=="MCMAN" || m.name=="MCSERV";
+                    break;
+                }
+            }
+        }
+        if(fastCard)budget*=8;
         const std::int64_t given = budget;
         {
             const cost::Timer exec_time(cost::kIopExec);
             execute(g_cpu, budget);
         }
         if (cost::on()) cost::g_exec_cycles += static_cast<std::uint64_t>(given - std::max<std::int64_t>(0, budget));
-        g_now += static_cast<std::uint64_t>(std::max<std::int64_t>(1, given - std::max<std::int64_t>(0, budget)));
+        const auto used=given-std::max<std::int64_t>(0,budget);
+        g_now+=static_cast<std::uint64_t>(std::max<std::int64_t>(1,fastCard?(used+7)/8:used));
     }
 }
 

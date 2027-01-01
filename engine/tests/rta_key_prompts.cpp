@@ -294,6 +294,10 @@ int main(){
     keyboardLayout();
     hdIcons();
     menuPointer();
+    static_assert(steamDeckPad(0x28de,0x1205,""));
+    static_assert(steamDeckPad(0,0,"Steam Deck Controller"));
+    static_assert(!steamDeckPad(0,0,"Generic Controller"));
+    static_assert(!steamDeckPad(0,0,"Nintendo Switch Pro Controller"));
     Activity device;
     int axes[6]{};
     device.sample(1,0,axes);
@@ -307,7 +311,11 @@ int main(){
     assert(!keyboard);
     device.sample(3,0,axes);
     assert(keyboard);
-    device.sample(3,1,axes);
+    assert(device.sample(3,1,axes));
+    assert(!device.sample(3,1,axes)); // held inputs cannot steal prompts
+    Activity other;
+    assert(other.sample(0,2,axes));
+    assert(!device.sample(3,1,axes));
     assert(!keyboard);
     using namespace glyphs;
     check("med",med,medMarker,medColors,medSizes);

@@ -7,6 +7,7 @@
 #include "champions/platform.hpp"
 #include "ps2/disc.hpp"
 #include <SDL.h>
+#include "focus_audio.hpp"
 #include <cstdio>
 #include <vector>
 #include <cstring>
@@ -26,6 +27,7 @@ std::vector<Byte> readTrack(const char* name,unsigned limit){
 }
 using champions::platform::StereoStream;
 struct AudioFeed {
+    ps2::comfort::FocusGain gain;
     StereoStream* stream{};
     unsigned submitted{};
     std::atomic<unsigned> played{};
@@ -36,6 +38,7 @@ void feed(void* client,Uint8* dst,int bytes){
     audio.played.store(audio.submitted,std::memory_order_relaxed);
     std::memset(dst,0,bytes);
     audio.submitted+=static_cast<unsigned>(audio.stream->read({reinterpret_cast<std::int16_t*>(dst),std::size_t(bytes)/2}));
+    audio.gain.apply(reinterpret_cast<std::int16_t*>(dst),std::size_t(bytes)/4);
 }
 struct Player {
     AudioFeed audioFeed;
@@ -60,6 +63,7 @@ struct Player {
         window=SDL_CreateWindow("Champions",SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,
                                 int(f.width),int(f.height),SDL_WINDOW_RESIZABLE|SDL_WINDOW_ALLOW_HIGHDPI);
         if(!window)return false;
+        ps2::comfort::updateFocus(window);
         renderer=SDL_CreateRenderer(window,-1,0);
         if(!renderer || SDL_RenderSetLogicalSize(renderer,f.width,f.height))return false;
         texture=SDL_CreateTexture(renderer,SDL_PIXELFORMAT_IYUV,SDL_TEXTUREACCESS_STREAMING,f.width,f.height);
@@ -77,6 +81,7 @@ struct Player {
     bool poll(){
         SDL_Event event;
         while(SDL_PollEvent(&event)){
+            if(event.type==SDL_WINDOWEVENT)ps2::comfort::updateFocus(window);
             if(event.type==SDL_QUIT || event.type==SDL_CONTROLLERBUTTONDOWN ||
                (event.type==SDL_KEYDOWN && !event.key.repeat))return false;
         }
@@ -147,7 +152,10 @@ int discMovie(const char* iso,bool verify){
         std::fprintf(stderr,"Movie unavailable (%zu bytes, %zu samples)\n",data.size(),audio.frames*2);
         return 1;
     }
-    if(!verify)return Player{}.play(*stream,audio);
+    if(!verify){
+        ps2::comfort::load();
+        return Player{}.play(*stream,audio);
+    }
     Picture pic;
     auto fmt=stream->format();
     unsigned count=0,changes=0,previous=0;

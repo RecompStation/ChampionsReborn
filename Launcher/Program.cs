@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 
-record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,bool XboxGlyphs=false,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true,int GraphicsApi=0,int RenderHz=0,int Tone=-1,int Geometry=0,bool ShowFps=false,int ShadowQuality=2,bool GroundDetails=false,bool LootBeams=false,int WindowMode=-1);
+record Settings(int Height=1, int Scale=0, bool Full=false, string Pad="01234567",int Aspect=0,int WidthPx=0,int HeightPx=0,int ChatPad=4,string ProfileName="Player",bool ConfirmCampaignDownloads=false,bool NativeMesh=false,int Visual=-1,bool FullContent=false,int Theme=0,bool ShuffleThemes=false,bool ShowCharacters=true,int GraphicsApi=0,int RenderHz=0,int Tone=-1,int Geometry=0,bool ShowFps=false,int ShadowQuality=2,bool GroundDetails=false,bool LootBeams=false,int WindowMode=-1);
 partial class Champions : Form, IMessageFilter {
     static readonly string home=AppContext.BaseDirectory, engine=Path.Combine(home,"engine"),
         disc=Path.Combine(home,"disc.path"),
@@ -556,7 +556,7 @@ partial class Champions : Form, IMessageFilter {
     object PageSource(int n)=>n switch {
         0=>(DeviceDpi,iso,profile,Ready(),conIso,campaign,language,File.Exists(conIso),File.Exists(iso),File.Exists(exe),File.Exists(automatic)),
         1=>(DeviceDpi,settings.Aspect,settings.WidthPx,settings.HeightPx,settings.Scale,DisplayMode(settings),settings.ShowFps,settings.RenderHz),
-        2=>(DeviceDpi,settings.Pad,settings.XboxGlyphs,File.GetLastWriteTimeUtc(keys)),
+        2=>(DeviceDpi,settings.Pad,File.GetLastWriteTimeUtc(keys)),
         4=>(DeviceDpi,settings.ProfileName,settings.ChatPad,settings.ConfirmCampaignDownloads,File.GetLastWriteTimeUtc(keys)),
         5=>(DeviceDpi,VisualFlags(settings),ToneLevels(settings),settings.ShadowQuality,settings.Geometry,settings.GraphicsApi,settings.FullContent),
         7=>(DeviceDpi,settings.GroundDetails,settings.LootBeams),
@@ -609,9 +609,26 @@ partial class Champions : Form, IMessageFilter {
             int selected=Math.Max(0,Array.IndexOf(RenderRates,settings.RenderHz));
             TextAt(page,0,205,220,"Frame rate",11,true);
             Choice(rate,227,202,225,RenderRates.Select(hz=>hz==0?"Original timing":hz==-1?"Uncapped":$"{hz} FPS").ToArray(),selected);
-            TextAt(page,465,205,263,"Applies on next launch",10);
+            TextAt(page,465,205,263,"Restart required",10,true);
             TextAt(page,0,244,738,"Aspect ratio shapes the picture inside the window. Black bars fill unused space.");
-            Btn(actionsBar,0,2,192,"Apply display",()=>Save(WithMode(settings,WindowModes[windowMode.SelectedIndex]) with{Aspect=aspect.SelectedIndex,ShowFps=fps.Checked,RenderHz=RenderRates[rate.SelectedIndex],WidthPx=resolutions[height.SelectedIndex].W,HeightPx=resolutions[height.SelectedIndex].H,Scale=scale.SelectedIndex}),true);
+            Hint(height,"Set the size of the game window in pixels.");
+            Hint(scale,"Higher resolutions sharpen the 3D scene and use more GPU power.");
+            Hint(aspect,"Choose the shape of the game picture inside the window.");
+            Hint(windowMode,"Choose a framed window, a borderless window or fullscreen.");
+            Hint(rate,"Higher targets smooth motion and require more GPU power. Restart to apply.");
+            Hint(fps,"Show frames per second in the corner of the game.");
+            TextAt(actionsBar,0,8,720,"Changes save automatically for the next launch.",10,true);
+            void StoreDisplay(object? sender,EventArgs e){
+                try{Save(WithMode(settings,WindowModes[windowMode.SelectedIndex]) with{Aspect=aspect.SelectedIndex,ShowFps=fps.Checked,RenderHz=RenderRates[rate.SelectedIndex],WidthPx=resolutions[height.SelectedIndex].W,HeightPx=resolutions[height.SelectedIndex].H,Scale=scale.SelectedIndex});}
+                catch(Exception ex){Error(ex);}
+            }
+            // The three display selectors are reused across page rebuilds.
+            foreach(var box in new ComboBox[]{height,aspect,scale,windowMode,rate})
+                box.SelectionChangeCommitted+=StoreDisplay;
+            windowMode.Disposed+=(_,_)=>{
+                foreach(var box in new ComboBox[]{height,aspect,scale})box.SelectionChangeCommitted-=StoreDisplay;
+            };
+            fps.Click+=StoreDisplay;
         }else if(n==2) ControlsPage();
         else if(n==4) OnlinePage();
         else if(n==5) VisualPage();
@@ -792,10 +809,16 @@ partial class Champions : Form, IMessageFilter {
         }
         return 16;
     }
+    static void Hint(Control control,string description){
+        var tip=new ToolTip{ShowAlways=true,AutoPopDelay=10000};
+        tip.SetToolTip(control,description);
+        control.AccessibleDescription=description;
+        control.Disposed+=(_,_)=>tip.Dispose();
+    }
     void VisualPage(){
         TextAt(page,0,4,137,"Graphics API",12,true);
         var api=Add(page,new BrassCombo{DropDownStyle=ComboBoxStyle.DropDownList},145,1,210,32);
-        TextAt(page,367,5,343,"Applies on next launch",10);
+        TextAt(page,367,5,340,"Restart required",10,true);
         api.Items.AddRange(["Automatic","Vulkan","Direct3D 12"]);
         api.SelectedIndex=settings.GraphicsApi is >=0 and <=2?settings.GraphicsApi:0;
         int flags=VisualFlags(settings);
@@ -828,13 +851,6 @@ partial class Champions : Form, IMessageFilter {
         for(int i=0;i<options.Length;i++){
             var (flag,label)=options[i];
             var box=Add(page,new BrassCheck(),(i%2)*367,121+(i/2)*25,360,25,label);
-            if(flag==1024){
-                const string hint="Improves foot placement on uneven terrain and adds natural tail movement to supported characters.";
-                var tip=new ToolTip{ShowAlways=true,AutoPopDelay=10000};
-                tip.SetToolTip(box,hint);
-                box.AccessibleDescription=hint;
-                box.Disposed+=(_,_)=>tip.Dispose();
-            }
             box.Checked=(flags&flag)!=0;
             checks[flag]=box;
         }
@@ -858,7 +874,36 @@ partial class Champions : Form, IMessageFilter {
         geometry.SelectedIndex=settings.Geometry is >=0 and <=3?settings.Geometry:0;
         var full=Add(page,new BrassCheck(),0,278,485,25,"Cache large textures on rebuild (requires 10 GiB free)");
         full.Checked=settings.FullContent;
-        Btn(actionsBar,0,2,186,"Apply visual",()=>{
+        foreach(var (flag,box) in checks)Hint(box,flag switch{
+            16=>"Smooth jagged edges on characters and scenery.",
+            32=>"Load installed HD texture packs next time the game starts.",
+            64=>"Add soft shadows in corners and where objects meet.",
+            128=>"Add a soft glow around bright lights.",
+            256=>"Soften distant scenery with mist.",
+            1024=>"Adjust feet to uneven ground and animate tails on supported characters.",
+            8192=>"Reflect visible scenery on glossy surfaces and supported water.",
+            131072=>"Keep ground textures sharp when viewed at an angle.",
+            67108864=>"Show small bumps as light moves across textured surfaces.",
+            134217728=>"Give rough and metallic surfaces different highlights.",
+            536870912=>"Use installed replacement artwork for menus and the HUD.",
+            1073741824=>"Add water refraction and shoreline effects where supported.",
+            _=>box.Text
+        });
+        checks[32].ForeColor=gold;
+        Hint(api,"Automatic chooses a graphics backend for your device. Restart to switch.");
+        Hint(quality,"Low reduces the cost of reflections, shadows and other effects.");
+        Hint(lighting,"Enhanced adjusts world lighting. Dynamic adds nearby lights.");
+        Hint(shadows,"Higher settings show detailed shadows farther from the camera.");
+        Hint(boost,"Each level increases color saturation by 10%.");
+        Hint(contrast,"Each level increases contrast by 10%.");
+        Hint(zoom,"Resize supported menus and HUD elements.");
+        Hint(filter,"Sharpen text, icons and panels at display resolution.");
+        Hint(geometry,"Round out character outlines in close-ups. Higher levels draw more triangles.");
+        Hint(full,"Use extra disk space to reduce texture streaming. Takes effect after rebuilding.");
+        var preset=new BrassCombo();
+        this.Choice(preset,0,4,220,["Choose preset","Performance","Balanced","Quality"],0,actionsBar);
+        Hint(preset,"Set effects, lighting, shadows and model detail together. Keeps texture packs, UI, colors and display settings.");
+        void StoreVisual(){
             int bits=NativeMode|(flags&(1|4|512)); // Keep legacy comparison settings.
             foreach(var (flag,box) in checks)if(box.Checked)bits|=flag;
             if(boost.SelectedIndex>0)bits|=8;
@@ -874,8 +919,32 @@ partial class Champions : Form, IMessageFilter {
             bits|=lighting.SelectedIndex switch{1=>2,2=>2048|(flags&2),_=>0};
             flags=bits;
             Save(settings with{Visual=bits,ShadowQuality=shadowLevel,Geometry=geometry.SelectedIndex,Tone=64|boost.SelectedIndex|(contrast.SelectedIndex<<3),GraphicsApi=api.SelectedIndex,NativeMesh=false,FullContent=full.Checked});
-        },true);
-        Btn(actionsBar,195,2,200,"Reset defaults",()=>{
+        }
+        void Changed(object? sender,EventArgs e){
+            try{
+                if(sender==preset && preset.SelectedIndex==0)return;
+                if(sender==preset){
+                    int level=preset.SelectedIndex;
+                    quality.SelectedIndex=level==1?1:0;
+                    lighting.SelectedIndex=level-1;
+                    shadows.SelectedIndex=level==1?0:level;
+                    geometry.SelectedIndex=level==3?2:0;
+                    foreach(var (flag,box) in checks){
+                        if(flag is 32 or 536870912)continue;
+                        box.Checked=flag==16 || level==3 || (level==2 && flag is 131072 or 128 or 1024);
+                    }
+                }
+                StoreVisual();
+                if(sender==preset)status.Text=$"{preset.Text} preset saved.";
+                preset.SelectedIndex=0;
+                if(sender==api || sender==checks[32])status.Text="Saved. Restart the game to apply.";
+                if(sender==full)status.Text="Saved. Rebuild the game to change the texture cache.";
+            }catch(Exception ex){Error(ex);}
+        }
+        foreach(var box in page.Controls.OfType<ComboBox>())box.SelectionChangeCommitted+=Changed;
+        foreach(var box in page.Controls.OfType<CheckBox>())box.Click+=Changed;
+        preset.SelectionChangeCommitted+=Changed;
+        Btn(actionsBar,233,2,200,"Reset defaults",()=>{
             api.SelectedIndex=0;
             shadowLevel=2;
             flags=NativeMode|16;
@@ -884,7 +953,7 @@ partial class Champions : Form, IMessageFilter {
             full.Checked=false;
             Save(settings with{Visual=flags,ShadowQuality=2,Geometry=0,Tone=0,GraphicsApi=0,NativeMesh=false,FullContent=false});
         });
-        Btn(actionsBar,405,2,275,"Open Textures folder",()=>{
+        Btn(actionsBar,446,2,275,"Open Textures folder",()=>{
             var folder=Directory.CreateDirectory(Path.Combine(saveRoot,"Textures"));
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder.FullName){UseShellExecute=true});
         });
@@ -910,7 +979,7 @@ partial class Champions : Form, IMessageFilter {
         if(MessageBox.Show(this,"Restore the Reborn content for this version? Changed files and local test expansions will be backed up. Saves will stay untouched.",
             title,MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
         using var guard=UseBuild(true);
-        status.Text="Checking content packs…";
+        status.Text="Checking content packsâ€¦";
         var start=new ProcessStartInfo(python){
             UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,
             StandardOutputEncoding=System.Text.Encoding.UTF8,StandardErrorEncoding=System.Text.Encoding.UTF8};
@@ -957,15 +1026,12 @@ partial class Champions : Form, IMessageFilter {
             Choice(pads[i],610,36+i*30,132,actions,settings.Pad[i]-'0');
         }
         TextAt(page,0,328,748,"Click to replace, right-click to add, middle-click to clear. Assign each controller action once.",9);
-        var glyphs=new BrassCombo();
-        TextAt(actionsBar,410,6,148,"Button icons",10);
-        Choice(glyphs,565,5,177,["PlayStation","Xbox"],settings.XboxGlyphs?1:0,actionsBar);
         Btn(actionsBar,0,2,190,"Apply controls",()=>{
             string pad=string.Concat(pads.Select(p=>p.SelectedIndex));
             if(pad.Distinct().Count()!=8)throw new Exception("Assign each controller action once.");
-            SaveBindings();Save(settings with{Pad=pad,XboxGlyphs=glyphs.SelectedIndex==1});
+            SaveBindings();Save(settings with{Pad=pad});
         },true);
-        Btn(actionsBar,200,2,190,"Reset defaults",()=>{foreach(var (k,t) in bindings)t.Text=defaults[k];for(int j=0;j<8;j++)pads[j].SelectedIndex=j;glyphs.SelectedIndex=0;});
+        Btn(actionsBar,200,2,190,"Reset defaults",()=>{foreach(var (k,t) in bindings)t.Text=defaults[k];for(int j=0;j<8;j++)pads[j].SelectedIndex=j;});
     }
     async Task Work(Func<Task> task){
         if(busy)return;
@@ -1153,7 +1219,6 @@ partial class Champions : Form, IMessageFilter {
         if(settings.Aspect!=0)p.ArgumentList.Add("--widescreen");
         p.Environment["RTA_WIDTH"]=settings.WidthPx.ToString();
         p.Environment["RTA_HEIGHT"]=settings.HeightPx.ToString();
-        p.Environment["RTA_GLYPHS"]=settings.XboxGlyphs?"xbox":"playstation";
         p.Environment["RTA_CONFIRM_CAMPAIGN"]=settings.ConfirmCampaignDownloads?"1":"0";
         p.Environment["RTA_PROFILE_NAME"]=settings.ProfileName;
         p.Environment["RTA_CHAT_PAD"]=settings.ChatPad.ToString();
@@ -1196,11 +1261,6 @@ partial class Champions : Form, IMessageFilter {
         proc.ErrorDataReceived+=(_,e)=>{
             if(e.Data is string detail && detail.StartsWith("[room]")){
                 try{networkLog.WriteLine(detail);}catch(IOException){}
-            }
-            if(e.Data is "[rta-glyphs] xbox" or "[rta-glyphs] playstation"){
-                BeginInvoke(()=>{try{
-                    Save(settings with{XboxGlyphs=e.Data=="[rta-glyphs] xbox"});
-                }catch(Exception ex){Error(ex);}});
             }
             if(e.Data is string msg && msg.StartsWith("[rta-")){
                 BeginInvoke(()=>{try{
@@ -1256,7 +1316,7 @@ partial class Champions {
             Invalidate();
             viewport.Invalidate();
             // Leave native inputs alone during animation. Invalidate(true)
-            // would repaint the Button icons combo on every frame.
+            // would repaint all controls on every frame.
             void RefreshPanel(Panel panel){
                 panel.Invalidate();
                 foreach(Control child in panel.Controls)

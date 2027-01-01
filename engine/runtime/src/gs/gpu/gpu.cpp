@@ -1914,8 +1914,7 @@ bool write_png_rgba(const std::string &path, std::uint32_t w, std::uint32_t h, c
     std::FILE *f = os::open(path.c_str(), "wb");
     if (!f) return false;
     const bool ok = std::fwrite(png.data(), 1, png.size(), f) == png.size();
-    std::fclose(f);
-    return ok;
+    return std::fclose(f)==0 && ok;
 }
 
 std::uint32_t loc_at_1x(const std::uint32_t *f, std::uint32_t x, std::uint32_t y, std::uint32_t &shift, std::uint32_t &mask) {
@@ -5966,7 +5965,37 @@ void drawInterface(ui::List& list,unsigned w,unsigned h,std::uint64_t tick,unsig
     }
     f.direct=directPicture();
     if(f.direct)f.presentationGain=list.worldGain/128.f;
-    if(scriptedVideo || originalInventory || originalEffect){f.clear();return;}
+    if(scriptedVideo || originalInventory || originalEffect){
+        f.clear();
+        if(originalInventory && list.inventoryGrid && !scriptedVideo && !originalEffect &&
+           list.turntable(float(w),float(h))){
+            // Only recompose the item grid. The disc owns the header,
+            // turntable and footer, including labels across the centre.
+            // The grid's bottom fade spans the scroll area in both regions.
+            f.w=w;f.h=h;f.tick=tick;f.epoch=epoch;
+            unsigned l=0,r=w,t=0,b=2*h;
+            for(const auto& q:list.sprites){
+                if(q.label)continue;
+                if(q.layer==4 && q.Y-q.y==1 && q.X-q.x>.75f*w && q.X<=0 && q.y>0){
+                    l=unsigned(std::max(0.f,q.x+w));r=unsigned(q.X+w);
+                    b=std::min(b,unsigned(q.y+h));
+                }
+                if(q.layer==5 && q.x==-float(w) && q.X==0 && q.y<0 && q.Y-q.y<=32)
+                    t=std::max(t,unsigned(std::max(0.f,q.y+h)));
+                if(q.layer==6 && q.y>.75f*h && q.Y-q.y<=20 && q.x<=0 && q.X>=0)
+                    b=std::min(b,unsigned(q.y+h));
+            }
+            for(auto& q:list.sprites){
+                q.left=std::max(q.left,l);q.right=std::min(q.right,r);
+                q.top=std::max(q.top,t);q.bottom=std::min(q.bottom,b);
+            }
+            list.effects.clear();list.map.clear();list.water.clear();
+            f.direct=true;
+            f.appendInterface(list);
+            f.direct=false;
+        }
+        return;
+    }
     static bool reported=os::env("RTA_ENGINE_STATS")!="1";
     if(!reported){
         std::fprintf(stderr,"[presentation] pass=%s device=%u flags=%u initial=%u bridge=%u\n",
@@ -6252,8 +6281,13 @@ bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champi
         }
     }
     std::array<std::uint8_t,4> colors[84];
+    // The original light setter clamps signed status offsets against the
+    // ambient term before adding directional and local illumination.
+    auto ambient=(lit?lighting.ambient:champions::Vec{256,256,256})+actor.statusLight;
+    ambient={std::max(0.f,ambient.x),std::max(0.f,ambient.y),std::max(0.f,ambient.z)};
+    auto byte=[](float value){return std::uint8_t(std::clamp(value*.5f,0.f,255.f));};
     for(unsigned i=0;i<actor.count;++i){
-        colors[i]={128,128,128,128};
+        colors[i]={byte(ambient.x),byte(ambient.y),byte(ambient.z),128};
         auto n=actor.corners[i].normal;
         if(actor.previewLight.enabled){
             auto rgb=actor.previewLight.shade(n[0]/127.f,n[1]/127.f,n[2]/127.f);
@@ -6263,7 +6297,7 @@ bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champi
         if(!lit)continue;
         auto normal=t.view.pose.rotate({float(n[0]),float(n[1]),float(n[2])});
         float key=std::max(0.f,normal.dot(sun)/127.f);
-        auto col=lighting.ambient+lighting.direct*key;
+        auto col=ambient+lighting.direct*key;
         if(pedestal){
             // The pedestal uses the character palette with a 16-unit
             // ambient lift and an opposing fill, in 128-neutral units.
@@ -6271,7 +6305,6 @@ bool drawActor(const live::ActorBatch& actor,bridge::Builder& scene,const champi
             col=t.actors.ambient*(1.f+.8f*bounce)+t.actors.direct*key+champions::Vec{32,32,32};
         }
         col=col+localColor*(2.f*std::max(0.f,normal.dot(localDirection)/127.f));
-        auto byte=[](float value){return std::uint8_t(std::clamp(value*.5f,0.f,255.f));};
         colors[i]={byte(col.x),byte(col.y),byte(col.z),128};
     }
     if(model)for(unsigned i=0;i<actor.count;i++)for(unsigned k=0;k<3;k++)
@@ -7742,7 +7775,10 @@ void push_display(const DisplaySource &src, std::uint32_t scratch_at, std::uint3
         wgpuCommandBufferRelease(clear);wgpuCommandEncoderRelease(encoder);
         return;
     }
-    bool overlay=mesh::terrainPass=="native";
+    // The opening fade can retain a direct world frame while the disc
+    // primes the inventory. Only combine a completed UI with the disc.
+    const bool inventoryUI=originalInventory && !f.direct && f.sprites;
+    bool overlay=inventoryUI || mesh::terrainPass=="native";
     // Explicit disc passes already report their own entry and exit.
     if(!native && !originalInventory && !originalEffect && mesh::terrainPass=="native-only" && os::env("RTA_ENGINE_STATS")=="1")
         std::fprintf(stderr,"[native-fallback] source=%ux%u target=%ux%u failed=%u vertices=%zu\n",
@@ -7751,7 +7787,7 @@ void push_display(const DisplaySource &src, std::uint32_t scratch_at, std::uint3
         g_commands.push_back({kDisplay, (src.width * g_scale + 7) / 8, (src.height * g_scale + 7) / 8, param});
     if(native){
         submit();post::drain();
-        native_frame::draw(f,src.width*g_scale,src.height*g_scale,scratch_at,overlay,window);
+        native_frame::draw(f,src.width*g_scale,src.height*g_scale,scratch_at,overlay,window,inventoryUI);
         static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
         if(stats)std::fprintf(stderr,"[native-frame] display=%u terrain=%u actors=%u sky=%u vertices=%zu sprites=%u overlay=%u edges=%zu\n",
             src.fbp,f.world,f.actors,f.sky,f.vertices.size(),f.sprites,unsigned(overlay),f.edges.size());
@@ -7923,7 +7959,7 @@ bool present(const DisplaySource &src) {
     log.skipped(false);
     const std::uint32_t current = field_base(g_field), previous = field_base(g_field + 1);
     static const bool weave_off = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
-    const bool blend = !(mesh::nativeFrame && (directPicture() || native_frame::completed.direct || native_frame::completed.world || native_frame::completed.actors || native_frame::completed.sky || native_frame::completed.sprites)) && src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !weave_off;
+    const bool blend = !(mesh::nativeFrame && (directPicture() || native_frame::completed.direct || native_frame::completed.world || native_frame::completed.actors || native_frame::completed.sky || (native_frame::completed.sprites && !originalInventory))) && src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !weave_off;
     const std::uint32_t param = display_params(src, current);
     auto prepare=[&]{
         push_display(src, current, param,true);
@@ -8169,6 +8205,68 @@ void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t h
     if (!g_overlay.pipeline && !make_overlay_pipeline()) return;
     ++g_picture_epoch;
     uploadPanel(g_overlay,rgba,width,height,x,y);
+}
+
+bool save_screenshot(const std::string& file,unsigned w,unsigned h,const std::vector<std::uint8_t>& pixels){
+    return pixels.size()==std::size_t(w)*h*4 && write_png_rgba(file,w,h,pixels.data());
+}
+
+// Replay the last presentation into a readable texture. This includes the
+// Reborn UI without requiring swap-chain copy support or desktop access.
+bool screenshot(std::vector<std::uint8_t>& pixels,unsigned& w,unsigned& h){
+    if(!g_surface || !g_have_previous || !g_blit_group)return false;
+    post::drain();
+    w=g_surface_width;h=g_surface_height;
+    const bool bgra=g_surface_format==WGPUTextureFormat_BGRA8Unorm || g_surface_format==WGPUTextureFormat_BGRA8UnormSrgb;
+    if(!w || !h || (!bgra && g_surface_format!=WGPUTextureFormat_RGBA8Unorm && g_surface_format!=WGPUTextureFormat_RGBA8UnormSrgb))return false;
+    const unsigned row=(w*4+255)&~255u;
+    const std::size_t bytes=std::size_t(row)*h;
+    pixels.resize(std::size_t(w)*h*4);
+    WGPUTextureDescriptor td=WGPU_TEXTURE_DESCRIPTOR_INIT;
+    td.size={w,h,1};
+    td.format=g_surface_format;
+    td.usage=WGPUTextureUsage_RenderAttachment|WGPUTextureUsage_CopySrc;
+    auto tex=wgpuDeviceCreateTexture(g_device,&td);
+    auto view=wgpuTextureCreateView(tex,nullptr);
+    auto read=make_buffer(bytes,WGPUBufferUsage_MapRead|WGPUBufferUsage_CopyDst);
+    auto enc=wgpuDeviceCreateCommandEncoder(g_device,nullptr);
+    encode_present(enc,view,nullptr);
+    WGPUTexelCopyTextureInfo src=WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+    src.texture=tex;
+    WGPUTexelCopyBufferInfo dst=WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
+    dst.buffer=read;dst.layout.bytesPerRow=row;dst.layout.rowsPerImage=h;
+    wgpuCommandEncoderCopyTextureToBuffer(enc,&src,&dst,&td.size);
+    auto cmd=wgpuCommandEncoderFinish(enc,nullptr);
+    wgpuQueueSubmit(g_queue,1,&cmd);
+    wgpuCommandBufferRelease(cmd);
+    wgpuCommandEncoderRelease(enc);
+    wgpuTextureViewRelease(view);
+    wgpuTextureRelease(tex);
+    struct Result {bool done=false,ok=false;} result;
+    WGPUBufferMapCallbackInfo cb=WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+    cb.mode=WGPUCallbackMode_AllowProcessEvents;
+    cb.userdata1=&result;
+    cb.callback=[](WGPUMapAsyncStatus status,WGPUStringView,void* data,void*){
+        auto& r=*static_cast<Result*>(data);
+        r.ok=status==WGPUMapAsyncStatus_Success;r.done=true;
+    };
+    wgpuBufferMapAsync(read,WGPUMapMode_Read,0,bytes,cb);
+    wait_until(result.done);
+    if(result.ok){
+        auto data=static_cast<const std::uint8_t*>(wgpuBufferGetConstMappedRange(read,0,bytes));
+        result.ok=data!=nullptr;
+        if(data)for(unsigned y=0;y<h;++y){
+            auto out=pixels.data()+std::size_t(y)*w*4;
+            std::memcpy(out,data+std::size_t(y)*row,w*4);
+            for(unsigned x=0;x<w;++x,out+=4){
+                if(bgra)std::swap(out[0],out[2]);
+                out[3]=255;
+            }
+        }
+        wgpuBufferUnmap(read);
+    }
+    wgpuBufferRelease(read);
+    return result.ok;
 }
 
 bool present_again() {

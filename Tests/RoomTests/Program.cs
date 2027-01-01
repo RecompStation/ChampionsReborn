@@ -649,11 +649,10 @@ try
         var resumeCon=Environment.GetEnvironmentVariable("RTA_TEST_CON_RESUME");
         if(resumeCon!=null && (!nativeCon || conSave || !Guid.TryParseExact(resumeCon,"N",out _)))
             throw new ArgumentException("Use a retained native CON lobby ID without the save probe");
-        bool joint=conSave && Environment.GetEnvironmentVariable("RTA_DISC_HOST_SAVE")=="1";
-        bool decline=args.Contains("--decline-checkpoint");
-        bool leavePrompt=args.Contains("--disconnect-at-checkpoint");
-        if(leavePrompt && (!joint || decline))throw new ArgumentException("Disconnect requires a pending joint save");
-        bool delayGuest=args.Contains("--delay-checkpoint");
+        bool joint=conSave;
+        bool rtaCheckpoint=!nativeCon && Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1";
+        bool temporaryGuest=args.Contains("--temporary-checkpoint");
+        if(temporaryGuest && !joint)throw new ArgumentException("Temporary guest requires a host checkpoint");
         bool busyGuest=joint && Environment.GetEnvironmentVariable("RTA_DISC_MENU")=="1";
         static bool UpgradeFailed(string log) =>
             Environment.GetEnvironmentVariable("RTA_DISC_UPGRADE")=="1" &&
@@ -664,8 +663,6 @@ try
              !log.Contains("disc shop P2 tick 65 gold 1201 count 4 effects 23 e ffff ffff") ||
              !log.Contains("disc shop P2 tick 75 gold 1201 count 3 effects 23 e 5 ffff") ||
              !log.Contains("disc shop P2 tick 95 gold 926 count 3 effects 23 e 5 ffff"));
-        if(delayGuest && (!joint || decline))throw new ArgumentException("Delayed confirmation requires a joint save");
-        if(decline && !joint)throw new ArgumentException("Declining requires a native host save");
         if(conSave && Environment.GetEnvironmentVariable("RTA_DISC_WRITE")!="1")
             throw new ArgumentException("Native CON checkpoint test requires a write");
         bool regression=args.Contains("--small-party-stress");
@@ -847,7 +844,7 @@ try
         if(importRun!=null && ((!pair && !(count==1 && importer==0)) || !Guid.TryParseExact(importRun,"N",out _)))
             throw new Exception("Expected an isolated run ID for import");
 
-        int saver=Environment.GetEnvironmentVariable("RTA_DISC_HOST_SAVE")=="1"?0:1;
+        const int saver=0;
         var state = "lobby-" + Guid.NewGuid().ToString("N") + ".state";
         var testRoot = "games/rta/room-tests/" + Path.GetFileNameWithoutExtension(state);
         var saves = Directory.CreateDirectory(Path.Combine(engine, testRoot)).FullName;
@@ -907,7 +904,7 @@ try
                 Arguments = $"{Disc(eu)} --no-record {boot} --save-state {snapshotFrame}:{Snapshot(eu)} --frames {snapshotFrame+10} --memcard {testRoot}/start"
             };
             start.Environment["RTA_SAVES"] = setupRoot;
-            if(nativeWrite || smallWrite || (conSave && (joint || eu==Eu(1))))TrialLibrary(start,eu,setupRoot);
+            if(nativeWrite || smallWrite || rtaCheckpoint || conSave)TrialLibrary(start,eu,setupRoot);
             start.Environment["PS2_SCALE"] = "1";
             // The initial save-folder setup consumes the scripted title inputs.
             // Warm up only the isolated test directory, then capture on a normal boot.
@@ -1084,8 +1081,6 @@ try
                 if(equipReplay)frameLimit=8000+300*i;
                 if((nativeCon || worldFixture!=null) && args.Contains("--con-smoke") && !conSave && resumeCon==null)
                     frameLimit=8000+300*i;
-                // End the host runner while P2 still has the private browser open.
-                if(leavePrompt && i==0)frameLimit=7950;
                 // The host has already completed character creation before the guest boots.
                 if(lateGuest && i==0)frameLimit+=3800;
                 // A saved guest skips creation and can otherwise hit its frame limit
@@ -1166,6 +1161,7 @@ try
                     foreach(string file in Directory.GetFiles(generationPath))
                         File.Copy(file,Path.Combine(peer,version,Path.GetFileName(file)));
                     File.WriteAllText(Path.Combine(peer,"current"),version);
+                    if(rtaCheckpoint)TrialLibrary(p,Eu(i),peer);
                     if(importing && universalImport){
                         TrialLibrary(p,Eu(i),peer);
                         // The scripted selection uses the first Universal row. A returning
@@ -1187,6 +1183,12 @@ try
                     }
                 }
                 p.Environment["RTA_READONLY"] = !expandedGame && (i==0 || browserTest)?"0":"1";
+                if(browserTest){
+                    // Isolated per-peer libraries model separate PCs.
+                    p.Environment["RTA_INSTANCE"]="1";
+                    p.Environment["RTA_READONLY"]=((i==1 && temporaryGuest) ||
+                        Environment.GetEnvironmentVariable("RTA_DISC_WRITE")!="1")?"1":"0";
+                }
                 // A stock CON host needs its disposable writable library to
                 // select the campaign. Only guests inject simulated drift.
                 if(authorityReplay && i!=0){
@@ -1195,7 +1197,7 @@ try
                     p.Environment["RTA_AUTHORITY_FAULT"]="1";
                     p.Environment["RTA_TEST_EVENT_REPAIR"]="1";
                 }
-                p.Environment["RTA_INSTANCE"] = (i+1).ToString();
+                if(!browserTest)p.Environment["RTA_INSTANCE"] = (i+1).ToString();
                 if(nativeWrite || smallWrite){
                     var rootPath=Directory.CreateDirectory(Path.Combine(saves,$"peer{i}","Universal")).FullName;
                     // A loaded title snapshot skips the first-run card setup. Give each
@@ -1322,14 +1324,7 @@ try
                     lastTick=frame;
                     if(smallWrite){
                         wire[12]=wire[13]=0;
-                        // Create a slot before P2 goes offline. Re-open that
-                        // slot and confirm overwrite with Square after recovery.
-                        if(frame%60<6){
-                            int offset=nativeCon && seat!=0 ? 540 : 0;
-                            if(frame>=840 && frame<1680)wire[12]=64;
-                            if(frame>=2520+offset && frame<3180+offset)
-                                wire[12]=frame>=2700+offset && frame<2880+offset?(byte)128:(byte)64;
-                        }
+                        // No menu or overwrite input. The host drives both saves.
                         return;
                     }
                     if(menuReplay && frame>=1200){
@@ -1363,7 +1358,6 @@ try
                             if(frame>=135 && frame<580 && frame%45<6)wire[12]=128;
                             if(frame>=600 && frame<1450 && frame%24<6)wire[12]=64;
                         }
-                        if(nativeWrite && frame>=1350 && frame<1850 && frame%60<6)wire[12]=64;
                         if(seat==3 && frame>=360 && frame<390)wire[28]=160;
                         if(seat==4 && frame>=450 && frame<480)wire[29]=96;
                         if(seat>=5 && frame>=500+40*(seat-5) && frame<530+40*(seat-5))
@@ -1441,18 +1435,7 @@ try
                             if(!busyGuest || (seat==1 && frame<1550))return;
                         }
                         if(frame>=1050 && Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1"){
-                            if(joint && !leavePrompt && seat==1 && frame>=(delayGuest?2600:1600) && frame<(delayGuest?3400:3000) && frame%60<6)
-                                wire[12]=decline?(byte)32:(byte)64;
-                            // Leave the one-slot import fixture intact and save to slot two.
-                            if(importRun!=null && seat==1 && saver==1 && frame>=1360 && frame<1375 &&
-                               Environment.GetEnvironmentVariable("RTA_DISC_WRITE")=="1")wire[13]=64;
-                            if(seat==saver && frame>=1200 && frame<1700 && frame%60<6 &&
-                               (importRun==null || saver!=1 || frame>=1260 && frame<1320 || frame>=1440))
-                                wire[12]=Environment.GetEnvironmentVariable("RTA_DISC_WRITE")=="1"?(byte)64:(byte)32;
-                            // The restored disposable host card already occupies slot one.
-                            // Its overwrite confirmation requires Square, not another Cross.
-                            if(worldFixture!=null && joint && seat==0 && frame>=1500 && frame<1680 && frame%60<6)
-                                wire[12]=128;
+                            wire[12]=wire[13]=0;
                             return;
                         }
                         // Left stick residual, after the neutral predictor.
@@ -1481,7 +1464,7 @@ try
                     while(await proc.StandardError.ReadLineAsync() is string line)
                     {
                         output.AppendLine(line);
-                        if(smallWrite && line.Contains("[mc] folder save committed") &&
+                        if(smallWrite && line.StartsWith("[mc] card file written:",StringComparison.Ordinal) &&
                            link.TestSlot>=0 && firstPrivateSave[link.TestSlot]==null){
                             var path=proc.StartInfo.Environment["RTA_SAVES"]!;
                             firstPrivateSave[link.TestSlot]=File.ReadAllText(Path.Combine(path,"current")).Trim();
@@ -1645,6 +1628,9 @@ try
                             if(!log.Contains((sender<5?"party":"extra")+$" chat delivered 121 P{sender}"))
                                 throw new Exception($"Missing chat from P{sender} on P{me}");
                     if(nativeWrite && (!crashGuest || me!=crashSeat)){
+                        var signal=me==1?"host checkpoint requested":$"guest checkpoint started P{me}";
+                        if(log.Split(signal).Length!=2 || log.Contains("private save P") || log.Contains("folder save failed"))
+                            throw new Exception($"Expected a single automatic checkpoint on P{me}");
                         string path=game.proc.StartInfo.Environment["RTA_SAVES"]!;
                         if(!File.Exists(Path.Combine(path,"current")))
                             throw new Exception($"P{me} did not publish a Universal Save in {path}");
@@ -2020,13 +2006,13 @@ try
                         if(smallWrite){
                             string library=game.proc.StartInfo.Environment["RTA_SAVES"]!;
                             var version=File.ReadAllText(Path.Combine(library,"current")).Trim();
-                            var confirmation=$"[mc] authority P{slot+1} browser confirmed ";
+                            var confirmation=$"[mc] {(slot==0?"authority":"native")} P{slot+1} browser confirmed ";
                             int first=log.IndexOf(confirmation,StringComparison.Ordinal);
                             int loss=log.IndexOf("lost guest P2 exit tick",StringComparison.Ordinal);
                             int recovered=log.IndexOf($"survivor saves verified P{slot+1} ",StringComparison.Ordinal);
                             if(first<0 || first>=loss || loss>=recovered ||
                                recovered>=log.LastIndexOf(confirmation,StringComparison.Ordinal) ||
-                               log.LastIndexOf("[mc] folder save committed",StringComparison.Ordinal)<recovered ||
+                               log.LastIndexOf("[mc] card file written:",StringComparison.Ordinal)<recovered ||
                                !log.Contains("tick=2400 mode=") || log.Contains("folder save failed") ||
                                version==game.proc.StartInfo.Environment["RTA_LIBRARY_BASE"])
                                 throw new Exception($"Missing confirmed save or overwrite on P{slot+1}");
@@ -2035,12 +2021,7 @@ try
                             var entry=saved.RootElement.GetProperty("runs").EnumerateObject().Single();
                             var run=entry.Value;
                             string prior=firstPrivateSave[slot]??throw new Exception("Missing initial save generation");
-                            // CON guests keep the same generation when the
-                            // checkpoint payload is byte-identical. The
-                            // guest receipt still binds the original slot.
-                            if(prior==version && (!nativeCon || slot==0 ||
-                               saved.RootElement.GetProperty("guest_write").GetProperty("run").GetString()!=entry.Name ||
-                               saved.RootElement.GetProperty("guest_write").GetProperty("seat").GetInt32()!=slot))
+                            if(slot!=0 && saved.RootElement.GetProperty("native_write").GetProperty("binding")[2].GetInt32()!=slot+1)
                                 throw new Exception($"Unverified survivor checkpoint P{slot+1}");
                             using var before=System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(library,prior,"library.json")));
                             var record=hero.Value.GetProperty("record").GetBytesFromBase64();
@@ -2048,8 +2029,7 @@ try
                                before.RootElement.GetProperty("heroes").EnumerateObject().Single().Name!=hero.Name ||
                                run.GetProperty("party").GetArrayLength()!=1 || run.GetProperty("party")[0].GetString()!=hero.Name ||
                                record[0]!='a'+games.IndexOf(game) || record[1]!=0 ||
-                               (nativeCon && (run.GetProperty("checkpoint").GetString()!="kelethin" ||
-                                 (slot!=0 && run.GetProperty("shared_guest").GetString()!=hero.Name))))
+                               (nativeCon && run.GetProperty("checkpoint").GetString()!="kelethin"))
                                 throw new Exception($"Survivor overwrite changed ownership on P{slot+1}");
                             Console.WriteLine($"Verified isolated overwrite on P{slot+1} after P2 loss");
                         }
@@ -2097,30 +2077,26 @@ try
                             !log.Contains("disc drop 1700 P2 count 3 ")))
                             throw new Exception($"Unverified CON pickup on P{slot+1}");
                         if(UpgradeFailed(log))throw new Exception($"Incomplete CON socket upgrade on P{slot+1}");
-                        if(joint && !log.Contains(slot==0?"CON host checkpoint committed":"CON guest checkpoint offered P2"))
+                        if(joint && !(temporaryGuest && slot==1) && !log.Contains(slot==0?"host checkpoint requested":"guest checkpoint started P2"))
                             throw new Exception($"No joint checkpoint signal on P{slot+1}");
-                        if(busyGuest && slot==1 &&
+                        if(busyGuest && !temporaryGuest && slot==1 &&
                            (!log.Contains("disc menu 1400 owners 1 -1 ") ||
                             !log.Contains("disc menu 1500 owners 1 -1 ") ||
                             !log.Contains("disc menu 1550 owners -1 -1 ") ||
-                            log.IndexOf("CON guest checkpoint offered P2",StringComparison.Ordinal) <
+                            log.IndexOf("guest checkpoint started P2",StringComparison.Ordinal) <
                             log.IndexOf("disc menu 1500 owners 1 -1 ",StringComparison.Ordinal)))
                             throw new Exception("Guest save interrupted the inventory");
                         if(Environment.GetEnvironmentVariable("RTA_DISC_CHAT")=="1" && !log.Contains("disc chat delivered 121 P2"))
                             throw new Exception($"Incomplete CON chat delivery on P{slot+1}");
                         if(conSave && (joint || slot==1)){
                             var library=game.proc.StartInfo.Environment["RTA_SAVES"]!;
-                            if((decline || leavePrompt) && slot==1){
+                            if(temporaryGuest && slot==1){
                                 var pointer=Path.Combine(library,"current");
                                 var current=File.Exists(pointer)?File.ReadAllText(pointer).Trim():"";
-                                var continued=leavePrompt
-                                    ? log.Contains("disc browser tick 1700 mode 3 owner 1") &&
-                                      log.IndexOf("disc disconnect retained P2",StringComparison.Ordinal)>
-                                      log.IndexOf("CON guest checkpoint offered P2",StringComparison.Ordinal)
-                                    : log.Contains("disc checks verified 3000 ");
+                                var continued=log.Contains("disc checks verified 1800 ") && !log.Contains("guest checkpoint started");
                                 if(current!=game.proc.StartInfo.Environment["RTA_LIBRARY_BASE"] ||
                                    !continued || log.Contains("folder save failed"))
-                                    throw new Exception("Unconfirmed checkpoint changed the guest library or interrupted play");
+                                    throw new Exception("Temporary checkpoint changed the guest library or interrupted play");
                                 completed++;
                                 continue;
                             }
@@ -2140,7 +2116,7 @@ try
                             }
                             var run=runs.Single();
                             var owner=book.GetProperty("heroes").EnumerateObject().Single().Name;
-                            if((slot==1 && owner!=run.GetProperty("shared_guest").GetString()) ||
+                            if((slot==1 && owner!=book.GetProperty("native_write").GetProperty("hero").GetString()) ||
                                owner!=run.GetProperty("party")[0].GetString() ||
                                run.GetProperty("party").GetArrayLength()!=1 || run.GetProperty("checkpoint").GetString()!=checkpoint ||
                                !log.Contains("disc checks verified 1800 ") || log.Contains("folder save failed"))
@@ -2269,8 +2245,7 @@ try
                             var opened=log.Split("disc browser tick 1100 mode ").Last();
                             if(!opened.StartsWith(slot==saver?$"3 owner {saver}":"-1 owner ") ||
                                log.Contains("private save P") || opened.Contains("channel 3 type 9") ||
-                               !opened.Contains($"tick 1104 P{saver+1} channel 3 type 2") ||
-                               opened.Split($"P{saver+1} channel 3 type 2").Length<3 ||
+                               (writing && !opened.Contains(slot==0?"host checkpoint requested":$"guest checkpoint started P{slot+1}")) ||
                                !opened.Contains("disc browser tick 1700 mode -1 ") ||
                                !opened.Contains("disc checks verified 1800 "))
                                 throw new Exception($"Private browser did not resume on P{slot+1}");
@@ -2290,14 +2265,14 @@ try
                                        (verifyImport && slot==importer
                                          ? !data.AsSpan(0x32e,32).SequenceEqual(expectedCharacter!.AsSpan(0,32)) ||
                                            !data.AsSpan(0x32e + 0x50,9).SequenceEqual(expectedCharacter.AsSpan(0x50,9))
-                                         : data[0x32e]!='a'+saver || data[0x32f]!=0))
+                                         : data[0x32e]!='a'+slot || data[0x32f]!=0))
                                         throw new Exception($"Invalid saved party P{slot+1}");
                                     files++;
                                 }
                                 index++;
                             }
                             int existing=slot==importer && importRun!=null?1:0;
-                            if(files!=existing+(slot==saver && writing?1:0))
+                            if(files!=existing+(writing?1:0))
                                 throw new Exception($"Unexpected save count {files} for P{slot+1}");
                             Console.WriteLine($"Verified isolated browser P{slot+1} slots {files}");
                             if(slot==1 && files==1)
@@ -2747,7 +2722,15 @@ try
         finally { foreach (var p in peers) p.Dispose(); }
     }
 }
-finally { if (!server.HasExited) server.Kill(); }
+finally {
+    if (!server.HasExited) {
+        if(args.Contains("--profile") || args.Contains("--network-stress")){
+            server.Refresh();
+            Console.WriteLine($"[relay] received={OnlineRoom.TestRelayBytes} messages={OnlineRoom.TestRelayMessages} state={OnlineRoom.TestStateBytes} cpu_ms={server.TotalProcessorTime.TotalMilliseconds:F0} peak_ws={server.PeakWorkingSet64}");
+        }
+        server.Kill();
+    }
+}
 
 // Loopback only. No native packet decoder is exposed in either player build.
 sealed partial class OnlineRoom

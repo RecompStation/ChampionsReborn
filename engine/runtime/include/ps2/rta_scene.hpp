@@ -738,6 +738,32 @@ inline unsigned idlePortrait(PreviewInput& preview,unsigned slot,unsigned race,u
         std::fprintf(stderr,"[portrait] model=%u idle=%.2f joints=%zu slot=%u\n",race,time,rig.bones.size(),slot);
     return unsigned(rig.bones.size());
 }
+inline champions::Vec statusLight(unsigned p){
+    // Actor draw (US 10b2dc): signed ambient offsets, then cold, then
+    // poison. The simulation owns the decay and the disease fly sprites.
+    auto strength=[](float seconds){
+        return seconds>0 && std::isfinite(seconds)?float(int(100*std::min(1.f,seconds))):0.f;
+    };
+    auto value=[](unsigned a){return std::bit_cast<float>(ld32(a));};
+    if(float n=strength(value(p+844)))return {-n,std::floor(n*.5f),-n};
+    if(float n=strength(value(p+836)))return {-n,-n,n};
+    auto channel=[](unsigned addr){return float(std::int16_t(ld16(addr)));};
+    champions::Vec light{channel(p+152),channel(p+154),channel(p+156)};
+    if(light.x || light.y || light.z)return light;
+    // Extended skills store ticks separately. Never initialise a timer
+    // from the renderer or inherit a previous occupant's status.
+    if(ld32(skills::marker)==skills::magic && (ld32(p+12)&41)==32 && value(p+552)>0){
+        unsigned base=skills::effects+ld8(p+560)*160;
+        if(ld32(base)==p && ld32(base+4)==ld32(p+948) && ld32(base+8)==ld32(p+952) && ld32(base+12)==ld32(p+72)){
+            auto amount=[&](unsigned k){return strength(ld32(base+16+k*28)/60.f);};
+            if(float n=amount(4))return {-n,std::floor(n*.5f),-n};
+            if(float n=amount(1))return {-n,-n,n};
+            if(float n=amount(2)*.5f)return {-n,-n,n};
+            if(float n=amount(3))return {n,0,-n};
+        }
+    }
+    return light;
+}
 inline void selectCharacter(unsigned p,unsigned model,const float (&local)[12],const float (&camera)[16],std::uint64_t mask,unsigned texture=0,unsigned slot=4,unsigned race=~0u,unsigned job=~0u,Presentation mode=Presentation::world){
     auto& pose=models.pose[models.poses];
     if(mode!=Presentation::inventory){
@@ -748,6 +774,8 @@ inline void selectCharacter(unsigned p,unsigned model,const float (&local)[12],c
     models.identity[models.poses]=actorIdentity(p,model);
     models.entity[models.poses].origin={local[9],local[10],local[11]};
     if(mode==Presentation::world){
+        if(slot<4 || ActorPool::combatActor(p,ld32(p+36)) || ld32(p+1064)==model)
+            models.entity[models.poses].statusLight=statusLight(p);
         pose.count=actionPose(p+276,slot<4?local:nullptr,slot,race,job,nullptr,
                               slot==4 && ld32(p+1064)==model?p:0);
     }else{
@@ -1149,6 +1177,7 @@ inline bool omittedActor(const float (&camera)[16],unsigned desc,unsigned k){
     auto& entity=models.entity[index];
     entity.kind=champions::EntityKind::player;
     entity.origin={s.x,s.y,s.z};entity.lightOrigin={s.x,s.y,s.z+36};entity.sampleCrystal=true;
+    if(auto p=five::scheduledActors[k])entity.statusLight=statusLight(p);
     for(unsigned i=0;i<v.grips;++i){
         auto& g=v.grip[i];
         auto& child=models.entity[models.poses];
@@ -2591,6 +2620,7 @@ inline bool gateBeam(unsigned matrix){
 // signals only for a confirmed inventory, never an unrelated area fade.
 struct InventoryTransition {
     unsigned world{};
+    bool released{};
     std::uint64_t epoch{},first{},last{};
     // The two display buffers drain after the final world gain update.
     static constexpr unsigned fields=2;
@@ -2608,8 +2638,13 @@ struct InventoryTransition {
     }
     bool active(const Roster& r) {
         if(!world || epoch!=restoreSerial || world!=ld32(r.world))return false;
+        // Closing a pane clears freeze before the RGB ramp finishes.
+        // A second freeze without a new pane belongs to Pause. Release
+        // both the GS links and the native scene on that very field.
+        const bool frozen=ld32(r.pane+0x4994)==1;
+        if(released && frozen)return false;
         unsigned gain=ld32(r.world-60);
-        if(ld32(r.pane+0x4994)==1 || (gain<128 && gain==ld32(r.world-56) && gain==ld32(r.world-52)))
+        if(frozen || (gain<128 && gain==ld32(r.world-56) && gain==ld32(r.world-52)))
             last=frame_count();
         return frame_count()-last<=fields;
     }
@@ -2619,11 +2654,15 @@ struct InventoryTransition {
         // before latching the transition, then follow its normal close.
         const bool requested=bridge::inventoryFields || turntable || ld32(r.pane-0x12c);
         if(requested && ld32(r.pane)<4 && ld32(r.pane+24)==0 && ld32(r.pane+0x4994)==1){
-            if(world!=ld32(r.world) || epoch!=restoreSerial)first=frame_count();
+            if(released || world!=ld32(r.world) || epoch!=restoreSerial)first=frame_count();
+            released=false;
             world=ld32(r.world);
             epoch=restoreSerial;
         }
-        if(active(r))return true;
+        if(active(r)){
+            if(!ld32(r.pane+0x4994))released=true;
+            return true;
+        }
         world=0;
         return false;
     }
@@ -2686,12 +2725,12 @@ struct CinematicReturn {
     std::uint64_t epoch{},last{},first{};
     unsigned world{};
     bool movie{},blank{};
-    bool observe(unsigned current,bool cinematic,bool frozen){
+    bool observe(unsigned current,bool cinematic,bool frozen,bool skipping){
         const auto now=frame_count();
         const bool follows=current && current==world && epoch==restoreSerial && now==last+1;
-        if(follows && movie && frozen)first=now;
-        blank=follows && frozen && (movie || blank) && now-first<90;
-        movie=cinematic && !frozen;
+        if(skipping || (follows && movie && frozen))first=now;
+        blank=skipping || (follows && frozen && (movie || blank) && now-first<90);
+        movie=cinematic && !frozen && !skipping;
         world=current;
         last=now;
         epoch=restoreSerial;
@@ -2864,9 +2903,18 @@ inline void snapshot(unsigned records,const char* edition){
         // to the same native frame instead of switching renderers mid-load.
         const unsigned activeWorld=desc && !fading && !inventory && !linkedEffect &&
             valid(ld32(roster.world),56)?ld32(roster.world):0;
+        // The game advances the CUT clock in large steps to drain cues.
+        // Hide those poses only after the disc accepts a skip. Keep the
+        // original event processing, cleanup and camera fade running.
+        const unsigned cut=pal?0x4515e0:0x44fce0;
+        const bool skipping=activeWorld && ld8(cut-16) && ld8(cut+12);
         const bool blank=cinematicReturn.observe(activeWorld,
             !detached && uiLayer.sprites.empty() && uiLayer.map.empty(),
-            activeWorld && ld32(roster.pane)==~0u && ld32(roster.pane+0x4994)==1);
+            activeWorld && ld32(roster.pane)==~0u && ld32(roster.pane+0x4994)==1,skipping);
+        static const bool auditCuts=os::env("RTA_FRAME_AUDIT")=="1";
+        if(auditCuts && activeWorld && (ld8(cut-16) || blank))
+            std::fprintf(stderr,"[cut-frame] frame=%u clock=%u skip=%d blank=%d\n",
+                         unsigned(frame_count()),ld32(cut),int(skipping),int(blank));
         if(activeWorld){
             unsigned gain=ld32(roster.world-60);
             if(blank)
@@ -2886,7 +2934,7 @@ inline void snapshot(unsigned records,const char* edition){
         ui::source.pending.seedInventory=fading && age==0 && bridge::inventoryFields && !detached;
         ui::source.pending.primeInventory=!merchant && (bridge::inventoryFields || (fading && age<InventoryTransition::fields));
         if(bridge::inventoryFields)--bridge::inventoryFields;
-        ui::source.pending.originalInventory=((fading && !returning && age>=InventoryTransition::fields) || (inventory && linkedPane)) && !detached &&
+        ui::source.pending.originalInventory= ((fading && !returning && age>=InventoryTransition::fields) || (inventory && linkedPane)) && !detached &&
             directModels() && directDevice.load(std::memory_order_relaxed);
         rosterActors(desc,inventory);
         if(!inventory){
@@ -2955,8 +3003,10 @@ inline void snapshot(unsigned records,const char* edition){
             ui::source.pending.orderArenaText();
         // The automap camera indexes the large, corner and off presets.
         if(desc)ui::source.pending.mapMode(ld32(pal?0x4f9d00:0x4f8400));
-        if(activeWorld && !merchant && !blank && !layer.scriptedVideo && room::five::active)
-            fifth::drawParty(layer,in.viewWidth,in.viewHeight);
+        if(activeWorld && !merchant && !blank && !layer.scriptedVideo){
+            fifth::drawCapacity(layer,in.viewWidth,in.viewHeight,room::hudWeight);
+            if(room::five::active)fifth::drawParty(layer,in.viewWidth,in.viewHeight);
+        }
         in.interfaceId=ui::exchange.publish(ui::source.pending);
         models.footCount=models.poses=models.joints=models.previewJoints=models.parts=models.rejected=0;
         firstJoint=jointCount=currentPose=0;

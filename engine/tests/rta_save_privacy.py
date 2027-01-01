@@ -18,6 +18,9 @@ test="""
 #include <cstdio>
 #include <cstdlib>
 namespace ps2 { unsigned long long frames_run(){return 0;} }
+unsigned publications=0;
+bool diskOk=true;
+bool ps2::commit_active_world(){++publications;return diskOk;}
 namespace room=ps2::room;
 namespace campaign=ps2::campaign;
 ps2::room::Phase ps2::room::phase(){return playing;}
@@ -30,7 +33,7 @@ struct Card{
     std::vector<uint8_t> data;
     std::mutex lock;
     bool present=true,dirty=false,con=false;
-    unsigned guest=0,hostEpoch=0,nativeOwner=0,nativeEpoch=0;
+    unsigned guest=0,nativeOwner=0,nativeEpoch=0;
     std::string guestIdentity;
     unsigned writes=0,reads=0,erases=0,quiet=0;
     size_t address=0;
@@ -103,7 +106,25 @@ namespace iop::sio2 {
 using Card=::Card;
 """ + extract('bool record_completion(', '// every frame: the file is written') + """
 }
+namespace map_test {
+using room::playing;
+unsigned localSeat=0;
+auto phase(){return playing;}
+struct {bool running=true;unsigned menuButtons[3]{1,2,3};} loop;
+namespace five {bool active=true;unsigned local=0;}
+namespace nativeProbe {struct Actor{bool enabled=true;};Actor localExtra(){return {};}}
+""" + room_src[room_src.index("bool mapOwner("):room_src.index("// The camera can poll outside the clone")] + """
+void verify(){
+    for(unsigned seat=0;seat<8;++seat){
+        five::local=seat;localSeat=std::min(seat,3u);
+        for(unsigned i=0;i<4;++i)assert(mapOwner(i)==(i==localSeat));
+        assert(mapInput(32,1)==(seat<4?32:2));
+        assert(mapInput(16,0)==(seat<4?16:1));
+    }
+}
+}
 namespace completion_test {
+namespace comfort { struct {unsigned completed=0;} playClock; }
 using namespace room;
 Phase state=playing;
 namespace nativeProbe { bool discMode=true; }
@@ -123,6 +144,7 @@ unsigned ld32(unsigned p){
 }
 """ + room_src[room_src.index("void campaignComplete()"):room_src.index("static bool startDiscCampaign()")] + """
 void verify(){
+    map_test::verify();
     auto &c=g_card;
     for(localSeat=0;localSeat<4;++localSeat){
         saveAccess.enter(localSeat,seats);
@@ -245,10 +267,42 @@ int main(){
         s.enter(slot,std::min(players,4u),owner);
         s.authoritative=true;
         auto begin=[&](){
-            s.open(slot);
+            s.open(slot,0x88d3a0);
             s.nativeBound=owner!=0;
             s.confirm(slot);
         };
+        auto fast=[&](){return room::fastCheckpoint(room::playing,3,slot);};
+        room::discBrowserActive=true;
+        assert(!fast());
+        begin();
+        assert(fast() && !room::fastCheckpoint(room::playing,2,slot));
+        assert(!room::fastCheckpoint(room::playing,3,slot^1));
+        assert(!room::fastCheckpoint(room::failed,3,slot));
+        room::nativeEvents.store(512);
+        assert(!fast());
+        room::nativeEvents.store(0);
+        if(owner){
+            s.nativeBound=false;
+            assert(!fast());
+            s.nativeBound=true;
+        }
+        s.setRecovering(true);
+        assert(!fast());
+        s.setRecovering(false);
+        assert(!fast());
+        begin();
+        room::discBrowserActive=false;
+        assert(fast());
+        room::privateSave.stage=room::PrivateSave::active;
+        room::privateSave.owner=slot;
+        assert(fast()==(owner==0));
+        room::waitingForSave=true;
+        assert(!fast());
+        room::waitingForSave=false;
+        room::privateSave.queued=true;
+        assert(!fast());
+        room::privateSave.clear();
+        s.resetBrowser();
         c.dirty=true;
         c.data[0]=17;c.data[1]=23;
         auto prior=c.data;
@@ -261,6 +315,9 @@ int main(){
             send(0x82);
             send(0x42,88);
             s.guestLost();
+            room::discBrowserActive=true;
+            assert(!fast());
+            room::discBrowserActive=false;
             assert(s.temporary() && s.interrupted && !s.nativeBound);
             assert(!s.survivorCheck(true));
             s.guestLost();
@@ -304,10 +361,20 @@ int main(){
         assert(c.data==prior && !c.dirty);
         assert(!room::privateSave.defer(1));
         assert(c.data[0]==81 && c.data[1]==23 && c.dirty);
-        assert(c.nativeOwner==owner && c.nativeEpoch==(owner?s.nativeEpoch:0));
-        assert(c.guest==((owner || con)?slot:0));
-        assert(c.guestIdentity==std::string(owner?40:(con && slot?32:0),char('A'+peer)));
-        assert(c.hostEpoch==(con && !slot?(room::conSaveEpoch.load()&~1u):0));
+        const auto bound=owner?owner:(slot?slot+1:0);
+        assert(c.nativeOwner==bound && c.nativeEpoch==(bound?s.nativeEpoch:0));
+        assert(c.guest==slot);
+        assert(c.guestIdentity==std::string(bound?40:0,char('A'+peer)));
+        assert(std::string(room::roomNotice.exchange(nullptr))=="Checkpoint saved");
+        // A failed publication is local. Never queue a room transition
+        // or report success on the strength of the disc's card write.
+        unsigned before=publications;
+        diskOk=false;
+        begin();send(0x42,82);
+        assert(!room::privateSave.defer(1));
+        assert(publications==before+1 && !room::privateSave.queued);
+        assert(std::string(room::roomNotice.exchange(nullptr)).find("failed")!=std::string::npos);
+        diskOk=true;
         c.dirty=false;
         s.leave();
         assert(!s.authoritative && !s.temporary());

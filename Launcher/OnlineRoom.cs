@@ -256,10 +256,13 @@ sealed partial class OnlineRoom : IDisposable
                 if((!expanded && capacity!=5) || !relayOnly || !staging || !usSimulation || !authority)
                     throw new InvalidDataException("Larger parties require the native RTA relay");
                 ws.Options.SetRequestHeader("X-Champions-RTA-Seats",capacity.ToString());
+                if(offerAuthority && offerCompact)
+                    ws.Options.SetRequestHeader("X-Champions-Compact","1");
             }
             bool flexible = room == 0 && (capacity == 4 || fiveCapable);
             if(staging){
                 if(offerAuthority && usSimulation)ws.Options.SetRequestHeader("X-Champions-Authority","3");
+                if(offerAuthority && usSimulation && offerTransport)ws.Options.SetRequestHeader("X-Champions-Transport","1");
                 if(!expanded)ws.Options.SetRequestHeader("X-Champions-Recovery","1");
                 if(!expanded || canPark)ws.Options.SetRequestHeader("X-Champions-Isolation","1");
                 ws.Options.SetRequestHeader("X-Champions-Characters","1");
@@ -308,10 +311,18 @@ sealed partial class OnlineRoom : IDisposable
                     continue;
                 }
                 if(n<0)return;
-                if(HostAuthority)receivedPackets++;
 #if ROOM_TESTS
                 Interlocked.Add(ref TestWireBytes,n);
+                Interlocked.Add(ref TestRelayBytes,n);
+                Interlocked.Increment(ref TestRelayMessages);
+                if(n>0 && buffer[0]==250)Interlocked.Add(ref TestStateBytes,n);
 #endif
+                if(n>0 && buffer[0]==246){
+                    if(!efficient)throw new InvalidDataException("Unnegotiated controller bundle");
+                    ReceiveBundle(buffer.AsSpan(1,n-1));
+                    continue;
+                }
+                if(HostAuthority)receivedPackets++;
                 if(n>0 && buffer[0]==250){
                     ReceiveAuthority(buffer.AsSpan(1,n-1));
                     continue;
@@ -324,8 +335,9 @@ sealed partial class OnlineRoom : IDisposable
                     if (!BatchControllerFrames && latest is byte[] copy) await Send(Encode(buffer[1], copy));
                     continue;
                 }
-                if ((n == Size || (n==FivePacket && fiveCapable && PipeSeats>4)) && buffer[0] < links.Length) {
-                    Receive(buffer[..n], null); continue;
+                if ((n == Size || (n==FivePacket && fiveCapable && PipeSeats>4) ||
+                     (compact && n==CompactPacket)) && buffer[0] < links.Length) {
+                    Receive(buffer.AsSpan(0,n), null); continue;
                 }
                 var fields = Encoding.ASCII.GetString(buffer, 0, n).Split(' ');
                 switch (fields[0])
@@ -409,7 +421,14 @@ sealed partial class OnlineRoom : IDisposable
                         links[int.Parse(fields[1])] = new Link(Convert.FromHexString(fields[3]), endpoint);
                         break;
                     case "GO":
-                        HostAuthority=fields.Length==4 && fields[1]=="ISOLATION" && fields[2]=="AUTH3";
+                        efficient=fields.Length>=5 && fields[^1]=="TRANSPORT1";
+                        compact=fields.Length>=5 && fields[4]=="COMPACT1";
+                        HostAuthority=fields.Length==4+(compact?1:0)+(efficient?1:0) &&
+                            fields[1]=="ISOLATION" && fields[2]=="AUTH3";
+                        if(efficient && (!offerTransport || !HostAuthority))
+                            throw new InvalidDataException("Invalid transport negotiation");
+                        if(compact && (!HostAuthority || !offerCompact || !fiveCapable || joined<=4))
+                            throw new InvalidDataException("Invalid compact controller negotiation");
                         if(live || (HostAuthority && (!offerAuthority || !canonicalSimulation || !versioned)))
                             throw new InvalidDataException("Invalid authority negotiation");
                         if(HostAuthority){
@@ -484,11 +503,15 @@ sealed partial class OnlineRoom : IDisposable
     byte[] Encode(int target, byte[] payload)
     {
         var data = new byte[30+payload.Length];
-        data[0] = (byte)seat; data[1] = (byte)target;
-        RandomNumberGenerator.Fill(data.AsSpan(2, 12));
-        using var aes = new AesGcm(links[target]!.Key, 16);
-        aes.Encrypt(data.AsSpan(2, 12), payload, data.AsSpan(30), data.AsSpan(14, 16), data.AsSpan(0, 2));
+        EncodeInto(target,payload,data);
         return data;
+    }
+    void EncodeInto(int target,ReadOnlySpan<byte> payload,Span<byte> data)
+    {
+        data[0] = (byte)seat; data[1] = (byte)target;
+        RandomNumberGenerator.Fill(data.Slice(2, 12));
+        using var aes = new AesGcm(links[target]!.Key, 16);
+        aes.Encrypt(data.Slice(2,12),payload,data[30..],data.Slice(14,16),data[..2]);
     }
     // Ordered broadcasts of commands, state and outcomes. The outer discriminator
     // avoids collisions with fixed-size input packets; the authenticated inner
@@ -535,11 +558,66 @@ sealed partial class OnlineRoom : IDisposable
         return (reasons,bags);
     }
     internal bool HostAuthority { get; private set; }
+    bool compact,efficient;
+#if ROOM_TESTS
+    internal bool offerTransport=true;
+    internal bool TestEfficient=>efficient;
+    internal bool offerCompact=true;
+    internal int TestControllerPacketSize;
+#else
+    const bool offerTransport=true;
+    const bool offerCompact=true;
+#endif
     uint authoritySent,authorityReceived;
     // A missing ordered record may contain a one-shot action. Keep following
     // records private until the exact encrypted original has been replayed.
-    readonly Dictionary<uint,(int Revision,uint Area,uint Serial,byte[] State)> heldStates=new();
+    readonly Dictionary<uint,(int Revision,uint Area,uint Serial,byte[] State,bool Delta)> heldStates=new();
+    // rta_authority.inc: opening header followed by authorityHeroes::State.
+    // Keep the base private: the native caller owns the returned array.
+    const int DeltaMagic=-2203, OpeningHeader=64, HeroBytes=784;
+    readonly byte[] previousHeroes=new byte[HeroBytes];
+    int heroRevision=-1;
+    uint heroArea;
+    static bool Opening(ReadOnlySpan<byte> state,uint serial,uint area) =>
+        state.Length>=OpeningHeader+HeroBytes && BitConverter.ToUInt32(state)==0x32415243 &&
+        BitConverter.ToUInt32(state[4..])==serial && BitConverter.ToUInt32(state[8..])==area;
+    void RememberHeroes(ReadOnlySpan<byte> state,int revision,uint area){
+        state.Slice(OpeningHeader,HeroBytes).CopyTo(previousHeroes);
+        heroRevision=revision;
+        heroArea=area;
+    }
+    void ToggleHeroes(Span<byte> state){
+        var heroes=state.Slice(OpeningHeader,HeroBytes);
+        for(int i=0;i<heroes.Length;i++)heroes[i]^=previousHeroes[i];
+    }
+    // Never delta a full checkpoint or refresh. Choose the smaller encoding
+    // after compression, keeping the original payload available on failure.
+    int PackHeroes(byte[] local,uint serial,uint area,byte[] payload,int length){
+        if(!efficient || !Opening(local,serial,area))return length;
+        if(heroRevision==generation && heroArea==area &&
+           BitConverter.ToUInt32(local,44)==HeroBytes && BitConverter.ToUInt32(local,52)==0){
+            var pool=System.Buffers.ArrayPool<byte>.Shared;
+            var scratch=pool.Rent(local.Length+length);
+            try{
+                var delta=scratch.AsSpan(0,local.Length);
+                local.CopyTo(delta);
+                ToggleHeroes(delta);
+                var compressed=scratch.AsSpan(local.Length,length);
+                if(System.IO.Compression.BrotliEncoder.TryCompress(delta,compressed,out int used,1,16) && used<length){
+                    BitConverter.TryWriteBytes(payload,DeltaMagic);
+                    compressed[..used].CopyTo(payload.AsSpan(AuthorityHeader));
 #if ROOM_TESTS
+                    TestDeltaSavings+=(length-used)*(players-1);
+#endif
+                    length=used;
+                }
+            }finally{pool.Return(scratch,clearArray:true);}
+        }
+        RememberHeroes(local,generation,area);
+        return length;
+    }
+#if ROOM_TESTS
+    internal long TestDeltaSavings;
     internal uint TestSkipSerial;
     internal int TestStateReplays;
 #endif
@@ -555,7 +633,9 @@ sealed partial class OnlineRoom : IDisposable
             aes.Decrypt(data.Slice(2,12),data[30..],data.Slice(14,16),plain,data[..2]);
         int revision=BitConverter.ToInt32(plain,4), size=BitConverter.ToInt32(plain,16);
         uint area=BitConverter.ToUInt32(plain,8),serial=BitConverter.ToUInt32(plain,12);
-        if(BitConverter.ToInt32(plain)!=AuthorityMagic || size is <0 or >AuthorityLimit ||
+        int magic=BitConverter.ToInt32(plain);
+        bool delta=efficient && magic==DeltaMagic;
+        if((!delta && magic!=AuthorityMagic) || size is <0 or >AuthorityLimit ||
            revision<0 || serial==0)throw new InvalidDataException("Malformed host state");
         if(serial<=authorityReceived)return; // replayed after an interrupted connection
         if(serial-authorityReceived>32)throw new InvalidDataException($"Host state outside replay window {authorityReceived} -> {serial}");
@@ -567,9 +647,19 @@ sealed partial class OnlineRoom : IDisposable
         if(payload.Length==size)payload.CopyTo(state);
         else if(payload.Length>size || !System.IO.Compression.BrotliDecoder.TryDecompress(payload,state,out int written) ||
                 written!=size)throw new InvalidDataException("Bad compressed host state");
-        heldStates.TryAdd(serial,(revision,area,serial,state));
+        heldStates.TryAdd(serial,(revision,area,serial,state,delta));
         while(heldStates.Remove(authorityReceived+1,out var record)){
-            if(!authoritative.Writer.TryWrite(record))throw new IOException("Host state window exceeded");
+            // Apply only in serial order: a replay may fill an earlier gap.
+            bool opening=efficient && Opening(record.State,record.Serial,record.Area);
+            if(record.Delta){
+                if(!opening || heroRevision!=record.Revision || heroArea!=record.Area ||
+                   BitConverter.ToUInt32(record.State,44)!=HeroBytes)
+                    throw new InvalidDataException("Missing character delta base");
+                ToggleHeroes(record.State);
+            }
+            if(opening)RememberHeroes(record.State,record.Revision,record.Area);
+            if(!authoritative.Writer.TryWrite((record.Revision,record.Area,record.Serial,record.State)))
+                throw new IOException("Host state window exceeded");
             authorityReceived=record.Serial;
         }
     }
@@ -601,16 +691,14 @@ sealed partial class OnlineRoom : IDisposable
             if(local.Length>=256 && System.IO.Compression.BrotliEncoder.TryCompress(local,payload.AsSpan(AuthorityHeader),
                out int packed,quality:1,window:16) && packed<length)length=packed;
             else local.CopyTo(payload,AuthorityHeader);
+            length=PackHeroes(local,serial,area,payload,length);
             // Single socket write, individual encrypted copies for each seat.
             int stride=30+AuthorityHeader+length;
             var batch=new byte[1+stride*(players-1)];
             batch[0]=250;
             for(int i=1;i<players;i++){
                 var data=batch.AsSpan(1+stride*(i-1),stride);
-                data[1]=(byte)i;
-                RandomNumberGenerator.Fill(data.Slice(2,12));
-                using var aes=new AesGcm(links[i]!.Key,16);
-                aes.Encrypt(data.Slice(2,12),payload.AsSpan(0,length+AuthorityHeader),data[30..],data.Slice(14,16),data[..2]);
+                EncodeInto(i,payload.AsSpan(0,length+AuthorityHeader),data);
             }
             await Send(batch);
             authoritySent=serial;
@@ -675,6 +763,7 @@ sealed partial class OnlineRoom : IDisposable
         finally { room.writer.Release(); }
     }
     internal static long TestWireBytes;
+    internal static long TestRelayBytes,TestRelayMessages,TestStateBytes;
     internal int TestReconnections;
     bool testReconnect;
     internal void TestDropWebSocket()=>ws.Abort();
@@ -692,7 +781,22 @@ sealed partial class OnlineRoom : IDisposable
             await Task.Delay(100);
         }
     }
-    void Receive(byte[] data, IPEndPoint? from)
+    void ReceiveBundle(ReadOnlySpan<byte> bytes)
+    {
+        int count=0;
+        while(!bytes.IsEmpty){
+            if(++count>8 || bytes.Length<2)throw new InvalidDataException("Invalid controller bundle");
+            int n=System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(bytes);
+            bytes=bytes[2..];
+            if(bytes.Length<n || !(PipeSeats>4 ? n==FivePacket || (compact && n==CompactPacket) : n==Size))
+                throw new InvalidDataException("Invalid bundled controller size");
+            Receive(bytes[..n],null);
+            ++receivedPackets;
+            bytes=bytes[n..];
+        }
+        if(count<2)throw new InvalidDataException("Incomplete controller bundle");
+    }
+    void Receive(ReadOnlySpan<byte> data, IPEndPoint? from)
     {
         int sender = data[0];
         if (sender >= players || data[1] != seat || links[sender] is not Link link) return;
@@ -701,10 +805,11 @@ sealed partial class OnlineRoom : IDisposable
         try
         {
             using var aes = new AesGcm(link.Key, 16);
-            aes.Decrypt(data.AsSpan(2, 12), data.AsSpan(30), data.AsSpan(14, 16), payload, data.AsSpan(0, 2));
+            aes.Decrypt(data.Slice(2,12),data[30..],data.Slice(14,16),payload,data[..2]);
         }
         catch (CryptographicException) { return; }
         int index = BitConverter.ToInt32(payload);
+        if(data.Length==CompactPacket && index!=ControllerFrame)return;
         if(index==ImportData){
             if(payload.Length!=16+Chunk)return;
         }else if(payload.Length!=Payload && index!=ControllerFrame)return;
@@ -1027,8 +1132,14 @@ sealed partial class OnlineRoom : IDisposable
             if(!wantsControllers || frames[sender][at%32]!=null)return;
             var controller=new byte[FrameSize];
             if(FrameSize==FiveStride){
-                if(payload.Length!=12+FiveStride)return;
-                payload[12..].CopyTo(controller);
+                if(payload.Length==12+FiveStride)payload[12..].CopyTo(controller);
+                else if(compact && payload.Length==CompactPacket-30){
+                    // The fresh array restores both omitted zero ranges before
+                    // validation and the native whole-frame history digest.
+                    payload.Slice(12,48).CopyTo(controller);
+                    payload.Slice(60,64).CopyTo(controller.AsSpan(OwnerOffset));
+                    payload[^8..].CopyTo(controller.AsSpan(FiveStride-8));
+                }else return;
             }else{
                 if(payload.Length!=Payload)return;
                 payload.Slice(12,Math.Min(FrameSize,48)).CopyTo(controller);
@@ -1295,6 +1406,9 @@ sealed partial class OnlineRoom : IDisposable
     // Each additional player sends its controller, command and actor update in
     // one relay packet. The one-byte pipe command uses a format identifier.
     const int FiveStride=370, FivePacket=30+12+FiveStride;
+    // rta_room.cpp: 48 pad bytes, command tail, projection::Extension
+    // (64-byte owner, 120 reserved bytes, tick and digest).
+    const int OwnerOffset=50+CommandBytes, CompactPacket=30+12+48+64+8;
     internal int FrameSize => !discLoop ? 36 : PipeSeats>4 ? FiveStride : 50+CommandBytes;
     internal int FrameFormat => FrameSize switch { 36=>0, FiveStride=>242, _=>FrameSize };
     const int CommandTail=-103;
@@ -1911,9 +2025,15 @@ sealed partial class OnlineRoom : IDisposable
             BitConverter.TryWriteBytes(history.AsSpan(4),generation);
             BitConverter.TryWriteBytes(history.AsSpan(8),tick);
             if(FrameSize==FiveStride){
-                outgoing=new byte[12+FiveStride];
+                bool pack=compact && !input.AsSpan(48,OwnerOffset-48).ContainsAnyExcept((byte)0)
+                    && !input.AsSpan(OwnerOffset+64,120).ContainsAnyExcept((byte)0);
+                outgoing=new byte[pack?CompactPacket-30:12+FiveStride];
                 history.AsSpan(0,12).CopyTo(outgoing);
-                input.CopyTo(outgoing,12);
+                if(pack){
+                    input.AsSpan(0,48).CopyTo(outgoing.AsSpan(12));
+                    input.AsSpan(OwnerOffset,64).CopyTo(outgoing.AsSpan(60));
+                    input.AsSpan(FiveStride-8).CopyTo(outgoing.AsSpan(124));
+                }else input.CopyTo(outgoing,12);
             }else input.AsSpan(0,Math.Min(FrameSize,48)).CopyTo(history.AsSpan(12));
             if(discLoop && PipeSeats==4 && input[49]!=0){
                 history[60]=input[49];
@@ -1946,13 +2066,16 @@ sealed partial class OnlineRoom : IDisposable
         if(original && BatchControllerFrames){
             // A crash cannot split this sample between survivors. Command
             // fragments already sent are inert without their final frame.
-            int packetSize=FrameSize==FiveStride?FivePacket:Size;
+            int packetSize=30+outgoing.Length;
+#if ROOM_TESTS
+            TestControllerPacketSize=packetSize;
+#endif
             var batch=new byte[1+(players-1)*packetSize];
             batch[0]=252;
             int offset=1;
             for(int peer=0;peer<players;peer++){
                 if(peer==seat)continue;
-                Encode(peer,outgoing).CopyTo(batch,offset);
+                EncodeInto(peer,outgoing,batch.AsSpan(offset,packetSize));
                 offset+=packetSize;
             }
             await Send(batch);

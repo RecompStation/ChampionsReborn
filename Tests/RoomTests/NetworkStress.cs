@@ -40,6 +40,19 @@ static class NetworkStress
 
     public static async Task Run(Uri url,string[] args)
     {
+        if(!args.Contains("--traffic-bench")){
+            await RunRoom(url,args,false);
+            return;
+        }
+        // One server, four concurrent private parties. The only intentional
+        // pacing is in this driver, never in the client or relay.
+        var timings=(await Task.WhenAll(Enumerable.Range(0,4).Select(_=>RunRoom(url,args,true))))
+            .SelectMany(x=>x).Order().ToArray();
+        Console.WriteLine($"[bench] steps={timings.Length} median_ms={timings[timings.Length/2]:F2} p99_ms={timings[(timings.Length*99-1)/100]:F2}");
+    }
+
+    static async Task<double[]> RunRoom(Uri url,string[] args,bool benchmark)
+    {
         if(!url.IsLoopback || args.Contains("--service"))throw new ArgumentException("Local relay only");
         int count=int.Parse(args.SingleOrDefault(s=>s.StartsWith("--native-count="))?.Split('=')[1]??"8");
         bool adjustable=args.Contains("--adjustable");
@@ -50,11 +63,16 @@ static class NetworkStress
         int capacity=Math.Max(4,count);
         int offered=adjustable?8:Math.Max(con?5:4,count);
         long initial=Interlocked.Read(ref OnlineRoom.TestWireBytes);
-        await UdpLoss(url);
+        if(!benchmark)await UdpLoss(url);
         var peers=new OnlineRoom[count];
         bool supportParking=true;
+        bool legacyController=false;
+        bool legacyRelay=args.Contains("--expect-full-controllers");
+        bool oldTransport=legacyRelay || args.Contains("--expect-old-transport");
         async Task Join(int i){
             var peer=peers[i]=new OnlineRoom(true,false,offered>4,supportParking || i!=count-1,supportParking || i!=count-1);
+            peer.offerCompact=!legacyController || i!=count-1;
+            peer.offerTransport=!legacyController || i!=count-1;
             _=peer.Run(url,i==0?0:peers[0].Code,offered,$"Player{i+1}",true,eu^(mixed && i%2!=0),true,version,initialLimit:i==0?8:5);
             await Until(()=>peer.Failed || peer.Joined==i+1,$"Admission P{i+1}");
             if(peer.Failed || peer.Seat!=i)throw new Exception($"Failed to join P{i+1}");
@@ -107,8 +125,13 @@ static class NetworkStress
                 if(response[0]!=0xe4 || p.PartySlot!=p.Seat)throw new Exception("Simulation mismatch");
                 if(p.HostAuthority!=(supportParking && count>1) || response[1]!=(supportParking && count>1?0xa3:0))
                     throw new Exception("Inconsistent host authority negotiation");
+                if(p.TestEfficient!=(p.HostAuthority && !legacyController && !oldTransport))
+                    throw new Exception("Inconsistent transport negotiation");
             }))).WaitAsync(TimeSpan.FromSeconds(10));
         }
+        // Alternate ordinary frames with full commands and nonzero reserved
+        // bytes. Reconstruct every byte, including the native history digest.
+        bool Sparse(int seat,int tick)=>expanded && (seat+tick)%4>=2;
         byte[] Frame(int seat,int tick){
             var input=new byte[peers[0].FrameSize];
             BitConverter.TryWriteBytes(input,0xbd3f);
@@ -119,6 +142,10 @@ static class NetworkStress
             input.AsSpan(24,4).Fill(255);
             input[49]=128;
             new Random(tick*8+seat).NextBytes(input.AsSpan(50));
+            if(expanded && (seat+tick)%4!=0){
+                input.AsSpan(48,130).Clear();
+                if(Sparse(seat,tick))input.AsSpan(242,120).Clear();
+            }
             return input;
         }
         async Task Play(int first,int last,int participants,bool lag=false){
@@ -132,11 +159,27 @@ static class NetworkStress
                         await Task.Delay(tick==10?650:(tick*13)%29);
                     var output=new byte[capacity*p.FrameSize];
                     await p.Sample(Frame(p.Seat,tick),output);
+                    if(p.HostAuthority && expanded){
+                        int expected=!legacyRelay && !legacyController && Sparse(p.Seat,tick)?162:412;
+                        if(p.TestControllerPacketSize!=expected)
+                            throw new Exception($"P{p.Seat+1} expected {expected} controller bytes, got {p.TestControllerPacketSize}");
+                    }
                     if(p.HostAuthority){
                         // Include an incompressible maximum-size keyframe, a
                         // sparse update, and variable length state changes.
                         byte[] world=new byte[tick==8?OnlineRoom.AuthorityLimit:tick==12?4096:tick+30];
                         if(tick!=12)new Random(tick).NextBytes(world);
+                        // Replay a missing delta at 16, reconnect at 22, then
+                        // force both a refresh and a periodic full snapshot.
+                        if(tick>=13){
+                            world=new byte[tick==26?64+5392:64+784+tick];
+                            new Random(42).NextBytes(world.AsSpan(64,784));
+                            BitConverter.TryWriteBytes(world,0x32415243);
+                            BitConverter.TryWriteBytes(world.AsSpan(4),tick);
+                            BitConverter.TryWriteBytes(world.AsSpan(44),tick==26?5392:784);
+                            if(tick==24)world[52]=1;
+                            world[88]=(byte)tick;
+                        }
                         byte[] local=p.Seat==0?world:[(byte)p.Seat];
                         if(lag && p.Seat==count-1 && tick==9){
                             local=new byte[12];
@@ -156,11 +199,53 @@ static class NetworkStress
                 }
             }))).WaitAsync(TimeSpan.FromSeconds(40));
         }
+        async Task<double[]> Measure(){
+            var samples=new double[240];
+            var clock=System.Diagnostics.Stopwatch.StartNew();
+            for(int tick=1;tick<=samples.Length;tick++){
+                // Synthetic moving actors and changing world data. Full
+                // keyframes every 60 steps and independent command traffic.
+                var state=new byte[64+784+256];
+                new Random(123).NextBytes(state.AsSpan(64,784));
+                new Random(tick).NextBytes(state.AsSpan(848));
+                BitConverter.TryWriteBytes(state,0x32415243);
+                uint serial=(uint)tick*2-1;
+                BitConverter.TryWriteBytes(state.AsSpan(4),serial);
+                BitConverter.TryWriteBytes(state.AsSpan(44),784);
+                if(tick%60==0)state[52]=1;
+                for(int i=0;i<count;i++)
+                    BitConverter.TryWriteBytes(state.AsSpan(88+96*i),tick*17+i);
+                var start=clock.Elapsed.TotalMilliseconds;
+                await Task.WhenAll(peers.Select(p=>Task.Run(async ()=>{
+                    var output=new byte[capacity*p.FrameSize];
+                    await p.Sample(Frame(p.Seat,tick),output);
+                    for(int i=0;i<count && tick>3;i++)
+                        if(!output.AsSpan(i*p.FrameSize,p.FrameSize).SequenceEqual(Frame(i,tick-3)))
+                            throw new Exception("Benchmark controller mismatch");
+                    var received=await p.ExchangeAuthority(0,serial,p.Seat==0?state:[(byte)p.Seat]);
+                    if(!received.AsSpan().SequenceEqual(state))throw new Exception("Benchmark state mismatch");
+                    var decision=BitConverter.GetBytes(tick);
+                    if(!(await p.ExchangeAuthority(0,(uint)tick*2,p.Seat==0?decision:[0])).SequenceEqual(decision))
+                        throw new Exception("Benchmark decision mismatch");
+                }))).WaitAsync(TimeSpan.FromSeconds(10));
+                samples[tick-1]=clock.Elapsed.TotalMilliseconds-start;
+                int wait=tick*50-(int)clock.ElapsedMilliseconds;
+                if(wait>0)await Task.Delay(wait);
+            }
+            return samples;
+        }
         try{
+            if(benchmark){
+                if(count<2)throw new ArgumentException("Benchmark requires guests");
+                await Open(false);
+                return await Measure();
+            }
             await Open(true);
             peers[^1].TestSkipSerial=16;
-            if(adjustable && count==1){Console.WriteLine("Solo start passed");return;}
+            if(adjustable && count==1){Console.WriteLine("Solo start passed");return [];}
             await Play(1,32,count,true);
+            if(peers[0].TestEfficient && peers[0].TestDeltaSavings<=0)
+                throw new Exception("No character deltas exercised");
             var refresh=peers[0].TakeRefresh(0);
             if(refresh.Reasons!=15 || refresh.Bags!=(1u<<(count*3-1)) ||
                peers[0].TakeRefresh(0)!=default || peers[^1].TestStateReplays==0)
@@ -199,6 +284,7 @@ static class NetworkStress
             }))).WaitAsync(TimeSpan.FromSeconds(12));
             Console.WriteLine("Guest loss preserved surviving controller slots");
             foreach(var p in peers)p.Dispose();
+            legacyController=true;
             await Open(false);
             await Play(1,8,count);
             // Freeze the last client without closing its socket. Wait for
@@ -228,6 +314,7 @@ static class NetworkStress
             peers[0].Dispose();
             await Until(()=>peers.All(p=>p.Failed),"Host loss left clients running");
             Console.WriteLine($"{count} {(con?"CON":"RTA")} {(eu?"EU":"US")}{(mixed?" mixed":"")} clients passed staging, lobby rejoin, jitter, {isolation}ms isolation, new room, {timeout}ms timeout and host loss. {Interlocked.Read(ref OnlineRoom.TestWireBytes)-initial} transport bytes");
+            return [];
         }finally{foreach(var p in peers)p?.Dispose();}
     }
 }

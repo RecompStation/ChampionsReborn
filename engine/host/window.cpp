@@ -1,5 +1,6 @@
 #include "ps2/rta_aspect.hpp"
 #include "ps2/rta_campaign.hpp"
+#include "ps2/rta_comfort.hpp"
 #include "ps2/rta_checkpoint.hpp"
 #include "ps2/rta_seats.hpp"
 #include "ps2/rta_room.hpp"
@@ -20,6 +21,10 @@
 #include <shellapi.h>
 #endif
 #include <SDL.h>
+#include "focus_audio.hpp"
+#include <ctime>
+#include <future>
+#include <filesystem>
 #include "menu_pointer.hpp"
 #include <SDL_syswm.h>
 #ifdef __APPLE__
@@ -190,7 +195,7 @@ bool g_sharp_locked = false;
 std::string g_note_text;  // not empty while the note is up
 Uint32 g_note_until = 0;
 std::string g_title_version;
-bool g_animation_hint=false;
+const char* g_visual_hint=nullptr;
 bool g_waiting_save = false;
 bool g_waiting_rewards = false;
 bool g_overlay_on = false;  // g_menu_picture is laid over the game's picture (the menu, or the note)
@@ -314,6 +319,7 @@ void stick(SDL_GameController *pad, SDL_GameControllerAxis ax, SDL_GameControlle
 void rumble(int port) {
     static double last_strong[4] = {};
     static bool last_weak[4] = {};
+    static int last_strength[4] = {};
     static Uint32 sent[4] = {};
     SDL_GameController *pad = seatPad(port);
     if (!pad) return;
@@ -338,14 +344,35 @@ void rumble(int port) {
     }
     const double strong = (motors >> 8) < 16 ? 0.0 : std::sqrt((motors >> 8) / 255.0);
     const bool weak = motors & 1u;
-    if (std::fabs(strong - last_strong[port]) <= 0.08 && weak == last_weak[port] && (!(strong > 0.0 || weak) || now - sent[port] < 100)) return;
+    const int strength = ps2::comfort::vibration.load();
+    if (strength == last_strength[port] && std::fabs(strong - last_strong[port]) <= 0.08 && weak == last_weak[port] &&
+        (!strength || !(strong > 0.0 || weak) || now - sent[port] < 100)) return;
     if (g_pad_log && (strong != last_strong[port] || weak != last_weak[port]))
         std::fprintf(stderr, "[pad] frame %llu port %d rumble: large motor %u, small motor %s\n", static_cast<unsigned long long>(ps2::frames_run()), port + 1,
                      motors >> 8, weak ? "on" : "off");
     last_strong[port] = strong;
     last_weak[port] = weak;
+    last_strength[port] = strength;
     sent[port] = now;
-    SDL_GameControllerRumble(pad, static_cast<Uint16>(strong * 65535.0), weak ? 0xFFFF : 0, strong > 0.0 || weak ? 200 : 0);
+    const double amplitude = 65535.0 * strength / 100.0;
+    SDL_GameControllerRumble(pad, static_cast<Uint16>(strong * amplitude), weak ? static_cast<Uint16>(amplitude) : 0,
+                             strength && (strong > 0.0 || weak) ? 200 : 0);
+}
+
+// Track the physical controller independently of local seat assignments.
+SDL_GameController *promptPad = nullptr;
+SDL_GameController *activeSoloPad = nullptr;
+bool cursorHiddenByPad = false;
+void select_prompt_pad(SDL_GameController *pad) {
+    promptPad = pad;
+    bool xbox = false;
+    if (pad) {
+        auto type = SDL_GameControllerGetType(pad);
+        const char *name = SDL_GameControllerName(pad);
+        xbox = type == SDL_CONTROLLER_TYPE_XBOX360 || type == SDL_CONTROLLER_TYPE_XBOXONE ||
+               ps2::prompts::steamDeckPad(SDL_GameControllerGetVendor(pad), SDL_GameControllerGetProduct(pad), name ? name : "");
+    }
+    ps2::prompts::xboxIcons = xbox;
 }
 
 const char *pad_kind(SDL_GameController *pad) {
@@ -373,6 +400,7 @@ void open_pad(int device) {
             g_pads[port] = SDL_GameControllerOpen(device);
             if (g_pads[port]) std::fprintf(stderr, "[pad] %s (%s) in port %d\n", or_unknown(SDL_GameControllerName(g_pads[port])), pad_kind(g_pads[port]), port + 1);
             else std::fprintf(stderr, "[pad] cannot open controller %d: %s\n", device, SDL_GetError());
+            if (!promptPad && g_pads[port]) select_prompt_pad(g_pads[port]);
             if (g_pad_log && g_pads[port]) {
                 auto *pad = g_pads[port];
                 char *mapping = SDL_GameControllerMapping(pad);
@@ -391,6 +419,21 @@ void close_pad(SDL_JoystickID id) {
         SDL_GameController *&pad = g_pads[port];
         if (!pad || SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad)) != id) continue;
         std::fprintf(stderr, "[pad] %s unplugged from port %d\n", or_unknown(SDL_GameControllerName(pad)), port + 1);
+        ++ps2::comfort::resetInput;
+        if (activeSoloPad == pad) {
+            // Never touch emulated memory here. The game thread checks that this
+            // is live, offline solo play at the native Start-button decision.
+            if (seatPad(0) == pad && promptPad == pad && !ps2::prompts::keyboard && !g_menu.is_open() &&
+                !ps2::pointer::snapshot().live(ps2::frames_run()))
+                ps2::room::disconnectFrame = ps2::frames_run() + 1;
+            activeSoloPad = nullptr;
+        }
+        if (promptPad == pad) {
+            SDL_GameController *next = nullptr;
+            for (auto *other : g_pads)
+                if (other && other != pad) { next = other; break; }
+            select_prompt_pad(next);
+        }
         SDL_GameControllerClose(pad);
         pad = nullptr;
     }
@@ -730,7 +773,7 @@ Uint32 g_focus_gained_ticks = 0;  // when the window last got the keyboard focus
 
 // what happens after the box: the cursor back, the mouse mode again, the button that was chosen
 void key_card_answer(int chosen) {
-    SDL_ShowCursor(g_menu.is_open() ? SDL_ENABLE : SDL_DISABLE);
+    SDL_ShowCursor(g_menu.is_open() && !cursorHiddenByPad ? SDL_ENABLE : SDL_DISABLE);
     apply_mouse_mode();
 #ifdef _WIN32
     if (chosen == kCardEdit) edit_keys_file();
@@ -849,11 +892,18 @@ static bool textHeld[SDL_NUM_SCANCODES]{};
 static bool chatting=false;
 static std::string chatDraft;
 static quickmenu::ChatWindow chatWindow;
+static std::vector<std::string> sentChat;
+static std::string savedDraft;
+static size_t recallIndex=0;
 static unsigned draftSession=0;
 int mouse_input(Uint8 button);
 static SDL_Scancode openingKey=SDL_SCANCODE_UNKNOWN;
 static void begin_chat(){
+    recallIndex=sentChat.size();
+    savedDraft.clear();
+    chatWindow.offset=0;
     draftSession=ps2::room::onlineChat.session.load();
+    ++ps2::comfort::resetInput;
     chatting=true;
     openingKey=SDL_SCANCODE_UNKNOWN;
     const auto *keys=SDL_GetKeyboardState(nullptr);
@@ -862,6 +912,7 @@ static void begin_chat(){
 }
 static void cancel_chat(){
     chatting=false;
+    chatWindow.offset=0;
     chatDraft.clear();
 }
 static bool can_chat(){
@@ -905,6 +956,15 @@ static bool text_event(const SDL_Event &e){
         }
     }
     if(chatting){
+        if(e.type==SDL_MOUSEWHEEL){
+            chatWindow.scroll(e.wheel.direction==SDL_MOUSEWHEEL_FLIPPED?-e.wheel.y:e.wheel.y);
+            return true;
+        }
+        if(e.type==SDL_CONTROLLERBUTTONDOWN &&
+           (e.cbutton.button==SDL_CONTROLLER_BUTTON_DPAD_UP || e.cbutton.button==SDL_CONTROLLER_BUTTON_DPAD_DOWN)){
+            chatWindow.scroll(e.cbutton.button==SDL_CONTROLLER_BUTTON_DPAD_UP?1:-1);
+            return true;
+        }
         // A printable shortcut generates a text event as well as a key press.
         if(openingKey!=SDL_SCANCODE_UNKNOWN){
             if(e.type==SDL_TEXTINPUT)return true;
@@ -919,11 +979,26 @@ static bool text_event(const SDL_Event &e){
         if(e.type==SDL_KEYDOWN){
             auto sc=e.key.keysym.scancode;
             textHeld[sc]=true;
+            if(sc==SDL_SCANCODE_PAGEUP || sc==SDL_SCANCODE_PAGEDOWN)
+                chatWindow.scroll(sc==SDL_SCANCODE_PAGEUP?4:-4);
+            if(sc==SDL_SCANCODE_HOME)chatWindow.scroll(quickmenu::ChatWindow::capacity);
+            if(sc==SDL_SCANCODE_END)chatWindow.offset=0;
+            if(sc==SDL_SCANCODE_UP && recallIndex){
+                if(recallIndex==sentChat.size())savedDraft=chatDraft;
+                chatDraft=sentChat[--recallIndex];
+            }
+            if(sc==SDL_SCANCODE_DOWN && recallIndex<sentChat.size()){
+                ++recallIndex;
+                chatDraft=recallIndex==sentChat.size()?savedDraft:sentChat[recallIndex];
+            }
             if(sc==SDL_SCANCODE_BACKSPACE && !chatDraft.empty())chatDraft.pop_back();
             if(!e.key.repeat && sc==SDL_SCANCODE_ESCAPE)cancel_chat();
             if(!e.key.repeat && (sc==SDL_SCANCODE_RETURN || sc==SDL_SCANCODE_KP_ENTER)){
-                if(can_chat() && onlineChat.submit(chatDraft,draftSession))
+                if(can_chat() && onlineChat.submit(chatDraft,draftSession)){
+                    if(sentChat.size()>=quickmenu::ChatWindow::capacity)sentChat.erase(sentChat.begin());
+                    sentChat.push_back(chatDraft);
                     cancel_chat();
+                }
             }
             return true;
         }
@@ -1090,8 +1165,14 @@ CampaignPad campaignPad;
 bool campaignActive=false;
 void sample_prompt_activity(int port,unsigned keys,unsigned buttons,const int (&axes)[6]) {
     static ps2::prompts::Activity activity[4];
-    activity[port].sample(ps2::room::naming>=0 || ps2::room::enteringCode ||
+    const bool usedPad = activity[port].sample(ps2::room::naming>=0 || ps2::room::enteringCode ||
                           ps2::room::enteringAddress ? 0 : keys,buttons,axes);
+    if (usedPad) {
+        auto *pad = seatPad(port);
+        cursorHiddenByPad = true;
+        if (port == 0) activeSoloPad = pad;
+        if (pad && pad != promptPad) select_prompt_pad(pad);
+    }
 }
 
 void poll_port(int port) {
@@ -1198,6 +1279,7 @@ void poll_port(int port) {
             }
         }
     }
+    if(chatting)pressed&=~(kUp|kDown);
     if (g_menu.is_open()) g_block_input[port] = true;
     if (g_block_input[port]) {
         if (!pressed) g_block_input[port] = false;  // all let go: from the next pass on the game gets this port again
@@ -1374,7 +1456,7 @@ void window_pixels(int &w, int &h) {
 // Makes the panel (the menu, or the note after it) for the window's size and hands it to the one who draws (or takes it away).
 void menu_paint(bool show_again = true) {
     if (show_again) g_menu_redraw = true;
-    g_overlay_on = chatting || chatWindow.visible || g_waiting_save || g_waiting_rewards || g_menu.is_open() || !g_note_text.empty() || g_animation_hint || !g_title_version.empty();
+    g_overlay_on = chatting || chatWindow.visible || g_waiting_save || g_waiting_rewards || g_menu.is_open() || !g_note_text.empty() || g_visual_hint || !g_title_version.empty();
     if (!g_overlay_on) {
 #ifdef PS2_GPU
         if (g_gpu_present) ps2::gs::gpu::set_overlay(nullptr, 0, 0, 0, 0);
@@ -1408,9 +1490,8 @@ void menu_paint(bool show_again = true) {
         quickmenu::Menu::draw_note(w, h, "Waiting for player to save...", g_menu_picture);
     } else if (!g_note_text.empty()) {
         quickmenu::Menu::draw_note(w, h, g_note_text, g_menu_picture);
-    } else if (g_animation_hint) {
-        quickmenu::Menu::draw_note(w, h, "Improves foot placement on uneven terrain and",
-                                   g_menu_picture, "adds natural tail movement to supported characters.");
+    } else if (g_visual_hint) {
+        quickmenu::Menu::draw_note(w, h, g_visual_hint, g_menu_picture);
     } else {
         quickmenu::Menu::draw_version(w, h, g_title_version, g_menu_picture);
     }
@@ -1434,8 +1515,48 @@ void menu_paint(bool show_again = true) {
     if (g_menu_texture) SDL_UpdateTexture(g_menu_texture, nullptr, p.rgba.data(), p.width * 4);
 }
 
+#ifdef PS2_GPU
+// Only one PNG encoder at a time, even when the key is pressed repeatedly.
+static std::future<bool> screenshotJob;
+static bool captureRequested=false;
+static void captureScreenshot(){
+    captureRequested=false;
+    try{
+        auto keys=ps2::os::env("PS2_KEYS");
+        if(keys.empty())throw std::runtime_error("Missing profile");
+        auto folder=ps2::os::path(keys).parent_path()/"Screenshots";
+        std::filesystem::create_directories(folder);
+        auto now=std::time(nullptr);
+        char stamp[40]{};
+        auto local=std::localtime(&now);
+        if(!local || !std::strftime(stamp,sizeof stamp,"%Y-%m-%d_%H-%M-%S",local))throw std::runtime_error("Invalid time");
+        std::string name=std::string("Champions_")+stamp;
+        auto path=folder/(name+".png");
+        for(unsigned n=2;std::filesystem::exists(path);++n)
+            path=folder/(name+"_"+std::to_string(n)+".png");
+        unsigned w=0,h=0;
+        std::vector<std::uint8_t> pixels;
+        if(g_gpu_present){
+            if(!ps2::gs::gpu::screenshot(pixels,w,h))throw std::runtime_error("No picture");
+        }else{
+            int width=0,height=0;
+            if(SDL_GetRendererOutputSize(g_renderer,&width,&height) || width<=0 || height<=0)throw std::runtime_error("Invalid size");
+            w=width;h=height;pixels.resize(std::size_t(w)*h*4);
+            if(SDL_RenderReadPixels(g_renderer,nullptr,SDL_PIXELFORMAT_RGBA32,pixels.data(),w*4))throw std::runtime_error("Read failed");
+            for(size_t i=3;i<pixels.size();i+=4)pixels[i]=255;
+        }
+        screenshotJob=std::async(std::launch::async,[path,w,h,pixels=std::move(pixels)]{
+            return ps2::gs::gpu::save_screenshot(ps2::os::utf8(path),w,h,pixels);
+        });
+    }catch(...){set_notice("Could not capture screenshot");}
+}
+#endif
+
 // the SDL renderer: the panel on top of the game's picture, in window pixels (the game's picture is drawn with a logical size)
 void present_sdl() {
+#ifdef PS2_GPU
+    if(captureRequested)captureScreenshot();
+#endif
     static ps2::fps::Meter meter;
     if(!ps2::fps::enabled().load()){
         meter.active=false;
@@ -1494,6 +1615,7 @@ void menu_show_again() {
 
 void open_menu(const char *why) {
     if (g_menu.is_open()) return;
+    ++ps2::comfort::resetInput;
     reload_keys_if_changed();
     g_note_text.clear();
     g_key_note.clear();
@@ -1502,7 +1624,7 @@ void open_menu(const char *why) {
     g_menu_hold.store(true, std::memory_order_release);
     g_menu_opened_ticks = SDL_GetTicks();
     SDL_SetRelativeMouseMode(SDL_FALSE);  // the pointer can click the entries
-    SDL_ShowCursor(SDL_ENABLE);
+    SDL_ShowCursor(cursorHiddenByPad ? SDL_DISABLE : SDL_ENABLE);
     if (g_notice_text == kStartNotice) {
         g_notice_text.clear();
         refresh_title();
@@ -1822,10 +1944,11 @@ void show_notice() {
     }();
     const auto last = ps2::room::titleFrame.load();
     const auto now = ps2::frames_run() + 1;
-    const auto hintFrame = ps2::visual::animationHintFrame.load();
-    const bool hint = hintFrame && now >= hintFrame && now - hintFrame <= 4;
-    if (hint != g_animation_hint) {
-        g_animation_hint = hint;
+    const auto hintFrame = ps2::visual::menuHintFrame.load();
+    const char* hint = hintFrame && now >= hintFrame && now - hintFrame <= 4
+        ? ps2::visual::menuHint.load() : nullptr;
+    if (hint != g_visual_hint) {
+        g_visual_hint = hint;
         if (!g_menu.is_open() && g_note_text.empty()) menu_paint(false);
     }
     const bool visible = last && now >= last && now - last <= 4 && !version.empty();
@@ -1891,6 +2014,7 @@ void poll() {
     take_key_card_answer();
     const bool wasChatting=chatting;
     const auto previousDraft=chatDraft;
+    const auto previousOffset=chatWindow.offset;
     // Allow the disc handler to become ready again after a brief interruption.
     static Uint32 lastChatReady=0;
     const Uint32 chatNow=SDL_GetTicks();
@@ -1921,6 +2045,15 @@ void poll() {
     while (timed_poll_event(e)) {
         window_stage("handling a window event");
         const EventTimer event_timer{e.type};
+        if ((e.type == SDL_MOUSEMOTION && (e.motion.xrel || e.motion.yrel)) ||
+            e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEWHEEL) {
+            cursorHiddenByPad = false;
+            if (g_menu.is_open()) SDL_ShowCursor(SDL_ENABLE);
+        } else if (e.type == SDL_CONTROLLERBUTTONDOWN ||
+                   (g_menu.is_open() && e.type == SDL_CONTROLLERAXISMOTION && std::abs(e.caxis.value) > 11000)) {
+            cursorHiddenByPad = true;
+            if (g_menu.is_open()) SDL_ShowCursor(SDL_DISABLE);
+        }
         if (e.type == SDL_QUIT) {
             ps2::flush_memory_card();  // right away: a save made a moment ago must not wait for the emulation to wind down
             ps2::halt("window closed");
@@ -1967,6 +2100,14 @@ void poll() {
             SDL_free(text);
             continue;
         }
+#ifdef PS2_GPU
+        if(e.type==SDL_KEYDOWN && e.key.keysym.scancode==SDL_SCANCODE_F12 && !e.key.repeat){
+            if(!screenshotJob.valid() && !captureRequested){
+                if(g_gpu_present)captureScreenshot();
+                else captureRequested=true;
+            }
+        }
+#endif
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) toggle_fullscreen();
         auto& travel=ps2::campaign::kelethin;
         if(e.type==SDL_KEYDOWN && !e.key.repeat && !g_menu.is_open() && travel.selected && !travel.trips.empty() &&
@@ -2007,11 +2148,15 @@ void poll() {
             (e.wheel.y > 0 ? g_wheel_up_until : g_wheel_down_until) = SDL_GetTicks() + 100;
         }
         if (e.type == SDL_CONTROLLERDEVICEADDED) open_pad(e.cdevice.which);
+        if (e.type == SDL_CONTROLLERDEVICEREMAPPED && promptPad &&
+            SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(promptPad)) == e.cdevice.which)
+            select_prompt_pad(promptPad);
         if (e.type == SDL_CONTROLLERDEVICEREMOVED) close_pad(e.cdevice.which);
         if (e.type == SDL_JOYDEVICEADDED && !SDL_IsGameController(e.jdevice.which))
             std::fprintf(stderr, "[pad] %s is not used: SDL knows no button layout for it (docs/sound-pad.md: gamecontrollerdb.txt)\n",
                          or_unknown(SDL_JoystickNameForIndex(e.jdevice.which)));
     }
+    ps2::comfort::updateFocus(g_window);
     window_stage("reading the controllers");
     const auto after_events = ps2::hitch::on() ? ps2::hitch::Clock::now() : ps2::hitch::Clock::time_point{};
     // Match the serialized party order when a guest leaves a middle seat.
@@ -2027,17 +2172,29 @@ void poll() {
     bool mismatch=(ps2::room::nativeEvents.load() & 512u)!=0;
     if (const char* notice=ps2::room::roomNotice.exchange(nullptr)) {
         g_note_text=notice;
-        g_note_until=SDL_GetTicks()+6500;
+        const bool saved=g_note_text=="Game saved" || g_note_text=="Checkpoint saved";
+        g_note_until=SDL_GetTicks()+(saved ? 2000 : 6500);
         if(!g_menu.is_open())menu_paint(false);
     } else if(mismatch && !warnedCharacter){
         g_note_text="Character mismatch - rejoin before saving";
         g_note_until=SDL_GetTicks()+6500;
         if(!g_menu.is_open())menu_paint(false);
     }
+#ifdef PS2_GPU
+    if(screenshotJob.valid() && screenshotJob.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+        bool ok=false;
+        try{ok=screenshotJob.get();}catch(...){}
+        set_notice(ok?"Screenshot saved":"Could not save screenshot");
+    }
+#endif
+    if(auto code=ps2::room::copyRoomCode.exchange(0)){
+        set_notice(SDL_SetClipboardText(std::to_string(code).c_str())==0?"Room code copied":"Couldn't copy room code");
+    }
     auto& mailbox=ps2::room::onlineChat;
     bool repaintChat=chatWindow.expire(chatNow);
     if(chatWindow.session!=mailbox.session){
         chatWindow={};
+        sentChat.clear();savedDraft.clear();recallIndex=0;
         chatWindow.session=mailbox.session.load();
         repaintChat=true;
     }
@@ -2045,7 +2202,10 @@ void poll() {
     for(;;){
         auto line=mailbox.nextLine();
         if(line.empty())break;
-        chatWindow.receive({line.seat,std::move(line.name),std::move(line.text)},chatNow);
+        const auto clock=std::time(nullptr);
+        char stamp[6]{};
+        if(auto local=std::localtime(&clock))std::strftime(stamp,sizeof stamp,"%H:%M",local);
+        chatWindow.receive({line.seat,std::move(line.name),std::move(line.text),stamp},chatNow);
         repaintChat=true;
     }
     if(repaintChat)menu_paint(false);
@@ -2053,8 +2213,8 @@ void poll() {
     pollAssignment();
     for (int port = 0; port < 4; ++port) poll_port(port);
     if(g_window && !g_menu.is_open() && !g_card.state.load())
-        menuPointer.show(g_window,ps2::prompts::keyboard);
-    if(wasChatting!=chatting || previousDraft!=chatDraft)menu_paint(false);
+        menuPointer.show(g_window,ps2::prompts::keyboard && !cursorHiddenByPad);
+    if(wasChatting!=chatting || previousDraft!=chatDraft || previousOffset!=chatWindow.offset)menu_paint(false);
     show_notice();
     if (g_menu_redraw) menu_show_again();
     if (ps2::hitch::on() && ps2::hitch::ms_since(after_events) > ps2::hitch::threshold_ms() / 3)
@@ -2478,7 +2638,11 @@ void audio_callback(void *, Uint8 *stream, int length) {
         ps2::crash::enter_thread(ps2::crash::Thread::Sound);
     }
     ps2::crash::test_poll(ps2::crash::Thread::Sound);
-    g_pipe->render(reinterpret_cast<std::int16_t *>(stream), static_cast<std::size_t>(length) / 4, audio_seconds(), mix_beep);
+    auto *samples = reinterpret_cast<std::int16_t *>(stream);
+    const auto frames = static_cast<std::size_t>(length) / 4;
+    g_pipe->render(samples, frames, audio_seconds(), mix_beep);
+    static thread_local ps2::comfort::FocusGain gain;
+    gain.apply(samples, frames);
 }
 
 void write_audio_dumps() {
@@ -2575,6 +2739,7 @@ void while_window_answers(const std::function<void()> &work) {
     });
     while (!finished.load()) {
         SDL_PumpEvents();
+        ps2::comfort::updateFocus(g_window);
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
     helper.join();
@@ -2703,6 +2868,7 @@ bool open_window(bool fullscreen, bool restoring) {
     }
 #endif
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
+    ps2::comfort::updateFocus(g_window);
     if(campaignActive){
         // Campaign dialogue owns the audio device. No emulated SPU or card is running.
         for(int i=0;i<SDL_NumJoysticks();++i)if(SDL_IsGameController(i))open_pad(i);

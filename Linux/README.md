@@ -68,8 +68,8 @@ For an existing complete development environment use
 
 Open `./Champions.sh` from the desktop. Play includes disc selection,
 builds and updates. Options groups Display, Controls, Online
-and Visuals. Scroll within a page to reach additional settings. Apply and
-Reset stay visible below the list.
+and Visuals. Scroll within a page to reach additional settings. Actions stay
+visible below the list.
 
 Themes lets you preview six landscapes, show or hide characters and
 randomise the scene at startup. The artwork ships with the launcher.
@@ -139,23 +139,41 @@ If setup fails, check setup.log or launcher.log in the data folder.
 Saves and preferences live in ~/.local/share/ChampionsReborn
 (or under XDG_DATA_HOME). Keep the Linux and Windows build trees separate.
 
-Choose PlayStation (default) or Xbox under Controls > Button icons in the launcher and select Apply controls. You can also save your controller preference in Options > Controls > Button Icons in game. Press a bound keyboard key or mouse button to show keycaps for each action's first binding (a spacebar for Space, an up arrow for Shift and a highlighted mouse button for clicks). Use the controller again to restore your chosen icons. Prompts follow local input and leave bindings unchanged.
+Prompts follow the last local input. Xbox controllers and Steam Deck controls use Xbox icons. PlayStation, Switch Pro and unknown controllers use PlayStation icons. Keyboard and mouse prompts show your bindings. Steam Input or another adapter may report a controller as an Xbox device. Switching icons never changes your bindings.
+
+The cursor hides when you use a controller. Losing the active controller during solo gameplay pauses the game. Online sessions keep running.
+
+On Play, the installed version appears above the buttons. Check for updates to see whether a newer release is available. Press F12 in game to save a PNG. Select Screenshots (F12) on Play to open this instance's folder.
+
+Display and Visuals save changes automatically. Hover over a graphics setting for help. Choose Performance for fewer effects, Balanced for enhanced lighting and medium shadows, or Quality for dynamic lighting and high shadows. Presets leave display settings, color adjustments, texture packs and interface preferences unchanged. Restart the game after changing Graphics API, HD texture packs or frame rate. Controls and Online still use Apply to validate your changes.
+
+In Options > Gameplay > Camera and blocking, set Camera Combat Swivel, adjust camera rotation sensitivity (25% to 200%) or enable Toggle block. Press Block once to start blocking and again to stop. Hold to block is the default. The game remembers your last manual camera zoom.
+
+In Options > Visual > Loot and inventory, choose whether to show Ground Item Tooltips, Loot Beams, new gear highlights and the carry weight warning. Tooltips and beams start off. Highlights and the weight warning start on.
+
+Inventory remembers your last tab during play. New equipment has a gold tint until you highlight it. At 90% carry weight, your HUD shows your current weight and limit in gold. The warning turns red when full.
+
+In the lobby, the crown marks the host. Choose Copy Room Code to share the code. Open chat to review up to 100 messages from this room. Scroll with the mouse wheel, Page Up / Page Down or the D-pad. Home jumps to the oldest message and End returns to live chat. Up and Down recall your own messages. Enable Chat timestamps in Options > Online to show local time.
+
+Options > Controls lets you adjust vibration strength from 0% to 100%. Enable Mute when unfocused in Options > Audio to silence the game when switching windows. The first game window saves these preferences for both campaigns.
 
 Champions of Norrath and Return to Arms use the Reborn Renderer for solo and online play.
-Adjust lighting, colour and anti-aliasing under Visual, then select Apply visual.
+Adjust lighting, colour and anti-aliasing under Visuals.
 Color Boost Level
 and Contrast Level each offer Off and levels 1–5 in 10% steps up to 50%. Options > Visual in
 the game updates the same settings. F2 also changes edge smoothing.
 
 Find **Geometry smoothing** under Visual in the launcher
-and Options > Visual > Advanced in game. Off is the default. Low, Medium and
+and Options > Visual > Characters > Model smoothing in game. Off is the default. Low, Medium and
 High progressively raise the detail limit on nearby animated bodies.
 The renderer reduces detail at a distance. Start with Low on handhelds.
 
-Open Options > Visual > More visual settings in game or Visual in the launcher.
-Ambient Occlusion darkens creases, Bloom adds glow around bright surfaces
-and Distance haze softens distant scenery. All three are off by default.
-Select **Lighting and effects** for Lighting, Shadows and Reflections.
+Under Options > Visual, highlight a setting to see what it changes.
+Image and color includes saturation, contrast, anti-aliasing and distance haze.
+Lighting and shadows includes contact shadows (ambient occlusion), soft glow
+(bloom) and reflections. Look in Textures and surfaces for texture packs,
+terrain filtering, surface detail, material highlights and enhanced water.
+Menus and HUD controls interface quality, size and HD interface textures.
 These settings are also on the Visual tab in the launcher. Reborn Renderer
 offers Original (no additional GPU shadows), Low (one map), Medium (two
 blended maps) and High (three blended maps). Existing enabled shadows
@@ -169,14 +187,14 @@ water surfaces. Low-cost mode reduces the work of the native fullscreen filters.
 The default compact cache uses about 444 MiB per edition. Keep the ISO available.
 With less than 2 GiB free the build skips compact conversion and streams from
 the ISO. For an optional cache of roughly 6 GiB per edition, enable **Cache
-large textures on rebuild** in **Visual**, select **Apply visual** and use
-**Rebuild** with at least 10 GiB free. Clear the box, apply and rebuild to
+large textures on rebuild** in **Visuals** and use
+**Rebuild** with at least 10 GiB free. Clear the box and rebuild to
 return to compact storage. **Dynamic Animations** improves foot placement on
 uneven terrain and adds natural tail movement to supported characters in both campaigns.
 
 **Graphics API** defaults to Automatic.
 Linux and Steam Deck also offer Vulkan. Direct3D 12 is Windows-only.
-Apply in the launcher or change the preference in the in-game Visual menu.
+Choose it in the launcher or change the preference in the in-game Visual menu.
 Restart the game to switch. The menu shows the running API when it differs
 from the preference. A startup fallback leaves the saved choice intact.
 Unset the strict PS2_GPU_BACKEND override to use the selector.
@@ -191,12 +209,12 @@ and fullscreen modes you used in this session.
 Open Display > Frame rate in the launcher
 or in game. Choose Original timing (default), a fixed target of 90, 120,
 144, 165 or 240 FPS, or Uncapped to remove the renderer's frame limit.
-Apply the change and restart the game.
+Restart the game to use the new frame rate.
 Higher targets interpolate supported camera and character motion. Gameplay
 keeps its original timing. Actual frame rates depend on hardware and scene.
 
-Enable **PBR materials** in Visual settings (Advanced
-in game) for richer highlights on supported surfaces. This reuses the old
+Enable **PBR materials** in the launcher or **Material highlights** under
+Visual > Textures and surfaces in game for richer highlights on supported surfaces. This reuses the old
 Surface materials preference. Normal mapping and Reflections remain separate.
 Try Medium shadows first. Choose High for more detail near the camera
 and longer shadow coverage. Dynamic lighting with High Effects quality
@@ -222,8 +240,9 @@ glossy surfaces, keeping the environment estimate when rays leave the view.
 **Enhanced water** uses the game's ripple grid for highlights, refraction,
 depth-dependent colour and soft edges. Enable both to reflect nearby objects
 in water. **Effects quality** on High adds foam on disturbed shallow edges.
-Low skips foam and reduces reflection sampling. Both switches are in the
-launcher Visuals page and under **Visual > Lighting and effects** in game.
+Low skips foam and reduces reflection sampling. Both switches are on the launcher's
+Visual page. In game, find Reflections under Lighting and shadows and
+Enhanced water under Textures and surfaces.
 Water requires a supported ripple surface. Painted water and movies are unchanged.
 
 Dynamic lighting reads each level's light direction and colour.

@@ -1046,6 +1046,12 @@ fn softenSteps(p:vec2i,z:f32,base:vec3f)->vec3f {
         if(screen[index]!=background){return;}
     }
     var color=textureLoad(colorTarget,vec2i(p.xy),0);
+    if(outputInfo.overlay==3u){
+        // The inventory UI is premultiplied over a transparent target.
+        // Preserve the original scene wherever no widget covers it.
+        if(color.a==0.0){return;}
+        color=vec4f(color.rgb+unpack4x8unorm(screen[index]).rgb*(1.0-color.a),1.0);
+    }
     if(outputInfo.overlay==0u){color=hud(p.xy,color);}
     screen[index]=pack4x8unorm(vec4f(color.rgb*outputInfo.gain,color.a));
 }
@@ -1386,7 +1392,7 @@ struct Device {
     }
     template<class Residency>
     bool draw(const Batch& f,Residency& resident,unsigned w,unsigned h,WGPUBuffer g_scratch,
-              unsigned at=0,bool overlay=false,bool extension=false,bool deferUI=false,std::uint64_t atlasSerial=0){
+              unsigned at=0,bool overlay=false,bool extension=false,bool deferUI=false,std::uint64_t atlasSerial=0,bool inventoryUI=false){
         clearDisplay();
         if(!g_device || !g_queue || !g_scratch || !w || !h || !f.valid() ||
            uint64_t(w)*h+at>wgpuBufferGetSize(g_scratch)/4)return false;
@@ -1429,7 +1435,7 @@ struct Device {
         // Ping-pong the existing post target. No third colour allocation
         // when both reflection and atmosphere run, even after live toggles.
         auto filteredView=filter?(screens?cv:viewFor(filteredColor)):nullptr;
-        unsigned info[28]={w,h,at,overlay?1u:(extension?0u:2u),flags,
+        unsigned info[28]={w,h,at,inventoryUI?3u:overlay?1u:(extension?0u:2u),flags,
                          std::bit_cast<unsigned>(f.scale),std::bit_cast<unsigned>(f.bias),f.hazeTint};
         auto bytes=f.vertices.size()*sizeof(Vtx),images=f.texels.size()*4;
         if(bytes>geometryBytes)geometryMirror.prior.clear();
@@ -1722,7 +1728,7 @@ struct Device {
         WGPURenderPassColorAttachment ca=WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
         ca.view=cv;ca.loadOp=WGPULoadOp_Clear;ca.storeOp=WGPUStoreOp_Store;
         auto rgb=f.backgroundRGB;
-        ca.clearValue={double(rgb&255)/255,double((rgb>>8)&255)/255,double((rgb>>16)&255)/255,1};
+        ca.clearValue={double(rgb&255)/255,double((rgb>>8)&255)/255,double((rgb>>16)&255)/255,inventoryUI?0.0:1.0};
         WGPURenderPassDepthStencilAttachment da=WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
         da.view=dv;da.depthClearValue=0;
         da.depthLoadOp=WGPULoadOp_Clear;da.depthStoreOp=(filter || screens)?WGPUStoreOp_Store:WGPUStoreOp_Discard;

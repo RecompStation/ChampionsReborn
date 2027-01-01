@@ -442,6 +442,27 @@ if "discStart" in hooks:
     ):
         inject(name, "#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n    "+body+"\n#endif", "rta_room")
 
+    # Treat a recent controller loss as Start at the disc's own pause check.
+    # No synthetic button reaches the pad buffer, dialogue or network stream.
+    path = source("discPausePoll")
+    src = path.read_text()
+    start = src.index(label("discPausePoll"))
+    end = src.index(label("discPausePollEnd"),start)
+    check = "    c.r[2].d[0] = c.r[2].d[0] & 2048ull;\n"
+    if "// Solo controller loss" not in src[start:end]:
+        if src[start:end].count(check)!=1:
+            raise SystemExit("Unexpected pause button check")
+        pause = render("""    // Solo controller loss
+#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    if(!c.r[16].w[0] && ps2::room::disconnectFrame.load() &&
+       ps2::room::takeSoloDisconnect(ps2::frames_run(),
+           ps2::room::phase()==ps2::room::idle && !ld8(0x@online) && ld32(0x@count)==1 &&
+           !ld8(0x@pauseOptions-16) && ld32(0x@playerRecords+0x43d8)))
+        c.r[2].d[0] = 2048ull;
+#endif
+""")
+        path.write_text(src[:start]+src[start:end].replace(check,check+pause)+src[end:])
+
 if "hostEvents" in hooks:
     inject("hostEvents", """#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
     if (ps2::room::dispatchHostEvents(c)) return;
@@ -727,6 +748,52 @@ def patch_item_pointer():
 
 
 patch_item_pointer()
+
+
+def patch_inventory_category():
+    path = base / 'unit_0031.cpp'
+    src = path.read_text()
+    if '// RTA inventory category memory' in src:
+        return
+    # Both campaigns share this inventory. Keep the same three-tab mode
+    # guard used by the disc's six-tab navigation routine.
+    limited = '12788' if profile['game']=='rta-eu-101' else '19188'
+    mode = f'set32(c.r[5], ld32((c.r[2].w[0] - {limited}u)));'
+    owner = '    st32((c.r[12].w[0]), c.r[17].w[0]);'
+    choices = [f'    st32((c.r[16].w[0] + 80u), c.r[{reg}].w[0]);' for reg in (7, 2)]
+    if any(src.count(key)!=1 for key in (mode,owner,*choices,'namespace gen {')):
+        raise SystemExit("Unexpected inventory category selection")
+    helper = """
+// RTA inventory category memory
+static unsigned& inventoryCategory(unsigned pad){
+    // Online menus use a local physical pad, including for seats 5-8.
+    // Keep their history separate from offline play and previous rooms.
+    static unsigned offline[4]{}, online[4]{}, epoch=0;
+    const auto& access=ps2::room::saveAccess;
+    if(!access.network)return offline[pad];
+    if(epoch!=access.nativeEpoch){
+        epoch=access.nativeEpoch;
+        for(auto& tab:online)tab=0;
+    }
+    return online[pad];
+}
+"""
+    if '#include "ps2/rta_room.hpp"' not in src:
+        src='#include "ps2/rta_room.hpp"\n'+src
+    src=src.replace('namespace gen {','namespace gen {\n'+helper)
+    # Restore on owner assignment, before the disc applies any forced page
+    # (e.g. level-up). Only actual click or left/right choices change memory.
+    src=src.replace(owner, owner+f"""
+    if(c.r[17].w[0]<4 && !ld32(0x00420000u-{limited}u))
+        st32(c.r[2].w[0]+80u,inventoryCategory(c.r[17].w[0]));""")
+    for key in choices:
+        src=src.replace(key,key+"""
+    if(c.r[17].w[0]<4 && c.r[19].w[0]==6 && ld32(c.r[16].w[0]+80u)<6)
+        inventoryCategory(c.r[17].w[0])=ld32(c.r[16].w[0]+80u);""")
+    path.write_text(src)
+
+
+patch_inventory_category()
 
 if "lobbyPaint" in hooks:
     inject("lobbyPaint", """    if(rta_options.paintLobby(c)){
@@ -1262,6 +1329,74 @@ def patch_pipes(pal):
     path.write_text(text)
 
 
+def patch_new_gear(pal):
+    # A successful append falls through to the same epilogue as rejected
+    # purchases and stack merges. Only mark the fallthrough, before its label.
+    header = '#include "ps2/rta_new_gear.hpp"\n'
+    guard = '#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))\n'
+    for unit in ('0030', '0033'):
+        path = base / f'unit_{unit}.cpp'
+        text = path.read_text()
+        tint = 'set32(c.r[8], ps2::newGear::pulse(c.r[8].w[0]));'
+        def models(body):
+            if unit != '0033':
+                return body
+            # Include the hover stencil so its shadow follows the rotated silhouette.
+            end = ('001CDC14','001CDCA0') if pal else ('001CCEDC','001CCF68')
+            finish = guard + """    if (ps2::comfort::models3D)
+        ps2::newGear::finishIcon(ld32(c.r[29].w[0]+104), ld32(c.r[29].w[0]+96), c.r[20].w[0]!=0);
+#endif
+"""
+            if 'ps2::newGear::beginIcon();' in body:
+                body = body.replace(finish, '')
+            else:
+                body = insert_start(body)
+            for pc in end:
+                label = 'L_' + pc + ':\n'
+                if body.count(label) != 1:
+                    raise ValueError('Unexpected inventory return ' + pc)
+                body = body.replace(label, label + finish)
+            return body
+
+        def insert_start(body):
+            marker = '    if (ps2::newGear::highlighted('
+            if body.count(marker) != 2:
+                raise ValueError('Unexpected inventory model hooks')
+            body = body.replace(marker, '    if (ps2::comfort::models3D) ps2::newGear::beginIcon();\n' + marker)
+            return body
+        if header in text:
+            if unit == '0033' and tint not in text:
+                old = 'c.r[20].w[0]!=0))\n        set32(c.r[8], 0x8040B0FFu);'
+                if text.count(old) != 2:
+                    raise ValueError('Unexpected cached inventory highlight')
+                text = text.replace(old, 'c.r[20].w[0]!=0))\n        ' + tint)
+            updated = models(text)
+            if updated != path.read_text():
+                path.write_text(updated)
+            continue
+        if unit == '0030':
+            add = 'L_001C298C:' if pal else 'L_001C1C7C:'
+            erase = 'L_001C2D64:' if pal else 'L_001C2054:'
+            if text.count(add) != 1 or text.count(erase) != 1:
+                raise ValueError('Unexpected inventory mutation sites')
+            text = text.replace(add, guard +
+                '    ps2::newGear::acquired(c.r[18].w[0], c.r[2].w[0], c.r[19].w[0]);\n#endif\n' + add)
+            text = text.replace(erase, erase + '\n' + guard +
+                '    ps2::newGear::removed(c.r[10].w[0], ld32(c.r[29].w[0]));\n#endif')
+        else:
+            # Both icon paths carry the native inspection flag in s4. Tint
+            # only the item sprite, preserving equip and restriction backplates.
+            for pc in (('001CDC00', '001CDC8C') if pal else ('001CCEC8', '001CCF54')):
+                call = '    { c.r[31].sd[0] = static_cast<std::int32_t>(0x' + pc + 'u);'
+                if text.count(call) != 1:
+                    raise ValueError('Unexpected inventory icon draw ' + pc)
+                text = text.replace(call, guard + """    if (ps2::newGear::highlighted(ld32(c.r[29].w[0]+104), ld32(c.r[29].w[0]+96), c.r[20].w[0]!=0))
+        """ + tint + """
+#endif
+""" + call)
+        path.write_text(header + models(text))
+
+
 def patch_inventory_layers(pal):
     # The stock sheet contains all of the old nodes and paths. Omit only
     # this final background sprite when the layout has been rearranged.
@@ -1658,6 +1793,7 @@ L_FRAME_done:'''.replace('RETURN',resume).replace('FRAME','001D8328' if pal else
     patch_trees(pal)
     patch_classes(pal)
     patch_specializations(pal)
+    patch_new_gear(pal)
     patch_inventory_layers(pal)
     patch_effects(pal)
     path=base/'unit_0035.cpp'
@@ -1684,7 +1820,7 @@ def patch_world_browser():
             goto EPILOGUE;
         }
 """.replace("EPILOGUE",epilogue)
-    marker="        worldSelected=worldBound=false;\n"
+    marker="worldSelected=worldBound=false;\n"
     if "// Universal world browser" in body and "worlds.step(c,false,&rta_options)" not in body:
         if body.count(marker)!=1:raise SystemExit("Missing lobby world hook")
         world_unit.write_text(body.replace(marker,marker+lobby_code))
@@ -1697,8 +1833,8 @@ def patch_world_browser():
         if(!room::saveAccess.network && !room::lobbyState.active && *RtaOptions::env("RTA_LIBRARY_SESSION") &&
            std::string_view(RtaOptions::env("RTA_READONLY"))!="1" && !*RtaOptions::env("RTA_CON_TEST_HUB")){
             auto m=ld32(rta_layout::browser);
-            if(m==3 || m==4){
-                int result=rta_options.worlds.step(c,m==3);
+            if(m==4){
+                int result=rta_options.worlds.step(c,false);
                 if(result<=0){
                     if(result<0)st32(rta_layout::browser,~0u);
                     set32(c.r[2],unsigned(result));
@@ -1708,7 +1844,7 @@ def patch_world_browser():
             }
         }
     """.replace("EPILOGUE",epilogue)
-        # Forward only the selected slot. Keep the disc's overwrite confirmation.
+        # Forward only the selected load slot.
         choose="""    if(worldBound && static_cast<std::int32_t>(ld32(c.r[17].w[0]))>0){
             rtaChoosingSlot=true;
             set32(c.r[21],ld32(worldSelected?rta_layout::yes:rta_layout::back));
@@ -1717,6 +1853,93 @@ def patch_world_browser():
         }
     """
         world_unit.write_text(body.replace(anchor,anchor+code.replace(marker,marker+lobby_code)).replace(confirm,confirm+choose))
+    patch_instant_checkpoint(pal_world, epilogue)
+
+
+def patch_instant_checkpoint(pal, epilogue):
+    # Preserve card validation, allocation, serialization and async IOP waits.
+    # Skip the presentation states only for a projected, single-run card.
+    inner=source("init")
+    outer=source("saveTick")
+    files={p:p.read_text() for p in (inner,outer)}
+    def at(path,us,eu,code):
+        key=f"L_00{eu if pal else us}:\n"
+        marker="    // Instant checkpoint\n"
+        body=files[path]
+        if key+marker in body:
+            return
+        if body.count(key)!=1:
+            raise SystemExit("Missing checkpoint site "+key)
+        files[path]=body.replace(key,key+marker+render(code)+"\n")
+
+    # Suppress the card-check panel. Leave its result and frame timer intact.
+    at(inner,"21C084","21CEE0","    if(rta_options.worlds.automatic())goto "+
+       ("L_0021D1F4;" if pal else "L_0021C36C;"))
+    # The mounted run is always row zero, even on a full library. Do not
+    # let the ordinary save browser enumerate or offer any other row.
+    body=files[inner]
+    key="if(m==3 || m==4){"
+    if key in body:
+        files[inner]=body.replace(key,"if(m==4){").replace("worlds.step(c,m==3)","worlds.step(c,false)")
+    at(inner,"21C520","21D3A8","""    if(rta_options.worlds.automatic() && !rta_options.worlds.beginCheckpoint()){
+        set32(c.r[2],~0u);
+        goto """+epilogue+""";
+    }""")
+    # State dispatcher. Clear only the minimum presentation delay. The
+    # disc still polls the card command before advancing each operation.
+    at(inner,"21C4FC","21D384","""    if(rta_options.worlds.automatic()){
+        st32(rta_layout::browser+36,0);
+        set32(c.r[30],0);
+        set32(c.r[21],0);
+        const auto stage=ld32(rta_layout::browser+60);
+        if(stage==4){
+            // Consume no real input, including a held interaction button.
+            worldBound=false;
+            rtaChoosingSlot=true;
+            set32(c.r[17],rta_layout::slotHeaders-4);
+            set32(c.r[21],ld32(rta_layout::yes));
+            goto L_@confirm;
+        }
+        if(stage==5){
+            set32(c.r[21],128); // Disc overwrite action.
+            goto """+("L_0021DE50" if pal else "L_0021CFAC")+""";
+        }
+        if(stage==8 || stage==15)st32(rta_layout::browser+60,14); // Cancel on card error.
+    }""")
+    # Flush the current batch before returning without the panel background.
+    at(inner,"21D5BC","21E59C","    if(rta_options.worlds.automatic()){set32(c.r[2],0);goto "+epilogue+";}")
+    # saveAccess.open runs at directory initialization, after the early
+    # mount. Authorize only this player's own native transaction.
+    body=files[inner]
+    key="    rtaChoosingSlot = false; // RTA two-step save"
+    confirm="""    if(rta_options.worlds.automatic() && room::saveAccess.network)
+        room::saveAccess.confirm(ld8(rta_layout::browserPad));
+"""
+    if confirm not in body:
+        if body.count(key)!=1:raise SystemExit("Missing checkpoint consent")
+        files[inner]=body.replace(key,confirm+key)
+
+    # Skip the disc's progress and success dialogs. State nine is an I/O
+    # error, and must take the same cleanup path as Back.
+    at(outer,"218C68","2198A4","""    if(rta_options.worlds.automatic()){
+        set32(c.r[16],0x890000);
+        if(ld32(rta_layout::browser+8)==9)goto L_@saveBack;
+        goto """+("L_002198C8" if pal else "L_00218C8C")+""";
+    }""")
+    at(outer,"218EE8","219B24","""    if(rta_options.worlds.automatic()){
+        set32(c.r[2],ld8(0x@online));
+        goto L_@saveSuccess;
+    }""")
+    # Advance the private card browser in small batches, never the surrounding
+    # simulation or network handshake. Yield on exhausted guest CPU budget.
+    at(outer,hooks["saveReturn"],hooks["saveReturn"],"""    if(c.budget>0 && rta_options.worlds.automatic() &&
+       (!room::saveAccess.network || (room::discBrowserActive ||
+        (room::privateSave.stage==room::PrivateSave::active && !room::privateSave.queued && !room::waitingForSave))) &&
+       rta_options.worlds.pollAgain())goto L_@saveTick;""")
+    for name,value in (("saveSuccess","true"),("saveCancel","false")):
+        at(outer,hooks[name],hooks[name],"    rta_options.worlds.finishCheckpoint("+value+");")
+    for path,body in files.items():
+        if path.read_text()!=body:path.write_text(body)
 
 
 def patch_local_camera():
@@ -1747,6 +1970,51 @@ def patch_local_camera():
     path.write_text(body)
 
 
+def patch_camera_preferences():
+    # The campaigns share the regional RTA camera. Restore only when the
+    # constructor selects its default preset, before it looks up the lens.
+    # Leave scripted overrides, dialogue, and in-flight blends alone.
+    pal=profile["video"]=="PAL"
+    path=base/("unit_0041.cpp" if pal else "unit_0040.cpp")
+    body=path.read_text()
+    header='#include "ps2/rta_comfort.hpp"\n'
+    store="st32((c.r[16].w[0] + 84u), c.r[2].w[0]);"
+    init="st32((c.r[16].w[0] + 88u), 0u);\n    "+store
+    restore="""st32((c.r[16].w[0] + 88u), 0u);
+    { const int zoom=ps2::comfort::zoom.load();
+      st32((c.r[16].w[0] + 84u), unsigned(zoom)<=2u ? unsigned(zoom) : c.r[2].w[0]); }"""
+    if restore not in body:
+        if body.count(init)!=1:raise SystemExit("Unexpected camera preset initialization")
+        path.write_text(header+body.replace(init,restore))
+
+    path=base/"unit_0041.cpp"
+    body=path.read_text()
+    start=body.index("L_002065C0:" if pal else "L_00205880:")
+    end=body.index("L_00207120:" if pal else "L_00206400:",start)
+    code=body[start:end]
+    # Only the two successful stick-driven zoom steps update the preference.
+    # The earlier automatic preset write has the same destination.
+    manual=code.index("L_002069A8:" if pal else "L_00205C70:")
+    constant="c.r[1].sd[0] = static_cast<std::int32_t>(0x43400000u);\n    "
+    speed=constant+"c.f[1] = c.r[1].w[0];"
+    scaled="c.f[1] = std::bit_cast<unsigned>(192.0f * ps2::comfort::sensitivity.load() / 100.0f);"
+    # Native P5-P8 use the fourth physical camera slot with a local stick.
+    save="""{ const unsigned seat=ps2::room::onlineChat.local.load();
+      if(seat==ps2::room::OnlineChat::offline || c.r[18].w[0]==(seat<4?seat:3u))
+          ps2::comfort::saveZoom(c.r[2].w[0]); }"""
+    if save in code or scaled in code:
+        if code.count(save)!=2 or code.count(scaled)!=1:raise SystemExit("Incomplete camera preferences")
+        return
+    if code[manual:].count(store)!=2 or code.count(speed)!=1:
+        raise SystemExit("Unexpected manual camera controls")
+    code=code[:manual]+code[manual:].replace(store,store+"\n    "+save)
+    # Adjust angular speed after the native dead zone and response curve.
+    # Keep the original integer register, input axes and player actions intact.
+    code=code.replace(speed,constant+scaled)
+    if header in body:header=""
+    path.write_text("#include <bit>\n"+header+body[:start]+code+body[end:])
+
+
 def patch_chat_display():
     # Skip only the disc chat line renderer (including its idle cursor).
     # Its producer and validated network commands still run as usual.
@@ -1764,6 +2032,7 @@ def patch_chat_display():
 
 if "discStart" in hooks:
     patch_local_camera()
+    patch_camera_preferences()
     patch_chat_display()
 
 
@@ -1863,6 +2132,28 @@ def patch_extra_battle():
         if '#include "ps2/rta_room.hpp"' not in body:body='#include "ps2/rta_room.hpp"\n'+body
         path.write_text(body)
 
+    # Only the local controller may arm, zoom or release the automap.
+    # Do not filter the synchronized input used by combat and menus.
+    path=base/"unit_0039.cpp"
+    body=path.read_text()
+    if "ps2::room::mapInput(" not in body:
+        start="L_001E5180:" if pal else "L_001E43C0:"
+        stop="L_001E5360:" if pal else "L_001E45B8:"
+        a=body.index(start)+len(start)
+        b=body.index(stop,a)
+        chunk=body[a:b]
+        pressed="ld32((c.r[4].w[0] + 12u))"
+        held="ld32((c.r[3].w[0]))"
+        released="ld32((c.r[30].w[0]))"
+        for operand,index in [(pressed,1),(held,0),(released,0)]:
+            if index==0 and operand==held:
+                chunk=chunk.replace("set32(c.r[2], "+held+");","set32(c.r[2], ps2::room::mapInput("+held+",0));")
+                continue
+            if chunk.count(operand)!=1:raise SystemExit("Unexpected automap input "+operand)
+            chunk=chunk.replace(operand,f"ps2::room::mapInput({operand},{index})")
+        guard="\n    if(!ps2::room::mapOwner(c.r[23].w[0]))goto "+stop[:-1]+";"
+        path.write_text('#include "ps2/rta_room.hpp"\n'+body[:a]+guard+chunk+body[b:])
+
     # Constructor arguments must already be copied into the actor's own
     # frame. Overwriting the source could move the summoner / map marker.
     path=base/"unit_0002.cpp"
@@ -1955,6 +2246,7 @@ def patch_extra_actor():
     if body!=path.read_text():path.write_text(body)
     for unit,anchor,action in (
         (0x29,0x1a5124 if pal else 0x1a47f4,"ps2::room::localPrompt(c);"),
+        (0x29,0x1a5124 if pal else 0x1a47f4,"ps2::room::updateQuickEquip(c);"),
         (0x2b,0x1ad0fc if pal else 0x1ac764,"ps2::room::extraPlayerReturn(c);"),
         (0x29,0x1a5960 if pal else 0x1a5030,"if(ps2::room::extraPlayerUpdate(c,depth))return;"),
         (0x3a if pal else 0x39,0x1e8244 if pal else 0x1e74ac,"ps2::room::extraPartySurvivors(c);"),

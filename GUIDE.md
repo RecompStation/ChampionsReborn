@@ -6,7 +6,23 @@ Unofficial, experimental x64 port based on [PS2 Native Recomp](https://github.co
 
 In list menus, multiplayer lobbies and the save/load browser, move the mouse to highlight a row, left-click to choose it and right-click to go back. Scroll to move between rows or hold Shift and scroll to adjust a value. In inventory and shops, move the mouse inside the item panel to steer the in-game pointer. Switching to a controller restores normal controller navigation. Typing a character name leaves your controller preference alone.
 
-Choose PlayStation (default) or Xbox under Controls > Button icons in the launcher and select Apply controls. You can also save your controller preference in Options > Controls > Button Icons in game. Press a bound keyboard key or mouse button to show keycaps for each action's first binding (a spacebar for Space, an up arrow for Shift and a highlighted mouse button for clicks). Use the controller again to restore your chosen icons. Prompts follow local input and leave bindings unchanged.
+Prompts follow the last local input. Xbox controllers and Steam Deck controls use Xbox icons. PlayStation, Switch Pro and unknown controllers use PlayStation icons. Keyboard and mouse prompts show your bindings. Steam Input or another adapter may report a controller as an Xbox device. Switching icons never changes your bindings.
+
+The cursor hides when you use a controller. Losing the active controller during solo gameplay pauses the game. Online sessions keep running.
+
+On Play, the installed version appears above the buttons. Check for updates to see whether a newer release is available. Press F12 in game to save a PNG. Select Screenshots (F12) on Play to open this instance's folder.
+
+Display and Visuals save changes automatically. Hover over a graphics setting for help. Choose Performance for fewer effects, Balanced for enhanced lighting and medium shadows, or Quality for dynamic lighting and high shadows. Presets leave display settings, color adjustments, texture packs and interface preferences unchanged. Restart the game after changing Graphics API, HD texture packs or frame rate. Controls and Online still use Apply to validate your changes.
+
+In Options > Gameplay > Camera and blocking, set Camera Combat Swivel, adjust camera rotation sensitivity (25% to 200%) or enable Toggle block. Press Block once to start blocking and again to stop. Hold to block is the default. The game remembers your last manual camera zoom.
+
+In Options > Visual > Loot and inventory, choose whether to show Ground Item Tooltips, Loot Beams, new gear highlights and the carry weight warning. Tooltips and beams start off. Highlights and the weight warning start on.
+
+Inventory remembers your last tab during play. New equipment has a gold tint until you highlight it. At 90% carry weight, your HUD shows your current weight and limit in gold. The warning turns red when full.
+
+In the lobby, the crown marks the host. Choose Copy Room Code to share the code. Open chat to review up to 100 messages from this room. Scroll with the mouse wheel, Page Up / Page Down or the D-pad. Home jumps to the oldest message and End returns to live chat. Up and Down recall your own messages. Enable Chat timestamps in Options > Online to show local time.
+
+Options > Controls lets you adjust vibration strength from 0% to 100%. Enable Mute when unfocused in Options > Audio to silence the game when switching windows. The first game window saves these preferences for both campaigns.
 
 Download the [setup package](https://github.com/RecompStation/ChampionsReborn/releases/latest) for your platform. Extract it into a writable folder. Use the same launcher for setup, solo play, local co-op and Online Multiplayer.
 
@@ -43,13 +59,17 @@ Everyone needs an updated launcher and game runner, matching gameplay updates, a
 
 1. Host a multiplayer room in the primary game window. Choose **Select Mode → New Campaign → Champions of Norrath** and select the difficulty.
 2. Everyone imports or creates a character. Guests with a compatible campaign join automatically. If the lobby shows No Saves, progress in that window is temporary. The host selects **Start Game**. Play continues in the existing game window.
-3. When the host saves, each guest with saves enabled can confirm a separate local checkpoint for solo play. Leave a free CON slot for the first guest save. Wait for everyone to finish saving before continuing. To resume, the host creates a fresh room and chooses **Load Campaign** and the saved CON world. Live reconnect remains unverified.
+3. When the host activates a savepoint, each player with saves enabled automatically saves a local copy with their own character. Check your own save message. If saving fails, ask the host to try again. To resume, the host creates a fresh room and chooses **Load Campaign** and the saved CON world. Live reconnect remains unverified.
 
 ### Universal saves
 
+Activate a savepoint once and wait for **Game saved**. A new playthrough creates a slot on its first save. Later saves update just that playthrough. To keep a separate checkpoint, open **Pause → Options** and change **Next save** to **New slot** before saving in local play. Both slots share character progress.
+
+**Continue** loads the most recently saved playable world from the current library. Use **Load Saved Game** to choose another world. To play online again, host a room and choose **Load Campaign**.
+
 The first launcher window backs up and imports supported original and Reborn profiles from both regions automatically. Keep your old folders. Use **Load Saved Game** to resume a world. For a new campaign, choose **Import** during character creation or in the lobby to use an existing hero. The same hero shares saved character progress across campaigns and regions. Each world keeps its own quests and checkpoints. Save successfully and close the game before switching. See [Universal saves](engine/docs/universal-saves.md) for transfers, recovery and compatibility.
 
-To delete a world in local play, highlight it in **Save Game** or **Load Saved Game** and press **Square / Xbox X** (**F** by default). Choose **Delete save only** to keep the party available through Import. To remove a hero too, toggle their name to **DELETE HERO** before confirming. Heroes used by other saves are protected.
+To delete a world in local play, highlight it in **Load Saved Game** and press **Square / Xbox X** (**F** by default). Choose **Delete save only** to keep the party available through Import. To remove a hero too, toggle their name to **DELETE HERO** before confirming. Heroes used by other saves are protected.
 
 In local **Import**, highlight a character and press **Square / Xbox X** (**F** by default). The prompt starts on **Cancel**. Select **Delete Character** and confirm. Characters used by any save in either campaign are protected.
 
@@ -132,9 +152,9 @@ Reborn starts with the original skills and class trees. Use the [Skills editor](
 
 Equipment tooltips compare armor, weapon damage and listed bonuses with the item in the same equipped slot. Green numbers show gains and red numbers show losses. For two damage differences, the first compares minimum damage and the second compares maximum damage.
 
-Enable **Loot Beams** in **Gameplay** to mark dropped items with a column of light and rising sparks in the item name’s rarity colour. This optional effect works independently of tooltips and is off by default.
+Enable **Loot Beams** in **Visual → Loot and inventory** to mark dropped items with a column of light and rising sparks in the item name’s rarity colour. This optional effect works independently of tooltips and is off by default.
 
-Enable **Ground Item Tooltips** under **Options → Gameplay** in game or on the launcher’s **Gameplay** tab to show a compact framed card above the item you can pick up. It uses the inventory icons for weight, armor and damage. The card follows the drop as the camera moves and compares equipment with what you’re wearing. The pickup prompt stays at the bottom of the screen. This is off by default.
+Enable **Ground Item Tooltips** under **Options → Visual → Loot and inventory** in game or on the launcher’s **Gameplay** tab to show a compact framed card above the item you can pick up. It uses the inventory icons for weight, armor and damage. The card follows the drop as the camera moves and compares equipment with what you’re wearing. The pickup prompt stays at the bottom of the screen. This is off by default.
 
 Player installations load `Content/Reborn.pak` when Reborn gameplay starts. To restore the installed version offline, choose **Options → Gameplay → Repair content packs**. The launcher keeps changed files in a dated folder under `Content Backups` next to the launcher and leaves saves alone. In a Git checkout, repair restores the committed Base, Reborn and Official manifests and moves local expansions and uncommitted extra official pack folders into that backup. Move a test folder back to `Content/Expansions` to enable it again. A valid modified pack runs offline and stores its own saves under `Reborn/Modified/<fingerprint>/Universal`. Restore the standard pack to return to regular Reborn saves and multiplayer.
 
@@ -154,7 +174,7 @@ US 2.00 and EU 1.01 players can join the same relay room when the service and bo
 
 **Gameplay version mismatch** means the room uses different gameplay rules. Install matching gameplay updates, rebuild each local disc and start a fresh room. Graphics settings can differ.
 
-Guests can leave and be replaced before **Start Game**. On a compatible server, the remaining players can keep playing if a guest loses connection during the campaign. In parties larger than four, the disconnected hero stays in the world with no input. Saving pauses while the game checks that the remaining players agree. If a save was interrupted, reopen the save screen and try again after the check. If a mismatch persists or the host disconnects, start a fresh room from your last good save.
+Guests can leave and be replaced before **Start Game**. On a compatible server, the remaining players can keep playing if a guest loses connection during the campaign. In parties larger than four, the disconnected hero stays in the world with no input. Saving pauses while the game checks that the remaining players agree. If a save was interrupted, have the host activate the savepoint again after the check. If a mismatch persists or the host disconnects, start a fresh room from your last good save.
 
 For a new online campaign, have the host import the character whose
 progress you want to follow. Select the same difficulty as before.
@@ -293,25 +313,19 @@ improves foot placement on uneven terrain and adds natural tail movement to supp
 Keep your ISO available. The compact asset cache uses about 444 MiB per
 edition and streams large textures from the ISO. With less than 2 GiB free,
 a new compact import is skipped. For a larger cache of roughly 6 GiB per
-edition, enable Cache large textures on rebuild in the launcher, apply the
-visual settings and rebuild with at least 10 GiB free. To return to compact
-storage, clear that option, apply and rebuild.
+edition, enable Cache large textures on rebuild in the launcher, then
+rebuild with at least 10 GiB free. To return to compact
+storage, clear that option and rebuild.
 
-Use **Visual** in the launcher or **Options > Visual** in the title and pause menus. Select **Apply visual** in the launcher. In-game changes apply immediately and are saved to the launcher, except that Graphics API and HD texture pack changes take effect on the next start. Anti-aliasing defaults to on. Other effects are opt-in.
+Use **Visual** in the launcher or **Options > Visual** in the title and pause menus. In-game changes apply immediately and are saved to the launcher, except that Graphics API and HD texture pack changes take effect on the next start. Anti-aliasing defaults to on. Other effects are opt-in.
 
 - **Effects quality** changes the cost of enabled effects. Low skips local GPU
   shadows and reduces reflection steps and fullscreen filter work.
-- **Image quality** includes Anti-aliasing (formerly Edge smoothing), Color Boost Level,
-  Contrast Level, HD texture packs and Anisotropic filtering. The
-  latter builds mipmaps for opaque terrain and takes up to four samples.
-  Anti-aliasing runs during presentation. Reborn High also smooths depth edges before drawing the HUD.
-- **Color Boost Level** increases saturation. **Contrast Level** increases
-  contrast around the midpoint while keeping black and white fixed. Levels
-  1–5 add 10%, 20%, 30%, 40% or 50% respectively. Existing Low, Medium and
-  High settings map to levels 1–3. Both controls default to Off and apply
-  live under Options → Visual → Image quality in both campaigns.
-- **Lighting and effects** groups Lighting, Shadows, Ambient Occlusion, Bloom,
-  Reflections and Distance haze. Enhanced lighting selects the
+- **Image and color** includes anti-aliasing, distance haze, color saturation
+  and contrast. The last two show the actual increase from +10% to +50%.
+  They correspond to Color Boost Level and Contrast Level in the launcher.
+- **Lighting and shadows** groups lighting, shadows, contact shadows
+  (ambient occlusion), soft glow (bloom) and reflections. Enhanced lighting selects the
   previous World lighting effect. Dynamic selects the local light option.
   Existing combined lighting settings persist until you change Lighting.
 - **Shadows** offers Original, Low, Medium and High.
@@ -319,10 +333,17 @@ Use **Visual** in the launcher or **Options > Visual** in the title and pause me
   Medium blends two maps to extend coverage and High uses three for
   the longest reach. Existing enabled shadow settings start at Medium
   unless a level has been saved. Casters outside the submitted scene can be missing.
-- **Advanced** includes Dynamic Animations, Geometry smoothing and materials.
+- **Characters** includes Foot and tail movement and Model smoothing.
+  The launcher calls them Dynamic Animations and Geometry smoothing.
+- **Textures and surfaces** includes HD texture packs, terrain filtering,
+  surface detail, material highlights and enhanced water.
+- **Loot and inventory** controls item tooltips, beams, gear highlights and weight warnings.
+- **Menus and HUD** controls interface quality, size and HD interface textures.
+
+Highlight a setting for a short explanation of what it changes.
 
 **Geometry smoothing** is available in the launcher's
-Visual settings and under Options → Visual → Advanced in game. It defaults
+Visual settings and under Options → Visual → Characters → Model smoothing in game. It defaults
 to Off. Low, Medium and High allow up to 4, 9 and 16 triangles per source
 triangle on supported animated bodies. Try Low first on slower GPUs.
 The effect is most visible during close-up dialogue. Distant characters use
@@ -333,7 +354,7 @@ unchanged. No texture packs or ISO changes are required.
 
 **Graphics API** defaults to Automatic.
 Windows also offers Vulkan and Direct3D 12. Linux and Steam Deck offer Vulkan.
-Apply in the launcher or change the preference in the in-game Visual menu.
+Choose it in the launcher or change the preference in the in-game Visual menu.
 Restart the game to switch. The menu shows the running API when it differs
 from the preference. A startup fallback leaves the saved choice intact.
 Unset the strict PS2_GPU_BACKEND override to use the selector.
@@ -348,12 +369,12 @@ and fullscreen modes you used in this session.
 Open Display > Frame rate in the launcher
 or in game. Choose Original timing (default), a fixed target of 90, 120,
 144, 165 or 240 FPS, or Uncapped to remove the renderer's frame limit.
-Apply the change and restart the game.
+Restart the game to use the new frame rate.
 Higher targets interpolate supported camera and character motion. Gameplay
 keeps its original timing. Actual frame rates depend on hardware and scene.
 
-Enable **PBR materials** in Visual settings (Advanced
-in game) for richer highlights on supported surfaces. This reuses the old
+Enable **PBR materials** in the launcher or **Material highlights** under
+Visual > Textures and surfaces in game for richer highlights on supported surfaces. This reuses the old
 Surface materials preference. Normal mapping and Reflections remain separate.
 Try Medium shadows first. Choose High for more detail near the camera
 and longer shadow coverage. Dynamic lighting with High Effects quality
@@ -379,8 +400,9 @@ glossy surfaces, keeping the environment estimate when rays leave the view.
 **Enhanced water** uses the game's ripple grid for highlights, refraction,
 depth-dependent colour and soft edges. Enable both to reflect nearby objects
 in water. **Effects quality** on High adds foam on disturbed shallow edges.
-Low skips foam and reduces reflection sampling. Both switches are in the
-launcher Visuals page and under **Visual > Lighting and effects** in game.
+Low skips foam and reduces reflection sampling. Both switches are on the launcher's
+Visual page. In game, find Reflections under Lighting and shadows and
+Enhanced water under Textures and surfaces.
 Water requires a supported ripple surface. Painted water and movies are unchanged.
 
 Dynamic lighting reads each level's light direction and colour.

@@ -516,6 +516,7 @@ struct ModelAssets {
                     batch.artModel=a->id;batch.artTexture=part.artTexture;
                     batch.geometry=(uint64_t(a->id)<<32)|start;
                     batch.previewLight=data.entity[last].previewLight;
+                    batch.statusLight=data.entity[last].statusLight;
                     batch.count=std::min(81u,unsigned(a->b.size()-start)/24);
                     Draw projected{};projected.kind=2;projected.projected.slots=batch.count;
                     bool authored[81]{};
@@ -695,6 +696,7 @@ struct ModelAssets {
                     batch.sampleCrystal=entity.sampleCrystal;
                     batch.pedestal=entity.pedestal;
                     batch.lightOrigin=entity.lightOrigin;
+                    batch.statusLight=entity.statusLight;
                     batch.rigidScenery=rigid && !batch.sky && piece.mesh && piece.mesh->identity;
                     batch.geometry=batch.rigidScenery?piece.mesh->identity:strip.location;
                     if(attached && !batch.sky && piece.mesh && piece.mesh->identity){

@@ -4,6 +4,7 @@ using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Channels;
+using System.Diagnostics.Metrics;
 
 var builder = WebApplication.CreateBuilder(args);
 bool loopbackOnly=Environment.GetEnvironmentVariable("ROOM_LOOPBACK_ONLY")=="1";
@@ -16,7 +17,7 @@ if(loopbackOnly){
 }
 builder.WebHost.ConfigureKestrel(k => { k.Limits.MaxConcurrentConnections = 256; k.Limits.MaxConcurrentUpgradedConnections = 128; });
 var app = builder.Build();
-var gate = new object();
+var gate = new System.Threading.Lock();
 int stallMs=loopbackOnly && Environment.GetEnvironmentVariable("ROOM_TEST_STALL")=="1"?800:20000;
 var project = Environment.GetEnvironmentVariable("ROOM_PROJECT_ID") ?? "";
 if (!System.Text.RegularExpressions.Regex.IsMatch(project, @"\A[a-z0-9][a-z0-9-]{0,62}\z"))
@@ -140,6 +141,8 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                    ctx.Request.Headers["X-Champions-Hero-Names"]=="1";
     var me = new Player(stop){Versioned=rules!=null, Name=profile, HeroNames=staging && ctx.Request.Headers["X-Champions-Hero-Names"]=="1", Five=rtaFive || nativeSeats!=0,
         Authority=rules!=null && ctx.Request.Headers["X-Champions-Authority"]=="3",
+        Compact=ctx.Request.Headers["X-Champions-Compact"]=="1",
+        Efficient=ctx.Request.Headers["X-Champions-Transport"]=="1",
         Recovery=staging && ctx.Request.Headers["X-Champions-Recovery"]=="1",
         Isolation=staging && ctx.Request.Headers["X-Champions-Isolation"]=="1"};
     var ct = stop.Token;
@@ -168,7 +171,9 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
         code=BitConverter.ToInt32(request,2);
         long acknowledged=BitConverter.ToInt64(request,6);
         lock(gate){
-            if(rooms.TryGetValue(code,out var active) && active.Authority && active.Playing &&
+            if(rooms.TryGetValue(code,out var active))
+            lock(active.Sync)
+            if(active.Authority && active.Playing &&
                active.Gameplay==gameplay && active.Content==content && slot<active.Capacity &&
                (active.Retired & (1<<slot))==0 && active.People[slot].Reattach(request.AsSpan(14),acknowledged,stop)){
                 room=active;
@@ -193,10 +198,30 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
             // The queue can legitimately be idle. Only arm the deadline
             // while writing, so a non-reading peer cannot pin the sender.
             using var write=CancellationTokenSource.CreateLinkedTokenSource(ct);
-            await foreach (var bytes in reader.ReadAllAsync(ct)){
+            byte[]? bundle=null;
+            while(await reader.WaitToReadAsync(ct))
+            while(reader.TryRead(out var item)){
+                ct.ThrowIfCancellationRequested();
+                var bytes=item.Bytes;
+                // Drain only adjacent, already queued controller deliveries.
+                // Replay and acknowledgements always use individual records.
+                if(item.Bundle && reader.TryPeek(out var next) && next.Bundle && reader.TryRead(out next)){
+                    bundle??=new byte[1+8*(2+PacketLength.FiveFrame)];
+                    bundle[0]=246;
+                    int pos=1;
+                    for(int i=0;;i++){
+                        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bundle.AsSpan(pos),(ushort)bytes.Length);
+                        bytes.CopyTo(bundle.AsMemory(pos+2));
+                        pos+=2+bytes.Length;
+                        if(i!=0 && (i==7 || !reader.TryPeek(out next) || !next.Bundle || !reader.TryRead(out next)))break;
+                        bytes=next.Bytes;
+                    }
+                    bytes=bundle.AsMemory(0,pos);
+                }
                 write.CancelAfter(10000);
-                await socket.SendAsync(bytes.AsMemory(), WebSocketMessageType.Binary, true, write.Token);
+                await socket.SendAsync(bytes, WebSocketMessageType.Binary, true, write.Token);
                 write.CancelAfter(Timeout.Infinite);
+                RelayMetrics.Sent(bytes.Length,bytes.Span[0],reader,item.Bundle);
             }
         }
         finally { stop.Cancel(); }
@@ -223,7 +248,10 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
             } while (!r.EndOfMessage);
             if (Environment.TickCount64 - epoch > 1000) { rate = 0; epoch = Environment.TickCount64; }
             if (++rate > 600 || size == 0) return;
-            lock (gate)
+            // Membership always takes the registry before the party lock.
+            // Live is monotonic. A waiter crossing GO still takes Sync.
+            using (room is {Live:true} ? default : gate.EnterScope())
+            using (room is null ? default : room.Sync.EnterScope())
             {
                 if(me.Stop!=stop)return;
                 ++me.Received;
@@ -334,8 +362,10 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                     room.Isolation=room.Capacity>=2 && (room.Capacity<=4 || nativeSeats!=0) && room.People.All(p=>p.Isolation);
                     room.Recovery=room.Isolation || (room.Capacity is >=2 and <=4 && room.People.All(p=>p.Recovery));
                     room.Authority=room.Isolation && room.People.All(p=>p.Authority);
+                    room.Compact=room.Authority && room.Capacity>4 && room.People.All(p=>p.Compact);
+                    room.Efficient=room.Authority && room.People.All(p=>p.Efficient);
                     foreach (var p in room.People){
-                        if(room.Authority)p.EnableResume();
+                        if(room.Authority)p.EnableResume(room.Compact,room.Efficient);
                         else p.Text(room.Isolation?"GO ISOLATION":room.Recovery?"GO RECOVERY":"GO");
                     }
                 }
@@ -393,6 +423,8 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                     // under the same lock as disconnect notifications. AUTH3
                     // hosts also batch to leave headroom for catch-up.
                     int stride=room.Capacity>4?PacketLength.FiveFrame:PacketLength.Value;
+                    if(room.Compact && size==1+(room.Capacity-1)*PacketLength.Compact)
+                        stride=PacketLength.Compact;
                     if(room.Recovery && (me.Seat!=0 || room.Authority) && size==1+(room.Capacity-1)*stride && buffer[0]==252){
                         int offset=1;
                         foreach(var recipient in room.People){
@@ -400,10 +432,13 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                             if(buffer[offset]!=me.Seat || buffer[offset+1]!=recipient.Seat)return;
                             offset+=stride;
                         }
+                        // One immutable copy shared by the queues and replay
+                        // windows. The receive buffer is reused on the next read.
+                        var batch=buffer.AsMemory(0,size).ToArray();
                         offset=1;
                         foreach(var recipient in room.People){
                             if(recipient==me)continue;
-                            recipient.Put(buffer.AsSpan(offset,stride).ToArray());
+                            recipient.Put(batch.AsMemory(offset,stride),room.Efficient);
                             offset+=stride;
                         }
                         ++me.Batches;
@@ -421,7 +456,7 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
                     }
                     if (size == 2 && buffer[0] == 255 && buffer[1] < room.Capacity && buffer[1] != me.Seat)
                     {
-                        room.People[buffer[1]].Put([255, (byte)me.Seat]);
+                        room.People[buffer[1]].Put(new byte[]{255, (byte)me.Seat});
                         continue;
                     }
                     if (size != PacketLength.Value && !(room.Capacity>4 && size==PacketLength.FiveFrame))return;
@@ -438,10 +473,13 @@ app.MapGet("/rooms", async (HttpContext ctx) =>
         // Keep the original seat and its ordered suffix briefly. A successful
         // handoff replaces Stop under gate; the old handler then has no rights.
         Task? handoff;
-        lock(gate)handoff=interrupted && room?.Authority==true && room.Playing &&
+        lock(gate)
+        using(room is null ? default : room.Sync.EnterScope())
+            handoff=interrupted && room?.Authority==true && room.Playing &&
             !me.Gone && me.Stop==stop && !stopping.IsCancellationRequested ? me.Replaced.Task : null;
         if(handoff!=null)await Task.WhenAny(handoff,Task.Delay(4500,stopping));
         lock (gate)
+        using(room is null ? default : room.Sync.EnterScope())
         {
             if (me.Stop==stop && room != null && rooms.TryGetValue(code, out var current) && current == room)
             {
@@ -466,8 +504,9 @@ sealed class Party(int capacity,bool staging,Simulation simulation,int gameplay,
     public readonly string Content=content;
     public readonly int Gameplay=gameplay;
     public int Retired;
-    public bool Recovery,Playing,Isolation,Authority;
-    // Under gate. Only the pre-game lobby can compact controller slots.
+    public readonly System.Threading.Lock Sync=new();
+    public bool Recovery,Playing,Isolation,Authority,Compact,Efficient;
+    // Under Sync (also gate before GO). Only lobbies compact seats.
     public bool RemoveGuest(Player guest){
         if(guest.Gone)return true;
         // Expanded clients must all support retaining a neutral seat.
@@ -516,29 +555,34 @@ sealed class Party(int capacity,bool staging,Simulation simulation,int gameplay,
     }
     public int Limit=8;
     public int Capacity = capacity;
-    public bool Live;
+    public volatile bool Live;
     public List<Player> People = new();
 }
+readonly record struct Delivery(ReadOnlyMemory<byte> Bytes,bool Bundle=false);
 sealed class Player(CancellationTokenSource stop)
 {
     public CancellationTokenSource Stop = stop;
-    public bool HeroNames,Versioned,Five,Gone,Recovery,Isolation,Authority;
+    public bool HeroNames,Versioned,Five,Gone,Recovery,Isolation,Authority,Compact,Efficient;
     public int Batches;
     public long LastBatch;
     public string Name = "";
     public string Token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
     public int Seat,Accepted;
     public IPEndPoint? Endpoint;
-    public Channel<byte[]> Queue = Channel.CreateBounded<byte[]>(128);
+    // A resumed socket gets its own reader. Writes for a seat are serialized
+    // by the party lock; readers of an abandoned queue never see new writes.
+    static Channel<Delivery> NewQueue(int capacity)=>Channel.CreateBounded<Delivery>(
+        new BoundedChannelOptions(capacity){SingleReader=true,SingleWriter=true});
+    public Channel<Delivery> Queue = NewQueue(128);
     public TaskCompletionSource Replaced=new(TaskCreationOptions.RunContinuationsAsynchronously);
     public long Received;
     long sent;
     int retained;
     byte[]? ticket;
-    readonly Queue<byte[]> recent=new();
-    public void EnableResume(){
+    readonly Queue<Delivery> recent=new();
+    public void EnableResume(bool compact,bool efficient){
         var key=RandomNumberGenerator.GetBytes(24);
-        Text($"GO ISOLATION AUTH3 {Convert.ToHexString(key)}");
+        Text($"GO ISOLATION AUTH3 {Convert.ToHexString(key)}"+(compact?" COMPACT1":"")+(efficient?" TRANSPORT1":""));
         ticket=key;
     }
     // This stream counts host records across area changes, independently of
@@ -557,24 +601,25 @@ sealed class Player(CancellationTokenSource stop)
         lastReplay=Environment.TickCount64;
         Put(original);
     }
-    public void Put(byte[] data) {
+    public void Put(ReadOnlyMemory<byte> data,bool bundle=false) {
         if(Gone)return;
+        var delivery=new Delivery(data,bundle);
         if(ticket!=null){
             ++sent;
-            recent.Enqueue(data);
+            recent.Enqueue(delivery);
             retained+=data.Length;
-            while(recent.Count>512 || retained>4194304)retained-=recent.Dequeue().Length;
+            while(recent.Count>512 || retained>4194304)retained-=recent.Dequeue().Bytes.Length;
         }
-        if (!Queue.Writer.TryWrite(data)) Stop.Cancel();
+        if (!Queue.Writer.TryWrite(delivery)) Stop.Cancel();
     }
     public bool Reattach(ReadOnlySpan<byte> proof,long ack,CancellationTokenSource replacement){
         if(Gone || ticket==null || !CryptographicOperations.FixedTimeEquals(proof,ticket) ||
            ack<sent-recent.Count || ack>sent)return false;
-        var queue=Channel.CreateBounded<byte[]>(Math.Max(128,(int)(sent-ack)+64));
+        var queue=NewQueue(Math.Max(128,(int)(sent-ack)+64));
         byte[] ready=new byte[9];
         ready[0]=249;
         BitConverter.TryWriteBytes(ready.AsSpan(1),Received);
-        queue.Writer.TryWrite(ready);
+        queue.Writer.TryWrite(new Delivery(ready));
         foreach(var data in recent.Skip((int)(ack-(sent-recent.Count))))queue.Writer.TryWrite(data);
         var prior=Stop;
         Stop=replacement;
@@ -590,5 +635,22 @@ static class PacketLength {
     public const int State=65536+20+30, MaxBatch=1+7*State;
     public const int Value = 2 + 12 + 16 + 4 + 8 * 8;
     public const int FiveFrame = 2 + 12 + 16 + 12 + 370;
+    public const int Compact = 30 + 12 + 48 + 64 + 8;
+}
+
+// Subscribe locally with dotnet-counters. No public endpoint or player identifiers.
+static class RelayMetrics {
+    static readonly Meter Meter=new("Champions.Rooms");
+    static readonly Counter<long> Bytes=Meter.CreateCounter<long>("relay.sent.bytes","By");
+    static readonly Counter<long> Sends=Meter.CreateCounter<long>("relay.sends");
+    static readonly Histogram<int> Depth=Meter.CreateHistogram<int>("relay.queue.remaining");
+    public static void Sent(int size,byte marker,ChannelReader<Delivery> reader,bool controller){
+        if(!Bytes.Enabled && !Sends.Enabled && !Depth.Enabled)return;
+        var tag=new KeyValuePair<string,object?>("kind",marker==246?"bundle":marker==250?"state":
+            controller?"controller":"other");
+        Bytes.Add(size,tag);
+        Sends.Add(1,tag);
+        if(Depth.Enabled && reader.CanCount)Depth.Record(reader.Count);
+    }
 }
 

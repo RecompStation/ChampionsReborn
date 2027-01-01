@@ -28,6 +28,18 @@ void check(unsigned w,unsigned h,unsigned count) {
         put(blue,x+38,62,200,8);
     }
     reset();
+    auto load=frame;
+    fifth::drawCapacity(load,w,h,[](unsigned i,float& used,float& max){
+        max=i==3?0.f:100.f;
+        used=i==0?89.99f:i==1?90.f:100.f;
+        return true;
+    });
+    unsigned gold=0,redText=0;
+    for(const auto& q:load.sprites)if(q.label){
+        if(q.color==0x8036c9ff){assert(q.x>=-float(w)*.5f && q.X<=0);++gold;}
+        else {assert(q.color==0x80394bff && q.x>=0 && q.X<=w*.5f);++redText;}
+    }
+    assert(gold==std::strlen("Weight90/100") && redText==std::strlen("Weight100/100"));
     fifth::drawParty(frame,w,h);
     assert(frame.sprites.size()==16);
     auto partial=frame;
@@ -59,7 +71,13 @@ void check(unsigned w,unsigned h,unsigned count) {
             q.y++;q.Y++;q.v=q.V/2;
             q.top=unsigned(q.y+h);q.bottom=unsigned(q.Y+h);
         }
+        fifth::drawCapacity(out,w,h,[](unsigned i,float& used,float& max){
+            used=99;max=100;return i==0;
+        });
         fifth::drawParty(out,w,h);
+        assert(std::count_if(out.sprites.begin(),out.sprites.end(),[](const auto& q){
+            return q.label && q.color==0x8036c9ff;
+        })==std::strlen("Weight99/100"));
         party=saved;
         unsigned plates=0,health=0,mana=0,experience=0;
         bool names[8]{},levels[8]{};

@@ -89,6 +89,7 @@ struct RenderEntity {
     bool rigidScenery{},portraitIdle{},placed{};
     bool sampleCrystal{},pedestal{};
     Vec lightOrigin{};
+    Vec statusLight{};
     engine::render::Matrix placement{};
     engine::render::PreviewLight previewLight{};
     engine::render::Socket socket{};
@@ -118,6 +119,7 @@ struct ModelFrame {
                 item.previewLight=entity[item.parent].previewLight;
                 item.sampleCrystal=entity[item.parent].sampleCrystal;
                 item.lightOrigin=entity[item.parent].lightOrigin;
+                item.statusLight=entity[item.parent].statusLight;
                 item.origin=entity[item.parent].origin;
             }
         }

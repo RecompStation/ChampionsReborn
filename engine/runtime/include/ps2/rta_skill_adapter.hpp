@@ -19,7 +19,7 @@ constexpr unsigned wizard=rta_layout::pal?0x4f6cd8:0x4f53d8;
 constexpr unsigned party=rta_layout::pal?0x4da3f0:0x4d8af0;
 // The index, cooldowns, objects, presentation and class pages must never
 // overlap each other or the enemy and wave state stored above this bank.
-constexpr unsigned bank=0x40000, marker=bank+1024, cooldowns=bank+1280, objects=bank+4096;
+constexpr unsigned cooldowns=bank+1280, objects=bank+4096;
 constexpr unsigned presentationBase=objects+skillCapacity*160;
 constexpr unsigned pages=presentationBase+skillCapacity*512;
 constexpr unsigned waves=skill_geometry::waveBase;
@@ -123,7 +123,6 @@ inline void pruneStartingSpells(unsigned hero,unsigned job){
 }
 constexpr unsigned tree=page(4);
 static_assert(page(7)<=0x60000);
-constexpr unsigned magic=0x314b4252;
 inline unsigned object(unsigned i){return objects+i*160;}
 inline void configure(unsigned dst,const Skill& s){
     // Keep the regional native action data intact. learn() enforces the rank cap.

@@ -50,6 +50,13 @@ partial class Champions {
         Process.Start(p);
         return true;
     }
+    Label? versionLine;
+    string updateNote="";
+    string VersionText()=>$"Installed {LocalTag(home)}    {updateNote}";
+    void UpdateNote(string text){
+        updateNote=text;
+        if(versionLine is {IsDisposed:false})versionLine.Text=VersionText();
+    }
     void UpdateControls(){
         Btn(page,394,354,185,"Check for updates",async ()=>await CheckUpdate(false));
 
@@ -90,8 +97,9 @@ partial class Champions {
             response.EnsureSuccessStatusCode();
             using var doc=JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());
             var release=SelectRelease(doc.RootElement,LocalTag(home));
-            if(release==null){status.Text="No newer stable version available.";return;}
+            if(release==null){UpdateNote("Up to date");status.Text="No newer stable version available.";return;}
             var (tag,digest)=release.Value;
+            UpdateNote($"Update available  {tag}");
             status.Text=$"{tag} available.";
             if(profile==null || !Unchanged(verified,iso)){status.Text+=" Choose your ISO first.";return;}
             if(!auto && MessageBox.Show(this,$"Download {tag} from {repo}, rebuild from your ISO and restart? The previous build will remain on disk.",

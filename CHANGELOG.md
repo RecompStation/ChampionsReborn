@@ -1,3 +1,12 @@
+# Champions Reborn 0.6.2
+
+- **Preview armor on the right character.** The inventory grid and selected item now use the armor model for the current character’s body type. If that fit is unavailable, the original icon stays visible.
+- **See every angle.** Selected 3D items now turn a full 360° every five seconds. Thin blades keep their 3D preview when they turn edge-on, preventing a flash of the original icon.
+
+Use **Check for updates** and keep your ISOs available for the rebuild. Enable **3D inventory items** under **Options → Visual → Loot and inventory**. This update leaves saves and multiplayer rules unchanged.
+
+Linux support is experimental. Linux and Steam Deck gameplay remain unverified.
+
 # Champions Reborn 0.6.1
 
 - **Vote to skip cutscenes.** Each connected player presses Start once per skippable scene. The host skips only when everyone agrees. Interactive dialogue is unchanged. Large skips now send more compact updates to prevent input sync failures.

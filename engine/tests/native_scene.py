@@ -1055,6 +1055,55 @@ def check_indoor(iso,progress,breakables=False):
         print("Blood1 coverage",rows[-1],flush=True)
 
 
+def check_creation(iso,profile,folder):
+    """Confirm a previously parked Wood Elf, cycle all classes, back out and confirm again."""
+    game=profile["game"]
+    usa=game=="rta"
+    runner=ENGINE/"build"/("native-"+game)/("ps2run.exe" if os.name=="nt" else "ps2run")
+    args=[runner,"--disc",iso,"--game-dir","games/"+game,"--memcard",folder/"test.ps2","--no-record"]
+    def press(t,key):
+        args.extend(["--press",f"{t}:{key}:5"])
+    press(300,"start")
+    for tick in range(600,1500 if usa else 1900,100):
+        press(tick,"cross")
+    con=bool(os.environ.get("RTA_CON_ASSETS"))
+    if con:
+        press(1250 if usa else 1650,"up")
+    t=(1550 if usa else 2450)+(200 if con else 0)
+    for key in ("down","down","down","down","up"):
+        press(t,key)
+        t+=50
+    t+=200
+    press(t,"cross")
+    press(t+400,"cross")
+    for j in range(7):
+        press(t+520+60*j,"right")
+    press(t+960,"circle")
+    press(t+1100,"cross")
+    press(t+1250,"right")
+    press(t+1350,"cross")
+    args.extend(["--frames",str(t+1530)])
+    env=dict(os.environ,RTA_SAVES=str(folder),RTA_ENTITY_TRACE="1",RTA_NATIVE_SCENE="1",
+             RTA_NATIVE_MESH="1",PS2_NO_LOG_COPY="1",RTA_READONLY="1")
+    log=subprocess.run(args,cwd=ENGINE,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+                       check=True,timeout=300).stdout.decode(errors="replace")
+    if con:
+        assert "[campaign] selected=con" in log
+    gesture=re.findall(r"\[creation-intro\] race=2 clock=([\d.]+) weight=([\d.]+)",log)
+    assert len({clock for clock,weight in gesture if float(weight)>.5})>=3,gesture
+    rows=[tuple(map(int,m)) for m in re.findall(
+        r"\[creation-kit\] frame=(\d+) race=2 class=(\d+) weapon=(\d+) stance=(\d+) grips=(\d+)",log)]
+    def at(offset):
+        return next(row[1:] for row in rows if t+offset<=row[0]<t+offset+15)
+    expected=[(36,0),(75,0),(15,0),(0,4),(112,3),(36,0),(70,0)]
+    for j in range(7):
+        job,weapon,stance,grips=at(490+j*60)
+        assert job==(3+j)%7 and (weapon,stance)==expected[job] and grips>0,(j,job,weapon,stance,grips)
+    assert at(1050)[0]==0xffffffff,at(1050)
+    assert at(1480)[:3]==(4,112,3),at(1480)
+    print(game,"CON" if con else "RTA","selection gesture, seven kits, Back and confirmation passed")
+
+
 def check_selection(iso,profile,folder):
     """Cycle in both directions with overlapping selection actors and backdrop."""
     game=profile["game"]
@@ -1526,7 +1575,7 @@ if __name__=="__main__":
             if "Emberfang\0".encode("utf-16-le") not in state:
                 raise AssertionError("Missing Emberfang tooltip in Firiona's shop")
             print("Verified Emberfang in Firiona's shop")
-    elif sys.argv[1] in ("--checkpoint-audio","--native-route","--native-effects","--native-ranger","--native-selection","--native-inventory","--native-lifecycle"):
+    elif sys.argv[1] in ("--checkpoint-audio","--native-route","--native-effects","--native-ranger","--native-creation","--native-selection","--native-inventory","--native-lifecycle"):
         if len(sys.argv)<3:
             sys.exit("Pass at least one built ISO path after the test switch")
         # Launch through the persisted selector, with only default smoothing enabled.
@@ -1552,6 +1601,9 @@ if __name__=="__main__":
                     log=(folder/"run.log").read_bytes()
                     check_party_inventory(log)
                     print(profile["game"],"local inventory passed")
+                    continue
+                if sys.argv[1]=="--native-creation":
+                    check_creation(iso,profile,folder)
                     continue
                 if sys.argv[1]=="--native-selection":
                     check_selection(iso,profile,folder)

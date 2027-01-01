@@ -1016,6 +1016,10 @@ struct RtaOptions {
             constexpr float offset[]={-18.f,-14.f,-6.f};
             for(unsigned i=0;i<3;++i)
                 view.xyz[i]=std::bit_cast<float>(ld32(anchor+16+4*i))+offset[i];
+            if(view.actor!=target || !view.live()){
+                view.changed=frame_count();
+                view.pending=false;
+            }
             view.actor=target;
             view.model=body(model);
             view.frame=frame_count();
@@ -1067,23 +1071,24 @@ struct RtaOptions {
             caller.f[2]=0;
             if(!actor(target))return 2;
             if(beamRemaining)--beamRemaining;
+            const bool switched=target!=shown && model!=target;
             if(target!=shown){
                 shown=target;
                 st8(rec,target);st8(rec+11,body(target));
                 stage();
-                if(model!=target && selected && !beamRemaining){
-                    Painter p(caller);
-                    // Spawn only the gate scroll's timed beam. The gameplay gate
-                    // object itself has no update/cleanup in the creation scene.
-                    p.invoke(rta_layout::pal?0x14fda8:0x14fdb8,{0x70});
-                    if(auto fx=p.c.r[2].w[0]){
-                        for(unsigned i=0;i<3;++i)st32(p.buf+4*i,0x3f800000);
-                        // Share a running beam across rapid moves to avoid additive whiteout.
-                        beamRemaining=beamTicks;
-                        p.c.f[12]=0x3f800000;
-                        for(unsigned i=0;i<3;++i)st32(p.buf+16+4*i,std::bit_cast<unsigned>(scene::raceStage.xyz[i]));
-                        p.invoke(rta_layout::pal?0x1f3a78:0x1f2cf0,{fx,p.buf+16,beamTicks,86,126,250,p.buf});
-                    }
+            }
+            if(selected && !beamRemaining && (switched || scene::raceStage.waiting())){
+                Painter p(caller);
+                // Spawn only the gate scroll's timed beam. The gameplay gate
+                // object itself has no update/cleanup in the creation scene.
+                p.invoke(rta_layout::pal?0x14fda8:0x14fdb8,{0x70});
+                if(auto fx=p.c.r[2].w[0]){
+                    for(unsigned i=0;i<3;++i)st32(p.buf+4*i,0x3f800000);
+                    // Share a running beam across rapid moves to avoid additive whiteout.
+                    beamRemaining=beamTicks;
+                    p.c.f[12]=0x3f800000;
+                    for(unsigned i=0;i<3;++i)st32(p.buf+16+4*i,std::bit_cast<unsigned>(scene::raceStage.xyz[i]));
+                    p.invoke(rta_layout::pal?0x1f3a78:0x1f2cf0,{fx,p.buf+16,beamTicks,86,126,250,p.buf});
                 }
             }
             if(press&(ld32(rta_layout::yes)|ld32(rta_layout::back))){

@@ -261,6 +261,26 @@ struct RaceStage {
     std::uint64_t frame{};
     float xyz[3]{};
     bool picker{};
+    // Some carousel actors stop ticking outside their original camera stop.
+    // Preserve live gestures, but continue a parked idle on the preview clock.
+    std::uint64_t changed{};
+    bool pending{};
+    bool waiting()const{return pending && frame_count()-changed<(g_options.pal?50u:60u);}
+    unsigned sampledActor{},sampledClip{};
+    std::uint64_t tick{},epoch{};
+    float source{},phase{};
+    float sample(unsigned clip,float clock,unsigned frames){
+        const auto now=frame_count();
+        const double rate=g_options.pal?.6:.5;
+        const bool same=actor==sampledActor && clip==sampledClip && restoreSerial==epoch &&
+                        now>=tick && now-tick<=1;
+        if(picker)phase=float(std::fmod(double(now)*rate,frames));
+        else if(same && clock==source)
+            phase=float(std::fmod(double(phase)+(now-tick)*rate,frames));
+        else phase=clock;
+        sampledActor=actor;sampledClip=clip;tick=now;epoch=restoreSerial;source=clock;
+        return phase;
+    }
     bool live()const{return actor && frame_count()-frame<=1;}
     bool active(unsigned p)const{return p==actor && live();}
 };
@@ -351,11 +371,10 @@ inline unsigned actionPose(unsigned skeleton,const float* root=nullptr,unsigned 
             entry.rig=std::move(decoded);
             action=&entry.rig;
         }
-        // Offscreen actors can sit at frame zero until the carousel wakes
-        // them. Sample the authored selection loop on the presentation clock
-        // from the first visible frame, without advancing simulation state.
-        if(!i && preview && raceStage.picker && raceStage.active(skeleton-276) && layers==1 && action->frames)
-            clock=float(std::fmod(double(frame_count())*(g_options.pal?.6:.5),action->frames));
+        // Confirm can add a gesture layer without waking the base loop.
+        // Advance only the latter. The game's blend weights and gestures stay live.
+        if(!i && preview && raceStage.active(skeleton-276) && action->frames)
+            clock=raceStage.sample(clip,clock,action->frames);
         if(!base)base=action;
         if(action->bones.size()!=base->bones.size() || !action->sample(clock,local))return 0;
         Rig::blend(state,local,unsigned(action->bones.size()),ld64(clip+72),weight,!i,flags&2048);
@@ -961,8 +980,7 @@ struct Preview {
         // body but may still be blending from the previous race's rig.
         if(!record && !staged)return true;
         // The disc outfit builder requests body, leggings and boots in
-        // slots 3..5. Slot zero streams the weapon separately. Requiring
-        // it here can hide a fully dressed actor during rapid switches.
+        // slots 3..5. Weapon streaming is handled during stage handoff.
         for(unsigned j=staged?3:0;j<(staged?6u:8u);j++){
             unsigned part=outfit+100*j;
             if(!staged && !ld32(part+96))continue;
@@ -1026,11 +1044,28 @@ struct Preview {
         }
         return {};
     }
+    // Cache the fixed selection kit per template, never the carousel's
+    // reusable pointers or a pose from the previous actor.
+    FifthAsset* selectionHand()const{
+        if(record || !outfit || modelIndex>=12)return nullptr;
+        static std::map<unsigned,FifthAsset> hands;
+        static auto epoch=restoreSerial;
+        if(epoch!=restoreSerial){hands.clear();epoch=restoreSerial;}
+        return &hands[modelIndex];
+    }
+    static bool loaded(unsigned mesh,unsigned image){
+        return valid(mesh,40) && valid(image,768) && ld8(mesh+18) && ld8(mesh+18)<=32;
+    }
+    bool handPending()const{
+        if(!outfit || !ld32(outfit+96) || loaded(ld32(outfit),ld32(outfit+4)))return false;
+        auto hand=selectionHand();
+        return hand && hand->parts.empty();
+    }
     unsigned parts(unsigned body,bool draw)const{
         if(!outfit)return 0;
         unsigned mask=~0u;
         auto add=[&](unsigned model,unsigned texture,bool appearance=false){
-            if(!valid(model,40) || !valid(texture,768) || !ld8(model+18) || ld8(model+18)>32)return;
+            if(!loaded(model,texture))return;
             mask&=~ld32(model);
             if(draw)attach(model,texture,body,~0u,~0u,modelIndex,appearance);
         };
@@ -1042,7 +1077,21 @@ struct Preview {
         }
         for(unsigned j=0;j<8;j++){
             unsigned part=outfit+100*j;
-            if(ld32(part+96))add(ld32(part),ld32(part+4));
+            if(!ld32(part+96))continue;
+            auto hand=!j && raceStage.live() && raceStage.model==modelIndex?selectionHand():nullptr;
+            unsigned mesh=ld32(part),image=ld32(part+4);
+            if(hand && !hand->parts.empty() && !loaded(mesh,image)){
+                mask&=~hand->hide;
+                if(draw)attach(0,0,body,~0u,~0u,modelIndex,false,hand);
+                continue;
+            }
+            const auto first=models.parts;
+            add(mesh,image);
+            if(hand && hand->parts.empty() && models.parts>first){
+                hand->socket=ld8(mesh+19);
+                hand->hide=ld32(mesh);
+                hand->parts.assign(models.part+first,models.part+models.parts);
+            }
         }
         return mask;
     }
@@ -1515,7 +1564,13 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
             if(!model)continue;
         }
         auto preview=Preview::read(p,desc-0xc08);
-        if(!preview.ready(staged) || (staged && preview.modelIndex!=raceStage.model))continue;
+        if(staged){
+            // Cold outfits can stream the weapon last. Bound the Gate wait
+            // to one second, even if a requested asset never arrives.
+            raceStage.pending=preview.modelIndex!=raceStage.model || !preview.ready(true) || preview.handPending();
+            if(raceStage.waiting() || preview.modelIndex!=raceStage.model)continue;
+        }
+        if(!preview.ready(staged))continue;
         if(models.poses>=std::size(models.pose) || models.parts>=256 ||
            !models.fits(ld32(ld32(p+284)),preview.outfit!=0)){
             ++models.rejected;continue;

@@ -514,6 +514,18 @@ static void tooltips(unsigned hero){
     auto actor=ld32(hero+0x43d8);
     st32(hero+0x43d8,obj);
     st32(bag,sword);st32(bag+72,sword);st16(bag+72+34,1);st32(bag+4608,2);
+    auto tint=[](int ms){
+        return newGear::pulse(0x60808080u,std::chrono::steady_clock::time_point{}+std::chrono::milliseconds(ms));
+    };
+    assert(tint(0)==0x60808080u && tint(600)==0x6040b0ffu && tint(1200)==tint(0));
+    assert(tint(300)==0x606098c0u && tint(900)==tint(300));
+    newGear::acquired(bag,1,desc);
+    comfort::highlightGear=false;
+    assert(!newGear::highlighted(bag,bag+72,false));
+    comfort::highlightGear=true;
+    assert(newGear::highlighted(bag,bag+72,false));
+    assert(!newGear::highlighted(bag,bag+72,true));
+    assert(!newGear::highlighted(bag,bag+72,false));
     set32(c.r[16],0);set32(c.r[17],desc);
     newGear::acquired(bag,1,desc);
     room::pickupGranted(c);

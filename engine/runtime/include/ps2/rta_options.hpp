@@ -2087,7 +2087,7 @@ struct RtaOptions {
                 option(beamRow,room::lootBeams()?"Loot Beams: On":"Loot Beams: Off",
                        "Mark dropped items with beams colored by rarity.");
                 option(highlightRow,comfort::highlightGear?"Highlight new gear: On":"Highlight new gear: Off",
-                       "Tint new equipment gold until you inspect it in your inventory.");
+                       "Make new gear flash gold until you inspect it in your inventory.");
                 option(weightRow,comfort::weightWarning?"Carry weight warning: On":"Carry weight warning: Off",
                        "Show carry weight at 90% capacity. The warning turns red when full.");
             }else if(page==13){

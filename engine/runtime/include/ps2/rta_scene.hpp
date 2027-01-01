@@ -2591,6 +2591,7 @@ inline bool gateBeam(unsigned matrix){
 // signals only for a confirmed inventory, never an unrelated area fade.
 struct InventoryTransition {
     unsigned world{};
+    bool released{};
     std::uint64_t epoch{},first{},last{};
     // The two display buffers drain after the final world gain update.
     static constexpr unsigned fields=2;
@@ -2608,8 +2609,13 @@ struct InventoryTransition {
     }
     bool active(const Roster& r) {
         if(!world || epoch!=restoreSerial || world!=ld32(r.world))return false;
+        // Closing a pane clears freeze before the RGB ramp finishes.
+        // A second freeze without a new pane belongs to Pause. Release
+        // both the GS links and the native scene on that very field.
+        const bool frozen=ld32(r.pane+0x4994)==1;
+        if(released && frozen)return false;
         unsigned gain=ld32(r.world-60);
-        if(ld32(r.pane+0x4994)==1 || (gain<128 && gain==ld32(r.world-56) && gain==ld32(r.world-52)))
+        if(frozen || (gain<128 && gain==ld32(r.world-56) && gain==ld32(r.world-52)))
             last=frame_count();
         return frame_count()-last<=fields;
     }
@@ -2619,11 +2625,15 @@ struct InventoryTransition {
         // before latching the transition, then follow its normal close.
         const bool requested=bridge::inventoryFields || turntable || ld32(r.pane-0x12c);
         if(requested && ld32(r.pane)<4 && ld32(r.pane+24)==0 && ld32(r.pane+0x4994)==1){
-            if(world!=ld32(r.world) || epoch!=restoreSerial)first=frame_count();
+            if(released || world!=ld32(r.world) || epoch!=restoreSerial)first=frame_count();
+            released=false;
             world=ld32(r.world);
             epoch=restoreSerial;
         }
-        if(active(r))return true;
+        if(active(r)){
+            if(!ld32(r.pane+0x4994))released=true;
+            return true;
+        }
         world=0;
         return false;
     }
@@ -2686,12 +2696,12 @@ struct CinematicReturn {
     std::uint64_t epoch{},last{},first{};
     unsigned world{};
     bool movie{},blank{};
-    bool observe(unsigned current,bool cinematic,bool frozen){
+    bool observe(unsigned current,bool cinematic,bool frozen,bool skipping){
         const auto now=frame_count();
         const bool follows=current && current==world && epoch==restoreSerial && now==last+1;
-        if(follows && movie && frozen)first=now;
-        blank=follows && frozen && (movie || blank) && now-first<90;
-        movie=cinematic && !frozen;
+        if(skipping || (follows && movie && frozen))first=now;
+        blank=skipping || (follows && frozen && (movie || blank) && now-first<90);
+        movie=cinematic && !frozen && !skipping;
         world=current;
         last=now;
         epoch=restoreSerial;
@@ -2864,9 +2874,18 @@ inline void snapshot(unsigned records,const char* edition){
         // to the same native frame instead of switching renderers mid-load.
         const unsigned activeWorld=desc && !fading && !inventory && !linkedEffect &&
             valid(ld32(roster.world),56)?ld32(roster.world):0;
+        // The game advances the CUT clock in large steps to drain cues.
+        // Hide those poses only after the disc accepts a skip. Keep the
+        // original event processing, cleanup and camera fade running.
+        const unsigned cut=pal?0x4515e0:0x44fce0;
+        const bool skipping=activeWorld && ld8(cut-16) && ld8(cut+12);
         const bool blank=cinematicReturn.observe(activeWorld,
             !detached && uiLayer.sprites.empty() && uiLayer.map.empty(),
-            activeWorld && ld32(roster.pane)==~0u && ld32(roster.pane+0x4994)==1);
+            activeWorld && ld32(roster.pane)==~0u && ld32(roster.pane+0x4994)==1,skipping);
+        static const bool auditCuts=os::env("RTA_FRAME_AUDIT")=="1";
+        if(auditCuts && activeWorld && (ld8(cut-16) || blank))
+            std::fprintf(stderr,"[cut-frame] frame=%u clock=%u skip=%d blank=%d\n",
+                         unsigned(frame_count()),ld32(cut),int(skipping),int(blank));
         if(activeWorld){
             unsigned gain=ld32(roster.world-60);
             if(blank)

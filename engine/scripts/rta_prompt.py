@@ -1337,7 +1337,13 @@ def patch_new_gear(pal):
     for unit in ('0030', '0033'):
         path = base / f'unit_{unit}.cpp'
         text = path.read_text()
+        tint = 'set32(c.r[8], ps2::newGear::pulse(c.r[8].w[0]));'
         if header in text:
+            if unit == '0033' and tint not in text:
+                old = 'c.r[20].w[0]!=0))\n        set32(c.r[8], 0x8040B0FFu);'
+                if text.count(old) != 2:
+                    raise ValueError('Unexpected cached inventory highlight')
+                path.write_text(text.replace(old, 'c.r[20].w[0]!=0))\n        ' + tint))
             continue
         if unit == '0030':
             add = 'L_001C298C:' if pal else 'L_001C1C7C:'
@@ -1356,7 +1362,7 @@ def patch_new_gear(pal):
                 if text.count(call) != 1:
                     raise ValueError('Unexpected inventory icon draw ' + pc)
                 text = text.replace(call, guard + """    if (ps2::newGear::highlighted(ld32(c.r[29].w[0]+104), ld32(c.r[29].w[0]+96), c.r[20].w[0]!=0))
-        set32(c.r[8], 0x8040B0FFu);
+        """ + tint + """
 #endif
 """ + call)
         path.write_text(header + text)

@@ -558,21 +558,33 @@ struct PropPool {
                 auto mask=(1ull<<(std::min(amount,62u)+1))-1;
                 return {mesh,mask,p+88,true,false,true};
             }
-            case 0x511728:return {ld32(p+76),ld32(p+352),0,true,false};
+            // Read the same mask width as each disc draw routine. Scripted
+            // scenery (US 23AA20 / EU 23BC28) can use all 64 sections.
+            case 0x511728:return {ld32(p+76),ld64(p+352),0,true,false};
             case 0x511848:return {ld32(p+92),ld32(p+144),ld8(p+104)?p+100:0,true,false};
+            case 0x5118d8:{
+                // US 29288C / EU 293A04. Stock chests share their art via
+                // the class resource table. Each instance owns its lid
+                // animation and section mask, including after looting.
+                unsigned resources=ld32(p+36);
+                if(!valid(resources,24))return {};
+                unsigned mesh=ld32(resources+12);
+                if(!residentPair(mesh,ld32(resources+20)))return {};
+                return {mesh,ld32(p+84),ld8(p+96)?p+92:0,true,false};
+            }
             case 0x5117b8:return {ld32(p+88),~0u,0,true,false};
             case 0x50d178:return {ld32(p+260),~0u,0,false,false};
-            case 0x512bc8:return {ld32(p+76),ld32(p+352),0,false,false};
+            case 0x512bc8:return {ld32(p+76),ld64(p+352),0,false,false};
             case 0x511968:
             case 0x5119f8:return {ld32(p+96),~0u,0,true,false};
             case 0x511cc8:
             case 0x511d58:return {ld32(p+76),ld64(p+232),0,true,bool(ld16(p+320)&1)};
-            case 0x513468:return {ld32(p+144),ld32(p+200),ld8(p+156)?p+152:0,false,false};
-            case 0x50dc78:return {ld32(p+272),ld32(p+120),ld32(p+128)?p+76:0,false,false};
+            case 0x513468:return {ld32(p+144),ld64(p+200),ld8(p+156)?p+152:0,false,false};
+            case 0x50dc78:return {ld32(p+272),ld64(p+120),ld32(p+128)?p+76:0,false,false};
             case 0x50dbe8:return {ld32(p+348),~0u,ld8(p+77)?p+216:0,false,false};
             default:
-                if(residentPair(ld32(p+144),ld32(p+148)) && ld8(p+156)<=16)
-                    return {ld32(p+144),ld32(p+200),ld8(p+156)?p+152:0,false,false};
+                if(residentPair(ld32(p+144),ld32(p+148),64) && ld8(p+156)<=16)
+                    return {ld32(p+144),ld64(p+200),ld8(p+156)?p+152:0,false,false};
                 return {};
         }
     }
@@ -590,16 +602,16 @@ inline PropPool::Item largeProp(const ActorPool& pool,unsigned p,unsigned matrix
     switch(table-(us?0u:0x2240u)){
     case 0x50e5a0:case 0x50e470:case 0x516038:
         return {ld32(p+448),~0u,0,false,false};
-    case 0x512ad0:return {ld32(p+112),ld32(p+392),0,false,false};
-    case 0x50f328:case 0x511b18:return {ld32(p+76),ld32(p+232),0,false,false};
+    case 0x512ad0:return {ld32(p+112),ld64(p+392),0,false,false};
+    case 0x50f328:case 0x511b18:return {ld32(p+76),ld64(p+232),0,false,false};
     case 0x513330:case 0x5133c0:case 0x513468:case 0x5134f8:case 0x513588:
     case 0x5136d8:case 0x5138c8:case 0x513970:case 0x513a18:case 0x513ac0:
     case 0x513b68:case 0x513c10:case 0x513d60:
-        return {ld32(p+144),ld32(p+200),ld8(p+156)?p+152:0,false,false};
+        return {ld32(p+144),ld64(p+200),ld8(p+156)?p+152:0,false,false};
     }
     if(table!=(us?0x511ba8u:0x513de8u) && table!=(us?0x511c38u:0x513e78u)){
-        if(!pool.model(p) && residentPair(ld32(p+144),ld32(p+148)) && ld8(p+156)<=16)
-            return {ld32(p+144),ld32(p+200),ld8(p+156)?p+152:0,false,false};
+        if(!pool.model(p) && residentPair(ld32(p+144),ld32(p+148),64) && ld8(p+156)<=16)
+            return {ld32(p+144),ld64(p+200),ld8(p+156)?p+152:0,false,false};
         return {};
     }
     // While airborne, debris occupies a large physics slot. The game
@@ -607,7 +619,7 @@ inline PropPool::Item largeProp(const ActorPool& pool,unsigned p,unsigned matrix
     if(table==(us?0x511ba8u:0x513de8u) && PropPool::debris(p))
         return {ld32(p+76),ld64(p+232),0,true,true};
     if(Pickup::type(p,table,us?0x3f7650:0x3f8f50)==champions::none)return {};
-    return {ld32(p+76),ld32(p+232),0,true,bool(ld16(p+320)&1),true};
+    return {ld32(p+76),ld64(p+232),0,true,bool(ld16(p+320)&1),true};
 }
 // An airborne drop stores its physical basis in rows. Apply the mesh
 // scale and local pivot without touching the simulation's cached transform.

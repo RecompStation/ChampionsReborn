@@ -12,7 +12,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "engine/build"
 CASES = ("offline", "network", "regression", "authority", "disconnect", "roster", "interaction", "menus", "revive", "wipe", "save", "endurance",
-         "loot", "dialogue", "gate", "shop", "isolate", "all-menus", "defer", "survivor-save", "solo", "parity", "recovery")
+         "loot", "dialogue", "gate", "shop", "isolate", "all-menus", "level-menu", "defer", "survivor-save", "solo", "parity", "recovery")
 
 
 def audit_repair(trace, players):
@@ -205,6 +205,8 @@ def main():
                 small = game + ["--small-party-stress"] + {2:["--party-pair"], 3:["--party-trio"], 4:[]}[n]
                 if "all-menus" in args.cases:
                     run(prefix+"all-menus", small + ["--all-menus"])
+                if n == 2 and "level-menu" in args.cases:
+                    run(prefix+"level-menu", small + ["--all-menus"], RTA_TEST_LEVEL_MENU="1")
                 if "parity" in args.cases:
                     run(prefix+"parity", small + ["--all-menus", "--authority-drift"],
                         RTA_TEST_RECONNECT="1", RTA_COMMAND_FAULT="1", RTA_DISC_SKILLS="1")

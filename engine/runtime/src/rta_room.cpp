@@ -1,5 +1,8 @@
 #include <source_location>
 #include "kernel.hpp"
+#include "dmac.hpp"
+#include "hw.hpp"
+#include "gs/gs.hpp"
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -8099,6 +8102,15 @@ void finishDiscFrame(){
        loop.tick%50==0 && os::env("RTA_FRAME_TEST")=="1" && os::env("RTA_DISC_MENU")=="1")
         std::fprintf(stderr,"[room] disc menu %u owners %d %d active %u pause %u\n",loop.tick,
                      int(ld32(regional(0x4f4074,0x4f5974u))),int(ld32(regional(0x4f40e8,0x4f59e8u))),ld32(regional(0x4f3f48,0x4f5848u)),ld32(regional(0x41b4f4,0x41cdf4u)));
+    if(loop.tick==1190 && os::env("ROOM_LOOPBACK_ONLY")=="1" &&
+       os::env("RTA_NATIVE_MENU_REPLAY")=="all" && os::env("RTA_TEST_LEVEL_MENU")=="1"){
+        for(unsigned i=0;i<2;++i){
+            auto row=discAddr::party()+i*0x4c30;
+            st8(row+88,3);
+            st8(row+89,4);
+        }
+        std::fprintf(stderr,"[room] pending level 4 menu fixture\n");
+    }
     if(loop.tick>=1170 && loop.tick<=1770 && loop.tick%60==30 &&
        ((extra.enabled && os::env("RTA_FIVE_REPLAY")=="1" && os::env("RTA_NATIVE_MENU_REPLAY")=="1") ||
         (os::env("ROOM_LOOPBACK_ONLY")=="1" && os::env("RTA_NATIVE_MENU_REPLAY")=="all"))){
@@ -8399,6 +8411,16 @@ bool dispatchHostEvents(Cpu &cpu){
 }
 
 bool nativeCommand(unsigned channel,unsigned address,unsigned length,unsigned caller){
+    if(caller==regional(0x1c181c,0x1c252cu) && loop.tick>=1190 && loop.tick<1230 &&
+       os::env("ROOM_LOOPBACK_ONLY")=="1" && os::env("RTA_NATIVE_MENU_REPLAY")=="all" &&
+       os::env("RTA_TEST_LEVEL_MENU")=="1"){
+        // Consume the completed frame's notification just before WaitSema.
+        Cpu probe{};
+        set32(probe.r[3],0x45);
+        set32(probe.r[4],ld32(regional(0x6e4060,0x6e6a60u)));
+        kernel::handle_syscall(probe,caller);
+        std::fprintf(stderr,"[room] level menu poll=%d\n",int(probe.r[2].w[0]));
+    }
     if(loop.running && ++loop.commands<=8)std::fprintf(stderr,"[room] disc command %u channel %u length %u caller %x\n",sequence,channel,length,caller);
     using namespace nativeProbe;
     if(discMode || !gameplay || !managed || state!=playing || loadingArea || ld8(layout().online) ||
@@ -9346,6 +9368,37 @@ static bool testNativeRoll(unsigned obj,const unsigned char *a,const unsigned ch
     return ok;
 }
 
+// Both discs wait for the preceding draw list in the main presentation
+// pass. A lost notification here holds the same confirmed input forever.
+// Leave all simulation, loading, and other semaphore waits alone.
+static void checkDrawWait(){
+    const unsigned sema=ld32(regional(0x6e4060,0x6e6a60u));
+    auto waiter=[&](bool wake){
+        return kernel::sole_sema_waiter(sema,regional(0x16c8f8,0x16c9e0u),regional(0x19dadc,0x19e3ecu),wake);
+    };
+    if(!waiter(false))return;
+    const auto flags=regional(0x41b4d8,0x41cdd8u);
+    const unsigned pending=ld32(flags+4),stage=ld8(regional(0x6f4130,0x6f6b30u));
+    // The disc's VIF0/VIF1/GIF handlers own list advancement. Never
+    // acknowledge a transfer that can still produce its own interrupt.
+    for(unsigned ch=0;ch<3;++ch)
+        if(dmac::read(0x10008000+ch*0x1000)&0x100)return;
+    if(scheduled_at(hw::kEventGsFinish)!=UINT64_MAX || (gs::read_privileged(0x12001000)&2) ||
+       (hw::intc_stat_raw()&1) || (hw::dmac_stat_raw()&7))return;
+    if(!ld8(flags) && ld8(flags+12)==1 && !pending && stage==8){
+        // 16C43C / 16C524 already published completion. Restore just the
+        // missing signal to this waiter, never a credit for a future list.
+        if(!waiter(true))return;
+        std::fprintf(stderr,"[room] restored draw notification tick=%u\n",loop.tick);
+    }else if(ld8(flags)==1 && !ld8(flags+12) && stage<=8 && pending && !(pending&~7u)){
+        for(unsigned ch=0;ch<3;++ch)if((pending&(1u<<ch)) && (hw::dmac_stat_raw()&(0x10000u<<ch))){
+            hw::dmac_raise(ch);
+            std::fprintf(stderr,"[room] redelivered draw DMA tick=%u channel=%u\n",loop.tick,ch);
+            break;
+        }
+    }
+}
+
 bool sync(unsigned char (&pads)[4][8]) {
     if(!loopExperiment() || !loop.tick || !(loop.latched || loop.running))loop.watch={};
     auto one=pads[0],two=pads[1];
@@ -9373,8 +9426,16 @@ bool sync(unsigned char (&pads)[4][8]) {
             const auto now=GetTickCount64();
             const bool stuck=watch.observe({sequence,loop.tick,g_cpu.pc,g_cpu.r[31].w[0],
                                             g_cpu.r[29].w[0],kernel::current_thread()},now);
+            if(loop.presenting && !loop.running && watch.same==12 && watch.site.thread==0)
+                checkDrawWait();
             if(stuck || watch.held==60 || watch.held%300==0){
                 const auto& site=watch.site;
+                if(site.ra==regional(0x16c8f8,0x16c9e0u)){
+                    auto flags=regional(0x41b4d8,0x41cdd8u);
+                    std::fprintf(stderr,"[room] render wait busy=%u dma=%x phase=%x done=%u finish=%u/%u list=%u\n",
+                        ld8(flags),ld32(flags+4),ld32(flags+8),ld8(flags+12),ld8(flags+13),ld8(flags+14),
+                        ld8(regional(0x6f4130,0x6f6b30u)));
+                }
                 std::fprintf(stderr,"[room] native wait P%u input=%u tick=%u held=%u running=%d presenting=%d collecting=%d pc=%x ra=%x sp=%x thread=%d same=%u ms=%llu seats=%u area=%08x action=%s\n",
                     participant(),sequence,loop.tick,watch.held,int(loop.running),int(loop.presenting),int(loop.collecting),
                     site.pc,site.ra,site.sp,site.thread,watch.same,now-watch.since,partySize(),areaKey,stuck?"disconnect":"observe");

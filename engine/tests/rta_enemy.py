@@ -66,6 +66,26 @@ int main(int argc,char** argv){
     selectParts(body,(1ull<<31)|(1ull<<32)|(1ull<<63),1);
     assert(models.parts==2 && models.part[0].bytes==128 && models.part[0].prefix[0]==31);
     assert(models.part[1].bytes==64 && models.part[1].prefix[0]==63);
+    for(bool pal:{false,true}){
+        constexpr unsigned obj=0x180000,skin=0x170000;
+        PropPool pool{obj,obj+384,pal?0x2240u:0u};
+        ActorPool actors{obj,obj+1280};
+        put(obj+8,obj+16);put(obj+20,obj+8);
+        put(obj+144,body);put(obj+148,skin);
+        put(skin,0x100010);put(skin+4,0x10000);
+        put(body+512,0x04000003);put(body+516,0x69038000);
+        put(obj+204,0x80000000);
+        for(unsigned type:{0x513168u,0x513468u}){
+            put(obj+72,type+pool.delta);
+            auto prop=pool.lookup(obj);
+            assert(prop.mesh==body && prop.mask==(1ull<<63));
+            assert(largeProp(actors,obj,pal?0x450ac0:0x44f1c0).mask==prop.mask);
+            models.parts=0;
+            selectParts(prop.mesh,prop.mask,1);
+            assert(models.parts==1 && models.part[0].prefix[0]==63);
+        }
+        std::memset(g_ram+obj,0,384);
+    }
     // An empty strip list must roll back the extra grip before retrying.
     // Both shared-resident and projected clients can borrow a selector,
     // but a different hero mapped to physical row four cannot.
@@ -142,6 +162,29 @@ int main(int argc,char** argv){
         assert(!pool.lookup(slot).mesh);
         pool.slots.vacant[0]=false;
         put(ref,6);
+        assert(!pool.lookup(slot).mesh);
+    }
+    constexpr unsigned chest=0x190000,resources=0x181000;
+    in.read(reinterpret_cast<char*>(g_ram+chest),65536);
+    in.read(reinterpret_cast<char*>(g_ram+tex),1024);
+    assert(in);
+    for(bool pal:{false,true}){
+        PropPool pool{slot,slot+384,pal?0x2240u:0u};
+        put(slot+72,0x5118d8+pool.delta);
+        put(slot+36,resources);
+        put(resources+12,chest);put(resources+20,tex);
+        put(slot+84,9);put(slot+96,0);
+        auto closed=pool.lookup(slot);
+        assert(closed.mesh==chest && closed.mask==9 && closed.quarterTurn && !closed.action);
+        models.parts=0;
+        selectParts(closed.mesh,closed.mask,1);
+        assert(models.parts==2);
+        put(slot+132,1);put(slot+96,1);put(slot+84,5);
+        auto opening=pool.lookup(slot);
+        assert(opening.mesh==chest && opening.mask==5 && opening.action==slot+92);
+        put(resources+20,0);
+        assert(!pool.lookup(slot).mesh);
+        put(slot+36,0xffffffff);
         assert(!pool.lookup(slot).mesh);
     }
     unsigned count;
@@ -257,6 +300,14 @@ with tempfile.TemporaryDirectory() as tmp:
                 struct.pack_into("<I", pile, offset, addr+0x160000)
             out.write(pile.ljust(65536, b"\0"))
             out.write(disc.read(*fx["goldpile.tex"])[:1024])
+            chest = disc.entries("chest.lmp")
+            mesh = bytearray(disc.read(*chest["chest_large.vif"]))
+            assert len(mesh) <= 65536 and mesh[18] == 5
+            for offset in range(40, 40+6*4, 4):
+                addr, = struct.unpack_from("<I", mesh, offset)
+                struct.pack_into("<I", mesh, offset, addr+0x190000)
+            out.write(mesh.ljust(65536, b"\0"))
+            out.write(disc.read(*chest["chest_large.tex"])[:1024])
             debris = []
             for extent in disc.archives.values():
                 pieces = {name:(at,size) for name,size,at,_ in scene.entries(disc.file,*extent)}
@@ -291,4 +342,4 @@ with tempfile.TemporaryDirectory() as tmp:
                 out.write(mesh.ljust(3072, b"\0"))
                 out.write(disc.read(*entries[name+".tex"])[:1024])
         subprocess.run([exe, data], check=True)
-        print(f"Crates, {len(debris)} debris models, gold drops and ogre equipment passed", Path(path).name)
+        print(f"Chests, crates, {len(debris)} debris models, gold drops and ogre equipment passed", Path(path).name)

@@ -767,6 +767,7 @@ try
         var duration=args.SingleOrDefault(x=>x.StartsWith("--soak-minutes="));
         bool interaction=args.Contains("--native-interaction-replay");
         bool allMenus=args.Contains("--all-menus");
+        bool levelMenu=allMenus && regression && Environment.GetEnvironmentVariable("RTA_TEST_LEVEL_MENU")=="1";
         bool menuReplay=allMenus || args.Contains("--native-menu-replay");
         void VerifyMenus(string log,int me){
             bool drives=allMenus || me>=5;
@@ -781,7 +782,7 @@ try
                    inventoryOpen==menuState.Contains(" active=0 "))
                     throw new Exception($"Unexpected P{me} menu at {tick}: {menuState}");
                 if(inventoryOpen){
-                    int expectedPage=tick==1590?4:(tick-1230)/60;
+                    int expectedPage=tick==1590?4:levelMenu?5:(tick-1230)/60;
                     if(!menuState.EndsWith($" page={expectedPage}",StringComparison.Ordinal))
                         throw new Exception($"Unexpected P{me} inventory tab at {tick}: {menuState}");
                 }
@@ -792,6 +793,8 @@ try
                     throw new Exception($"Unexpected P{me} pause transition before tick {tick}");
                 previous=index;
             }
+            if(levelMenu && (!log.Contains("[room] pending level 4 menu fixture") || !log.Contains("[room] restored draw notification")))
+                throw new Exception($"P{me} missed level-up draw recovery");
         }
         bool wipe=args.Contains("--native-wipe-replay");
         if(menuReplay && (interaction || wipe || duration!=null || crashGuest || conSave || resumeCon!=null))

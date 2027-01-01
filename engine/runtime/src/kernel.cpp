@@ -697,6 +697,22 @@ bool in_handler() { return g_in_handler; }
 bool interruptible() { return interrupts_enabled() && !g_in_handler; }
 int current_thread() { return g_current; }
 
+bool sole_sema_waiter(unsigned id, unsigned ra, unsigned caller, bool wake) {
+    if (g_current || g_in_handler || id >= 256) return false;
+    auto *s = find_sema(int(id));
+    if (!s || s->count || s->waiters.size() != 1) return false;
+    auto *t = thread(s->waiters.front());
+    if (!t || t->status != kWait || t->wait != kWaitSema || t->wait_id != int(id) ||
+        t->context.r[31].w[0] != ra) return false;
+    auto sp = t->context.r[29].w[0];
+    if (sp < 0x100000 || sp > 0x1fffffc || (sp & 3) || ld32(sp) != caller) return false;
+    if (wake) {
+        s->waiters.pop_front();
+        release(*t, id);
+    }
+    return true;
+}
+
 // A hold of the picture pace is due: hold the thread it is for, at this safe point, until the refresh in g_pace_until.
 static void pace_serve(Cpu &c) {
     if (frame_count() >= g_pace_until) {  // that refresh has come already: nothing to hold

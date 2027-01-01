@@ -639,9 +639,10 @@ struct RtaOptions {
                 return;
             }
             if(room::saveAccess.network && success)return; // PrivateSave owns staged publication.
-            const bool committed=success && commit_active_world();
-            room::roomNotice.store(committed?"Game saved":"Save failed. Try again at the checkpoint.");
-            std::fprintf(stderr,"[checkpoint] %s\n",committed?"committed":"failed");
+            if(!success || !commit_active_world()){
+                room::roomNotice.store("Save failed. Try again at the checkpoint.");
+                std::fprintf(stderr,"[checkpoint] failed\n");
+            }
         }
         bool deleting=false;
         unsigned choice=0,removeHeroes=0;
@@ -982,6 +983,213 @@ struct RtaOptions {
             return 0;
         }
     } worlds;
+
+    // Keep the disc's templates in place. Only the selected rig is drawn
+    // at the first camera stop, from the flight in through the editing pages.
+    struct RacePicker {
+        using Painter=WorldBrowser::Painter;
+        static constexpr unsigned base=rta_layout::naming, visible=8;
+        static constexpr unsigned camera=rta_layout::pal?0x22b9d8:0x22a6f8;
+        struct Row {unsigned model[2]{};};
+        Row rows[std::size(Sandbox::races)+1]{};
+        unsigned count=0,index=0,first=0,gender=0,rec=0,cache=0,shown=0;
+        static constexpr unsigned beamTicks=26;
+        unsigned beamRemaining=0;
+        unsigned actor(unsigned model)const{return ld32(cache+0x1558+4*model);}
+        static unsigned body(unsigned model){return ld8(Sandbox::classByte(model)-1);}
+        // Redirect both ends of the disc's camera paths, including Back and
+        // player handoff. Preserve the title and import stops.
+        static void cameraStops(Cpu& c){
+            for(unsigned r:{4u,5u}){
+                unsigned mark=c.r[r].w[0];
+                if(mark && mark<=std::size(Sandbox::races))set32(c.r[r],1);
+            }
+        }
+        void stage(){
+            auto& view=scene::raceStage;
+            unsigned slot=ld8(base),state=ld8(base+1),pool=ld32(rta_layout::creation-36);
+            unsigned model=slot<4?ld8(Sandbox::record(slot)):0;
+            if(!pool || !model || model>std::size(Sandbox::races)){view={};return;}
+            unsigned anchor=ld32(pool+0x155c),target=ld32(pool+0x1558+4*model);
+            if(!anchor || !target){view={};return;}
+            // One fixed mark for the preview and its gate effect on every page.
+            constexpr float offset[]={-18.f,-14.f,-6.f};
+            for(unsigned i=0;i<3;++i)
+                view.xyz[i]=std::bit_cast<float>(ld32(anchor+16+4*i))+offset[i];
+            view.actor=target;
+            view.model=body(model);
+            view.frame=frame_count();
+            view.picker=state<=1;
+        }
+        void populate(unsigned model){
+            count=first=index=gender=0;
+            for(unsigned m=1;m<=std::size(Sandbox::races);++m){
+                auto race=Sandbox::ancestry(body(m));
+                if(race==Sandbox::None)continue;
+                unsigned i=0;
+                while(i<count && Sandbox::ancestry(body(rows[i].model[0]))!=race)++i;
+                if(i==count)rows[count++]={{m,0}};
+                else rows[i].model[1]=m;
+                if(m==model){index=i;gender=rows[i].model[1]==m;}
+            }
+            if(ld8(base+0x8f))rows[count++]={};
+        }
+        int input(Cpu& caller){
+            unsigned slot=ld8(base);
+            if(slot>=4)return 0;
+            auto record=Sandbox::record(slot),model=unsigned(ld8(record));
+            unsigned scene=ld32(rta_layout::creation-36);
+            if(!scene || !model || model>std::size(Sandbox::races) || ld32(base+7) || ld32(base+23)){
+                shown=0;
+                return 0;
+            }
+            if(!shown || cache!=scene || rec!=record || shown!=model){
+                shown=0;
+                scene::raceExitFrame=0;
+                beamRemaining=0;
+                cache=scene;rec=record;
+                populate(model);
+                if(!count || !actor(1))return 0;
+            }
+            unsigned pad=rta_layout::yes+28+88*slot;
+            unsigned press=ld32(pad+12),move=ld32(pad+16)|press;
+            int hover=pointer::takeHover(frames_run(),rec,first,pointer::Screen::list);
+            if(hover>=0 && unsigned(hover)<count)index=unsigned(hover);
+            else if(move&0x1001000)index=(index+count-1)%count;
+            else if(move&0x2004000)index=(index+1)%count;
+            if(index<first)first=index;
+            if(index>=first+visible)first=index-visible+1;
+            auto& row=rows[index];
+            if(row.model[1] && (press&0xc0a000))gender^=1;
+            unsigned selected=row.model[row.model[1]?gender:0];
+            unsigned target=selected?selected:1;
+            st32(base+19,0x3f800000);
+            caller.f[2]=0;
+            if(!actor(target))return 2;
+            if(beamRemaining)--beamRemaining;
+            if(target!=shown){
+                shown=target;
+                st8(rec,target);st8(rec+11,body(target));
+                stage();
+                if(model!=target && selected && !beamRemaining){
+                    Painter p(caller);
+                    // Spawn only the gate scroll's timed beam. The gameplay gate
+                    // object itself has no update/cleanup in the creation scene.
+                    p.invoke(rta_layout::pal?0x14fda8:0x14fdb8,{0x70});
+                    if(auto fx=p.c.r[2].w[0]){
+                        for(unsigned i=0;i<3;++i)st32(p.buf+4*i,0x3f800000);
+                        // Share a running beam across rapid moves to avoid additive whiteout.
+                        beamRemaining=beamTicks;
+                        p.c.f[12]=0x3f800000;
+                        for(unsigned i=0;i<3;++i)st32(p.buf+16+4*i,std::bit_cast<unsigned>(scene::raceStage.xyz[i]));
+                        p.invoke(rta_layout::pal?0x1f3a78:0x1f2cf0,{fx,p.buf+16,beamTicks,86,126,250,p.buf});
+                    }
+                }
+            }
+            if(press&(ld32(rta_layout::yes)|ld32(rta_layout::back))){
+                shown=0;
+                if(press&ld32(rta_layout::back))scene::raceExitFrame=frame_count();
+                if(!selected && (press&ld32(rta_layout::yes)))st8(rec,0);
+                // A click can change the template and confirm in the same tick.
+                set32(caller.r[19],ld8(rec));
+                if(!ld8(rec))Painter(caller).invoke(camera,{0,0});
+                return 1;
+            }
+            return 2;
+        }
+        std::vector<std::string> lore,effect;
+        unsigned wrapped=Sandbox::None;
+        bool wrappedHD=false;
+        static constexpr float infoScale=.72f;
+        static constexpr unsigned infoWidth=unsigned(136.f/infoScale);
+        void wrap(Painter& p,std::vector<std::string>& lines,std::string s){
+            lines.clear();
+            while(!s.empty()){
+                size_t n=std::min<size_t>(s.size(),40);
+                if(n<s.size() && s.rfind(' ',n)!=s.npos)n=s.rfind(' ',n);
+                while(n>1){
+                    if(wrappedHD){
+                        if(scene::hdBodyWidth(std::string_view(s).substr(0,n),rta_layout::pal)
+                           <=infoWidth*(rta_layout::pal?1.6f:2.f))break;
+                    }else{
+                        Sandbox::writeText(p.buf,s.substr(0,n).c_str());
+                        p.invoke(rta_layout::pal?0x180c98:0x1806f0,{ld32(rta_layout::fonts+4),p.buf,1000000});
+                        if(p.c.r[2].w[0]<=(rta_layout::pal?infoWidth*4/5:infoWidth))break;
+                    }
+                    auto split=s.rfind(' ',n-1);
+                    n=split==s.npos?n-1:split;
+                }
+                lines.push_back(s.substr(0,n));
+                s.erase(0,n+(n<s.size() && s[n]==' '));
+            }
+        }
+        bool draw(Cpu& caller){
+            // The disc still paints the outgoing race panel during its fade.
+            if(!shown)return scene::raceStage.live();
+            Painter p(caller);
+            constexpr unsigned gold=WorldBrowser::gold,ivory=WorldBrowser::ivory;
+            p.invoke(rta_layout::lobbyFont,{ld32(rta_layout::fonts+4),7,ivory,~0u});
+            pointer::begin(rec,first);
+            auto& menu=pointer::drawing;
+            menu.selected=int(index);
+            p.text(94,40,gold,"Choose Race");
+            for(unsigned i=first;i<count && i<first+visible;++i){
+                unsigned y=88+(i-first)*31,m=rows[i].model[0];
+                menu.rows[menu.count++]={int(i),94,int(y)+10,72};
+                p.text(94,y,i==index?gold:ivory,m?Sandbox::races[body(m)]:"Import");
+            }
+            pointer::publish(frames_run(),room::phase()==room::playing);
+            if(rows[index].model[0]){
+                unsigned race=body(shown);
+                auto& info=Sandbox::heritage[Sandbox::ancestry(race)];
+                if(rows[index].model[1])p.text(94,352,gold,gender?"< Female >":"< Male >");
+                p.text(547,40,gold,Sandbox::races[race]);
+                bool hd=visual::flags()&visual::scalable;
+                if(wrapped!=Sandbox::ancestry(race) || wrappedHD!=hd){
+                    wrappedHD=hd;
+                    wrapped=Sandbox::ancestry(race);
+                    wrap(p,lore,info.lore);
+                    wrap(p,effect,info.effect);
+                }
+                // Lay out the longer lines away from the screen edge. Scale only
+                // this batch after both disc and HD fonts have been typeset.
+                p.invoke(rta_layout::lobbyFlush,{});
+                auto& sprites=ui::source.pending.sprites;
+                auto firstGlyph=sprites.size();
+                p.invoke(rta_layout::lobbyFont,{ld32(rta_layout::fonts+4),7,ivory,~0u});
+                unsigned y=60;
+                for(auto& line:lore){p.text(320-infoWidth/2,y,ivory,line,true);y+=21;}
+                y=std::max(330u,y+12);
+                p.text(320,y,gold,"Racial Passive");
+                y+=28;
+                for(auto& line:effect){p.text(320,y,0x8099efa0,line);y+=21;}
+                p.invoke(rta_layout::lobbyFlush,{});
+                // Widget coordinates are centred, with two horizontal units per pixel.
+                const float dx=(547-320)*(rta_layout::pal?1.6f:2.f);
+                const float dy=(68-224-(60-224)*infoScale)*(rta_layout::pal?256.f/224:1.f);
+                for(auto& glyph:std::span(sprites).subspan(firstGlyph)){
+                    if(!glyph.label)continue;
+                    glyph.x=glyph.x*infoScale+dx;glyph.X=glyph.X*infoScale+dx;
+                    glyph.y=glyph.y*infoScale+dy;glyph.Y=glyph.Y*infoScale+dy;
+                }
+                p.invoke(rta_layout::lobbyFont,{ld32(rta_layout::fonts+4),7,ivory,~0u});
+            }else {
+                p.text(547,40,gold,"Import");
+                p.text(547,88,ivory,"Choose a saved");
+                p.text(547,108,ivory,"hero to bring");
+                p.text(547,128,ivory,"into play.");
+            }
+            p.text(320,411,ivory,"~  Accept       {  Back");
+            p.invoke(rta_layout::lobbyFlush,{});
+            unsigned y=88+(index-first)*31;
+            p.invoke(rta_layout::pal?0x17c118:0x17bd30,{22,y,166,y+22,6,0x60366876});
+            st32(p.sp,0);
+            p.invoke(rta_layout::lobbyPanel,{9,24,170,372,6,0x80808080,0,0});
+            p.invoke(rta_layout::lobbyPanel,{461,24,172,372,6,0x80808080,0,0});
+            return true;
+        }
+    } racePicker;
+
     static bool adjustLocal(int id,bool accept,unsigned repeat){
         if(!accept && !(repeat&0xc0a000))return false;
         if(id==groundRow || id==beamRow){

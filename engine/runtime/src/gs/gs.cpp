@@ -56,17 +56,6 @@ struct Actors {
     }
 } actors;
 #ifdef PS2_GPU
-// Only the GS consumer sees these values, from the matching UI snapshot.
-// Priming keeps both world targets alive without displaying old GS pixels.
-static bool primeInventory{},seedInventory{};
-static void seedBackdrop(const State& s){
-    // The first feedback resolve normally keeps the previous field (FIX=0).
-    // Native has no such field. Copy the freshly rendered world once, then
-    // let the original feedback commands darken it at their own cadence.
-    State copy=s;
-    copy.ctx[0].alpha|=0x80ull<<32;
-    gpu::draw(copy,s.queue,2);
-}
 // The direct pass must not consult the submitted-triangle scene. Build its
 // lighting inputs from the same simulation snapshot as the colour pass.
 static void illuminate(const bridge::Input& in,ui::List& list,champions::display::Effects& effects,
@@ -144,6 +133,7 @@ static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unuse
             std::fprintf(stderr,"[terrain] gameplay area=%llx records=%u\n",static_cast<unsigned long long>(input->area),input->records);
         if(!direct && !anchor && ready)for(auto& mesh:native.scene->meshes)if(mesh.instance){anchor=mesh.instance;break;}
     }
+    mark("lookup");
     auto before=terrain.next;
     auto old=terrain.level;
     terrain.update(anchor,g_options.game_dir,g_options.disc_path);
@@ -221,15 +211,14 @@ static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unuse
     }
 #ifdef PS2_GPU
     auto list=mesh::nativeFrame?ui::exchange.take(input?input->interfaceId:0):ui::List{};
+    mark("level");
     bool isolated=mesh::terrainPass=="native-only";
     static const bool audit=os::env("RTA_FRAME_AUDIT")=="1";
     if(audit && isolated)
         std::fprintf(stderr,"[frame-audit] tick=%llu epoch=%u area=%llx serial=%llu detached=%u widgets=%zu map=%zu effects=%zu water=%zu dropped=%u inventory=%d movie=%d\n",
             static_cast<unsigned long long>(frame),epoch,static_cast<unsigned long long>(input?input->area:0),
             static_cast<unsigned long long>(list.serial),list.detached,list.sprites.size(),list.map.size(),
-            list.effects.size(),list.water.size(),list.dropped,int(list.originalInventory),int(list.scriptedVideo));
-    primeInventory=isolated && list.primeInventory && !list.originalInventory;
-    seedInventory=primeInventory && list.seedInventory;
+            list.effects.size(),list.water.size(),list.dropped,int(list.inventoryActive),int(list.scriptedVideo));
     bool enabled=mesh::nativeFrame && input && gpu::mode()!=gpu::Mode::off && (visual::flags()&visual::renderer);
     static live::ModelAssets assets;
     static std::vector<live::ResidentBatch> batches;
@@ -269,7 +258,7 @@ static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unuse
             assets.draw(terrain.files,list.models,&batches,unsigned(frame),sceneStats);
         }
         mark("prepare");
-        if(!list.originalEffect && !list.originalInventory && !list.scriptedVideo &&
+        if(!list.loading && !list.inventoryActive && !list.scriptedVideo &&
            !list.opening && !list.primeInventory && !list.dropped && !capture::enabled &&
            epoch==presentationEpoch.load() && !sceneBacklogged())
             gpu::serviceSceneDeadline(epoch,frame,input->area);
@@ -288,7 +277,7 @@ static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unuse
     // Water writes only its own quad colours. Terrain preparation reads the
     // same immutable light map and owns a separate vertex stream.
     auto build=[&]{
-        if(enabled && !list.originalEffect && !list.originalInventory && terrain.depthScale && !(isolated && list.turntable(input->viewWidth,input->viewHeight)))
+        if(enabled && !list.loading && !list.scriptedVideo && terrain.depthScale && !(isolated && list.turntable(input->viewWidth,input->viewHeight)))
             gpu::planNativeFrame(input->viewWidth,input->viewHeight,native.lightingFrame,input->status,
                                  isolated ? revision : 0);
     };
@@ -314,7 +303,7 @@ static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unuse
     native.begin(frame,(!direct && bridge::enabled()) || (scene::target && scene::target==frame));
 #ifdef PS2_GPU
     if(mesh::nativeFrame && !deferred){
-        if(enabled && !list.originalEffect && !list.originalInventory && list.models.parts && (terrain.drawn || isolated) &&
+        if(enabled && !list.loading && !list.scriptedVideo && list.models.parts && (terrain.drawn || isolated) &&
            gpu::beginModels(input->viewWidth,input->viewHeight)){
             // Character previews can exist before a WORLD is mounted.
             if(!terrain.files.attempted)terrain.files.open(g_options.game_dir,g_options.disc_path,false);
@@ -326,9 +315,10 @@ static void advance(std::uint64_t frame,const bridge::Input* input,[[maybe_unuse
             if(isolated){for(auto& b:batches)emit(b);}
             else assets.draw(terrain.files,list.models,emit,unsigned(frame),sceneStats);
         }
+        mark("objects");
         if(enabled && isolated)
             gpu::drawInterface(list,input->viewWidth,input->viewHeight,frame,epoch);
-        mark("objects");
+        mark("interface");
         // The inventory fade compares against the rendered zone. In CON
         // the guest reports the staging area (hub/fay1) instead.
         if(isolated)gpu::sealNativeFrame(frame,epoch,anchor && terrain.donorTerrain?
@@ -1206,11 +1196,7 @@ void transfer(const State &s, std::uint64_t dir) {
     const std::uint32_t prim = static_cast<std::uint32_t>(s.prim) & 7u;
     const int needed = prim == 0 ? 1 : (prim == 1 || prim == 2 || prim == 6) ? 2 : prim == 7 ? 1 : 3;
     if (s.count < needed) return;
-    if (draw
-#ifdef PS2_GPU
-        && !capture::primeInventory
-#endif
-    ) {
+    if (draw) {
         if (capture::enabled) [[unlikely]] capture::draw(s,needed);
 #ifdef PS2_GPU
         if(mesh::worldPass && live::terrain.cleared && !mesh::staticPacket && gpu_on())
@@ -1251,18 +1237,7 @@ void transfer(const State &s, std::uint64_t dir) {
         if (!trace::any() || trace::draw(s, needed)) {
             if (cpu_raster()) raster::draw(s, s.queue, needed);
 #ifdef PS2_GPU
-            if (gpu_on()){
-                const auto& ctx=s.ctx[0];
-                // Context 0 blended sprite, (source - destination) * FIX +
-                // destination, resolving a 16-bit surface to 32-bit colour.
-                if((s.prim&0x27f)==0x56 && (ctx.alpha&0xff)==0x64 &&
-                   ((ctx.tex0>>20)&63)==2 && ((ctx.frame>>24)&63)==0){
-                    gpu::inventoryFeedback(unsigned(ctx.alpha>>32)&255);
-                    if(capture::seedInventory && !(ctx.alpha&0xff00000000ull))capture::seedBackdrop(s);
-                    else gpu::draw(s,s.queue,needed);
-                }
-                else gpu::draw(s,s.queue,needed);
-            }
+            if(gpu_on())gpu::draw(s,s.queue,needed);
 #endif
         }
         bridge::submitted=false;
@@ -1294,7 +1269,7 @@ void transfer(const State &s, std::uint64_t dir) {
     // Dedicated scanout has no consumer for the GS vertex FIFO. Register
     // writes, image transfers and developer capture still run normally.
     if(mesh::nativeFrame && !capture::enabled && !mesh::drawing &&
-       !mesh::carryingClip && !capture::primeInventory && gpu::ownsPicture()){
+       !mesh::carryingClip && gpu::ownsPicture()){
         s.count=0;
         return;
     }
@@ -1581,7 +1556,7 @@ template <bool Xyzf>
         const bool adc = (q2.d[1] >> 47) & 1u;
         ++g_writes[Xyzf ? (adc ? 0x0C : 0x04) : (adc ? 0x0D : 0x05)];
 #ifdef PS2_GPU
-        if(mesh::nativeFrame && !capture::enabled && !capture::primeInventory && gpu::ownsPicture()){
+        if(mesh::nativeFrame && !capture::enabled && gpu::ownsPicture()){
             s.count=0;
             continue;
         }
@@ -2353,7 +2328,14 @@ bool attach_window(int kind, void *display, std::uint64_t window, void *surface,
 #ifdef PS2_GPU
     if (gpu::mode() != gpu::Mode::primary) return false;
     const gpu::SurfaceTarget target{static_cast<gpu::SurfaceTarget::Kind>(kind), display, window, surface, selector, width, height};
-    return gpu::attach_surface(target);
+    if(!gpu::attach_surface(target))return false;
+    // The window thread consumes the scene queue and owns its thread-local
+    // terrain bank. GPU initialization may run on a different thread.
+    auto& files=live::terrain.files;
+    if(visual::nativeStartup && !files.attempted && !g_options.game_dir.empty() &&
+       !g_options.disc_path.empty())
+        files.open(g_options.game_dir,g_options.disc_path,false);
+    return true;
 #else
     (void)kind, (void)display, (void)window, (void)surface, (void)selector, (void)width, (void)height;
     return false;

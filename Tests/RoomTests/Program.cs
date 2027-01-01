@@ -1009,10 +1009,12 @@ try
                             if(mixedClasses){
                                 // P2-P4 join in arbitrary order. Give P5 a larger
                                 // armor bank than theirs.
-                                int[] steps=varied ? [0,4,4,4,0,1,2,10] : [0,1,1,1,3,-2,1,-1];
-                                for(int step=0;step<Math.Abs(steps[i]);step++)
-                                    keys+=$" --press {1340+60*step}:{(steps[i]>0?"right":"left")}:5";
-                            }else if(expandedGame && (i==4 || (i==0 && !args.Contains("--native-distinct"))))keys+=" --press 1350:right:5";
+                                // The fixed picker groups genders on a single race row.
+                                int[] rows=varied ? [0,3,3,3,0,1,2,6] : [0,1,1,1,2,6,1,0];
+                                for(int step=0;step<rows[i];step++)
+                                    keys+=$" --press {1340+60*step}:down:5";
+                                if(!varied && i==4)keys+=" --press 1460:right:5";
+                            }else if(expandedGame && (i==4 || (i==0 && !args.Contains("--native-distinct"))))keys+=" --press 1350:down:5";
                             keys+=varied?" --press 1710:cross --press 1770:cross --press 1820:cross":mixedClasses?" --press 1530:cross --press 1630:cross --press 1730:cross":" --press 1450:cross --press 1550:cross --press 1650:cross";
                             keys+=" --press 2180:cross --press 2290:cross --press 2600:cross --press 2760:cross";
                             if(i>=5)keys+=" --press 2200:cross";

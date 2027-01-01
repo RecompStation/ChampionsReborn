@@ -74,7 +74,7 @@ inline champions::display::Widget widget(const Sprite& q){
 struct List : champions::display::SceneLayer {
     unsigned bank{};
     unsigned worldGain{128};
-    bool inventoryGrid{},opening{},originalEffect{},scriptedVideo{},originalInventory{},primeInventory{},seedInventory{};
+    bool inventoryGrid{},opening{},loading{},scriptedVideo{},inventoryActive{},primeInventory{};
 };
 using Exchange=champions::display::FrameMailbox<List>;
 inline Exchange exchange;

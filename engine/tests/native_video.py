@@ -80,7 +80,7 @@ def scripted(iso):
             assert b"[frame-audit]" in log and b"[frame-audit]" not in ref
             sound = (a / "audio.wav").read_bytes()
             assert len(sound) > 44 and sound == (b / "audio.wav").read_bytes()
-            switches = re.findall(rb"\[scripted-video\] original=(\d) serial=(\d+)", log)
+            switches = re.findall(rb"\[scripted-video\] source=ipu active=(\d) serial=(\d+)", log)
             if game == "rta-eu-101":
                 assert not switches and all(b"out 0 qwords" in s for s in (ref, log))
                 print(game, "static logo route, equal PCM")

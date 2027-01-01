@@ -256,6 +256,17 @@ struct MotionClip {
 };
 inline MotionClip motionClips[32];
 inline MotionReads motionReads;
+struct RaceStage {
+    unsigned actor{},model{};
+    std::uint64_t frame{};
+    float xyz[3]{};
+    bool picker{};
+    bool live()const{return actor && frame_count()-frame<=1;}
+    bool active(unsigned p)const{return p==actor && live();}
+};
+inline RaceStage raceStage;
+// The disc restores its default template before the return flight clears the stage.
+inline std::uint64_t raceExitFrame{};
 inline unsigned actionPose(unsigned skeleton,const float* root=nullptr,unsigned slot=4,unsigned race=~0u,unsigned job=~0u,PreviewInput* preview=nullptr,unsigned npc=0,sandbox_motion::Bytes parked={}){
     if(!valid(skeleton,40))return 0;
     unsigned layers=ld8(skeleton+4);
@@ -340,6 +351,11 @@ inline unsigned actionPose(unsigned skeleton,const float* root=nullptr,unsigned 
             entry.rig=std::move(decoded);
             action=&entry.rig;
         }
+        // Offscreen actors can sit at frame zero until the carousel wakes
+        // them. Sample the authored selection loop on the presentation clock
+        // from the first visible frame, without advancing simulation state.
+        if(!i && preview && raceStage.picker && raceStage.active(skeleton-276) && layers==1 && action->frames)
+            clock=float(std::fmod(double(frame_count())*(g_options.pal?.6:.5),action->frames));
         if(!base)base=action;
         if(action->bones.size()!=base->bones.size() || !action->sample(clock,local))return 0;
         Rig::blend(state,local,unsigned(action->bones.size()),ld64(clip+72),weight,!i,flags&2048);
@@ -396,14 +412,15 @@ inline unsigned actionPose(unsigned skeleton,const float* root=nullptr,unsigned 
 }
 // Inputs live for one frame. Never carry a slot or a pose over a load.
 inline unsigned actorRoots[std::size(models.pose)]{};
-inline bool characterRoot(unsigned p,float (&local)[12]){
+inline bool characterRoot(unsigned p,float (&local)[12],bool staged=false){
     auto number=[&](unsigned offset){return std::bit_cast<float>(ld32(p+offset));};
-    float heading=ld16(p+56)*(6.28318530718f/65536.f);
+    float heading=staged?0.f:ld16(p+56)*(6.28318530718f/65536.f);
     float scale=number(220),shift=number(224);
     if(!(scale>0 && scale<100 && std::abs(shift)<1000))return false;
     float x=std::cos(heading),y=std::sin(heading);
     float basis[]={-y*scale,x*scale,0,-x*scale,-y*scale,0,0,0,scale,
         number(16)+x*shift,number(20)+y*shift,number(60)};
+    if(staged)std::copy_n(raceStage.xyz,3,basis+9);
     for(float value:basis)if(!std::isfinite(value))return false;
     std::copy_n(basis,12,local);
     return true;
@@ -936,13 +953,21 @@ inline bool attachHand(unsigned mesh,unsigned texture,unsigned body,unsigned gri
 // per outfit. Their keys are race descriptors, independent of actor order.
 struct Preview {
     unsigned row{},styles{},outfit{},record{},modelIndex{~0u};
-    bool ready()const{
+    bool ready(bool staged=false)const{
+        // A cold carousel slot can have a body several ticks before its
+        // outfit. Never submit that body through the world actor path.
+        if(staged && (!outfit || record))return false;
         // During a save check the selection actor already has its new
         // body but may still be blending from the previous race's rig.
-        if(!record)return true;
-        for(unsigned j=0;j<8;j++){
+        if(!record && !staged)return true;
+        // The disc outfit builder requests body, leggings and boots in
+        // slots 3..5. Slot zero streams the weapon separately. Requiring
+        // it here can hide a fully dressed actor during rapid switches.
+        for(unsigned j=staged?3:0;j<(staged?6u:8u);j++){
             unsigned part=outfit+100*j;
-            if(ld32(part+96) && (!valid(ld32(part),40) || !valid(ld32(part+4),768)))return false;
+            if(!staged && !ld32(part+96))continue;
+            if(!valid(ld32(part),40) || !valid(ld32(part+4),768))return false;
+            if(staged && (!ld32(part+96) || !ld8(ld32(part)+18) || ld8(ld32(part)+18)>32))return false;
         }
         return true;
     }
@@ -1053,14 +1078,6 @@ inline void bindItemArt(unsigned first,unsigned item,unsigned race=~0u){
         models.part[j].artTexture=art.texture;
         models.part[j].artModel=art.model;
     }
-}
-inline bool customOutfit(unsigned record){
-    if(art::library().empty())return false;
-    for(unsigned slot:{4,10,9,11,12,13,2,0,1,3}){
-        auto a=itemArt(ld32(record+17392+slot*4),ld32(record+84));
-        if(a.model || a.texture)return true;
-    }
-    return false;
 }
 inline std::shared_ptr<ui::Texture> effectTexture(unsigned texture);
 inline void fifthRing(unsigned desc,float x,float y,float z,unsigned seat,unsigned tint){
@@ -1230,16 +1247,13 @@ inline void rosterActors(unsigned desc,bool inventory){
         owner=champions::inventorySlot(ld32(roster.records-16),ready,ld32(roster.pane));
     }
     const bool portrait=owner<4;
-    // The disc portrait cannot consume replacement meshes or diffuse maps.
-    if(portrait && ui::source.pending.originalInventory && customOutfit(roster.records+owner*0x4c30))
-        ui::source.pending.originalInventory=false;
-    if(inventory && ui::source.pending.originalInventory){
-        // The original pass owns the body and all equipped parts together.
-        // Do not sample the substitute idle or advance its private clock.
+    if(inventory && ui::source.pending.inventoryActive){
         if(portrait && frame_count()%100==0 && os::env("RTA_ENGINE_STATS")=="1")
             std::fprintf(stderr,"[inventory-owner] model=%u slot=%u\n",
                          ld32(roster.records+owner*0x4c30+84),owner);
-        return;
+        // The turntable submits its own skinned pose, grips and rigid plinth.
+        // Do not add a second standing portrait on top of those parts.
+        if(models.parts)return;
     }
     float camera[16]{};
     if(!portrait){
@@ -1464,7 +1478,10 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
         float local[12];
         // A live pool record can temporarily lack a renderable transform.
         // Retain its identity without submitting stale geometry.
-        if(!characterRoot(p,local)){entities.retain(p,model);continue;}
+        bool staged=raceStage.active(p);
+        if(!staged && (raceStage.live() || (raceExitFrame && frame_count()-raceExitFrame<90)) &&
+           !std::memcmp(g_ram+p+968,"select.lmp",11))continue;
+        if(!characterRoot(p,local,staged)){entities.retain(p,model);continue;}
         // Keep the simulation lifetime independent of frustum membership.
         actorIdentity(p,model);
         // Uniform cosmetic scale applies to the whole animated rig, including gear.
@@ -1498,7 +1515,7 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
             if(!model)continue;
         }
         auto preview=Preview::read(p,desc-0xc08);
-        if(!preview.ready())continue;
+        if(!preview.ready(staged) || (staged && preview.modelIndex!=raceStage.model))continue;
         if(models.poses>=std::size(models.pose) || models.parts>=256 ||
            !models.fits(ld32(ld32(p+284)),preview.outfit!=0)){
             ++models.rejected;continue;
@@ -2541,6 +2558,7 @@ inline void glyph(unsigned xy,unsigned end,unsigned last,unsigned packet){
     run.glyphs.back().leftAligned=run.leftAligned;
 }
 void typeset(unsigned texture,std::span<champions::display::Widget> glyphs);
+float hdBodyWidth(std::string_view text,bool pal);
 bool hdFontReady(unsigned rows);
 void hdFontPage(unsigned rows,std::span<std::uint32_t> page);
 bool hdHeading(unsigned color,bool medium,float y);
@@ -2615,18 +2633,7 @@ inline void fill(const Cpu& c,unsigned caller){
 }
 inline std::atomic<bool> directDevice{false};
 inline unsigned detached{};
-inline bool linkedPane{},linkedEffect{};
-// The pause-menu Gate beam lives in the scripted prop pool, outside
-// the billboard rings. Leave its entire ordered GS list intact.
-inline bool gateBeam(unsigned matrix){
-    auto pool=PropPool::read(matrix);
-    for(unsigned p=pool.start;p<pool.end;p+=384){
-        if(pool.slots.vacant[(p-pool.start)/384] || ld32(p+72)!=0x50ecf8+pool.delta)continue;
-        auto link=ld32(p+8);
-        if(valid(link,8) && ld32(link+4)==p+8 && ld32(p+80) && ld32(p+80)<=ld32(p+76))return true;
-    }
-    return false;
-}
+inline bool linkedPane{},linkedLoad{};
 // The accepted inventory transition outlives the pane on close. The disc
 // then raises the world RGB multipliers from black to 0x80. Follow those
 // signals only for a confirmed inventory, never an unrelated area fade.
@@ -2767,13 +2774,8 @@ inline bool consumeRecord(Cpu& c,bool pal){
     }
     // The loading thread owns its GS list through the final semaphore
     // handshake (USA 3224d8, PAL 3236e4). Keep both banks linked.
-    if(!detached && (!ld32(roster.world) || ld8(pal?0x508268:0x506094)==1))linkedEffect=true;
-    // CON terrain exists only in the native scene. Keep it live through
-    // the Gate cast until the loading thread takes over above.
-    if(!detached && !linkedEffect && !campaign::kelethin.selected.load() && valid(ld32(roster.world),56)){
-        linkedEffect=gateBeam(pal?0x450ac0:0x44f1c0);
-    }
-    if(linkedEffect)return false;
+    if(!detached && (!ld32(roster.world) || ld8(pal?0x508268:0x506094)==1))linkedLoad=true;
+    if(linkedLoad)return false;
     if(bank>1)return false;
     c.r[2].d[0]=0;
     c.budget-=7;
@@ -2819,9 +2821,24 @@ inline void finishLayout(unsigned caller,unsigned texture,unsigned depth){
     }
 }
 inline void submit(const Cpu &c,unsigned equipmentReturn,unsigned playerReturn,unsigned records){
-    if((c.r[31].w[0]==0x178bf4 || c.r[31].w[0]==0x178f34) && directModels() && campaign::kelethin.selected.load())
+    if((c.r[31].w[0]==0x178bf4 || c.r[31].w[0]==0x178f34) && directModels())
         submitGate(c,c.r[31].w[0]==0x178f34);
-    if(!directModels() && mesh::nativeFrame && bridge::enabled() && (visual::flags()&visual::renderer)){
+    if(linkedPane && directModels()){
+        // Read the menu's live transforms and immutable mesh references.
+        // Reborn owns material lookup, skinning, lighting and rasterization.
+        unsigned first=models.parts;
+        modelPacket(c.r[4].w[0]);
+        if(first<models.parts && !art::library().empty() && c.r[31].w[0]==equipmentReturn){
+            const auto roster=Roster::from(g_options.pal?0x450ac0:0x44f1c0);
+            constexpr unsigned slots[]={4,10,9,11,12,13,2,0,1,3};
+            for(unsigned bank=0;bank<std::size(slots);++bank)for(unsigned i=0;i<4;++i){
+                unsigned a=roster.gear+bank*352+i*88,t=ld32(a);
+                if(!t || t+ld32(a+76)!=c.r[16].w[0])continue;
+                unsigned record=roster.records+i*0x4c30;
+                bindItemArt(first,ld32(record+17392+slots[bank]*4),ld32(record+84));
+            }
+        }
+    }else if(!directModels() && mesh::nativeFrame && bridge::enabled() && (visual::flags()&visual::renderer)){
         // Developer comparison with the original overlay.
         modelPacket(c.r[4].w[0]);
     }
@@ -2913,7 +2930,7 @@ inline void snapshot(unsigned records,const char* edition){
         // With no active pane the disc blanks the display while a skipped
         // cinematic resets the camera. Apply its subsequent uniform fade
         // to the same native frame instead of switching renderers mid-load.
-        const unsigned activeWorld=desc && !fading && !inventory && !linkedEffect &&
+        const unsigned activeWorld=desc && !fading && !inventory && !linkedLoad &&
             valid(ld32(roster.world),56)?ld32(roster.world):0;
         // The game advances the CUT clock in large steps to drain cues.
         // Hide those poses only after the disc accepts a skip. Keep the
@@ -2941,13 +2958,18 @@ inline void snapshot(unsigned records,const char* edition){
             auto elapsed=frame_count()-merchantTransition.closing;
             uiLayer.worldGain=std::min(uiLayer.worldGain,128u-4u*unsigned(std::min<std::uint64_t>(32,elapsed+1)));
         }
-        uiLayer.opening=fading && !inventory && ld32(roster.pane)<4 && !detached;
-        // Never seed from stale world pixels on an unsolicited menu or restore.
-        ui::source.pending.seedInventory=fading && age==0 && bridge::inventoryFields && !detached;
+        uiLayer.opening=fading && !returning && !inventory && !detached;
+
         ui::source.pending.primeInventory=!merchant && (bridge::inventoryFields || (fading && age<InventoryTransition::fields));
         if(bridge::inventoryFields)--bridge::inventoryFields;
-        ui::source.pending.originalInventory= ((fading && !returning && age>=InventoryTransition::fields) || (inventory && linkedPane)) && !detached &&
+        ui::source.pending.inventoryActive= ((fading && !returning && age>=InventoryTransition::fields) || (inventory && linkedPane)) && !detached &&
             directModels() && directDevice.load(std::memory_order_relaxed);
+        // Pane ownership spans the opening and closing world frames too.
+        // Those frames already have a native world roster.
+        if(!inventory && linkedPane){
+            models.poses=models.parts=models.joints=models.previewJoints=models.rejected=0;
+            firstJoint=jointCount=currentPose=0;
+        }
         rosterActors(desc,inventory);
         if(!inventory){
             auto start=models.poses;
@@ -2986,9 +3008,9 @@ inline void snapshot(unsigned records,const char* edition){
             layer.restarted=true;
         }
         // Resolve split-list offsets before removing any highlight copies.
-        if(!layer.originalInventory)layer.compactHighlights(inventory);
-        layer.originalEffect=linkedEffect && !layer.detached && !layer.originalInventory;
-        linkedEffect=false;
+        layer.compactHighlights(inventory);
+        layer.loading=linkedLoad && !layer.detached && !layer.inventoryActive;
+        linkedLoad=false;
         linkedPane=false;
         ui::source.pending.authoredEffects=unsigned(ui::source.pending.effects.size());
         if(!inventory)sceneEffects(desc);

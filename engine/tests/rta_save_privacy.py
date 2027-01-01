@@ -13,6 +13,8 @@ test="""
 #include "ps2/rta_room.hpp"
 #include "ps2/rta_campaign.hpp"
 #include <algorithm>
+#include <future>
+#include <thread>
 #include <cassert>
 #include <vector>
 #include <cstdio>
@@ -165,7 +167,71 @@ void verify(){
     }
 }
 }
+namespace publication_test {
+namespace os {
+struct FileLock {};
+std::string env(std::string key){return key=="RTA_READONLY"?"0":"1";}
+}
+namespace comfort {struct {std::string snapshot(){return "captured";}} playClock;}
+struct {void (*on_memcard_saved)()=nullptr;} g_options;
+""" + extract("struct Card {","std::uint32_t g_send3") + """
+Card g_card;
+std::promise<bool> disk;
+bool write_card_file(Card&,bool){assert(false);return false;}
+bool rta_transfer(Card& card,bool save,const char* request=nullptr){
+    if(!save){
+        card.activeRun=request;
+        card.data={12};
+        return true;
+    }
+    bool ok=disk.get_future().get();
+    assert(card.worldMount=="bound" && card.data[0]==12 && card.played=="captured");
+    assert(card.nativeOwner==8 && card.guestIdentity=="owner");
+    return ok;
+}
+""" + extract("struct NextMount {","\n#endif\n\nvoid load_card()") + extract("bool write_card(bool hurry", "\n}\n\n}") + """
+}
+void verify(){
+    auto& c=g_card;
+    c.file="test";
+    c.present=true;
+    nextMount.prepare(c);
+    assert(!nextMount.take("active-prefix 1 -",c));
+    nextMount.invalidate();
+    assert(!nextMount.take("active-prefix 0 -",c));
+    nextMount.work.wait();
+    nextMount.prepare(c);
+    assert(nextMount.take("active-prefix 0 -",c));
+    assert(!nextMount.take("active-prefix 0 -",c));
+    for(bool ok:{false,true}){
+        c.dirty=true;
+        c.data[0]=12;
+        c.worldMount="bound";
+        c.nativeOwner=8;
+        c.guestIdentity="owner";
+        room::saveAccess.network=true;
+        room::roomNotice.store("Saving...");
+        disk=std::promise<bool>{};
+        if(ok)assert(write_card(false,true)); // quiet-period writer already running
+        assert(write_card(false,true,true));
+        c.data[0]=7;
+        c.worldMount.clear();
+        c.guestIdentity.clear();
+        room::saveAccess.network=false;
+        write_card(false,true);
+        assert(c.publishing && std::string(room::roomNotice.load())=="Saving...");
+        disk.set_value(ok);
+        c.publication.wait();
+        if(ok)write_card(false); // explicit shutdown drain
+        else write_card(false,true);
+        assert(!c.publishing && c.dirty==!ok);
+        assert(std::string(room::roomNotice.exchange(nullptr))==
+               (ok?"Checkpoint saved":"Checkpoint save failed - try again"));
+    }
+}
+}
 int main(){
+    publication_test::verify();
     for(bool pal:{false,true}){completion_test::pal=pal;completion_test::verify();}
     cache_test::verify();
     auto &s=ps2::room::saveAccess;
@@ -357,6 +423,7 @@ int main(){
         c.dirty=false;
         begin();send(0x42,80);
         assert(!room::privateSave.defer(2) && c.data==prior && !c.dirty);
+        room::roomNotice.store("Saving...");
         begin();send(0x42,81);
         assert(c.data==prior && !c.dirty);
         assert(!room::privateSave.defer(1));
@@ -365,7 +432,7 @@ int main(){
         assert(c.nativeOwner==bound && c.nativeEpoch==(bound?s.nativeEpoch:0));
         assert(c.guest==slot);
         assert(c.guestIdentity==std::string(bound?40:0,char('A'+peer)));
-        assert(std::string(room::roomNotice.exchange(nullptr))=="Checkpoint saved");
+        assert(std::string(room::roomNotice.exchange(nullptr))=="Saving...");
         // A failed publication is local. Never queue a room transition
         // or report success on the strength of the disc's card write.
         unsigned before=publications;

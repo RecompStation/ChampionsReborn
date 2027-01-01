@@ -172,7 +172,7 @@ def check_party_inventory(log):
     events=re.findall(rb"\[inventory-owner\] model=(\d+) slot=(\d+)|\[roster\] players=(\d+)",log)
     owners=[(model,slot) for model,slot,_ in events if model]
     assert owners==[(b"11",b"0")]*2+[(b"10",b"1")]*3+[(b"11",b"0")],owners
-    assert re.findall(rb"\[inventory-pass\] original=(\d)",log)==[b"1",b"0"]*3
+    assert re.findall(rb"\[inventory-pass\] reborn=(\d)",log)==[b"1",b"0"]*3
     assert events[-1][2]==b"2"
 
 
@@ -251,8 +251,7 @@ def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecy
                 args.extend(["--press",f"{n+4800+delay}:p2:{key}"])
     if party:
         # P1 accepts the handoff. P2 picks Vah Shir and finishes creation.
-        for n in (5800,5830):
-            args.extend(["--press",f"{n+delay}:p2:right:5"])
+        args.extend(["--press",f"{5830+delay}:p2:down:5"])
         for n in range(10400,10500 if kelethin=='links' else 13000,100):
             pad="p2" if n<11400 else "p1"
             args.extend(["--press",f"{n+2*delay}:{pad}:cross"])
@@ -840,7 +839,7 @@ def check_lifecycle(log,frame):
             row=dict(x.split("=") for x in line.split()[1:])
             events.setdefault(row["generation"],[]).append(row["event"])
     assert actors, "No recycled pool slot observed"
-    assert "[inventory-pass] original=1" in log and "[inventory-pass] original=0" in log
+    assert "[inventory-pass] reborn=1" in log and "[inventory-pass] reborn=0" in log
     survivors=[]
     for actor,generation in links.get(frame,{}).items():
         if actor not in actors or links.get(frame+600,{}).get(actor)!=generation:
@@ -859,6 +858,20 @@ def check_lifecycle(log,frame):
         rendered.append(slot)
     assert rendered, "No same-model actor slot reuse across intro reload"
     return survivors,rendered
+
+
+def check_inventory_picture(image,reference,name):
+    # Different lighting and field sampling are expected. Check the grid,
+    # character and pedestal independently so a missing model cannot hide
+    # behind the much larger static UI.
+    x,y=(data.split(b"\n",3) for data in (image,reference))
+    assert x[:3]==y[:3] and x[0]==b"P6",name
+    w,h=map(int,x[1].split())
+    assert len(x[3])==len(y[3])==3*w*h,name
+    for left,right,top,bottom,limit in ((0,50,0,100,16),(64,87,23,78,30),(63,88,81,95,24)):
+        delta=[abs(x[3][i]-y[3][i]) for row in range(h*top//100,h*bottom//100)
+               for i in range(3*(row*w+w*left//100),3*(row*w+w*right//100),5)]
+        assert sum(delta)/len(delta)<limit,(name,left,sum(delta)/len(delta))
 
 
 def check_ranger(iso,profile,folder):
@@ -883,7 +896,7 @@ def check_ranger(iso,profile,folder):
         assert b"[bow-socket] model=11 joint=42" in trace
         assert re.search(rb"\[socket\].*joint=42\b",trace)
         assert not re.search(rb"\[(native-incomplete|native-fallback|model-miss|asset-miss)\]|unsupported=[1-9]",trace)
-    assert re.findall(rb"\[inventory-pass\] original=(\d)",log)==[b"1",b"0"]
+    assert re.findall(rb"\[inventory-pass\] reborn=(\d)",log)==[b"1",b"0"]
     assert b"[inventory-owner] model=11 slot=0" in log
     # Same checkpoint and inputs. Compare the original moving preview,
     # pedestal and UI together, including a right-stick turn.
@@ -892,32 +905,26 @@ def check_ranger(iso,profile,folder):
     subprocess.run(args[:-1]+[reference],cwd=ENGINE,
                    env=dict(os.environ,RTA_SAVES=str(folder),RTA_VISUAL="16"),
                    stdout=subprocess.PIPE,stderr=subprocess.STDOUT,check=True,timeout=240)
-    fadeOut,fadeIn=[],[]
-    closingBlack=False
+    opening_levels,closing_levels=[],[]
     for offset in (*opening,100,200,300,400,*closing):
         name=f"frame_{frame+offset:05}.ppm"
         a=(folder/name).read_bytes()
-        b=(reference/name).read_bytes()
-        if offset in closing and not closingBlack and not any(b.split(b"\n",3)[3]):
-            assert a==b,name
-            closingBlack=True
-        if offset<=43 or closingBlack:
-            # Reborn retains its own lighting on both sides of the panel.
-            # Check the actual fade, including the full world and black end,
-            # while keeping byte equality for the original animated menu.
-            x,y=(image.split(b"\n",3)[3] for image in (a,b))
-            assert len(x)==len(y)>0,name
-            (fadeOut if offset<=43 else fadeIn).append(sum(x)/len(x))
-            if offset==43:
-                assert not any(y) and max(x)<=1,name
-            if closingBlack and min(max(x),max(y))==0:
-                assert max(max(x),max(y))<=8,name
+        x=a.split(b"\n",3)[3]
+        if offset in opening or offset in closing:
+            (opening_levels if offset in opening else closing_levels).append(sum(x)/len(x))
         else:
-            assert a==b,name
-    assert closingBlack
-    for levels in (fadeOut,fadeIn[::-1]):
-        assert levels[0]>10 and levels[-1]<6
-        assert all(-.5<=a-b<=levels[0]*.2 for a,b in zip(levels,levels[1:])),levels
+            check_inventory_picture(a,(reference/name).read_bytes(),name)
+    # The native fade uses whole frames, independent of GS field feedback.
+    # Both transitions must reach black without a flash or an early world.
+    for levels in (opening_levels,closing_levels):
+        bottom=levels.index(min(levels))
+        assert levels[0]>10 and levels[-1]>10 and levels[bottom]<1,levels
+        assert all(-1<=a-b<=levels[0]*.2 for a,b in zip(levels[:bottom],levels[1:])),levels
+        assert all(b>=a-1 for a,b in zip(levels[bottom:],levels[bottom+1:])),levels
+    def preview(offset):
+        pixels=(folder/f"frame_{frame+offset:05}.ppm").read_bytes().split(b"\n",3)[3]
+        return pixels[len(pixels)//4:len(pixels)*3//4]
+    assert sum(abs(a-b)>30 for a,b in zip(preview(100),preview(300)))>3000
     print(profile["id"],"Iksar Ranger hub and inventory submission verified")
 
 
@@ -967,7 +974,7 @@ def check_native_effects(iso,profile,folder):
     trace=subprocess.run(menu,cwd=ENGINE,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                          check=True,timeout=240).stdout
     frames=[line for line in trace.splitlines() if line.startswith(b"[inventory-pass]")]
-    assert frames and b"original=1" in frames[-1],frames[-3:]
+    assert frames and b"reborn=1" in frames[-1],frames[-3:]
     assert b"[model-miss]" not in trace
     # Adjacent original fields alternate. Compare each to the corresponding
     # Hybrid field rather than treating interlacing as a layout change.
@@ -980,8 +987,8 @@ def check_native_effects(iso,profile,folder):
     for index in (frame+300,frame+301):
         name=f"frame_{index:05}.ppm"
         pixels=(folder/name).read_bytes()
-        assert pixels.startswith(b"P6") and pixels==(reference/name).read_bytes(),name
-    print(profile["id"],"both inventory fields matched Hybrid",flush=True)
+        check_inventory_picture(pixels,(reference/name).read_bytes(),name)
+    print(profile["id"],"both native inventory fields checked against Hybrid",flush=True)
     base=replay(0)
     for flag in (64,128,256,2048,4096,8192,16384,31168,31168|32768):
         image=replay(flag)

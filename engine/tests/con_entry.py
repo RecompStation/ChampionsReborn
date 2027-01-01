@@ -274,7 +274,7 @@ def verify(folder, game, arrival, spawn, party=False):
         return
     start, moved, resumed = (positions[frame+i] for i in (0,100,500))
     assert math.dist(start[:2],moved[:2])>40 and math.dist(moved,resumed)<2
-    assert re.findall(r"\[inventory-pass\] original=(\d)",log)==["1","0"]
+    assert re.findall(r"\[inventory-pass\] reborn=(\d)",log)==["1","0"]
     assert f"[support] frame={frame+500} slot=0 root={resumed[2]:.3f} hit=1" in log
     assert f"stopped after {frame+515} frames" in log
     assert speaker_visible(folder,frame-4390), "Missing dialogue name plate"
@@ -325,7 +325,7 @@ def check_import_return(iso,game,folder,library):
     assert re.findall(r"\[campaign\] fay1 tier=(\d+)",log)==["2","31"]
     first,second = log.split("[campaign] selected=rta")
     assert "[campaign] Kelethin meshes=" in first and "[campaign] Kelethin meshes=" not in second
-    assert "[inventory-pass] original=1" in first and "[inventory-pass] original=0" in first
+    assert "[inventory-pass] reborn=1" in first and "[inventory-pass] reborn=0" in first
     assert "[terrain] gameplay area=627568" in second
     def hero(trace):
         match=re.search(r"\[import-preview\] frame=\d+ race=(\d+) bones=([1-9]\d*) parts=([1-9]\d*)",trace)

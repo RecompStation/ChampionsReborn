@@ -466,7 +466,7 @@ struct PrivateSave {
                 const bool staged=saveAccess.stagedSave();
                 const bool ok=result==1 && (!staged || (saveAccess.commitNative && saveAccess.commitNative()))
                               && ps2::commit_active_world();
-                roomNotice.store(ok?"Checkpoint saved":"Checkpoint save failed - try again");
+                if(!ok)roomNotice.store("Checkpoint save failed - try again");
             }
         }
         if(stage!=active || owner>=4 || outcome || phase()!=playing || owner!=saveAccess.local)return false;

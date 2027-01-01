@@ -982,14 +982,93 @@ struct RtaOptions {
             return 0;
         }
     } worlds;
+    static bool adjustLocal(int id,bool accept,unsigned repeat){
+        if(!accept && !(repeat&0xc0a000))return false;
+        if(id==groundRow || id==beamRow){
+            if(id==beamRow)room::setLootBeams(!room::lootBeams());
+            else room::setGroundDetails(!room::groundDetails());
+        }else if(id==attackRow || id==speedRow || id==blockRow || id==vibrationRow || id==muteRow ||
+                 id==timestampRow || id==modelsRow || id==highlightRow || id==weightRow){
+            if(id==modelsRow)comfort::models3D=!comfort::models3D;
+            else if(id==highlightRow)comfort::highlightGear=!comfort::highlightGear;
+            else if(id==weightRow)comfort::weightWarning=!comfort::weightWarning;
+            else if(id==timestampRow)comfort::timestamps=!comfort::timestamps;
+            else if(id==muteRow)comfort::mute=!comfort::mute;
+            else if(id==attackRow)comfort::holdAttack=!comfort::holdAttack;
+            else if(id==blockRow)comfort::toggleBlock=!comfort::toggleBlock;
+            else {
+                auto &value=id==speedRow?comfort::sensitivity:comfort::vibration;
+                int low=id==speedRow?25:0, high=id==speedRow?200:100;
+                int step=id==speedRow?25:10;
+                int next=value.load()+((repeat&0x408000)?-step:step);
+                value=accept && next>high?low:std::clamp(next,low,high);
+            }
+            comfort::save();
+        }else return false;
+        return true;
+    }
+    // Stay in the local pause overlay. Never dispatch the disc's options
+    // command or borrow the shared options table during network play.
+    struct RoomOptions {
+        static constexpr unsigned entry=RtaParty::pause+5*16;
+        static constexpr int rows[]={speedRow,blockRow,attackRow,vibrationRow,muteRow,timestampRow,
+                                     groundRow,beamRow,highlightRow,weightRow,modelsRow};
+        unsigned cursor=0,flags=0,style=0;
+        bool active=false,visible=false;
+        static unsigned size(){return std::size(rows)-(visual::nativeStartup?0:1);}
+        void begin(unsigned pad){
+            active=room::phase()==room::playing;
+            if(!active){visible=false;return;}
+            flags=ld32(entry+12);style=ld32(entry+4);
+            st32(entry+12,0);st32(entry+4,0);
+            if(!pad || !visible)return;
+            const auto press=ld32(pad+12),repeat=ld32(pad+16);
+            if(press&ld32(rta_layout::back)){
+                visible=false;
+                std::fprintf(stderr,"[room] local options closed\n");
+            }
+            else if(repeat&0x1001000u)cursor=(cursor+size()-1)%size();
+            else if(repeat&0x2004000u)cursor=(cursor+1)%size();
+            else if(adjustLocal(rows[cursor],press&ld32(rta_layout::yes),repeat) && std::getenv("RTA_MENU_LOG"))
+                std::fprintf(stderr,"[room] local option changed row=%u speed=%d\n",cursor,comfort::sensitivity.load());
+            st32(pad+12,0);st32(pad+16,0);
+        }
+        void restore(){
+            if(!active)return;
+            st32(entry+12,flags);st32(entry+4,style);
+            active=false;
+        }
+        void draw(WorldBrowser::Painter& paint){
+            using W=WorldBrowser;
+            paint.text(320,96,W::gold,"Options - This player only");
+            auto toggle=[](const char* name,bool on){return std::string(name)+(on?": On":": Off");};
+            const std::string labels[]={
+                "Camera sensitivity: "+std::to_string(comfort::sensitivity.load())+"%",
+                toggle("Toggle block",comfort::toggleBlock),toggle("Hold to attack",comfort::holdAttack),
+                "Vibration strength: "+std::to_string(comfort::vibration.load())+"%",
+                toggle("Mute when unfocused",comfort::mute),toggle("Chat timestamps",comfort::timestamps),
+                toggle("Ground item tooltips",room::groundDetails()),toggle("Loot beams",room::lootBeams()),
+                toggle("Highlight new gear",comfort::highlightGear),toggle("Carry weight warning",comfort::weightWarning),
+                toggle("3D inventory items",comfort::models3D)};
+            static_assert(std::size(labels)==std::size(rows));
+            for(unsigned i=0;i<size();++i)
+                paint.text(320,124+21*i,i==cursor?W::gold:W::ivory,i==cursor?"> "+labels[i]+" <":labels[i]);
+            paint.text(320,365,W::ivory,"Left / Right  Change       {  Back");
+            paint.invoke(rta_layout::lobbyFlush,{});
+            st32(paint.sp,0);
+            paint.invoke(rta_layout::lobbyPanel,{36,89,569,306,6,0x80808080,0,0});
+        }
+    };
     struct PauseStats {
+        RoomOptions options;
+
         std::vector<std::string> overview,names;
         unsigned person=0;
         std::uint64_t last=0;
         bool open=false;
         void check(){
             auto now=frames_run();
-            if(now<last || now-last>5 || (rta_party.active && rta_party.picker))open=false;
+            if(now<last || now-last>5 || (rta_party.active && rta_party.picker) || (room::phase()!=room::playing && options.visible))open=options.visible=false;
             last=now;
         }
         void load(){
@@ -1027,6 +1106,7 @@ struct RtaOptions {
             check();
             if((rta_party.active && rta_party.picker) || ld32(tail+16)!=0)return;
             pad=input;
+            options.begin(input);
             extended=true;
             for(unsigned i=0;i<12;++i)backup[i]=ld32(tail+4*i);
             for(unsigned i=0;i<8;++i)st32(tail+16+4*i,backup[i]);
@@ -1043,6 +1123,7 @@ struct RtaOptions {
         }
         void restore(){
             if(!extended)return;
+            options.restore();
             unsigned cursor=ld32(tail+36);
             onQuit=(cursor&255)==row+1;
             backup[5]=onQuit?row*257:cursor;
@@ -1050,7 +1131,18 @@ struct RtaOptions {
             extended=false;
         }
         unsigned finish(unsigned index){
+            bool localOptions=options.active && index==5;
+            if(options.active && pad && ld32(pad+12) && std::getenv("RTA_MENU_LOG"))
+                std::fprintf(stderr,"[room] pause row=%u press=%x\n",index,ld32(pad+12));
             restore();
+            if(localOptions){
+                if(pad && (ld32(pad+12)&ld32(rta_layout::yes))){
+                    options.visible=true;options.cursor=0;
+                    st32(pad+12,0);st32(pad+16,0);
+                    std::fprintf(stderr,"[room] local options opened\n");
+                }
+                return 0;
+            }
             if(index==row+1)return row;
             if(index!=row)return index;
             if(ld32(pad+12)&ld32(rta_layout::yes)){
@@ -1062,8 +1154,9 @@ struct RtaOptions {
         }
         bool draw(const Cpu& caller){
             check();
-            if(!open)return false;
+            if(!open && !options.visible)return false;
             WorldBrowser::Painter paint(caller);
+            if(options.visible){options.draw(paint);return true;}
             if(!overview.empty())paint.stats(overview,person,names[person].data());
             else{
                 paint.text(320,200,WorldBrowser::gold,"Statistics unavailable");
@@ -2376,31 +2469,8 @@ struct RtaOptions {
             consume=yes|0xc0a000;
         } else if(id==cameraPageRow && (press&yes)){
             page=11;cursor=0;consume=yes;
-        } else if((id==attackRow || id==speedRow || id==blockRow || id==vibrationRow || id==muteRow || id==timestampRow ||
-                   id==modelsRow || id==highlightRow || id==weightRow) &&
-                  ((press&yes) || (repeat&0xc0a000))){
-            if(id==modelsRow)comfort::models3D=!comfort::models3D;
-            else if(id==highlightRow)comfort::highlightGear=!comfort::highlightGear;
-            else if(id==weightRow)comfort::weightWarning=!comfort::weightWarning;
-            else if(id==timestampRow)comfort::timestamps=!comfort::timestamps;
-            else if(id==muteRow)comfort::mute=!comfort::mute;
-            else if(id==attackRow)comfort::holdAttack=!comfort::holdAttack;
-            else if(id==blockRow)comfort::toggleBlock=!comfort::toggleBlock;
-            else {
-                auto &value=id==speedRow?comfort::sensitivity:comfort::vibration;
-                int low=id==speedRow?25:0, high=id==speedRow?200:100;
-                int step=id==speedRow?25:10;
-                int next=value.load()+((repeat&0x408000)?-step:step);
-                value=(press&yes) && next>high?low:std::clamp(next,low,high);
-            }
-            comfort::save();
+        } else if(adjustLocal(id,press&yes,repeat)){
             consume=yes|0xc0a000;
-        } else if(page==12 && (id==groundRow || id==beamRow)){
-            if((press&yes)||(repeat&0xc0a000)){
-                if(id==beamRow)room::setLootBeams(!room::lootBeams());
-                else room::setGroundDetails(!room::groundDetails());
-                consume=yes|0xc0a000;
-            }
         } else if(page==2 && id<0){
             int delta=(repeat&0x802000)?1:(repeat&0x408000)?-1:0;
             if(press&yes){consume=yes;delta=1;}

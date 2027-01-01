@@ -12,7 +12,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "engine/build"
 CASES = ("offline", "network", "regression", "authority", "disconnect", "roster", "interaction", "menus", "revive", "wipe", "save", "endurance",
-         "loot", "dialogue", "gate", "shop", "isolate", "all-menus", "level-menu", "defer", "survivor-save", "solo", "parity", "recovery")
+         "loot", "dialogue", "gate", "shop", "isolate", "all-menus", "level-menu", "options-menu", "defer", "survivor-save", "solo", "parity", "recovery")
 
 
 def audit_repair(trace, players):
@@ -201,6 +201,10 @@ def main():
                     run(prefix+"network-"+region, dll + ["--network-stress", "--adjustable", size] + switches + con +
                         (["--network-full-timeout"] if full else []))
             game = dll + ["--game", "--launcher-defaults", "--profile", "--mixed", "--keep-artifacts"] + con
+            if "options-menu" in args.cases:
+                seats = (["--small-party-stress"] + {2:["--party-pair"], 3:["--party-trio"], 4:[]}[n]
+                         if n <= 4 else ["--native-distinct", size])
+                run(prefix+"options-menu", game + seats + ["--all-menus"], RTA_TEST_OPTIONS_MENU="1")
             if n <= 4:
                 small = game + ["--small-party-stress"] + {2:["--party-pair"], 3:["--party-trio"], 4:[]}[n]
                 if "all-menus" in args.cases:

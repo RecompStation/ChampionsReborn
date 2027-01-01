@@ -768,6 +768,7 @@ try
         bool interaction=args.Contains("--native-interaction-replay");
         bool allMenus=args.Contains("--all-menus");
         bool levelMenu=allMenus && regression && Environment.GetEnvironmentVariable("RTA_TEST_LEVEL_MENU")=="1";
+        bool optionsMenu=allMenus && Environment.GetEnvironmentVariable("RTA_TEST_OPTIONS_MENU")=="1";
         bool menuReplay=allMenus || args.Contains("--native-menu-replay");
         void VerifyMenus(string log,int me){
             bool drives=allMenus || me>=5;
@@ -795,6 +796,10 @@ try
             }
             if(levelMenu && (!log.Contains("[room] pending level 4 menu fixture") || !log.Contains("[room] restored draw notification")))
                 throw new Exception($"P{me} missed level-up draw recovery");
+            if(optionsMenu && (!log.Contains("[room] local options opened") ||
+               !log.Contains($"[room] local option changed row=0 speed={(me%2==1?125:75)}") ||
+               !log.Contains("[room] local options closed")))
+                throw new Exception($"P{me} missed local options round trip");
         }
         bool wipe=args.Contains("--native-wipe-replay");
         if(menuReplay && (interaction || wipe || duration!=null || crashGuest || conSave || resumeCon!=null))
@@ -1089,6 +1094,10 @@ try
                 p.Environment["RTA_NATIVE_INTERACTION_REPLAY"]=interaction?"1":"0";
                 if(regression)frameLimit=8000+300*i;
                 if(allMenus && regression)p.Environment["RTA_NATIVE_MENU_REPLAY"]="all";
+                if(optionsMenu){
+                    p.Environment["RTA_MENU_LOG"]="1";
+                    p.Environment.Remove("PS2_KEYS");
+                }
                 if(trioExit)frameLimit=9200+(i==0?0:900);
                 if(args.Contains("--item-collection"))frameLimit=8000;
                 if(equipReplay)frameLimit=8000+300*i;
@@ -1354,6 +1363,16 @@ try
                     }
                     if(menuReplay && frame>=1200){
                         wire[12]=wire[13]=0;
+                        if(optionsMenu && frame>=1800){
+                            if(frame%30<5)switch((frame-1800)/30){
+                                case 0: case 6: wire[13]=8; break;
+                                case 1: case 2: wire[13]=64; break;
+                                case 3: wire[12]=64; break;
+                                case 4: wire[13]=(byte)(seat%2==0?32:128); break;
+                                case 5: wire[12]=32; break;
+                            }
+                            return;
+                        }
                         if(frame>=1800 || frame%60>=6 || (!allMenus && seat<4))return;
                         switch(frame/60){
                             case 20: wire[13]=1; break; // Select

@@ -82,7 +82,7 @@ partial class Champions {
         game.Environment["RTA_CON_ROOT"]=campaignRoot;
         game.Environment["RTA_CON_ENGINE"]=engine;
         await RefreshCampaign(adapt:false);
-        ShowPage(0);
+        ShowPage(onHome?HomePage:0);
         if(campaign?.folder==null){
             if(conIso.Length!=0)status.Text=campaign?.reason+" Starting Return to Arms only.";
             return false;
@@ -141,10 +141,8 @@ partial class Champions {
     });
 
     async Task<CampaignBuild> PrepareCampaign(bool clean,bool adapt){
-        int D(int v)=>(int)Math.Round(v*DeviceDpi/96d);
-        using var display=new BuildProgress(true){Bounds=new Rectangle(D(30),status.Top-D(436),D(752),D(425))};
-        Controls.Add(display);
-        display.BringToFront();
+        using var display=new BuildProgress(true);
+        ShowProgress(display);
         using var ticker=new System.Windows.Forms.Timer{Interval=1000};
         ticker.Tick+=(_,_)=>display.Invalidate();
         ticker.Start();
@@ -189,10 +187,7 @@ partial class Champions {
         TextAt(page,0,297,744,DevOriginal?"Developer mode: Original renderer, offline Return to Arms only.":profile is {Enhanced:false}?"Experimental edition. Original menus and local play only. Saves are separate.":
             selected && campaign?.folder==null?campaign?.reason??"Build Return to Arms first.":"",10,true);
         Btn(page,0,354,174,"Play",async ()=>await Run(),true).Enabled=ready;
-        var shots=Btn(page,184,354,200,"Screenshots (F12)",()=>{
-            var folder=Directory.CreateDirectory(Path.Combine(saveRoot,"Screenshots"));
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder.FullName){UseShellExecute=true});
-        });
+        var shots=Btn(page,184,354,200,"Screenshots (F12)",OpenScreenshots);
         Hint(shots,"Open screenshots folder. Press F12 in game to save a PNG.");
         versionLine=TextAt(page,0,324,740,VersionText(),11,true,26);
         if(primary)UpdateControls();

@@ -3,6 +3,7 @@ Build-RTA.ps1
 README.txt
 Launcher/Champions.csproj
 Launcher/Program.cs
+Launcher/Cinematic.cs
 Launcher/DiscProfiles.cs
 Launcher/SaveImport.cs
 Launcher/Library.cs

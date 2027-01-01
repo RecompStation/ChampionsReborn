@@ -23,6 +23,7 @@
     <EmbeddedResource Include="Art/*.png" LogicalName="Scenery.%(Filename).png" />
     <EmbeddedResource Include="ConRegions.delta" LogicalName="ConRegions.delta" />
     <EmbeddedResource Include="../engine/assets/champions-reborn.png" LogicalName="Scenery.Logo.png" />
+    <EmbeddedResource Include="../engine/assets/champions-window.png" LogicalName="Scenery.Shield.png" />
   </ItemGroup>
   <ItemGroup Condition="'$(GameplayHash)' != ''">
     <AssemblyMetadata Include="GameplayHash" Value="$(GameplayHash)" />

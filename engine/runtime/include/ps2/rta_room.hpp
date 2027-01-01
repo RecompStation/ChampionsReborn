@@ -494,6 +494,20 @@ struct PrivateSave {
     }
 };
 inline PrivateSave privateSave;
+// Card scheduling only. Never accelerate a spectator, a pending handoff,
+// or a transaction that has lost permission to publish its staged image.
+inline bool fastCheckpoint(Phase current,unsigned mode,unsigned pad){
+    if(mode!=3)return false;
+    if(current==idle)return !saveAccess.network;
+    if(current!=playing || !saveAccess.stagedSave() || saveAccess.temporary() ||
+       saveAccess.watching() || pad!=saveAccess.local || waitingForSave ||
+       (nativeEvents.load()&512u))return false;
+    // discBrowserActive brackets a single call. Card work also runs between
+    // calls, while the local browser remains open and bound to this owner.
+    if(privateSave.stage==PrivateSave::idleSave)return saveAccess.browser!=0;
+    return !saveAccess.nativeOwner && privateSave.stage==PrivateSave::active &&
+           privateSave.owner==pad && !privateSave.queued && !privateSave.outcome;
+}
 // Mark the exact synchronized input at which all peers leave the private
 // browser. The selected character travels separately over the encrypted pipe.
 struct ImportSignal {

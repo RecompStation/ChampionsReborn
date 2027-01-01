@@ -251,7 +251,12 @@ void latch_pads() {
         (network || room::phase()==room::idle) && room::naming<0 &&
         !ld8(room::regional(0x44f208,0x450b08)) && !ld32(room::regional(0x41b4f4,0x41cdf4)) &&
         !ld32(room::regional(0x4f3f48,0x4f5848)) && !pointer::snapshot().live(g_frames);
-    iop::sio2::checkpointIO=room::phase()==room::idle && ld32(room::regional(0x88d3a0,0x88fda0))==3;
+    const bool fastCard=room::fastCheckpoint(room::phase(),
+        ld32(room::regional(0x88d3a0,0x88fda0)),ld8(room::regional(0x4f923c,0x4fab3c)));
+    if(network && fastCard!=iop::sio2::checkpointIO && std::getenv("RTA_FIFTH_TRACE"))
+        std::fprintf(stderr,"[mc] checkpoint acceleration %s frame=%llu\n",fastCard?"on":"off",
+                     static_cast<unsigned long long>(g_frames));
+    iop::sio2::checkpointIO=fastCard;
     const unsigned party=room::regional(0x4d8ae0,0x4da3e0);
     room::sampleStatistics(gameplay);
     comfort::playClock.tick(gameplay && ld32(party) && ld32(party+16+0x43d8));

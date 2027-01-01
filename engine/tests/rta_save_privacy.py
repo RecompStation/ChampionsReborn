@@ -267,10 +267,42 @@ int main(){
         s.enter(slot,std::min(players,4u),owner);
         s.authoritative=true;
         auto begin=[&](){
-            s.open(slot);
+            s.open(slot,0x88d3a0);
             s.nativeBound=owner!=0;
             s.confirm(slot);
         };
+        auto fast=[&](){return room::fastCheckpoint(room::playing,3,slot);};
+        room::discBrowserActive=true;
+        assert(!fast());
+        begin();
+        assert(fast() && !room::fastCheckpoint(room::playing,2,slot));
+        assert(!room::fastCheckpoint(room::playing,3,slot^1));
+        assert(!room::fastCheckpoint(room::failed,3,slot));
+        room::nativeEvents.store(512);
+        assert(!fast());
+        room::nativeEvents.store(0);
+        if(owner){
+            s.nativeBound=false;
+            assert(!fast());
+            s.nativeBound=true;
+        }
+        s.setRecovering(true);
+        assert(!fast());
+        s.setRecovering(false);
+        assert(!fast());
+        begin();
+        room::discBrowserActive=false;
+        assert(fast());
+        room::privateSave.stage=room::PrivateSave::active;
+        room::privateSave.owner=slot;
+        assert(fast()==(owner==0));
+        room::waitingForSave=true;
+        assert(!fast());
+        room::waitingForSave=false;
+        room::privateSave.queued=true;
+        assert(!fast());
+        room::privateSave.clear();
+        s.resetBrowser();
         c.dirty=true;
         c.data[0]=17;c.data[1]=23;
         auto prior=c.data;
@@ -283,6 +315,9 @@ int main(){
             send(0x82);
             send(0x42,88);
             s.guestLost();
+            room::discBrowserActive=true;
+            assert(!fast());
+            room::discBrowserActive=false;
             assert(s.temporary() && s.interrupted && !s.nativeBound);
             assert(!s.survivorCheck(true));
             s.guestLost();

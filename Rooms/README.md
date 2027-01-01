@@ -169,6 +169,55 @@ to change seats, the room closes to prevent assigning the wrong hero.
 
 ### Host authority and connection recovery
 
+For five to eight players, updated clients offer `X-Champions-Compact: 1`.
+The relay appends `COMPACT1` to the AUTH3 start message only if every
+participant supports it. The choice stays with the room across reconnects.
+Older relays and mixed client groups keep the 412-byte controller packets.
+
+In compact rooms a controller batch can use 162 bytes per recipient when
+the 130-byte command area and 120-byte reserved area are both zero. Each
+client restores the zeros before checking the full native frame. Any
+nonzero byte in either area selects the full format for that sample.
+Host state, imports and parties of up to four players are unchanged.
+
+### Lossless transport
+
+Clients offer `X-Champions-Transport: 1` independently of compact controllers.
+The server appends `TRANSPORT1` to GO only for an AUTH3 party where every
+seat opted in. An older client or server keeps the prior wire format.
+
+The sender can group up to eight consecutive controller deliveries already
+in a recipient's queue. It never waits for another packet. The bundle starts
+with byte 246 and each original encrypted record has a little-endian uint16
+length prefix. Resume cursors count individual records, even if the relay
+groups them differently on replay. Other messages preserve queue order.
+
+The host compares the existing Brotli encoding with a second encoding using
+the bytewise difference (XOR) of the 784-byte hero section against the last
+ordered opening record in the same generation and area. Only a smaller
+result uses the alternate encrypted record type. Full snapshots and refreshes
+remain independent. Guests reconstruct the original bytes in serial order
+before releasing them to the game, including after a replay.
+
+### Measuring relay load
+
+The local .NET meter `Champions.Rooms` exposes sent application bytes, sends
+by message kind and remaining queue depth. Use `dotnet-counters monitor
+--process-id <pid> --counters Champions.Rooms,System.Runtime` in a diagnostics
+environment with access to that process. Counters exclude TCP, TLS and
+WebSocket framing. No public diagnostic endpoint is needed.
+
+After building the relay and tests as above, run a private benchmark with
+`dotnet Tests/RoomTests/bin/Release/net10.0/RoomTests.dll --network-stress --adjustable --native-count=8 --mixed --traffic-bench`.
+Four simultaneous rooms each run 240 synthetic steps paced at 20 Hz. The
+step timer includes client processing and excludes pacing sleeps. Relay
+totals include setup and teardown. For a previous compact-only relay, set
+`RTA_TEST_LEGACY_ROOM_DLL` to its local DLL and add `--expect-old-transport`.
+The test checks the delayed controller data and both records per step.
+Use native mixed-edition tests separately for actual gameplay traffic.
+
+### Authority and replay
+
 In compatible staged rooms the launcher offers `X-Champions-Authority: 3`.
 Only an all-capable relay room with canonical timing can accept
 `GO ISOLATION AUTH3`. Keep the per-connection ticket private. The relay

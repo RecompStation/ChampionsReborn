@@ -2722,7 +2722,15 @@ try
         finally { foreach (var p in peers) p.Dispose(); }
     }
 }
-finally { if (!server.HasExited) server.Kill(); }
+finally {
+    if (!server.HasExited) {
+        if(args.Contains("--profile") || args.Contains("--network-stress")){
+            server.Refresh();
+            Console.WriteLine($"[relay] received={OnlineRoom.TestRelayBytes} messages={OnlineRoom.TestRelayMessages} state={OnlineRoom.TestStateBytes} cpu_ms={server.TotalProcessorTime.TotalMilliseconds:F0} peak_ws={server.PeakWorkingSet64}");
+        }
+        server.Kill();
+    }
+}
 
 // Loopback only. No native packet decoder is exposed in either player build.
 sealed partial class OnlineRoom

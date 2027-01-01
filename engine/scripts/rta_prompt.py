@@ -1338,12 +1338,30 @@ def patch_new_gear(pal):
         path = base / f'unit_{unit}.cpp'
         text = path.read_text()
         tint = 'set32(c.r[8], ps2::newGear::pulse(c.r[8].w[0]));'
+        def models(body):
+            if unit != '0033' or 'ps2::newGear::beginIcon();' in body:
+                return body
+            marker = '    if (ps2::newGear::highlighted('
+            if body.count(marker) != 2:
+                raise ValueError('Unexpected inventory model hooks')
+            body = body.replace(marker, '    if (ps2::comfort::models3D) ps2::newGear::beginIcon();\n' + marker)
+            for pc in (('001CDC00','001CDC8C') if pal else ('001CCEC8','001CCF54')):
+                label = 'L_' + pc + ':\n'
+                if body.count(label) != 1:
+                    raise ValueError('Unexpected inventory return ' + pc)
+                body = body.replace(label, label + guard + """    if (ps2::comfort::models3D)
+        ps2::newGear::finishIcon(ld32(c.r[29].w[0]+104), ld32(c.r[29].w[0]+96), c.r[20].w[0]!=0);
+#endif
+""")
+            return body
         if header in text:
             if unit == '0033' and tint not in text:
                 old = 'c.r[20].w[0]!=0))\n        set32(c.r[8], 0x8040B0FFu);'
                 if text.count(old) != 2:
                     raise ValueError('Unexpected cached inventory highlight')
-                path.write_text(text.replace(old, 'c.r[20].w[0]!=0))\n        ' + tint))
+                text = text.replace(old, 'c.r[20].w[0]!=0))\n        ' + tint)
+            if unit == '0033' and 'ps2::newGear::beginIcon();' not in text:
+                path.write_text(models(text))
             continue
         if unit == '0030':
             add = 'L_001C298C:' if pal else 'L_001C1C7C:'
@@ -1365,7 +1383,7 @@ def patch_new_gear(pal):
         """ + tint + """
 #endif
 """ + call)
-        path.write_text(header + text)
+        path.write_text(header + models(text))
 
 
 def patch_inventory_layers(pal):

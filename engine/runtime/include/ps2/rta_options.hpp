@@ -43,7 +43,7 @@ struct RtaOptions {
     bool applied=false, resetDone=false;
     // Synthetic menu actions share the same input dispatcher across pages.
     enum Action : int {
-        attackRow=-42, branchRow=-41, qualityRow=-40, apiRow, saturationRow, contrastRow, lightRow, shadowRow,
+        modelsRow=-43, attackRow=-42, branchRow=-41, qualityRow=-40, apiRow, saturationRow, contrastRow, lightRow, shadowRow,
         geometryRow, interfaceRow, sizeRow, featureRow, groupRow,
         highlightRow=-22, timestampRow, copyRow, limitRow,
         weightRow=-18, cameraPageRow, speedRow, blockRow, vibrationRow, muteRow,
@@ -187,7 +187,7 @@ struct RtaOptions {
         if(page==1 || page==3 || page==4)comfort::save();
         if(page==7){
             room::setGroundDetails(false);room::setLootBeams(false);
-            comfort::highlightGear=true;comfort::weightWarning=true;comfort::save();
+            comfort::models3D=false;comfort::highlightGear=true;comfort::weightWarning=true;comfort::save();
             visual::setShadowQuality(2);visual::setGeometry(0);visual::setTone(0);
             visual::set(visual::defaults);visual::setApi(visual::automatic);
         }
@@ -2090,6 +2090,8 @@ struct RtaOptions {
                        "Make new gear flash gold until you inspect it in your inventory.");
                 option(weightRow,comfort::weightWarning?"Carry weight warning: On":"Carry weight warning: Off",
                        "Show carry weight at 90% capacity. The warning turns red when full.");
+                if(native)option(modelsRow,comfort::models3D?"3D inventory items: On":"3D inventory items: Off",
+                       "Show item models in your inventory. Select an item to turn it slowly.");
             }else if(page==13){
                 toggle(visual::textures,"HD texture packs (restart)","Use installed texture packs for the game world. Restart to apply.");
                 if(native){
@@ -2375,9 +2377,10 @@ struct RtaOptions {
         } else if(id==cameraPageRow && (press&yes)){
             page=11;cursor=0;consume=yes;
         } else if((id==attackRow || id==speedRow || id==blockRow || id==vibrationRow || id==muteRow || id==timestampRow ||
-                   id==highlightRow || id==weightRow) &&
+                   id==modelsRow || id==highlightRow || id==weightRow) &&
                   ((press&yes) || (repeat&0xc0a000))){
-            if(id==highlightRow)comfort::highlightGear=!comfort::highlightGear;
+            if(id==modelsRow)comfort::models3D=!comfort::models3D;
+            else if(id==highlightRow)comfort::highlightGear=!comfort::highlightGear;
             else if(id==weightRow)comfort::weightWarning=!comfort::weightWarning;
             else if(id==timestampRow)comfort::timestamps=!comfort::timestamps;
             else if(id==muteRow)comfort::mute=!comfort::mute;

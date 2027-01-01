@@ -9,7 +9,7 @@
 namespace ps2::comfort {
 inline std::atomic<int> sensitivity{100}, vibration{100}, zoom{-1};
 inline std::atomic<bool> mute{false}, toggleBlock{false}, focused{true};
-inline std::atomic<bool> timestamps{false}, highlightGear{true}, weightWarning{true};
+inline std::atomic<bool> timestamps{false}, models3D{false}, highlightGear{true}, weightWarning{true};
 inline std::atomic<unsigned> resetInput{0};
 inline std::string settingsPath;
 inline std::atomic<bool> holdAttack{false};
@@ -126,6 +126,8 @@ inline void load(){
         weightWarning=!(file>>warning) || warning!=0;
         int repeat=0;
         holdAttack=(file>>repeat) && repeat==1;
+        int models=0;
+        models3D=(file>>models) && models==1;
     }
 }
 inline void save(){
@@ -135,7 +137,7 @@ inline void save(){
     auto text=std::to_string(sensitivity.load())+" "+std::to_string(vibration.load())+" "+
         std::to_string(zoom.load())+" "+std::to_string(mute.load())+" "+
         std::to_string(toggleBlock.load())+" "+std::to_string(timestamps.load())+" "+
-        std::to_string(highlightGear.load())+" "+std::to_string(weightWarning.load())+" "+std::to_string(holdAttack.load())+"\n";
+        std::to_string(highlightGear.load())+" "+std::to_string(weightWarning.load())+" "+std::to_string(holdAttack.load())+" "+std::to_string(models3D.load())+"\n";
     if(!os::replace_file(settingsPath,text.data(),text.size()))
         std::fprintf(stderr,"[options] Could not save comfort.ini\n");
 }

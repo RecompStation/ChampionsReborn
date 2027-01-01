@@ -6,6 +6,8 @@
 #include "rta_room.hpp"
 
 namespace ps2::newGear {
+void beginIcon();
+void finishIcon(unsigned bag,unsigned cell,bool selected);
 
 // Presentation state only. Keep the bag index, including duplicate copies of
 // the same item, independent of both the sorted grid and the saved descriptor.

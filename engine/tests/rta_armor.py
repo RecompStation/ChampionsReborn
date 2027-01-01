@@ -280,14 +280,14 @@ static void groundMenu(unsigned menu){
     select(5,yes,0);
     assert(options.page==7);
     const unsigned groups=visual::nativeStartup?6:5;
-    const unsigned rows[]={4,5,visual::nativeStartup?2u:1u,visual::nativeStartup?5u:1u,4,3};
+    const unsigned rows[]={4,5,visual::nativeStartup?2u:1u,visual::nativeStartup?5u:1u,visual::nativeStartup?5u:4u,3};
     for(unsigned group=0;group<groups;++group){
         select(group,yes,0);
         assert(options.page==RtaOptions::visualGroups[group]);
         auto state=[](){
             // Original shadows keep the last enhanced level for later use.
             auto bits=visual::requested();
-            return std::array<unsigned,8>{bits,visual::tone(),visual::geometry.load(),
+            return std::array<unsigned,9>{bits,comfort::models3D.load(),visual::tone(),visual::geometry.load(),
                 room::groundDetails(),room::lootBeams(),comfort::highlightGear.load(),comfort::weightWarning.load(),
                 bits&(visual::castShadows|visual::gpuShadows)?visual::shadowQuality.load():0u};
         };

@@ -25,6 +25,7 @@ static auto GetTickCount64(){
 #endif
 #include "ps2/rta_room.hpp"
 #include "ps2/rta_new_gear.hpp"
+#include "ps2/rta_inventory_models.hpp"
 #include "ps2/rta_keys.hpp"
 #include "ps2/rta_fifth.hpp"
 #include "ps2/rta_campaign.hpp"

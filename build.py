@@ -1,0 +1,85 @@
+"""Build a fully static site using GitHub's latest and public releases JSON."""
+from html import escape
+from pathlib import Path
+from urllib.parse import quote
+import json
+import re
+import sys
+import textwrap
+
+REPO = "https://github.com/RecompStation/ChampionsReborn"
+MEDIA = {
+    "0.6.2": ("Inventory", "Armor previews that fit",
+              "See armor on your character’s body type and inspect selected items from every angle."),
+    "0.6.1": ("Multiplayer", "Vote to skip cutscenes",
+              "Skip a scene when the whole party agrees. Adjust your controls while the room keeps playing."),
+    "0.6.0": ("Video · 1:28", "Quality of life update",
+              "Watch the new save system, gear previews and combat options in action."),
+}
+
+
+def version(release):
+    return re.sub(r"^[vV](?=\d)", "", release["tag_name"])
+
+
+def notes_url(release):
+    return REPO + "/releases/tag/" + quote(release["tag_name"], safe="")
+
+
+def summary(release):
+    body = release.get("body") or ""
+    lines = [line.strip() for line in body.splitlines() if line.strip() and not line.startswith("#")]
+    line = re.sub(r"^[-*+]\s+", "", lines[0]) if lines else ""
+    lead = re.match(r"\*\*(.+?)\*\*\s*(.*)", line)
+    title = (release.get("name") or release["tag_name"]).strip()
+    if lead:
+        title, line = lead.groups()
+    line = re.sub(r"\[([^]]+)\]\([^)]+\)", r"\1", line).replace("**", "").replace(chr(96), "")
+    return ("Release notes", textwrap.shorten(title.rstrip("."), 55, placeholder="…"),
+            textwrap.shorten(line, 135, placeholder="…") or "Read the full release notes on GitHub.")
+
+
+def card(release, art):
+    number = version(release)
+    topic, title, copy = MEDIA.get(number) or summary(release)
+    link = 'href="' + notes_url(release) + '"'
+    if number == "0.6.0":
+        link = 'href="Champions-Reborn-V0.6.0-Complete.mp4" data-modal="film"'
+    return f"""<a class="card" {link}>
+      <div class="cover" style="background-image:url({art}Hero.webp)">
+        <div class="meta">V{escape(number)} &nbsp; / &nbsp; {escape(topic)}</div>
+      </div>
+      <div class="details"><h3>{escape(title)}</h3><p>{escape(copy)}</p></div>
+    </a>"""
+
+
+def build(latest, releases):
+    def stable(r):
+        return not r.get("draft") and not r.get("prerelease")
+
+    if not stable(latest):
+        raise ValueError("Expected a published stable release")
+    ordered = {latest["tag_name"]: latest}
+    for r in sorted(filter(stable, releases), key=lambda r: r.get("published_at") or "", reverse=True):
+        ordered.setdefault(r["tag_name"], r)
+    assets = {a["name"] for a in latest["assets"]}
+
+    def download(name):
+        if name not in assets:
+            return notes_url(latest)
+        return REPO + "/releases/latest/download/" + name
+
+    values = {
+        "VERSION": escape(version(latest)),
+        "CARDS": "\n".join(card(r, art) for r, art in zip(ordered.values(), ["War", "Faydwer", "Fear"])),
+        "WINDOWS": download("Champions-Setup.zip"),
+        "LINUX": download("Champions-Setup-Linux.tar.gz"),
+    }
+    template = Path("template.html").read_text(encoding="utf-8-sig")
+    return re.sub(r"\{\{([A-Z]+)\}\}", lambda m: values[m[1]], template)
+
+
+if __name__ == "__main__":
+    latest, releases = [json.loads(Path(p).read_text(encoding="utf-8-sig")) for p in sys.argv[1:]]
+    Path("public/index.html").write_text(build(latest, releases), encoding="utf-8")
+

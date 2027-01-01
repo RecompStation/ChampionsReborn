@@ -645,6 +645,9 @@ try
             throw new ArgumentException("Use --world-picker with --party-pair or --native-count and --launcher-defaults");
         bool conSave=nativeCon && Environment.GetEnvironmentVariable("RTA_DISC_BROWSER")=="1";
         bool skipIntro=nativeCon && worldFixture!=null && args.Contains("--skip-intro");
+        bool conSkip=args.Contains("--con-skip-replay");
+        if(conSkip && (!nativeCon || !pair || worldFixture!=null || !url.IsLoopback || args.Contains("--service")))
+            throw new ArgumentException("Cutscene replay requires a fresh local CON pair");
         var transferTarget=nativeCon && worldFixture!=null ? Environment.GetEnvironmentVariable("RTA_TEST_CON_DESTINATION") : null;
         var resumeCon=Environment.GetEnvironmentVariable("RTA_TEST_CON_RESUME");
         if(resumeCon!=null && (!nativeCon || conSave || !Guid.TryParseExact(resumeCon,"N",out _)))
@@ -1060,6 +1063,12 @@ try
                 int approach=chestRoute?shift:5;
                 int speaker=Environment.GetEnvironmentVariable("RTA_DISC_GUEST")=="1"?1:0;
                 bool travel=discLoop && Environment.GetEnvironmentVariable("RTA_DISC_TRAVEL")=="1";
+                if(conSkip){
+                    travel=true;
+                    p.Environment["ROOM_LOOPBACK_ONLY"]="1";
+                    p.Environment["RTA_DISC_TRAVEL"]="1";
+                    p.Environment["RTA_CON_SKIP_REPLAY"]="1";
+                }
                 // Capturing screenshots must not change which peer exits first.
                 // Keep guests alive to observe the original disconnect handler.
                 // Leave time for the host to cancel and reopen the disc browser,
@@ -1067,6 +1076,7 @@ try
                 // Exercise both initial and rerolled idle speech timers past tick 6000.
                 int frameLimit=1800+(arena>0?5000:loadCampaign?6200:travel?10500:Eu(0)!=Eu(1)?11000:8400)+1450*(count-2)+(i==0?0:300);
                 if(expandedGame)frameLimit=(dialogueReplay?8100:nativeGate?11800:travel?9000:nativeCon?8000:nativeWrite?7400:7000)+(i==0?0:300);
+                if(conSkip)frameLimit=7500+300*i;
                 // The duel needs 3000 simulation ticks *after* travel.
                 // Lobby/setup frames vary with the last client to join.
                 if(expandedGame && authorityReplay && duel)frameLimit+=1500;
@@ -1322,6 +1332,18 @@ try
                     if(frame<lastTick && lastTick>=1400)battleground=true;
                     if(frame<lastTick)area++;
                     lastTick=frame;
+                    if(conSkip){
+                        // Follow the southern road around the torch to we_scene1.
+                        if(seat==0 && area>=2 && frame>=150 && frame<820){
+                            // Wire values are byte differences from centred sticks.
+                            wire[28]=128;
+                            wire[29]=(byte)(frame>=530 && frame<568?128:127);
+                        }
+                        int voteAt=seat==0?900:1025;
+                        wire[12]=0;
+                        wire[13]=(byte)(frame>=voteAt && frame<voteAt+6?8:0);
+                        return;
+                    }
                     if(smallWrite){
                         wire[12]=wire[13]=0;
                         // No menu or overwrite input. The host drives both saves.
@@ -1344,7 +1366,9 @@ try
                         // sharing native record 3 in different directions.
                         wire[12]=wire[13]=0;
                         if((duel || nativeGate) && battleground){
-                            if(frame>=120 && frame<126)wire[13]=8;
+                            // Stagger Start so no two votes overlap, including P5-P8.
+                            int voteAt=120+seat*8;
+                            if(frame>=voteAt && frame<voteAt+6)wire[13]=8;
                             if(duel && seat==4){
                                 if(frame>=260 && frame%25<6)wire[12]=64;
                             }
@@ -1805,6 +1829,7 @@ try
                                         throw new Exception($"P{me} missing dialogue acknowledgement {kind} from P{seat}");
                         }
                         if(nativeGate && (!log.Contains($"native gate replay P{count} outbound tick=2200") ||
+                           !log.Contains($"host scene tick={120+8*(count-1)} event=3 value=1") ||
                            !log.Contains($"native gate replay P{count} return tick=400") ||
                            !log.Contains($"native gate replay P{count} arrived tick=100 anchors={count-4}") ||
                            log.Split("resumed area c4baac02").Length<3))
@@ -2053,6 +2078,27 @@ try
                         continue;
                     }
                     if(nativeCon){
+                        if(conSkip){
+                            int arrival=log.IndexOf("resumed area 417acdf6",StringComparison.Ordinal);
+                            if(arrival<0)throw new Exception("Did not reach Lesser Faydark");
+                            var scene=log[arrival..];
+                            int verified=scene.IndexOf("disc checks verified 1500 tick 1501",StringComparison.Ordinal);
+                            if(verified<0)throw new Exception($"Missing post-skip frames for P{slot+1}");
+                            // The guest deliberately outlives the host's frame limit.
+                            // Compare both simulations while the room is still running.
+                            scene=scene[..verified];
+                            var trace=scene.Split('\n').Single(line=>line.StartsWith("[room] disc world 1500 "));
+                            worldTrace??=trace;
+                            if(trace!=worldTrace)throw new Exception("Post-skip worlds differ");
+                            if(!scene.Contains("host scene tick=1025 event=3 value=1") ||
+                               scene.Split("event=3 value=1").Length!=2 ||
+                               !scene.Contains("event=4 value=0") ||
+                               scene.Contains("outcome rejected") || scene.Contains("Input sync failed"))
+                                throw new Exception($"Lesser Faydark skip failed for P{slot+1}");
+                            Console.WriteLine($"Verified unanimous Lesser Faydark skip P{slot+1}");
+                            completed++;
+                            continue;
+                        }
                         if(resumeCon!=null && !log.Contains("disc restored campaign hub difficulty "))
                             throw new Exception($"Native CON resume failed P{slot+1}");
                         var edition=game.proc.StartInfo.Environment["RTA_CON_PROFILE"];

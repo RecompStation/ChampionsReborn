@@ -8249,8 +8249,10 @@ void finishDiscFrame(){
     if(!localSeat && areaKey==0xe48d64ec && gateReplay.phase==GateReplay::ready && os::env("RTA_DISC_TRAVEL")=="1" &&
        ((loop.tick==180 && os::env("RTA_FRAME_TEST")=="1") ||
         (loop.tick==1450 && five::active && os::env("RTA_FIVE_REPLAY")=="1"))){
-        unsigned char level[]="blood1";
-        unsigned name=catalogLevel(level,sizeof level);
+        const unsigned char level[]="blood1", faydark[]="fay1";
+        const bool conSkip=lobbyState.con && os::env("RTA_FRAME_TEST")=="1" &&
+                           os::env("RTA_CON_SKIP_REPLAY")=="1" && os::env("ROOM_LOOPBACK_ONLY")=="1";
+        unsigned name=conSkip?catalogLevel(faydark,sizeof faydark):catalogLevel(level,sizeof level);
         if(name){
             constexpr unsigned top=0x1fff000;
             Preserve<512> scratch(top-512);

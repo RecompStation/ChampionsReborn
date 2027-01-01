@@ -5,7 +5,8 @@ enum Kind : unsigned { Start=1, Advance, Skip, Finish };
 struct Event { unsigned kind, value, flags; };
 static Event events[256];
 static unsigned used,cursor;
-static unsigned held,pressed;
+static unsigned held,pressed,votes;
+static bool scanned,approved;
 static bool recording,live,failed;
 static bool refreshed,received;
 static unsigned delayed,delayTick,delayArea,age,lastStart;
@@ -15,6 +16,7 @@ static constexpr unsigned cueWindow=36;
 bool pending(){return delayed!=0;}
 static bool needsRefresh(){return refreshed || pending();}
 void reset(){
+    votes=0;scanned=approved=false;
     refreshed=received=recording=live=failed=false;
     delayed=delayTick=delayArea=age=lastStart=used=cursor=held=pressed=0;
 }
@@ -33,6 +35,7 @@ static bool valid(const Event& e){
     }
 }
 static void begin(bool host){
+    scanned=false;
     if(host || areaKey!=delayArea || loop.tick!=delayTick+1){
         delayed=age=lastStart=0;
     }
@@ -41,8 +44,13 @@ static void begin(bool host){
     // Extra actors may sleep during a cinematic, so their borrowed pad
     // structures can be stale. Sample their canonical confirmed reports.
     unsigned down=0;
-    if(host && five::active)for(const auto& x:nativeProbe::extras)
-        if(x.enabled && (x.pad[1]&8) && !(parkedGuests&(1u<<x.index)))down|=1u<<x.index;
+    if(host){
+        for(unsigned i=0;i<seats && i<4;++i)
+            if(loop.input[i][1]&8)down|=1u<<i;
+        if(five::active)for(const auto& x:nativeProbe::extras)
+            if(x.enabled && (x.pad[1]&8))down|=1u<<x.index;
+        down&=dialogueSeats();
+    }
     pressed=loop.tick>1 ? down&~held : 0;
     held=down;
 }
@@ -130,7 +138,11 @@ bool open(Cpu& c){
             c.pc=c.r[31].w[0];
             return true;
         }
-        if(i && i<80 && consume(e) && e.value==hash){lastStart=hash;return false;}
+        if(i && i<80 && consume(e) && e.value==hash){
+            lastStart=hash;
+            votes=pressed=0;scanned=approved=false;
+            return false;
+        }
     }
     reject(Start);
     set32(c.r[2],0);
@@ -159,15 +171,22 @@ void advance(Cpu& c){
 // Only visit this site when the original game permits skipping. Match
 // the one-shot 0x800 test and the input debounce in 174410.
 void extraSkip(){
-    if(active() && recording && pressed && !ld32(regional(0x41bfc0,0x41d8c0u))){
-        st8(skipAddress(),1);
-        pressed=0;
-    }
+    if(!active() || !recording)return;
+    scanned=true;
+    const unsigned required=dialogueSeats();
+    votes&=required;
+    if(!ld32(regional(0x41bfc0,0x41d8c0u)))votes|=pressed&required;
+    pressed=0;
+    approved|=required && votes==required;
 }
 // 199E24 follows the native pad scan. The host picks the branch before
 // 199EB0 consumes the remaining cue list, including scripted rewards.
 void skip(){
     if(!active())return;
+    // Override the original any-controller result only at a skippable
+    // poll. Preserve scripted endings. Guests use only the host event.
+    if(recording && scanned)st8(skipAddress(),approved);
+    scanned=false;
     if(!recording){
         // A repeated pad scan must not consume the next clock or skip.
         if(cursor==used || events[cursor].kind!=Skip){
@@ -189,6 +208,7 @@ bool finishScene(){
         lastStart=0;
     }
     Event e{Finish,0,0};
+    votes=pressed=0;scanned=approved=false;
     return consume(e);
 }
 }

@@ -9,7 +9,8 @@ struct Decision {
 };
 static_assert(sizeof(Decision)==24);
 // A single confirmed step can batch many native AI updates after travel.
-static Decision records[38000];
+constexpr unsigned plainLimit=38000;
+static Decision records[131072];
 // Scripted grants and direct healing can bypass the attack routines.
 // Commit final totals at the same step boundary, before presentation.
 struct Totals {
@@ -19,7 +20,7 @@ struct Totals {
     unsigned short reserved;
 };
 static Totals totals[8];
-static_assert(sizeof(Totals)==28 && sizeof(records)+sizeof(totals)+4<=896*1024);
+static_assert(sizeof(Totals)==28 && plainLimit*sizeof(Decision)+sizeof(totals)+4<=896*1024);
 constexpr unsigned prefix=4+sizeof(totals);
 static unsigned used, cursor, missedStrikes, extraStrikes;
 static DecisionOrder<std::size(records)> order;
@@ -70,7 +71,7 @@ static bool validTotals(const Totals& t){
 unsigned capture(unsigned char* dst,unsigned capacity){
     const unsigned bytes=prefix+used*sizeof(Decision);
     live=false;
-    if(!recording || failed || capacity<bytes)return 0;
+    if(!dst || !recording || failed || capacity<prefix)return 0;
     std::memset(totals,0,sizeof totals);
     for(unsigned i=0;i<authorityHeroes::roster();++i){
         if(!authorityHeroes::actor(i))continue;
@@ -85,6 +86,14 @@ unsigned capture(unsigned char* dst,unsigned capacity){
     }
     std::memcpy(dst,&used,4);
     std::memcpy(dst+4,totals,sizeof totals);
+    if(used>plainLimit){
+        unsigned size=decisionBurst::encode<6>(records,bytes-prefix,dst+prefix,capacity-prefix);
+        if(!size)return 0;
+        unsigned marker=used|decisionBurst::packed;
+        std::memcpy(dst,&marker,4);
+        return prefix+size;
+    }
+    if(capacity<bytes)return 0;
     std::memcpy(dst+prefix,records,bytes-prefix);
     return bytes;
 }
@@ -92,11 +101,18 @@ bool receive(const unsigned char* src,unsigned length){
     if(!src || !live || recording || length<prefix || received)return false;
     unsigned n;
     std::memcpy(&n,src,4);
-    if(n>std::size(records) || length!=prefix+n*sizeof(Decision))return false;
+    const bool packed=n&decisionBurst::packed;
+    n&=~decisionBurst::packed;
+    if(n>std::size(records) || packed!=(n>plainLimit))return false;
     std::memcpy(totals,src+4,sizeof totals);
     for(unsigned i=0;i<8;++i)if(totals[i].level &&
         (i>=authorityHeroes::roster() || !validTotals(totals[i])))return false;
-    std::memcpy(records,src+prefix,length-prefix);
+    if(packed){
+        if(!decisionBurst::decode<6>(src+prefix,length-prefix,records,n*sizeof(Decision)))return false;
+    }else{
+        if(length!=prefix+n*sizeof(Decision))return false;
+        std::memcpy(records,src+prefix,length-prefix);
+    }
     for(unsigned i=0;i<n;++i)if(!valid(records[i]))return false;
     for(unsigned i=0;i<n;++i)order.add(records[i].kind,records[i].key,i);
     received=true;

@@ -410,6 +410,22 @@ int main(){
         wd::roll(cpu);
         loop.presenting=false;
         assert(wd::capture(buffer,sizeof buffer)==4);
+        if(players==8){
+            static unsigned char burst[896*1024];
+            assert(wd::begin(true));
+            for(unsigned i=0;i<80000;++i){
+                wd::Entry e{wd::Action,i%32,i%16,i};
+                assert(wd::decide(e));
+            }
+            n=wd::capture(burst,sizeof burst);
+            assert(n>4 && wd::begin(false) && !wd::receive(burst,n-1));
+            assert(wd::begin(false) && wd::receive(burst,n));
+            for(unsigned i=0;i<80000;++i){
+                wd::Entry e{wd::Action,i%32};
+                assert(wd::decide(e) && e.seed==i && e.value==i%16);
+            }
+            assert(wd::finish() && !wd::needsRefresh());
+        }
     }
     std::puts("US/EU 2-8 world corrections, loot, AI targeting, fault rejection and stale lifetimes passed");
 }

@@ -7,7 +7,8 @@ struct Entry { unsigned kind,key,value,seed; };
 struct Placement { float xyz[3],hp; };
 struct Descriptor { unsigned char bytes[72]; };
 static_assert(sizeof(Entry)==16 && sizeof(Placement)==16 && sizeof(Descriptor)==72);
-static unsigned char data[896*1024-4];
+constexpr unsigned plainLimit=896*1024-4;
+static unsigned char data[2*1024*1024];
 static DecisionOrder<sizeof(data)/sizeof(Entry)> order;
 static unsigned used,cursor,seedEnd,spawns,npcKey;
 static bool recording,live,failed,received,refresh;
@@ -53,7 +54,15 @@ static bool valid(const Entry& e,const unsigned char* payload){
 }
 unsigned capture(unsigned char* out,unsigned capacity){
     live=false;
-    if(!out || !recording || failed || capacity<used+4)return 0;
+    if(!out || !recording || failed || capacity<4)return 0;
+    if(used>plainLimit){
+        unsigned size=decisionBurst::encode<4>(data,used,out+4,capacity-4);
+        if(!size)return 0;
+        unsigned marker=used|decisionBurst::packed;
+        std::memcpy(out,&marker,4);
+        return size+4;
+    }
+    if(capacity<used+4)return 0;
     std::memcpy(out,&used,4);
     std::memcpy(out+4,data,used);
     return used+4;
@@ -66,11 +75,16 @@ static unsigned placementKey(const void* payload){
     return hash;
 }
 bool receive(const unsigned char* src,unsigned length){
-    if(!src || !live || recording || received || length<4 || length-4>sizeof data)return false;
+    if(!src || !live || recording || received || length<4 || length-4>plainLimit)return false;
     unsigned size;
     std::memcpy(&size,src,4);
-    if(size!=length-4)return false;
     src+=4;
+    if(size&decisionBurst::packed){
+        size&=~decisionBurst::packed;
+        if(size<=plainLimit || size>sizeof data ||
+           !decisionBurst::decode<4>(src,length-4,data,size))return false;
+        src=data;
+    }else if(size!=length-4)return false;
     order.reset();
     spawns=0;
     for(unsigned pos=0;pos<size;){
@@ -96,7 +110,7 @@ bool receive(const unsigned char* src,unsigned length){
     // For a single constructor the existing host placement overrides a
     // different local coordinate. For groups match by the original marker.
     if(spawns==1)for(unsigned i=0;i<order.size;++i)if(order.rows[i].kind==Spawn)order.rows[i].key=0;
-    std::memcpy(data,src,size);
+    if(src!=data)std::memcpy(data,src,size);
     used=size;
     received=true;
     return true;

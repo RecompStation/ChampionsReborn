@@ -183,6 +183,20 @@ int main(){
     assert(large>769000 && begin(false) && receive(packet,large));
     for(unsigned i=0;i<32768;++i)assert(killer(0,~0u)==i%4);
     assert(finish());
+    // Repeated AI updates drained during one CUT skip exceed 38,000.
+    assert(begin(true));
+    for(unsigned i=0;i<100000;++i){
+        Decision d{EnemyInput, i%64, f(30), f(0), i/1024, i%65536};
+        assert(decide(d));
+    }
+    large=capture(packet,sizeof packet);
+    assert(large>prefix && begin(false) && !receive(packet,large-1));
+    assert(begin(false) && receive(packet,large));
+    for(unsigned i=0;i<100000;++i){
+        Decision d{EnemyInput,i%64};
+        assert(decide(d) && d.value==f(30) && d.effects==i/1024 && d.direction==i%65536);
+    }
+    assert(finish() && !needsRefresh());
     assert(begin(true));
     loop.presenting=true;
     assert(killer(0,3)==3);

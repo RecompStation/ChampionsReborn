@@ -56,6 +56,18 @@ animation and sound stay local.
 These guarantees depend on matching native hooks and the AUTH3 room
 service. The host orders cinematic starts, clock advances, skips and
 completion. Guests run the native callbacks against their local scripts.
+During a skippable cinematic, each connected player presses Start once.
+The host collects confirmed presses for that clip, including seats 5–8,
+and sends the skip through the regular scene event stream. Holding Start
+across a scene change does not vote again. If anyone abstains, playback
+continues normally. This does not change interactive dialogue.
+
+Fast-forwarding can run thousands of enemy updates in one step. For
+combat and world sections too large for the previous format, the host
+sends only changed words relative to earlier records in that same step.
+Each guest expands and validates the complete ordered records before use.
+Use matching updated builds on all machines for these large skips.
+
 An early guest trigger waits for authorization. A delayed guest can consume
 the ordered cues for up to 36 steps per unresolved cue. P1's speaker,
 completion mask and catalogue destination are checked again after guest

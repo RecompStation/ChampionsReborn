@@ -61,7 +61,7 @@ struct { unsigned tick=22, speaker=8, closingSeats=0,checkReplies=0;
          unsigned queuedSpecialization=0,departing=0; bool specializationSent=false;
          ACTION_STATE
          struct { unsigned calls=0; void departed(unsigned){++calls;} } recovery;
-         unsigned char tails[4][130]{}; bool running=true,presenting=false; } loop;
+         unsigned char tails[4][130]{},input[4][8]{}; bool running=true,presenting=false; } loop;
 struct { bool permitted,nativeBound; void guestLost(){nativeBound=permitted=false;} } saveAccess;
 struct { unsigned calls=0; void store(const char*){++calls;} } roomNotice;
 namespace projection { constexpr unsigned stride=64; }
@@ -72,7 +72,7 @@ struct Extra {bool enabled;unsigned index; unsigned char pad[8],tail[130];
               bool stepping,gateBorrowed,localView;unsigned actor;} extras[4];
 auto& extra=extras[0];
 }
-unsigned dialogueSeats(){return (1u<<seats)-1;}
+unsigned dialogueSeats(){return ((1u<<seats)-1)&~(retiredGuests|parkedGuests);}
 namespace authorityHeroes {
 unsigned roster(){return seats;}
 unsigned char* hero(unsigned i){return g_ram+0x400000+i*0x4c30;}
@@ -189,23 +189,33 @@ int main(){
         assert(loop.speaker==five::limit && !loop.closingSeats);
     }
     unsigned char data[sizeof sd::events];
-    five::active=true;
-    for(bool eu:{false,true})for(unsigned i=4;i<=7;++i){
-        pal=eu;
-        auto& x=nativeProbe::extras[i-4];
-        x.enabled=true;
-        x.index=i;
-        x.pad[1]=8;
-        sd::begin(true);sd::extraSkip();
-        assert(ld8(sd::skipAddress())==1);
-        st8(sd::skipAddress(),0);
-        sd::begin(true);sd::extraSkip();
-        assert(!ld8(sd::skipAddress()));
-        x.pad[1]=0;sd::begin(true);
-        parkedGuests=1u<<i;
-        x.pad[1]=8;sd::begin(true);sd::extraSkip();
-        assert(!ld8(sd::skipAddress()));
-        x={};parkedGuests=0;
+    for(bool eu:{false,true})for(seats=2;seats<=8;++seats){
+        pal=eu;five::active=seats>4;sd::reset();
+        for(unsigned i=4;i<8;++i){
+            auto& x=nativeProbe::extras[i-4];
+            x={};x.enabled=i<seats;x.index=i;
+        }
+        auto poll=[&](unsigned mask,bool expected){
+            for(unsigned i=0;i<seats;++i)
+                (i<4?loop.input[i]:nativeProbe::extras[i-4].pad)[1]=(mask>>i&1)*8;
+            sd::begin(true);sd::extraSkip();
+            st8(sd::skipAddress(),(mask&15)!=0); // native any-pad result
+            sd::skip();
+            assert(ld8(sd::skipAddress())==expected && sd::used==1 && sd::events[0].value==expected);
+            assert(sd::finish());
+            ++loop.tick;
+        };
+        for(unsigned i=seats;i--;)poll(1u<<i,i==0);
+        sd::begin(true);assert(sd::finishScene() && sd::finish());
+        poll(1,false); // held across clips
+        poll(dialogueSeats(),false);
+        poll(0,false);poll(1,true);
+        sd::reset();
+        poll(dialogueSeats()>>1,false);
+        (seats>4?parkedGuests:retiredGuests)=1u<<(seats-1);
+        poll(0,true);
+        parkedGuests=retiredGuests=0;
+        sd::reset();
     }
     five::active=false;
     for(seats=2;seats<=8;++seats)for(bool hostPal:{false,true})for(bool guestPal:{false,true})

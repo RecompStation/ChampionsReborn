@@ -251,8 +251,7 @@ def capture(iso,profile,folder,enabled,hub=False,ranger=False,party=False,lifecy
                 args.extend(["--press",f"{n+4800+delay}:p2:{key}"])
     if party:
         # P1 accepts the handoff. P2 picks Vah Shir and finishes creation.
-        for n in (5800,5830):
-            args.extend(["--press",f"{n+delay}:p2:right:5"])
+        args.extend(["--press",f"{5830+delay}:p2:down:5"])
         for n in range(10400,10500 if kelethin=='links' else 13000,100):
             pad="p2" if n<11400 else "p1"
             args.extend(["--press",f"{n+2*delay}:{pad}:cross"])

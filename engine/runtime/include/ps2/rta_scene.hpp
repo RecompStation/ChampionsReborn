@@ -256,6 +256,14 @@ struct MotionClip {
 };
 inline MotionClip motionClips[32];
 inline MotionReads motionReads;
+// The fixed race picker borrows a carousel actor while the other
+// creation screens retain the disc's scripted poses.
+struct RaceStage {
+    unsigned actor{},model{};
+    std::uint64_t frame{};
+    bool active(unsigned p)const{return p==actor && frame_count()-frame<=1;}
+};
+inline RaceStage raceStage;
 inline unsigned actionPose(unsigned skeleton,const float* root=nullptr,unsigned slot=4,unsigned race=~0u,unsigned job=~0u,PreviewInput* preview=nullptr,unsigned npc=0,sandbox_motion::Bytes parked={}){
     if(!valid(skeleton,40))return 0;
     unsigned layers=ld8(skeleton+4);
@@ -340,6 +348,11 @@ inline unsigned actionPose(unsigned skeleton,const float* root=nullptr,unsigned 
             entry.rig=std::move(decoded);
             action=&entry.rig;
         }
+        // Offscreen actors can sit at frame zero until the carousel wakes
+        // them. Sample the authored selection loop on the presentation clock
+        // from the first visible frame, without advancing simulation state.
+        if(!i && preview && raceStage.active(skeleton-276) && layers==1 && action->frames)
+            clock=float(std::fmod(double(frame_count())*(g_options.pal?.6:.5),action->frames));
         if(!base)base=action;
         if(action->bones.size()!=base->bones.size() || !action->sample(clock,local))return 0;
         Rig::blend(state,local,unsigned(action->bones.size()),ld64(clip+72),weight,!i,flags&2048);
@@ -936,13 +949,21 @@ inline bool attachHand(unsigned mesh,unsigned texture,unsigned body,unsigned gri
 // per outfit. Their keys are race descriptors, independent of actor order.
 struct Preview {
     unsigned row{},styles{},outfit{},record{},modelIndex{~0u};
-    bool ready()const{
+    bool ready(bool staged=false)const{
+        // A cold carousel slot can have a body several ticks before its
+        // outfit. Never submit that body through the world actor path.
+        if(staged && (!outfit || record))return false;
         // During a save check the selection actor already has its new
         // body but may still be blending from the previous race's rig.
-        if(!record)return true;
-        for(unsigned j=0;j<8;j++){
+        if(!record && !staged)return true;
+        // The disc outfit builder requests body, leggings and boots in
+        // slots 3..5. Slot zero streams the weapon separately. Requiring
+        // it here can hide a fully dressed actor during rapid switches.
+        for(unsigned j=staged?3:0;j<(staged?6u:8u);j++){
             unsigned part=outfit+100*j;
-            if(ld32(part+96) && (!valid(ld32(part),40) || !valid(ld32(part+4),768)))return false;
+            if(!staged && !ld32(part+96))continue;
+            if(!valid(ld32(part),40) || !valid(ld32(part+4),768))return false;
+            if(staged && (!ld32(part+96) || !ld8(ld32(part)+18) || ld8(ld32(part)+18)>32))return false;
         }
         return true;
     }
@@ -1498,7 +1519,8 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
             if(!model)continue;
         }
         auto preview=Preview::read(p,desc-0xc08);
-        if(!preview.ready())continue;
+        bool staged=raceStage.active(p);
+        if(!preview.ready(staged) || (staged && preview.modelIndex!=raceStage.model))continue;
         if(models.poses>=std::size(models.pose) || models.parts>=256 ||
            !models.fits(ld32(ld32(p+284)),preview.outfit!=0)){
             ++models.rejected;continue;

@@ -982,6 +982,191 @@ struct RtaOptions {
             return 0;
         }
     } worlds;
+
+    // The disc keeps a separate actor at each camera stop. Borrow the first
+    // stage for the picker only, leaving the class and appearance screens intact.
+    struct RacePicker {
+        using Painter=WorldBrowser::Painter;
+        static constexpr unsigned base=rta_layout::naming, visible=8;
+        static constexpr unsigned camera=rta_layout::pal?0x22b9d8:0x22a6f8;
+        struct Row {unsigned model[2]{};};
+        Row rows[std::size(Sandbox::races)+1]{};
+        unsigned count=0,index=0,first=0,gender=0,rec=0,cache=0,shown=0;
+        static constexpr unsigned beamTicks=26;
+        unsigned beamRemaining=0;
+        struct Pose {
+            unsigned ptr=0,xyz[3]{},yaw=0,height=0;
+            void save(unsigned p){
+                ptr=p;
+                for(unsigned i=0;i<3;++i)xyz[i]=ld32(p+16+4*i);
+                yaw=ld16(p+56);height=ld32(p+60);
+            }
+            void place(unsigned p)const{
+                for(unsigned i=0;i<3;++i)st32(p+16+4*i,xyz[i]);
+                st16(p+56,yaw);st32(p+60,height);
+            }
+        } anchor,original;
+        unsigned actor(unsigned model)const{return ld32(cache+0x1558+4*model);}
+        void restore(){
+            if(shown && cache==ld32(rta_layout::creation-36) && actor(shown)==original.ptr && actor(1)==anchor.ptr){
+                original.place(original.ptr);
+                anchor.place(anchor.ptr);
+            }
+            scene::raceStage={};
+            shown=0;
+        }
+        static unsigned body(unsigned model){return ld8(Sandbox::classByte(model)-1);}
+        void populate(unsigned model){
+            count=first=index=gender=0;
+            for(unsigned m=1;m<=std::size(Sandbox::races);++m){
+                auto race=Sandbox::ancestry(body(m));
+                if(race==Sandbox::None)continue;
+                unsigned i=0;
+                while(i<count && Sandbox::ancestry(body(rows[i].model[0]))!=race)++i;
+                if(i==count)rows[count++]={{m,0}};
+                else rows[i].model[1]=m;
+                if(m==model){index=i;gender=rows[i].model[1]==m;}
+            }
+            if(ld8(base+0x8f))rows[count++]={};
+        }
+        int input(Cpu& caller){
+            unsigned slot=ld8(base);
+            if(slot>=4)return 0;
+            auto record=Sandbox::record(slot),model=unsigned(ld8(record));
+            unsigned scene=ld32(rta_layout::creation-36);
+            if(!scene || !model || model>std::size(Sandbox::races) || ld32(base+7) || ld32(base+23)){
+                restore();
+                return 0;
+            }
+            Painter p(caller);
+            if(!shown || cache!=scene || rec!=record || shown!=model){
+                restore();
+                cache=scene;rec=record;
+                populate(model);
+                if(!count || !actor(1))return 0;
+                p.invoke(camera,{1,1});
+            }
+            unsigned pad=rta_layout::yes+28+88*slot;
+            unsigned press=ld32(pad+12),move=ld32(pad+16)|press;
+            int hover=pointer::takeHover(frames_run(),rec,first,pointer::Screen::list);
+            if(hover>=0 && unsigned(hover)<count)index=unsigned(hover);
+            else if(move&0x1001000)index=(index+count-1)%count;
+            else if(move&0x2004000)index=(index+1)%count;
+            if(index<first)first=index;
+            if(index>=first+visible)first=index-visible+1;
+            auto& row=rows[index];
+            if(row.model[1] && (press&0xc0a000))gender^=1;
+            unsigned selected=row.model[row.model[1]?gender:0];
+            unsigned target=selected?selected:1;
+            st32(base+19,0x3f800000);
+            caller.f[2]=0;
+            if(!actor(target))return 2;
+            if(beamRemaining)--beamRemaining;
+            if(target!=shown){
+                restore();
+                anchor.save(actor(1));
+                original.save(actor(target));
+                shown=target;
+                st8(rec,target);st8(rec+11,body(target));
+                if(target!=1)original.place(anchor.ptr);
+                anchor.place(original.ptr);
+                // Centre the stage between the panels with headroom for the Vah Shir.
+                constexpr float offset[]={-18.f,-29.f,-6.f};
+                for(unsigned i=0;i<3;++i)
+                    st32(original.ptr+16+4*i,std::bit_cast<unsigned>(std::bit_cast<float>(anchor.xyz[i])+offset[i]));
+                // characterRoot reads the smoothed floor height. A teleport
+                // must snap that too or the actor falls from its old mark.
+                st32(original.ptr+60,ld32(original.ptr+24));
+                if(model!=target && selected && !beamRemaining){
+                    // Spawn only the gate scroll's timed beam. The gameplay gate
+                    // object itself has no update/cleanup in the creation scene.
+                    p.invoke(rta_layout::pal?0x14fda8:0x14fdb8,{0x70});
+                    if(auto fx=p.c.r[2].w[0]){
+                        for(unsigned i=0;i<3;++i)st32(p.buf+4*i,0x3f800000);
+                        // Share a running beam across rapid moves to avoid additive whiteout.
+                        beamRemaining=beamTicks;
+                        p.c.f[12]=0x3f800000;
+                        p.invoke(rta_layout::pal?0x1f3a78:0x1f2cf0,{fx,original.ptr+16,beamTicks,86,126,250,p.buf});
+                    }
+                }
+            }
+            // The native carousel steers each actor toward its own camera every tick.
+            st16(original.ptr+56,0);
+            scene::raceStage={original.ptr,body(shown),frame_count()};
+            if(press&(ld32(rta_layout::yes)|ld32(rta_layout::back))){
+                restore();
+                if(!selected && (press&ld32(rta_layout::yes)))st8(rec,0);
+                // A click can change the template and confirm in the same tick.
+                set32(caller.r[19],ld8(rec));
+                p.invoke(camera,{ld8(rec),ld8(rec)});
+                return 1;
+            }
+            return 2;
+        }
+        std::vector<std::string> lore,effect;
+        unsigned wrapped=Sandbox::None;
+        static void wrap(Painter& p,std::vector<std::string>& lines,std::string s){
+            lines.clear();
+            while(!s.empty()){
+                size_t n=std::min<size_t>(s.size(),40);
+                if(n<s.size() && s.rfind(' ',n)!=s.npos)n=s.rfind(' ',n);
+                while(n>1){
+                    Sandbox::writeText(p.buf,s.substr(0,n).c_str());
+                    p.invoke(rta_layout::pal?0x180c98:0x1806f0,{ld32(rta_layout::fonts+4),p.buf,1000000});
+                    if(p.c.r[2].w[0]<=(rta_layout::pal?153u:192u))break;
+                    auto split=s.rfind(' ',n-1);
+                    n=split==s.npos?n-1:split;
+                }
+                lines.push_back(s.substr(0,n));
+                s.erase(0,n+(n<s.size() && s[n]==' '));
+            }
+        }
+        bool draw(Cpu& caller){
+            if(!shown)return false;
+            Painter p(caller);
+            constexpr unsigned gold=WorldBrowser::gold,ivory=WorldBrowser::ivory;
+            p.invoke(rta_layout::lobbyFont,{ld32(rta_layout::fonts+4),7,ivory,~0u});
+            pointer::begin(rec,first);
+            auto& menu=pointer::drawing;
+            menu.selected=int(index);
+            p.text(94,40,gold,"Choose Race");
+            for(unsigned i=first;i<count && i<first+visible;++i){
+                unsigned y=88+(i-first)*31,m=rows[i].model[0];
+                menu.rows[menu.count++]={int(i),94,int(y)+10,77};
+                p.text(94,y,i==index?gold:ivory,m?Sandbox::races[body(m)]:"Import");
+            }
+            pointer::publish(frames_run(),room::phase()==room::playing);
+            if(rows[index].model[0]){
+                unsigned race=body(shown);
+                auto& info=Sandbox::heritage[Sandbox::ancestry(race)];
+                if(rows[index].model[1])p.text(94,352,gold,gender?"< Female >":"< Male >");
+                p.text(519,40,gold,Sandbox::races[race]);
+                if(wrapped!=Sandbox::ancestry(race)){
+                    wrapped=Sandbox::ancestry(race);
+                    wrap(p,lore,info.lore);
+                    wrap(p,effect,info.effect);
+                }
+                unsigned y=69;
+                for(auto& line:lore){p.text(519,y,ivory,line);y+=18;}
+                p.text(519,300,gold,"Racial Passive");
+                y=324;
+                for(auto& line:effect){p.text(519,y,0x8099efa0,line);y+=18;}
+            }else {
+                p.text(519,47,gold,"Import Character");
+                p.text(519,88,ivory,"Choose a saved hero");
+                p.text(519,108,ivory,"to bring into play.");
+            }
+            p.text(320,411,ivory,"~  Accept       {  Back");
+            p.invoke(rta_layout::lobbyFlush,{});
+            unsigned y=88+(index-first)*31;
+            p.invoke(rta_layout::pal?0x17c118:0x17bd30,{22,y,166,y+22,6,0x60366876});
+            st32(p.sp,0);
+            p.invoke(rta_layout::lobbyPanel,{9,24,170,372,6,0x80808080,0,0});
+            p.invoke(rta_layout::lobbyPanel,{408,24,222,372,6,0x80808080,0,0});
+            return true;
+        }
+    } racePicker;
+
     static bool adjustLocal(int id,bool accept,unsigned repeat){
         if(!accept && !(repeat&0xc0a000))return false;
         if(id==groundRow || id==beamRow){

@@ -600,6 +600,17 @@ inject("queueMotion", """    if(c.r[31].w[0]==0x@castFirst || c.r[31].w[0]==0x@c
         set32(c.r[5],sandbox_motion::select(c.r[30].w[0],c.r[5].w[0],sandbox_motion::Cast));
     }""","rta_motion")
 
+inject("raceInput", """    if(auto action=rta_options.racePicker.input(c)){
+        if(action==1)goto L_@raceConfirm;
+        goto L_@raceDrawStart;
+    }""","rta_options")
+# Resume at the disc function's register restore, across the translation unit boundary.
+race_case=re.search(r"case (\d+u): goto "+label("raceExit")[:-1]+";",source("raceExit").read_text())
+if not race_case:
+    raise SystemExit("Missing race screen epilogue")
+inject("racePaint", "    if(rta_options.racePicker.draw(c)){"+unit_for("raceExit")+
+       "(c,"+race_case[1]+",depth);return;}", "rta_options")
+
 inject("sandboxLook", "    rta_options.sandbox.look();", "rta_options")
 inject("sandboxInput", "    if(rta_options.sandbox.input()) goto L_@sandboxDraw;", "rta_options")
 inject("sandboxTitle", "    rta_options.sandbox.heading(c.r[29].w[0]+16);", "rta_options")

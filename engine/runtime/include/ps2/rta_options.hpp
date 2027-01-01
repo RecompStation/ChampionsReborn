@@ -983,8 +983,8 @@ struct RtaOptions {
         }
     } worlds;
 
-    // The disc keeps a separate actor at each camera stop. Borrow the first
-    // stage for the picker only, leaving the class and appearance screens intact.
+    // Keep the disc's templates in place. Only the selected rig is drawn
+    // at the first camera stop, from the flight in through the editing pages.
     struct RacePicker {
         using Painter=WorldBrowser::Painter;
         static constexpr unsigned base=rta_layout::naming, visible=8;
@@ -994,28 +994,36 @@ struct RtaOptions {
         unsigned count=0,index=0,first=0,gender=0,rec=0,cache=0,shown=0;
         static constexpr unsigned beamTicks=26;
         unsigned beamRemaining=0;
-        struct Pose {
-            unsigned ptr=0,xyz[3]{},yaw=0,height=0;
-            void save(unsigned p){
-                ptr=p;
-                for(unsigned i=0;i<3;++i)xyz[i]=ld32(p+16+4*i);
-                yaw=ld16(p+56);height=ld32(p+60);
-            }
-            void place(unsigned p)const{
-                for(unsigned i=0;i<3;++i)st32(p+16+4*i,xyz[i]);
-                st16(p+56,yaw);st32(p+60,height);
-            }
-        } anchor,original;
         unsigned actor(unsigned model)const{return ld32(cache+0x1558+4*model);}
-        void restore(){
-            if(shown && cache==ld32(rta_layout::creation-36) && actor(shown)==original.ptr && actor(1)==anchor.ptr){
-                original.place(original.ptr);
-                anchor.place(anchor.ptr);
-            }
-            scene::raceStage={};
-            shown=0;
-        }
         static unsigned body(unsigned model){return ld8(Sandbox::classByte(model)-1);}
+        // Redirect both ends of the disc's camera paths, including Back and
+        // player handoff. Preserve the title and import stops.
+        static void cameraStops(Cpu& c){
+            for(unsigned r:{4u,5u}){
+                unsigned mark=c.r[r].w[0];
+                if(mark && mark<=std::size(Sandbox::races))set32(c.r[r],1);
+            }
+        }
+        void stage(){
+            auto& view=scene::raceStage;
+            unsigned slot=ld8(base),state=ld8(base+1),pool=ld32(rta_layout::creation-36);
+            unsigned model=slot<4?ld8(Sandbox::record(slot)):0;
+            if(!pool || !model || model>std::size(Sandbox::races)){view={};return;}
+            unsigned anchor=ld32(pool+0x155c),target=ld32(pool+0x1558+4*model);
+            if(!anchor || !target){view={};return;}
+            // Ease the hero clear of the wider left panel without moving the camera.
+            if(!view.live())view.slide=0;
+            if(view.frame!=frame_count())
+                view.slide=std::clamp(view.slide+(state>=2 && state<7?1.f:-1.f)/16.f,0.f,1.f);
+            float t=view.slide;
+            float offset[]={-18.f,-29.f+19.f*t*t*(3.f-2.f*t),-6.f};
+            for(unsigned i=0;i<3;++i)
+                view.xyz[i]=std::bit_cast<float>(ld32(anchor+16+4*i))+offset[i];
+            view.actor=target;
+            view.model=body(model);
+            view.frame=frame_count();
+            view.picker=state<=1;
+        }
         void populate(unsigned model){
             count=first=index=gender=0;
             for(unsigned m=1;m<=std::size(Sandbox::races);++m){
@@ -1035,16 +1043,15 @@ struct RtaOptions {
             auto record=Sandbox::record(slot),model=unsigned(ld8(record));
             unsigned scene=ld32(rta_layout::creation-36);
             if(!scene || !model || model>std::size(Sandbox::races) || ld32(base+7) || ld32(base+23)){
-                restore();
+                shown=0;
                 return 0;
             }
             Painter p(caller);
             if(!shown || cache!=scene || rec!=record || shown!=model){
-                restore();
+                shown=0;
                 cache=scene;rec=record;
                 populate(model);
                 if(!count || !actor(1))return 0;
-                p.invoke(camera,{1,1});
             }
             unsigned pad=rta_layout::yes+28+88*slot;
             unsigned press=ld32(pad+12),move=ld32(pad+16)|press;
@@ -1063,20 +1070,9 @@ struct RtaOptions {
             if(!actor(target))return 2;
             if(beamRemaining)--beamRemaining;
             if(target!=shown){
-                restore();
-                anchor.save(actor(1));
-                original.save(actor(target));
                 shown=target;
                 st8(rec,target);st8(rec+11,body(target));
-                if(target!=1)original.place(anchor.ptr);
-                anchor.place(original.ptr);
-                // Centre the stage between the panels with headroom for the Vah Shir.
-                constexpr float offset[]={-18.f,-29.f,-6.f};
-                for(unsigned i=0;i<3;++i)
-                    st32(original.ptr+16+4*i,std::bit_cast<unsigned>(std::bit_cast<float>(anchor.xyz[i])+offset[i]));
-                // characterRoot reads the smoothed floor height. A teleport
-                // must snap that too or the actor falls from its old mark.
-                st32(original.ptr+60,ld32(original.ptr+24));
+                stage();
                 if(model!=target && selected && !beamRemaining){
                     // Spawn only the gate scroll's timed beam. The gameplay gate
                     // object itself has no update/cleanup in the creation scene.
@@ -1086,19 +1082,17 @@ struct RtaOptions {
                         // Share a running beam across rapid moves to avoid additive whiteout.
                         beamRemaining=beamTicks;
                         p.c.f[12]=0x3f800000;
-                        p.invoke(rta_layout::pal?0x1f3a78:0x1f2cf0,{fx,original.ptr+16,beamTicks,86,126,250,p.buf});
+                        for(unsigned i=0;i<3;++i)st32(p.buf+16+4*i,std::bit_cast<unsigned>(scene::raceStage.xyz[i]));
+                        p.invoke(rta_layout::pal?0x1f3a78:0x1f2cf0,{fx,p.buf+16,beamTicks,86,126,250,p.buf});
                     }
                 }
             }
-            // The native carousel steers each actor toward its own camera every tick.
-            st16(original.ptr+56,0);
-            scene::raceStage={original.ptr,body(shown),frame_count()};
             if(press&(ld32(rta_layout::yes)|ld32(rta_layout::back))){
-                restore();
+                shown=0;
                 if(!selected && (press&ld32(rta_layout::yes)))st8(rec,0);
                 // A click can change the template and confirm in the same tick.
                 set32(caller.r[19],ld8(rec));
-                p.invoke(camera,{ld8(rec),ld8(rec)});
+                if(!ld8(rec))p.invoke(camera,{0,0});
                 return 1;
             }
             return 2;
@@ -1122,7 +1116,8 @@ struct RtaOptions {
             }
         }
         bool draw(Cpu& caller){
-            if(!shown)return false;
+            // The disc still paints the outgoing race panel during its fade.
+            if(!shown)return scene::raceStage.live();
             Painter p(caller);
             constexpr unsigned gold=WorldBrowser::gold,ivory=WorldBrowser::ivory;
             p.invoke(rta_layout::lobbyFont,{ld32(rta_layout::fonts+4),7,ivory,~0u});

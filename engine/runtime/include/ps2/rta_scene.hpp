@@ -256,12 +256,13 @@ struct MotionClip {
 };
 inline MotionClip motionClips[32];
 inline MotionReads motionReads;
-// The fixed race picker borrows a carousel actor while the other
-// creation screens retain the disc's scripted poses.
 struct RaceStage {
     unsigned actor{},model{};
     std::uint64_t frame{};
-    bool active(unsigned p)const{return p==actor && frame_count()-frame<=1;}
+    float xyz[3]{},slide{};
+    bool picker{};
+    bool live()const{return actor && frame_count()-frame<=1;}
+    bool active(unsigned p)const{return p==actor && live();}
 };
 inline RaceStage raceStage;
 inline unsigned actionPose(unsigned skeleton,const float* root=nullptr,unsigned slot=4,unsigned race=~0u,unsigned job=~0u,PreviewInput* preview=nullptr,unsigned npc=0,sandbox_motion::Bytes parked={}){
@@ -351,7 +352,7 @@ inline unsigned actionPose(unsigned skeleton,const float* root=nullptr,unsigned 
         // Offscreen actors can sit at frame zero until the carousel wakes
         // them. Sample the authored selection loop on the presentation clock
         // from the first visible frame, without advancing simulation state.
-        if(!i && preview && raceStage.active(skeleton-276) && layers==1 && action->frames)
+        if(!i && preview && raceStage.picker && raceStage.active(skeleton-276) && layers==1 && action->frames)
             clock=float(std::fmod(double(frame_count())*(g_options.pal?.6:.5),action->frames));
         if(!base)base=action;
         if(action->bones.size()!=base->bones.size() || !action->sample(clock,local))return 0;
@@ -409,14 +410,15 @@ inline unsigned actionPose(unsigned skeleton,const float* root=nullptr,unsigned 
 }
 // Inputs live for one frame. Never carry a slot or a pose over a load.
 inline unsigned actorRoots[std::size(models.pose)]{};
-inline bool characterRoot(unsigned p,float (&local)[12]){
+inline bool characterRoot(unsigned p,float (&local)[12],bool staged=false){
     auto number=[&](unsigned offset){return std::bit_cast<float>(ld32(p+offset));};
-    float heading=ld16(p+56)*(6.28318530718f/65536.f);
+    float heading=staged?0.f:ld16(p+56)*(6.28318530718f/65536.f);
     float scale=number(220),shift=number(224);
     if(!(scale>0 && scale<100 && std::abs(shift)<1000))return false;
     float x=std::cos(heading),y=std::sin(heading);
     float basis[]={-y*scale,x*scale,0,-x*scale,-y*scale,0,0,0,scale,
         number(16)+x*shift,number(20)+y*shift,number(60)};
+    if(staged)std::copy_n(raceStage.xyz,3,basis+9);
     for(float value:basis)if(!std::isfinite(value))return false;
     std::copy_n(basis,12,local);
     return true;
@@ -1485,7 +1487,9 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
         float local[12];
         // A live pool record can temporarily lack a renderable transform.
         // Retain its identity without submitting stale geometry.
-        if(!characterRoot(p,local)){entities.retain(p,model);continue;}
+        bool staged=raceStage.active(p);
+        if(!staged && raceStage.live() && !std::memcmp(g_ram+p+968,"select.lmp",11))continue;
+        if(!characterRoot(p,local,staged)){entities.retain(p,model);continue;}
         // Keep the simulation lifetime independent of frustum membership.
         actorIdentity(p,model);
         // Uniform cosmetic scale applies to the whole animated rig, including gear.
@@ -1519,7 +1523,6 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
             if(!model)continue;
         }
         auto preview=Preview::read(p,desc-0xc08);
-        bool staged=raceStage.active(p);
         if(!preview.ready(staged) || (staged && preview.modelIndex!=raceStage.model))continue;
         if(models.poses>=std::size(models.pose) || models.parts>=256 ||
            !models.fits(ld32(ld32(p+284)),preview.outfit!=0)){

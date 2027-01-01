@@ -600,6 +600,8 @@ inject("queueMotion", """    if(c.r[31].w[0]==0x@castFirst || c.r[31].w[0]==0x@c
         set32(c.r[5],sandbox_motion::select(c.r[30].w[0],c.r[5].w[0],sandbox_motion::Cast));
     }""","rta_motion")
 
+inject("creationCamera", "    rta_options.racePicker.cameraStops(c);", "rta_options")
+inject("creationStage", "    rta_options.racePicker.stage();", "rta_options")
 inject("raceInput", """    if(auto action=rta_options.racePicker.input(c)){
         if(action==1)goto L_@raceConfirm;
         goto L_@raceDrawStart;

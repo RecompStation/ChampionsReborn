@@ -5,7 +5,10 @@ from urllib.parse import quote
 import json
 import re
 import sys
+import os
+import subprocess
 import textwrap
+from patch_notes import archive
 
 REPO = "https://github.com/RecompStation/ChampionsReborn"
 MEDIA = {
@@ -53,7 +56,7 @@ def card(release, art):
     </a>"""
 
 
-def build(latest, releases):
+def published(latest, releases):
     def stable(r):
         return not r.get("draft") and not r.get("prerelease")
 
@@ -62,6 +65,11 @@ def build(latest, releases):
     ordered = {latest["tag_name"]: latest}
     for r in sorted(filter(stable, releases), key=lambda r: r.get("published_at") or "", reverse=True):
         ordered.setdefault(r["tag_name"], r)
+    return list(ordered.values())
+
+
+def build(latest, releases):
+    ordered = published(latest, releases)
     assets = {a["name"] for a in latest["assets"]}
 
     def download(name):
@@ -71,7 +79,7 @@ def build(latest, releases):
 
     values = {
         "VERSION": escape(version(latest)),
-        "CARDS": "\n".join(card(r, art) for r, art in zip(ordered.values(), ["War", "Faydwer", "Fear"])),
+        "CARDS": "\n".join(card(r, art) for r, art in zip(ordered, ["War", "Faydwer", "Fear"])),
         "WINDOWS": download("Champions-Setup.zip"),
         "LINUX": download("Champions-Setup-Linux.tar.gz"),
     }
@@ -81,5 +89,18 @@ def build(latest, releases):
 
 if __name__ == "__main__":
     latest, releases = [json.loads(Path(p).read_text(encoding="utf-8-sig")) for p in sys.argv[1:]]
-    Path("public/index.html").write_text(build(latest, releases), encoding="utf-8")
-
+    # pages.yml supplies the first 50 records. Keep older releases searchable.
+    if os.getenv("GITHUB_ACTIONS") and len(releases) == 50:
+        endpoint = "repos/" + os.environ["GITHUB_REPOSITORY"] + "/releases?per_page=50&page="
+        page_number = 2
+        while True:
+            batch = json.loads(subprocess.check_output(["gh", "api", endpoint + str(page_number)]))
+            releases.extend(batch)
+            if len(batch) < 50:
+                break
+            page_number += 1
+    home = build(latest, releases)
+    page, feed = archive(home, published(latest, releases), version, notes_url)
+    Path("public/index.html").write_text(home, encoding="utf-8")
+    Path("public/patch-notes.html").write_text(page, encoding="utf-8")
+    Path("public/patch-notes.json").write_text(json.dumps(feed, ensure_ascii=False), encoding="utf-8")

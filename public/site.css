@@ -11,8 +11,8 @@ header .wrap{height:78px}
 .brand img{width:48px;height:48px}
 nav{gap:40px;height:100%}nav a,.community a,.btn,.tag,.more,.meta,.controls{font:600 12px 'Segoe UI';text-transform:uppercase;letter-spacing:2px}
 nav a{height:100%;display:grid;place-items:center;position:relative;color:#d6cdbf}
-nav a:hover,nav a:first-child,.tag,.more,.meta{color:var(--gold)}
-nav a:first-child:after{content:"";position:absolute;bottom:0;width:100%;height:2px;background:#e5b56d;box-shadow:0 -2px 14px #ffbc6280}
+nav a:hover,nav a[aria-current],.tag,.more,.meta{color:var(--gold)}
+nav a[aria-current]:after{content:"";position:absolute;bottom:0;width:100%;height:2px;background:#e5b56d;box-shadow:0 -2px 14px #ffbc6280}
 .community{display:flex;gap:10px}
 .community a{white-space:nowrap;justify-content:center;gap:10px;letter-spacing:1.3px;border:1px solid #d0a36c6b;padding:11px 19px}
 svg{height:19px;width:19px;vertical-align:middle}
@@ -99,3 +99,26 @@ dialog::backdrop{background:#000d}dialog img,video{width:100%;display:block;max-
   .brand{font-size:15px;letter-spacing:.5px}
   nav a{letter-spacing:.4px}
 }
+.archive{max-width:940px;padding:clamp(32px,6vw,80px) 0}
+.archive h1{font:clamp(40px,6vw,66px) Georgia;margin:8px 0 28px}
+.filters{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:28px}
+.filters input,.filters select{min-width:0;background:#191512;border:1px solid #856138;color:inherit;font:inherit;padding:12px 16px}
+.filters input{flex:4 1 230px}
+.filters select{flex:1 1 145px}
+.archive details{background:linear-gradient(115deg,#201911,#12100f);border:1px solid var(--line);margin:12px 0}
+.archive details[open]{border-color:#946a3c}
+.archive summary{cursor:pointer;padding:20px clamp(12px,3vw,32px);font:clamp(18px,3vw,26px) Georgia;color:var(--gold)}
+.archive summary:hover{background:#efbc6710}
+.archive time{float:right;font:14px/1.8 'Segoe UI',sans-serif;color:#d9cbb7}
+.latest{background:var(--gold);color:#241808;padding:4px 8px;vertical-align:middle;font:700 11px 'Segoe UI',sans-serif;text-transform:uppercase;letter-spacing:1px}
+.changes{margin:0 clamp(12px,3vw,32px);padding:0 0 26px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.changes h3{font:600 18px 'Segoe UI',sans-serif;color:#c1c9d2;margin:24px 0 10px}
+.changes [data-category="New Features"]{color:#9be7ac}
+.changes [data-category="Improvements"]{color:#93ceff}
+.changes [data-category="Bug Fixes"]{color:#ffb276}
+.changes [data-category="Multiplayer"]{color:#dcb0ff}
+.changes [data-category="Important Notices"]{color:#ff998e}
+.changes ul{padding-left:21px;color:#ede3d7}
+.changes li{margin:10px 0}
+.changes video{width:100%;margin-top:24px}
+@media(max-width:420px){.archive time{float:none;display:block;margin:6px 0 0 20px}}

@@ -1,5 +1,5 @@
 import unittest
-from build import build
+from build import build, archive, published, version, notes_url
 
 
 class WebsiteTests(unittest.TestCase):
@@ -21,3 +21,14 @@ class WebsiteTests(unittest.TestCase):
         self.assertNotIn("/latest/download/", page)
         self.assertIn("/tag/v1.0.0", page)
 
+    def test_archive(self):
+        latest = dict(tag_name="v1.0.0", body="# Champions Reborn 1.0.0\n## Multiplayer\n- **Test** <script>", assets=[])
+        history = [latest, dict(tag_name="v0.9.0", body="- Fixed a crash"), dict(tag_name="v2.0.0", draft=True),
+                   dict(tag_name="v3.0.0", prerelease=True)]
+        page, feed = archive(build(latest, history), published(latest, history), version, notes_url)
+        self.assertEqual(feed["latest"], "1.0.0")
+        self.assertEqual(len(feed["releases"]), 2)
+        self.assertEqual(feed["releases"][0]["sections"], [{"category":"Multiplayer", "items":["Test <script>"]}])
+        self.assertEqual(feed["releases"][1]["sections"][0]["category"], "Bug Fixes")
+        self.assertIn("Test &lt;script&gt;", page)
+        self.assertEqual(page.count('class="latest"'), 1)

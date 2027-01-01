@@ -36,7 +36,7 @@ if sys.platform == "linux":
         extra["engine/prebuilt/linux/"+name] = root/"engine/build/package-linux"/name
 names = ["VERSION","CHANGELOG.md","Linux/tools.sh","Linux/tools.lock", "Linux/updates.py", "LICENSE", "Launcher/OnlineRoom.cs", "Launcher/ConRegions.delta", "Linux/Bridge.csproj",
          "Linux/Bridge.cs", "Linux/launcher.py", "Linux/desktop.py", "Linux/README.md", "Linux/Champions.sh"]
-names.append("Linux/scenery.py")
+names.extend(("Linux/scenery.py","Linux/patch_notes.py"))
 names.extend(n for n in sources if n.startswith("Launcher/Art/") and n.endswith(".png"))
 names.extend(n for n in sources if n.startswith("engine/") and not n.endswith((".cmd",".ps1",".bat")))
 # Bundle only a plain public service address, never credentials or query tokens.

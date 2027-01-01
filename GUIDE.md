@@ -43,7 +43,7 @@ For 0.3.1 upgrades, see [the upgrade notes](CHANGELOG.md).
 
 Return to Arms is the main supported campaign. The optional campaign has targeted tests across all five acts. A continuous playthrough through the credits remains unverified.
 
-On the **Play** tab, choose your required Return To Arms ISO and select **Build**. In the optional Champions of Norrath section, choose a USA or European ISO, select a language and click **Build**. The progress bar tracks verification, areas and audio. Keep both ISOs available.
+On the **Discs** tab, choose your required Return To Arms ISO and select **Build**. In the optional Champions of Norrath section, choose a USA or European ISO, select a language and click **Build**. The progress bar tracks verification, areas and audio. Keep both ISOs available.
 
 For level music, build Return to Arms with the updated runner, then select Build for Champions of Norrath once. The launcher prepares the music from your own disc and reuses compatible campaign files.
 

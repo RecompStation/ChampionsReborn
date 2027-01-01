@@ -14,7 +14,7 @@ Target system: Ubuntu 24.04 on x86-64 with a Vulkan-capable driver. Use a
 fresh writable folder on a Linux filesystem. The build downloads pinned
 graphics libraries and recompiles from your own USA v2.00 or Europe v1.01 disc locally.
 Use ./Champions.sh --choose to switch discs. Both editions share Saves/Reborn/Universal.
-On the **Play** tab, choose your required Return To Arms ISO and select **Build**. In the optional Champions of Norrath section, choose a USA or European ISO, select a language and click **Build**. The progress bar tracks verification, areas and audio. Keep both ISOs available.
+On the **Discs** tab, choose your required Return To Arms ISO and select **Build**. In the optional Champions of Norrath section, choose a USA or European ISO, select a language and click **Build**. The progress bar tracks verification, areas and audio. Keep both ISOs available.
 
 For level music, build Return to Arms with the updated runner, then select Build for Champions of Norrath once. The launcher prepares the music from your own disc and reuses compatible campaign files.
 
@@ -37,7 +37,7 @@ Both editions include the enhanced menus, camera patches and Online Multiplayer
 rooms. Run ./Champions.sh --rebuild after replacing an older setup. European
 support is experimental. Use matching gameplay updates for multiplayer.
 
-On the **Play** tab, choose English, French, German or Spanish for CON subtitles and item names. The preview reads text from your disc. Missing entries fall back to English. Voice playback stays in English. Different players can use different languages in one room.
+On the **Discs** tab, choose English, French, German or Spanish for CON subtitles and item names. The preview reads text from your disc. Missing entries fall back to English. Voice playback stays in English. Different players can use different languages in one room.
 
 ### Online CON (experimental)
 
@@ -66,10 +66,16 @@ For an existing complete development environment use
 
 ### Launcher
 
-Open `./Champions.sh` from the desktop. Play includes disc selection,
-builds and updates. Options groups Display, Controls, Online
-and Visuals. Scroll within a page to reach additional settings. Actions stay
-visible below the list.
+Open `./Champions.sh` from the desktop. **Discs** handles setup, builds
+and updates. After setup, **Home** opens with Play, Screenshots and quick
+settings for display mode, window resolution and frame rate. These settings
+are shared with **Options > Display**.
+
+Resize or maximize the window to see more of the selected Options category.
+The scroll bar disappears when all settings fit. Apply and Reset stay
+visible below the list. **What's new** shows recent release notes or just
+releases newer than your installed version. The launcher keeps a local
+copy for offline reading.
 
 Themes lets you preview six landscapes, show or hide characters and
 randomise the scene at startup. The artwork ships with the launcher.
@@ -129,9 +135,9 @@ Choose the ISO on first launch. You can also supply it explicitly:
 Run the same launcher for future sessions. Options include --choose,
 --build-only, --rebuild and --offline. Use --rebuild after an
 update. Use Options > Display in game.
-Opening Champions.sh without arguments shows Play, Display, Visual, Controls, Online and
-Saves. The first setup uses Zenity or a terminal such as Konsole while the
-private Python and Tk download. Choose an ISO and press Play to build it.
+Opening Champions.sh without arguments shows the graphical launcher.
+The first setup uses Zenity or a terminal such as Konsole while the
+private Python and Tk download. Choose an ISO on Discs and press Build game.
 The launcher shows build progress and returns when you quit the game.
 Use --play to launch directly. Existing command-line options still run directly.
 If setup fails, check setup.log or launcher.log in the data folder.
@@ -143,7 +149,7 @@ Prompts follow the last local input. Xbox controllers and Steam Deck controls us
 
 The cursor hides when you use a controller. Losing the active controller during solo gameplay pauses the game. Online sessions keep running.
 
-The installed version appears beside the Champions Reborn logo. Check for updates to see whether a newer release is available. Press F12 in game to save a PNG. Select Screenshots (F12) on Play to open this instance's folder.
+The installed version appears beside the Champions Reborn logo. Check for updates to see whether a newer release is available. Press F12 in game to save a PNG. Select Screenshots (F12) on Home to open this instance's folder.
 
 Display and Visuals save changes automatically. Hover over a graphics setting for help. Choose Performance for fewer effects, Balanced for enhanced lighting and medium shadows, or Quality for dynamic lighting and high shadows. Presets leave display settings, color adjustments, texture packs and interface preferences unchanged. Restart the game after changing Graphics API, HD texture packs or frame rate. Controls and Online still use Apply to validate your changes.
 
@@ -348,7 +354,7 @@ If the connection fails, rejoin and select the host's save again.
 ## Updates
 
 Run ./Champions.sh --update to install a newer stable version. Enable
-Auto-update on the Play tab or run ./Champions.sh --auto-update on.
+Auto-update on the Discs tab or run ./Champions.sh --auto-update on.
 The packaged launcher checks for a newer stable release at startup.
 When one is available, Update replaces Play until installation succeeds.
 With Auto-update enabled and a saved Return to Arms ISO, the first window

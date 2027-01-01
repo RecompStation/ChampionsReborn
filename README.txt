@@ -352,7 +352,7 @@ Unplugging a controller alone does not remove its character.
 
 Optional Champions of Norrath disc
 
-On the Play tab, choose your required Return To Arms ISO and select Build. In the optional Champions of Norrath section, choose a USA or European ISO, select a language and click Build. The progress bar tracks verification, areas and audio. Keep both ISOs available.
+On the Discs tab, choose your required Return To Arms ISO and select Build. In the optional Champions of Norrath section, choose a USA or European ISO, select a language and click Build. The progress bar tracks verification, areas and audio. Keep both ISOs available.
 
 For level music, build Return to Arms with the updated runner, then select Build for Champions of Norrath once. The launcher prepares the music from your own disc and reuses compatible campaign files.
 

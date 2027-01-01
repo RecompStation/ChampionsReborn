@@ -89,6 +89,20 @@ partial class Champions {
                 ShowPage(HomePage);
             }
         }
+        foreach(int n in new[]{1,2,4,5,7,8}){
+            ShowPage(n);
+            foreach(int h in new[]{530,900,610,720}){
+                ClientSize=new Size(Px(1080),Px(h));
+                Application.DoEvents();
+                int last=page.Controls.Cast<Control>().Max(c=>c.Bottom);
+                if(rail.Visible!=(last>viewport.Height) || (h==900 && rail.Visible) ||
+                   actionsBar.Bottom>workspace.ClientSize.Height || workspace.VerticalScroll.Visible ||
+                   viewport.Bottom>actionsBar.Top || page.Top>0 || (last<=viewport.Height && page.Top!=0))
+                    throw new InvalidOperationException($"Option sizing on page {n} at {h}: {last}/{viewport.Height}");
+                rail.MoveTo(int.MaxValue);
+                if(last+page.Top>viewport.Height)throw new InvalidOperationException("Unreachable option");
+            }
+        }
         var saved=settings;
         settings=settings with{RenderHz=-1,WidthPx=3840,HeightPx=2160,WindowMode=2};
         ShowPage(1);
@@ -134,21 +148,35 @@ partial class Champions {
                     box.SetBounds(label.Left,label.Bottom,label.Width,Px(32));
                 }
             }
+        }else if(optionsOpen){
+            int width=w-Px(24),height=status.Top-HeaderHeight-Px(24);
+            workspace.SetBounds(Px(12),HeaderHeight+Px(12),width,height);
+            // Allow horizontal panning on narrow displays. Only the settings
+            // body scrolls vertically, so tabs and Apply stay within reach.
+            int span=Math.Max(Px(760),width);
+            if(span>width)height-=SystemInformation.HorizontalScrollBarHeight;
+            int left=Math.Max(0,(span-Px(760))/2);
+            int offset=Math.Clamp(-workspace.AutoScrollPosition.X,0,span-width);
+            contentPanel.SetBounds(-offset,0,span,height);
+            for(int i=0;i<categories.Count;i++)
+                categories[i].SetBounds(i*span/categories.Count,0,span/categories.Count-Px(5),Px(38));
+            actionsBar.SetBounds(left,height-Px(43),Px(748),Px(43));
+            int available=actionsBar.Top-Px(64);
+            int content=page.Controls.Cast<Control>().Max(c=>c.Bottom);
+            viewport.SetBounds(left,Px(54),Px(745),available);
+            page.Height=Math.Max(content,available);
+            rail.SetBounds(span-Px(15),viewport.Top,Px(14),available);
+            rail.Configure(content,available,switching);
+            rail.Visible=rail.Maximum>0;
         }else{
-            // Keep the original key bindings and advanced fields at native size.
-            // On smaller windows the workspace can pan without moving navigation.
+            // The disc and theme panels retain their native artwork size.
             int width=Math.Min(w-Px(16),Px(780));
             int height=Math.Min(status.Top-HeaderHeight-Px(10),Px(445));
             workspace.SetBounds((w-width)/2,HeaderHeight+(status.Top-HeaderHeight-height)/2,width,height);
             var scroll=workspace.AutoScrollPosition;
             contentPanel.SetBounds(scroll.X+Math.Max(0,(workspace.ClientSize.Width-Px(760))/2),
                 scroll.Y+Math.Max(0,(workspace.ClientSize.Height-Px(425))/2),Px(760),Px(425));
-            viewport.SetBounds(0,optionsOpen?Px(54):0,Px(optionsOpen?745:752),Px(optionsOpen?308:425));
-            if(optionsOpen && switching){
-                int content=page.Controls.Cast<Control>().Max(c=>c.Bottom)+Px(10);
-                rail.Configure(content,viewport.Height);
-                rail.Visible=rail.Maximum>0;
-            }
+            viewport.SetBounds(0,0,Px(752),Px(425));
         }
         foreach(var display in Controls.OfType<BuildProgress>())LayoutProgress(display);
     }

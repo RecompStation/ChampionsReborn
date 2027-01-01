@@ -202,10 +202,36 @@ class Updates(unittest.TestCase):
             self.assertTrue(art)
             for path in art:
                 self.assertEqual(linux.extractfile(prefix+"Launcher/Art/"+path.name).read(),path.read_bytes())
-            for name in ("Linux/launcher.py", "Linux/desktop.py", "Linux/scenery.py", "Linux/tools.sh"):
+            for name in ("Linux/launcher.py", "Linux/desktop.py", "Linux/scenery.py", "Linux/patch_notes.py", "Linux/tools.sh"):
                 self.assertGreater(linux.getmember(prefix+name).size, 0)
             source = "Launcher/OnlineRoom.cs"
             self.assertEqual(win.read(source).replace(b"\r\n", b"\n"), linux.extractfile(prefix+source).read())
+
+    def test_linux_patch_notes(self):
+        from unittest.mock import Mock
+        with tarfile.open(OUTPUT/updates.ASSET) as archive:
+            source=archive.extractfile("Champions-Reborn/Linux/patch_notes.py").read()
+        ns={}
+        with patch.dict(sys.modules,{"tkinter":Mock(),"scenery":Mock(),"updates":updates}):
+            exec(compile(source,"Linux/patch_notes.py","exec"),ns)
+        releases=[dict(version=v,date="2027-01-01",sections=[
+            dict(category="Improvements",items=["Example"])]) for v in ("1.10.0","1.9.0")]
+        parse=ns["parse"]
+        self.assertEqual(parse(json.dumps(dict(schema=1,releases=releases))),releases)
+        for invalid in (dict(schema=2,releases=releases),dict(schema=1,releases=[]),
+                        dict(schema=1,releases=[dict(releases[0],sections=[None])])):
+            with self.assertRaises(ValueError):
+                parse(json.dumps(invalid))
+        notes=object.__new__(ns["PatchNotes"])
+        notes.local,notes.patches,notes.message="v1.9.0",releases,""
+        notes.text,notes.filter,notes.store,notes.badge=Mock(),Mock(),Mock(),Mock()
+        notes.seen=Path("notes-read.txt")
+        notes.filter.current.return_value=1
+        notes.render()
+        lines="".join(call.args[1] for call in notes.text.insert.call_args_list)
+        self.assertIn("v1.10.0",lines)
+        self.assertNotIn("v1.9.0",lines)
+        notes.store.assert_called_once_with(notes.seen,b"1.10.0")
 
     def test_linux_update_dialog_focus(self):
         # Exercise the shipped animation without a display or system Tk.
@@ -239,6 +265,21 @@ class Updates(unittest.TestCase):
         with patch.dict(sys.modules, {"tkinter": tk, "scenery": Mock()}):
             exec(compile(source, "Linux/desktop.py", "exec"), namespace)
         desktop = namespace["Desktop"]
+        # The same visual settings page must release its scrollbar as the
+        # launcher expands and regain it when the window shrinks again.
+        page=namespace["OptionPage"](*[Mock() for _ in range(6)])
+        page.body.winfo_reqwidth.return_value=725
+        page.body.winfo_reqheight.return_value=500
+        layout=Mock(current="Visuals",categories=("Visuals",),pages={"Visuals":page},
+                    category_items=list(range(6)),action_rows={page.body:Mock()})
+        layout.action_rows[page.body].winfo_reqwidth.return_value=500
+        for height in (610,900,610):
+            page.scroll.reset_mock()
+            desktop.layout_workspace(layout,1080,height,70,47)
+            self.assertEqual(page.scroll.place.called,height==610)
+            self.assertEqual(page.scroll.place_forget.called,height==900)
+            if height==900:
+                page.view.yview_moveto.assert_called_with(0)
         with tempfile.TemporaryDirectory() as tmp, patch.object(os, "execvpe") as restart, patch.dict(sys.modules,{"updates":updates}):
             base = Path(tmp).resolve()
             iso = base/"Return to Arms.iso"

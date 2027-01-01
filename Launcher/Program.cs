@@ -1494,9 +1494,9 @@ partial class Champions {
             AccessibleName="Options scroll bar";
             BackColor=ink;
         }
-        public void Configure(int content,int viewport){
+        public void Configure(int content,int viewport,bool reset){
             Maximum=Math.Max(0,content-viewport);
-            MoveTo(0);
+            MoveTo(reset?0:Value);
         }
         public void MoveTo(int position){
             Value=Math.Clamp(position,0,Maximum);

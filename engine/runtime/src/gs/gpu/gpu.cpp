@@ -2128,11 +2128,9 @@ void loadFinishes(){
 }
 // The visible plaque excludes the PNG's transparent margins. Both renderers
 // use the same disc placement, but native UI samples a single progressive page.
-bool rebornTitle(bool pal,bool progressive,unsigned pitch,std::vector<std::uint32_t>& atlas){
-    std::vector<std::uint32_t> src;
-    unsigned width=0,height=0;
-    if(!decode_png_rgba_ps2("assets/champions-reborn.png",width,height,src,progressive) ||
-       width!=2172 || height!=724)return false;
+static void sampleTitle(std::span<const std::uint32_t> src,bool pal,bool progressive,
+                        unsigned pitch,std::vector<std::uint32_t>& atlas){
+    constexpr unsigned width=2172;
     const unsigned span=4*(pal?279:349),rows=(progressive?8:4)*(pal?54:47);
     const unsigned top=progressive?24:12,left=4*(pal?4:5);
     for(unsigned y=0;y<rows;++y){
@@ -2142,6 +2140,13 @@ bool rebornTitle(bool pal,bool progressive,unsigned pitch,std::vector<std::uint3
             row[x]=src[sy*width+22+(2*x+1)*2128/(2*span)];
         if(!progressive)std::copy_n(row,span,row+4*(pal?62:54)*pitch);
     }
+}
+bool rebornTitle(bool pal,bool progressive,unsigned pitch,std::vector<std::uint32_t>& atlas){
+    std::vector<std::uint32_t> src;
+    unsigned width=0,height=0;
+    if(!decode_png_rgba_ps2("assets/champions-reborn.png",width,height,src,progressive) ||
+       width!=2172 || height!=724)return false;
+    sampleTitle(src,pal,progressive,pitch,atlas);
     return true;
 }
 
@@ -2152,7 +2157,7 @@ struct UiPack {
     std::unordered_map<std::uint64_t,Texture> pages;
     std::unordered_set<std::uint64_t> logged;
     Texture title;
-    bool triedTitle{};
+    std::vector<std::uint32_t> titleSource;
     static bool titleSize(const Texture& t){
         return (t.width==360 && t.height==110) || (t.width==288 && t.height==125);
     }
@@ -2160,22 +2165,27 @@ struct UiPack {
         // Only replace the US and PAL title pages, never other sprites of this size.
         const bool pal=src.width==288;
         if(id!=(pal?0x1c1bc7bd86d8d7baull:0xeb804a55bac36366ull))return nullptr;
-        if(!triedTitle){
-            triedTitle=true;
-            std::vector<std::uint32_t> words(src.width*src.height*16);
-            if(rebornTitle(pal,true,src.width*4,words)){
-                title.width=src.width*4;
-                title.height=src.height*4;
-                title.rgba.resize(words.size());
-                std::memcpy(title.rgba.data(),words.data(),words.size()*4);
-            }
+        if(!titleSource.empty()){
+            title.width=src.width*4;
+            title.height=src.height*4;
+            std::vector<std::uint32_t> words(title.width*title.height);
+            sampleTitle(titleSource,pal,true,title.width,words);
+            title.rgba.resize(words.size());
+            std::memcpy(title.rgba.data(),words.data(),words.size()*4);
+            std::vector<std::uint32_t>().swap(titleSource);
         }
         return title.rgba.empty()?nullptr:&title;
     }
     bool trace{};
     void load(){
         pages.clear(); logged.clear();
-        title={}; triedTitle=false;
+        title={};
+        // Video mode is not yet known at device creation. Decode once now
+        // and crop to the actual disc page when the first title arrives.
+        unsigned w=0,h=0;
+        if(!visual::nativeStartup ||
+           !decode_png_rgba_ps2("assets/champions-reborn.png",w,h,titleSource,true) ||
+           w!=2172 || h!=724)titleSource.clear();
         trace=os::env("RTA_UI_TRACE")=="1";
         auto directory=os::env("RTA_UI_DIR");
         if(directory.empty() || !visual::nativeStartup)return;
@@ -5895,14 +5905,9 @@ namespace { void displayNativeUI(WGPURenderPassEncoder rp){native_frame::device.
 // The scripted IPU movie writes the original display surface directly.
 // An empty native list alone is never a reason to display old VRAM.
 static bool openingInventory=false;
-static unsigned feedbackWeight=0;
-void inventoryFeedback(unsigned weight){
-    // One resolve is tiled into many sprites. Apply FIX only once per field.
-    if(openingInventory && weight<128)feedbackWeight=weight;
-}
-static bool originalEffect=false,scriptedVideo=false,originalInventory=false;
+static bool loading=false,scriptedVideo=false,inventoryActive=false;
 static bool directPicture(){
-    return !originalEffect && !scriptedVideo && !originalInventory && mesh::terrainPass=="native-only" && scene::directDevice.load(std::memory_order_relaxed)
+    return mesh::terrainPass=="native-only" && scene::directDevice.load(std::memory_order_relaxed)
         && bridge::enabled() && (visual::flags()&visual::renderer);
 }
 // Only Native gameplay opts into extra coverage when shrinking the
@@ -5925,8 +5930,8 @@ struct PendingLayout {
 static PendingLayout partial;
 bool deferInterface(ui::List& list,unsigned w,unsigned h,std::uint64_t tick,unsigned epoch,std::uint64_t area){
     const auto& last=native_frame::completed;
-    if(g_live || !directPicture() || openingInventory || !w || !h || list.originalInventory ||
-       list.originalEffect || list.scriptedVideo || list.opening || list.seedInventory || list.primeInventory ||
+    if(g_live || !directPicture() || openingInventory || !w || !h || list.inventoryActive ||
+       list.loading || list.scriptedVideo || list.opening || list.primeInventory ||
        !last.deferLayers(list,w,h,tick,epoch,area))return false;
     partial.take(list,tick,epoch,area);
     // No new snapshot. The display clock may still finish the previous
@@ -5946,54 +5951,27 @@ void drawInterface(ui::List& list,unsigned w,unsigned h,std::uint64_t tick,unsig
     if(scriptedVideo!=list.scriptedVideo){
         scriptedVideo=list.scriptedVideo;
         if(os::env("RTA_ENGINE_STATS")=="1")
-            std::fprintf(stderr,"[scripted-video] original=%u serial=%llu\n",
+            std::fprintf(stderr,"[scripted-video] source=ipu active=%u serial=%llu\n",
                 unsigned(scriptedVideo),static_cast<unsigned long long>(list.serial));
     }
-    openingInventory=list.opening && (list.primeInventory || list.originalInventory);
-    if(originalInventory!=list.originalInventory){
-        originalInventory=list.originalInventory;
+    openingInventory=list.opening && (list.primeInventory || list.inventoryActive);
+    if(inventoryActive!=list.inventoryActive){
+        inventoryActive=list.inventoryActive;
         g_have_previous=false; // Never weave a world field into the menu or vice versa.
         if(os::env("RTA_ENGINE_STATS")=="1")
-            std::fprintf(stderr,"[inventory-pass] original=%u serial=%llu\n",
-                unsigned(originalInventory),static_cast<unsigned long long>(list.serial));
+            std::fprintf(stderr,"[inventory-pass] reborn=%u serial=%llu\n",
+                unsigned(inventoryActive),static_cast<unsigned long long>(list.serial));
     }
-    if(originalEffect!=list.originalEffect){
-        originalEffect=list.originalEffect;
+    if(loading!=list.loading){
+        loading=list.loading;
         g_have_previous=false;
         if(os::env("RTA_ENGINE_STATS")=="1")
-            std::fprintf(stderr,"[effect-pass] original=%u serial=%llu\n",unsigned(originalEffect),static_cast<unsigned long long>(list.serial));
+            std::fprintf(stderr,"[loading-pass] active=%u serial=%llu\n",unsigned(loading),static_cast<unsigned long long>(list.serial));
     }
     f.direct=directPicture();
     if(f.direct)f.presentationGain=list.worldGain/128.f;
-    if(scriptedVideo || originalInventory || originalEffect){
+    if(scriptedVideo){
         f.clear();
-        if(originalInventory && list.inventoryGrid && !scriptedVideo && !originalEffect &&
-           list.turntable(float(w),float(h))){
-            // Only recompose the item grid. The disc owns the header,
-            // turntable and footer, including labels across the centre.
-            // The grid's bottom fade spans the scroll area in both regions.
-            f.w=w;f.h=h;f.tick=tick;f.epoch=epoch;
-            unsigned l=0,r=w,t=0,b=2*h;
-            for(const auto& q:list.sprites){
-                if(q.label)continue;
-                if(q.layer==4 && q.Y-q.y==1 && q.X-q.x>.75f*w && q.X<=0 && q.y>0){
-                    l=unsigned(std::max(0.f,q.x+w));r=unsigned(q.X+w);
-                    b=std::min(b,unsigned(q.y+h));
-                }
-                if(q.layer==5 && q.x==-float(w) && q.X==0 && q.y<0 && q.Y-q.y<=32)
-                    t=std::max(t,unsigned(std::max(0.f,q.y+h)));
-                if(q.layer==6 && q.y>.75f*h && q.Y-q.y<=20 && q.x<=0 && q.X>=0)
-                    b=std::min(b,unsigned(q.y+h));
-            }
-            for(auto& q:list.sprites){
-                q.left=std::max(q.left,l);q.right=std::min(q.right,r);
-                q.top=std::max(q.top,t);q.bottom=std::min(q.bottom,b);
-            }
-            list.effects.clear();list.map.clear();list.water.clear();
-            f.direct=true;
-            f.appendInterface(list);
-            f.direct=false;
-        }
         return;
     }
     static bool reported=os::env("RTA_ENGINE_STATS")!="1";
@@ -6008,6 +5986,9 @@ void drawInterface(ui::List& list,unsigned w,unsigned h,std::uint64_t tick,unsig
        ((!list.detached && list.sprites.empty()) ||
         (native_frame::completed.world && f.actors && !list.turntable(float(w),float(h)) && !list.primeInventory))){
         f.clear();
+        // A blank native field still has a valid viewport. Clear it even
+        // when the guest has disabled both legacy display circuits.
+        f.w=w;f.h=h;f.outputHeight=list.outputHeight;
         f.direct=true;
         return;
     }
@@ -6071,7 +6052,7 @@ void serviceSceneDeadline(unsigned epoch,std::uint64_t tick,std::uint64_t zone){
 }
 bool ownsPicture(){
     const auto& f=native_frame::building;
-    return f.direct || directPicture();
+    return !scriptedVideo && (f.direct || directPicture());
 }
 bool beginModels(unsigned w,unsigned h){
     if(g_live || !w || !h)return false;
@@ -6100,21 +6081,26 @@ void sealNativeFrame(std::uint64_t tick,unsigned epoch,std::uint64_t area){
             f.coverage,previous.coverage,int(split),f.world,f.actors,int(f.failed));
     // Allow one submission and two alternating display fields before scanout.
     // Let those draws run while retaining the last complete native image.
-    const bool warming=originalEffect && previous.direct && previous.epoch==epoch &&
+    const bool warming=loading && !previous.vertices.empty() && previous.direct && previous.epoch==epoch &&
                        tick>previous.tick && tick-previous.tick<=3;
-    // Fade the last complete scene while the inventory prepares its own
-    // display buffers. Never retain a frame across a restore or area change.
-    const bool backdrop=openingInventory && previous.direct && previous.world &&
+    // Fade the last complete world or turntable in Reborn. Never reuse
+    // another area's image, or a frame from before a state restore.
+    // Turntables have no terrain zone. Remember their owning world separately.
+    static std::uint64_t previousArea{};
+    const bool backdrop=openingInventory && previous.direct && (previous.world || previous.sprites) &&
         previous.epoch==epoch && tick>previous.tick && tick-previous.tick<=64 &&
-        area && previous.zone==area;
-    if(backdrop)previous.presentationGain*=1-feedbackWeight/128.f;
-    feedbackWeight=0;
+        area && previousArea==area;
+    if(backdrop){
+        auto elapsed=std::min<std::uint64_t>(tick-previous.tick,20);
+        previous.presentationGain=1.f-float(elapsed)/20.f;
+    }
     if(split || warming || backdrop){
         native_frame::history.reset();
         native_frame::history.geometry.clear();
         f.clear();
         return;
     }
+    previousArea=area;
     native_frame::history.prepare(native_frame::completed,f,native_frame::now(),native_frame::refresh(),g_options.pal);
     std::swap(native_frame::building,native_frame::completed);
     ++native_frame::serial;
@@ -7627,6 +7613,12 @@ bool attach_surface(const SurfaceTarget &target) {
     bd.entryCount = 2;
     bd.entries = be;
     g_blit_group = wgpuDeviceCreateBindGroup(g_device, &bd);
+    // Compile the Reborn pipelines once the swapchain format is known,
+    // before the first interactive frame blocks on shader creation.
+    if(g_blit && visual::nativeStartup && !g_live && !native_frame::device.pipeline){
+        native_frame::configureDevice();
+        native_frame::device.init();
+    }
     return g_blit != nullptr;
 }
 
@@ -7759,6 +7751,12 @@ void push_display(const DisplaySource &src, std::uint32_t scratch_at, std::uint3
         }
     }
     auto& f=native_frame::completed;
+    // IPU movies arrive as decoded display fields, not scene geometry.
+    // Keep their weave and crop independent of the gameplay renderer.
+    if(scriptedVideo && directPicture()){
+        g_commands.push_back({kDisplay, (src.width * g_scale + 7) / 8, (src.height * g_scale + 7) / 8, param});
+        return;
+    }
     // The game can change display rectangles while loading. Direct frames
     // are already in normalized device coordinates, independent of the crop.
     bool native=mesh::nativeFrame && (f.direct || (src.width==f.w && src.height/2<=f.h && src.height/2+2>=f.h))
@@ -7775,19 +7773,15 @@ void push_display(const DisplaySource &src, std::uint32_t scratch_at, std::uint3
         wgpuCommandBufferRelease(clear);wgpuCommandEncoderRelease(encoder);
         return;
     }
-    // The opening fade can retain a direct world frame while the disc
-    // primes the inventory. Only combine a completed UI with the disc.
-    const bool inventoryUI=originalInventory && !f.direct && f.sprites;
-    bool overlay=inventoryUI || mesh::terrainPass=="native";
-    // Explicit disc passes already report their own entry and exit.
-    if(!native && !originalInventory && !originalEffect && mesh::terrainPass=="native-only" && os::env("RTA_ENGINE_STATS")=="1")
+    bool overlay=mesh::terrainPass=="native";
+    if(!native && !scriptedVideo && mesh::terrainPass=="native-only" && os::env("RTA_ENGINE_STATS")=="1")
         std::fprintf(stderr,"[native-fallback] source=%ux%u target=%ux%u failed=%u vertices=%zu\n",
             src.width,src.height,f.w,f.h,unsigned(f.failed),f.vertices.size());
     if(!native || overlay)
         g_commands.push_back({kDisplay, (src.width * g_scale + 7) / 8, (src.height * g_scale + 7) / 8, param});
     if(native){
         submit();post::drain();
-        native_frame::draw(f,src.width*g_scale,src.height*g_scale,scratch_at,overlay,window,inventoryUI);
+        native_frame::draw(f,src.width*g_scale,src.height*g_scale,scratch_at,overlay,window,false);
         static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
         if(stats)std::fprintf(stderr,"[native-frame] display=%u terrain=%u actors=%u sky=%u vertices=%zu sprites=%u overlay=%u edges=%zu\n",
             src.fbp,f.world,f.actors,f.sky,f.vertices.size(),f.sprites,unsigned(overlay),f.edges.size());
@@ -7959,7 +7953,7 @@ bool present(const DisplaySource &src) {
     log.skipped(false);
     const std::uint32_t current = field_base(g_field), previous = field_base(g_field + 1);
     static const bool weave_off = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
-    const bool blend = !(mesh::nativeFrame && (directPicture() || native_frame::completed.direct || native_frame::completed.world || native_frame::completed.actors || native_frame::completed.sky || (native_frame::completed.sprites && !originalInventory))) && src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !weave_off;
+    const bool blend = !(mesh::nativeFrame && ((!scriptedVideo && directPicture()) || native_frame::completed.direct || native_frame::completed.world || native_frame::completed.actors || native_frame::completed.sky || native_frame::completed.sprites)) && src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !weave_off;
     const std::uint32_t param = display_params(src, current);
     auto prepare=[&]{
         push_display(src, current, param,true);

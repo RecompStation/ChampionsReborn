@@ -55,11 +55,14 @@ fn hud(pos:vec2u, base:vec4f) -> vec4f {
 )WGSL";
 static engine::render::gpu::Device device;
 static Residency resident;
-static void draw(const Frame& f,unsigned w,unsigned h,unsigned at,bool overlay,bool window,bool inventoryUI){
+static void configureDevice(){
     device.g_device=g_device;
     device.g_queue=g_queue;
     device.output=statusShader;
     device.displayFormat=g_surface_format;
+}
+static void draw(const Frame& f,unsigned w,unsigned h,unsigned at,bool overlay,bool window,bool inventoryUI){
+    configureDevice();
     static const bool profile=os::env("RTA_PASS_PROFILE")=="1";
     static const bool trace=os::env("RTA_PACING_TRACE")=="1";
     if(profile && g_timestamps && !device.timestampNs)device.timestampNs=wgpuQueueGetTimestampPeriod(g_queue);

@@ -1034,35 +1034,6 @@ struct RtaOptions {
             }
             if(ld8(base+0x8f))rows[count++]={};
         }
-        // A gameplay Gate prop takes ownership of the entire GS frame.
-        // Keep this cosmetic flash on the native stage, behind the UI.
-        void drawGate()const{
-            if(!beamRemaining)return;
-            static const auto rays=[]{
-                auto tex=std::make_shared<ui::Texture>();
-                tex->width=256;tex->height=128;
-                for(int j=0;j<128;++j)for(int i=0;i<256;++i){
-                    float x=(i-127.5f)/128.f,y=j/127.f;
-                    float streak=std::pow(std::abs(std::sin(i*.39f)*std::cos(i*.17f)),4.f);
-                    float glow=(1-x*x)*(1-x*x)*std::clamp((1-y-.09f*x*x)*9,0.f,1.f);
-                    float alpha=glow*(.32f+.68f*streak+.46f*y*y);
-                    tex->rgba.push_back({255,255,255,static_cast<std::uint8_t>(175*alpha)});
-                }
-                return tex;
-            }();
-            float t=float(beamRemaining)/beamTicks;
-            float pulse=std::min(1.f,(1-t)*5.f)*t;
-            ui::LayerQuad beam{};
-            beam.image=rays;beam.additive=true;
-            unsigned tint=0x00fa7e56u|(unsigned(128*pulse)<<24);
-            for(unsigned i=0;i<4;++i){
-                float width=(i&2?106.f:135.f)*(.72f+.28f*t);
-                float x=54.f+(i&1?width:-width);
-                beam.p[i]={x*(rta_layout::pal?1.6f:2.f),(i&2?110.f:-224.f)*(rta_layout::pal?256.f/224:1.f),
-                           i&1?255.f:0.f,i&2?127.f:0.f,tint,1.f};
-            }
-            ui::source.pending.effects.push_back(beam);
-        }
         int input(Cpu& caller){
             unsigned slot=ld8(base);
             if(slot>=4)return 0;
@@ -1100,7 +1071,20 @@ struct RtaOptions {
                 shown=target;
                 st8(rec,target);st8(rec+11,body(target));
                 stage();
-                if(model!=target && selected && !beamRemaining)beamRemaining=beamTicks;
+                if(model!=target && selected && !beamRemaining){
+                    Painter p(caller);
+                    // Spawn only the gate scroll's timed beam. The gameplay gate
+                    // object itself has no update/cleanup in the creation scene.
+                    p.invoke(rta_layout::pal?0x14fda8:0x14fdb8,{0x70});
+                    if(auto fx=p.c.r[2].w[0]){
+                        for(unsigned i=0;i<3;++i)st32(p.buf+4*i,0x3f800000);
+                        // Share a running beam across rapid moves to avoid additive whiteout.
+                        beamRemaining=beamTicks;
+                        p.c.f[12]=0x3f800000;
+                        for(unsigned i=0;i<3;++i)st32(p.buf+16+4*i,std::bit_cast<unsigned>(scene::raceStage.xyz[i]));
+                        p.invoke(rta_layout::pal?0x1f3a78:0x1f2cf0,{fx,p.buf+16,beamTicks,86,126,250,p.buf});
+                    }
+                }
             }
             if(press&(ld32(rta_layout::yes)|ld32(rta_layout::back))){
                 shown=0;
@@ -1202,7 +1186,6 @@ struct RtaOptions {
             st32(p.sp,0);
             p.invoke(rta_layout::lobbyPanel,{9,24,170,372,6,0x80808080,0,0});
             p.invoke(rta_layout::lobbyPanel,{461,24,172,372,6,0x80808080,0,0});
-            drawGate();
             return true;
         }
     } racePicker;

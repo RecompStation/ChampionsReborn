@@ -5,7 +5,6 @@
 #include "ps2/disc.hpp"
 #include "ps2/rta_archive.hpp"
 #include "ps2/rta_drop.hpp"
-#include "ps2/rta_comfort.hpp"
 #include "champions/content.hpp"
 #include "ps2/cpu.hpp"
 #include "ps2/memory.hpp"
@@ -2748,9 +2747,7 @@ inline bool consumeRecord(Cpu& c,bool pal){
     // The inventory turntable and item highlight share one ordered draw
     // list. Keep the original links while a local pane is being built.
     const auto roster=Roster::from(pal?0x450ac0:0x44f1c0);
-    // Model previews and their shadows belong to the direct widget list.
-    // A linked disc pane bypasses that list and can only draw stock icons.
-    if(linkedPane || (!comfort::models3D && !merchantTransition.active(roster) &&
+    if(linkedPane || (!merchantTransition.active(roster) &&
        (bridge::inventoryFields || inventoryTransition.active(roster) ||
         (ld32(roster.pane)<4 && ld32(roster.pane-0x12c))))){
         linkedPane=true;
@@ -2937,7 +2934,7 @@ inline void snapshot(unsigned records,const char* edition){
         ui::source.pending.seedInventory=fading && age==0 && bridge::inventoryFields && !detached;
         ui::source.pending.primeInventory=!merchant && (bridge::inventoryFields || (fading && age<InventoryTransition::fields));
         if(bridge::inventoryFields)--bridge::inventoryFields;
-        ui::source.pending.originalInventory=!comfort::models3D && ((fading && !returning && age>=InventoryTransition::fields) || (inventory && linkedPane)) && !detached &&
+        ui::source.pending.originalInventory= ((fading && !returning && age>=InventoryTransition::fields) || (inventory && linkedPane)) && !detached &&
             directModels() && directDevice.load(std::memory_order_relaxed);
         rosterActors(desc,inventory);
         if(!inventory){

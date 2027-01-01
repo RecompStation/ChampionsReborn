@@ -528,7 +528,17 @@ static void tooltips(unsigned hero){
         icons.back().X=60;
         icons.back().Y=100;
         icons.back().color=0x8040b0ff;
+        const auto count=icons.size();
+        if(selected && definition){
+            auto stencil=icons.back();
+            for(int i=0;i<100;i++){
+                stencil.x=float(i%10)-5;
+                stencil.y=float(i/10)-5;
+                icons.push_back(stencil);
+            }
+        }
         newGear::finishIcon(bag,bag+72,selected);
+        assert(icons.size()==count && icons.back().x==0 && icons.back().y==0);
         assert(icons.back().color==0x8040b0ff);
         auto image=icons.back().image;
         icons.pop_back();
@@ -537,6 +547,21 @@ static void tooltips(unsigned hero){
     assert(!previewIcon(sword,false));
     comfort::models3D=true;
     assert(!previewIcon(0,true));
+    // The same sword alternates between the two packed fields. Its model
+    // must occupy one fixed rectangle, including during hover.
+    auto packed=std::make_shared<ps2::ui::Texture>();
+    packed->width=27;packed->height=102;
+    for(bool selected:{false,true})for(bool odd:{false,true}){
+        auto& icons=ps2::ui::source.pending.sprites;
+        st32(bag+72,sword);
+        newGear::beginIcon();
+        auto& q=icons.emplace_back();
+        q.image=packed;q.X=54;q.y=odd?-120:-122;q.Y=q.y+102;
+        q.U=27;q.v=odd?51.25f:0.f;q.V=q.v+51;
+        newGear::finishIcon(bag,bag+72,selected);
+        assert(q.linearPanel && q.image!=packed && q.y==-122 && q.Y==-20);
+        icons.pop_back();
+    }
     unsigned previews=0;
     for(unsigned id=0;id<607;++id){
         auto def=sword-15*64+id*64;

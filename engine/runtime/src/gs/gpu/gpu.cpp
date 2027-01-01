@@ -5965,7 +5965,37 @@ void drawInterface(ui::List& list,unsigned w,unsigned h,std::uint64_t tick,unsig
     }
     f.direct=directPicture();
     if(f.direct)f.presentationGain=list.worldGain/128.f;
-    if(scriptedVideo || originalInventory || originalEffect){f.clear();return;}
+    if(scriptedVideo || originalInventory || originalEffect){
+        f.clear();
+        if(originalInventory && list.inventoryGrid && !scriptedVideo && !originalEffect &&
+           list.turntable(float(w),float(h))){
+            // Only recompose the item grid. The disc owns the header,
+            // turntable and footer, including labels across the centre.
+            // The grid's bottom fade spans the scroll area in both regions.
+            f.w=w;f.h=h;f.tick=tick;f.epoch=epoch;
+            unsigned l=0,r=w,t=0,b=2*h;
+            for(const auto& q:list.sprites){
+                if(q.label)continue;
+                if(q.layer==4 && q.Y-q.y==1 && q.X-q.x>.75f*w && q.X<=0 && q.y>0){
+                    l=unsigned(std::max(0.f,q.x+w));r=unsigned(q.X+w);
+                    b=std::min(b,unsigned(q.y+h));
+                }
+                if(q.layer==5 && q.x==-float(w) && q.X==0 && q.y<0 && q.Y-q.y<=32)
+                    t=std::max(t,unsigned(std::max(0.f,q.y+h)));
+                if(q.layer==6 && q.y>.75f*h && q.Y-q.y<=20 && q.x<=0 && q.X>=0)
+                    b=std::min(b,unsigned(q.y+h));
+            }
+            for(auto& q:list.sprites){
+                q.left=std::max(q.left,l);q.right=std::min(q.right,r);
+                q.top=std::max(q.top,t);q.bottom=std::min(q.bottom,b);
+            }
+            list.effects.clear();list.map.clear();list.water.clear();
+            f.direct=true;
+            f.appendInterface(list);
+            f.direct=false;
+        }
+        return;
+    }
     static bool reported=os::env("RTA_ENGINE_STATS")!="1";
     if(!reported){
         std::fprintf(stderr,"[presentation] pass=%s device=%u flags=%u initial=%u bridge=%u\n",
@@ -7745,7 +7775,10 @@ void push_display(const DisplaySource &src, std::uint32_t scratch_at, std::uint3
         wgpuCommandBufferRelease(clear);wgpuCommandEncoderRelease(encoder);
         return;
     }
-    bool overlay=mesh::terrainPass=="native";
+    // The opening fade can retain a direct world frame while the disc
+    // primes the inventory. Only combine a completed UI with the disc.
+    const bool inventoryUI=originalInventory && !f.direct && f.sprites;
+    bool overlay=inventoryUI || mesh::terrainPass=="native";
     // Explicit disc passes already report their own entry and exit.
     if(!native && !originalInventory && !originalEffect && mesh::terrainPass=="native-only" && os::env("RTA_ENGINE_STATS")=="1")
         std::fprintf(stderr,"[native-fallback] source=%ux%u target=%ux%u failed=%u vertices=%zu\n",
@@ -7754,7 +7787,7 @@ void push_display(const DisplaySource &src, std::uint32_t scratch_at, std::uint3
         g_commands.push_back({kDisplay, (src.width * g_scale + 7) / 8, (src.height * g_scale + 7) / 8, param});
     if(native){
         submit();post::drain();
-        native_frame::draw(f,src.width*g_scale,src.height*g_scale,scratch_at,overlay,window);
+        native_frame::draw(f,src.width*g_scale,src.height*g_scale,scratch_at,overlay,window,inventoryUI);
         static const bool stats=os::env("RTA_ENGINE_STATS")=="1";
         if(stats)std::fprintf(stderr,"[native-frame] display=%u terrain=%u actors=%u sky=%u vertices=%zu sprites=%u overlay=%u edges=%zu\n",
             src.fbp,f.world,f.actors,f.sky,f.vertices.size(),f.sprites,unsigned(overlay),f.edges.size());
@@ -7926,7 +7959,7 @@ bool present(const DisplaySource &src) {
     log.skipped(false);
     const std::uint32_t current = field_base(g_field), previous = field_base(g_field + 1);
     static const bool weave_off = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
-    const bool blend = !(mesh::nativeFrame && (directPicture() || native_frame::completed.direct || native_frame::completed.world || native_frame::completed.actors || native_frame::completed.sky || native_frame::completed.sprites)) && src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !weave_off;
+    const bool blend = !(mesh::nativeFrame && (directPicture() || native_frame::completed.direct || native_frame::completed.world || native_frame::completed.actors || native_frame::completed.sky || (native_frame::completed.sprites && !originalInventory))) && src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !weave_off;
     const std::uint32_t param = display_params(src, current);
     auto prepare=[&]{
         push_display(src, current, param,true);

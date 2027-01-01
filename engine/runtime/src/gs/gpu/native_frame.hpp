@@ -55,7 +55,7 @@ fn hud(pos:vec2u, base:vec4f) -> vec4f {
 )WGSL";
 static engine::render::gpu::Device device;
 static Residency resident;
-static void draw(const Frame& f,unsigned w,unsigned h,unsigned at,bool overlay,bool window){
+static void draw(const Frame& f,unsigned w,unsigned h,unsigned at,bool overlay,bool window,bool inventoryUI){
     device.g_device=g_device;
     device.g_queue=g_queue;
     device.output=statusShader;
@@ -91,7 +91,7 @@ static void draw(const Frame& f,unsigned w,unsigned h,unsigned at,bool overlay,b
     const auto planned=profile?now():0;
     // Empty widget lists are intentional during direct-mode camera transitions.
     bool submitted=device.draw(batch,resident,w,h,g_scratch,at,overlay,!f.direct && !f.sprites,
-                window && f.direct && !overlay && (visual::uiQuality(visual::flags()) || (visual::flags()&(visual::scalable|visual::uiPack))),serial);
+                window && f.direct && !overlay && (visual::uiQuality(visual::flags()) || (visual::flags()&(visual::scalable|visual::uiPack))),serial,inventoryUI);
     if(profile)std::fprintf(stderr,"[cpu-scene] %llu %llu %zu %zu %u %u\n",
         (unsigned long long)(planned-before),(unsigned long long)(now()-planned),
         batch.vertices.size(),resident.draws.size(),w,h);

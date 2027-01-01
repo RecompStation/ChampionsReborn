@@ -1,3 +1,16 @@
+# Champions Reborn 0.6.0
+
+- **Save and resume faster.** Activate a savepoint once. The first save creates a slot and later saves update only that playthrough. In local play, choose **Pause → Options → Next save → New slot** for a separate checkpoint. Online, the host saves for the party. Each player should wait for their own **Game saved** message.
+- **Continue** previews and resumes your latest playable world. Open **Character Statistics** from the pause menu to see playtime, campaign checkpoints and recorded difficulty clears. New statistics start tracking with this update.
+- **Manage equipment.** Tap pickup to collect gear or hold to equip it. Compare both hands, return to your last inventory tab and see a warning near the weight limit. Under **Options → Visual → Loot and inventory**, you can turn off the gold flash for new gear or enable rotating 3D item previews. Previews use base models and keep icons for items without a model.
+- **Adjust controls.** Controller prompts now follow the device in use. Gameplay options include Hold to attack, Toggle block and camera sensitivity. You can also adjust vibration and mute the game when switching windows.
+- **Play together.** Copy the room code, spot the host by the crown and scroll through chat history with optional timestamps. Changing the minimap now affects only your view.
+- **Set up your game.** The launcher adds graphics presets, automatic saving for display and visual settings, and a shortcut to F12 screenshots.
+
+Use **Check for updates** and let the launcher rebuild if prompted. Keep your ISOs available and update everyone before joining a room. Back up your Universal save folder before upgrading. Separate checkpoints still share hero progress.
+
+Linux support remains experimental. Setup checks do not verify gameplay on Linux or Steam Deck.
+
 # Champions Reborn 0.5.0
 
 - Host online parties of up to eight in Return to Arms and Champions of Norrath through **Play**. Set **Max Players** in the lobby. Guests automatically use the room size, and the host can start alone.

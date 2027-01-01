@@ -278,7 +278,10 @@ struct RtaOptions {
                 st8(borrowed,skills::registry().base(pick.job));
                 return false;
             }
-            if(pick.choosing && (buttons&ld32(rta_layout::back)))return false;
+            if(pick.choosing && (buttons&ld32(rta_layout::back))){
+                scene::raceStage.job=~0u;
+                return false;
+            }
             Grid grid(pick);
             if(!grid.count)return false;
             int hover=pointer::takeHover(frames_run(),rec,grid.first(),pointer::Screen::classes);
@@ -286,6 +289,7 @@ struct RtaOptions {
             if(hover>=0 && unsigned(hover)<grid.count && unsigned(hover)-grid.first()<pointer::ClassGrid::capacity)
                 index=unsigned(hover);
             pick.job=grid.jobs[index];
+            scene::raceStage.job=pick.job;
             auto profile=skills::registry().profile(pick.job);
             pick.choosing=!(buttons&ld32(rta_layout::yes));
             for(unsigned i=0;i<4;++i)st8(rec+5+i,profile?profile->stats[i]:ld32(rta_layout::baseStats+16*pick.job+4*i));
@@ -1017,6 +1021,7 @@ struct RtaOptions {
             for(unsigned i=0;i<3;++i)
                 view.xyz[i]=std::bit_cast<float>(ld32(anchor+16+4*i))+offset[i];
             if(view.actor!=target || !view.live()){
+                view.job=~0u;
                 view.changed=frame_count();
                 view.pending=false;
             }
@@ -1024,6 +1029,10 @@ struct RtaOptions {
             view.model=body(model);
             view.frame=frame_count();
             view.picker=state<=1;
+            if(view.picker){
+                view.job=~0u;
+                view.gesture=0;
+            }
         }
         void populate(unsigned model){
             count=first=index=gender=0;

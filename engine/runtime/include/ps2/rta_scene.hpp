@@ -261,6 +261,19 @@ struct RaceStage {
     std::uint64_t frame{};
     float xyz[3]{};
     bool picker{};
+    unsigned job=~0u,gesture{};
+    static constexpr unsigned introFlags=0x0e;
+    std::uint64_t gestureStart{};
+    // Out-of-view actors enqueue the voiced intro but never advance
+    // its fade or clock. Only drive this parked, non-looping layer.
+    void intro(unsigned clip,float& clock,float& fade){
+        const auto now=frame_count();
+        if(gesture!=clip || now<gestureStart){gesture=clip;gestureStart=now;}
+        float elapsed=float(now-gestureStart)*(g_options.pal?1.2f:1.f);
+        float duration=float(ld32(clip+4));
+        clock=std::min(elapsed,duration);
+        fade=std::clamp(std::min(elapsed,duration-elapsed)/12.f,0.f,1.f);
+    }
     // Some carousel actors stop ticking outside their original camera stop.
     // Preserve live gestures, but continue a parked idle on the preview clock.
     std::uint64_t changed{};
@@ -287,6 +300,8 @@ struct RaceStage {
 inline RaceStage raceStage;
 // The disc restores its default template before the return flight clears the stage.
 inline std::uint64_t raceExitFrame{};
+inline const champions::animation::Rig* roomRig(unsigned,unsigned,unsigned);
+inline unsigned creationIdle(PreviewInput& view,unsigned skeleton);
 inline unsigned actionPose(unsigned skeleton,const float* root=nullptr,unsigned slot=4,unsigned race=~0u,unsigned job=~0u,PreviewInput* preview=nullptr,unsigned npc=0,sandbox_motion::Bytes parked={}){
     if(!valid(skeleton,40))return 0;
     unsigned layers=ld8(skeleton+4);
@@ -311,6 +326,9 @@ inline unsigned actionPose(unsigned skeleton,const float* root=nullptr,unsigned 
         if(i){
             float a=number(layer+8),b=number(layer+16);
             if(!std::isfinite(a) || !std::isfinite(b))return 0;
+            if(preview && raceStage.active(skeleton-276) && !raceStage.picker &&
+               flags==RaceStage::introFlags && clock==0 && a==0 && valid(clip,80))
+                raceStage.intro(clip,clock,a);
             weight=std::clamp(std::min(a,b),0.f,1.f);
             if(weight<.001f)continue;
             if(flags&256)weight=weight*weight*(3-2*weight);
@@ -375,6 +393,9 @@ inline unsigned actionPose(unsigned skeleton,const float* root=nullptr,unsigned 
         // Advance only the latter. The game's blend weights and gestures stay live.
         if(!i && preview && raceStage.active(skeleton-276) && action->frames)
             clock=raceStage.sample(clip,clock,action->frames);
+        if(preview && raceStage.active(skeleton-276) && flags==RaceStage::introFlags &&
+           clock>0 && frame_count()%30==0 && os::env("RTA_ENTITY_TRACE")=="1")
+            std::fprintf(stderr,"[creation-intro] race=%u clock=%.2f weight=%.2f\n",raceStage.model,clock,weight);
         if(!base)base=action;
         if(action->bones.size()!=base->bones.size() || !action->sample(clock,local))return 0;
         Rig::blend(state,local,unsigned(action->bones.size()),ld64(clip+72),weight,!i,flags&2048);
@@ -838,7 +859,7 @@ inline void selectCharacter(unsigned p,unsigned model,const float (&local)[12],c
             pose.count=idlePortrait(view,slot,race,p+276);
             models.entity[models.poses].portraitIdle=pose.count!=0;
         }else{
-            pose.count=0;
+            pose.count=raceStage.active(p)?creationIdle(view,p+276):0;
             std::copy_n(pose.base,16,view.camera);
         }
         std::copy_n(view.camera,16,pose.base);
@@ -968,6 +989,121 @@ inline bool attachHand(unsigned mesh,unsigned texture,unsigned body,unsigned gri
     if(hand.recover(player,slot))attach(0,0,body,grip,mask,race,false,&hand.asset);
     return false; // Never republish a compressed peer selector as local.
 }
+struct ItemArt {unsigned model{},texture{};};
+inline ItemArt resolveArt(unsigned base,const std::uint8_t* item,unsigned race,unsigned variant=0){
+    if(!art::library().empty()){
+        static const auto collection=[]{
+            room::items::Collection c;
+            auto raw=std::getenv("RTA_CONTENT_V1");
+            std::string_view data=raw?raw:"";
+            data=data.substr(0,data.find('~'));
+            auto bar=data.find('|',2);
+            if(bar!=data.npos)c.load(data.substr(bar+1));
+            return c;
+        }();
+        std::uint8_t starter[72]{};
+        if(variant && collection.applyStartingItem(variant,base,starter))item=starter;
+        if(!item)return {};
+        if(auto v=collection.identify(base,item)){
+            auto pick=[&](const char* slot,unsigned type){
+                auto p=race>=12?nullptr:art::get(v->assetId,slot+std::to_string(race),type);
+                return art::index(p?p:art::get(v->assetId,slot,type));
+            };
+            return {pick("model",3),pick("texture",1)};
+        }
+    }
+    return {};
+}
+inline ItemArt itemArt(unsigned item,unsigned race){
+    if(!item || !valid(item,68))return {};
+    unsigned base=ld32(item)-(g_options.pal?0x3f8f50:0x3f7650);
+    return resolveArt(base/64,g_ram+item,race);
+}
+// Creation previews share the inventory's disc directory. Cache selectors,
+// not EE addresses, and resolve the current grip on every animated pose.
+struct CreationKit {
+    FifthAsset main,off;
+    unsigned stance{},weapon{};
+    static FifthAsset load(unsigned id,unsigned race,unsigned variant){
+        constexpr unsigned count=607;
+        if(id>=count)return {};
+        unsigned def=(g_options.pal?0x3f8f50:0x3f7650)+64*id;
+        unsigned name=ld32(def+48);
+        if(!valid(name,64))return {};
+        std::string key;
+        for(unsigned i=0;i<64 && ld8(name+i);++i)key+=char(std::tolower(ld8(name+i)));
+        static const auto weapons=[]{
+            lmp::Directory d;
+            d.load("BG/DATA/WCACHE");
+            return d;
+        }();
+        auto pair=weapons.find(key,false);
+        if(!pair)return {};
+        auto mesh=pair->read(true),tex=pair->read(false);
+        if(mesh.size()<48 || tex.size()<768 || !mesh[18] || mesh[18]>32)return {};
+        FifthAsset asset;
+        asset.socket=mesh[19];
+        asset.hide=lmp::word(mesh,0);
+        unsigned hidden=~lmp::word(mesh,8);
+        if(ld8(def+28)==3 && (mesh[16]&2)){
+            constexpr unsigned styles[]={1,0,9,8,7,6,5,4,3,2,1,9};
+            auto row=16*mesh[33]+16*styles[race];
+            hidden=(hidden|lmp::word(mesh,row))&~lmp::word(mesh,row+8);
+        }
+        auto hash=std::uint64_t(champions::content::check(tex.data()+512,256))<<32;
+        for(unsigned i=0;i<mesh[18];++i){
+            if(i+1<mesh[18] && (hidden&(1u<<i)))continue;
+            unsigned first=lmp::word(mesh,40+4*i),end=lmp::word(mesh,44+4*i);
+            if(end>mesh.size() || end<first || end-first<64)continue;
+            auto& part=asset.parts.emplace_back();
+            part.bytes=end-first;
+            part.variant=hash|champions::content::check(mesh.data(),40);
+            std::memcpy(part.prefix,mesh.data()+first,64);
+        }
+        if(variant && !asset.parts.empty()){
+            auto art=resolveArt(id,nullptr,race,variant);
+            if(art.model)asset.parts.resize(1);
+            for(auto& part:asset.parts){part.artTexture=art.texture;part.artModel=art.model;}
+        }
+        return asset;
+    }
+    static const CreationKit* current(){
+        unsigned job=raceStage.job,race=raceStage.model;
+        if(job>=skills::classEnd || race>=12 || raceStage.picker)return nullptr;
+        // Stock allocator 1B16A8. Ranger and Berserker own two sets.
+        constexpr unsigned starter[]={36,75,15,0,112,36,70};
+        auto profile=skills::registry().profile(job);
+        unsigned base=skills::registry().base(job);
+        if(base>=std::size(starter))return nullptr;
+        unsigned id=profile && profile->weapon?profile->weapon:starter[base];
+        if(id==607)id=0;
+        unsigned shield=profile?profile->armor[0]:0;
+        unsigned weaponArt=profile?profile->startingItems[0]:0;
+        unsigned shieldArt=profile?profile->startingItems[1]:0;
+        static std::map<std::array<unsigned,5>,CreationKit> kits;
+        auto [it,inserted]=kits.try_emplace(std::array{race,id,shield,weaponArt,shieldArt});
+        auto& kit=it->second;
+        if(inserted){
+            kit.weapon=id;
+            kit.main=load(id,race,weaponArt);
+            unsigned kind=ld8((g_options.pal?0x3f8f50:0x3f7650)+64*id+30);
+            kit.stance=kind>=1 && kind<=4?kind:0;
+            if(!kit.stance && shield && shield<607)kit.off=load(shield,race,shieldArt);
+        }
+        return kit.main.parts.empty()?nullptr:&kit;
+    }
+};
+inline unsigned creationIdle(PreviewInput& view,unsigned skeleton){
+    auto kit=CreationKit::current();
+    if(!kit)return 0;
+    auto rig=roomRig(raceStage.model,kit->stance,0);
+    auto clip=ld32(skeleton+8);
+    if(!rig || !valid(clip,4) || ld32(clip)!=rig->bones.size() ||
+       !models.fits(unsigned(rig->bones.size()),true))return 0;
+    float time=float(std::fmod(double(frame_count())*(g_options.pal?.6:.5),rig->frames));
+    if(!view.sample(*rig,time) || !storePalette(view.palette.first(rig->bones.size())))return 0;
+    return unsigned(rig->bones.size());
+}
 // Character creation keeps five cached outfits, with eight part records
 // per outfit. Their keys are race descriptors, independent of actor order.
 struct Preview {
@@ -1075,7 +1211,14 @@ struct Preview {
             if(style<8 && tint<8 && !hidden(record,j))add(ld32(row+28+32*j+style*4),
                                      ld32(row+92+j*256+32*style+4*tint),true);
         }
-        for(unsigned j=0;j<8;j++){
+        auto kit=!record && raceStage.live() && raceStage.model==modelIndex?CreationKit::current():nullptr;
+        if(kit){
+            for(auto hand:{&kit->main,&kit->off})if(!hand->parts.empty()){
+                mask&=~hand->hide;
+                if(draw)attach(0,0,body,~0u,~0u,modelIndex,false,hand);
+            }
+        }
+        for(unsigned j=kit?3:0;j<8;j++){
             unsigned part=outfit+100*j;
             if(!ld32(part+96))continue;
             auto hand=!j && raceStage.live() && raceStage.model==modelIndex?selectionHand():nullptr;
@@ -1096,29 +1239,6 @@ struct Preview {
         return mask;
     }
 };
-struct ItemArt {unsigned model{},texture{};};
-inline ItemArt itemArt(unsigned item,unsigned race){
-    if(item && valid(item,68) && !art::library().empty()){
-        static const auto collection=[]{
-            room::items::Collection c;
-            auto raw=std::getenv("RTA_CONTENT_V1");
-            std::string_view data=raw?raw:"";
-            data=data.substr(0,data.find('~'));
-            auto bar=data.find('|',2);
-            if(bar!=data.npos)c.load(data.substr(bar+1));
-            return c;
-        }();
-        unsigned base=ld32(item)-(g_options.pal?0x3f8f50:0x3f7650);
-        if(auto v=collection.identify(base/64,g_ram+item)){
-            auto pick=[&](const char* slot,unsigned type){
-                auto p=race>=12?nullptr:art::get(v->assetId,slot+std::to_string(race),type);
-                return art::index(p?p:art::get(v->assetId,slot,type));
-            };
-            return {pick("model",3),pick("texture",1)};
-        }
-    }
-    return {};
-}
 inline void bindItemArt(unsigned first,unsigned item,unsigned race=~0u){
     if(first>=models.parts)return;
     auto art=itemArt(item,race);
@@ -1614,6 +1734,12 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
         }
         models.classify(first,kind);
         if(models.poses>first+1)models.classify(first+1,EntityKind::equipment,first);
+        if(trace && staged && frame_count()%10==0){
+            auto kit=CreationKit::current();
+            std::fprintf(stderr,"[creation-kit] frame=%u race=%u class=%u weapon=%u stance=%u grips=%u\n",
+                unsigned(frame_count()),raceStage.model,raceStage.job,kit?kit->weapon:~0u,
+                kit?kit->stance:~0u,models.poses-first-1);
+        }
         if(trace && frame_count()%50==0 && valid(p+1000,32)){
             auto tex=ld32(p+1068);
             std::fprintf(stderr,"[entity] frame=%u actor=%x mask=%x body=%x hidden=%x texture=%x sig=%x row=%x styles=%x parts=%u joints=%u\n",unsigned(frame_count()),p,ld32(p+544),model,preview.outfit?preview.parts(model,false):0,tex,valid(tex,768)?signature(tex+512,256):0,preview.row,preview.styles,models.parts,models.pose[first].count);

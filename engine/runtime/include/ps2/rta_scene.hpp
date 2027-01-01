@@ -259,12 +259,14 @@ inline MotionReads motionReads;
 struct RaceStage {
     unsigned actor{},model{};
     std::uint64_t frame{};
-    float xyz[3]{},slide{};
+    float xyz[3]{};
     bool picker{};
     bool live()const{return actor && frame_count()-frame<=1;}
     bool active(unsigned p)const{return p==actor && live();}
 };
 inline RaceStage raceStage;
+// The disc restores its default template before the return flight clears the stage.
+inline std::uint64_t raceExitFrame{};
 inline unsigned actionPose(unsigned skeleton,const float* root=nullptr,unsigned slot=4,unsigned race=~0u,unsigned job=~0u,PreviewInput* preview=nullptr,unsigned npc=0,sandbox_motion::Bytes parked={}){
     if(!valid(skeleton,40))return 0;
     unsigned layers=ld8(skeleton+4);
@@ -1488,7 +1490,8 @@ inline void residentActors(unsigned desc,unsigned width,unsigned height){
         // A live pool record can temporarily lack a renderable transform.
         // Retain its identity without submitting stale geometry.
         bool staged=raceStage.active(p);
-        if(!staged && raceStage.live() && !std::memcmp(g_ram+p+968,"select.lmp",11))continue;
+        if(!staged && (raceStage.live() || (raceExitFrame && frame_count()-raceExitFrame<90)) &&
+           !std::memcmp(g_ram+p+968,"select.lmp",11))continue;
         if(!characterRoot(p,local,staged)){entities.retain(p,model);continue;}
         // Keep the simulation lifetime independent of frustum membership.
         actorIdentity(p,model);
@@ -2566,6 +2569,7 @@ inline void glyph(unsigned xy,unsigned end,unsigned last,unsigned packet){
     run.glyphs.back().leftAligned=run.leftAligned;
 }
 void typeset(unsigned texture,std::span<champions::display::Widget> glyphs);
+float hdBodyWidth(std::string_view text,bool pal);
 bool hdFontReady(unsigned rows);
 void hdFontPage(unsigned rows,std::span<std::uint32_t> page);
 bool hdHeading(unsigned color,bool medium,float y);

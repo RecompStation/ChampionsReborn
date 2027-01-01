@@ -101,6 +101,7 @@ struct Card {
     std::atomic<bool> dirty{false}, publishing{false};
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
     std::future<bool> publication;
+    bool checkpointPending=false,checkpointOnline=false;
 #endif
     std::atomic<std::uint32_t> quiet{0};  // frames since the last change; the file is written after 50
     std::uint64_t reads = 0, writes = 0, erases = 0, reported = 0;  // pages read, pages written, blocks erased (one line at the end of the run)
@@ -117,6 +118,10 @@ std::uint8_t g_slot = 0, g_card_slot = 0;
 // which ports the host has a controller in; kept out of save states so loading one does not unplug a pad
 bool g_plugged[4] = {true, false};
 Feel g_feel[4];
+// The library lock is nonblocking across processes. Serialize our own
+// helpers so speculative reads cannot make a real write fail as busy.
+// Workers never acquire the live card lock while holding this mutex.
+std::mutex libraryHelper;
 Card g_card;
 // A mirrored write must never modify the image that a later local save,
 // shutdown flush or crash recovery can publish. Access under the card lock.
@@ -692,6 +697,7 @@ bool readDefeats(Read read,std::string& bytes){
     return !n || read(reinterpret_cast<std::uint8_t*>(bytes.data()),n);
 }
 bool rta_transfer(Card &c, bool save, const char* request=nullptr) {
+    std::lock_guard<std::mutex> helper(libraryHelper);
     if(save && os::env("RTA_READONLY")=="1")return true;
     c.data.resize(kCardBytes);
     std::string guestRequest;
@@ -779,6 +785,54 @@ bool rta_transfer(Card &c, bool save, const char* request=nullptr) {
         std::fprintf(stderr,"[mc] native owner P%u %s card verified\n",c.nativeOwner,c.con?"CON":"RTA");
     return ok;
 }
+
+// Prepare only a private projection. The foreground still checks the binding
+// and owns MCMAN, while the library writer validates the generation on save.
+// Invalidation never destroys a running async future (which would join it).
+struct NextMount {
+    std::future<std::unique_ptr<Card>> work;
+    std::string request;
+    bool stale=false;
+    void invalidate(){stale=true;}
+    void prepare(Card& c){
+        if(work.valid()){
+            if(!stale || work.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+            (void)work.get();
+        }
+        if((c.con && os::env("RTA_CON_ROUTE_CHECKPOINTS")!="1") ||
+           os::env("RTA_LIBRARY_SESSION").empty() || os::env("RTA_SAVES").empty() ||
+           os::env("RTA_READONLY")=="1")return;
+        try{
+            request="active-prefix "+std::to_string(c.con)+" "+(c.activeRun.empty()?"-":c.activeRun);
+            work=std::async(std::launch::async,[op=request,con=c.con]() -> std::unique_ptr<Card>{
+                try{
+                    auto card=std::make_unique<Card>();
+                    card->con=con;
+                    if(rta_transfer(*card,false,op.c_str()))return card;
+                }catch(...){}
+                return {};
+            });
+            stale=false;
+        }catch(...){ /* A cold checkpoint can still mount normally. */ }
+    }
+    bool take(const std::string& op,Card& card){
+        if(stale || !work.valid() || request!=op)return false;
+        auto ready=work.get();
+        if(!ready)return false;
+        card.data.swap(ready->data);
+        card.worldMount.swap(ready->worldMount);
+        card.activeRun.swap(ready->activeRun);
+        card.emptyLibrary=ready->emptyLibrary;
+        return true;
+    }
+} nextMount;
+
+void checkpointResult(bool online,bool ok){
+    std::fprintf(stderr,"[checkpoint] %s\n",ok?"committed":"failed");
+    room::roomNotice.store(online?(ok?"Checkpoint saved":"Checkpoint save failed - try again"):
+        (ok?"Game saved":"Save failed. Try again at the checkpoint."));
+}
+
 #endif
 
 void load_card() {
@@ -1090,24 +1144,36 @@ void test_hook(Card &c) {
 // Writes the card file if the game changed the card since the last write. In a hurry (Ctrl+C, the console or terminal closing)
 // the card lock is waited for only a moment; a card command that still holds it is in the middle of changing a page, so then
 // the file is not written at all and keeps the last whole card.
-void write_card(bool hurry, bool background=false) {
+bool write_card(bool hurry, bool background=false, bool checkpoint=false) {
     Card &c = g_card;
-    if (!c.present || (!c.dirty && !c.publishing) || c.file.empty()) return;
+    if (!c.present || (!c.dirty && !c.publishing) || c.file.empty()) return false;
     std::unique_lock<std::mutex> hold(c.lock, std::defer_lock);
     if (!hurry) hold.lock();
     else
         for (int i = 0; i < 100 && !hold.try_lock(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
     if (!hold.owns_lock()) {
         std::fprintf(stderr, "[mc] the card is busy, so %s is not written now; it keeps the card written last\n", c.file.c_str());
-        return;
+        return false;
     }
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    nextMount.invalidate();
+    if(checkpoint && c.worldMount.empty())return false;
     // One immutable image in flight. A newer dirty card remains live and
     // keeps its own quiet period. Only explicit flushes wait for publication.
     if(c.publication.valid()){
-        if(background && c.publication.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+        // A quiet-period write may already own this exact image.
+        if(checkpoint && !c.dirty){
+            c.checkpointPending=true;
+            c.checkpointOnline=room::saveAccess.network;
+            return true;
+        }
+        if(background && !checkpoint && c.publication.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
         bool ok=c.publication.get();
         c.publishing=false;
+        if(c.checkpointPending){
+            checkpointResult(c.checkpointOnline,ok);
+            c.checkpointPending=false;
+        }
         if(ok){
             std::fprintf(stderr,"[mc] folder save committed\n");
             if(g_options.on_memcard_saved)g_options.on_memcard_saved();
@@ -1115,7 +1181,7 @@ void write_card(bool hurry, bool background=false) {
             std::fprintf(stderr,"[mc] folder save failed, retaining in-memory progress for retry\n");
             c.dirty=true;
         }
-        if(background)return;
+        if(background && !checkpoint)return false;
     }
     if(background && c.dirty && !os::env("RTA_SAVES").empty()){
         try{
@@ -1134,24 +1200,30 @@ void write_card(bool hurry, bool background=false) {
                 try{return rta_transfer(*image,true);}
                 catch(...){return false;}
             });
+            c.checkpointPending=checkpoint;
+            c.checkpointOnline=checkpoint && room::saveAccess.network;
             c.publishing=true;
             c.dirty=false;
             c.quiet=0;
-            return;
+            return true;
         }catch(...){ /* Low memory or no worker available. Save synchronously. */ }
     }
 #endif
-    if (!c.dirty.exchange(false)) return;  // another thread wrote it in the meantime
+    if (!c.dirty.exchange(false)) return false;  // another thread wrote it in the meantime
     c.quiet = 0;
     if (!write_card_file(c, hurry)) {
         static bool complained = false;
         if (!complained) std::fprintf(stderr, "[mc] cannot write %s (the card stays in memory and is tried again)\n", c.file.c_str());
         complained = true;
         c.dirty = true;
-        return;
+        return false;
     }
     std::fprintf(stderr, "[mc] card file written: %s\n", c.file.c_str());
     if (g_options.on_memcard_saved) g_options.on_memcard_saved();
+#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    if(checkpoint)checkpointResult(room::saveAccess.network,true);
+#endif
+    return true;
 }
 
 }
@@ -1182,6 +1254,13 @@ void flush_cards() {
                            room::saveAccess.network && room::saveAccess.permitted;
     const bool ready=c.dirty && !overwriting && c.quiet.fetch_add(1)+1>=50;
     if(ready || c.publishing)write_card(false,true);
+#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    if(c.present && !c.publishing && !c.dirty && !checkpointIO &&
+       comfort::playClock.last!=comfort::PlayClock::Clock::time_point{} && !comfort::playClock.completed){
+        std::lock_guard<std::mutex> hold(c.lock);
+        if(!c.dirty && !c.publishing)nextMount.prepare(c);
+    }
+#endif
     if(comfort::playClock.completed && !c.publishing && !c.dirty)ps2::finish_statistics();
 }
 
@@ -1354,6 +1433,7 @@ void switch_campaign_card(bool con) {
     write_card(false);
     std::lock_guard<std::mutex> hold(g_card.lock);
     if (!g_card.present || g_card.con==con) return;
+    nextMount.invalidate();
     Card next;
     next.con=con;
     if (g_card.dirty || g_card.publishing || !rta_transfer(next,false)) {
@@ -1379,6 +1459,7 @@ static bool read_library_rows(std::vector<std::string>& rows,const std::string& 
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
     using namespace iop::sio2;
     if(os::env("RTA_LIBRARY_SESSION").empty() || os::env("RTA_SAVES").empty())return false;
+    std::lock_guard<std::mutex> helper(libraryHelper);
     const bool campaign=op.starts_with("lobby-world ");
 #ifdef _WIN32
     SavePipe pipe;
@@ -1452,6 +1533,9 @@ static void finish_statistics(){
     auto& c=g_card;
     std::lock_guard<std::mutex> hold(c.lock);
     if(c.dirty || c.publishing)return;
+#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    nextMount.invalidate();
+#endif
     const auto totals=comfort::playClock.snapshot();
     comfort::playClock.completed=0;
     if(c.activeRun.size()!=32 || c.activeRun.find_first_not_of("0123456789abcdef")!=std::string::npos ||
@@ -1485,7 +1569,12 @@ static bool browser_card(int row,bool con,bool saving,const std::string& version
     if(automatic)request="active-prefix "+std::to_string(con)+" "+
         (branch || g_card.activeRun.empty()?"-":g_card.activeRun);
     if(!hero.empty())request="delete-character "+version+" "+hero+" "+std::to_string(next.con);
-    if(!rta_transfer(next,false,request.c_str()) || next.data.empty())return false;
+    auto start=std::chrono::steady_clock::now();
+    bool warm=automatic && !branch && nextMount.take(request,next);
+    nextMount.invalidate();
+    if((!warm && !rta_transfer(next,false,request.c_str())) || next.data.empty())return false;
+    if(automatic)std::fprintf(stderr,"[checkpoint] mount=%s wait=%.2fms\n",warm?"prepared":"cold",
+        std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count());
     if(!deleting && !saving)room::worldDefeats=*next.defeats;
     g_card.defeats.reset();
     // Preserve MCMAN's open directory allocation on a freshly formatted card.
@@ -1519,9 +1608,13 @@ bool mount_active_world(bool con,bool branch){
 
 bool commit_active_world(){
     using namespace iop::sio2;
-    write_card(false);
-    std::lock_guard<std::mutex> hold(g_card.lock);
-    return g_card.present && !g_card.dirty && !g_card.publishing && !g_card.worldMount.empty();
+    // Acceptance is not success. Report the result when the writer finishes,
+    // including when the next explicit flush is a shutdown or campaign swap.
+    auto start=std::chrono::steady_clock::now();
+    bool accepted=write_card(false,true,true);
+    std::fprintf(stderr,"[checkpoint] dispatch=%.2fms\n",
+        std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count());
+    return accepted;
 }
 
 void reset_active_world(){
@@ -1531,6 +1624,9 @@ void reset_active_world(){
         finish_statistics();
     }
     std::lock_guard<std::mutex> hold(g_card.lock);
+#if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
+    nextMount.invalidate();
+#endif
     // Keep the old image's writer binding intact for queued flushes.
     g_card.activeRun.clear();
 }

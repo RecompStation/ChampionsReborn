@@ -639,9 +639,10 @@ struct RtaOptions {
                 return;
             }
             if(room::saveAccess.network && success)return; // PrivateSave owns staged publication.
-            const bool committed=success && commit_active_world();
-            room::roomNotice.store(committed?"Game saved":"Save failed. Try again at the checkpoint.");
-            std::fprintf(stderr,"[checkpoint] %s\n",committed?"committed":"failed");
+            if(!success || !commit_active_world()){
+                room::roomNotice.store("Save failed. Try again at the checkpoint.");
+                std::fprintf(stderr,"[checkpoint] failed\n");
+            }
         }
         bool deleting=false;
         unsigned choice=0,removeHeroes=0;
@@ -1011,12 +1012,8 @@ struct RtaOptions {
             if(!pool || !model || model>std::size(Sandbox::races)){view={};return;}
             unsigned anchor=ld32(pool+0x155c),target=ld32(pool+0x1558+4*model);
             if(!anchor || !target){view={};return;}
-            // Ease the hero clear of the wider left panel without moving the camera.
-            if(!view.live())view.slide=0;
-            if(view.frame!=frame_count())
-                view.slide=std::clamp(view.slide+(state>=2 && state<7?1.f:-1.f)/16.f,0.f,1.f);
-            float t=view.slide;
-            float offset[]={-18.f,-29.f+19.f*t*t*(3.f-2.f*t),-6.f};
+            // One fixed mark for the preview and its gate effect on every page.
+            constexpr float offset[]={-18.f,-14.f,-6.f};
             for(unsigned i=0;i<3;++i)
                 view.xyz[i]=std::bit_cast<float>(ld32(anchor+16+4*i))+offset[i];
             view.actor=target;
@@ -1037,6 +1034,35 @@ struct RtaOptions {
             }
             if(ld8(base+0x8f))rows[count++]={};
         }
+        // A gameplay Gate prop takes ownership of the entire GS frame.
+        // Keep this cosmetic flash on the native stage, behind the UI.
+        void drawGate()const{
+            if(!beamRemaining)return;
+            static const auto rays=[]{
+                auto tex=std::make_shared<ui::Texture>();
+                tex->width=256;tex->height=128;
+                for(int j=0;j<128;++j)for(int i=0;i<256;++i){
+                    float x=(i-127.5f)/128.f,y=j/127.f;
+                    float streak=std::pow(std::abs(std::sin(i*.39f)*std::cos(i*.17f)),4.f);
+                    float glow=(1-x*x)*(1-x*x)*std::clamp((1-y-.09f*x*x)*9,0.f,1.f);
+                    float alpha=glow*(.32f+.68f*streak+.46f*y*y);
+                    tex->rgba.push_back({255,255,255,static_cast<std::uint8_t>(175*alpha)});
+                }
+                return tex;
+            }();
+            float t=float(beamRemaining)/beamTicks;
+            float pulse=std::min(1.f,(1-t)*5.f)*t;
+            ui::LayerQuad beam{};
+            beam.image=rays;beam.additive=true;
+            unsigned tint=0x00fa7e56u|(unsigned(128*pulse)<<24);
+            for(unsigned i=0;i<4;++i){
+                float width=(i&2?106.f:135.f)*(.72f+.28f*t);
+                float x=54.f+(i&1?width:-width);
+                beam.p[i]={x*(rta_layout::pal?1.6f:2.f),(i&2?110.f:-224.f)*(rta_layout::pal?256.f/224:1.f),
+                           i&1?255.f:0.f,i&2?127.f:0.f,tint,1.f};
+            }
+            ui::source.pending.effects.push_back(beam);
+        }
         int input(Cpu& caller){
             unsigned slot=ld8(base);
             if(slot>=4)return 0;
@@ -1046,9 +1072,10 @@ struct RtaOptions {
                 shown=0;
                 return 0;
             }
-            Painter p(caller);
             if(!shown || cache!=scene || rec!=record || shown!=model){
                 shown=0;
+                scene::raceExitFrame=0;
+                beamRemaining=0;
                 cache=scene;rec=record;
                 populate(model);
                 if(!count || !actor(1))return 0;
@@ -1073,41 +1100,38 @@ struct RtaOptions {
                 shown=target;
                 st8(rec,target);st8(rec+11,body(target));
                 stage();
-                if(model!=target && selected && !beamRemaining){
-                    // Spawn only the gate scroll's timed beam. The gameplay gate
-                    // object itself has no update/cleanup in the creation scene.
-                    p.invoke(rta_layout::pal?0x14fda8:0x14fdb8,{0x70});
-                    if(auto fx=p.c.r[2].w[0]){
-                        for(unsigned i=0;i<3;++i)st32(p.buf+4*i,0x3f800000);
-                        // Share a running beam across rapid moves to avoid additive whiteout.
-                        beamRemaining=beamTicks;
-                        p.c.f[12]=0x3f800000;
-                        for(unsigned i=0;i<3;++i)st32(p.buf+16+4*i,std::bit_cast<unsigned>(scene::raceStage.xyz[i]));
-                        p.invoke(rta_layout::pal?0x1f3a78:0x1f2cf0,{fx,p.buf+16,beamTicks,86,126,250,p.buf});
-                    }
-                }
+                if(model!=target && selected && !beamRemaining)beamRemaining=beamTicks;
             }
             if(press&(ld32(rta_layout::yes)|ld32(rta_layout::back))){
                 shown=0;
+                if(press&ld32(rta_layout::back))scene::raceExitFrame=frame_count();
                 if(!selected && (press&ld32(rta_layout::yes)))st8(rec,0);
                 // A click can change the template and confirm in the same tick.
                 set32(caller.r[19],ld8(rec));
-                if(!ld8(rec))p.invoke(camera,{0,0});
+                if(!ld8(rec))Painter(caller).invoke(camera,{0,0});
                 return 1;
             }
             return 2;
         }
         std::vector<std::string> lore,effect;
         unsigned wrapped=Sandbox::None;
-        static void wrap(Painter& p,std::vector<std::string>& lines,std::string s){
+        bool wrappedHD=false;
+        static constexpr float infoScale=.72f;
+        static constexpr unsigned infoWidth=unsigned(136.f/infoScale);
+        void wrap(Painter& p,std::vector<std::string>& lines,std::string s){
             lines.clear();
             while(!s.empty()){
                 size_t n=std::min<size_t>(s.size(),40);
                 if(n<s.size() && s.rfind(' ',n)!=s.npos)n=s.rfind(' ',n);
                 while(n>1){
-                    Sandbox::writeText(p.buf,s.substr(0,n).c_str());
-                    p.invoke(rta_layout::pal?0x180c98:0x1806f0,{ld32(rta_layout::fonts+4),p.buf,1000000});
-                    if(p.c.r[2].w[0]<=(rta_layout::pal?153u:192u))break;
+                    if(wrappedHD){
+                        if(scene::hdBodyWidth(std::string_view(s).substr(0,n),rta_layout::pal)
+                           <=infoWidth*(rta_layout::pal?1.6f:2.f))break;
+                    }else{
+                        Sandbox::writeText(p.buf,s.substr(0,n).c_str());
+                        p.invoke(rta_layout::pal?0x180c98:0x1806f0,{ld32(rta_layout::fonts+4),p.buf,1000000});
+                        if(p.c.r[2].w[0]<=(rta_layout::pal?infoWidth*4/5:infoWidth))break;
+                    }
                     auto split=s.rfind(' ',n-1);
                     n=split==s.npos?n-1:split;
                 }
@@ -1127,7 +1151,7 @@ struct RtaOptions {
             p.text(94,40,gold,"Choose Race");
             for(unsigned i=first;i<count && i<first+visible;++i){
                 unsigned y=88+(i-first)*31,m=rows[i].model[0];
-                menu.rows[menu.count++]={int(i),94,int(y)+10,77};
+                menu.rows[menu.count++]={int(i),94,int(y)+10,72};
                 p.text(94,y,i==index?gold:ivory,m?Sandbox::races[body(m)]:"Import");
             }
             pointer::publish(frames_run(),room::phase()==room::playing);
@@ -1135,21 +1159,41 @@ struct RtaOptions {
                 unsigned race=body(shown);
                 auto& info=Sandbox::heritage[Sandbox::ancestry(race)];
                 if(rows[index].model[1])p.text(94,352,gold,gender?"< Female >":"< Male >");
-                p.text(519,40,gold,Sandbox::races[race]);
-                if(wrapped!=Sandbox::ancestry(race)){
+                p.text(547,40,gold,Sandbox::races[race]);
+                bool hd=visual::flags()&visual::scalable;
+                if(wrapped!=Sandbox::ancestry(race) || wrappedHD!=hd){
+                    wrappedHD=hd;
                     wrapped=Sandbox::ancestry(race);
                     wrap(p,lore,info.lore);
                     wrap(p,effect,info.effect);
                 }
-                unsigned y=69;
-                for(auto& line:lore){p.text(519,y,ivory,line);y+=18;}
-                p.text(519,300,gold,"Racial Passive");
-                y=324;
-                for(auto& line:effect){p.text(519,y,0x8099efa0,line);y+=18;}
+                // Lay out the longer lines away from the screen edge. Scale only
+                // this batch after both disc and HD fonts have been typeset.
+                p.invoke(rta_layout::lobbyFlush,{});
+                auto& sprites=ui::source.pending.sprites;
+                auto firstGlyph=sprites.size();
+                p.invoke(rta_layout::lobbyFont,{ld32(rta_layout::fonts+4),7,ivory,~0u});
+                unsigned y=60;
+                for(auto& line:lore){p.text(320-infoWidth/2,y,ivory,line,true);y+=21;}
+                y=std::max(330u,y+12);
+                p.text(320,y,gold,"Racial Passive");
+                y+=28;
+                for(auto& line:effect){p.text(320,y,0x8099efa0,line);y+=21;}
+                p.invoke(rta_layout::lobbyFlush,{});
+                // Widget coordinates are centred, with two horizontal units per pixel.
+                const float dx=(547-320)*(rta_layout::pal?1.6f:2.f);
+                const float dy=(68-224-(60-224)*infoScale)*(rta_layout::pal?256.f/224:1.f);
+                for(auto& glyph:std::span(sprites).subspan(firstGlyph)){
+                    if(!glyph.label)continue;
+                    glyph.x=glyph.x*infoScale+dx;glyph.X=glyph.X*infoScale+dx;
+                    glyph.y=glyph.y*infoScale+dy;glyph.Y=glyph.Y*infoScale+dy;
+                }
+                p.invoke(rta_layout::lobbyFont,{ld32(rta_layout::fonts+4),7,ivory,~0u});
             }else {
-                p.text(519,47,gold,"Import Character");
-                p.text(519,88,ivory,"Choose a saved hero");
-                p.text(519,108,ivory,"to bring into play.");
+                p.text(547,40,gold,"Import");
+                p.text(547,88,ivory,"Choose a saved");
+                p.text(547,108,ivory,"hero to bring");
+                p.text(547,128,ivory,"into play.");
             }
             p.text(320,411,ivory,"~  Accept       {  Back");
             p.invoke(rta_layout::lobbyFlush,{});
@@ -1157,7 +1201,8 @@ struct RtaOptions {
             p.invoke(rta_layout::pal?0x17c118:0x17bd30,{22,y,166,y+22,6,0x60366876});
             st32(p.sp,0);
             p.invoke(rta_layout::lobbyPanel,{9,24,170,372,6,0x80808080,0,0});
-            p.invoke(rta_layout::lobbyPanel,{408,24,222,372,6,0x80808080,0,0});
+            p.invoke(rta_layout::lobbyPanel,{461,24,172,372,6,0x80808080,0,0});
+            drawGate();
             return true;
         }
     } racePicker;

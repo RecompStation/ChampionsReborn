@@ -224,7 +224,9 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=F
                 press(t)
             if stage=="resume":
                 press(picker,"up:5")
-            press(picker+350,"triangle:6")
+            # Import is the final row in the race list.
+            press(picker+350,"up:6")
+            press(picker+430,"cross:6")
             for t in range(picker+1500,picker+3000,100):
                 press(t,"cross:6")
             if stage=="rta":

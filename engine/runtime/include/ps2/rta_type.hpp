@@ -49,6 +49,9 @@ struct Slot {
     float origin,gap;
 };
 inline constexpr float hdScale=.92f;
+inline constexpr float bodySize=15.f;
+inline constexpr float spaceAdvance=14.f;
+inline constexpr float textAspect(bool pal){return pal?1.14f:1.65f;}
 
 // Both the white and tinted passes of dialogue must use the same metrics.
 inline bool prose(unsigned rgb){
@@ -103,7 +106,7 @@ inline void layout(std::span<Widget> line,std::span<const Slot> slots,bool mediu
         std::abs(line.back().X+(pal?36.f:44.f))<=2;
     // Lore lines advance only 14 NTSC pixels, save rows and stats 17,
     // dialogue 19. Leave room below the baseline for Lora's descenders.
-    float size=medium?(title?22.f:18.f):15.f;
+    float size=medium?(title?22.f:18.f):bodySize;
     if(dialogue)size=16.f;
     if(creation && indent && rgb==0x585e5d)size=13.f;
     if(!medium && (title || compact))size=18.f;
@@ -114,7 +117,7 @@ inline void layout(std::span<Widget> line,std::span<const Slot> slots,bool mediu
     float width=line.back().X-line.front().x;
     // Fit each run to its measured bounds so adjacent values, selection
     // arrows, inline prompts and mouse hit regions stay where the game put them.
-    float aspect=pal?1.14f:1.65f;
+    float aspect=textAspect(pal);
     if(dialogue || creation || table)aspect*=1.17f;
     float sx=std::min(width/advance,em*aspect/48.f),sy=em/48.f;
     // Centering each wrapped line independently creates a ragged left edge.
@@ -144,6 +147,19 @@ bool hdHeading(unsigned color,bool medium,float y){
     unsigned rgb=color&0xffffff;
     return rgb==0x55cfff || rgb==0x6cec68 || rgb==0x5c5cff ||
            rgb==0x4ba3d6 || (rgb==0x316864 && y<-100);
+}
+// Measure in the same horizontal widget units used by layout().
+float hdBodyWidth(std::string_view text,bool pal){
+    using namespace ps2::type;
+    float advance=0;
+    for(unsigned char c:text){
+        if(c==' '){advance+=spaceAdvance;continue;}
+        auto& face=faces[1];
+        auto it=std::lower_bound(std::begin(face),std::end(face),c,
+            [](const Letter& g,unsigned code){return g.code<code;});
+        advance+=it!=std::end(face) && it->code==c?it->advance/16.f:48.f;
+    }
+    return advance*bodySize*(pal?1.14f:1.f)*hdScale*textAspect(pal)/48.f;
 }
 bool hdFontReady(unsigned rows){
     auto sheet=type::sheetFor(rows);
@@ -268,7 +284,7 @@ void typeset(unsigned texture,std::span<champions::display::Widget> glyphs){
                dx>maxGap ||
                q.left!=prev.left || q.right!=prev.right || q.top!=prev.top || q.bottom!=prev.bottom)
                 flush(i);
-            else if(dx>2)gap=14;
+            else if(dx>2)gap=spaceAdvance;
         }
         slots.push_back({m.index,origin,gap});
     }

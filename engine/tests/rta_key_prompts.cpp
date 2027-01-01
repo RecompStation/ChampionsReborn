@@ -188,7 +188,8 @@ void menuPointer(){
         drawing.rows[drawing.count++]={int(i),ClassGrid::x(i),ClassGrid::y(i),29};
     publish(90);
     auto grid=snapshot();
-    assert(grid.hit(380,244,1280,896,640.f/448)==6);
+    for(int i=0;i<7;++i)
+        assert(grid.hit(2*ClassGrid::x(i),2*ClassGrid::y(i),1280,896,640.f/448)==i);
     assert(grid.hit(500,244,1280,896,640.f/448)==-1);
     assert(grid.hit(140,310,1280,896,640.f/448)==-1);
     requestHover(grid,5);

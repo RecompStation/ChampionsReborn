@@ -1,4 +1,3 @@
-
 *{box-sizing:border-box}
 :root{color-scheme:dark;--gold:#ecc080;--line:#b489523f;--ink:#0c0b0b}
 body{margin:0;background:var(--ink);color:#fff4df;font:16px/1.55 'Segoe UI',sans-serif}
@@ -18,9 +17,31 @@ nav a:first-child:after{content:"";position:absolute;bottom:0;width:100%;height:
 svg{height:19px;width:19px;vertical-align:middle}
 .hero{height:clamp(550px,44vw,760px);background:#100c0b;position:relative;isolation:isolate;border-bottom:1px solid #ac7f4d88}
 .art,.hero:before,.hero:after{position:absolute;inset:0;content:"";z-index:-1}
-.hero:before{background:var(--bg,url(Hall.webp)) left 54%/100% auto no-repeat;transform:scaleX(-1);right:32%}
-.art{background:url(HallHero.webp) right 37%/auto 145% no-repeat;mask-image:linear-gradient(90deg,transparent 32%,black 58%)}
-.hero:after{background:linear-gradient(90deg,#090709ed 1%,#0f090ad9 25%,#120d0ab0 42%,transparent 66%),linear-gradient(0deg,#090808ed,transparent 25%,transparent 85%,#0e0b0b40)}
+.hero:before{
+  background:var(--bg,url(Hall.webp)) center 54%/cover no-repeat;
+  opacity:.36;
+  mask-image:linear-gradient(90deg,black 15%,transparent 62%);
+}
+/* Keep the gradient stops on the square artwork, even on ultrawide displays. */
+.art{
+  overflow:hidden;
+  background:none;
+  --portrait:url(HallHero.webp);
+}
+.art:before{
+  content:"";
+  position:absolute;
+  height:100%;
+  aspect-ratio:1;
+  left:calc(50% + min(23vw,390px));
+  transform:translateX(-50%);
+  background:var(--portrait) center/contain no-repeat;
+  mask-image:linear-gradient(90deg,transparent,#0003 9%,black 30%,black 81%,#0004 96%,transparent);
+}
+.hero:after{
+  background:linear-gradient(90deg,#090709ac,#100c0bc9 36%,transparent 64%),
+             linear-gradient(0deg,#100c0bde,transparent 16%);
+}
 .hero .wrap{height:100%;display:flex;align-items:center;position:relative}
 .copy{width:50%;padding-bottom:4px}
 h1{margin:0 0 19px}h1 img{display:block;width:97%;max-width:630px;margin-left:-2%;filter:drop-shadow(0 9px 15px #000)}
@@ -50,9 +71,11 @@ footer{border-top:1px solid var(--line);padding:28px 0;gap:16px}
 dialog{padding:35px;background:#15110e;border:1px solid #98764b;color:#f4e7cb;max-width:min(92vw,1100px);max-height:90vh}
 dialog::backdrop{background:#000d}dialog img,video{width:100%;display:block;max-height:72vh;object-fit:contain}dialog h3{margin:0 36px 18px 0}
 .close{font-size:26px;position:absolute;right:14px;top:7px}#download{width:630px}#download .actions{margin-top:22px}#download a.more{display:block;margin-top:18px}
-@media(max-width:1050px){nav{gap:17px}.wrap{width:91%}.btn{padding:0 15px}.brand{font-size:20px}.art{background-size:72% auto;background-position:119% 35%}.copy{width:56%}}
-@media(max-width:800px){header .wrap{height:auto;flex-wrap:wrap;padding-top:10px}.github{padding:8px 11px;font-size:10px}.brand svg{height:36px;width:28px}nav{order:3;width:100%;height:49px;justify-content:space-between;gap:4px}nav a{font-size:10px;letter-spacing:1px}.hero{height:auto}.hero .wrap{padding:230px 0 34px}.art{background-size:100% auto;background-position:center -28px;mask-image:linear-gradient(black 27%,transparent 65%)}.hero:after{background:linear-gradient(transparent 21%,#0d0a09 58%)}.hero:before{display:none}.copy{width:100%;text-align:center}.tag,.actions{justify-content:center}.tag:before{display:none}.tag{font-size:10px;margin-bottom:11px}h1 img{margin:auto;width:95%;max-width:425px}.copy p{font-size:18px;margin:auto}.actions{margin:22px 0 13px;gap:9px}.btn{min-height:48px;font-size:11px;letter-spacing:1px;gap:7px;padding:0 11px}.controls{bottom:auto;top:98px;justify-content:space-between;width:100%}.dots{display:none}.cards{grid-template-columns:1fr}.cover{height:210px}h2{font-size:28px}.row{gap:10px}.more{font-size:10px}section{padding:32px 0}small{font-size:12px}footer{flex-direction:column;text-align:center}dialog{padding:24px 16px}}
-@media(max-width:430px){.brand{font-size:17px;gap:6px}.github{letter-spacing:0;font-size:10px}.hero .wrap{padding-top:198px}.art{background-position:center -14px}.tag{letter-spacing:2px}.copy p{font-size:17px}}
+@media(max-width:1050px){nav{gap:17px}.wrap{width:91%}.btn{padding:0 15px}.brand{font-size:20px}.copy{width:56%}}
+@media(max-width:800px){header .wrap{height:auto;flex-wrap:wrap;padding-top:10px}.github{padding:8px 11px;font-size:10px}.brand svg{height:36px;width:28px}nav{order:3;width:100%;height:49px;justify-content:space-between;gap:4px}nav a{font-size:10px;letter-spacing:1px}.hero{height:auto}.hero .wrap{padding:min(61vw,300px) 0 34px}.art{height:min(100vw,490px);mask-image:linear-gradient(black 25%,transparent 77%)}
+.art:before{left:50%;mask-image:linear-gradient(90deg,transparent,black 22%,black 78%,transparent)}
+.hero:after{background:linear-gradient(transparent 20%,#100c0b 59%)}.hero:before{display:none}.copy{width:100%;text-align:center}.tag,.actions{justify-content:center}.tag:before{display:none}.tag{font-size:10px;margin-bottom:11px}h1 img{margin:auto;width:95%;max-width:425px}.copy p{font-size:18px;margin:auto}.actions{margin:22px 0 13px;gap:9px}.btn{min-height:48px;font-size:11px;letter-spacing:1px;gap:7px;padding:0 11px}.controls{bottom:auto;top:98px;justify-content:space-between;width:100%}.dots{display:none}.cards{grid-template-columns:1fr}.cover{height:210px}h2{font-size:28px}.row{gap:10px}.more{font-size:10px}section{padding:32px 0}small{font-size:12px}footer{flex-direction:column;text-align:center}dialog{padding:24px 16px}}
+@media(max-width:430px){.brand{font-size:17px;gap:6px}.github{letter-spacing:0;font-size:10px}.hero .wrap{padding-top:60vw}.tag{letter-spacing:2px}.copy p{font-size:17px}}
 .platform-links{display:flex;align-items:center;flex-wrap:wrap;gap:7px 17px}
 .platform-links a{font-size:14px;color:var(--gold);text-decoration:underline;text-underline-offset:4px}
 .platform-links a:hover{color:white}
@@ -61,4 +84,3 @@ dialog::backdrop{background:#000d}dialog img,video{width:100%;display:block;max-
 @media(max-width:800px){.platform-links{justify-content:center}.copy .btn{font-size:11px;letter-spacing:.6px;padding:0 10px}.copy .actions{gap:8px}}
 @media(max-width:480px){.platform-links{flex-direction:column}.copy .btn{font-size:10px;padding:0 9px;gap:5px}.copy .btn svg{width:15px}}
 @media(prefers-reduced-motion:reduce){.card{transition:none}}
-

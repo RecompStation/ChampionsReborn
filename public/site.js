@@ -19,7 +19,6 @@ if (detected) {
   }
 }
 
-let i=0;const names=['Hall','War','Faydwer','Fear','Disease','Hate'];function change(step){i=(i+step+6)%6;document.querySelector('.art').style.backgroundImage='url('+names[i]+'Hero.webp)';document.querySelector('.hero').style.setProperty('--bg','url('+names[i]+'.webp)');document.querySelector('.dots').innerHTML=names.map((n,j)=>'<i class="'+(j===i?'on':'')+'"></i>').join('')}change(0)
+let i=0;const names=['Hall','War','Faydwer','Fear','Disease','Hate'];function change(step){i=(i+step+6)%6;document.querySelector('.art').style.setProperty('--portrait','url('+names[i]+'Hero.webp)');document.querySelector('.hero').style.setProperty('--bg','url('+names[i]+'.webp)');document.querySelector('.dots').innerHTML=names.map((n,j)=>'<i class="'+(j===i?'on':'')+'"></i>').join('')}change(0)
 document.querySelectorAll('dialog').forEach(d=>{d.insertAdjacentHTML('afterbegin','<button class="close" aria-label="Close">×</button>');d.querySelector('button').onclick=()=>d.close();d.onclose=()=>d.querySelector('video')?.pause()})
 document.querySelectorAll('[data-modal]').forEach(b=>b.onclick=e=>{e.preventDefault();let d=document.getElementById(b.dataset.modal);d.showModal();d.querySelector('video')?.play()})
-

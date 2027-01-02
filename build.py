@@ -12,6 +12,8 @@ from patch_notes import archive
 
 REPO = "https://github.com/RecompStation/ChampionsReborn"
 MEDIA = {
+    "0.6.4": ("Video · 0:52", "Back to the adventure",
+              "Compare saved hero previews, inventory lighting and the new launcher shortcuts."),
     "0.6.3": ("Video · 1:04", "Choose your champion",
               "Compare race selection, starting weapons and the redesigned launcher side by side."),
     "0.6.2": ("Inventory", "Armor previews that fit",
@@ -48,8 +50,10 @@ def card(release, art):
     number = version(release)
     topic, title, copy = MEDIA.get(number) or summary(release)
     link = 'href="' + notes_url(release) + '"'
-    if number == "0.6.3":
-        link = 'href="Champions-Reborn-V0.6.3-Complete.mp4" data-modal="film"'
+    if number == "0.6.4":
+        link = 'href="Champions-Reborn-V0.6.4-Complete.mp4" data-modal="film"'
+    elif number in MEDIA and Path(f"public/Champions-Reborn-V{number}-Complete.mp4").is_file():
+        link = f'href="patch-notes.html#v{number}"'
     return f"""<a class="card" {link}>
       <div class="cover" style="background-image:url({art}Hero.webp)">
         <div class="meta">V{escape(number)} &nbsp; / &nbsp; {escape(topic)}</div>

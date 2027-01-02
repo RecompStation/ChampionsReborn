@@ -1,3 +1,28 @@
+# Champions Reborn 0.6.3
+
+## New Features
+
+- **Character Creation overhaul.** Race selection has been overhauled and class selection shows correct starter weapon.
+- **Reworked launcher.** The launcher has been modernized and includes patch notes. A dot marks unread notes, and a saved copy stays available offline.
+
+## Improvements
+
+- **Save in the background.** Checkpoint saves now write to disk while you play. Wait for **Game saved** before quitting.
+
+## Bug Fixes
+
+- **Character animations.** Heroes who could freeze during character creation now keep moving and play their introduction when selected.
+- **Inventory transitions.** Opening and closing the inventory now fades through black without flashing the game world behind your character.
+
+## Multiplayer
+
+- **Wait for your own save confirmation.** The host starts the save for the party. Each player now sees **Checkpoint saved** only after their own save finishes. If anyone sees a failure message, try again at the checkpoint.
+
+## Important Notices
+
+- **Upgrading from 0.6.2.** Select **Check for updates** and keep your Return to Arms ISO available for the rebuild. If you play Champions of Norrath, keep both ISOs available. You can continue using your existing saves.
+- **Future updates are required.** Starting with 0.6.3, the launcher checks for stable releases at startup. When it finds one, **Update** replaces **Play** until installation succeeds. Use the first launcher window to update. You can still play if the update service is unreachable.
+
 # Champions Reborn 0.6.2
 
 - **Preview armor on the right character.** The inventory grid and selected item now use the armor model for the current character’s body type. If that fit is unavailable, the original icon stays visible.

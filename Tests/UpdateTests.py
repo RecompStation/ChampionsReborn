@@ -224,6 +224,14 @@ class Updates(unittest.TestCase):
                 parse(json.dumps(invalid))
         notes=object.__new__(ns["PatchNotes"])
         notes.local,notes.patches,notes.message="v1.9.0",releases,""
+        notes.button,notes.dot=Mock(),Mock()
+        with tempfile.TemporaryDirectory() as folder:
+            notes.seen=Path(folder)/"seen"
+            notes.badge()
+            notes.button.configure.assert_called_with(image=notes.dot,compound="left",style="Selected.TButton")
+            notes.seen.write_text(releases[0]["version"])
+            notes.badge()
+            notes.button.configure.assert_called_with(image="",compound="left",style="TButton")
         notes.text,notes.filter,notes.store,notes.badge=Mock(),Mock(),Mock(),Mock()
         notes.seen=Path("notes-read.txt")
         notes.filter.current.return_value=1
@@ -368,6 +376,9 @@ class Updates(unittest.TestCase):
             self.assertEqual(archive.extractfile(bridge).read(4), b"\x7fELF")
             lines = archive.extractfile(prefix+"tools.lock").read().decode().splitlines()
             self.assertEqual(lines[0], "@EXPLICIT")
+            self.assertTrue(any("/tk-8.6." in line and "-xft_" in line for line in lines))
+            for package in ("fontconfig","xorg-libxft","libfreetype6","libpng"):
+                self.assertTrue(any("/"+package+"-" in line for line in lines),package)
             self.assertGreater(len(lines), 1)
             for line in lines[1:]:
                 self.assertRegex(line, r"^https://conda\.anaconda\.org/conda-forge/(linux-64|noarch)/[^/]+#[0-9a-f]{64}$")

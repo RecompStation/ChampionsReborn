@@ -21,6 +21,9 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, discord TEXT UNIQUE, recovery TEXT UNIQUE);
 CREATE TABLE IF NOT EXISTS devices(token TEXT PRIMARY KEY, owner TEXT, created INTEGER, expires INTEGER);
 CREATE TABLE IF NOT EXISTS grants(key TEXT PRIMARY KEY, challenge TEXT, discord TEXT, expires INTEGER);
+CREATE TABLE IF NOT EXISTS grant_names(key TEXT PRIMARY KEY, display_name TEXT);
+CREATE TRIGGER IF NOT EXISTS clear_grant_name AFTER DELETE ON grants
+BEGIN DELETE FROM grant_names WHERE key=OLD.key; END;
 CREATE TABLE IF NOT EXISTS versions(id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT,
     created INTEGER, digest TEXT, data BLOB);
 CREATE INDEX IF NOT EXISTS history ON versions(owner,id);
@@ -62,7 +65,7 @@ def discord_user(config, code):
     with http.urlopen(req, timeout=10) as r:
         user = json.load(r)
     check(re.fullmatch("[0-9]{1,20}", user["id"]))
-    return user["id"], user["username"]
+    return user["id"], (user.get("global_name") or "").strip() or user["username"]
 
 
 def page(title, text):
@@ -167,6 +170,7 @@ class Service:
             short = secrets.token_hex(8)
             with self.transaction() as db:
                 db.execute("INSERT INTO grants VALUES (?,?,?,?)",(digest(short),challenge,discord,now+300))
+                db.execute("INSERT INTO grant_names VALUES (?,?)",(digest(short),name))
             if port:
                 return desktop(short)
             return page("Finish linking "+html.escape(name),
@@ -189,13 +193,13 @@ class Service:
             if path=="/exchange":
                 code, verifier = data.get("code",""),data.get("verifier","")
                 check(isinstance(code,str) and isinstance(verifier,str))
-                row = db.execute("SELECT discord FROM grants WHERE key=? AND challenge=? AND expires>? AND discord IS NOT NULL",
+                row = db.execute("SELECT discord,display_name FROM grants LEFT JOIN grant_names USING(key) WHERE key=? AND challenge=? AND expires>? AND discord IS NOT NULL",
                                  (digest(code),digest(verifier),now)).fetchone()
                 check(row,"Code expired or issued for a different launcher.")
                 db.execute("DELETE FROM grants WHERE key=?",(digest(code),))
                 db.execute("INSERT OR IGNORE INTO users VALUES (?,?,NULL)",(token(),row[0]))
-                owner = db.execute("SELECT id FROM users WHERE discord=?",row).fetchone()[0]
-                return self.issue(db,owner,row[0],now)
+                owner = db.execute("SELECT id FROM users WHERE discord=?",(row[0],)).fetchone()[0]
+                return dict(self.issue(db,owner,row[0],now),display_name=row[1])
             owner, created, discord = self.device(db,auth,now)
             if path=="/unlink":
                 db.execute("DELETE FROM devices WHERE token=?",(digest(auth[7:]),))

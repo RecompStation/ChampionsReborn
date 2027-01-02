@@ -114,7 +114,13 @@ partial class Champions {
             Caption("CHAMPIONS REBORN",21,20,9,gold,true,94);
             Caption(view switch{"manage"=>"Manage account","recovery"=>"Account recovery","compare"=>"Cloud backups",
                 "choose"=>"Choose your progress","manual"=>"Manual sign-in",_=>"Cloud saves"},39,39,18,Color.White,true,92);
-            Caption(linked?"Discord  "+state.GetProperty("discord").GetString()+"     /     Sync "+(automaticSync?"on":"off"):"Local play    /    Discord disconnected",92,26,10,muted);
+            if(linked){
+                var name=state.TryGetProperty("display_name",out var value)?value.GetString():null;
+                var identity=Caption(string.IsNullOrWhiteSpace(name)?"Discord connected":"Discord  "+name,92,26,10,muted);
+                identity.Width=ScalePx(414);
+                identity.AutoEllipsis=true;
+                Caption(automaticSync?"Sync on":"Sync off",92,26,10,muted,false,454).TextAlign=ContentAlignment.TopRight;
+            }else Caption("Local play    /    Discord disconnected",92,26,10,muted);
             if(pending!=""){
                 Caption(pending=="signin"?"Approve access in your browser. This window will update automatically.":"Checking your account...",148,80,12,Color.White);
                 if(pending=="signin")ButtonAt("Cancel","cancel",28,340,150);
@@ -205,7 +211,7 @@ partial class Champions {
         }
         dialog.Shown+=async (_,_)=>{
             if(preview!=null){
-                state=JsonSerializer.SerializeToElement(new {discord="123456789012345678"});
+                state=JsonSerializer.SerializeToElement(new {display_name="Faydark Ranger"});
                 linked=true;
                 review=JsonSerializer.SerializeToElement(new {heroes=3,worlds=2,versions=new[]{new {id=1,created=1700000000,size=1234}}});
                 foreach(var screen in new[]{"main","manage","choose","recovery","manual","compare"}){

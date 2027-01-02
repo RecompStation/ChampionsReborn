@@ -343,9 +343,13 @@ class Client:
             self.path.unlink(missing_ok=True)
         self.vault.secret("store",result["token"])
         self.secret=result["token"]
+        # Recovery keeps the same Discord identity but changes the save owner.
+        name=result.get("display_name")
+        if not name and self.link.get("discord")==result["discord"]:
+            name=self.link.get("display_name")
         if self.link.get("account")!=result["account"]:
             self.link={"account":result["account"],"auto":False}
-        self.link.update(origin=ORIGIN,discord=result["discord"])
+        self.link.update(origin=ORIGIN,discord=result["discord"],display_name=name)
         write(self.path,self.link)
         return "Discord connected. You can now use cloud saves."
 
@@ -455,7 +459,9 @@ class Client:
             return "Recovery complete."
         if action=="status":
             message=text(folder/"status.txt")
-            return dict(linked=bool(self.link),discord=self.link.get("discord",""),
+            name=self.link.get("display_name") or ""
+            # Older launchers read the caption from "discord".
+            return dict(linked=bool(self.link),display_name=name,discord=name or "connected",
                         auto=self.link.get("auto",False),message=message,
                         conflict=message.startswith(("Conflict.","Local characters missing.")))
         if action=="signin":

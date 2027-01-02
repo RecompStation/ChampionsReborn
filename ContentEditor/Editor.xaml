@@ -91,8 +91,11 @@
   <StackPanel x:Name="Studio" DockPanel.Dock="Right" Width="315" Margin="10" Visibility="Collapsed"/>
   <local:ItemPreview x:Name="Preview" DockPanel.Dock="Right" Width="355"/>
   <Thumb Style="{DynamicResource PanelGrip}" x:Name="PreviewGrip" DockPanel.Dock="Right" Width="5" HorizontalAlignment="Stretch" Cursor="SizeWE" Background="{DynamicResource BorderBrush}" Focusable="False"/>
+  <Grid>
+   <ContentControl x:Name="AchievementHost" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
   <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
    <StackPanel x:Name="Form" Margin="18,18,16,28" MaxWidth="1440"/>
   </ScrollViewer>
+  </Grid>
  </DockPanel>
 </Window>

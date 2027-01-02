@@ -33,7 +33,7 @@ public partial class ItemPreview
 public partial class Editor
 {
     sealed record Place(string Page,string Key,double Y,SkillPage Section,string Focus,double Zoom,
-        string Search,Dictionary<string,string> Filters,ItemPreview.Camera Camera);
+        string Search,Dictionary<string,string> Filters,ItemPreview.Camera Camera,AchievementView? Achievements=null);
     sealed class WorkTab
     {
         public Place? Current;
@@ -45,7 +45,7 @@ public partial class Editor
     WorkTab CurrentTab=>tabs[tabIndex];
     Button backButton=null!,forwardButton=null!,recordTools=null!;
     Place CapturePlace()=>new(page,selected,Scroll.VerticalOffset,skillPage,treeFocus,treeZoom,
-        Search.Text,new(filters),Preview.CaptureTab());
+        Search.Text,new(filters),Preview.CaptureTab(),page=="Achievements"?captureAchievements?.Invoke():null);
 
     void SetupTabs(){
         Button Tool(Panel parent,string title,string help,Action action,bool accent=false){
@@ -89,6 +89,7 @@ public partial class Editor
         }finally{e.updating=false;}
         e.shownSkill=p.Key;e.skillPage=p.Section;e.treeFocus=p.Focus;e.treeZoom=p.Zoom;
         e.Refresh();
+        if(p.Achievements!=null)e.restoreAchievements?.Invoke(p.Achievements);
         if(e.selected==p.Key){
             e.Scroll.ScrollToVerticalOffset(p.Y);
             e.Preview.RestoreTab(p.Camera);
@@ -121,6 +122,7 @@ public partial class Editor
         if(active)ApplyPlace(this,CurrentTab.Current!);else UpdateTabs();
     }
     string EntryName(string section,string key){
+        if(section=="Achievements")return achievementDirty?"Achievements *":"Achievements";
         if(key=="" || section=="Pack")return section=="Pack"?"Pack settings":section;
         var row=ObjectAt(section,key);
         if(row!=null){

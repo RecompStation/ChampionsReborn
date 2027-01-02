@@ -28,14 +28,17 @@ public partial class Editor
         }
         void CheckAchievements(){
             string file=Path.Combine(folder,"achievement-test-"+Guid.NewGuid()+".json");
-            var dialog=AchievementEditor(file);
+            bool accepted=false;
+            var dialog=AchievementEditor(file,_=>accepted);
+            AchievementHost.Content=dialog;
+            Navigate("Achievements");
             System.Collections.Generic.IEnumerable<DependencyObject> Walk(DependencyObject parent){
                 foreach(var child in LogicalTreeHelper.GetChildren(parent).OfType<DependencyObject>()){
                     yield return child;
                     foreach(var next in Walk(child))yield return next;
                 }
             }
-            void Click(string label)=>Walk(dialog).OfType<Button>().Single(b=>Equals(b.Content,label))
+            void Click(string label)=>(label=="Save achievements"?save:Walk(dialog).OfType<Button>().Single(b=>Equals(b.Content,label)))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             void Pick(string key,string value)=>Walk(dialog).OfType<ComboBox>()
                 .First(c=>System.Windows.Automation.AutomationProperties.GetName(c)==key).SelectedItem=value;
@@ -64,10 +67,34 @@ public partial class Editor
                 a["conditions"]![0]!["campaign"]!.ToString()=="con" && (int)a["conditions"]![0]!["difficulty"]! == 3 &&
                 (bool)a["hidden"]! && a["title"]!.ToString()=="Master of Shadows" &&
                 a["conditions"]!.AsArray().Count==2 && GetField("Saved ID").IsReadOnly,"Achievement changes were lost");
-            var content=(DockPanel)dialog.Content;
-            dialog.Content=null;
-            Snapshot("achievements",new Border{Child=content,Background=dialog.Background,DataContext=dialog.DataContext});
-            dialog.Close();
+            Pick("Filter race","Dark Elf");
+            Pick("Filter class","Shadow Knight");
+            Pick("Filter campaign","CON");
+            Pick("Filter statistic","Campaign completed");
+            Pick("Filter status","Hidden");
+            var list=Walk(dialog).OfType<ListBox>().Single();
+            Check(list.Items.Count==1 && GetField("Saved ID").Text==copiedId,"Combined achievement filters failed");
+            Snapshot("achievements");
+            Click("Delete");
+            Check(list.Items.Count==1,"Cancelled deletion removed an achievement");
+            OpenTab("Achievements","");
+            Click("Clear filters");
+            Check(list.Items.Count==2,"Clear filters did not show the catalogue");
+            SwitchTab(0);
+            Check(list.Items.Count==1,"Achievement tabs shared filter state");
+            CloseTab(1);
+            accepted=true;
+            Click("Delete");
+            Check(list.Items.Count==0 && achievementDirty,"Saved achievement was not removed");
+            OpenTab("Items","");
+            SwitchTab(0);
+            Check(page=="Achievements" && list.Items.Count==0 && achievementDirty,"Tab switch lost achievement edits");
+            Click("Undo delete");
+            Check(list.Items.Count==2 && !achievementDirty,"Undo did not restore original achievement order");
+            Click("Delete");Click("Save achievements");
+            Check(JsonNode.Parse(File.ReadAllBytes(file))!.AsArray().Count==1 && !achievementDirty,"Deletion was not saved");
+            CloseTab(1);
+            AchievementHost.Content=null;
         }
         CheckAchievements();
         Open(Pack.At("Tests/Fixtures/Reborn/manifest.json"));

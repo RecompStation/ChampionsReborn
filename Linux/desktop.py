@@ -116,16 +116,19 @@ class Desktop:
         self.top=tk.Canvas(root,bg=BG,highlightthickness=0)
         self.shield=tk.PhotoImage(master=root,file=str(app.WINDOW_ICON)).subsample(3)
         self.top.create_image(37,35,image=self.shield)
+        self.header_line=self.top.create_line(0,0,1,0,fill="#64533d")
         self.brand=self.top.create_text(68,35,text="CHAMPIONS REBORN",anchor="w",fill=GOLD)
         version="v"+(app.ROOT/"VERSION").read_text().strip()
         self.version=self.top.create_text(0,35,text=version,anchor="w",fill=INK,font=("DejaVu Sans",-12))
         self.notes=PatchNotes(root,app,self.top,version)
+        self.backplate=tk.Canvas(root,bg=BG,highlightthickness=0)
         self.home=tk.Canvas(root,bg=BG,highlightthickness=0)
         self.art=Scenery(self.home,app.ROOT/"Launcher"/"Art",self.data/"theme.json")
         self.canvas=tk.Canvas(root,bg=BG,highlightthickness=0,xscrollincrement=1,yscrollincrement=1)
         self.xbar=ttk.Scrollbar(root,orient="horizontal",command=self.canvas.xview)
         self.ybar=ttk.Scrollbar(root,command=self.canvas.yview)
-        self.canvas.configure(xscrollcommand=self.xbar.set,yscrollcommand=self.ybar.set)
+        self.canvas.configure(xscrollcommand=self.scrollbar_update(self.xbar),
+                              yscrollcommand=self.scrollbar_update(self.ybar))
         self.nav={}
         self.pages={}
         self.action_rows={}
@@ -210,6 +213,8 @@ class Desktop:
         else:
             self.auto_check.configure(state="disabled")
         self.quick=ttk.Frame(self.root)
+        self.quick_line=tk.Frame(self.quick,bg="#64533d")
+        self.quick_line.place(x=0,y=0,relwidth=1,height=1)
         self.quick_fields=[]
         # Share Tk variables with Display so resets and game-side changes propagate.
         for label,source in (("Display mode",self.window_mode),("Window resolution",self.choices[0]),("Frame rate",self.rate)):
@@ -294,6 +299,7 @@ class Desktop:
         header=112 if split else 70
         inset=max(16,min(95,w//20))
         self.top.place(x=0,y=0,width=w,height=header)
+        self.top.coords(self.header_line,0,header-1,w,header-1)
         self.top.itemconfigure(self.brand,font=("DejaVu Sans",-12 if w<480 else -14,"bold"))
         self.top.coords(self.version,self.top.bbox(self.brand)[2]+9,35)
         self.notes.button.place(x=w-142,y=16,width=128,height=38)
@@ -309,7 +315,7 @@ class Desktop:
         else:
             self.bar.place_forget()
         if self.current=="Home":
-            for widget in (self.canvas,self.xbar,self.ybar):
+            for widget in (self.canvas,self.xbar,self.ybar,self.backplate):
                 widget.place_forget()
             stacked=w<720
             top=h-(164 if stacked else 121)
@@ -387,6 +393,11 @@ class Desktop:
             left+=max(0,(cw-width)//2)
             top+=max(0,(ch-height)//2)
             cw,ch=min(cw,width),min(ch,height)
+        self.backplate.place(x=0,y=header,width=w,height=h-header-footer)
+        layers=[(self.backplate,0,0),(self.canvas,left,top-header)]
+        if options:
+            layers.extend([(view,left,top-header+54),(body,left,top-header+54)])
+        self.art.workspace(self.backplate,w,h-header-footer,layers,self.current=="Themes")
         self.canvas.place(x=left,y=top,width=cw,height=ch)
         width=max(cw,width)
         self.canvas.configure(scrollregion=(0,0,width,max(ch,height)))
@@ -406,6 +417,12 @@ class Desktop:
             view.yview_moveto(0)
         self.canvas.coords(row_id,8,ch-43)
         self.canvas.itemconfigure(row_id,width=width-16,height=43)
+
+    def scrollbar_update(self,bar):
+        def update(first,last):
+            bar.set(first,last)
+            self.art.align_panel()
+        return update
 
     def scroll(self,event):
         if self.current=="Home" or isinstance(event.widget,ttk.Combobox):
@@ -432,8 +449,8 @@ class Desktop:
         view=tk.Canvas(self.canvas,bg=BG,highlightthickness=0,yscrollincrement=1)
         scroll=ttk.Scrollbar(self.root,orient="vertical",command=view.yview)
         view_id=self.canvas.create_window(0,54,anchor="nw",window=view,tags=name)
-        view.configure(yscrollcommand=scroll.set)
-        page=ttk.Frame(view,padding=(8,4))
+        view.configure(yscrollcommand=self.scrollbar_update(scroll))
+        page=tk.Canvas(view,bg=BG,highlightthickness=0,width=1,height=1)
         body_id=view.create_window(0,0,anchor="nw",window=page)
         row=ttk.Frame(self.canvas)
         row_id=self.canvas.create_window(0,0,anchor="nw",window=row,tags=name)
@@ -453,6 +470,7 @@ class Desktop:
         def change(index=None):
             self.art.save(index)
             self.art.preview(c)
+            self.layout()
             for i,b in enumerate(self.theme_buttons):
                 b.configure(style="Selected.TButton" if i==self.art.scene else "TButton")
             self.status.set("Random theme on startup" if self.art.shuffle.get() else THEMES[self.art.scene][2]+" selected")
@@ -468,7 +486,7 @@ class Desktop:
 
     def row(self,parent):
         row = ttk.Frame(parent)
-        row.pack(fill="x",pady=3)
+        row.pack(anchor="w",pady=3)
         return row
 
     def button(self,row,text,action,gold=False):
@@ -999,8 +1017,13 @@ class Desktop:
             label("CHAMPIONS REBORN",22,12,GOLD,True)
             label({"manage":"Manage account","compare":"Cloud backups","choose":"Choose your progress",
                    "manual":"Manual sign-in","recovery":"Account recovery"}.get(view,"Cloud saves"),44,24,INK,True)
-            label(("Discord  "+state["discord"]+"     /     Sync "+("on" if auto else "off"))
-                  if linked else "Local play    /    Discord disconnected",88,14,"#c2c3d1")
+            if linked:
+                name=state.get("display_name")
+                tk.Label(frame,text="Discord  "+name if name else "Discord connected",bg=BG,fg="#c2c3d1",
+                         font=("DejaVu Sans",-14),anchor="w").place(x=26,y=88,width=424,height=24)
+                tk.Label(frame,text="Sync on" if auto else "Sync off",bg=BG,fg="#c2c3d1",
+                         font=("DejaVu Sans",-14),anchor="e").place(x=454,y=88,width=100,height=24)
+            else:label("Local play    /    Discord disconnected",88,14,"#c2c3d1")
             if pending:
                 label("Approve access in your browser. This window will update automatically."
                       if pending=="signin" else "Checking your account...",146,16)

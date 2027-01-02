@@ -17,7 +17,30 @@ public partial class Editor
     const string AchievementCatalog="engine/achievements.json";
     // The achievement catalogue is shared by both campaigns and independent
     // of the open pack. Keep its save and change tracking separate as well.
-    Window AchievementEditor(string file)
+    sealed record AchievementView(string Query,string[] Filters,JsonObject? Entry,double Offset);
+    Func<AchievementView>? captureAchievements;
+    Action<AchievementView>? restoreAchievements;
+    bool achievementDirty;
+    Action? achievementSave,achievementCheck,achievementRefresh;
+    Func<KeyEventArgs,bool>? achievementShortcut;
+
+    void AchievementActions(){
+        bool active=page=="Achievements";
+        CheckButton.Content=active?"Check achievements":"Check pack";
+        CheckButton.ToolTip=active?"Validate the shared achievement catalogue (F5)":"Check for errors and warnings (F5)";
+        save.Content=active?"Save achievements":"Save";
+        save.ToolTip=active?"Save the shared achievement catalogue (Ctrl+S)":"Check and save pack (Ctrl+S)";
+        if(active){
+            undo.IsEnabled=redo.IsEnabled=false;
+            save.IsEnabled=achievementDirty;
+            Status.Text="Shared across CON and RTA";
+            FileLabel.Text=achievementDirty?"Unsaved changes":"Saved";
+            FileLabel.ToolTip=AchievementCatalog;
+        }
+        Title=(Dirty || achievementDirty?"*  ":"")+Id+"  /  Reborn Content Editor";
+    }
+
+    DockPanel AchievementEditor(string file,Func<string,bool>? confirmDelete=null)
     {
         byte[]? previous=File.Exists(file)?File.ReadAllBytes(file):null;
         var entries=previous==null?new JsonArray():JsonNode.Parse(previous)!.AsArray();
@@ -31,35 +54,55 @@ public partial class Editor
             ["online_kills"]="Online kills",["online_bosses"]="Online bosses"
         };
         string[] races=["","Barbarian","Wood Elf","High Elf","Erudite","Dark Elf","Vah Shir","Iksar"];
-        var jobs=new Dictionary<int,string>{[-1]="Any class",[0]="Warrior",[1]="Cleric",[2]="Shadow Knight",
-            [3]="Ranger",[4]="Wizard",[5]="Berserker",[6]="Shaman"};
-        foreach(var job in AllClasses)
-            if(int.TryParse(job["slot"]?.ToString(),out int slot) && slot>=8 && slot<=255)
-                jobs.TryAdd(slot,$"{job["displayName"]}  ({slot})");
-        foreach(var entry in entries.OfType<JsonObject>())
-            if(int.TryParse(entry["class"]?.ToString(),out int slot))
-                jobs.TryAdd(slot,"Unavailable class ("+slot+")");
+        Dictionary<int,string> ClassOptions(){
+            var options=new Dictionary<int,string>{[-1]="Any class",[0]="Warrior",[1]="Cleric",[2]="Shadow Knight",
+                [3]="Ranger",[4]="Wizard",[5]="Berserker",[6]="Shaman"};
+            foreach(var job in AllClasses)
+                if(int.TryParse(job["slot"]?.ToString(),out int slot) && slot>=8 && slot<=255)
+                    options.TryAdd(slot,$"{job["displayName"]}  ({slot})");
+            foreach(var entry in entries.OfType<JsonObject>())
+                if(int.TryParse(entry["class"]?.ToString(),out int slot))
+                    options.TryAdd(slot,"Unavailable class ("+slot+")");
 
-        var dialog=new Window{Title="Achievements",WindowStartupLocation=WindowStartupLocation.CenterOwner,
-            Width=Math.Min(1130,SystemParameters.WorkArea.Width),Height=Math.Min(870,SystemParameters.WorkArea.Height),
-            MinWidth=910,MinHeight=530,Background=ThemeBrush("SurfaceBrush"),Foreground=ThemeBrush("TextBrush"),
-            FontSize=14,FontFamily=FontFamily};
-        if(IsVisible)dialog.Owner=this;
-        var layout=new DockPanel{Margin=new Thickness(18)};
-        dialog.Content=layout;
+            return options;
+        }
+        var jobs=ClassOptions();
+        var layout=new DockPanel{Margin=new Thickness(16)};
+        var removed=new Stack<(int Index,JsonObject Entry)>();
+        var reserved=published.Select(a=>a["id"]!.ToString()).ToHashSet();
         var status=Text("",13);
         status.VerticalAlignment=VerticalAlignment.Center;
-        var search=new TextBox{ToolTip="Search names, categories or IDs (Ctrl+F)",Margin=new Thickness(0,8,0,8)};
+        var search=new TextBox{ToolTip="Search names, categories, IDs, descriptions or titles (Ctrl+F)",Margin=new Thickness(0,8,0,8)};
         var list=new ListBox{Background=ThemeBrush("PanelBrush"),BorderThickness=new Thickness(0),
             ItemContainerStyle=(Style)FindResource(typeof(ListBoxItem))};
         ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);
         var form=new StackPanel{Margin=new Thickness(18,0,4,0)};
         var scroll=new ScrollViewer{Content=form,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         var count=Text("",13,"#47616A",true);
-        Button add=null!,duplicate=null!,save=null!;
+        Button add=null!,duplicate=null!,delete=null!,restore=null!;
+        bool resetting=false;
+        ComboBox Filter(string label,string[] options){
+            var box=Choice(options,options[0]);
+            box.ToolTip=label;
+            System.Windows.Automation.AutomationProperties.SetName(box,label);
+            box.Margin=new Thickness(0,0,6,6);
+            return box;
+        }
+        var category=Filter("Filter category",["All categories"]);
+        var state=Filter("Filter status",["All statuses","Enabled","Disabled","Hidden","Visible"]);
+        var campaign=Filter("Filter campaign",["All campaigns","Either game","CON","RTA"]);
+        var scope=Filter("Filter scope",["All scopes","Profile","Character"]);
+        var race=Filter("Filter race",["All races","Unrestricted",..races.Skip(1)]);
+        var jobFilter=Filter("Filter class",["All classes","Unrestricted",..jobs.Values.Skip(1)]);
+        var metricFilter=Filter("Filter statistic",["All statistics",..metrics.Values]);
+        ComboBox[] facets=[category,state,campaign,scope,race,jobFilter,metricFilter];
+        Button clear=null!;
         add=Btn("+ New",()=>Add(false));
         duplicate=Btn("Duplicate",()=>Add(true));
-        save=Btn("Save achievements",Save,true);
+        delete=Btn("Delete",Delete);
+        restore=Btn("Undo delete",Restore);
+        achievementSave=Save;
+        achievementCheck=()=>Check(false);
         var top=new DockPanel{Margin=new Thickness(0,0,0,14)};
         var heading=Text("Achievements",26,"#182F39",true);
         heading.FontFamily=new FontFamily("Cambria");
@@ -70,17 +113,44 @@ public partial class Editor
         top.Children.Add(subtitle);
         DockPanel.SetDock(top,Dock.Top);layout.Children.Add(top);
         var bottom=new DockPanel{Margin=new Thickness(0,14,0,0)};
-        foreach(var b in new[]{Btn("Close",dialog.Close),save,Btn("Check",()=>Check(false))}){
-            DockPanel.SetDock(b,Dock.Right);bottom.Children.Add(b);
-        }
+        DockPanel.SetDock(restore,Dock.Right);bottom.Children.Add(restore);
         bottom.Children.Add(status);
         DockPanel.SetDock(bottom,Dock.Bottom);layout.Children.Add(bottom);
-        var side=new DockPanel{Width=255};
+        var side=new DockPanel{Width=320};
         var tools=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,10,0,0)};
-        tools.Children.Add(add);tools.Children.Add(duplicate);
+        foreach(var button in new[]{add,duplicate,delete}){
+            button.Margin=new Thickness(0,0,6,0);button.Padding=new Thickness(10,6,10,6);
+            tools.Children.Add(button);
+        }
         DockPanel.SetDock(tools,Dock.Bottom);side.Children.Add(tools);
         DockPanel.SetDock(count,Dock.Top);side.Children.Add(count);
         DockPanel.SetDock(search,Dock.Top);side.Children.Add(search);
+        var filters=new StackPanel();
+        DockPanel.SetDock(filters,Dock.Top);side.Children.Add(filters);
+        Line(filters,category,state);Line(filters,campaign,scope);Line(filters,race,jobFilter);
+        filters.Children.Add(metricFilter);
+        clear=Btn("Clear filters",()=>Reset(Current()));
+        clear.Margin=new Thickness(0,0,6,8);
+        filters.Children.Add(clear);
+        void Categories(){
+            var current=category.SelectedItem as string;
+            resetting=true;
+            category.ItemsSource=new[]{"All categories"}.Concat(entries.OfType<JsonObject>()
+                .Select(a=>a["category"]!.ToString()).Append(current??"").Where(s=>s!="" && s!="All categories")
+                .Distinct().OrderBy(s=>s)).ToArray();
+            category.SelectedItem=current;
+            resetting=false;
+        }
+        Categories();
+        category.DropDownOpened+=(_,_)=>Categories();
+        void Reset(JsonObject? select){
+            resetting=true;
+            search.Clear();
+            foreach(var box in facets)box.SelectedIndex=0;
+            resetting=false;
+            Categories();
+            RefreshList(select);
+        }
         side.Children.Add(list);
         DockPanel.SetDock(side,Dock.Left);layout.Children.Add(side);
         layout.Children.Add(scroll);
@@ -91,20 +161,30 @@ public partial class Editor
         }
         void Update(){
             bool dirty=entries.ToJsonString()!=baseline;
-            dialog.Title=dirty?"Achievements  •  Unsaved changes":"Achievements";
-            save.IsEnabled=dirty;
+            if(achievementDirty!=dirty){achievementDirty=dirty;UpdateTabs();}
+            restore.IsEnabled=removed.Count>0 && entries.Count<200;
+            AchievementActions();
             Notice(dirty?"Unsaved changes    •    Ctrl+S to save":"Select a record or create an achievement.");
             if(Current() is JsonObject a)Caption((ListBoxItem)list.SelectedItem,a);
         }
         void Check(bool write){
             try{
                 string json=entries.ToJsonString(new JsonSerializerOptions{WriteIndented=true})+"\n";
+                foreach(var a in entries.OfType<JsonObject>())
+                    if(!published.Contains(a) && reserved.Contains(a["id"]!.ToString())){
+                        Reset(a);
+                        Notice("That ID belongs to a saved achievement. Choose a new ID to avoid inheriting unlocks.","#A13929");
+                        return;
+                    }
                 Pack.Compiler("achievements",json);
                 if(write){
                     Pack.Write(file,json,previous);
                     previous=Encoding.UTF8.GetBytes(json);
                     baseline=entries.ToJsonString();
                     published.UnionWith(entries.OfType<JsonObject>());
+                    reserved.UnionWith(entries.Select(a=>a!["id"]!.ToString()));
+                    removed.Clear();
+                    Categories();RefreshList(Current());
                     Draw();Update();
                 }
                 Notice((write?"Saved ":"Checked ")+entries.Count+" achievements.","#215951");
@@ -113,7 +193,7 @@ public partial class Editor
                 // catalogue position, even when the author filtered the list.
                 var match=System.Text.RegularExpressions.Regex.Match(ex.Message,@"^Achievement (\d+):");
                 if(match.Success && int.TryParse(match.Groups[1].Value,out int i) && i>0 && i<=entries.Count){
-                    search.Clear();RefreshList(entries[i-1]!.AsObject());
+                    Reset(entries[i-1]!.AsObject());
                 }
                 Notice(ex.Message,"#A13929");
             }
@@ -128,10 +208,20 @@ public partial class Editor
         }
         void RefreshList(JsonObject? select){
             string term=search.Text.Trim();
+            clear.IsEnabled=term!="" || facets.Any(box=>box.SelectedIndex>0);
             list.Items.Clear();
             ListBoxItem? active=null;
             foreach(var a in entries.OfType<JsonObject>()){
-                if(!new[]{"name","category","id"}.Any(key=>a[key]!.ToString().Contains(term,StringComparison.OrdinalIgnoreCase)))continue;
+                if(!new[]{"name","category","id","description","title"}.Any(key=>a[key]!.ToString().Contains(term,StringComparison.OrdinalIgnoreCase)))continue;
+                if(category.SelectedIndex>0 && a["category"]!.ToString()!=category.SelectedItem as string)continue;
+                if(state.SelectedIndex switch{1=>!(bool)a["enabled"]!,2=>(bool)a["enabled"]!,
+                        3=>!(bool)a["hidden"]!,4=>(bool)a["hidden"]!,_=>false})continue;
+                if(scope.SelectedIndex>0 && a["scope"]!.ToString()!=(scope.SelectedIndex==1?"profile":"character"))continue;
+                if(race.SelectedIndex>0 && a["race"]!.ToString()!=races[race.SelectedIndex-1])continue;
+                if(jobFilter.SelectedIndex>0 && (int)a["class"]! !=jobs.Keys.ElementAt(jobFilter.SelectedIndex-1))continue;
+                if(!a["conditions"]!.AsArray().Any(c=>
+                    (campaign.SelectedIndex<=0 || c!["campaign"]!.ToString()==(campaign.SelectedIndex switch{1=>"any",2=>"con",_=>"rta"})) &&
+                    (metricFilter.SelectedIndex<=0 || metrics[c!["metric"]!.ToString()]==metricFilter.SelectedItem as string)))continue;
                 var row=new ListBoxItem{Tag=a};
                 Caption(row,a);list.Items.Add(row);
                 if(a==select)active=row;
@@ -157,9 +247,26 @@ public partial class Editor
             }
             int n=1;
             do{a["id"]=prefix[..Math.Min(44,prefix.Length)]+"_"+n++;}
-            while(entries.Any(row=>row!["id"]!.ToString()==a["id"]!.ToString()));
+            while(reserved.Contains(a["id"]!.ToString()) || entries.Any(row=>row!["id"]!.ToString()==a["id"]!.ToString()));
             entries.Add(a);
-            search.Clear();RefreshList(a);Update();
+            Reset(a);Update();
+        }
+        void Delete(){
+            if(Current() is not JsonObject a)return;
+            string prompt=$"Delete {a["name"]} ({a["id"]}) from both campaigns?\n\nSave achievements to apply. Existing player unlocks stay on file. Avoid reusing this ID.";
+            if(!(confirmDelete??Confirm)(prompt))return;
+            int index=list.SelectedIndex;
+            removed.Push((entries.IndexOf(a),a));
+            entries.Remove(a);
+            RefreshList(null);
+            if(list.Items.Count>0)list.SelectedIndex=Math.Min(index,list.Items.Count-1);
+            Update();
+        }
+        void Restore(){
+            if(removed.Count==0 || entries.Count>=200)return;
+            var (index,a)=removed.Pop();
+            entries.Insert(Math.Min(index,entries.Count),a);
+            Reset(a);Update();
         }
         StackPanel Section(string title){
             var body=new StackPanel();
@@ -196,8 +303,9 @@ public partial class Editor
         void Draw(){
             form.Children.Clear();scroll.ScrollToTop();
             add.IsEnabled=entries.Count<200;
+            delete.IsEnabled=Current()!=null;
             duplicate.IsEnabled=add.IsEnabled && Current()!=null;
-            if(Current() is not JsonObject a){form.Children.Add(Text("No matching achievements."));return;}
+            if(Current() is not JsonObject a){form.Children.Add(Text(entries.Count==0?"No achievements yet. Choose + New to create one.":"No matches. Try clearing the filters."));return;}
             var details=Section("Display");
             var id=Input(a,"id",48);
             id.IsReadOnly=published.Contains(a);
@@ -210,12 +318,7 @@ public partial class Editor
             details.Children.Add(Field("Description    /    up to 120 characters",description));
             var enabled=Flag(a,"enabled","Enabled");
             var hidden=Flag(a,"hidden","Hide until unlocked");
-            if(id.IsReadOnly)Line(details,enabled,hidden);
-            else Line(details,enabled,hidden,Btn("Discard new record",()=>{
-                if(MessageBox.Show(dialog,"Discard this new achievement?","Achievements",
-                    MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
-                entries.Remove(a);RefreshList(null);Update();
-            }));
+            Line(details,enabled,hidden);
             var rules=Section("Requirements");
             Line(rules,Field("Scope",Pick(a,"scope",["profile","character"],["Across characters","One character"])),
                 Field("Race",Pick(a,"race",races,["Any race",..races.Skip(1)])),
@@ -248,7 +351,10 @@ public partial class Editor
                     remove.Margin=new Thickness(0,32,10,0);
                     var row=new DockPanel();
                     DockPanel.SetDock(remove,Dock.Right);row.Children.Add(remove);
-                    Line(row,Field("Statistic",metric),Field("At least",target),
+                    var fields=new StackPanel();
+                    row.Children.Add(fields);
+                    Line(fields,Field("Statistic",metric),Field("At least",target));
+                    Line(fields,
                         Field("Campaign",Pick(c,"campaign",["any","con","rta"],["Either game","CON","RTA"])),
                         Field("Difficulty",difficulty));
                     rows.Children.Add(row);
@@ -261,25 +367,51 @@ public partial class Editor
             Line(rewards,Field("Points",Input(a,"points",4,true)),Field("Title (optional)",Input(a,"title",20)),
                 Field("Icon",Pick(a,"icon",["sword","shield","star","crown"],["Sword","Shield","Star","Crown"])));
         }
-        search.TextChanged+=(_,_)=>RefreshList(Current());
+        search.TextChanged+=(_,_)=>{if(!resetting)RefreshList(Current());};
+        foreach(var box in facets)box.SelectionChanged+=(_,_)=>{if(!resetting)RefreshList(Current());};
         list.SelectionChanged+=(_,_)=>Draw();
-        dialog.PreviewKeyDown+=(_,e)=>{
-            if(e.Key==Key.Escape){dialog.Close();e.Handled=true;return;}
-            if(Keyboard.Modifiers!=ModifierKeys.Control)return;
+        achievementShortcut=e=>{
+            if(DropdownSearch.Active?.IsOpen==true)return false;
+            if(e.Key==Key.F5){Check(false);return true;}
+            if(e.Key==Key.Delete && list.IsKeyboardFocusWithin && Keyboard.Modifiers==ModifierKeys.None){
+                if(!e.IsRepeat)Delete();
+                return true;
+            }
+            if(!Keyboard.Modifiers.HasFlag(ModifierKeys.Control))return false;
             switch(e.Key){
-                case Key.S:if(save.IsEnabled)Save();break;
+                case Key.S:if(achievementDirty)Save();break;
                 case Key.N:Add(false);break;
                 case Key.D:Add(true);break;
                 case Key.F:search.Focus();search.SelectAll();break;
-                default:return;
+                default:return false;
             }
-            e.Handled=true;
+            return true;
         };
-        dialog.Closing+=(_,e)=>{
-            if(save.IsEnabled)e.Cancel=MessageBox.Show(dialog,"Discard unsaved achievement changes?","Achievements",
-                MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes;
+        captureAchievements=()=>new(search.Text,facets.Select(b=>b.SelectedItem as string??"").ToArray(),
+            Current(),scroll.VerticalOffset);
+        restoreAchievements=view=>{
+            resetting=true;
+            search.Text=view.Query;
+            for(int i=0;i<facets.Length;i++)
+                facets[i].SelectedIndex=Math.Max(0,facets[i].Items.IndexOf(view.Filters[i]));
+            resetting=false;
+            RefreshList(view.Entry);
+            scroll.ScrollToVerticalOffset(view.Offset);
+        };
+        achievementRefresh=()=>{
+            var slot=jobFilter.SelectedIndex>0?jobs.Keys.ElementAt(jobFilter.SelectedIndex-1):(int?)null;
+            jobs=ClassOptions();
+            resetting=true;
+            jobFilter.ItemsSource=new[]{"All classes","Unrestricted"}.Concat(jobs.Values.Skip(1)).ToArray();
+            jobFilter.SelectedIndex=slot.HasValue?jobs.Keys.ToList().IndexOf(slot.Value)+1:0;
+            resetting=false;
+            heading.Foreground=ThemeBrush("TextBrush");
+            subtitle.Foreground=count.Foreground=ThemeBrush("MutedBrush");
+            list.ItemContainerStyle=(Style)FindResource(typeof(ListBoxItem));
+            list.Background=ThemeBrush("PanelBrush");
+            RefreshList(Current());Update();
         };
         RefreshList(null);Update();
-        return dialog;
+        return layout;
     }
 }

@@ -4,6 +4,11 @@ Choose Home > Sign in with Discord (or Cloud saves when connected) in the primar
 (libsecret-tools on Debian/Ubuntu) and an unlocked desktop keyring. Windows uses
 the current user's DPAPI. No login is required for local play.
 
+The launcher caches your Discord display name (or username if unset) at sign-in.
+Use Manage > Sign in again to refresh it or add it to an existing connection.
+The server keeps the name with the temporary sign-in grant until redemption or
+expiry cleanup. Your multiplayer profile name is separate.
+
 1. Approve identity access in the system browser. The browser returns a one-use
    code to a temporary loopback listener on this device. Only the initiating
    launcher can redeem it. If the browser blocks the return, cancel and use

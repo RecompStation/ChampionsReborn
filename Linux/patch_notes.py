@@ -33,6 +33,9 @@ class PatchNotes:
     def __init__(self,root,app,parent,local):
         self.root,self.local=root,local
         self.button=ttk.Button(parent,text="What's new",command=self.show)
+        self.dot=tk.PhotoImage(master=root,width=12,height=8)
+        for y,inset in enumerate((2,1,0,0,0,0,1,2)):
+            self.dot.put(GOLD,to=(inset,y,8-inset,y+1))
         self.cache=app.DATA/"patch-notes.json"
         self.seen=app.DATA/"notes-read.txt"
         self.patches=[]
@@ -92,7 +95,7 @@ class PatchNotes:
         except (OSError,UnicodeError):
             seen=""
         unread=self.patches and self.patches[0]["version"]!=seen
-        self.button.configure(text="●  What's new" if unread else "What's new",
+        self.button.configure(image=self.dot if unread else "",compound="left",
                               style="Selected.TButton" if unread else "TButton")
 
     def show(self):

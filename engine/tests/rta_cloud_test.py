@@ -72,6 +72,21 @@ class Sync(unittest.TestCase):
         self.api("exchange",kwargs,expect=400)
         return client
 
+    def test_public_display_name(self):
+        for global_name,expected in [("Ren\u00e9 & Co", "Ren\u00e9 & Co"), (None,"ranger")]:
+            profile=dict(id="123",username="ranger",global_name=global_name)
+            with patch.object(service.http,"urlopen",side_effect=[
+                    io.BytesIO(b'{"access_token":"dummy"}'),io.BytesIO(json.dumps(profile).encode())]):
+                self.assertEqual(service.discord_user(self.service.config,"code"),("123",expected))
+        for client in (self.a,self.b):
+            state=client.execute("status",{})
+            self.assertEqual(state["display_name"],"<test>")
+            self.assertEqual(state["discord"],"<test>")
+            client.link.pop("display_name")
+            self.assertEqual(client.execute("status",{})["display_name"],"")
+        with self.service.transaction() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM grant_names").fetchone()[0],0)
+
     def test_automatic_browser_return(self):
         client=cloud.Client(cloud.Local(self.home/"fresh",True),self.api,Vault())
         self.api("link?challenge="+service.digest("a")+"&port=1234.example.com",expect=400)

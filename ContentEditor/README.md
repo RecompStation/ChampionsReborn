@@ -4,7 +4,10 @@ Open `RebornEditor.exe` in the checkout. This Windows x64 desktop tool runs inde
 
 ## Achievements
 
-**Achievements** in the sidebar opens the shared CON and RTA catalogue in `engine/achievements.json`. Its **Save achievements** button writes this file independently of the open content pack. Use **Check** to run the same validation as the game. Ctrl+F searches by name, category or ID.
+**Achievements** opens the shared CON and RTA catalogue in a workspace tab. **Save achievements** writes `engine/achievements.json` independently of the open pack. **Check achievements** (F5) runs the game validator.
+
+- Ctrl+F searches names, categories, IDs, descriptions and reward titles. Combine category, status, campaign, scope, race, class and statistic filters. Campaign and statistic must match the same condition. **Either game** finds conditions without a campaign restriction. Each tab remembers its filters.
+- Select a record and click **Delete** or press Delete in the list. Confirm the change, then save to apply it to both campaigns. **Undo delete** restores the last removal before saving. Existing unlock histories stay on disk, so avoid reusing deleted IDs.
 
 - **New** (Ctrl+N) creates a record. **Duplicate** (Ctrl+D) copies the selected record and assigns a fresh ID. Set the ID before the first save using lowercase letters, digits and underscores, starting with a letter. Saved IDs are locked so editing a requirement preserves existing unlocks. Clear **Enabled** to retire a record.
 - Select **Hide until unlocked** to keep the name and details secret. Give the achievement a short name, category and description using printable ASCII. Pick a badge, set points and optionally enter a title reward.

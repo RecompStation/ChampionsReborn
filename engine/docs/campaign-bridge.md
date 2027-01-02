@@ -747,7 +747,7 @@ Run `engine/tests/con_saves_test.py <US Campaigns directory> <EU Campaigns direc
 | B89 | Load transfers the validated host checkpoint through the existing campaign channel. Reconnect uses a new room, fresh consent and validation. Guests regroup near the host. No mid-session joining. |
 | B90 | Windows loopback tests pair US and EU RTA with each CON edition. They check missing and wrong guest acknowledgements, two-player creation, forced guest disconnect and four-player resume. |
 
-Run `dotnet run --project Tests/RoomTests/RoomTests.csproj -c Release -- --con <Campaigns> <US-RTA.iso> <EU-RTA.iso> 193` with a US registration or use 195 with EU. Tests copy the registration into temporary storage and use headless native viewers. The CON test drives the room protocol directly. It does not automate the game menus. See the [player instructions](../../GUIDE.md#online-con-experimental) for manual testing.
+Run `dotnet run --project Tests/RoomTests/RoomTests.csproj -c Release -- --con <Campaigns> <US-RTA.iso> <EU-RTA.iso> 193` with a US registration or use 195 with EU. Tests copy the registration into temporary storage and use headless native viewers. The CON test drives the room protocol directly. It does not automate the game menus. See the [player instructions](../../Linux/README.md#online-con-experimental) for manual testing.
 
 The test rig, shared resources and leader-directed story remain preview limitations. Cross-edition CON forests, live reconnect, persistent individual online progression, remote networks, Linux and Steam Deck gameplay remain unverified or unsupported.
 

@@ -14,7 +14,7 @@ CATALOG = Path(__file__).resolve().parents[1] / "achievements.json"
 RACES = ("Barbarian", "Barbarian", "Wood Elf", "Wood Elf", "High Elf", "High Elf",
          "Erudite", "Erudite", "Dark Elf", "Dark Elf", "Vah Shir", "Iksar")
 METRICS = ("kills", "bosses", "deaths", "gold", "distance", "minutes", "level",
-           "completed", "party_size", "online_kills", "online_bosses")
+           "completed", "party_size", "online_kills", "online_bosses", "classes_at_80")
 IDENTIFIER = re.compile("[a-z][a-z0-9_]{0,47}")
 
 
@@ -80,7 +80,10 @@ def validate(definitions):
         for rule in rules:
             check(isinstance(rule, dict) and rule.get("metric") in METRICS, "invalid metric.")
             check(rule.get("campaign") in ("any", "con", "rta"), "invalid campaign.")
-            limit = {"completed": 1, "party_size": 8}.get(rule["metric"], 2147483647)
+            if rule["metric"] == "classes_at_80":
+                check(item["scope"] == "profile" and job == -1,
+                      "class mastery requires Across characters and Any class.")
+            limit = {"completed": 1, "party_size": 8, "classes_at_80": 7}.get(rule["metric"], 2147483647)
             check(type(rule.get("target")) is int and 1 <= rule["target"] <= limit,
                   f"target must be 1 to {limit}.")
             diff = rule.get("difficulty")
@@ -128,6 +131,13 @@ def characters(book):
 
 def measure(rule, heroes):
     metric, campaign = rule["metric"], rule["campaign"]
+    if metric == "classes_at_80":
+        # A class counts once across the roster, even with multiple heroes
+        # or campaign records. Custom classes cannot stand in for a base class.
+        level_rule = dict(metric="level", campaign=campaign, target=80)
+        classes = {hero[1] for hero in heroes if 0 <= hero[1] < 7
+                   and measure(level_rule, [hero]) == 80}
+        return min(len(classes), rule["target"])
     total = 0
     for _, _, level, stats in heroes:
         if metric == "level" and campaign == "any":
@@ -173,7 +183,7 @@ def progress(item, roster):
         prefix = "" if rule["campaign"] == "any" else rule["campaign"].upper() + " "
         if rule["difficulty"]:
             prefix += ("", "Adventurous", "Courageous", "Champion")[rule["difficulty"]] + " "
-        label = {"kills":"Enemies defeated", "party_size":"Party size", "completed":"Campaign clears",
+        label = {"classes_at_80":"Classes at level 80", "kills":"Enemies defeated", "party_size":"Party size", "completed":"Campaign clears",
                  "online_kills":"Online kills", "online_bosses":"Online bosses"}.get(
                      rule["metric"], rule["metric"].capitalize())
         parts.append(f"{prefix}{label} {n}/{goal}")

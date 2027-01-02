@@ -111,6 +111,12 @@ public partial class Editor
             Click("Delete");Click("Save catalogue");
             Check(JsonNode.Parse(File.ReadAllBytes(file))!["achievements"]!.AsArray().Count==1 && !achievementDirty,"Deletion was not saved");
             CloseTab(1);
+            Click("+ New");
+            Pick("Statistic","Classes at level 80");
+            GetField("At least").Text="7";
+            Click("Save catalogue");
+            var rule=JsonNode.Parse(File.ReadAllBytes(file))!["achievements"]![1]!["conditions"]![0]!;
+            Check(rule["metric"]!.ToString()=="classes_at_80" && (int)rule["target"]! == 7,"Mastery rule was lost");
             AchievementHost.Content=null;
         }
         CheckAchievements();

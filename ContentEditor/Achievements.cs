@@ -72,7 +72,8 @@ public partial class Editor
         var metrics=new Dictionary<string,string>{
             ["kills"]="Enemies defeated",["bosses"]="Bosses defeated",["deaths"]="Deaths",
             ["gold"]="Gold collected",["distance"]="Distance travelled",["minutes"]="Minutes played",
-            ["level"]="Character level",["completed"]="Campaign completed",["party_size"]="Party size",
+            ["level"]="Character level",["classes_at_80"]="Classes at level 80",
+            ["completed"]="Campaign completed",["party_size"]="Party size",
             ["online_kills"]="Online kills",["online_bosses"]="Online bosses"
         };
         string[] races=["","Barbarian","Wood Elf","High Elf","Erudite","Dark Elf","Vah Shir","Iksar"];

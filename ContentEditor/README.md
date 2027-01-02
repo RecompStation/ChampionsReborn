@@ -14,6 +14,7 @@ Open `RebornEditor.exe` in the checkout. This Windows x64 desktop tool runs inde
 - Open **Titles** to create or rename a title, choose **Above name** or **Below name**, and preview the result. **Awarded by** lists linked achievements. Remove their rewards and save before deleting an assigned title. Both tabs save together with Ctrl+S.
 - **Across characters** pools eligible progress. **One character** checks each eligible hero separately. Race and class filters apply together to every condition. For example, choose **Dark Elf**, **Shadow Knight** and **One character** to require one Dark Elf Shadow Knight to fulfil all the selected AND conditions.
 - Add up to eight conditions. Use **All conditions (AND)** or **Any condition (OR)**. Each condition can use either game or a specific campaign. Choose **Campaign completed** to enable the difficulty selector.
+- For **Classes at level 80**, use **Across characters** and **Any class**. Set **At least** to a number from 1 to 7. Each original class counts once. **Either game** combines both campaigns.
 - Ctrl+S checks and saves the catalogue. Restart the game to pick up the changes.
 
 ## Find your way around

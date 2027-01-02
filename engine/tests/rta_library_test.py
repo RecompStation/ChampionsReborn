@@ -150,6 +150,25 @@ class Library(unittest.TestCase):
             self.assertEqual(achievements.progress(dict(a,race="Wood Elf"), roster)[0], 0)
             self.assertEqual(achievements.progress(dict(a,**{"class":0}), roster)[0], 0)
 
+    def test_class_mastery(self):
+        rule = dict(metric="classes_at_80", campaign="any", target=7, difficulty=0)
+        item = {"id":"master","name":"Master","category":"Classes","icon":"crown","title":"Master",
+                "enabled":True,"description":"Master every class.","points":100,"scope":"profile",
+                "match":"all","class":-1,"race":"","hidden":True,"conditions":[rule]}
+        achievements.validate([item])
+        for invalid in (dict(item, scope="character"), dict(item, conditions=[dict(rule,target=8)])):
+            with self.assertRaises(ValueError):
+                achievements.validate([invalid])
+        roster = [("High Elf", job, level, {"con":{"level":level},"rta":{"level":70}})
+                  for job, level in [(0,80),(0,80),(1,79),(8,80),(2,80)]]
+        self.assertEqual(achievements.measure(rule, roster), 2)
+        self.assertEqual(achievements.measure(dict(rule,campaign="con"), roster), 2)
+        self.assertEqual(achievements.measure(dict(rule,campaign="rta"), roster), 0)
+        roster[2][3]["rta"]["level"] = 80
+        self.assertEqual(achievements.measure(rule, roster), 3)
+        roster.extend(("High Elf", j, 80, {}) for j in range(3,7))
+        self.assertEqual(achievements.progress(item, roster)[:2], (7,7))
+
     def test_achievement_legacy_counters(self):
         # The old 23-value receipt and new 32-value receipt can arrive at the
         # same checkpoint. Neither retries nor unplayed copies earn more kills.

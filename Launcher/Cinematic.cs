@@ -14,7 +14,7 @@ partial class Champions {
     static string[] RateNames=>RenderRates.Select(hz=>hz==0?"Original timing":hz==-1?"Uncapped":$"{hz} FPS").ToArray();
 
     readonly List<(Label Label,BrassCombo Selector)> quick=new();
-    Button launch=null!,screens=null!,discord=null!;
+    Button launch=null!,screens=null!,discord=null!,cloudHome=null!;
     Label readiness=null!;
     void BuildHome(){
         readiness=TextAt(page,0,0,360,"",11);
@@ -23,7 +23,11 @@ partial class Champions {
         RefreshLaunchButtons();
         screens=Btn(page,0,0,170,"Screenshots  (F12)",OpenScreenshots);
         Hint(screens,"Open screenshots folder. Press F12 in game to save a PNG.");
-        discord=Btn(page,0,0,125,"Discord",()=>System.Diagnostics.Process.Start(
+        cloudHome=Btn(page,0,0,210,CloudCaption(),CloudPanel);
+        cloudHome.Enabled=instance==1;
+        cloudHome.AccessibleName="Discord account and cloud saves";
+        Hint(cloudHome,instance==1?"Sign in with Discord and manage cloud saves.":"Cloud saves are available in the first launcher.");
+        discord=Btn(page,0,0,125,"Community",()=>System.Diagnostics.Process.Start(
             new System.Diagnostics.ProcessStartInfo("https://discord.gg/bpEzrgAEjr"){UseShellExecute=true}));
         BuildAutoUpdate();
         quick.Clear();
@@ -55,6 +59,7 @@ partial class Champions {
     void CheckHome(string folder){
         var original=ClientSize;
         ShowPage(HomePage);
+        CloudPanel(folder);
         SetRelease("v1.10.0");
         ShowPage(0);
         if(page.Controls.Cast<Control>().Any(c=>c.Text is "Play" or "Update" or "Screenshots (F12)" or "Check for updates" or "Auto-update"))
@@ -139,14 +144,23 @@ partial class Champions {
             int top=QuickTop-page.Top;
             int y=(top+Px(62))/2;
             readiness.SetBounds(Inset,y-Px(23),w-2*Inset,Px(25));
-            int available=w-2*Inset-Px(20);
-            int playWidth=Math.Min(Px(206),available*40/100);
-            int shotsWidth=Math.Min(Px(181),available*35/100);
+            int available=w-2*Inset-Px(Stacked?10:30);
+            int playWidth=Math.Min(Px(206),available*(Stacked?39:27)/100);
+            int cloudWidth=Math.Min(Px(225),Stacked?available-playWidth:available*33/100);
+            int shotsWidth=Math.Min(Px(181),available*22/100);
             launch.SetBounds(Inset,y+Px(12),playWidth,Px(50));
-            screens.Text=shotsWidth<Px(165)?"Screenshots":"Screenshots  (F12)";
-            screens.SetBounds(launch.Right+Px(10),launch.Top,shotsWidth,launch.Height);
-            discord.SetBounds(screens.Right+Px(10),launch.Top,Math.Min(Px(125),available-playWidth-shotsWidth),launch.Height);
-            autoUpdate.SetBounds(Inset,Math.Min(launch.Bottom+Px(8),top-Px(31)),Px(155),Px(30));
+            cloudHome.SetBounds(launch.Right+Px(10),launch.Top,cloudWidth,launch.Height);
+            int below=Math.Min(launch.Bottom+Px(8),top-Px(31));
+            autoUpdate.SetBounds(Inset,below,Px(Stacked?130:155),Px(30));
+            screens.Text=Stacked||shotsWidth<Px(165)?"Screenshots":"Screenshots  (F12)";
+            if(Stacked){
+                int half=(w-Inset-autoUpdate.Right-Px(12))/2;
+                screens.SetBounds(autoUpdate.Right+Px(6),below,half,Px(30));
+                discord.SetBounds(screens.Right+Px(6),below,half,Px(30));
+            }else{
+                screens.SetBounds(cloudHome.Right+Px(10),launch.Top,shotsWidth,launch.Height);
+                discord.SetBounds(screens.Right+Px(10),launch.Top,Math.Min(Px(125),available-playWidth-cloudWidth-shotsWidth),launch.Height);
+            }
             int col=Math.Min(Px(330),(w-2*Inset+Px(18))/3);
             for(int i=0;i<quick.Count;i++){
                 var (label,box)=quick[i];

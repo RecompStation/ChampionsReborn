@@ -238,3 +238,12 @@ id_ed25519
 !/Content/Reborn/Assets/*.glb
 !/Content/Reborn/Assets/*.wav
 !/.github/workflows/pages.yml
+
+!/Accounts/
+/Accounts/*
+!/Accounts/service.py
+!/Accounts/Dockerfile
+!/Accounts/compose.yaml
+!/Accounts/README.md
+!/Accounts/.dockerignore
+!/engine/tests/rta_cloud_test.py

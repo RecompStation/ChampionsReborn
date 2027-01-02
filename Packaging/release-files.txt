@@ -54,6 +54,7 @@ engine/runtime/include/ps2/rta_skill_effects.hpp
 engine/scripts/rta_saves.py
 engine/achievements.json
 engine/scripts/rta_achievements.py
+engine/scripts/rta_cloud.py
 engine/scripts/rta_library.py
 engine/scripts/rta_campaigns.py
 engine/scripts/rta_con_select.py

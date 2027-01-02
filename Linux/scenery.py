@@ -36,9 +36,10 @@ def styles(root):
     style.configure(".",background=BG,foreground=INK,font=("DejaVu Sans",-13),
                     bordercolor="#504942",lightcolor=PANEL,darkcolor=BG)
     for name,base,hot,ink in (("TButton","#1f1d20","#483d33",INK),
+                              ("Cloud.TButton","#424bb4","#5865f2","white"),
                               ("Gold.TButton",GOLD,"#ffe4ae","#21170c"),
                               ("Selected.TButton","#3a2f25","#483d33",GOLD)):
-        edge=GOLD if name!="TButton" else "#534b45"
+        edge=base if name=="Cloud.TButton" else GOLD if name!="TButton" else "#534b45"
         style.configure(name,font=("DejaVu Sans",-13,"bold"),foreground=ink,background=base,
                         padding=(4,6),width=0,anchor="center",bordercolor=edge,
                         lightcolor=base,darkcolor=base,relief="flat")

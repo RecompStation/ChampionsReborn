@@ -1,4 +1,5 @@
 """Desktop front end for the same Linux build and play commands as the CLI."""
+import json
 import os
 import re
 from collections import deque, namedtuple
@@ -192,7 +193,11 @@ class Desktop:
         self.primary=ttk.Button(self.home,style="Launch.Gold.TButton",command=self.primary_action)
         self.shots=ttk.Button(self.home,text="Screenshots  (F12)",command=self.open_shots)
         attach_tooltip(self.shots,"Open screenshots folder. Press F12 in game to save a PNG.")
-        self.discord=ttk.Button(self.home,text="Discord",command=lambda:webbrowser.open("https://discord.gg/bpEzrgAEjr"))
+        self.cloud_home=ttk.Button(self.home,style="Cloud.TButton",command=self.cloud_panel)
+        if self.number==1:self.actions.append(self.cloud_home)
+        else:self.cloud_home.configure(state="disabled")
+        attach_tooltip(self.cloud_home,"Discord account and cloud saves in the first launcher window.")
+        self.discord=ttk.Button(self.home,text="Community",command=lambda:webbrowser.open("https://discord.gg/bpEzrgAEjr"))
         self.actions.extend((self.primary,self.shots,self.discord))
         from updates import project
         base=self.app.INSTALL_ROOT
@@ -238,6 +243,19 @@ class Desktop:
             button="Set up discs"
         self.home.itemconfigure(self.ready_text,text=text,fill="#b4efcf" if self.built and not self.required_version else GOLD)
         self.primary.configure(text=button)
+        caption="Sign in with Discord\nCloud saves"
+        folder=self.data/"Cloud"
+        try:
+            if self.number!=1:
+                caption="Cloud saves"
+            elif (folder/"link.json").is_file():
+                info=json.loads((folder/"link.json").read_bytes())
+                caption="Cloud saves  /  "+("On" if info.get("auto") else "Off")
+                if (folder/"status.txt").is_file() and (folder/"status.txt").read_text().startswith("Conflict"):
+                    caption="Cloud saves  /  Review"
+        except (ValueError,OSError,AttributeError):
+            caption="Cloud saves"
+        self.cloud_home.configure(text=caption)
 
     def show(self,name):
         if name=="Options":
@@ -300,14 +318,23 @@ class Desktop:
             self.art.request(w,hero,inset)
             y=(hero+62)//2
             self.home.coords(self.ready_text,inset,y-12)
-            available=w-2*inset-20
-            primary=min(206,available*40//100)
-            shots=min(181,available*35//100)
+            available=w-2*inset-(10 if stacked else 30)
+            primary=min(206,available*(39 if stacked else 27)//100)
+            cloud=min(225,available-primary if stacked else available*33//100)
+            shots=min(181,available*22//100)
             self.primary.place(x=inset,y=y+12,width=primary,height=50)
-            self.shots.configure(text="Screenshots" if shots<165 else "Screenshots  (F12)")
-            self.shots.place(x=inset+primary+10,y=y+12,width=shots,height=50)
-            self.discord.place(x=inset+primary+shots+20,y=y+12,width=min(125,available-primary-shots),height=50)
-            self.auto_check.place(x=inset,y=min(y+70,hero-31),height=30)
+            self.cloud_home.place(x=inset+primary+10,y=y+12,width=cloud,height=50)
+            self.shots.configure(text="Screenshots" if stacked or shots<165 else "Screenshots  (F12)")
+            below=min(y+70,hero-31)
+            self.auto_check.place(x=inset,y=below,width=130 if stacked else 155,height=30)
+            if stacked:
+                half=(w-2*inset-142)//2
+                self.shots.place(x=inset+136,y=below,width=half,height=30)
+                self.discord.place(x=inset+142+half,y=below,width=half,height=30)
+            else:
+                left=inset+primary+cloud+20
+                self.shots.place(x=left,y=y+12,width=shots,height=50)
+                self.discord.place(x=left+shots+10,y=y+12,width=min(125,available-primary-cloud-shots),height=50)
             self.quick.place(x=0,y=top,width=w,height=h-footer-top)
             step=min(330,(w-inset*2+18)//3)
             for i,(title,box,_) in enumerate(self.quick_fields):
@@ -929,6 +956,162 @@ class Desktop:
         row=self.actions_row(p)
         self.button(row,"Apply online",apply,True)
         self.button(row,"Reset defaults",reset)
+
+    def cloud_panel(self):
+        if self.busy or self.number!=1:return
+        window=tk.Toplevel(self.root,bg=BG)
+        window.title("Champions Reborn | Cloud saves")
+        window.transient(self.root)
+        window.grab_set()
+        window.resizable(False,False)
+        frame=tk.Frame(window,bg=BG,width=580,height=414)
+        frame.pack()
+        state,review={},{}
+        pending=view=note=key=""
+        field=versions=None
+
+        def call(op,data):
+            p=subprocess.run([sys.executable,"-I","-B",self.app.ENGINE/"scripts/rta_cloud.py",self.data,op],
+                             input=json.dumps(data).encode(),capture_output=True)
+            return json.loads(p.stdout)
+
+        def close():
+            if pending=="signin":
+                threading.Thread(target=call,args=("cancel",{}),daemon=True).start()
+            elif not pending:
+                window.destroy()
+                self.refresh_home()
+        window.protocol("WM_DELETE_WINDOW",close)
+
+        def render():
+            nonlocal field,versions
+            for child in frame.winfo_children():child.destroy()
+            field=versions=None
+            def label(text,y,size=14,color=INK,bold=False):
+                tk.Label(frame,text=text,bg=BG,fg=color,wraplength=524,justify="left",anchor="nw",
+                         font=("DejaVu Sans",-size,"bold" if bold else "normal")).place(x=26,y=y,width=528)
+            def button(caption,action,column,primary=False,y=346):
+                ttk.Button(frame,text=caption,style="Cloud.TButton" if primary else "TButton",
+                           command=lambda:invoke(action)).place(x=26+column*179,y=y,width=170,height=40)
+            linked=state.get("linked")
+            auto=state.get("auto")
+            conflict=state.get("conflict")
+            label("CHAMPIONS REBORN",22,12,GOLD,True)
+            label({"manage":"Manage account","compare":"Cloud backups","choose":"Choose your progress",
+                   "manual":"Manual sign-in","recovery":"Account recovery"}.get(view,"Cloud saves"),44,24,INK,True)
+            label(("Discord  "+state["discord"]+"     /     Sync "+("on" if auto else "off"))
+                  if linked else "Local play    /    Discord disconnected",88,14,"#c2c3d1")
+            if pending:
+                label("Approve access in your browser. This window will update automatically."
+                      if pending=="signin" else "Checking your account...",146,16)
+                if pending=="signin":button("Cancel","cancel",0)
+                return
+            if view in ("compare","choose"):
+                choose=view=="choose"
+                label(f"This device has {review['heroes']} characters and {review['worlds']} campaigns. "+
+                      ("Choose one complete profile for both devices." if choose else "Select a backup to restore, newest first."),124)
+                versions=tk.Listbox(frame,bg=PANEL,fg=INK,exportselection=False,borderwidth=0)
+                versions.place(x=26,y=178,width=528,height=86)
+                for item in review["versions"]:
+                    stamp=time.strftime("%Y-%m-%d %H:%M",time.localtime(item["created"]))
+                    versions.insert("end",f"  {stamp}    /    {item['size']:,} bytes    /    #{item['id']}")
+                    if choose:break
+                button("Use this device" if choose else "Upload local","use-local" if choose else "upload",0,True)
+                if versions.size():
+                    versions.selection_set(0)
+                    button("Use cloud" if choose else "Restore backup","use-cloud" if choose else "download",1)
+                button("Back","main",2)
+            elif view=="manage":
+                button("Cloud backups","compare",0,y=136)
+                button("Undo last restore","undo",1,y=136)
+                button("Account recovery","recovery",2,y=136)
+                button("Sign in again","signin",0,y=191)
+                button("Manual sign-in","link",1,y=191)
+                button("Sign out","unlink",0)
+                button("Back","main",2)
+            elif view in ("manual","recovery"):
+                manual=view=="manual"
+                label("Enter the one-time code from your browser." if manual else
+                      "Save this key privately. It disappears when you leave this screen." if key else
+                      "Create a key while signed in, or enter a previous key on a new Discord account to recover your saves.",132)
+                field=ttk.Entry(frame,show="" if key else "*")
+                field.place(x=26,y=202,width=528,height=34)
+                if key:
+                    field.insert(0,key)
+                    field.configure(state="readonly")
+                else:
+                    button("Finish sign-in" if manual else "Recover account","exchange" if manual else "recover",0,True)
+                    if not manual:button("Create key","recovery-key",1)
+                button("Back","manage" if linked else "main",2)
+            else:
+                label("Play across devices" if not linked else "Your saves need review" if conflict else "Automatic sync is on" if auto else
+                      "Turn on cloud saves?",131,18,INK,True)
+                label("Discord confirms your identity. Sign in to continue on other devices. You can always play offline. Requires secret-tool and an unlocked keyring."
+                      if not linked else "Sync characters, campaigns, stats, achievements, titles, online profile and gameplay preferences with our server. Changes upload during play. Newer saves download before play. You choose if copies differ.",170,14,"#c2c3d1")
+                button("Discord sign-in" if not linked else "Review copies" if conflict else "Pause sync" if auto else "Turn on cloud saves",
+                       "signin" if not linked else "disable" if auto and not conflict else "start",0,True)
+                button("Manage" if linked else "Manual sign-in","manage" if linked else "link",1)
+                button("Not now" if linked and not auto else "Done","close",2)
+            label(note,275,13,GOLD)
+
+        def invoke(action):
+            nonlocal pending,view,note,key
+            if action in ("close","cancel"):return close()
+            if pending:return
+            if action in ("main","manage","recovery"):
+                view,note,key=action,"",""
+                return render()
+            args={}
+            if action in ("upload","download","use-local","use-cloud"):
+                selected=versions.curselection()
+                if not selected and action!="upload":return
+                args=dict(base=review["base"],local=review["local"])
+                if selected:args["revision"]=review["versions"][selected[0]]["id"]
+            question={"undo":"Replace local progress with the previous backup and pause sync?",
+                      "use-local":"Replace cloud progress with this device's copy and turn on sync?",
+                      "use-cloud":"Replace local progress with the latest cloud copy and turn on sync? A local backup will be kept.",
+                      "upload":"Use this entire local profile as the latest cloud copy?",
+                      "download":"Replace this device's profile with the selected backup?",
+                      "unlink":"Disconnect this device and keep both copies?",
+                      "recovery-key":"Replace any previous recovery key?",
+                      "recover":"Move the saved account to this Discord login and revoke all earlier sessions?"}.get(action)
+            if question and not messagebox.askyesno("Cloud saves",question,parent=window,default="no"):return
+            if action in ("recover","exchange"):args["code"]=field.get()
+            pending,key=action,""
+            render()
+            result=queue.Queue()
+            def worker():
+                try:
+                    response=call(action,args)
+                    result.put((response,response if action=="status" else call("status",{})))
+                except Exception:
+                    result.put(({"error":"Cloud unavailable. Please retry."},{}))
+            def finish():
+                nonlocal pending,view,note,key,state,review
+                if result.empty():
+                    window.after(80,finish)
+                    return
+                pending=""
+                response,current=result.get()
+                if "linked" in current:state=current
+                note=response.get("error",response.get("message",""))
+                if "error" not in response:
+                    view="manual" if action=="link" else "main"
+                    if "versions" in response:
+                        review=response
+                        view="choose" if response.get("choosing") else "compare"
+                    if "recovery" in response:
+                        key=response["recovery"]
+                        view="recovery"
+                    if action in ("download","undo","use-cloud","start"):
+                        self.profile.set(self.app.profile_name(self.data))
+                        self.chat.current(self.app.chat_pad(self.data))
+                    if action=="status" and current.get("linked") is False:return invoke("signin")
+                elif view in ("compare","choose"):view="main"
+                render()
+            threading.Thread(target=worker,daemon=True).start()
+            finish()
+        invoke("status")
 
     def controls_page(self):
         p=self.page("Controls","Keyboard and controller")

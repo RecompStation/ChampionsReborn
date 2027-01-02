@@ -332,7 +332,9 @@ class Updates(unittest.TestCase):
                 fetch.assert_called_once()
             window.built=True
             window.edition="USA"
+            window.data=base
             desktop.refresh_home(window)
+            window.cloud_home.configure.assert_called_with(text="Sign in with Discord\nCloud saves")
             window.primary.configure.assert_called_with(text="Update")
             desktop.launch(window)
             window.start.assert_called_with([str(iso),"--update"])

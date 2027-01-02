@@ -566,7 +566,7 @@ partial class Champions : Form, IMessageFilter {
     }
     // Only rebuild when inputs used by this particular page have changed.
     object PageSource(int n)=>n switch {
-        HomePage=>(DeviceDpi,File.Exists(automatic),Ready(),profile,settings.WidthPx,settings.HeightPx,DisplayMode(settings),settings.RenderHz),
+        HomePage=>(CloudCaption(),DeviceDpi,File.Exists(automatic),Ready(),profile,settings.WidthPx,settings.HeightPx,DisplayMode(settings),settings.RenderHz),
         0=>(DeviceDpi,iso,profile,Ready(),conIso,campaign,language,File.Exists(conIso),File.Exists(iso),File.Exists(exe)),
         1=>(DeviceDpi,settings.Aspect,settings.WidthPx,settings.HeightPx,settings.Scale,DisplayMode(settings),settings.ShowFps,settings.RenderHz),
         2=>(DeviceDpi,settings.Pad,File.GetLastWriteTimeUtc(keys)),
@@ -1210,6 +1210,7 @@ partial class Champions : Form, IMessageFilter {
         bool online=allowRooms && ProjectSettings.Read(install)!=null && ProjectSettings.Endpoint(install).Length>0;
         if(online && !await Task.Run(()=>HasRunnerMarker(exe,"RTA_NATIVE_PARTY_SAVES"u8)))
             throw new InvalidOperationException("Rebuild Return to Arms in the first launcher window to update multiplayer.");
+        bool cloud=writable && await BeforeCloudPlay(allowRooms);
         bool campaignReady=await MountCampaign(p);
         if(campaignReady && writable){
             p.Environment["RTA_CON_LIBRARY"]=Path.GetFullPath(progress);
@@ -1288,7 +1289,12 @@ partial class Champions : Form, IMessageFilter {
             }
         };
         proc.BeginErrorReadLine();
+        using var watcher=WatchCloud(cloud);
         await proc.WaitForExitAsync();
+        if(watcher!=null){
+            watcher.StandardInput.Close();
+            await watcher.WaitForExitAsync();
+        }
         WindowState=previousState;
         ShowPage(onHome?HomePage:0);
         if(proc.ExitCode!=0)throw new Exception("The game stopped unexpectedly. Check the logs in the game folder.");
@@ -1462,6 +1468,8 @@ partial class Champions {
             bool hot=Enabled && hover,down=pressed && hot;
             var bottom=!Enabled?Color.FromArgb(40,38,40):primary?(down?Color.BurlyWood:hot?Color.Wheat:gold):
                 down?ink:hot?Color.FromArgb(72,61,51):selected?Color.FromArgb(58,47,37):Color.FromArgb(31,29,32);
+            if(Enabled && AccessibleName=="Discord account and cloud saves")
+                bottom=hot?Color.FromArgb(88,101,242):Color.FromArgb(66,75,180);
             var letters=!Enabled?Color.DarkGray:primary?ink:selected?gold:Color.WhiteSmoke;
             g.Clear(bottom);
             using var edge=new Pen(selected||hot?gold:Color.FromArgb(65,255,238,206),d);
@@ -1470,7 +1478,12 @@ partial class Champions {
                 TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPadding;
             int pad=(int)(5*d);
             var bounds=new Rectangle(pad,down?(int)d:0,Width-2*pad,Height);
-            TextRenderer.DrawText(g,Text,Font,bounds,letters,flags);
+            if(AccessibleName=="Discord account and cloud saves" && Text=="Sign in with Discord"){
+                using var sub=new Font("Segoe UI",8.5f);
+                var upper=new Rectangle(bounds.X,bounds.Y+(int)(4*d),bounds.Width,(int)(23*d));
+                TextRenderer.DrawText(g,Text,Font,upper,letters,flags);
+                TextRenderer.DrawText(g,"Cloud saves",sub,new Rectangle(bounds.X,upper.Bottom,bounds.Width,(int)(18*d)),Color.WhiteSmoke,flags);
+            }else TextRenderer.DrawText(g,Text,Font,bounds,letters,flags);
             if(Focused && ShowFocusCues)
                 ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(ClientRectangle,-pad,-pad),letters,bottom);
         }

@@ -81,8 +81,25 @@ void check(unsigned w,unsigned h,unsigned count) {
                 active=expanded;
                 auto pair=frame;
                 if(!expanded)fifth::hudLabel(pair,w,h,frame.sprites.front(),146,-2,16,244,0x80112233,"Player");
+                auto idle=pair;
+                auto original=pair;
+                if(expanded)fifth::drawParty(original,w,h);
+                comfort::playClock.tick(true);
                 fifth::drawAchievements(pair,w,h,title,[]{return std::string_view{};},below);
                 if(expanded)fifth::drawParty(pair,w,h,below);
+                // Pausing and losing focus stop the play clock. Neither
+                // should change the title or the geometry of the name.
+                comfort::focused=false;
+                comfort::playClock.tick(false);
+                fifth::drawAchievements(idle,w,h,title,[]{return std::string_view{};},below);
+                if(expanded)fifth::drawParty(idle,w,h,below);
+                comfort::focused=true;
+                assert(pair.sprites.size()==idle.sprites.size());
+                for(size_t i=0;i<pair.sprites.size();++i){
+                    const auto& a=pair.sprites[i];
+                    const auto& b=idle.sprites[i];
+                    assert(a.x==b.x && a.X==b.X && a.y==b.y && a.Y==b.Y);
+                }
                 float left[2]={0,0},right[2]={-float(w),-float(w)};
                 float top[2]={0,0},bottom[2]={-float(h),-float(h)};
                 for(auto& q:pair.sprites){
@@ -92,8 +109,17 @@ void check(unsigned w,unsigned h,unsigned count) {
                     top[row]=std::min(top[row],q.y);
                     bottom[row]=std::max(bottom[row],q.Y);
                 }
-                assert(top[0]>=3*sy-h && top[1]<0 && bottom[0]<=top[1]);
-                assert(bottom[1]<(expanded?36*.82f:36.f)*sy-h);
+                assert(top[0]>=4*sy-h && top[1]<0 && bottom[0]<=top[1]);
+                if(below)assert(bottom[1]<(expanded?36*.82f:36.f)*sy-h);
+                else{
+                    float originalTop=0,originalBottom=-float(h);
+                    for(auto& q:original.sprites){
+                        if(!q.label || q.x>-(expanded?.59f:.5f)*w || q.y>=(expanded?36*.82f:36.f)*sy-h)continue;
+                        originalTop=std::min(originalTop,q.y);
+                        originalBottom=std::max(originalBottom,q.Y);
+                    }
+                    assert(top[1]==originalTop && bottom[1]==originalBottom);
+                }
                 assert(std::abs(left[0]+right[0]-left[1]-right[1])<.01f);
             }
         }

@@ -3275,11 +3275,16 @@ inline void snapshot(unsigned records,const char* edition){
         if(desc)ui::source.pending.mapMode(ld32(pal?0x4f9d00:0x4f8400));
         if(activeWorld && !merchant && !blank && !layer.scriptedVideo){
             fifth::drawCapacity(layer,in.viewWidth,in.viewHeight,room::hudWeight);
-            const bool showAwards=!inventory && !layer.loading && comfort::playClock.last!=comfort::PlayClock::Clock::time_point{};
-            const bool below=showAwards && achievements::profile.below && !achievements::profile.equipped.empty();
-            if(showAwards)
-                fifth::drawAchievements(layer,in.viewWidth,in.viewHeight,achievements::title,achievements::notification,below);
-            if(room::five::active)fifth::drawParty(layer,in.viewWidth,in.viewHeight,showAwards && !achievements::profile.equipped.empty()?int(below):-1);
+            // Focus and pause stop playtime, but the visible HUD still owns
+            // the equipped title. Only consume unlock notices during play.
+            const bool titled=!layer.loading && !achievements::profile.equipped.empty();
+            const bool below=titled && achievements::profile.below;
+            if(!layer.loading)
+                fifth::drawAchievements(layer,in.viewWidth,in.viewHeight,achievements::title,[]{
+                    return comfort::playClock.last==comfort::PlayClock::Clock::time_point{}?
+                        std::string{}:achievements::notification();
+                },below);
+            if(room::five::active)fifth::drawParty(layer,in.viewWidth,in.viewHeight,titled?int(below):-1);
         }
         in.interfaceId=ui::exchange.publish(ui::source.pending);
         models.footCount=models.poses=models.joints=models.previewJoints=models.parts=models.rejected=0;

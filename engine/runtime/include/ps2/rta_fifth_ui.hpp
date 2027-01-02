@@ -66,7 +66,7 @@ inline void drawCapacity(ui::List& layer,unsigned w,unsigned h,bool (*read)(unsi
 // the plate. Stock glyph baselines vary by disc and font.
 template<class Match>
 inline float hudRow(ui::List& layer,unsigned h,float plateTop,bool second,Match match,
-                    float center,bool align=true){
+                    float center,float& split,bool nativeName=false){
     float lo=0,hi=-float(h),left=0,right=0;
     bool found=false;
     for(auto& q:layer.sprites)if(match(q)){
@@ -76,13 +76,20 @@ inline float hudRow(ui::List& layer,unsigned h,float plateTop,bool second,Match 
         found=true;
     }
     if(hi<=lo)return center;
-    // Reserve a small top inset for both field sizes. Keep the plate fixed.
-    const float inset=3.f*h/224.f;
-    const float step=(plateTop+h-inset)*.5f;
-    const float scale=std::min(1.f,(step-h/224.f)/(hi-lo));
+    const float sy=h/224.f;
+    if(nativeName){
+        center=(left+right)*.5f;
+        if(second){
+            // Keep the original name exactly where the game placed it.
+            split=lo;
+            return center;
+        }
+    }
+    const float start=second?split:4.f*sy-h;
+    const float end=second?plateTop-.5f*sy:split-sy;
+    const float scale=std::min(1.f,(end-start)/(hi-lo));
     if(scale<=0)return center;
-    const float origin=inset+(second?1.5f:.5f)*step-h-(hi-lo)*scale*.5f;
-    if(!align)center=(left+right)*.5f;
+    const float origin=end-(hi-lo)*scale;
     const float dx=center-(left+right)*.5f;
     for(auto& q:layer.sprites)if(match(q)){
         q.x+=dx;q.X+=dx;
@@ -111,13 +118,14 @@ inline void drawAchievements(ui::List& layer,unsigned w,unsigned h,Title title,N
         const float top=room::five::active?(plate.y+h)*.82f-h:plate.y;
         // Match the stock name's actual ink bounds, not the wider health plate.
         float center=plate.x+(room::five::active?131.2f:160.f)*w/640.f;
+        float split=top-(room::five::active?12.5f:15.f)*h/224.f;
         if(!room::five::active)center=hudRow(layer,h,top,!below,[&](const auto& q){
             float center=(q.x+q.X)*.5f;
             return q.layer==6 && q.label && center>=plate.x && center<plate.X &&
                    q.y<plate.y && q.Y>=plate.y-24*h/224.f;
-        },center,false);
+        },center,split,true);
         hudLabel(layer,w,h,plate,room::five::active?131.f:160.f,0,13,244,gold,name);
-        hudRow(layer,h,top,below,[&](const auto& q){return &q>=sprites.data()+first;},center);
+        hudRow(layer,h,top,below,[&](const auto& q){return &q>=sprites.data()+first;},center,split);
     }
     if(auto message=notice();!message.empty()){
         const float sx=w/640.f,sy=h/224.f;
@@ -249,9 +257,10 @@ inline void drawParty(ui::List& layer,unsigned w,unsigned h,int titleRow=-1){
             // Interleave both fields of packed textures at non-native sizes.
             if(!q.label && !q.linearPanel)q.compactDrop=true;
         }
-        if(mine && titleRow>=0)hudRow(layer,h,top,titleRow==0,[&](const auto& q){
+        float split=top-12.5f*sy;
+        if(mine && titleRow==1)hudRow(layer,h,top,false,[&](const auto& q){
             return &q>=sprites.data()+nameStart && &q<sprites.data()+nameEnd;
-        },origin+160*sx*scale);
+        },origin+160*sx*scale,split);
     }
     std::reverse(sprites.begin()+first,sprites.end());
 }

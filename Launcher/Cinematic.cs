@@ -14,7 +14,7 @@ partial class Champions {
     static string[] RateNames=>RenderRates.Select(hz=>hz==0?"Original timing":hz==-1?"Uncapped":$"{hz} FPS").ToArray();
 
     readonly List<(Label Label,BrassCombo Selector)> quick=new();
-    Button launch=null!,screens=null!;
+    Button launch=null!,screens=null!,discord=null!;
     Label readiness=null!;
     void BuildHome(){
         readiness=TextAt(page,0,0,360,"",11);
@@ -22,6 +22,10 @@ partial class Champions {
         launch.Font=new Font("Segoe UI",14,FontStyle.Bold);
         RefreshLaunchButtons();
         screens=Btn(page,0,0,170,"Screenshots  (F12)",OpenScreenshots);
+        Hint(screens,"Open screenshots folder. Press F12 in game to save a PNG.");
+        discord=Btn(page,0,0,125,"Discord",()=>System.Diagnostics.Process.Start(
+            new System.Diagnostics.ProcessStartInfo("https://discord.gg/bpEzrgAEjr"){UseShellExecute=true}));
+        BuildAutoUpdate();
         quick.Clear();
         void Selector(string name,string[] choices,int index,Func<int,Settings> change){
             var label=TextAt(page,0,0,180,name,10,true);
@@ -53,15 +57,16 @@ partial class Champions {
         ShowPage(HomePage);
         SetRelease("v1.10.0");
         ShowPage(0);
-        if(discLaunch?.Text!="Update")throw new InvalidOperationException("Disc page bypassed update.");
+        if(page.Controls.Cast<Control>().Any(c=>c.Text is "Play" or "Update" or "Screenshots (F12)" or "Check for updates" or "Auto-update"))
+            throw new InvalidOperationException("Unexpected Home controls on Discs.");
         ShowPage(HomePage);
         if(launch.Text!="Update" || !readiness.Text.Contains("v1.10.0"))throw new InvalidOperationException("Missing update prompt.");
         using(var preview=new Bitmap(Width,Height)){
             DrawToBitmap(preview,new Rectangle(Point.Empty,Size));
             preview.Save(Path.Combine(folder,"update-preview.png"));
         }
-        SetRelease(null,"");
-        if(Ready() && (launch.AccessibleName!="Play" || discLaunch.Text!="Play"))throw new InvalidOperationException("Play was not restored.");
+        SetRelease(null);
+        if(Ready() && launch.AccessibleName!="Play")throw new InvalidOperationException("Play was not restored.");
         foreach(var (width,height) in new[]{(1080,720),(810,610),(420,530),(720,530),(800,530)}){
             ClientSize=new Size(Px(width),Px(height));
             Application.DoEvents();
@@ -134,8 +139,14 @@ partial class Champions {
             int top=QuickTop-page.Top;
             int y=(top+Px(62))/2;
             readiness.SetBounds(Inset,y-Px(23),w-2*Inset,Px(25));
-            launch.SetBounds(Inset,y+Px(12),Math.Min(Px(206),(w-2*Inset)/2),Px(50));
-            screens.SetBounds(launch.Right+Px(10),launch.Top,Math.Min(Px(181),w-Inset-launch.Right-Px(10)),launch.Height);
+            int available=w-2*Inset-Px(20);
+            int playWidth=Math.Min(Px(206),available*40/100);
+            int shotsWidth=Math.Min(Px(181),available*35/100);
+            launch.SetBounds(Inset,y+Px(12),playWidth,Px(50));
+            screens.Text=shotsWidth<Px(165)?"Screenshots":"Screenshots  (F12)";
+            screens.SetBounds(launch.Right+Px(10),launch.Top,shotsWidth,launch.Height);
+            discord.SetBounds(screens.Right+Px(10),launch.Top,Math.Min(Px(125),available-playWidth-shotsWidth),launch.Height);
+            autoUpdate.SetBounds(Inset,Math.Min(launch.Bottom+Px(8),top-Px(31)),Px(155),Px(30));
             int col=Math.Min(Px(330),(w-2*Inset+Px(18))/3);
             for(int i=0;i<quick.Count;i++){
                 var (label,box)=quick[i];
@@ -169,14 +180,14 @@ partial class Champions {
             rail.Configure(content,available,switching);
             rail.Visible=rail.Maximum>0;
         }else{
-            // The disc and theme panels retain their native artwork size.
+            int panelHeight=Px(onThemes?425:330);
             int width=Math.Min(w-Px(16),Px(780));
             int height=Math.Min(status.Top-HeaderHeight-Px(10),Px(445));
             workspace.SetBounds((w-width)/2,HeaderHeight+(status.Top-HeaderHeight-height)/2,width,height);
             var scroll=workspace.AutoScrollPosition;
             contentPanel.SetBounds(scroll.X+Math.Max(0,(workspace.ClientSize.Width-Px(760))/2),
-                scroll.Y+Math.Max(0,(workspace.ClientSize.Height-Px(425))/2),Px(760),Px(425));
-            viewport.SetBounds(0,0,Px(752),Px(425));
+                scroll.Y+Math.Max(0,(workspace.ClientSize.Height-panelHeight)/2),Px(760),panelHeight);
+            viewport.SetBounds(0,0,Px(752),panelHeight);
         }
         foreach(var display in Controls.OfType<BuildProgress>())LayoutProgress(display);
     }

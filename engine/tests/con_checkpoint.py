@@ -366,7 +366,7 @@ def check_checkpoint(iso,game,donor,folder,room="hub",*,campaign=False,pending=F
     with patch.dict(os.environ,env):
         if prepared:
             from con_entry import check_campaign_assets
-            check_campaign_assets(iso,assets)
+            check_campaign_assets(iso,assets,donor)
         else:
             prepare(iso,donor,assets,"village" if campaign else "checkpoint",campaign=campaign)
         if campaign:

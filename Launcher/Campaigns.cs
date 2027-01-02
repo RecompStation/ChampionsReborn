@@ -111,7 +111,7 @@ partial class Champions {
             conIso=File.ReadAllText(selection).Trim();
             await RefreshCampaign(locked:true);
             ShowPage(0);
-            status.Text=campaign?.folder!=null?"Champions of Norrath is ready. Select Play.":
+            status.Text=campaign?.folder!=null?"Champions of Norrath is ready. Select Play on Home.":
                 Ready()?campaign?.reason+" Select Build.":"Build Return to Arms first.";
         });
     }
@@ -137,7 +137,7 @@ partial class Champions {
             await RefreshCampaign(adapt:false);
             throw;
         }finally{ShowPage(0);}
-        status.Text="Champions of Norrath is ready. Select Play, then Campaign in game.";
+        status.Text="Champions of Norrath is ready. Select Play on Home, then Campaign in game.";
     });
 
     async Task<CampaignBuild> PrepareCampaign(bool clean,bool adapt){
@@ -186,11 +186,5 @@ partial class Champions {
             "The language applies to CON subtitles and item names. Keep both ISOs available.");
         TextAt(page,0,297,744,DevOriginal?"Developer mode: Original renderer, offline Return to Arms only.":profile is {Enhanced:false}?"Experimental edition. Original menus and local play only. Saves are separate.":
             selected && campaign?.folder==null?campaign?.reason??"Build Return to Arms first.":"",10,true);
-        discLaunch=Btn(page,0,354,174,"Play",async ()=>await LaunchOrUpdate(),true);
-        RefreshLaunchButtons();
-        var shots=Btn(page,184,354,200,"Screenshots (F12)",OpenScreenshots);
-        Hint(shots,"Open screenshots folder. Press F12 in game to save a PNG.");
-        versionLine=TextAt(page,0,324,740,VersionText(),11,true,26);
-        if(primary)UpdateControls();
     }
 }

@@ -293,11 +293,11 @@ struct Interface {
             if(write!=i)sprites[write]=sprites[i];
             const auto& icon=sprites[write++];
             ++i;
-            if(!inventory && sprites.size()-i<copies)continue;
+            if(sprites.size()-i<(inventory?25u:copies))continue;
             if(icon.label || !icon.image || icon.image->width<=1 || icon.image->height<=1)continue;
-            // The shop clips the stencil one field pixel short of the
+            // Both screens can clip the stencil one field pixel short of the
             // item's right edge. All stencil copies must share that clip.
-            const auto right=inventory?icon.right:sprites[i].right;
+            const auto right=sprites[i].right;
             if(right!=icon.right && right+2!=icon.right)continue;
             auto end=i;
             while(end<sprites.size()){
@@ -938,6 +938,7 @@ struct Frame {
         // The inventory builds its backdrop after the turntable model.
         // Submit the rear panels first and keep labels above the model.
         const bool merchant=direct && list.merchantBackdrop(float(w),float(h));
+        const bool inventory=direct && list.turntable(float(w),float(h));
         auto panel=[&](const Widget& source){
             auto q=source;
             const bool fields=direct && q.progressive();
@@ -975,6 +976,22 @@ struct Frame {
                 // glyph advances, hit regions and clipping rectangle.
                 return Vtx{a/w-1,1-d/h,1,1,u,v,q.color,(it->second&0xffffffu)|(fields && page==q.image.get()?0x01000000u:0u)|(direct && q.label && !q.glyphArt?0x20000000u:0u)};
             };
+            // The arch and grid have independently filtered edges. Feather
+            // the grid across the disc's one-texel overlap instead of
+            // cutting directly between two clamped samples. Leave foreground
+            // widgets, clipping and all text coordinates unchanged.
+            if(inventory && fields && !q.layer && x==0 && X==w && r==w &&
+               Y-y>1.45f*h && r-l>2 && vertices.size()+12<=vertexLimit){
+                for(const auto& arch:list.sprites){
+                    if(arch.layer || arch.label || !arch.image || arch.x!=-2 ||
+                       arch.X-arch.x!=w || arch.Y-arch.y<1.85f*h)continue;
+                    auto a=vertex(r-2,t),d=vertex(r-2,b),e=vertex(r,t),g=vertex(r,b);
+                    e.color&=0xffffffu;g.color&=0xffffffu;
+                    vertices.insert(vertices.end(),{a,e,g,a,g,d});
+                    r-=2;
+                    break;
+                }
+            }
             const auto tl=vertex(l,t),br=vertex(r,b);
             vertices.insert(vertices.end(),{tl,vertex(r,t),br,tl,br,vertex(l,b)});
             ++sprites;

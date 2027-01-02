@@ -199,6 +199,8 @@
       "scenePanelEnd": "17B890",
       "sceneClipEnd": "17BD00",
       "sceneMap": "169EA8",
+      "mapLoad": "168894",
+      "mapLoaded": "168970",
       "sceneSubmit": "16B7F0",
       "sceneReturn": "16B990",
       "sceneEquipmentEnd": "178DEC",
@@ -289,6 +291,7 @@
     "addresses": {
       "title": "4F6B88",
       "mapGrid": "4044F0",
+      "mapWorld": "44FDC8",
       "sceneGroundTable": "511BA8",
       "scenePlacedTable": "511C38",
       "sceneItems": "3F7650",
@@ -597,6 +600,8 @@
       "lobbyPaint": "1A1124",
       "lobbyImport": "2216D8",
       "lobbyCancel": "221B14",
+      "mapLoad": "168884",
+      "mapLoaded": "168960",
       "lobbyCreate": "226618",
       "lobbyFinish": "22B640",
       "worldFlagReturn": "322294",
@@ -613,6 +618,7 @@
     "addresses": {
       "title": "4F8488",
       "mapGrid": "405DF0",
+      "mapWorld": "4516C8",
       "sceneGroundTable": "513DE8",
       "scenePlacedTable": "513E78",
       "sceneItems": "3F8F50",

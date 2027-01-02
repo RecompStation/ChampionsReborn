@@ -15,6 +15,11 @@ import rta_con_select as selection
 
 
 class CampaignCache(unittest.TestCase):
+    def test_regional_compatibility(self):
+        sys.path.insert(0,str(Path(__file__).resolve().parent))
+        import con_region_delta
+        con_region_delta.verify_release()
+
     def test_assembled_map(self):
         from con_forest import Room,assemble_map
         # Source sector (1,0), local cell (2,3). Sector occupancy is

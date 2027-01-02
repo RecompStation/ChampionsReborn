@@ -182,6 +182,22 @@ void menuPointer(){
     assert(ClassGrid::move(7,10,0x2000)==8);
     assert(ClassGrid::move(0,10,0x8000)==9);
     assert(ClassGrid::move(0,1,0x1000)==0);
+    begin(77,5);
+    drawing.importRows(5,13,17);
+    publish(80);
+    browser(80,77,9,false,0,5,0);
+    auto imports=snapshot();
+    assert(imports.hit(408,220,1280,896,640.f/448)==5);
+    assert(imports.hit(408,628,1280,896,640.f/448)==17);
+    assert(imports.hit(900,220,1280,896,640.f/448)==-1);
+    Navigation pick;
+    pick.point(imports,6,true);
+    assert(takeHover(81,77,5,Screen::imports)==6);
+    assert(pick.tick(imports,81)==Action::none);
+    begin(77,0);
+    drawing.importRows(0,13,6);
+    publish(82);
+    assert(pick.tick(snapshot(),82)==Action::accept);
     begin(88,0);
     drawing.screen=Screen::classes;
     for(unsigned i=0;i<7;++i)

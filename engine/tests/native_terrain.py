@@ -14,7 +14,10 @@ def check(executable, iso):
     expected={}
     try:
         select=d.entries("select.lmp")
-        hair=[select["hef_hair2a.vif"][0], *(select[f"hef_hair2{t}.tex"][0] for t in "abc")]
+        # Dark Elf beard 4 shares both geometry and the old middle TEX sample.
+        hair=[]
+        for style in ("hef_hair2", "dem_beard4"):
+            hair.extend(["--hair", select[style+"a.vif"][0], *(select[f"{style}{t}.tex"][0] for t in "abc")])
         for file in d.files:
             if not file.endswith(".tex"):
                 continue
@@ -37,7 +40,7 @@ def check(executable, iso):
                 expected[key]=(name,total)
     finally:
         d.file.close()
-    result=subprocess.check_output([executable,folder,iso,"--hair",*map(str,hair),*map(str,expected)],text=True,
+    result=subprocess.check_output([executable,folder,iso,*map(str,hair),*map(str,expected)],text=True,
                                    env=dict(os.environ,RTA_TERRAIN_PASS="native-only"))
     signatures={}
     failed=[]

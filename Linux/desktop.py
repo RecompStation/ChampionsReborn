@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+import webbrowser
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
@@ -190,7 +191,19 @@ class Desktop:
         self.ready_text=self.home.create_text(0,0,anchor="w",font=("DejaVu Sans",-14))
         self.primary=ttk.Button(self.home,style="Launch.Gold.TButton",command=self.primary_action)
         self.shots=ttk.Button(self.home,text="Screenshots  (F12)",command=self.open_shots)
-        self.actions.extend((self.primary,self.shots))
+        attach_tooltip(self.shots,"Open screenshots folder. Press F12 in game to save a PNG.")
+        self.discord=ttk.Button(self.home,text="Discord",command=lambda:webbrowser.open("https://discord.gg/bpEzrgAEjr"))
+        self.actions.extend((self.primary,self.shots,self.discord))
+        from updates import project
+        base=self.app.INSTALL_ROOT
+        enabled=self.number==1 and (project(base) or ("",""))[1] and not (base/".git").exists()
+        self.auto=tk.BooleanVar(value=bool(enabled and (base/".auto-update").exists()))
+        self.auto_check=ttk.Checkbutton(self.home,text="Auto-update",variable=self.auto,
+            command=lambda:self.start(["--auto-update","on" if self.auto.get() else "off"]))
+        if enabled:
+            self.actions.append(self.auto_check)
+        else:
+            self.auto_check.configure(state="disabled")
         self.quick=ttk.Frame(self.root)
         self.quick_fields=[]
         # Share Tk variables with Display so resets and game-side changes propagate.
@@ -206,8 +219,6 @@ class Desktop:
         if not self.busy and isinstance(event.widget,(tk.Tk,ttk.Entry)):
             if self.current=="Home":
                 self.primary_action()
-            elif self.current=="Discs":
-                self.launch()
 
     def primary_action(self):
         if not self.required_version and not self.built:
@@ -289,9 +300,14 @@ class Desktop:
             self.art.request(w,hero,inset)
             y=(hero+62)//2
             self.home.coords(self.ready_text,inset,y-12)
-            primary=min(206,(w-inset*2)//2)
+            available=w-2*inset-20
+            primary=min(206,available*40//100)
+            shots=min(181,available*35//100)
             self.primary.place(x=inset,y=y+12,width=primary,height=50)
-            self.shots.place(x=inset+primary+10,y=y+12,width=min(181,w-2*inset-primary-10),height=50)
+            self.shots.configure(text="Screenshots" if shots<165 else "Screenshots  (F12)")
+            self.shots.place(x=inset+primary+10,y=y+12,width=shots,height=50)
+            self.discord.place(x=inset+primary+shots+20,y=y+12,width=min(125,available-primary-shots),height=50)
+            self.auto_check.place(x=inset,y=min(y+70,hero-31),height=30)
             self.quick.place(x=0,y=top,width=w,height=h-footer-top)
             step=min(330,(w-inset*2+18)//3)
             for i,(title,box,_) in enumerate(self.quick_fields):
@@ -323,7 +339,7 @@ class Desktop:
         else:
             width=810
             cw=w
-        height=0 if options else 425
+        height=0 if options else (330 if self.current=="Discs" else 425)
         # Reserve space only for bars that are actually needed.
         if height>ch:
             cw-=16
@@ -448,8 +464,8 @@ class Desktop:
         def place(widget,x,y,w,height=38):
             c.create_window(30+x,y,window=widget,width=w,height=height,anchor="nw",tags="Discs")
             return widget
-        def action(text,fn,x,y,w,primary=False):
-            b=ttk.Button(c,text=text,command=fn,style="Gold.TButton" if primary else "TButton")
+        def action(text,fn,x,y,w):
+            b=ttk.Button(c,text=text,command=fn)
             self.actions.append(b)
             return place(b,x,y,w)
         self.caption(20,self.heading,18,GOLD)
@@ -459,18 +475,6 @@ class Desktop:
         action("Choose ISO",self.choose,0,109,165)
         if self.number==1:
             self.build=action("Build game",lambda:self.launch("--build-only","--rebuild"),177,109,165)
-            action("Check for updates",lambda:self.launch("--update"),394,354,185)
-            base=self.app.INSTALL_ROOT
-            self.auto=tk.BooleanVar(value=(base/".auto-update").exists())
-            check=ttk.Checkbutton(c,text="Auto-update",variable=self.auto,
-                command=lambda:self.start(["--auto-update","on" if self.auto.get() else "off"]))
-            from updates import project
-            if (project(base) or ("",""))[1] and not (base/".git").exists():
-                self.actions.append(place(check,590,354,154))
-            else:
-                self.auto.set(False)
-                place(check,590,354,154)
-                check.configure(state="disabled")
             self.clean=action("Clean rebuild",lambda:self.launch("--build-only","--clean-rebuild"),354,109,170)
         action("Open save folder",lambda:subprocess.Popen(["xdg-open",str(self.folder if self.folder.exists() else self.data)]),536,109,208)
         self.con_title=tk.StringVar()
@@ -496,12 +500,7 @@ class Desktop:
         self.con_hint=c.create_text(30,310,text="Keep both ISOs available."
                       if self.number==1 else "Temporary saves in this instance. Use the first window to save permanently.",
                       anchor="w",tags="Discs",fill=INK,font=("DejaVu Sans",-14))
-        self.version_line=tk.StringVar()
-        self.caption(335,self.version_line,16,GOLD)
         self.required_version=None
-        self.play_button=action("Play",self.launch,0,354,174,True)
-        attach_tooltip(action("Screenshots (F12)",self.open_shots,184,354,200),
-                       "Open screenshots folder. Press F12 in game to save a PNG.")
 
     def open_shots(self):
         try:
@@ -1243,13 +1242,9 @@ class Desktop:
                 return
             if line in ("No newer stable version available.","Update service unavailable. You can still play."):
                 self.required_version=None
-                self.play_button.configure(text="Play")
-                self.version_line.set("Up to date" if line.startswith("No newer") else "")
             release=re.fullmatch(r"Update required: (v[0-9.]+)",line)
             if release:
                 self.required_version=release[1]
-                self.play_button.configure(text="Update")
-                self.version_line.set(f"Update required  {release[1]}")
             campaign=re.fullmatch(r"(\d+)\|CON\|(.+)",line)
             if campaign:
                 self.build_progress(int(campaign[1]),campaign[2],True)

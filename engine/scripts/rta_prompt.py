@@ -73,12 +73,16 @@ def inject(name, snippet, include="system"):
             path.write_text(updated)
         return
     if marker in src:
-        if name not in ("message","importInit","importTick","importCancel") or marker+render(snippet)+"\n" in src:
+        if name not in ("message","importInit","importTick","importCancel","mapLoaded") or marker+render(snippet)+"\n" in src:
             return
         # Upgrade previously patched translations without regenerating the disc.
         start=src.index(marker)
         end=src.index("\n    }\n",start)+7
         expected="const auto addr =" if name=="message" else "partyImport."
+        if name=="mapLoaded":
+            expected="ps2::campaign::kelethin.enterMap("
+            if '#include "ps2/rta_scene.hpp"' not in src:
+                raise SystemExit("Missing automap scene hook")
         if expected not in src[start:end]:
             raise SystemExit("Unexpected hook "+name)
         # Keep sibling hooks at the same label (lobbyCancel) in their original order.
@@ -149,6 +153,19 @@ inject("curveStep", "    if((ps2::visual::flags()&ps2::visual::animation) && ps2
 inject("supportResult", "    ps2::scene::traceSupport(c.r[29].w[0],c.f[20],c.r[19].w[0]);", "rta_scene")
 inject("heightResult", "    ps2::scene::traceHeight(c.r[29].w[0], c.f[0]);", "rta_scene")
 inject("sceneMap", "    ps2::scene::mapGrid(c,0x@mapGrid," + ("true" if profile["video"]=="PAL" else "false") + ");", "rta_scene")
+if "mapLoad" in hooks:
+    inject("mapLoad", "    ps2::campaign::kelethin.leaveMap(g_ram+0x@mapGrid);", "rta_campaign")
+    inject("mapLoaded", """    {
+        // The level name follows the WORLD descriptor, as in the scene exporter.
+        char name[9]{};
+        for(unsigned i=0;i<8;++i){
+            auto ch=ld8(0x@mapWorld+0x50+i);
+            if(!ch)break;
+            name[i]=char(ch>='A' && ch<='Z'?ch+32:ch);
+        }
+        ps2::campaign::kelethin.enterMap(g_ram+0x@mapGrid,name,ld32(0x@mapGrid-20),ld32(0x@mapGrid-16),
+            ps2::room::phase()==ps2::room::playing);
+    }""", "rta_scene")
 inject("sceneIcon", "    ps2::scene::beginQuad(c.r[8].w[0],0x@sceneIconEnd);", "rta_scene")
 inject("scenePanel", "    ps2::scene::beginQuad(c.r[24].w[0],0x@scenePanelEnd);", "rta_scene")
 inject("sceneClip", "    ps2::scene::beginQuad(c.r[25].w[0],0x@sceneClipEnd,c.r[3].d[0]|c.r[4].d[0]|c.r[2].d[0]);", "rta_scene")
@@ -282,7 +299,8 @@ inject("importSelected", """    if(partyImport.action==PartyImport::browsing){
         partyImport.queue(true);
         goto L_@importRoute;
     }""","rta_party")
-inject("importCancel", """    if(partyImport.action==PartyImport::browsing){
+inject("importCancel", """    partyImport.cancelCreation();
+    if(partyImport.action==PartyImport::browsing){
         partyImport.queue(false);
         goto L_@importRoute;
     }""","rta_party")

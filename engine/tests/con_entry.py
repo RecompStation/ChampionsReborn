@@ -518,7 +518,7 @@ def check_walk(iso,profile,donor,folder,arrival):
     assert f"stopped after {(after or frames)[-1]+1} frames" in log
 
 
-def check_campaign_assets(iso, folder):
+def check_campaign_assets(iso, folder, donor):
     import con_campaign
     import con_scene
     from con_entry_assets import vocabulary
@@ -563,6 +563,7 @@ def check_campaign_assets(iso, folder):
         magic,count,stereo=struct.unpack("<4sII",bank.read(12))
         assert magic==b"CSP4" and stereo==7 and count>stereo
     leaders=[]
+    landings={}
     transfers={}
     for slot,room,size,offset,length,pages in manifest:
         data = (folder/f"campaign-{slot}.bin").read_bytes()
@@ -592,6 +593,7 @@ def check_campaign_assets(iso, folder):
         torches={"faydark2":13,"cloudt":34,"gothic1":56,"battle3":115}
         if room in torches:
             assert struct.unpack_from("<I4s",objects,len(objects)-8)==(torches[room],b"CTF1"),room
+        landings[room]=[(p,v) for k,p,_,v in actors if k=="Player1"]
         starts = [v.get("from") for k,_,_,v in actors if k=="Player1"]
         leaders.extend((room,v["name"],v.get("dropitem")) for k,_,_,v in actors if k=="SuperOrc")
         for k,_,_,v in actors:
@@ -611,6 +613,38 @@ def check_campaign_assets(iso, folder):
               if forest[key:].startswith(b"objects.ob\0")]
     branches={v["level"] for k,_,_,v in con_scene.objects(objects) if k=="PushTrigger" and "level" in v}
     assert branches=={con_campaign.SLOTS[f"goblin1a_{i}"] for i in (0,2,4)}
+    for slot in branches:
+        stair,=[p for k,p,_,v in con_scene.objects(objects) if k=="PushTrigger" and v.get("level")==slot]
+        arrival,=[p for k,p,_,v in con_scene.objects(objects) if k=="Player1" and v.get("from")==slot]
+        assert sum((a-b)**2 for a,b in zip(stair[:2],arrival[:2]))<180**2,(slot,stair,arrival)
+    # Compare the converter's actual packed arrivals with the donor routes.
+    # Checking just reachability misses a missing stair inside a reachable area.
+    landings["faydark1"]=[(p,v) for k,p,_,v in con_scene.objects(objects) if k=="Player1"]
+    village=(folder/"return.bin").read_bytes()
+    n=struct.unpack_from("<I",village)[0]
+    hub,=[village[p:p+l] for key,p,l in struct.iter_unpack("<III",village[4:4+12*n])
+          if village[key:].startswith(b"objects.ob\0")]
+    landings["kelethin"]=[(p,v) for k,p,_,v in con_scene.objects(hub) if k=="Player1"]
+    from contextlib import closing
+    import con_routes
+    with closing(con_scene.Donor(donor)) as source:
+        net=con_routes.Network(source)
+        for edge in net.edges:
+            if edge.source not in landings or edge.target not in landings:continue
+            marker=net.arrival(edge)
+            options=landings[edge.target]
+            if edge.target=="actintro":
+                assert any(v.get("default") for _,v in options)
+                continue
+            assert marker,edge
+            near=[v for p,v in options if math.dist(p,marker.position)<1]
+            # The Halls have only one authored landing, labelled for hate1.
+            if edge.pair==("hate4","hate2"):
+                assert len(options)==1 and near and near[0].get("from")==con_campaign.DESTINATIONS["hate1"]
+                continue
+            assert any(v.get("from")==con_campaign.DESTINATIONS[edge.source] or
+                       (edge.entrance and v.get("name")==edge.entrance) or
+                       not v.get("from") or v.get("default") for v in near),edge
     reached={"fay1","hub",con_campaign.SLOTS["faydark2"],*branches}
     while True:
         more=set().union(*(transfers.get(key,set()) for key in reached))-reached
@@ -697,7 +731,7 @@ def check_journey(iso,profile,donor,folder,*,campaign=False,faydark=False,prepar
               [4350,7800,10500,13500,16000,19000])
     frames.append(end-100)
     if campaign:
-        check_campaign_assets(iso,assets)
+        check_campaign_assets(iso,assets,donor)
         inputs,end,road_frames=campaign_inputs(folder,game)
         road_end=end
     if faydark:

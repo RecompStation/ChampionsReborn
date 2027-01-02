@@ -116,6 +116,77 @@ struct Entry {
     using DefeatImage=std::shared_ptr<const std::string>;
     DefeatImage cachedDefeats;
     unsigned currentAct=0;
+    // Only the active rectangle is populated by the native loader. The rest
+    // of the 216-cell stride can still contain another area's exploration.
+    struct Fog {
+        unsigned width{},height{};
+        std::vector<std::uint8_t> seen;
+        // Native rooms can reuse a name and dimensions with a new layout.
+        // Compare the terrain and orientation, excluding exploration.
+        std::vector<std::uint16_t> terrain;
+        bool overlayOnly=false;
+        void prepare(const std::uint8_t* grid,unsigned w,unsigned h,bool online){
+            bool reset=width!=w || height!=h || overlayOnly!=online;
+            width=w;
+            height=h;
+            overlayOnly=online;
+            terrain.resize(w*h);
+            for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+                auto cell=grid+432*y+2*x;
+                auto& tile=terrain[y*w+x];
+                unsigned code=cell[0]|((cell[1]&15)<<8);
+                if(tile!=code)reset=true;
+                tile=code;
+            }
+            if(reset)seen.assign(w*h,0);
+        }
+        void merge(std::uint8_t* rows,unsigned first,unsigned end,bool capture){
+            for(unsigned y=first;y<std::min(end,height);++y)
+                for(unsigned x=0;x<width;++x){
+                    auto& cell=rows[432*(y-first)+2*x+1];
+                    auto& value=seen[y*width+x];
+                    if(capture)value=std::max<unsigned>(value,cell>>4);
+                    else if(value>(cell>>4))cell=std::uint8_t((cell&15)|(value<<4));
+                }
+        }
+    };
+    std::map<std::string,Fog,std::less<>> maps;
+    Fog* activeMap=nullptr; // Stable until forgetMaps, guarded by defeatLock.
+    // A portable checkpoint restores the old disc's stair destinations.
+    // Keep the departure position for a direct, offline tunnel round trip.
+    struct Tunnel {
+        float x{},y{};
+        std::string slot;
+        Area forestCopy;
+    } tunnel;
+    void forestPosition(float x,float y){
+        std::lock_guard guard(defeatLock);
+        tunnel.x=x;
+        tunnel.y=y;
+    }
+    void forgetMaps(){activeMap=nullptr;maps.clear();tunnel={};}
+    void leaveMap(std::uint8_t* grid){
+        std::lock_guard guard(defeatLock);
+        if(activeMap)activeMap->merge(grid,0,activeMap->height,true);
+        activeMap=nullptr;
+    }
+    void enterMap(std::uint8_t* grid,std::string_view name,unsigned w,unsigned h,bool online=false){
+        if(name.empty() || name.size()>8 || !w || !h || w>216 || h>216)return;
+        std::lock_guard guard(defeatLock);
+        auto& fog=maps[std::string(name)];
+        fog.prepare(grid,w,h,online || onlineSimulation.load());
+        if(!fog.overlayOnly)fog.merge(grid,0,h,false);
+        activeMap=&fog;
+        if(name=="fay1")tunnel={};
+    }
+    // Online exploration is presentation-only. Never modify lockstep memory.
+    void mapOverlay(const std::uint8_t* rows,unsigned top,unsigned bottom,std::vector<std::uint8_t>& copy){
+        if(top>=bottom || bottom>216)return;
+        std::lock_guard guard(defeatLock);
+        if(!activeMap || !activeMap->overlayOnly)return;
+        copy.assign(rows,rows+432*(bottom-top));
+        activeMap->merge(copy.data(),top,bottom,false);
+    }
     // CON US MC_SetActByLevelName (250c10) matches the five save tables
     // at 42e238. MC_SetNewAct normally resets the RAM slot. Ignore
     // unlisted cinematic transitions. These are the corresponding host slots.
@@ -144,13 +215,19 @@ struct Entry {
         std::lock_guard guard(defeatLock);
         if(currentAct && act!=currentAct){
             defeats.clear();
+            forgetMaps();
             cachedDefeats.reset();
         }
+        if(slot=="honor" || slot=="honor2" || slot=="innpit"){
+            tunnel.slot=slot;
+            tunnel.forestCopy={};
+        }else if(slot!="fay1")tunnel={};
         currentAct=act;
     }
     void clearDefeats(){
         std::lock_guard guard(defeatLock);
         defeats.clear();
+        forgetMaps();
         currentAct=0;
         cachedDefeats.reset();
     }
@@ -211,6 +288,7 @@ struct Entry {
         }
         std::lock_guard guard(defeatLock);
         defeats.swap(restored);
+        forgetMaps();
         cachedDefeats.reset();
         currentAct=act;
         return true;
@@ -248,7 +326,26 @@ struct Entry {
         std::memcpy(&v,p,4);
         return v;
     }
-    static void filterObjects(Area& area,const std::uint8_t* src,unsigned len){
+    // Use the US camera settings in Reborn. The EU fire1 customVars row
+    // adds a pitch override, while fire2 changes the second pitch value.
+    // Keep the record and string pool sizes intact for sector-split reads.
+    static bool fireCamera(unsigned floor,std::vector<std::uint8_t>& objects){
+        if(floor==2 && objects.size()==9386 && word(objects.data()+4)==7912 &&
+           !std::memcmp(objects.data()+9152,"camPitch2=12000\r",17)){
+            objects[9152+11]='1';
+            return true;
+        }
+        if(floor!=1 || objects.size()!=8342 || word(objects.data()+4)!=7416)return false;
+        auto row=objects.data()+7348;
+        auto pool=objects.data()+7416;
+        if(word(row)!=666 || word(row+4)!=68 || word(row+28)!=727 ||
+           std::memcmp(pool+666,"customVars",11) || std::memcmp(pool+727,"camPitch2=11750\r",17) ||
+           word(row+64)!=0)return false;
+        std::memmove(row+28,row+32,36);
+        return true;
+    }
+    static void filterObjects(Area& area,const std::uint8_t* src,unsigned len,const Tunnel* trip=nullptr){
+        unsigned matching=0,nearby=0;
         unsigned count=word(src),pool=word(src+4),at=8,kept=0;
         if(pool<8 || pool>=len)return;
         std::vector<std::uint8_t> out(8);
@@ -276,10 +373,30 @@ struct Entry {
                 }
                 if(remove)continue;
             }
+            // Swap only the two from= references in the transient object
+            // list. Keep the disc's safe landings, heights and facing angles.
+            if(trip && bytes==28 && key+8<=len-pool && !std::memcmp(src+pool+key,"Player1",8)){
+                unsigned field=word(row+20);
+                if(field<len-pool){
+                    std::string_view prop(reinterpret_cast<const char*>(src+pool+field),len-pool-field);
+                    prop=prop.substr(0,prop.find('\0'));
+                    if(prop=="from=honor" || prop=="from=honor2" || prop=="from=innpit"){
+                        unsigned ref=unsigned(out.size())+20;
+                        if(prop.substr(5)==trip->slot)matching=ref;
+                        float xy[2];
+                        std::memcpy(xy,row+8,sizeof xy);
+                        float dx=xy[0]-trip->x,dy=xy[1]-trip->y;
+                        if(dx*dx+dy*dy<300*300)nearby=ref;
+                    }
+                }
+            }
             out.insert(out.end(),row,row+bytes);
             ++kept;
         }
-        if(at!=pool || kept==count)return;
+        if(at!=pool)return;
+        if(matching && nearby && matching!=nearby)
+            std::swap_ranges(out.begin()+matching,out.begin()+matching+4,out.begin()+nearby);
+        else if(kept==count)return;
         unsigned strings=unsigned(out.size());
         std::memcpy(out.data(),&kept,4);
         std::memcpy(out.data()+4,&strings,4);
@@ -290,7 +407,7 @@ struct Entry {
     // Read only the directory and objects member, once per changed area.
     // Keep the original member extent so sector-split reads agree.
     template<class Read>
-    static void prepareObjects(Area& area,Read read){
+    static void prepareObjects(Area& area,Read read,const Tunnel* trip=nullptr){
         std::array<std::uint8_t,2048> header;
         if(area.extent<header.size() || !read(0,header.data(),header.size()))return;
         unsigned entries=word(header.data());
@@ -303,7 +420,7 @@ struct Entry {
             std::vector<std::uint8_t> bytes(len);
             if(!read(off,bytes.data(),len))return;
             area.objects=off;
-            filterObjects(area,bytes.data(),len);
+            filterObjects(area,bytes.data(),len,trip);
             area.prepared=true;
             return;
         }
@@ -330,13 +447,18 @@ struct Entry {
         copyRange(start,data,size,level,lump);
         std::lock_guard guard(defeatLock);
         auto it=defeats.find(level);
-        if(it==defeats.end())return;
-        auto& area=it->second;
+        bool returning=slot=="fay1" && !onlineSimulation.load() && !tunnel.slot.empty();
+        if(!returning && it==defeats.end())return;
+        auto& area=returning?tunnel.forestCopy:it->second;
+        if(returning && !area.prepared){
+            area.extent=unsigned(lump.size());
+            if(it!=defeats.end())area.kills=it->second.kills;
+        }
         if(!area.prepared)prepareObjects(area,[&](unsigned off,void* dst,std::size_t n){
             if(off>lump.size() || n>lump.size()-off)return false;
             std::memcpy(dst,lump.data()+off,n);
             return true;
-        });
+        },returning?&tunnel:nullptr);
         copyRange(start,data,size,level+area.objects,area.patch);
     }
     std::atomic<bool> onlineSimulation{false};

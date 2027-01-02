@@ -330,7 +330,10 @@ class Updates(unittest.TestCase):
                 desktop.worker(window,["--check-update"])
                 desktop.poll(window)
                 fetch.assert_called_once()
-            window.play_button.configure.assert_called_with(text="Update")
+            window.built=True
+            window.edition="USA"
+            desktop.refresh_home(window)
+            window.primary.configure.assert_called_with(text="Update")
             desktop.launch(window)
             window.start.assert_called_with([str(iso),"--update"])
             window.startup_update=True
@@ -341,7 +344,8 @@ class Updates(unittest.TestCase):
             with patch.object(updates,"fetch",side_effect=TimeoutError):
                 desktop.worker(window,["--check-update"])
                 desktop.poll(window)
-            window.play_button.configure.assert_called_with(text="Play")
+            desktop.refresh_home(window)
+            window.primary.configure.assert_called_with(text="\u25b6    Play")
             desktop.launch(window)
             window.start.assert_called_with([str(iso)])
             window.startup_update = True

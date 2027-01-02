@@ -458,9 +458,14 @@ def prepare_caves(host,source,folder,*,reuse=()):
 def forest_area(host,source,folder,*,campaign=False,net=None,reuse=()):
     if campaign:
         import con_campaign
-        markers=con_campaign.dynamic_markers(net,"faydark1")
+        # PAL names the caves explicitly. NTSC resolves dynamic stairs.
+        # Use the same paired route for both the trigger and the return.
+        markers={net.arrival(e).position:con_campaign.SLOTS[e.source] for e in net.edges
+                 if e.target=="faydark1" and e.source.startswith("goblin1a_")}
         entrances={e.position:con_campaign.SLOTS[e.target] for e in net.edges
                    if e.source=="faydark1" and e.target.startswith("goblin1a_")}
+        if len(markers)!=3 or set(markers.values())!=set(entrances.values()):
+            raise ValueError("Incomplete Lesser Faydark tunnel routes")
     key = source.index["worlds"]["faydark1"][0][0]
     entries = source.entries(key)
     raw = source.read(*entries["objects.ob"])

@@ -566,8 +566,8 @@ partial class Champions : Form, IMessageFilter {
     }
     // Only rebuild when inputs used by this particular page have changed.
     object PageSource(int n)=>n switch {
-        HomePage=>(DeviceDpi,Ready(),profile,settings.WidthPx,settings.HeightPx,DisplayMode(settings),settings.RenderHz),
-        0=>(DeviceDpi,iso,profile,Ready(),conIso,campaign,language,File.Exists(conIso),File.Exists(iso),File.Exists(exe),File.Exists(automatic)),
+        HomePage=>(DeviceDpi,File.Exists(automatic),Ready(),profile,settings.WidthPx,settings.HeightPx,DisplayMode(settings),settings.RenderHz),
+        0=>(DeviceDpi,iso,profile,Ready(),conIso,campaign,language,File.Exists(conIso),File.Exists(iso),File.Exists(exe)),
         1=>(DeviceDpi,settings.Aspect,settings.WidthPx,settings.HeightPx,settings.Scale,DisplayMode(settings),settings.ShowFps,settings.RenderHz),
         2=>(DeviceDpi,settings.Pad,File.GetLastWriteTimeUtc(keys)),
         4=>(DeviceDpi,settings.ProfileName,settings.ChatPad,settings.ConfirmCampaignDownloads,File.GetLastWriteTimeUtc(keys)),
@@ -1071,7 +1071,7 @@ partial class Champions : Form, IMessageFilter {
         await BuildAt(home,clean);
         if(!Ready())throw new Exception("Build incomplete. See launcher-build.log.");
         await RefreshCampaign(locked:true);
-        ShowPage(0);status.Text="Build finished. Ready to play.";
+        ShowPage(0);status.Text="Build finished. Return to Home to play.";
     });
     sealed class BuildProgress : Panel {
         readonly Stopwatch clock=Stopwatch.StartNew();

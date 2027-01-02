@@ -107,7 +107,7 @@ static void models(ps2::live::Bank& bank){
                 return h;
             };
             auto h=sample(texture);
-            auto resolved=ModelAssets::archiveMaterial(bank,last,h);
+            auto resolved=assets.archiveMaterial(bank,last,h);
             assert(sample(load<Key>(bank.gear[resolved].data()+24))==h);
             ++skins;
         }
@@ -135,7 +135,7 @@ static void models(ps2::live::Bank& bank){
 
 // SELECT uses the style's first mesh for all three tints. The last TEX
 // belongs to another VIF with an identical position prefix but different bones.
-static void highElfHair(ps2::live::Bank& bank,char** addresses){
+static void appearanceTints(ps2::live::Bank& bank,char** addresses){
     using namespace ps2::live;
     ModelAssets assets;
     auto read=[&](Key at,auto& bytes){
@@ -191,9 +191,9 @@ int main(int argc,char** argv){
     assert(!t.residentPixels && t.lastUse.empty() && t.cutouts.empty());
     t.files.open(argv[1],argv[2],!ps2::mesh::actorPass);
     int first=3;
-    if(argc>=8 && std::string_view(argv[3])=="--hair"){
-        highElfHair(t.files,argv+4);
-        first=8;
+    while(argc>=first+5 && std::string_view(argv[first])=="--hair"){
+        appearanceTints(t.files,argv+first+1);
+        first+=5;
         if(argc==first)return 0;
     }
     if(ps2::mesh::actorPass)models(t.files);

@@ -6091,8 +6091,11 @@ void sealNativeFrame(std::uint64_t tick,unsigned epoch,std::uint64_t area){
         previous.epoch==epoch && tick>previous.tick && tick-previous.tick<=64 &&
         area && previousArea==area;
     if(backdrop){
-        auto elapsed=std::min<std::uint64_t>(tick-previous.tick,20);
-        previous.presentationGain=1.f-float(elapsed)/20.f;
+        // The frozen turntable drains in 14 NTSC / 13 PAL fields.
+        // Reach black before the world starts ramping up from zero.
+        const unsigned duration=previous.world?20u:(g_options.pal?13u:14u);
+        auto elapsed=std::min<std::uint64_t>(tick-previous.tick,duration);
+        previous.presentationGain=1.f-float(elapsed)/duration;
     }
     if(split || warming || backdrop){
         native_frame::history.reset();

@@ -150,6 +150,38 @@ bool open(const std::string &path) {
     return opened;
 }
 
+// Only the Reborn RTA path reads these local copies. Both the initial
+// load and the defeated-enemy filter must see the same object records.
+struct FireObjects {
+    std::uint64_t offset{};
+    std::vector<std::uint8_t> bytes;
+};
+static FireObjects fireObjects[2];
+
+static void loadFireCamera(){
+    for(unsigned i=0;i<2;++i){
+        auto& patch=fireObjects[i];
+        patch={};
+        if(!visual::nativeStartup)continue;
+        auto entry=find(i ? "bg/data/fire2.gob" : "bg/data/fire1.gob");
+        unsigned offset=kSector+(i ? 2031360u : 1583360u);
+        unsigned length=i ? 9386u : 8342u;
+        if(!entry || entry->directory || entry->size<offset+length)continue;
+        patch.offset=std::uint64_t(entry->sector)*kSector+offset;
+        patch.bytes.resize(length);
+        if(g_reader(patch.offset,patch.bytes.data(),length)!=length ||
+           !campaign::Entry::fireCamera(i+1,patch.bytes))patch={};
+    }
+}
+
+static std::size_t gameplayRead(std::uint64_t offset,void* out,std::size_t size){
+    auto got=g_reader(offset,out,size);
+    if(g_indexed && !campaign::kelethin.selected.load())
+        for(auto& patch:fireObjects)if(!patch.bytes.empty())
+            campaign::Entry::copyRange(offset,out,got,patch.offset,patch.bytes);
+    return got;
+}
+
 bool open(const std::string &name, std::uint64_t size, Reader reader, Probe probe) {
     g_reader = std::move(reader);
     g_probe = std::move(probe);
@@ -176,6 +208,7 @@ bool open(const std::string &name, std::uint64_t size, Reader reader, Probe prob
     std::fprintf(stderr, "[disc] %s: %zu files, %llu sectors, layer 1 at %u\n", name.c_str(), g_index.size(),
                  static_cast<unsigned long long>(g_size / kSector), g_layer1);
     g_indexed = true;
+    loadFireCamera();
     // Use the mounted disc's file table, including second-layer entries.
     // Independent of the ordering and chunk sizes of subsequent game reads.
     if(visual::nativeStartup || os::env("RTA_TERRAIN_PASS")=="native-only"){
@@ -214,9 +247,9 @@ bool read(std::uint32_t sector, std::uint32_t count, void *out) {
     const std::size_t want = static_cast<std::size_t>(count) * kSector;
     if (cost::on()) cost::g_disc_bytes += want;
     const auto started = hitch::on() ? hitch::Clock::now() : hitch::Clock::time_point{};
-    const std::size_t got = g_reader(static_cast<std::uint64_t>(sector) * kSector, out, want);
+    const std::size_t got = gameplayRead(static_cast<std::uint64_t>(sector) * kSector, out, want);
     campaign::kelethin.overlay(std::uint64_t(sector)*kSector,out,got);
-    if(g_indexed)campaign::kelethin.nativeObjects(std::uint64_t(sector)*kSector,out,got,g_reader);
+    if(g_indexed)campaign::kelethin.nativeObjects(std::uint64_t(sector)*kSector,out,got,gameplayRead);
     if (hitch::on()) {  // PS2_HITCH_LOG=<ms>: a disc read that held the game up (one third of the limit, since a frame has other work too)
         const double ms = hitch::ms_since(started);
         if (ms > hitch::threshold_ms() / 3) std::fprintf(stderr, "[hitch] disc read of %u sectors at sector %u (%.1f MB) took %.1f ms\n", count, sector, want / 1048576.0, ms);

@@ -952,6 +952,7 @@ int main(int argc, char **argv) {
     if (use_self_bundle && !window && ps2::g_options.max_frames == 0) window = true;  // a double-click plays
     if (window && ps2::g_options.replay_activity) return usage();
     if (window) ps2::comfort::load();
+    else ps2::comfort::models3D = ps2::os::env("PS2_REPLAY_3D_ITEMS") == "1";
     // Headless scene comparisons have no SDL controller to query.
     if (!window) ps2::prompts::xboxIcons = ps2::os::env("PS2_REPLAY_PAD") == "xbox";
 #endif

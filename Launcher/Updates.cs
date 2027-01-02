@@ -50,25 +50,15 @@ partial class Champions {
         Process.Start(p);
         return true;
     }
-    Label? versionLine;
-    Button? discLaunch;
     string? requiredVersion;
-    string updateNote="";
-    string VersionText()=>updateNote;
-    void SetRelease(string? tag,string note="Up to date"){
+    void SetRelease(string? tag){
         requiredVersion=tag;
-        updateNote=tag==null?note:$"Update required  {tag}";
-        if(versionLine is {IsDisposed:false})versionLine.Text=VersionText();
         if(onHome)status.Text="";
         RefreshLaunchButtons();
     }
     void RefreshLaunchButtons(){
         bool ready=Ready();
         bool update=requiredVersion!=null;
-        if(discLaunch is {IsDisposed:false}){
-            discLaunch.Text=update?"Update":"Play";
-            discLaunch.Enabled=update?profile!=null:ready;
-        }
         if(launch is not {IsDisposed:false})return;
         bool setup=!ready && (!update || profile==null);
         launch.Text=setup?"Set up discs":update?"Update":"▶    Play";
@@ -86,11 +76,10 @@ partial class Champions {
         }else if(!Ready())ShowPage(0);
         else await Run();
     }
-    void UpdateControls(){
-        Btn(page,394,354,185,"Check for updates",async ()=>await CheckUpdate(false));
-
-        var auto=Add(page,new BrassCheck{Checked=File.Exists(automatic)},590,354,155,38,"Auto-update");
-        auto.Enabled=ProjectSettings.UpdateSource(install,home)!=null;
+    BrassCheck autoUpdate=null!;
+    void BuildAutoUpdate(){
+        var auto=autoUpdate=Add(page,new BrassCheck{Checked=File.Exists(automatic)},0,0,155,30,"Auto-update");
+        auto.Enabled=instance==1 && ProjectSettings.UpdateSource(install,home)!=null;
         auto.Click+=(_,_)=>{
             try{
                 if(auto.Checked)File.WriteAllText(automatic,"on");
@@ -124,7 +113,7 @@ partial class Champions {
             http.DefaultRequestHeaders.UserAgent.ParseAdd("ChampionsReborn-Launcher/1");
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(6));
             using var response=await http.GetAsync($"https://api.github.com/repos/{repo}/releases/latest",timeout.Token);
-            if((int)response.StatusCode==404){SetRelease(null,"");status.Text="No public release found. You can still play offline.";return;}
+            if((int)response.StatusCode==404){SetRelease(null);status.Text="No public release found. You can still play offline.";return;}
             response.EnsureSuccessStatusCode();
             using var doc=JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());
             var release=SelectRelease(doc.RootElement,LocalTag(home));
@@ -174,7 +163,7 @@ partial class Champions {
             busy=false;
             Close();
         }catch(Exception e) when(!checkedRelease && e is HttpRequestException or OperationCanceledException){
-            SetRelease(null,"");
+            SetRelease(null);
             status.Text="Update service unavailable. You can still play.";
         }catch(Exception e) when(auto || checkOnly){status.Text="Update skipped. "+e.Message;}
     });

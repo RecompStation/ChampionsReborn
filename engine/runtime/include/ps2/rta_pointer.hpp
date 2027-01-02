@@ -17,7 +17,7 @@ inline Point position(int x,int y,int w,int h,float aspect){
     return {int(u),int(v)};
 }
 
-enum class Screen { list, slots, question, inventory, classes };
+enum class Screen { list, slots, question, inventory, classes, imports };
 struct ClassGrid {
     static constexpr unsigned columns=4, capacity=8;
     static int x(unsigned cell){return 70+60*(cell%columns);}
@@ -51,6 +51,12 @@ struct Menu {
         rows[count++]={int(index),x,top+3+11,std::clamp(width/2,36,320)};
     }
     // The custom two-panel lobby uses 26-unit rows in the right panel.
+    void importRows(unsigned first,unsigned n,unsigned current){
+        screen=Screen::imports;
+        selected=int(current);
+        for(unsigned i=0;i<n && i<13;++i)
+            rows[count++]={int(first+i),204,int(110+17*i),96};
+    }
     void lobbyRow(unsigned index,int top){
         if(count<rows.size())rows[count++]={int(index),504,top+11,110};
     }
@@ -67,8 +73,8 @@ struct Menu {
         }
         for(unsigned i=0;i<count;++i){
             auto r=rows[i];
-            int height=screen==Screen::classes?26:11;
-            if(v>=r.y-height && v<r.y+height && u>=r.x-r.half && u<=r.x+r.half)return r.index;
+            int height=screen==Screen::classes?26:screen==Screen::imports?9:11;
+            if(v>=r.y-height && v<r.y+height-(screen==Screen::imports) && u>=r.x-r.half && u<=r.x+r.half)return r.index;
         }
         return -1;
     }
@@ -134,6 +140,8 @@ inline int takeHover(std::uint64_t frame,unsigned table,unsigned page,Screen scr
 // valid destination only when saving. The prompt has its own input phase.
 inline void browser(std::uint64_t frame,unsigned table,unsigned mode,bool choosing,
                     unsigned first,unsigned total,unsigned selected,bool network=false){
+    // Mode 9 publishes its own scrolling character list.
+    if(mode==9)return;
     Menu m;
     m.network=network;
     m.frame=frame;m.table=table;m.page=mode;
@@ -203,6 +211,9 @@ struct Navigation {
         table=m.table; page=m.page; target=index; click=confirm && index>=0;
     }
     Action tick(const Menu& m,std::uint64_t now,Action command=Action::none){
+        // Import scrolls to keep the selected row visible. Its indices
+        // are absolute, so a confirmed click can span a window change.
+        if(m.screen==Screen::imports && table==m.table && target==m.selected)page=m.page;
         if(!m.live(now) || m.table!=table || m.page!=page){
             *this={};
             if(!m.live(now) || command==Action::none)return Action::none;

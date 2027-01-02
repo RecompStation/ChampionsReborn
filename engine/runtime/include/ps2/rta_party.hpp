@@ -1,5 +1,6 @@
 #pragma once
 #include "ps2/system.hpp"
+#include "ps2/rta_pointer.hpp"
 #include "ps2/rta_keys.hpp"
 #include "ps2/rta_room.hpp"
 #include <algorithm>
@@ -19,8 +20,19 @@ bool read_import_browser(std::vector<std::string>& rows,std::string& version);
 bool delete_character(const std::string& version,const std::string& hero);
 bool read_lobby_world(std::string& world,unsigned index,bool con,const std::string& version);
 
-// Work on a transient serialized level, never on live actor pointers.
+struct ImportList {
+    static constexpr unsigned visible=13;
+    static void publish(unsigned table,unsigned first,unsigned n,unsigned current){
+        pointer::begin(table,first);
+        pointer::drawing.importRows(first,n,current);
+        pointer::publish(frames_run());
+    }
+    static int hover(unsigned table,unsigned first){
+        return pointer::takeHover(frames_run(),table,first,pointer::Screen::imports);
+    }
+};
 
+// Work on a transient serialized level, never on live actor pointers.
 struct RtaParty {
     static constexpr unsigned pause = rta_layout::pause, count = rta_layout::count, owner = rta_layout::owner;
     static constexpr unsigned image = rta_layout::image, first = 0x320, stride = 0x4c3e, size = 0x4bc78;
@@ -117,6 +129,7 @@ struct RtaParty {
                (player || members < 4) && ld32(count) == members && ld32(owner) == player &&
                ld32(rta_layout::browser) == 0xffffffff && !ld32(rta_layout::busy) && !ld32(rta_layout::saving);
     }
+    unsigned importIndex=0;
     unsigned rows() { return unsigned(std::min<size_t>(6, choices.size() - start)); }
     void begin(unsigned input) {
         auto now = frames_run();
@@ -139,7 +152,16 @@ struct RtaParty {
             st32(pause + 100, 0);
             st32(pause + 108, 0);
         } else {
-            unsigned n = rows() + 1 + (choices.size() > 6);
+            if(!player && input && !choices.empty()){
+                int hit=ImportList::hover(pause,start);
+                unsigned move=ld32(input+12)|ld32(input+16),n=unsigned(choices.size());
+                if(hit>=0 && unsigned(hit)<n)importIndex=unsigned(hit);
+                else if(move&0x1001000)importIndex=(importIndex+n-1)%n;
+                else if(move&0x2004000)importIndex=(importIndex+1)%n;
+                if(importIndex<start)start=importIndex;
+                if(importIndex>=start+ImportList::visible)start=importIndex+1-ImportList::visible;
+            }
+            unsigned n = player?rows() + 1 + (choices.size() > 6):1;
             for (unsigned i = 0; i < n; ++i) {
                 st32(pause + 16 * i, original[0]);
                 for (unsigned j = 1; j < 4; ++j)
@@ -182,6 +204,17 @@ struct RtaParty {
         unsigned press = ld32(pad + 12), yes = ld32(rta_layout::yes), back = ld32(rta_layout::back);
         if (!picker && (i != 6 || !(press & yes)))
             return i;
+        if(picker && !player){
+            if(press&back)picker=false;
+            else if((press&yes) && importIndex<choices.size() && allowed()){
+                record=choices[importIndex].record;
+                picker=false;
+                pending=true;
+                return 2;
+            }
+            for(auto off:{12,16})st32(pad+off,ld32(pad+off)&~(yes|back));
+            return 0;
+        }
         if (picker && i > rows() + (choices.size() > 6))
             i = 0;
         if (picker)
@@ -191,7 +224,7 @@ struct RtaParty {
         else if (press & yes) {
             if (!picker) {
                 scanImports();
-                start = cursor = 0;
+                start = cursor = importIndex = 0;
                 picker = true;
             } else if (i > rows()) {
                 start += rows();
@@ -312,7 +345,18 @@ struct PartyImport {
         return !roster.empty() && identities.size()==roster.size() && localBrowser() &&
                ld32(rta_layout::command)==1 && start+ld8(cursor)<roster.size();
     }
+    unsigned creationRecord=0,creationModel=0;
+    bool cancelled=false;
+    void cancelCreation(){cancelled=creationModel!=0;}
+    unsigned firstVisible() const {
+        constexpr auto last=ImportList::visible-1;
+        return unsigned(start)+std::max(last,unsigned(ld8(cursor)))-last;
+    }
     bool deleteStep(unsigned press){
+        if(dialog==none && ld32(rta_layout::command)==1 && !roster.empty()){
+            int hit=ImportList::hover(tablePtr,firstVisible());
+            if(hit>=0 && unsigned(hit)-start<ld8(count))st8(cursor,unsigned(hit)-start);
+        }
         if(dialog==none){
             if(!(press&(prompts::keyboard.load()?0x08u:0x80u)) || !canManage())return false;
             target=start+ld8(cursor);
@@ -340,6 +384,8 @@ struct PartyImport {
         return true;
     }
     bool drawDelete(const Cpu& caller){
+        if(dialog==none && ld32(rta_layout::command)==1 && !roster.empty() && ld8(cursor)<ld8(count))
+            ImportList::publish(tablePtr,firstVisible(),unsigned(start)+ld8(count)-firstVisible(),unsigned(start)+ld8(cursor));
         if(dialog==none && !canManage())return false;
         Cpu c=caller;
         const unsigned sp=caller.r[29].w[0]-512,buf=sp+64;
@@ -387,6 +433,7 @@ struct PartyImport {
         unsigned cmd=ld32(rta_layout::command), index=ld8(cursor);
         if(cmd==2)loadRoster();
         else if(cmd==13 && start+index<roster.size()){
+            creationModel=0;
             const auto& hero=roster[start+index];
             for(unsigned k=0;k<hero.size();++k)st8(rta_layout::image+k,(unsigned char)hero[k]);
             if(action==browsing)queue(true);

@@ -1052,6 +1052,19 @@ struct RtaOptions {
             if(slot>=4)return 0;
             auto record=Sandbox::record(slot),model=unsigned(ld8(record));
             unsigned scene=ld32(rta_layout::creation-36);
+            // Let the browser finish restoring the creation state before
+            // restoring the template. Zero is the disc's import sentinel.
+            if(partyImport.cancelled && ld32(rta_layout::browser)==~0u){
+                if(!model && scene==cache && record==partyImport.creationRecord){
+                    model=partyImport.creationModel;
+                    st8(record,model);
+                    st8(record+11,body(model));
+                    set32(caller.r[19],model);
+                    Painter(caller).invoke(camera,{1,1});
+                }
+                partyImport.cancelled=false;
+                partyImport.creationModel=0;
+            }
             if(!scene || !model || model>std::size(Sandbox::races) || ld32(base+7) || ld32(base+23)){
                 shown=0;
                 return 0;
@@ -1075,7 +1088,7 @@ struct RtaOptions {
             auto& row=rows[index];
             if(row.model[1] && (press&0xc0a000))gender^=1;
             unsigned selected=row.model[row.model[1]?gender:0];
-            unsigned target=selected?selected:1;
+            unsigned target=selected?selected:model;
             st32(base+19,0x3f800000);
             caller.f[2]=0;
             if(!actor(target))return 2;
@@ -1103,7 +1116,12 @@ struct RtaOptions {
             if(press&(ld32(rta_layout::yes)|ld32(rta_layout::back))){
                 shown=0;
                 if(press&ld32(rta_layout::back))scene::raceExitFrame=frame_count();
-                if(!selected && (press&ld32(rta_layout::yes)))st8(rec,0);
+                if(!selected && (press&ld32(rta_layout::yes))){
+                    partyImport.cancelled=false;
+                    partyImport.creationRecord=rec;
+                    partyImport.creationModel=model;
+                    st8(rec,0);
+                }
                 // A click can change the template and confirm in the same tick.
                 set32(caller.r[19],ld8(rec));
                 if(!ld8(rec))Painter(caller).invoke(camera,{0,0});
@@ -1565,7 +1583,9 @@ struct RtaOptions {
         for(unsigned i=0;i<rows.size();++i)line(287+18*i,rows[i].c_str());
     }
     bool paintLobby(Cpu &caller){
-        if(caller.r[6].w[0]==RtaParty::pause){
+        const bool importing=caller.r[6].w[0]==RtaParty::pause && rta_party.picker && !rta_party.player &&
+            rta_party.allowed() && frames_run()-rta_party.last<=5;
+        if(!importing && caller.r[6].w[0]==RtaParty::pause){
             if(room::phase()==room::playing)room::drewPause=true;
             return pauseStats.draw(caller);
         }
@@ -1573,9 +1593,9 @@ struct RtaOptions {
         auto phase=room::phase();
         if(caller.r[6].w[0]==campaignLevels && s.committed && s.mode<=1 && phase==room::playing)return true;
         const bool preview=caller.r[6].w[0]==title && worlds.resumeRow.size()==192 && ld8(title+68)==3;
-        if(!preview && (caller.r[6].w[0]!=gameType || screen!=waitingRoom || !s.active ||
+        if(!importing && !preview && (caller.r[6].w[0]!=gameType || screen!=waitingRoom || !s.active ||
            (phase!=room::waiting && phase!=room::approve && phase!=room::staging)))return false;
-        if(!preview){
+        if(!importing && !preview){
             if(ld32(rta_layout::browser)!=0xffffffffu)return true;
             roomMenu(0);
             restore();
@@ -1628,6 +1648,78 @@ struct RtaOptions {
             c.f[15]=std::bit_cast<unsigned>(float(h)*scaleY/ld16(tex+2));
             invoke(rta_layout::lobbyIcon,{tex,layer,0x80808080});
         };
+        if(importing){
+            const auto& rows=rta_party.choices;
+            unsigned first=rta_party.start,current=rta_party.importIndex;
+            unsigned n=std::min(ImportList::visible,unsigned(rows.size())-first);
+            constexpr unsigned ivory=0x80cde1ee,gold=0x8055cfff;
+            WorldBrowser::Painter paint(caller);
+            unsigned race=~0u,job=0;
+            bool face=false;
+            const auto* hero=current<rows.size()?&rows[current].record:nullptr;
+            auto word=[&](unsigned at){
+                unsigned value=0;
+                if(hero && hero->size()>=at+4)std::memcpy(&value,hero->data()+at,4);
+                return value;
+            };
+            if(hero){
+                race=word(84);
+                job=skills::registry().identity(word(80),word(skills::classOffset));
+                if(race<12){
+                    unsigned name=ld32(rta_layout::portraitNames+4*race);
+                    // Headpic is unloaded after creation. Asking the guest to
+                    // resolve it from a paint callback can block on disc I/O.
+                    // Decode once from the mounted disc in host memory instead.
+                    static const lmp::Archive portraits("headpic");
+                    static std::shared_ptr<ui::Texture> images[12];
+                    auto& image=images[race];
+                    if(!image && name && name<0x2000000-16){
+                        std::string key;
+                        for(unsigned k=0;k<16 && ld8(name+k);++k)key+=char(ld8(name+k));
+                        auto bytes=portraits.get(key);
+                        if(!bytes.empty()){
+                            auto page=std::make_shared<ui::Texture>();
+                            try{page->load(bytes);image=std::move(page);}
+                            catch(const std::runtime_error&){ /* Keep the text preview available. */ }
+                        }
+                    }
+                    if(image){
+                        ui::source.pending.sprites.push_back({image,0x80808080,
+                            156*scaleX,-118*scaleY,0,0,356*scaleX,-18*scaleY,
+                            float(image->width),float(image->height),0,0,1280,512,7,false,false,true});
+                        face=true;
+                    }
+                }
+            }
+            paint.invoke(rta_layout::lobbyFont,{ld32(rta_layout::fonts+4),7,ivory,~0u});
+            paint.text(320,81,gold,"Import Character");
+            if(!hero)paint.text(320,190,ivory,"No saved characters");
+            else{
+                ImportList::publish(RtaParty::pause,first,n,current);
+                for(unsigned i=0;i<n;++i)
+                    paint.text(119,98+i*17,first+i==current?gold:ivory,RtaParty::characterName(rows[first+i].record),true);
+                if(rows.size()>n)paint.text(204,331,ivory,std::to_string(current+1)+" / "+std::to_string(rows.size()));
+                if(race<12){
+                    unsigned y=face?220:140;
+                    paint.text(448,y,gold,"Level "+std::to_string(word(88)&255)+" "+Sandbox::races[race]);
+                    paint.text(448,y+18,gold,Sandbox::titleOf(job));
+                    constexpr const char* stats[]={"Strength","Intelligence","Dexterity","Stamina"};
+                    for(unsigned i=0;i<4;++i){
+                        paint.text(380,y+43+17*i,ivory,stats[i],true);
+                        paint.text(503,y+43+17*i,ivory,std::to_string(word(120+4*i)));
+                    }
+                }
+            }
+
+            paint.invoke(rta_layout::lobbyFlush,{});
+            if(hero){
+                unsigned y=101+17*(current-first);
+                paint.invoke(rta_layout::pal?0x17c118u:0x17bd30u,{108,y,298,y+17,6,0x60366876});
+                panel(102,95,202,233);
+            }
+            panel(72,76,496,306);
+            return true;
+        }
         // Compact rows share the same frame artwork. Round tile boundaries
         // together so adjacent corners and edges meet at every party size.
         const unsigned side=capacity>5?rowPitch-2:34;

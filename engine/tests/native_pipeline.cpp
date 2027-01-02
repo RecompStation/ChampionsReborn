@@ -335,6 +335,14 @@ int main(int argc,char** argv){
             hover.sprites.push_back(shadow);
         }
         hover.sprites.push_back(odd);hover.sprites.back().layer=3;
+        // Inventory and shop stencils can both clip one pixel before
+        // the base item. The first stencil must not become another icon.
+        auto clipped=hover;
+        clipped.sprites.front().right=1280;
+        for(unsigned i=1;i<=100;i++)clipped.sprites[i].right=1278;
+        clipped.compactHighlights(true);
+        assert(clipped.sprites.size()==3 && clipped.sprites.front().x==even.x);
+        assert(clipped.sprites[1].color==0x40000000u);
         hover.compactHighlights(true);
         assert(hover.sprites.size()==3 && hover.sprites.back().layer==3);
         assert(hover.sprites[1].color==0x40000000u);
@@ -382,6 +390,23 @@ int main(int argc,char** argv){
         const float width=height==224 ? 640.f : 512.f;
         auto art=std::make_shared<display::Texture>();
         art->width=unsigned(width)/2;
+        // A packed grid overlaps the arch by one source texel. Fade
+        // only that strip, preserving the remainder of both panels.
+        display::Interface inventory;
+        art->height=2*height;
+        art->rgba.resize(art->width*art->height);
+        auto backingTile=[&](float x){
+            inventory.sprites.push_back({art,0x80808080u,x,-h,0,0,x+width,h,width/2,h,
+                                         0,0,unsigned(width*2),2*height});
+        };
+        backingTile(-width);backingTile(-2);
+        display::Frame joined;
+        joined.w=unsigned(width);joined.h=height;joined.actors=1;joined.direct=true;
+        joined.appendInterface(inventory);
+        assert(joined.vertices.size()==18 && joined.foreground==18);
+        assert(joined.vertices[6].x==joined.vertices[0].x && joined.vertices[8].x==0);
+        assert(joined.vertices[6].color==0x80808080u && joined.vertices[8].color==0x00808080u);
+        assert(joined.vertices[14].x==joined.vertices[6].x);
         display::Interface merchant;
         const float top=height==224 ? -113.f : -130.f;
         const float rows=height==224 ? 416.f : 475.f;

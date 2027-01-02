@@ -106,7 +106,7 @@ public partial class Editor
         file.Click+=(_,_)=>menu.IsOpen=true;
         undo=Btn("Undo",Undo); undo.ToolTip="Undo edit (Ctrl+Z)";
         redo=Btn("Redo",Redo); redo.ToolTip="Redo edit (Ctrl+Y)";
-        save=Btn("Save",()=>{if(page=="Achievements")achievementSave?.Invoke();else Save(false);},true);save.ToolTip="Check and save pack (Ctrl+S)";
+        save=Btn("Save",()=>{if(AwardPage)achievementSave?.Invoke();else Save(false);},true);save.ToolTip="Check and save pack (Ctrl+S)";
         listsButton=Btn("List",ToggleRecords);
         dockButton=Btn("Preview",()=>{prefs.HidePreview=!prefs.HidePreview;LayoutWorkspace();});
         foreach(var b in new[]{file,undo,redo,listsButton,dockButton,save})Actions.Children.Add(b);
@@ -124,6 +124,7 @@ public partial class Editor
         Section("Classes","Classes","\uE716");
         Section("Assets","Assets","\uE91B");
         Section("Achievements","Achievements","\uE735");
+        Section("Titles","Titles","\uE8D2");
         Nav.Children.Add(new Border{Height=1,Background=ThemeBrush("BorderBrush"),Margin=new Thickness(6,10,6,10)});
         Section("Pack","Pack settings","\uE713");
         Section("Test packs","Test packs","\uE768");
@@ -166,7 +167,7 @@ public partial class Editor
             Face(b,label,glyph,page==name);
         }
         Face(themeButton,prefs.Light?"Dark theme":"Light theme",prefs.Light?"\uE708":"\uE706",false);
-        bool hasList=page is not ("Achievements" or "Pack" or "Test packs" or "Problems");
+        bool hasList=page is not ("Achievements" or "Titles" or "Pack" or "Test packs" or "Problems");
         bool show=hasList && !prefs.HideRecords;
         listsButton.Visibility=hasList?Visibility.Visible:Visibility.Collapsed;
         listsButton.IsEnabled=hasList;

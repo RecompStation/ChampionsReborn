@@ -16,7 +16,7 @@ struct Entry {
     std::string id,name,description,category,icon,reward,date,summary,race,scope;
     int points{},job{-1};
     std::uint64_t progress{},target{};
-    bool hidden{};
+    bool hidden{},below{};
     bool earned()const{return !date.empty();}
 };
 template<class T> inline bool number(const std::string& s,T& value){
@@ -24,7 +24,10 @@ template<class T> inline bool number(const std::string& s,T& value){
     auto r=std::from_chars(s.data(),end,value);
     return r.ec==std::errc{} && r.ptr==end;
 }
-inline bool parse(const std::string& line,Entry& e){
+inline bool parse(std::string line,Entry& e){
+    // Legacy rows and above-name rewards use the original 15 columns.
+    e.below=line.ends_with("\tbelow") && std::count(line.begin(),line.end(),'\t')==15;
+    if(e.below)line.resize(line.size()-6);
     std::array<std::string,15> a;
     std::size_t start=0;
     for(auto& s:a){
@@ -54,7 +57,7 @@ struct Profile {
     std::deque<std::string> pending;
     std::string selected,equipped;
     Clock::time_point check{},until{};
-    bool loaded=false;
+    bool loaded=false,below=false;
     void refresh(bool initial=false){
         if(initial){
             auto path=os::path(os::env("RTA_SAVES"));
@@ -80,21 +83,21 @@ struct Profile {
                 [&](auto& old){return old.id==row.id && !old.earned();}))pending.push_back(row.name);
         }
         entries=std::move(next);stamp=time;loaded=true;
-        selected.clear();equipped.clear();
+        selected.clear();equipped.clear();below=false;
         std::ifstream choice(root/"achievement-title.txt");
         if(std::getline(choice,selected))
-            for(auto& row:entries)if(row.id==selected && row.earned())equipped=row.reward;
+            for(auto& row:entries)if(row.id==selected && row.earned()){equipped=row.reward;below=row.below;}
     }
     bool toggle(const Entry& e){
         if(!e.earned() || e.reward.empty() || root.empty() || os::env("RTA_READONLY")=="1")return false;
         std::string id=e.id==selected?"":e.id;
         if(!os::replace_file(os::utf8(root/"achievement-title.txt"),id.data(),id.size()))return false;
-        selected=id;equipped=id.empty()?"":e.reward;
+        selected=id;equipped=id.empty()?"":e.reward;below=!id.empty() && e.below;
         return true;
     }
     std::string toast(){
         auto now=Clock::now();
-        if(now>=check){check=now+std::chrono::seconds(1);refresh();}
+        if(now>=check){check=now+std::chrono::seconds(1);refresh(root.empty());}
         if(pending.empty())return {};
         if(until!=Clock::time_point{} && now>=until){
             pending.pop_front();until={};

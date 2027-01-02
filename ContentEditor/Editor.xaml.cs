@@ -65,7 +65,7 @@ public partial class Editor : Window
         ApplyTheme();
         InitializeComponent();
         SetupWorkspace();
-        CheckButton.Click+=(_,_)=>Run(()=>{if(page=="Achievements")achievementCheck?.Invoke();else ReviewPack(true);});
+        CheckButton.Click+=(_,_)=>Run(()=>{if(AwardPage)achievementCheck?.Invoke();else ReviewPack(true);});
         Records.SelectionChanged+=(_,_)=>{
             if(!updating && Records.SelectedItem is ListBoxItem row){
                 TrackNavigation(page,(string)row.Tag);
@@ -85,8 +85,8 @@ public partial class Editor : Window
         };
         Closing+=(_,e)=>e.Cancel=!Discard() || (achievementDirty && !Confirm("Discard unsaved achievement edits?"));
         PreviewKeyDown+=(_,e)=>{
-            if(page=="Achievements" && achievementShortcut?.Invoke(e)==true){e.Handled=true;return;}
-            if(page=="Achievements" && Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && e.Key is Key.Z or Key.Y)return;
+            if(AwardPage && achievementShortcut?.Invoke(e)==true){e.Handled=true;return;}
+            if(AwardPage && Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && e.Key is Key.Z or Key.Y)return;
             if(WorkspaceShortcut(e)){e.Handled=true;return;}
             if(e.Key==Key.F5){Run(()=>ReviewPack(true));e.Handled=true;return;}
             if(!Keyboard.Modifiers.HasFlag(ModifierKeys.Control))return;
@@ -416,7 +416,7 @@ public partial class Editor : Window
         Form.Children.Clear();
         if(page!="Items" || selected=="")Preview.Clear();
         if(reset)Scroll.ScrollToTop();
-        bool achievements=page=="Achievements";
+        bool achievements=AwardPage;
         Scroll.Visibility=achievements?Visibility.Collapsed:Visibility.Visible;
         AchievementHost.Visibility=achievements?Visibility.Visible:Visibility.Collapsed;
         if(achievements){

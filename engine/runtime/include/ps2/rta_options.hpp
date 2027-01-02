@@ -1313,7 +1313,187 @@ struct RtaOptions {
             paint.invoke(rta_layout::lobbyPanel,{36,89,569,306,6,0x80808080,0,0});
         }
     };
+    struct AchievementBrowser {
+        bool open=false,failed=false;
+        unsigned category=0,filter=0,index=0,detail=0;
+        std::vector<unsigned> items;
+        std::vector<std::string> groups;
+        static constexpr unsigned visible=11;
+        unsigned first()const{return index/visible*visible;}
+        unsigned pageId()const{return 0x7a000000+category*1024+filter*256+first();}
+        void select(){
+            items.clear();index=detail=0;failed=false;
+            const auto& rows=achievements::profile.entries;
+            for(unsigned i=0;i<rows.size();++i){
+                const auto& e=rows[i];
+                if(category && groups[category]!=e.category)continue;
+                if(filter==1 && !e.earned())continue;
+                if(filter==2 && e.earned())continue;
+                items.push_back(i);
+            }
+        }
+        void enter(){
+            *this=AchievementBrowser{};
+            open=true;
+            groups.emplace_back("All categories");
+            for(auto& e:achievements::profile.entries)
+                if(!e.category.empty() && std::find(groups.begin(),groups.end(),e.category)==groups.end())
+                    groups.push_back(e.category);
+            select();
+        }
+        void input(unsigned pad){
+            unsigned press=ld32(pad+12),repeat=press|ld32(pad+16);
+            st32(pad+12,0);st32(pad+16,0);
+            if(press&ld32(rta_layout::back)){open=false;pointer::clearHover();return;}
+            if(press&4){filter=(filter+1)%3;select();return;}
+            if(repeat&0xc0a000){
+                category=(category+((repeat&0x802000)?1:groups.size()-1))%groups.size();
+                select();return;
+            }
+            unsigned count=unsigned(items.size());
+            if(!count)return;
+            auto previous=index;
+            int hover=pointer::takeHover(frames_run(),title,pageId(),pointer::Screen::list);
+            if(hover>=0 && unsigned(hover)<count)index=unsigned(hover);
+            if(repeat&0x1001000)index=(index+count-1)%count;
+            else if(repeat&0x2004000)index=(index+1)%count;
+            auto& profile=achievements::profile;
+            const auto& e=profile.entries[items[index]];
+            if(previous!=index){detail=0;failed=false;}
+            if(press&8)++detail; // R1 also works when Confirm equips a title.
+            if(press&ld32(rta_layout::yes)){
+                if(e.earned() && !e.reward.empty())failed=!profile.toggle(e);
+                else ++detail;
+            }
+        }
+        void draw(const Cpu& caller){
+            // The title logo and Accept hint are submitted before the list.
+            // This modal owns the entire interface until Back.
+            ui::source.pending.sprites.clear();
+            WorldBrowser::Painter p(caller);
+            constexpr unsigned gold=WorldBrowser::gold,ivory=WorldBrowser::ivory,green=0x809ae393;
+            const auto& profile=achievements::profile;
+            unsigned total=unsigned(profile.entries.size()),earned=0,points=0;
+            for(auto& e:profile.entries)if(e.earned()){++earned;points+=e.points;}
+            auto rect=[&](unsigned x,unsigned y,unsigned w,unsigned h,unsigned color){
+                if(w)p.invoke(rta_layout::pal?0x17c118:0x17bd30,{x,y,x+w,y+h,6,color});
+            };
+            auto panel=[&](unsigned x,unsigned y,unsigned w,unsigned h){
+                st32(p.sp,0);
+                p.invoke(rta_layout::lobbyPanel,{x,y,w,h,6,0x80808080,0,0});
+            };
+            p.invoke(rta_layout::lobbyFont,{ld32(rta_layout::fonts+4),7,ivory,~0u});
+            p.text(320,25,gold,"Achievements");
+            p.text(320,49,ivory,std::to_string(earned)+" / "+std::to_string(total)+" unlocked     "+
+                std::to_string(total?earned*100/total:0)+"%     "+std::to_string(points)+" points");
+            p.text(157,94,gold,"<  "+groups[category]+"  >");
+            pointer::begin(title,pageId());
+            auto& menu=pointer::drawing;
+            menu.selected=int(index);
+            for(unsigned i=first();i<items.size() && i<first()+visible;++i){
+                auto& e=profile.entries[items[i]];
+                unsigned y=123+22*(i-first());
+                menu.rows[menu.count++]={int(i),157,int(y)+10,124};
+                p.text(49,y,e.earned()?gold:ivory,e.earned()?"*":"-");
+                p.text(62,y,i==index?gold:e.earned()?green:ivory,e.name,true);
+            }
+            pointer::publish(frames_run());
+            constexpr const char* filters[]={"All","Unlocked","Locked"};
+            p.text(157,369,ivory,std::string(filters[filter])+"    "+
+                std::to_string(items.empty()?0:index+1)+" / "+std::to_string(items.size()));
+            const auto* row=items.empty()?nullptr:&profile.entries[items[index]];
+            if(!row)p.text(464,211,ivory,!profile.loaded?"Library unavailable":"No matching achievements");
+            else if(row->hidden){
+                p.text(464,162,gold,"Hidden Achievement");
+                p.text(464,211,ivory,"Unlock to reveal the details.");
+            }else{
+                auto& e=*row;
+                p.text(464,99,gold,e.name);
+                p.text(464,124,ivory,e.category+"    "+std::to_string(e.points)+" points");
+                std::vector<std::string> lines;
+                auto wrap=[&](std::string s){
+                    while(!s.empty()){
+                        size_t n=std::min<size_t>(40,s.size());
+                        auto fits=[&]{
+                            if(visual::flags()&visual::scalable)
+                                return scene::hdBodyWidth(std::string_view(s).substr(0,n),rta_layout::pal)
+                                       <=254.f*(rta_layout::pal?1.6f:2.f);
+                            Sandbox::writeText(p.buf,s.substr(0,n).c_str());
+                            p.invoke(rta_layout::pal?0x180c98:0x1806f0,{ld32(rta_layout::fonts+4),p.buf,1000000});
+                            return p.c.r[2].w[0]<=(rta_layout::pal?203u:254u);
+                        };
+                        while(n>1 && !fits()){
+                            auto split=s.rfind(' ',n-1);
+                            n=split!=s.npos && split?split:n-1;
+                        }
+                        if(n==40 && n<s.size()){
+                            auto split=s.rfind(' ',n);
+                            if(split!=s.npos && split)n=split;
+                        }
+                        lines.push_back(s.substr(0,n));
+                        s.erase(0,n);s.erase(0,s.find_first_not_of(' '));
+                    }
+                };
+                wrap(e.description);
+                if(!e.summary.empty()){
+                    lines.resize((lines.size()+4)/5*5);
+                    wrap(e.summary);
+                }
+                auto pages=std::max<size_t>(1,(lines.size()+4)/5);
+                auto start=detail%pages*5;
+                for(unsigned i=0;i<5 && start+i<lines.size();++i)
+                    if(!lines[start+i].empty())p.text(337,149+i*20,ivory,lines[start+i],true);
+                if(pages>1)p.text(464,365,ivory,std::string(e.earned() && !e.reward.empty()?
+                    "Â…  Details   ":"~  Details   ")+std::to_string(1+detail%pages)+" / "+std::to_string(pages));
+                std::string who=e.race;
+                if(e.job>=0)who+=(who.empty()?"":" ")+std::string(Sandbox::titleOf(e.job));
+                if(who.empty())who=e.scope=="character"?"One hero":"All heroes";
+                else if(e.scope=="character" && who.size()<=18)who+="  (one hero)";
+                if(who.size()>30)who=who.substr(0,27)+"...";
+                p.text(464,253,ivory,who);
+                p.text(464,277,gold,std::to_string(e.progress)+" / "+std::to_string(e.target));
+                p.text(464,314,e.earned()?green:ivory,!e.earned()?"Locked":
+                    e.date=="Retroactive"?"Unlocked retroactively":"Unlocked "+e.date+" UTC");
+                if(!e.reward.empty()){
+                    bool equipped=profile.selected==e.id;
+                    std::string reward="Title - "+e.reward;
+                    if(e.earned() && pages>1)reward=std::string(equipped?"~  Remove ":"~  Equip ")+e.reward;
+                    p.text(464,340,gold,failed?"Could not save title":reward);
+                    if(e.earned() && pages==1)p.text(464,365,ivory,equipped?"~  Remove title":"~  Equip title");
+                }
+            }
+            p.text(320,411,ivory,"Left / Right  Category      \203  Filter      {  Back");
+            p.invoke(rta_layout::lobbyFlush,{});
+            if(row){
+                rect(35,123+(index-first())*22,244,21,0x50366876);
+                if(!row->hidden && row->target){
+                    // Draw small catalogue badges in menu coordinates so
+                    // both disc regions use the same silhouettes.
+                    constexpr unsigned badges[][9]={
+                        {7,15,30,156,120,48,104,196,128}, // sword
+                        {16,124,511,273,273,146,146,68,56}, // shield
+                        {16,16,56,511,254,124,108,198,130}, // star
+                        {16,273,313,443,511,254,254,0,254} // crown
+                    };
+                    auto& badge=badges[row->icon=="sword"?0:row->icon=="shield"?1:row->icon=="star"?2:3];
+                    for(unsigned y=0;y<9;++y){
+                        for(unsigned x=0;x<9;){
+                            if(!(badge[y]&(256>>x))){++x;continue;}
+                            unsigned left=x++;
+                            while(x<9 && (badge[y]&(256>>x)))++x;
+                            rect(324+2*left,103+2*y,2*(x-left),2,row->earned()?gold:ivory);
+                        }
+                    }
+                    rect(344,302,unsigned(240.*std::min(row->progress,row->target)/row->target),5,gold);
+                    rect(344,302,240,5,0x8018191d);
+                }
+            }
+            panel(17,79,280,320);panel(306,79,316,320);
+            panel(17,13,605,62);
+        }
+    };
     struct PauseStats {
+        AchievementBrowser browser;
         RoomOptions options;
 
         std::vector<std::string> overview,names;
@@ -1322,7 +1502,7 @@ struct RtaOptions {
         bool open=false;
         void check(){
             auto now=frames_run();
-            if(now<last || now-last>5 || (rta_party.active && rta_party.picker) || (room::phase()!=room::playing && options.visible))open=options.visible=false;
+            if(now<last || now-last>5 || (rta_party.active && rta_party.picker) || (room::phase()!=room::playing && options.visible))open=browser.open=options.visible=false;
             last=now;
         }
         void load(){
@@ -1351,22 +1531,24 @@ struct RtaOptions {
             if(!read_active_overview(campaign::kelethin.selected.load(),tokens,overview) ||
                overview.size()!=count)overview.clear();
         }
-        // Insert Statistics immediately before Quit for native draw/input only.
+        // Insert Statistics and Achievements immediately before Quit for native draw/input only.
         // Restore the original row, terminator and adjacent data before dispatch.
         static constexpr unsigned row=8, tail=RtaParty::pause+16*row;
-        unsigned backup[12]{},pad=0;
-        bool extended=false,onQuit=false;
+        unsigned backup[16]{},pad=0,extraRow=0;
+        bool extended=false;
         void begin(unsigned input){
             check();
             if((rta_party.active && rta_party.picker) || ld32(tail+16)!=0)return;
             pad=input;
             options.begin(input);
             extended=true;
-            for(unsigned i=0;i<12;++i)backup[i]=ld32(tail+4*i);
-            for(unsigned i=0;i<8;++i)st32(tail+16+4*i,backup[i]);
-            st32(tail+4,0);st32(tail+8,0);st32(tail+12,0);
-            if(onQuit && (backup[5]&255)==row)st32(tail+36,(row+1)*257);
-            if(!pad || !open)return;
+            for(unsigned i=0;i<16;++i)backup[i]=ld32(tail+4*i);
+            for(unsigned i=0;i<8;++i)st32(tail+32+4*i,backup[i]);
+            for(unsigned i=0;i<8;++i)st32(tail+4*i,i%4==0?backup[0]:0);
+            if(extraRow && (backup[5]&255)==row)st32(tail+52,(row+extraRow)*257);
+            if(!pad)return;
+            if(browser.open){browser.input(pad);return;}
+            if(!open)return;
             const unsigned press=ld32(pad+12);
             if(press&ld32(rta_layout::back))open=false;
             else if(!overview.empty()){
@@ -1378,10 +1560,11 @@ struct RtaOptions {
         void restore(){
             if(!extended)return;
             options.restore();
-            unsigned cursor=ld32(tail+36);
-            onQuit=(cursor&255)==row+1;
-            backup[5]=onQuit?row*257:cursor;
-            for(unsigned i=0;i<12;++i)st32(tail+4*i,backup[i]);
+            unsigned cursor=ld32(tail+52);
+            unsigned position=cursor&255;
+            extraRow=position>row && position<=row+2?position-row:0;
+            backup[5]=extraRow?row*257:cursor;
+            for(unsigned i=0;i<16;++i)st32(tail+4*i,backup[i]);
             extended=false;
         }
         unsigned finish(unsigned index){
@@ -1397,7 +1580,15 @@ struct RtaOptions {
                 }
                 return 0;
             }
-            if(index==row+1)return row;
+            if(index==row+2)return row;
+            if(index==row+1){
+                if(pad && (ld32(pad+12)&ld32(rta_layout::yes))){
+                    achievements::profile.refresh(true);
+                    browser.enter();
+                    st32(pad+12,0);st32(pad+16,0);
+                }
+                return 0;
+            }
             if(index!=row)return index;
             if(ld32(pad+12)&ld32(rta_layout::yes)){
                 open=true;
@@ -1408,6 +1599,7 @@ struct RtaOptions {
         }
         bool draw(const Cpu& caller){
             check();
+            if(browser.open){browser.draw(caller);return true;}
             if(!open && !options.visible)return false;
             WorldBrowser::Painter paint(caller);
             if(options.visible){options.draw(paint);return true;}
@@ -1624,185 +1816,7 @@ struct RtaOptions {
         pauseImportDraw=false;
         st32(table,oldTable);st8(count,oldCount);st8(cursor,oldCursor);st32(alpha,oldAlpha);
     }
-    struct AchievementBrowser {
-        bool open=false,failed=false;
-        unsigned category=0,filter=0,index=0,detail=0;
-        std::vector<unsigned> items;
-        std::vector<std::string> groups;
-        static constexpr unsigned visible=11;
-        unsigned first()const{return index/visible*visible;}
-        unsigned pageId()const{return 0x7a000000+category*1024+filter*256+first();}
-        void select(){
-            items.clear();index=detail=0;failed=false;
-            const auto& rows=achievements::profile.entries;
-            for(unsigned i=0;i<rows.size();++i){
-                const auto& e=rows[i];
-                if(category && groups[category]!=e.category)continue;
-                if(filter==1 && !e.earned())continue;
-                if(filter==2 && e.earned())continue;
-                items.push_back(i);
-            }
-        }
-        void enter(){
-            *this=AchievementBrowser{};
-            open=true;
-            groups.emplace_back("All categories");
-            for(auto& e:achievements::profile.entries)
-                if(!e.category.empty() && std::find(groups.begin(),groups.end(),e.category)==groups.end())
-                    groups.push_back(e.category);
-            select();
-        }
-        void input(unsigned pad){
-            unsigned press=ld32(pad+12),repeat=press|ld32(pad+16);
-            st32(pad+12,0);st32(pad+16,0);
-            if(press&ld32(rta_layout::back)){open=false;pointer::clearHover();return;}
-            if(press&4){filter=(filter+1)%3;select();return;}
-            if(repeat&0xc0a000){
-                category=(category+((repeat&0x802000)?1:groups.size()-1))%groups.size();
-                select();return;
-            }
-            unsigned count=unsigned(items.size());
-            if(!count)return;
-            auto previous=index;
-            int hover=pointer::takeHover(frames_run(),title,pageId(),pointer::Screen::list);
-            if(hover>=0 && unsigned(hover)<count)index=unsigned(hover);
-            if(repeat&0x1001000)index=(index+count-1)%count;
-            else if(repeat&0x2004000)index=(index+1)%count;
-            auto& profile=achievements::profile;
-            const auto& e=profile.entries[items[index]];
-            if(previous!=index){detail=0;failed=false;}
-            if(press&8)++detail; // R1 also works when Confirm equips a title.
-            if(press&ld32(rta_layout::yes)){
-                if(e.earned() && !e.reward.empty())failed=!profile.toggle(e);
-                else ++detail;
-            }
-        }
-        void draw(const Cpu& caller){
-            // The title logo and Accept hint are submitted before the list.
-            // This modal owns the entire interface until Back.
-            ui::source.pending.sprites.clear();
-            WorldBrowser::Painter p(caller);
-            constexpr unsigned gold=WorldBrowser::gold,ivory=WorldBrowser::ivory,green=0x809ae393;
-            const auto& profile=achievements::profile;
-            unsigned total=unsigned(profile.entries.size()),earned=0,points=0;
-            for(auto& e:profile.entries)if(e.earned()){++earned;points+=e.points;}
-            auto rect=[&](unsigned x,unsigned y,unsigned w,unsigned h,unsigned color){
-                if(w)p.invoke(rta_layout::pal?0x17c118:0x17bd30,{x,y,x+w,y+h,6,color});
-            };
-            auto panel=[&](unsigned x,unsigned y,unsigned w,unsigned h){
-                st32(p.sp,0);
-                p.invoke(rta_layout::lobbyPanel,{x,y,w,h,6,0x80808080,0,0});
-            };
-            p.invoke(rta_layout::lobbyFont,{ld32(rta_layout::fonts+4),7,ivory,~0u});
-            p.text(320,25,gold,"Achievements");
-            p.text(320,49,ivory,std::to_string(earned)+" / "+std::to_string(total)+" unlocked     "+
-                std::to_string(total?earned*100/total:0)+"%     "+std::to_string(points)+" points");
-            p.text(157,94,gold,"<  "+groups[category]+"  >");
-            pointer::begin(title,pageId());
-            auto& menu=pointer::drawing;
-            menu.selected=int(index);
-            for(unsigned i=first();i<items.size() && i<first()+visible;++i){
-                auto& e=profile.entries[items[i]];
-                unsigned y=123+22*(i-first());
-                menu.rows[menu.count++]={int(i),157,int(y)+10,124};
-                p.text(49,y,e.earned()?gold:ivory,e.earned()?"*":"-");
-                p.text(62,y,i==index?gold:e.earned()?green:ivory,e.name,true);
-            }
-            pointer::publish(frames_run());
-            constexpr const char* filters[]={"All","Unlocked","Locked"};
-            p.text(157,369,ivory,std::string(filters[filter])+"    "+
-                std::to_string(items.empty()?0:index+1)+" / "+std::to_string(items.size()));
-            const auto* row=items.empty()?nullptr:&profile.entries[items[index]];
-            if(!row)p.text(464,211,ivory,!profile.loaded?"Library unavailable":"No matching achievements");
-            else if(row->hidden){
-                p.text(464,162,gold,"Hidden Achievement");
-                p.text(464,211,ivory,"Unlock to reveal the details.");
-            }else{
-                auto& e=*row;
-                p.text(464,99,gold,e.name);
-                p.text(464,124,ivory,e.category+"    "+std::to_string(e.points)+" points");
-                std::vector<std::string> lines;
-                auto wrap=[&](std::string s){
-                    while(!s.empty()){
-                        size_t n=std::min<size_t>(40,s.size());
-                        auto fits=[&]{
-                            if(visual::flags()&visual::scalable)
-                                return scene::hdBodyWidth(std::string_view(s).substr(0,n),rta_layout::pal)
-                                       <=254.f*(rta_layout::pal?1.6f:2.f);
-                            Sandbox::writeText(p.buf,s.substr(0,n).c_str());
-                            p.invoke(rta_layout::pal?0x180c98:0x1806f0,{ld32(rta_layout::fonts+4),p.buf,1000000});
-                            return p.c.r[2].w[0]<=(rta_layout::pal?203u:254u);
-                        };
-                        while(n>1 && !fits()){
-                            auto split=s.rfind(' ',n-1);
-                            n=split!=s.npos && split?split:n-1;
-                        }
-                        if(n==40 && n<s.size()){
-                            auto split=s.rfind(' ',n);
-                            if(split!=s.npos && split)n=split;
-                        }
-                        lines.push_back(s.substr(0,n));
-                        s.erase(0,n);s.erase(0,s.find_first_not_of(' '));
-                    }
-                };
-                wrap(e.description);
-                if(!e.summary.empty()){
-                    lines.resize((lines.size()+4)/5*5);
-                    wrap(e.summary);
-                }
-                auto pages=std::max<size_t>(1,(lines.size()+4)/5);
-                auto start=detail%pages*5;
-                for(unsigned i=0;i<5 && start+i<lines.size();++i)
-                    if(!lines[start+i].empty())p.text(337,149+i*20,ivory,lines[start+i],true);
-                if(pages>1)p.text(464,365,ivory,std::string(e.earned() && !e.reward.empty()?
-                    "Â…  Details   ":"~  Details   ")+std::to_string(1+detail%pages)+" / "+std::to_string(pages));
-                std::string who=e.race;
-                if(e.job>=0)who+=(who.empty()?"":" ")+std::string(Sandbox::titleOf(e.job));
-                if(who.empty())who=e.scope=="character"?"One hero":"All heroes";
-                else if(e.scope=="character" && who.size()<=18)who+="  (one hero)";
-                if(who.size()>30)who=who.substr(0,27)+"...";
-                p.text(464,253,ivory,who);
-                p.text(464,277,gold,std::to_string(e.progress)+" / "+std::to_string(e.target));
-                p.text(464,314,e.earned()?green:ivory,!e.earned()?"Locked":
-                    e.date=="Retroactive"?"Unlocked retroactively":"Unlocked "+e.date+" UTC");
-                if(!e.reward.empty()){
-                    bool equipped=profile.selected==e.id;
-                    std::string reward="Title - "+e.reward;
-                    if(e.earned() && pages>1)reward=std::string(equipped?"~  Remove ":"~  Equip ")+e.reward;
-                    p.text(464,340,gold,failed?"Could not save title":reward);
-                    if(e.earned() && pages==1)p.text(464,365,ivory,equipped?"~  Remove title":"~  Equip title");
-                }
-            }
-            p.text(320,411,ivory,"Left / Right  Category      \203  Filter      {  Back");
-            p.invoke(rta_layout::lobbyFlush,{});
-            if(row){
-                rect(35,123+(index-first())*22,244,21,0x50366876);
-                if(!row->hidden && row->target){
-                    // Draw small catalogue badges in menu coordinates so
-                    // both disc regions use the same silhouettes.
-                    constexpr unsigned badges[][9]={
-                        {7,15,30,156,120,48,104,196,128}, // sword
-                        {16,124,511,273,273,146,146,68,56}, // shield
-                        {16,16,56,511,254,124,108,198,130}, // star
-                        {16,273,313,443,511,254,254,0,254} // crown
-                    };
-                    auto& badge=badges[row->icon=="sword"?0:row->icon=="shield"?1:row->icon=="star"?2:3];
-                    for(unsigned y=0;y<9;++y){
-                        for(unsigned x=0;x<9;){
-                            if(!(badge[y]&(256>>x))){++x;continue;}
-                            unsigned left=x++;
-                            while(x<9 && (badge[y]&(256>>x)))++x;
-                            rect(324+2*left,103+2*y,2*(x-left),2,row->earned()?gold:ivory);
-                        }
-                    }
-                    rect(344,302,unsigned(240.*std::min(row->progress,row->target)/row->target),5,gold);
-                    rect(344,302,240,5,0x8018191d);
-                }
-            }
-            panel(17,79,280,320);panel(306,79,316,320);
-            panel(17,13,605,62);
-        }
-    } awards;
+    AchievementBrowser awards;
     bool paintLobby(Cpu &caller){
         if(caller.r[6].w[0]==title && awards.open){awards.draw(caller);return true;}
         const bool importing=caller.r[6].w[0]==RtaParty::pause && rta_party.picker && !rta_party.player &&
@@ -2784,7 +2798,11 @@ struct RtaOptions {
             sandbox.writeText(dest,"Character Statistics");
             return;
         }
-        if(entry==PauseStats::tail+(pauseStats.extended?16:0) && !(rta_party.active && rta_party.picker)){
+        if(pauseStats.extended && entry==PauseStats::tail+16){
+            sandbox.writeText(dest,"Achievements");
+            return;
+        }
+        if(entry==PauseStats::tail+(pauseStats.extended?32:0) && !(rta_party.active && rta_party.picker)){
             sandbox.writeText(dest,"Quit to Main Menu");
             return;
         }

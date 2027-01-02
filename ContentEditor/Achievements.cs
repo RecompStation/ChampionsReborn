@@ -20,15 +20,16 @@ public partial class Editor
     sealed record AchievementView(string Query,string[] Filters,JsonObject? Entry,double Offset);
     Func<AchievementView>? captureAchievements;
     Action<AchievementView>? restoreAchievements;
+    bool AwardPage=>page is "Achievements" or "Titles";
     bool achievementDirty;
     Action? achievementSave,achievementCheck,achievementRefresh;
     Func<KeyEventArgs,bool>? achievementShortcut;
 
     void AchievementActions(){
-        bool active=page=="Achievements";
-        CheckButton.Content=active?"Check achievements":"Check pack";
+        bool active=AwardPage;
+        CheckButton.Content=active?"Check catalogue":"Check pack";
         CheckButton.ToolTip=active?"Validate the shared achievement catalogue (F5)":"Check for errors and warnings (F5)";
-        save.Content=active?"Save achievements":"Save";
+        save.Content=active?"Save catalogue":"Save";
         save.ToolTip=active?"Save the shared achievement catalogue (Ctrl+S)":"Check and save pack (Ctrl+S)";
         if(active){
             undo.IsEnabled=redo.IsEnabled=false;
@@ -43,10 +44,31 @@ public partial class Editor
     DockPanel AchievementEditor(string file,Func<string,bool>? confirmDelete=null)
     {
         byte[]? previous=File.Exists(file)?File.ReadAllBytes(file):null;
-        var entries=previous==null?new JsonArray():JsonNode.Parse(previous)!.AsArray();
-        if(previous!=null)Pack.Compiler("achievements",entries.ToJsonString());
-        var published=entries.OfType<JsonObject>().ToHashSet();
-        string baseline=entries.ToJsonString();
+        var source=previous==null?new JsonArray():JsonNode.Parse(previous)!;
+        if(previous!=null)Pack.Compiler("achievements",source.ToJsonString());
+        var achievements=source is JsonArray legacy?legacy:source["achievements"]!.AsArray();
+        var titles=source is JsonArray?new JsonArray():source["titles"]!.AsArray();
+        if(source is JsonArray){
+            foreach(var a in achievements.OfType<JsonObject>()){
+                string name=a["title"]!.ToString();
+                if(name=="")continue;
+                var title=titles.OfType<JsonObject>().FirstOrDefault(t=>t["name"]!.ToString()==name);
+                if(title==null){
+                    title=new JsonObject{["id"]="title_"+(titles.Count+1),["name"]=name,["position"]="above"};
+                    titles.Add(title);
+                }
+                a["title"]=title["id"]!.ToString();
+            }
+            source=new JsonObject{["titles"]=titles,["achievements"]=achievements};
+        }
+        bool editingTitles=page=="Titles";
+        string previewName="Cazic";
+        var entries=editingTitles?titles:achievements;
+        var published=achievements.OfType<JsonObject>().ToHashSet();
+        string baseline=source.ToJsonString();
+        IEnumerable<JsonObject> Users(JsonObject title)=>achievements.OfType<JsonObject>()
+            .Where(a=>a["title"]!.ToString()==title["id"]!.ToString());
+        string TitleName(JsonObject a)=>titles.FirstOrDefault(t=>t!["id"]!.ToString()==a["title"]!.ToString())?["name"]?.ToString()??"";
         var metrics=new Dictionary<string,string>{
             ["kills"]="Enemies defeated",["bosses"]="Bosses defeated",["deaths"]="Deaths",
             ["gold"]="Gold collected",["distance"]="Distance travelled",["minutes"]="Minutes played",
@@ -60,7 +82,7 @@ public partial class Editor
             foreach(var job in AllClasses)
                 if(int.TryParse(job["slot"]?.ToString(),out int slot) && slot>=8 && slot<=255)
                     options.TryAdd(slot,$"{job["displayName"]}  ({slot})");
-            foreach(var entry in entries.OfType<JsonObject>())
+            foreach(var entry in achievements.OfType<JsonObject>())
                 if(int.TryParse(entry["class"]?.ToString(),out int slot))
                     options.TryAdd(slot,"Unavailable class ("+slot+")");
 
@@ -68,7 +90,9 @@ public partial class Editor
         }
         var jobs=ClassOptions();
         var layout=new DockPanel{Margin=new Thickness(16)};
-        var removed=new Stack<(int Index,JsonObject Entry)>();
+        var removedAwards=new Stack<(int Index,JsonObject Entry)>();
+        var removedTitles=new Stack<(int Index,JsonObject Entry)>();
+        var removed=editingTitles?removedTitles:removedAwards;
         var reserved=published.Select(a=>a["id"]!.ToString()).ToHashSet();
         var status=Text("",13);
         status.VerticalAlignment=VerticalAlignment.Center;
@@ -135,7 +159,7 @@ public partial class Editor
         void Categories(){
             var current=category.SelectedItem as string;
             resetting=true;
-            category.ItemsSource=new[]{"All categories"}.Concat(entries.OfType<JsonObject>()
+            category.ItemsSource=new[]{"All categories"}.Concat(achievements.OfType<JsonObject>()
                 .Select(a=>a["category"]!.ToString()).Append(current??"").Where(s=>s!="" && s!="All categories")
                 .Distinct().OrderBy(s=>s)).ToArray();
             category.SelectedItem=current;
@@ -160,19 +184,19 @@ public partial class Editor
             status.Text=message;status.Foreground=LabelInk(color);
         }
         void Update(){
-            bool dirty=entries.ToJsonString()!=baseline;
+            bool dirty=source.ToJsonString()!=baseline;
             if(achievementDirty!=dirty){achievementDirty=dirty;UpdateTabs();}
             restore.IsEnabled=removed.Count>0 && entries.Count<200;
             AchievementActions();
-            Notice(dirty?"Unsaved changes    •    Ctrl+S to save":"Select a record or create an achievement.");
+            Notice(dirty?"Unsaved changes    •    Ctrl+S to save":"Select a record or choose + New.");
             if(Current() is JsonObject a)Caption((ListBoxItem)list.SelectedItem,a);
         }
         void Check(bool write){
             try{
-                string json=entries.ToJsonString(new JsonSerializerOptions{WriteIndented=true})+"\n";
-                foreach(var a in entries.OfType<JsonObject>())
+                string json=source.ToJsonString(new JsonSerializerOptions{WriteIndented=true})+"\n";
+                foreach(var a in achievements.OfType<JsonObject>())
                     if(!published.Contains(a) && reserved.Contains(a["id"]!.ToString())){
-                        Reset(a);
+                        if(!editingTitles)Reset(a);
                         Notice("That ID belongs to a saved achievement. Choose a new ID to avoid inheriting unlocks.","#A13929");
                         return;
                     }
@@ -180,18 +204,18 @@ public partial class Editor
                 if(write){
                     Pack.Write(file,json,previous);
                     previous=Encoding.UTF8.GetBytes(json);
-                    baseline=entries.ToJsonString();
-                    published.UnionWith(entries.OfType<JsonObject>());
-                    reserved.UnionWith(entries.Select(a=>a!["id"]!.ToString()));
-                    removed.Clear();
+                    baseline=source.ToJsonString();
+                    published.UnionWith(achievements.OfType<JsonObject>());
+                    reserved.UnionWith(achievements.Select(a=>a!["id"]!.ToString()));
+                    removedTitles.Clear();removedAwards.Clear();
                     Categories();RefreshList(Current());
                     Draw();Update();
                 }
-                Notice((write?"Saved ":"Checked ")+entries.Count+" achievements.","#215951");
+                Notice((write?"Saved ":"Checked ")+achievements.Count+" achievements and "+titles.Count+" titles.","#215951");
             }catch(Exception ex){
                 // The shared validator identifies records by their one-based
                 // catalogue position, even when the author filtered the list.
-                var match=System.Text.RegularExpressions.Regex.Match(ex.Message,@"^Achievement (\d+):");
+                var match=System.Text.RegularExpressions.Regex.Match(ex.Message,editingTitles?@"^Title (\d+):":@"^Achievement (\d+):");
                 if(match.Success && int.TryParse(match.Groups[1].Value,out int i) && i>0 && i<=entries.Count){
                     Reset(entries[i-1]!.AsObject());
                 }
@@ -202,6 +226,10 @@ public partial class Editor
         void Caption(ListBoxItem row,JsonObject a){
             var label=new StackPanel();
             label.Children.Add(Text(a["name"]!.ToString(),14,"#263E46",true));
+            if(editingTitles){
+                label.Children.Add(Text(a["position"]!.ToString()=="above"?"Above name":"Below name",12,"#53666C"));
+                row.Content=label;return;
+            }
             string state=!(bool)a["enabled"]!?"Disabled":(bool)a["hidden"]!?"Hidden":"";
             label.Children.Add(Text(a["category"]+(state==""?"":"    /    "+state),12,"#53666C"));
             row.Content=label;row.ToolTip=a["id"]!.ToString();
@@ -212,7 +240,10 @@ public partial class Editor
             list.Items.Clear();
             ListBoxItem? active=null;
             foreach(var a in entries.OfType<JsonObject>()){
-                if(!new[]{"name","category","id","description","title"}.Any(key=>a[key]!.ToString().Contains(term,StringComparison.OrdinalIgnoreCase)))continue;
+                if(editingTitles){
+                    if(!a["name"]!.ToString().Contains(term,StringComparison.OrdinalIgnoreCase))continue;
+                }else{
+                if(!TitleName(a).Contains(term,StringComparison.OrdinalIgnoreCase) && !new[]{"name","category","id","description","title"}.Any(key=>a[key]!.ToString().Contains(term,StringComparison.OrdinalIgnoreCase)))continue;
                 if(category.SelectedIndex>0 && a["category"]!.ToString()!=category.SelectedItem as string)continue;
                 if(state.SelectedIndex switch{1=>!(bool)a["enabled"]!,2=>(bool)a["enabled"]!,
                         3=>!(bool)a["hidden"]!,4=>(bool)a["hidden"]!,_=>false})continue;
@@ -222,6 +253,7 @@ public partial class Editor
                 if(!a["conditions"]!.AsArray().Any(c=>
                     (campaign.SelectedIndex<=0 || c!["campaign"]!.ToString()==(campaign.SelectedIndex switch{1=>"any",2=>"con",_=>"rta"})) &&
                     (metricFilter.SelectedIndex<=0 || metrics[c!["metric"]!.ToString()]==metricFilter.SelectedItem as string)))continue;
+                }
                 var row=new ListBoxItem{Tag=a};
                 Caption(row,a);list.Items.Add(row);
                 if(a==select)active=row;
@@ -234,16 +266,17 @@ public partial class Editor
         JsonObject Condition()=>new(){["metric"]="kills",["target"]=1,["campaign"]="any",["difficulty"]=0};
         void Add(bool copy){
             if(entries.Count>=200 || (copy && Current()==null))return;
-            var a=copy?Current()!.DeepClone().AsObject():new JsonObject{
+            var a=copy?Current()!.DeepClone().AsObject():editingTitles?
+                new JsonObject{["name"]="New title",["position"]="above"}:new JsonObject{
                 ["name"]="New achievement",["description"]="Defeat an enemy.",["category"]="Combat",
                 ["enabled"]=true,["hidden"]=false,["scope"]="profile",["match"]="all",
                 ["race"]="",["class"]=-1,["points"]=5,["title"]="",["icon"]="sword",
                 ["conditions"]=new JsonArray(Condition())
             };
-            string prefix=copy?a["id"]!.ToString():"achievement";
+            string prefix=editingTitles?"title":copy?a["id"]!.ToString():"achievement";
             if(copy){
                 string name=a["name"]!.ToString();
-                a["name"]=name[..Math.Min(17,name.Length)]+" (copy)";
+                a["name"]=name[..Math.Min(editingTitles?13:17,name.Length)]+" (copy)";
             }
             int n=1;
             do{a["id"]=prefix[..Math.Min(44,prefix.Length)]+"_"+n++;}
@@ -253,7 +286,10 @@ public partial class Editor
         }
         void Delete(){
             if(Current() is not JsonObject a)return;
-            string prompt=$"Delete {a["name"]} ({a["id"]}) from both campaigns?\n\nSave achievements to apply. Existing player unlocks stay on file. Avoid reusing this ID.";
+            if(editingTitles && (Users(a).Any() || removedAwards.Any(r=>r.Entry["title"]!.ToString()==a["id"]!.ToString()))){
+                Notice("Remove this reward from its achievements and save before deleting the title.","#A13929");return;
+            }
+            string prompt=editingTitles?$"Delete the title {a["name"]} from both campaigns?":$"Delete {a["name"]} ({a["id"]}) from both campaigns?\n\nSave the catalogue to apply. Existing player unlocks stay on file. Avoid reusing this ID.";
             if(!(confirmDelete??Confirm)(prompt))return;
             int index=list.SelectedIndex;
             removed.Push((entries.IndexOf(a),a));
@@ -305,7 +341,27 @@ public partial class Editor
             add.IsEnabled=entries.Count<200;
             delete.IsEnabled=Current()!=null;
             duplicate.IsEnabled=add.IsEnabled && Current()!=null;
-            if(Current() is not JsonObject a){form.Children.Add(Text(entries.Count==0?"No achievements yet. Choose + New to create one.":"No matches. Try clearing the filters."));return;}
+            if(Current() is not JsonObject a){form.Children.Add(Text(entries.Count==0?editingTitles?"No titles yet. Choose + New to create one.":"No achievements yet. Choose + New to create one.":"No matches. Try clearing the filters."));return;}
+            if(editingTitles){
+                var display=Section("HUD title");
+                var name=Input(a,"name",20);
+                var order=Pick(a,"position",["above","below"],["Above name","Below name"]);
+                Line(display,Field("Title name",name),Field("Position",order));
+                var preview=Section("Preview");
+                var character=new TextBox{Text=previewName,MaxLength=20,
+                    ToolTip="Preview only. This does not rename a saved character."};
+                preview.Children.Add(Field("Character name",character));
+                var sample=Text("",18,"#215951",true);
+                sample.HorizontalAlignment=HorizontalAlignment.Center;sample.TextAlignment=TextAlignment.Center;
+                preview.Children.Add(sample);
+                void ShowOrder()=>sample.Text=order.SelectedIndex==0?name.Text+"\n"+previewName:previewName+"\n"+name.Text;
+                character.TextChanged+=(_,_)=>{previewName=character.Text;ShowOrder();};
+                name.TextChanged+=(_,_)=>ShowOrder();order.SelectionChanged+=(_,_)=>ShowOrder();ShowOrder();
+                var usage=Section("Awarded by");
+                foreach(var item in Users(a))usage.Children.Add(Text(item["name"]!.ToString()));
+                if(!Users(a).Any())usage.Children.Add(Text("Choose this title under Rewards and icon in Achievements."));
+                return;
+            }
             var details=Section("Display");
             var id=Input(a,"id",48);
             id.IsReadOnly=published.Contains(a);
@@ -364,7 +420,9 @@ public partial class Editor
             Line(rules,Field("Match",Pick(a,"match",["all","any"],["All conditions (AND)","Any condition (OR)"])),create);
             rules.Children.Add(rows);DrawConditions();
             var rewards=Section("Rewards and icon");
-            Line(rewards,Field("Points",Input(a,"points",4,true)),Field("Title (optional)",Input(a,"title",20)),
+            var choices=titles.OfType<JsonObject>().OrderBy(t=>t["name"]!.ToString()).ToArray();
+            Line(rewards,Field("Points",Input(a,"points",4,true)),Field("Title (optional)",Pick(a,"title",
+                ["",..choices.Select(t=>t["id"]!.ToString())],["(None)",..choices.Select(t=>t["name"]!.ToString())])),
                 Field("Icon",Pick(a,"icon",["sword","shield","star","crown"],["Sword","Shield","Star","Crown"])));
         }
         search.TextChanged+=(_,_)=>{if(!resetting)RefreshList(Current());};
@@ -399,6 +457,15 @@ public partial class Editor
             scroll.ScrollToVerticalOffset(view.Offset);
         };
         achievementRefresh=()=>{
+            if(editingTitles!=(page=="Titles")){
+                editingTitles=page=="Titles";
+                entries=editingTitles?titles:achievements;
+                removed=editingTitles?removedTitles:removedAwards;
+                Reset(null);
+            }
+            heading.Text=page;
+            search.ToolTip=editingTitles?"Search titles (Ctrl+F)":"Search names, categories, IDs, descriptions or titles (Ctrl+F)";
+            filters.Visibility=editingTitles?Visibility.Collapsed:Visibility.Visible;
             var slot=jobFilter.SelectedIndex>0?jobs.Keys.ElementAt(jobFilter.SelectedIndex-1):(int?)null;
             jobs=ClassOptions();
             resetting=true;

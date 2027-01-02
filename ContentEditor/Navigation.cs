@@ -45,7 +45,7 @@ public partial class Editor
     WorkTab CurrentTab=>tabs[tabIndex];
     Button backButton=null!,forwardButton=null!,recordTools=null!;
     Place CapturePlace()=>new(page,selected,Scroll.VerticalOffset,skillPage,treeFocus,treeZoom,
-        Search.Text,new(filters),Preview.CaptureTab(),page=="Achievements"?captureAchievements?.Invoke():null);
+        Search.Text,new(filters),Preview.CaptureTab(),AwardPage?captureAchievements?.Invoke():null);
 
     void SetupTabs(){
         Button Tool(Panel parent,string title,string help,Action action,bool accent=false){
@@ -122,7 +122,7 @@ public partial class Editor
         if(active)ApplyPlace(this,CurrentTab.Current!);else UpdateTabs();
     }
     string EntryName(string section,string key){
-        if(section=="Achievements")return achievementDirty?"Achievements *":"Achievements";
+        if(section is "Achievements" or "Titles")return section+(achievementDirty?" *":"");
         if(key=="" || section=="Pack")return section=="Pack"?"Pack settings":section;
         var row=ObjectAt(section,key);
         if(row!=null){

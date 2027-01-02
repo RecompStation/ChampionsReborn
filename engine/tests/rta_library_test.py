@@ -83,6 +83,14 @@ class Library(unittest.TestCase):
             earned, = rows()
             self.assertEqual(earned[6:9], ["Glorious","10","10"])
             self.assertRegex(earned[9], r"^\d{4}-\d\d-\d\d \d\d:\d\d$")
+            title = dict(id="glory", name="The Glorious", position="below")
+            linked = dict(definition, title="glory")
+            catalog.write_text(json.dumps(dict(titles=[title], achievements=[linked])))
+            updated = rows()[0]
+            self.assertEqual((updated[6], updated[9], updated[15]), ("The Glorious", earned[9], "below"))
+            for titles in ([], [title, title], [dict(title, position="left")]):
+                with self.assertRaises(ValueError):
+                    achievements.validate(dict(titles=titles, achievements=[linked]))
             added = dict(definition, id="late")
             catalog.write_text(json.dumps([definition, added]))
             self.session("rta-eu-101")

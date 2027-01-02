@@ -20,6 +20,35 @@ IDENTIFIER = re.compile("[a-z][a-z0-9_]{0,47}")
 
 def validate(definitions):
     """Shared by the game and content editor. Reject ambiguous or unrenderable rows."""
+    # Original catalogues stored reward text inline. Resolve shared titles
+    # before passing entries to the same evaluator and unlock ledger.
+    if isinstance(definitions, dict):
+        titles = definitions.get("titles")
+        definitions = definitions.get("achievements")
+        if not isinstance(titles, list) or len(titles) > 200 or not isinstance(definitions, list):
+            raise ValueError("Expected achievements and up to 200 titles.")
+        by_id, names = {}, set()
+        for i, title in enumerate(titles, 1):
+            if not isinstance(title, dict):
+                raise ValueError(f"Title {i}: expected an object.")
+            key, name = title.get("id"), title.get("name")
+            if not isinstance(key, str) or not IDENTIFIER.fullmatch(key) or key in by_id:
+                raise ValueError(f"Title {i}: invalid or duplicate ID.")
+            if (not isinstance(name, str) or not re.fullmatch("[ -~]{1,20}", name)
+                    or not name.strip() or name.strip().lower() in names):
+                raise ValueError(f"Title {i}: use a unique name of 1 to 20 printable ASCII characters.")
+            if title.get("position") not in ("above", "below"):
+                raise ValueError(f"Title {i}: choose above or below the name.")
+            by_id[key] = title
+            names.add(name.strip().lower())
+        resolved = []
+        for i, item in enumerate(definitions, 1):
+            key = item.get("title") if isinstance(item, dict) else None
+            if not isinstance(key, str) or (key and key not in by_id):
+                raise ValueError(f"Achievement {i}: unknown title.")
+            title = by_id.get(key, {})
+            resolved.append(dict(item, title=title.get("name", ""), position=title.get("position", "above")))
+        definitions = resolved
     if not isinstance(definitions, list) or len(definitions) > 200:
         raise ValueError("Expected a list of at most 200 achievements.")
     ids = set()
@@ -57,12 +86,12 @@ def validate(definitions):
             diff = rule.get("difficulty")
             check(type(diff) is int and 0 <= diff <= 3 and (not diff or rule["metric"] == "completed"),
                   "difficulty applies only to campaign completion.")
+    return definitions
 
 
 def load(path):
     definitions = json.loads(path.read_text(encoding="utf-8-sig"))
-    validate(definitions)
-    return definitions
+    return validate(definitions)
 
 
 def characters(book):
@@ -168,6 +197,8 @@ def evaluate(definitions, book, unlocked, date):
             fields = (key, item["name"], item["description"], item["category"], item["icon"],
                       item["points"], item["title"], target if stamp else current, target, stamp,
                       0, "" if stamp else summary, item["race"], item["class"], item["scope"])
+            if item.get("position") == "below":
+                fields += ("below",)
         rows.append("\t".join(map(str, fields)) + "\n")
     return "".join(rows).encode("ascii")
 

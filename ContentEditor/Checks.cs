@@ -38,7 +38,7 @@ public partial class Editor
                     foreach(var next in Walk(child))yield return next;
                 }
             }
-            void Click(string label)=>(label=="Save achievements"?save:Walk(dialog).OfType<Button>().Single(b=>Equals(b.Content,label)))
+            void Click(string label)=>(label=="Save catalogue"?save:Walk(dialog).OfType<Button>().Single(b=>Equals(b.Content,label)))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             void Pick(string key,string value)=>Walk(dialog).OfType<ComboBox>()
                 .First(c=>System.Windows.Automation.AutomationProperties.GetName(c)==key).SelectedItem=value;
@@ -52,21 +52,38 @@ public partial class Editor
                 .Single(t=>System.Windows.Automation.AutomationProperties.GetName(t)==label);
             string copiedId=GetField("Unique ID").Text;
             GetField("Unique ID").Text="achievement_1";
-            Click("Save achievements");
+            Click("Save catalogue");
             Check(!File.Exists(file),"Duplicate achievement ID accepted");
             GetField("Unique ID").Text=copiedId;
             var hide=Walk(dialog).OfType<CheckBox>().Single(c=>Equals(c.Content,"Hide until unlocked"));
             hide.IsChecked=true;hide.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            GetField("Title (optional)").Text="Master of Shadows";
-            Click("Save achievements");
-            var records=JsonNode.Parse(File.ReadAllBytes(file))!.AsArray();
+            OpenTab("Titles","");
+            Click("+ New");
+            GetField("Title name").Text="Master of Shadows";
+            GetField("Character name").Text="Gwendolyne";
+            Check(Walk(dialog).OfType<TextBlock>().Any(t=>t.Text=="Master of Shadows\nGwendolyne"),"Title preview did not update");
+            Pick("Position","Below name");
+            Check(Walk(dialog).OfType<TextBlock>().Any(t=>t.Text=="Gwendolyne\nMaster of Shadows"),"Preview order did not update");
+            Snapshot("titles");
+            SwitchTab(0);
+            Pick("Title (optional)","Master of Shadows");
+            CloseTab(1);
+            Click("Save catalogue");
+            var records=JsonNode.Parse(File.ReadAllBytes(file))!["achievements"]!.AsArray();
             var a=records[1]!;
             Check(records.Count==2 && a["id"]!.ToString()!=records[0]!["id"]!.ToString() &&
                 a["race"]!.ToString()=="Dark Elf" && (int)a["class"]! == 2 &&
                 a["scope"]!.ToString()=="character" && a["match"]!.ToString()=="any" &&
                 a["conditions"]![0]!["campaign"]!.ToString()=="con" && (int)a["conditions"]![0]!["difficulty"]! == 3 &&
-                (bool)a["hidden"]! && a["title"]!.ToString()=="Master of Shadows" &&
+                (bool)a["hidden"]! && a["title"]!.ToString()=="title_1" &&
+                JsonNode.Parse(File.ReadAllBytes(file))!["titles"]![0]!["position"]!.ToString()=="below" &&
                 a["conditions"]!.AsArray().Count==2 && GetField("Saved ID").IsReadOnly,"Achievement changes were lost");
+            OpenTab("Titles","");
+            Check(GetField("Character name").Text=="Gwendolyne" && !File.ReadAllText(file).Contains("Gwendolyne"),"Preview name was lost or saved in the catalogue");
+            GetField("Character name").Text="Cazic";
+            accepted=true;Click("Delete");
+            Check(GetField("Title name").Text=="Master of Shadows" && !achievementDirty,"Deleted an assigned title");
+            accepted=false;SwitchTab(0);CloseTab(1);
             Pick("Filter race","Dark Elf");
             Pick("Filter class","Shadow Knight");
             Pick("Filter campaign","CON");
@@ -91,8 +108,8 @@ public partial class Editor
             Check(page=="Achievements" && list.Items.Count==0 && achievementDirty,"Tab switch lost achievement edits");
             Click("Undo delete");
             Check(list.Items.Count==2 && !achievementDirty,"Undo did not restore original achievement order");
-            Click("Delete");Click("Save achievements");
-            Check(JsonNode.Parse(File.ReadAllBytes(file))!.AsArray().Count==1 && !achievementDirty,"Deletion was not saved");
+            Click("Delete");Click("Save catalogue");
+            Check(JsonNode.Parse(File.ReadAllBytes(file))!["achievements"]!.AsArray().Count==1 && !achievementDirty,"Deletion was not saved");
             CloseTab(1);
             AchievementHost.Content=null;
         }

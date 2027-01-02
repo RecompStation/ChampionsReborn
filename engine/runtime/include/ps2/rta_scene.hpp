@@ -3275,9 +3275,11 @@ inline void snapshot(unsigned records,const char* edition){
         if(desc)ui::source.pending.mapMode(ld32(pal?0x4f9d00:0x4f8400));
         if(activeWorld && !merchant && !blank && !layer.scriptedVideo){
             fifth::drawCapacity(layer,in.viewWidth,in.viewHeight,room::hudWeight);
-            if(!inventory && !layer.loading && comfort::playClock.last!=comfort::PlayClock::Clock::time_point{})
-                fifth::drawAchievements(layer,in.viewWidth,in.viewHeight,achievements::title,achievements::notification);
-            if(room::five::active)fifth::drawParty(layer,in.viewWidth,in.viewHeight);
+            const bool showAwards=!inventory && !layer.loading && comfort::playClock.last!=comfort::PlayClock::Clock::time_point{};
+            const bool below=showAwards && achievements::profile.below && !achievements::profile.equipped.empty();
+            if(showAwards)
+                fifth::drawAchievements(layer,in.viewWidth,in.viewHeight,achievements::title,achievements::notification,below);
+            if(room::five::active)fifth::drawParty(layer,in.viewWidth,in.viewHeight,showAwards && !achievements::profile.equipped.empty()?int(below):-1);
         }
         in.interfaceId=ui::exchange.publish(ui::source.pending);
         models.footCount=models.poses=models.joints=models.previewJoints=models.parts=models.rejected=0;

@@ -75,7 +75,28 @@ void check(unsigned w,unsigned h,unsigned count) {
                 ++messages;
             }
         }
-        assert(titles && messages && titleTop>=warningBottom);
+        assert(titles && messages && titleTop>=-float(h) && titleTop<warningBottom);
+        for(bool below:{false,true}){
+            for(bool expanded:{false,true}){
+                active=expanded;
+                auto pair=frame;
+                if(!expanded)fifth::hudLabel(pair,w,h,frame.sprites.front(),146,-2,16,244,0x80112233,"Player");
+                fifth::drawAchievements(pair,w,h,title,[]{return std::string_view{};},below);
+                if(expanded)fifth::drawParty(pair,w,h,below);
+                float left[2]={0,0},right[2]={-float(w),-float(w)};
+                float top[2]={0,0},bottom[2]={-float(h),-float(h)};
+                for(auto& q:pair.sprites){
+                    if(!q.label || q.x>-(expanded?.59f:.5f)*w || q.y>=(expanded?36*.82f:36.f)*sy-h)continue;
+                    unsigned row=(q.layer==7)==below?1:0;
+                    left[row]=std::min(left[row],q.x);right[row]=std::max(right[row],q.X);
+                    top[row]=std::min(top[row],q.y);
+                    bottom[row]=std::max(bottom[row],q.Y);
+                }
+                assert(top[0]>=3*sy-h && top[1]<0 && bottom[0]<=top[1]);
+                assert(bottom[1]<(expanded?36*.82f:36.f)*sy-h);
+                assert(std::abs(left[0]+right[0]-left[1]-right[1])<.01f);
+            }
+        }
     }
     fifth::drawParty(partial,w,h);
     assert(partial.sprites.size()==15);

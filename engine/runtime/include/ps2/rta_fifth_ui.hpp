@@ -62,10 +62,40 @@ inline void drawCapacity(ui::List& layer,unsigned w,unsigned h,bool (*read)(unsi
     }
 }
 
+// Fit glyph bounds including outlines and descenders into the space above
+// the plate. Stock glyph baselines vary by disc and font.
+template<class Match>
+inline float hudRow(ui::List& layer,unsigned h,float plateTop,bool second,Match match,
+                    float center,bool align=true){
+    float lo=0,hi=-float(h),left=0,right=0;
+    bool found=false;
+    for(auto& q:layer.sprites)if(match(q)){
+        lo=std::min(lo,q.y);hi=std::max(hi,q.Y);
+        left=found?std::min(left,q.x):q.x;
+        right=found?std::max(right,q.X):q.X;
+        found=true;
+    }
+    if(hi<=lo)return center;
+    // Reserve a small top inset for both field sizes. Keep the plate fixed.
+    const float inset=3.f*h/224.f;
+    const float step=(plateTop+h-inset)*.5f;
+    const float scale=std::min(1.f,(step-h/224.f)/(hi-lo));
+    if(scale<=0)return center;
+    const float origin=inset+(second?1.5f:.5f)*step-h-(hi-lo)*scale*.5f;
+    if(!align)center=(left+right)*.5f;
+    const float dx=center-(left+right)*.5f;
+    for(auto& q:layer.sprites)if(match(q)){
+        q.x+=dx;q.X+=dx;
+        q.y=origin+(q.y-lo)*scale;q.Y=origin+(q.Y-lo)*scale;
+        q.top=0;
+    }
+    return center;
+}
+
 // The local hero is always shown on the left, including a fifth or later
 // player with a projected HUD. Never consume a toast while the HUD is hidden.
 template<class Title,class Notice>
-inline void drawAchievements(ui::List& layer,unsigned w,unsigned h,Title title,Notice notice){
+inline void drawAchievements(ui::List& layer,unsigned w,unsigned h,Title title,Notice notice,bool below=false){
     if(!w || !h)return;
     auto& sprites=layer.sprites;
     auto panel=std::find_if(sprites.begin(),sprites.end(),[=](const auto& q){
@@ -78,8 +108,16 @@ inline void drawAchievements(ui::List& layer,unsigned w,unsigned h,Title title,N
     constexpr unsigned gold=0x8055cfff;
     if(auto name=title();!name.empty()){
         if(room::five::active)plate.x=-float(w);
-        // Leave room for the weight warning just under the health bars.
-        hudLabel(layer,w,h,plate,room::five::active?131.f:160.f,78,15,244,gold,name);
+        const float top=room::five::active?(plate.y+h)*.82f-h:plate.y;
+        // Match the stock name's actual ink bounds, not the wider health plate.
+        float center=plate.x+(room::five::active?131.2f:160.f)*w/640.f;
+        if(!room::five::active)center=hudRow(layer,h,top,!below,[&](const auto& q){
+            float center=(q.x+q.X)*.5f;
+            return q.layer==6 && q.label && center>=plate.x && center<plate.X &&
+                   q.y<plate.y && q.Y>=plate.y-24*h/224.f;
+        },center,false);
+        hudLabel(layer,w,h,plate,room::five::active?131.f:160.f,0,13,244,gold,name);
+        hudRow(layer,h,top,below,[&](const auto& q){return &q>=sprites.data()+first;},center);
     }
     if(auto message=notice();!message.empty()){
         const float sx=w/640.f,sy=h/224.f;
@@ -100,7 +138,7 @@ inline void drawAchievements(ui::List& layer,unsigned w,unsigned h,Title title,N
 
 // Snapshot everything on the EE thread. The display thread gets ordinary
 // widgets and never reads the mutable simulation state.
-inline void drawParty(ui::List& layer,unsigned w,unsigned h){
+inline void drawParty(ui::List& layer,unsigned w,unsigned h,int titleRow=-1){
     using champions::display::Widget;
     auto& sprites=layer.sprites;
     if(!w || !h || !room::five::active)return;
@@ -194,7 +232,9 @@ inline void drawParty(ui::List& layer,unsigned w,unsigned h){
         unsigned level=snapshot.action?snapshot.action:room::lobbyState.cards[i][1];
         // Preserve name legibility as more teammates join. The width
         // limit still keeps long names inside the scaled panel.
+        const auto nameStart=sprites.size();
         hudLabel(layer,w,h,base,160,0,17*std::max(1.f,.76f/scale),290,colors[i],name);
+        const auto nameEnd=sprites.size();
         if(level){
             // Keep digits readable in the smallest badges at eight seats.
             const float digits=std::max(1.f,.68f/scale);
@@ -209,6 +249,9 @@ inline void drawParty(ui::List& layer,unsigned w,unsigned h){
             // Interleave both fields of packed textures at non-native sizes.
             if(!q.label && !q.linearPanel)q.compactDrop=true;
         }
+        if(mine && titleRow>=0)hudRow(layer,h,top,titleRow==0,[&](const auto& q){
+            return &q>=sprites.data()+nameStart && &q<sprites.data()+nameEnd;
+        },origin+160*sx*scale);
     }
     std::reverse(sprites.begin()+first,sprites.end());
 }

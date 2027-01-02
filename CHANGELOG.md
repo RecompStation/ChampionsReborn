@@ -1,3 +1,22 @@
+# Champions Reborn 0.6.4
+
+## Improvements
+
+- **Preview saved heroes before importing.** In local play, choose **Import Character** from the pause menu to see each hero’s portrait and stats. You can also use the mouse to select a hero from the list here or during character creation.
+- **Find launcher controls on Home.** Play, Update, Screenshots and Auto-update are now grouped on **Home**, alongside a new **Discord** button. Use **Discs** to set up or rebuild your campaigns.
+
+## Bug Fixes
+
+- **Character Creation:** Canceling import during character creation no longer brings you back to difficulty selection.
+- **Keep explored areas on the map.** Returning to an area during the same session now preserves the paths you uncovered. A different layout starts with a fresh map.
+- **Return through the right tunnel.** In offline Champions of Norrath games, heading straight back from a goblin tunnel now brings you out near the entrance you used in Lesser Faydark. Thanks to Phil for reporting the issue and giving me a lead on a fix!
+- **See your hero’s equipment and colors correctly.** The inventory preview now uses smoother lighting and better matches your armor, hair and beard colors.
+
+## Important Notices
+
+- **Updating from 0.6.3.** Select **Update** on Home and keep your Return to Arms ISO available. If you play Champions of Norrath, keep both ISOs available while the launcher refreshes the campaign files. You can continue using your existing saves.
+- **Playing online.** Update everyone in the room to 0.6.4 before playing together.
+
 # Champions Reborn 0.6.3
 
 ## New Features

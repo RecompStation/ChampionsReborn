@@ -63,6 +63,13 @@ def inject(name, snippet, include="system"):
         if 'trip->name.starts_with("quest_")' not in src[start:end]:
             raise SystemExit("Unexpected campaign flag hook")
         src=src[:start]+src[end:]
+    if name=="importType" and marker in src:
+        # Upgrade the previous one-line label hook in cached translations.
+        start=src.index(marker)+len(marker)
+        end=src.index("\n",start)
+        if src[start:end]!=render(snippet):
+            path.write_text(src[:start]+render(snippet)+src[end:])
+        return
     if name=="importRoute" and marker in src:
         # Replace the entire cached route, including versions predating routeRoster.
         start=src.index(marker)
@@ -587,6 +594,11 @@ inject("summaryRace", """    {
     }""")
 inject("summaryLabel", "    rta_options.sandbox.summary(c.r[29].w[0]+0x110,ld32(c.r[16].w[0]));", "rta_options")
 inject("importLabel", "    rta_options.sandbox.sheet(c.r[29].w[0]+16,c.r[20].w[0]+ld32(c.r[17].w[0])+0x4c);", "rta_options")
+# All disc type branches converge here with the stack-local display string in s1.
+# Leave the source flag untouched for the actual import.
+inject("importType", "    rta_options.paintImportType(c);", "rta_options")
+# The pause menu has no resident headpic archive. Stop after its frame.
+inject("importPortrait", "    if(rta_options.pauseImportDraw){c.pc=0x100000;return;}", "rta_options")
 inject("importedSheet", "    rta_options.sandbox.sheet(c.r[29].w[0]+16,c.r[18].w[0]);", "rta_options")
 # Use the original motion player and writable per-skill event slots.
 import runpy

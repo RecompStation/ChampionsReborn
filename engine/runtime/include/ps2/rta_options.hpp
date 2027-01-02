@@ -323,7 +323,20 @@ struct RtaOptions {
             }
         }
         static void sheet(unsigned dest,unsigned player){
-            unsigned race=ld32(player+0x54), job=identity(player);
+            unsigned race=ld32(player+0x54), job;
+            // The browser keeps only the first 168 bytes. Read any extended
+            // class from the full selected record, never beyond the preview.
+            unsigned table=ld32(PartyImport::tablePtr),index=ld8(PartyImport::cursor);
+            if(table && index<ld8(PartyImport::count) && player==table+index*PartyImport::stride+76){
+                const std::string* hero=nullptr;
+                if(rta_party.picker && rta_party.importIndex<rta_party.choices.size())
+                    hero=&rta_party.choices[rta_party.importIndex].record;
+                else if(partyImport.start+index<partyImport.roster.size())
+                    hero=&partyImport.roster[partyImport.start+index];
+                unsigned tag=0;
+                if(hero && hero->size()>=skills::classOffset+4)std::memcpy(&tag,hero->data()+skills::classOffset,4);
+                job=skills::registry().identity(ld32(player+80),tag);
+            }else job=identity(player);
             if(race>=12 || (!mixed(race,job) && !skills::registry().profile(job)))return;
             // Keep the localized level prefix in the native 64-character line.
             unsigned prefix=0;
@@ -1582,6 +1595,34 @@ struct RtaOptions {
         if(rows.empty() || rows.size()>4 || rows.size()!=ld16(rta_layout::slotHeaders+112*row+0x6a))return;
         for(unsigned i=0;i<rows.size();++i)line(287+18*i,rows[i].c_str());
     }
+    bool pauseImportDraw=false;
+    static void paintImportType(const Cpu& caller){
+        for(unsigned i=0;i<sizeof ImportList::typeLabel;++i)
+            st8(caller.r[17].w[0]+i,ImportList::typeLabel[i]);
+        WorldBrowser::Painter paint(caller);
+        paint.invoke(rta_layout::lobbyColor,{WorldBrowser::gold,~0u,0});
+    }
+    // Use the creation browser's actual list, text, stats and portrait frame.
+    // Supply a temporary preview table below the caller's stack. The running
+    // campaign keeps its own browser state and never enters creation input.
+    void paintImportRows(const Cpu& caller,unsigned first,unsigned n,unsigned current){
+        constexpr auto table=PartyImport::tablePtr,count=PartyImport::count,cursor=PartyImport::cursor;
+        constexpr auto alpha=rta_layout::importOpacity;
+        const unsigned oldTable=ld32(table),oldCount=ld8(count),oldCursor=ld8(cursor),oldAlpha=ld32(alpha);
+        const unsigned sp=caller.r[29].w[0]-4096,rows=sp+896;
+        static_assert(896+ImportList::visible*PartyImport::stride<=4096);
+        for(unsigned i=0;i<n;++i)
+            PartyImport::previewRow(rows+i*PartyImport::stride,rta_party.choices[first+i].record);
+        st32(table,rows);st8(count,n);st8(cursor,current-first);st32(alpha,128);
+        Cpu draw=caller;
+        set32(draw.r[29],sp);
+        set32(draw.r[19],sp+784);
+        draw.budget=1000000;
+        pauseImportDraw=true;
+        call(draw,rta_layout::importDraw,0);
+        pauseImportDraw=false;
+        st32(table,oldTable);st8(count,oldCount);st8(cursor,oldCursor);st32(alpha,oldAlpha);
+    }
     bool paintLobby(Cpu &caller){
         const bool importing=caller.r[6].w[0]==RtaParty::pause && rta_party.picker && !rta_party.player &&
             rta_party.allowed() && frames_run()-rta_party.last<=5;
@@ -1652,10 +1693,14 @@ struct RtaOptions {
             const auto& rows=rta_party.choices;
             unsigned first=rta_party.start,current=rta_party.importIndex;
             unsigned n=std::min(ImportList::visible,unsigned(rows.size())-first);
-            constexpr unsigned ivory=0x80cde1ee,gold=0x8055cfff;
             WorldBrowser::Painter paint(caller);
-            unsigned race=~0u,job=0;
-            bool face=false;
+            auto& sprites=ui::source.pending.sprites;
+            // Health bars and names have already been submitted in front
+            // of the menu. Hide them only while this full panel is open.
+            sprites.erase(std::remove_if(sprites.begin(),sprites.end(),[&](const auto& q){
+                return q.y < -112.f*scaleY;
+            }),sprites.end());
+            unsigned race=~0u;
             const auto* hero=current<rows.size()?&rows[current].record:nullptr;
             auto word=[&](unsigned at){
                 unsigned value=0;
@@ -1663,8 +1708,11 @@ struct RtaOptions {
                 return value;
             };
             if(hero){
+                ImportList::publish(RtaParty::pause,first,n,current);
+                paintImportRows(caller,first,n,current);
+                // Same-depth widgets are submitted front to back. Insert
+                // the portrait between its frame and the outer backdrop.
                 race=word(84);
-                job=skills::registry().identity(word(80),word(skills::classOffset));
                 if(race<12){
                     unsigned name=ld32(rta_layout::portraitNames+4*race);
                     // Headpic is unloaded after creation. Asking the guest to
@@ -1685,39 +1733,21 @@ struct RtaOptions {
                     }
                     if(image){
                         ui::source.pending.sprites.push_back({image,0x80808080,
-                            156*scaleX,-118*scaleY,0,0,356*scaleX,-18*scaleY,
-                            float(image->width),float(image->height),0,0,1280,512,7,false,false,true});
-                        face=true;
+                            150*scaleX,-117*scaleY,0,0,370*scaleX,-7*scaleY,
+                            float(image->width),float(image->height),0,0,1280,512,6,false,false,true});
                     }
                 }
-            }
-            paint.invoke(rta_layout::lobbyFont,{ld32(rta_layout::fonts+4),7,ivory,~0u});
-            paint.text(320,81,gold,"Import Character");
-            if(!hero)paint.text(320,190,ivory,"No saved characters");
-            else{
-                ImportList::publish(RtaParty::pause,first,n,current);
-                for(unsigned i=0;i<n;++i)
-                    paint.text(119,98+i*17,first+i==current?gold:ivory,RtaParty::characterName(rows[first+i].record),true);
-                if(rows.size()>n)paint.text(204,331,ivory,std::to_string(current+1)+" / "+std::to_string(rows.size()));
-                if(race<12){
-                    unsigned y=face?220:140;
-                    paint.text(448,y,gold,"Level "+std::to_string(word(88)&255)+" "+Sandbox::races[race]);
-                    paint.text(448,y+18,gold,Sandbox::titleOf(job));
-                    constexpr const char* stats[]={"Strength","Intelligence","Dexterity","Stamina"};
-                    for(unsigned i=0;i<4;++i){
-                        paint.text(380,y+43+17*i,ivory,stats[i],true);
-                        paint.text(503,y+43+17*i,ivory,std::to_string(word(120+4*i)));
-                    }
-                }
-            }
-
-            paint.invoke(rta_layout::lobbyFlush,{});
-            if(hero){
                 unsigned y=101+17*(current-first);
-                paint.invoke(rta_layout::pal?0x17c118u:0x17bd30u,{108,y,298,y+17,6,0x60366876});
-                panel(102,95,202,233);
+                paint.invoke(rta_layout::pal?0x17c118u:0x17bd30u,{108,y,298,y+17,6,0x40366876});
             }
-            panel(72,76,496,306);
+            Sandbox::writeText(paint.buf,"Import Character");
+            Sandbox::writeText(paint.buf+128,hero?"":"No saved characters");
+            // The empty footer reserves the original panel height. Pause
+            // keeps its own Select/Back controls below the browser.
+            st16(paint.buf+256,0);
+            st32(paint.sp,0);st32(paint.sp+8,0);
+            paint.invoke(rta_layout::pal?0x1dfff0u:0x1df248u,
+                         {paint.buf,hero?0u:paint.buf+128,paint.buf+256,128,rta_layout::pal?562u:500u,278,0,~0u});
             return true;
         }
         // Compact rows share the same frame artwork. Round tile boundaries

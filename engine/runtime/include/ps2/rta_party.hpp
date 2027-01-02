@@ -21,6 +21,7 @@ bool delete_character(const std::string& version,const std::string& hero);
 bool read_lobby_world(std::string& world,unsigned index,bool con,const std::string& version);
 
 struct ImportList {
+    static constexpr char typeLabel[]="CR";
     static constexpr unsigned visible=13;
     static void publish(unsigned table,unsigned first,unsigned n,unsigned current){
         pointer::begin(table,first);
@@ -309,6 +310,10 @@ struct PartyImport {
         return action==closed && room::phase()==room::idle && !room::lobbyState.importing &&
                !ld8(rta_layout::online) && !replay_active() && (!readonly || std::strcmp(readonly,"1"));
     }
+    static void previewRow(unsigned row,const std::string& hero){
+        for(unsigned k=0;k<76;++k)st8(row+k,k==2);
+        for(unsigned k=0;k<168;++k)st8(row+76+k,(unsigned char)hero[k]);
+    }
     void previews(unsigned index){
         unsigned table=ld32(tablePtr);
         if(!table || table>0x02000000-capacity*stride){
@@ -316,12 +321,7 @@ struct PartyImport {
             return;
         }
         unsigned n=unsigned(std::min<std::size_t>(capacity,roster.size()-start));
-        for(unsigned i=0;i<n;++i){
-            unsigned row=table+i*stride;
-            for(unsigned k=0;k<76;++k)st8(row+k,0);
-            st8(row+2,1);
-            for(unsigned k=0;k<168;++k)st8(row+76+k,(unsigned char)roster[start+i][k]);
-        }
+        for(unsigned i=0;i<n;++i)previewRow(table+i*stride,roster[start+i]);
         st8(count,n);
         st8(cursor,index);
         st32(rta_layout::command,1);

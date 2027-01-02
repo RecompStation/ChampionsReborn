@@ -2,6 +2,21 @@
 
 Open `RebornEditor.exe` in the checkout. This Windows x64 desktop tool runs independently of the launcher. It needs .NET 10 Desktop Runtime, the checkout's Content and engine folders, and the existing portable Python or Python 3 on PATH. Keep `ContentEditor/compiler.py` in place. The editor does not require an ISO or running game.
 
+## Achievements
+
+**Achievements** opens the shared CON and RTA catalogue in a workspace tab. **Save catalogue** writes `engine/achievements.json` independently of the open pack. **Check catalogue** (F5) runs the game validator.
+
+- Ctrl+F searches names, categories, IDs, descriptions and reward titles. Combine category, status, campaign, scope, race, class and statistic filters. Campaign and statistic must match the same condition. **Either game** finds conditions without a campaign restriction. Each tab remembers its filters.
+- Select a record and click **Delete** or press Delete in the list. Confirm the change, then save to apply it to both campaigns. **Undo delete** restores the last removal before saving. Existing unlock histories stay on disk, so avoid reusing deleted IDs.
+
+- **New** (Ctrl+N) creates a record. **Duplicate** (Ctrl+D) copies the selected record and assigns a fresh ID. Set the ID before the first save using lowercase letters, digits and underscores, starting with a letter. Saved IDs are locked so editing a requirement preserves existing unlocks. Clear **Enabled** to retire a record.
+- Select **Hide until unlocked** to keep the name and details secret. Give the achievement a short name, category and description using printable ASCII. Pick a badge, set points and optionally select a reward from the **Title** dropdown.
+- Open **Titles** to create or rename a title, choose **Above name** or **Below name**, and preview the result. **Awarded by** lists linked achievements. Remove their rewards and save before deleting an assigned title. Both tabs save together with Ctrl+S.
+- **Across characters** pools eligible progress. **One character** checks each eligible hero separately. Race and class filters apply together to every condition. For example, choose **Dark Elf**, **Shadow Knight** and **One character** to require one Dark Elf Shadow Knight to fulfil all the selected AND conditions.
+- Add up to eight conditions. Use **All conditions (AND)** or **Any condition (OR)**. Each condition can use either game or a specific campaign. Choose **Campaign completed** to enable the difficulty selector.
+- For **Classes at level 80**, use **Across characters** and **Any class**. Set **At least** to a number from 1 to 7. Each original class counts once. **Either game** combines both campaigns.
+- Ctrl+S checks and saves the catalogue. Restart the game to pick up the changes.
+
 ## Find your way around
 
 The Windows editor opens in dark mode. Switch between **Light theme** and **Dark theme** at the bottom left. The menu button expands the navigation labels. Drag a divider to resize the list or preview. Hide either panel for more working space. The editor remembers your theme, window size, panels, last open pack, page, record and scroll position.

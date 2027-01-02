@@ -1,0 +1,2042 @@
+{
+  "titles": [
+    {
+      "id": "monster_hunter",
+      "name": "Monster Hunter",
+      "position": "above"
+    },
+    {
+      "id": "vanguard",
+      "name": "Vanguard",
+      "position": "above"
+    },
+    {
+      "id": "the_scourge",
+      "name": "The Scourge",
+      "position": "below"
+    },
+    {
+      "id": "giant_slayer",
+      "name": "Giant Slayer",
+      "position": "above"
+    },
+    {
+      "id": "tyrant_slayer",
+      "name": "Tyrant Slayer",
+      "position": "above"
+    },
+    {
+      "id": "veteran",
+      "name": "Veteran",
+      "position": "above"
+    },
+    {
+      "id": "living_legend",
+      "name": "Living Legend",
+      "position": "above"
+    },
+    {
+      "id": "ascendant",
+      "name": "Ascendant",
+      "position": "above"
+    },
+    {
+      "id": "coin_collector",
+      "name": "Coin Collector",
+      "position": "above"
+    },
+    {
+      "id": "the_gilded",
+      "name": "The Gilded",
+      "position": "below"
+    },
+    {
+      "id": "wayfarer",
+      "name": "Wayfarer",
+      "position": "above"
+    },
+    {
+      "id": "farstrider",
+      "name": "Farstrider",
+      "position": "above"
+    },
+    {
+      "id": "the_eternal",
+      "name": "The Eternal",
+      "position": "below"
+    },
+    {
+      "id": "hero_of_norrath",
+      "name": "Hero of Norrath",
+      "position": "below"
+    },
+    {
+      "id": "faydark_legend",
+      "name": "Faydark Legend",
+      "position": "above"
+    },
+    {
+      "id": "planar_hero",
+      "name": "Planar Hero",
+      "position": "above"
+    },
+    {
+      "id": "beyond_the_planes",
+      "name": "Beyond the Planes",
+      "position": "below"
+    },
+    {
+      "id": "true_champion",
+      "name": "True Champion",
+      "position": "above"
+    },
+    {
+      "id": "ironheart",
+      "name": "Ironheart",
+      "position": "above"
+    },
+    {
+      "id": "the_devout",
+      "name": "The Devout",
+      "position": "below"
+    },
+    {
+      "id": "dread_knight",
+      "name": "Dread Knight",
+      "position": "above"
+    },
+    {
+      "id": "trailblazer",
+      "name": "Trailblazer",
+      "position": "above"
+    },
+    {
+      "id": "archmage",
+      "name": "Archmage",
+      "position": "above"
+    },
+    {
+      "id": "the_unyielding",
+      "name": "The Unyielding",
+      "position": "below"
+    },
+    {
+      "id": "spirit_walker",
+      "name": "Spirit Walker",
+      "position": "above"
+    },
+    {
+      "id": "fang_of_luclin",
+      "name": "Fang of Luclin",
+      "position": "below"
+    },
+    {
+      "id": "the_eighth",
+      "name": "The Eighth",
+      "position": "below"
+    },
+    {
+      "id": "ally_of_norrath",
+      "name": "Ally of Norrath",
+      "position": "below"
+    },
+    {
+      "id": "battleborn",
+      "name": "Battleborn",
+      "position": "above"
+    },
+    {
+      "id": "warlord",
+      "name": "Warlord",
+      "position": "above"
+    },
+    {
+      "id": "the_unconquered",
+      "name": "The Unconquered",
+      "position": "below"
+    },
+    {
+      "id": "lightbearer",
+      "name": "Lightbearer",
+      "position": "above"
+    },
+    {
+      "id": "high_priest",
+      "name": "High Priest",
+      "position": "above"
+    },
+    {
+      "id": "the_divine",
+      "name": "The Divine",
+      "position": "below"
+    },
+    {
+      "id": "soulreaver",
+      "name": "Soulreaver",
+      "position": "above"
+    },
+    {
+      "id": "harbinger_of_hate",
+      "name": "Harbinger of Hate",
+      "position": "above"
+    },
+    {
+      "id": "the_vengeful_one",
+      "name": "The Vengeful One",
+      "position": "below"
+    },
+    {
+      "id": "forest_warden",
+      "name": "Forest Warden",
+      "position": "above"
+    },
+    {
+      "id": "wildheart",
+      "name": "Wildheart",
+      "position": "above"
+    },
+    {
+      "id": "the_untamed",
+      "name": "The Untamed",
+      "position": "below"
+    },
+    {
+      "id": "spellweaver",
+      "name": "Spellweaver",
+      "position": "above"
+    },
+    {
+      "id": "arcanist",
+      "name": "Arcanist",
+      "position": "above"
+    },
+    {
+      "id": "the_arcane_eternal",
+      "name": "The Arcane Eternal",
+      "position": "below"
+    },
+    {
+      "id": "bloodletter",
+      "name": "Bloodletter",
+      "position": "above"
+    },
+    {
+      "id": "warbringer",
+      "name": "Warbringer",
+      "position": "above"
+    },
+    {
+      "id": "the_unchained",
+      "name": "The Unchained",
+      "position": "below"
+    },
+    {
+      "id": "spiritcaller",
+      "name": "Spiritcaller",
+      "position": "above"
+    },
+    {
+      "id": "elder_mystic",
+      "name": "Elder Mystic",
+      "position": "above"
+    },
+    {
+      "id": "spirit_master",
+      "name": "Spirit Master",
+      "position": "above"
+    },
+    {
+      "id": "the_versatile",
+      "name": "The Versatile",
+      "position": "below"
+    },
+    {
+      "id": "the_gifted",
+      "name": "The Gifted",
+      "position": "below"
+    },
+    {
+      "id": "the_reborn",
+      "name": "The Reborn",
+      "position": "below"
+    },
+    {
+      "id": "champion_eternal",
+      "name": "Champion Eternal",
+      "position": "above"
+    },
+    {
+      "id": "the_ascended",
+      "name": "The Ascended",
+      "position": "below"
+    }
+  ],
+  "achievements": [
+    {
+      "id": "first_blood",
+      "name": "First Blood",
+      "description": "Defeat your first enemy.",
+      "category": "Combat",
+      "enabled": true,
+      "hidden": false,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 5,
+      "title": "",
+      "icon": "sword",
+      "conditions": [
+        {
+          "metric": "kills",
+          "target": 1,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "into_the_fray",
+      "name": "Into the Fray",
+      "description": "Defeat 100 enemies.",
+      "category": "Combat",
+      "enabled": true,
+      "hidden": false,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 5,
+      "title": "",
+      "icon": "sword",
+      "conditions": [
+        {
+          "metric": "kills",
+          "target": 100,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "monster_hunter",
+      "name": "Monster Hunter",
+      "description": "Defeat 1,000 enemies.",
+      "category": "Combat",
+      "enabled": true,
+      "hidden": false,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 15,
+      "title": "monster_hunter",
+      "icon": "sword",
+      "conditions": [
+        {
+          "metric": "kills",
+          "target": 1000,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "one_hero_army",
+      "name": "One Hero Army",
+      "description": "Defeat 5,000 enemies.",
+      "category": "Combat",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 35,
+      "title": "vanguard",
+      "icon": "sword",
+      "conditions": [
+        {
+          "metric": "kills",
+          "target": 5000,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "scourge_of_evil",
+      "name": "Scourge of Evil",
+      "description": "Defeat 10,000 enemies.",
+      "category": "Combat",
+      "enabled": true,
+      "hidden": false,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 60,
+      "title": "the_scourge",
+      "icon": "sword",
+      "conditions": [
+        {
+          "metric": "kills",
+          "target": 10000,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "giant_slayer",
+      "name": "Giant Slayer",
+      "description": "Defeat 1 boss.",
+      "category": "Combat",
+      "enabled": true,
+      "hidden": false,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 10,
+      "title": "",
+      "icon": "sword",
+      "conditions": [
+        {
+          "metric": "bosses",
+          "target": 1,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "no_easy_prey",
+      "name": "No Easy Prey",
+      "description": "Defeat 10 bosses.",
+      "category": "Combat",
+      "enabled": true,
+      "hidden": false,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 10,
+      "title": "giant_slayer",
+      "icon": "sword",
+      "conditions": [
+        {
+          "metric": "bosses",
+          "target": 10,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "bane_of_tyrants",
+      "name": "Bane of Tyrants",
+      "description": "Defeat 50 bosses.",
+      "category": "Combat",
+      "enabled": true,
+      "hidden": false,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 50,
+      "title": "tyrant_slayer",
+      "icon": "sword",
+      "conditions": [
+        {
+          "metric": "bosses",
+          "target": 50,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "a_brief_setback",
+      "name": "A Brief Setback",
+      "description": "Die for the first time.",
+      "category": "Combat",
+      "enabled": true,
+      "hidden": true,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 5,
+      "title": "",
+      "icon": "shield",
+      "conditions": [
+        {
+          "metric": "deaths",
+          "target": 1,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "finding_your_feet",
+      "name": "Finding Your Feet",
+      "description": "Reach level 5.",
+      "category": "Progression",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 10,
+      "title": "",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 5,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "proven_adventurer",
+      "name": "Proven Adventurer",
+      "description": "Reach level 10.",
+      "category": "Progression",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 15,
+      "title": "",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 10,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "seasoned_veteran",
+      "name": "Seasoned Veteran",
+      "description": "Reach level 20.",
+      "category": "Progression",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 25,
+      "title": "veteran",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 20,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "living_legend",
+      "name": "Living Legend",
+      "description": "Reach level 40.",
+      "category": "Progression",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 45,
+      "title": "living_legend",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 40,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "at_the_summit",
+      "name": "At the Summit",
+      "description": "Reach level 60.",
+      "category": "Progression",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 65,
+      "title": "ascendant",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 60,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "pocket_change",
+      "name": "Pocket Change",
+      "description": "Collect 1,000 gold.",
+      "category": "Treasure",
+      "enabled": true,
+      "hidden": false,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 10,
+      "title": "",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "gold",
+          "target": 1000,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "deep_pockets",
+      "name": "Deep Pockets",
+      "description": "Collect 10,000 gold.",
+      "category": "Treasure",
+      "enabled": true,
+      "hidden": false,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 10,
+      "title": "",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "gold",
+          "target": 10000,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "the_collector",
+      "name": "The Collector",
+      "description": "Collect 100,000 gold.",
+      "category": "Treasure",
+      "enabled": true,
+      "hidden": false,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 30,
+      "title": "coin_collector",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "gold",
+          "target": 100000,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "golden_touch",
+      "name": "Golden Touch",
+      "description": "Collect 1,000,000 gold.",
+      "category": "Treasure",
+      "enabled": true,
+      "hidden": true,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 30,
+      "title": "the_gilded",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "gold",
+          "target": 1000000,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "off_the_beaten_path",
+      "name": "Off the Beaten Path",
+      "description": "Travel 10,000 units.",
+      "category": "Exploration",
+      "enabled": true,
+      "hidden": false,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 5,
+      "title": "",
+      "icon": "star",
+      "conditions": [
+        {
+          "metric": "distance",
+          "target": 10000,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "wayfarer",
+      "name": "Wayfarer",
+      "description": "Travel 100,000 units.",
+      "category": "Exploration",
+      "enabled": true,
+      "hidden": false,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 25,
+      "title": "wayfarer",
+      "icon": "star",
+      "conditions": [
+        {
+          "metric": "distance",
+          "target": 100000,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "to_the_horizon",
+      "name": "To the Horizon",
+      "description": "Travel 1,000,000 units.",
+      "category": "Exploration",
+      "enabled": true,
+      "hidden": false,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 25,
+      "title": "farstrider",
+      "icon": "star",
+      "conditions": [
+        {
+          "metric": "distance",
+          "target": 1000000,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "a_good_start",
+      "name": "A Good Start",
+      "description": "Play for 1 hour with one hero.",
+      "category": "Progression",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 10,
+      "title": "",
+      "icon": "star",
+      "conditions": [
+        {
+          "metric": "minutes",
+          "target": 60,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "lost_in_norrath",
+      "name": "Lost in Norrath",
+      "description": "Play for 10 hours with one hero.",
+      "category": "Progression",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 10,
+      "title": "",
+      "icon": "star",
+      "conditions": [
+        {
+          "metric": "minutes",
+          "target": 600,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "a_long_journey",
+      "name": "A Long Journey",
+      "description": "Play for 100 hours with one hero.",
+      "category": "Progression",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 50,
+      "title": "the_eternal",
+      "icon": "star",
+      "conditions": [
+        {
+          "metric": "minutes",
+          "target": 6000,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "champion_of_norrath",
+      "name": "Champion of Norrath",
+      "description": "Complete Champions of Norrath.",
+      "category": "Campaigns",
+      "enabled": true,
+      "hidden": false,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 30,
+      "title": "hero_of_norrath",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "completed",
+          "target": 1,
+          "campaign": "con",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "faydark_legend",
+      "name": "Faydark Legend",
+      "description": "Complete Champions of Norrath on Champion difficulty.",
+      "category": "Campaigns",
+      "enabled": true,
+      "hidden": true,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 60,
+      "title": "faydark_legend",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "completed",
+          "target": 1,
+          "campaign": "con",
+          "difficulty": 3
+        }
+      ]
+    },
+    {
+      "id": "defender_of_faydark",
+      "name": "Defender of Faydark",
+      "description": "Defeat 500 enemies in Champions of Norrath.",
+      "category": "Campaigns",
+      "enabled": true,
+      "hidden": false,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 15,
+      "title": "",
+      "icon": "sword",
+      "conditions": [
+        {
+          "metric": "kills",
+          "target": 500,
+          "campaign": "con",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "return_to_arms",
+      "name": "Return to Arms",
+      "description": "Complete Return to Arms.",
+      "category": "Campaigns",
+      "enabled": true,
+      "hidden": false,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 30,
+      "title": "planar_hero",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "completed",
+          "target": 1,
+          "campaign": "rta",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "beyond_the_planes",
+      "name": "Beyond the Planes",
+      "description": "Complete Return to Arms on Champion difficulty.",
+      "category": "Campaigns",
+      "enabled": true,
+      "hidden": true,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 60,
+      "title": "beyond_the_planes",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "completed",
+          "target": 1,
+          "campaign": "rta",
+          "difficulty": 3
+        }
+      ]
+    },
+    {
+      "id": "planar_crusader",
+      "name": "Planar Crusader",
+      "description": "Defeat 500 enemies in Return to Arms.",
+      "category": "Campaigns",
+      "enabled": true,
+      "hidden": false,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 15,
+      "title": "",
+      "icon": "sword",
+      "conditions": [
+        {
+          "metric": "kills",
+          "target": 500,
+          "campaign": "rta",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "a_true_champion",
+      "name": "A True Champion",
+      "description": "Complete both campaigns with the same hero.",
+      "category": "Campaigns",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 75,
+      "title": "true_champion",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "completed",
+          "target": 1,
+          "campaign": "con",
+          "difficulty": 0
+        },
+        {
+          "metric": "completed",
+          "target": 1,
+          "campaign": "rta",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "halas_strong",
+      "name": "Halas Strong",
+      "description": "Reach level 10 as a Barbarian.",
+      "category": "Heritage",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "Barbarian",
+      "class": -1,
+      "points": 15,
+      "title": "",
+      "icon": "shield",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 10,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "forest_kin",
+      "name": "Forest Kin",
+      "description": "Reach level 10 as a Wood Elf.",
+      "category": "Heritage",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "Wood Elf",
+      "class": -1,
+      "points": 15,
+      "title": "",
+      "icon": "shield",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 10,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "child_of_felwithe",
+      "name": "Child of Felwithe",
+      "description": "Reach level 10 as a High Elf.",
+      "category": "Heritage",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "High Elf",
+      "class": -1,
+      "points": 15,
+      "title": "",
+      "icon": "shield",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 10,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "mind_over_matter",
+      "name": "Mind over Matter",
+      "description": "Reach level 10 as an Erudite.",
+      "category": "Heritage",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "Erudite",
+      "class": -1,
+      "points": 15,
+      "title": "",
+      "icon": "shield",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 10,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "born_of_shadow",
+      "name": "Born of Shadow",
+      "description": "Reach level 10 as a Dark Elf.",
+      "category": "Heritage",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "Dark Elf",
+      "class": -1,
+      "points": 15,
+      "title": "",
+      "icon": "shield",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 10,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "pride_of_shar_vahl",
+      "name": "Pride of Shar Vahl",
+      "description": "Reach level 10 as a Vah Shir.",
+      "category": "Heritage",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "Vah Shir",
+      "class": -1,
+      "points": 15,
+      "title": "",
+      "icon": "shield",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 10,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "scales_of_kunark",
+      "name": "Scales of Kunark",
+      "description": "Reach level 10 as an Iksar.",
+      "category": "Heritage",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "Iksar",
+      "class": -1,
+      "points": 15,
+      "title": "",
+      "icon": "shield",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 10,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "steel_resolve",
+      "name": "Baptism of Steel",
+      "description": "Reach level 20 as a Warrior.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 0,
+      "points": 25,
+      "title": "ironheart",
+      "icon": "sword",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 20,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "class_warrior_40",
+      "name": "Forged in Battle",
+      "description": "Reach level 40 as a Warrior.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 0,
+      "points": 45,
+      "title": "battleborn",
+      "icon": "shield",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 40,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "class_warrior_60",
+      "name": "The Wrath of Zek",
+      "description": "Reach level 60 as a Warrior.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 0,
+      "points": 65,
+      "title": "warlord",
+      "icon": "star",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 60,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "class_warrior_80",
+      "name": "Beyond the Gods of War",
+      "description": "Reach level 80 as a Warrior.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": true,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 0,
+      "points": 85,
+      "title": "the_unconquered",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 80,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "divine_calling",
+      "name": "A Call to Faith",
+      "description": "Reach level 20 as a Cleric.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 1,
+      "points": 25,
+      "title": "the_devout",
+      "icon": "sword",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 20,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "class_cleric_40",
+      "name": "Vessel of Light",
+      "description": "Reach level 40 as a Cleric.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 1,
+      "points": 45,
+      "title": "lightbearer",
+      "icon": "shield",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 40,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "class_cleric_60",
+      "name": "The Halls of Honor",
+      "description": "Reach level 60 as a Cleric.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 1,
+      "points": 65,
+      "title": "high_priest",
+      "icon": "star",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 60,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "class_cleric_80",
+      "name": "A Miracle Made Flesh",
+      "description": "Reach level 80 as a Cleric.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": true,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 1,
+      "points": 85,
+      "title": "the_divine",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 80,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "dark_oath",
+      "name": "An Oath in Darkness",
+      "description": "Reach level 20 as a Shadow Knight.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 2,
+      "points": 25,
+      "title": "dread_knight",
+      "icon": "sword",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 20,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "class_shadow_knight_40",
+      "name": "Embrace of Hatred",
+      "description": "Reach level 40 as a Shadow Knight.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 2,
+      "points": 45,
+      "title": "soulreaver",
+      "icon": "shield",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 40,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "class_shadow_knight_60",
+      "name": "Innoruuk's Chosen",
+      "description": "Reach level 60 as a Shadow Knight.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 2,
+      "points": 65,
+      "title": "harbinger_of_hate",
+      "icon": "star",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 60,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "class_shadow_knight_80",
+      "name": "Hatred Incarnate",
+      "description": "Reach level 80 as a Shadow Knight.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": true,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 2,
+      "points": 85,
+      "title": "the_vengeful_one",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 80,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "trailblazer",
+      "name": "Call of the Wild",
+      "description": "Reach level 20 as a Ranger.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 3,
+      "points": 25,
+      "title": "trailblazer",
+      "icon": "sword",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 20,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "class_ranger_40",
+      "name": "Guardian of Faydark",
+      "description": "Reach level 40 as a Ranger.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 3,
+      "points": 45,
+      "title": "forest_warden",
+      "icon": "shield",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 40,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "class_ranger_60",
+      "name": "The Arrow of Tunare",
+      "description": "Reach level 60 as a Ranger.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 3,
+      "points": 65,
+      "title": "wildheart",
+      "icon": "star",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 60,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "class_ranger_80",
+      "name": "One with the Wild",
+      "description": "Reach level 80 as a Ranger.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": true,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 3,
+      "points": 85,
+      "title": "the_untamed",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 80,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "class_wizard_20",
+      "name": "The Arcane Awakening",
+      "description": "Reach level 20 as a Wizard.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 4,
+      "points": 25,
+      "title": "spellweaver",
+      "icon": "sword",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 20,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "class_wizard_40",
+      "name": "Secrets of Erudin",
+      "description": "Reach level 40 as a Wizard.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 4,
+      "points": 45,
+      "title": "arcanist",
+      "icon": "shield",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 40,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "arcane_mastery",
+      "name": "The Burning Prince",
+      "description": "Reach level 60 as a Wizard.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 4,
+      "points": 65,
+      "title": "archmage",
+      "icon": "star",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 60,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "class_wizard_80",
+      "name": "Master of the Elements",
+      "description": "Reach level 80 as a Wizard.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": true,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 4,
+      "points": 85,
+      "title": "the_arcane_eternal",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 80,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "class_berserker_20",
+      "name": "Blood and Fury",
+      "description": "Reach level 20 as a Berserker.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 5,
+      "points": 25,
+      "title": "bloodletter",
+      "icon": "sword",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 20,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "unbridled_fury",
+      "name": "The Red Mist",
+      "description": "Reach level 40 as a Berserker.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 5,
+      "points": 45,
+      "title": "the_unyielding",
+      "icon": "shield",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 40,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "class_berserker_60",
+      "name": "Fury of the Zeks",
+      "description": "Reach level 60 as a Berserker.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 5,
+      "points": 65,
+      "title": "warbringer",
+      "icon": "star",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 60,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "class_berserker_80",
+      "name": "Rage Without End",
+      "description": "Reach level 80 as a Berserker.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": true,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 5,
+      "points": 85,
+      "title": "the_unchained",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 80,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "spirit_walker",
+      "name": "Whispers of the Dead",
+      "description": "Reach level 20 as a Shaman.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 6,
+      "points": 25,
+      "title": "spirit_walker",
+      "icon": "sword",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 20,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "class_shaman_40",
+      "name": "Ancestors Answer",
+      "description": "Reach level 40 as a Shaman.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 6,
+      "points": 45,
+      "title": "spiritcaller",
+      "icon": "shield",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 40,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "class_shaman_60",
+      "name": "Before the Tribunal",
+      "description": "Reach level 60 as a Shaman.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": false,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 6,
+      "points": 65,
+      "title": "elder_mystic",
+      "icon": "star",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 60,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "class_shaman_80",
+      "name": "Beyond the Veil",
+      "description": "Reach level 80 as a Shaman.",
+      "category": "Classes",
+      "enabled": true,
+      "hidden": true,
+      "scope": "character",
+      "match": "all",
+      "race": "",
+      "class": 6,
+      "points": 85,
+      "title": "spirit_master",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "level",
+          "target": 80,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "a_new_calling",
+      "name": "A New Calling",
+      "description": "Reach level 80 with 2 different classes.",
+      "category": "Mastery",
+      "enabled": true,
+      "hidden": true,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 100,
+      "title": "the_versatile",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "classes_at_80",
+          "target": 2,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "paths_of_power",
+      "name": "Paths of Power",
+      "description": "Reach level 80 with 3 different classes.",
+      "category": "Mastery",
+      "enabled": true,
+      "hidden": true,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 125,
+      "title": "the_gifted",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "classes_at_80",
+          "target": 3,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "many_lives_one_soul",
+      "name": "Many Lives, One Soul",
+      "description": "Reach level 80 with 5 different classes.",
+      "category": "Mastery",
+      "enabled": true,
+      "hidden": true,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 150,
+      "title": "the_reborn",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "classes_at_80",
+          "target": 5,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "seven_paths_one_fate",
+      "name": "Seven Paths, One Fate",
+      "description": "Reach level 80 with all seven classes.",
+      "category": "Mastery",
+      "enabled": true,
+      "hidden": true,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 175,
+      "title": "champion_eternal",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "classes_at_80",
+          "target": 7,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "beyond_mortality",
+      "name": "Beyond Mortality",
+      "description": "Reach level 80 with all seven classes and complete both Champions of Norrath and Return to Arms across your profile.",
+      "category": "Mastery",
+      "enabled": true,
+      "hidden": true,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 200,
+      "title": "the_ascended",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "classes_at_80",
+          "target": 7,
+          "campaign": "any",
+          "difficulty": 0
+        },
+        {
+          "metric": "completed",
+          "target": 1,
+          "campaign": "con",
+          "difficulty": 0
+        },
+        {
+          "metric": "completed",
+          "target": 1,
+          "campaign": "rta",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "fangs_and_fury",
+      "name": "Fangs and Fury",
+      "description": "Defeat 250 enemies with one Vah Shir Berserker.",
+      "category": "Heritage",
+      "enabled": true,
+      "hidden": true,
+      "scope": "character",
+      "match": "all",
+      "race": "Vah Shir",
+      "class": 5,
+      "points": 25,
+      "title": "fang_of_luclin",
+      "icon": "sword",
+      "conditions": [
+        {
+          "metric": "kills",
+          "target": 250,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "better_together",
+      "name": "Better Together",
+      "description": "Play in a party of at least two.",
+      "category": "Multiplayer",
+      "enabled": true,
+      "hidden": false,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 5,
+      "title": "",
+      "icon": "shield",
+      "conditions": [
+        {
+          "metric": "party_size",
+          "target": 2,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "strength_in_numbers",
+      "name": "Strength in Numbers",
+      "description": "Play in a full party of eight.",
+      "category": "Multiplayer",
+      "enabled": true,
+      "hidden": false,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 30,
+      "title": "the_eighth",
+      "icon": "shield",
+      "conditions": [
+        {
+          "metric": "party_size",
+          "target": 8,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "brothers_in_arms",
+      "name": "Brothers in Arms",
+      "description": "Defeat 100 enemies in online multiplayer.",
+      "category": "Multiplayer",
+      "enabled": true,
+      "hidden": false,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 15,
+      "title": "",
+      "icon": "sword",
+      "conditions": [
+        {
+          "metric": "online_kills",
+          "target": 100,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    },
+    {
+      "id": "united_we_stand",
+      "name": "United We Stand",
+      "description": "Defeat a boss in online multiplayer.",
+      "category": "Multiplayer",
+      "enabled": true,
+      "hidden": false,
+      "scope": "profile",
+      "match": "all",
+      "race": "",
+      "class": -1,
+      "points": 25,
+      "title": "ally_of_norrath",
+      "icon": "crown",
+      "conditions": [
+        {
+          "metric": "online_bosses",
+          "target": 1,
+          "campaign": "any",
+          "difficulty": 0
+        }
+      ]
+    }
+  ]
+}

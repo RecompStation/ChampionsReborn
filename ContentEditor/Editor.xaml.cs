@@ -65,7 +65,7 @@ public partial class Editor : Window
         ApplyTheme();
         InitializeComponent();
         SetupWorkspace();
-        CheckButton.Click+=(_,_)=>Run(()=>ReviewPack(true));
+        CheckButton.Click+=(_,_)=>Run(()=>{if(AwardPage)achievementCheck?.Invoke();else ReviewPack(true);});
         Records.SelectionChanged+=(_,_)=>{
             if(!updating && Records.SelectedItem is ListBoxItem row){
                 TrackNavigation(page,(string)row.Tag);
@@ -83,8 +83,10 @@ public partial class Editor : Window
                 Directory.Delete(stage,true);
             }catch(IOException){}catch(UnauthorizedAccessException){}
         };
-        Closing+=(_,e)=>e.Cancel=!Discard();
+        Closing+=(_,e)=>e.Cancel=!Discard() || (achievementDirty && !Confirm("Discard unsaved achievement edits?"));
         PreviewKeyDown+=(_,e)=>{
+            if(AwardPage && achievementShortcut?.Invoke(e)==true){e.Handled=true;return;}
+            if(AwardPage && Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && e.Key is Key.Z or Key.Y)return;
             if(WorkspaceShortcut(e)){e.Handled=true;return;}
             if(e.Key==Key.F5){Run(()=>ReviewPack(true));e.Handled=true;return;}
             if(!Keyboard.Modifiers.HasFlag(ModifierKeys.Control))return;
@@ -165,6 +167,7 @@ public partial class Editor : Window
         FileLabel.ToolTip=FileLabel.Text;
         FileLabel.Text=Dirty?"Unsaved changes":"Saved";
         save.IsEnabled=Dirty || path=="";
+        AchievementActions();
         Message(Dirty?"Check pack before testing":"Ready");
     }
     void Choose()
@@ -413,7 +416,14 @@ public partial class Editor : Window
         Form.Children.Clear();
         if(page!="Items" || selected=="")Preview.Clear();
         if(reset)Scroll.ScrollToTop();
-        if(page=="Pack")PackForm();
+        bool achievements=AwardPage;
+        Scroll.Visibility=achievements?Visibility.Collapsed:Visibility.Visible;
+        AchievementHost.Visibility=achievements?Visibility.Visible:Visibility.Collapsed;
+        if(achievements){
+            AchievementHost.Content??=AchievementEditor(Pack.At(AchievementCatalog));
+            achievementRefresh?.Invoke();
+        }
+        else if(page=="Pack")PackForm();
         else if(page=="Test packs")TestPacksForm();
         else if(page=="Problems")ProblemsForm();
         else if(page=="Shops" && selected!="")ShopForm();

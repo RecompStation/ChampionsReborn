@@ -21,6 +21,14 @@ Download the package for your platform and extract it into a writable folder.
 - **Online multiplayer (experimental)** — Everyone needs the same game version. Choose **New Game → Online Multiplayer**. One player creates a room and shares the four-digit code privately. The others join with that code.
 - **Champions of Norrath (optional, experimental)** — After building Return to Arms, open **Discs**, select your Champions of Norrath ISO and language, then click **Build** in that section. Keep both ISOs available. In game, choose **Campaign → Champions of Norrath**.
 
+## Achievements
+
+Choose **Achievements** from the main menu. Move up or down to browse, left or right to switch categories, and use **Filter** to cycle between all, unlocked and locked entries. Select a locked entry with **Details** to see the requirements. Hidden entries reveal their details when you earn them.
+
+Achievements belong to your local profile across both games. Some challenges require a single hero, race or class. Saving progress or completing a campaign records eligible unlocks. The game checks older saves automatically and marks qualifying entries **Unlocked retroactively**. New unlocks show the date and time in UTC. Online kills, online bosses and party size count from the update onward.
+
+Select an earned title to equip or remove it below your local health bar. Points and titles are cosmetic. Loading an older campaign or deleting a character leaves your unlocks intact.
+
 ## Save and resume
 
 Activate a savepoint and wait for **Game saved**. Choose **Continue** for your latest save or **Load Saved Game** to pick another. If you run multiple windows on one computer, only the first window saves progress permanently.

@@ -52,6 +52,9 @@ engine/runtime/include/ps2/rta_pack_art.hpp
 engine/runtime/include/ps2/rta_skill_adapter.hpp
 engine/runtime/include/ps2/rta_skill_effects.hpp
 engine/scripts/rta_saves.py
+engine/achievements.json
+engine/scripts/rta_achievements.py
+engine/scripts/rta_cloud.py
 engine/scripts/rta_library.py
 engine/scripts/rta_campaigns.py
 engine/scripts/rta_con_select.py
@@ -345,6 +348,7 @@ engine/runtime/include/ps2/rta_options.hpp
 engine/runtime/include/ps2/rta_campaign.hpp
 engine/runtime/include/ps2/rta_speech.hpp
 engine/runtime/include/ps2/rta_keys.hpp
+engine/runtime/include/ps2/rta_achievements.hpp
 engine/runtime/include/ps2/rta_comfort.hpp
 engine/runtime/include/ps2/rta_new_gear.hpp
 engine/runtime/include/ps2/rta_scene.hpp

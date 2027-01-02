@@ -1,6 +1,7 @@
 #include "ps2/rta_fifth_ui.hpp"
 #include <cassert>
 #include <cstdio>
+#include <sstream>
 
 using namespace ps2;
 using namespace ps2::room::five;
@@ -46,6 +47,83 @@ void check(unsigned w,unsigned h,unsigned count) {
     partial.sprites.erase(partial.sprites.begin());
     capacity=count;
     active=true;
+    {
+        ui::List overlay;
+        unsigned consumed=0;
+        auto title=[]()->std::string_view{return "Champion of Norrath";};
+        auto toast=[&]()->std::string_view{++consumed;return "Achievement unlocked - Champion of Norrath";};
+        fifth::drawAchievements(overlay,w,h,title,toast);
+        assert(!consumed && overlay.sprites.empty());
+        overlay=frame;
+        fifth::drawCapacity(overlay,w,h,[](unsigned i,float& used,float& limit){
+            used=95;limit=100;return i==0;
+        });
+        fifth::drawAchievements(overlay,w,h,title,toast);
+        assert(consumed==1);
+        float warningBottom=-float(h),titleTop=0;
+        unsigned titles=0,messages=0;
+        for(const auto& q:overlay.sprites){
+            if(!q.label)continue;
+            if(q.layer==6){warningBottom=std::max(warningBottom,q.Y);continue;}
+            assert(q.layer==7 && q.color==0x8055cfff);
+            if(q.x < -300*sx){
+                titleTop=std::min(titleTop,q.y);
+                assert(q.x>=-float(w) && q.X<=-float(w)+262*sx);
+                ++titles;
+            }else{
+                assert(q.x>=-266*sx && q.X<=266*sx && q.y>=95*sy-h && q.Y<=123*sy-h);
+                ++messages;
+            }
+        }
+        assert(titles && messages && titleTop>=-float(h) && titleTop<warningBottom);
+        for(bool below:{false,true}){
+            for(bool expanded:{false,true}){
+                active=expanded;
+                auto pair=frame;
+                if(!expanded)fifth::hudLabel(pair,w,h,frame.sprites.front(),146,-2,16,244,0x80112233,"Player");
+                auto idle=pair;
+                auto original=pair;
+                if(expanded)fifth::drawParty(original,w,h);
+                comfort::playClock.tick(true);
+                fifth::drawAchievements(pair,w,h,title,[]{return std::string_view{};},below);
+                if(expanded)fifth::drawParty(pair,w,h,below);
+                // Pausing and losing focus stop the play clock. Neither
+                // should change the title or the geometry of the name.
+                comfort::focused=false;
+                comfort::playClock.tick(false);
+                fifth::drawAchievements(idle,w,h,title,[]{return std::string_view{};},below);
+                if(expanded)fifth::drawParty(idle,w,h,below);
+                comfort::focused=true;
+                assert(pair.sprites.size()==idle.sprites.size());
+                for(size_t i=0;i<pair.sprites.size();++i){
+                    const auto& a=pair.sprites[i];
+                    const auto& b=idle.sprites[i];
+                    assert(a.x==b.x && a.X==b.X && a.y==b.y && a.Y==b.Y);
+                }
+                float left[2]={0,0},right[2]={-float(w),-float(w)};
+                float top[2]={0,0},bottom[2]={-float(h),-float(h)};
+                for(auto& q:pair.sprites){
+                    if(!q.label || q.x>-(expanded?.59f:.5f)*w || q.y>=(expanded?36*.82f:36.f)*sy-h)continue;
+                    unsigned row=(q.layer==7)==below?1:0;
+                    left[row]=std::min(left[row],q.x);right[row]=std::max(right[row],q.X);
+                    top[row]=std::min(top[row],q.y);
+                    bottom[row]=std::max(bottom[row],q.Y);
+                }
+                assert(top[0]>=4*sy-h && top[1]<0 && bottom[0]<=top[1]);
+                if(below)assert(bottom[1]<(expanded?36*.82f:36.f)*sy-h);
+                else{
+                    float originalTop=0,originalBottom=-float(h);
+                    for(auto& q:original.sprites){
+                        if(!q.label || q.x>-(expanded?.59f:.5f)*w || q.y>=(expanded?36*.82f:36.f)*sy-h)continue;
+                        originalTop=std::min(originalTop,q.y);
+                        originalBottom=std::max(originalBottom,q.Y);
+                    }
+                    assert(top[1]==originalTop && bottom[1]==originalBottom);
+                }
+                assert(std::abs(left[0]+right[0]-left[1]-right[1])<.01f);
+            }
+        }
+    }
     fifth::drawParty(partial,w,h);
     assert(partial.sprites.size()==15);
     for(unsigned i=0;i<count;++i){
@@ -129,6 +207,17 @@ void check(unsigned w,unsigned h,unsigned count) {
     }
 }
 int main(){
+    comfort::PlayClock clock;
+    clock.peakParty=8;
+    clock.heroes[0].kills=9;
+    clock.heroes[0].onlineKills=7;
+    clock.heroes[0].onlineBosses=1;
+    std::istringstream receipt(clock.snapshot());
+    unsigned fields[32]{},extra;
+    for(auto& n:fields)assert(receipt>>n);
+    assert(!(receipt>>extra) && fields[3]==9 && fields[23]==8 && fields[24]==7 && fields[25]==1);
+    clock.reset();
+    assert(!clock.peakParty && !clock.heroes[0].onlineKills && !clock.heroes[0].onlineBosses);
     for(unsigned n=5;n<=8;++n){
         check(640,224,n);
         check(512,256,n);

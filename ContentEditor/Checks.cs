@@ -26,6 +26,100 @@ public partial class Editor
             using var output=File.Create(Path.Combine(folder,name+".png"));
             png.Save(output);
         }
+        void CheckAchievements(){
+            string file=Path.Combine(folder,"achievement-test-"+Guid.NewGuid()+".json");
+            bool accepted=false;
+            var dialog=AchievementEditor(file,_=>accepted);
+            AchievementHost.Content=dialog;
+            Navigate("Achievements");
+            System.Collections.Generic.IEnumerable<DependencyObject> Walk(DependencyObject parent){
+                foreach(var child in LogicalTreeHelper.GetChildren(parent).OfType<DependencyObject>()){
+                    yield return child;
+                    foreach(var next in Walk(child))yield return next;
+                }
+            }
+            void Click(string label)=>(label=="Save catalogue"?save:Walk(dialog).OfType<Button>().Single(b=>Equals(b.Content,label)))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            void Pick(string key,string value)=>Walk(dialog).OfType<ComboBox>()
+                .First(c=>System.Windows.Automation.AutomationProperties.GetName(c)==key).SelectedItem=value;
+            Click("+ New");
+            Pick("Race","Dark Elf");Pick("Class","Shadow Knight");
+            Pick("Scope","One character");Pick("Match","Any condition (OR)");
+            Click("+ Condition");Pick("Statistic","Campaign completed");
+            Pick("Campaign","CON");Pick("Difficulty","Champion");
+            Click("Duplicate");
+            TextBox GetField(string label)=>Walk(dialog).OfType<TextBox>()
+                .Single(t=>System.Windows.Automation.AutomationProperties.GetName(t)==label);
+            string copiedId=GetField("Unique ID").Text;
+            GetField("Unique ID").Text="achievement_1";
+            Click("Save catalogue");
+            Check(!File.Exists(file),"Duplicate achievement ID accepted");
+            GetField("Unique ID").Text=copiedId;
+            var hide=Walk(dialog).OfType<CheckBox>().Single(c=>Equals(c.Content,"Hide until unlocked"));
+            hide.IsChecked=true;hide.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            OpenTab("Titles","");
+            Click("+ New");
+            GetField("Title name").Text="Master of Shadows";
+            GetField("Character name").Text="Gwendolyne";
+            Check(Walk(dialog).OfType<TextBlock>().Any(t=>t.Text=="Master of Shadows\nGwendolyne"),"Title preview did not update");
+            Pick("Position","Below name");
+            Check(Walk(dialog).OfType<TextBlock>().Any(t=>t.Text=="Gwendolyne\nMaster of Shadows"),"Preview order did not update");
+            Snapshot("titles");
+            SwitchTab(0);
+            Pick("Title (optional)","Master of Shadows");
+            CloseTab(1);
+            Click("Save catalogue");
+            var records=JsonNode.Parse(File.ReadAllBytes(file))!["achievements"]!.AsArray();
+            var a=records[1]!;
+            Check(records.Count==2 && a["id"]!.ToString()!=records[0]!["id"]!.ToString() &&
+                a["race"]!.ToString()=="Dark Elf" && (int)a["class"]! == 2 &&
+                a["scope"]!.ToString()=="character" && a["match"]!.ToString()=="any" &&
+                a["conditions"]![0]!["campaign"]!.ToString()=="con" && (int)a["conditions"]![0]!["difficulty"]! == 3 &&
+                (bool)a["hidden"]! && a["title"]!.ToString()=="title_1" &&
+                JsonNode.Parse(File.ReadAllBytes(file))!["titles"]![0]!["position"]!.ToString()=="below" &&
+                a["conditions"]!.AsArray().Count==2 && GetField("Saved ID").IsReadOnly,"Achievement changes were lost");
+            OpenTab("Titles","");
+            Check(GetField("Character name").Text=="Gwendolyne" && !File.ReadAllText(file).Contains("Gwendolyne"),"Preview name was lost or saved in the catalogue");
+            GetField("Character name").Text="Cazic";
+            accepted=true;Click("Delete");
+            Check(GetField("Title name").Text=="Master of Shadows" && !achievementDirty,"Deleted an assigned title");
+            accepted=false;SwitchTab(0);CloseTab(1);
+            Pick("Filter race","Dark Elf");
+            Pick("Filter class","Shadow Knight");
+            Pick("Filter campaign","CON");
+            Pick("Filter statistic","Campaign completed");
+            Pick("Filter status","Hidden");
+            var list=Walk(dialog).OfType<ListBox>().Single();
+            Check(list.Items.Count==1 && GetField("Saved ID").Text==copiedId,"Combined achievement filters failed");
+            Snapshot("achievements");
+            Click("Delete");
+            Check(list.Items.Count==1,"Cancelled deletion removed an achievement");
+            OpenTab("Achievements","");
+            Click("Clear filters");
+            Check(list.Items.Count==2,"Clear filters did not show the catalogue");
+            SwitchTab(0);
+            Check(list.Items.Count==1,"Achievement tabs shared filter state");
+            CloseTab(1);
+            accepted=true;
+            Click("Delete");
+            Check(list.Items.Count==0 && achievementDirty,"Saved achievement was not removed");
+            OpenTab("Items","");
+            SwitchTab(0);
+            Check(page=="Achievements" && list.Items.Count==0 && achievementDirty,"Tab switch lost achievement edits");
+            Click("Undo delete");
+            Check(list.Items.Count==2 && !achievementDirty,"Undo did not restore original achievement order");
+            Click("Delete");Click("Save catalogue");
+            Check(JsonNode.Parse(File.ReadAllBytes(file))!["achievements"]!.AsArray().Count==1 && !achievementDirty,"Deletion was not saved");
+            CloseTab(1);
+            Click("+ New");
+            Pick("Statistic","Classes at level 80");
+            GetField("At least").Text="7";
+            Click("Save catalogue");
+            var rule=JsonNode.Parse(File.ReadAllBytes(file))!["achievements"]![1]!["conditions"]![0]!;
+            Check(rule["metric"]!.ToString()=="classes_at_80" && (int)rule["target"]! == 7,"Mastery rule was lost");
+            AchievementHost.Content=null;
+        }
+        CheckAchievements();
         Open(Pack.At("Tests/Fixtures/Reborn/manifest.json"));
         Validate();
         Check(!Dirty && Items.Count()==6,"Reborn did not load");

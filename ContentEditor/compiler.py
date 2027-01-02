@@ -486,6 +486,10 @@ if __name__ == '__main__':
             result = toggle_sample(json.load(sys.stdin), default_content)
         elif sys.argv[1] == "test-packs":
             result = test_packs(default_content)
+        elif sys.argv[1] == "achievements":
+            import rta_achievements
+            rta_achievements.validate(json.load(sys.stdin))
+            result = {}
         else:
             result = rta_pack_art.library(json.load(sys.stdin)) if sys.argv[1]=="library" else rta_pack_art.preview(json.load(sys.stdin)) if sys.argv[1]=='asset' else rank_preview(json.load(sys.stdin)) if sys.argv[1]=='ranks' else catalogue() if sys.argv[1] == 'catalogue' else validate(sys.stdin.buffer.read(),sys.argv[1])
     except Exception as exc:

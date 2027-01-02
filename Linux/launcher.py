@@ -549,6 +549,18 @@ def run_session(options, number, resources):
                 print("Build CON on the Play tab to enable it.")
         except (OSError,ValueError,KeyError,TypeError) as exc:
             print("CON unavailable, starting Return to Arms.",exc,file=sys.stderr)
+    cloud=number==1 and status=="official" and not options.offline and not dev_original
+    account=[sys.executable,"-I","-B",ENGINE/"scripts/rta_cloud.py",data]
+    marker=data/"Cloud/restore-pending.json"
+    if number==1 and marker.exists():
+        subprocess.run(account+["repair"],input=b"{}",check=True)
+    cloud=cloud and (data/"Cloud/link.json").is_file()
+    if cloud:
+        result=subprocess.run(account+["preflight"],input=b"{}",capture_output=True)
+        if marker.exists():
+            raise ValueError("Cloud recovery required. Compare saves before playing.")
+        if result.returncode:
+            print("Sync pending. See Cloud saves after play.",file=sys.stderr)
     prepare_library(env)
     env["RTA_ITEM_NAMES"] = names
     env["RTA_VISUAL"]=str(visual)
@@ -594,7 +606,14 @@ def run_session(options, number, resources):
             subprocess.run(["dotnet","build",str(project),"-c","Release"],check=True)
             cmd=["dotnet",str(ROOT/"Linux/bin/Release/net10.0/Bridge.dll")]+cmd
     print("Starting game...",flush=True)
-    with subprocess.Popen(cmd,cwd=ENGINE,env=env,stderr=subprocess.PIPE,text=True,errors="replace") as child:
+    with ExitStack() as watchers, subprocess.Popen(cmd,cwd=ENGINE,env=env,stderr=subprocess.PIPE,text=True,errors="replace") as child:
+        if cloud:
+            try:
+                watcher=subprocess.Popen(account+["watch"],stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL)
+                watchers.callback(watcher.communicate)
+            except OSError:
+                print("Automatic sync unavailable.",file=sys.stderr)
         trace = None
         if env.get("PS2_PAD_LOG") == "1":
             try:

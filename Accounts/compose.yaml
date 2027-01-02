@@ -1,0 +1,24 @@
+services:
+  accounts:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1g
+    env_file: .env
+    environment:
+      ACCOUNT_DB: /data/accounts.db
+      ACCOUNT_ORIGIN: https://84-8-151-31.sslip.io
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./data:/data
+    networks:
+      gateway:
+        aliases: [champions-accounts]
+networks:
+  gateway:
+    external: true
+    name: rooms_default

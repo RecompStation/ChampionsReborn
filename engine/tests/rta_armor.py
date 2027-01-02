@@ -123,12 +123,26 @@ static void campaignMenus(){
     };
     // The statistics row must consume Accept and leave Quit and neighboring data intact.
     constexpr unsigned tail=RtaOptions::PauseStats::tail;
-    unsigned original[12];
+    unsigned original[16];
     std::memcpy(original,g_ram+tail,sizeof original);
     assert(press(RtaParty::pause,8,4)==0 && !ui.pauseStats.open);
     assert(press(RtaParty::pause,8,yes)==0 && ui.pauseStats.open && !ld32(pad+12));
     assert(press(RtaParty::pause,8,back)==0 && !ui.pauseStats.open && !ld32(pad+12));
-    assert(press(RtaParty::pause,9,yes)==8 && ld32(pad+12)==yes);
+    auto &profile=achievements::profile;
+    profile.refresh(true);
+    auto writeAward=[&](const char* stamp){
+        std::ofstream out(profile.root/"achievements.tsv");
+        out<<"test\tHero\tFinish\tCombat\tstar\t5\tThe Hero\t1\t1\t"<<stamp<<"\t0\t\t\t-1\tprofile\tbelow\n";
+    };
+    writeAward("");profile.refresh(true);
+    assert(profile.entries.size()==1 && profile.toast().empty());
+    writeAward("2026-01-01");profile.refresh(true);
+    assert(profile.toast()=="Achievement unlocked - Hero");
+    profile.refresh(true);assert(profile.pending.size()==1);
+    assert(press(RtaParty::pause,9,yes)==0 && ui.pauseStats.browser.open && !ld32(pad+12));
+    assert(press(RtaParty::pause,9,yes)==0 && profile.below && profile.equipped=="The Hero");
+    assert(press(RtaParty::pause,9,back)==0 && !ui.pauseStats.browser.open && !ld32(pad+12));
+    assert(press(RtaParty::pause,10,yes)==8 && ld32(pad+12)==yes);
     assert(!std::memcmp(original,g_ram+tail,sizeof original));
     // Completed and unavailable worlds must never intercept a normal load.
     using Browser=RtaOptions::WorldBrowser;
@@ -803,7 +817,7 @@ def check(iso):
         gameplay,titles=c.split_names(content)
         output=subprocess.check_output([exe,boot,'1' if profile['video']=='PAL' else '0',iso],
                   env=dict(os.environ,PATH=str(build)+os.pathsep+os.environ['PATH'],
-                           RTA_CONTENT_V1=gameplay.decode(),RTA_ITEM_NAMES=titles),text=True,timeout=30)
+                           RTA_SAVES=tmp,RTA_READONLY="0",RTA_CONTENT_V1=gameplay.decode(),RTA_ITEM_NAMES=titles),text=True,timeout=30)
 
     lib=preview.Library(iso)
     try:

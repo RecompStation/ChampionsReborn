@@ -224,6 +224,14 @@ class Updates(unittest.TestCase):
                 parse(json.dumps(invalid))
         notes=object.__new__(ns["PatchNotes"])
         notes.local,notes.patches,notes.message="v1.9.0",releases,""
+        notes.button,notes.dot=Mock(),Mock()
+        with tempfile.TemporaryDirectory() as folder:
+            notes.seen=Path(folder)/"seen"
+            notes.badge()
+            notes.button.configure.assert_called_with(image=notes.dot,compound="left",style="Selected.TButton")
+            notes.seen.write_text(releases[0]["version"])
+            notes.badge()
+            notes.button.configure.assert_called_with(image="",compound="left",style="TButton")
         notes.text,notes.filter,notes.store,notes.badge=Mock(),Mock(),Mock(),Mock()
         notes.seen=Path("notes-read.txt")
         notes.filter.current.return_value=1
@@ -332,7 +340,9 @@ class Updates(unittest.TestCase):
                 fetch.assert_called_once()
             window.built=True
             window.edition="USA"
+            window.data=base
             desktop.refresh_home(window)
+            window.cloud_home.configure.assert_called_with(text="Sign in with Discord\nCloud saves")
             window.primary.configure.assert_called_with(text="Update")
             desktop.launch(window)
             window.start.assert_called_with([str(iso),"--update"])
@@ -366,6 +376,9 @@ class Updates(unittest.TestCase):
             self.assertEqual(archive.extractfile(bridge).read(4), b"\x7fELF")
             lines = archive.extractfile(prefix+"tools.lock").read().decode().splitlines()
             self.assertEqual(lines[0], "@EXPLICIT")
+            self.assertTrue(any("/tk-8.6." in line and "-xft_" in line for line in lines))
+            for package in ("fontconfig","xorg-libxft","libfreetype6","libpng"):
+                self.assertTrue(any("/"+package+"-" in line for line in lines),package)
             self.assertGreater(len(lines), 1)
             for line in lines[1:]:
                 self.assertRegex(line, r"^https://conda\.anaconda\.org/conda-forge/(linux-64|noarch)/[^/]+#[0-9a-f]{64}$")
@@ -535,7 +548,8 @@ class Updates(unittest.TestCase):
         # relying on an older installation to supply missing headers.
         headers = (ROOT/"engine/runtime/include").rglob("*.hpp")
         paths = [p.relative_to(ROOT).as_posix() for p in headers]
-        paths += ["engine/scripts/update_cleanup.py",
+        paths += ["engine/achievements.json","engine/scripts/rta_achievements.py",
+                  "engine/runtime/include/ps2/rta_achievements.hpp","engine/scripts/update_cleanup.py",
                   "engine/scripts/rta_saves.py","engine/scripts/rta_campaigns.py",
                   "engine/scripts/rta_assets.py","engine/tools/native_assets.cpp"]
         for pattern in ("scripts/con_*.py","tools/campaign_*.hpp"):

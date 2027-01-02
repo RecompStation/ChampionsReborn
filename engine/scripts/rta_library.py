@@ -454,7 +454,7 @@ def guest_checkpoint(book, local_card, seat, hero, revision, *, previous=None):
     return index,bytes(data)
 
 
-def save_guest(root, local_card, seat, hero, revision, base, *, previous=None, receipt=None, defeats=None):
+def save_guest(root, local_card, seat, hero, revision, base, *, previous=None, receipt=None, defeats=None, played=None):
     """Commit a confirmed checkpoint. Keep the returned generation and run locally."""
     from con_slots import BY_SLOT
     require(os.environ.get("RTA_READONLY")!="1", "Temporary instance.")
@@ -484,10 +484,12 @@ def save_guest(root, local_card, seat, hero, revision, base, *, previous=None, r
         if receipt is not None:
             book["guest_write"]=dict(receipt,run=key,session=session)
         require(con_slot(book,key)==data, "Guest checkpoint failed round-trip validation.")
+        if played is not None:
+            record_statistics(book,key,session,played)
         return commit(root,book,base,guest=receipt is not None),key,book["heroes"][hero]["revision"]
 
 
-def store_guest_card(root, items, seat, identity, *, defeats=None):
+def store_guest_card(root, items, seat, identity, *, defeats=None, played=None):
     """Accept one local guest save. Never ingest the other party records."""
     require(len(identity)==32 and 0 in identity[:20] and 1<=seat<=3)
     base=pointer(root)
@@ -522,7 +524,8 @@ def store_guest_card(root, items, seat, identity, *, defeats=None):
             "Guest seat does not match the selected local hero.")
     revision=book["heroes"][hero]["revision"] if hero else 0
     receipt=dict(hashes=hashes,seat=seat,identity=sha(identity))
-    return save_guest(root,data,seat,hero,revision,base,previous=previous,receipt=receipt,defeats=defeats)[0]
+    return save_guest(root,data,seat,hero,revision,base,previous=previous,receipt=receipt,
+                      defeats=defeats,played=played)[0]
 
 
 def projection(book, code=US, *, con=False):
@@ -603,6 +606,16 @@ def ensure_lineages(book):
     return changed
 
 
+def refresh_achievements(root, book, *, retroactive):
+    # This optional presentation layer must never invalidate a published save
+    # or prevent the player from browsing worlds after an editor mistake.
+    try:
+        import rta_achievements
+        rta_achievements.refresh(root, book, retroactive=retroactive)
+    except Exception as exc:
+        print(f"Could not refresh achievements: {exc}", file=sys.stderr)
+
+
 def commit(root, book, expected, writer="", *, guest=False):
     require(pointer(root) == expected, "Progress changed. Reload the library and retry.")
     if not guest:
@@ -618,6 +631,7 @@ def commit(root, book, expected, writer="", *, guest=False):
         book.pop("unmarked", None)
     version = saves.publish(root, items, library=json.dumps(book, separators=(",", ":")).encode())
     saves.rotate(root, version)
+    refresh_achievements(root, book, retroactive=not writer and not guest)
     return version
 
 def split(items, code):
@@ -779,6 +793,8 @@ def prepare(root, *, launcher=False):
             changed |= import_profile(root, book, code, source, original)
         if changed:
             version = commit(root, book, version)
+        elif launcher:
+            refresh_achievements(root, book, retroactive=True)
         return version
 
 
@@ -853,17 +869,23 @@ COUNTERS=("kills","bosses","deaths","gold","distance")
 def record_statistics(book,key,writer,played):
     # Receipts are cumulative within a clock epoch. Repeating a checkpoint
     # or branching to a new slot must not credit the same events twice.
-    require(len(played) in (2,23) and all(0<=v<2**63 for v in played))
+    require(len(played) in (2,23,32) and all(0<=v<2**63 for v in played))
     epoch,elapsed,*events=played
     require(epoch>0)
     completed=events.pop(0) if events else 0
     require(completed<=3)
+    peak=events.pop(20) if len(events)==29 else 0
+    require(peak<=8)
     old=book.get("play_clock",{})
     if old.get("id")!=[writer,epoch]:old={}
     previous=old.get("ms",0)
     delta=max(0,elapsed-previous)
-    prior=old.get("counts",[0]*20)
-    current=[max(a,b) for a,b in zip(prior,events)] if events else prior
+    # Existing 20-counter receipts have no online fields. Preserve both
+    # directions when retrying an older snapshot in the same clock epoch.
+    prior=old.get("counts",[])
+    width=max(20,len(prior),len(events))
+    prior=prior+[0]*(width-len(prior))
+    current=[max(a,b) for a,b in zip(prior,events+[0]*(width-len(events)))]
     book["play_clock"]=dict(id=[writer,epoch],ms=previous+delta,counts=current)
     run=book["runs"][key]
     run["played_ms"]=run.get("played_ms",0)+delta
@@ -876,6 +898,14 @@ def record_statistics(book,key,writer,played):
         stats=entry.setdefault("statistics",{}).setdefault(campaign,{})
         for i,field in enumerate(COUNTERS,5*seat):
             stats[field]=stats.get(field,0)+current[i]-prior[i]
+        if len(played)==32:
+            stats["party_size"]=max(peak,stats.get("party_size",0))
+            for i,field in enumerate(("online_kills","online_bosses"),20+2*seat):
+                stats[field]=stats.get(field,0)+current[i]-prior[i]
+        # A shared hero's current level alone cannot prove which campaign
+        # they played at that level. Remember it at each confirmed save.
+        if key!="preview":
+            stats["level"]=max(stats.get("level",0),decode(entry["record"],HERO)[88])
         if completed:stats["completed"]=stats.get("completed",0)|(1<<(completed-1))
 
 def finish_statistics(root,key,con,played):
@@ -889,7 +919,7 @@ def finish_statistics(root,key,con,played):
         require(book["gameplay"]==os.environ["RTA_CONTENT_HASH"] and
                 (book["writer"]==writer or version==os.environ.get("RTA_LIBRARY_BASE")))
         run=book["runs"][key]
-        require(run["campaign"]==("con" if con else "rta") and len(played)==23 and played[2])
+        require(run["campaign"]==("con" if con else "rta") and len(played) in (23,32) and played[2])
         record_statistics(book,key,writer,played)
         commit(root,book,version,writer)
 
@@ -906,7 +936,7 @@ def overview(root,index,*,active=None,played=None):
             # Apply the same checkpoint deltas to this private in-memory copy.
             # Never write, claim a slot or match characters by display name.
             key,con,*tokens=active
-            require(con in ("0","1") and 1<=len(tokens)<=4 and len(played)==23)
+            require(con in ("0","1") and 1<=len(tokens)<=4 and len(played) in (23,32))
             campaign="con" if con=="1" else "rta"
             run=book["runs"].get(key,{})
             saved=run.get("party",[]) if run.get("campaign")==campaign else []
@@ -1091,8 +1121,11 @@ def save(root, items, *, con=False, mount=None, defeats=None, native_owner=None,
                 # apply this exception to settings writes or unrelated slots.
                 book["runs"][key]["defeats_v1"]=encode(checked_defeats(defeats))
                 book["runs"][key]["saved_ns"]=time.time_ns()
-        if explicit_save and played is not None and visible[0]:
-            record_statistics(book,visible[0],writer,played)
+        if played is not None:
+            if native_owner is not None and bound:
+                record_statistics(book,visible[bound[0]],writer,played)
+            elif explicit_save and visible[0]:
+                record_statistics(book,visible[0],writer,played)
         if con:
             book["last_con"] = True
         else:
@@ -1180,6 +1213,7 @@ def world_rows(root):
         version=pointer(root)
         book=read(root,version)
         require(not version or book["gameplay"]==os.environ["RTA_CONTENT_HASH"])
+        refresh_achievements(root, book, retroactive=True)
         rows=[]
         exclusive=exclusive_heroes(book)
         for key in worlds(book):

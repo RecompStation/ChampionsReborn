@@ -723,7 +723,7 @@ bool rta_transfer(Card &c, bool save, const char* request=nullptr) {
     const bool binding=operation.starts_with("world-prefix ") || operation.starts_with("active-prefix ");
     if(operation.starts_with("world-prefix "))operation+=" --binding";
     const bool extended=save?bool(c.defeats):binding;
-    if(save && !c.worldMount.empty())
+    if(save && (!c.worldMount.empty() || c.nativeOwner || (c.con && c.guest)))
         operation+=" --played "+(c.played.empty()?comfort::playClock.snapshot():c.played);
     if(extended)operation+=" --defeats";
 #ifdef _WIN32

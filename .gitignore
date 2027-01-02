@@ -91,6 +91,7 @@
 !/Launcher/*.csproj
 !/Launcher/ConRegions.delta
 /engine/*
+!/engine/achievements.json
 !/engine/.gitattributes
 !/engine/.gitignore
 !/engine/assets/

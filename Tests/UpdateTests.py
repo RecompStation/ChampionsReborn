@@ -535,7 +535,8 @@ class Updates(unittest.TestCase):
         # relying on an older installation to supply missing headers.
         headers = (ROOT/"engine/runtime/include").rglob("*.hpp")
         paths = [p.relative_to(ROOT).as_posix() for p in headers]
-        paths += ["engine/scripts/update_cleanup.py",
+        paths += ["engine/achievements.json","engine/scripts/rta_achievements.py",
+                  "engine/runtime/include/ps2/rta_achievements.hpp","engine/scripts/update_cleanup.py",
                   "engine/scripts/rta_saves.py","engine/scripts/rta_campaigns.py",
                   "engine/scripts/rta_assets.py","engine/tools/native_assets.cpp"]
         for pattern in ("scripts/con_*.py","tools/campaign_*.hpp"):

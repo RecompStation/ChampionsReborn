@@ -1,4 +1,5 @@
 #include <source_location>
+#include <bit>
 #include "kernel.hpp"
 #include "dmac.hpp"
 #include "hw.hpp"
@@ -3372,6 +3373,7 @@ const unsigned char* statisticsHero(unsigned seat){
 
 void sampleStatistics(bool gameplay){
     const bool online=phase()==playing;
+    unsigned present=0;
     for(unsigned i=0;i<4;++i){
         auto& stats=comfort::playClock.heroes[i];
         if(!gameplay || (online?i!=0:i>=ld32(discAddr::players()))){
@@ -3387,6 +3389,17 @@ void sampleStatistics(bool gameplay){
         std::memcpy(&hp,record+172,4);
         std::memcpy(xyz,g_ram+actor+16,12);
         stats.sample(actor,hp>0,xyz[0],xyz[1],xyz[2]);
+        ++present;
+    }
+    if(present){
+        // Online stats are stored only for the local hero, but all active
+        // logical seats (including the projected ones) count for party size.
+        if(online){
+            unsigned mask=five::active ? ((1u<<five::capacity)-1)&~parkedGuests : activeSeats();
+            present=std::popcount(mask & ~crashedGuests);
+        }
+        auto& peak=comfort::playClock.peakParty;
+        peak=std::max(peak,present);
     }
 }
 
@@ -3394,6 +3407,7 @@ static void defeated(unsigned enemy,unsigned logical){
     auto* stats=statistics(logical);
     if(!stats || !fifth::melee::valid(enemy))return;
     ++stats->kills;
+    if(phase()==playing)++stats->onlineKills;
     const unsigned archive=ld32(enemy+36);
     if(archive<0x100000 || archive>0x2000000-16 || (archive&3))return;
     unsigned name=ld32(archive+8);
@@ -3403,8 +3417,10 @@ static void defeated(unsigned enemy,unsigned logical){
     // Match dedicated boss meshes, not the area, HP or shared XP awards.
     static constexpr std::string_view named[]={"antqueen.vif","spiderboss.vif","dozekar.vif",
         "innoruuk.vif","raloszek.vif","rondo.vif","cazicthule.vif","vamplord.vif"};
-    if(mesh.find("boss")!=mesh.npos || std::find(std::begin(named),std::end(named),mesh)!=std::end(named))
+    if(mesh.find("boss")!=mesh.npos || std::find(std::begin(named),std::end(named),mesh)!=std::end(named)){
         ++stats->bosses;
+        if(phase()==playing)++stats->onlineBosses;
+    }
 }
 
 // The disc checks the attacker's reference against its four resident rows.

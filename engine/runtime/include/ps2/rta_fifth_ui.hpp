@@ -62,6 +62,42 @@ inline void drawCapacity(ui::List& layer,unsigned w,unsigned h,bool (*read)(unsi
     }
 }
 
+// The local hero is always shown on the left, including a fifth or later
+// player with a projected HUD. Never consume a toast while the HUD is hidden.
+template<class Title,class Notice>
+inline void drawAchievements(ui::List& layer,unsigned w,unsigned h,Title title,Notice notice){
+    if(!w || !h)return;
+    auto& sprites=layer.sprites;
+    auto panel=std::find_if(sprites.begin(),sprites.end(),[=](const auto& q){
+        return hudFrame(q,w,h) && !hudPanel(q,w);
+    });
+    if(panel==sprites.end())return;
+    auto plate=*panel;
+    plate.progressive();
+    const auto first=sprites.size();
+    constexpr unsigned gold=0x8055cfff;
+    if(auto name=title();!name.empty()){
+        if(room::five::active)plate.x=-float(w);
+        // Leave room for the weight warning just under the health bars.
+        hudLabel(layer,w,h,plate,room::five::active?131.f:160.f,78,15,244,gold,name);
+    }
+    if(auto message=notice();!message.empty()){
+        const float sx=w/640.f,sy=h/224.f;
+        plate.x=0;
+        plate.y=101*sy-h;
+        hudLabel(layer,w,h,plate,0,15,17,506,gold,message);
+        // A narrow gold rule and translucent backing stay clear of the
+        // local title, other players' bars and chat at the bottom.
+        auto strip=[&](float top,float bottom,unsigned color){
+            sprites.push_back({ui::white(),color,-266*sx,plate.y+top*sy,0,0,
+                               266*sx,plate.y+bottom*sy,1,1,0,0,2*w,2*h,7,false,false,true});
+        };
+        strip(-6,-5,0x603b91bf);
+        strip(-5,22,0x68130e09);
+    }
+    for(auto i=first;i<sprites.size();++i)sprites[i].layer=7;
+}
+
 // Snapshot everything on the EE thread. The display thread gets ordinary
 // widgets and never reads the mutable simulation state.
 inline void drawParty(ui::List& layer,unsigned w,unsigned h){

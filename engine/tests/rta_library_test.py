@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"scripts"))
 import rta_library as lib
+import rta_achievements as achievements
 import rta_saves as saves
 import mcformat as mc
 
@@ -59,6 +60,118 @@ class Library(unittest.TestCase):
     def session(self, game="rta"):
         os.environ.update(RTA_LIBRARY_SESSION=lib.identifier(), RTA_LIBRARY_GAME=game,
                           RTA_LIBRARY_BASE=lib.prepare(self.root))
+
+    def test_achievement_backfill(self):
+        # Use an isolated editor catalog, including a hidden reward added
+        # after the character has already met the goal.
+        definition = {"id":"example", "name":"Test hero", "description":"Reach level ten.",
+                      "category":"Journey", "enabled":True, "hidden":True, "scope":"character",
+                      "match":"all", "class":0, "race":"Barbarian", "points":7,
+                      "title":"Glorious", "icon":"shield",
+                      "conditions":[{"metric":"level","campaign":"any","difficulty":0,"target":10}]}
+        catalog = self.home/"catalog.json"
+        def rows():
+            lib.world_rows(self.root)
+            return [row.split("\t") for row in (self.root/"achievements.tsv").read_text().splitlines()]
+        with patch.object(achievements, "CATALOG", catalog):
+            catalog.write_text(json.dumps([definition]))
+            self.assertFalse(lib.prepare(self.root, launcher=True))
+            self.assertEqual(rows()[0], ["example","Hidden Achievement","","","star","0","","0",
+                                         "0","","1","","","-1",""])
+            self.assertFalse(lib.pointer(self.root))
+            version = lib.save(self.root, items(lib.US,[sample()]))
+            earned, = rows()
+            self.assertEqual(earned[6:9], ["Glorious","10","10"])
+            self.assertRegex(earned[9], r"^\d{4}-\d\d-\d\d \d\d:\d\d$")
+            added = dict(definition, id="late")
+            catalog.write_text(json.dumps([definition, added]))
+            self.session("rta-eu-101")
+            self.assertEqual(rows()[1][9], "Retroactive")
+            self.assertEqual(version, lib.pointer(self.root))
+            # A later catalog edit and character deletion cannot revoke an unlock.
+            definition["conditions"][0]["target"] = 60
+            catalog.write_text(json.dumps([dict(definition,name="Changed")]))
+            with lib.locked(self.root):
+                lib.commit(self.root, lib.empty(), version)
+            self.assertEqual(rows()[0][9], earned[9])
+            profile = self.root
+            self.root = self.home/"second"/"Universal"
+            self.assertEqual(rows()[0][10], "1")
+            self.root = profile
+            self.session("rta")
+            catalog.write_text("not JSON")
+            with contextlib.redirect_stderr(io.StringIO()):
+                lib.save(self.root, items(lib.US,[sample()]))
+            self.assertTrue(self.book()["heroes"])
+
+    def test_achievement_conditions(self):
+        a = {"id":"proof", "name":"Test", "category":"Journey","title":"", "icon":"star",
+             "scope":"character", "hidden":False, "enabled":True, "class":-1, "race":"",
+             "description":"Both campaigns", "points":1, "match":"all",
+             "conditions":[dict(metric="completed",target=1,campaign=c,difficulty=3)
+                           for c in ("con","rta")]}
+        achievements.validate([a])
+        for bad in ([a, a], [dict(a,name="bad\tname")], [dict(a,conditions=[])],
+                    [dict(a,race="No Such Race")], [dict(a,**{"class":7})]):
+            with self.assertRaises(ValueError):
+                achievements.validate(bad)
+        book = lib.empty()
+        for body, tag, campaign in ((8,0x434c5308,"con"),(9,0x53500108,"rta")):
+            data = bytearray(sample())
+            data[P+84] = body
+            struct.pack_into("<I",data,P+19500,tag)
+            data[:20] = b"gameComplete".ljust(20,b"\0")
+            data[0x6c] = 3
+            key = lib.ingest(book, data, campaign=campaign)
+            hero, = book["runs"][key]["party"]
+            entry = book["heroes"][hero]
+            entry["statistics"] = {campaign:dict(kills=10)}
+            entry["playtime_ms"] = {campaign:30000}
+        roster = achievements.characters(book)
+        self.assertEqual(achievements.progress(a, roster)[:2], (1,2))
+        a.update(scope="profile", race="Dark Elf")
+        a["class"] = 8
+        self.assertEqual(achievements.progress(a, roster)[:2], (2,2))
+        a["conditions"][0]["difficulty"] = 1
+        self.assertEqual(achievements.progress(a, roster)[:2], (1,2))
+        a.update(match="any")
+        self.assertEqual(achievements.progress(a, roster)[:2], (1,1))
+        for metric, target in (("kills",20),("minutes",1)):
+            a["conditions"] = [dict(metric=metric,target=target,campaign="any",difficulty=0)]
+            self.assertEqual(achievements.progress(a, roster)[:2], (target,target))
+            self.assertEqual(achievements.progress(dict(a,race="Wood Elf"), roster)[0], 0)
+            self.assertEqual(achievements.progress(dict(a,**{"class":0}), roster)[0], 0)
+
+    def test_achievement_legacy_counters(self):
+        # The old 23-value receipt and new 32-value receipt can arrive at the
+        # same checkpoint. Neither retries nor unplayed copies earn more kills.
+        book = lib.empty()
+        key = lib.ingest(book,sample())
+        hero, = book["runs"][key]["party"]
+        legacy = [1,60000,0,100,5,2,450,230]+[0]*15
+        current = legacy + [8,33,1]+[0]*6
+        for played in (legacy,current,legacy,current):
+            lib.record_statistics(book,key,"test",played)
+        lib.copy_hero(book,hero)
+        stats = book["heroes"][hero]["statistics"]["rta"]
+        self.assertEqual((stats["kills"],stats["online_kills"],stats["online_bosses"]),(100,33,1))
+        catalog = self.home/"catalog.json"
+        catalog.write_text("[]")
+        with patch.object(achievements,"CATALOG",catalog):
+            lib.commit(self.root,book,"")
+        catalog.write_text(json.dumps([{"id":"hunter","name":"Hunter","description":"Kill 100 enemies.",
+            "category":"Hunting","icon":"star","title":"","scope":"profile","class":-1,"race":"",
+            "match":"all","enabled":True,"hidden":False,"points":5,
+            "conditions":[dict(metric="kills",target=100,campaign="any",difficulty=0)]}]))
+        with patch.object(achievements,"CATALOG",catalog):
+            with patch.dict(os.environ,RTA_READONLY="1"):
+                lib.world_rows(self.root)
+                self.assertFalse((self.root/"achievements.json").exists())
+            lib.world_rows(self.root)
+            self.assertEqual(json.loads((self.root/"achievements.json").read_bytes())["hunter"],"Retroactive")
+            progress = achievements.measure(dict(metric="kills",campaign="any",target=1000),
+                                            achievements.characters(self.book()))
+            self.assertEqual(progress,100)
 
     def test_active_checkpoint(self):
         """Real helper stream. IDs survive reordering, regional changes, and Save As."""
@@ -170,7 +283,11 @@ class Library(unittest.TestCase):
                             image[pos:pos+lib.HERO]=sample()[P:P+lib.HERO]
                             if i!=min(player-1,3):image[pos:pos+4]=b"Peer"
                         def write(data,who=owner,other=sample(12)):
-                            return lib.save(self.root,items(code,[other,bytes(data)]),con=con,native_owner=who)
+                            # Physical seat 4 hosts the extra players, but the
+                            # local statistics always arrive in receipt row 0.
+                            played = [1,1000,0,12,3,0,0,0]+[0]*15+[8,12,3]+[0]*6
+                            return lib.save(self.root,items(code,[other,bytes(data)]),con=con,
+                                            native_owner=who,played=played)
                         if player in (2,3):
                             # Standard room snapshots may contain just the occupied seats.
                             struct.pack_into("<H",image,0x6a,player)
@@ -182,11 +299,18 @@ class Library(unittest.TestCase):
                         self.assertEqual(after["runs"][first],before["runs"][first])
                         self.assertEqual(len(after["heroes"]),3)
                         hero,=after["runs"][selected]["party"]
+                        campaign = "con" if con else "rta"
+                        stats = after["heroes"][hero]["statistics"][campaign]
+                        self.assertEqual((stats["online_kills"],stats["online_bosses"],stats["party_size"]),
+                                         (12,3,8))
+                        self.assertFalse(any("statistics" in h for key,h in after["heroes"].items()
+                                             if key!=hero))
                         restored=lib.con_slot(after,selected) if con else lib.resume(after,selected)
                         self.assertEqual(restored[P-14],min(player,4))
                         self.assertNotIn(b"Peer",restored)
                         # Original online save format carries just the owner.
                         version=write(sample(19))
+                        self.assertEqual(self.book()["heroes"][hero]["statistics"][campaign]["online_kills"],12)
                         self.assertEqual(self.book()["runs"][selected]["party"],[hero])
                         self.assertEqual(lib.tagged(self.book()["heroes"][hero])[88],19)
                         with self.assertRaises(ValueError):write(sample(20),(player,9,b"Peer"+identity[4:]))
@@ -487,7 +611,8 @@ class Library(unittest.TestCase):
                 data[0]=bytes(world)
                 raw=mc.make_card(time.localtime(),items=items(lib.US,data))
                 with contextlib.redirect_stderr(io.StringIO()):
-                    return saves.store(self.root,raw,con=True,guest=(seat,tag))
+                    played = [1,30000,0,11,2,0,0,0]+[0]*15+[4,11,2]+[0]*6
+                    return saves.store(self.root,raw,con=True,guest=(seat,tag),played=played)
             with self.assertRaises(ValueError):
                 write(2,identity)
             self.assertEqual(lib.pointer(self.root),base)
@@ -515,6 +640,8 @@ class Library(unittest.TestCase):
             self.assertNotEqual(committed,saved)
             self.assertEqual(write(3,identity),committed)
             guest=self.book()
+            self.assertEqual(guest["heroes"][hero]["statistics"]["con"]["online_kills"],11)
+            self.assertNotIn("statistics",guest["heroes"][new_hero])
             self.assertEqual(guest["runs"][key],original)
             self.assertEqual(guest["kelethin_slots"][:3],[key,copy,fresh])
             self.assertIsNone(guest["kelethin_slots"][4])

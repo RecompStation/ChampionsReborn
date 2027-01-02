@@ -467,7 +467,7 @@ def store(root, raw, completion=None, *, con=False, guest=None, mount=None, defe
         if not con or root.name!="Universal" or completion is not None:
             raise ValueError("Guest saves require an isolated CON library.")
         import rta_library
-        return rta_library.store_guest_card(root,items,*guest,defeats=defeats)
+        return rta_library.store_guest_card(root,items,*guest,defeats=defeats,played=played)
     if root.name == 'Universal':
         import rta_library
         return rta_library.save(root, items, con=con, mount=mount, defeats=defeats, played=played)
@@ -599,7 +599,7 @@ if __name__ == '__main__':
                 if len(sys.argv)!=3 or sys.argv[2] not in ("1","2","3"):
                     raise ValueError("Invalid guest seat.")
                 guest=(int(sys.argv[2]),sys.stdin.buffer.read(32))
-            store(root,sys.stdin.buffer.read(),con=True,guest=guest,defeats=defeats)
+            store(root,sys.stdin.buffer.read(),con=True,guest=guest,defeats=defeats,played=played)
         else:
             version = rta_library.pointer(root)
             book = rta_library.read(root,version)

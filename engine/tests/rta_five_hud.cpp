@@ -1,6 +1,7 @@
 #include "ps2/rta_fifth_ui.hpp"
 #include <cassert>
 #include <cstdio>
+#include <sstream>
 
 using namespace ps2;
 using namespace ps2::room::five;
@@ -46,6 +47,36 @@ void check(unsigned w,unsigned h,unsigned count) {
     partial.sprites.erase(partial.sprites.begin());
     capacity=count;
     active=true;
+    {
+        ui::List overlay;
+        unsigned consumed=0;
+        auto title=[]()->std::string_view{return "Champion of Norrath";};
+        auto toast=[&]()->std::string_view{++consumed;return "Achievement unlocked - Champion of Norrath";};
+        fifth::drawAchievements(overlay,w,h,title,toast);
+        assert(!consumed && overlay.sprites.empty());
+        overlay=frame;
+        fifth::drawCapacity(overlay,w,h,[](unsigned i,float& used,float& limit){
+            used=95;limit=100;return i==0;
+        });
+        fifth::drawAchievements(overlay,w,h,title,toast);
+        assert(consumed==1);
+        float warningBottom=-float(h),titleTop=0;
+        unsigned titles=0,messages=0;
+        for(const auto& q:overlay.sprites){
+            if(!q.label)continue;
+            if(q.layer==6){warningBottom=std::max(warningBottom,q.Y);continue;}
+            assert(q.layer==7 && q.color==0x8055cfff);
+            if(q.x < -300*sx){
+                titleTop=std::min(titleTop,q.y);
+                assert(q.x>=-float(w) && q.X<=-float(w)+262*sx);
+                ++titles;
+            }else{
+                assert(q.x>=-266*sx && q.X<=266*sx && q.y>=95*sy-h && q.Y<=123*sy-h);
+                ++messages;
+            }
+        }
+        assert(titles && messages && titleTop>=warningBottom);
+    }
     fifth::drawParty(partial,w,h);
     assert(partial.sprites.size()==15);
     for(unsigned i=0;i<count;++i){
@@ -129,6 +160,17 @@ void check(unsigned w,unsigned h,unsigned count) {
     }
 }
 int main(){
+    comfort::PlayClock clock;
+    clock.peakParty=8;
+    clock.heroes[0].kills=9;
+    clock.heroes[0].onlineKills=7;
+    clock.heroes[0].onlineBosses=1;
+    std::istringstream receipt(clock.snapshot());
+    unsigned fields[32]{},extra;
+    for(auto& n:fields)assert(receipt>>n);
+    assert(!(receipt>>extra) && fields[3]==9 && fields[23]==8 && fields[24]==7 && fields[25]==1);
+    clock.reset();
+    assert(!clock.peakParty && !clock.heroes[0].onlineKills && !clock.heroes[0].onlineBosses);
     for(unsigned n=5;n<=8;++n){
         check(640,224,n);
         check(512,256,n);

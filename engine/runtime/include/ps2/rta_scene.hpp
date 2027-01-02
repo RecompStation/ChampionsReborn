@@ -32,6 +32,7 @@
 #include "ps2/rta_fifth_hero.hpp"
 #include "ps2/rta_fifth.hpp"
 #include "ps2/rta_fifth_ui.hpp"
+#include "ps2/rta_achievements.hpp"
 
 // Scene inputs and the optional native queue handoff run on the EE thread.
 // The GS consumes queued work independently and joins by vblank number on disk.
@@ -3274,6 +3275,8 @@ inline void snapshot(unsigned records,const char* edition){
         if(desc)ui::source.pending.mapMode(ld32(pal?0x4f9d00:0x4f8400));
         if(activeWorld && !merchant && !blank && !layer.scriptedVideo){
             fifth::drawCapacity(layer,in.viewWidth,in.viewHeight,room::hudWeight);
+            if(!inventory && !layer.loading && comfort::playClock.last!=comfort::PlayClock::Clock::time_point{})
+                fifth::drawAchievements(layer,in.viewWidth,in.viewHeight,achievements::title,achievements::notification);
             if(room::five::active)fifth::drawParty(layer,in.viewWidth,in.viewHeight);
         }
         in.interfaceId=ui::exchange.publish(ui::source.pending);

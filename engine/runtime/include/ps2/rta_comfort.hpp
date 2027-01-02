@@ -30,6 +30,7 @@ inline PickupHold pickup[4];
 // spent out of focus. Save snapshots carry the clock at the time of writing.
 struct HeroStats {
     std::uint64_t kills{},bosses{},deaths{},gold{};
+    std::uint64_t onlineKills{},onlineBosses{};
     double distance{};
     unsigned actor{};
     float x{},y{},z{};
@@ -49,6 +50,7 @@ struct HeroStats {
 struct PlayClock {
     HeroStats heroes[4]{};
     unsigned completed=0;
+    unsigned peakParty=0;
     using Clock=std::chrono::steady_clock;
     Clock::time_point last{};
     Clock::duration elapsed{};
@@ -67,6 +69,11 @@ struct PlayClock {
         for(auto& h:heroes)
             for(auto n:{h.kills,h.bosses,h.deaths,h.gold,std::uint64_t(h.distance)})
                 result+=" "+std::to_string(n);
+        // Append to the original 23-field receipt so historical saves keep
+        // their counter offsets. Party size is a maximum, never a delta.
+        result+=" "+std::to_string(peakParty);
+        for(auto& h:heroes)
+            result+=" "+std::to_string(h.onlineKills)+" "+std::to_string(h.onlineBosses);
         return result;
     }
 };

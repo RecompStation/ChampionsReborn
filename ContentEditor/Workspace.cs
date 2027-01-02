@@ -82,7 +82,7 @@ public partial class Editor
         resources.MergedDictionaries.Add(controls);
         currentLight=light;
     }
-    Button themeButton=null!,listsButton=null!,dockButton=null!;
+    Button themeButton=null!,listsButton=null!,dockButton=null!,achievementsButton=null!;
     bool Compact=>prefs.Compact??(MainWidth<1360);
     double MainWidth=>ActualWidth>0?ActualWidth:IsCheck?1140:Width;
     void SetupWorkspace(){
@@ -123,6 +123,8 @@ public partial class Editor
         Section("Trees","Skill trees","\uE8FD");
         Section("Classes","Classes","\uE716");
         Section("Assets","Assets","\uE91B");
+        achievementsButton=Btn("Achievements",()=>AchievementEditor(Pack.At(AchievementCatalog)).ShowDialog());
+        Nav.Children.Add(achievementsButton);
         Nav.Children.Add(new Border{Height=1,Background=ThemeBrush("BorderBrush"),Margin=new Thickness(6,10,6,10)});
         Section("Pack","Pack settings","\uE713");
         Section("Test packs","Test packs","\uE768");
@@ -164,6 +166,7 @@ public partial class Editor
             var (label,glyph)=((string,string))b.Tag;
             Face(b,label,glyph,page==name);
         }
+        Face(achievementsButton,"Achievements","\uE735",false);
         Face(themeButton,prefs.Light?"Dark theme":"Light theme",prefs.Light?"\uE708":"\uE706",false);
         bool hasList=page is not ("Pack" or "Test packs" or "Problems");
         bool show=hasList && !prefs.HideRecords;

@@ -2,6 +2,16 @@
 
 Open `RebornEditor.exe` in the checkout. This Windows x64 desktop tool runs independently of the launcher. It needs .NET 10 Desktop Runtime, the checkout's Content and engine folders, and the existing portable Python or Python 3 on PATH. Keep `ContentEditor/compiler.py` in place. The editor does not require an ISO or running game.
 
+## Achievements
+
+**Achievements** in the sidebar opens the shared CON and RTA catalogue in `engine/achievements.json`. Its **Save achievements** button writes this file independently of the open content pack. Use **Check** to run the same validation as the game. Ctrl+F searches by name, category or ID.
+
+- **New** (Ctrl+N) creates a record. **Duplicate** (Ctrl+D) copies the selected record and assigns a fresh ID. Set the ID before the first save using lowercase letters, digits and underscores, starting with a letter. Saved IDs are locked so editing a requirement preserves existing unlocks. Clear **Enabled** to retire a record.
+- Select **Hide until unlocked** to keep the name and details secret. Give the achievement a short name, category and description using printable ASCII. Pick a badge, set points and optionally enter a title reward.
+- **Across characters** pools eligible progress. **One character** checks each eligible hero separately. Race and class filters apply together to every condition. For example, choose **Dark Elf**, **Shadow Knight** and **One character** to require one Dark Elf Shadow Knight to fulfil all the selected AND conditions.
+- Add up to eight conditions. Use **All conditions (AND)** or **Any condition (OR)**. Each condition can use either game or a specific campaign. Choose **Campaign completed** to enable the difficulty selector.
+- Ctrl+S checks and saves the catalogue. Restart the game to pick up the changes.
+
 ## Find your way around
 
 The Windows editor opens in dark mode. Switch between **Light theme** and **Dark theme** at the bottom left. The menu button expands the navigation labels. Drag a divider to resize the list or preview. Hide either panel for more working space. The editor remembers your theme, window size, panels, last open pack, page, record and scroll position.

@@ -26,6 +26,50 @@ public partial class Editor
             using var output=File.Create(Path.Combine(folder,name+".png"));
             png.Save(output);
         }
+        void CheckAchievements(){
+            string file=Path.Combine(folder,"achievement-test-"+Guid.NewGuid()+".json");
+            var dialog=AchievementEditor(file);
+            System.Collections.Generic.IEnumerable<DependencyObject> Walk(DependencyObject parent){
+                foreach(var child in LogicalTreeHelper.GetChildren(parent).OfType<DependencyObject>()){
+                    yield return child;
+                    foreach(var next in Walk(child))yield return next;
+                }
+            }
+            void Click(string label)=>Walk(dialog).OfType<Button>().Single(b=>Equals(b.Content,label))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            void Pick(string key,string value)=>Walk(dialog).OfType<ComboBox>()
+                .First(c=>System.Windows.Automation.AutomationProperties.GetName(c)==key).SelectedItem=value;
+            Click("+ New");
+            Pick("Race","Dark Elf");Pick("Class","Shadow Knight");
+            Pick("Scope","One character");Pick("Match","Any condition (OR)");
+            Click("+ Condition");Pick("Statistic","Campaign completed");
+            Pick("Campaign","CON");Pick("Difficulty","Champion");
+            Click("Duplicate");
+            TextBox GetField(string label)=>Walk(dialog).OfType<TextBox>()
+                .Single(t=>System.Windows.Automation.AutomationProperties.GetName(t)==label);
+            string copiedId=GetField("Unique ID").Text;
+            GetField("Unique ID").Text="achievement_1";
+            Click("Save achievements");
+            Check(!File.Exists(file),"Duplicate achievement ID accepted");
+            GetField("Unique ID").Text=copiedId;
+            var hide=Walk(dialog).OfType<CheckBox>().Single(c=>Equals(c.Content,"Hide until unlocked"));
+            hide.IsChecked=true;hide.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            GetField("Title (optional)").Text="Master of Shadows";
+            Click("Save achievements");
+            var records=JsonNode.Parse(File.ReadAllBytes(file))!.AsArray();
+            var a=records[1]!;
+            Check(records.Count==2 && a["id"]!.ToString()!=records[0]!["id"]!.ToString() &&
+                a["race"]!.ToString()=="Dark Elf" && (int)a["class"]! == 2 &&
+                a["scope"]!.ToString()=="character" && a["match"]!.ToString()=="any" &&
+                a["conditions"]![0]!["campaign"]!.ToString()=="con" && (int)a["conditions"]![0]!["difficulty"]! == 3 &&
+                (bool)a["hidden"]! && a["title"]!.ToString()=="Master of Shadows" &&
+                a["conditions"]!.AsArray().Count==2 && GetField("Saved ID").IsReadOnly,"Achievement changes were lost");
+            var content=(DockPanel)dialog.Content;
+            dialog.Content=null;
+            Snapshot("achievements",new Border{Child=content,Background=dialog.Background,DataContext=dialog.DataContext});
+            dialog.Close();
+        }
+        CheckAchievements();
         Open(Pack.At("Tests/Fixtures/Reborn/manifest.json"));
         Validate();
         Check(!Dirty && Items.Count()==6,"Reborn did not load");
